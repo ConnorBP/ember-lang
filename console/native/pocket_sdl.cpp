@@ -991,7 +991,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
-    // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
+    // for the GPU in the swap, one after the other. With this on, the GPU is told to begin (DisplayGl::begin_now; a plain flush leaves the window's pass for the swap), the next tick runs on this
     // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
     // showed under 98.8 percent of the panel's own rate (pocket_overlap.hpp; it goes off again after ten good seconds with room to spare, at most twice a minute). The price: the buttons are read one tick earlier relative to what the picture shows.
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
@@ -1031,7 +1031,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             gl_counts_before = n;
         }
         if (swap && overlap.on()) {
-            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
+            if (glp.dg.begin_now()) { overlap_pending = true; return; }
+            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));   // (a context without sync objects)
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
         if (swap) {
@@ -1119,6 +1120,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     struct DrawTrace { double tick = 0, tick_max = 0, frame_max = 0, vox_max = 0, render_max = 0; int ticks = 0; double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
     auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
     // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
+    bool vox_sent = false;   // done already for the picture that comes next (world_early)
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
         const double tv0 = draw_trace ? tnow() : 0.0;
@@ -1136,6 +1138,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
         for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }
         if (draw_trace) dtr.vox += tnow() - tv0;
+    };
+    // The same, straight after the tick, while the chip still draws the picture before (the tick beside the chip, `overlap`): the chip can only begin the next picture when the world is
+    // sent, and on the handheld the plan and the uploads are 2.5 ms of a picture that is made while walking. Only uploads into copies nothing draws from; the passes come after the swap.
+    auto world_early = [&]() {
+        if (!use_gl || gl_dead || mscreen.active() || shade_off || !shade_active || !glp.sg.ready() || ec_shade_count() <= 0) return;
+        for (int k = 0, ns = ec_shader_count(); k < ns; ++k)
+            if ((ec_shader_info(k, 1) & 16) != 0) { vox_gpu_frame(); vox_sent = true; return; }
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
@@ -1289,7 +1298,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const bool plane = d && d[2];
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
-        if (uses_vox) vox_gpu_frame();
+        if (uses_vox && !vox_sent) vox_gpu_frame();
+        vox_sent = false;
         for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].sun = ec_shade_sun(i); calls[size_t(i)].sun_buf = ec_shade_info(i, 17); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); calls[size_t(i)].see_boxes = bx ? ec_see_glsl_boxes(sk) : nullptr; calls[size_t(i)].see_alone = bx == 2; } } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
@@ -2143,6 +2153,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (borrowed) accum -= tick_sec;   // paid back below: the swap's wait (or a sleep) brings the clock level again
         double swap_ms = 0.0;
+        vox_sent = false;
+        if (overlap_pending && steps > 0) world_early();
         if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();

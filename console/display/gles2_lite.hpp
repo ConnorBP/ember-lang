@@ -77,6 +77,7 @@ enum : GLenum {
   SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
   ALREADY_SIGNALED = 0x911A,
   CONDITION_SATISFIED = 0x911C,
+  SYNC_FLUSH_COMMANDS_BIT = 0x00000001,
 };
 
 // Every entry point is listed once, here: the struct members, load() and Gles2::complete() are all generated from this list.

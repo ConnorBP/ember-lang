@@ -568,6 +568,15 @@ void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, 
   blit(comp_t_.tex, same);
 }
 
+bool DisplayGl::begin_now() {
+  if (!ready_ || !g_.can_fence()) return false;
+  const GLsync s = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!s) { g_.GetError(); return false; }
+  g_.ClientWaitSync(s, SYNC_FLUSH_COMMANDS_BIT, 0);
+  g_.DeleteSync(s);
+  return true;
+}
+
 bool DisplayGl::read_pixels(unsigned fbo, int x, int y, int w, int h, std::vector<uint8_t>& rgba) {
   if (!ready_ || w < 1 || h < 1) return false;
   g_.GetError();
