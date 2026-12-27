@@ -119,6 +119,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }
     if (id == I_SEED_C) { return text("SOW IN THE DARK"); }
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
+    if (id == B_KEG) { return text("WITH THE POT: LIGHT, RUN"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
     if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
     return text("");

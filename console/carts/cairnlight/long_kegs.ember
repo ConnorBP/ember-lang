@@ -8,6 +8,9 @@
 //   ground and sleet stop it. blaze_start(x, y, z) lights one. Rays from the blast, fire damage to boards and powder loads are left out (wave 3).
 // Hard kinds that no keg breaks: cairnstone, bricks, slate brick, clinker, keel, glazed lamp, waystone, fire hold. A keg that stands against such a wall is tamped: the hole is centred one
 // block away from the wall, so a wall two blocks thick shields whatever stands behind it.
+// AT THE JOIN (files of other packages, three small lines): long_start.ember ll_cache_open: ll_give(B_KEG, lk_cache_kegs(x, z)) beside the emberstone of a hut (two kegs in every second march);
+// interact.ember falls(): B_SAND || B_ASH (the blast makes ash fall by fall_check as it does sand); long_fires.ember: an Emberwood bowl with leaves near it may be lit anyway after one
+// more press (line 1 "LIGHT IT ANYWAY?", line 2 "THE LEAVES BURN AND THE WOOD STAYS BARE"), then fi_catch and lk_leaves_burn(bowl x, y, z).
 import "stubs_ll-kegs.ember";
 
 const LK_KEGS: i64 = 8;
