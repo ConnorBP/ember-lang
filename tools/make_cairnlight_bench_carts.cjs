@@ -232,7 +232,8 @@ const llBody = (kind) => {
 }
 `;
   if (kind === 'village') return `
-        if (bn_play == 2) { if (village_at(0, 0)) { bn_ll_lamps(g_vp_x, g_vp_z); } }
+        if (bn_play == 2) { village_at(0, 0); }
+        if (bn_play == 240 && village_at(0, 0)) { bn_ll_lamps(g_vp_x, g_vp_z); }   // (the land round it stands by now: a lamp outside the window would be refused)
         let a: i64 = (bn_play * 40) & 4095;
         let x: i64 = g_vp_x + (isin(a) * 10) / 16384; let z: i64 = g_vp_z + (icos(a) * 10) / 16384;
         g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = (ll_ground(x, z) + 1) * 256;
