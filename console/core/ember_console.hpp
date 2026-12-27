@@ -152,6 +152,8 @@ std::string lowered_digest();
 // How many threads the NEXT load (and jit_emit_digest) may use for its per-function work, the calling thread among them; 0 is the default
 // (EMBER_LOAD_THREADS, else all cores but one, 3 at most). The module, its code and its messages are the same for every number.
 void set_load_threads(int n);
+// The number the next load uses. (EMBER_LOAD_THREADS is read once, when the program starts.)
+int load_threads_used();
 // JIT code ranges registered process-wide (the trap-location registry) and JIT functions of the current module:
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();

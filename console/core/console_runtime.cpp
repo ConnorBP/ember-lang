@@ -249,16 +249,22 @@ static bool g_layout_check = true;   // debug::set_jit_layout_check
 // (debug::set_load_threads), else EMBER_LOAD_THREADS, else all the cores but one, 3 at most: a handheld has four, and the window, the sound or
 // the menu needs one while a game loads. What a load gives does not depend on it.
 int g_load_threads = 0;   // 0: not set
+#if defined(EMBER_LOAD_HAS_THREADS)
+// EMBER_LOAD_THREADS is read when the program starts, not at the first load: a host may load its first cart on a thread of its own while
+// its main thread brings up libraries that change the environment, and the environment must not be read beside a change. 0: not given.
+const int g_env_load_threads = [] {
+    if (const char* e = std::getenv("EMBER_LOAD_THREADS")) {
+        const int v = std::atoi(e);
+        if (v >= 1) return std::min(v, kMaxLoadThreads);
+    }
+    return 0;
+}();
+#endif
 int load_threads() {
     if (g_load_threads > 0) return g_load_threads;
 #if defined(EMBER_LOAD_HAS_THREADS)
-    static const int n = [] {
-        if (const char* e = std::getenv("EMBER_LOAD_THREADS")) {
-            const int v = std::atoi(e);
-            if (v >= 1) return std::min(v, kMaxLoadThreads);
-        }
-        return std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 3);
-    }();
+    if (g_env_load_threads > 0) return g_env_load_threads;
+    static const int n = std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 3);
     return n;
 #else
     return 1;
@@ -1613,6 +1619,7 @@ std::string lowered_digest() {
     return line;
 }
 void set_load_threads(int n) { g_load_threads = std::clamp(n, 0, kMaxLoadThreads); }
+int load_threads_used() { return ember::console::load_threads(); }
 int jit_live_ranges() {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     return int(debug_locs_count());

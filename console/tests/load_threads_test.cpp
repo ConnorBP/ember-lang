@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -144,6 +145,22 @@ int main(int argc, char** argv) {
     }
 #else
     (void)argc; (void)argv;
+#endif
+
+    // ---- the number of threads from the environment is read when the program starts ----
+    // (A host may load on a thread of its own while its main thread changes the environment: nothing of a load may read it.)
+#if !defined(_WIN32)
+    {
+        const char* env = std::getenv("EMBER_LOAD_THREADS");
+        const bool given = env != nullptr;
+        const std::string at_start = given ? env : "";
+        const bool seven = given && std::atoi(at_start.c_str()) == 7;
+        setenv("EMBER_LOAD_THREADS", seven ? "6" : "7", 1);   // before anything asked for the number
+        const int used = dbg::load_threads_used();
+        check(used != (seven ? 6 : 7), "EMBER_LOAD_THREADS set after the start changes nothing (" + std::to_string(used) + " threads)");
+        check(used >= 1 && used <= ember::console::kMaxLoadThreads && (given || used <= 3), "the number of threads is 1 to 3 when nothing asks for more: " + std::to_string(used));
+        if (given) setenv("EMBER_LOAD_THREADS", at_start.c_str(), 1); else unsetenv("EMBER_LOAD_THREADS");
+    }
 #endif
 
     // ---- the helper ----
