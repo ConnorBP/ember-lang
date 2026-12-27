@@ -135,6 +135,7 @@ struct Compared {
   std::vector<uint8_t> gpu_idx, gpu_lvl, cpu_idx, cpu_lvl;
 };
 
+bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
 int g_last_vend4 = -1;       // the ready cells of the first call of an endless world in the last draw_gpu (after the plan cut it to the chip's copy)
@@ -238,7 +239,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
     c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
-    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); c.see_boxes = bx ? ec_see_glsl_boxes(sk) : nullptr; c.see_alone = bx == 2; } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); c.see_boxes = bx && !g_no_boxes ? ec_see_glsl_boxes(sk) : nullptr; c.see_alone = bx == 2; } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
