@@ -151,6 +151,17 @@ extern std::atomic<uint64_t> g_thin_lower_shared_fns, g_thin_lower_retried_fns, 
 // `indirect` names the functions (indexes into `fns`) an indirect call may reach; without it such a call gives -1.
 int32_t thin_call_graph_depth(const std::vector<const ThinFunction*>& fns,
                               const std::function<std::vector<uint32_t>(const ThinInstr&)>& indirect = {});
+// What the calls of one function say, found in one walk over it (a host that lowers functions on several threads makes it there, while the
+// instructions are still in the cache).
+struct ThinCallFacts {
+    std::vector<int32_t> callees;   // the slots of its script calls, each once, in order
+    bool calls_native = false;
+    bool calls_unseen = false;      // an indirect call or a call into another module
+    bool null_native = false;       // a CallNative whose target is not bound
+};
+ThinCallFacts thin_call_facts(const ThinFunction& f);
+// The same answer as thin_call_graph_depth(fns) from the facts of the functions (facts[i] belongs to slot slots[i]), without another walk.
+int32_t thin_call_graph_depth(const std::vector<int32_t>& slots, const std::vector<ThinCallFacts>& facts);
 
 
 } // namespace ember

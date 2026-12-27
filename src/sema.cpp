@@ -69,6 +69,9 @@ const HostIterable* find_host_iterable_by_ctor(const std::string& c) {
 
 namespace {
 thread_local int sema_prepass_depth = 0;
+
+// name == "word" without a call into the library: the checks for the builtin words run for every call of the program.
+template <size_t N> inline bool is_word(const std::string& s, const char (&w)[N]) { return s.size() == N - 1 && std::memcmp(s.data(), w, N - 1) == 0; }
 constexpr int MAX_SEMA_PREPASS_DEPTH = 4000;
 
 // An `else if` chain is stored as nested IfStmts: an arm's else_b holds
@@ -2754,7 +2757,7 @@ struct Checker {
             if (c->receiver) lower_enum_access_expr(c->receiver);
             if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
             if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
-            walk_saw_len = walk_saw_len || c->name == "len";
+            walk_saw_len = walk_saw_len || is_word(c->name, "len");
             for (auto& a : c->args) lower_enum_access_expr(a);
         } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
@@ -4028,7 +4031,7 @@ struct Checker {
     // script fn (a call through a fn-handle or lambda local / param; an
     // unknown name is a sema error later anyway).
     static bool is_container_word(const std::string& n) {
-        return n == "has" || n == "get" || n == "remove" || n == "len" || n == "clear" || n == "reserve";
+        return is_word(n, "has") || is_word(n, "get") || is_word(n, "remove") || is_word(n, "len") || is_word(n, "clear") || is_word(n, "reserve");
     }
     bool call_body_is_opaque(const CallExpr& c, const std::string& ns, const PrepassEnv* env = nullptr) const {
         if (c.indirect_target || c.lambda_target || c.is_indirect || c.is_lambda_call) return true;
@@ -4186,12 +4189,14 @@ struct Checker {
     void compute_borrow_retain() {
         std::vector<BorrowRetainInfo> infos;
         infos.reserve(prog->funcs.size());   // (large to move)
+        body_has_no_view.assign(prog->funcs.size(), 0);
         uint64_t nodes = 0;   // AST nodes the pass walks (sizes the budget)
         for (auto& f : prog->funcs) {
             auto ssi = script_sigs.find(fn_key(f));
             if (ssi == script_sigs.end()) continue;
             BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}, false};
             scan_body_for_escapes(f.body, fi.scan);
+            body_has_no_view[size_t(&f - prog->funcs.data())] = !fi.scan.has_view && !fi.scan.has_literal;
             // The name environment and the binding graph answer questions about parameters that hold a slice (analyze_borrow_retain) and about
             // the calls whose name may be a container word (call_body_is_opaque): most functions have neither.
             for (const auto& p : f.params) fi.holds_slice = fi.holds_slice || (p.ty && type_contains_slice(p.ty.get()));
@@ -4617,8 +4622,15 @@ struct Checker {
     // What the two seeds of a body are computed from, once for both. `graph` and `env` are filled when a seed can be anything but empty: a
     // value may be a view of the frame only through a view, an array literal or a string literal somewhere in the body.
     struct PreseedBody { BorrowScan scan; PrepassEnv env; PrepassGraph graph; };
+    // Per function (its place in the program): compute_borrow_retain's scan came past neither a view nor a literal. What sema does to a body between
+    // that scan and the check of the function puts none there (a folded call becomes a number), so the seeds are empty without a second scan.
+    std::vector<char> body_has_no_view;
     PreseedBody scan_preseed_body(const FuncDecl& f) {
         PreseedBody b;
+        if (prog && !prog->funcs.empty() && &f >= prog->funcs.data() && &f < prog->funcs.data() + prog->funcs.size()) {
+            const size_t i = size_t(&f - prog->funcs.data());
+            if (i < body_has_no_view.size() && body_has_no_view[i]) return b;
+        }
         scan_body_for_escapes(f.body, b.scan);
         if (!b.scan.has_view && !b.scan.has_literal) return b;
         b.env = build_prepass_env(f, b.scan);
@@ -11774,12 +11786,15 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // argument 1 is a pure path whose peeked type is a bounded list, so a user fn named len / cap that
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
-    const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
-                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve" || c.name == "resize";
+    const std::string& w = c.name;
+    const bool is_stmt_builtin = is_word(w, "push") || is_word(w, "insert") || is_word(w, "remove") || is_word(w, "remove_swap") || is_word(w, "clear") ||
+                                 is_word(w, "reserve") || is_word(w, "resize");
     // An expression can be checked more than once (the index of a name that does not exist, a value tried against a wanted type): a call that is written out
     // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
     if (c.tc_lowered) return true;
-    if (tc_refused_.count(&c)) return true;
+    if (!tc_refused_.empty() && tc_refused_.count(&c)) return true;
+    if (!is_stmt_builtin && !is_word(w, "len") && !is_word(w, "cap") && !is_word(w, "pop") && !is_word(w, "swap_remove") && !is_word(w, "has") &&
+        !is_word(w, "get") && !is_word(w, "keys") && !is_word(w, "values")) return false;   // nearly every call: not a word of lists and maps
     if (c.name == "resize" && tc_own_resize()) return false;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
     if ((c.name == "keys" || c.name == "values") && tc_any_map() && c.module_alias.empty() && !c.indirect_target && !c.lambda_target &&
@@ -12036,13 +12051,13 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Resize } kind;
     size_t want;
     const char* usage;
-    if (c->name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
-    else if (c->name == "insert") { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
-    else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
-    else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
-    else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
-    else if (c->name == "resize") { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
-    else if (c->name != "reserve") return;
+    if (is_word(c->name, "push")) { kind = Push; want = 1; usage = "push expects (list, value)"; }
+    else if (is_word(c->name, "insert")) { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
+    else if (is_word(c->name, "remove")) { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
+    else if (is_word(c->name, "remove_swap")) { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
+    else if (is_word(c->name, "clear")) { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else if (is_word(c->name, "resize")) { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
+    else if (!is_word(c->name, "reserve")) return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;
     const Type* peeked = tc_peek(**a1);

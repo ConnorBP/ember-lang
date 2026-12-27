@@ -6898,6 +6898,27 @@ ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx) {
 
 namespace ember {
 
+// longest chain by DFS with colours; any back edge means recursion
+static int32_t longest_call_chain(const std::vector<std::vector<uint32_t>>& edges, const std::vector<uint8_t>& has_native) {
+    const size_t n = edges.size();
+    std::vector<int32_t> depth(n, -1);
+    std::vector<uint8_t> col(n, 0);
+    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
+        col[u] = 1;
+        int32_t d = has_native[u] ? 1 : 0;
+        for (uint32_t v : edges[u]) {
+            if (col[v] == 1) return false;
+            if (col[v] == 0 && !go(v)) return false;
+            d = std::max(d, depth[v] + 1);
+        }
+        col[u] = 2; depth[u] = d;
+        return true;
+    };
+    int32_t worst = 0;
+    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
+    return worst;
+}
+
 int32_t thin_call_graph_depth(const std::vector<const ThinFunction*>& fns,
                               const std::function<std::vector<uint32_t>(const ThinInstr&)>& indirect) {
     const size_t n = fns.size();
@@ -6918,23 +6939,38 @@ int32_t thin_call_graph_depth(const std::vector<const ThinFunction*>& fns,
             else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
         }
     }
-    // longest chain by DFS with colours; any back edge means recursion
-    std::vector<int32_t> depth(n, -1);
-    std::vector<uint8_t> col(n, 0);
-    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
-        col[u] = 1;
-        int32_t d = has_native[u] ? 1 : 0;
-        for (uint32_t v : edges[u]) {
-            if (col[v] == 1) return false;
-            if (col[v] == 0 && !go(v)) return false;
-            d = std::max(d, depth[v] + 1);
+    return longest_call_chain(edges, has_native);
+}
+
+ThinCallFacts thin_call_facts(const ThinFunction& f) {
+    ThinCallFacts r;
+    for (const auto& b : f.blocks)
+        for (const auto& in : b.instrs) switch (in.op) {
+            case ThinOp::CallScript: r.callees.push_back(in.meta.slot); break;
+            case ThinOp::CallNative: r.calls_native = true; if (!in.native_fn) r.null_native = true; break;
+            case ThinOp::CallIndirect: case ThinOp::CallCrossModule: r.calls_unseen = true; break;
+            default: break;
         }
-        col[u] = 2; depth[u] = d;
-        return true;
-    };
-    int32_t worst = 0;
-    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
-    return worst;
+    std::sort(r.callees.begin(), r.callees.end());
+    r.callees.erase(std::unique(r.callees.begin(), r.callees.end()), r.callees.end());
+    return r;
+}
+
+int32_t thin_call_graph_depth(const std::vector<int32_t>& slots, const std::vector<ThinCallFacts>& facts) {
+    std::unordered_map<int32_t, uint32_t> slot_to_fn;
+    for (uint32_t i = 0; i < slots.size(); ++i) slot_to_fn[slots[i]] = i;
+    std::vector<std::vector<uint32_t>> edges(slots.size());
+    std::vector<uint8_t> has_native(slots.size(), 0);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (facts[i].calls_unseen) return -1;
+        for (int32_t c : facts[i].callees) {
+            const auto it = slot_to_fn.find(c);
+            if (it == slot_to_fn.end()) return -1;
+            edges[i].push_back(it->second);
+        }
+        has_native[i] = facts[i].calls_native;
+    }
+    return longest_call_chain(edges, has_native);
 }
 
 }  // namespace ember

@@ -3,36 +3,6 @@
 
 namespace ember {
 
-bool Type::is_int() const {
-    switch (prim) {
-    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
-    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
-        return struct_name.empty() && !is_slice && !is_lambda && array_len==0;
-    default: return false;
-    }
-}
-bool Type::is_checked_signed() const {
-    switch (prim) {
-    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
-        return struct_name.empty() && !is_slice && !is_lambda && array_len==0 &&
-               !is_fn_handle && !is_gc_ref;   // a typed enum with a signed backing is checked too (D2)
-    default: return false;
-    }
-}
-bool Type::is_uint() const {
-    switch (prim) {
-    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
-        return struct_name.empty() && !is_slice && !is_gc_ref && array_len==0;
-    default: return false;
-    }
-}
-bool Type::is_float() const {
-    return (prim==Prim::F32 || prim==Prim::F64) && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
-}
-bool Type::is_bool() const {
-    return prim==Prim::Bool && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
-}
-
 size_t Type::byte_size() const {
     if (is_gc_ref) return 8;             // 8-byte managed GC heap pointer
     if (is_slice) return 16;             // {ptr,len}

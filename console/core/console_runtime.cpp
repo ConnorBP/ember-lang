@@ -74,6 +74,7 @@ enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
 
 struct Module {
     std::vector<ThinFunction> thfs;
+    std::vector<ThinCallFacts> call_facts;   // of thfs, one each
     InterpDispatch dispatch;
     std::unordered_map<std::string, int> slots;
     GlobalsBlock gb;
@@ -233,9 +234,10 @@ bool g_codegen_spec_set = false;
 // limit gets the interpreter for that call (run_slot).
 [[maybe_unused]] int apply_nodepth(const Module& m, CodeGenCtx& cg) {
     if (!cg.audio.nodepth || !cg.emit_depth_checks) return 0;
-    std::vector<const ThinFunction*> fns;
-    for (const ThinFunction& f : m.thfs) fns.push_back(&f);
-    const int worst = thin_call_graph_depth(fns);
+    std::vector<int32_t> slots;
+    slots.reserve(m.thfs.size());
+    for (const ThinFunction& f : m.thfs) slots.push_back(f.slot);
+    const int worst = thin_call_graph_depth(slots, m.call_facts);
     if (worst < 0 || worst + 3 > 1024) return 0;   // the console never sets a limit above 1024
     cg.emit_depth_checks = false;
     return worst + 3;
@@ -312,10 +314,11 @@ struct ShaderJob {
 // Every function of the checked program lowered on `threads` threads (and `shaders` run beside them), one result per function in the program's
 // order. Empty: lower them one after the other on this thread instead (one thread, a tiny program, an exception, a shader that was refused, or a
 // cart over kMaxCartInstrs, whose message names the function at which the limit was passed).
-std::vector<ThinFunction> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
+struct Lowered { ThinFunction fn; ThinCallFacts facts; };
+std::vector<Lowered> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
     const std::vector<FuncDecl>& funcs = m.prog.funcs;
     const size_t n = funcs.size();
-    std::vector<ThinFunction> out;
+    std::vector<Lowered> out;
     if (threads < 2 || n < 8) return out;
     // The longest functions first, so that no thread starts a long one when the others are done: the lines up to the next function say it well enough.
     std::vector<std::pair<uint32_t, uint32_t>> order(n);
@@ -334,9 +337,10 @@ std::vector<ThinFunction> lower_ahead(Module& m, int threads, ShaderJob& shaders
             return;
         }
         const size_t k = order[i - first].second;
-        out[k] = lower_function(funcs[k], m.ctx);
+        out[k].fn = lower_function(funcs[k], m.ctx);
+        out[k].facts = thin_call_facts(out[k].fn);
         size_t c = 0;
-        for (const ThinBlock& b : out[k].blocks) c += b.instrs.size();
+        for (const ThinBlock& b : out[k].fn.blocks) c += b.instrs.size();
         if (instrs.fetch_add(c, std::memory_order_relaxed) + c > kMaxCartInstrs) throw std::length_error("too many instructions");
     });
     if (!ok) out.clear();
@@ -508,6 +512,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
 
+    m->call_facts.reserve(m->prog.funcs.size());
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
     m->ctx.globals_base = m->gb.base;
@@ -537,7 +542,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     // several threads, and the shaders written as GLSL beside them (shader_build reads the same and writes m->shaders, which nothing else looks at
     // here). The loop below then takes the functions in the program's order; whatever goes wrong ahead is done again there, one after the other.
     ShaderJob shaders{sprep.active ? &sprep : nullptr};
-    std::vector<ThinFunction> ahead = lower_ahead(*m, load_threads(), shaders);
+    std::vector<Lowered> ahead = lower_ahead(*m, load_threads(), shaders);
     if (sprep.active) {
         if (!shaders.done) shaders.run(*m);
         for (const ShaderDiag& w : shaders.warns) d.add("warn", w.line, w.col, w.msg);
@@ -549,7 +554,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     for (size_t k = 0; k < m->prog.funcs.size(); ++k) {
         const FuncDecl& fn = m->prog.funcs[k];
-        ThinFunction thf = ahead.empty() ? lower_function(fn, m->ctx) : std::move(ahead[k]);
+        ThinFunction thf = ahead.empty() ? lower_function(fn, m->ctx) : std::move(ahead[k].fn);
         if (thf.blocks.empty()) {
             d.add("lower", fn.loc.line, fn.loc.col, "cannot lower " + fn.name + ": " + thf.non_serializable_reason);
             continue;
@@ -561,6 +566,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
         const size_t idx = m->thfs.size();
         m->thfs.push_back(std::move(thf));
+        m->call_facts.push_back(ahead.empty() ? thin_call_facts(m->thfs[idx]) : std::move(ahead[k].facts));
         m->dispatch[fn.slot] = &m->thfs[idx];
         m->fn_layouts->set_slot(size_t(fn.slot), m->thfs[idx], &m->layouts);
     }
@@ -570,7 +576,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     // The console registers no heap natives (no GC, no allocator): `new` and `delete` lower to calls of the
     // __ember_gc_* natives, which no backend can run. Refuse them here, once per place, never let a null target reach
     // the JIT (a call at address 0) or the interpreter (an illegal-instruction trap at run time).
-    for (const ThinFunction& f : m->thfs) {
+    for (size_t k = 0; k < m->thfs.size(); ++k) {
+        if (!m->call_facts[k].null_native) continue;
+        const ThinFunction& f = m->thfs[k];
         std::set<std::pair<uint32_t, uint32_t>> seen;
         for (const ThinBlock& b : f.blocks)
             for (const ThinInstr& in : b.instrs) {
