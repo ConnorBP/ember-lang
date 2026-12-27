@@ -127,7 +127,7 @@ fn merge_cell(id: i64) -> i64 {
 fn is_wall(v: i64) -> bool { return v > 0 && v != B_WATER && !is_open(v) && kin(v) != B_LADDER; }
 
 // ---- worlds saved before the blocks had shapes ----
-// They hold whole cubes with the plain ids. After such a world is read (try_load), every run of its packed changes that is a door, a shutter, a ladder or a stair gets its direction once, from
+// They hold whole cubes with the plain ids. After such a world is read (try_load, then turn_step while it loads), every run of its packed changes that is a door, a shutter, a ladder or a stair gets its direction once, from
 // its neighbours. The packed form is the console's (guide, "Saving a block world"): the sizes and the number of chunks, then for each chunk its number, its length and runs of gap, block, length.
 global g_vi: i64 = 0;
 fn var_num(a: u8[]) -> i64 {
@@ -153,30 +153,42 @@ fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
     }
     return best;
 }
+// in slices, a tick of the loading picture each: a world full of changes has 24,000 runs, 8 million units in one go (a tick may take 2)
+global g_vr: i64 = 0;       // chunks still to walk
+global g_ve: i64 = 0;       // where the present one ends
+global g_vc: i64 = 0;       // its number
+global g_vk: i64 = 0;       // the cell it has come to
 fn turn_old(a: u8[], at: i64) {
     g_vi = at;
     let sx: i64 = var_num(a); let sy: i64 = var_num(a); let sz: i64 = var_num(a);
-    let nch: i64 = (sx + 15) / 16;
-    for (let mut r: i64 = var_num(a); r > 0; r -= 1) {
-        let ci: i64 = var_num(a);
-        let len: i64 = var_num(a);
-        let end: i64 = g_vi + len;
-        let x0: i64 = (ci % nch) * 16; let z0: i64 = (ci / nch) * 16;
-        let w: i64 = min_i64(16, sx - x0); let d: i64 = min_i64(16, sz - z0);
-        let mut i: i64 = 0;
-        while (g_vi < end) {
-            i += var_num(a);
+    g_vr = var_num(a);
+    g_ve = 0;
+}
+// true when there is nothing (more) to turn
+fn turn_step() -> bool {
+    if (g_vr <= 0) { return true; }
+    let a: u8[] = g_sv[..];
+    let nch: i64 = (g_wx + 15) / 16;
+    for (let mut n: i64 = 0; n < 2500; n += 1) {
+        if (g_ve == 0) { g_vc = var_num(a); let len: i64 = var_num(a); g_ve = g_vi + len; g_vk = 0; }
+        if (g_vi < g_ve) {
+            g_vk += var_num(a);
             let id: i64 = var_num(a);
-            let n: i64 = var_num(a);
+            let run: i64 = var_num(a);
             if (id == B_DOOR || id == B_SHUTTER || id == B_LADDER || id == B_STAIRS) {
-                for (let mut k: i64 = i; k < i + n; k += 1) {
-                    let y: i64 = k / (w * d); let x: i64 = x0 + (k % (w * d)) / d; let z: i64 = z0 + k % d;
+                let x0: i64 = (g_vc % nch) * 16; let z0: i64 = (g_vc / nch) * 16;
+                let d: i64 = min_i64(16, g_wz - z0); let wd: i64 = min_i64(16, g_wx - x0) * d;
+                for (let mut k: i64 = g_vk; k < g_vk + run; k += 1) {
+                    let y: i64 = k / wd; let x: i64 = x0 + (k % wd) / d; let z: i64 = z0 + k % d;
                     vox_set(x, y, z, facing_id(id, guess_side(id, x, y, z)));
                 }
+                n += run * 8;
             }
-            i += n;
+            g_vk += run;
         }
+        if (g_vi >= g_ve) { g_ve = 0; g_vr -= 1; if (g_vr <= 0) { return true; } }
     }
+    return false;
 }
 // the doors that stood open in such a world were air and a list: they come back as open leaves
 fn open_old(x: i64, y: i64, z: i64) { if (vox_get(x, y, z) == B_AIR) { vox_set(x, y, z, B_DOOR_O + 2 * guess_side(B_DOOR, x, y, z)); } }

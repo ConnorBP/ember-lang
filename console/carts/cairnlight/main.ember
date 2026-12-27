@@ -289,7 +289,7 @@ fn tick() {
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
-            if (vox_relight() != 0 && gl_ready()) {
+            if (turn_step() && vox_relight() != 0 && gl_ready()) {
                 g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
                 g_mode = M_TITLE;
                 g_mt = 0;
