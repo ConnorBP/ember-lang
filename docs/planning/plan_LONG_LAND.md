@@ -278,7 +278,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 
 - **Wave 1 (4):** hut with a cache; ring of standing stones, bronze in its middle; star crater with sky-iron; watch post with a far view.
 - **Wave 4 (12):** stub of old track with a cart that still rolls; broken bridge without a road; sunken boat; charcoal stack; shadow tower (at the hour on its stone the tip of its shadow lies on the cache); well into a cave; sluice with a dry lake; frozen ship; salt pan; keeper's grave with a page; Mossback's nest; an arch, and nothing but an arch.
-- **Waves 5 and 6 (8):** old belt works; bell frame without its bell; bee tree; lightning tree; kite mast; orchard; a kiln still warm; a camp of two Wicks who got lost.
+- **Wave 6 (8, land number 3):** old belt works; bell frame without its bell; bee tree; lightning tree; kite mast; orchard; a kiln still warm; a camp of two Wicks who got lost.
 
 ### 4.8 The Wicks, loads and orders (waves 2 and 3)
 
@@ -349,7 +349,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 
 ### 5.7 Glass and ice one sees through (wave 3)
 
-- **First the light:** a new block flag "clear": sky light, lamps and the sun go through glass and ice. Today glass keeps the day out like a wall. Costs the chip nothing.
+- **First the light:** shape number 33, "clear": sky light, lamps and the sun go through glass and ice. Today glass keeps the day out like a wall. Costs the chip nothing.
 - **Then the look**, trial commit `7edc59ca`, form f: the first walk stops at the pane as at a cube; a second pass (`clear_glsl`), drawn only while a clear block is in view, bends the ray by Snell's law (glass 1.5, ice 1.31), goes through cell by cell, is thrown back where it cannot get out, and is bent back when it leaves. It hands over the *place* of the hit, because behind a bend it does not follow from the look.
   It asks the group of 4 x 4 columns first (0.7 ms cheaper). A cooler step of the hue, 0.85 of the light a pane, the sky's brightness at low angles.
 - **The price** [H, waited]: 0 without glass in view; a window + 0.3 to 1.5 ms; ice + 2 to 3; a wall of glass that fills the picture about 21 ms. **What keeps the wall in bounds:** the look behind glass ends at 48 blocks in haze, and the sky's colour is worked out once and shared (0.5 to 0.9 ms). A greenhouse seen from outside is the view to show before landing.
@@ -357,7 +357,8 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 
 ### 5.8 Living light (wave 2) and weather (wave 5)
 
-- **`Block.flags` grows from 16 to 32 bits.** 65,536: only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust). 131,072: clear (5.7). 262,144: the top picture slides by the clock, toward side q (bits 19 and 20). The look table gets one row for them.
+- **No new flag bits.** The flags of `vox_block` are full, but their shape number (times 256) has 43 values that mean a plain cube today. Some of them get a meaning: **32** only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust); **33** clear (5.7);
+  **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows. Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
 - **Up to 8 lamps in the pixel:** place, reach, strength. The cart chooses them by strength over distance, with a bonus for those in use, so none flickers; one that drops out fades for 8 ticks. A branch on their number, so a picture without lamps pays nothing.
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
 - **Weather:** mist thickens the haze first and turns its hue only from the third of seven steps (else brown earth goes olive); the shadows of drifting clouds; light in the air (2.5), its strength by "how little sky does the eye's cell see" and by the first and last hour.
@@ -489,10 +490,10 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 5 | `ll-belts` | belts, spouts | `long_belts` | 7 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
-| 5 | `ll-voices` | sounds, tunes and creatures of each land, four small places | `audio`, `creatures`, `long_voices` | 7 |
+| 5 | `ll-voices` | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices` | 7 |
 | 6 | `ll-great` | the long nights, stage 4, the feast, the gifts | `long_fires`, `long_folk`, `cairns` | 7 |
 | 6 | `ll-glide` | sled, kite | `long_glide` | 6 |
-| 6 | `ll-string` | the page of fires, falling stars, birds, jets, four small places | `long_map`, `menu` | 6 |
+| 6 | `ll-string` | the page of fires, falling stars, birds, jets, eight small places (rule 3) | `long_map`, `long_land`, `menu` | 7 |
 | 6 | `ll-mirror` | a mirror in calm water and ice; the coarse field, if one sees it | the picture | 7 |
 
 What each builder has to know is in the brief of the package; the data is in sections 3 to 5.
@@ -504,6 +505,7 @@ What each builder has to know is in the brief of the package; the data is in sec
 4. `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack` refuse there. The regions save themselves; the game's block holds the rest.
 5. A shader counts from the window's corner, which jumps 16 blocks: spots and waves must use the true place, or the whole land twinkles every 16 steps.
 6. `vox_ready()` is 0 while `@wake` still runs: wait for 64 before the player may move.
+7. A cart may go from `vox_new` to `vox_endless` and back while it runs (tried [PC]; the guide says "`@entry` only", which is wrong). What the player built comes back only when a host keeps the regions: a test in node must attach a store, as `region_store_test.cjs` does.
 
 ---
 
@@ -517,3 +519,18 @@ What each builder has to know is in the brief of the package; the data is in sec
 6. Far land in rings: https://hhoppe.com/geomclipmap.pdf ; structures that start in one chunk and reach into others: https://docs.neoforged.net/docs/worldgen/chunkgeneration ; endless worlds in layers that ask only the coarser ones: https://runevision.github.io/LayerProcGen/
 7. Light: gathering in the picture and its faults: http://behindthepixels.io/assets/files/TemporalAA.pdf ; a box of lit air, 1.1 ms on a console: https://www.advances.realtimerendering.com/s2014/wronski/bwronski_volumetric_fog_siggraph2014.pdf ; repairing flooded light: https://raw.githubusercontent.com/PaperMC/Starlight/fabric/TECHNICAL_DETAILS.md ; the hour as a separate channel: https://0fps.net/2018/02/21/voxel-lighting/ ; total reflection: https://en.wikipedia.org/wiki/Total_internal_reflection
 8. Villages by roads, water, slope: https://perso.liris.cnrs.fr/egalin/Articles/2012-villages.pdf ; what judges of generated settlements praise: https://ar5iv.labs.arxiv.org/html/2108.02955 ; difference that is felt: https://galaxykate0.tumblr.com/post/139774965871/so-you-want-to-build-a-generator ; caves from flat noise: https://voxel-tools.readthedocs.io/en/latest/procedural_generation/
+
+---
+
+## 9. Questions only the owner can answer
+
+Each has a default that is used until he does.
+
+| | Question | Default |
+|---|---|---|
+| 1 | Which world does a new player see first in the title? | THE LONG LAND; whoever has a save stays where he was |
+| 2 | May a keg break a house of boards? | yes: bricks, slate brick and clinker hold, boards and plaster do not |
+| 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed; windows, ice and greenhouses from a few steps away stay at 60 |
+| 4 | Really no jump from fire to fire? | none; you wake at the last fire you lit, boats and carts come when a bell calls |
+| 5 | The names: Wick, Emberwood, Kettles, Pale Sands, Cinderlands, march. | as here, after the usual check against other games and trade marks |
+| 6 | Arm's offline compiler shows the registers of a shader at the desk (a free download with its own licence). | not used; the handheld decides |
