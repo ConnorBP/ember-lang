@@ -8703,7 +8703,11 @@ fn gl_sky_setup() {
 
 // how far you see by the setting VIEW DISTANCE: the shaders 64, 128 or 160 blocks (the CPU renderer always 20, hud.ember view_dist). Distance costs the chip next to nothing (0.2 ms
 // from 80 to 176 blocks on the handheld): the walk steps over empty land by groups of columns
-fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 64.0f : (v == 1 ? 128.0f : 160.0f); }
+// (an endless world, g_world 3, sees 160, 320 or 480 blocks, 480 by default; the islands 64, 128, 160)
+fn gl_reach_of(v: i64) -> f32 {
+    if (g_world == 3) { return v == 0 ? 160.0f : (v == 1 ? 320.0f : 480.0f); }
+    return v == 0 ? 64.0f : (v == 1 ? 128.0f : 160.0f);
+}
 
 // how far you see this tick: shorter under water
 fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
@@ -8733,8 +8737,11 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
         gl_wsun = vec3(gl_sun.x * 0.75f, dn, gl_sun.z * 0.75f);
         gl_rays = g_set_light != 0 ? 0.0f : gl_day * clamp(gl_sun.y * 3.0f, 0.0f, 1.0f);   // (PLAIN has no beams and no net of light on the bed)
     }
-    let mc: i64 = mark_cell();
-    if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    // (the Long Land, g_world 3: places there are wide, so `ll-game` sets gl_mx, gl_my, gl_mz itself, as the TRUE place; the shaders compare h.x + vox_home(0) with it)
+    if (g_world != 3) {
+        let mc: i64 = mark_cell();
+        if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    }
     gl_crack = crack_stage();
     gl_light = g_set_light;
     // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)
@@ -8907,7 +8914,7 @@ fn gl_tone_fill() {
 }
 
 // a plant standing free: drawn as a cross of two flat planes (flag BF_CROSS), no shadow, no corner shade
-fn gl_plant(id: i64) -> bool { return id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
+fn gl_plant(id: i64) -> bool { return id == B_POT || id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
 // 1 where a block is in the way of light and air, 0 where it is not (water, air and the plants are not)
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
@@ -8940,26 +8947,39 @@ fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
     if (id == B_TURF) { return C_LICHEN; }
     if (id == B_LOAM || id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
-    if (id == B_LEAF) { return C_MOSS; }
-    return C_FOG;
+    if (id == B_LEAF || id == B_RLEAF) { return C_MOSS; }
+    if (id == B_CLINKER) { return C_SLATE; }
+    if (id == B_CRUST) { return C_FROST; }
+    if (id == B_ROAD || id == B_PLASTER) { return C_SAND; }
+    if (id == B_SLAG) { return C_AMBER; }
+    return C_FOG;   // (ash and the rest)
 }
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
     let eye: vec3 = vox_pos();
     let d: vec3 = vox_ray(x, y);
+    // an endless world counts its places from home, which jumps 16 blocks: what is hashed or drawn by place takes the true place (0 in the islands)
+    let hx: i64 = vox_home(0);
+    let hz: i64 = vox_home(1);
+    // the waves and the foam run on the true place too, taken modulo 1024: every frequency below is a whole number of turns in 256 blocks, so the sines do not jump when home does,
+    // and the foam's noise (whole numbers of cells in 1,024 blocks) keeps its lattice
+    let ox: f32 = (hx & 1023) as f32;
+    let oz: f32 = (hz & 1023) as f32;
     // the whole reach in every direction: the cairns and the peaks are the goals, and a cut for steep rays took the tops of the tall ones away
     let h: Hit = vox_see(x, y, gl_reach);   // the engine walks the ray in a pass of its own, before these colours (measured on the handheld: a third less time on the chip)
     // the sky's colour and brightness, once a pixel: for the sky in the look's own direction, for the land at the horizon (what far land turns into, what flat water mirrors)
     let sd: vec3 = h.id == 0 ? vec3(d.x, max(d.y, 0.0), d.z) : normalize(vec3(d.x, 0.14, d.z));
     let sq: f32 = h.far < 14.0 ? 8.0 : (h.far < 28.0 ? 4.0 : 1.0);   // every hue that comes in by degrees does it in spots that lie still on the land: a quarter of a block near, a block far away
-    let spot: f32 = gl_spot(floor(h.at.x * sq) as i64, floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64);
+    let spot: f32 = gl_spot(floor(h.at.x * sq) as i64 + hx * (sq as i64), floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64 + hz * (sq as i64));
     let fc: i64 = sky_hue(sd, h.id == 0 ? 0.0 : spot - 0.5);   // the sky itself: clean bands, never dithered; in the haze over the land the bands meet block by block
     let fb: f32 = sky_lvl(sd);
     if (h.id == 0) { return sky_px(d, fc, fb); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
-    let skin: i64 = vox_skin(h, 1.2);       // the block's own picture, at every distance
+    let mut hs: Hit = h;
+    if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
+    let skin: i64 = vox_skin(hs, 1.2);       // the block's own picture, at every distance
     let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
@@ -8989,7 +9009,7 @@ fn land(x: f32, y: f32) -> i64 {
         let amb: f32 = sk * (0.29 + 0.27 * gl_day - 0.07 * gl_sunk) * face * ao;
         let mut lamp: f32 = 0.0;
         if (lp > 0.0) {
-            let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
+            let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (((h.x + hx) * 3 + (h.z + hz) * 5) & 1023) as f32 * 1.7) + 0.02 * sin(t * 13.1 + ((h.y * 7 + h.x + hx) & 1023) as f32);
             lamp = (lp * lp * 0.45 + lp * 0.55 * lp * lp) * 0.95 * flick * (0.78 + 0.22 * ao);
         }
         // the lantern you carry
@@ -9006,7 +9026,7 @@ fn land(x: f32, y: f32) -> i64 {
         // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
         b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
         // the light of all together rises gently above six tenths (it never stops at a flat top: in the noon sun the corners and the texels still show)
-        b = b * vox_skin_light(skin) * (0.92 + 0.08 * gl_spot(h.x, h.y, h.z));   // no two blocks quite alike
+        b = b * vox_skin_light(skin) * (0.92 + 0.08 * gl_spot(h.x + hx, h.y, h.z + hz));   // no two blocks quite alike
         if (b > 0.6) { b = 1.25 - 0.4225 / (b + 0.05); }
         if (!wet) {
             // from here on the hue moves and the brightness stays: b is how light it is (0 to 255) until the end
@@ -9023,8 +9043,8 @@ fn land(x: f32, y: f32) -> i64 {
         if (wet) {
             if (side == 0) {
                 // the water seen from above: foam at the shore, depth decides the colour, waves with glints on their crests
-                let ax: f32 = h.at.x;
-                let az: f32 = h.at.z;
+                let ax: f32 = h.at.x + ox;
+                let az: f32 = h.at.z + oz;
                 let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: every thresholded detail fades to flat with distance, so a walk does not make it blink
                 // the light on the water: the sky's, the lamps'
                 let bw: f32 = 0.26 + 0.08 * gl_day + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5;
@@ -9036,14 +9056,14 @@ fn land(x: f32, y: f32) -> i64 {
                 let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
                 let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
                 let mut e: f32 = 9.0;
-                if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
-                if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
-                if (e > 0.5 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
+                if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                if (e > 0.5 && h.land == 0 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
                     // its width breathes slowly; a soft noise cuts it into two flat steps
-                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9 + az * 0.7);
-                    let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.4 - t * 0.3), near);
+                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9081 + az * 0.7118);
+                    let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.5 - t * 0.3), near);
                     foam = (1.0 - e / 0.6) * 1.3 - cut * 0.75 + breath;
                 }
                 if (foam > 0.24) {
@@ -9051,7 +9071,7 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
                     // two waves that bend each other and drift the same way: crests up, troughs down
-                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + 1.9 * sin(az * 1.1 + ax * 0.45 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + 1.7 * sin(ax * 0.9 - az * 0.5 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3071 - t * 1.7 + 1.9 * sin(az * 1.1045 + ax * 0.4418 - t * 0.6)) * sin(az * 2.8962 - t * 1.3 + 1.7 * sin(ax * 0.9081 - az * 0.4909 - t * 0.5));
                     let crest: f32 = ripple * near;
                     // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
                     let dy: f32 = 0.0 - d.y;
@@ -9060,7 +9080,7 @@ fn land(x: f32, y: f32) -> i64 {
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
                     // PLAIN reads nothing more: the half cell next to land is the shallow step, the rest deep
                     let mut fl: i64 = 320;
-                    if (plain) { if (e < 0.5) { fl = 64; } } else { fl = water_floor(h.at, h.y, sx, sz); }
+                    if (plain) { if (e < 0.5) { fl = 64; } } else if (h.land == 0) { fl = water_floor(h.at, h.y, sx, sz); }
                     let m: i64 = fl / 64;
                     // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
                     col = C_TIDE;
@@ -9070,10 +9090,10 @@ fn land(x: f32, y: f32) -> i64 {
                         let gx: f32 = ax + sx * (m as f32 - 0.5) + crest * 0.1;
                         let gz: f32 = az + sz * (m as f32 - 0.5) + crest * 0.08;
                         // close by the ground shows through in patches that lie still on it (a pattern of the screen would run along the shore as dashes, small far ones would be specks)
-                        if (m <= 1 && h.far < 9.0 && gl_noise(gx * 1.7, gz * 1.7) > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
+                        if (m <= 1 && h.far < 9.0 && gl_noise(gx * 1.75, gz * 1.75) > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
                         // and light dances on it, by day only
                         if (gl_day > 0.5 && sk > 0.5) {
-                            let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
+                            let ln: f32 = abs(sin(gx * 2.1108 + t * 0.9 + sin(gz * 1.6935 - t * 0.5))) + abs(sin(gz * 2.3071 - t * 0.7 + sin(gx * 1.3008 + t * 0.4)));
                             if (ln < 0.5 * near) { b = b * 1.2; }
                         }
                     }
@@ -9099,9 +9119,9 @@ fn land(x: f32, y: f32) -> i64 {
                 }
             } else {
                 // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
-                let ax: f32 = h.at.x;
-                let az: f32 = h.at.z;
-                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                let ax: f32 = h.at.x + ox;
+                let az: f32 = h.at.z + oz;
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3071 + t * 1.7 + sin(az * 1.1045 + t * 0.6)) * sin(az * 2.8962 - t * 1.3 + sin(ax * 0.9081 - t * 0.5));
                 col = ripple > 0.62 ? C_MIST : C_TIDE;
                 b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
                 let nx: f32 = ripple * 0.05;
@@ -9117,7 +9137,7 @@ fn land(x: f32, y: f32) -> i64 {
         if (wet) { b = b * (gl_tone[2048 + col] as i64) as f32; }
     }
     // the block you point at: an outline, and the cracks as you dig
-    if (h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
+    if (h.x + hx == gl_mx && h.y == gl_my && h.z + hz == gl_mz) {
         if (cross) {
             // a plant is aimed at by the middle of its cell (0.2 to 0.8 across): the outline is the thin box round it, drawn where the planes cut its sides
             if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return deep(C_OUTLINE, 100, dep); }
@@ -9147,8 +9167,8 @@ fn land(x: f32, y: f32) -> i64 {
 // ---- under water ----
 // the light the waves throw down: 1 in the bright lines of the net, 0 between them (x, z: where the beam came through the surface)
 fn sea_net(x: f32, z: f32, t: f32) -> f32 {
-    let a: f32 = x * 1.7 + 1.3 * sin(z * 1.1 + t * 0.7);
-    let b: f32 = z * 1.9 + 1.3 * sin(x * 1.3 - t * 0.6);
+    let a: f32 = x * 1.6935 + 1.3 * sin(z * 1.1045 + t * 0.7);
+    let b: f32 = z * 1.8899 + 1.3 * sin(x * 1.3008 - t * 0.6);
     return 1.0 - 0.5 * (abs(sin(a + t * 0.5)) + abs(sin(b - t * 0.4)));
 }
 // the whole picture while the eye is under water: one pass, a program of its own. The walk's result is read at a place a pixel or two beside this one (the water bends the look),
@@ -9164,6 +9184,12 @@ fn sea(x: f32, y: f32) -> i64 {
     let by: f32 = clamp(floor(y + amp * 0.7 * sin(x * 0.085 + t * 1.2) + 0.5), 0.0, 143.0);
     let eye: vec3 = vox_pos();
     let d: vec3 = vox_ray(bx, by);
+    // an endless world counts its places from home, which jumps 16 blocks: the waves, the net of light and the spots take the true place (0 in the islands); every
+    // frequency is a whole number of turns in 256 blocks, so nothing jumps when home does
+    let hx: i64 = vox_home(0);
+    let hz: i64 = vox_home(1);
+    let ox: f32 = (hx & 1023) as f32;
+    let oz: f32 = (hz & 1023) as f32;
     let h: Hit = vox_see(bx, by, gl_reach);
     let dth: f32 = dither(x, y);
     let up: f32 = max(gl_surf - eye.y, 0.2);
@@ -9188,7 +9214,7 @@ fn sea(x: f32, y: f32) -> i64 {
         let lp: f32 = lt.y;
         let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
         // the net of light on what the sun reaches, softer with depth and distance
-        let net: f32 = sea_net(h.at.x + gl_shx * below, h.at.z + gl_shz * below, t);
+        let net: f32 = sea_net(h.at.x + ox + gl_shx * below, h.at.z + oz + gl_shz * below, t);
         let nk: f32 = gl_rays * clamp(1.0 - h.far * 0.07, 0.0, 1.0);
         let sun: f32 = facing * seen * gl_beams * (1.0 + nk * (smoothstep(0.35, 0.85, net) * 1.3 - 0.35));
         let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day);
@@ -9198,9 +9224,9 @@ fn sea(x: f32, y: f32) -> i64 {
         l = b * (gl_tone[2048 + c] as i64) as f32;
     } else if (tl < gl_reach * 1.6) {
         // the surface from below: straight up the sky shines through (a round window), farther out it mirrors the dark water; slow swells bend the rim, nothing is cut into tiles
-        let px: f32 = eye.x + d.x * tl;
-        let pz: f32 = eye.z + d.z * tl;
-        let w: f32 = sin(px * 0.9 + t * 0.9 + 1.2 * sin(pz * 0.7 - t * 0.4)) + sin(pz * 1.1 - t * 0.7 + 1.1 * sin(px * 0.6 + t * 0.5));
+        let px: f32 = eye.x + ox + d.x * tl;
+        let pz: f32 = eye.z + oz + d.z * tl;
+        let w: f32 = sin(px * 0.9081 + t * 0.9 + 1.2 * sin(pz * 0.7118 - t * 0.4)) + sin(pz * 1.1045 - t * 0.7 + 1.1 * sin(px * 0.5890 + t * 0.5));
         let fade: f32 = clamp(1.1 - tl * 0.08, 0.0, 1.0);
         let s: f32 = smoothstep(0.42, 0.80, d.y + 0.06 * w * fade);
         // the sun through the window: a bright spot that the swell pulls about
@@ -9218,8 +9244,8 @@ fn sea(x: f32, y: f32) -> i64 {
         let vx: f32 = d.x - gl_shx * d.y;
         let vz: f32 = d.z - gl_shz * d.y;
         let im: f32 = 1.0 / sqrt(vx * vx + vz * vz + 0.0001);
-        let ux: f32 = eye.x + gl_shx * up;
-        let uz: f32 = eye.z + gl_shz * up;
+        let ux: f32 = eye.x + ox + gl_shx * up;
+        let uz: f32 = eye.z + oz + gl_shz * up;
         let mut rr: f32 = 2.2;
         for (let mut i: i64 = 0; i < 3; i += 1) {
             let s: f32 = rr * im;
@@ -9228,7 +9254,7 @@ fn sea(x: f32, y: f32) -> i64 {
                 let px: f32 = ux + vx * s;
                 let pz: f32 = uz + vz * s;
                 q.at = eye + d * s;
-                let g: f32 = sin(px * 1.5 + t * 0.35 + 1.4 * sin(pz * 0.45 + t * 0.1)) + sin(pz * 1.7 - t * 0.28);
+                let g: f32 = sin(px * 1.4972 + t * 0.35 + 1.4 * sin(pz * 0.4418 + t * 0.1)) + sin(pz * 1.6935 - t * 0.28);
                 ray = ray + w * smoothstep(0.6, 1.9, g) * vox_sunlit(q) * clamp(1.05 - 0.10 * (gl_surf - q.at.y), 0.2, 1.0);
             }
             rr = rr * 1.75;
@@ -9243,10 +9269,10 @@ fn sea(x: f32, y: f32) -> i64 {
     l = mix(l, deepb * 137.0, f) + ray * 26.0;
     let sq: f32 = h.far < 6.0 ? 8.0 : 4.0;
     // (a texel or a quarter of a block at a time, by a hash of its place: the spots lie still on the bed)
-    if (h.id != 0) { c = gl_tone[1920 + clamp(floor(f * 7.0 + gl_spot(floor(h.at.x * sq) as i64, floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64)), 0.0, 7.0) as i64 * 16 + c] as i64; }
+    if (h.id != 0) { c = gl_tone[1920 + clamp(floor(f * 7.0 + gl_spot(floor(h.at.x * sq) as i64 + hx * (sq as i64), floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64 + hz * (sq as i64))), 0.0, 7.0) as i64 * 16 + c] as i64; }
     if (l > (gl_tone[2048 + c] as i64) as f32) { c = l > 172.0 ? C_FROST : C_MIST; }
     let mut bb: f32 = l * 100.0 / (gl_tone[2048 + c] as i64) as f32;
-    if (h.id != 0 && h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
+    if (h.id != 0 && h.x + hx == gl_mx && h.y == gl_my && h.z + hz == gl_mz) {
         if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
