@@ -553,7 +553,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear(); see_box_ = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; see_key_valid_ = false;
+  by_hash_.clear(); see_box_ = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; for (int k = 0; k < 3; ++k) aimc_prog_[k] = aimed_prog_[k] = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -570,6 +570,7 @@ void ShaderGl::free_all() {
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned& t : sun_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   if (blank_sun_) { g_.DeleteTextures(1, &blank_sun_); blank_sun_ = 0; }
+  for (AimT& h : aimc_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = AimT(); }
   aim_have_ = false;
   see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
@@ -773,10 +774,33 @@ void ShaderGl::pace_poll() {
 }
 
 // vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
-bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
-  if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
-  int& sp = c.see_far ? see_prog_f_ : (c.see_endless ? see_prog_e_ : see_prog_);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
-  if (sp < 0) { sp = add_program(c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
+// A trial: the coarse start of the walk, 20 x 18 pixels of R32UI, three in turn as the walk's own targets
+bool ShaderGl::aim_pass(const CallDesc& c, int kind, std::string& err) {
+  if (aimc_prog_[kind] < 0) { aimc_prog_[kind] = add_program(0xA1A1A1A1A1A1A0ull + unsigned(kind), aim_text_(kind), {}, {}, err, {}); if (aimc_prog_[kind] < 0) return false; }
+  aimc_at_ = (aimc_at_ + 1) % 3; AimT& h = aimc_[aimc_at_];
+  if (!h.tex) {
+    g_.GenTextures(1, &h.tex); bind(7, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.tex_image(TEXTURE_2D, 0, 0x8236, 20, 18, 0, kRedInteger, 0x1405, nullptr);
+    g_.GenFramebuffers(1, &h.fbo); g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for the coarse start"; return false; }
+  }
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  bind(7, 0);
+  set_call_state(progs_[size_t(aimc_prog_[kind])], d);
+  g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, 20, 18);
+  const unsigned none[4] = {0, 0, 0, 0};
+  if (g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+  return true;
+}
+
+bool ShaderGl::see_pass(const CallDesc& c0, std::string& err) {
+  if (!see_ok_ || !c0.see || !*c0.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
+  CallDesc c = c0; const int kind = c.see_far ? 2 : c.see_endless ? 1 : 0; const bool aimed = aim_text_ && aimed_text_ && c.vcam;
+  if (aimed) { c.see = aimed_text_(kind); if (!*c.see) { err = "the walk with a coarse start has no text"; return false; } }
+  int& sp = aimed ? aimed_prog_[kind] : c.see_far ? see_prog_f_ : (c.see_endless ? see_prog_e_ : see_prog_);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
+  if (sp < 0) { sp = add_program(aimed ? 0xA1A1A1A1A1A1B0ull + unsigned(kind) : c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
   const int see_prog = sp;
   SeeKey k;
   k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog * 4 + (c.see_boxes && *c.see_boxes ? 1 + c.see_alone : 0); k.reach = c.see_reach; k.gen = see_gen_;
@@ -791,16 +815,17 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   see_key_valid_ = true;
   ++see_draws_;
   const bool boxes = c.see_boxes && *c.see_boxes;
+  if (aimed && (!boxes || !c.see_alone) && !aim_pass(c, kind, err)) return false;
   if (!boxes || !c.see_alone)
-    if (!see_draw(see_prog, c, err)) return false;
+    if (!see_draw(see_prog, c, aimed, err)) return false;
   if (boxes) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target (or alone, with the eye in the cell of one)
     if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
-    if (!see_draw(see_box_, c, err)) return false;
+    if (!see_draw(see_box_, c, false, err)) return false;
   }
   return true;
 }
 // one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
-bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
+bool ShaderGl::see_draw(int prog, const CallDesc& c, bool aimed, std::string& err) {
   const unsigned first = hit_[hit_at_].tex;
   hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
   if (!h.tex) {
@@ -811,10 +836,11 @@ bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
   const Prog& pr = progs_[size_t(prog)];
-  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0; if (aimed) d.aim = nullptr;
   bind(5, 0);
   set_call_state(pr, d);
   if (pr.u_hit >= 0) { bind(5, first); g_.Uniform1i(pr.u_hit, 5); }
+  if (aimed && pr.u_aim >= 0) { bind(7, aimc_[aimc_at_].tex); g_.Uniform1i(pr.u_aim, 7); }
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
   g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};

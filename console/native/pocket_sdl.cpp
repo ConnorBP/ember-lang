@@ -676,7 +676,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
             }
             { const char* fn = std::getenv("EMBER_FAR_NEAR"); if (fn && fn[0]) ec_far_set(0, std::atoi(fn)); }   // the near view of a world with a far map, in blocks (measuring)
-            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0); }   // the processor's aim table: off unless measured better
+            // The coarse start of vox_see's walk: by default the chip's own pass of 20 x 18 pixels (one table, never two). EMBER_VOX_AIM=0 turns it off, =1 asks for the processor's table instead
+            // (the web page's way) and leaves the chip's pass out.
+            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0);
+              if (!(aim && (aim[0] == '0' || aim[0] == '1'))) glp.sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed); else glp.sg.set_chip_aim(nullptr, nullptr); }
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
             if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())

@@ -1561,6 +1561,8 @@ EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); 
 EC_API const char* ec_see_glsl_boxes(int kind) { static const std::string t = see_boxes_glsl(); return kind == 0 ? t.c_str() : ""; }
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
+EC_API const char* ec_aim_glsl(int kind) { static const std::string t[3] = {aim_glsl(0), aim_glsl(1), aim_glsl(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
+EC_API const char* ec_see_glsl_aimed(int kind) { static const std::string t[3] = {see_glsl_aimed(0), see_glsl_aimed(1), see_glsl_aimed(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";

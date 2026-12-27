@@ -1256,8 +1256,9 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
                         {"inside the ground", "vox_cam(16 * 256, 1 * 256, 3 * 256);"}, {"high above", "vox_cam(16 * 256, 20 * 256, 3 * 256);"},
                         {"beside a pillar", "vox_cam(12 * 256, 6 * 256, 12 * 256);"}};
   auto with_cam = [&](const std::string& base, const char* cam) { return repl(base, "vox_cam(16 * 256, 7 * 256, 3 * 256);", cam); };
-  for (int aim = 0; aim <= 1; ++aim) {
-    ec_vox_aim(aim);
+  for (int aim = 0; aim <= 2; ++aim) {   // 0 the walk from the eye, 1 the processor's aim table, 2 the chip's own coarse start (a pass of 20 x 18)
+    ec_vox_aim(aim == 1);
+    if (aim == 2) sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed);
     for (const Pose& p : poses) {
       const std::string a = with_cam(see_src, p.cam), w = with_cam(src, p.cam);
       const std::vector<uint8_t> G = picture(sg, 1, a, 3, err), C = picture(sg, 0, a, 3, err), Wg = picture(sg, 1, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err), Wc = picture(sg, 0, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err);
@@ -1270,6 +1271,7 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
     }
   }
   ec_vox_aim(0);
+  sg.set_chip_aim(nullptr, nullptr);
   // two calls in a frame draw the pass twice: the picture stays
   {
     const std::string two = repl(see_src, "shade(land);", "shade(land); shade(land);");
@@ -1645,6 +1647,21 @@ bool chip_matches(const std::vector<uint8_t>& chip, const std::vector<uint8_t>& 
 bool pic_matches(const EPic& g, const EPic& c, Diff* out = nullptr, int* lbig = nullptr) { const bool a = chip_matches(g.idx, c.idx, out); const bool b = lvl_matches(g, c, lbig); return a && b; }
 
 
+// the control of the chip's coarse start: the walk starts 1.5 blocks too far (every ray that the table frees starts inside what it is meant to find)
+const char* aimed_too_far(int kind) {
+  static std::string t[3];
+  if (t[kind].empty()) {
+    t[kind] = ec_see_glsl_aimed(kind);
+    const std::string a = "e_vt0 = s * 0.999 * sqrt(1.0 + a.x * a.x + a.y * a.y)";
+    const size_t i = t[kind].find(a);
+    if (i != std::string::npos) t[kind].replace(i, a.size(), "e_vt0 = (s + 1.5) * 0.999 * sqrt(1.0 + a.x * a.x + a.y * a.y)");
+    else { std::fprintf(stderr, "coarse start control: the start line was not found\n"); std::exit(2); }
+  }
+  return t[kind].c_str();
+}
+// the walk text of the coarse start must exist for all three worlds (an empty text means a piece was not found and the host falls back to the plain walk)
+bool aim_texts_exist() { for (int k = 0; k < 3; ++k) if (!*ec_aim_glsl(k) || !*ec_see_glsl_aimed(k)) return false; return true; }
+
 // The far map (console/tests/shaders_vox/far_view.ember): the chip draws the processor's picture near and far from home, in every direction over the map's own seam
 void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
   std::string err, base;
@@ -1686,6 +1703,37 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
   std::printf("FAR_GPU %d pictures, %d differ from the processor (fewest far pixels in a picture: %d)\n", n, bad, farpx_min);
   ok(n > 0 && bad == 0, "far chip: the chip draws the processor's picture with the far map near and far from home, in 8 directions each, over the map's own seam");
   ok(farpx_min > 200, "far chip: every one of those pictures has far pixels (the far map is what is drawn)");
+  // the chip's coarse start (a pass of 20 x 18 that frees the first blocks of every square of rays): 40 views with it equal the walk from the eye (<= 0.5% of the pixels, none inside a
+  // face) and the processor's picture; the start 1.5 blocks too far must be seen to be wrong
+  ok(aim_texts_exist(), "coarse start: the pass and the walk that starts there have a text for a bounded, an endless and a far world");
+  {
+    int views = 0, bad = 0, worst = 0; long aimed_draws = 0;
+    std::vector<std::string> carts;
+    for (const auto& d : P)
+      for (int64_t yaw = 0; yaw < 4096; yaw += 512) carts.push_back(cart_for(d[0], d[1], d[2], d[3], yaw, -60, 0));
+    std::vector<EPic> plain;
+    for (int i = 0; i < 40; ++i) plain.push_back(epicture(sg, 1, carts[size_t(i)], 1 << 30, err));
+    sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed);
+    for (int i = 0; i < 40; ++i) {
+      const EPic a = epicture(sg, 1, carts[size_t(i)], 1 << 30, err);
+      Diff df; const bool m = a.good && plain[size_t(i)].good && chip_matches(a.idx, plain[size_t(i)].idx, &df);
+      ++views; if (!m) { ++bad; std::printf("  coarse start view %d: %d px differ from the walk from the eye (%d inside a face)\n", i, df.total, df.interior); }
+      worst = std::max(worst, df.total); aimed_draws = sg.see_draws();
+    }
+    std::printf("AIM_CHIP %d views with the coarse start, %d differ from the walk from the eye, most differing pixels %d of 23040\n", views, bad, worst);
+    ok(views == 40 && bad == 0, "coarse start: 40 views of the far world are the walk from the eye's (<= 0.5%, none inside a face)");
+    // control: the start 1.5 blocks too far
+    sg.set_chip_aim(&ec_aim_glsl, &aimed_too_far);
+    int caught = 0;
+    for (int i = 0; i < 40; i += 3) {
+      const EPic a = epicture(sg, 1, carts[size_t(i)], 1 << 30, err);
+      if (a.good && plain[size_t(i)].good && !chip_matches(a.idx, plain[size_t(i)].idx)) ++caught;
+    }
+    sg.set_chip_aim(nullptr, nullptr);
+    std::printf("AIM_CHIP_CONTROL start 1.5 blocks too far caught in %d of 14 views\n", caught);
+    ok(caught >= 3, "coarse start control: a start 1.5 blocks too far is seen to be wrong (" + std::to_string(caught) + " of 14 views)");
+    (void)aimed_draws;
+  }
   // controls: the map read one cell off, and the wrap left out (the chip's text edited; the processor's picture is the true one)
   const std::pair<std::string, std::string> edits[2] = {
     {"texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg", "texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0).rg"},

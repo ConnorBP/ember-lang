@@ -108,6 +108,7 @@ class ShaderGl {
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
+  void set_chip_aim(const char* (*aim)(int), const char* (*aimed)(int)) { aim_text_ = aim; aimed_text_ = aimed; see_key_valid_ = false; }   // ec_aim_glsl, ec_see_glsl_aimed (null: off)
   long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
   void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
   void set_see_clear(bool on) { see_clear_ = on; }   // measuring: the walk pass clears its target before the draw (default on)
@@ -246,7 +247,11 @@ class ShaderGl {
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
-  bool see_draw(int prog, const CallDesc& c, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, bool aimed, std::string& err);
+  // the coarse start made by the chip in a pass of its own before the first walk pass (see aim_glsl); off until set_chip_aim
+  const char* (*aim_text_)(int) = nullptr; const char* (*aimed_text_)(int) = nullptr;
+  struct AimT { unsigned tex = 0, fbo = 0; } aimc_[3]; int aimc_at_ = 0, aimc_prog_[3] = {-1, -1, -1}, aimed_prog_[3] = {-1, -1, -1};
+  bool aim_pass(const CallDesc& c, int kind, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

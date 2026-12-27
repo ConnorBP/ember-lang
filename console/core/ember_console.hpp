@@ -325,6 +325,8 @@ EC_API const char* ec_see_glsl_boxes(int kind);          // the second pass of v
 EC_API int ec_vox_boxes(void);                           // 1 while a cell with a shape made of boxes may be in view: the second pass is drawn after the first; 2 with the eye in such a cell: it is drawn alone; else 0
 EC_API const char* ec_see_glsl_endless(void);            // the same for a shader whose text is the one for an endless world (ec_shader_info(k, 9) is 1): no aim, places counted from home
 EC_API const char* ec_see_glsl_far(void);               // the same for a cart with an @far function (ec_shader_info(k, 9) is 2): after the near walk the walk over the far map (u_far), the seam sprinkled
+EC_API const char* ec_aim_glsl(int kind);               // a trial: the pass of 20 x 18 that works out the coarse start of the walk on the chip (0 bounded, 1 endless, 2 with a far map)
+EC_API const char* ec_see_glsl_aimed(int kind);         // the walk pass that starts there (u_aim is R32UI, the bits of a float)
 EC_API int ec_far_info(int which);                      // the far map (console_vox_far.hpp): 0 kept, 1 stamp, 2 ok cells round the eye (-1 none), 3 of them exact, 4 bytes of ec_far_data, 5 near view in blocks, 6 the worst tick's work in microseconds
 EC_API const uint8_t* ec_far_data(void);                // 256 x 288 RG8UI texels (r height, g block; rows 256.. the largest height of each 8 x 8 cells): the texture u_far, after a plan
 EC_API int ec_far_rows(int seen, int which);            // the rows that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); upload them, then remember ec_far_info(1)
