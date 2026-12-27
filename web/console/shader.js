@@ -576,7 +576,7 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = [-1, -1, -1], seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
+    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, aimTexC = [], aimFboC = [], aimAtC = 0, aimDraws = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = [-1, -1, -1], seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
     let snapUploads = 0;
     function sameBytes(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
@@ -584,25 +584,51 @@
     // (seeGen); the target of the last pass (what seeKey describes) is then still right, for the next call as for the next picture.
     function seePass(c) {
       if (!seeOk || !c.see) return false;
+      const kind = c.seeFar ? 2 : (c.seeEndless ? 1 : 0);
+      // the coarse start made by the chip (as in the native host): a pass of 20 x 18 pixels before the walk, which starts where the squares of 8 x 8 rays are surely free
+      const aimed = !!(EPS.chipAim !== false && c.aimText && c.seeAimed && c.vcam);
       let sp = c.seeFar ? seeProgF : (c.seeEndless ? seeProgE : seeProg);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
-      if (sp < 0) { sp = addProgram(c.seeFar ? 'see_far' : (c.seeEndless ? 'see_endless' : 'see'), c.see, [], [], []); if (sp < 0) return false; if (c.seeFar) seeProgF = sp; else if (c.seeEndless) seeProgE = sp; else seeProg = sp; }
+      if (aimed) { sp = addProgram('see_aimed' + kind, c.seeAimed, [], [], []); if (sp < 0) return false; }
+      else if (sp < 0) { sp = addProgram(c.seeFar ? 'see_far' : (c.seeEndless ? 'see_endless' : 'see'), c.see, [], [], []); if (sp < 0) return false; if (c.seeFar) seeProgF = sp; else if (c.seeEndless) seeProgE = sp; else seeProg = sp; }
       const boxes = !!c.seeBoxes;   // the shapes made of boxes (plan_BLOCK_SHAPES.md): a second pass over the first's hits, or alone with the eye in the cell of one (seeAlone)
       const k = { vend: c.vend || null, camX: c.camX, camY: c.camY, reach: c.seeReach, prog: sp * 4 + (boxes ? 1 + (c.seeAlone ? 1 : 0) : 0), gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
       if (seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog && sameFloats(seeKey.vend, k.vend) &&
           seeKey.gen === k.gen && seeKey.display === k.display && sameFloats(seeKey.dims, k.dims) && sameFloats(seeKey.vcam, k.vcam) && sameFloats(seeKey.aim, k.aim)) { seeSkips++; return true; }
       seeKey = k;
       seeDraws++;
-      if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c)) return false; }
+      if (aimed && (!boxes || !c.seeAlone) && !aimPass(c, kind)) return false;
+      if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c, aimed)) return false; }
       if (boxes) {
         const bk = c.seeFar ? 2 : (c.seeEndless ? 1 : 0);   // the second pass has a text for a bounded world, an endless one and one with a far map
         if (seeBox[bk] < 0) { seeBox[bk] = addProgram('see_boxes' + bk, c.seeBoxes, [], [], []); if (seeBox[bk] < 0) return false; }
-        if (!seeDraw(seeBox[bk], c)) return false;
+        if (!seeDraw(seeBox[bk], c, false)) return false;
         seeBoxDraws++;
       }
       return true;
     }
     // one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
-    function seeDraw(sp, c) {
+    function aimPass(c, kind) {
+      const ap = addProgram('aim' + kind, c.aimText, [], [], []); if (ap < 0) return false;
+      aimAtC = (aimAtC + 1) % 3;
+      if (!aimTexC[aimAtC]) {
+        gl.activeTexture(gl.TEXTURE0 + U_AIM);              // newTex binds on the active unit
+        const t = aimTexC[aimAtC] = newTex();
+        bind(U_AIM, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, 20, 18, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+        const f = aimFboC[aimAtC] = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      }
+      bind(U_AIM, null);
+      drawState();
+      setupCall(progs[ap], Object.assign({}, c, { uniforms: [], aim: null }), [], null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, aimFboC[aimAtC]); gl.viewport(0, 0, 20, 18);
+      gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0, 0, 0, 0]));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      aimDraws++;
+      return true;
+    }
+    function seeDraw(sp, c, aimed) {
       const first = seeTex[seeAt] || null;
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
@@ -616,7 +642,8 @@
       const pr = progs[sp];
       bind(U_HIT, null);
       drawState();
-      setupCall(pr, Object.assign({}, c, { uniforms: [] }), [], null);
+      setupCall(pr, Object.assign({}, c, { uniforms: [], aim: aimed ? null : c.aim }), [], null);
+      if (aimed && pr.aim) { bind(U_AIM, aimTexC[aimAtC]); gl.uniform1i(pr.aim, U_AIM); }
       if (pr.hit && first) { bind(U_HIT, first); gl.uniform1i(pr.hit, U_HIT); }
       if (pr.reach) gl.uniform1f(pr.reach, c.seeReach);
       gl.bindFramebuffer(gl.FRAMEBUFFER, seeFbo[seeAt]); gl.viewport(0, 0, W, H);
@@ -902,7 +929,7 @@
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
-             seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
+             seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, aimDraws: aimDraws, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 
@@ -959,6 +986,12 @@
         const bx = M._ec_vox_boxes();
         if (bx) { if (!state.seeGlslB) state.seeGlslB = {}; if (state.seeGlslB[sk] === undefined) state.seeGlslB[sk] = M.UTF8ToString(M._ec_see_glsl_boxes(sk)); if (state.seeGlslB[sk]) { seeB = state.seeGlslB[sk]; seeA = bx === 2; } }
       }
+      let aimT = null, aimS = null;   // the coarse start's two texts for this kind of world (an older module has neither)
+      if (sr && M._ec_aim_glsl && M._ec_see_glsl_aimed) {
+        if (!state.aimGlsl) { state.aimGlsl = {}; state.seeGlslA = {}; }
+        if (state.aimGlsl[sk] === undefined) { state.aimGlsl[sk] = M.UTF8ToString(M._ec_aim_glsl(sk)); state.seeGlslA[sk] = M.UTF8ToString(M._ec_see_glsl_aimed(sk)); }
+        if (state.aimGlsl[sk] && state.seeGlslA[sk]) { aimT = state.aimGlsl[sk]; aimS = state.seeGlslA[sk]; }
+      }
       const ve = M._ec_shade_vend ? M._ec_shade_vend(ci) : 0;
       const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(ci) : 0;
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
@@ -983,7 +1016,7 @@
         }
       }
       calls.push({
-        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
+        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, aimText: aimT, seeAimed: aimS, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
         sun: sp ? new Float32Array(M.HEAPU8.buffer.slice(sp, sp + 36)) : null, sunBuf: sp ? M._ec_shade_info(ci, 17) : -1,
         arrays: arrays,
