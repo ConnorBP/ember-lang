@@ -76,13 +76,13 @@ fn fw_ring() { voice(1, 12); tone(659, 650, 900); tone(988, 980, 500); }
 
 // ---- the waking: one house after the other, within it a window every 4 ticks. Resumable: it walks the list again whenever you come back, lighting what is still dark ----
 global fw_ws: i64 = 0;               // 0 not begun for this visit, 1 going, 2 done
-global fw_wk: i64 = 0; global fw_wt: i64 = 0; global fw_t0: i64 = 0; global fw_lit: i64 = 0; global fw_stall: i64 = 0;
+global fw_wk: i64 = 0; global fw_wt: i64 = 0; global fw_t0: i64 = 0; global fw_lit: i64 = 0; global fw_stall: i64 = 0; global fw_rounds: i64 = 0;
 fn fw_set_stage(s: i64) {
     let e: i64 = fw_entry();
     if (e >= 0) { fi_es[e] = (fi_es[e] & 24) | s; save_soon(); }
 }
 fn fw_wake_begin(fresh: bool) {
-    fw_ws = 1; fw_wk = 0; fw_wt = 0; fw_stall = 0; fw_lit = 0;
+    fw_ws = 1; fw_wk = 0; fw_wt = 0; fw_stall = 0; fw_lit = 0; fw_rounds = 0;
     fw_t0 = fresh ? fw_tk : fw_tk - 100000;
     fw_wake_posts();
     if (fresh) { fw_set_stage(1); fw_ring(); }
@@ -90,23 +90,24 @@ fn fw_wake_begin(fresh: bool) {
 fn fw_wake_step() {
     if (fw_wt > 0) { fw_wt -= 1; return; }
     for (let mut n: i64 = 0; n < 6; n += 1) {
-        if (fw_wk >= fw_wn) { fw_ws = 2; return; }
+        if (fw_wk >= fw_wn) {          // end of the list: a window that was not in the window of the land (you were too far) is tried again a little later; after thirty rounds the waking is as done as it can be
+            if (fw_stall > 0 && fw_rounds < 30) { fw_rounds += 1; fw_wk = 0; fw_stall = 0; fw_wt = 60; fw_t0 = fw_tk - 100000; return; }
+            fw_ws = 2; return;
+        }
         if (fw_tk < fw_t0 + fw_wh[fw_wk] * FW_HGAP) { return; }
         let x: i64 = fw_wx[fw_wk]; let y: i64 = fw_wy[fw_wk]; let z: i64 = fw_wz[fw_wk];
         let v: i64 = vox_get(x, y, z);
-        if (v < 0) { fw_stall += 1; if (fw_stall > 400) { fw_stall = 0; fw_wk += 1; } fw_wt = 6; return; }      // not in the window yet: wait
         fw_wk += 1;
-        if (v == B_WIN_DARK) { vox_set(x, y, z, B_WIN_LIT); fw_lit += 1; fw_wt = 3; return; }
+        if (v <= 0) { fw_stall += 1; }          // -1: outside the window; 0: not made yet (or a window somebody took out: it costs a few rounds)
+        else if (v == B_WIN_DARK) { vox_set(x, y, z, B_WIN_LIT); fw_lit += 1; fw_wt = 3; return; }
     }
 }
-
 // ---- the Wicks: at most six, on bodies 40 to 47. A Wick is a place in 1/256 block (its body), a state and a few numbers ----
 const W_COLD: i64 = 0; const W_IDLE: i64 = 1; const W_WALK: i64 = 2; const W_DWELL: i64 = 3; const W_LOST: i64 = 4; const W_GIFT: i64 = 5;
 global fw_n: i64 = 0;
 global fw_st: i64[6]; global fw_nm: i64[6]; global fw_ho: i64[6]; global fw_in: i64[6]; global fw_tm: i64[6]; global fw_cr: i64[6]; global fw_kd: i64[6];      // state, name, home house, house it is in (-1), timer, block carried, what it does while it dwells
 global fw_wpx: i64[36]; global fw_wpz: i64[36]; global fw_wpn: i64[6]; global fw_wpi: i64[6];       // waypoints in blocks (cells), six each
 global fw_lx: i64[6]; global fw_lz: i64[6]; global fw_stuck: i64[6]; global fw_out: i64[6];           // where it was 30 ticks ago, how often it did not move, the tick it goes in for the night
-global fw_wake_at: i64[6];            // the tick on which it wakes
 fn fw_bx(i: i64) -> i64 { return body_get(FW_BODY + i, 0); }
 fn fw_by(i: i64) -> i64 { return body_get(FW_BODY + i, 1); }
 fn fw_bz(i: i64) -> i64 { return body_get(FW_BODY + i, 2); }
@@ -144,7 +145,6 @@ fn fw_spawn() {          // as soon as the village's piece is there: three to si
     fw_wspot(i, sx, sz); body_vel(FW_BODY + i, 0, 0, 0);
     fw_st[i] = W_COLD; fw_nm[i] = fw_name_h(fw_vx, fw_vz, i); fw_ho[i] = fw_hn > 0 ? i % fw_hn : 0 - 1; fw_in[i] = 0 - 1; fw_tm[i] = 0; fw_cr[i] = 0; fw_kd[i] = 0;
     fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_lx[i] = fw_bx(i); fw_lz[i] = fw_bz(i); fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;
-    fw_wake_at[i] = fw_t0 + i * 250 + 60;
     fw_n += 1;
 }
 fn fw_present(i: i64) -> bool { return i < fw_n && fw_st[i] != 9; }
@@ -201,7 +201,7 @@ fn fw_choose(i: i64) {
 fn fw_boat_cell() -> i64 { return 0 - 1; }          // a boat within 24 blocks of the square: not yet (ll-boat gives the bodies 1 to 4); AT THE JOIN this looks at them
 
 // ---- one Wick, one tick ----
-const FW_SPEED: i64 = 76;            // 1/4096 block a tick: 1.1 blocks a second
+const FW_SPEED: i64 = 130;           // 1/4096 block a tick: 1.9 blocks a second
 fn fw_arrive(i: i64) {
     let k: i64 = fw_kd[i];
     if (k == 1) { fw_cr[i] = B_PLASTER; fw_route(i, fw_vx + 3, fw_vz + 3, 0 - 1); fw_kd[i] = 2; return; }          // took a block: carries it to the square
@@ -232,10 +232,11 @@ fn fw_walk(i: i64) {
 fn fw_one(i: i64) {
     let st: i64 = fw_st[i];
     if (st == W_COLD) {
-        if (fw_ws >= 1 && fw_tk >= fw_wake_at[i] && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }          // it stands up: the flame is lit
+        if (fw_ws >= 1 && fw_tk >= fw_t0 + i * 250 + 60 && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }          // it stands up: the flame is lit
         return;
     }
     if (st == W_LOST) { return; }
+    if (st == W_GIFT) { fw_gift_step(i); body_step(FW_BODY + i); return; }
     if (st == W_WALK) { fw_walk(i); }
     else if (fw_tm[i] > 0) { fw_tm[i] -= 1; if (fw_tm[i] == 0) { fw_choose(i); } if (fw_kd[i] == 5) { } }
     body_step(FW_BODY + i);
@@ -267,7 +268,7 @@ fn fw_deactivate() {
 fn fw_activate(i: i64) {
     fw_on = 1; fw_mx = ft_mx[i]; fw_mz = ft_mz[i]; fw_vx = fw_tvx[i]; fw_vy = fw_tvy[i]; fw_vz = fw_tvz[i]; fw_kind = ft_k[i];
     fw_fx = ft_x[i]; fw_fz = ft_z[i];
-    fw_layout(); fw_n = 0; fw_ws = 0; fw_wk = 0; fw_t0 = fw_tk;
+    fw_layout(); fw_n = 0; fw_ws = 0; fw_wk = 0; fw_t0 = fw_tk; fw_gd = 0 - 1; fw_gw = 0 - 1; fw_sp_t = 0;
     let h: i64 = fw_hood(fw_kind); fw_pics(h >> 4, h & 15);
 }
 fn fw_scan() {
@@ -295,12 +296,15 @@ fn lw_tick() {
     if (fw_ws == 1) { fw_wake_step(); }
     for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i)) { fw_one(i); } }
     fw_doors();
+    if (fw_sp_t > 0) { fw_sp_t -= 1; }
+    if (fw_tk % 10 == 5) { fw_gift_start(); fw_guard(); }
 }
 
 // ---- drawing: far ones first (sprites do not hide each other) ----
 global fw_ord: i64[6]; global fw_drawn: i64 = 0;
 fn lw_draw() {
     fw_drawn = 0;
+    fw_far_draw();
     if (fw_on == 0) { return; }
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < fw_n; i += 1) {
@@ -319,9 +323,150 @@ fn lw_draw() {
         if (fw_cr[i] != 0) { vox_at(fw_bx(i), fw_by(i) + 120, fw_bz(i)); vox_spr(64 + side_tex(fw_cr[i]), 60, 60, 0); }
     }
 }
-global fw_sp_t: i64 = 0;
-fn lw_hud() { if (g_dbg_fw != 0) { color(C_TEXT); cursor(60, 60); num(fw_on); text(" "); num(fw_n); text(" "); num(fw_drawn); text(" "); num(fw_ws); text(" "); num(fw_st[0]); text(" "); num(fw_hn); } }
+
+// ---- the gift: once a village, to the one who walks up. A thing of kind 40 under the bell says that it is given (it lives in the region, with the bell) ----
+global fw_gd: i64 = 0 - 1; global fw_gw: i64 = 0 - 1;          // given (-1 not looked up yet), the Wick who is on its way to you
+fn fw_gift_known() -> bool {
+    if (fw_gd < 0) { fw_gd = thing_near(fw_bell_x(), fw_bell_z(), 0, 40) > 0 ? 1 : 0; }
+    return fw_gd == 1;
+}
+// what a village gives by the land it lies in. Until the drawings exist (the boat in the Emberwood, a pick of bronze in the Teeth, a sled in the Rime) these are goods; a drawing replaces its row (AT THE JOIN with ll-boat)
+fn fw_gift_id(kind: i64) -> i64 {
+    if (kind == LL_MEADOW) { return I_SILK; } if (kind == LL_WOOD) { return I_RESIN; } if (kind == LL_FEN) { return I_CLAY; } if (kind == LL_TEETH) { return I_BRONZE; }
+    if (kind == LL_RIME) { return I_BROTH; } if (kind == LL_SANDS) { return I_KINDLING; } if (kind == LL_KETTLE) { return I_COPPER; }
+    return I_TIN;
+}
+fn fw_give(i: i64) {
+    let it: i64 = fw_gift_id(fw_kind); let n: i64 = 3;
+    let left: i64 = inv_add_n(it, n);
+    if (left > 0) { drop_out(it, left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+    thing_put(40, fw_bell_x(), fw_vy + 2, fw_bell_z(), 7, 0, 0, 0);
+    fw_gd = 1; fw_gw = 0 - 1;
+    fw_say(i, 0 - 4); fw_sp_g = it; fw_sp_gn = n; sfx_pickup(); save_soon();
+}
+fn fw_gift_step(i: i64) {
+    let dx: i64 = g_px - fw_bx(i); let dz: i64 = g_pz - fw_bz(i); let ax: i64 = abs(dx); let az: i64 = abs(dz); let d: i64 = max(ax, az) + (min(ax, az) >> 1);
+    fw_tm[i] += 1;
+    if (d < 420) { fw_give(i); fw_dwell(i, 240, 0); return; }
+    if (fw_tm[i] > 1200 || fw_in[i] >= 0) { fw_gw = 0 - 1; fw_dwell(i, 60, 0); return; }
+    body_vel(FW_BODY + i, (dx * 170) / d, body_get(FW_BODY + i, 4), (dz * 170) / d);
+}
+fn fw_gift_start() {          // the nearest awake Wick that is outdoors, when you are in the square's reach
+    if (fw_gw >= 0 || fw_ws != 2 || fw_gift_known()) { return; }
+    let mut best: i64 = 0 - 1; let mut bd: i64 = 18 * 256 * 18 * 256;
+    for (let mut i: i64 = 0; i < fw_n; i += 1) {
+        if (fw_present(i) && (fw_st[i] == W_IDLE || fw_st[i] == W_WALK || fw_st[i] == W_DWELL) && fw_in[i] < 0) { let d: i64 = fw_d2p(i); if (d < bd) { bd = d; best = i; } }
+    }
+    if (best >= 0) { fw_gw = best; fw_st[best] = W_GIFT; fw_tm[best] = 0; fw_cr[best] = 0; }
+}
+
+// ---- light lost, never dead: Gutterwings go for hoods as for lamps; a Wick they touch sits grey till dawn or till you hold a flame to it. A lamp behind glass within 10 blocks (yours) keeps them off ----
+fn fw_glazed(i: i64) -> bool {
+    for (let mut f: i64 = 0; f < NF; f += 1) {
+        if (g_f_k[f] == FK_LAMP && abs(g_f_x[f] * 256 - fw_bx(i)) < 2560 && abs(g_f_z[f] * 256 - fw_bz(i)) < 2560 && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_GLAZED) { return true; }
+    }
+    return false;
+}
+fn fw_target(i: i64) -> bool { return fw_present(i) && fw_in[i] < 0 && (fw_st[i] == W_IDLE || fw_st[i] == W_WALK || fw_st[i] == W_DWELL) && !fw_glazed(i); }
+fn fw_guard() {
+    let nl: i64 = night_level();
+    if (nl < 2) {          // dawn: every lost light is lit again
+        for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i) && fw_st[i] == W_LOST) { fw_relight(i); } }
+        return;
+    }
+    let mut seen: bool = false;
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (c_k[c] != K_WING) { continue; }
+        seen = true;
+        let mut best: i64 = 0 - 1; let mut bd: i64 = 22 * 256 * 22 * 256;
+        for (let mut i: i64 = 0; i < fw_n; i += 1) {
+            if (!fw_target(i)) { continue; }
+            let dx: i64 = fw_bx(i) - c_x(c); let dz: i64 = fw_bz(i) - c_z(c); let d: i64 = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+            let dx: i64 = fw_bx(best) - c_x(c); let dz: i64 = fw_bz(best) - c_z(c); let dy: i64 = fw_by(best) + 100 - c_y(c); let d: i64 = max(isqrt(bd), 1);
+            if (d < 180) { fw_st[best] = W_LOST; fw_cr[best] = 0; sfx_hiss(); }
+            else { body_vel(24 + c, (dx * 110) / d, (dy * 60) / d, (dz * 110) / d); }
+        }
+    }
+    // a moth comes to a village at dusk: hoods are lights (the game's own spawn only looks for lamps)
+    if (!seen && nl >= 3 && (hash(fw_tk / 60, fw_vx) & 7) == 0) {
+        for (let mut i: i64 = 0; i < fw_n; i += 1) {
+            if (fw_target(i)) { c_add(K_WING, fw_bx(i) + 2200, fw_by(i) + 600, fw_bz(i) + 1800); return; }
+        }
+    }
+}
+
+// ---- from far: up to three window lights of each awake village within 480 blocks, only at night, only where the real windows are not near (ll-glow may swap this one function for lamps in the far map) ----
+fn fw_far_draw() {
+    if (night_level() < 8 || gl_on == 0) { return; }
+    fi_cam();
+    let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8;
+    for (let mut i: i64 = 0; i < fw_tn; i += 1) {
+        if (fw_tvy[i] == 0) { continue; }
+        let dx: i64 = fw_tvx[i] - bx; let dz: i64 = fw_tvz[i] - bz; let d2: i64 = dx * dx + dz * dz;
+        if (d2 > 480 * 480 || d2 < 70 * 70 || !(fi_burns(ft_mx[i], ft_mz[i]) && fw_stage_of(ft_mx[i], ft_mz[i]) >= 1)) { continue; }
+        let mut k: i64 = 1; let mut shown: i64 = 0;
+        while (k < 10 && shown < 3) {
+            let hx: i64 = fw_tvx[i] + LL_LOTX[k]; let hz: i64 = fw_tvz[i] + LL_LOTZ[k];
+            if (ll_lot(fw_tvx[i], fw_tvz[i], hx, hz) == k) {
+                fi_proj(hx + 1, fw_tvy[i] + 1, hz + (ll_face(k) == 0 ? 2 : (ll_face(k) == 2 ? 0 - 2 : 0)));
+                if (fi_f > 64 && fi_sx >= 0 && fi_sx < 159 && fi_sy >= 0 && fi_sy < 143) { away(fi_f); color(C_AMBER); rect(fi_sx, fi_sy, 2, 1); away(0 - 1); }
+                shown += 1;
+            }
+            k += 3;
+        }
+    }
+}
+fn fw_stage_of(mx: i64, mz: i64) -> i64 { let e: i64 = fi_find(mx, mz); return e >= 0 ? (fi_es[e] & 7) : 0 - 1; }
+
+// ---- speech: USE on a Wick (it must be within 3 blocks and in front of you); one line in a panel above the satchel ----
+global fw_sp_t: i64 = 0; global fw_sp_i: i64 = 0; global fw_sp_n: i64 = 0; global fw_sp_g: i64 = 0; global fw_sp_gn: i64 = 0; global fw_sp_tg: i64 = 0 - 1;
+global fw_talks: i64[6];
+fn fw_say(i: i64, n: i64) { fw_sp_t = 330; fw_sp_i = i; fw_sp_n = n; fw_sp_g = 0; fi_sync(); fw_sp_tg = fi_pick(2); if (fw_sp_tg < 0) { fw_sp_tg = fi_pick(4); } }
+fn fw_pick_line(i: i64) -> i64 {
+    let n: i64 = ((hash(fw_nm[i], 77) >> 3) + fw_talks[i] * 7) % FW_LINES; fw_talks[i] += 1;
+    return n;
+}
+fn fw_in_front(r: i64) -> i64 {          // the nearest present Wick within r blocks and in front of you (within 60 degrees), or -1
+    let yaw: i64 = g_yaw16 >> 4; let mut best: i64 = 0 - 1; let mut bd: i64 = r * r * 65536;
+    for (let mut i: i64 = 0; i < fw_n; i += 1) {
+        if (!fw_present(i)) { continue; }
+        let dx: i64 = fw_bx(i) - g_px; let dz: i64 = fw_bz(i) - g_pz; let d: i64 = dx * dx + dz * dz;
+        if (d >= bd) { continue; }
+        let f: i64 = (dx * isin(yaw) + dz * icos(yaw)) >> 14;
+        if (f > 0 && f * f * 4 > d) { bd = d; best = i; }
+    }
+    return best;
+}
+fn fw_flame_held() -> bool { return fi_ps == FP_HAND || hand_glows(hand_held()); }
+fn fw_relight(i: i64) { fw_st[i] = W_IDLE; fw_tm[i] = 20; fw_kd[i] = 0; sfx_light(); }
+fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (fw_on == 0) { return false; }
+    let i: i64 = fw_in_front(3);
+    if (i < 0) { if (id == B_BELL) { fw_ring(); return true; } return false; }
+    if (fw_st[i] == W_COLD) { fw_say(i, 0 - 1); return true; }
+    if (fw_st[i] == W_LOST) {
+        if (fw_flame_held()) { fw_relight(i); fw_say(i, 0 - 3); } else { fw_say(i, 0 - 2); }
+        return true;
+    }
+    fw_say(i, fw_pick_line(i)); return true;
+}
+fn lw_hud() {
+    if (g_dbg_fw != 0) { color(C_TEXT); cursor(60, 60); num(fw_on); text(" "); num(fw_n); text(" "); num(fw_drawn); text(" "); num(fw_ws); text(" "); num(fw_st[0]); text(" "); num(fw_hn); }
+    if (fw_sp_t <= 0) { return; }
+    panel(8, 92, 144, 26);
+    color(C_ACCENT); cursor(12, 95); fw_name(fw_nm[fw_sp_i]); text(":");
+    color(C_TEXT); cursor(12, 106);
+    let n: i64 = fw_sp_n;
+    if (n == 0 - 1) { text("IT IS SO COLD."); }
+    else if (n == 0 - 2) { text("MY LIGHT IS OUT. A FLAME?"); }
+    else if (n == 0 - 3) { text("WARM AGAIN. THANK YOU."); }
+    else if (n == 0 - 4) { text("TAKE THIS, WALKER: "); fw_sp_gn_draw(); }
+    else { fw_line(n >= 23 && n < 31 && fw_sp_tg >= 0 ? 23 + ft_k[fw_sp_tg] : n, fw_nm[fw_sp_i], fw_sp_tg); }
+}
 global g_dbg_fw: i64 = 0;
+fn fw_sp_gn_draw() { num(fw_sp_gn); text(" "); item_name(fw_sp_g); }
 fn lw_load() { fw_pics(14, 4); fw_sit_pic(); fw_bell_pic(); }
-fn lw_new() { fw_deactivate(); fw_tb = 0 - 1; fw_tn = 25; }
-fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool { return false; }
+fn lw_new() { fw_deactivate(); fw_tb = 0 - 1; fw_tn = 25; fw_gd = 0 - 1; fw_gw = 0 - 1; fw_sp_t = 0; }

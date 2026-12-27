@@ -137,7 +137,7 @@ fn fw_line_b(n: i64) -> i64 {
     if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
     if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("RIVERS ARE GOOD ROADS."); }
     if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
-    if (n == 37) { return text("A HOOD TAKES ITS LAND'S HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
+    if (n == 37) { return text("A HOOD TAKES ITS LAND HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
     return text("MIND THE NIGHT, WALKER.");
 }
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
