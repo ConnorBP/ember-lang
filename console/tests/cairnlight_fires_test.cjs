@@ -164,6 +164,39 @@ const catchHome = (g, how) => {                    // light home's bowl: with th
   return use(g, K.B_CAIRN, b.x, b.y - 1, b.z).d;
 };
 
+async function mainTour() {
+  M = await L.openModule(MODULE); setM(M);
+  const outDir = process.env.TOUR_OUT;
+  for (const [name, fires] of [['ll_f8', 8], ['ll_f0', 0]]) {
+    const text = await build((files) => { files['zz_driver.ember'] = TOUR.replaceAll('@FIRES@', String(fires)); });
+    fs.writeFileSync(path.join(outDir, name + '.ember'), text);
+    console.log(name + ' ' + text.length);
+  }
+}
+const TOUR = `
+global zt_n: i64 = 0;
+fn zt_tour_add(mx: i64, mz: i64) { fi_add(mx, mz); }
+@on_tick
+fn tick() {
+    zt_n += 1;
+    if (zt_n == 1) { ll_load_blocks(); lf_load(); lf_new(); vox_endless(7); }
+    if (vox_ready() < 64) { return; }
+    if (zt_n < 3) { return; }
+    fire_bowl(0, 0);
+    g_px = (g_fb_x + 2) * 256 + 128; g_py = g_fb_y * 256; g_pz = (g_fb_z + 2) * 256 + 128;
+    g_yaw16 = (zt_n * 9) * 16; g_pitch16 = 0;
+    g_time = 9000 + (zt_n >> 1);
+    if (@FIRES@ > 0 && zt_n == 3) {
+        fi_add(0, 0); fi_add(1, 0); fi_add(-1, 0); fi_add(0, 1); fi_add(0, -1); fi_add(1, 1); fi_add(-1, -1); fi_add(1, -1);
+        fi_flags(); fi_gdirty = 1;
+    }
+    if (@FIRES@ > 0) { lf_tick(); }
+    set_sky(); zt_view_setup();
+    if (gl_on != 0) { gl_draw(); } else { vox_draw(); }
+    if (@FIRES@ > 0) { lf_draw(); lf_hud(); }
+}
+fn zt_view_setup() { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, false); }
+`;
 async function main() {
   M = await L.openModule(MODULE);
   setM(M);
@@ -781,5 +814,5 @@ function probe(text) {
     console.log('  D=' + D + ' sprite ' + id + ' ' + w + 'x' + h + ' flag ' + fl + ' -> pixels ' + r[0]);
   }
 }
-if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) (process.env.TOUR_OUT ? mainTour() : main()).catch((e) => { console.error(e); process.exit(1); });
 
