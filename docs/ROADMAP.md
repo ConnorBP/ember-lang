@@ -3998,3 +3998,13 @@ The open points are in `TODO.md`, "Wave Four, First Part". Real stairs, slabs, d
 - **Light:** a big `vox_box` or `vox_ball` takes the old light out and lets the new in with one queue for all its cells; a relight from nothing is left for changes of more than 32,768 cells.
 
 In endless worlds the chip still shows shapes as cubes. The next work on block worlds is the endless Cairnlight (`docs/planning/plan_LONG_LAND.md` comes with it). Open points: `TODO.md`, "Cairnlight: Stairs, Half Blocks, Doors and Ladders".
+
+## The Long Land, Wave One (2026-12-27, `feat/long-land-one`)
+
+- **The world.** An endless land in Cairnlight's own colours with a horizon at 480 blocks: a net of old watch fires, one in every square of 320 blocks. Light one, and its neighbours answer with smoke. Eight lands, each a condition of its own (cold, wet, wind, buried in sand ...) and a tower one knows from 170 blocks away. The rule makes a piece from the seed and the place alone; only what a player changes is kept.
+- **The first ten minutes:** wake before the cold tower with an ember pot in both hands, mend its stair, light it, choose a smoke, build over a river, light the second fire. Played by a bot with sticks and with the D-pad on five seeds.
+- **The rule of the land is frozen as number 1** (600 pinned pieces in `console/tests/cairnlight_land_pins.json`): a change needs a new number, so that nobody's house ends inside a hill.
+- **The picture:** the coarse start of the rays is made by the chip, stairs and doors are drawn in endless worlds too; the display's passes run beside the tick (a village with 48 lamps on the handheld: 58.3 pictures a second with a lowest second of 55 before, 60.5 and 60 now, with sound).
+- **Kept:** both islands and the Builder with their saves.
+
+The next waves and what was dropped, each with its reason: `docs/planning/plan_LONG_LAND.md`. Open points: `TODO.md`, "The Long Land, Wave One".
