@@ -296,10 +296,23 @@ void select_jit_backend(Module& m) {
 #endif
 }
 
-// Every function of the checked program lowered on `threads` threads, one result per function in the program's order. Empty: lower them one after
-// the other on this thread instead (one thread, a tiny program, an exception, or a cart over kMaxCartInstrs, whose message names the function at
-// which the limit was passed).
-std::vector<ThinFunction> lower_ahead(const Module& m, int threads) {
+// The shaders of the cart written as GLSL: one piece of work that may run beside the lowering of the functions.
+struct ShaderJob {
+    const ShadePrep* prep = nullptr;   // null: the cart has no shader
+    std::vector<ShaderDiag> errs, warns;
+    bool ok = false, done = false;
+    void run(Module& m) {
+        errs.clear(); warns.clear();
+        m.shaders = ShaderSet{};
+        ok = shader_build(m.prog, m.slots, m.gb, m.layouts, *prep, m.shaders, errs, warns);
+        done = true;
+    }
+};
+
+// Every function of the checked program lowered on `threads` threads (and `shaders` run beside them), one result per function in the program's
+// order. Empty: lower them one after the other on this thread instead (one thread, a tiny program, an exception, a shader that was refused, or a
+// cart over kMaxCartInstrs, whose message names the function at which the limit was passed).
+std::vector<ThinFunction> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
     const std::vector<FuncDecl>& funcs = m.prog.funcs;
     const size_t n = funcs.size();
     std::vector<ThinFunction> out;
@@ -313,8 +326,14 @@ std::vector<ThinFunction> lower_ahead(const Module& m, int threads) {
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     out.resize(n);
     std::atomic<size_t> instrs{0};
-    const bool ok = for_each_on(threads, n, [&](size_t i) {
-        const size_t k = order[i].second;
+    const size_t first = shaders.prep ? 1 : 0;   // the shaders are the longest single piece: they go first
+    const bool ok = for_each_on(threads, n + first, [&](size_t i) {
+        if (i < first) {
+            shaders.run(m);
+            if (!shaders.ok) throw std::runtime_error("shader");   // the cart is refused: the functions are not needed any more
+            return;
+        }
+        const size_t k = order[i - first].second;
         out[k] = lower_function(funcs[k], m.ctx);
         size_t c = 0;
         for (const ThinBlock& b : out[k].blocks) c += b.instrs.size();
@@ -466,17 +485,6 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->gb_store.assign(size_t(tgl.total_size), 0);
     m->gb.base = int64_t(reinterpret_cast<intptr_t>(m->gb_store.data()));
 
-    if (sprep.active) {
-        std::vector<ShaderDiag> er, wr;
-        const bool ok = shader_build(m->prog, m->slots, m->gb, m->layouts, sprep, m->shaders, er, wr);
-        for (const ShaderDiag& w : wr) d.add("warn", w.line, w.col, w.msg);
-        if (!ok) {
-            for (const ShaderDiag& e : er) d.add("sema", e.line, e.col, e.msg);
-            if (!d.failed()) d.add("sema", 0, 0, "a shader is not inside what a shader can do");
-            return nullptr;
-        }
-    }
-
     lt.to(LtPhase::Prep2);
     GlobalsGuard guard;
     g_globals_for_codegen = &m->gb;
@@ -526,8 +534,19 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     size_t cart_instrs = 0;
     lt.to(LtPhase::Prep2);
     // lower_function reads the checked program and the module's tables and writes only what it returns, so the functions can be lowered on
-    // several threads. The loop below then takes them in the program's order; whatever goes wrong ahead is done again there, one after the other.
-    std::vector<ThinFunction> ahead = lower_ahead(*m, load_threads());
+    // several threads, and the shaders written as GLSL beside them (shader_build reads the same and writes m->shaders, which nothing else looks at
+    // here). The loop below then takes the functions in the program's order; whatever goes wrong ahead is done again there, one after the other.
+    ShaderJob shaders{sprep.active ? &sprep : nullptr};
+    std::vector<ThinFunction> ahead = lower_ahead(*m, load_threads(), shaders);
+    if (sprep.active) {
+        if (!shaders.done) shaders.run(*m);
+        for (const ShaderDiag& w : shaders.warns) d.add("warn", w.line, w.col, w.msg);
+        if (!shaders.ok) {
+            for (const ShaderDiag& e : shaders.errs) d.add("sema", e.line, e.col, e.msg);
+            if (!d.failed()) d.add("sema", 0, 0, "a shader is not inside what a shader can do");
+            return nullptr;
+        }
+    }
     for (size_t k = 0; k < m->prog.funcs.size(); ++k) {
         const FuncDecl& fn = m->prog.funcs[k];
         ThinFunction thf = ahead.empty() ? lower_function(fn, m->ctx) : std::move(ahead[k]);

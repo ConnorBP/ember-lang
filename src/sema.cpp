@@ -2754,6 +2754,7 @@ struct Checker {
             if (c->receiver) lower_enum_access_expr(c->receiver);
             if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
             if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
+            walk_saw_len = walk_saw_len || c->name == "len";
             for (auto& a : c->args) lower_enum_access_expr(a);
         } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
@@ -2790,6 +2791,8 @@ struct Checker {
     // named len. User definitions shadow the builtin: a native / script fn named
     // len, a fn-typed global, or a possibly callable local binding named len
     // leaves the CallExpr alone (it then resolves exactly as before).
+    bool walk_saw_len = false;          // the slot walker came past a call named len
+    std::vector<char> fn_calls_len;     // per function: its body has a call named len (found by the enum pass; empty: not known)
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
     std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
@@ -3012,6 +3015,8 @@ struct Checker {
     std::vector<ExprPtr> tc_probes;                            // peek clones kept alive until sema ends
     bool tc_pass = false;                                      // slot-walker mode: swap handled builtin calls
     bool tc_calls_made = false;                                // any CallExpr got a tc_lowered
+    std::unordered_set<const FuncDecl*> tc_call_funcs;         // the functions whose body holds one (resolve_tc_calls walks only these)
+    void tc_note_call() { tc_calls_made = true; if (current_func) tc_call_funcs.insert(current_func); }
     std::unordered_set<const CallExpr*> tc_refused_;           // has / get calls an error was reported for: not checked (and not reported) again
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
@@ -4180,6 +4185,7 @@ struct Checker {
     uint64_t br_steps_spent = 0;       // the steps the last run spent (SemaResult diagnostics)
     void compute_borrow_retain() {
         std::vector<BorrowRetainInfo> infos;
+        infos.reserve(prog->funcs.size());   // (large to move)
         uint64_t nodes = 0;   // AST nodes the pass walks (sizes the budget)
         for (auto& f : prog->funcs) {
             auto ssi = script_sigs.find(fn_key(f));
@@ -7146,7 +7152,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 ph->loc = ml; ph->v = 0; ph->computed = true; ph->ty = intern(type_i64());
                 ix->index = std::move(ph);
                 check_expr(*ix->tc_lowered);
-                tc_calls_made = true;
+                tc_note_call();
                 e.ty = ix->tc_lowered->ty ? ix->tc_lowered->ty : tc_u8s(); return e.ty;
             }
             ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
@@ -9274,6 +9280,10 @@ void Checker::upgrade_lambda_param_types() {
     // more: types_compatible rejects lambda<->handle, so they become clean
     // sema errors instead of a one-word ABI shift. Bounded: each pass either
     // upgrades at least one param (finitely many) or stops.
+    // A program without a lambda (its body is a function of its own) and without a parameter of a lambda type has no such value: no walk.
+    if (std::none_of(prog->funcs.begin(), prog->funcs.end(), [](const FuncDecl& fn) {
+            return fn.is_lambda || std::any_of(fn.params.begin(), fn.params.end(), [](const Param& p) { return p.ty && p.ty->is_lambda; });
+        })) return;
     do {
         lambda_upgrade_changed = false;
         for (auto& fn : prog->funcs) {
@@ -10261,6 +10271,7 @@ void Checker::lower_len_calls() {
         const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
         len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
         len_recv_visible = !len_nonscript_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
+        if (i < fn_calls_len.size() && !fn_calls_len[i]) continue;   // nothing to rewrite in it
         lower_enum_access_block(f.body);
     }
     len_pass = false;
@@ -11126,8 +11137,11 @@ SemaResult sema(Program& prog,
     for (auto& sa : prog.static_asserts) {
         if (sa.cond) c.lower_enum_access_expr(sa.cond);
     }
+    c.fn_calls_len.reserve(prog.funcs.size());
     for (auto& f : prog.funcs) {
+        c.walk_saw_len = false;
         c.lower_enum_access_block(f.body);
+        c.fn_calls_len.push_back(c.walk_saw_len);
     }
     c.lower_len_calls();   // Pass 1.8: len(x) / x.len() -> FieldExpr, before every pre-pass
     // constexpr call folding pre-pass (Tier 1): after enum lowering (so enum
@@ -11140,13 +11154,16 @@ SemaResult sema(Program& prog,
     // Global initializers, static_asserts, and constexpr fn bodies come before
     // non-constexpr fn bodies, so ConstInitPass sees folded constexpr bodies
     // and gets the shared step budget before heavy runtime-body folds run.
+    // (A program without a constexpr function has nothing to fold: no walk.)
+    const bool any_constexpr = std::any_of(prog.funcs.begin(), prog.funcs.end(), [](const FuncDecl& f) { return f.is_constexpr; });
     for (auto& g : prog.globals) {
+        if (!any_constexpr) break;
         c.prepass_ns = g.ns; c.prepass_gns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();
     for (auto& sa : prog.static_asserts) {
-        if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
+        if (sa.cond && any_constexpr) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
         if (!f.is_constexpr) continue;
@@ -11297,7 +11314,7 @@ SemaResult sema(Program& prog,
     // so heavy runtime-body folds cannot exhaust the shared step budget before
     // const-from-const global initializers finish folding.
     for (auto& f : prog.funcs) {
-        if (f.is_constexpr) continue;
+        if (f.is_constexpr || !any_constexpr) continue;
         c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
@@ -11828,7 +11845,7 @@ bool Checker::tc_try_builtin_call(CallExpr& c) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$" + c.name;
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -11862,7 +11879,7 @@ bool Checker::tc_try_pop(CallExpr& c) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$pop";
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -12698,7 +12715,7 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
             c.tc_lowered = std::move(lowered);
             c.ty = c.tc_lowered->ty;
             c.name = "__tc$" + c.name;
-            tc_calls_made = true;
+            tc_note_call();
             return true;
         }
     }
@@ -12739,7 +12756,7 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$" + c.name;
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -13114,7 +13131,7 @@ void Checker::resolve_tc_calls() {
     tc_pass = true;
     for (auto& g : prog->globals) if (g.init) lower_enum_access_expr(g.init);
     for (auto& sa : prog->static_asserts) if (sa.cond) lower_enum_access_expr(sa.cond);
-    for (auto& f : prog->funcs) lower_enum_access_block(f.body);
+    for (auto& f : prog->funcs) if (tc_call_funcs.count(&f)) lower_enum_access_block(f.body);
     tc_pass = false;
 }
 

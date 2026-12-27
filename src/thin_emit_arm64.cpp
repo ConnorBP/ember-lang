@@ -3033,8 +3033,12 @@ struct EmitCtx {
         analyze();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
-        for (size_t i = 0; i < thf.blocks.size(); ++i)
+        size_t n_ins = 0;
+        for (size_t i = 0; i < thf.blocks.size(); ++i) {
             block_labels[i] = e.alloc_label();
+            n_ins += thf.blocks[i].instrs.size();
+        }
+        e.code.reserve(256 + n_ins * 16);   // about what the games need; it grows when that was too little
         lt.to(LtPhase::Counts);
 
         // Precise GC: build the GcFrameMap from the frame plan's GC-pointer

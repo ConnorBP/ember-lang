@@ -564,8 +564,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     }
     if (market) market->on_cart_changed();
     if (!cart.is_bootloader && !cart.market_slug.empty()) {
-        const std::string sha = ember::console::sha256_hex(
-            reinterpret_cast<const uint8_t*>(cart.src.data()), cart.src.size());
+        const std::string sha = cart_text_sha256(cart.src);
         ec_lb_set_cart(cart.market_slug.c_str(), sha.c_str(), cart.market_version_code);
     } else {
         ec_lb_clear_cart();

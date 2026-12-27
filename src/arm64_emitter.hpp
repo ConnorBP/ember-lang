@@ -141,10 +141,8 @@ public:
     // --- low-level emission ---
     // Every AArch64 instruction is exactly 4 bytes, little-endian.
     void insn(uint32_t enc) {
-        code.push_back(uint8_t(enc));
-        code.push_back(uint8_t(enc >> 8));
-        code.push_back(uint8_t(enc >> 16));
-        code.push_back(uint8_t(enc >> 24));
+        const uint8_t b[4] = {uint8_t(enc), uint8_t(enc >> 8), uint8_t(enc >> 16), uint8_t(enc >> 24)};
+        code.insert(code.end(), b, b + 4);   // one check for room, not four
     }
     void bytes(std::initializer_list<uint8_t> bs) { for (auto b : bs) code.push_back(b); }
     void imm64(int64_t v) { uint64_t u = uint64_t(v); for (int i = 0; i < 8; ++i) code.push_back(uint8_t(u >> (8*i))); }

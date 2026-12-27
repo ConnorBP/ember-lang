@@ -188,7 +188,7 @@ struct Prep {
     void refuse(const Loc& l, const std::string& m) { errs.push_back({l.line, l.col, m}); }
 
     void reindex() {
-        globals.clear(); structs.clear(); funcs.clear();
+        globals.clear(); structs.clear(); funcs.clear(); grid_params.clear();
         for (const GlobalDecl& g : prog.globals) globals[g.name] = &g;
         if (vox_on) globals["vox"] = &vox_decl;
         for (const StructDecl& s : prog.structs) structs[s.name] = &s;
@@ -570,25 +570,39 @@ struct Prep {
             });
     }
 
-    // does the function index this parameter with commas, `p[x, y, z]`? Only those parameters are grids
+    // does the function index this parameter with commas, `p[x, y, z]`? Only those parameters are grids. Asked for every call with a slice
+    // parameter, answered once per parameter until the program changes (reindex)
+    std::map<std::pair<const FuncDecl*, std::string>, bool> grid_params;
     bool grid_param(const FuncDecl& f, const std::string& pname) {
+        const auto at = grid_params.find({&f, pname});
+        if (at != grid_params.end()) return at->second;
         bool yes = false;
         walk_block(const_cast<FuncDecl&>(f).body, [](Stmt&) {}, [&](ExprPtr& sl) {
             if (auto* ix = ast_as<IndexExpr*>(sl.get()))
                 if (!ix->more.empty())
                     if (auto* b = ast_as<Ident*>(ix->base.get())) if (b->name == pname) yes = true;
         });
+        grid_params[{&f, pname}] = yes;
         return yes;
     }
 
     bool specialise() {
+        Program pristine;
+        std::set<std::string> pristine_taken;   // functions whose body has been moved out of it
+        bool have_pristine = false;
         // a function with a `u8[]` parameter is a candidate: find call sites with a grid global in that place
         for (int round = 0; round < 64; ++round) {
             reindex();
             struct Need { std::string fn; size_t pi; std::string grid; bool slice; };
             std::vector<Need> needs;
             std::set<std::string> seen;
+            // only a call of a function that takes a grid can need a copy: without such a function there is nothing to look for
+            bool takes_grid = false;
+            for (const FuncDecl& f : prog.funcs)
+                if (!takes_grid && !seed.count(f.name))
+                    for (const Param& p : f.params) takes_grid = takes_grid || (p.ty && p.ty->is_slice && grid_param(f, p.name));
             for (FuncDecl& f : prog.funcs) {
+                if (!takes_grid) break;
                 scan_calls(f, [&](CallExpr* c, const std::map<std::string, std::string>& al) {
                     auto fi = funcs.find(c->name);
                     if (fi == funcs.end()) return;
@@ -615,24 +629,20 @@ struct Prep {
             }
             if (needs.empty()) {
                 // a function that was copied for a grid and is called nowhere any more is dropped (its `grid[x, y]` has no grid in it)
-                std::set<std::string> called;
-                for (FuncDecl& f : prog.funcs)
-                    walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& sl) { if (auto* c = ast_as<CallExpr*>(sl.get())) called.insert(c->name); });
                 std::set<std::string> gone;
-                for (const FuncDecl& f : prog.funcs)
-                    for (const Param& p : f.params) {
-                        (void)p;
-                    }
                 for (const FuncDecl& f : prog.funcs) {
                     const size_t k = f.name.find("__");
                     if (k == std::string::npos || k == 0) continue;
                     const std::string orig = f.name.substr(0, k);
-                    if (funcs.count(orig) && !called.count(orig)) {
+                    if (funcs.count(orig)) {
                         bool takes_slice = false;
                         for (const Param& p : funcs[orig]->params) takes_slice = takes_slice || (p.ty && p.ty->is_slice);
                         if (takes_slice) gone.insert(orig);
                     }
                 }
+                if (!gone.empty())   // (the walk over the whole program only when there is such a function)
+                    for (FuncDecl& f : prog.funcs)
+                        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& sl) { if (auto* c = ast_as<CallExpr*>(sl.get())) gone.erase(c->name); });
                 if (!gone.empty()) {
                     prog.funcs.erase(std::remove_if(prog.funcs.begin(), prog.funcs.end(), [&](const FuncDecl& f) { return gone.count(f.name) != 0; }), prog.funcs.end());
                     reindex();
@@ -642,18 +652,24 @@ struct Prep {
             for (const Need& n : needs) {
                 const std::string nn = n.fn + "__" + n.grid + (n.slice ? "_s" : "");
                 if (funcs.count(nn)) continue;
-                // the pristine copy comes from a second parse of the cart's own text
-                LexResult lr = tokenize(src, "<cart>");
-                if (!lr.ok) { refuse({1, 1}, "internal: the cart did not lex a second time"); return false; }
-                ParseResult pr = parse(std::move(lr.toks));
-                if (!pr.ok) { refuse({1, 1}, "internal: the cart did not parse a second time"); return false; }
+                // the pristine copy comes from a second parse of the cart's own text (one for all the copies, until the same function is wanted again)
+                if (!have_pristine || pristine_taken.count(n.fn)) {
+                    LexResult lr = tokenize(src, "<cart>");
+                    if (!lr.ok) { refuse({1, 1}, "internal: the cart did not lex a second time"); return false; }
+                    ParseResult pr = parse(std::move(lr.toks));
+                    if (!pr.ok) { refuse({1, 1}, "internal: the cart did not parse a second time"); return false; }
+                    pristine = std::move(pr.program);
+                    pristine_taken.clear();
+                    have_pristine = true;
+                }
                 FuncDecl* src_fn = nullptr;
-                for (FuncDecl& f : pr.program.funcs) if (f.name == n.fn) src_fn = &f;
+                for (FuncDecl& f : pristine.funcs) if (f.name == n.fn) src_fn = &f;
                 if (!src_fn) {
                     refuse(funcs[n.fn]->loc, "`" + n.fn + "` takes a grid and another array: a function can take one grid argument for now");
                     return false;
                 }
                 FuncDecl copy = std::move(*src_fn);
+                pristine_taken.insert(n.fn);
                 copy.name = nn;
                 const std::string pname = copy.params[n.pi].name;
                 if (n.slice) seed[nn] = {pname, n.grid};      // the copy keeps its slice parameter; `p[x, y, z]` in it works on that slice
@@ -715,48 +731,40 @@ std::string elem_name(const Type* t) {
 // The type rewrite below asks for the type of every node's children again, which is quadratic on a long chain such as
 // `x + x*0.5f + ... ` with thousands of terms. The sema refuses nesting past this depth anyway, so refuse it here first, before the pass.
 constexpr int kPrepMaxDepth = 3000;
-bool too_deep_block(Block& b, int d);
-bool too_deep_expr(ExprPtr& p, int d) {
+
+// What the program names, found in the same ONE walk over every function (the pre-pass used to walk the whole program once for each of these
+// questions): whether `vox` appears as a name, and every call that is a plain call by name (no receiver, no module alias).
+struct Census {
+    bool vox_ident = false;
+    std::unordered_set<std::string> plain_calls;
+    bool calls(const char* n) const { return plain_calls.count(n) != 0; }
+};
+bool too_deep_block(Block& b, int d, Census& c);
+bool too_deep_expr(ExprPtr& p, int d, Census& c) {
     if (d > kPrepMaxDepth) return true;
+    if (auto* id = ast_as<Ident*>(p.get())) { if (id->name == "vox") c.vox_ident = true; return false; }
+    if (auto* ce = ast_as<CallExpr*>(p.get())) if (!ce->receiver && ce->module_alias.empty()) c.plain_calls.insert(ce->name);
     bool deep = false;
-    each_child(*p, [&](ExprPtr& c) { if (!deep && too_deep_expr(c, d + 1)) deep = true; });
+    each_child(*p, [&](ExprPtr& x) { if (!deep && too_deep_expr(x, d + 1, c)) deep = true; });
     return deep;
 }
-bool too_deep_block(Block& b, int d) {
+bool too_deep_block(Block& b, int d, Census& c) {
     if (d > kPrepMaxDepth) return true;
     for (StmtPtr& sp : b.stmts) {
         if (!sp) continue;
         bool deep = false;
-        each_stmt(*sp, [&](ExprPtr& p) { if (!deep && too_deep_expr(p, d + 1)) deep = true; },
-                  [&](Block& nb) { if (!deep && too_deep_block(nb, d + 1)) deep = true; });
+        each_stmt(*sp, [&](ExprPtr& p) { if (!deep && too_deep_expr(p, d + 1, c)) deep = true; },
+                  [&](Block& nb) { if (!deep && too_deep_block(nb, d + 1, c)) deep = true; });
         if (deep) return true;
     }
     return false;
 }
-
 
 // ---- the console's block world in a shader ----
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
 const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_skin", "vox_skin_light", "vox_sunlit", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top", "vox_home"};
-
-// What the program names, found in ONE walk over every function (the pre-pass used to walk the whole program once for each of these questions):
-// whether `vox` appears as a name, and every call that is a plain call by name (no receiver, no module alias).
-struct Census {
-    bool vox_ident = false;
-    std::unordered_set<std::string> plain_calls;
-    bool calls(const char* n) const { return plain_calls.count(n) != 0; }
-};
-Census take_census(Program& prog) {
-    Census c;
-    for (FuncDecl& f : prog.funcs)
-        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
-            if (auto* id = ast_as<Ident*>(p.get())) { if (id->name == "vox") c.vox_ident = true; }
-            else if (auto* ce = ast_as<CallExpr*>(p.get())) { if (!ce->receiver && ce->module_alias.empty()) c.plain_calls.insert(ce->name); }
-        });
-    return c;
-}
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names, const Census& census) {
     for (const GlobalDecl& g : prog.globals) if (g.name == "vox") return false;   // the cart has its own `vox`
@@ -1029,8 +1037,9 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
 void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f) { g_fillers = f; }
 
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
+    Census census;
     for (FuncDecl& f : prog.funcs)
-        if (too_deep_block(f.body, 0)) {
+        if (too_deep_block(f.body, 0, census)) {
             errs.push_back({f.loc.line, f.loc.col, "expression or nesting too deep for the console: split it into smaller pieces"});
             return false;
         }
@@ -1038,7 +1047,6 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     for (const FuncDecl& f : prog.funcs) P.user_names.insert(f.name);
     for (const StructDecl& s : prog.structs) P.user_names.insert(s.name);
     P.vec_on = !P.user_names.count("vec2") && !P.user_names.count("vec3");
-    const Census census = take_census(prog);
     P.vox_on = vox_used(prog, P.user_names, census);
     if (P.vox_on) {
         P.vox_decl.name = "vox";
