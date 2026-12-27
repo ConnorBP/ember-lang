@@ -67,7 +67,7 @@ FAKE_MODE=noload   expect 1 "a cart that did not run its ticks exits non-zero" -
 if grep -q 'no tick summary' "$T/out.txt" && ! grep -q ' MATCH ' "$T/out.txt"; then echo "ok:   the cart that did not run is reported as ERROR"; else echo "FAIL: not reported"; cat "$T/out.txt"; fail=1; fi
 # A cart that trapped after some ticks is not a MATCH either (both runs stopped early), and it is not "did not run".
 FAKE_MODE=latetrap expect 1 "a cart that trapped after some ticks exits non-zero" -l "$T/empty_allow.txt"
-if grep -q ' TRAP .*the cart trapped (the same way on both backends)' "$T/out.txt" && ! grep -q ' MATCH \|did not run' "$T/out.txt"; then
+if grep -q ' TRAP .*the cart trapped (the same way on both backends)' "$T/out.txt" && ! grep -qE ' MATCH |did not run' "$T/out.txt"; then
   echo "ok:   the cart that trapped later is reported as TRAP, with what both runs said"
 else echo "FAIL: the late trap was not reported as TRAP"; cat "$T/out.txt"; fail=1; fi
 # The shipped allowlist is empty: only comments and blank lines.

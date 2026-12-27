@@ -34,7 +34,7 @@ one() {
 export -f one
 ls "$DIR"/valid_*.ember "$DIR"/runtime_*.ember 2>/dev/null | xargs -r -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} > "$T/all.txt"
 ran="$(grep -c '^ran ' "$T/all.txt")"; refused="$(grep -c '^refused ' "$T/all.txt")"; skipped="$(grep -c '^skipped ' "$T/all.txt")"; failed="$(grep -c '^FAIL ' "$T/all.txt")"
-grep -v '^ran \|^refused \|^skipped ' "$T/all.txt"
+grep -Ev '^(ran|refused|skipped) ' "$T/all.txt"
 echo "lang_on_interp: $ran ran on the interpreter, $refused not compiled by the runner's host, $skipped skipped by the runner (collector heap), $failed failed"
 if [ "$failed" != 0 ]; then exit 1; fi
 if [ "$ran" -lt "$FLOOR" ]; then echo "lang_on_interp: only $ran scripts ran (floor $FLOOR)" >&2; exit 1; fi
