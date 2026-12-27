@@ -399,12 +399,15 @@ fn fw_in_front(r: i64) -> i64 {
 }
 fn fw_flame_held() -> bool { return fi_ps == FP_HAND || hand_glows(hand_held()); }
 fn fw_relight(i: i64) { fw_st[i] = W_IDLE; fw_tm[i] = 20; fw_kd[i] = 0; sfx_light(); }
+fn fw_who(id: i64, x: i64, y: i64, z: i64) -> i64 {
+ fi_sync();
+ if (fw_on == 0 || (id != 0 && (usable(id) || id == B_POT || id == B_BELL || fi_bowl_at(x, y, z) >= 0))) { return 0 - 1; }
+ return fw_in_front(3);
+}
 fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool {
  if (fw_on == 0) { return false; }
  if (id == B_BELL) { fw_ring(); return true; }
- fi_sync();
- if (id != 0 && (usable(id) || id == B_POT || fi_bowl_at(x, y, z) >= 0)) { return false; }
- let i: i64 = fw_in_front(3);
+ let i: i64 = fw_who(id, x, y, z);
  if (i < 0) { return false; }
  if (fw_st[i] == W_COLD) { fw_say(i, 0 - 1); return true; }
  if (fw_st[i] == W_LOST) {
@@ -414,7 +417,11 @@ fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool {
  fw_say(i, fw_pick_line(i)); return true;
 }
 fn lw_hud() {
- if (fw_sp_t <= 0) { return; }
+ if (fw_sp_t <= 0) {
+  let c: i64 = hit_cell(); let e: bool = is_none(c);
+  if (g_mode == M_PLAY && fw_who(e ? 0 : aimed_id(), e ? 0 : px_of(c), e ? 0 : py_of(c), e ? 0 : pz_of(c)) >= 0) { ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE")); }
+  return;
+ }
  panel(8, 92, 144, 26);
  color(C_ACCENT); cursor(12, 95); fw_name(fw_nm[fw_sp_i]); text(":");
  color(C_TEXT); cursor(12, 106);

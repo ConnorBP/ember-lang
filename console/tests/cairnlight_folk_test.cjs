@@ -83,6 +83,7 @@ fn tick() {
     if (op == 29) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; let u0: i64 = 0; lw_tick(); } }
     if (op == 30) { fw_far_draw(); tracen(fi_sx); tracen(fi_sy); }
     if (op == 40) { g_mode = M_PLAY; fw_sp_t = 0; zt_view(); g_hit = pick_at(REACH); tracen(aimed_id()); tracen(do_use_target() ? 1 : 0); tracen(fw_sp_t); tracen(g_mode == M_BAG ? 1 : 0); g_mode = M_PLAY; }
+    if (op == 42) { g_mode = M_PLAY; fw_sp_t = 0; zt_view(); g_hit = pick_at(REACH); let c: i64 = hit_cell(); let e: bool = is_none(c); tracen(fw_who(e ? 0 : aimed_id(), e ? 0 : px_of(c), e ? 0 : py_of(c), e ? 0 : pz_of(c))); cls(0); ll_hud(); zt_n = 0; for (let mut y: i64 = 89; y < 96; y += 1) { for (let mut x: i64 = 30; x < 130; x += 1) { if (pget(x, y) == C_ACCENT) { zt_n += 1; } } } tracen(zt_n); }
     if (op == 41) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); }
 }
 `;
@@ -155,10 +156,14 @@ async function partA() {
     g.cmd(9, ux + 2, g.vy + 1, uz, K.B_WORKSTONE);
     g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
     let d = g.cmd(40);
+    let h = g.cmd(42);
+    check(h[0] === -1 && h[1] === 0, 'with the workstone pointed at the screen does not offer the Wick (who ' + h[0] + ', prompt pixels ' + h[1] + ')');
     check(d[0] === K.B_WORKSTONE && d[1] === 1 && d[2] === 0 && d[3] === 1, 'USE on a workstone with a Wick beside it opens the workstone, the Wick does not take the button (aimed ' + d[0] + ', used ' + d[1] + ', speech ' + d[2] + ', bag ' + d[3] + ')');
     g.cmd(9, ux + 2, g.vy + 1, uz, 0);
     g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
     d = g.cmd(40);
+    h = g.cmd(42);
+    check(h[0] === 0 && h[1] > 20, 'a Wick in front of you: the screen says which button talks to it (who ' + h[0] + ', prompt pixels ' + h[1] + ')');
     check(d[1] === 1 && d[2] > 0 && d[3] === 0, 'the same place without the workstone: USE reaches the Wick (used ' + d[1] + ', speech ' + d[2] + ')');
     g.cmd(41, 0, Math.floor(wx.x / 256), g.vy, Math.floor(wx.z / 256));
   }
