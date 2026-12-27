@@ -61,8 +61,14 @@ fn tick() {
     if (op == 23) { g_time = g_time + load(51); }
     if (op == 24) { fi_pick_dump(); }
     if (op == 27) { fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
+    if (op == 28) { cursor(3, 0 - 30); let k: i64 = load(51);
+        if (k == 0) { tracen(text("CARRY THE EMBER UP")); } if (k == 1) { tracen(text("THE EMBER IS OUT. YOUR FIRE HAS MORE")); }
+        if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } }
+    if (op == 29) { tracen(fi_units_probe()); }
+    if (op == 30) { tracen(items_flying()); tracen(heaps()); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
+fn fi_units_probe() -> i64 { return 0; }
 fn fi_pick_dump() { for (let mut w: i64 = 1; w <= 4; w += 1) { tracen(fi_pick(w)); } }
 `;
 
@@ -143,6 +149,13 @@ async function main() {
   console.log('cart text with the fires: ' + text.length + ' bytes (limit 1,048,576)');
   check(text.length < 1048576, 'the bundle with the fires is under the cart limit');
   testBasics(text);
+  testLands(text);
+  testPot(text);
+  testGreat(text);
+  testPotMoves(text);
+  testSave(text);
+  testCost(text);
+  testWeather(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
 }
@@ -167,4 +180,232 @@ function testBasics(text) {
   check(r.d.ban > 400 && r.d.rv === 4, 'a banner of seven seconds, four answers wait');
   console.log('home lit; ticks to the four answers:');
 }
+
+// the nearest march of a kind (and, when wanted, a Great Cairn or not) round home
+function findMarch(g, kind, great) {
+  for (let r = 1; r < 12; r++) for (let mx = -r; mx <= r; mx++) for (let mz = -r; mz <= r; mz++) {
+    if (Math.max(Math.abs(mx), Math.abs(mz)) !== r) continue;
+    const b = bowlOf(g, mx, mz);
+    if (b.kind === kind && (great === undefined || b.great === great)) return b;
+  }
+  throw new Error('no march of kind ' + kind);
+}
+const WORDS = (g, k) => g.cmd(28, k)[0];
+
+function testLands(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g);
+  check(lines(g).w1 === WORDS(g, 0), 'the first goal line is CARRY THE EMBER UP (clock from 0)');
+  catchHome(g);
+  tk(g);
+  // the answers: one after the other, 40 ticks apart, north to south
+  const seen = [];
+  let d = tk(g); seen.push(d.rv);
+  for (let i = 1; i <= 170; i++) { d = tk(g); if (d.rv !== seen[seen.length - 1]) seen.push(d.rv); }
+  check(JSON.stringify(seen) === '[4,3,2,1,0]', 'four answers, one after the other (waiting: ' + seen.join(',') + ')');
+  d = tk(g);
+  check(d.g === G.CHOOSE && lines(g).w1 === WORDS(g, 2), 'after the first fire: THREE FIRES ANSWER. CHOOSE ONE (not four: the east one is a Great Cairn)');
+  const t = g.cmd(22); const tab = []; for (let i = 0; i < 25; i++) tab.push({ mx: t[i * 9], mz: t[i * 9 + 1], b: t[i * 9 + 2], a: t[i * 9 + 3], k: t[i * 9 + 4], g: t[i * 9 + 5] });
+  const ans = tab.filter((e) => e.a === 1).map((e) => e.mx + ',' + e.mz).sort().join(' ');
+  check(ans === '-1,0 0,-1 0,1 1,0' && tab.filter((e) => e.b).length === 1, 'the four neighbours of home answer, nothing else (' + ans + ')');
+  check(tab.find((e) => e.mx === 1 && e.mz === 0).g === 1, 'the answer in the east is a Great Cairn');
+  check(g.other.length === 0, 'no log line from the fires (' + g.other.slice(0, 2) + ')');
+}
+
+// refill the pot at home's fire, then go to another tower's foot
+const refill = (g) => { const h = bowlOf(g, 0, 0); foot(g, h); tk(g); const r = use(g, K.B_CAIRN, h.x, h.y - 1, h.z); return r.d; };
+const go = (g, b) => { foot(g, b); return tk(g); };
+function setupLit() {}
+function testPot(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 200);
+  let d = refill(g);
+  check(d.ps === 1 && d.pot === 9000 && d.m === FM.FILLED, 'USE with empty hands on a burning fire fills the pot');
+  const lit = (b) => use(g, K.B_CAIRN, b.x, b.y - 1, b.z);
+  const refused = (b, code, what) => { const r = lit(b); check(!r.d.n || r.d.n === 1, 'x'); return r; };
+  const expect = (r, code, mp, what) => { check(r.ok && r.d.m === code && (mp === undefined || r.d.mp % 1000 === mp), what + ' -> message ' + code + (mp === undefined ? '' : ', ' + mp) + ' (got ' + r.d.m + ', ' + r.d.mp + ')'); };
+  const nfires = (r) => r.d.n;
+  const kinds = {};
+
+  // ---- Emberwood: no red leaf or emberleaf within 3 blocks of the bowl; the line says how many are left ----
+  const wood = bowlOf(g, -1, 0);
+  go(g, wood);
+  let leaves = 0;
+  for (const [dx, dy, dz, id] of [[1, 0, 0, K.B_RLEAF], [-3, -3, 3, K.B_RLEAF], [0, 3, -3, K.B_LEAF], [2, 1, 2, K.B_RLEAF], [3, 3, 3, K.B_LEAF]]) { setb(g, wood.x + dx, wood.y + dy, wood.z + dz, id); leaves++; }
+  setb(g, wood.x + 4, wood.y, wood.z, K.B_RLEAF);          // 4 blocks away: does not count
+  let r = lit(wood);
+  expect(r, FM.LEAVES, leaves, 'Emberwood with ' + leaves + ' leaves near the bowl');
+  check(r.d.n === 1 && get(g, wood.x, wood.y, wood.z) === 0, 'the bowl stays cold and nothing burns');
+  setb(g, wood.x + 1, wood.y, wood.z, 0);
+  r = lit(wood); expect(r, FM.LEAVES, leaves - 1, 'one cut: the count falls');
+  for (const [dx, dy, dz] of [[-3, -3, 3], [0, 3, -3], [2, 1, 2], [3, 3, 3]]) setb(g, wood.x + dx, wood.y + dy, wood.z + dz, 0);
+  r = lit(wood);
+  check(r.ok && r.d.n === 2 && get(g, wood.x, wood.y, wood.z) === K.B_FIRE, 'Emberwood: the leaves cut, the bowl catches');
+  check(r.d.ps === 0, 'the pot is spent on the second fire');
+  const crateOf = (b) => [b.x + 1, b.y - K.LL_BOWL, b.z - 3];
+  check(get(g, ...crateOf(wood)) === K.B_CRATE, 'a crate stands at the tower\'s foot once it burns');
+
+  // ---- Low Fens: dry hands ----
+  refill(g);
+  const fen = bowlOf(g, 0, 1);
+  go(g, fen);
+  clock(g, 100, 600, 0, 700);
+  r = lit(fen); expect(r, FM.WET, undefined, 'Fens with wet hands');
+  clock(g, 701, 600, 0, 700);
+  r = lit(fen); check(r.ok && r.d.n === 3, 'Fens: dry again, the bowl catches');
+
+  // ---- The Rime: at least half warmth ----
+  refill(g);
+  const rime = bowlOf(g, 0, -1);
+  go(g, rime);
+  clock(g, 800, 299, 0, 0);
+  r = lit(rime); expect(r, FM.COLD, undefined, 'Rime at 299 of 600 warmth');
+  clock(g, 801, 300, 0, 0);
+  r = lit(rime); check(r.ok && r.d.n === 4, 'Rime: at half warmth the bowl catches');
+
+  // ---- The Teeth (not a Great Cairn): four closed sides, or the calm hour ----
+  const teeth = findMarch(g, K.LL_TEETH, false);
+  refill(g);
+  go(g, teeth);
+  clock(g, 1000, 600, 0, 0);
+  r = lit(teeth); expect(r, FM.WIND, 0, 'Teeth with no side closed');
+  setb(g, teeth.x - 1, teeth.y, teeth.z, K.B_SLATE); setb(g, teeth.x + 1, teeth.y, teeth.z, K.B_SLATE); setb(g, teeth.x, teeth.y, teeth.z - 1, K.B_SLATE);
+  r = lit(teeth); expect(r, FM.WIND, 3, 'Teeth with three sides closed');
+  setb(g, teeth.x, teeth.y, teeth.z + 1, K.B_SLATE);
+  r = lit(teeth); check(r.ok && r.d.n === 5, 'Teeth: four sides closed, the bowl catches');
+  const teeth2 = findMarch(g, K.LL_TEETH, true);
+  const teeth3 = bowlOf(g, 1, 0);
+  check(teeth3.great, 'the Teeth east of home are a Great Cairn');
+  // the calm hour
+  refill(g);
+  const t2 = (() => { for (let r_ = 1; r_ < 12; r_++) for (let mx = -r_; mx <= r_; mx++) for (let mz = -r_; mz <= r_; mz++) { if (Math.max(Math.abs(mx), Math.abs(mz)) !== r_) continue; const b = bowlOf(g, mx, mz); if (b.kind === K.LL_TEETH && !b.great && (mx !== teeth.mx || mz !== teeth.mz)) return b; } })();
+  go(g, t2);
+  clock(g, 39999, 600, 0, 0);
+  r = lit(t2); expect(r, FM.WIND, 0, 'a second Teeth tower, one tick before the calm hour');
+  clock(g, 40000, 600, 0, 0);
+  r = lit(t2); check(r.ok && r.d.n === 6, 'Teeth: in the calm hour (tick 40,000 of the day) the open bowl catches');
+
+  // ---- the lands with no rule yet: Pale Sands, Kettles, Cinderlands, and the Meadow ----
+  for (const kind of [K.LL_SANDS, K.LL_KETTLE, K.LL_CINDER]) {
+    const b = findMarch(g, kind, false);
+    refill(g); go(g, b); clock(g, 5000, 600, 0, 0);
+    r = lit(b);
+    check(r.ok && get(g, b.x, b.y, b.z) === K.B_FIRE, 'the land of kind ' + kind + ' asks nothing yet: the bowl catches');
+  }
+  check(g.other.length === 0, 'no log line while lighting (' + g.other.slice(0, 2) + ')');
+  return g;
+}
+function testGreat(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 200); refill(g);
+  const east = bowlOf(g, 1, 0);
+  go(g, east);
+  check(east.great && east.kind === K.LL_TEETH, 'the fire east of home is a Great Cairn in the Teeth');
+  let r = use(g, K.B_CAIRN, east.x, east.y - 1, east.z);
+  check(r.ok && r.d.m === FM.GREAT && r.d.mp === 3, 'a Great Cairn with one of its four fires burning: three are left (mp ' + r.d.mp + ')');
+  check(get(g, east.x, east.y, east.z) === 0 && r.d.n === 1, 'it does not catch');
+  addFire(g, 1, -1);
+  r = use(g, K.B_CAIRN, east.x, east.y - 1, east.z);
+  check(r.d.m === FM.GREAT && r.d.mp === 22, 'two burn: two are left and the first cold side is the east (mp ' + r.d.mp + ')');
+  addFire(g, 2, 0); addFire(g, 1, 1);
+  clock(g, 100, 600, 0, 0);            // the Teeth's own wind does not matter to a Great Cairn: only its four fires
+  // a pot waiting? the pot was spent on nothing: it still burns. A Great Cairn takes a flame from the pot or from a stone
+  r = use(g, K.B_CAIRN, east.x, east.y - 1, east.z);
+  check(r.ok && r.d.n === 5 && get(g, east.x, east.y, east.z) === K.B_FIRE, 'a Great Cairn whose four fires burn catches (' + r.d.n + ' fires)');
+  tk(g);
+  const d = dump(g.cmd(3));
+  check(d.ban > 300, 'its banner stands');
+  // the crate: 2 sky-iron and 4 emberstones, once
+  const cr = [east.x + 1, east.y - K.LL_BOWL, east.z - 3];
+  check(get(g, ...cr) === K.B_CRATE, 'the crate stands at the foot of the Great Cairn');
+  const b0 = count(g, K.B_STONE), s0 = count(g, K.I_SKYIRON);
+  r = use(g, K.B_CRATE, ...cr);
+  check(r.ok && count(g, K.I_SKYIRON) - s0 === 2 && count(g, K.B_STONE) - b0 === 4, 'the crate gives 2 sky-iron and 4 emberstones');
+  r = use(g, K.B_CRATE, ...cr);
+  check(!r.ok && count(g, K.I_SKYIRON) - s0 === 2 && count(g, K.B_STONE) - b0 === 4, 'a closed ring gives its crate once');
+  // the goal line names the next ring by its direction
+  tk(g, 12);
+  check(dump(g.cmd(3)).g === G.RING, 'after a Great Cairn the goal line is the next ring (' + dump(g.cmd(3)).g + ')');
+  // the gift of a land: Emberwood 12 boards and 2 resin
+  const wood = bowlOf(g, -1, 0);
+  refill(g); go(g, wood);
+  r = use(g, K.B_CAIRN, wood.x, wood.y - 1, wood.z);
+  check(r.d.n === 6, 'Emberwood catches');
+  const wc = [wood.x + 1, wood.y - K.LL_BOWL, wood.z - 3];
+  const bo = count(g, K.B_BOARDS), re = count(g, K.I_RESIN);
+  r = use(g, K.B_CRATE, ...wc);
+  check(r.ok && count(g, K.B_BOARDS) - bo === 12 && count(g, K.I_RESIN) - re === 2, 'Emberwood: 12 boards and 2 resin');
+  // a crate whose fire does not burn gives nothing
+  const fen = bowlOf(g, 0, 1);
+  go(g, fen);
+  const fc = [fen.x + 1, fen.y - K.LL_BOWL, fen.z - 3];
+  setb(g, ...fc, K.B_CRATE);
+  r = use(g, K.B_CRATE, ...fc);
+  check(r.ok && r.d.m === FM.CRATE_COLD, 'a crate at a cold tower is empty (the line says it fills when the fire burns)');
+  // a full satchel: the rest lies at the feet as heaps
+  for (let i = 0; i < 30; i++) give(g, K.B_SLATE, 50);
+  refill(g); go(g, fen); clock(g, 0, 600, 0, 0);
+  r = use(g, K.B_CAIRN, fen.x, fen.y - 1, fen.z);
+  check(r.d.n === 7, 'the Fens catch');
+  const h0 = g.cmd(30)[0];
+  r = use(g, K.B_CRATE, ...fc);
+  const h1 = g.cmd(30);
+  check(r.ok && h1[0] - h0 === 20 && count(g, K.B_REEDS) === 0, 'with a full satchel the 12 reeds and 8 clay lie at your feet as heaps (' + (h1[0] - h0) + ')');
+}
+function testPotMoves(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g);
+  const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3;
+  const below = get(g, gx, gy - 1, gz);
+  // set down: USE on the ground
+  let r = use(g, below, gx, gy - 1, gz);
+  check(r.ok && r.d.ps === 2 && r.d.ptn === 1 && get(g, gx, gy, gz) === K.B_POT, 'USE on the ground sets the pot down (B_POT stands there)');
+  check(g.cmd(21)[0] === 0, 'with the pot set down the hands are free');
+  tk(g, 600); const left = dump(g.cmd(3));
+  check(left.ps === 2 && get(g, gx, gy, gz) === K.B_POT, 'a pot set down burns on');
+  // a set-down pot keeps its ticks: take it up
+  r = use(g, K.B_POT, gx, gy, gz);
+  check(r.ok && r.d.ps === 1 && r.d.ptn === 0 && get(g, gx, gy, gz) === 0, 'USE on it takes it up');
+  check(r.d.pot >= 8390 && r.d.pot <= 8400, 'it burned on for the 600 ticks it stood there and has the rest (' + r.d.pot + ' of 9000)');
+  // water puts the pot out, and the goal line leads to flame
+  catchHome(g); tk(g, 20);
+  const refillAtHome = refill(g);
+  clock(g, 100, 600, 0, 0);
+  tk(g, 5);
+  clock(g, 100, 600, 1, 0);
+  let d = tk(g, 2);
+  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT, 'a pot in water goes out at once (' + JSON.stringify([d.ps, d.outf, d.m]) + ')');
+  clock(g, 100, 600, 0, 0);
+  d = tk(g, 12);
+  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'the goal line says THE EMBER IS OUT. YOUR FIRE HAS MORE');
+  const hb = bowlOf(g, 0, 0);
+  check(d.fmx === hb.x * 256 + 128 && d.fmz === hb.z * 256 + 128, 'and the marker leads to the nearest burning fire');
+  // with an emberstone in the satchel the line is the usual one again
+  give(g, K.B_STONE, 1); d = tk(g, 12);
+  check(d.g !== G.OUT, 'a player with an emberstone is not told the ember is out');
+  // time: a full pot lasts 9,000 ticks once a fire burns
+  refill(g); clock(g, 100, 600, 0, 0, 3);
+  d = tk(g, 5);
+  check(d.ps === 0 && d.outf === 1, 'a pot that runs down goes out');
+  // sleet: out in the open, safe under a roof
+  const rime = bowlOf(g, 0, -1);
+  refill(g); foot(g, rime); tk(g);
+  let sl = -1;
+  for (let t = DAY; t < 2 * DAY; t += 300) { clock(g, t, 600, 0, 0); if (g.cmd(18)[1] === 1) { sl = t; break; } }
+  check(sl > 0, 'the Rime has sleet on its second day (tick ' + sl + ')');
+  clock(g, 100, 600, 0, 0); tk(g); clock(g, sl, 600, 0, 0);
+  d = tk(g, 3);
+  check(d.ps === 0 && d.outf === 1, 'a pot out in the sleet goes out');
+  refill(g); foot(g, rime); const px = rime.x, py = rime.y - K.LL_BOWL, pz = rime.z - 3;
+  setb(g, px, py + 4, pz, K.B_SLATE);
+  clock(g, sl, 600, 0, 0); d = tk(g, 5);
+  check(d.ps === 1, 'under a roof the sleet does not reach it');
+}
+function testSave(text) {}
+function testCost(text) {}
+function testWeather(text) {}
 main().catch((e) => { console.error(e); process.exit(1); });

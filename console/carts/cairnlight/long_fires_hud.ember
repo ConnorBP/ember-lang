@@ -242,7 +242,7 @@ fn fires_line1(y: i64) -> i64 {
         return text("CARRY THE EMBER UP");
     }
     if (g == G_NIGHT) { return text("THE NIGHT IS NEAR"); }
-    if (g == G_BEGUN) { return fi_msg1(fi_m_p / 1000, fi_m_p % 1000); }
+    if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
     if (g == G_CHOOSE) { fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
     if (g == G_RING) { text("A RING CLOSES. THE NEXT: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
@@ -261,7 +261,7 @@ fn fires_line2(y: i64) -> i64 {
     }
     if (g == G_CHOOSE) { return text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
-    if (g == G_BEGUN) { return fi_msg2(fi_m_p / 1000, fi_m_p % 1000); }
+    if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
     if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
     if (g == G_NIGHT) {
         if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) { return text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE"); }

@@ -192,6 +192,7 @@ fn fi_closed(bx: i64, by: i64, bz: i64) -> i64 {
     return n;
 }
 fn fi_rule(i: i64) -> i64 {
+    fi_mp = 0;
     let k: i64 = ft_k[i]; let mx: i64 = ft_mx[i]; let mz: i64 = ft_mz[i];
     if (ft_g[i] != 0) {                          // a Great Cairn: its four fires first. fi_mp: how many are left, and 10 x the side of the first cold one (north, west, east, south)
         let n: i64 = 4 - fi_great_n(mx, mz);
@@ -266,7 +267,7 @@ fn fi_try(i: i64, by_pot: bool, quiet: bool) -> bool {
     if (ft_b[i] != 0) { return false; }
     if (fi_n >= FI_MAX) { fi_mp = FI_MAX; if (!quiet) { fi_say(FM_FULL); } return false; }
     let r: i64 = fi_rule(i);
-    if (r != FM_NONE) { if (!quiet && !(r == fi_m && fi_m_t > 60)) { fi_say(r); } return false; }
+    if (r != FM_NONE) { if (!quiet && !(r == fi_m && fi_mp == fi_m_p && fi_m_t > 60)) { fi_say(r); } return false; }
     return fi_catch(i, by_pot);
 }
 // which table entry has its bowl (or the post's top) at this cell, or -1
@@ -332,7 +333,7 @@ fn fi_wait_poll() {
 }
 
 // ---- the goal line: its logic (the words are in long_fires_hud.ember) ----
-global fi_g: i64 = G_CARRY; global fi_gt: i64 = 0 - 1; global fi_gw: i64 = 0 - 1;     // the code, the table entry it points at, a waiting bowl
+global fi_bg: i64 = 0; global fi_g: i64 = G_CARRY; global fi_gt: i64 = 0 - 1; global fi_gw: i64 = 0 - 1;     // the code, the table entry it points at, a waiting bowl
 global g_fm_x: i64 = 1 << 40; global g_fm_z: i64 = 1 << 40;
 fn fi_near_cold(r: i64) -> i64 {              // a cold bowl within r blocks that answers, or -1
     let mut best: i64 = 0 - 1; let mut bd: i64 = r * r;
@@ -349,7 +350,7 @@ fn fi_goal_calc() {
     if (fi_outf != 0 && !fi_hasflame()) { g = G_OUT; }
     else if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
     else if (night) { g = G_NIGHT; t = fi_near_cold(70); if (t < 0) { t = home; } }
-    else if (fi_gw >= 0) { g = G_BEGUN; t = fi_gw; fi_mp = 0; fi_m_p = fi_rule(fi_gw); fi_m_p = fi_m_p * 1000 + fi_mp; }
+    else if (fi_gw >= 0) { g = G_BEGUN; t = fi_gw; let r: i64 = fi_rule(fi_gw); fi_bg = r * 1000 + fi_mp; }
     else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = fi_pick(2); }
     else if (fi_ring > 0 && fi_n > 1 && fi_pick(2) >= 0) { g = G_RING; t = fi_pick(2); }
     else if (fi_wider > 0 && fi_n == 2 && fi_pick(2) >= 0) { g = G_WIDER; t = fi_pick(2); }
