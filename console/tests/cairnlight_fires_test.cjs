@@ -66,6 +66,10 @@ fn tick() {
         if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } }
     if (op == 29) { tracen(fi_units_probe()); }
     if (op == 30) { tracen(items_flying()); tracen(heaps()); }
+    if (op == 31) { zt_place(); zt_view_setup(); lf_tick(); zt_dump(); }
+    if (op == 32) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; lf_tick(); } zt_dump(); }
+    if (op == 34) { zt_dump(); }
+    if (op == 35) { let a: u8[] = zt_buf[..]; tracen(lf_save(a, 0)); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
 fn fi_units_probe() -> i64 { return 0; }
@@ -405,7 +409,80 @@ function testPotMoves(text) {
   clock(g, sl, 600, 0, 0); d = tk(g, 5);
   check(d.ps === 1, 'under a roof the sleet does not reach it');
 }
-function testSave(text) {}
-function testCost(text) {}
+
+function testSave(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 5);
+  // fires far away and below zero: the march is 24 bits a number, signed
+  const far = [[-5000, 7000], [8388607, -8388608], [-8388608, 8388607], [-1, -1], [123456, -654321]];
+  for (const [mx, mz] of far) addFire(g, mx, mz);
+  // the gift taken, a stage written: bits of the entry
+  const e0 = g.cmd(20, 0, 0)[0];
+  // a pot set down, the list in the save
+  const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3;
+  clock(g, 100, 600, 0, 0, 7000);
+  refill(g); foot(g, home); tk(g);
+  const below = get(g, gx, gy - 1, gz);
+  use(g, below, gx, gy - 1, gz); tk(g, 30);
+  const before = dump(g.cmd(3));
+  const W0 = 7;                                   // words of a section of somebody else before ours
+  for (let i = 0; i < W0; i++) g.cmd(16, i, i === 0 ? 0x554e4b4e : (i === 1 ? 5 : 1000 + i));      // tag "UNKN", 5 words
+  const res = g.cmd(14, W0, 0);
+  const end = res[0];
+  const words = res.slice(1);
+  check(end === W0 + 3 + 2 * 6 + 5 + 4 && words[W0] === 0x46495245 && words[W0 + 1] === 1 + 2 * 6, 'the save section FIRE: tag, length, count, two words a fire (' + (end - W0) + ' words)');
+  check(words[W0 + 3 + 2 * 6] === 0x504f5453, 'then the section POTS');
+  // an unknown section after ours
+  g.cmd(16, end, 0x5a5a5a5a); g.cmd(16, end + 1, 3); g.cmd(16, end + 2, 11); g.cmd(16, end + 3, 12); g.cmd(16, end + 4, 13);
+  // wipe, then load
+  g.cmd(1, 7);
+  check(g.cmd(3).length > 0 && dump(g.cmd(3)).n === 0, 'a new world has no fires');
+  const d = dump(g.cmd(15, end + 5, 0));
+  check(d.n === 6 && d.ps === 2 && d.ptn === 1, 'loaded: six fires, the pot stands set down (' + d.n + ', ' + d.ps + ', ' + d.ptn + ')');
+  const finds = [[0, 0], ...far].map(([mx, mz]) => g.cmd(20, mx, mz));
+  check(finds.every((r) => r[0] >= 0 && r[1] === 1), 'every fire is found again, also at -8,388,608 and 8,388,607 and below zero');
+  check(g.cmd(20, 3, 3)[0] === -1 && g.cmd(20, 4, 4)[1] === 0, 'a fire that was not lit is not there');
+  // the last one lit is where you wake
+  const h = g.cmd(17); const lastB = bowlOf(g, 123456, -654321);
+  check(h[0] === lastB.x * 256 + 128 && h[2] === (lastB.z - 3) * 256 + 128 && h[1] === (lastB.y - K.LL_BOWL) * 256, 'you wake at the foot of the tower that was lit last');
+  // a save with nothing after the unknown section, a damaged length, an end inside a section: no crash
+  const d2 = dump(g.cmd(15, 10, 0)); check(d2.n === 0, 'a cut save with an end inside the first section loads nothing and does not crash');
+  check(g.other.length === 0, 'no log line while saving and loading');
+}
+
+function testCost(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 200);
+  const east = bowlOf(g, 1, 0);
+  // what a tick of the fires costs: the same tick with and without lf_tick (the driver's dump is in both)
+  const lfCost = () => { g.cmd(34); const b = g.units; g.cmd(3); return g.units - b; };
+  const sample = (n) => { let s = 0, w = 0; for (let i = 0; i < n; i++) { const c = lfCost(); s += c; w = Math.max(w, c); } return { mean: s / n, worst: w }; };
+  const change = () => { foot(g, east); g.cmd(34); const b = g.units; g.cmd(3); const c1 = g.units - b; foot(g, home); g.cmd(34); const b2 = g.units; g.cmd(3); return Math.max(c1, g.units - b2); };
+  tk(g, 5);
+  const s4 = sample(100); const c4 = change();
+  for (let c = 0; c < 8; c++) g.cmd(13, 100000 + c * 600, 50000 + c * 7, c === 7 ? 511 : 512);
+  const n = dump(g.cmd(3)).n;
+  check(n === 4096, 'the list holds 4,096 burning fires (' + n + ')');
+  tk(g, 5);
+  const s4096 = sample(100); const c4096 = change();
+  console.log('  units of lf_tick: mean ' + s4.mean.toFixed(0) + ' (worst ' + s4.worst + ') with 1 fire, mean ' + s4096.mean.toFixed(0) + ' (worst ' + s4096.worst + ') with 4096; a tick that makes the table of 25: ' + c4 + ' and ' + c4096);
+  check(s4096.mean - s4.mean <= s4.mean * 0.15 + 50 && s4096.worst <= s4.worst * 1.3 + 500, '4,096 fires cost no more in a tick than one (' + s4096.mean.toFixed(0) + ' against ' + s4.mean.toFixed(0) + ')');
+  check(c4096 <= c4 * 1.12 + 500, 'nor in the tick of a new march: the table of 25 is made from the hash, never by a scan (' + c4096 + ' against ' + c4 + ')');
+  check(s4096.worst < 20000 && c4096 < 120000, 'no tick of the fires costs more than 120,000 units (the table of 25 is the dearest)');
+  // the 4097th bowl refuses, with a line that says so
+  refill(g);
+  const rime = bowlOf(g, 0, -1);
+  foot(g, rime); tk(g);
+  const r = use(g, K.B_CAIRN, rime.x, rime.y - 1, rime.z);
+  check(r.d.n === 4096 && r.d.m === FM.FULL && r.d.mp === 4096 && get(g, rime.x, rime.y, rime.z) === 0, 'the 4,097th bowl refuses: THE LIST OF FIRES IS FULL, nothing is added');
+  give(g, K.B_STONE, 1); setb(g, rime.x, rime.y, rime.z, K.B_STONE);
+  const stoneTry = put(g, K.B_STONE, rime.x, rime.y, rime.z);
+  check(stoneTry.n === 4096 && stoneTry.m === FM.FULL, 'an emberstone in the 4,097th bowl is refused as well');
+  g.cmd(35); console.log('  saving 4,096 fires: ' + g.units + ' units in one tick');
+  check(g.units < 1500000, 'saving 4,096 fires is one tick under the limit');
+  check(g.other.length === 0, 'no log line');
+}
 function testWeather(text) {}
 main().catch((e) => { console.error(e); process.exit(1); });

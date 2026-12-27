@@ -21,14 +21,14 @@ const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G
 // ---- the burning fires: a list in the order they were lit, and a hash of its places ----
 global fi_n: i64 = 0;
 global fi_ex: i64[4096]; global fi_ez: i64[4096]; global fi_es: i64[4096];     // march x, march z, bits: stage 0..4 (1..7), burning (8), the gift is taken (16)
-global fi_slot: i64[8192];                                                       // index + 1, 0 free
-fn fi_hash(mx: i64, mz: i64) -> i64 { return hash(mx + 77, mz - 5) & 8191; }
+global fi_slot: i64[16384];                                                       // index + 1, 0 free
+fn fi_hash(mx: i64, mz: i64) -> i64 { return hash(mx + 77, mz - 5) & 16383; }
 fn fi_find(mx: i64, mz: i64) -> i64 {
     let mut s: i64 = fi_hash(mx, mz);
     while (fi_slot[s] != 0) {
         let v: i64 = fi_slot[s] - 1;
         if (fi_ex[v] == mx && fi_ez[v] == mz) { return v; }
-        s = (s + 1) & 8191;
+        s = (s + 1) & 16383;
     }
     return 0 - 1;
 }
@@ -40,11 +40,11 @@ fn fi_add(mx: i64, mz: i64) -> i64 {          // the index of its entry; -1 when
     let i: i64 = fi_n;
     fi_ex[i] = mx; fi_ez[i] = mz; fi_es[i] = 8; fi_n = i + 1;
     let mut s: i64 = fi_hash(mx, mz);
-    while (fi_slot[s] != 0) { s = (s + 1) & 8191; }
+    while (fi_slot[s] != 0) { s = (s + 1) & 16383; }
     fi_slot[s] = i + 1;
     return i;
 }
-fn fi_clear() { for (let mut s: i64 = 0; s < 8192; s += 1) { fi_slot[s] = 0; } fi_n = 0; }
+fn fi_clear() { for (let mut s: i64 = 0; s < 16384; s += 1) { fi_slot[s] = 0; } fi_n = 0; }
 fn fi_great_n(mx: i64, mz: i64) -> i64 {      // how many of a Great Cairn's four fires burn
     let mut n: i64 = 0;
     if (fi_burns(mx - 1, mz)) { n += 1; } if (fi_burns(mx + 1, mz)) { n += 1; } if (fi_burns(mx, mz - 1)) { n += 1; } if (fi_burns(mx, mz + 1)) { n += 1; }
