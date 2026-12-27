@@ -1,0 +1,54 @@
+# console/linux/test_qemu_oldglibc.sh in CI: the old-firmware (glibc 2.28) Ember Pocket program, its ELF checks, the console tests and the
+# real program under qemu-aarch64 -cpu cortex-a35 with only the pinned Debian buster sysroot as the guest filesystem.
+# Own workflow, weekly and by hand: it builds three more aarch64 programs on top of what handheld-export (ci.yml) builds, and its time on a
+# runner is not measured yet (the step prints its own time; read it after the first run and move it into ci.yml if it is under 10 minutes).
+# The default run of the script (steps 1 to 5) is meant; the 47 minute golden run under QEMU (--full-headless) stays a manual step.
+# The values the script pins (frame hashes of twelve games, the window, the launcher's order) are rehearsed on every pull request by the
+# ctest oldglibc_pins_host (the script with --host, no QEMU), so a red run here points at the old-glibc build, not at a game that changed.
+name: oldglibc-weekly
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: oldglibc-weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oldglibc-qemu:
+    runs-on: ubuntu-latest
+    # Debian 12 on purpose, as in handheld-export (ci.yml): the old-glibc toolchain was written against its cross compiler (gcc 12.2).
+    container: debian:bookworm
+    timeout-minutes: 120
+    steps:
+      - name: Install tools (git first, the checkout needs it)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user python3 zip unzip procps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Make the pinned glibc 2.28 sysroot (every package checked against its SHA256)
+        run: bash tools/make_oldglibc_sysroot.sh "$RUNNER_TEMP/sysroot"
+      - name: Configure and build the old-glibc programs the script runs
+        run: |
+          start=$(date +%s)
+          cmake -G Ninja -S . -B build_oldglibc \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/console/linux/toolchain-aarch64-rk3326-oldglibc.cmake" -DEMBER_AARCH64_SYSROOT="$RUNNER_TEMP/sysroot" \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON
+          cmake --build build_oldglibc -j "$(nproc)" --target ember_pocket_native console_bootloader_test console_headless_test oldglibc_selftest
+          echo "build took $(( $(date +%s) - start )) s"
+      - name: test_qemu_oldglibc.sh (steps 1 to 5)
+        run: |
+          start=$(date +%s)
+          bash console/linux/test_qemu_oldglibc.sh --build-dir build_oldglibc --sysroot "$RUNNER_TEMP/sysroot"
+          echo "test_qemu_oldglibc.sh took $(( $(date +%s) - start )) s"

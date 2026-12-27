@@ -1,0 +1,4 @@
+// expect-error: only copies into a list
+global m: map[i64]i64;
+global b: i64[..4];
+fn main() -> i64 { m[1] = 1; b = keys(m); return 0; }

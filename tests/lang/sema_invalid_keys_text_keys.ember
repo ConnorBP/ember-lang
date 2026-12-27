@@ -1,0 +1,4 @@
+// expect-error: lists do not hold yet
+global m: map[string]i64;
+global ks: i64[..];
+fn main() -> i64 { m["a"] = 1; ks = keys(m); return 0; }

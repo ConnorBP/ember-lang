@@ -1,0 +1,57 @@
+// expect: 5002973
+// GA-LANG-14 phase 4: resize(xs, n) sets the length; the new places are zero, also where older elements were (shrink, then grow).
+enum Kind : u8 { A, B, C }
+struct Loot { gold: i64; tag: u8; w: f32; }
+global xs: i64[..];
+global fs: f64[..];
+global ks: Kind[..];
+global ls: Loot[..];
+global rows: i64[..3][..];
+global bl: i64[..6];
+global bs: Loot[..4];
+global bb: bool[..4];
+
+fn grow(a: i64[..], n: i64) { resize(a, n); }
+fn main() -> i64 {
+    for (let mut i: i64 = 1; i <= 5; i += 1) { push(xs, i * 11); push(fs, 1.5); push(ks, Kind::C); push(ls, Loot { gold: i, tag: 9, w: 2.0 }); }
+    resize(xs, 2);
+    let a = len(xs);
+    resize(xs, 5);
+    let mut s: i64 = a * 1000 + len(xs) * 100;
+    for (i, x in xs) { s += x * (i + 1); }       // 11, 22, then zeros
+    resize(fs, 1); resize(fs, 3);
+    s += (fs[0] * 2.0) as i64 + (fs[1] + fs[2]) as i64;
+    resize(ks, 1); resize(ks, 3);
+    s += (ks[0] as i64) * 10 + (ks[1] as i64) + (ks[2] as i64);
+    resize(ls, 2); resize(ls, 4);
+    for (i, l in ls) { s += l.gold * 100 + (l.tag as i64) + (l.w as i64) * 3; }
+    grow(xs, 0);
+    s += len(xs) * 7;
+    resize(xs, 3);                                // from empty
+    s += xs[0] + xs[1] + xs[2];
+    resize(xs, 3);                                // the same length: nothing changes
+    xs[1] = 5;
+    resize(xs, 3);
+    s += xs[1] * 1000000;
+    push(rows, [0; 3]);
+    resize(rows, 2);
+    s += len(rows) * 13 + len(rows[0]) * 3 + len(rows[1]);
+    // bounded lists
+    push(bl, 4); push(bl, 5); push(bl, 6);
+    resize(bl, 1);
+    resize(bl, 6);
+    for (i, x in bl) { s += x * (i + 1) * 2; }
+    s += len(bl);
+    resize(bl, 0);
+    s += len(bl) * 1000;
+    push(bs, Loot { gold: 7, tag: 1, w: 1.0 });
+    resize(bs, 0); resize(bs, 4);
+    s += bs[0].gold + bs[3].gold + (bs[2].tag as i64) + len(bs) * 3;
+    push(bb, true);
+    resize(bb, 0); resize(bb, 2);
+    s += bb[0] ? 100000 : 0;
+    let n: u8 = 4;
+    resize(bl, n);
+    s += len(bl);
+    return s;
+}

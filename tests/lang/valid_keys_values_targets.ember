@@ -1,0 +1,18 @@
+// expect: 20302340
+// keys(m) and values(m) copy into any list that can be copied into: a local, a reference parameter, a list in a struct.
+global m: map[i64]i64;
+global ks: i64[..];
+struct S { l: i64[..]; }
+global s: S;
+fn fill(out: i64[..]) { out = values(m); }
+fn fill2(out: i64[..]) { out = keys(m); }
+fn main() -> i64 {
+    m[3] = 30; m[4] = 40;
+    let mut ys: i64[..];
+    ys = keys(m);
+    fill(ks);
+    s.l = values(m);
+    let loc: i64[..] = [9, 9, 9];
+    fill2(loc);
+    return len(ys) * 1000 + ks[1] + s.l[0] * 10 + loc[0] * 100000 + len(loc) * 10000000;
+}

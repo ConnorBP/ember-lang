@@ -51,6 +51,7 @@ valid_blist_gc_box.ember	native-skip:gc-heap
 valid_blist_index.ember	native-skip:gc-heap
 valid_blist_push_pop.ember	native-skip:gc-heap
 valid_blist_push_pop_debug.ember	native-skip:gc-heap
+valid_blist_resize_gc_box.ember	native-skip:gc-heap
 valid_catch_return.ember	refused:Throw,TryCatch
 valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length

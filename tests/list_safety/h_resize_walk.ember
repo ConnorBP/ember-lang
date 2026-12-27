@@ -1,0 +1,36 @@
+// Hostile: resize to the exact end of a block and one past it, down and up again, with a view held across the growth; a pair walk whose
+// body resizes the list it walks; keys() and values() into lists that are smaller, exactly as large and larger than the map.
+struct P { a: i64; b: u8; }
+global xs: i64[..];
+global ps: P[..];
+global bytes: u8[..];
+global m: map[u16]i64;
+global ks: u16[..];
+global vs: i64[..];
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    let mut n: i64 = 0;
+    while (n < 70) {
+        resize(xs, n); resize(ps, n); resize(bytes, n * 3);
+        if (n > 0) { xs[n - 1] = n; ps[n - 1].a = n; ps[n - 1].b = 7 as u8; bytes[n * 3 - 1] = 9 as u8; }
+        n += 1;
+    }
+    let held = xs[..];
+    resize(xs, 8); resize(xs, 9); resize(xs, 16); resize(xs, 17); resize(xs, 4096); resize(xs, 3);
+    s += held[68] + len(held);
+    resize(xs, 64);
+    for (i, x in xs) { s += x; if (i == 5) { resize(xs, 200); } if (i == 150) { resize(xs, 20); } }
+    for (i, p in ps) { s += p.a + p.b as i64; if (i == 10) { resize(ps, 0); } }
+    resize(ps, 33);
+    for (i, p in ps) { s += p.a + p.b as i64 + i; }
+    n = 0;
+    while (n < 40) { m[(n * 7) as u16] = n; n += 1; }
+    resize(ks, 8); resize(vs, 100);
+    ks = keys(m); vs = values(m);
+    for (k, v in m) { if (v == 3) { m[9999 as u16] = 5; ks = keys(m); } if (v == 20) { remove(m, 0 as u16); vs = values(m); } s += k as i64 + v; }
+    reserve(ks, 64); ks = keys(m); resize(ks, 64); resize(ks, 65);
+    for (i, k in ks) { s += k as i64; }
+    for (i, v in vs) { s += v * i; }
+    resize(bytes, 0); resize(bytes, 1); resize(bytes, 8); resize(bytes, 9);
+    return s + len(xs) + len(ks) + len(vs) + bytes[8] as i64;
+}

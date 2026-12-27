@@ -1,0 +1,13 @@
+// expect-trap: bounds check
+// A bounded list inside an element of a growable list: the index call grows the outer list, so the element moves. The length is
+// read before the call here (as for a list in a GC box), and the index stops; reading the length afterwards would write the block the
+// element just left, and the write would be lost without a word.
+struct E { pool: i64[..4]; }
+global es: E[..];
+fn spawn() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 2000) { let e: E; push(es, e); i += 1; }
+    push(es[0].pool, 9);
+    return len(es[0].pool) - 1;
+}
+fn main() -> i64 { let e: E; push(es, e); push(es[0].pool, 7); es[0].pool[spawn()] = 5; return es[0].pool[1]; }

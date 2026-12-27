@@ -1,0 +1,5 @@
+// expect-trap: budget exceeded
+// A count far above what any list can hold: the zeroing is charged before the size is looked at, so every back end (the JavaScript
+// twin of the store too) ends with the same trap.
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); resize(xs, 4294967297); return len(xs); }

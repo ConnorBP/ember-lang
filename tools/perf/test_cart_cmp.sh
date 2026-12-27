@@ -26,6 +26,10 @@ if [ "$backend" = jit ]; then
     diff) fnv=0000dead ;;
   esac
 fi
+if [ "${FAKE_MODE:-match}" = noload ]; then echo "TRAP t0 fake"; exit 70; fi   # both runs trap in @entry: no tick summary at all
+if [ "${FAKE_MODE:-match}" = latetrap ]; then   # both runs trap at tick 2 the same way: a summary of the ticks before it follows
+  echo "TRAP t2 fake"; echo "ticks=2 max_units=10 avg_units=9 audio=0 saves0=0 fnv=$fnv"; exit 0
+fi
 echo "TIMING ticks=3 mean_ms=1.0000 p50_ms=1.0 p99_ms=1.0 max_ms=1.0 over16_7=0"
 echo "ticks=3 max_units=10 avg_units=9 audio=0 saves0=0 fnv=$fnv"
 FAKE
@@ -58,10 +62,17 @@ FAKE_MODE=callfallback expect 1 "a per-call fallback exits non-zero even when th
 if grep -q 'FALLBACK' "$T/out.txt" && grep -q '2 calls fell back: stack: headroom unknown' "$T/out.txt" && ! grep -q ' MATCH ' "$T/out.txt"; then
   echo "ok:   the per-call fallback is reported as FALLBACK with its reason"
 else echo "FAIL: the per-call fallback was not reported as FALLBACK with its reason"; cat "$T/out.txt"; fail=1; fi
+# A cart that never ran (no tick summary in either run) must not be a MATCH just because both empty runs are equal.
+FAKE_MODE=noload   expect 1 "a cart that did not run its ticks exits non-zero" -l "$T/empty_allow.txt"
+if grep -q 'no tick summary' "$T/out.txt" && ! grep -q ' MATCH ' "$T/out.txt"; then echo "ok:   the cart that did not run is reported as ERROR"; else echo "FAIL: not reported"; cat "$T/out.txt"; fail=1; fi
+# A cart that trapped after some ticks is not a MATCH either (both runs stopped early), and it is not "did not run".
+FAKE_MODE=latetrap expect 1 "a cart that trapped after some ticks exits non-zero" -l "$T/empty_allow.txt"
+if grep -q ' TRAP .*the cart trapped (the same way on both backends)' "$T/out.txt" && ! grep -qE ' MATCH |did not run' "$T/out.txt"; then
+  echo "ok:   the cart that trapped later is reported as TRAP, with what both runs said"
+else echo "FAIL: the late trap was not reported as TRAP"; cat "$T/out.txt"; fail=1; fi
 # The shipped allowlist is empty: only comments and blank lines.
 if grep -Ev '^[[:space:]]*(#.*)?$' "$HERE/jit_fallback_allowlist.txt" | grep -q .; then
   echo "FAIL: tools/perf/jit_fallback_allowlist.txt must be empty (every cart JITs on x86_64 and aarch64)"; fail=1
 else echo "ok:   the shipped allowlist is empty"; fi
-rm -f "$T/carts/fakecart.ember" "$T/fake_run" "$T/empty_allow.txt" "$T/allow.txt" "$T/out.txt"
-rmdir "$T/carts" "$T"
+# (the scratch folder is left behind on purpose: nothing here deletes)
 exit "$fail"

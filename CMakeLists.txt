@@ -331,6 +331,8 @@ set(EMBER_FRONTEND_SOURCES
     # Portable C++17 (no macOS-specific APIs; compiles under Emscripten/wasi-sdk
     # later). Uses std::fmod (overloaded), NOT std::fmodf.
     src/thin_interp.cpp
+    # the general native call by the machine's own rules (x86-64 SysV and AArch64 on Linux; empty elsewhere)
+    src/native_call_generic.cpp
     # Stage B c2: em_loader.cpp moved here from the core `ember` lib because the
     # v5 IR re-emit path (deserialize_thin_function + emit_x64) needs frontend
     # symbols (emit_x64 from thin_emit.cpp, CodeGenCtx from codegen.hpp). The
@@ -394,6 +396,7 @@ list(APPEND EMBER_FRONTEND_SOURCES
     src/keyed_hot_reload.cpp
     src/aapcs64_classify.cpp
     src/sysv_x64_classify.cpp
+    src/call_layout.cpp
 )
 # (No sources are excluded under EMBER_WASM_INTERP — see comment above. The
 # EMBER_WASM_INTERP macro gates the platform/engine/jit_memory stubs, not the
@@ -1206,6 +1209,31 @@ if(WIN32)
 endif()
 add_test(NAME thread_safety COMMAND thread_safety_test)
 set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
+
+# native_call_generic_test: the general native call against the compiler's own call for about 40 signatures; the control swaps two
+# floating arguments in the generic call and the table must then fail (WILL_FAIL).
+add_executable(native_call_generic_test tests/native_call_generic_test.cpp src/native_call_generic.cpp)
+target_include_directories(native_call_generic_test PRIVATE src)
+add_test(NAME native_call_generic COMMAND native_call_generic_test)
+set_tests_properties(native_call_generic PROPERTIES TIMEOUT 60)
+# The control exists only where the general call does (Linux): elsewhere the test has nothing to call and returns 0, which a
+# WILL_FAIL test would report as a failure.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME native_call_generic_swap_control COMMAND native_call_generic_test --swap)
+    set_tests_properties(native_call_generic_swap_control PROPERTIES TIMEOUT 60 WILL_FAIL TRUE)
+endif()
+
+# interp_native_shapes_test: the shapes of the interpreter's typed native list (the one WebAssembly has), positive and negative.
+add_executable(interp_native_shapes_test tests/interp_native_shapes_test.cpp)
+target_link_libraries(interp_native_shapes_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_native_shapes COMMAND interp_native_shapes_test)
+set_tests_properties(interp_native_shapes PROPERTIES TIMEOUT 60)
+
+# interp_side_table_test: the interpreter's per-function tables die with the function (hot swap), with a control that keeps one.
+add_executable(interp_side_table_test tests/interp_side_table_test.cpp)
+target_link_libraries(interp_side_table_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_side_table COMMAND interp_side_table_test)
+set_tests_properties(interp_side_table PROPERTIES TIMEOUT 60)
 
 # stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
 if(NOT WIN32)
@@ -3380,6 +3408,10 @@ if(EMBER_POCKET_HEADLESS_ONLY OR EMBER_LINUX_HEADLESS_ONLY)
     set(EMBER_POCKET_HEADLESS_ONLY_ON ON)
 endif()
 enable_testing()
+if(NOT (EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON))
+    # A plain build has many console tests fewer: say so once, with the switch (tools/ci/test_console_hint.sh checks this line).
+    message(STATUS "Ember Pocket console tests are NOT built: configure with -DEMBER_BUILD_POCKET_NATIVE=ON (the older name -DEMBER_BUILD_LINUX_CONSOLE=ON works too) to build and run them")
+endif()
 if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     add_library(ember_console_core STATIC
         console/core/console_catalog.cpp
@@ -3596,6 +3628,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_compile_definitions(jit_level_test PRIVATE
             EMBER_JIT_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/console/tests/jit_level0_golden.txt"
             EMBER_JIT_LEVEL_DEFAULT_FOR_TEST=${EMBER_JIT_LEVEL_DEFAULT})
+        # The JIT checks the layout of an indirect call like the interpreter's K1 (FnLayoutTable, src/call_layout.hpp).
+        add_executable(jit_call_layout_test
+            console/tests/jit_call_layout_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(jit_call_layout_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME jit_call_layout COMMAND jit_call_layout_test)
+        set_tests_properties(jit_call_layout PROPERTIES TIMEOUT 300)
         add_test(NAME jit_level COMMAND jit_level_test)
         set_tests_properties(jit_level PROPERTIES TIMEOUT 600)
         if(CMAKE_CROSSCOMPILING_EMULATOR)
@@ -3714,6 +3752,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+            # The values pinned in console/linux/test_qemu_oldglibc.sh (twelve games' frame hashes after a launch, the 720x720 window, the
+            # launcher's order), rehearsed on this build without QEMU: the weekly old-glibc run must not be the first to see a stale one.
+            if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_test(NAME oldglibc_pins_host
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_qemu_oldglibc.sh --host --build-dir ${CMAKE_BINARY_DIR})
+                set_tests_properties(oldglibc_pins_host PROPERTIES TIMEOUT 300)
+            endif()
 
             add_executable(linux_save_format_test console/tests/linux_save_format_test.cpp)
             add_test(NAME linux_save_format COMMAND linux_save_format_test)

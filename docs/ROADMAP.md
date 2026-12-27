@@ -3980,3 +3980,12 @@ The owner's wish, planned with measured trials first (`docs/planning/plan_CAIRNL
 - **Under water** `sea` is a program of its own (`gpu_sea.ember`): the walk's result is read a pixel or two beside (the sway costs 0.1 ms, a second pass over the picture would have cost 1.5 to 1.8 ms), beams are samples along the ray through the sun map, a net of light moves over the bed.
 - **Speed** (handheld, chip per picture): under water 17.0 to about 13 ms, because the map of heights now also holds the ground below a liquid and a walk that starts in water steps by it; land 13.3 to 13.9 ms.
 - **Tried and dropped:** a second full pass (+1.8 ms), half resolution (+1.9 ms, the chip still works out every pixel), mixing with the picture before (+1.5 ms), both looks in one program (its build takes over 4 s).
+
+## Wave Four, First Part: A Faster Interpreter, Walks Over Maps, Checked Calls, Honest CI (2026-12-26, `feat/wave-four`)
+
+- **Interpreter.** The values of a function lie in one dense block from an arena of the thread, and the side tables are made once for each function and kept. Games on the interpreter (community games on the handheld, games on the page before they are compiled, shaders on the processor) run 2.6 to 5.1 times faster on the handheld and 1.5 to 2 times faster on the web, with the same units and pictures. Natives may take any mix of numbers.
+- **Lists and maps.** `for (k, v in m)`, `for (i, x in xs)`, `keys(m)` and `values(m)` into a list, `resize(xs, n)`; `pool[spawn()]` sees what `spawn` pushed. A program's own functions of these names keep their meaning.
+- **JIT.** A call through a function handle checks that the target has the layout the caller expects and stops with a bad call target otherwise, as the interpreter does (console, x64 and arm64). `cse` and `gvn` no longer carry a value past a write of its place.
+- **CI.** All 29 games are compared at level 2 and level 0 with the interpreter on Linux and on a real Mac; the language suite runs under the sanitizers, also on the interpreter; a weekly run on an old system library; the pins of that run are rehearsed on every pull request.
+
+The open points are in `TODO.md`, "Wave Four, First Part". Real stairs, slabs, doors and ladders (`cairnlight-shapes`) are the second part.

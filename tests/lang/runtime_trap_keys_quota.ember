@@ -1,0 +1,18 @@
+// flags: --mem-limit=4096
+// expect-trap: needs
+// keys(m) and values(m) take their memory from the same allowance as push, and end with the same trap, naming the list and the map.
+global m: map[i64]i64;
+global a: i64[..];
+global b: i64[..];
+global c: i64[..];
+global d: i64[..];
+global e: i64[..];
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 60; i += 1) { m[i] = i; }
+    a = keys(m);
+    b = values(m);
+    c = keys(m);
+    d = values(m);
+    e = keys(m);
+    return len(a) + len(e);
+}

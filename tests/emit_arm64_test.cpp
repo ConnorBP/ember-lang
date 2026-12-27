@@ -159,6 +159,45 @@ static double n_mix(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64
            f0 + 2 * f1 + 3 * f2 + 4 * f3 + 5 * f4 + 6 * f5 + 7 * f6 + 8 * f7 + 9 * f8 + 10 * f9;
 }
 
+// GA-PLAT-01 follow-up (2): more shapes whose AAPCS64 placement the host C callee defines.
+// A stacked f32 (after v0-v7 are full): one 8-byte stack slot each, value in the low 4 bytes.
+static float n_f32x10(float a, float b, float c, float d, float e, float f, float g, float h, float i, float j) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j;
+}
+// A 16-byte struct that needs two registers when NGRN is already 8: it goes whole to the stack, and so does z.
+struct SPair16 { int64_t a; int64_t b; };
+static int64_t n_pair_stack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                            int64_t h, SPair16 p, int64_t z) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 100 * p.a + 1000 * p.b + 10000 * z;
+}
+// The same struct while registers are free (x0, x1), then an int in x2.
+static int64_t n_pair_regs(SPair16 p, int64_t z) { return 100 * p.a + 1000 * p.b + 10000 * z; }
+// An HFA of four floats: v0-v3 when free ...
+struct SQuad { float x, y, z, w; };
+static float n_hfa_regs(SQuad q, SQuad r) {
+    return q.x + 2 * q.y + 3 * q.z + 4 * q.w + 5 * r.x + 6 * r.y + 7 * r.z + 8 * r.w;
+}
+// ... and whole to the stack after eight float registers are used (NSRN = 8), with a stacked double after it.
+static double n_hfa_stack(double a, double b, double c, double d, double e, double f, double g, double h,
+                          SQuad q, double z) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 10 * q.x + 100 * q.y + 1000 * q.z + 10000 * q.w + 100000 * z;
+}
+// A struct over 16 bytes: the caller makes a copy and passes its address (x0 here) ...
+struct SBig3 { int64_t a, b, c; };
+static int64_t n_big_regs(SBig3 b, int64_t z) { return b.a + 10 * b.b + 100 * b.c + 1000 * z; }
+// ... and when NGRN is 8 the ADDRESS goes in a stack slot.
+static int64_t n_big_stack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                           int64_t h, SBig3 big, int64_t z) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 100 * big.a + 1000 * big.b + 10000 * big.c + 100000 * z;
+}
+// A slice {ptr, len} whose two words are both stacked (NGRN 8): the C view is two parameters.
+static int64_t n_slice_stack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                             int64_t h, const int64_t* p, int64_t n) {
+    int64_t r = a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h;
+    for (int64_t i = 0; i < n; ++i) r = r * 7 + p[i];
+    return r;
+}
+
 // Compile `src` through lex/parse/sema/lower_function/emit_arm64. Returns the
 // module with all fns finalized + installed in the dispatch table. Safety is
 // OFF (use_context_reg=false, no budget/depth checks) so the JIT'd code never
@@ -215,6 +254,26 @@ static std::unique_ptr<M> compile(const std::string& src) {
         s10.params.push_back(make_slice(std::make_shared<Type>(make_prim(Prim::I64))));
         s10.params.push_back(type_i64());
         natives["sl7"] = s10;
+        {
+            auto addn = [&](const char* name, Type ret, std::vector<Type> params, void* fn) {
+                NativeSig sg; sg.name = name; sg.fn_ptr = fn; sg.ret = std::move(ret); sg.params = std::move(params);
+                natives[name] = std::move(sg);
+            };
+            auto SN = [](const char* n) { Type t; t.prim = Prim::Void; t.struct_name = n; return t; };
+            const Type I = type_i64(), F = type_f32(), D = type_f64();
+            addn("f32x10", F, std::vector<Type>(10, F), (void*)&n_f32x10);
+            { std::vector<Type> ps(8, I); ps.push_back(SN("SPair16")); ps.push_back(I);
+              addn("pair_stack", I, ps, (void*)&n_pair_stack); }
+            addn("pair_regs", I, {SN("SPair16"), I}, (void*)&n_pair_regs);
+            addn("hfa_regs", F, {SN("SQuad"), SN("SQuad")}, (void*)&n_hfa_regs);
+            { std::vector<Type> ps(8, D); ps.push_back(SN("SQuad")); ps.push_back(D);
+              addn("hfa_stack", D, ps, (void*)&n_hfa_stack); }
+            addn("big_regs", I, {SN("SBig3"), I}, (void*)&n_big_regs);
+            { std::vector<Type> ps(8, I); ps.push_back(SN("SBig3")); ps.push_back(I);
+              addn("big_stack", I, ps, (void*)&n_big_stack); }
+            { std::vector<Type> ps(8, I); ps.push_back(make_slice(std::make_shared<Type>(make_prim(Prim::I64))));
+              addn("slice_stack", I, ps, (void*)&n_slice_stack); }
+        }
     }
     ext_string::register_natives(natives);
     ext_array::register_natives(natives);
@@ -868,6 +927,96 @@ int main() {
             int64_t r = call0(*m, "main");
             char b[128]; std::snprintf(b, sizeof b, "[6b] sl7 native (ptr x7, len stacked) == %lld (got %lld)", (long long)want, (long long)r);
             ck(r == want, b);
+        }
+    }
+
+    // ── 6b-2. follow-ups of GA-PLAT-01 (2): shapes whose placement the host C callee defines ──
+    {
+        {   // f32 past v7: a slot of 8 bytes by AAPCS64; Apple packs stacked arguments at their own size, and the emitter refuses that call
+            const char* src =
+                "fn f32s() -> f32 { return f32x10(1.0 as f32, 2.0 as f32, 3.0 as f32, 4.0 as f32, 5.0 as f32, 6.0 as f32, 7.0 as f32, 8.0 as f32, 9.0 as f32, 10.5 as f32); }\n"
+                "fn main() -> i64 { return 0; }\n";
+#if defined(__APPLE__)
+            bool refused = false;
+            try { auto f = compile(src); refused = f.get() == nullptr; } catch (const std::exception& e) { refused = std::strstr(e.what(), "Apple arm64 packs") != nullptr; }
+            ck(refused, "[6b-2] Apple: a stacked f32 argument to a native is refused (Apple packs stack args)");
+#else
+            auto f = compile(src);
+            ck(f.get() != nullptr, "[6b-2] stacked f32: compiles");
+            if (f) {
+                const float want = n_f32x10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10.5f);
+                using F0 = float (*)();
+                const float r = reinterpret_cast<F0>(f->table->get(f->slots["f32s"]))();
+                char fb[160];
+                std::snprintf(fb, sizeof fb, "[6b-2] f32 stacked after v0-v7 (want %g got %g)", double(want), double(r));
+                ck(r == want, fb);
+            }
+#endif
+        }
+        auto m = compile(
+            "struct SPair16 { a: i64; b: i64; }\n"
+            "struct SQuad { x: f32; y: f32; z: f32; w: f32; }\n"
+            "struct SBig3 { a: i64; b: i64; c: i64; }\n"
+            "fn pst() -> i64 { let p: SPair16 = SPair16 { a: 3, b: 4 }; return pair_stack(1, 2, 3, 4, 5, 6, 7, 8, p, 5); }\n"
+            "fn preg() -> i64 { let p: SPair16 = SPair16 { a: 3, b: 4 }; return pair_regs(p, 5); }\n"
+            "fn hreg() -> f32 { let q: SQuad = SQuad { x: 1.0 as f32, y: 2.0 as f32, z: 3.0 as f32, w: 4.0 as f32 }; let r: SQuad = SQuad { x: 0.5 as f32, y: 1.5 as f32, z: 2.5 as f32, w: 3.5 as f32 }; return hfa_regs(q, r); }\n"
+            "fn hst() -> f64 { let q: SQuad = SQuad { x: 1.0 as f32, y: 2.0 as f32, z: 3.0 as f32, w: 4.0 as f32 }; return hfa_stack(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, q, 9.5); }\n"
+            "fn breg() -> i64 { let b: SBig3 = SBig3 { a: 3, b: 4, c: 5 }; return big_regs(b, 6); }\n"
+            "fn bst() -> i64 { let b: SBig3 = SBig3 { a: 3, b: 4, c: 5 }; return big_stack(1, 2, 3, 4, 5, 6, 7, 8, b, 6); }\n"
+            "fn sst() -> i64 { let arr: i64[3] = [4, 8, 15]; return slice_stack(1, 2, 3, 4, 5, 6, 7, 8, arr[..]); }\n"
+            "fn main() -> i64 { return 0; }\n");
+        ck(m.get() != nullptr, "[6b-2] small struct / HFA / large struct / slice natives: compiles");
+        if (m) {
+            char b[160];
+            auto cnt = [&](const char* what, bool okv, const char* got) {
+                std::snprintf(b, sizeof b, "[6b-2] %s (%s)", what, got);
+                ck(okv, b);
+            };
+            char g[64];
+            auto i0 = [&](const char* fn, const char* what, int64_t want) {
+                int64_t r = call0(*m, fn);
+                std::snprintf(g, sizeof g, "want %lld got %lld", (long long)want, (long long)r);
+                cnt(what, r == want, g);
+            };
+            i0("pst", "16-byte struct whole to the stack at NGRN 8, then a stacked int", n_pair_stack(1, 2, 3, 4, 5, 6, 7, 8, {3, 4}, 5));
+            i0("preg", "16-byte struct in two registers", n_pair_regs({3, 4}, 5));
+            i0("breg", "struct over 16 bytes by address in a register", n_big_regs({3, 4, 5}, 6));
+            i0("bst", "struct over 16 bytes: its address in a stack slot, copy kept by the caller", n_big_stack(1, 2, 3, 4, 5, 6, 7, 8, {3, 4, 5}, 6));
+            i0("sst", "slice with both words stacked", [] { const int64_t arr[3] = {4, 8, 15}; return n_slice_stack(1, 2, 3, 4, 5, 6, 7, 8, arr, 3); }());
+            {
+                using FF = float (*)();
+                float want = n_hfa_regs({1, 2, 3, 4}, {0.5f, 1.5f, 2.5f, 3.5f});
+                float r = reinterpret_cast<FF>(m->table->get(m->slots["hreg"]))();
+                std::snprintf(g, sizeof g, "want %g got %g", double(want), double(r));
+                cnt("HFA of four floats in v0-v7", r == want, g);
+                using FD = double (*)();
+                double wd = n_hfa_stack(1, 2, 3, 4, 5, 6, 7, 8, {1, 2, 3, 4}, 9.5);
+                double rd = reinterpret_cast<FD>(m->table->get(m->slots["hst"]))();
+                std::snprintf(g, sizeof g, "want %g got %g", wd, rd);
+                cnt("HFA whole to the stack after v0-v7, then a stacked double", rd == wd, g);
+            }
+        }
+    }
+
+    // ── 6c-thunk. a callee of 9+ words entered through a host thunk reads zeros from the stack ──
+    // The thunk passes two words; stack words 0 and 1 of a 10-word callee used to be the thunk's saved x19 / x20
+    // (the host's registers, here the sentinels 0x1919 and 0x5a5a). They are zeroed stack-argument words now.
+    {
+        auto m = compile(
+            "fn ten(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {\n"
+            "    return a + b + c + d + e + f + g + h + i * 1000000 + j * 1000; }\n"
+            "fn main() -> i64 { return 0; }\n");
+        ck(m.get() != nullptr, "[6c-thunk] 10-word callee: compiles");
+        if (m) {
+            auto it = m->slots.find("ten");
+            context_t ctx{};
+            int64_t x19 = 0, x20 = 0;
+            const int64_t r = call_thunk_sentinels(reinterpret_cast<void*>(&ember_call_i64_i64_thunk),
+                                                   m->table->get(it->second), &ctx, 3, 4, &x19, &x20);
+            char b[160];
+            std::snprintf(b, sizeof b, "[6c-thunk] stacked words 8 and 9 read as 0 through the thunk (got %lld, want 7)", (long long)r);
+            ck(r == 7, b);
+            ck(x19 == 0x1919 && x20 == 0x5a5a, "[6c-thunk] the host's x19 / x20 are back after the call");
         }
     }
 

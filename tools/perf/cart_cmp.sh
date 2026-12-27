@@ -14,8 +14,10 @@
 #
 # Per cart: the interpreter run (--backend interp) and the JIT run (--backend jit, exit 3 when the cart fell back
 # to the interpreter). MATCH = the same summary line (ticks, max and mean units, audio record count, save slot 0,
-# framebuffer hash) and the same trap lines. Exit status: 0 only if every cart is MATCH or an allowlisted
-# FALLBACK; 1 on any DIFF, any FALLBACK that is not allowlisted or any ERROR.
+# framebuffer hash) and no trap. A cart that never ran its ticks (it did not load, it trapped in @entry) is an ERROR,
+# and a cart that trapped later is a TRAP, also when both backends trapped the same way: these are the bundled games,
+# and one that stops under the scripted input is broken. Exit status: 0 only if every cart is MATCH or an allowlisted
+# FALLBACK; 1 on any DIFF, any FALLBACK that is not allowlisted, any TRAP or any ERROR.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUNNER=""; TICKS=1800; ARCH=""; ALLOW="$HERE/jit_fallback_allowlist.txt"; INFILE="$HERE/input.txt"; LEVEL=""
@@ -63,6 +65,16 @@ for c in "$CARTS"/*.ember; do
     printf "%-14s %-12s %10s %10s %7s | %s\n" "$n" "$st" "${ims:--}" "-" "-" "$why"
   elif { [ "$irc" != 0 ] && [ "$irc" != 70 ]; } || { [ "$jrc" != 0 ] && [ "$jrc" != 70 ]; }; then
     printf "%-14s %-12s %10s %10s %7s | interp rc=%s jit rc=%s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$irc" "$jrc"
+    bad=1
+  elif ! printf '%s\n' "$ia" | grep -q '^ticks=' || ! printf '%s\n' "$ja" | grep -q '^ticks='; then
+    # no summary line = the cart never ran its ticks (a trap in @entry, a load that failed): two equal empty runs are not a MATCH
+    printf "%-14s %-12s %10s %10s %7s | no tick summary (the cart did not run): interp: %s jit: %s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "${isum:-none}" "${jsum:-none}"
+    bad=1
+  elif printf '%s\n' "$ia" | grep -q '^TRAP' || printf '%s\n' "$ja" | grep -q '^TRAP'; then
+    # a trap after some ticks: the run stopped early, so "equal" would compare two cut-off runs. The carts compared here are the bundled
+    # games, and a game that traps under the scripted input is a defect whichever backend it runs on.
+    same=differently; [ "$isum" = "$jsum" ] && same="the same way"
+    printf "%-14s %-12s %10s %10s %7s | the cart trapped (%s on both backends): interp: %s\n%*s jit:    %s\n" "$n" TRAP "${ims:--}" "${jms:--}" "$sp" "$same" "$isum" 53 "" "$jsum"
     bad=1
   elif [ "$lvl_ok" = 0 ]; then
     printf "%-14s %-12s %10s %10s %7s | the backend line does not name level %s: %s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$LEVEL" "$(printf '%s\n' "$ja" | grep '^backend:' | head -1)"

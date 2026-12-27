@@ -453,9 +453,12 @@ function makeListStore(meta, mem, places, host) {
         pl.len = 0; pl.buildProbes = 0; if (!isTextVal(pl)) pl.blen = 0; pl.blive = 0; pl.found = -1; publish(pl); return 0n;
       }
       if (n > BigInt(pl.len)) {
+        // the order of the C++ store: the zeroing is charged first (a 64-bit unsigned product, as there), then the size is checked, so a
+        // count that is too large for any list ends with the same trap on every back end (`resize(xs, n)` hands a script's n to this)
+        const esz = pl.p.esz;
+        if (!charge(BigInt.asUintN(64, (n - BigInt(pl.len)) * BigInt(esz)) / 16n)) return -1n;
         if (n > BigInt(MAXE)) return raise('out of memory');
-        const nn = Number(n), add = nn - pl.len, esz = pl.p.esz;
-        if (!charge(Math.floor(add * esz / 16))) return -1n;
+        const nn = Number(n);
         if (!ensure(pl, nn, false)) return -1n;
         new Uint8Array(mem.buffer).fill(0, pl.blk + pl.len * esz, pl.blk + nn * esz);
         pl.len = nn;
@@ -587,6 +590,15 @@ function makeHost(meta, mem) {
     t_f2: (x, y) => f32(x - f32(y * 0.5)),
     t_f3: (x, y, z) => f32(f32(x * y) + z),
     t_d1: (x) => x * 3 - 1,
+    t_if: (a, b) => I(a * 7n + BigInt(Math.trunc(f32(b * 100)))),
+    t_fi: (a, b) => I(b * 5n - BigInt(Math.trunc(f32(a * 10)))),
+    t_five: (a, b, c, d, e) => I(a + b * 3n + c * 9n + d * 27n + e * 81n),
+    t_note5: (k0, a, b, c, d) => { st.tab[k(k0)] = I(st.tab[k(k0)] + a + b * 2n + c * 3n + d * 4n); },
+    t_f4: (a, b, c, d) => f32(f32(f32(f32(a * 1) + f32(b * 2)) + f32(c * 3)) + f32(d * 4)),
+    t_f4i: (a, b, c, d) => BigInt(Math.trunc(f32(f32(f32(f32(a + f32(b * 2)) + f32(c * 4)) + f32(d * 8)) * 16))),
+    t_idd: (a, b, c) => Number(a) * 0.5 + b * 3 - c,
+    t_mix4d: (a, b, c, d) => Number(a) * 2 + b * 0.25 + c - Number(d),
+    t_ifi: (a, b, c) => f32(f32(f32(f32(Number(a)) * 0.5) + b) + f32(f32(Number(c)) * 0.125)),
     $fmod: (a, b) => a % b,
   };
   return { st, nat };

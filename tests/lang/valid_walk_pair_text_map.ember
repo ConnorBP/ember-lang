@@ -1,0 +1,16 @@
+// expect: 1495438
+// GA-LANG-14 phase 4: `for (k, v in m)` with text keys and text values: both are u8[] that look into the map's letters.
+global names: map[string]string;
+global hp: map[string]i64;
+global labels: map[i64]string;
+fn main() -> i64 {
+    names["ab"] = "xyz"; names["cde"] = "q"; names["f"] = "";
+    hp["knight"] = 30; hp["mage"] = 12;
+    labels[7] = "seven"; labels[1] = "one";
+    let mut s: i64 = 0;
+    let mut first: i64 = 0;
+    for (k, v in names) { s = s * 10 + len(k) * 3 + len(v); first = first * 256 + k[0] as i64; }
+    for (k, v in hp) { s += len(k) * v; }
+    for (k, v in labels) { s += k * len(v) + v[0] as i64; }
+    return s * 1000 + first % 1000;
+}

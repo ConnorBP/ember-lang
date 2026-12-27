@@ -1,0 +1,20 @@
+// array_reads_past_end - the sanitizer job's tooth for the native array reads: every read at or past the end (and a huge or negative
+// index) must give 0 and touch no byte outside the array. Run by the sanitizer-linux job under AddressSanitizer
+// (`ember_cli run`, exit code 0 = all reads were 0). With a native whose bounds check is off by a few bytes the job turns red.
+// expect: 0
+fn main() -> i64 {
+    let b: i64 = array_new(1, 8);
+    let w: i64 = array_new(8, 4);
+    let f: i64 = array_new(4, 4);
+    let mut bad = 0;
+    let idx: i64[6] = [8, 9, 24, 100000, -1, 1048576];
+    let mut k = 0;
+    while (k < 6) {
+        let i = idx[k];
+        if (array_get_u8(b, i) as i64 != 0) { bad = bad + 1; }
+        if (array_get_i64(w, i) != 0) { bad = bad + 1; }
+        if (array_get_f32(f, i) as i64 != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    return bad;
+}

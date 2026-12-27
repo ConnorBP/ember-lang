@@ -22,6 +22,7 @@
 
 #include "ast.hpp"
 #include "codegen.hpp"
+#include "call_layout.hpp"
 #include "load_timing.hpp"
 #include "context.hpp"
 #include "globals.hpp"
@@ -82,6 +83,7 @@ struct Module {
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable overloads;
     std::vector<uint8_t> fn_allowlist;
+    std::unique_ptr<FnLayoutTable> fn_layouts;   // one layout number per dispatch slot (the JIT's check of an indirect call)
     // checked_arith stays false (release arithmetic): the console never runs --debug.
     CodeGenCtx ctx;
     std::string src;                      // the source this module was compiled from (reset-record lookup)
@@ -233,6 +235,8 @@ bool g_codegen_spec_set = false;
     cg.emit_depth_checks = false;
     return worst + 3;
 }
+
+static bool g_layout_check = true;   // debug::set_jit_layout_check
 
 // Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
 // Never throws and never leaves a half-emitted module: any refusal frees what was emitted.
@@ -461,6 +465,11 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
     m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
     m->ctx.fn_slot_count = int64_t(m->slots.size());
+    m->fn_layouts = std::make_unique<FnLayoutTable>(m->slots.size());
+    if (g_layout_check) {
+        m->ctx.fn_layouts = m->fn_layouts.get();
+        m->ctx.fn_layout_base = m->fn_layouts->base();
+    }
     size_t cart_instrs = 0;
     lt.to(LtPhase::Prep2);
     for (FuncDecl& fn : m->prog.funcs) {
@@ -477,6 +486,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         const size_t idx = m->thfs.size();
         m->thfs.push_back(std::move(thf));
         m->dispatch[fn.slot] = &m->thfs[idx];
+        m->fn_layouts->set_slot(size_t(fn.slot), m->thfs[idx], &m->layouts);
     }
     if (d.failed()) return nullptr;
     // The console registers no heap natives (no GC, no allocator): `new` and `delete` lower to calls of the
@@ -1432,6 +1442,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
     c.registry_base = 0x00007f1000300000LL;
     c.trap_stub = reinterpret_cast<void*>(0x00007f1000400010ULL);
     c.fn_allowlist_base = 0x00007f1000500000LL;
+    if (c.fn_layouts) c.fn_layout_base = 0x00007f1000600000LL;
     c.module_handle_records_base = 0;
     c.native_budget_recheck = true;
     c.debug_trap_locs = true;
@@ -1493,6 +1504,23 @@ int jit_module_functions() {
 #else
     return 0;
 #endif
+}
+void set_jit_layout_check(bool on) { g_layout_check = on; }
+int function_slot(const char* name) {
+    if (!g_rt.mod || !name) return -1;
+    const auto it = g_rt.mod->slots.find(name);
+    return it == g_rt.mod->slots.end() ? -1 : it->second;
+}
+bool write_global_i64(const char* qualified_name, int64_t value) {
+    Runtime& R = g_rt;
+    if (!R.mod || !qualified_name) return false;
+    Module& m = *R.mod;
+    const std::string key = qualified_name;
+    const auto o = m.gb.offsets.find(key);
+    const auto s = m.gb.sizes.find(key);
+    if (o == m.gb.offsets.end() || s == m.gb.sizes.end() || s->second != 8 || size_t(o->second) + 8 > m.gb_store.size()) return false;
+    std::memcpy(m.gb_store.data() + o->second, &value, 8);
+    return true;
 }
 bool read_global_i64(const char* qualified_name, int64_t* out) {
     const Runtime& R = g_rt;

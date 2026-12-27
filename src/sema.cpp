@@ -2833,7 +2833,7 @@ struct Checker {
             len_scan_block(fs->body, hit);
         } else if (auto* dw = ast_as<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
         } else if (auto* fe = ast_as<ForEachStmt*>(&s)) {
-            if (fe->var == "len") hit = true;       // element type unknown here: assume callable
+            if (fe->var == "len" || fe->var2 == "len") hit = true;       // element type unknown here: assume callable
             len_scan_block(fe->body, hit);
         } else if (auto* sw = ast_as<SwitchStmt*>(&s)) {
             for (auto& c : sw->cases) len_scan_block(c.body, hit);
@@ -2946,6 +2946,12 @@ struct Checker {
         if (it == prog->index_names.end()) prog->index_names.emplace(key, name);
         else if (it->second != name) it->second.clear();   // two lists at one position: the old text stays
     }
+    // An index position whose stop must keep the plain text: `pool[f()]` is checked as element 0 of the view `items[i..len]`, so the
+    // numbers of its stop (index 0, length len - i) are not the ones the author wrote.
+    void forget_index_name(Loc l) {
+        if (!prog) return;
+        prog->index_names[(uint64_t(l.line) << 32) | uint64_t(l.col)].clear();
+    }
     // maps with words as keys (`map[string]V`): the key entries are `map$key { a, e, h }` and the core has a third slice `b` (the letters)
     static bool tc_is_textkey(const Type* K) { return K && K->prim == Prim::Void && K->struct_name == "map$key"; }
     // maps with words as values (`map[K]string`): the value entries are `map$text { a, e }`, the letters are the core's `b`, as for keys.
@@ -2990,6 +2996,9 @@ struct Checker {
     std::vector<GlobalDecl> tc_hidden_globals;
     void tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls);
     bool tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es);
+    // `keys(m)` / `values(m)` as the source of a list copy: 0 = not that call, 1 = keys, 2 = values (src = the map's path, mt its type),
+    // -1 = refused (reported). dst is the list the entries are copied into.
+    int tc_take_kv_source(ExprPtr& init, const Type* dst, ExprPtr& src, const Type*& mt);
     void tc_check_list_reentry();
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
     const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
@@ -3007,6 +3016,13 @@ struct Checker {
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
     bool tc_gc_storage(const Expr& checked_base) const;
+    bool tc_list_storage(const Expr& checked_base) const;
+    // `resize` is a word of phase 4: a program written before it may have its own `resize` (a function, a native, a variable), and
+    // that one keeps its meaning, as for `keys` and `values`.
+    bool tc_own_resize() {
+        if (natives->count("resize") || script_slots->count("resize") || lookup_var("resize")) return true;
+        return !current_ns.empty() && (natives->count(current_ns + "::resize") || script_slots->count(current_ns + "::resize"));
+    }   // the place lies in an element of a growable list or in a value of a map (it moves when that grows)
     bool tc_arg_is_list(CallExpr& c);
     bool tc_try_builtin_call(CallExpr& c);
     void tc_swap(ExprPtr& slot);
@@ -3710,10 +3726,18 @@ struct Checker {
         if (auto* fe = ast_as<const ForEachStmt*>(s)) {
             if (fe->iter) {
                 scan_expr_for_escapes(*fe->iter, out);
-                out.binds.push_back({fe->var, fe->iter.get()});
-                out.bind_is_foreach.push_back(true);
+                if (fe->var2.empty()) {
+                    out.binds.push_back({fe->var, fe->iter.get()});
+                    out.bind_is_foreach.push_back(true);
+                } else {   // `for (i, x in xs)`, `for (k, v in m)`: the element (the value) is the second name; the first is an index or a key
+                    out.binds.push_back({fe->var, fe->iter.get()});
+                    out.bind_is_foreach.push_back(false);
+                    out.binds.push_back({fe->var2, fe->iter.get()});
+                    out.bind_is_foreach.push_back(true);
+                }
             }
             out.names.push_back(fe->var);
+            if (!fe->var2.empty()) out.names.push_back(fe->var2);
             scan_body_for_escapes(fe->body, out);
             return;
         }
@@ -7120,6 +7144,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             bt = ix->base->ty;
             ix->tc_list = true;
         }
+        const Type* pre_it = nullptr;   // the type of the index, when it was checked early
         if (const Type* titems = tc_items(bt)) {
             if (!tc_pristine) {
                 sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
@@ -7130,8 +7155,24 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             note_index_name(ix->loc, *tc_pristine);
             ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
             bt = ix->base->ty;
+            pre_it = check_expr(*ix->index);
+            // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from. So does a list inside an
+            // element of a growable list or a value of a map: the call may grow that and move the element, and the new order would then read
+            // the new length and write the old block, a lost write where the old order stops with a bounds check)
+            if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base) && !tc_list_storage(*ix->base)) {
+                // `pool[spawn()]`: the length is read AFTER the index ran (the call may push or remove). `items[..len][i]` reads the
+                // length first, so it is written `items[i..len][0]`: a view works out its bounds in the order base, lo, hi, and traps
+                // when i < 0 or i > len; the element 0 of it traps when i == len.
+                auto* vw = static_cast<ViewExpr*>(ix->base.get());
+                if (!is_num_int(pre_it))
+                    sema_err("array index must be an integer (got " + pre_it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+                vw->lo = std::move(ix->index);
+                ix->index = tc::int_lit(0, ix->loc);
+                pre_it = nullptr;
+                forget_index_name(ix->loc);
+            }
         }
-        const Type* it = check_expr(*ix->index);
+        const Type* it = pre_it ? pre_it : check_expr(*ix->index);
         if (!is_num_int(it))
             sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
         if (ix->tc_list && tc_may_run_code(*ix->index))
@@ -7910,7 +7951,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         //      handle is rejected so a typo like `for (x in 42)` stays an error.
         const Type* iter_ty = check_expr(*fe->iter);
         const Type* elem_ty = nullptr;
-        if (iter_ty && iter_ty->is_slice) {
+        if (!fe->var2.empty()) {   // `for (a, b in x)`: a list or a map named by a variable path was rewritten before this point
+            sema_err("a loop with two variables, `for (" + fe->var + ", " + fe->var2 + " in ...)`, walks a map (key, value) or a list "
+                "(index, element) that is named by a variable path, like `for (k, v in table)`; for this iterable write `for (" + fe->var2 + " in ...)`",
+                fe->iter->loc.line, fe->iter->loc.col);
+            elem_ty = &type_i64();
+        } else if (iter_ty && iter_ty->is_slice) {
             elem_ty = iter_ty->elem.get();
             if (!elem_ty) elem_ty = &type_i64();  // fallback
         } else if (iter_ty && iter_ty->prim == Prim::I64 && !iter_ty->is_fn_handle && iter_ty->struct_name.empty()) {
@@ -7948,6 +7994,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // F7: an element of a stack-backed iterable that itself holds a
         // slice (a slice/struct element) may point at this frame.
         declare(fe->var, elem_ty, false, is_local_view_value(elem_ty, *fe->iter), fe->loc);
+        if (!fe->var2.empty()) declare(fe->var2, elem_ty, false, false, fe->loc);
         bool r = false;
         check_block(fe->body, ret_ty, r);
         pop_scope();
@@ -8879,6 +8926,7 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         collect_captures_expr(*fe->iter, lambda_scope_start, out);
         cap_shadow.emplace_back();
         cap_declare(fe->var);
+        if (!fe->var2.empty()) cap_declare(fe->var2);
         collect_captures_block(fe->body, lambda_scope_start, out);
         cap_shadow.pop_back();
         return;
@@ -11636,6 +11684,16 @@ ExprPtr Checker::tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, L
     return vw;
 }
 
+// Is the STORAGE of this checked place inside an element of a growable list or a value of a map? Such a place moves when the list or
+// map grows, so nothing that was worked out from it may be used after script code ran.
+bool Checker::tc_list_storage(const Expr& e) const {
+    if (auto* f = ast_as<const FieldExpr*>(&e)) return f->base && tc_list_storage(*f->base);
+    if (auto* i = ast_as<const IndexExpr*>(&e)) return i->tc_list || (i->base && tc_list_storage(*i->base));
+    if (auto* v = ast_as<const ViewExpr*>(&e)) return v->base && tc_list_storage(*v->base);
+    if (auto* c = ast_as<const CallExpr*>(&e)) return c->tc_lowered && tc_list_storage(*c->tc_lowered);
+    return false;
+}
+
 // R2.6 (widened): is the STORAGE of this checked place inside a GC object?
 bool Checker::tc_gc_storage(const Expr& e) const {
     auto fixed_or_list = [&](const Type* t) { return t && !t->is_slice && !t->is_gc_ref && (t->array_len > 0 || tc_items(t)); };
@@ -11674,12 +11732,32 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
     const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
-                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve";
+                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve" || c.name == "resize";
     // An expression can be checked more than once (the index of a name that does not exist, a value tried against a wanted type): a call that is written out
     // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
     if (c.tc_lowered) return true;
     if (tc_refused_.count(&c)) return true;
+    if (c.name == "resize" && tc_own_resize()) return false;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
+    if ((c.name == "keys" || c.name == "values") && tc_any_map() && c.module_alias.empty() && !c.indirect_target && !c.lambda_target &&
+        !natives->count(c.name) && !script_slots->count(c.name) && !lookup_var(c.name) &&
+        (current_ns.empty() || (!natives->count(current_ns + "::" + c.name) && !script_slots->count(current_ns + "::" + c.name)))) {   // a function of this namespace keeps its name
+        Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
+        const Type* mp = a0 && tc::is_pure_path(*a0) ? tc_peek(*a0) : nullptr;
+        if (tc_is_map(mp)) {   // anywhere but the right side of a list's `=` or `let`
+            const Type* want = c.name == "keys" ? tc_gmap_key(mp) : tc_glist_elem(mp);
+            const std::string mn = expr_chain_text(*a0);
+            if (want && (tc_is_textkey(want) || tc_is_textval(want)))
+                sema_err("the " + c.name + " of " + mn + " would be a list of texts, which lists do not hold yet: walk the map with `for (" +
+                    (c.name == "keys" ? "k" : "k, v") + " in " + mn + ")`", c.loc.line, c.loc.col);
+            else
+                sema_err(c.name + "(" + mn + ") only copies into a list: write `let xs: " + (want ? want->to_string() : std::string("T")) + "[..] = " +
+                    c.name + "(" + mn + ");` or `xs = " + c.name + "(" + mn + ");` first, and use xs", c.loc.line, c.loc.col);
+            c.ty = err_type();
+            tc_refused_.insert(&c);
+            return true;
+        }
+    }
     if ((c.name != "len" && c.name != "cap" && c.name != "pop" && c.name != "swap_remove" && !is_stmt_builtin && !is_map_fn) ||
         !c.module_alias.empty() || c.indirect_target || c.lambda_target)
         return false;
@@ -11839,12 +11917,27 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     ExprPtr cond = tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), std::move(limit), l);
     ExprPtr step = tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add);
     Block body;
+    const bool two = !fe.var2.empty();
+    auto u8s = [&]() { return std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))); };
+    if (two && !gmap) {   // `for (i, x in xs)`: the index first, then the element
+        body.stmts.push_back(tc::let(fe.var, i64t(), tc::ident(iname, l), true, l));
+        body.stmts.push_back(tc::let(fe.var2, std::make_shared<Type>(*elem), tc::index(tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
+    } else {
     if (gmap && tc_is_textkey(elem)) {   // k is a u8[] that looks into the letters of the map: no copy, no handle
-        body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))),
-                                     tc_gmap_text_key(*path, t, [&]() { return tc::ident(iname, l); }, l), true, l));
+        body.stmts.push_back(tc::let(fe.var, u8s(), tc_gmap_text_key(*path, t, [&]() { return tc::ident(iname, l); }, l), true, l));
     } else
     body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(*elem),
                                  tc::index(gmap ? tc_gmap_keys_view(*path, t, l) : tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
+    if (two) {   // `for (k, v in m)`: v is a copy of the value of the entry (a text: a u8[] that looks into the letters, like a text key)
+        const Type* V = tc_glist_elem(t);
+        if (tc_is_textval(V))
+            body.stmts.push_back(tc::let(fe.var2, u8s(),
+                tc_text_key_at(tc_gmap_letters_view(*path, t, l), [&]() { return tc_gmap_values_view(*path, t, l); }, [&]() { return tc::ident(iname, l); }, l), true, l));
+        else
+            body.stmts.push_back(tc::let(fe.var2, std::make_shared<Type>(*V),
+                tc::index(tc_gmap_values_view(*path, t, l), tc::ident(iname, l), l), true, l));
+    }
+    }
     auto inner = std::make_unique<BlockStmt>();
     inner->loc = fe.body.stmts.empty() ? l : fe.body.stmts[0]->loc;
     inner->block = std::move(fe.body);
@@ -11897,7 +11990,7 @@ bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
 void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     auto* c = ast_as<CallExpr*>(es.expr.get());
     if (!c || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
-    enum Kind { Push, Insert, Remove, RemoveSwap, Clear } kind;
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Resize } kind;
     size_t want;
     const char* usage;
     if (c->name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
@@ -11905,6 +11998,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
     else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else if (c->name == "resize") { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
     else if (c->name != "reserve") return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;
@@ -11949,7 +12043,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
         const size_t base = argbase;
         if (kind == Push) arg_v = std::move(av[base]);
         else if (kind == Insert) { arg_i = std::move(av[base]); arg_v = std::move(av[base + 1]); }
-        else if (kind == Remove || kind == RemoveSwap) arg_i = std::move(av[base]);
+        else if (kind == Remove || kind == RemoveSwap || kind == Resize) arg_i = std::move(av[base]);
     }
     const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
     switch (kind) {
@@ -11982,6 +12076,29 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
                 std::move(body), l));
         }
         stmt(tc::assign(lenW(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l, false), l);
+        break;
+    }
+    case Resize: {   // `if (i != 0) { items[i - 1]; } else { items[x]; }` traps when i is negative or above the capacity (items is only indexed: a list in a GC box has no views); the places from the old length up are zeroed
+        out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
+        out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
+        {
+            auto guard = std::make_unique<IfStmt>();   // two statements, not `c ? a : b`: an element may be a struct, and the x86 tree-walker has no struct ternary
+            guard->loc = il;
+            guard->cond = bin(BinExpr::Op::Neq, id("i", il), num(0, il), il);
+            guard->then_b.stmts.push_back(tc::expr_stmt(tc::index(itemsOf(il), bin(BinExpr::Op::Sub, id("i", il), num(1, il), il), il), il));
+            // (the count itself, which is 0 here, is the index of this arm: an index must be a whole number, so `resize(pool, 2.5)` is
+            // refused like `remove(pool, 2.5)` and is never cut to 2 by the cast above)
+            guard->has_else = true;
+            guard->else_b.stmts.push_back(tc::expr_stmt(tc::index(itemsOf(il), id("x", il), il), il));
+            out.push_back(std::move(guard));
+        }
+        out.push_back(tc::let(tc::temp_name("z", K), elemt(), nullptr, false, l));   // no initializer: every back end zero-fills it
+        out.push_back(tc::let(tc::temp_name("j", K), i64t(), lenR(l), true, l));
+        Block body;
+        body.stmts.push_back(tc::expr_stmt(tc::assign(tc::index(itemsOf(l), id("j", l), l), id("z", l), l, true), l));
+        body.stmts.push_back(tc::expr_stmt(tc::assign(id("j", l), num(1, l), l, false, BinExpr::Op::Add), l));
+        out.push_back(tc::while_stmt(bin(BinExpr::Op::Lt, id("j", l), id("i", l), l), std::move(body), l));
+        stmt(tc::assign(lenW(l), id("i", l), l, false), l);
         break;
     }
     case Insert: {
@@ -12214,7 +12331,7 @@ void Checker::tc_validate_glists() {
 
 // push / insert / remove / remove_swap / clear / reserve on a list, as a statement. `a1` is the list path.
 bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr& c, ExprPtr& a1, const Type* lt) {
-    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Reserve } kind;
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Reserve, Resize } kind;
     size_t want;
     const char* usage;
     if (c.name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
@@ -12223,6 +12340,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     else if (c.name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c.name == "clear") { kind = Clear; want = 0; usage = tc_is_map(lt) ? "clear expects (map)" : "clear expects (list)"; }
     else if (c.name == "reserve") { kind = Reserve; want = 1; usage = tc_is_map(lt) ? "reserve expects (map, count)" : "reserve expects (list, count)"; }
+    else if (c.name == "resize") { kind = Resize; want = 1; usage = "resize expects (list, count)"; }
     else return false;
     const Type* elem = tc_glist_elem(lt);
     if (!elem) return false;
@@ -12232,8 +12350,9 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     const Loc l = c.loc;
     auto bs = std::make_unique<BlockStmt>();
     bs->loc = es.loc; bs->tc_scope = true;
-    if (ismap && (kind == Push || kind == Insert || kind == RemoveSwap)) {
-        sema_err(kind == Push ? "a map has no push: write `" + expr_chain_text(*a1) + "[k] = v;` (it adds the key when it is new)" :
+    if (ismap && (kind == Push || kind == Insert || kind == RemoveSwap || kind == Resize)) {
+        sema_err(kind == Resize ? "a map has no resize: it grows with `" + expr_chain_text(*a1) + "[k] = v;` and shrinks with remove(" + expr_chain_text(*a1) + ", k)" :
+                 kind == Push ? "a map has no push: write `" + expr_chain_text(*a1) + "[k] = v;` (it adds the key when it is new)" :
                  kind == Insert ? "a map has no insert: write `" + expr_chain_text(*a1) + "[k] = v;`; a map keeps the order its keys were first put in" :
                  "a map has no remove_swap: use remove(" + expr_chain_text(*a1) + ", k), which keeps the order of the others", l.line, l.col);
         b.stmts[si] = std::move(bs);
@@ -12275,7 +12394,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
         std::vector<ExprPtr>& av = c.args;
         if (kind == Push) arg_v = std::move(av[argbase]);
         else if (kind == Insert) { arg_i = std::move(av[argbase]); arg_v = std::move(av[argbase + 1]); }
-        else if (kind == Remove || kind == RemoveSwap || kind == Reserve) arg_i = std::move(av[argbase]);
+        else if (kind == Remove || kind == RemoveSwap || kind == Reserve || kind == Resize) arg_i = std::move(av[argbase]);
     }
     const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
     auto elemt = [&]() { return std::make_shared<Type>(*elem); };
@@ -12294,6 +12413,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     case Remove:
     case RemoveSwap:
     case Reserve:
+    case Resize:
         if (ismap && kind == Remove) {   // remove(m, k): the key typed against K; an unknown key is no error
             const Type* Kt = tc_gmap_key(lt);
             const bool textk = tc_is_textkey(Kt);
@@ -12303,7 +12423,8 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
             break;
         }
         out.push_back(tc::let(tc::temp_name("x", K), i64t(), std::move(arg_i), false, il));
-        checked(native(kind == Remove ? "__ember_list_remove" : kind == RemoveSwap ? "__ember_list_remove_swap" : "__ember_list_reserve",
+        // resize is set_len: the store zeroes the new places, traps below zero, and takes the memory from the same allowance as push
+        checked(native(kind == Remove ? "__ember_list_remove" : kind == RemoveSwap ? "__ember_list_remove_swap" : kind == Resize ? "__ember_list_set_len" : "__ember_list_reserve",
                        id("x", il), l), l);
         break;
     case Clear:
@@ -12597,6 +12718,40 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
 }
 
 
+// ---- GA-LANG-14 phase 4: keys(m) and values(m), copied into a list ----
+int Checker::tc_take_kv_source(ExprPtr& init, const Type* dst, ExprPtr& src, const Type*& mt) {
+    auto* c = init ? ast_as<CallExpr*>(init.get()) : nullptr;
+    if (!c || (c->name != "keys" && c->name != "values") || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return 0;
+    if (natives->count(c->name) || script_slots->count(c->name) || lookup_var(c->name)) return 0;
+    if (!current_ns.empty() && (natives->count(current_ns + "::" + c->name) || script_slots->count(current_ns + "::" + c->name))) return 0;
+    ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
+    const size_t nargs = c->receiver ? c->args.size() : (c->args.empty() ? 0 : c->args.size() - 1);
+    if (!a1 || !*a1 || !tc::is_pure_path(**a1)) return 0;
+    const Type* m = tc_peek(**a1);
+    if (!tc_is_map(m)) return 0;
+    const bool is_keys = c->name == "keys";
+    const Loc l = c->loc;
+    const std::string mname = expr_chain_text(**a1);
+    const Type* want = is_keys ? tc_gmap_key(m) : tc_glist_elem(m);
+    if (nargs != 0) { sema_err(c->name + " expects (map)", l.line, l.col); return -1; }
+    if (!want) return -1;
+    if (tc_is_textkey(want) || tc_is_textval(want)) {
+        sema_err(std::string(is_keys ? "the keys" : "the values") + " of " + mname + " would be a list of texts, which lists do not hold yet: "
+            "walk the map with `for (" + (is_keys ? "k" : "k, v") + " in " + mname + ")`", l.line, l.col);
+        return -1;
+    }
+    if (!dst || !tc_is_list(dst) || tc_is_map(dst) || !tc_glist_elem(dst) || tc_glist_elem(dst)->to_string() != want->to_string()) {
+        const std::string lt = want->to_string() + "[..]";
+        sema_err(c->name + "(" + mname + ") is a list of " + want->to_string() + " copied into a growable list of that type: write `let xs: " + lt +
+            " = " + c->name + "(" + mname + ");` or `xs = " + c->name + "(" + mname + ");`", l.line, l.col);
+        return -1;
+    }
+    ExprPtr path = std::move(*a1);
+    src = std::move(path);
+    mt = m;
+    return is_keys ? 1 : 2;
+}
+
 // ---- GA-LANG-14 phase 2: local lists and copies ----
 
 // `let xs: T[..] = <init>;` becomes a reference to a hidden global place, emptied by the declaration, then filled:
@@ -12611,7 +12766,16 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
     bool has_init = ls.init != nullptr;
     const bool ismap = tc::is_map(lt);
     const Type* src_ty = nullptr;   // a copy of another map
-    if (ismap && al) {
+    int kv = 0;                     // keys(m) = 1 / values(m) = 2: the entries of a map copied into this list
+    const Type* kv_mt = nullptr;
+    if (has_init && !al) {
+        ExprPtr kvsrc;
+        kv = tc_take_kv_source(ls.init, lt, kvsrc, kv_mt);
+        if (kv > 0) ls.init = std::move(kvsrc);
+        else if (kv < 0) { ls.init.reset(); has_init = false; kv = 0; }
+    }
+    if (kv > 0) {
+    } else if (ismap && al) {
         sema_err("a map starts empty or is a copy of another map: `let " + ls.name + ": " + lt->to_string() + ";`, then `" + ls.name +
             "[k] = v;`", ls.init->loc.line, ls.init->loc.col);
         al = nullptr; ls.init.reset(); has_init = false;
@@ -12679,7 +12843,11 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
         const std::string iname = tc::temp_name("i", K), nname = tc::temp_name("n", K);
         pre.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*src), "len", l), false, l));
         Block body;
-        if (ismap && src_ty) {   // dst[key i] = value i, in the order of the source
+        if (kv > 0) {   // push(dst, keys[i]) or push(dst, values[i]) of the map, in its order
+            std::vector<ExprPtr> a; a.push_back(tc::ident(ls.name, l));
+            a.push_back(tc::index(kv == 1 ? tc_gmap_keys_view(*src, kv_mt, l) : tc_gmap_values_view(*src, kv_mt, l), tc::ident(iname, l), l));
+            body.stmts.push_back(tc::expr_stmt(tc::call("push", std::move(a), l), l));
+        } else if (ismap && src_ty) {   // dst[key i] = value i, in the order of the source
             ExprPtr keyx = tc_is_textkey(tc_gmap_key(src_ty)) ? tc_gmap_text_key(*src, src_ty, [&]() { return tc::ident(iname, l); }, l)
                                                               : tc::index(tc_gmap_keys_view(*src, src_ty, l), tc::ident(iname, l), l);
             // a text value is copied as the text it names in the source's letters, never as the {start, end} of them
@@ -12717,6 +12885,30 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
     auto& out = bs->block.stmts;
     ArrayLit* al = ast_as<ArrayLit*>(a->value.get());
     const bool ismap = tc_is_map(lt);
+    {   // ys = keys(m); ys = values(m);
+        ExprPtr kvsrc; const Type* kvmt = nullptr;
+        const int kvk = al ? 0 : tc_take_kv_source(a->value, lt, kvsrc, kvmt);
+        if (kvk < 0) { b.stmts[si] = std::move(bs); return true; }
+        if (kvk > 0) {
+            const int K = tc_counter++;
+            const std::string nname = tc::temp_name("n", K), iname = tc::temp_name("i", K);
+            auto call1 = [&](const char* name, ExprPtr x, ExprPtr y) {
+                std::vector<ExprPtr> av; av.push_back(std::move(x)); if (y) av.push_back(std::move(y));
+                return tc::expr_stmt(tc::call(name, std::move(av), l), l);
+            };
+            out.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*kvsrc), "len", l), false, l));
+            out.push_back(call1("reserve", tc::clone_pure(*a->target), tc::ident(nname, l)));
+            out.push_back(call1("clear", tc::clone_pure(*a->target), nullptr));
+            Block body;
+            body.stmts.push_back(call1("push", tc::clone_pure(*a->target),
+                tc::index(kvk == 1 ? tc_gmap_keys_view(*kvsrc, kvmt, l) : tc_gmap_values_view(*kvsrc, kvmt, l), tc::ident(iname, l), l)));
+            out.push_back(tc::for_stmt(tc::let(iname, std::make_shared<Type>(type_i64()), tc::int_lit(0, l), true, l),
+                tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), tc::ident(nname, l), l),
+                tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add), std::move(body), l));
+            b.stmts[si] = std::move(bs);
+            return true;
+        }
+    }
     if (ismap && al) {
         sema_err("a map is emptied with clear(" + expr_chain_text(*a->target) + ") and filled with `" + expr_chain_text(*a->target) +
             "[k] = v;`, or copied from a map of the same type", a->loc.line, a->loc.col);

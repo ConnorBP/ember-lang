@@ -1,0 +1,5 @@
+// expect-trap: bounds check
+// An index that runs a function and comes out negative traps, also when its type is narrower than i64.
+global pool: i64[..4];
+fn back() -> i32 { push(pool, 1); return -1; }
+fn main() -> i64 { push(pool, 5); return pool[back()]; }

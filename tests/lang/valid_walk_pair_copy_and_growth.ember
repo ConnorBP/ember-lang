@@ -1,0 +1,25 @@
+// expect: 32400
+// `v` and `x` are copies: writing to them leaves the map and the list alone; the index and the key can be changed too.
+// A walk re-reads the length every round, so entries put in during a map walk are walked as well (as in `for (k in m)`).
+struct P { a: i64; b: i64; }
+global m: map[i64]P;
+global xs: i64[..];
+global tail: i64[..2];
+fn main() -> i64 {
+    m[1] = P { a: 1, b: 2 };
+    m[2] = P { a: 3, b: 4 };
+    push(xs, 10); push(xs, 20);
+    push(tail, 5);
+    let mut s: i64 = 0;
+    for (k, v in m) {
+        let mut w = v;
+        w.a = 100;
+        s += k * 1000;
+        if (k == 1) { m[9] = P { a: 7, b: 8 }; }
+        s += v.a;
+    }
+    s += m[1].a * 10 + m[2].a * 100;
+    for (i, x in xs) { if (i < 3) { push(xs, x + 1); } s += x; }
+    for (i, x in tail) { s += i + x; }
+    return len(m) * 10000 + s % 10000;
+}

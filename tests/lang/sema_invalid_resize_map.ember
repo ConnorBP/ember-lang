@@ -1,0 +1,3 @@
+// expect-error: a map has no resize
+global m: map[i64]i64;
+fn main() -> i64 { resize(m, 3); return 0; }
