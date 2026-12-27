@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <set>
@@ -15,6 +16,13 @@
 
 namespace ember::console {
 namespace {
+
+// The `#line` directives of the generated text (one a statement: about a tenth of a long shader) are for a person reading a driver's log; no host reads them. They are
+// written only when EMBER_GLSL_LINES is set in the environment (the text is then longer than the pins of shader_pins.txt).
+bool glsl_lines() {
+    static const bool on = std::getenv("EMBER_GLSL_LINES") != nullptr;
+    return on;
+}
 
 struct Stop {};   // thrown after the first error of a construct is recorded
 
@@ -1036,7 +1044,7 @@ private:
         scopes_.emplace_back();
         std::string s;
         const Type rt = fn.ret ? *fn.ret : type_void();
-        s += "#line " + std::to_string(fn.loc.line) + "\n";
+        if (glsl_lines()) s += "#line " + std::to_string(fn.loc.line) + "\n";
         s += gl_type(&rt, fn.loc) + " " + nm + "(";
         for (size_t i = 0; i < fn.params.size(); ++i) {
             const Param& p = fn.params[i];
@@ -1205,7 +1213,7 @@ private:
     }
 
     std::string stmt(Stmt& st, int d, bool is_root) {
-        const std::string line = ind(d) + "#line " + std::to_string(st.loc.line) + "\n";
+        const std::string line = glsl_lines() ? ind(d) + "#line " + std::to_string(st.loc.line) + "\n" : std::string();
         if (auto* x = ast_as<LetStmt*>(&st)) {
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
             if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
