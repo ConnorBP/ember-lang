@@ -1156,7 +1156,7 @@ void n_shade(int64_t rect, int64_t idx) {
         };
         // the calls that still show once this one is drawn are the pictures the chip works out (the others are dropped at the end of the tick)
         std::vector<char> live(g_calls.size() + 1, 0);
-        {
+        if (!g_calls.empty()) {   // (the first call of a picture has none before it to look for)
             std::vector<uint8_t> tmp(d.fb, d.fb + kFbBytes);
             for (int y = c.y0; y < c.y1; ++y) std::memset(tmp.data() + y * kScreenW + c.x0, uint8_t(kHoleBase + int(g_calls.size())), size_t(c.x1 - c.x0));
             scan::mark_live(tmp.data(), g_calls.size(), live.data());
