@@ -12,6 +12,8 @@
 #include "../src/engine.hpp"
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
+#include "../src/thin_ir.hpp"
+#include "../src/thin_lower.hpp"
 #include "../src/thin_vec.hpp"
 #include "../src/trap_locs.hpp"
 
@@ -233,7 +235,86 @@ static void image() {
 static void image() {}
 #endif
 
+// What the calls of a function say (thin_call_facts), and the longest call chain made from that, against the walk over the instructions
+// (the older thin_call_graph_depth, which stays for hosts that hold the functions): the answer decides whether the code of a cart keeps
+// its count of the call depth.
+static void calls() {
+    auto fn_of = [](int32_t slot, const std::vector<ThinInstr>& instrs) {
+        ThinFunction f;
+        f.slot = slot;
+        ThinBlock a, b;
+        a.id = 0; b.id = 1;
+        for (size_t i = 0; i < instrs.size(); ++i) (i % 2 ? b : a).instrs.push_back(instrs[i]);   // (in two blocks)
+        f.blocks.push_back(a);
+        f.blocks.push_back(b);
+        return f;
+    };
+    auto call = [](int32_t slot) { ThinInstr in; in.op = ThinOp::CallScript; in.meta.slot = slot; return in; };
+    auto op = [](ThinOp o) { ThinInstr in; in.op = o; return in; };
+    static int bound_target = 0;
+    auto native = [&](bool bound) { ThinInstr in; in.op = ThinOp::CallNative; in.native_fn = bound ? &bound_target : nullptr; return in; };
+    auto both = [](const std::vector<ThinFunction>& fns, int32_t* by_walk) {
+        std::vector<const ThinFunction*> ptrs;
+        std::vector<int32_t> slots;
+        std::vector<ThinCallFacts> facts;
+        for (const ThinFunction& f : fns) { ptrs.push_back(&f); slots.push_back(f.slot); facts.push_back(thin_call_facts(f)); }
+        if (by_walk) *by_walk = thin_call_graph_depth(ptrs);
+        return thin_call_graph_depth(slots, facts);
+    };
+    // answers that are known
+    check(both({fn_of(7, {call(3)}), fn_of(3, {call(9), call(9)}), fn_of(9, {op(ThinOp::ConstInt)})}, nullptr) == 2, "a chain of three functions is two calls deep");
+    check(both({fn_of(7, {call(3)}), fn_of(3, {call(9)}), fn_of(9, {native(true)})}, nullptr) == 3, "a native at the end of the chain is one level more");
+    check(both({fn_of(0, {op(ThinOp::ConstInt)})}, nullptr) == 0, "no call: depth 0");
+    check(both({fn_of(4, {call(4)})}, nullptr) == -1, "a function that calls itself has no longest chain");
+    check(both({fn_of(1, {call(2)}), fn_of(2, {call(5)}), fn_of(5, {call(1)})}, nullptr) == -1, "nor have three that call each other in a ring");
+    check(both({fn_of(1, {call(2)}), fn_of(2, {op(ThinOp::CallIndirect)})}, nullptr) == -1, "an indirect call cannot be seen through");
+    check(both({fn_of(1, {call(2)}), fn_of(2, {op(ThinOp::CallCrossModule)})}, nullptr) == -1, "nor a call into another module");
+    check(both({fn_of(1, {call(2)}), fn_of(2, {call(6)})}, nullptr) == -1, "nor a call of a slot that is not there");
+    {
+        const ThinCallFacts f = thin_call_facts(fn_of(1, {call(8), native(true), call(2), call(8), op(ThinOp::ConstInt), call(2)}));
+        check(f.callees == std::vector<int32_t>({2, 8}) && f.calls_native && !f.null_native && !f.calls_unseen, "the callees once each, in order; a bound native");
+        const ThinCallFacts g = thin_call_facts(fn_of(1, {native(true), native(false), native(true)}));
+        check(g.callees.empty() && g.calls_native && g.null_native && !g.calls_unseen, "one native without a target among bound ones is seen");
+        const ThinCallFacts h = thin_call_facts(fn_of(1, {op(ThinOp::ConstInt)}));
+        check(h.callees.empty() && !h.calls_native && !h.null_native && !h.calls_unseen, "no call, no facts");
+    }
+    // graphs by chance: the two ways give the same number
+    std::mt19937 rng(20261227);
+    int differ = 0, cyclic = 0, finite = 0;
+    for (int round = 0; round < 3000; ++round) {
+        const int n = 1 + int(rng() % 10);
+        std::vector<int32_t> slots(n);
+        for (int i = 0; i < n; ++i) slots[i] = 3 * i + 1;
+        std::shuffle(slots.begin(), slots.end(), rng);
+        const bool forward_only = rng() % 2;   // (half of them cannot have a ring)
+        const unsigned rare = rng() % 3 ? 0 : 40;
+        std::vector<ThinFunction> fns;
+        for (int i = 0; i < n; ++i) {
+            std::vector<ThinInstr> ins;
+            const int len = int(rng() % 6);
+            for (int k = 0; k < len; ++k) {
+                const unsigned r = rng() % 100;
+                if (rare && r < 2) ins.push_back(op(ThinOp::CallIndirect));
+                else if (rare && r < 4) ins.push_back(op(ThinOp::CallCrossModule));
+                else if (rare && r < 6) ins.push_back(call(1000));
+                else if (r < 25) ins.push_back(native(rng() % 2));
+                else if (r < 45) ins.push_back(op(ThinOp::ConstInt));
+                else if (forward_only) { if (i + 1 < n) ins.push_back(call(slots[i + 1 + int(rng() % unsigned(n - i - 1))])); }
+                else ins.push_back(call(slots[rng() % unsigned(n)]));
+            }
+            fns.push_back(fn_of(slots[i], ins));
+        }
+        int32_t by_walk = 0;
+        const int32_t by_facts = both(fns, &by_walk);
+        if (by_facts != by_walk) ++differ;
+        (by_walk < 0 ? cyclic : finite)++;
+    }
+    check(differ == 0, "the longest call chain from the facts is the one from the walk, for 3000 call graphs (" + std::to_string(differ) + " differ)");
+    check(cyclic > 300 && finite > 300, "(control) the graphs are of both kinds: " + std::to_string(finite) + " with a longest chain, " + std::to_string(cyclic) + " without");
+}
+
 int main() {
+    calls();
     operators();
     words();
     vectors();
