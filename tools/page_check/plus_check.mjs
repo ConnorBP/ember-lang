@@ -169,7 +169,16 @@ const SPY = `(function () { const M = EP.App.M; if (M.__spied) return; M.__spied
   const c = M._ec_set_pad_caps; if (c) M._ec_set_pad_caps = function (v) { window.__caps.push(v); if (window.__caps.length > 2000) window.__caps.shift(); return c.apply(this, arguments); }; })()`;
 const centre = (z) => ({ x: (z[0] + z[2]) / 2, y: (z[1] + z[3]) / 2 });
 // the last tick the core got once `want` (a test on a tick, as page code) holds: a tick comes every frame, and on a slow machine a fixed sleep read the one before
-async function tickWhere(want, ms = 5000) { let t = null; for (let k = 0; k < ms / 50; k++) { t = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1]; return t || null; })()`); if (t && await ev(`((t) => ${want})(window.__ticks[window.__ticks.length - 1])`)) return t; await sleep(50); } return t; }
+// (one question for the tick and the test: with two, a tick that came between them passed the test and the one before it was given back, about one run in seven on two busy cores)
+async function tickWhere(want, ms = 5000) {
+  let t = null;
+  for (let k = 0; k < ms / 50; k++) {
+    const r = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1] || null; return { t, ok: !!(t && (${want})) }; })()`);
+    t = r.t; if (r.ok) return t;
+    await sleep(50);
+  }
+  return t;
+}
 async function touch(type, pts) { await send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 8, radiusY: 8, force: 1 })) }); }
 async function playSection() {
   console.log('== play');

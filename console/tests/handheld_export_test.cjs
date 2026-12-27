@@ -280,5 +280,9 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
   });
 
   console.log('handheld_export_test: ' + (failures ? failures + ' FAILED' : 'PASS'));
+  // the large files of a good run (the made-up programs and the zips, 1.2 MB each) go, by name
+  if (!failures) for (const f of fs.readdirSync(TMP)) {
+    for (const p of f.endsWith('.zip') ? [f] : [f + '/ember_pocket_arkos', f + '/handheld/ember_pocket_arkos', f + '/ports/emberpocket/ember_pocket_native']) { try { fs.unlinkSync(path.join(TMP, p)); } catch (e) { /* not in this folder */ } }
+  }
   process.exit(failures ? 1 : 0);
 })();

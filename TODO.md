@@ -1658,7 +1658,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
 
 - [x] `cairnlight-shapes`, Real slabs, stairs, doors and ladders in block worlds: A player gets doors that swing as thin panels, stairs walked up without a jump, half blocks, ladders, and a controls panel that leaves the crosshair free. The review found and repaired two faults: a half block put under your own feet closed a block round you, and old saves could turn the two halves of one door different ways. Three tests were weaker than they looked or would have failed on GitHub; they are repaired too. All 643 tests pass, the 16 Cairnlight tests and 8 browser pages as well. Left: the village costs +1.6 ms against the 0.6 ms wish, endless worlds show cubes on the chip, and the handheld was not measured again.
-  - [ ] Speed wish missed: a village of about 470 shaped blocks costs +1.6 ms a picture on the handheld against the 0.6 ms asked (no shapes in view: +0.03 ms; the real game tour holds 60 pictures a second). Designer's numbers, not measured again.
+  - [ ] Speed wish missed: a village of about 470 shaped blocks costs +1.6 ms a picture on the handheld against the 0.6 ms asked (no shapes in view: +0.03 ms; the real game tour holds 60 pictures a second). Measured again in play with the finished program: 60.4 pictures a second on average with and without the shapes, worst second 54 and 57.
   - [ ] Endless worlds and the far map: the chip shows shapes as cubes, the processor shows the shapes; bodies use the boxes in both. The guide says so. Needs its own GLSL text and tests (plan step 2). The same holds on a browser that cannot draw the walk pass at all.
   - [ ] A world with no shape placed is a little slower once a game defines shapes: +5% a tick and +6% a lamp edit in node on the PC. The switches go on when the blocks are defined, not when one is placed.
   - [ ] A panel one block high (a single door half, one ladder cell, a shutter at floor level) is stepped onto like a one-block cube, so you can stand on top of a door. This is the old auto-step rule applied to thin boxes.
@@ -1672,3 +1672,10 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Sand that lands on a low half block becomes a cube in the cell above it and floats half a block. Seen by reading fall_land, not tried.
 - [x] The light of big changes: `vox_box` and `vox_ball` over more than 64 and up to 32,768 cells light only what they changed, at once (radius 4: 0.24 ms on the handheld instead of 59), with shapes, plants and lamps among what goes and what comes. In an endless world drawn by a shader such a change took the near land away for good; a change too big for the repair is now lit again by the console's own tick.
   - [ ] In a world of fixed size drawn by a shader, a change of more than 32,768 cells is lit again only when the cart calls `vox_relight`: say so in the guide, or let the console's tick do it there too.
+
+## Small Repairs After the Shapes (2026-12-27)
+
+- [x] `plus_check` was red about once in seven runs on two busy cores ("everything let go at the end"): its helper asked for the last tick and then tested it with a second question, and gave back the tick before when one came between them. One question now; 24 of 24.
+- [x] The Plus shell settles fingers whose `pointerup` the browser lost, as the classic pad does: when no finger is on the glass, no stick and no button stays held.
+- [x] Three tests left their large files in the temp folder after every good run (138, 36 and 40 MB); they take their own files away, by name.
+  - [ ] The browser tests still leave the browser's profile folder (7 to 40 MB a run).
