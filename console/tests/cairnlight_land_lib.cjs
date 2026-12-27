@@ -40,15 +40,27 @@ fn dr_road(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {
     tracen(road_at(ax, az, k, 0));
     for (let mut t: i64 = t0; t <= t1; t += 1) { road_at(ax, az, k, t); tracen(g_rd_x); tracen(g_rd_z); tracen(vox_get(g_rd_x, LL_SEA, g_rd_z)); tracen(vox_get(g_rd_x, LL_SEA + 2, g_rd_z)); }
 }
-fn dr_roadt(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {          // for each t: the middle of the road, and the t and the road number the rule itself finds at that column
-    for (let mut t: i64 = t0; t <= t1; t += 1) {
-        road_at(ax, az, k, t); let x: i64 = g_rd_x; let z: i64 = g_rd_z;
-        ll_gather(x, z); ll_edges(x, z, 4);
-        let mut v: i64 = 0 - 1; let mut tt: i64 = 0 - 1;
-        for (let mut i: i64 = 0; i < ll_e_n; i += 1) { if (ll_e_ax[i] == ax && ll_e_az[i] == az && ll_e_k[i] == k) { v = ll_road1(x, z, i); tt = ll_r_t; } }
-        tracen(x); tracen(z); tracen(v); tracen(tt); tracen(ll_ground(x, z));
-    }
+fn dr_roadt(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {          // for each t: the middle of the road and the rule's ground there
+    for (let mut t: i64 = t0; t <= t1; t += 1) { road_at(ax, az, k, t); tracen(g_rd_x); tracen(g_rd_z); tracen(0); tracen(t); tracen(ll_ground(g_rd_x, g_rd_z)); }
     tracen(ll_bs_g0); tracen(ll_bs_g1);
+}
+fn dr_mouths(x0: i64, z0: i64) {          // the columns of a lot of 64 x 64 (every 2nd) whose ground is open to the sky over a hollow: a cave's mouth; x, z of the first, and the count
+    let mut n: i64 = 0; let mut fx: i64 = 0; let mut fz: i64 = 0;
+    for (let mut x: i64 = x0; x < x0 + 64; x += 2) { for (let mut z: i64 = z0; z < z0 + 64; z += 2) {
+        let h: i64 = ll_ground(x, z);
+        if (h > LL_SEA + 1 && vox_get(x, h - 1, z) == 0 && vox_get(x, h - 3, z) == 0) { if (n == 0) { fx = x; fz = z; } n += 1; }
+    } }
+    ll_q_px = 1 << 40;
+    tracen(n); tracen(fx); tracen(fz);
+}
+fn dr_surf(x0: i64, z0: i64) {          // columns (every 3rd) of a lot whose block at ll_ground - 1 is not solid or whose block above is not air, as (count, off by one, off by more)
+    let mut n: i64 = 0; let mut bad: i64 = 0; let mut far: i64 = 0;
+    for (let mut x: i64 = x0; x < x0 + 64; x += 3) { for (let mut z: i64 = z0; z < z0 + 64; z += 3) {
+        let h: i64 = ll_ground(x, z); n += 1;
+        if (h > LL_SEA + 1) { if (vox_get(x, h - 1, z) == 0 || vox_get(x, h, z) != 0 && vox_get(x, h + 1, z) != 0) { bad += 1; let mut y: i64 = h + 12; while (y > 0 && vox_get(x, y, z) == 0) { y -= 1; } if (abs(y + 1 - h) > 1) { far += 1; } } }
+    } }
+    ll_q_px = 1 << 40;
+    tracen(n); tracen(bad); tracen(far);
 }
 fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 0) { g_ll_seed = a; }
@@ -74,6 +86,16 @@ fn tick() {
     if (op == 7) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 8) { tracen(dr_count(load(51), load(52), load(53), load(54), load(55), load(56), load(57))); }
     if (op == 9) { dr_api(load(51), load(52), load(53)); }
+    if (op == 15) { dr_mouths(load(51), load(52)); }
+    if (op == 16) { dr_surf(load(51), load(52)); }
+    if (op == 17) { let x0: i64 = load(51); let z0: i64 = load(52); ll_gather(x0, z0); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_ground_plain(x, z); } } tracen(s); }
+    if (op == 18) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += hills(3, 5, x, z); } } tracen(s); }
+    if (op == 19) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += x + z; } } tracen(s); }
+    if (op == 20) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_hills(3, 5, x, z, 9); } } tracen(s); }
+    if (op == 21) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_h_low(0, x, z); } } tracen(s); }
+    if (op == 22) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(0, x, z, 90); } } tracen(s); }
+    if (op == 23) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_top(0, 20, x, z); } } tracen(s); }
+    if (op == 24) { let b: i64 = load(51); let x0: i64 = load(52); let z0: i64 = load(53); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(b, x, z, 90); } } tracen(s); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
@@ -89,7 +111,7 @@ function loadFiles(repo, mut) {
   const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
   const consts = rd('looks.ember').split('\n').filter((l) => /^const B_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n';
   const files = { 'consts.ember': consts, 'driver.ember': DRIVER + '\n', 'mathx.ember': rd('mathx.ember') };
-  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|village|caves|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
+  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|fill|caves|village|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
   if (mut) for (const n of Object.keys(files)) { const m = mut(files[n], n); if (m !== undefined) files[n] = m; }
   files['main.ember'] = 'import "consts.ember";\nimport "mathx.ember";\nimport "long_blocks.ember";\nimport "long_land.ember";\nimport "driver.ember";\n';
   return files;

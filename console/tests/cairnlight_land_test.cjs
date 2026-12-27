@@ -142,7 +142,7 @@ async function main() {
     check(await bridgesOf(c, edges), 'seed ' + seed + ': bridges are whole or have one gap of 5 to 9; home north 6, south 8, east whole');
     s.other.push(...c.other);
   }
-  await control('bridges with the old random holes', mutate('long_roads.ember', 'if (t >= ll_bs_g0 && t < ll_bs_g1) { return; }', 'if (t >= ll_bs_g0 && t < ll_bs_g1 || (hash(x, z) & 3) == 0) { return; }'), (c) => bridgesOf(c, HOME_EDGES));
+  await control('bridges with the old random holes', mutate('long_roads.ember', 'if (t >= ll_bs_g0 && t < ll_bs_g1) { return; }', 'if (t >= ll_bs_g0 && t < ll_bs_g1 || t % 16 >= 9) { return; }'), (c) => bridgesOf(c, HOME_EDGES));
   await control('bridges without a gap by hand', mutate('long_roads.ember', 'g = 6; }', 'g = 0; }'), (c) => bridgesOf(c, HOME_EDGES));
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }

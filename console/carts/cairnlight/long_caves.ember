@@ -1,0 +1,82 @@
+// THE LONG LAND: caves and what grows or lies in the ground (plan_LONG_LAND.md, 4.6; the brief of ll-land, point 4). Two flat noises, none in three dimensions: a way runs where one crosses its middle value, a second says
+// how deep it lies, a third opens halls. A tunnel stays under the ground; it opens to the sky only at a MOUTH, where the ground is steep and the piece lies in a lot that has one (LL_MOUTH of ten lots do, one place
+// of 24 x 24 columns in it), so that a march (320 x 320) has 6 to 10. Ores lie in the walls (floors) of the tunnels and in the stone, cellarcaps on the dark floors; roots, kale and reeds grow by the hash
+// of their place, because in this world nothing is sown later (sow_tick's rates). Everything is cut to the piece (a column outside is not written).
+const LL_MOUTH: i64 = 8;
+global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
+fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
+    let wide: i64 = hills(53 + g_ll_seed * 977, 5, x, z) > 42000 ? 5200 : 2100;
+    if (n > wide) { return false; }
+    ll_c_y = 5 + ll_hills(52, 6, x, z, 26);
+    ll_c_hh = wide > 3000 ? 3 + ((5200 - n) * 5) / 5200 : 3;
+    return true;
+}
+// the lot of 64 x 64 has a mouth, and where: the piece's columns that may open lie within 12 of (ll_m_x, ll_m_z)
+global ll_m_lx: i64 = 1 << 40; global ll_m_lz: i64 = 0; global ll_m_s: i64 = 0; global ll_m_on: i64 = 0; global ll_m_x: i64 = 0; global ll_m_z: i64 = 0;
+fn ll_mouth_lot(x0: i64, z0: i64) {
+    let lx: i64 = fdiv(x0, 64); let lz: i64 = fdiv(z0, 64);
+    if (lx == ll_m_lx && lz == ll_m_lz && ll_m_s == g_ll_seed) { return; }
+    ll_m_lx = lx; ll_m_lz = lz; ll_m_s = g_ll_seed;
+    let h: i64 = hash(g_ll_seed * 7919 + lx * 41 + 13, lz * 29 + 3);
+    ll_m_on = (h >> 3) % 10 < LL_MOUTH ? 1 : 0; ll_m_x = lx * 64 + 16 + (h >> 8) % 32; ll_m_z = lz * 64 + 16 + (h >> 14) % 32;
+}
+fn ll_steep(xi: i64, zi: i64) -> bool {          // the ground in this column leaps by 3 over two blocks in a column beside it (in the piece)
+    let h: i64 = ll_g[xi * 16 + zi] & 255;
+    let ox: i64 = xi > 0 ? xi - 1 : xi + 1; let oz: i64 = zi > 0 ? zi - 1 : zi + 1;
+    return abs(h - (ll_g[ox * 16 + zi] & 255)) >= 2 || abs(h - (ll_g[xi * 16 + oz] & 255)) >= 2;
+}
+fn ll_ore(x: i64, y: i64, z: i64, r: i64) { vox_set(x, y, z, r < 3 ? B_STONE : (r < 6 ? B_TINSTONE : B_COPPERSTONE)); }
+fn ll_dig(x: i64, z: i64, h: i64, b: i64, mouth: bool) {       // one column of a tunnel: from its floor up, under the ground unless a mouth
+    let y0: i64 = ll_c_y; let mut y1: i64 = y0 + ll_c_hh - 1;
+    if (y0 >= h - 3) { return; }
+    if (y1 >= h - 2) { y1 = mouth ? h + 1 : h - 3; }
+    if (y1 < y0) { return; }
+    vox_box(at(x, y0, z), at(x, y1, z), 0, -1);
+    if (b == LL_CINDER && y0 < 12) { vox_set(x, y0 - 1, z, B_SLAG); return; }
+    if (y0 < 9) { vox_set(x, y0, z, B_WATER); return; }
+    let q: i64 = hash(g_ll_seed * 7919 + x, z + 5) >> 4;
+    if (q % 24 < 3) { ll_ore(x, y0 - 1, z, q % 24); } else if (q % 8 == 3) { vox_set(x, y0, z, B_CELLARCAP); }
+}
+global ll_cn: i64[25];
+fn ll_cave_block(x0: i64, z0: i64, bi: i64, bj: i64, s: i64) {
+    for (let mut xi: i64 = bi * 4; xi < bi * 4 + 4; xi += 1) { for (let mut zi: i64 = bj * 4; zi < bj * 4 + 4; zi += 1) {
+        let v: i64 = ll_g[xi * 16 + zi]; let h: i64 = v & 255; let x: i64 = x0 + xi; let z: i64 = z0 + zi;
+        if (((v >> 20) & 1) == 0 && h > LL_SEA + 1) {
+            let n: i64 = abs(hills(s, 5, x, z) - 32768);
+            if (n <= 5200 && ll_cave_at(x, z, n)) {
+                ll_dig(x, z, h, (v >> 8) & 15, ll_m_on != 0 && abs(x - ll_m_x) <= 12 && abs(z - ll_m_z) <= 12 && ll_steep(xi, zi));
+            }
+        }
+    } }
+}
+fn ll_caves(x0: i64, z0: i64) {
+    let cx: i64 = (x0 >> 5) << 5; let cz: i64 = (z0 >> 5) << 5; let s: i64 = 51 + g_ll_seed * 977;
+    let a: i64 = hills(s, 5, cx, cz); let b: i64 = hills(s, 5, cx + 32, cz); let c: i64 = hills(s, 5, cx, cz + 32); let d: i64 = hills(s, 5, cx + 32, cz + 32);
+    if (min(min(a, b), min(c, d)) > 32768 + 5200 || max(max(a, b), max(c, d)) < 32768 - 5200) { return; }          // no way crosses this piece
+    ll_mouth_lot(x0, z0);
+    // the noise is bilinear between its lattice places, so inside a square of 4 x 4 columns it lies between the least and the greatest of the square's corners
+    for (let mut k: i64 = 0; k < 25; k += 1) { ll_cn[k] = hills(s, 5, x0 + (k / 5) * 4, z0 + (k % 5) * 4); }
+    for (let mut bi: i64 = 0; bi < 4; bi += 1) { for (let mut bj: i64 = 0; bj < 4; bj += 1) {
+        let k: i64 = bi * 5 + bj; let p: i64 = ll_cn[k]; let q: i64 = ll_cn[k + 1]; let r: i64 = ll_cn[k + 5]; let u: i64 = ll_cn[k + 6];
+        if (min(min(p, q), min(r, u)) <= 32768 + 5200 && max(max(p, q), max(r, u)) >= 32768 - 5200) { ll_cave_block(x0, z0, bi, bj, s); }
+    } }
+}
+// roots, kale and ores by the hash of the piece (a few tries each: sow_tick sows 1 in 90 columns with roots, 1 in 110 with kale, 12 in 400 with ore)
+fn ll_try(x0: i64, z0: i64, k: i64) -> i64 { return hash(g_ll_seed * 7919 + (x0 >> 4) * 17 + k, (z0 >> 4) * 29 + 5 + k * 3); }
+fn ll_scatter(x0: i64, z0: i64) {
+    for (let mut a: i64 = 0; a < 3; a += 1) { for (let mut c: i64 = 0; c < 3; c += 1) {          // trees: one in a cell of 4 x 4, never in the piece's last cells
+        let x: i64 = x0 + a * 4 + 2; let z: i64 = z0 + c * 4 + 2; let v: i64 = ll_g[(a * 4 + 2) * 16 + c * 4 + 2];
+        if (((v >> 20) & 1) == 0 && ll_tree(x >> 2, z >> 2, (v >> 8) & 15, v & 255) && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)) { ll_grow(x, z, (v >> 8) & 15, v & 255); }
+    } }
+    for (let mut k: i64 = 0; k < 4; k += 1) {          // roots on turf and loam, kale on the Rime's snow
+        let q: i64 = ll_try(x0, z0, k); let v: i64 = ll_g[q & 255]; let h: i64 = v & 255; let x: i64 = x0 + ((q & 255) >> 4); let z: i64 = z0 + (q & 15);
+        if (((v >> 20) & 1) == 0 && h > LL_SEA + 1 && vox_get(x, h, z) == 0) {
+            let t: i64 = (v >> 12) & 255;
+            if (t == B_TURF && k < 3) { vox_set(x, h, z, B_ASHROOT); } else if (t == B_SNOW && k == 3 && ((v >> 8) & 15) == LL_RIME) { vox_set(x, h, z, B_RIMEKALE); }
+        }
+    }
+    for (let mut k: i64 = 0; k < 8; k += 1) {          // ore in the stone, 6 to 14 blocks down
+        let q: i64 = ll_try(x0, z0, k + 9) >> 2; let v: i64 = ll_g[q & 255]; let y: i64 = 6 + (q >> 8) % 9;
+        if (y <= (v & 255) - 5 && ((v >> 8) & 15) != LL_CINDER && vox_get(x0 + ((q & 255) >> 4), y, z0 + (q & 15)) == B_SLATE) { ll_ore(x0 + ((q & 255) >> 4), y, z0 + (q & 15), (q >> 12) % 8 < 3 ? (y <= 8 ? 0 : 3) : (q >> 12) % 8 < 6 ? 3 : 6); }
+    }
+}
