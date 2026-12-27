@@ -5,6 +5,7 @@
 //   --walk N   a tour for the real program: after 300 ticks of loading the eye walks N / 256 blocks a tick in x and half of it in z, turning a little (the tours of plan_LONG_LAND 6.1)
 //   --views F  views for a look-shot tool: one line each `name x z up yaw pitch time` (x, z in blocks from the world's origin, up in blocks over the ground, yaw in degrees,
 //              pitch in degrees up, time of day in ticks); the names go to OUT.names
+//   --game 1  the walk with what a real play adds (plan_LONG_LAND 6.6, measured first): 8 creatures round the eye, the HUD, 32 lamps and 24 shapes put down ahead of the eye
 // With neither, the tour stands still at a fixed place (a program size check: `shader_pins_test --file OUT` prints the steps and bytes of the shaders).
 // A test with its own copy of the lines appended here: console/tests/shader_endless_test.cpp (tour_cart).
 'use strict';
@@ -12,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 
 const args = process.argv.slice(2);
-const opt = { '--cart': path.join(__dirname, '..', 'console', 'carts', 'cairnlight.ember'), '--out': 'tour.ember', '--time': '9000', '--hold': '40', '--wait': '1100', '--walk': '', '--views': '', '--x': '100005200', '--z': '-50002335' };
+const opt = { '--cart': path.join(__dirname, '..', 'console', 'carts', 'cairnlight.ember'), '--out': 'tour.ember', '--time': '9000', '--hold': '40', '--wait': '1100', '--walk': '', '--views': '', '--game': '0', '--x': '100005200', '--z': '-50002335' };
 for (let i = 0; i < args.length; i += 2) {
   if (!(args[i] in opt) || i + 1 >= args.length) { console.error('usage: make_ll_tour_cart.cjs [--cart FILE] [--views FILE | --walk N] [--out FILE] [--time T] [--hold N] [--wait N] [--x N --z N]'); process.exit(2); }
   opt[args[i]] = args[i + 1];
@@ -21,6 +22,7 @@ let src = fs.readFileSync(opt['--cart'], 'utf8');
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) { console.error('the cart has not exactly one @on_tick tick()'); process.exit(1); }
 src = src.replace(HEAD, 'fn cl_inner_tick() {');
+src = src.replace('global g_set_hints: i64 = 1;', 'global g_set_hints: i64 = 0;');   // (no hint boxes over the picture)
 const common = `
 global bn_t: i64 = 0; global bn_play: i64 = 0; global bn_x: i64 = 0; global bn_z: i64 = 0;
 fn bn_begin() { ll_load_pictures(); ll_load_blocks(); g_world = 3; g_mode = M_PLAY; g_set_view = 2; vox_endless(1); }
@@ -60,9 +62,28 @@ fn tick() {
     gl_force = 1; if (bn_t == 0) { bn_begin(); bn_x = ${opt['--x']} * 256; bn_z = (${opt['--z']}) * 256; }
     bn_t += 1;
     if (bn_t > 300) { bn_play += 1; bn_x += ${walk}; bn_z += ${walk} / 2; }
-    bn_draw(bn_x, bn_z, 0, 700 + isin(bn_play * 5) / 24, 0 - 60 + isin(bn_play * 9) / 200, ${opt['--time']});
+    bn_draw(bn_x, bn_z, 0, 700 + isin(bn_play * 5) / 24, 0 - 60 + isin(bn_play * 9) / 200, ${opt['--time']});${opt['--game'] === '1' ? `
+    bn_game();` : ''}
 }
 `;
+  if (opt['--game'] === '1') {
+    // lamps and shapes: one more every 10 ticks on the ground 6 to 40 blocks ahead of the eye (a player's own blocks, kept as changes); creatures: 8, moved with the eye; the HUD, as in play
+    src += `
+global bn_n: i64 = 0;
+fn bn_game() {
+    let ex: i64 = bn_x >> 8; let ez: i64 = bn_z >> 8;
+    if (bn_t > 400 && bn_t % 10 == 0 && bn_n < 56) {
+        let a: i64 = 6 + hash(bn_n, 3) % 34; let b: i64 = hash(bn_n, 5) % 17 - 8;
+        let x: i64 = ex + a; let z: i64 = ez + a / 2 + b;
+        let y: i64 = ll_ground(x, z);
+        if (y > LL_SEA + 1) { vox_set(x, y, z, bn_n < 32 ? B_LAMP : (bn_n % 3 == 0 ? B_STAIRS_1 : (bn_n % 3 == 1 ? B_HALF : B_HALF_HIGH))); bn_n += 1; }
+    }
+    if (bn_t == 420) { for (let mut i: i64 = 0; i < 8; i += 1) { c_add(1 + i, ex + 6 + i * 3, ll_ground(ex + 6 + i * 3, ez + 4) * 256, ez + 4 + (i & 3)); } }
+    creatures_draw();
+    draw_play_hud();
+}
+`;
+  }
 }
 fs.writeFileSync(opt['--out'], src);
 console.log('wrote ' + opt['--out'] + ' (' + src.length + ' bytes)');
