@@ -1,0 +1,271 @@
+// THE LONG LAND: what the fires look like and say (docs/planning/plan_LONG_LAND.md, section 3). The logic is long_fires.ember.
+//   lf_load: the white smoke's picture.   lf_draw: smoke and flames over the far land (up to eight, a few thousand units).   lf_hud: strip, label, banner, pot ring, messages.
+//   fires_line1(y), fires_line2(y): the goal line (each returns where it ended, like goal_line1).
+// Directions: north is -z, east is +x. A bearing is 4096 to a turn, 0 along +z and 1024 along +x, as the game's yaw.
+const FI_ATN: i64[33] = [0, 20, 41, 61, 81, 101, 121, 140, 160, 179, 197, 216, 234, 252, 269, 286, 302, 318, 334, 349, 364, 379, 393, 406, 419, 432, 445, 457, 469, 480, 491, 502, 512];
+fn fi_atan8(a: i64, b: i64) -> i64 {          // atan(a / b) for 0 <= a <= b, b > 0
+    let r: i64 = (a * 512) / b; let i: i64 = r >> 4;
+    if (i >= 32) { return 512; }
+    return FI_ATN[i] + (((FI_ATN[i + 1] - FI_ATN[i]) * (r & 15)) >> 4);
+}
+fn fi_bearing(dx: i64, dz: i64) -> i64 {
+    if (dx == 0 && dz == 0) { return 0; }
+    let ax: i64 = abs(dx); let az: i64 = abs(dz);
+    let a: i64 = ax <= az ? fi_atan8(ax, az) : 1024 - fi_atan8(az, ax);
+    if (dx >= 0) { return dz >= 0 ? a : 2048 - a; }
+    return dz < 0 ? 2048 + a : (4096 - a) & 4095;
+}
+fn fi_rel(dx: i64, dz: i64) -> i64 {          // the bearing relative to where you look, -2048 .. 2047
+    let r: i64 = (fi_bearing(dx, dz) - (g_yaw16 >> 4)) & 4095;
+    return r >= 2048 ? r - 4096 : r;
+}
+fn fi_dir(dx: i64, dz: i64) -> i64 {          // a word for the direction, 8 ways (north is -z)
+    let ax: i64 = abs(dx); let az: i64 = abs(dz);
+    if (az * 5 >= ax * 12) { return dz < 0 ? text("NORTH") : text("SOUTH"); }
+    if (ax * 5 >= az * 12) { return dx < 0 ? text("WEST") : text("EAST"); }
+    if (dz < 0) { return dx < 0 ? text("NORTH-WEST") : text("NORTH-EAST"); }
+    return dx < 0 ? text("SOUTH-WEST") : text("SOUTH-EAST");
+}
+fn fi_dist(i: i64) -> i64 { return isqrt(fi_d2(i)); }
+fn fi_numword(n: i64) -> i64 { return n == 1 ? text("ONE") : (n == 2 ? text("TWO") : (n == 3 ? text("THREE") : (n == 4 ? text("FOUR") : num(n)))); }
+fn fi_at(i: i64) -> i64 {                      // "THE RIME: 298 BLOCKS NORTH" for table entry i
+    land_name(ft_k[i]); text(": "); num(fi_dist(i)); text(" BLOCKS ");
+    return fi_dir(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8));
+}
+
+// ---- the pictures: the white smoke of a fire that burns (sprite 53; the grey one is sprite 1, the column of flame sprite 2) ----
+fn lf_load() {
+    sprite(r"""
+        ..7.........
+        ...6.7......
+        ....7.7.....
+        .......7.7.7
+        ......6.7...
+        .....7.6.7..
+        ..7.7.7.7.7.
+        ...6.7.7.6..
+        ....7.7.7...
+        ...7.7.6....
+        ..7.6.6.6...
+        ...7.7.7....
+        ..7.7.7.7...
+        ...7.6.7.7..
+        ....6...7...
+        ...7.7.7.6..
+        ......7.7...
+        .....6.6.7..
+        ......6.6...
+        .....7.6.6..
+        ....6.7.7...
+        .....7.6....
+        ......6.....
+        .....7.7....
+        ....6.......
+        .....7......
+        ....6.6.....
+        .......6....
+    """, 53);
+}
+
+// ---- smoke and flame over the far land ----
+const FI_HIGH: i64 = 60;                       // the smoke is 60 blocks high
+global fi_sel: i64[8]; global fi_seld: i64[8]; global fi_seln: i64 = 0; global fi_drawn: i64 = 0;
+fn fi_lean() -> i64 { return (hash(g_time / DAY_TICKS, 9) % 15) - 7 + (ll_gale() ? 6 : 0); }       // blocks of lean over 60 blocks of smoke
+fn fi_shown(i: i64) -> bool {                  // a smoke is there: a burning fire, or one that has answered
+    if (ft_b[i] != 0) { return true; }
+    return ft_a[i] != 0 && !fi_pending(ft_mx[i], ft_mz[i]);
+}
+fn fi_select() {                               // the nearest eight within 480 blocks that are shown and not behind you
+    fi_seln = 0;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        if (!fi_shown(i)) { continue; }
+        let d: i64 = fi_d2(i);
+        if (d > 480 * 480 || d < 36) { continue; }
+        let mut j: i64 = fi_seln;
+        if (j >= 8) { if (d >= fi_seld[7]) { continue; } j = 7; } else { fi_seln += 1; }
+        while (j > 0 && fi_seld[j - 1] > d) { fi_sel[j] = fi_sel[j - 1]; fi_seld[j] = fi_seld[j - 1]; j -= 1; }
+        fi_sel[j] = i; fi_seld[j] = d;
+    }
+}
+// where a point of the world falls on the screen: sets fi_sx, fi_sy, and fi_f (the way ahead in 1/256 blocks, <= 0 behind you)
+global fi_sx: i64 = 0; global fi_sy: i64 = 0; global fi_f: i64 = 0;
+fn fi_proj(bx: i64, by: i64, bz: i64) {
+    let dx: i64 = bx * 256 + 128 - g_px; let dz: i64 = bz * 256 + 128 - g_pz; let dy: i64 = by * 256 - eye_y();
+    let yaw: i64 = g_yaw16 >> 4; let sy: i64 = isin(yaw); let cy: i64 = icos(yaw);
+    let f: i64 = (dx * sy + dz * cy) >> 14; let r: i64 = (dx * cy - dz * sy) >> 14;
+    let p: i64 = g_pitch16 >> 4; let sp: i64 = isin(p); let cp: i64 = icos(p);
+    let f2: i64 = (f * cp + dy * sp) >> 14; let h2: i64 = (dy * cp - f * sp) >> 14;
+    fi_f = f2;
+    if (f2 <= 64) { fi_sx = 9999; fi_sy = 9999; return; }
+    fi_sx = clamp(80 + (114 * r) / f2, 0 - 9000, 9000); fi_sy = clamp(72 - (114 * h2) / f2, 0 - 9000, 9000);
+}
+fn fi_plume(i: i64, off: i64) {                // one column of smoke, seven stacked rectangles; off: blocks to the side (a Great Cairn has two)
+    let bx: i64 = ft_x[i] + off; let bz: i64 = ft_z[i]; let by: i64 = ft_y[i]; let lean: i64 = fi_lean();
+    let white: bool = ft_b[i] != 0;
+    fi_proj(bx, by, bz);
+    if (fi_f <= 64 || abs(fi_sx - 80) > 300) { return; }
+    let d: i64 = fi_f; let mut px: i64 = fi_sx; let mut py: i64 = fi_sy;
+    away(d);
+    for (let mut s: i64 = 1; s <= 6; s += 1) {
+        fi_proj(bx + (lean * s * s) / 36, by + (FI_HIGH * s) / 6, bz);
+        let w: i64 = max(1, (114 * (white ? 3 + s : 2 + s) * 256) / (2 * max(d, 256)));
+        color(white ? (s % 2 == 0 ? C_FROST : C_MIST) : (s % 2 == 0 ? C_FOG : C_SLATE));
+        rect(px - w / 2, fi_sy, w, py - fi_sy + 1);
+        px = fi_sx; py = fi_sy;
+    }
+    away(0 - 1);
+}
+fn fi_dot(i: i64) {                            // at night: a red point; steady when burning, coming and going when it answers
+    fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]);
+    if (fi_f <= 64 || fi_sx < 0 || fi_sx > 159) { return; }
+    away(fi_f);
+    if (ft_b[i] != 0) { color(C_AMBER); rect(fi_sx, fi_sy, 2, 1); color(C_FLAME); rect(fi_sx, fi_sy, 2, 2); if (ft_g[i] != 0) { rect(fi_sx - 1, fi_sy, 4, 2); } }
+    else if ((((fi_tk >> 5) + i * 5) & 3) == 0) { color(C_EMBER); rect(fi_sx, fi_sy, 1, 1); }
+    away(0 - 1);
+}
+fn fi_spr(i: i64, off: i64) {                  // without a chip the processor's view is 20 blocks: the sprite of the smoke, drawn only where the view shows sky
+    vox_at((ft_x[i] + off) * 256 + 128, ft_y[i] * 256, ft_z[i] * 256 + 128);
+    fi_drawn += vox_spr(ft_b[i] != 0 ? 53 : 1, 1536, FI_HIGH * 256, 4);
+}
+fn lf_draw() {
+    fi_sync(); fi_select(); fi_drawn = 0;
+    let night: bool = night_level() >= 8;
+    for (let mut k: i64 = fi_seln - 1; k >= 0; k -= 1) {          // far ones first
+        let i: i64 = fi_sel[k];
+        if (gl_on != 0) {
+            if (night) { fi_dot(i); }
+            else { fi_plume(i, 0); if (ft_g[i] != 0 && ft_b[i] != 0) { fi_plume(i, 3); } }
+        } else if (!night) { fi_spr(i, 0); if (ft_g[i] != 0 && ft_b[i] != 0) { fi_spr(i, 3); } }
+        else if (ft_b[i] != 0 || (((fi_tk >> 5) + i * 5) & 3) == 0) { vox_at(ft_x[i] * 256 + 128, ft_y[i] * 256 + 256, ft_z[i] * 256 + 128); fi_drawn += vox_spr(2, ft_b[i] != 0 ? 384 : 160, ft_b[i] != 0 ? 512 : 220, 4); }
+    }
+}
+
+// ---- the strip along the top edge ----
+global fi_look_i: i64 = 0 - 1; global fi_look_t: i64 = 0;
+fn fi_stripx(i: i64) -> i64 { return clamp(80 + (fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8)) * 76) / 1024, 2, 157); }
+fn fi_house(x: i64, c: i64) { color(c); rect(x - 2, 1, 5, 3); rect(x - 1, 0, 3, 1); color(C_TEXT_SHADOW); pset(x, 2, C_TEXT_SHADOW); pset(x, 3, C_TEXT_SHADOW); }
+fn fi_strip() {
+    let hx: i64 = fi_ti(0, 0);
+    let mut looked: i64 = 0 - 1;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        let d: i64 = fi_d2(i);
+        if (d > 480 * 480 && !(ft_mx[i] == 0 && ft_mz[i] == 0)) { continue; }
+        let x: i64 = fi_stripx(i); let b: bool = ft_b[i] != 0; let a: bool = ft_a[i] != 0;
+        if (ft_mx[i] == 0 && ft_mz[i] == 0) { fi_house(x, b ? C_FLAME : C_DIM); continue; }
+        color(b ? C_FLAME : (a ? C_FOG : C_SLATE));
+        rect(x, 0, ft_g[i] != 0 ? 2 : 1, b ? 3 : 2);
+        if (b) { color(C_AMBER); rect(x, 0, 1, 1); }
+        if ((b || a) && abs(fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8))) < 30) { looked = i; }
+    }
+    if (hx < 0 || fi_cmx == 1 << 40) { return; }
+    if (looked >= 0 && looked == fi_look_i) { fi_look_t += 1; } else { fi_look_i = looked; fi_look_t = looked >= 0 ? 1 : 0; }
+    if (fi_look_t >= 30 && fi_look_i >= 0) {          // half a second on a smoke: its land and how far
+        let i: i64 = fi_look_i;
+        cursor(0 - 200, 0); let w: i64 = land_name(ft_k[i]); text("  "); let w2: i64 = num(fi_dist(i)); let wt: i64 = w2 - (0 - 200);
+        let x0: i64 = (160 - wt) / 2;
+        color(C_PANEL); rect(x0 - 3, 20, wt + 6, 9); color(C_LINE); rectb(x0 - 3, 20, wt + 6, 9);
+        color(ft_b[i] != 0 ? C_FLAME : C_TEXT); cursor(x0, 22); land_name(ft_k[i]); text("  "); num(fi_dist(i));
+    }
+}
+
+// ---- messages, banner, the pot's ring ----
+fn fi_msg1(m: i64, p: i64) -> i64 {            // why
+    if (m == FM_NOFLAME) { return text("NO FLAME TO GIVE"); }
+    if (m == FM_LEAVES) { text("SPARKS WOULD CATCH THE WOOD: "); num(p); return text(" LEAVES LEFT"); }
+    if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
+    if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
+    if (m == FM_COLD) { return text("TOO COLD FOR A STEADY HAND"); }
+    if (m == FM_GREAT) { text("THE GREAT CAIRN WANTS ITS FOUR FIRES: "); num(p % 10); return text(" LEFT"); }
+    if (m == FM_FULL) { return text("THE LIST OF FIRES IS FULL"); }
+    if (m == FM_DOWN) { return text("YOUR POT STANDS ELSEWHERE"); }
+    if (m == FM_CRATE) { return text("THE CRATE GIVES ITS GIFT"); }
+    if (m == FM_CRATE_COLD) { return text("THE CRATE IS EMPTY"); }
+    if (m == FM_OUT) { return text("THE EMBER IS OUT"); }
+    if (m == FM_FILLED) { return text("THE POT IS FULL"); }
+    return text("");
+}
+fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
+    if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET AN EMBERSTONE"); }
+    if (m == FM_LEAVES) { return text("CUT THE LEAVES WITHIN 3 BLOCKS OF THE BOWL"); }
+    if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
+    if (m == FM_WIND) { return text("CLOSE ALL FOUR SIDES, OR WAIT FOR DAWN"); }
+    if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
+    if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
+    if (m == FM_FULL) { return text("4096 FIRES BURN. NO BOWL TAKES MORE"); }
+    if (m == FM_DOWN) { return text("TAKE IT UP WITH USE FIRST"); }
+    if (m == FM_CRATE) { return text("GOODS OF THIS LAND, AND ONE FOR ANOTHER"); }
+    if (m == FM_CRATE_COLD) { return text("IT FILLS WHEN THE FIRE BURNS"); }
+    if (m == FM_OUT) { return text("YOUR FIRE HAS MORE. FOLLOW THE MARK"); }
+    if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
+    return text("");
+}
+fn fi_olt(x: i64, y: i64, c: i64, m: i64, p: i64, line: i64) {      // outlined message text
+    color(C_TEXT_SHADOW);
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        cursor(x + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)), y + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0)));
+        if (line == 1) { fi_msg1(m, p); } else { fi_msg2(m, p); }
+    }
+    color(c); cursor(x, y);
+    if (line == 1) { fi_msg1(m, p); } else { fi_msg2(m, p); }
+}
+fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
+    let lit: i64 = (g_pot * 32 + FI_POT_MAX - 1) / FI_POT_MAX;
+    let last: bool = g_pot <= FI_POT_MAX / 10 && fi_n > 0;
+    let blink: bool = last && ((fi_tk >> 3) & 1) == 0;
+    for (let mut k: i64 = 0; k < 32; k += 1) {
+        let a: i64 = k * 128; let x: i64 = cx + ((r * isin(a)) >> 14); let y: i64 = cy - ((r * icos(a)) >> 14);
+        if (k < lit) { pset(x, y, last ? (blink ? C_EMBER : C_FLAME) : C_AMBER); } else { pset(x, y, C_CINDER); }
+    }
+}
+fn lf_hud() {
+    fi_sync();
+    fi_strip();
+    if (fi_ps == FP_HAND) { color(C_PANEL); circ(147, 113, 10); vox_icon(B_POT, 139, 105, 1); fi_ring_draw(147, 113, 11); }
+    if (fi_m_t > 0) { let x1: i64 = 80 - 70; fi_olt(x1, 96, C_TEXT, fi_m, fi_m_p, 1); fi_olt(x1, 104, C_ACCENT, fi_m, fi_m_p, 2); }
+    if (fi_ban_t > 0) {
+        let y: i64 = 36 + (fi_ban_t > FI_BANNER - 10 ? FI_BANNER - 10 - fi_ban_t : 0);
+        panel(20, y, 120, 24);
+        color(fi_ban_g != 0 ? C_SAND : C_FLAME); cursor(26, y + 4);
+        if (fi_ban_g != 0) { text("A GREAT CAIRN CATCHES"); } else { text("THE FIRE CATCHES"); }
+        color(C_TEXT); cursor(26, y + 14); land_name(fi_ban_k); text("  FIRE "); num(fi_n);
+    }
+}
+
+// ---- the goal line ----
+fn fires_line1(y: i64) -> i64 {
+    cursor(3, y);
+    let g: i64 = fi_g;
+    if (g == G_OUT) { return text("THE EMBER IS OUT. YOUR FIRE HAS MORE"); }
+    if (g == G_CARRY) {
+        if (fi_ps == FP_DOWN) { return text("MEND THE STAIR, THEN TAKE THE POT UP"); }
+        if (fi_ps != FP_HAND && inv_count(B_STONE) > 0) { return text("SET THE EMBERSTONE IN THE BOWL"); }
+        return text("CARRY THE EMBER UP");
+    }
+    if (g == G_NIGHT) { return text("THE NIGHT IS NEAR"); }
+    if (g == G_BEGUN) { return fi_msg1(fi_m_p / 1000, fi_m_p % 1000); }
+    if (g == G_CHOOSE) { fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
+    if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
+    if (g == G_RING) { text("A RING CLOSES. THE NEXT: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
+    if (g == G_GREAT) { return text("THE GREAT CAIRN WILL TAKE A FLAME"); }
+    if (g == G_NEAR) { text("LIGHT THE NEXT FIRE: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
+    return text("FOLLOW THE SMOKE");
+}
+fn fires_line2(y: i64) -> i64 {
+    cursor(3, y);
+    let g: i64 = fi_g; let t: i64 = fi_gt;
+    if (g == G_CARRY) {
+        if (fi_ps == FP_DOWN) { return text("DIG LOAM AND PLACE IT. USE TAKES THE POT"); }
+        if (fi_ps != FP_HAND) { return text("PLACE IT IN THE BOWL ON TOP"); }
+        if (t >= 0 && fi_d2(t) < 14 * 14) { return text("STAIR BROKEN: USE SETS THE POT DOWN"); }
+        return text("WALK TO THE TOWER. USE ON THE BOWL");
+    }
+    if (g == G_CHOOSE) { return text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
+    if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
+    if (g == G_BEGUN) { return fi_msg2(fi_m_p / 1000, fi_m_p % 1000); }
+    if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
+    if (g == G_NIGHT) {
+        if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) { return text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE"); }
+        text("DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
+    }
+    return fi_at(t);
+}
