@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ember {
@@ -41,18 +42,23 @@ enum class Tk : uint16_t {
     At,
 };
 
+// A game has some 140,000 of these at once: the members are ordered so that one takes 56 bytes.
 struct Token {
-    Tk       kind;
-    std::string text;       // identifier name / raw literal text / keyword spelling
-    uint32_t line;
-    uint32_t col;
-    // decoded literal values (only meaningful for the matching Lit kind)
-    int64_t  ivalue = 0;
-    double   fvalue = 0;
-    bool     bvalue = false;
+    Token() = default;
+    Token(Tk k, std::string t, uint32_t l, uint32_t c) : kind(k), line(l), col(c), text(std::move(t)) {}
+    Tk       kind = Tk::Eof;
+    bool     bvalue = false;      // the value of a BoolLit
     bool     wide = false;        // decimal int literal above INT64_MAX (legal only as u64)
     bool     f32_suffix = false;  // float literal had `f`/`F` suffix -> f32
     bool     is_char = false;     // IntLit written as a character literal 'A' (typed u8 unless the context asks otherwise)
+    uint32_t line = 0;
+    uint32_t col = 0;
+    std::string text;       // identifier name / raw literal text / keyword spelling
+    // decoded literal values (only meaningful for the matching Lit kind)
+    union {
+        int64_t  ivalue = 0;      // IntLit
+        double   fvalue;          // FloatLit
+    };
     // Integer width suffixes are intentionally unsupported in v1; the lexer
     // rejects them rather than consuming syntax without semantic metadata.
 };

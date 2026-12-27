@@ -6494,10 +6494,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const OpOverload* oo = overloads->find(tname, int(b->op));
                 if (oo) {
                     b->is_overload = true;
-                    b->overload_fn = oo->fn_ptr;
-                    b->overload_name = oo->fn_name;
-                    b->overload_ret = oo->ret;
-                    b->overload_params = oo->params;
+                    b->overload = std::make_unique<BinExpr::Overload>();
+                    b->overload->fn = oo->fn_ptr;
+                    b->overload->name = oo->fn_name;
+                    b->overload->ret = oo->ret;
+                    b->overload->params = oo->params;
                     e.ty = intern(oo->ret);
                     return e.ty;
                 }
@@ -6517,10 +6518,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         inner->lhs = std::move(b->lhs);
                         inner->rhs = std::move(b->rhs);
                         inner->is_overload = true;
-                        inner->overload_fn = eq->fn_ptr;
-                        inner->overload_name = eq->fn_name;
-                        inner->overload_ret = eq->ret;
-                        inner->overload_params = eq->params;
+                        inner->overload = std::make_unique<BinExpr::Overload>();
+                        inner->overload->fn = eq->fn_ptr;
+                        inner->overload->name = eq->fn_name;
+                        inner->overload->ret = eq->ret;
+                        inner->overload->params = eq->params;
                         inner->ty = &type_bool();
                         auto fl = std::make_unique<BoolLit>();
                         fl->loc = b->loc;
@@ -6558,10 +6560,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             auto set_eq = [&](BinExpr& x) {
                 x.is_overload = true;
-                x.overload_fn = nit->second.fn_ptr;
-                x.overload_name = nit->first;
-                x.overload_ret = type_bool();
-                x.overload_params = nit->second.params;
+                x.overload = std::make_unique<BinExpr::Overload>();
+                x.overload->fn = nit->second.fn_ptr;
+                x.overload->name = nit->first;
+                x.overload->ret = type_bool();
+                x.overload->params = nit->second.params;
                 x.ty = &type_bool();
             };
             if (b->op == BinExpr::Op::Eq) { set_eq(*b); return b->ty; }
@@ -8603,7 +8606,7 @@ void Checker::validate_realtime_expr(const Expr& e) {
         // like a named native call. (is_overload is set by the type check,
         // which always precedes this post-check walk.)
         if (b->is_overload) {
-            const std::string& binding = b->overload_name;
+            const std::string& binding = b->overload->name;
             if (const char* reason = realtime_forbidden_call_reason(binding)) {
                 sema_err(std::string("@realtime violation: operator overload ") + reason + " '" + binding +
                     "' (forbidden in realtime functions)", b->loc.line, b->loc.col);

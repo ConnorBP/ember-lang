@@ -3849,15 +3849,15 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     }
     if (auto* b = ast_as<const BinExpr*>(&ex)) {
         // operator-overload dispatch -> CallNative
-        if (b->is_overload && b->overload_fn) {
+        if (b->is_overload && b->overload->fn) {
             // F97: overload natives take two i64 HANDLES (BindingBuilder::
             // add_overload). A script by-value struct/array whose name matches
             // an overload type (e.g. `struct vec3`) would hand the native raw
             // struct words / receive a "struct" return through a hidden
             // pointer the native never writes: type confusion. Fail closed.
             if (is_by_value_aggregate(b->lhs->ty) || is_by_value_aggregate(b->rhs->ty) ||
-                is_registered_struct_ty(&b->overload_ret)) {
-                fail("operator overload '" + b->overload_name + "' applied to a by-value "
+                is_registered_struct_ty(&b->overload->ret)) {
+                fail("operator overload '" + b->overload->name + "' applied to a by-value "
                      "struct/array operand (overload natives take i64 handles)");
                 return { LoweredValue::Scalar, 0, 0, ex.ty };
             }
@@ -3866,7 +3866,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             ThinInstr in;
             in.op = ThinOp::CallNative;
             in.loc = loc;
-            const Type* ret_ty = &b->overload_ret;
+            const Type* ret_ty = &b->overload->ret;
             in.ret_type = ret_ty;
             // result vreg up front
             if (ret_ty && ret_ty->is_slice) {
@@ -3900,8 +3900,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             };
             add_arg(lhs, b->lhs->ty);
             add_arg(rhs, b->rhs->ty);
-            in.meta.native_name = b->overload_name;
-            in.native_fn = b->overload_fn;
+            in.meta.native_name = b->overload->name;
+            in.native_fn = b->overload->fn;
             // Stamp the BINDING signature from the canonical NativeSig (looked
             // up by the overload name), NOT the AST operand types. The .em
             // native-binding signature is checked against the live NativeSig at
@@ -3918,7 +3918,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // hidden dest occupies args[0]/arg_types[0]; that ABI-experimental
             // overload shape is not shipped through .em IR).
             if (!is_registered_struct_ty(ret_ty)) {
-                if (const NativeSig* osig = native_named(b->overload_name)) {
+                if (const NativeSig* osig = native_named(b->overload->name)) {
                     in.arg_types.clear();
                     for (const Type& p : osig->params) in.arg_types.push_back(&p);
                 }

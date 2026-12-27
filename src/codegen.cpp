@@ -4091,7 +4091,7 @@ void CG::eval(const Expr& ex) {
     if (auto* b = ast_as<const BinExpr*>(&ex)) {
         // operator-overload dispatch: sema stamped this BinExpr as a native call
         // (e.g. vec3 + vec3 -> vec3_add). Emit a call with lhs as arg[0], rhs as arg[1].
-        if (b->is_overload && b->overload_fn && b->lhs->ty && b->lhs->ty->is_slice && b->rhs->ty && b->rhs->ty->is_slice) {
+        if (b->is_overload && b->overload->fn && b->lhs->ty && b->lhs->ty->is_slice && b->rhs->ty && b->rhs->ty->is_slice) {
             // two texts (u8[] == u8[]): each is a pointer and a length, so the native takes four words. They wait above the shadow
             // space (32 bytes, the callee's) while the other side is worked out.
             const int32_t of = call_frame(64);
@@ -4106,12 +4106,12 @@ void CG::eval(const Expr& ex) {
             e.load_reg_mem(Reg::rdx, Reg::rsp, 40);
             e.load_reg_mem(Reg::r8, Reg::rsp, 48);
             e.load_reg_mem(Reg::r9, Reg::rsp, 56);
-            emit_counted_native_call(b->overload_fn, b->overload_name, &b->overload_ret, &b->overload_params, "operator overload");
+            emit_counted_native_call(b->overload->fn, b->overload->name, &b->overload->ret, &b->overload->params, "operator overload");
             e.add_reg_imm32(Reg::rsp, of);
-            if (b->overload_ret.is_bool() || b->overload_ret.is_int()) normalize_rax(&b->overload_ret);
+            if (b->overload->ret.is_bool() || b->overload->ret.is_int()) normalize_rax(&b->overload->ret);
             return;
         }
-        if (b->is_overload && b->overload_fn) {
+        if (b->is_overload && b->overload->fn) {
             // Two argument slots plus Win64 shadow space (parity-aware, F73).
             const int32_t of = call_frame(48);
             e.sub_reg_imm32(Reg::rsp, of);
@@ -4125,8 +4125,8 @@ void CG::eval(const Expr& ex) {
             e.byte(0x48); e.byte(0x8B); e.byte(0x0C); e.byte(0x24);
             e.byte(0x48); e.byte(0x8B); e.byte(0x54); e.byte(0x24); e.byte(0x08);
             // call overload_fn
-            emit_counted_native_call(b->overload_fn, b->overload_name,
-                                     &b->overload_ret, &b->overload_params,
+            emit_counted_native_call(b->overload->fn, b->overload->name,
+                                     &b->overload->ret, &b->overload->params,
                                      "operator overload");
             e.add_reg_imm32(Reg::rsp, of);
             // RC41 / RV5 / RV-x86-1: a host overload declared `-> bool` (a
@@ -4138,7 +4138,7 @@ void CG::eval(const Expr& ex) {
             // true or a negative `(a - b) < 0` into false (conditions and
             // compares use all of rax). normalize_rax emits nothing for an
             // i64 / handle (struct_name) / fn-handle result.
-            if (b->overload_ret.is_bool() || b->overload_ret.is_int()) normalize_rax(&b->overload_ret);
+            if (b->overload->ret.is_bool() || b->overload->ret.is_int()) normalize_rax(&b->overload->ret);
             return;
         }
         // RC21(e) (thin_lower R4 parity): a by-value struct / fixed array has

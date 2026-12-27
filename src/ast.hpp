@@ -240,13 +240,12 @@ struct BinExpr final  : Expr { enum class Op {
     // BinExpr to a registered overload (vec3_add, etc.), codegen emits a native
     // call instead of inline arithmetic.
     bool is_overload = false;
-    void* overload_fn = nullptr;
     // Sema preserves the exact symbolic overload binding selected from the
-    // OpOverloadTable. Codegen must not reverse-map overload_fn: aliases can
+    // OpOverloadTable. Codegen must not reverse-map fn: aliases can
     // share an address, and overload-only symbols need not exist in natives.
-    std::string overload_name;
-    Type overload_ret;
-    std::vector<Type> overload_params;
+    // On its own, not in the node: hardly a program has one, and every other node of this kind (the most frequent) would carry 200 bytes for it.
+    struct Overload { void* fn = nullptr; std::string name; Type ret; std::vector<Type> params; };
+    std::unique_ptr<Overload> overload;   // set exactly when is_overload is
     EMBER_AST_ITERATIVE_TEARDOWN(BinExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
 };
