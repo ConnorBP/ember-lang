@@ -1,0 +1,4 @@
+// STUB of ll-boat (this file is dropped when the wave is joined; the joiner checks that every name here has its real function).
+// lamp_moving belongs to ll-glow: a lamp that moves with the boat, worked out in the pixel. x, y, z in 1/256 block, reach in blocks (the light dies out at that distance),
+// strength 1 to 15 (the level it gives at its own place). Called every tick while the lamp is on.
+fn lamp_moving(x: i64, y: i64, z: i64, reach: i64, strength: i64) { }
