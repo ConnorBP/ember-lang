@@ -2422,6 +2422,164 @@ fn load_blocks_b() {
     blk(B_SIGN, false, 0);
     for (let mut i: i64 = I_FIRST; i <= I_LAST; i += 1) { blk(i, false, 4 + 8); }
 }
+// --- end import: looks2.ember ---
+// --- begin import: looks3.ember ---
+// CAIRNLIGHT - the pictures of the wide island's blocks and items (ids 40..47, 62..66). Nothing here glows: only fire, lamps and emberstone do.
+
+fn load_textures_f() {
+    tx(r"""
+        88b888b8
+        8b888b88
+        b88b888b
+        8888b888
+        b88888b8
+        88b88b88
+        8b88888b
+        888b88b8
+    """, B_MUD);
+    tx(r"""
+        67666766
+        66676666
+        76666676
+        66667666
+        67666667
+        66766766
+        66666676
+        76676666
+    """, B_SNOW);
+    tt(r"""
+        77767777
+        67777677
+        77777777
+        77677777
+        77777767
+        76777777
+        77777677
+        77767777
+    """, B_SNOW);
+    tx(r"""
+        6f66f666
+        f6666f66
+        66f66666
+        666f66f6
+        6666f666
+        f66666f6
+        66f6666f
+        6666f666
+    """, B_ICE);
+    tx(r"""
+        53357335
+        33535533
+        75333353
+        33533733
+        53373353
+        33355335
+        35335753
+        53333353
+    """, B_SKYIRON);
+    tx(r"""
+        ........
+        ........
+        .ee..ee.
+        .e4ee4e.
+        ..4ee4..
+        ...44...
+        ...4....
+        ..bbbb..
+    """, B_SPROUT);
+    tx(r"""
+        ..7.7...
+        .7e7e7..
+        .e7e7e..
+        ..e7e...
+        ...4....
+        ...4....
+        ..444...
+        .4.4.4..
+    """, B_RIMEKALE);
+    tx(r"""
+        55655555
+        56666665
+        56555565
+        56555565
+        56666665
+        55655555
+        55655555
+        55555555
+    """, B_WAYSTONE);
+    tx(r"""
+        33333333
+        35555553
+        33333333
+        35555553
+        33333333
+        35555553
+        33333333
+        35555553
+    """, B_SLUICE);
+    // items
+    tx(r"""
+        ........
+        ........
+        ...d.d..
+        ..dbdb..
+        ...bdb..
+        ........
+        ........
+        ........
+    """, I_SEED_A);
+    tx(r"""
+        ........
+        ........
+        ...5.5..
+        ..5.5...
+        ...5.5..
+        ........
+        ........
+        ........
+    """, I_SEED_C);
+    tx(r"""
+        ........
+        ........
+        ...7.7..
+        ..7e7e..
+        ...e7e..
+        ........
+        ........
+        ........
+    """, I_SEED_K);
+    tx(r"""
+        ........
+        ..5555..
+        .537735.
+        .575575.
+        .533375.
+        ..5555..
+        ........
+        ........
+    """, I_SKYIRON);
+    tx(r"""
+        ........
+        ...e....
+        ..e7e...
+        ..7e7...
+        .e7e7e..
+        ..e7e...
+        ...e....
+        ........
+    """, I_KALE);
+}
+
+fn load_blocks_c() {
+    blk(B_MUD, false, 512);
+    blk(B_SNOW, true, 512);
+    blk(B_ICE, false, 512);
+    blk(B_SKYIRON, false, 0);
+    blk(B_SPROUT, false, BF_CROSS);
+    blk(B_RIMEKALE, false, BF_CROSS);
+    blk(B_WAYSTONE, false, 0);
+    blk(B_SLUICE, false, 0);
+}
 
 // the pictures of the creatures, the bundle and an open door (sprites 3..14)
 fn load_sprites_b() {
@@ -2592,164 +2750,6 @@ fn load_sprites_b() {
         bbdb
         bbdb
     """, 14);
-}
-// --- end import: looks2.ember ---
-// --- begin import: looks3.ember ---
-// CAIRNLIGHT - the pictures of the wide island's blocks and items (ids 40..47, 62..66). Nothing here glows: only fire, lamps and emberstone do.
-
-fn load_textures_f() {
-    tx(r"""
-        88b888b8
-        8b888b88
-        b88b888b
-        8888b888
-        b88888b8
-        88b88b88
-        8b88888b
-        888b88b8
-    """, B_MUD);
-    tx(r"""
-        67666766
-        66676666
-        76666676
-        66667666
-        67666667
-        66766766
-        66666676
-        76676666
-    """, B_SNOW);
-    tt(r"""
-        77767777
-        67777677
-        77777777
-        77677777
-        77777767
-        76777777
-        77777677
-        77767777
-    """, B_SNOW);
-    tx(r"""
-        6f66f666
-        f6666f66
-        66f66666
-        666f66f6
-        6666f666
-        f66666f6
-        66f6666f
-        6666f666
-    """, B_ICE);
-    tx(r"""
-        53357335
-        33535533
-        75333353
-        33533733
-        53373353
-        33355335
-        35335753
-        53333353
-    """, B_SKYIRON);
-    tx(r"""
-        ........
-        ........
-        .ee..ee.
-        .e4ee4e.
-        ..4ee4..
-        ...44...
-        ...4....
-        ..bbbb..
-    """, B_SPROUT);
-    tx(r"""
-        ..7.7...
-        .7e7e7..
-        .e7e7e..
-        ..e7e...
-        ...4....
-        ...4....
-        ..444...
-        .4.4.4..
-    """, B_RIMEKALE);
-    tx(r"""
-        55655555
-        56666665
-        56555565
-        56555565
-        56666665
-        55655555
-        55655555
-        55555555
-    """, B_WAYSTONE);
-    tx(r"""
-        33333333
-        35555553
-        33333333
-        35555553
-        33333333
-        35555553
-        33333333
-        35555553
-    """, B_SLUICE);
-    // items
-    tx(r"""
-        ........
-        ........
-        ...d.d..
-        ..dbdb..
-        ...bdb..
-        ........
-        ........
-        ........
-    """, I_SEED_A);
-    tx(r"""
-        ........
-        ........
-        ...5.5..
-        ..5.5...
-        ...5.5..
-        ........
-        ........
-        ........
-    """, I_SEED_C);
-    tx(r"""
-        ........
-        ........
-        ...7.7..
-        ..7e7e..
-        ...e7e..
-        ........
-        ........
-        ........
-    """, I_SEED_K);
-    tx(r"""
-        ........
-        ..5555..
-        .537735.
-        .575575.
-        .533375.
-        ..5555..
-        ........
-        ........
-    """, I_SKYIRON);
-    tx(r"""
-        ........
-        ...e....
-        ..e7e...
-        ..7e7...
-        .e7e7e..
-        ..e7e...
-        ...e....
-        ........
-    """, I_KALE);
-}
-
-fn load_blocks_c() {
-    blk(B_MUD, false, 512);
-    blk(B_SNOW, true, 512);
-    blk(B_ICE, false, 512);
-    blk(B_SKYIRON, false, 0);
-    blk(B_SPROUT, false, BF_CROSS);
-    blk(B_RIMEKALE, false, BF_CROSS);
-    blk(B_WAYSTONE, false, 0);
-    blk(B_SLUICE, false, 0);
 }
 // --- end import: looks3.ember ---
 // --- begin import: looks4.ember ---
@@ -9257,6 +9257,507 @@ fn sea(x: f32, y: f32) -> i64 {
     return deep(c, clamp(bb, 4.0, 100.0) as i64, dep);
 }
 // --- end import: gpu_sea.ember ---
+// --- begin import: long_blocks.ember ---
+// THE LONG LAND: the new blocks. An id that has once been saved in a region file never changes its meaning, so all of them are given out here at once (plan_LONG_LAND.md, section 4.5).
+// Each is brought into the game by the package that gives it something to do; until then its number only stays free.
+const B_RLEAF: i64 = 98;      // the Emberwood's leaves
+const B_ASH: i64 = 99;        // ground of the Cinderlands; falls like sand
+const B_CLINKER: i64 = 100;   // black rock; what slag sets into
+const B_SLAG: i64 = 101;      // glowing, burns who stands on it
+const B_CRUST: i64 = 102;     // white salt crust: the Kettles' steps, the Teeth's tips
+const B_ROAD: i64 = 103;      // trodden stone: one walks a sixth faster on it
+const B_ROOF: i64 = 104;
+const B_THATCH: i64 = 105;
+const B_PLASTER: i64 = 106;
+const B_WIN_DARK: i64 = 107;
+const B_WIN_LIT: i64 = 108;
+const B_POT: i64 = 109;       // the ember pot, set down
+const B_KEG: i64 = 110;       // wave 2
+const B_BLAZE: i64 = 111;     // burning leaves or reeds, wave 2
+const B_BOARD: i64 = 112;     // the village's orders, wave 3
+const B_BELL: i64 = 113;      // wave 2 (the village), wave 5 (pulled)
+const B_SHINE: i64 = 114;     // shine moss, wave 4
+const B_LDOOR: i64 = 115;     // the light door's stone, wave 4
+const B_TRACK: i64 = 116;     // 116 and 117 straight, 118 to 121 bends, 122 and 123 points, 124 stop: wave 4
+// 125 to 127 stay free. Wave 4 moves the things of the satchel (48 to 66) to 128 to 146; then 48 to 66 are free for wave 5:
+// 48 to 51 belt (four ways), 52 spout, 53 and 54 cord (still, pulled), 55 and 56 plate, 57 and 58 pull, 59 lift, 60 dusk eye; 61 to 66 free
+const T_LL: i64 = 122;        // the pictures of the new blocks: 122 to 159, then 69 to 92
+
+fn ll_tex(art: u8[], n: i64) { vox_tex(art, T_LL + n); }
+fn ll_load_pictures() {
+    ll_tex(r"""
+        99899988
+        98999a99
+        9999998.
+        89989999
+        9.999989
+        99a99999
+        99998999
+        8999.998
+    """, 0);
+    ll_tex(r"""
+        11111211
+        12111111
+        11118111
+        11111111
+        11211111
+        11111121
+        81111111
+        11112111
+    """, 1);
+    ll_tex(r"""
+        22212222
+        22112232
+        21112222
+        22222211
+        23222112
+        22221122
+        22212222
+        12222232
+    """, 2);
+    ll_tex(r"""
+        aaacaaaa
+        aaccaaa9
+        acca99aa
+        aaa999aa
+        9aaaaaac
+        99aaaacc
+        aaaaaaca
+        aacaa9aa
+    """, 3);
+    ll_tex(r"""
+        77777677
+        77677777
+        77777777
+        7d777777
+        77777767
+        77777777
+        77767777
+        777777d7
+    """, 4);
+    ll_tex(r"""
+        d5ddd5dd
+        5ddd5ddd
+        ddb5dddb
+        5dddd5dd
+        ddd5ddd5
+        d5ddbddd
+        ddd5dd5d
+        b5dddddd
+    """, 5);
+    ll_tex(r"""
+        99989998
+        99989998
+        88888888
+        98999899
+        98999899
+        88888888
+        99989998
+        88888888
+    """, 6);
+    ll_tex(r"""
+        ddbddbdd
+        dbddbddb
+        bddbddbd
+        ddbddbdd
+        bbbbbbbb
+        dbddbddb
+        ddbddbdd
+        bbbbbbbb
+    """, 7);
+    ll_tex(r"""
+        66666666
+        66676666
+        66666666
+        66666566
+        66666666
+        67666666
+        66666666
+        bbbbbbbb
+    """, 8);
+    ll_tex(r"""
+        bbbbbbbb
+        b11b112b
+        b12b121b
+        b11b211b
+        bbbbbbbb
+        b11b112b
+        b21b111b
+        bbbbbbbb
+    """, 9);
+    ll_tex(r"""
+        bbbbbbbb
+        bccbcccb
+        bcdbccdb
+        bccbdccb
+        bbbbbbbb
+        bccbccdb
+        bdcbcccb
+        bbbbbbbb
+    """, 10);
+    ll_tex(r"""
+        ........
+        ..acca..
+        .3cddc3.
+        .333333.
+        .325533.
+        .333333.
+        ..3333..
+        ..2222..
+    """, 11);
+}
+// the look: side and top picture, flags (4 holes, 2 glowing, 16 x n the light it gives, 256 a cross)
+fn ll_load_blocks() {
+    ll_load_pictures();
+    vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4);
+    vox_block(B_ASH, T_LL + 1, T_LL + 1, 512);
+    vox_block(B_CLINKER, T_LL + 2, T_LL + 2, 512);
+    vox_block(B_SLAG, T_LL + 3, T_LL + 3, 2 + 12 * 16);
+    vox_block(B_CRUST, T_LL + 4, T_LL + 4, 512);
+    vox_block(B_ROAD, T_LL + 5, T_LL + 5, 512);
+    vox_block(B_ROOF, T_LL + 6, T_LL + 6, 0);
+    vox_block(B_THATCH, T_LL + 7, T_LL + 7, 0);
+    vox_block(B_PLASTER, T_LL + 8, T_LL + 8, 0);
+    vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
+    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, 2 + 9 * 16);
+    vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
+}
+// --- end import: long_blocks.ember ---
+// --- begin import: long_land.ember ---
+// THE LONG LAND: the rule of the land, as tried on 2026-12-27 (docs/planning/plan_LONG_LAND.md, section 4). It is a starting point for the package `ll-land`, not the finished rule.
+// Block names are Cairnlight's (as they are with the shapes) and the new ones of the plan's table (section 4.5); fdiv() is in mathx.ember, hills(), hash() are the console's.
+//
+// Units: a loop's body and a function's body are charged whole, the branches that are not taken too. So every rare thing (border, village, knoll, tower, cave, tree, house) is a small
+// function of its own, called only where it can be, and what is near a piece is found out once for the piece. Written in one body the same land cost 837,000 units a piece.
+const LL_SEA: i64 = 16;      // water fills the cells up to and with y = 16
+const LL_MS: i64 = 320;      // a march is 320 x 320 blocks
+const LL_MEADOW: i64 = 0; const LL_WOOD: i64 = 1; const LL_FEN: i64 = 2; const LL_TEETH: i64 = 3; const LL_RIME: i64 = 4; const LL_SANDS: i64 = 5; const LL_KETTLE: i64 = 6; const LL_CINDER: i64 = 7;
+
+fn ll_mod(a: i64, b: i64) -> i64 { return a - fdiv(a, b) * b; }
+fn ll_isq(v: i64) -> i64 { return sqrt(v as f32) as i64; }
+fn ll_hills(s: i64, k: i64, x: i64, z: i64, amp: i64) -> i64 { return (hills(s, k, x, z) * amp) >> 16; }
+
+// ---- the marches: one watch fire each; march_x, march_z is its place ----
+fn march_x(mx: i64, mz: i64) -> i64 { return mx * LL_MS + 160 + ((hash(mx * 5 + 1, mz * 7 + 3) >> 3) & 127) - 64; }
+fn march_z(mx: i64, mz: i64) -> i64 { return mz * LL_MS + 160 + ((hash(mx * 11 + 5, mz * 3 + 9) >> 3) & 127) - 64; }
+// one march in five is a Great Cairn: every other march has exactly one among its four neighbours, and no two Great Cairns share a neighbour
+fn is_great(mx: i64, mz: i64) -> bool { return ll_mod(mx + 2 * mz, 5) == 1; }
+fn march_home(mx: i64, mz: i64) -> i64 {     // home and its four neighbours are set by hand: five different lands, the first Great Cairn in the east
+    if (mz == 0) { return mx == 0 ? LL_MEADOW : (mx < 0 ? LL_WOOD : LL_TEETH); }
+    return mz < 0 ? LL_RIME : LL_FEN;
+}
+fn march_kind(mx: i64, mz: i64) -> i64 {
+    if (abs(mx) + abs(mz) <= 1) { return march_home(mx, mz); }
+    let u: i64 = ll_mod(mz + 4, 16);
+    let t: i64 = u < 8 ? u : 15 - u;             // 0 cold .. 7 hot, and back: north is cold, south is hot; home is in the middle
+    let q: i64 = ll_mod(mx + 2 * mz + ((hash(mx >> 1, mz >> 1) >> 5) & 1), 2);
+    if (t == 0) { return LL_RIME; }
+    if (t == 1) { return q == 0 ? LL_RIME : LL_TEETH; }
+    if (t == 2) { return q == 0 ? LL_TEETH : LL_WOOD; }
+    if (t == 3) { return q == 0 ? LL_MEADOW : (ll_mod(mx, 4) < 2 ? LL_RIME : LL_WOOD); }
+    if (t == 4) { return q == 0 ? LL_MEADOW : (ll_mod(mx, 4) < 2 ? LL_FEN : LL_WOOD); }
+    if (t == 5) { return q == 0 ? LL_FEN : (ll_mod(mx, 4) < 2 ? LL_SANDS : LL_MEADOW); }
+    if (t == 6) { return q == 0 ? LL_SANDS : LL_KETTLE; }
+    return q == 0 ? LL_CINDER : LL_KETTLE;
+}
+// four borders in five are water. Home: the way west (Emberwood) is dry, the other three cross a river
+fn river_between(ax: i64, az: i64, bx: i64, bz: i64) -> bool {
+    if (abs(ax) + abs(az) + abs(bx) + abs(bz) == 1) { return ax + bx >= 0; }
+    return ((hash(ax * 3 + bx * 3 + 17, az * 5 + bz * 5 + 23) >> 4) % 5) != 0;
+}
+
+// ---- the height of each land (the first free cell over the ground) ----
+fn ll_h_teeth(x: i64, z: i64) -> i64 {
+    let base: i64 = 20 + ll_hills(3, 5, x, z, 9);
+    let v: i64 = hills(12, 4, x, z);
+    return v > 40000 ? min(base + min((v - 40000) / 420, 14 + ll_hills(13, 6, x, z, 24)), 61) : base;
+}
+fn ll_h_sands(x: i64, z: i64) -> i64 {
+    let w: i64 = ll_mod(x * 2 + z + ll_hills(5, 5, x, z, 60), 64);
+    return 18 + (w < 46 ? (w * 11) / 46 : ((64 - w) * 11) / 18) + ll_hills(3, 6, x, z, 5);
+}
+fn ll_h_cinder(x: i64, z: i64, cd: i64) -> i64 {      // one broad cone with a bitten top; cd: the distance to the fire's place
+    return max(17 + ll_hills(3, 5, x, z, 7), cd < 14 ? 46 + cd / 2 : 58 - (cd * 5) / 11);
+}
+fn ll_h_low(b: i64, x: i64, z: i64) -> i64 {          // meadow and Emberwood
+    return 19 + ll_hills(3, 5, x, z, b == LL_WOOD ? 15 : 10) + ll_hills(7, 3, x, z, 3);
+}
+fn ll_land_h(b: i64, x: i64, z: i64, cd: i64) -> i64 {
+    if (b <= LL_WOOD) { return ll_h_low(b, x, z); }
+    if (b == LL_FEN) { return 14 + ll_hills(4, 4, x, z, 7); }
+    if (b == LL_TEETH) { return ll_h_teeth(x, z); }
+    if (b == LL_RIME) { return 20 + ll_hills(3, 6, x, z, 30) + ll_hills(7, 4, x, z, 4); }
+    if (b == LL_SANDS) { return ll_h_sands(x, z); }
+    if (b == LL_KETTLE) { return 18 + ll_hills(3, 5, x, z, 9) * 3; }
+    return ll_h_cinder(x, z, cd);
+}
+// the ground a fire's tower stands on: a knoll of its own, or the cone's bitten top
+fn ll_fire_y(b: i64, x: i64, z: i64) -> i64 { return b == LL_CINDER ? 46 : clamp(ll_land_h(b, x, z, 90) + 6, 24, 44); }
+
+// ---- what is near a place: a pure cache, worked out from the place alone. t: the nine marches round one; q: those that matter for one piece of 16 x 16 columns ----
+global ll_t_mx: i64 = 99999999; global ll_t_mz: i64 = 0;
+global ll_t_x: i64[9]; global ll_t_z: i64[9]; global ll_t_b: i64[9]; global ll_t_ax: i64[9]; global ll_t_az: i64[9]; global ll_t_fy: i64[9]; global ll_t_vx: i64[9]; global ll_t_vz: i64[9]; global ll_t_vy: i64[9];
+global ll_q_px: i64 = 1 << 40; global ll_q_pz: i64 = 0; global ll_q_n: i64 = 0; global ll_q: i64[9];
+global ll_plain: i64 = 0;       // 1: the whole piece lies inside one march (ll_q[0]), away from its border, its fire and its village: only the land's own height counts
+fn ll_table9(mx: i64, mz: i64) {
+    ll_t_mx = mx; ll_t_mz = mz;
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let ax: i64 = mx + i % 3 - 1; let az: i64 = mz + i / 3 - 1; let b: i64 = march_kind(ax, az); let x: i64 = march_x(ax, az); let z: i64 = march_z(ax, az);
+        ll_t_ax[i] = ax; ll_t_az[i] = az; ll_t_x[i] = x; ll_t_z[i] = z; ll_t_b[i] = b; ll_t_fy[i] = ll_fire_y(b, x, z);
+        let hv: i64 = hash(ax * 13 + 3, az * 17 + 1) >> 2;
+        // a village in seven marches of ten, some 80 blocks from the fire (vy 0: none)
+        let vx: i64 = x + 62 + ((hv >> 3) & 15); let vz: i64 = z + (((hv >> 7) & 1) == 0 ? 44 : 0 - 44);
+        ll_t_vx[i] = vx; ll_t_vz[i] = vz;
+        ll_t_vy[i] = ((hv & 3) != 0 || (ax == 0 && az == 0)) && b != LL_CINDER ? clamp(ll_land_h(b, vx, vz, 90), 19, 40) : 0;
+    }
+}
+// does march i matter in this piece? Its border lies dd / (2 x the way between the two fires) blocks away; 68 = 24 for the blend, 31 for the border's bend, 12 for the piece's corners, 1 for rounding
+fn ll_reaches(near: i64, i: i64, dd: i64) -> bool {
+    let lx: i64 = ll_t_x[i] - ll_t_x[near]; let lz: i64 = ll_t_z[i] - ll_t_z[near];
+    return dd < 136 * (ll_isq(lx * lx + lz * lz) + 1);
+}
+fn ll_gather(x: i64, z: i64) {               // for the piece that (x, z) lies in
+    let px: i64 = x >> 4; let pz: i64 = z >> 4;
+    if (px == ll_q_px && pz == ll_q_pz) { return; }
+    ll_q_px = px; ll_q_pz = pz;
+    let cx: i64 = px * 16 + 8; let cz: i64 = pz * 16 + 8;
+    let mx: i64 = fdiv(cx, LL_MS); let mz: i64 = fdiv(cz, LL_MS);
+    if (mx != ll_t_mx || mz != ll_t_mz) { ll_table9(mx, mz); }
+    let mut d: i64[9]; let mut best: i64 = 1 << 60; let mut near: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { let dx: i64 = ll_t_x[i] - cx; let dz: i64 = ll_t_z[i] - cz; d[i] = dx * dx + dz * dz; if (d[i] < best) { best = d[i]; near = i; } }
+    let mut n: i64 = 1; ll_q[0] = near;
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (i != near && ll_reaches(near, i, d[i] - best)) { ll_q[n] = i; n += 1; } }
+    ll_q_n = n;
+    let r: i64 = ll_isq(best);
+    let v: i64 = max(abs(cx - ll_t_vx[near]), abs(cz - ll_t_vz[near]));
+    ll_plain = n == 1 && r > 52 && (ll_t_vy[near] == 0 || v > 42) ? 1 : 0;
+}
+
+global ll_o_b: i64 = 0; global ll_o_i: i64 = 0; global ll_o_v: i64 = 0; global ll_o_cd: i64 = 0;    // what ll_ground found: the land, the march (its place in ll_t), 1 on a village's flat, the distance to the fire
+fn ll_border(x: i64, z: i64, h: i64, i1: i64, i2: i64, bd: i64) -> i64 {      // bd blocks before the border to march i2: blended, or a river
+    let g: i64 = (h * (24 + bd) + ll_land_h(ll_t_b[i2], x, z, 90) * (24 - bd)) / 48;
+    if (!river_between(ll_t_ax[i1], ll_t_az[i1], ll_t_ax[i2], ll_t_az[i2])) { return g; }
+    return min(g, bd < 8 ? 11 + bd : 18 + (bd - 8) * 2);
+}
+fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose land is it, and how far is its border? (sets ll_o_i, ll_o_b)
+    let wx: i64 = x + ll_hills(21, 5, x, z, 44) - 22; let wz: i64 = z + ll_hills(22, 5, x, z, 44) - 22;
+    let mut d1: i64 = 1 << 60; let mut d2: i64 = 1 << 60; let mut i1: i64 = 0; let mut i2: i64 = 0;
+    for (let mut k: i64 = 0; k < ll_q_n; k += 1) {
+        let i: i64 = ll_q[k]; let dx: i64 = wx - ll_t_x[i]; let dz: i64 = wz - ll_t_z[i]; let d: i64 = dx * dx + dz * dz;
+        if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = i; } else if (d < d2) { d2 = d; i2 = i; }
+    }
+    ll_o_i = i1; ll_o_b = ll_t_b[i1];
+    let cx: i64 = ll_t_x[i1]; let cz: i64 = ll_t_z[i1]; let lx: i64 = ll_t_x[i2] - cx; let lz: i64 = ll_t_z[i2] - cz;
+    ll_o_cd = ll_isq((x - cx) * (x - cx) + (z - cz) * (z - cz));
+    let bd: i64 = (d2 - d1) / (2 * ll_isq(lx * lx + lz * lz) + 1);
+    let h: i64 = ll_land_h(ll_o_b, x, z, ll_o_cd);
+    return bd < 24 ? ll_border(x, z, h, i1, i2, bd) : h;
+}
+fn ll_knoll(h: i64, cd: i64, fy: i64) -> i64 { return cd <= 7 ? fy : max(h, fy - (cd - 7) / 2); }
+fn ll_flat(x: i64, z: i64, h: i64, i1: i64) -> i64 {       // the village's flat of 44 x 44, worked into the slope over 12 blocks
+    let m: i64 = max(abs(x - ll_t_vx[i1]), abs(z - ll_t_vz[i1])); let vy: i64 = ll_t_vy[i1];
+    if (m >= 34) { return h; }
+    if (m > 22) { return (h * (m - 22) + vy * (34 - m)) / 12; }
+    ll_o_v = 1;
+    return vy;
+}
+fn ll_ground_near(x: i64, z: i64) -> i64 {
+    let i0: i64 = ll_q[0]; let ex: i64 = x - ll_t_x[i0]; let ez: i64 = z - ll_t_z[i0];
+    ll_o_i = i0; ll_o_b = ll_t_b[i0]; ll_o_v = 0; ll_o_cd = ll_isq(ex * ex + ez * ez);
+    let mut h: i64 = ll_q_n > 1 ? ll_two(x, z) : ll_land_h(ll_o_b, x, z, ll_o_cd);
+    if (ll_o_cd < 40 && (ll_o_b != LL_CINDER || ll_o_cd <= 7)) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i]); }
+    if (ll_t_vy[ll_o_i] != 0) { h = ll_flat(x, z, h, ll_o_i); }
+    return clamp(h, 3, 61);
+}
+fn ll_ground_plain(x: i64, z: i64) -> i64 {
+    let i0: i64 = ll_q[0]; ll_o_i = i0; ll_o_b = ll_t_b[i0]; ll_o_v = 0; ll_o_cd = 90;
+    if (ll_o_b == LL_CINDER) { let ex: i64 = x - ll_t_x[i0]; let ez: i64 = z - ll_t_z[i0]; ll_o_cd = ll_isq(ex * ex + ez * ez); }
+    return clamp(ll_land_h(ll_o_b, x, z, ll_o_cd), 3, 61);
+}
+// the height of the ground at any place (the first free cell), for the rule, the far map and the game
+fn ll_ground(x: i64, z: i64) -> i64 { ll_gather(x, z); return ll_plain != 0 ? ll_ground_plain(x, z) : ll_ground_near(x, z); }
+
+fn ll_top_cinder(x: i64, z: i64) -> i64 { let c: i64 = hills(31, 4, x, z) - 32768; return abs(c) < 1700 ? B_SLAG : ((hash(x, z) & 7) == 0 ? B_CLINKER : B_ASH); }
+fn ll_top_teeth(h: i64, x: i64, z: i64) -> i64 { return h > 40 && (hash(x, z) & 3) != 0 ? B_CRUST : (h > 25 ? B_SLATE : (hash(x >> 1, z >> 1) % 3 != 0 ? B_SLATE : B_TURF)); }
+fn ll_top_kettle(h: i64, x: i64, z: i64) -> i64 { return ((h - 18) / 3) % 3 == 1 ? B_CRUST : ((hash(x >> 1, z >> 1) & 7) == 0 ? B_LOAM : B_SAND); }
+fn ll_top(b: i64, h: i64, x: i64, z: i64) -> i64 {
+    if (b == LL_RIME) { return B_SNOW; }
+    if (b == LL_SANDS) { return B_SAND; }
+    if (b == LL_CINDER) { return ll_top_cinder(x, z); }
+    if (b == LL_KETTLE) { return ll_top_kettle(h, x, z); }
+    if (h <= LL_SEA + 1) { return b == LL_FEN ? B_MUD : B_SAND; }
+    if (b == LL_FEN) { return h > LL_SEA + 3 ? B_TURF : B_MUD; }
+    if (b == LL_TEETH) { return ll_top_teeth(h, x, z); }
+    return B_TURF;
+}
+
+// ---- the roads: from every fire to the next one east and south. Those that pass near a piece are listed once ----
+global ll_e_n: i64 = 0; global ll_e_x: i64[6]; global ll_e_z: i64[6]; global ll_e_dx: i64[6]; global ll_e_dz: i64[6]; global ll_e_l: i64[6]; global ll_e_k: i64[6]; global ll_e_s: i64[6];
+fn ll_edge(x: i64, z: i64, r: i64, i: i64, k: i64) {
+    let ax: i64 = ll_t_ax[i]; let az: i64 = ll_t_az[i]; let x1: i64 = ll_t_x[i]; let z1: i64 = ll_t_z[i];
+    let dx: i64 = march_x(ax + 1 - k, az + k) - x1; let dz: i64 = march_z(ax + 1 - k, az + k) - z1;
+    let l: i64 = ll_isq(dx * dx + dz * dz);
+    let t: i64 = ((x - x1) * dx + (z - z1) * dz) / l; let lat: i64 = ((x - x1) * dz - (z - z1) * dx) / l;
+    if (t <= 0 - r || t >= l + r || abs(lat) >= 16 + r || ll_e_n >= 6) { return; }
+    let n: i64 = ll_e_n; ll_e_x[n] = x1; ll_e_z[n] = z1; ll_e_dx[n] = dx; ll_e_dz[n] = dz; ll_e_l[n] = l; ll_e_k[n] = k; ll_e_s[n] = ax * 997 + az * 131 + k * 57; ll_e_n = n + 1;
+}
+fn ll_edges(x: i64, z: i64, r: i64) {
+    ll_e_n = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        // (a road is at most 465 long and leaves its line by 16 at most: a fire farther than that in either direction has none here)
+        if (ll_t_x[i] - x < 180 && x - ll_t_x[i] < 480 && abs(z - ll_t_z[i]) < 180) { ll_edge(x, z, r, i, 0); }
+        if (ll_t_z[i] - z < 180 && z - ll_t_z[i] < 480 && abs(x - ll_t_x[i]) < 180) { ll_edge(x, z, r, i, 1); }
+    }
+}
+fn ll_road1(x: i64, z: i64, i: i64) -> i64 {
+    let dx: i64 = ll_e_dx[i]; let dz: i64 = ll_e_dz[i]; let l: i64 = ll_e_l[i];
+    let t: i64 = ((x - ll_e_x[i]) * dx + (z - ll_e_z[i]) * dz) / l;
+    let l0: i64 = ((x - ll_e_x[i]) * dz - (z - ll_e_z[i]) * dx) / l;
+    if (t < 0 || t > l || abs(l0) > 16) { return 0; }
+    let wob: i64 = ll_hills(41, 5, t + ll_e_s[i] * 64, 7, 28) - 14;
+    let lat: i64 = l0 - (wob * min(min(t, l - t), 40)) / 40;
+    return abs(lat) <= 1 ? ll_e_k[i] + 1 : 0;
+}
+fn ll_on_road(x: i64, z: i64) -> i64 {         // 0, or 1 (a road to the east), 2 (to the south)
+    let mut r: i64 = 0;
+    for (let mut i: i64 = 0; i < ll_e_n && r == 0; i += 1) { r = ll_road1(x, z, i); }
+    return r;
+}
+
+// ---- trees, houses, towers, caves ----
+fn ll_tree(cx: i64, cz: i64, b: i64, h: i64) -> bool {      // one a cell of 4 x 4, never in the piece's last cells (its crown would leave the piece)
+    if ((cx & 3) == 3 || (cz & 3) == 3 || h <= LL_SEA + 2 || h > 44) { return false; }
+    let q: i64 = hash(cx * 7 + 1, cz) >> 1;
+    return b == LL_WOOD ? q % 5 < 2 : (b == LL_MEADOW ? q % 26 == 0 : (b == LL_FEN ? q % 34 == 0 : (b == LL_RIME && q % 40 == 0)));
+}
+fn ll_grow(x: i64, z: i64, b: i64, h: i64) {
+    if (b == LL_RIME) {
+        vox_box(at(x, h, z), at(x, h + 7, z), B_WOOD, -1); vox_box(at(x - 1, h + 2, z - 1), at(x + 1, h + 3, z + 1), B_LEAF, 0);
+        vox_box(at(x - 1, h + 5, z - 1), at(x + 1, h + 5, z + 1), B_SNOW, 0); vox_set(x, h + 8, z, B_SNOW);
+        return;
+    }
+    let th: i64 = 4 + (hash(x, z) >> 3) % 4; let lf: i64 = b == LL_WOOD ? B_RLEAF : B_LEAF;
+    vox_box(at(x, h, z), at(x, h + th, z), B_WOOD, -1); vox_box(at(x - 2, h + th - 1, z - 2), at(x + 2, h + th, z + 2), lf, 0); vox_box(at(x - 1, h + th + 1, z - 1), at(x + 1, h + th + 2, z + 1), lf, 0);
+}
+// ten lots round a square, one in five empty; lot k stands at an offset from the village's middle
+const LL_LOTX: i64[10] = [-17, -6, 5, 16, -17, 16, -17, -6, 5, 16];
+const LL_LOTZ: i64[10] = [-16, -17, -16, -17, -3, -3, 13, 14, 13, 14];
+fn ll_lot(vx: i64, vz: i64, x: i64, z: i64) -> i64 {       // the lot whose house (9 x 7 with its eaves) covers the column, or -1. The lots lie in columns 11 wide: one candidate a row
+    let k0: i64 = x - vx < 0 - 11 ? 0 : (x - vx < 0 ? 1 : (x - vx < 11 ? 2 : 3)); let dz: i64 = z - vz;
+    let k: i64 = dz < 0 - 9 ? k0 : (dz > 9 ? k0 + 6 : (k0 == 0 ? 4 : (k0 == 3 ? 5 : 0 - 1)));
+    if (k < 0 || abs(x - vx - LL_LOTX[k]) > 4 || abs(dz - LL_LOTZ[k]) > 3 || hash(vx + k * 7, vz) % 5 == 0) { return 0 - 1; }
+    return k;
+}
+fn ll_house_h(vx: i64, vz: i64, k: i64, z: i64) -> i64 { return 8 + ((hash(vx + k, vz + 3) >> 2) & 1) * 3 - abs(z - vz - LL_LOTZ[k]); }      // the roof over the column, from the village's ground
+fn ll_house(vx: i64, vz: i64, vy: i64, b: i64, x: i64, z: i64, k: i64) {
+    let ax: i64 = abs(x - vx - LL_LOTX[k]); let dz: i64 = z - vz - LL_LOTZ[k]; let az: i64 = abs(dz); let ra: i64 = ll_house_h(vx, vz, k, z);
+    vox_set(x, vy + ra, z, b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF)));
+    if (ax > 3 || az > 2 || (ax != 3 && az != 2)) { return; }
+    vox_box(at(x, vy, z), at(x, vy + ra - 1, z), b == LL_TEETH || b == LL_RIME ? B_SLATE : (b == LL_SANDS || b == LL_KETTLE ? B_PLASTER : B_BOARDS), -1);
+    if ((ax == 1 && az == 2) || (ax == 3 && az == 0)) { vox_set(x, vy + 1, z, B_WIN_DARK); if (ra > 8) { vox_set(x, vy + 4, z, B_WIN_DARK); } }
+    if (ax == 0 && dz == 2) { vox_box(at(x, vy, z), at(x, vy + 1, z), 0, -1); }
+}
+// the tower: 5 x 5, 12 high, hollow; a stair winds round its middle post, one block a step (step j lies h + j high, eight steps a turn); the door looks to -z; the bowl is the cell on the post, h + 12
+const LL_BOWL: i64 = 12;
+fn ll_tower(x: i64, z: i64, h: i64, i: i64) {
+    let dx: i64 = x - ll_t_x[i]; let dz: i64 = z - ll_t_z[i];
+    if (abs(dx) == 2 || abs(dz) == 2 || (dx == 0 && dz == 0)) {
+        vox_box(at(x, h, z), at(x, h + LL_BOWL - 1, z), B_CAIRN, -1);
+        if (dx == 0 && dz == 0 - 2) { vox_box(at(x, h, z), at(x, h + 1, z), 0, -1); }
+        return;
+    }
+    let home: bool = ll_t_ax[i] == 0 && ll_t_az[i] == 0;      // home's stair has lost its steps 4 and 5
+    for (let mut j: i64 = dx == 1 ? dz + 1 : (dx == 0 ? (dz > 0 ? 3 : 7) : 5 - dz); j < LL_BOWL; j += 8) { if (!home || (j != 4 && j != 5)) { vox_set(x, h + j, z, B_SLATEBRICK); } }
+}
+// winding ways where a broad noise crosses its middle, at a depth of its own; wider rooms where a third noise is high
+global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
+fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
+    let wide: i64 = hills(53, 5, x, z) > 42000 ? 5200 : 2100;
+    if (n > wide) { return false; }
+    ll_c_y = 5 + ll_hills(52, 6, x, z, 26);
+    ll_c_hh = wide > 3000 ? 3 + ((5200 - n) * 5) / 5200 : 3;
+    return true;
+}
+fn ll_cave(x: i64, z: i64, h: i64, b: i64) -> bool {       // digs it; true when it took the ground away
+    let n: i64 = abs(hills(51, 5, x, z) - 32768);
+    if (n > 5200 || !ll_cave_at(x, z, n) || (ll_c_y + ll_c_hh >= h - 2 && ll_c_y >= h - 1)) { return false; }
+    vox_box(at(x, ll_c_y, z), at(x, min(ll_c_y + ll_c_hh - 1, h + 1), z), 0, -1);
+    if (b == LL_CINDER && ll_c_y < 12) { vox_set(x, ll_c_y, z, B_SLAG); } else if (ll_c_y < 9) { vox_set(x, ll_c_y, z, B_WATER); }
+    return ll_c_y + ll_c_hh >= h;
+}
+fn ll_bridge(x: i64, z: i64, h: i64, road: i64) {          // a third of the bridges have lost blocks
+    let i: i64 = ll_o_i;
+    if (hash(ll_t_ax[i], ll_t_az[i] + road * 9) % 3 == 0 && (hash(x >> 1, z >> 1) & 3) == 0) { return; }
+    vox_set(x, LL_SEA + 2, z, B_BOARDS);
+    if (((x + z) & 3) == 0) { vox_box(at(x, h, z), at(x, LL_SEA + 1, z), B_WOOD, -1); }
+}
+fn ll_wet(x: i64, z: i64, h: i64, b: i64, road: i64) {
+    vox_box(at(x, h, z), at(x, LL_SEA, z), B_WATER, -1);
+    if (b == LL_RIME) { vox_set(x, LL_SEA, z, B_ICE); }
+    if (road != 0) { ll_bridge(x, z, h, road); }
+    else if (b == LL_FEN && h >= LL_SEA - 1 && (hash(x, z) & 3) == 0) { vox_set(x, LL_SEA + 1, z, B_REEDS); }
+}
+fn ll_square(x: i64, z: i64, i: i64) -> bool { let ax: i64 = abs(x - ll_t_vx[i]); let az: i64 = abs(z - ll_t_vz[i]); return ax <= 1 || az <= 1 || (ax < 6 && az < 6); }
+fn ll_plants(x: i64, z: i64, h: i64, b: i64, t: i64) {
+    let q: i64 = hash(z + 7919, x);
+    if (t == B_MUD) { if (q % 5 == 1) { vox_set(x, h, z, B_REEDS); } }
+    else if (q % 60 == 1 && vox_get(x, h, z) == 0) { vox_set(x, h, z, B_ASHROOT); }
+}
+fn ll_deep(b: i64) -> i64 { return b == LL_CINDER ? B_CLINKER : B_SLATE; }
+fn ll_under(b: i64) -> i64 { return b == LL_SANDS || b == LL_KETTLE ? B_SAND : (b == LL_TEETH ? B_SLATE : (b == LL_CINDER ? B_CLINKER : (b == LL_RIME ? B_SNOW : B_LOAM))); }
+// one column of a piece that has a road, a village, a fire or a border in it
+fn ll_col_near(x: i64, z: i64) {
+    let h: i64 = ll_ground_near(x, z); let b: i64 = ll_o_b; let i: i64 = ll_o_i;
+    let road: i64 = ll_e_n > 0 ? ll_on_road(x, z) : 0;
+    let paved: bool = h > LL_SEA && (road != 0 || (ll_o_v != 0 && ll_square(x, z, i)));
+    ll_col(x, z, h, b, paved ? B_ROAD : ll_top(b, h, x, z), paved || road != 0 || ll_o_v != 0 || ll_o_cd < 10, road);
+    if (h <= LL_SEA) { return; }
+    if (ll_o_cd <= 2) { ll_tower(x, z, h, i); }
+    else if (ll_o_v != 0) { let k: i64 = ll_lot(ll_t_vx[i], ll_t_vz[i], x, z); if (k >= 0) { ll_house(ll_t_vx[i], ll_t_vz[i], h, b, x, z, k); } }
+}
+fn ll_col(x: i64, z: i64, h: i64, b: i64, t: i64, kept: bool, road: i64) {     // kept: no cave, tree or plant here
+    vox_box(at(x, 0, z), at(x, h - 3, z), ll_deep(b), -1);
+    vox_box(at(x, h - 2, z), at(x, h - 2, z), ll_under(b), -1);
+    vox_set(x, h - 1, z, t);
+    if (h <= LL_SEA) { ll_wet(x, z, h, b, road); return; }
+    if (kept || (h > LL_SEA + 1 && ll_cave(x, z, h, b))) { return; }
+    if (b == LL_KETTLE) { if ((h - 18) % 3 == 0 && hills(33, 4, x, z) < 29000) { vox_set(x, h - 1, z, B_WATER); } }
+    else if ((x & 3) == 2 && (z & 3) == 2 && ll_tree(x >> 2, z >> 2, b, h)) { ll_grow(x, z, b, h); }
+    else if (t == B_TURF || t == B_MUD) { ll_plants(x, z, h, b, t); }
+}
+@land
+fn ll_land(x0: i64, z0: i64) {
+    ll_gather(x0, z0);
+    ll_edges(x0 + 8, z0 + 8, 12);
+    if (ll_plain != 0 && ll_e_n == 0) {
+        let b: i64 = ll_t_b[ll_q[0]];
+        for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { let h: i64 = ll_ground_plain(x, z); ll_col(x, z, h, b, ll_top(b, h, x, z), false, 0); } }
+        return;
+    }
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { ll_col_near(x, z); } }
+}
+// what the far map shows of a cell of 4 x 4 blocks
+fn ll_far_village(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {
+    let k: i64 = ll_lot(ll_t_vx[i], ll_t_vz[i], x, z);
+    if (k < 0) { return far(h, B_ROAD); }
+    let r: i64 = h + ll_house_h(ll_t_vx[i], ll_t_vz[i], k, z) + 1;
+    return far(r, ((x >> 2) + (z >> 2)) % 3 == 0 ? B_WIN_DARK : (b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF))));
+}
+@far
+fn ll_far(x: i64, z: i64) -> i64 {
+    let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
+    if (h <= LL_SEA) { return far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER); }
+    if (ll_plain == 0) {
+        if (ll_o_cd <= 3) { return far(min(h + LL_BOWL, 64), B_CAIRN); }
+        if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }
+    }
+    if (ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
+    if (b == LL_WOOD) { return far(h, B_RLEAF); }                                    // (a wood from afar is one roof of leaves)
+    if (b == LL_FEN && (hash(x >> 2, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
+    if (b == LL_KETTLE && (h - 18) % 3 == 0 && hills(33, 4, x, z) < 29000) { return far(h, B_WATER); }
+    return far(h, ll_top(b, h, x, z));
+}
+// --- end import: long_land.ember ---
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
