@@ -29,9 +29,10 @@ fn ll_cols_coarse(x0: i64, z0: i64) {
         let ci: i64 = (c >> 2) * 4; let cj: i64 = (c & 3) * 4; let k: i64 = (c >> 2) * 5 + (c & 3);
         let hc: i64 = ll_ground_open(x0 + ci + 2, z0 + cj + 2);
         ll_ex[c] = abs(hc * 4 - ll_nd[k] - ll_nd[k + 1] - ll_nd[k + 5] - ll_nd[k + 6]) > 3 ? 1 : 0;
-        if (ll_ex[c] != 0) { for (let mut xi: i64 = ci; xi < ci + 4; xi += 1) { for (let mut zi: i64 = cj; zi < cj + 4; zi += 1) {
+        if (ll_ex[c] != 0) { for (let mut q: i64 = 0; q < 16; q += 1) {          // (2 x 2 after 2 x 2: what a border costs is worked out for each once)
+            let xi: i64 = ci + (q >> 3) * 2 + ((q >> 1) & 1); let zi: i64 = cj + ((q >> 2) & 1) * 2 + (q & 1);
             ll_eh[xi * 16 + zi] = ll_ground_open(x0 + xi, z0 + zi); ll_eb[xi * 16 + zi] = ll_o_i;
-        } } }
+        } }
     }
     ll_o_v = 0; ll_o_cd = 90;
     for (let mut xi: i64 = 0; xi < 16; xi += 1) { for (let mut zi: i64 = 0; zi < 16; zi += 1) {
@@ -50,7 +51,8 @@ fn ll_cols_coarse(x0: i64, z0: i64) {
 }
 fn ll_cols_near(x0: i64, z0: i64) {
     ll_hmin = 99;
-    for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+    for (let mut q: i64 = 0; q < 256; q += 1) {
+        let x: i64 = x0 + (q >> 5) * 2 + ((q >> 1) & 1); let z: i64 = z0 + ((q >> 2) & 7) * 2 + (q & 1);
         let h: i64 = ll_ground_near(x, z); let b: i64 = ll_o_b; let mi: i64 = ll_o_i;
         let rv: i64 = ll_e_n > 0 ? ll_rd[(x - x0) * 16 + z - z0] : 0; let way: bool = (rv & 15) == 8; let road: i64 = way ? 0 : rv & 15;
         let paved: bool = h > LL_SEA && (road != 0 || (ll_o_v != 0 && ll_square(x, z, mi)));
@@ -59,7 +61,7 @@ fn ll_cols_near(x0: i64, z0: i64) {
         if (road != 0 && h <= LL_SEA) { ll_gi[idx] = ((rv >> 12) & 15) << 12 | (rv >> 16); }
         ll_f_v = ll_f_v | ll_o_v;
         ll_hmin = min(ll_hmin, h);
-    } }
+    }
 }
 fn ll_wet(x: i64, z: i64, h: i64, b: i64, road: i64, gi: i64) {
     vox_box(at(x, h, z), at(x, LL_SEA, z), B_WATER, -1);
@@ -69,13 +71,14 @@ fn ll_wet(x: i64, z: i64, h: i64, b: i64, road: i64, gi: i64) {
 }
 const LL_DEEP: i64[8] = [B_SLATE, B_SLATE, B_SLATE, B_SLATE, B_SLATE, B_SLATE, B_SLATE, B_CLINKER];
 const LL_UNDER: i64[8] = [B_LOAM, B_LOAM, B_LOAM, B_SLATE, B_SNOW, B_SAND, B_SAND, B_CLINKER];
+fn ll_other_deep(x: i64, z: i64, y: i64, b: i64) { vox_box(at(x, 0, z), at(x, y, z), LL_DEEP[b], -1); }
 fn ll_fill(x0: i64, z0: i64) {
     let hm: i64 = ll_hmin; let d0: i64 = LL_DEEP[(ll_g[0] >> 8) & 15]; let lo: i64 = hm - 2;
     vox_box(at(x0, 0, z0), at(x0 + 15, hm - 3, z0 + 15), d0, -1);          // the stone of the whole piece, once
     for (let mut xi: i64 = 0; xi < 16; xi += 1) { for (let mut zi: i64 = 0; zi < 16; zi += 1) {
         let v: i64 = ll_g[xi * 16 + zi]; let h: i64 = v & 255; let b: i64 = (v >> 8) & 15; let x: i64 = x0 + xi; let z: i64 = z0 + zi;
-        if (LL_DEEP[b] != d0) { vox_box(at(x, 0, z), at(x, hm - 3, z), LL_DEEP[b], -1); }
-        if (h > lo + 2) { vox_box(at(x, lo, z), at(x, h - 3, z), LL_DEEP[b], -1); }
+        if (LL_DEEP[b] != d0) { ll_other_deep(x, z, hm - 3, b); }
+        if (h > hm) { vox_box(at(x, lo, z), at(x, h - 3, z), LL_DEEP[b], -1); }
         vox_set(x, h - 2, z, LL_UNDER[b]); vox_set(x, h - 1, z, (v >> 12) & 255);
         if (h <= LL_SEA) { ll_wet(x, z, h, b, (v >> 22) & 1, ll_gi[xi * 16 + zi]); }
     } }

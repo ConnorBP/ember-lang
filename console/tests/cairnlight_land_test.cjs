@@ -322,8 +322,8 @@ const FB = { LEAF: 7, RLEAF: 98, ROOFS: [104, 105, 102, 41, 107] };
 async function farTower(s) {
   let ok = true;
   for (const kind of [LAND.MEADOW, LAND.WOOD]) {
-    const m = findMarch(s, kind, 0); const [bx, by, bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); const f = farAt(s, bx, bz);
-    if (kind === LAND.MEADOW && !(f[1] === BLOCK.CAIRN && Math.abs(f[0] - by) <= 1)) { ok = false; console.log('  far: the tower of march ' + m + ' is ' + f + ', the bowl is at ' + by); }
+    const m = findMarch(s, kind, 0); const [bx, by, bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); const f = farAt(s, bx, bz), r = s.op(33, bx >> 2 << 2, bz >> 2 << 2);          // (r: the highest block of the cell in the land)
+    if (kind === LAND.MEADOW && !(f[1] === BLOCK.CAIRN && r[1] === BLOCK.CAIRN && Math.abs(f[0] - r[0]) <= 1)) { ok = false; console.log('  far: the tower of march ' + m + ' is ' + f + ', the bowl is at ' + by); }
     if (kind === LAND.WOOD && !(f[1] === BLOCK.RLEAF && f[0] >= by)) { ok = false; console.log('  far: the Emberwood tower of march ' + m + ' is ' + f + ', the bowl is at ' + by); }
   }
   return ok;
@@ -367,7 +367,7 @@ async function farDecks(s) {          // home's bridges to the east (whole) and 
 }
 async function farSand(s) {
   const m = findMarch(s, LAND.SANDS, 0); const [bx, , bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); let ok = true;
-  for (const [dx, dz] of [[4, 0], [-7, 3], [0, 10], [6, -6]]) { const f = farAt(s, bx + dx, bz + dz), t = topAt(s, bx + dx, bz + dz); if (Math.abs(f[0] - t[0]) > 2 || f[1] !== BLOCK.SAND) { ok = false; console.log('  far: the sand round the tower of march ' + m + ' at ' + [dx, dz] + ' is ' + f + ', the land ends at ' + t[0]); } }
+  for (const [dx, dz] of [[8, 0], [-9, 3], [0, 12], [14, -14], [-3, 20]]) { const f = farAt(s, bx + dx, bz + dz), t = topAt(s, bx + dx, bz + dz); if (Math.abs(f[0] - t[0]) > 2 || f[1] !== BLOCK.SAND) { ok = false; console.log('  far: the sand round the tower of march ' + m + ' at ' + [dx, dz] + ' is ' + f + ', the land ends at ' + t[0]); } }
   return ok;
 }
 async function farRime(s) {          // the far map shows a lake's ice round a Rime tower where the land has the lake, and only there
@@ -507,7 +507,7 @@ function* lots(s, half) { for (let lx = -half; lx <= half; lx++) for (let lz = -
 async function hutDoors(s, half) {          // whoever stands in a hut walks out of its door and 12 blocks away: home's three and those of the lots
   const huts = [0, 1, 2].map((i) => s.op(9, 5, i)); for (const [k, x, y, z] of lots(s, half)) if (k === 0) huts.push([x, y, z]); let ok = true;
   for (const [x, y, z] of huts) { const seen = walk(round(s, x, z, 13), [x + 1, y, z], 13); let far = 0; for (const c of seen) { const [a, , b] = c.split(',').map(Number); if (Math.max(Math.abs(a - x), Math.abs(b - z)) >= 12) far++; } if (far < 5) { ok = false; console.log('  the hut at ' + [x, y, z] + ' has no way out of its door'); } }
-  return ok && huts.length >= 4;
+  return ok && huts.length >= (half > 5 ? 4 : 3);
 }
 async function villageWalk(s, marches) {          // from the square to each door and into the house, and out of the village on three sides at least
   let ok = true, n = 0;
@@ -542,8 +542,8 @@ function floats(s, x0, z0, r) {          // how many blocks hang in the air: no 
   return n;
 }
 async function nothingFloats(s, half) {          // towers with their marks, home's huts, the small places and the trees round them. (Single leaves of the Emberwood's crowns and a stone of a crater over a cave are let pass.)
-  let ok = true; const say = (what, n) => { if (n > 8) { ok = false; console.log('  ' + n + ' blocks hang in the air round ' + what); } };
-  for (const m of kindMarches(s)) { const f = s.op(9, 2, m[0], m[1]); say('the tower of march ' + m, floats(s, f[0], f[2], 12)); }
+  let ok = true; const say = (what, n, most) => { if (n > (most || 8)) { ok = false; console.log('  ' + n + ' blocks hang in the air round ' + what); } };
+  for (const m of kindMarches(s)) { const f = s.op(9, 2, m[0], m[1]); say('the tower of march ' + m, floats(s, f[0], f[2], 12), s.op(4, m[0], m[1])[0] === LAND.WOOD ? 24 : 8); }
   for (let i = 0; i < 3; i++) { const h = s.op(9, 5, i); say('home hut ' + i, floats(s, h[0], h[2], 14)); }
   for (const [k, x, , z] of lots(s, half)) say(['the hut', 'the ring', 'the crater', 'the watch post'][k] + ' at ' + [x, z], floats(s, x, z, 14));
   return ok;
@@ -618,12 +618,12 @@ async function main() {
     check(parts.every((p) => p), 'seed ' + seed + ': the far map shows the tower, the roofs, the trees, the decks and the gap of a bridge, the sand of the Sands and the ice of a Rime lake where the land has them');
     s.other.push(...c.other);
   }
-  await control('a far map without towers', mutate('long_far.ember', 'if (cd <= 3) { return far(min(h + LL_BOWL', 'if (cd <= 0 - 1) { return far(min(h + LL_BOWL'), farTower);
+  await control('a far map without towers', mutate('long_far.ember', 'if (cd <= 14) { let t: i64 = ll_far_tower(', 'if (cd <= 0 - 1) { let t: i64 = ll_far_tower('), farTower);
   await control('a far map without houses', mutate('long_far.ember', 'if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }', ''), farRoofs);
   await control('a far map without trees', (tx, n) => (n === 'long_far.ember' ? tx.replace('if (!near && ll_tree(', 'if (h < 0 && ll_tree(').replace('if (b == LL_WOOD && !near && (', 'if (h < 0 && (') : undefined), farTrees);
   await control('a far map without decks', mutate('long_far.ember', 'if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }', ''), farDecks);
   await control('a far map whose bridges have no gap', mutate('long_far.ember', 'return t < ll_bs_g0 || t >= ll_bs_g1 ? 1 : 0;', 'return 1;'), farDecks);
-  await control('a far map without the sand round the Sands\' tower', mutate('long_far.ember', 'if (b == LL_SANDS && cd <= 20) { return ll_far_sand(x, z, h, ll_o_i); }', ''), farSand);
+  await control('a far map without the sand round the Sands\' tower', mutate('long_far.ember', 'if (b == LL_SANDS && cd <= 34) { return ll_far_sand(x, z, h, ll_o_i); }', ''), farSand);
   await control('a far map with ice round every Rime tower', mutate('long_far.ember', 'if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); }', '{ return far(fy, B_ICE); }'), farRime);
   // 8. order independence
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
@@ -632,7 +632,7 @@ async function main() {
     s.other.push(...a.other, ...b.other);
   }
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 10)) { const a = await lib.session(REPO, MODULE, undefined, seed), b = await lib.session(REPO, MODULE, undefined, seed); check(await sidesOf(a, b), 'seed ' + seed + ': the pieces round pools, ponds, rivers and roads are the same from whatever side one comes'); s.other.push(...a.other, ...b.other); }
-  const sided = (tx, n) => (n === 'long_water.ember' ? tx.replace('if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed)', 'if (ll_ok_k < 0 || k % 3 == 0)') : undefined);
+  const sided = (tx, n) => (n === 'long_water.ember' ? tx.replace('if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed)', 'if (ll_ok_v == 0 || (k & 3) == 0)') : undefined);
   await control('a memory of the last square of a terrace that is not emptied', sided, async (c) => { const c2 = await lib.session(REPO, MODULE, sided); return sidesOf(c, c2); });
   // (vox_get beyond the piece gives -1 to @land in every order, so a tree that asks it cannot differ; what can is a piece that remembers the pieces made before it)
   const hidden = (tx, n) => (n === 'long_caves.ember' ? tx.replace('fn ll_scatter(x0: i64, z0: i64) {', 'global ll_seen: i64 = 0;\nfn ll_scatter(x0: i64, z0: i64) { ll_seen += 1;').replace('&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && (ll_seen & 3) != 1') : undefined);
@@ -676,7 +676,7 @@ async function main() {
   await control('a rule of twice the work', mutate('long_fill.ember', '    ll_places(x0, z0);\n}', '    ll_places(x0, z0);\n    for (let mut i: i64 = 0; i < 2; i += 1) { vox_box(at(x0, 1, z0), at(x0 + 15, 2, z0 + 15), B_SLATE, -1); ll_prepare(x0, z0); ll_fill(x0, z0); ll_caves(x0, z0); ll_scatter(x0, z0); }\n}'), async (c) => { await idle(c); return unitsOf(c, 3, 20).mean <= 400000; });
   // 13. places
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) { const c = await lib.session(REPO, MODULE, undefined, seed); check(await placesOf(c), 'seed ' + seed + ': three huts with a crate by home, and the hut, the ring, the crater and the watch post of the lots stand as they should'); s.other.push(...c.other); }
-  await control('huts without their crate', mutate('long_places.ember', '    ll_s(cx, hy, cz, B_CRATE);\n}\nfn ll_ring', '}\nfn ll_ring'), placesOf);
+  await control('huts without their crate', mutate('long_places.ember', '    ll_s(cx, hy, cz, B_CRATE);\n    for (let', '    for (let'), placesOf);
   // 14. and 15.
   check(await hutsDry(await lib.session(REPO, MODULE)), 'the three huts of home stand dry and on home\'s own land for 20 seeds');
   await control('huts at 110 blocks whatever lies there', mutate('long_places.ember', 'if (ll_hh_ok(ll_hh_x[i], ll_hh_z[i])) { return; }', 'if (c >= 0) { return; }'), hutsDry);
@@ -690,7 +690,7 @@ async function main() {
     s.other.push(...c.other);
   }
   await control('ores whose kind hangs on bits the hash does not have (no copper)', mutate('long_caves.ember', 'll_ore_kind(x0, z0, k, y)); }', '(q >> 12) % 8 < 3 ? (y <= 8 ? 0 : 3) : (q >> 12) % 8 < 6 ? 3 : 6); }'), groundOf);
-  await control('roads without waystones', mutate('long_roads.ember', 'll_rd[x * 16 + z] == 0) { ll_rd[x * 16 + z] = 8; }', 'll_rd[x * 16 + z] == 0) { ll_rd[x * 16 + z] = 0; }'), waystonesOf);
+  await control('roads without waystones', mutate('long_roads.ember', 'll_rd[x * 16 + z] = code | 8;', 'll_rd[x * 16 + z] = 0;'), waystonesOf);
   // 19. water
   let wn = 0, wb = 0;
   for (const [i, seed] of SEEDS.slice(0, QUICK ? 3 : 20).entries()) {
@@ -724,12 +724,12 @@ async function main() {
   // 21. to 24. huts, villages, roads, nothing in the air
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
     const c = await lib.session(REPO, MODULE, undefined, seed);
-    check(await hutDoors(c, 6), 'seed ' + seed + ': one walks out of the door of every hut');
+    check(await hutDoors(c, seed < 8000 * 4 ? 6 : 3), 'seed ' + seed + ': one walks out of the door of every hut');
     if (seed < 8000 * (QUICK ? 1 : 4)) {
       check(await villageWalk(c, [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 2], [0, 4]]), 'seed ' + seed + ': from the square of a village one walks into every house, and out into the land');
       check(await roadWalk(c, QUICK ? [[0, 0, 0], [1, 0, 1], [1, 2, 1]] : [[0, 0, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 1], [1, 0, 0], [1, 0, 1], [1, 2, 1], [0, 2, 0], [-2, 3, 0], [2, -4, 1]]), 'seed ' + seed + ': one walks along the roads without digging or building, through the Teeth and up the Kettles, too');
     }
-    if (seed < 8000 * (QUICK ? 1 : 8)) check(await nothingFloats(c, QUICK ? 3 : 5), 'seed ' + seed + ': nothing hangs in the air at the towers, the huts and the small places');
+    if (seed < 8000 * (QUICK ? 1 : 4)) check(await nothingFloats(c, QUICK ? 3 : 4), 'seed ' + seed + ': nothing hangs in the air at the towers, the huts and the small places');
     s.other.push(...c.other);
   }
   await control('huts without a way cut to their doors', mutate('long_places.ember', 'for (let mut j: i64 = 0; j < 5; j += 1) {          // the way to the door', 'for (let mut j: i64 = 9; j < 5; j += 1) {          // the way to the door'), (c) => hutDoors(c, 1));

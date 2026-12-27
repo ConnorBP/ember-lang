@@ -1,11 +1,9 @@
-// THE LONG LAND: the watch towers (plan_LONG_LAND.md, 4.4; frozen with the rule). One is seen from 300 blocks, chosen, and walked to: so every tower has the same body, which no rock has (a foot that spreads, a dark
-// band, a head one block wider than the shaft, teeth round the bowl), and on it ONE mark of its land, tall enough for the far map's cells of 4 x 4 (ll_far_tower below shows the same marks at the same places):
-//   Meadows: a red banner on a pole. Emberwood: a red crown wider than the head (long_stands.ember). Fens: one corner of the head has fallen, the other leans out like a finger. Teeth: yellow streamers in the wind
-//   on two masts. Rime: a dark head, tall dark teeth with snow between them, icicles. Sands: buried to the rim, a black needle beside the bowl. Kettles: two white horns of salt. Cinderlands: slag round the bowl
-//   in four black claws. A Great Cairn of any land: a second wall round the shaft and four turrets far over the head, capped with the colour of the land.
-// The far map takes the highest block of a cell from the real land where that is made: so what gives a mark its colour is its highest block, and what stands 6 beside the fire is never in one cell with the head.
-// What other parts of the game stand on: the inside (5 x 5, a stair round the middle post, step j lies j high, eight steps a turn, home's steps 4 and 5 are gone), the door to -z (two high), LL_BOWL (the bowl is the
-// free cell on the post, 12 over the foot, nothing over it; the four cells beside it are free: the Teeth's wind asks them), the floor of the top at LL_BOWL - 1, the crate's cell (1, 0, -3) and its way free.
+// THE LONG LAND: the watch towers (plan_LONG_LAND.md, 4.4; frozen with the rule). Every tower has the same body, which no rock has (a foot that spreads, a dark band, a head wider than the shaft, teeth round the bowl)
+// and ONE mark of its land, tall enough for the far map's cells of 4 x 4: a red banner in the Meadows, a red crown in the Emberwood (long_stands.ember), a fallen corner and a leaning finger in the Fens, yellow
+// streamers in the Teeth, dark teeth, snow and icicles in the Rime, a black needle in the Sands, two horns of salt in the Kettles, four black claws round the Cinderlands' slag. A Great Cairn has a second wall and
+// four turrets capped with the colour of its land. The far map takes the highest block of a cell from the land where that is made: so a mark's highest block gives its colour, and its tip stands 6 beside the fire.
+// The game stands on: the inside (5 x 5, a stair round the middle post, step j lies j high, eight steps a turn, home's steps 4 and 5 are gone), the door to -z (two high), LL_BOWL (the free cell on the post, 12 over
+// the foot, nothing over it, the four cells beside it free: the Teeth's wind asks them), the floor of the top at LL_BOWL - 1, the crate's cell (1, 0, -3) and its way free.
 const LL_BOWL: i64 = 12;
 global ll_tx: i64 = 0; global ll_ty: i64 = 0; global ll_tz: i64 = 0;          // the tower's foot: everything below is counted from it
 fn ll_t(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) { ll_b(ll_tx + ax, ll_ty + ay, ll_tz + az, ll_tx + bx, min(ll_ty + by, 63), ll_tz + bz, id); }

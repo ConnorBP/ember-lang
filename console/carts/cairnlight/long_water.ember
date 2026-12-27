@@ -1,11 +1,7 @@
-// THE LONG LAND: water lies IN the land (frozen with the rule). No cell of water, and no ice of a lake, has a free cell beside or under it: what one sees of a water is its surface, never a blue wall.
-//   rivers and ponds fill every column up to y = 16, so only what is cut into the land can open them: a cave keeps a wall one block thick to them (ll_bank).
-//   the water in the caves is one level, y = 8, and their floors rise from there (ll_cave_at); the Cinderlands' caves begin a block higher.
-//   the pools of the Fens, the Rime and the Kettles' vents lie in flat land that goes on behind their shore (ll_t_e in long_land.ember).
-//   a pool on a Kettle's terrace has land of its own height on all four sides; what of the pool's place has not is its rim of salt crust.
-//   a drift or a small place that is cut into such a pool gets its wall back (ll_dry).
-// What lies outside the piece is known by the rule only, square by square of 4 x 4 (a neighbour may have put its ground between the corners of such a square or not: what is said here holds for both). Asked
-// is the pure land, not ll_ground (a tenth of its units), so the answer is on the safe side where a border, a fire or a village is near: no cave there, a rim there.
+// THE LONG LAND: water lies IN the land (frozen with the rule). No cell of water, and no ice of a lake, has a free cell beside or under it: one sees its surface, never a blue wall. Rivers and ponds fill every column up
+// to y = 16: a cave keeps a wall to them (ll_bank). The water in the caves has one level, y = 8 (ll_cave_at; the Cinderlands' caves begin over it). The pools round the towers lie in flat land (ll_t_e). A pool on a
+// Kettle's terrace has land of its own height on all four sides, the rest of its place is a rim of salt crust. Where a drift or a small place is cut into one, it gets its wall back (ll_dry).
+// What lies outside the piece is known by the rule only, square by square of 4 x 4, and it is not known whether the neighbour put its ground between the corners of a square: what is said here holds for both.
 fn ll_least4(b: i64, x: i64, z: i64) -> i64 { return b == LL_FEN ? min(min(ll_h_fen(x, z), ll_h_fen(x + 4, z)), min(ll_h_fen(x, z + 4), ll_h_fen(x + 4, z + 4))) : 99; }
 global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_q: i64 = 0; global ll_ow_v: i64 = 0;
 fn ll_low_square(x: i64, z: i64) -> i64 {
@@ -44,37 +40,27 @@ fn ll_out_flat(x: i64, z: i64, h: i64) -> bool {
     if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_q = q; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
     return ll_ok_v == h && (ll_ok_sure || ll_ground_near(x, z) == h) && (ll_e_n == 0 || !ll_on_road(x, z));
 }
-// would a cave in this column (i in ll_g), up to y1, open a river or a pond beside it?
-fn ll_bank_in(i: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[i - 16] & 255, ll_g[i + 16] & 255), min(ll_g[i - 1] & 255, ll_g[i + 1] & 255)); return g <= LL_SEA && g <= y1; }
-fn ll_bank_edge(x0: i64, z0: i64, xi: i64, zi: i64, y1: i64) -> bool {
-    for (let mut k: i64 = 0; k < 4; k += 1) {
-        let a: i64 = xi + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)); let c: i64 = zi + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0));
-        let g: i64 = ((a | c) & ~15) == 0 ? ll_g[a * 16 + c] & 255 : ll_out_low(x0 + a, z0 + c);
-        if (g <= LL_SEA && g <= y1) { return true; }
-    }
-    return false;
+// would a cave in this column, up to y1, open a river or a pond beside it?
+global ll_bk: i64 = 0;          // can that be at all in this piece: 0 no, 1 only from outside, 2 yes? Only the Fens have ponds of their own, a river runs along a border, and beside high ground there is none
+fn ll_bank_in(xi: i64, zi: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[max(xi - 1, 0) * 16 + zi] & 255, ll_g[min(xi + 1, 15) * 16 + zi] & 255), min(ll_g[xi * 16 + max(zi - 1, 0)] & 255, ll_g[xi * 16 + min(zi + 1, 15)] & 255)); return g <= LL_SEA && g <= y1; }
+fn ll_bank(x: i64, z: i64, xi: i64, zi: i64, y1: i64) -> bool {
+    let y: i64 = min(y1, LL_SEA);
+    if (xi == 0 && ll_out_low(x - 1, z) <= y) { return true; } if (xi == 15 && ll_out_low(x + 1, z) <= y) { return true; }
+    if (zi == 0 && ll_out_low(x, z - 1) <= y) { return true; } if (zi == 15 && ll_out_low(x, z + 1) <= y) { return true; }
+    return ll_bk == 2 && ll_bank_in(xi, zi, y1);
 }
-fn ll_bank(x0: i64, z0: i64, i: i64, y1: i64) -> bool {
-    if (ll_plain != 0 && ll_t_b[ll_q[0]] != LL_FEN) { return false; }          // (only the Fens have ponds of their own, a river runs along a border)
-    let xi: i64 = i >> 4; let zi: i64 = i & 15;
-    if (xi > 0 && xi < 15 && zi > 0 && zi < 15) { return ll_hmin <= LL_SEA && ll_bank_in(i, y1); }
-    return ll_hmin <= 30 && ll_bank_edge(x0, z0, xi, zi, y1);
-}
-// has the column land of its own height h on all four sides?
-fn ll_level_in(i: i64, h: i64) -> bool { return (((ll_g[i - 16] ^ h) | (ll_g[i + 16] ^ h) | (ll_g[i - 1] ^ h) | (ll_g[i + 1] ^ h)) & 255) == 0; }
-fn ll_level_edge(x0: i64, z0: i64, xi: i64, zi: i64, h: i64) -> bool {
-    for (let mut k: i64 = 0; k < 4; k += 1) {
-        let a: i64 = xi + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)); let c: i64 = zi + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0));
-        if (((a | c) & ~15) == 0) { if ((ll_g[a * 16 + c] & 255) != h) { return false; } } else if (!ll_out_flat(x0 + a, z0 + c, h)) { return false; }
-    }
+// has the column (i in ll_g) land of its own height h on all four sides?
+fn ll_level_in(xi: i64, zi: i64, h: i64) -> bool { return (((ll_g[max(xi - 1, 0) * 16 + zi] ^ h) | (ll_g[min(xi + 1, 15) * 16 + zi] ^ h) | (ll_g[xi * 16 + max(zi - 1, 0)] ^ h) | (ll_g[xi * 16 + min(zi + 1, 15)] ^ h)) & 255) == 0; }
+fn ll_level_out(x: i64, z: i64, xi: i64, zi: i64, h: i64) -> bool {
+    if (xi == 0 && !ll_out_flat(x - 1, z, h)) { return false; } if (xi == 15 && !ll_out_flat(x + 1, z, h)) { return false; }
+    if (zi == 0 && !ll_out_flat(x, z - 1, h)) { return false; } if (zi == 15 && !ll_out_flat(x, z + 1, h)) { return false; }
     return true;
 }
 fn ll_kpool(x: i64, z: i64) -> bool { return hills(33 + g_ll_seed * 977, 4, x & ~1, z & ~1) < 29000; }          // the places of the Kettles' pools, in squares of 2 x 2 (the far map too)
 global ll_kp: i64[64];
 fn ll_pool_col(x0: i64, z0: i64, i: i64, h: i64) {
     let xi: i64 = i >> 4; let zi: i64 = i & 15;
-    let level: bool = xi > 0 && xi < 15 && zi > 0 && zi < 15 ? ll_level_in(i, h) : ll_level_edge(x0, z0, xi, zi, h);
-    vox_set(x0 + xi, h - 1, z0 + zi, level ? B_WATER : B_CRUST);
+    vox_set(x0 + xi, h - 1, z0 + zi, ll_level_in(xi, zi, h) && ll_level_out(x0 + xi, z0 + zi, xi, zi, h) ? B_WATER : B_CRUST);
 }
 fn ll_kettle_pools(x0: i64, z0: i64) {
     for (let mut c: i64 = 0; c < 64; c += 1) { ll_kp[c] = ll_kpool(x0 + (c >> 3) * 2, z0 + (c & 7) * 2) ? 1 : 0; }

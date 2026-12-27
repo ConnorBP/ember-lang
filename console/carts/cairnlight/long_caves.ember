@@ -14,16 +14,17 @@ fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
     return true;
 }
 fn ll_ore(x: i64, y: i64, z: i64, r: i64) { vox_set(x, y, z, r < 3 ? B_STONE : (r < 6 ? B_TINSTONE : B_COPPERSTONE)); }
-fn ll_dig(x: i64, z: i64, h: i64, b: i64) {       // one column of a tunnel: from its floor up, under the ground
-    let y0: i64 = b == LL_CINDER ? max(ll_c_y, 9) : ll_c_y; let mut y1: i64 = ll_c_y + ll_c_hh - 1;
-    if (y0 >= h - 3) { return; }
-    if (y1 >= h - 2) { y1 = h - 3; }
-    if (y1 < y0) { return; }
-    vox_box(at(x, y0, z), at(x, y1, z), 0, -1);
+fn ll_floor(x: i64, z: i64, y0: i64, b: i64, q: i64) {          // what lies on the floor of a tunnel or in it
     if (b == LL_CINDER && y0 < 12) { vox_set(x, y0 - 1, z, B_SLAG); return; }
     if (y0 < 9) { vox_set(x, y0, z, B_WATER); return; }
-    let q: i64 = hash(g_ll_seed * 7919 + x, z + 5) >> 4;
     if (q % 24 < 3) { ll_ore(x, y0 - 1, z, q % 24); } else if (q % 8 == 3) { vox_set(x, y0, z, B_CELLARCAP); }
+}
+fn ll_dig(x: i64, z: i64, h: i64, b: i64) {       // one column of a tunnel: from its floor up, under the ground
+    let y0: i64 = b == LL_CINDER ? max(ll_c_y, 9) : ll_c_y; let y1: i64 = min(ll_c_y + ll_c_hh - 1, h - 3);
+    if (y0 >= h - 3 || y1 < y0) { return; }
+    vox_box(at(x, y0, z), at(x, y1, z), 0, -1);
+    let q: i64 = hash(g_ll_seed * 7919 + x, z + 5) >> 4;
+    if (y0 < 12 || (q & 7) < 4) { ll_floor(x, z, y0, b, q); }
 }
 global ll_cn: i64[25];
 fn ll_cave_block(x0: i64, z0: i64, bi: i64, bj: i64, s: i64) {
@@ -31,7 +32,7 @@ fn ll_cave_block(x0: i64, z0: i64, bi: i64, bj: i64, s: i64) {
         let v: i64 = ll_g[xi * 16 + zi]; let h: i64 = v & 255; let x: i64 = x0 + xi; let z: i64 = z0 + zi;
         if (((v >> 20) & 1) == 0 && h > LL_SEA + 1) {
             let n: i64 = abs(hills(s, 5, x, z) - 32768);
-            if (n <= 5200 && ll_cave_at(x, z, n) && (ll_c_y > LL_SEA || ll_c_y + ll_c_hh <= 10 || !ll_bank(x0, z0, xi * 16 + zi, min(ll_c_y + ll_c_hh - 1, h - 3)))) { ll_dig(x, z, h, (v >> 8) & 15); }
+            if (n <= 5200 && ll_cave_at(x, z, n) && (ll_c_y > LL_SEA || ll_c_y + ll_c_hh <= 10 || ll_bk == 0 || (ll_bk == 1 && xi > 0 && xi < 15 && zi > 0 && zi < 15) || !ll_bank(x, z, xi, zi, min(ll_c_y + ll_c_hh - 1, h - 3)))) { ll_dig(x, z, h, (v >> 8) & 15); }
         }
     } }
 }
@@ -71,6 +72,7 @@ fn ll_caves(x0: i64, z0: i64) {
     let cx: i64 = (x0 >> 5) << 5; let cz: i64 = (z0 >> 5) << 5; let s: i64 = 51 + g_ll_seed * 977;
     let a: i64 = hills(s, 5, cx, cz); let b: i64 = hills(s, 5, cx + 32, cz); let c: i64 = hills(s, 5, cx, cz + 32); let d: i64 = hills(s, 5, cx + 32, cz + 32);
     if (min(min(a, b), min(c, d)) > 32768 + 5200 || max(max(a, b), max(c, d)) < 32768 - 5200) { return; }          // no way crosses this piece
+    ll_bk = ll_hmin <= LL_SEA ? 2 : (ll_hmin <= 30 && (ll_plain == 0 || ll_t_b[ll_q[0]] == LL_FEN) ? 1 : 0);
     // the noise is bilinear between its lattice places, so inside a square of 4 x 4 columns it lies between the least and the greatest of the square's corners
     for (let mut k: i64 = 0; k < 25; k += 1) { ll_cn[k] = hills(s, 5, x0 + (k / 5) * 4, z0 + (k % 5) * 4); }
     for (let mut bi: i64 = 0; bi < 4; bi += 1) { for (let mut bj: i64 = 0; bj < 4; bj += 1) {
