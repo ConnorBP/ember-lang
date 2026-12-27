@@ -7,13 +7,17 @@
 //     instruction limit (the function at which it is passed).
 //   * An indirect call whose layout no function has: its number in the code does not depend on the order of emission. The control: a table that
 //     is not frozen gives numbers by order.
+//   * Functions the emitter refuses (IR made by hand: no text of a cart gets that far): the first one in slot order and its words, whatever
+//     thread met which refusal first; the code of the others is the same for every number of threads.
 //   * for_each_on itself: every index once, an exception comes back as false and nothing is left running; its `own` job runs on the calling thread.
 //   * A shader with a long expression, where a helper's stack is a fraction of the loading thread's (every helper on macOS; here the test starts
 //     itself again with a small stack limit, which is what a new thread gets, and raises the limit of its own stack): the shaders
 //     are written on the loading thread, whose stack the load is sized for.
 #include "call_layout.hpp"
+#include "console_jit.hpp"
 #include "ember_console.hpp"
 #include "load_workers.hpp"
+#include "thin_ir.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -262,6 +266,74 @@ int main(int argc, char** argv) {
         check(frozen.intern("x") != frozen.slot(0) && frozen.intern("x") != frozen.slot(1) && frozen.intern("x") != 0, "and no slot holds it");
         check(frozen.intern("a") == frozen.slot(0) && frozen.intern("b") == frozen.slot(1), "a layout that a function has keeps its number");
     }
+
+    // ---- refusals of the emitter ----
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    {
+        using namespace ember;
+        // kind 0: `return 7 * (k + 1)`. kind 1: returns a value nothing made (the emitter throws). kind 2: a block without an end (the check
+        // before the emitter refuses it).
+        auto make = [](int k, int kind) {
+            ThinFunction f;
+            f.name = "fn" + std::to_string(k);
+            f.slot = k;
+            f.ret_type = &type_i64();
+            f.frame.frame_size = 32;
+            f.frame.next_local_off = 8;
+            ThinBlock b;
+            b.id = 0;
+            if (kind == 0) {
+                for (int r = 0; r <= k % 5; ++r) {   // (of different lengths: the largest are emitted first)
+                    ThinInstr c;
+                    c.op = ThinOp::ConstInt; c.dst = 1; c.meta.frame_off = -16; c.meta.type = &type_i64(); c.meta.width = 8; c.imm.i = 7 * (k + 1);
+                    b.instrs.push_back(c);
+                }
+                b.term.kind = TermKind::Return; b.term.ret = 1;
+            } else if (kind == 1) {
+                b.term.kind = TermKind::Return; b.term.ret = 9;
+            }
+            f.blocks.push_back(b);
+            return f;
+        };
+        auto bytes_of = [](const std::vector<CompiledFn>& v, size_t upto) {
+            std::string all;
+            for (size_t k = 0; k < upto && k < v.size(); ++k) { all += v[k].name + ":"; all.append(reinterpret_cast<const char*>(v[k].bytes.data()), v[k].bytes.size()); }
+            return all;
+        };
+        for (int round = 0; round < 3; ++round) {
+            // round 0: nothing is refused. 1: the emitter refuses 11 and 29, the check refuses 17 and 33. 2: the check's refusal comes first.
+            std::vector<ThinFunction> fns;
+            for (int k = 0; k < 40; ++k) {
+                int kind = 0;
+                if (round == 1) kind = k == 11 || k == 29 ? 1 : k == 17 || k == 33 ? 2 : 0;
+                if (round == 2) kind = k == 9 || k == 30 ? 2 : k == 21 ? 1 : 0;
+                fns.push_back(make(k, kind));
+            }
+            InterpDispatch dispatch;
+            std::vector<size_t> slots;
+            for (size_t k = 0; k < fns.size(); ++k) { dispatch.push_back(&fns[k]); slots.push_back(k); }
+            const size_t want = round == 0 ? fns.size() : round == 1 ? 11 : 9;
+            for (int arch : {1, 2}) {
+                const CodeGenCtx ctx;
+                const std::string tag = " (round " + std::to_string(round) + ", arch " + std::to_string(arch) + ")";
+                std::vector<CompiledFn> one;
+                std::string why1;
+                const size_t at1 = ember::console::emit_functions(dispatch, slots, ctx, arch, 1, one, why1);
+                check(at1 == want, "one thread stops at the first function that is refused: " + std::to_string(at1) + " " + why1 + tag);
+                if (round == 0) check(why1.empty() && !one.empty() && !one[0].bytes.empty() && one[0].bytes != one[39].bytes, "the functions made by hand are emitted (control)" + tag);
+                else check(why1.find("fn" + std::to_string(want)) != std::string::npos, "the words name it: " + why1 + tag);
+                for (int t : kThreads)
+                    for (int rep = 0; rep < 6; ++rep) {
+                        std::vector<CompiledFn> many;
+                        std::string why;
+                        const size_t at = ember::console::emit_functions(dispatch, slots, ctx, arch, t, many, why);
+                        check(at == at1 && why == why1, "a refusal by the emitter on " + std::to_string(t) + " threads: " + std::to_string(at) + " " + why + tag);
+                        check(bytes_of(many, at1) == bytes_of(one, at1), "the code before it is the same on " + std::to_string(t) + " threads" + tag);
+                    }
+            }
+        }
+    }
+#endif
 
     std::printf("load_threads_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
