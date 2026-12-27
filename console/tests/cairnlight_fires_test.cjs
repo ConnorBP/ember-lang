@@ -182,6 +182,8 @@ async function main() {
   testWays(text);
   testSheets(text);
   testHud(text);
+  testTable(text);
+  testControls(text);
   if (process.env.PROBE) probe(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
@@ -731,6 +733,42 @@ function testHud(text) {
   shots.forEach((s, k) => { const cx = (k % 3) * 160, cy = Math.floor(k / 3) * 144; for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) sheet[(cy + y) * W + cx + x] = s.fb[y * 160 + x]; });
   if (SHEETS) { const f = path.join(SHEETS, 'fires_hud.png'); fs.writeFileSync(f, pngBig(sheet, W, H, g.s.palette(), 3)); console.log('  wrote ' + f); }
   check(shots.length === 5, 'five HUD pictures made');
+}
+function testTable(text) {
+  // the table of 25 marches is rebuilt only when the march changes, and then it is the new march's neighbours
+  const g = world(text);
+  const home = bowlOf(g, 0, 0), east = bowlOf(g, 1, 0), far = bowlOf(g, 4, 0);
+  foot(g, home); let d = tk(g, 3);
+  check(d.cmx === 0 && d.cmz === 0, 'the table is made for the home march');
+  const b0 = d.builds; d = tk(g, 40);
+  check(d.builds === b0, 'it is not rebuilt while the player stays in the march (' + b0 + ' builds)');
+  d = go(g, east);
+  check(d.cmx === 1 && d.builds === b0 + 1, 'one march east: the table is rebuilt once (cmx ' + d.cmx + ', builds ' + d.builds + ')');
+  d = go(g, far);
+  check(d.cmx === 4 && d.builds === b0 + 2, 'four marches east: rebuilt (cmx ' + d.cmx + ')');
+  d = go(g, home);
+  check(d.cmx === 0 && d.builds === b0 + 3, 'and back home again (cmx ' + d.cmx + ')');
+  // a fire lit in a far march is found at once from the table when the player comes back
+  foot(g, east); tk(g); addFire(g, 1, 0); d = tk(g, 3);
+  check(d.n >= 1, 'a fire of the east march is on the list');
+}
+// controls: each is a change of the cart on purpose; the named tests have to turn red with it, else they check nothing
+function runRed(name, text, from, to, tests) {
+  if (!text.includes(from)) { check(false, 'control ' + name + ': the place to change was not found'); return; }
+  const bad = text.replace(from, to);
+  const f0 = fails, c0 = checks, log = console.log; const lines = [];
+  console.log = (s) => { lines.push(String(s)); };
+  let threw = false;
+  try { for (const fn of tests) fn(bad); } catch (e) { threw = true; lines.push('threw ' + e.message); }
+  console.log = log;
+  const red = fails - f0;
+  fails = f0; checks = c0;
+  check(red > 0 || threw, 'control ' + name + ' turns the tests red (' + red + ' checks failed' + (threw ? ', and one threw' : '') + '; first: ' + (lines.find((l) => l.startsWith('FAIL') || l.startsWith('threw')) || '').slice(0, 90) + ')');
+}
+function testControls(text) {
+  runRed('"the four fires of a Great Cairn left out"', text, 'let n: i64 = 4 - fi_great_n(mx, mz);', 'let n: i64 = 0;', [testGreat]);
+  runRed('"the table not renewed at a new march"', text, 'if (cx != fi_cmx || cz != fi_cmz) { fi_fill(cx, cz); }', 'if (fi_builds == 0) { fi_fill(cx, cz); }', [testTable]);
+  runRed('"the 4,097th fire accepted"', text, 'const FI_MAX: i64 = 4096;', 'const FI_MAX: i64 = 4200;', [testSave, testCost]);
 }
 function probe(text) {
   const g = world(text, 7);
