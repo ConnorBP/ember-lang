@@ -83,7 +83,7 @@ async function earth(b, n, o) {     // digs n blocks of soft ground round where 
       if (await b.dig(x, y, z)) { await b.idle(45); done = true; break; }
     }
     const s = await b.state(); got = s.blocks;
-    if (!done) { const c2 = await b.cell(); const r = await b.go((x, y, z) => Math.abs(x - c2.x) + Math.abs(z - c2.z) >= 4, c2.x + (ring % 2 ? 5 : -5), c2.z - 5); if (r !== 'ok') return false; }
+    if (!done) { const c2 = await b.cell(); const far = 4 + (ring >> 2), r = await b.go((x, y, z) => Math.abs(x - c2.x) + Math.abs(z - c2.z) >= far, c2.x + (ring % 2 ? 5 : -5) * (1 + (ring >> 2)), c2.z - 5 - ring); if (r !== 'ok') return false; }          // (farther each time: a tower's stone foot and a road hold no earth)
   }
   return got >= want;
 }
@@ -449,6 +449,19 @@ async function padsSection() {
   check(w[3] === 0 && w[4] === 1, 'water up to the chest puts it out (pot ' + w[3] + ')');
   w = await wade(mutate(CART, 'fn fi_pot_wet() -> bool { return g_wet >= 2 || ', 'fn fi_pot_wet() -> bool { return g_wet != 0 || '));
   control(w[0] === 0, 'wet feet put the ember out');
+  // a causeway one block wide: the only place for the pot is the block behind, and the body reaches over into it. One steps back from the pot, it is set down, nobody stands inside it
+  const narrow = async (src) => {
+    const q = new Bot(M, new Host(), K); await q.boot(src); await q.toTitle(); await q.press(BTN.A, 20); const at = await q.cell(), x = at.x + 3, y = at.y + 4, z = at.z;
+    await q.cmd(16, x, y - 1, z, K.B_BRICKS); await q.cmd(16, x, y - 1, z - 1, K.B_BRICKS); await q.cmd(13); await q.cmd(120, x, y, z, 0, 0); await q.idle(10);
+    for (let i = 0; i < 40 && (b2z(q) > 50 || (q.st.pz >> 8) !== z); i++) { if ((q.st.pz >> 8) !== z) break; await q.raw(0, 0, 40, 0, 0); }
+    const near = b2z(q), cellz = q.st.pz >> 8; await q.idle(8); await q.press(BTN.L2, 10); const t = await q.state();
+    return { near, cellz: cellz - z, ps: t.ps, pot: [t.potx - x, t.poty - y, t.potz - z], viol: t.viol, after: t.pz & 255, m: t.mt > 0 ? t.m : 0 };
+  };
+  const b2z = (q) => q.st.pz & 255;
+  let n = await narrow(CART);
+  check(n.cellz === 0 && n.near < 77 && n.ps === 2 && n.pot[0] === 0 && n.pot[2] === -1 && n.viol === 0 && n.after >= 77, 'on a causeway one block wide the pot goes onto the block behind and one steps clear of it (' + JSON.stringify(n) + ')');
+  n = await narrow(mutate(CART, 'fi_step_clear(x + sdx(s), z + sdz(s)); return fi_pot_set', 'return fi_pot_set'));
+  control(n.viol > 0, 'the pot set into the cell the body reaches into (' + JSON.stringify(n) + ')');
 }
 
 // ---- the picture: nothing about digging or placing while both hands hold the pot; the strip and the goal's lines keep their rows ----

@@ -219,6 +219,13 @@ fn fi_pot_set(x: i64, y: i64, z: i64) -> bool {      // USE on the ground: the p
     vox_set(x, y, z, B_POT); fi_ps = FP_DOWN; g_pot = 0; fi_gdirty = 1; g_ll_full = 0; sfx_place(); save_soon();
     return true;
 }
+// A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
+// (never more than a third of a block, so it works on a causeway one block wide, too)
+fn fi_step_clear(cx: i64, cz: i64) {
+    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
+    if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
+    if (cz > z) { g_pz = min(g_pz, cz * 256 - HW - 1); } else if (cz < z) { g_pz = max(g_pz, cz * 256 + 256 + HW); }
+}
 // USE with the pot in the hands and nothing to use: it is set down on the ground you point at, else on the nearest free place beside you: ahead first, never where nothing holds it
 fn fi_pot_near() -> bool {
     if (g_wet != 0) { return false; }
@@ -227,7 +234,7 @@ fn fi_pot_near() -> bool {
         let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
         for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
             let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
-            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0) && !cell_hits_body(x + sdx(s), y + d, z + sdz(s))) { return fi_pot_set(x + sdx(s), y + d, z + sdz(s)); }      // (a pot is as solid as a block: never into a cell your body reaches into)
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) { fi_step_clear(x + sdx(s), z + sdz(s)); return fi_pot_set(x + sdx(s), y + d, z + sdz(s)); }
         }
     }
     return false;
