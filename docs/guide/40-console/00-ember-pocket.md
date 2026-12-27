@@ -514,7 +514,16 @@ A block can stand in its cell as one or two boxes: a half block, stairs, a thin 
 | 16 to 19 | the same boxes that let the sun pass (an open door, a ladder) | as the panel | stops it on side q | none |
 | 20 | post | 5 0 5 to 11 16 11 | | none |
 
-A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, so the side one looks at is `((yaw + 512) / 1,024) & 3` with the yaw of `vox_look`, and a quarter turn to the right is one more. The other numbers are cubes, and a liquid with a shape is a cube. A block with a shape gives no light of its own (the emit bits are ignored, as for a cross).
+A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, so the side one looks at is `((yaw + 512) / 1,024) & 3` with the yaw of `vox_look`, and a quarter turn to the right is one more. Some of the numbers that are cubes carry a look instead of a shape (the block stays a whole cube for the picture, the light, `vox_pick` and the walk):
+
+| Number | Look |
+|---|---|
+| 32 | only the texels of the glowing colours (AMBER, EMBER, FLAME) are at full strength; the rest of the picture is lit like any block (veins in stone, lit windows, slag under a crust) |
+| 33 | clear glass (kept for the glass's own look) |
+| 36 to 39 | the picture on the top face slides toward side 0 to 3, one texel in 12 ticks, wrapping round the block |
+| 40 to 43 | the same, and the glowing texels as for 32 |
+
+Every other number is a cube, and a liquid with a shape is a cube. A block with a shape gives no light of its own (the emit bits are ignored, as for a cross).
 
 ![a house in Cairnlight: steps up to an open door, the door from close by, a ladder on a wall, and a stair with the mark round its two boxes](img/block_shapes.png)
 
@@ -602,7 +611,7 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_endless(seed: i64) -> i64` | an endless world instead of `vox_new`: see below. Call it in `@entry` or later, never in `@on_reload` (the world would be erased) Returns 1, or 0 when refused |
 | `vox_ready() -> i64` | in an endless world: how many blocks around the camera have their cells made (up to about 128), 0 while light is owed and in a world from `vox_new`; the light of the last 14 of them can still gain from a piece to come |
 | `vox_face() -> i64` | the face the last `vox_pick` found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z, as in `vox_pick` of a world from `vox_new` (the one way to read it in an endless world, where `vox_pick` returns a wide place) |
-| `far(h: i64, block: i64) -> i64` | what an `@far` function returns for a cell: `h` is 1 plus the y of its highest block (0 for none, up to 127), `block` its id (1..255). It only packs the two numbers (`h \| block << 8`); see Endless worlds, the far map |
+| `far(h: i64, block: i64) -> i64` | what an `@far` function returns for a cell: `h` is 1 plus the y of its highest block (0 for none, up to 127), `block` its id (1..255). It only packs the two numbers (`h \| block << 8`; a lamp that stands in the cell is told by adding `light << 16`, light 1 to 15, which the far map keeps in its fourth byte); see Endless worlds, the far map |
 | `vox_saved() -> i64` | in an endless world: 0 when everything the player changed is safely stored, else the sum of: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory), 4 a stored region is damaged (the land there is made new and the region is never overwritten), 8 some changes could not be kept, 16 the cart's world files have reached their total (new regions are not stored). See Remembering what the player built |
 | `vox_world(id: i64) -> i64` | the number the next `vox_endless` world is stored under (without it: the seed). Call it before `vox_endless` |
 | `vox_world_erase(id: i64) -> i64` | forgets everything stored for world `id`; the world in play starts again from the land rule |
