@@ -3998,3 +3998,11 @@ The open points are in `TODO.md`, "Wave Four, First Part". Real stairs, slabs, d
 - **Light:** a big `vox_box` or `vox_ball` takes the old light out and lets the new in with one queue for all its cells; a relight from nothing is left for changes of more than 32,768 cells.
 
 In endless worlds the chip still shows shapes as cubes. The next work on block worlds is the endless Cairnlight (`docs/planning/plan_LONG_LAND.md` comes with it). Open points: `TODO.md`, "Cairnlight: Stairs, Half Blocks, Doors and Ladders".
+
+## Games Start Faster (2026-12-27, `review/faster-start`)
+
+- **Where the time went** (handheld, a cart of 612 KB with 925 functions, 2.74 s): lowering 0.76, back end 0.68, sema 0.53, the shader pre-pass 0.34, parser 0.19, lexer 0.13, GLSL and globals 0.10.
+- **What was done:** lowering, code generation and GLSL run on up to three threads (one core stays free) and write one executable mapping, which is never writable and executable at once; walks that every function repeated over the whole program are gone; a token takes 56 bytes instead of 72, a binary operator 64 instead of 272, an instruction 168 instead of 240; the text is hashed once; the allocator grows in larger steps. Now 1.09 s.
+- **Dropped:** starting on the interpreter or at level 0 and swapping later (0.1 to 0.23 s more, but it touches the crash guard and the hot swap), compiling on first call (the same), a fourth thread (6 to 9 %).
+
+Open points: `TODO.md`, "Games Start Faster".

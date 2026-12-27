@@ -250,9 +250,16 @@ uintptr_t script_stack_floor(size_t frame_slack) {
     return floor;   // sp may already be below it: the next DepthCheck then traps StackOverflow, cleanly
 }
 
-bool stack_exhausted() {
+#if defined(__GNUC__) || defined(__clang__)
+__thread StackFineRange t_stack_fine;   // zero: nothing is known yet
+#endif
+
+bool stack_exhausted_slow() {
     const StackBounds& b = stack_bounds();
     if (!b.known) return false;
+#if defined(__GNUC__) || defined(__clang__)
+    if (t_stack_fine.size == 0 && b.high - b.low > b.reserve) t_stack_fine = {b.low + b.reserve, b.high - b.low - b.reserve};
+#endif
     uintptr_t sp = current_sp();
     if (sp <= b.low || sp > b.high) return false;
     return static_cast<size_t>(sp - b.low) < b.reserve;
@@ -262,17 +269,7 @@ void check_stack(const char* context) {
     if (stack_exhausted()) throw DepthLimitExceeded(context);
 }
 
-DepthGuard::DepthGuard(int& counter, int max_depth, const char* context)
-    : counter_(counter) {
-    int v = ++counter_;
-    if (v > platform_depth_cap(max_depth) || stack_exhausted()) {
-        // Decrement first so a catch+retry sees a balanced counter.
-        --counter_;
-        throw DepthLimitExceeded(context);
-    }
-}
-
-DepthGuard::~DepthGuard() { --counter_; }
+void throw_depth(const char* context) { throw DepthLimitExceeded(context); }
 
 // ---- Wall-clock deadline (harness loops) --------------------------------
 

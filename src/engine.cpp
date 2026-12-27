@@ -217,6 +217,63 @@ bool finalize(CompiledFn& fn) {
     return fn.exec != nullptr;
 }
 
+void* finalize_image(std::vector<CompiledFn>& fns, size_t* refused) {
+    size_t none = 0;
+    size_t& bad = refused ? *refused : none;
+    bad = fns.size();
+    constexpr size_t kAlign = 64, kPageStart = 4096;
+    std::vector<size_t> at(fns.size());
+    size_t total = 0;
+    for (size_t i = 0; i < fns.size(); ++i) {
+        const CompiledFn& fn = fns[i];
+        if (fn.bytes.empty() || !native_fixups_bound(fn)) { bad = i; return nullptr; }   // as finalize(): never a call to address 0
+        const size_t n = fn.bytes.size() + fn.rodata.size();
+        if (n > SIZE_MAX / 2 - kAlign - kPageStart - total) return nullptr;
+        if (fn.page_start) total = (total + (kPageStart - 1)) & ~(kPageStart - 1);   // (the mapping itself starts on a page)
+        at[i] = total;
+        total = (total + n + (kAlign - 1)) & ~(kAlign - 1);
+    }
+    if (total == 0) return nullptr;
+    ScopedExecPage page(alloc_executable_image(total), total);   // writable until it is sealed; freed on every early way out
+    if (!page) return nullptr;
+    uint8_t* const base = static_cast<uint8_t*>(page.get());
+    for (size_t i = 0; i < fns.size(); ++i) {
+        const CompiledFn& fn = fns[i];
+        uint8_t* const p = base + at[i];
+        const size_t code = fn.bytes.size(), n = code + fn.rodata.size();
+        std::memcpy(p, fn.bytes.data(), code);
+        if (!fn.rodata.empty()) {
+            std::memcpy(p + code, fn.rodata.data(), fn.rodata.size());
+            for (const AbsFixup& af : fn.abs_fixups)
+                if (af.kind == AbsFixup::FunctionRodataBase && uint64_t(af.code_offset) + 8 <= n) {
+                    const uint64_t v = reinterpret_cast<uintptr_t>(p + code + af.addend);
+                    for (int k = 0; k < 8; ++k) p[af.code_offset + size_t(k)] = uint8_t(v >> (8 * k));
+                }
+        }
+#if defined(__x86_64__) || defined(_M_X64)
+        const size_t end = i + 1 < fns.size() ? at[i + 1] : total;
+        std::memset(p + n, 0xCC, end - at[i] - n);   // int3; on AArch64 the zeros of a fresh mapping are `udf #0`
+#endif
+    }
+    if (!page.seal()) return nullptr;
+    for (size_t i = 0; i < fns.size(); ++i) fns[i].entry = base + at[i];
+    try {
+        for (const CompiledFn& fn : fns)
+            if (fn.debug_locs) debug_locs_register(fn.entry, fn.bytes.size(), fn.debug_locs);
+    } catch (...) {   // no memory for the registry: no table may stay for code that is about to be unmapped
+        for (CompiledFn& fn : fns) { debug_locs_unregister(fn.entry); fn.entry = nullptr; }
+        throw;
+    }
+    return page.release();
+}
+
+void free_image(void* image, const std::vector<CompiledFn>& fns) {
+    if (!image) return;
+    for (const CompiledFn& fn : fns)
+        if (fn.entry && fn.debug_locs) debug_locs_unregister(fn.entry);
+    free_executable(image);
+}
+
 int64_t call_i64_i64_i64(void* entry, int64_t a, int64_t b) {
     using F = int64_t(*)(int64_t, int64_t);
     return reinterpret_cast<F>(entry)(a, b);

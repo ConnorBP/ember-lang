@@ -99,6 +99,37 @@ struct Type {
     std::string to_string() const;
 };
 
+// (inline: the lowering and the emitters ask these for every instruction)
+inline bool Type::is_int() const {
+    switch (prim) {
+    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
+    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
+        return struct_name.empty() && !is_slice && !is_lambda && array_len==0;
+    default: return false;
+    }
+}
+inline bool Type::is_checked_signed() const {
+    switch (prim) {
+    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
+        return struct_name.empty() && !is_slice && !is_lambda && array_len==0 &&
+               !is_fn_handle && !is_gc_ref;   // a typed enum with a signed backing is checked too (D2)
+    default: return false;
+    }
+}
+inline bool Type::is_uint() const {
+    switch (prim) {
+    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
+        return struct_name.empty() && !is_slice && !is_gc_ref && array_len==0;
+    default: return false;
+    }
+}
+inline bool Type::is_float() const {
+    return (prim==Prim::F32 || prim==Prim::F64) && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
+}
+inline bool Type::is_bool() const {
+    return prim==Prim::Bool && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
+}
+
 // common: shared primitive type singletons
 const Type& type_void();
 const Type& type_bool();
@@ -209,13 +240,12 @@ struct BinExpr final  : Expr { enum class Op {
     // BinExpr to a registered overload (vec3_add, etc.), codegen emits a native
     // call instead of inline arithmetic.
     bool is_overload = false;
-    void* overload_fn = nullptr;
     // Sema preserves the exact symbolic overload binding selected from the
-    // OpOverloadTable. Codegen must not reverse-map overload_fn: aliases can
+    // OpOverloadTable. Codegen must not reverse-map fn: aliases can
     // share an address, and overload-only symbols need not exist in natives.
-    std::string overload_name;
-    Type overload_ret;
-    std::vector<Type> overload_params;
+    // On its own, not in the node: hardly a program has one, and every other node of this kind (the most frequent) would carry 200 bytes for it.
+    struct Overload { void* fn = nullptr; std::string name; Type ret; std::vector<Type> params; };
+    std::unique_ptr<Overload> overload;   // set exactly when is_overload is
     EMBER_AST_ITERATIVE_TEARDOWN(BinExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
 };

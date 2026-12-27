@@ -74,6 +74,9 @@ struct CompiledFn {
     // An embedder that runs JIT code on the thread stack multiplies the module's
     // largest value by the call depth limit (console/core/console_runtime.cpp).
     uint32_t stack_bytes = 0;
+    // The code must start on a 4 KiB boundary: it holds an address made of its page and an offset in the page (the ARM64 ADRP + ADD
+    // of a catch entry). finalize() maps every function at the start of pages; finalize_image() puts such a function on a boundary.
+    bool page_start = false;
 };
 
 // v0.1: build the compiled form of `fn add(a: i64, b: i64) -> i64 { return a + b; }`
@@ -119,6 +122,13 @@ CompiledFn compile_native_passthrough_2arg(void* native_fn);
 // Allocate exec memory for a CompiledFn's bytes and set its entry pointer.
 // Returns false on alloc failure.
 bool finalize(CompiledFn& fn);
+// finalize() for all functions of a module at once: one executable mapping holds them one behind the other (each at a multiple of 64 bytes, the
+// space between filled with trap instructions), so a module of 900 functions costs one mmap and one mprotect and its code lies on neighbouring
+// pages. Sets every `entry` (`exec` stays null: the mapping belongs to the returned address, not to a function) and registers the trap-location
+// tables. nullptr: nothing is mapped, and *refused is the index of the function that has an unbound native, or fns.size() when there is no memory.
+void* finalize_image(std::vector<CompiledFn>& fns, size_t* refused);
+// Unregisters the trap-location tables and unmaps what finalize_image returned.
+void free_image(void* image, const std::vector<CompiledFn>& fns);
 // True when every native fixup of `fn` holds a non-zero target (finalize() refuses a function for which this is false:
 // a call through such a cell would jump to address 0). A host that only serializes the bytes (ember_bundle: the stub
 // binds the natives by name at load) may keep an unbound function without mapping it.

@@ -24,6 +24,8 @@ namespace ember {
 // allocating a buffer that can never be executable).
 void* alloc_executable(const std::vector<uint8_t>& /*code*/) { return nullptr; }
 void* alloc_executable_rw(const std::vector<uint8_t>& /*code*/) { return nullptr; }
+void* alloc_executable_rw(size_t /*size*/) { return nullptr; }
+void* alloc_executable_image(size_t /*size*/) { return nullptr; }
 bool seal_executable(void* /*ptr*/, size_t /*size*/) { return false; }
 void free_executable(void* /*ptr*/) { /* no-op (never allocated) */ }
 
@@ -61,23 +63,25 @@ inline size_t round_up_to_page(size_t n) {
 }
 } // namespace
 
+// The RSS failsafe reads /proc each time it runs; code pages grow memory by their size, so the check is made once per megabyte of
+// code mapped (and on the first allocation), not once per function (a cart of 500 functions did 500 reads at load).
+static void check_memory_for_code(size_t code_size) {
+    static std::atomic<size_t> unchecked{SIZE_MAX / 2};
+    const size_t mapped = (code_size + 4095) & ~size_t(4095);   // every mapping is whole pages at least
+    const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
+    if (u >= (size_t(1) << 20)) {
+        unchecked.store(0, std::memory_order_relaxed);
+        EMBER_LT(MemCheck);
+        safety::check_memory_limit();
+    }
+}
+
 void* alloc_executable(const std::vector<uint8_t>& code) {
     // SAFETY FAILSAFE: check process RSS before allocating another executable
     // page. Repeated compilation (hot reload, benchmarks, pass tests) can
     // accumulate executable + retained-byte memory; this stops unbounded JIT
     // memory growth before it exhausts host RAM.
-    {
-        // The RSS failsafe reads /proc each time it runs; code pages grow memory by their size, so the check is made once per megabyte of
-        // code mapped (and on the first allocation), not once per function (a cart of 500 functions did 500 reads at load).
-        static std::atomic<size_t> unchecked{SIZE_MAX / 2};
-        const size_t mapped = (code.size() + 4095) & ~size_t(4095);   // every function maps whole pages at least
-        const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
-        if (u >= (size_t(1) << 20)) {
-            unchecked.store(0, std::memory_order_relaxed);
-            EMBER_LT(MemCheck);
-            safety::check_memory_limit();
-        }
-    }
+    check_memory_for_code(code.size());
     void* mem;
     { EMBER_LT(AllocRw); mem = alloc_executable_rw(code); }
     if (!mem) return nullptr;
@@ -104,9 +108,15 @@ void* alloc_executable(const std::vector<uint8_t>& code) {
 // the icache. The post-seal patch path must wrap its writes in protect_rw
 // (re-enable writes) then re-seal.
 void* alloc_executable_rw(const std::vector<uint8_t>& code) {
-    void* mem = ember::platform::alloc_rw(code.size());
+    void* mem = alloc_executable_rw(code.size());
+    if (mem) std::memcpy(mem, code.data(), code.size());
+    return mem;
+}
+
+void* alloc_executable_rw(size_t size) {
+    void* mem = ember::platform::alloc_rw(size);
     if (!mem) return nullptr;
-    const size_t rounded = round_up_to_page(code.size());
+    const size_t rounded = round_up_to_page(size);
     // Track the mapping BEFORE handing it out. The map insertion can throw
     // (bad_alloc / rehash); never let that leak a mapped RW page — or, on
     // Apple Silicon, leave this thread MAP_JIT write-enabled (alloc_rw flipped
@@ -115,12 +125,17 @@ void* alloc_executable_rw(const std::vector<uint8_t>& code) {
         std::lock_guard<std::mutex> lk(page_sizes_mutex());
         page_sizes()[mem] = rounded;
     } catch (...) {
-        (void)ember::platform::protect_rx(mem, code.size());
+        (void)ember::platform::protect_rx(mem, size);
         ember::platform::free_page(mem, rounded);
         return nullptr;
     }
-    std::memcpy(mem, code.data(), code.size());
     return mem;
+}
+
+void* alloc_executable_image(size_t size) {
+    check_memory_for_code(size);
+    EMBER_LT(AllocRw);
+    return alloc_executable_rw(size);
 }
 
 // W^X seal: RW -> RX. After this the page is executable and NOT writable.

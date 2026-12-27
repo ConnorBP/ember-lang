@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <sstream>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -155,9 +156,21 @@ static std::string own_stamp() {
 #endif
 }
 
-std::string jit_key(const std::string& id, const std::string& src) {
-    return ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size()) + " " + id;
+std::string cart_text_sha256(const std::string& src) {
+    // The same text is asked for several times during one start (is the cart locked, on which level, what to write into the record, the
+    // leaderboard, the shader pace): the last text and its hash are remembered. The whole text is compared, so a changed one never gets the
+    // hash of another; that is a hundred times cheaper than the hash (20 ms for a game of 600 KB on a handheld).
+    static std::mutex mu;
+    static std::string last, hex;
+    std::lock_guard<std::mutex> lk(mu);
+    if (hex.empty() || last != src) {
+        hex = ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size());
+        last = src;
+    }
+    return hex;
 }
+
+std::string jit_key(const std::string& id, const std::string& src) { return cart_text_sha256(src) + " " + id; }
 
 std::string file_identity(const std::string& path) {
     // sha256 of the file's bytes: it survives a copy (the packaged launcher copies the binary to a fresh RAM directory on

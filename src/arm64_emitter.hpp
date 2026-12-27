@@ -141,10 +141,8 @@ public:
     // --- low-level emission ---
     // Every AArch64 instruction is exactly 4 bytes, little-endian.
     void insn(uint32_t enc) {
-        code.push_back(uint8_t(enc));
-        code.push_back(uint8_t(enc >> 8));
-        code.push_back(uint8_t(enc >> 16));
-        code.push_back(uint8_t(enc >> 24));
+        const uint8_t b[4] = {uint8_t(enc), uint8_t(enc >> 8), uint8_t(enc >> 16), uint8_t(enc >> 24)};
+        code.insert(code.end(), b, b + 4);   // one check for room, not four
     }
     void bytes(std::initializer_list<uint8_t> bs) { for (auto b : bs) code.push_back(b); }
     void imm64(int64_t v) { uint64_t u = uint64_t(v); for (int i = 0; i < 8; ++i) code.push_back(uint8_t(u >> (8*i))); }
@@ -534,7 +532,11 @@ public:
         // ADD Xd, Xd, #imm12  (placeholder :lo12:; patched at resolve)
         insn(0x91000000u | (r(d)<<5) | r(d));
         pending_.push_back({off, l.id, uint8_t(FixKind::AdrpAddLabel)});
+        needs_page_start_ = true;
     }
+    // True when the code holds an address made of its 4 KiB page and an offset in it (adrp_add_label): the offsets are those of
+    // the code buffer, so the code is right only where its first byte lies on a 4 KiB boundary (CompiledFn::page_start).
+    bool needs_page_start() const { return needs_page_start_; }
 
     // =====================================================================
     // 64-bit immediate + relocatable pointer loads
@@ -759,6 +761,7 @@ private:
     uint32_t next_label = 0;
     std::unordered_map<uint32_t, uint32_t> bound;
     std::vector<Fixup> pending_;
+    bool needs_page_start_ = false;
     std::vector<LiteralFixup> literal_fixups_;
     std::vector<NativeLiteral> native_literal_;
     std::vector<AbsFixup> abs_fixups_;

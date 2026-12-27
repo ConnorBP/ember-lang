@@ -15,6 +15,7 @@
 #include "console_shader.hpp"
 #include "console_catalog.hpp"
 #include "console_land.hpp"
+#include "load_workers.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
 #endif
@@ -44,7 +45,11 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
+#include <cstdlib>
+#include <stdexcept>
+#include <utility>
 #include <set>
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -69,6 +74,7 @@ enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
 
 struct Module {
     std::vector<ThinFunction> thfs;
+    std::vector<ThinCallFacts> call_facts;   // of thfs, one each
     InterpDispatch dispatch;
     std::unordered_map<std::string, int> slots;
     GlobalsBlock gb;
@@ -228,15 +234,42 @@ bool g_codegen_spec_set = false;
 // limit gets the interpreter for that call (run_slot).
 [[maybe_unused]] int apply_nodepth(const Module& m, CodeGenCtx& cg) {
     if (!cg.audio.nodepth || !cg.emit_depth_checks) return 0;
-    std::vector<const ThinFunction*> fns;
-    for (const ThinFunction& f : m.thfs) fns.push_back(&f);
-    const int worst = thin_call_graph_depth(fns);
+    std::vector<int32_t> slots;
+    slots.reserve(m.thfs.size());
+    for (const ThinFunction& f : m.thfs) slots.push_back(f.slot);
+    const int worst = thin_call_graph_depth(slots, m.call_facts);
     if (worst < 0 || worst + 3 > 1024) return 0;   // the console never sets a limit above 1024
     cg.emit_depth_checks = false;
     return worst + 3;
 }
 
 static bool g_layout_check = true;   // debug::set_jit_layout_check
+
+// How many threads the per-function work of a load may use, the loading thread among them (load_workers.hpp): the number a test set
+// (debug::set_load_threads), else EMBER_LOAD_THREADS, else all the cores but one, 3 at most: a handheld has four, and the window, the sound or
+// the menu needs one while a game loads. What a load gives does not depend on it.
+int g_load_threads = 0;   // 0: not set
+#if defined(EMBER_LOAD_HAS_THREADS)
+// EMBER_LOAD_THREADS is read when the program starts, not at the first load: a host may load its first cart on a thread of its own while
+// its main thread brings up libraries that change the environment, and the environment must not be read beside a change. 0: not given.
+const int g_env_load_threads = [] {
+    if (const char* e = std::getenv("EMBER_LOAD_THREADS")) {
+        const int v = std::atoi(e);
+        if (v >= 1) return std::min(v, kMaxLoadThreads);
+    }
+    return 0;
+}();
+#endif
+int load_threads() {
+    if (g_load_threads > 0) return g_load_threads;
+#if defined(EMBER_LOAD_HAS_THREADS)
+    if (g_env_load_threads > 0) return g_env_load_threads;
+    static const int n = std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 3);
+    return n;
+#else
+    return 1;
+#endif
+}
 
 // Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
 // Never throws and never leaves a half-emitted module: any refusal frees what was emitted.
@@ -250,7 +283,7 @@ void select_jit_backend(Module& m) {
     LtMark lt;
     const int min_depth = apply_nodepth(m, cg);
     lt.to(LtPhase::Nodepth);
-    std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why);
+    std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why, load_threads());
     if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
         m.jit_level = level;
@@ -269,6 +302,55 @@ void select_jit_backend(Module& m) {
 #endif
     (void)m;
 #endif
+}
+
+// The shaders of the cart written as GLSL: one piece of work that may run beside the lowering of the functions.
+struct ShaderJob {
+    const ShadePrep* prep = nullptr;   // null: the cart has no shader
+    std::vector<ShaderDiag> errs, warns;
+    bool ok = false, done = false;
+    void run(Module& m) {
+        errs.clear(); warns.clear();
+        m.shaders = ShaderSet{};
+        ok = shader_build(m.prog, m.slots, m.gb, m.layouts, *prep, m.shaders, errs, warns);
+        done = true;
+    }
+};
+
+// Every function of the checked program lowered on `threads` threads (and `shaders` run beside them, on the calling thread), one result per function in the program's
+// order. Empty: lower them one after the other on this thread instead (one thread, a tiny program, an exception, a shader that was refused, or a
+// cart over kMaxCartInstrs, whose message names the function at which the limit was passed).
+struct Lowered { ThinFunction fn; ThinCallFacts facts; };
+std::vector<Lowered> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
+    const std::vector<FuncDecl>& funcs = m.prog.funcs;
+    const size_t n = funcs.size();
+    std::vector<Lowered> out;
+    if (threads < 2 || n < 8) return out;
+    // The longest functions first, so that no thread starts a long one when the others are done: the lines up to the next function say it well enough.
+    std::vector<std::pair<uint32_t, uint32_t>> order(n);
+    for (size_t k = 0; k < n; ++k) {
+        const uint32_t a = funcs[k].loc.line, b = k + 1 < n ? funcs[k + 1].loc.line : a;
+        order[k] = {b > a ? b - a : 0, uint32_t(k)};
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    out.resize(n);
+    std::atomic<size_t> instrs{0};
+    const bool ok = for_each_on(threads, n, [&](size_t i) {
+        const size_t k = order[i].second;
+        out[k].fn = lower_function(funcs[k], m.ctx);
+        out[k].facts = thin_call_facts(out[k].fn);
+        size_t c = 0;
+        for (const ThinBlock& b : out[k].fn.blocks) c += b.instrs.size();
+        if (instrs.fetch_add(c, std::memory_order_relaxed) + c > kMaxCartInstrs) throw std::length_error("too many instructions");
+    }, [&] {
+        // The shaders, on this thread: their work is sized for the stack of the thread that loads, and a helper's stack can be a
+        // fraction of it (load_workers.hpp).
+        if (!shaders.prep) return;
+        shaders.run(m);
+        if (!shaders.ok) throw std::runtime_error("shader");   // the cart is refused: the functions are not needed any more
+    });
+    if (!ok) out.clear();
+    return out;
 }
 
 std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool want_jit) {
@@ -337,7 +419,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->prog.string_xor_key = 0;
     lt.to(LtPhase::Layouts);
-    SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
+    SemaLimits limits;
+    limits.share_number_types = true;   // the console runs no IR passes
+    SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts, nullptr, &limits);
     lt.to(LtPhase::Sema);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
@@ -413,17 +497,6 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->gb_store.assign(size_t(tgl.total_size), 0);
     m->gb.base = int64_t(reinterpret_cast<intptr_t>(m->gb_store.data()));
 
-    if (sprep.active) {
-        std::vector<ShaderDiag> er, wr;
-        const bool ok = shader_build(m->prog, m->slots, m->gb, m->layouts, sprep, m->shaders, er, wr);
-        for (const ShaderDiag& w : wr) d.add("warn", w.line, w.col, w.msg);
-        if (!ok) {
-            for (const ShaderDiag& e : er) d.add("sema", e.line, e.col, e.msg);
-            if (!d.failed()) d.add("sema", 0, 0, "a shader is not inside what a shader can do");
-            return nullptr;
-        }
-    }
-
     lt.to(LtPhase::Prep2);
     GlobalsGuard guard;
     g_globals_for_codegen = &m->gb;
@@ -447,6 +520,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
 
+    m->call_facts.reserve(m->prog.funcs.size());
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
     m->ctx.globals_base = m->gb.base;
@@ -472,8 +546,23 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     size_t cart_instrs = 0;
     lt.to(LtPhase::Prep2);
-    for (FuncDecl& fn : m->prog.funcs) {
-        ThinFunction thf = lower_function(fn, m->ctx);
+    // lower_function reads the checked program and the module's tables and writes only what it returns, so the functions can be lowered on
+    // several threads, and the shaders written as GLSL beside them (shader_build reads the same and writes m->shaders, which nothing else looks at
+    // here). The loop below then takes the functions in the program's order; whatever goes wrong ahead is done again there, one after the other.
+    ShaderJob shaders{sprep.active ? &sprep : nullptr};
+    std::vector<Lowered> ahead = lower_ahead(*m, load_threads(), shaders);
+    if (sprep.active) {
+        if (!shaders.done) shaders.run(*m);
+        for (const ShaderDiag& w : shaders.warns) d.add("warn", w.line, w.col, w.msg);
+        if (!shaders.ok) {
+            for (const ShaderDiag& e : shaders.errs) d.add("sema", e.line, e.col, e.msg);
+            if (!d.failed()) d.add("sema", 0, 0, "a shader is not inside what a shader can do");
+            return nullptr;
+        }
+    }
+    for (size_t k = 0; k < m->prog.funcs.size(); ++k) {
+        const FuncDecl& fn = m->prog.funcs[k];
+        ThinFunction thf = ahead.empty() ? lower_function(fn, m->ctx) : std::move(ahead[k].fn);
         if (thf.blocks.empty()) {
             d.add("lower", fn.loc.line, fn.loc.col, "cannot lower " + fn.name + ": " + thf.non_serializable_reason);
             continue;
@@ -485,14 +574,19 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
         const size_t idx = m->thfs.size();
         m->thfs.push_back(std::move(thf));
+        m->call_facts.push_back(ahead.empty() ? thin_call_facts(m->thfs[idx]) : std::move(ahead[k].facts));
         m->dispatch[fn.slot] = &m->thfs[idx];
         m->fn_layouts->set_slot(size_t(fn.slot), m->thfs[idx], &m->layouts);
     }
+    ahead = {};
     if (d.failed()) return nullptr;
+    m->fn_layouts->freeze();   // the numbers in the code must not depend on which function is emitted first
     // The console registers no heap natives (no GC, no allocator): `new` and `delete` lower to calls of the
     // __ember_gc_* natives, which no backend can run. Refuse them here, once per place, never let a null target reach
     // the JIT (a call at address 0) or the interpreter (an illegal-instruction trap at run time).
-    for (const ThinFunction& f : m->thfs) {
+    for (size_t k = 0; k < m->thfs.size(); ++k) {
+        if (!m->call_facts[k].null_native) continue;
+        const ThinFunction& f = m->thfs[k];
         std::set<std::pair<uint32_t, uint32_t>> seen;
         for (const ThinBlock& b : f.blocks)
             for (const ThinInstr& in : b.instrs) {
@@ -1419,7 +1513,7 @@ std::string jit_code_map() {
     if (g_rt.mod && g_rt.mod->jit)
         for (const CompiledFn& f : g_rt.mod->jit->fns) {
             char line[64];
-            std::snprintf(line, sizeof line, "%llx %zu ", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(f.exec)),
+            std::snprintf(line, sizeof line, "%llx %zu ", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(f.entry)),
                           f.bytes.size() + f.rodata.size());
             out += line;
             out += f.name;
@@ -1457,30 +1551,27 @@ std::string jit_emit_digest(int arch, const char* spec) {
         for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
         return h;
     };
-    for (size_t slot = 0; slot < m.dispatch.size(); ++slot) {
-        if (!m.dispatch[slot]) continue;
-        ThinFunction thf = *m.dispatch[slot];
-        thf.ra = RegAllocResult{};
-        try {
-            CompiledFn cf = arch == 2 ? emit_arm64(thf, c) : emit_x64(thf, c);
-            if (cf.bytes.empty()) return "error: no code for " + thf.name + "\n";
-            for (const AbsFixup& f : cf.abs_fixups)
-                if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
-            for (const CompiledNativeBinding& f : cf.native_fixups)
-                if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
-            uint64_t h = 14695981039346656037ULL;
-            h = mix(h, thf.name.data(), thf.name.size());
-            h = mix(h, cf.bytes.data(), cf.bytes.size());
-            h = mix(h, cf.rodata.data(), cf.rodata.size());
-            total = mix(total, &h, sizeof h);
-            bytes += cf.bytes.size() + cf.rodata.size();
-            ++fns;
-            char line[64];
-            std::snprintf(line, sizeof line, " %zu %016llx\n", cf.bytes.size() + cf.rodata.size(), static_cast<unsigned long long>(h));
-            lines += "fn " + thf.name + line;
-        } catch (const std::exception& e) {
-            return "error: " + thf.name + ": " + e.what() + "\n";
-        }
+    std::vector<size_t> slots;
+    for (size_t slot = 0; slot < m.dispatch.size(); ++slot)
+        if (m.dispatch[slot]) slots.push_back(slot);
+    std::vector<CompiledFn> made;
+    if (emit_functions(m.dispatch, slots, c, arch, load_threads(), made, err) != slots.size()) return "error: " + err + "\n";
+    for (size_t k = 0; k < slots.size(); ++k) {
+        CompiledFn& cf = made[k];
+        for (const AbsFixup& f : cf.abs_fixups)
+            if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
+        for (const CompiledNativeBinding& f : cf.native_fixups)
+            if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
+        uint64_t h = 14695981039346656037ULL;
+        h = mix(h, cf.name.data(), cf.name.size());
+        h = mix(h, cf.bytes.data(), cf.bytes.size());
+        h = mix(h, cf.rodata.data(), cf.rodata.size());
+        total = mix(total, &h, sizeof h);
+        bytes += cf.bytes.size() + cf.rodata.size();
+        ++fns;
+        char line[64];
+        std::snprintf(line, sizeof line, " %zu %016llx\n", cf.bytes.size() + cf.rodata.size(), static_cast<unsigned long long>(h));
+        lines += "fn " + cf.name + line;
     }
     lt_report("digest");
     char head[96];
@@ -1491,6 +1582,44 @@ std::string jit_emit_digest(int arch, const char* spec) {
     return "";
 #endif
 }
+std::string lowered_digest() {
+    if (!g_rt.mod) return "";
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](const void* p, size_t n) {
+        const uint8_t* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
+    };
+    auto num = [&](int64_t v) { mix(&v, sizeof v); };
+    size_t fns = 0, instrs = 0;
+    for (const ThinFunction* f : g_rt.mod->dispatch) {
+        if (!f) continue;
+        ++fns;
+        const std::string text = dump(*f);
+        mix(text.data(), text.size());
+        mix(f->rodata.data(), f->rodata.size());
+        num(f->slot); num(f->frame.frame_size); num(f->frame.next_local_off); num(f->frame.spill_base); num(int64_t(f->frame.agg_exts.size()));
+        for (const auto& e : f->frame.agg_exts) { num(e.off); num(e.size); }
+        for (const ThinBlock& b : f->blocks) {
+            instrs += b.instrs.size();
+            for (const ThinInstr& in : b.instrs) {
+                num(int64_t(in.op)); num(in.dst); num(in.src1); num(in.src2); num(in.imm.i); mix(&in.imm.f, sizeof in.imm.f);
+                num(in.meta.frame_off); num(in.meta.width); num(in.meta.len); num(in.meta.slot); num(in.meta.field_off); num(in.meta.addend);
+                num(in.meta.trap_reason); num(in.meta.cmp); num(in.loc.line); num(in.loc.col); num(in.tc_scope);
+                mix(in.meta.native_name.data(), in.meta.native_name.size());
+                if (!in.args.empty()) mix(in.args.data(), in.args.size() * sizeof in.args[0]);
+                if (!in.arg_frame_offs.empty()) mix(in.arg_frame_offs.data(), in.arg_frame_offs.size() * sizeof in.arg_frame_offs[0]);
+            }
+            num(int64_t(b.term.kind)); num(b.term.cond); num(b.term.target); num(b.term.false_target); num(b.term.ret); num(b.term.loc.line);
+            const std::string& t = trap_text_of(b.term.trap_text);
+            mix(t.data(), t.size());
+        }
+    }
+    char line[96];
+    std::snprintf(line, sizeof line, "fns=%zu instrs=%zu hash=%016llx", fns, instrs, static_cast<unsigned long long>(h));
+    return line;
+}
+void set_load_threads(int n) { g_load_threads = std::clamp(n, 0, kMaxLoadThreads); }
+int load_threads_used() { return ember::console::load_threads(); }
 int jit_live_ranges() {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     return int(debug_locs_count());
