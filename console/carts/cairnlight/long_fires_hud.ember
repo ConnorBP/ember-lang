@@ -184,7 +184,6 @@ fn lf_draw() {
 
 // ---- the strip along the top edge ----
 global fi_look_i: i64 = 0 - 1; global fi_look_t: i64 = 0;
-fn fi_stripx(i: i64) -> i64 { return clamp(80 + (fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8)) * 76) / 1024, 2, 157); }
 fn fi_house(x: i64, c: i64) { color(c); rect(x - 2, 1, 5, 3); rect(x - 1, 0, 3, 1); color(C_TEXT_SHADOW); pset(x, 2, C_TEXT_SHADOW); pset(x, 3, C_TEXT_SHADOW); }
 fn fi_strip() {
     let mut looked: i64 = 0 - 1;
@@ -305,7 +304,7 @@ fn fires_line2(y: i64) -> i64 {
         if (t >= 0 && fi_d2(t) < 14 * 14) { return (g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN"); }
         return text("WALK TO THE TOWER. USE ON THE BOWL");
     }
-    if (fi_gfill != 0) { return text("USE ON THE FIRE FILLS YOUR POT"); }      // nobody walks to the next tower without a flame for want of being told
+    if (fi_gfill != 0 && g != G_RING) { return text("USE ON THE FIRE FILLS YOUR POT"); }      // nobody walks to the next tower without a flame for want of being told (after a Great Cairn the line keeps the next ring's direction)
     if (g == G_CHOOSE) { return text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }

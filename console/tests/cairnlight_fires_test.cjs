@@ -63,7 +63,7 @@ fn tick() {
     if (op == 27) { fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
     if (op == 28) { cursor(3, 0 - 30); let k: i64 = load(51);
         if (k == 0) { tracen(text("CARRY THE EMBER UP")); } if (k == 1) { tracen(text("THE EMBER IS OUT. YOUR FIRE HAS MORE")); }
-        if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } }
+        if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } if (k == 4) { tracen(text("USE ON THE FIRE FILLS YOUR POT")); } }
     if (op == 29) { tracen(fi_units_probe()); }
     if (op == 30) { tracen(items_flying()); tracen(heaps()); }
     if (op == 31) { zt_place(); zt_view_setup(); lf_tick(); zt_dump(); }
@@ -884,6 +884,14 @@ function testFillHint(text) {
   check(lines(g).w2 === hint, 'back at the fire with the ember out: USE ON THE FIRE FILLS YOUR POT');
   give(g, K.B_STONE, 1); tk(g, 12);
   check(lines(g).w2 !== hint, 'with an emberstone in the satchel the hint is not shown');
+  check(hint === WORDS(g, 4), 'the hint is the line USE ON THE FIRE FILLS YOUR POT');
+  // a Great Cairn lit with the pot: the pot is empty beside the fire, but the second line still names the next ring by its direction
+  const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 200);
+  for (const [mx, mz] of [[1, -1], [2, 0], [1, 1]]) addFire(g2, mx, mz);
+  refill(g2); const east = bowlOf(g2, 1, 0); go(g2, east); clock(g2, 9000, 600, 0, 0);
+  const r = use(g2, K.B_CAIRN, east.x, east.y - 1, east.z); d = tk(g2, 12); const l = lines(g2);
+  check(count(g2, K.B_STONE) === 0, 'no emberstone in the satchel there');
+  check(r.d.n === 5 && d.ps === 0 && d.g === G.RING && l.w2 !== hint && l.w2 > 80 && l.w2 <= 158, 'after a Great Cairn caught by the pot the second line is the next ring\'s land, distance and direction, not the hint (' + l.w2 + ' px against ' + hint + ')');
 }
 function testHudCost(text) {
   // the HUD of the fires with the pot in the hands (ring, strip, 25 marches): what one picture costs
@@ -1011,7 +1019,8 @@ function testControls(text) {
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
   runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
   runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
-  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0) { return text("USE ON THE FIRE FILLS YOUR POT"); }', '', [testFillHint]);
+  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0 && g != G_RING) { return text("USE ON THE FIRE FILLS YOUR POT"); }', '', [testFillHint]);
+  runRed('"the hint hides the next ring after a Great Cairn"', text, 'if (fi_gfill != 0 && g != G_RING) {', 'if (fi_gfill != 0) {', [testFillHint]);
   runRed('"the top of the tower still talks of the stair"', text, '(g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN")', 'text("STAIR BROKEN: USE SETS THE POT DOWN")', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
