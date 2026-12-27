@@ -36,7 +36,7 @@ fn zt_view_setup() { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch
 @on_tick
 fn tick() {
     let op: i64 = load(50); if (op != 0) { save(50, 0); }
-    if (op == 1) { lf_load(); lf_new(); tracen(vox_endless(load(51))); }
+    if (op == 1) { ll_load_blocks(); lf_load(); lf_new(); tracen(vox_endless(load(51))); }
     if (op == 2) { zt_place(); zt_view_setup(); tracen(vox_ready()); }
     if (op == 3) { lf_tick(); zt_dump(); }
     if (op == 4) { tracen(lf_use(load(51), load(52), load(53), load(54)) ? 1 : 0); zt_dump(); }
@@ -74,7 +74,21 @@ fn tick() {
     if (op == 39) { gl_force = load(51); }
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
+    if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
+    if (op == 41) { for (let mut k: i64 = 1; k <= 12; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
+    if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
+}
+fn zt_goal() {
+    color(C_TEXT);
+    let w1: i64 = fires_line1(0 - 30);
+    color(C_PANEL); rect(0, 0, w1 + 3, 9); color(C_LINE); rect(0, 9, w1 + 3, 1);
+    color(C_TEXT); fires_line1(2);
+    color(C_DIM);
+    let w2: i64 = fires_line2(0 - 30);
+    color(C_PANEL); rect(0, 10, w2 + 3, 8);
+    color(C_DIM); fires_line2(11);
+    if (!is_none(g_fm_x)) { marker_at(g_fm_x, g_fm_z, 44, C_ACCENT); }
 }
 fn fi_units_probe() -> i64 { return 0; }
 fn fi_pick_dump() { for (let mut w: i64 = 1; w <= 4; w += 1) { tracen(fi_pick(w)); } }
@@ -167,6 +181,7 @@ async function main() {
   testGoalLine(text);
   testWays(text);
   testSheets(text);
+  testHud(text);
   if (process.env.PROBE) probe(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
@@ -682,6 +697,40 @@ function testSheets(text) {
     if (SHEETS) { fs.mkdirSync(SHEETS, { recursive: true }); const f = path.join(SHEETS, gl ? 'fires_chip.png' : 'fires_processor.png'); fs.writeFileSync(f, pngBig(sheet, W, H, g.s.palette(), 2)); console.log('  wrote ' + f); }
   }
   g.cmd(39, 0);
+}
+function testWidths(text) {
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 200);
+  const w = g.cmd(41);
+  let worst = 0; for (const v of w) worst = Math.max(worst, v);
+  check(w.length === 24 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  let widest = 0, n = 0;
+  for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000]) for (const ps of [0, 1, 2]) {
+    const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);
+    if (r[0] < 20 || r[1] < 20 || r[0] > 158 || r[1] > 158) check(false, 'goal ' + gc + ' entry ' + ent + ' begun ' + bg + ' pot ' + ps + ' draws widths ' + r[0] + ', ' + r[1]);
+  }
+  check(widest <= 158, 'all ' + n + ' goal lines of the ten sources fit the screen (widest ' + widest + ' px)');
+}
+function testHud(text) {
+  testWidths(text);
+  // the HUD of the fires as a player sees it: the goal lines, the strip, the ring of the pot, the banner, a refusal; each state a picture (processor), looked at, and measured
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0), wood = bowlOf(g, -1, 0);
+  const shots = [];
+  const shot = (name) => { for (let k = 0; k < 2; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch); g.cmd(40); shots.push({ name, fb: g.s.fb() }); };
+  foot(g, home); clock(g, 9000, 600, 0, 0); tk(g, 14); shot('start');
+  tk(g, 600);
+  use(g, K.B_CAIRN, home.x, home.y - 1, home.z); tk(g, 30); shot('catch');
+  tk(g, 600); stand(g, home.x - 10, home.y - K.LL_BOWL, home.z - 6, 3072 * 16, 0); tk(g, 14); shot('choose');
+  g.cmd(6, 9000, 600, 0, 0, 1); refill(g); stand(g, wood.x, wood.y - K.LL_BOWL, wood.z - 3, 3072 * 16, 0);
+  for (const [dx, dy, dz] of [[1, 0, 0], [-3, -3, 3], [0, 3, -3]]) setb(g, wood.x + dx, wood.y + dy, wood.z + dz, K.B_RLEAF);
+  tk(g, 3); use(g, K.B_CAIRN, wood.x, wood.y - 1, wood.z); tk(g, 12); shot('refused');
+  clock(g, 20000, 600, 1, 0); tk(g, 3); clock(g, 20000, 600, 0, 0); tk(g, 14); shot('out');
+  const W = 3 * 160, H = 2 * 144, sheet = new Uint8Array(W * H);
+  shots.forEach((s, k) => { const cx = (k % 3) * 160, cy = Math.floor(k / 3) * 144; for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) sheet[(cy + y) * W + cx + x] = s.fb[y * 160 + x]; });
+  if (SHEETS) { const f = path.join(SHEETS, 'fires_hud.png'); fs.writeFileSync(f, pngBig(sheet, W, H, g.s.palette(), 3)); console.log('  wrote ' + f); }
+  check(shots.length === 5, 'five HUD pictures made');
 }
 function probe(text) {
   const g = world(text, 7);

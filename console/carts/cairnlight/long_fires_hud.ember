@@ -184,7 +184,7 @@ fn fi_strip() {
         let x: i64 = fi_stripx(i); let b: bool = ft_b[i] != 0; let a: bool = ft_a[i] != 0;
         if (ft_mx[i] == 0 && ft_mz[i] == 0) { fi_house(x, b ? C_FLAME : C_DIM); continue; }
         color(b ? C_FLAME : (a ? C_FOG : C_SLATE));
-        rect(x, 0, ft_g[i] != 0 ? 2 : 1, b ? 3 : 2);
+        rect(x, 0, ft_g[i] != 0 ? 2 : 1, b || a ? 3 : 2);
         if (b) { color(C_AMBER); rect(x, 0, 1, 1); }
         if ((b || a) && abs(fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8))) < 30) { looked = i; }
     }
@@ -202,11 +202,11 @@ fn fi_strip() {
 // ---- messages, banner, the pot's ring ----
 fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_NOFLAME) { return text("NO FLAME TO GIVE"); }
-    if (m == FM_LEAVES) { text("SPARKS WOULD CATCH THE WOOD: "); num(p); return text(" LEAVES LEFT"); }
+    if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(" LEAVES LEFT"); }
     if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
     if (m == FM_COLD) { return text("TOO COLD FOR A STEADY HAND"); }
-    if (m == FM_GREAT) { text("THE GREAT CAIRN WANTS ITS FOUR FIRES: "); num(p % 10); return text(" LEFT"); }
+    if (m == FM_GREAT) { text("A GREAT CAIRN NEEDS 4 FIRES: "); num(p % 10); return text(" LEFT"); }
     if (m == FM_FULL) { return text("THE LIST OF FIRES IS FULL"); }
     if (m == FM_DOWN) { return text("YOUR POT STANDS ELSEWHERE"); }
     if (m == FM_CRATE) { return text("THE CRATE GIVES ITS GIFT"); }
@@ -216,28 +216,30 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     return text("");
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
-    if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET AN EMBERSTONE"); }
-    if (m == FM_LEAVES) { return text("CUT THE LEAVES WITHIN 3 BLOCKS OF THE BOWL"); }
+    if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET A STONE"); }
+    if (m == FM_LEAVES) { return text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
-    if (m == FM_WIND) { return text("CLOSE ALL FOUR SIDES, OR WAIT FOR DAWN"); }
+    if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
     if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
     if (m == FM_FULL) { return text("4096 FIRES BURN. NO BOWL TAKES MORE"); }
     if (m == FM_DOWN) { return text("TAKE IT UP WITH USE FIRST"); }
-    if (m == FM_CRATE) { return text("GOODS OF THIS LAND, AND ONE FOR ANOTHER"); }
+    if (m == FM_CRATE) { return text("GOODS HERE, AND ONE FOR ANOTHER LAND"); }
     if (m == FM_CRATE_COLD) { return text("IT FILLS WHEN THE FIRE BURNS"); }
     if (m == FM_OUT) { return text("YOUR FIRE HAS MORE. FOLLOW THE MARK"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     return text("");
 }
-fn fi_olt(x: i64, y: i64, c: i64, m: i64, p: i64, line: i64) {      // outlined message text
-    color(C_TEXT_SHADOW);
-    for (let mut k: i64 = 0; k < 4; k += 1) {
-        cursor(x + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)), y + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0)));
-        if (line == 1) { fi_msg1(m, p); } else { fi_msg2(m, p); }
-    }
-    color(c); cursor(x, y);
-    if (line == 1) { fi_msg1(m, p); } else { fi_msg2(m, p); }
+fn fi_mw(m: i64, p: i64, line: i64) -> i64 {      // the width of a message line (drawn off the screen)
+    cursor(0 - 400, 0 - 30);
+    return (line == 1 ? fi_msg1(m, p) : fi_msg2(m, p)) + 400;
+}
+fn fi_show(m: i64, p: i64) {                    // the message: a panel with the why above the way, in the lower middle
+    let w1: i64 = fi_mw(m, p, 1); let w2: i64 = fi_mw(m, p, 2); let w: i64 = max(w1, w2);
+    let x: i64 = (160 - w) / 2;
+    panel(x - 4, 93, w + 8, 20);
+    color(C_TEXT); cursor(x, 96); fi_msg1(m, p);
+    color(C_ACCENT); cursor(x, 104); fi_msg2(m, p);
 }
 fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
     let lit: i64 = (g_pot * 32 + FI_POT_MAX - 1) / FI_POT_MAX;
@@ -252,7 +254,7 @@ fn lf_hud() {
     fi_sync();
     fi_strip();
     if (fi_ps == FP_HAND) { color(C_PANEL); circ(147, 113, 10); vox_icon(B_POT, 139, 105, 1); fi_ring_draw(147, 113, 11); }
-    if (fi_m_t > 0) { let x1: i64 = 80 - 70; fi_olt(x1, 96, C_TEXT, fi_m, fi_m_p, 1); fi_olt(x1, 104, C_ACCENT, fi_m, fi_m_p, 2); }
+    if (fi_m_t > 0) { fi_show(fi_m, fi_m_p); }
     if (fi_ban_t > 0) {
         let y: i64 = 36 + (fi_ban_t > FI_BANNER - 10 ? FI_BANNER - 10 - fi_ban_t : 0);
         panel(20, y, 120, 24);
@@ -285,7 +287,7 @@ fn fires_line2(y: i64) -> i64 {
     cursor(3, y);
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) {
-        if (fi_ps == FP_DOWN) { return text("DIG LOAM AND PLACE IT. USE TAKES THE POT"); }
+        if (fi_ps == FP_DOWN) { return text("MEND IT. USE TAKES THE POT UP"); }
         if (fi_ps != FP_HAND) { return text("PLACE IT IN THE BOWL ON TOP"); }
         if (t >= 0 && fi_d2(t) < 14 * 14) { return text("STAIR BROKEN: USE SETS THE POT DOWN"); }
         return text("WALK TO THE TOWER. USE ON THE BOWL");
