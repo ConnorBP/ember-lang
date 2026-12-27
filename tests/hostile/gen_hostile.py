@@ -1182,6 +1182,51 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H3 = mix(H3, %s(TK));" % fname)
 
+    def scn_handles(self):
+        """Calls through function handles and lambdas, matching layouts only (the JIT checks the layout of every indirect call: a false
+        trap here is a difference from the interpreter). The handle comes from a tick-indexed table; arguments are integers, a slice, a
+        struct over 16 bytes, a float; results are integers, a float and a struct. Asked for by `--only handles`, never in a random handful,
+        so the programs of the older seeds stay as they were."""
+        sn = self.name("HSt")
+        self.decls.append("struct %s { a: i64; b: i64; c: i64; }" % sn)
+        ia, ib, ic = self.name("hfa"), self.name("hfb"), self.name("hfc")
+        k1, k2, k3 = self.r.randint(2, 9), self.r.randint(2, 9), self.r.randint(1, 5)
+        self.decls.append("fn %s(x: i64, y: i64) -> i64 { return x + y * %d; }" % (ia, k1))
+        self.decls.append("fn %s(x: i64, y: i64) -> i64 { return x * %d - y; }" % (ib, k2))
+        self.decls.append("fn %s(x: i64, y: i64) -> i64 { return (x ^ y) + %d; }" % (ic, k3))
+        sl, st, mk, fl = self.name("hsl"), self.name("hst"), self.name("hmk"), self.name("hfl")
+        self.decls.append("fn %s(s: i64[], i: i64) -> i64 { return s[i] + len(s); }" % sl)
+        self.decls.append("fn %s(s: %s, d: i64) -> i64 { return s.a + s.b * d - s.c; }" % (st, sn))
+        self.decls.append("fn %s(x: i64) -> %s { return %s { a: x, b: x + 1, c: x * 2 }; }" % (mk, sn, sn))
+        self.decls.append("fn %s(x: f64, y: f64) -> f64 { return x * y + 0.5; }" % fl)
+        ar = self.name("HAr")
+        self.decls.append("global %s: i64[4] = [3, 5, 7, 11];" % ar)
+        fname = self.name("shd")
+        sel = self.table([0, 1, 2], [], arm=0.0)
+        idx = self.table([0, 1, 2, 3], [4, 9], arm=0.3)      # an index past the array traps
+        body = ["let mut r: i64 = t;", "let sel: i64 = %s;" % self.q(sel)]
+        body.append("let mut h: fn(i64, i64) -> i64 = &%s;" % ia)
+        body.append("if (sel == 1) { h = &%s; } else if (sel == 2) { h = &%s; }" % (ib, ic))
+        body.append("r = mix(r, h(t, sel + 3));")
+        body.append("let hs: fn(i64[], i64) -> i64 = &%s;" % sl)
+        body.append("r = mix(r, hs(%s[..], %s));" % (ar, self.q(idx)))
+        body.append("let hk: fn(%s, i64) -> i64 = &%s;" % (sn, st))
+        body.append("let v: %s = %s { a: t, b: sel, c: 3 };" % (sn, sn))
+        body.append("r = mix(r, hk(v, 2));")
+        body.append("let hm: fn(i64) -> %s = &%s;" % (sn, mk))
+        body.append("let w: %s = hm(t + 1);" % sn)
+        body.append("r = mix(r, w.a + w.b + w.c);")
+        body.append("let hf: fn(f64, f64) -> f64 = &%s;" % fl)
+        body.append("r = mix(r, fk(hf(%d.5, (t as f64) + 1.0)));" % self.r.randint(1, 9))
+        body.append("let cap: i64 = t + sel;")
+        body.append("let lam = fn(x: i64) -> i64 { return x * %d + cap; };" % self.r.randint(2, 6))
+        body.append("r = mix(r, lam(sel + 1));")
+        body.append("let lam2 = fn(a: i64[], i: i64) -> i64 { return a[i] + cap; };")
+        body.append("r = mix(r, lam2(%s[..], %s));" % (ar, self.q(idx)))
+        body.append("return r;")
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H1 = mix(H1, %s(TK));" % fname)
+
     # ------------------------------------------------------------------------------------------------ the program
     SCENARIOS = ["index", "divshift", "float", "spill", "ctrl", "recur", "frame", "args", "trapexpr", "throw", "budget", "rand",
                  "cond", "alias", "copy", "narrow", "native", "list", "match", "misc", "trydeep"]

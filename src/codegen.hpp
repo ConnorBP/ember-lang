@@ -32,6 +32,7 @@ struct CompiledFn;
 
 // Forward decl: the immutable module dispatch record (module_layout.hpp).
 struct ModuleDispatchRecord;
+class FnLayoutTable;   // call_layout.hpp
 
 // ─── Red 5 keyed dispatch codegen descriptor (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 //   §9.3, §6.4) ───────────────────────────────────────────────────────────────
@@ -245,6 +246,16 @@ struct CodeGenCtx {
     // handle indexes the dispatch table unchecked. Hosts compiling untrusted
     // code MUST set fn_allowlist_base / fn_slot_count (build_fn_allowlist).
     int64_t fn_allowlist_base = 0;
+    // Layout check of an indirect call (call_layout.hpp): when both are set
+    // (and fn_slot_count > 0 with an allowlist) the JIT compares the layout
+    // number the call site was compiled for with fn_layouts' number for the
+    // handle's slot and traps BadCallTarget on a difference. The host fills
+    // the table (FnLayoutTable::set_slot) when it installs a function, hot
+    // swap included. The base is a raw process-local address, like
+    // fn_allowlist_base (code that uses it is not serializable). Null: no
+    // layout check (the pre-existing behaviour).
+    FnLayoutTable* fn_layouts = nullptr;
+    int64_t fn_layout_base = 0;
     int64_t fn_slot_count = 0;
     // v1.0 Tier 2 cross-module handles (`&mod::fn`): the per-process module
     // handle-records table (ModuleRegistry::handle_records_base()) — a raw

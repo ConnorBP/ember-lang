@@ -11,6 +11,7 @@
 
 #include "audio_abi.hpp"
 #include "thin_emit.hpp"
+#include "call_layout.hpp"
 #include "codegen.hpp"    // CodeGenCtx, GlobalsBlock, ObfOptions
 #include "engine.hpp"     // CompiledFn, CompiledNativeBinding
 #include "context.hpp"    // TrapReason, context_offsets
@@ -2693,7 +2694,7 @@ struct EmitCtx {
     // Emit an indirect call (CallIndirect): reload handle + lea + load + call +
     // depth leave. (Depth check is the separate DepthCheck ThinInstr.) The
     // handle was stashed at [rsp+stash_size] by emit_call_arg_stash.
-    void emit_indirect_call() {
+    void emit_indirect_call(const ThinInstr& in) {
         if (keyed_same_module() || unkeyed_cross_handle_dispatch()) {
             e.call_reg(Reg::r11);
             emit_depth_leave();
@@ -2712,6 +2713,27 @@ struct EmitCtx {
             emit_trap(int(TrapReason::BadCallTarget),
                       "cross-module fn handles are not supported by the x86 IR backend");
             e.bind(ok);
+        }
+        // Layout check (K1, as the interpreter does): the slot's layout number
+        // must equal the one this call site was compiled for. The handle was
+        // range-checked by the guard above (a slot count and an allowlist are
+        // required for the check to be emitted at all).
+        if (ctx.fn_layouts && ctx.fn_layout_base != 0 && ctx.fn_slot_count > 0 &&
+            (in.call_allowlist_base != 0 || ctx.fn_allowlist_base != 0)) {
+            const auto it = vregs.find(in.src1);
+            const bool caller_lambda = it != vregs.end() && it->second.type && it->second.type->is_lambda;
+            const uint32_t want = ctx.fn_layouts->intern(
+                FnLayoutTable::call_layout_key(in, caller_lambda, ctx.structs));
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "function-layout table storage is process-local";
+            Label layout_ok = e.alloc_label();
+            mov_imm64(Reg::r11, ctx.fn_layout_base);
+            // cmp dword ptr [r11 + rax*4], imm32
+            e.byte(0x41); e.byte(0x81); e.byte(0x3C); e.byte(0x83); e.imm32(int32_t(want));
+            e.jcc(Cond::e, layout_ok);
+            emit_trap(int(TrapReason::BadCallTarget),
+                      "call-target signature mismatch: the callee's parameter/return layout does not match the call site");
+            e.bind(layout_ok);
         }
         e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
         e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);  // lea r11, [r11 + rax*8]
@@ -4458,7 +4480,7 @@ struct EmitCtx {
             emit_cross_module_call(in);
             break;
         case ThinOp::CallIndirect:
-            emit_indirect_call();
+            emit_indirect_call(in);
             break;
         default: break;
         }
