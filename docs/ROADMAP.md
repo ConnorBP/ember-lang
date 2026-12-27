@@ -3971,3 +3971,12 @@ Five packages, each built, reviewed once and repaired once, then joined. What a 
 
 The open points of each package are in `TODO.md`, "Wave Three".
 
+## Cairnlight: Smooth Light, Far Block Pictures, The Picture Under Water (2026-12-26, `feat/light-and-water`)
+
+The owner's wish, planned with measured trials first (`docs/planning/plan_CAIRNLIGHT_LIGHT.md`), then built and reviewed.
+
+- **Distance.** The haze began at a fixed 24.8 blocks and its second step replaced every colour, so block pictures ended at about 43 blocks whatever the view distance. It now begins at a tenth of the view and rises with the third power; its brightness runs smoothly and its hue follows a table made from the palette (`tools/make_cairnlight_tone.cjs`). `vox_see` crosses 64 groups of columns instead of 48, so a view of 160 blocks has no holes on the diagonals.
+- **Light.** Light past a colour's own full strength bends over softly and takes the brighter neighbour, warm light uses the same table, hues change in spots that lie still on the blocks, the sun map's shadow edge is softer.
+- **Under water** `sea` is a program of its own (`gpu_sea.ember`): the walk's result is read a pixel or two beside (the sway costs 0.1 ms, a second pass over the picture would have cost 1.5 to 1.8 ms), beams are samples along the ray through the sun map, a net of light moves over the bed.
+- **Speed** (handheld, chip per picture): under water 17.0 to about 13 ms, because the map of heights now also holds the ground below a liquid and a walk that starts in water steps by it; land 13.3 to 13.9 ms.
+- **Tried and dropped:** a second full pass (+1.8 ms), half resolution (+1.9 ms, the chip still works out every pixel), mixing with the picture before (+1.5 ms), both looks in one program (its build takes over 4 s).
