@@ -242,13 +242,23 @@ fn ll_lot(vx: i64, vz: i64, x: i64, z: i64) -> i64 {       // the lot whose hous
     return k;
 }
 fn ll_house_h(vx: i64, vz: i64, k: i64, z: i64) -> i64 { return 8 + ((hash(g_ll_seed * 7919 + vx + k, vz + 3) >> 2) & 1) * 3 - abs(z - vz - LL_LOTZ[k]); }      // the roof over the column, from the village's ground
+// the way a house looks (the shapes' side numbers: 0 +z, 1 +x, 2 -z, 3 -x): to the square. Lots 0 to 3 lie north of it, 4 and 5 beside it, 6 to 9 south
+fn ll_face(k: i64) -> i64 { return k < 4 ? 0 : (k == 4 ? 1 : (k == 5 ? 3 : 2)); }
+const LL_TRADE: i64[5] = [B_CRATE, B_KILN, B_WORKSTONE, B_HEARTH, B_BEDROLL];
+fn ll_trade(vx: i64, vz: i64, k: i64) -> i64 { return LL_TRADE[(k + (hash(g_ll_seed * 7919 + vx + 5, vz + 9) >> 3)) % 5]; }       // what a house is for: one thing of its trade stands against its back wall
 fn ll_house(vx: i64, vz: i64, vy: i64, b: i64, x: i64, z: i64, k: i64) {
-    let ax: i64 = abs(x - vx - LL_LOTX[k]); let dz: i64 = z - vz - LL_LOTZ[k]; let az: i64 = abs(dz); let ra: i64 = ll_house_h(vx, vz, k, z);
+    let dx: i64 = x - vx - LL_LOTX[k]; let ax: i64 = abs(dx); let dz: i64 = z - vz - LL_LOTZ[k]; let az: i64 = abs(dz); let ra: i64 = ll_house_h(vx, vz, k, z);
     vox_set(x, vy + ra, z, b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF)));
+    let q: i64 = ll_face(k);
+    if (ax <= 2 && az <= 1) {          // the room: its thing stands at the back, opposite the door
+        if (dx == (q == 1 ? 0 - 2 : (q == 3 ? 2 : 0)) && dz == (q == 0 ? 0 - 1 : (q == 2 ? 1 : 0))) { vox_set(x, vy, z, ll_trade(vx, vz, k)); }
+        return;
+    }
     if (ax > 3 || az > 2 || (ax != 3 && az != 2)) { return; }
     vox_box(at(x, vy, z), at(x, vy + ra - 1, z), b == LL_TEETH || b == LL_RIME ? B_SLATE : (b == LL_SANDS || b == LL_KETTLE ? B_PLASTER : B_BOARDS), -1);
+    let door: bool = q == 0 ? (ax == 0 && dz == 2) : (q == 2 ? (ax == 0 && dz == 0 - 2) : (q == 1 ? (dx == 3 && az == 0) : (dx == 0 - 3 && az == 0)));
+    if (door) { let id: i64 = q == 0 ? B_DOOR : B_DOOR_1 + q - 1; vox_box(at(x, vy, z), at(x, vy + 1, z), id, -1); return; }
     if ((ax == 1 && az == 2) || (ax == 3 && az == 0)) { vox_set(x, vy + 1, z, B_WIN_DARK); if (ra > 8) { vox_set(x, vy + 4, z, B_WIN_DARK); } }
-    if (ax == 0 && dz == 2) { vox_box(at(x, vy, z), at(x, vy + 1, z), 0, -1); }
 }
 // the tower: 5 x 5, 12 high, hollow; a stair winds round its middle post, one block a step (step j lies h + j high, eight steps a turn); the door looks to -z; the bowl is the cell on the post, h + 12
 const LL_BOWL: i64 = 12;

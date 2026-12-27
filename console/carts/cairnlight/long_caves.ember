@@ -1,8 +1,10 @@
 // THE LONG LAND: caves and what grows or lies in the ground (plan_LONG_LAND.md, 4.6; the brief of ll-land, point 4). Two flat noises, none in three dimensions: a way runs where one crosses its middle value, a second says
-// how deep it lies, a third opens halls. A tunnel stays under the ground; it opens to the sky only at a MOUTH, where the ground is steep and the piece lies in a lot that has one (LL_MOUTH of ten lots do, one place
-// of 24 x 24 columns in it), so that a march (320 x 320) has 6 to 10. Ores lie in the walls (floors) of the tunnels and in the stone, cellarcaps on the dark floors; roots, kale and reeds grow by the hash
-// of their place, because in this world nothing is sown later (sow_tick's rates). Everything is cut to the piece (a column outside is not written).
-const LL_MOUTH: i64 = 8;
+// how deep it lies, a third opens halls. These ways stay under the ground (their roof is three blocks of it). A cave opens to the sky only at a MOUTH: a drift 9 blocks long and 3 wide that runs into a
+// hill where the ground rises by 5 or more, one a piece in some (LL_MP of a thousand pieces by land, tuned so that a march of 320 x 320 has 6 to 10). Ores lie in the floors and walls of both and in the stone,
+// cellarcaps on the dark floors; roots, kale and reeds grow by the hash of their place, because in this world nothing is sown later (sow_tick's rates). Everything is cut to the piece.
+const LL_MP: i64[8] = [220, 130, 700, 38, 85, 50, 66, 480];          // pieces of a thousand that try a mouth, by land
+const LL_RISE: i64[8] = [4, 4, 4, 5, 4, 5, 5, 5];          // how much higher than the entrance the hill is 9 blocks in: the flat lands need less
+global g_cm_x: i64 = 0; global g_cm_y: i64 = 0; global g_cm_z: i64 = 0; global g_cm_dx: i64 = 0; global g_cm_dz: i64 = 0;          // cave_mouth: the free floor cell at the entrance, and the way in
 global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
 fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
     let wide: i64 = hills(53 + g_ll_seed * 977, 5, x, z) > 42000 ? 5200 : 2100;
@@ -11,25 +13,11 @@ fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
     ll_c_hh = wide > 3000 ? 3 + ((5200 - n) * 5) / 5200 : 3;
     return true;
 }
-// the lot of 64 x 64 has a mouth, and where: the piece's columns that may open lie within 12 of (ll_m_x, ll_m_z)
-global ll_m_lx: i64 = 1 << 40; global ll_m_lz: i64 = 0; global ll_m_s: i64 = 0; global ll_m_on: i64 = 0; global ll_m_x: i64 = 0; global ll_m_z: i64 = 0;
-fn ll_mouth_lot(x0: i64, z0: i64) {
-    let lx: i64 = fdiv(x0, 64); let lz: i64 = fdiv(z0, 64);
-    if (lx == ll_m_lx && lz == ll_m_lz && ll_m_s == g_ll_seed) { return; }
-    ll_m_lx = lx; ll_m_lz = lz; ll_m_s = g_ll_seed;
-    let h: i64 = hash(g_ll_seed * 7919 + lx * 41 + 13, lz * 29 + 3);
-    ll_m_on = (h >> 3) % 10 < LL_MOUTH ? 1 : 0; ll_m_x = lx * 64 + 16 + (h >> 8) % 32; ll_m_z = lz * 64 + 16 + (h >> 14) % 32;
-}
-fn ll_steep(xi: i64, zi: i64) -> bool {          // the ground in this column leaps by 3 over two blocks in a column beside it (in the piece)
-    let h: i64 = ll_g[xi * 16 + zi] & 255;
-    let ox: i64 = xi > 0 ? xi - 1 : xi + 1; let oz: i64 = zi > 0 ? zi - 1 : zi + 1;
-    return abs(h - (ll_g[ox * 16 + zi] & 255)) >= 2 || abs(h - (ll_g[xi * 16 + oz] & 255)) >= 2;
-}
 fn ll_ore(x: i64, y: i64, z: i64, r: i64) { vox_set(x, y, z, r < 3 ? B_STONE : (r < 6 ? B_TINSTONE : B_COPPERSTONE)); }
-fn ll_dig(x: i64, z: i64, h: i64, b: i64, mouth: bool) {       // one column of a tunnel: from its floor up, under the ground unless a mouth
+fn ll_dig(x: i64, z: i64, h: i64, b: i64) {       // one column of a tunnel: from its floor up, under the ground
     let y0: i64 = ll_c_y; let mut y1: i64 = y0 + ll_c_hh - 1;
     if (y0 >= h - 3) { return; }
-    if (y1 >= h - 2) { y1 = mouth ? h + 1 : h - 3; }
+    if (y1 >= h - 2) { y1 = h - 3; }
     if (y1 < y0) { return; }
     vox_box(at(x, y0, z), at(x, y1, z), 0, -1);
     if (b == LL_CINDER && y0 < 12) { vox_set(x, y0 - 1, z, B_SLAG); return; }
@@ -44,16 +32,46 @@ fn ll_cave_block(x0: i64, z0: i64, bi: i64, bj: i64, s: i64) {
         if (((v >> 20) & 1) == 0 && h > LL_SEA + 1) {
             let n: i64 = abs(hills(s, 5, x, z) - 32768);
             if (n <= 5200 && ll_cave_at(x, z, n)) {
-                ll_dig(x, z, h, (v >> 8) & 15, ll_m_on != 0 && abs(x - ll_m_x) <= 12 && abs(z - ll_m_z) <= 12 && ll_steep(xi, zi));
+                ll_dig(x, z, h, (v >> 8) & 15);
             }
         }
     } }
 }
+global ll_mo_x: i64 = 0; global ll_mo_z: i64 = 0; global ll_mo_dx: i64 = 0; global ll_mo_dz: i64 = 0; global ll_mo_y: i64 = 0;          // the mouth of the piece (columns of the piece), the way in, the floor
+fn ll_mouth_pick(x0: i64, z0: i64) -> bool {          // does this piece have a mouth, and where (needs the piece's columns: ll_g)
+    let h: i64 = hash(g_ll_seed * 7919 + (x0 >> 4) * 31 + 7, (z0 >> 4) * 17 + 11);
+    if ((h >> 3) % 1000 >= LL_MP[ll_t_b[ll_q[0]]]) { return false; }
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let hc: i64 = hash(g_ll_seed * 7919 + (h & 0xffff) + c, (h >> 16) + c * 5); let d: i64 = (hc >> 4) & 3; let off: i64 = 2 + (hc >> 8) % 12; let e: i64 = (d & 1) == 0 ? 2 + ((hc >> 12) & 1) : 13 - ((hc >> 12) & 1);
+        let sx: i64 = d < 2 ? (d == 0 ? 1 : 0 - 1) : 0; let sz: i64 = d >= 2 ? (d == 2 ? 1 : 0 - 1) : 0;
+        let ex: i64 = d < 2 ? e : off; let ez: i64 = d < 2 ? off : e;
+        let v: i64 = ll_g[ex * 16 + ez]; let fy: i64 = v & 255; let he: i64 = ll_g[(ex + sx * 9) * 16 + ez + sz * 9] & 255;
+        if (((v >> 20) & 1) == 0 && fy > LL_SEA + 1 && he >= fy + LL_RISE[(v >> 8) & 15]) { ll_mo_x = ex; ll_mo_z = ez; ll_mo_dx = sx; ll_mo_dz = sz; ll_mo_y = fy; return true; }
+    }
+    return false;
+}
+fn ll_adit(x0: i64, z0: i64) {          // the drift: floor at the entrance's height, 3 high where the hill is 4 higher than that (a roof of at least one block), open to the sky where it is not
+    let fy: i64 = ll_mo_y;
+    for (let mut s: i64 = 0; s < 10; s += 1) { for (let mut w: i64 = 0 - 1; w <= 1; w += 1) {
+        let xi: i64 = ll_mo_x + ll_mo_dx * s + ll_mo_dz * w; let zi: i64 = ll_mo_z + ll_mo_dz * s + ll_mo_dx * w; let v: i64 = ll_g[xi * 16 + zi]; let h: i64 = v & 255;
+        if (((v >> 20) & 1) == 0 && h > fy) {
+            vox_box(at(x0 + xi, fy, z0 + zi), at(x0 + xi, min(fy + 2, h), z0 + zi), 0, -1);
+            if (s >= 3 && s < 9 && w == 0 && h >= fy + 5) { let q: i64 = hash(g_ll_seed * 7919 + x0 + xi, z0 + zi + 99) >> 3; if (q % 3 == 0) { ll_ore(x0 + xi + ll_mo_dz * 2, fy + 1 - (q & 1), z0 + zi + ll_mo_dx * 2, (q >> 2) % 9); } }
+        }
+    } }
+}
+// cave_mouth: does the piece at (x0, z0) have a mouth; the cell is g_cm_x, g_cm_y, g_cm_z (free, on the floor) and the way in is g_cm_dx, g_cm_dz
+fn cave_mouth(x0: i64, z0: i64) -> bool {
+    ll_prepare(x0, z0);
+    let ok: bool = ll_mouth_pick(x0, z0);
+    if (ok) { g_cm_x = x0 + ll_mo_x; g_cm_y = ll_mo_y; g_cm_z = z0 + ll_mo_z; g_cm_dx = ll_mo_dx; g_cm_dz = ll_mo_dz; }
+    return ok;
+}
 fn ll_caves(x0: i64, z0: i64) {
+    if (ll_mouth_pick(x0, z0)) { ll_adit(x0, z0); }
     let cx: i64 = (x0 >> 5) << 5; let cz: i64 = (z0 >> 5) << 5; let s: i64 = 51 + g_ll_seed * 977;
     let a: i64 = hills(s, 5, cx, cz); let b: i64 = hills(s, 5, cx + 32, cz); let c: i64 = hills(s, 5, cx, cz + 32); let d: i64 = hills(s, 5, cx + 32, cz + 32);
     if (min(min(a, b), min(c, d)) > 32768 + 5200 || max(max(a, b), max(c, d)) < 32768 - 5200) { return; }          // no way crosses this piece
-    ll_mouth_lot(x0, z0);
     // the noise is bilinear between its lattice places, so inside a square of 4 x 4 columns it lies between the least and the greatest of the square's corners
     for (let mut k: i64 = 0; k < 25; k += 1) { ll_cn[k] = hills(s, 5, x0 + (k / 5) * 4, z0 + (k % 5) * 4); }
     for (let mut bi: i64 = 0; bi < 4; bi += 1) { for (let mut bj: i64 = 0; bj < 4; bj += 1) {
@@ -66,7 +84,7 @@ fn ll_try(x0: i64, z0: i64, k: i64) -> i64 { return hash(g_ll_seed * 7919 + (x0 
 fn ll_scatter(x0: i64, z0: i64) {
     for (let mut a: i64 = 0; a < 3; a += 1) { for (let mut c: i64 = 0; c < 3; c += 1) {          // trees: one in a cell of 4 x 4, never in the piece's last cells
         let x: i64 = x0 + a * 4 + 2; let z: i64 = z0 + c * 4 + 2; let v: i64 = ll_g[(a * 4 + 2) * 16 + c * 4 + 2];
-        if (((v >> 20) & 1) == 0 && ll_tree(x >> 2, z >> 2, (v >> 8) & 15, v & 255) && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)) { ll_grow(x, z, (v >> 8) & 15, v & 255); }
+        if (((v >> 20) & 1) == 0 && (abs(x - ll_t_x[ll_q[0]]) > 7 || abs(z - ll_t_z[ll_q[0]]) > 7) && ll_tree(x >> 2, z >> 2, (v >> 8) & 15, v & 255) && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)) { ll_grow(x, z, (v >> 8) & 15, v & 255); }
     } }
     for (let mut k: i64 = 0; k < 4; k += 1) {          // roots on turf and loam, kale on the Rime's snow
         let q: i64 = ll_try(x0, z0, k); let v: i64 = ll_g[q & 255]; let h: i64 = v & 255; let x: i64 = x0 + ((q & 255) >> 4); let z: i64 = z0 + (q & 15);

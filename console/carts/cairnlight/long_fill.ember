@@ -120,14 +120,17 @@ fn ll_waystones(x0: i64, z0: i64) {
         let v: i64 = ll_g[xi * 16 + zi]; if (((v >> 21) & 1) != 0 && (v & 255) > LL_SEA) { vox_set(x0 + xi, v & 255, z0 + zi, B_WAYSTONE); }
     } }
 }
-@land
-fn ll_land(x0: i64, z0: i64) {
+fn ll_prepare(x0: i64, z0: i64) {          // the columns of the piece: their ground, land and top (ll_g), the roads over it (ll_rd, ll_gi), and ll_hmin, ll_f_v, ll_f_t
     ll_px0 = x0; ll_pz0 = z0;
     ll_gather(x0, z0);
     ll_edges(x0 + 8, z0 + 8, 12);
     ll_f_v = 0; ll_f_t = 0;
     if (ll_e_n > 0) { ll_rasterize(x0, z0); }
     if (ll_coarse != 0) { ll_cols_coarse(x0, z0); } else { ll_cols_near(x0, z0); }
+}
+@land
+fn ll_land(x0: i64, z0: i64) {
+    ll_prepare(x0, z0);
     ll_fill(x0, z0);
     ll_land_extras(x0, z0);
     if (ll_f_t != 0) { ll_towers(x0, z0); }

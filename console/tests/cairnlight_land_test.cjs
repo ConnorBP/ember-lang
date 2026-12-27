@@ -108,6 +108,27 @@ async function towersOf(s, kinds) {
   return ok;
 }
 const LL_BOWL = 12;
+// 5. caves: the mouths of a march (the cells of its nominal square 320 x 320), counted from the blocks: a free floor cell with a free cell over it, and nine blocks in a free floor cell under a roof
+async function mouthsOf(s, mx, mz) {
+  let n = 0;
+  const g = (x, y, z) => s.op(7, x, y, z)[0];
+  for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+    const x0 = mx * 320 + i * 16, z0 = mz * 320 + j * 16; const o = s.op(15, x0, z0); if (!o[0]) continue;
+    s.settle(x0 + 8, z0 + 8, 112); const [, x, y, z, dx, dz] = o;
+    if (g(x, y, z) === 0 && g(x, y + 1, z) === 0 && g(x + 9 * dx, y, z + 9 * dz) === 0 && g(x + 9 * dx, y + 3, z + 9 * dz) !== 0) n++;
+  }
+  return n;
+}
+async function mouthStats(seeds, mut, kinds) {
+  const counts = [];
+  for (const [si, seed] of seeds.entries()) {
+    const c = await lib.session(REPO, MODULE, mut, seed);
+    const m = findMarch(c, kinds[si % kinds.length], 0); if (!m) continue;
+    counts.push(await mouthsOf(c, m[0], m[1]));
+  }
+  return counts;
+}
+const mouthsOk = (counts) => counts.length > 0 && counts.every((n) => n >= 3 && n <= 15) && counts.reduce((a, b) => a + b, 0) / counts.length >= 6 && counts.reduce((a, b) => a + b, 0) / counts.length <= 10;
 async function main() {
   const s = await lib.session(REPO, MODULE);
   check(await seedCheck(s), 'a seed gives its own land, and going back and forth between two seeds answers from no stale cache');
@@ -144,6 +165,12 @@ async function main() {
   }
   await control('bridges with the old random holes', mutate('long_roads.ember', 'if (t >= ll_bs_g0 && t < ll_bs_g1) { return; }', 'if (t >= ll_bs_g0 && t < ll_bs_g1 || t % 16 >= 9) { return; }'), (c) => bridgesOf(c, HOME_EDGES));
   await control('bridges without a gap by hand', mutate('long_roads.ember', 'g = 6; }', 'g = 0; }'), (c) => bridgesOf(c, HOME_EDGES));
+  // 5. caves
+  const mseeds = SEEDS.slice(0, QUICK ? 2 : 20); const mkinds = QUICK ? [3, 6] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const mc = await mouthStats(mseeds, undefined, mkinds);
+  check(mouthsOk(mc), 'caves open to the sky in 6 to 10 mouths a march (counted ' + mc.join(',') + '; each 3 to 15, mean 6 to 10)');
+  await control('no mouths at all', mutate('long_caves.ember', 'const LL_MP: i64[8] = [220, 130, 700, 38, 85, 50, 66, 480];', 'const LL_MP: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];'), async (c) => { const m = findMarch(c, 1, 0); return mouthsOk([await mouthsOf(c, m[0], m[1])]); });
+  await control('mouths that are not dug', mutate('long_caves.ember', 'vox_box(at(x0 + xi, fy, z0 + zi), at(x0 + xi, min(fy + 2, h), z0 + zi), 0, -1);', ''), async (c) => { const m = findMarch(c, 3, 0); return mouthsOk([await mouthsOf(c, m[0], m[1])]); });
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');

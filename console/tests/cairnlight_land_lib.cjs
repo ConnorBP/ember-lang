@@ -44,14 +44,9 @@ fn dr_roadt(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {          // for each t
     for (let mut t: i64 = t0; t <= t1; t += 1) { road_at(ax, az, k, t); tracen(g_rd_x); tracen(g_rd_z); tracen(0); tracen(t); tracen(ll_ground(g_rd_x, g_rd_z)); }
     tracen(ll_bs_g0); tracen(ll_bs_g1);
 }
-fn dr_mouths(x0: i64, z0: i64) {          // the columns of a lot of 64 x 64 (every 2nd) whose ground is open to the sky over a hollow: a cave's mouth; x, z of the first, and the count
-    let mut n: i64 = 0; let mut fx: i64 = 0; let mut fz: i64 = 0;
-    for (let mut x: i64 = x0; x < x0 + 64; x += 2) { for (let mut z: i64 = z0; z < z0 + 64; z += 2) {
-        let h: i64 = ll_ground(x, z);
-        if (h > LL_SEA + 1 && vox_get(x, h - 1, z) == 0 && vox_get(x, h - 3, z) == 0) { if (n == 0) { fx = x; fz = z; } n += 1; }
-    } }
-    ll_q_px = 1 << 40;
-    tracen(n); tracen(fx); tracen(fz);
+fn dr_cm(x0: i64, z0: i64) {          // the piece's cave mouth, if it has one: 1, the free floor cell and the way in; else 0
+    let ok: bool = cave_mouth(x0, z0); ll_q_px = 1 << 40;
+    tracen(ok ? 1 : 0); tracen(g_cm_x); tracen(g_cm_y); tracen(g_cm_z); tracen(g_cm_dx); tracen(g_cm_dz);
 }
 fn dr_surf(x0: i64, z0: i64) {          // columns (every 3rd) of a lot whose block at ll_ground - 1 is not solid or whose block above is not air, as (count, off by one, off by more)
     let mut n: i64 = 0; let mut bad: i64 = 0; let mut far: i64 = 0;
@@ -86,7 +81,7 @@ fn tick() {
     if (op == 7) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 8) { tracen(dr_count(load(51), load(52), load(53), load(54), load(55), load(56), load(57))); }
     if (op == 9) { dr_api(load(51), load(52), load(53)); }
-    if (op == 15) { dr_mouths(load(51), load(52)); }
+    if (op == 15) { dr_cm(load(51), load(52)); }
     if (op == 16) { dr_surf(load(51), load(52)); }
     if (op == 17) { let x0: i64 = load(51); let z0: i64 = load(52); ll_gather(x0, z0); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_ground_plain(x, z); } } tracen(s); }
     if (op == 18) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += hills(3, 5, x, z); } } tracen(s); }
