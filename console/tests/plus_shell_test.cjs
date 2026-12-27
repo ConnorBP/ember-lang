@@ -256,6 +256,21 @@ test('create() manages shell state, brand labels, multi-touch sticks, and button
   assert.strictEqual(els.btnR2.classList.contains('is-active'), false);
   assert.strictEqual(wmModel.textContent, 'EP-16');
 
+  // Fingers whose pointerup the browser lost: held while another finger is on the glass, let go when none is; what a mouse holds stays
+  ctrl.setShell('plus');
+  stickL.dispatch('pointerdown', { pointerId: 21, clientX: 50, clientY: 50 });
+  stickL.dispatch('pointermove', { pointerId: 21, clientX: 150, clientY: 50 });
+  els.btnL1.dispatch('pointerdown', { pointerId: 22 });
+  els.btnR2.dispatch('pointerdown', { pointerId: 23, pointerType: 'mouse' });
+  win.dispatch('touchend', { touches: [{ identifier: 0 }] });
+  assert.deepStrictEqual(ctrl.poll(), { bits: (1 << 10) | (1 << 13), axes: [127, 0, 0, 0] });
+  win.dispatch('touchend', { touches: [] });
+  assert.deepStrictEqual(ctrl.poll(), { bits: 1 << 13, axes: [0, 0, 0, 0] });
+  assert.strictEqual(stickL.classList.contains('is-active'), false);
+  assert.strictEqual(els.btnL1.classList.contains('is-active'), false);
+  els.btnR2.dispatch('pointerup', { pointerId: 23, pointerType: 'mouse' });
+  assert.strictEqual(ctrl.poll().bits, 0);
+
   // Destroy cleans up cleanly
   ctrl.destroy();
   assert.ok(btnEvents.length > 0);

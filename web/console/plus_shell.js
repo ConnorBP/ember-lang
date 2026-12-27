@@ -241,6 +241,7 @@
     let plusBits = 0;
     const axes = [0, 0, 0, 0];
     const btnPtrs = new Map();       // pointerId -> { el, bit }
+    const touchIds = new Set();      // the pointers that are fingers and went down on a stick or a button
     const activeStickPtr = [null, null];
     const stickStates = [
       { el: stickLEl, axisBase: 0, cx: 0, cy: 0, travel: 0 },
@@ -359,6 +360,7 @@
         }
         try { el.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
         activeStickPtr[idx] = ev.pointerId;
+        if (ev.pointerType === 'touch') touchIds.add(ev.pointerId);
         measureStick(idx);
         el.classList.add('is-active');
         updateStickFromPoint(idx, ev.clientX, ev.clientY);
@@ -392,6 +394,7 @@
         }
         try { el.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
         btnPtrs.set(ev.pointerId, { el: el, bit: spec.bit });
+        if (ev.pointerType === 'touch') touchIds.add(ev.pointerId);
         const nextBits = recomputePlusBits();
         renderButtonActive();
         if (onButtonChange) onButtonChange(nextBits, spec.bit, true);
@@ -519,6 +522,15 @@
       };
       listen(win, 'pointerup', onWinEnd, true);
       listen(win, 'pointercancel', onWinEnd, true);
+      // A browser can lose the pointerup of a finger (a swipe from the edge, a busy page): when no finger is on the glass any more, nothing that a finger held stays held.
+      // (The classic pad settles its fingers in the same way, app.js reconcileTouches.)
+      const onTouchSync = function (ev) {
+        if (!ev || !ev.touches || ev.touches.length) return;
+        touchIds.forEach(function (id) { releaseStickPointer(id); releaseButtonPointer(id); });
+        touchIds.clear();
+      };
+      listen(win, 'touchend', onTouchSync, { capture: true, passive: true });
+      listen(win, 'touchcancel', onTouchSync, { capture: true, passive: true });
       listen(win, 'blur', clear);
     }
 
