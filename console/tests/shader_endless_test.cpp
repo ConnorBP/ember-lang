@@ -398,6 +398,93 @@ void walk_picture_tests() {
   }
   ok(stops == 4 && good == stops, "a walk of 4,000 blocks: the pictures at 4 stops equal the pictures of worlds made fresh there (" + std::to_string(good) + " of " + std::to_string(stops) + ")");
 }
+
+// ---- 4. Cairnlight's own land and sea over an endless world: what is hashed or drawn by place takes the TRUE place (vox_home), so nothing jumps when home does ----------------
+// Home moves 16 blocks when the eye crosses into another piece. Cairnlight's `land` (the real program, text of console/carts/cairnlight.ember) draws a sea with a few islets of turf; the eye
+// is moved one 256th of a block at a time over a border of the pieces. The picture one step before and one step after the crossing must differ no more than two pictures one step apart
+// elsewhere: the spots of the haze, the foam, the waves and the lamps' flicker are functions of the place, not of the window. Control: `vox_home` taken out of the text (every place read as the
+// window's) makes every wave and spot jump at the crossing.
+std::string home_cart(const std::string& repo, bool without_home) {
+  std::string t;
+  if (!read_file(repo + "/console/carts/cairnlight.ember", t)) return std::string();
+  t = repl(t, "@on_tick\nfn tick() {", "fn cl_inner_tick() {");
+  t = repl(t, "@land\nfn ll_land(", "fn ll_land(");
+  t = repl(t, "@far\nfn ll_far(", "fn ll_far(");
+  if (without_home) { t = repl(t, "let hx: i64 = vox_home(0);", "let hx: i64 = 0;"); t = repl(t, "let hz: i64 = vox_home(1);", "let hz: i64 = 0;"); }
+  t += R"EMBER(
+@land
+fn hj_land(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            vox_box(at(x, 0, z), at(x, 13, z), B_SLATE, -1);
+            vox_box(at(x, 14, z), at(x, 15, z), B_SAND, -1);
+            vox_box(at(x, 16, z), at(x, 16, z), B_WATER, -1);
+            if (hash(x, z) % 13 == 0) { vox_set(x, 16, z, B_TURF); vox_set(x, 17, z, B_REEDS); }
+        }
+    }
+}
+@far
+fn hj_far(x: i64, z: i64) -> i64 { return far(17, B_WATER); }
+global bn_t: i64 = 0; global bn_x: i64 = 0;
+@on_tick
+fn tick() {
+    gl_force = 1;
+    if (bn_t == 0) { ll_load_pictures(); ll_load_blocks(); g_world = 3; g_mode = M_PLAY; g_set_view = 2; vox_endless(1); bn_x = 99999999 * 256 + 128; }
+    bn_t += 1;
+    if (btn(0)) { bn_x += 64; } if (btn(1)) { bn_x += 1; } if (btn(2)) { bn_x -= 64; } if (btn(3)) { bn_x -= 1; }
+    g_time = 9000; g_px = bn_x; g_py = 22 * 256; g_pz = (0 - 50000000) * 256 + 1280; g_wet = 0; g_mprog = 0;
+    view_setup(bn_x, 22 * 256 + EYE, g_pz, 600, 0 - 110, false); gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1;
+    vox_mark(0 - 1, 0, 0); set_sky(); gl_draw();
+}
+)EMBER";
+  return t;
+}
+struct HomePic { Pic pic; int64_t home = 0; };
+HomePic home_snap() {   // the picture of the tick just drawn, and home as the shader had it
+  HomePic h;
+  h.pic.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+  const uint8_t* lp = ec_light_plane();
+  h.pic.lvl.assign(lp ? lp : ec_framebuffer(), (lp ? lp : ec_framebuffer()) + 23040);
+  h.home = vox::home_low(0);
+  return h;
+}
+struct HomeResult { int within = -1, across = -1; bool crossed = false; };
+HomeResult home_jump(const std::string& repo, bool without_home) {
+  HomeResult r;
+  const std::string cart = home_cart(repo, without_home);
+  if (cart.empty()) return r;
+  ec_shade_host(0);
+  if (!load_cart(cart)) return r;
+  int64_t u = 0;
+  for (int t = 0; t < 6000; ++t) {   // the land round the eye and the far map, made
+    ec_tick(0);
+    if (t % 4 == 0 && t > 300 && vox::ready_radius(&u) >= 112 && ec_far_info(3) >= 126 && ec_far_info(2) >= 126) break;
+  }
+  ec_tick(0);
+  const int64_t h0 = vox::home_low(0);
+  for (int t = 0; t < 400 && vox::home_low(0) == h0; ++t) ec_tick(1);   // a quarter of a block a tick, forward, until home moves
+  const int64_t h1 = vox::home_low(0);
+  if (h1 == h0) return r;
+  std::vector<HomePic> seq;
+  seq.push_back(home_snap());
+  for (int k = 0; k < 200; ++k) { ec_tick(8); seq.push_back(home_snap()); if (seq.back().home != h1) break; }   // one 256th of a block back a tick, until home moves back
+  const size_t n = seq.size();
+  if (n < 2 || seq[n - 1].home == h1) return r;
+  r.crossed = true;
+  r.across = diff_px(seq[n - 2].pic, seq[n - 1].pic);
+  ec_tick(8); const HomePic a = home_snap();
+  ec_tick(8); const HomePic b = home_snap();
+  r.within = std::max(diff_px(seq[n - 1].pic, a.pic), diff_px(a.pic, b.pic));
+  std::printf("  home %lld -> %lld: across the border %d px differ, one step further %d (and %d)\n", (long long)h0, (long long)h1, r.across, diff_px(seq[n - 1].pic, a.pic), diff_px(a.pic, b.pic));
+  return r;
+}
+void home_jump_tests(const std::string& repo) {
+  const HomeResult good = home_jump(repo, false);
+  ok(good.crossed, "home jump: the eye crossed the border of a piece and home moved");
+  ok(good.crossed && good.across <= good.within + 300, "home jump: Cairnlight's land and sea differ across a border of the pieces no more than one step elsewhere (" + std::to_string(good.across) + " px against " + std::to_string(good.within) + ")");
+  const HomeResult bad = home_jump(repo, true);
+  control("vox_home left out of Cairnlight's shaders: every spot and wave jumps at the crossing", bad.crossed && bad.across > bad.within + 1500);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -408,6 +495,7 @@ int main(int argc, char** argv) {
   read_tests();
   picture_tests();
   walk_picture_tests();
+  home_jump_tests(repo);
   std::printf("shader_endless_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
