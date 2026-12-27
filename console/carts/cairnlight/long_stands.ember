@@ -11,11 +11,11 @@ fn ll_stand_pool(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64, r: i64, ice: bool)
         }
     } }
 }
-fn ll_stand_leaves(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {         // a tree against the tower: its trunk beside the wall, its crown round the bowl (two cells in three, by a hash)
+fn ll_stand_leaves(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {         // a tree against the tower: its trunk beside the wall, its crown round the bowl (six cells in ten, by a hash)
     ll_b(fx + 3, fy, fz, fx + 3, fy + LL_BOWL + 1, fz, B_WOOD);
     for (let mut dx: i64 = 0 - 3; dx <= 3; dx += 1) { for (let mut dz: i64 = 0 - 3; dz <= 3; dz += 1) { for (let mut dy: i64 = 0; dy <= 3; dy += 1) {
         let d: i64 = dx * dx + dz * dz + dy * dy;
-        if (d <= 9 && d > 0 && ((hash(g_ll_seed * 7919 + fx + dx, fz + dz + dy * 13) >> 3) % 3) != 0) {
+        if (d <= 9 && d > 0 && ((hash(g_ll_seed * 7919 + fx + dx, fz + dz + dy * 13) >> 3) % 10) >= 4) {
             let x: i64 = fx + dx; let z: i64 = fz + dz;
             if (x >= x0 && x < x0 + 16 && z >= z0 && z < z0 + 16 && vox_get(x, fy + LL_BOWL + dy, z) == 0) { vox_set(x, fy + LL_BOWL + dy, z, B_RLEAF); }
         }

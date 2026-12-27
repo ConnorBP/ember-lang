@@ -2,7 +2,7 @@
 // how deep it lies, a third opens halls. These ways stay under the ground (their roof is three blocks of it). A cave opens to the sky only at a MOUTH: a drift 9 blocks long and 3 wide that runs into a
 // hill where the ground rises by 5 or more, one a piece in some (LL_MP of a thousand pieces by land, tuned so that a march of 320 x 320 has 6 to 10). Ores lie in the floors and walls of both and in the stone,
 // cellarcaps on the dark floors; roots, kale and reeds grow by the hash of their place, because in this world nothing is sown later (sow_tick's rates). Everything is cut to the piece.
-const LL_MP: i64[8] = [220, 130, 700, 38, 85, 50, 66, 480];          // pieces of a thousand that try a mouth, by land
+const LL_MP: i64[8] = [220, 77, 600, 31, 59, 36, 46, 275];          // pieces of a thousand that try a mouth, by land
 const LL_RISE: i64[8] = [4, 4, 4, 5, 4, 5, 5, 5];          // how much higher than the entrance the hill is 9 blocks in: the flat lands need less
 global g_cm_x: i64 = 0; global g_cm_y: i64 = 0; global g_cm_z: i64 = 0; global g_cm_dx: i64 = 0; global g_cm_dz: i64 = 0;          // cave_mouth: the free floor cell at the entrance, and the way in
 global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
@@ -41,7 +41,7 @@ global ll_mo_x: i64 = 0; global ll_mo_z: i64 = 0; global ll_mo_dx: i64 = 0; glob
 fn ll_mouth_pick(x0: i64, z0: i64) -> bool {          // does this piece have a mouth, and where (needs the piece's columns: ll_g)
     let h: i64 = hash(g_ll_seed * 7919 + (x0 >> 4) * 31 + 7, (z0 >> 4) * 17 + 11);
     if ((h >> 3) % 1000 >= LL_MP[ll_t_b[ll_q[0]]]) { return false; }
-    for (let mut c: i64 = 0; c < 8; c += 1) {
+    for (let mut c: i64 = 0; c < 24; c += 1) {
         let hc: i64 = hash(g_ll_seed * 7919 + (h & 0xffff) + c, (h >> 16) + c * 5); let d: i64 = (hc >> 4) & 3; let off: i64 = 2 + (hc >> 8) % 12; let e: i64 = (d & 1) == 0 ? 2 + ((hc >> 12) & 1) : 13 - ((hc >> 12) & 1);
         let sx: i64 = d < 2 ? (d == 0 ? 1 : 0 - 1) : 0; let sz: i64 = d >= 2 ? (d == 2 ? 1 : 0 - 1) : 0;
         let ex: i64 = d < 2 ? e : off; let ez: i64 = d < 2 ? off : e;

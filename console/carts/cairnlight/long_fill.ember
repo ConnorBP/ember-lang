@@ -59,7 +59,7 @@ fn ll_cols_near(x0: i64, z0: i64) {
         let rv: i64 = ll_e_n > 0 ? ll_rd[(x - x0) * 16 + z - z0] : 0; let way: bool = rv == 8; let road: i64 = way ? 0 : rv & 15;
         let paved: bool = h > LL_SEA && (road != 0 || (ll_o_v != 0 && ll_square(x, z, mi)));
         let idx: i64 = (x - x0) * 16 + z - z0;
-        ll_g[idx] = ll_pack(h, b, paved ? B_ROAD : ll_top(b, h, x, z), paved || road != 0 || way || ll_o_v != 0 || ll_o_cd < 10, way && ll_o_v == 0 && ll_o_cd > 10, road, mi);
+        ll_g[idx] = h | (b << 8) | ((paved ? B_ROAD : ll_top(b, h, x, z)) << 12) | ((paved || road != 0 || way || ll_o_v != 0 || ll_o_cd < 10 ? 1 : 0) << 20) | ((way && ll_o_v == 0 && ll_o_cd > 10 ? 1 : 0) << 21) | ((road != 0 ? 1 : 0) << 22) | (ll_o_v << 23) | ((ll_o_cd <= 2 ? 1 : 0) << 24) | (mi << 25);
         if (road != 0 && h <= LL_SEA) { ll_gi[idx] = ((rv >> 12) & 15) << 12 | (rv >> 16); }
         ll_f_v = ll_f_v | ll_o_v; if (ll_o_cd <= 2) { ll_f_t = 1; }
         ll_hmin = min(ll_hmin, h);

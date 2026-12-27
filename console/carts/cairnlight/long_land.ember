@@ -133,27 +133,41 @@ fn ll_gather(x: i64, z: i64) {               // for the piece that (x, z) lies i
 }
 
 global ll_o_b: i64 = 0; global ll_o_i: i64 = 0; global ll_o_v: i64 = 0; global ll_o_cd: i64 = 0;    // what ll_ground found: the land, the march (its place in ll_t), 1 on a village's flat, the distance to the fire
+global ll_rb_s: i64 = 0 - 1; global ll_rb_a: i64 = 0; global ll_rb_b: i64 = 0; global ll_rb_r: bool = false;
+global ll_nb_q: i64 = 0; global ll_nb_k: i64 = 0 - 1; global ll_nb_s: i64 = 0; global ll_nb_i: i64 = 0 - 1; global ll_nb_h: i64 = 0;
 fn ll_border(x: i64, z: i64, h: i64, i1: i64, i2: i64, bd: i64) -> i64 {      // bd blocks before the border to march i2: blended, or a river
-    let g: i64 = (h * (24 + bd) + ll_land_h(ll_t_b[i2], x, z, 90) * (24 - bd)) / 48;
-    if (!river_between(ll_t_ax[i1], ll_t_az[i1], ll_t_ax[i2], ll_t_az[i2])) { return g; }
+    let kk: i64 = ((x >> 1) << 20) + (z >> 1) + 524288;
+    if (ll_nb_k != kk || ll_nb_s != g_ll_seed || ll_nb_i != i2 || ll_nb_q != ll_w_q) { ll_nb_k = kk; ll_nb_s = g_ll_seed; ll_nb_i = i2; ll_nb_q = ll_w_q; ll_nb_h = ll_land_h(ll_t_b[i2], (x >> 1) << 1, (z >> 1) << 1, 90); }      // the other land's ground: one for each square of 2 x 2
+    let g: i64 = (h * (24 + bd) + ll_nb_h * (24 - bd)) / 48;
+    if (ll_rb_s != g_ll_seed || ll_rb_a != ll_t_ax[i1] * 4096 + ll_t_az[i1] || ll_rb_b != ll_t_ax[i2] * 4096 + ll_t_az[i2]) {      // the pair asked last (a border is asked for by the hundred)
+        ll_rb_s = g_ll_seed; ll_rb_a = ll_t_ax[i1] * 4096 + ll_t_az[i1]; ll_rb_b = ll_t_ax[i2] * 4096 + ll_t_az[i2];
+        ll_rb_r = river_between(ll_t_ax[i1], ll_t_az[i1], ll_t_ax[i2], ll_t_az[i2]);
+    }
+    if (!ll_rb_r) { return g; }
     return min(g, bd < 9 ? 10 + bd : 19 + (bd - 9) * 2);
 }
 // how far the borders of the marches are bent: 16 blocks round home (its rivers are straight and 13 wide: a bridge with a gap of 8 fits), up to 44 from 600 blocks out. A function of the place, so no border has a seam
 fn ll_warp(x: i64, z: i64) -> i64 { return clamp(16 + (max(abs(x - 160), abs(z - 160)) - 420) / 6, 16, 44); }
-fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose land is it, and how far is its border? (sets ll_o_i, ll_o_b)
-    let wa: i64 = ll_warp(x, z);
-    let wx: i64 = x + ll_hills(21, 5, x, z, wa) - wa / 2; let wz: i64 = z + ll_hills(22, 5, x, z, wa) - wa / 2;
+// the border of two marches is worked out for every square of 2 x 2 columns (its bend, the two nearest fires, how far the border is), the height and the distance to the fire for each column
+global ll_w_q: i64 = 0; global ll_w_kx: i64 = 1 << 40; global ll_w_kz: i64 = 0; global ll_w_s: i64 = 0; global ll_w_i1: i64 = 0; global ll_w_i2: i64 = 0; global ll_w_bd: i64 = 0;
+fn ll_two_cell(x: i64, z: i64) {
+    let wa: i64 = ll_warp(x, z); let sd: i64 = g_ll_seed * 977;
+    let wx: i64 = x + ((hills(21 + sd, 5, x, z) * wa) >> 16) - wa / 2; let wz: i64 = z + ((hills(22 + sd, 5, x, z) * wa) >> 16) - wa / 2;
     let mut d1: i64 = 1 << 60; let mut d2: i64 = 1 << 60; let mut i1: i64 = 0; let mut i2: i64 = 0;
     for (let mut k: i64 = 0; k < ll_q_n; k += 1) {
         let i: i64 = ll_q[k]; let dx: i64 = wx - ll_t_x[i]; let dz: i64 = wz - ll_t_z[i]; let d: i64 = dx * dx + dz * dz;
         if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = i; } else if (d < d2) { d2 = d; i2 = i; }
     }
-    ll_o_i = i1; ll_o_b = ll_t_b[i1];
-    let cx: i64 = ll_t_x[i1]; let cz: i64 = ll_t_z[i1]; let lx: i64 = ll_t_x[i2] - cx; let lz: i64 = ll_t_z[i2] - cz;
+    let lx: i64 = ll_t_x[i2] - ll_t_x[i1]; let lz: i64 = ll_t_z[i2] - ll_t_z[i1];
+    ll_w_i1 = i1; ll_w_i2 = i2; ll_w_bd = (d2 - d1) / (2 * ll_isq(lx * lx + lz * lz) + 1);
+}
+fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose land is it, and how far is its border? (sets ll_o_i, ll_o_b)
+    if ((x >> 1) != ll_w_kx || (z >> 1) != ll_w_kz || ll_w_s != g_ll_seed || ll_w_q != ll_q_px * 1000003 + ll_q_pz) { ll_w_kx = x >> 1; ll_w_kz = z >> 1; ll_w_s = g_ll_seed; ll_w_q = ll_q_px * 1000003 + ll_q_pz; ll_two_cell((x >> 1) << 1, (z >> 1) << 1); }
+    let i1: i64 = ll_w_i1; ll_o_i = i1; ll_o_b = ll_t_b[i1];
+    let cx: i64 = ll_t_x[i1]; let cz: i64 = ll_t_z[i1];
     ll_o_cd = ll_isq((x - cx) * (x - cx) + (z - cz) * (z - cz));
-    let bd: i64 = (d2 - d1) / (2 * ll_isq(lx * lx + lz * lz) + 1);
     let h: i64 = ll_land_h(ll_o_b, x, z, ll_o_cd);
-    return bd < 24 ? ll_border(x, z, h, i1, i2, bd) : h;
+    return ll_w_bd < 24 ? ll_border(x, z, h, i1, ll_w_i2, ll_w_bd) : h;
 }
 fn ll_knoll(h: i64, cd: i64, fy: i64) -> i64 { return cd <= 7 ? fy : min(max(h, fy - (cd - 7) / 2), fy + 2 + cd / 3); }          // (a fire is seen from afar: round it the ground rises 1 in 3 at most)
 fn ll_flat(x: i64, z: i64, h: i64, i1: i64) -> i64 {       // the village's flat of 44 x 44, worked into the slope over 12 blocks
@@ -168,7 +182,7 @@ fn ll_ground_near(x: i64, z: i64) -> i64 {
     ll_o_i = i0; ll_o_b = ll_t_b[i0]; ll_o_v = 0; ll_o_cd = ll_isq(ex * ex + ez * ez);
     let mut h: i64 = ll_q_n > 1 ? ll_two(x, z) : ll_land_h(ll_o_b, x, z, ll_o_cd);
     if (ll_o_cd < 40 && (ll_o_b != LL_CINDER || ll_o_cd <= 7)) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i]); }
-    if (ll_t_vy[ll_o_i] != 0) { h = ll_flat(x, z, h, ll_o_i); }
+    if (ll_t_vy[ll_o_i] != 0 && abs(x - ll_t_vx[ll_o_i]) < 34 && abs(z - ll_t_vz[ll_o_i]) < 34) { h = ll_flat(x, z, h, ll_o_i); }
     return clamp(h, 3, 61);
 }
 fn ll_ground_plain(x: i64, z: i64) -> i64 {
