@@ -96,6 +96,14 @@ class DisplayGl : public Sink {
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
   bool halo_cpu() const { return halo_cpu_; }
+  // The halo (P1..P6, and P0 when nobody else made the cells) in one compute dispatch instead of up to seven small passes: the same picture (on the handheld up to 1.8 percent
+  // of the window's bytes differ, by 1, a few by 2 or 3 of 255; it is nearer to the reference than the passes, which take LINEAR's rounding).
+  // Off unless a host turns it on (with the context current, before or after init): every small pass costs the Mali's driver half a millisecond of the processor, elsewhere passes are
+  // cheap. A context without compute shaders (under ES 3.1), one that will not build the program, or one whose dispatch does not draw what its passes draw (compared
+  // once, on a made-up picture) keeps the passes: halo_compute_on() says which way it went.
+  void set_halo_compute(bool on);
+  bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
+  void test_halo_fault(bool on) { cs_fault_ = on; }   // tests only, before set_halo_compute: a wrong weight in the dispatch, which the comparison must see
   // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
   // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
   // the palette of this frame are in; it returns the texture it drew the cells into (what P0 writes: the shown colour in RGB, the glow in A), or 0 when it
@@ -156,6 +164,11 @@ class DisplayGl : public Sink {
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
+  bool make_halo_compute();
+  int halo_compute_off();
+  void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
+  void cells_pass(const PassPlan& pl);
+  void halo_passes(const PassPlan& pl);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -180,8 +193,16 @@ class DisplayGl : public Sink {
   std::unique_ptr<HaloCpu> hc_;   // made at the first picture of the processor's halo (about 200 KB)
   unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
   int cpu_at_ = 0;
+  bool halo_cs_ = false;     // the halo in one dispatch is wanted
+  int cs_state_ = 0;         // 0 not tried yet, 1 ready, -1 this context cannot
+  bool cs_fault_ = false;
+  Prog cs_p_;
+  int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
+  unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
+  int cs_at_ = 0;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
+  int glow_mask_ = 0;        // which colours have one, a bit each
   int comp_s_ = 0;
   bool comp_ok_ = false;
   PassPlan last_;            // what the last draw() drew, for present()

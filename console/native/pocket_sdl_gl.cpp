@@ -93,6 +93,10 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     reason = err;
     return false;
   }
+  {   // The halo in one compute dispatch on a Mali, whose driver takes half a millisecond of the processor for each of the seven small passes; elsewhere the passes. EMBER_HALO=compute or =gpu (the passes) says it for any chip.
+    const char* h = std::getenv("EMBER_HALO");
+    dg.set_halo_compute(h && *h ? std::string(h) == "compute" : dg.info().renderer.find("Mali") != std::string::npos);
+  }
   ember::lt_event("gl_display_init");
   if (es_major >= 3) {
     std::string e2;
