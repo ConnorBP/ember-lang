@@ -2396,6 +2396,10 @@ if(WIN32)
     target_link_libraries(frontend_robustness_test PRIVATE kernel32)
 endif()
 add_test(NAME frontend_robustness COMMAND frontend_robustness_test)
+# The small parts a load was made faster with, each against a plain model: operator levels, keywords, the compact vectors, tokens, one mapping for many functions.
+add_executable(load_speed_parts_test tests/load_speed_parts_test.cpp)
+target_link_libraries(load_speed_parts_test PRIVATE ember ember_frontend)
+add_test(NAME load_speed_parts COMMAND load_speed_parts_test)
 set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
 
 # ---- Security-audit fix round: C++ regression gates ----
