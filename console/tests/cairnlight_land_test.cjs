@@ -4,10 +4,12 @@
 // Every check has a control: a mutated rule (the `mut` hook of cairnlight_land_lib.cjs) that must fail it. ASCII only. Prints "cairnlight_land_test: PASS".
 'use strict';
 const path = require('path');
+const fs = require('fs');
 const lib = require('./cairnlight_land_lib.cjs');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const QUICK = process.argv.includes('--quick');
+const UPDATE_PINS = process.argv.includes('--update-pins');
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
 // a control: with the mutated rule the check `fn` (true: passes) must fail
@@ -167,6 +169,101 @@ async function farOf(s, seed, npieces) {
   }
   return [good, n];
 }
+// 8. order: a piece is the same whatever was made before it, and a call of the rule over a made piece writes the same (so nothing in it reads a neighbour: vox_get outside the piece gives -1 to @land and the world's block to the call)
+async function orderOf(c, c2, seed) {
+  const spots = []; let r = (seed * 40503 + 17) >>> 0; const rnd = (m) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % m; };
+  for (let i = 0; i < 6; i++) spots.push([(rnd(120) - 60) * 16, (rnd(120) - 60) * 16]);
+  const hashes = (s, list) => list.map(([x, z]) => { s.settle(x + 8, z + 8, 112); const h = s.op(6, x, z)[0]; s.op(3, x + 4, z + 4); s.op(5, x + 9, z + 9); return h; });
+  const a = hashes(c, spots), b = hashes(c2, spots.slice().reverse()).reverse();
+  let ok = a.every((v, i) => v === b[i]);
+  const [x, z] = spots[0]; c.settle(x + 8, z + 8, 112); const h1 = c.op(6, x, z)[0]; c.op(2, x, z); c.op(2, x + 16, z); c.op(2, x - 16, z); c.op(2, x, z + 16); c.op(2, x, z - 16); const h2 = c.op(6, x, z)[0];
+  if (h1 !== h2) ok = false;
+  return ok;
+}
+// 9. the pins (rule 1): the hashes of 200 pieces near home, 200 at 100,000 and 200 at 130 million blocks out, from the file cairnlight_land_pins.json (renew: --update-pins)
+const PINS_FILE = path.join(__dirname, 'cairnlight_land_pins.json');
+const PIN_SPOTS = { near: [0, 0], far100k: [100000, -100000], far130m: [130000000, 130000000] };
+async function pinHashes(s, base) {
+  const out = [];
+  for (let c = 0; c < 8; c++) {
+    const cx = base[0] + (c * 7 % 5 - 2) * 320 + (c % 3) * 96, cz = base[1] + (((c * 3) % 5) - 2) * 320 + (c % 2) * 48; const px = Math.floor(cx / 16) * 16, pz = Math.floor(cz / 16) * 16;
+    s.settle(px + 40, pz + 40, 112);
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) if (out.length < 200) out.push(s.op(6, px + i * 16, pz + j * 16)[0]);
+  }
+  return out.slice(0, 200);
+}
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+// 10. the marches: one Great Cairn beside every ordinary march, 3 of 4 neighbours' smokes in sight, the rivers one net
+async function greatOf(s) {
+  let ok = true;
+  for (let mx = -8; mx <= 8; mx++) for (let mz = -8; mz <= 8; mz++) {
+    if (s.op(4, mx, mz)[3]) continue;
+    let n = 0; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) n += s.op(4, mx + dx, mz + dz)[3];
+    if (n !== 1) ok = false;
+  }
+  return ok;
+}
+async function smokeOf(s, half) {
+  let ok = 0, n = 0;
+  for (let mx = -half; mx <= half; mx++) for (let mz = -half; mz <= half; mz++) { n++; if (s.op(29, mx, mz)[0] >= 3) ok++; }
+  return [ok, n];
+}
+async function riverOf(s, half) {          // the river borders between the marches of a square; two borders that touch one march are one river; the largest river's marches
+  const id = (x, z) => (x + half) * (2 * half + 1) + z + half, N = (2 * half + 1) ** 2, par = Array.from({ length: N }, (_, i) => i);
+  const find = (a) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+  const touch = new Set();
+  for (let x = -half; x <= half; x++) for (let z = -half; z <= half; z++) {
+    if (x < half && s.op(30, x, z, x + 1, z)[0]) { par[find(id(x, z))] = find(id(x + 1, z)); touch.add(id(x, z)); touch.add(id(x + 1, z)); }
+    if (z < half && s.op(30, x, z, x, z + 1)[0]) { par[find(id(x, z))] = find(id(x, z + 1)); touch.add(id(x, z)); touch.add(id(x, z + 1)); }
+  }
+  const cnt = new Map(); for (const m of touch) cnt.set(find(m), (cnt.get(find(m)) || 0) + 1);
+  return Math.max(0, ...cnt.values()) / N;
+}
+// 11. the colours of the lands (plan 4.3): the mean colour of what @far says for 480 places a land; no two under 11 (CIE 1976)
+function palette(repo) {
+  const looks = fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight', 'looks.ember'), 'utf8');
+  const m = looks.match(/palette\(r"""([\s\S]*?)"""\)/); return [...m[1].matchAll(/([0-9a-f]{6})\*?\d*:[A-Z]+/g)].map((x) => [0, 2, 4].map((i) => parseInt(x[1].slice(i, i + 2), 16)));
+}
+function blockColours(repo) {          // block id -> mean colour of its top texture
+  const dir = path.join(repo, 'console', 'carts', 'cairnlight'); const src = fs.readdirSync(dir).filter((n) => /^(looks|long_blocks)\d*\.ember$/.test(n)).map((n) => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+  const consts = {}; for (const m of src.matchAll(/const ([A-Z_0-9]+): i64 = (\d+);/g)) consts[m[1]] = +m[2];
+  const val = (e) => e.split('+').map((p) => { p = p.trim(); return /^\d+$/.test(p) ? +p : consts[p]; }).reduce((a, b) => a + b, 0);
+  const pal = palette(repo); const tex = {};
+  for (const m of src.matchAll(/vox_tex\(r"""([\s\S]*?)""",\s*([^)]*)\)/g)) { let r = 0, g = 0, b = 0, n = 0; for (const ch of m[1].replace(/\s/g, '')) { const i = parseInt(ch, 16); if (i >= 0 && i < 16) { r += pal[i][0]; g += pal[i][1]; b += pal[i][2]; n++; } } if (n) tex[val(m[2])] = [r / n, g / n, b / n];
+  }
+  const out = {}; for (const m of src.matchAll(/vox_block\((B_[A-Z_0-9]+),\s*([^,]+),/g)) { const t = tex[val(m[2])]; if (t) out[consts[m[1]]] = t; }
+  return out;
+}
+function lab([r, g, b]) {
+  const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }; const R = f(r), G = f(g), B = f(b);
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047, Y = 0.2126 * R + 0.7152 * G + 0.0722 * B, Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const g2 = (v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116); return [116 * g2(Y) - 16, 500 * (g2(X) - g2(Y)), 200 * (g2(Y) - g2(Z))];
+}
+async function colours(s, repo, seed) {          // the mean Lab colour of 480 far cells in each land of a seed
+  const cols = blockColours(repo), out = [];
+  for (let kind = 0; kind < 8; kind++) {
+    const m = findMarch(s, kind, 0); let r = (seed * 31 + kind * 977 + 5) >>> 0; const rnd = (n) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % n; };
+    let L = 0, A = 0, B = 0, n = 0; const x1 = s.op(4, m[0], m[1]), cx = x1[1], cz = x1[2];
+    for (let i = 0; i < 480; i++) { const v = s.op(3, cx + rnd(240) - 120, cz + rnd(240) - 120)[0]; const c = cols[v >> 8]; if (!c) continue; const [l, a, b] = lab(c); L += l; A += a; B += b; n++; }
+    out.push([L / n, A / n, B / n]);
+  }
+  return out;
+}
+const minDist = (labs) => { let m = 1e9; for (let i = 0; i < labs.length; i++) for (let j = i + 1; j < labs.length; j++) m = Math.min(m, Math.hypot(...labs[i].map((v, k) => v - labs[j][k]))); return m; };
+// 12. units and time: pieces, far cells (16 of a piece in a row), the web module's milliseconds a piece
+async function idle(s) { s.settle(160, 160, 112); for (let i = 0; i < 400; i++) s.op(0); }
+function unitsOf(s, seed, n) {
+  let r = (seed * 7907 + 3) >>> 0; const rnd = (m) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % m; };
+  const us = []; const t0 = []; 
+  for (let i = 0; i < n; i++) { const x = (rnd(600) - 300) * 16, z = (rnd(600) - 300) * 16; s.op(0); const b = s.units; const w = process.hrtime.bigint(); s.op(2, x, z); t0.push(Number(process.hrtime.bigint() - w) / 1e6); us.push(s.units - b); }
+  return { mean: us.reduce((a, b) => a + b, 0) / n, max: Math.max(...us), ms: t0.sort((a, b) => a - b)[n >> 1] };
+}
+function farUnits(s, seed) {
+  const out = []; let r = (seed * 977 + 11) >>> 0; const rnd = (m) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % m; };
+  const bx = (rnd(40) - 20) * 16, bz = (rnd(40) - 20) * 16;          // 12 pieces of one march: the table of the marches is made once
+  for (let i = 0; i < 12; i++) { const x = bx + (rnd(20) - 10) * 16, z = bz + (rnd(20) - 10) * 16; let a = 0, b = 0; for (let k = 0; k < 4; k++) { s.op(28, x, z); b += s.units; s.op(27, x, z); a += s.units; } out.push((a - b) / 4 / 16); }
+  return out.reduce((a, b) => a + b, 0) / out.length;
+}
 async function main() {
   const s = await lib.session(REPO, MODULE);
   check(await seedCheck(s), 'a seed gives its own land, and going back and forth between two seeds answers from no stale cache');
@@ -225,6 +322,49 @@ async function main() {
   }
   check(fg >= 0.98 * fn, 'the far map is within 3 blocks of the land in 98% of ' + fn + ' cells (' + fg + ')');
   await control('a far map one block off by six', mutate('long_far.ember', 'return far(h, ll_top(b, h, x, z));', 'return far(h + 6, ll_top(b, h, x, z));'), async (c) => { const [g, n] = await farOf(c, 7, 4); return g >= 0.98 * n; });
+  // 8. order independence
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
+    const a = await lib.session(REPO, MODULE, undefined, seed), b = await lib.session(REPO, MODULE, undefined, seed);
+    check(await orderOf(a, b, seed), 'seed ' + seed + ': a piece is the same in either order, with the far map and the api asked between, and made again over its neighbours');
+    s.other.push(...a.other, ...b.other);
+  }
+  await control('a tree that asks beyond its piece', mutate('long_caves.ember', '&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x + 15, (v & 255) - 1, z) != 7777 && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && vox_get(x + 16, 20, z) == 0 - 1'), async (c) => { const c2 = await lib.session(REPO, MODULE, (tx, n) => (n === 'long_caves.ember' ? tx.replace('&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x + 15, (v & 255) - 1, z) != 7777 && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && vox_get(x + 16, 20, z) == 0 - 1') : undefined)); return orderOf(c, c2, 5); });
+  // 9. pins (rule 1)
+  let pins = fs.existsSync(PINS_FILE) ? JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) : null; const got = {};
+  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
+  if (UPDATE_PINS) { fs.writeFileSync(PINS_FILE, JSON.stringify(got) + '\n'); pins = got; console.log('pins renewed in ' + PINS_FILE); }
+  for (const name of Object.keys(PIN_SPOTS)) check(pins && sameList(got[name], pins[name]), 'rule 1: the hashes of 200 pieces ' + name + ' are the pinned ones');
+  check(pins && pins.near.every((h, i) => h !== pins.near[(i + 1) % 200]) , 'the pinned pieces differ from each other');
+  check(!sameList(got.near, got.far100k) && !sameList(got.near, got.far130m), 'the three places are not the same land');
+  if (pins) { const bent = JSON.parse(JSON.stringify(pins)); bent.near[7] += 1; check(!sameList(got.near, bent.near), 'control: one number changed in the pins is caught'); }
+  // 10. the marches
+  check(await greatOf(s), 'every ordinary march has exactly one Great Cairn among its four neighbours');
+  await control('Great Cairns every fourth march', mutate('long_land.ember', 'return ll_mod(mx + 2 * mz, 5) == 1;', 'return ll_mod(mx + 2 * mz, 4) == 1;'), greatOf);
+  let so = 0, sn = 0;
+  for (const seed of SEEDS.slice(0, QUICK ? 1 : 20)) { const c = await lib.session(REPO, MODULE, undefined, seed); const [o, n] = await smokeOf(c, QUICK ? 3 : 5); so += o; sn += n; s.other.push(...c.other); }
+  check(so >= 0.95 * sn, 'from the bowl 3 of 4 neighbours are in sight with 60 blocks of smoke in 95% of marches (' + so + ' of ' + sn + ')');
+  await control('fires on the Teeth 40 blocks higher', mutate('long_land.ember', 'if (b == LL_TEETH) { return ll_h_teeth(x, z); }', 'if (b == LL_TEETH) { return ll_h_teeth(x, z) + 40; }'), async (c) => { const [o, n] = await smokeOf(c, 3); return o >= 0.95 * n; });
+  let rv = 1;
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) { const c = await lib.session(REPO, MODULE, undefined, seed); rv = Math.min(rv, await riverOf(c, QUICK ? 6 : 10)); }
+  check(rv >= 0.9, 'the largest connected river touches 90% of the marches (least over the seeds: ' + (rv * 100).toFixed(0) + '%)');
+  await control('no rivers', mutate('long_land.ember', '% 5) != 0;\n}', '% 5) != 0 && false;\n}'), async (c) => (await riverOf(c, 6)) >= 0.9);
+  // 11. colours
+  let cmin = 1e9;
+  for (const seed of SEEDS.slice(0, QUICK ? 1 : 3)) { const c = await lib.session(REPO, MODULE, undefined, seed); cmin = Math.min(cmin, minDist(await colours(c, REPO, seed))); s.other.push(...c.other); }
+  check(cmin >= 11, 'no two lands are under a colour distance of 11 on the far map (closest ' + cmin.toFixed(1) + ')');
+  await control('the Fens as the Teeth', mutate('long_far.ember', 'if (h <= LL_SEA) {', 'if (h <= LL_SEA && b != LL_FEN) {'), async (c) => minDist(await colours(c, REPO, 3)) >= 11);
+  // 12. units
+  let um = 0, ux = 0, fm = 0, ms = 1e9, un = 0;
+  for (const seed of SEEDS.slice(0, QUICK ? 1 : 20)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed); await idle(c);
+    const u = unitsOf(c, seed, QUICK ? 40 : 60); um += u.mean; ux = Math.max(ux, u.max); fm = Math.max(fm, farUnits(c, seed)); ms = Math.min(ms, u.ms); un++; s.other.push(...c.other);
+  }
+  check(um / un <= 400000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (at most 400,000)');
+  check(ux <= 650000, 'the dearest piece costs ' + ux + ' units (at most 650,000)');
+  check(fm <= 3500, 'a far cell costs at most ' + Math.round(fm) + ' units, 16 of a piece in a row (at most 3,500)');
+  console.log('info web module: a piece takes ' + ms.toFixed(2) + ' ms (median of one seed, the least over the seeds; the limit on the desk computer is 4 ms)');
+  check(ms <= 8, 'a piece in the web module takes ' + ms.toFixed(2) + ' ms (here at most 8; the limit is 4 on an idle desk computer)');
+  await control('a rule of twice the work', mutate('long_fill.ember', '    ll_places(x0, z0);\n}', '    ll_places(x0, z0);\n    for (let mut i: i64 = 0; i < 2; i += 1) { vox_box(at(x0, 1, z0), at(x0 + 15, 2, z0 + 15), B_SLATE, -1); ll_prepare(x0, z0); ll_fill(x0, z0); ll_caves(x0, z0); ll_scatter(x0, z0); }\n}'), async (c) => { await idle(c); return unitsOf(c, 3, 20).mean <= 400000; });
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');

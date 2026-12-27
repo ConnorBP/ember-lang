@@ -48,6 +48,19 @@ fn dr_cm(x0: i64, z0: i64) {          // the piece's cave mouth, if it has one: 
     let ok: bool = cave_mouth(x0, z0); ll_q_px = 1 << 40;
     tracen(ok ? 1 : 0); tracen(g_cm_x); tracen(g_cm_y); tracen(g_cm_z); tracen(g_cm_dx); tracen(g_cm_dz);
 }
+fn dr_smoke(mx: i64, mz: i64) -> i64 {          // how many of the four neighbours' smokes (60 blocks over their bowls) are in sight from this march's bowl: the ground along the line stays under it
+    let ax: i64 = march_x(mx, mz); let az: i64 = march_z(mx, mz); let ay: i64 = ll_fire_y(march_kind(mx, mz), ax, az) + LL_BOWL;
+    let mut seen: i64 = 0;
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        let nx: i64 = mx + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)); let nz: i64 = mz + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0));
+        let bx: i64 = march_x(nx, nz); let bz: i64 = march_z(nx, nz); let by: i64 = ll_fire_y(march_kind(nx, nz), bx, bz) + LL_BOWL + 60;
+        let n: i64 = 40; let mut clear: bool = true;
+        for (let mut i: i64 = 1; i < n; i += 1) { let x: i64 = ax + (bx - ax) * i / n; let z: i64 = az + (bz - az) * i / n; let y: i64 = ay + (by - ay) * i / n; if (ll_ground(x, z) > y) { clear = false; } }
+        if (clear) { seen += 1; }
+    }
+    ll_q_px = 1 << 40;
+    return seen;
+}
 fn dr_surf(x0: i64, z0: i64) {          // columns (every 3rd) of a lot whose block at ll_ground - 1 is not solid or whose block above is not air, as (count, off by one, off by more)
     let mut n: i64 = 0; let mut bad: i64 = 0; let mut far: i64 = 0;
     for (let mut x: i64 = x0; x < x0 + 64; x += 3) { for (let mut z: i64 = z0; z < z0 + 64; z += 3) {
@@ -94,6 +107,8 @@ fn tick() {
     if (op == 26) { tracen(ll_q_px); tracen(ll_q_pz); tracen(ll_q_s); tracen(ll_t_mx); tracen(ll_t_mz); tracen(ll_t_s); tracen(ll_q_n); }
     if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4); } } tracen(s); }
     if (op == 28) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += x0 + i * 4 + z0 + j; } } tracen(s); }
+    if (op == 29) { tracen(dr_smoke(load(51), load(52))); }
+    if (op == 30) { tracen(river_between(load(51), load(52), load(53), load(54)) ? 1 : 0); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }

@@ -19,7 +19,8 @@ const fs = require('fs');
 const path = require('path');
 const REPO = path.resolve(process.argv.length > 3 ? process.argv[2] : '.');
 const OUT = path.resolve(process.argv[process.argv.length - 1]);
-const src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8');
+let src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8');
+if (process.env.CAIRN_BENCH_LONG_WORLD) src += '\nconst W_LONG: i64 = ' + Number(process.env.CAIRN_BENCH_LONG_WORLD) + ';\n';          // to try the Long Land tours before the game has its world
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) throw new Error('cannot find the cart tick');
 
@@ -199,4 +200,60 @@ global tw_yaw: i64 = 1024;
 for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false], ['night', 31000, true]]) {
   for (const view of [0, 1, 2]) make('dig_' + name, { world: 1, time, lamps, globals: digGlobals }, view, 0, digTour(time));
 }
+// The Long Land tours of plan_LONG_LAND.md 6.1 (they need the world of ll-game: the cart must have a world number W_LONG that starts vox_endless; until then none is written):
+//   ll_lands   the eight lands at noon, walking (legs of 5 seconds, a circle of 12 blocks 30 blocks from each land's first fire, looking round)  ll_village  a village at night, 48 lamps in a ring round its square, walking the lanes
+//   ll_shore   the shore of the Fens' pool, standing, turning to and fro (water and horizon)        ll_under   under water: the eye inside the Fens' pool looking up at its surface
+// They find their places from the rule's own names (march_kind, march_x, fire_bowl, village_at, ll_ground), so they run in any seed.
+const hasLong = /\bconst W_LONG\b/.test(src) && /\bfn march_kind\b/.test(src);
+const llCode = `
+fn bn_ll_find(k: i64, skip: i64) -> i64 {
+    let mut left: i64 = skip;
+    for (let mut r: i64 = 0; r < 9; r += 1) { for (let mut mx: i64 = 0 - r; mx <= r; mx += 1) { for (let mut mz: i64 = 0 - r; mz <= r; mz += 1) {
+        if (max(abs(mx), abs(mz)) == r && march_kind(mx, mz) == k) { if (left == 0) { return (mx + 100) * 1000 + mz + 100; } left -= 1; }
+    } } }
+    return 100100;
+}
+fn bn_ll_lamps(cx: i64, cz: i64) {
+    for (let mut k: i64 = 0; k < 48; k += 1) {
+        let a: i64 = (k * 4096) / 48; let r: i64 = 8 + (k % 3) * 3;
+        let x: i64 = cx + (isin(a) * r) / 16384; let z: i64 = cz + (icos(a) * r) / 16384;
+        vox_set(x, ll_ground(x, z), z, B_LAMP);
+    }
+}`;
+const llBody = (kind) => {
+  if (kind === 'lands') return `
+        let leg: i64 = (bn_play / 300) % 8; let f: i64 = bn_play % 300;
+        let m: i64 = bn_ll_find(leg, 0); let mx: i64 = m / 1000 - 100; let mz: i64 = m % 1000 - 100;
+        let a: i64 = (f * 100) & 4095;
+        let x: i64 = march_x(mx, mz) + 30 + (isin(a) * 12) / 16384; let z: i64 = march_z(mx, mz) + (icos(a) * 12) / 16384;
+        g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = (ll_ground(x, z) + 1) * 256;
+        g_yaw16 = ((a + 1024 + isin(bn_play * 7) / 40) & 4095) * 16; g_pitch16 = 0;
+    }
+}
+`;
+  if (kind === 'village') return `
+        if (bn_play == 2) { if (village_at(0, 0)) { bn_ll_lamps(g_vp_x, g_vp_z); } }
+        let a: i64 = (bn_play * 40) & 4095;
+        let x: i64 = g_vp_x + (isin(a) * 10) / 16384; let z: i64 = g_vp_z + (icos(a) * 10) / 16384;
+        g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = (ll_ground(x, z) + 1) * 256;
+        g_yaw16 = ((a + 1024 + isin(bn_play * 7) / 40) & 4095) * 16; g_pitch16 = 0;
+    }
+}
+`;
+  const under = kind === 'under';
+  return `
+        let m: i64 = bn_ll_find(2, 0); let mx: i64 = m / 1000 - 100; let mz: i64 = m % 1000 - 100;
+        let x: i64 = march_x(mx, mz) + ${under ? 5 : 12}; let z: i64 = march_z(mx, mz);
+        g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = ${under ? '(ll_fire_y(2, march_x(mx, mz), march_z(mx, mz)) - 2) * 256' : '(ll_ground(x, z) + 1) * 256'};
+        g_yaw16 = (((${under ? 270 : 90} * 4096 / 360 + (isin(bn_play * 9) * 560) / 16384) & 4095) * 16); g_pitch16 = ${under ? 30 : -4} * 1000 / 88 * 16;
+    }
+}
+`;
+};
+if (hasLong) {
+  for (const [name, kind, time, lamps] of [['ll_lands', 'lands', 9000, false], ['ll_village', 'village', 31000, true], ['ll_shore', 'shore', 9000, false], ['ll_under', 'under', 9000, false]]) {
+    for (const view of [1]) make(name, { world: 'W_LONG', time, globals: llCode }, view, 0, llBody(kind));
+  }
+} else console.log('the Long Land tours are not written: the cart has no world W_LONG yet (the join of ll-game)');
 console.log(made.length + ' carts in ' + OUT);
+
