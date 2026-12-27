@@ -139,7 +139,7 @@ fn ll_ground_near(x: i64, z: i64) -> i64 {
     let i0: i64 = ll_q[0]; let ex: i64 = x - ll_t_x[i0]; let ez: i64 = z - ll_t_z[i0];
     ll_o_i = i0; ll_o_b = ll_t_b[i0]; ll_o_v = 0; ll_o_cd = ll_isq(ex * ex + ez * ez);
     let mut h: i64 = ll_q_n > 1 ? ll_two(x, z) : ll_land_h(ll_o_b, x, z, ll_o_cd);
-    if (ll_o_cd < 40 && ll_o_b != LL_CINDER) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i]); }
+    if (ll_o_cd < 40 && (ll_o_b != LL_CINDER || ll_o_cd <= 7)) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i]); }
     if (ll_t_vy[ll_o_i] != 0) { h = ll_flat(x, z, h, ll_o_i); }
     return clamp(h, 3, 61);
 }
@@ -231,7 +231,18 @@ fn ll_house(vx: i64, vz: i64, vy: i64, b: i64, x: i64, z: i64, k: i64) {
     if ((ax == 1 && az == 2) || (ax == 3 && az == 0)) { vox_set(x, vy + 1, z, B_WIN_DARK); if (ra > 8) { vox_set(x, vy + 4, z, B_WIN_DARK); } }
     if (ax == 0 && dz == 2) { vox_box(at(x, vy, z), at(x, vy + 1, z), 0, -1); }
 }
-fn ll_tower(x: i64, z: i64, h: i64) { vox_box(at(x, h, z), at(x, h + 15, z), B_CAIRN, -1); }      // (a stump: the package draws the stair and the bowl)
+// the tower: 5 x 5, 12 high, hollow; a stair winds round its middle post, one block a step (step j lies h + j high, eight steps a turn); the door looks to -z; the bowl is the cell on the post, h + 12
+const LL_BOWL: i64 = 12;
+fn ll_tower(x: i64, z: i64, h: i64, i: i64) {
+    let dx: i64 = x - ll_t_x[i]; let dz: i64 = z - ll_t_z[i];
+    if (abs(dx) == 2 || abs(dz) == 2 || (dx == 0 && dz == 0)) {
+        vox_box(at(x, h, z), at(x, h + LL_BOWL - 1, z), B_CAIRN, -1);
+        if (dx == 0 && dz == 0 - 2) { vox_box(at(x, h, z), at(x, h + 1, z), 0, -1); }
+        return;
+    }
+    let home: bool = ll_t_ax[i] == 0 && ll_t_az[i] == 0;      // home's stair has lost its steps 4 and 5
+    for (let mut j: i64 = dx == 1 ? dz + 1 : (dx == 0 ? (dz > 0 ? 3 : 7) : 5 - dz); j < LL_BOWL; j += 8) { if (!home || (j != 4 && j != 5)) { vox_set(x, h + j, z, B_SLATEBRICK); } }
+}
 // winding ways where a broad noise crosses its middle, at a depth of its own; wider rooms where a third noise is high
 global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
 fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
@@ -275,7 +286,7 @@ fn ll_col_near(x: i64, z: i64) {
     let paved: bool = h > LL_SEA && (road != 0 || (ll_o_v != 0 && ll_square(x, z, i)));
     ll_col(x, z, h, b, paved ? B_ROAD : ll_top(b, h, x, z), paved || road != 0 || ll_o_v != 0 || ll_o_cd < 10, road);
     if (h <= LL_SEA) { return; }
-    if (ll_o_cd <= 2 && b != LL_CINDER) { ll_tower(x, z, h); }
+    if (ll_o_cd <= 2) { ll_tower(x, z, h, i); }
     else if (ll_o_v != 0) { let k: i64 = ll_lot(ll_t_vx[i], ll_t_vz[i], x, z); if (k >= 0) { ll_house(ll_t_vx[i], ll_t_vz[i], h, b, x, z, k); } }
 }
 fn ll_col(x: i64, z: i64, h: i64, b: i64, t: i64, kept: bool, road: i64) {     // kept: no cave, tree or plant here
@@ -311,7 +322,7 @@ fn ll_far(x: i64, z: i64) -> i64 {
     let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
     if (h <= LL_SEA) { return far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER); }
     if (ll_plain == 0) {
-        if (ll_o_cd <= 3 && b != LL_CINDER) { return far(min(h + 16, 64), B_CAIRN); }
+        if (ll_o_cd <= 3) { return far(min(h + LL_BOWL, 64), B_CAIRN); }
         if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }
     }
     if (ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
