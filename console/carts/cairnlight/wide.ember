@@ -64,6 +64,7 @@ fn bridge_h(x: i64, z: i64, x0: i64, z0: i64, x1: i64, z1: i64, hw: i64) -> i64 
 }
 
 fn region_of(x: i64, z: i64) -> i64 {
+    if (g_world == 3) { return ll_region(x, z); }
     let dp: i64 = d8(x - PEAK_X, z - PEAK_Z);
     if (dp < PEAK_R - 4) { return 4; }
     let df: i64 = d8(x - FEN_X, z - FEN_Z);

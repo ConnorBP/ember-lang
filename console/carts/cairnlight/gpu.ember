@@ -137,11 +137,9 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
         gl_wsun = vec3(gl_sun.x * 0.75f, dn, gl_sun.z * 0.75f);
         gl_rays = g_set_light != 0 ? 0.0f : gl_day * clamp(gl_sun.y * 3.0f, 0.0f, 1.0f);   // (PLAIN has no beams and no net of light on the bed)
     }
-    // (the Long Land, g_world 3: places there are wide, so `ll-game` sets gl_mx, gl_my, gl_mz itself, as the TRUE place; the shaders compare h.x + vox_home(0) with it)
-    if (g_world != 3) {
-        let mc: i64 = mark_cell();
-        if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
-    }
+    // (in the Long Land a place is wide and px_of gives the TRUE place: the shaders compare h.x + vox_home(0) with it)
+    let mc: i64 = mark_cell();
+    if (!is_none(mc)) { gl_mx = px_of(mc); gl_my = py_of(mc); gl_mz = pz_of(mc); } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
     gl_light = g_set_light;
     // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)

@@ -150,7 +150,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
-    if (g_world == 1 && (g_time & 31) == 5) { region_hints(); }
+    if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
@@ -171,5 +171,5 @@ fn region_hints() {
     if (g_world == 1 && season() == SEASON_FROST) { hint_show(H_FROST); }
     if (g_world == 1 && season() == SEASON_ASH) { hint_show(H_ASH); }
     if (g_last != 0) { hint_show(H_LAST); }
-    if (g_hit >= 0 && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
+    if (!is_none(g_hit) && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
 }

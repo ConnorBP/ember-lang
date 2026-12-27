@@ -146,7 +146,7 @@ fn player_tick() {
     let mut vx: i64 = approach(g_vx, tx, acc) + g_kn_x;
     let mut vz: i64 = approach(g_vz, tz, acc) + g_kn_z;
     // beyond the shelf a current pushes a swimmer back toward the island
-    if (wet > 0) {
+    if (wet > 0 && g_world != 3) {
         let gx: i64 = (g_wx / 2) * 256 - g_px;
         let gz: i64 = (g_wz / 2) * 256 - g_pz;
         let rr: i64 = g_wx > 128 ? 150 : 56;

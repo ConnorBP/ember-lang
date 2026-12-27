@@ -1,0 +1,166 @@
+// THE LONG LAND (world 3): how it starts, how it is saved, and the places the game finds in it without a list (plan_LONG_LAND.md, sections 3, 4.5 and 6.5).
+// The land itself is long_land.ember (its rule runs inside the console), the fires are long_fires.ember; this file is the game's side: the seed, the loading, the save,
+// the caches, the lands as the old game knew them.
+const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
+const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
+const LL_LAND_NO: i64 = 1;              // the land number in the save: which rule the changes were made against (a file without one means 1)
+const M_CACHE: i64 = 43;
+const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
+const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
+global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before
+global g_ll_end: i64 = 0;               // the length, in words, of the save that was last read or written
+global g_ll_ask: i64 = 0;       // the title asks before it erases the Long Land
+global g_ll_wait: i64 = 0;              // ticks the title has waited for the store before it leaves the Long Land
+global g_ll_go: i64 = 0;                // what the title does when the store has everything: 1 or 3 the next or the last world, 4 a new world
+
+// ---- the seed and the first place ----
+fn ll_new_seed() {
+    g_ll_wn += 1;
+    g_ll_seed = 1 + ((hash(rnd(1 << 30), g_ll_wn * 7919 + 13) ^ rnd(1 << 20)) & 0x3fffffff);
+}
+// where one wakes in a new world: at the foot of the home tower, on the ground its rule gives (the world is looked at again when the land is made: start_play)
+fn ll_home_place() {
+    let fx: i64 = march_x(0, 0); let fz: i64 = march_z(0, 0);
+    g_px = fx * 256 + 128; g_pz = (fz + 4) * 256 + 128; g_py = ll_ground(fx, fz + 4) * 256;
+}
+// the world of the title: wait for the store's answer, then the console's endless world under its number, and the camera on the place; until 64 blocks are made
+fn ll_load_step() {
+    if (g_lt == 0) {
+        if (g_mt < 3 || blob_info(3, 0) == 1) { return; }      // the host hands the stored game over a moment after the cart is loaded; a save being written is waited for
+        let st: i64 = blob_info(3, 0);
+        g_have_save = (g_new == 0 && st == 2 && blob_info(3, 1) > V1_BYTES) ? 1 : 0;
+        if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
+        if (g_have_save != 0) {
+            let l: i64[] = g_ld[..];
+            g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
+        } else {
+            ll_new_seed();
+            ll_home_place();
+        }
+        ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
+        vox_world(LL_WORLD_ID);
+        vox_endless(g_ll_seed);
+        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold.)
+        if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }
+        g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
+        g_lt = 1;
+        g_gen = 0;
+    }
+    vox_cam(g_px, g_py + EYE + 2048, g_pz);
+    g_gen = min_i64(vox_ready(), LL_READY);
+    if (g_lt == 1 && vox_ready() >= LL_READY) { g_lt = 2; }
+    if (g_lt == 2 && gl_ready()) {
+        g_smoke_y = 0;
+        g_mode = M_TITLE; g_mt = 0; g_lt = 0; g_new = 0;
+    }
+}
+// leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
+// Asked once a tick while the title waits (g_ll_go). A store that is full or refuses, has a damaged region or full world files (bits 2, 4, 16) is never waited for: what
+// it owes it will not take, and a new world is the one thing that frees a full store. Thirty seconds are the most for a slow one.
+fn ll_leave_ok() -> bool {
+    if (g_world != 3) { return true; }
+    let s: i64 = vox_saved();
+    if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }
+    g_ll_wait += 1;
+    if (g_ll_wait > 1800) { g_ll_wait = 0; return true; }
+    return false;
+}
+
+// ---- the places the old game knew by their region number: the Fens 1, the Teeth 2, the Rime 3, the rest 0 ----
+fn ll_kind_at(x: i64, z: i64) -> i64 { march_at(x, z); return march_kind(g_ma_x, g_ma_z); }
+fn ll_region(x: i64, z: i64) -> i64 {
+    let k: i64 = ll_kind_at(x, z);
+    if (k == LL_FEN) { return 1; }
+    if (k == LL_TEETH) { return 2; }
+    if (k == LL_RIME) { return 3; }
+    return 0;
+}
+
+// ---- a crate the rule put there is a cache (it takes none of the sixteen) ----
+// what a cache gives, by land (a table of eight rows: two things each), and one more of the first thing by the hash of its place
+const LL_CACHE: i64[32] = [B_BOARDS, 3, I_KINDLING, 4,   B_WOOD, 3, I_KINDLING, 6,   B_REEDS, 6, I_BROTH, 1,   I_TIN, 2, I_COPPER, 1,
+                           I_KALE, 2, I_DOWN, 1,   B_BRICKS, 3, I_ROAST, 1,   I_CLAY, 3, B_REEDS, 4,   B_SLATE, 6, I_KINDLING, 3];
+fn ll_give(id: i64, n: i64) { if (n <= 0) { return; } g_stat_found += n; let left: i64 = inv_add_n(id, n); if (left > 0) { spill(id, left); } }
+fn ll_is_hut(x: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < 3; i += 1) { home_hut(i); if (g_hh_x == x && g_hh_z == z) { return true; } }
+    return false;
+}
+fn ll_cache_done(x: i64, y: i64, z: i64) -> bool {
+    let n: i64 = thing_near(x, z, 0, K_DONE);
+    for (let mut i: i64 = 0; i < n; i += 1) { if (thing_get(thing_nth(i), 2) == y) { return true; } }
+    return false;
+}
+fn ll_cache_open(x: i64, y: i64, z: i64) {
+    let k: i64 = ll_kind_at(x, z);
+    let h: i64 = hash(x * 3 + y, z * 5 + k);
+    ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
+    ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
+    if (ll_is_hut(x, z)) { ll_give(B_STONE, 1); }
+    thing_put(K_DONE, x, y, z, 0, 0, 0, 0);       // done: from now on it is an empty crate like any other
+    say(M_CACHE);
+}
+// USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
+fn ll_crate_use(x: i64, y: i64, z: i64) -> i64 {
+    let ci: i64 = crate_find(x, y, z);
+    if (ci >= 0) { return ci; }
+    if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); return 0 - 1; }
+    if (!crate_has_room()) { say(M_TOO_MANY); return 0 - 1; }
+    crate_new(x, y, z);                           // a cache that was emptied is an empty crate: it is one of the sixteen only from the moment one uses it
+    return crate_find(x, y, z);
+}
+
+// ---- the save: header version 4 (the old header, the places as whole blocks) and sections: tag, length in words, words ----
+fn ll_pos_words(a: u8[], at: i64) {         // the parts of the places in 1/256 block: you, eight things lying about, eight falling blocks
+    put32(a, at, TAG_FRAC); put32(a, at + 1, 34);
+    put32(a, at + 2, g_px & 255); put32(a, at + 3, g_pz & 255);
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { put32(a, at + 4 + 2 * i, g_it_x[i] & 255); put32(a, at + 5 + 2 * i, g_it_z[i] & 255); }
+    for (let mut f: i64 = 0; f < 8; f += 1) { put32(a, at + 20 + 2 * f, body_get(8 + f, 0) & 255); put32(a, at + 21 + 2 * f, body_get(8 + f, 2) & 255); }
+}
+fn ll_save_all(a: u8[], at: i64) -> i64 {
+    ll_pos_words(a, at);
+    return ll_save(a, at + 36);
+}
+fn ll_apply_pos(a: u8[], at: i64) {
+    g_px += get32(a, at + 2); g_pz += get32(a, at + 3);
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_x[i] += get32(a, at + 4 + 2 * i); g_it_z[i] += get32(a, at + 5 + 2 * i); }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) { body_set(8 + f, body_get(8 + f, 0) + get32(a, at + 20 + 2 * f), body_get(8 + f, 1), body_get(8 + f, 2) + get32(a, at + 21 + 2 * f)); }
+    }
+}
+fn ll_load_all(a: u8[], at0: i64, end: i64) {
+    let mut at: i64 = at0;
+    while (at + 2 <= end) {
+        let tag: i64 = get32(a, at); let len: i64 = get32(a, at + 1);
+        if (len < 0 || at + 2 + len > end) { break; }
+        if (tag == TAG_FRAC && len >= 34) { ll_apply_pos(a, at); }
+        at += 2 + len;
+    }
+    ll_load_save(a, at0, end);
+}
+// the corner of the screen: the blob and the console's regions together (vox_saved: 1 waiting, 2 store full or refuses, 4 a region is damaged, 8 changes lost, 16 world files full)
+fn ll_corner() -> i64 {
+    let s: i64 = vox_saved();
+    if ((s & 16) != 0) { return 4; }
+    if ((s & 4) != 0) { return 5; }
+    if ((s & 2) != 0) { return 6; }
+    if ((s & 8) != 0) { return 3; }
+    if ((s & 1) != 0 || g_sv_state == 1) { return 1; }
+    return g_sv_state;
+}
+fn ll_draw_corner() {
+    let c: i64 = ll_corner();
+    if (c == 0 || (g_sv_t > 300 && c < 3)) { return; }
+    if (c == 1) { otext(2, 2, C_DIM, "SAVING"); }
+    else if (c == 2) { otext(2, 2, C_GOOD, "SAVED"); }
+    else if (c == 4) { otext(2, 2, C_FLAME, "WORLD FILES FULL"); }
+    else if (c == 5) { otext(2, 2, C_FLAME, "A SAVED PLACE IS DAMAGED"); }
+    else if (c == 6) { otext(2, 2, C_FLAME, "THE STORE IS FULL OR REFUSES"); }
+    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
+}
+// a new world has begun in the Long Land (no save was read): the player stands at the foot of the home tower, on the ground the console made
+fn ll_start_new() {
+    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+    g_px = px_of(c) * 256 + 128; g_py = py_of(c) * 256; g_pz = pz_of(c) * 256 + 128;
+    player_place();
+    ll_new();
+}

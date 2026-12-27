@@ -155,9 +155,9 @@ fn can_break(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 
 fn break_block(c: i64) {
-    let x: i64 = c & 255;
-    let y: i64 = (c >> 8) & 255;
-    let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c);
+    let y: i64 = py_of(c);
+    let z: i64 = pz_of(c);
     let id: i64 = vox_get(x, y, z);
     if (!can_break(id, x, y, z)) {
         if (id == B_CRATE) { say(M_CRATE_FULL); }
@@ -168,6 +168,7 @@ fn break_block(c: i64) {
     vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
     g_n_mined += 1;
     g_mine_acts += 1;
+    if (g_world == 3) { ll_dug(id, x, y, z); }
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
     if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
@@ -183,14 +184,14 @@ fn break_block(c: i64) {
 // (g_mo_*: cell, progress, kind, ticks since you left). Leaving one never waits: with the button held, the block under the crosshair is
 // dug at once, and its own cracks come back if you return within two seconds. A block that changed its kind (sand landed, water came in)
 // starts again from zero, because the old progress belongs to the old block.
-fn mine_cell_id(c: i64) -> i64 { return c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255); }
+fn mine_cell_id(c: i64) -> i64 { return is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); }
 fn mine_forget() {
     g_mprog = 0; g_mslip = 0; g_mkind = 0;
-    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = NONE; }
 }
 // the dug block goes to the front of the left-behind ones (the older one is lost)
 fn mine_leave() {
-    if (g_mprog <= 0 || g_mcell < 0) { return; }
+    if (g_mprog <= 0 || is_none(g_mcell)) { return; }
     g_mo_c[1] = g_mo_c[0]; g_mo_p[1] = g_mo_p[0]; g_mo_k[1] = g_mo_k[0]; g_mo_t[1] = g_mo_t[0];
     g_mo_c[0] = g_mcell; g_mo_p[0] = g_mprog; g_mo_k[0] = g_mkind; g_mo_t[0] = g_mslip;
     g_mprog = 0;
@@ -200,7 +201,7 @@ fn mine_recall(c: i64, id: i64) -> i64 {
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0 && g_mo_c[i] == c) {
             let p: i64 = g_mo_k[i] == id ? g_mo_p[i] : 0;
-            g_mo_p[i] = 0; g_mo_c[i] = 0 - 1;
+            g_mo_p[i] = 0; g_mo_c[i] = NONE;
             return p;
         }
     }
@@ -208,12 +209,12 @@ fn mine_recall(c: i64, id: i64) -> i64 {
 }
 // the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
-    if (g_hit >= 0) { return g_hit & 0xffffff; }
-    return (g_mprog > 0 && g_mcell >= 0) ? g_mcell : 0 - 1;
+    if (!is_none(g_hit)) { return hit_cell(); }
+    return (g_mprog > 0 && !is_none(g_mcell)) ? g_mcell : NONE;
 }
 // the digging done on a cell: the block being dug, or one of the two left behind (zero when its kind changed since)
 fn mine_done_on(c: i64, id: i64) -> i64 {
-    if (c < 0) { return 0; }
+    if (is_none(c)) { return 0; }
     if (c == g_mcell && g_mprog > 0) { return g_mkind == id ? g_mprog : 0; }
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0 && g_mo_c[i] == c) { return g_mo_k[i] == id ? g_mo_p[i] : 0; }
@@ -224,26 +225,26 @@ fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
 
 // one tick of mining: hit is this tick's pick, held is the mine button
 fn mine_tick(held: bool) {
-    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    let c: i64 = hit_cell();
     let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
     // the left-behind blocks fade after two seconds, or when their cell is no longer what it was
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0) {
             g_mo_t[i] += 1;
-            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = NONE; }
         }
     }
     // the dug block turned into another (sand landed, water came in) or went: the old progress is gone
     if (g_mprog > 0 && mine_cell_id(g_mcell) != g_mkind) { g_mprog = 0; g_mslip = 0; }
-    if (!held || c < 0 || need == 0) {
-        if (held && c >= 0 && need == 0 && c != g_mno) { sfx_nope(); }
-        g_mno = (held && c >= 0 && need == 0) ? c : 0 - 1;
+    if (!held || is_none(c) || need == 0) {
+        if (held && !is_none(c) && need == 0 && c != g_mno) { sfx_nope(); }
+        g_mno = (held && !is_none(c) && need == 0) ? c : NONE;
         // the aim is off (or the button up): the cracks stay for two seconds, then they heal
         if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; }
         return;
     }
-    g_mno = 0 - 1;
+    g_mno = NONE;
     if (c != g_mcell) {
         mine_leave();
         g_mcell = c;
@@ -265,7 +266,7 @@ fn mine_tick(held: bool) {
 // the crack stage of the marked cell, 0..8
 fn crack_stage() -> i64 {
     let c: i64 = mark_cell();
-    if (c < 0) { return 0; }
+    if (is_none(c)) { return 0; }
     let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
@@ -282,18 +283,18 @@ fn cell_hits_body(x: i64, y: i64, z: i64) -> bool {
     return x * 256 < g_px + HW + 1 && x * 256 + 256 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z * 256 < g_pz + HW + 1 && z * 256 + 256 > g_pz - HW;
 }
 
-// where a block would go: the cell in front of the pointed face, or -1 when it cannot go there
+// where a block would go: the cell in front of the pointed face, or NONE when it cannot go there
 fn place_target() -> i64 {
-    if (g_hit < 0) { return 0 - 1; }
-    let c: i64 = g_hit & 0xffffff;
-    let f: i64 = g_hit >> 24;
-    let nx: i64 = (c & 255) + face_dx(f);
-    let ny: i64 = ((c >> 8) & 255) + face_dy(f);
-    let nz: i64 = ((c >> 16) & 255) + face_dz(f);
-    if (nx < 0 || nx >= g_wx || nz < 0 || nz >= g_wz || ny < 1 || ny > g_wy - 5) { return 0 - 1; }
+    if (is_none(g_hit)) { return NONE; }
+    let c: i64 = hit_cell();
+    let f: i64 = g_face;
+    let nx: i64 = px_of(c) + face_dx(f);
+    let ny: i64 = (py_of(c)) + face_dy(f);
+    let nz: i64 = (pz_of(c)) + face_dz(f);
+    if (!in_land(nx, nz) || ny < 1 || ny > g_wy - 5) { return NONE; }
     let there: i64 = vox_get(nx, ny, nz);
-    if (there != B_AIR && there != B_WATER) { return 0 - 1; }
-    if (cell_hits_body(nx, ny, nz)) { return 0 - 1; }
+    if (there != B_AIR && there != B_WATER) { return NONE; }
+    if (cell_hits_body(nx, ny, nz)) { return NONE; }
     return cell(nx, ny, nz);
 }
 
@@ -302,20 +303,21 @@ fn place_block() -> bool {
     let id: i64 = g_inv_id[g_sel];
     if (!placeable(id)) { return false; }
     let m: i64 = merge_cell(id);
-    let t: i64 = m >= 0 ? m : place_target();
-    if (t < 0) { return false; }
-    let x: i64 = t & 255;
-    let y: i64 = (t >> 8) & 255;
-    let z: i64 = (t >> 16) & 255;
-    if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
+    let t: i64 = !is_none(m) ? m : place_target();
+    if (is_none(t)) { return false; }
+    let x: i64 = px_of(t);
+    let y: i64 = py_of(t);
+    let z: i64 = pz_of(t);
+    if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
     if (!place_ok(id)) { return false; }
-    vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
+    vox_set(x, y, z, !is_none(m) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
+    if (g_world == 3) { ll_put(id, x, y, z); }
     g_stat_used += 1;
-    g_lp_id = m >= 0 ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
+    g_lp_id = !is_none(m) ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
     on_placed(id, x, y, z);
     if (id == B_STONE) { cairn_placed(x, y, z); }

@@ -50,12 +50,20 @@ import "gpu.ember";
 import "gpu_sea.ember";
 import "long_blocks.ember";
 import "long_land.ember";
+import "long_table.ember";
+import "long_hooks.ember";
+import "long_start.ember";
+import "long_fires.ember";
+import "long_fires_hud.ember";
+import "stubs_ll-game.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
+    if (g_world == 3) { ll_home_place(); } else {
     g_px = SPAWN_X * 256 + 128;
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
+    }
     g_sprint = 0;
     g_sprint_t = 0;
     g_dtap = 0;
@@ -80,9 +88,9 @@ fn reset_run() {
     g_fl_n = 0;
     g_sel = 0;
     g_lab_key = 0 - 1; g_hd_pa = 0 - 1; g_hd_dip = 0; g_hd_push = 0; g_hd_sw = 0; g_hd_lv = 15;
-    g_mcell = 0 - 1;
+    g_mcell = NONE;
     g_mprog = 0;
-    g_hit = 0 - 1;
+    g_hit = NONE;
     g_place_t = 0;
     g_n_mined = 0;
     g_n_placed = 0;
@@ -134,6 +142,7 @@ fn boot() -> i64 {
     load_looks();
     load_hand_art();
     title_logo_load();
+    ll_load();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -157,6 +166,7 @@ fn start_play() {
     reset_run();
     if (g_have_save != 0) { apply_save(); }
     if (g_world == 2) { builder_fill(); }
+    if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();
@@ -182,9 +192,10 @@ fn world_tick(control: bool) {
     falls_tick();
     survive_tick();
     creatures_tick();
+    if (g_world == 3) { ll_tick(); }
     cairns_tick();
     year_tick();
-    if ((g_play_t & 3) == 0) { vox_tidy(); bundles_tick(); }
+    if ((g_play_t & 3) == 0) { if (g_world != 3) { vox_tidy(); } bundles_tick(); }
     if ((g_play_t % 20) == 7) { fires_tick(); }
     if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
     if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
@@ -227,9 +238,10 @@ fn world_tick(control: bool) {
                 if (btnp(17)) { if (!eat_selected()) { say(M_NOTHING); } }
             }
         }
-        let striking: bool = swing_tick(mine_held);
-        if (!striking) { mine_tick(mine_held); } else { g_mprog = 0; }
-        place_tick(place_held && !striking, place_press);
+        let busy: bool = g_world == 3 && ll_busy();     // both hands are full (the ember pot): no blow, no digging, no placing
+        let striking: bool = !busy && swing_tick(mine_held);
+        if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
+        if (!busy) { place_tick(place_held && !striking, place_press); }
         if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
     } else {
         if (g_swing_t > 0) { g_swing_t -= 1; }
@@ -278,6 +290,7 @@ fn tick() {
         if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }      // the Long Land: no island is laid; the console makes the land round the camera
         if (g_lt == 0) {
             let done: i64 = gen_step();
             if (done != 0) { g_lt = 1; }
@@ -307,10 +320,25 @@ fn tick() {
         read_layout();
         draw_title();
         if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
-        // left and right: the three worlds (the island is laid again)
-        let wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 2 : 0);
-        if (wd != 0) { g_world = (g_world + wd) % 3; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        // left and right: the four worlds (the island is laid again; the Long Land waits for the card first)
+        let mut wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 3 : 0);
+        if (g_ll_ask != 0) { wd = 0; }      // the question is answered first: no other world while it stands
+        if (g_ll_go != 0) {       // the Long Land is being left: the card gets what it is owed first, and the title says so
+            if (!ll_leave_ok()) { panel(30, 56, 100, 18); ctext(61, C_SAND, "SAVING THE LAND"); return; }
+            let go: i64 = g_ll_go;
+            g_ll_go = 0;
+            if (go == 4) { g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+            wd = go;
+        } else if (wd != 0 && !ll_leave_ok()) { g_ll_go = wd; return; }
+        if (wd != 0) { g_world = (g_world + wd) % 4; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        if (g_ll_ask != 0) {      // the Long Land asks first: A erases the world, B keeps it
+            panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, "A YES   B NO");
+            if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; g_ll_go = 4; return; }
+            if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
+            return;
+        }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }

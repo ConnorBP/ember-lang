@@ -90,8 +90,8 @@ fn hand_light_target() -> i64 {
 // the tool the dig uses, if one is in the belt
 fn hand_tool_now() -> i64 {
     if (g_swing_t > 12 && g_tool[3] > 0) { return 3; }
-    if (g_hd_sw > 0 && g_mcell >= 0) {
-        let k: i64 = tool_for(g_mcell < 0 ? 0 : mine_cell_id(g_mcell));
+    if (g_hd_sw > 0 && !is_none(g_mcell)) {
+        let k: i64 = tool_for(mine_cell_id(g_mcell));
         if (k < 4 && g_tool[k] > 0) { return k; }
         let k2: i64 = tool_for(g_mkind);
         if (k2 < 4 && g_tool[k2] > 0) { return k2; }
@@ -252,7 +252,7 @@ fn draw_hand() {
         let keep: i64 = g_hd_st;
         g_hd_st = (glow || g_hd_lp != 0) ? 0 : max_i64(g_hd_st - 1, 0);
         let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
-        if (id < I_FIRST) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
+        if (!is_thing(id)) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
         else {
             color(C_VOID); rect(ix - 1, iy, 18, 16); rect(ix, iy - 1, 16, 18);
             hd_flat(id, ix, iy);

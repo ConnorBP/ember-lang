@@ -7,7 +7,7 @@ global g_cur_m: i64 = 0;                // the second noise of the column being 
 global g_rows_per: i64 = 4;
 const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
 const GEN_FEATURES: i64 = 9;
-fn gen_total() -> i64 { if (g_world != 1) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
+fn gen_total() -> i64 { if (g_world == 3) { return LL_READY; } if (g_world != 1) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
 
 fn hash2(i: i64, j: i64) -> i64 {
     let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;

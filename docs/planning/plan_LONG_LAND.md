@@ -274,7 +274,7 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
 | sprites (64) | 0 to 48 are the game's today; 49 to 51 Wicks; 52 sparks; 53 a puff of smoke (the fallback without a chip); 58 to 60 DIGGER and birds; 54 to 57 and 61 to 63 free |
 | pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took |
-| tags of the save's sections (four letters) | FIRE, POTS, KEGS, FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
+| tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE, POTS, KEGS, FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 
 ### 4.6 Caves

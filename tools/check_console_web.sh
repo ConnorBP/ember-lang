@@ -504,6 +504,17 @@ wave2_cairnlight_survive() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_long() {
+  local sub_rc=0 t_cl=$SECONDS
+  # THE LONG LAND (world 3): a bot plays from the title at four distances (to 100,000,000 blocks, also below zero) with the region store attached: digs, places, the blocks 98 to 109,
+  # a house, sleep, death, an island and back; a second run finds it all, a new world none of it; caches; kills while saving; the header's places; what the islands must not leave there
+  # (their cairn, their creatures, their ledger), a full store at the title; each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_long_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_long.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_long_test: PASS' "$LOGDIR/cairnlight_long.log" || { show_log 20 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_long_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cairnlight_wide() {
   local sub_rc=0 t_cl=$SECONDS
   # the wide island (world 1) and the builder: regions, the five cairns with their answers, the long night and the ending, the year, crops, ice, saves per world, a scripted player from a new world to the ending, a random run (6,000 ticks)
@@ -667,7 +678,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
-run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes
+run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them
