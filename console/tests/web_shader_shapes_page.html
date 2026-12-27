@@ -41,6 +41,9 @@
     async function shot(text, cpu, force) {
       ck((await load(text)) >= 0, 'a cart loads');
       R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+      // the chip draws again: the processor's picture before this one told the core to fill the shader's pixels itself, and the renderer, which was not asked, would leave it so
+      // (every picture after the first would then be the processor's own, whatever the chip drew)
+      if (!cpu) M._ec_shade_host(1);
       for (let t = 0; t < 3; t++) M._ec_tick(0);
       if (cpu) { M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); R.draw(fbv(), dp()); return grab(); }
       if (force) R.invalidate();   // (a picture that is the same as the last one is not drawn again)
