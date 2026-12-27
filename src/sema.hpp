@@ -218,6 +218,10 @@ struct SemaLimits {
     // folders wrap while run-time code traps, or the reverse). ember_cli sets both
     // from --debug; a host with its own pipeline should copy one bool to both.
     bool checked_arith = false;
+    // One type object for every bare number type of the program instead of one for each literal: less memory and time for a large program. Off by
+    // default because the IR passes (cse, gvn) take two values for the same only when their type OBJECTS are the same: with it they find more, and
+    // what a host keeps of their output (the web console's filter modules) would change. A host that runs no passes sees no difference.
+    bool share_number_types = false;
 };
 
 struct SemaResult {

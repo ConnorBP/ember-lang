@@ -413,7 +413,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->prog.string_xor_key = 0;
     lt.to(LtPhase::Layouts);
-    SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
+    SemaLimits limits;
+    limits.share_number_types = true;   // the console runs no IR passes
+    SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts, nullptr, &limits);
     lt.to(LtPhase::Sema);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {

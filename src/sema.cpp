@@ -965,7 +965,7 @@ struct Checker {
     // raw `ty` pointers stashed on AST nodes stay valid until codegen finishes).
     const Type* intern(Type t) {
         const Type** plain = nullptr;
-        if (t.struct_name.empty() && !t.is_slice && t.array_len == 0 && !t.elem && t.enum_name.empty() && !t.is_fn_handle && !t.has_recorded_sig &&
+        if (share_number_types && t.struct_name.empty() && !t.is_slice && t.array_len == 0 && !t.elem && t.enum_name.empty() && !t.is_fn_handle && !t.has_recorded_sig &&
             !t.is_cross_module_handle && !t.is_lambda && !t.is_gc_ref && !t.is_error && !t.list_ref && size_t(t.prim) < plain_types.size()) {
             plain = &plain_types[size_t(t.prim)];   // a bare i64, f32, ...: one object for the whole program, not one for every literal
             if (*plain) return *plain;
@@ -974,6 +974,7 @@ struct Checker {
         if (plain) *plain = prog->type_store.back().get();
         return prog->type_store.back().get();
     }
+    bool share_number_types = false;   // SemaLimits::share_number_types
     std::array<const Type*, size_t(Prim::F64) + 1> plain_types{};
 
     void sema_err(const std::string& m, uint32_t l, uint32_t c) {
@@ -10983,6 +10984,7 @@ SemaResult sema(Program& prog,
         c.gc_env_enabled = limits->gc_env;
         c.strict_globals = limits->strict_globals;
         c.checked_arith_ = limits->checked_arith;
+        c.share_number_types = limits->share_number_types;
     }
     c.natives = &natives;
     c.script_slots = &script_slots;
