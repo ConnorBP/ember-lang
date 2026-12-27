@@ -1,0 +1,327 @@
+// THE LONG LAND, package ll-folk (docs/planning/plan_LONG_LAND.md, 4.8): a village that wakes. Lighting the fire of a march changes its village: the dark windows turn lit, one after the other,
+// nearest the fire first; a lamp stands in the square and a bell hangs there; the small hooded people (Wicks), who sat grey in the square and the doorways, stand up and live their day.
+// This file: the village the player stands near, its houses, the waking (windows, lamp, bell), the six Wicks. The pictures, names and lines are long_folk_art.ember.
+// How it hangs in the game (long_hooks.ember has one line each): ll_load -> lw_load()   ll_new -> lw_new()   ll_tick -> lw_tick()   ll_draw -> lw_draw()   ll_hud -> lw_hud()   ll_use -> lw_use(id, x, y, z)
+// What is stored: the stage of the village in the entry of its fire (long_fires' fi_es, bits 0 to 2: 0 dark, 1 awake) and, as a thing of kind 40 under the bell, that its gift is given. Nothing else:
+// the windows are blocks of the region (real vox_set), the names come from the seed and the place, the Wicks are made anew whenever you come near.
+// Rules of the others that this file keeps: nothing of @land or @far is changed (rule 1 is frozen); a key or a text of a map goes only to a function that just reads it.
+import "long_folk_art.ember";
+
+const FW_R_ON: i64 = 56;            // a village is near (its Wicks are made, its waking may begin) within this many blocks of its middle
+const FW_R_OFF: i64 = 80;           // and is let go beyond this
+const FW_HGAP: i64 = 150;           // ticks between the first windows of two houses: ten houses are about 25 seconds, the Wicks 30
+const FW_MAXW: i64 = 6;             // Wicks at most (bodies 40 to 47)
+const FW_BODY: i64 = 40;
+
+// ---- the villages of the 25 marches round you: one is worked out a tick (village_at asks the land) after long_fires' table is made anew ----
+global fw_tvy: i64[25]; global fw_tvx: i64[25]; global fw_tvz: i64[25]; global fw_tn: i64 = 25; global fw_tb: i64 = 0 - 1;
+fn fw_table_step() {
+    if (fi_builds != fw_tb) { fw_tb = fi_builds; fw_tn = 0; }
+    if (fw_tn >= 25) { return; }
+    let i: i64 = fw_tn; fw_tn += 1;
+    fw_tvy[i] = village_at(ft_mx[i], ft_mz[i]) ? g_vp_y : 0; fw_tvx[i] = g_vp_x; fw_tvz[i] = g_vp_z;
+}
+
+// ---- the village that is near ----
+global fw_on: i64 = 0;
+global fw_mx: i64 = 0; global fw_mz: i64 = 0; global fw_vx: i64 = 0; global fw_vy: i64 = 0; global fw_vz: i64 = 0; global fw_kind: i64 = 0; global fw_fx: i64 = 0; global fw_fz: i64 = 0;
+global fw_tk: i64 = 0;
+fn fw_entry() -> i64 { return fi_find(fw_mx, fw_mz); }
+fn fw_stage() -> i64 { let e: i64 = fw_entry(); return e >= 0 && (fi_es[e] & 8) != 0 ? (fi_es[e] & 7) : 0 - 1; }       // -1: its fire does not burn; else 0 dark, 1 awake
+fn fw_burns() -> bool { return fw_entry() >= 0 && (fi_es[fw_entry()] & 8) != 0; }
+fn fw_awake() -> bool { return fw_stage() >= 1; }
+
+// the houses: lot k of the rule (long_land.ember: ll_lot, ll_face), the door, the thing of its trade; the windows in the order of their waking
+global fw_hn: i64 = 0; global fw_hk: i64[10]; global fw_hx: i64[10]; global fw_hz: i64[10]; global fw_hq: i64[10];
+global fw_dopen: i64[10];            // ticks a door of the house stands open for a Wick (0: closed)
+global fw_wn: i64 = 0; global fw_wx: i64[64]; global fw_wz: i64[64]; global fw_wh: i64[64]; global fw_wy: i64[64];     // window cells: the house (its order in the waking), the height
+fn fw_ddx(q: i64) -> i64 { return q == 1 ? 1 : (q == 3 ? 0 - 1 : 0); }          // the way the door looks: 0 +z, 1 +x, 2 -z, 3 -x
+fn fw_ddz(q: i64) -> i64 { return q == 0 ? 1 : (q == 2 ? 0 - 1 : 0); }
+fn fw_dcx(j: i64) -> i64 { return fw_hx[j] + fw_ddx(fw_hq[j]) * 3; }          // the door's cell (the second cell is one higher)
+fn fw_dcz(j: i64) -> i64 { return fw_hz[j] + fw_ddz(fw_hq[j]) * 2; }
+fn fw_closed_id(q: i64) -> i64 { return q == 0 ? B_DOOR : B_DOOR_1 + q - 1; }
+fn fw_dist_fire2(x: i64, z: i64) -> i64 { let dx: i64 = x - fw_fx; let dz: i64 = z - fw_fz; return dx * dx + dz * dz; }
+fn fw_layout() {
+    fw_hn = 0; fw_wn = 0;
+    for (let mut k: i64 = 0; k < 10; k += 1) {
+        let cx: i64 = fw_vx + LL_LOTX[k]; let cz: i64 = fw_vz + LL_LOTZ[k];
+        if (ll_lot(fw_vx, fw_vz, cx, cz) != k) { continue; }
+        // sorted into the list by its distance to the fire: the nearest wakes first
+        let d: i64 = fw_dist_fire2(cx, cz); let mut j: i64 = fw_hn; fw_hn += 1;
+        while (j > 0 && fw_dist_fire2(fw_hx[j - 1], fw_hz[j - 1]) > d) { fw_hk[j] = fw_hk[j - 1]; fw_hx[j] = fw_hx[j - 1]; fw_hz[j] = fw_hz[j - 1]; fw_hq[j] = fw_hq[j - 1]; j -= 1; }
+        fw_hk[j] = k; fw_hx[j] = cx; fw_hz[j] = cz; fw_hq[j] = ll_face(k);
+    }
+    for (let mut j: i64 = 0; j < fw_hn; j += 1) {
+        fw_dopen[j] = 0;
+        for (let mut s: i64 = 0; s < 6 && fw_wn < 40; s += 1) {          // the two windows of each long wall and the two of the ends (a door takes the place of one: it is not a dark window then and is passed over)
+            fw_wx[fw_wn] = fw_hx[j] + (s < 4 ? (s & 1) * 2 - 1 : (s == 4 ? 3 : 0 - 3));
+            fw_wz[fw_wn] = fw_hz[j] + (s < 2 ? 2 : (s < 4 ? 0 - 2 : 0));
+            fw_wy[fw_wn] = fw_vy + 1; fw_wh[fw_wn] = j; fw_wn += 1;
+        }
+    }
+}
+
+// ---- the lamp and the bell of the square: posts of wood, set by the game itself (not by the land's rule) when the village wakes ----
+fn fw_lamp_x() -> i64 { return fw_vx + 2; }
+fn fw_lamp_z() -> i64 { return fw_vz + 2; }
+fn fw_bell_x() -> i64 { return fw_vx - 2; }
+fn fw_bell_z() -> i64 { return fw_vz - 2; }
+fn fw_post(x: i64, z: i64, top: i64) {
+    if (vox_get(x, fw_vy, z) == 0 && vox_get(x, fw_vy + 1, z) == 0 && vox_get(x, fw_vy + 2, z) == 0 && vox_get(x, fw_vy - 1, z) > 0) {
+        vox_set(x, fw_vy, z, B_WOOD); vox_set(x, fw_vy + 1, z, B_WOOD); vox_set(x, fw_vy + 2, z, top);
+    }
+}
+fn fw_wake_posts() { fw_post(fw_lamp_x(), fw_lamp_z(), B_LAMP); fw_post(fw_bell_x(), fw_bell_z(), B_BELL); }
+fn fw_ring() { voice(1, 12); tone(659, 650, 900); tone(988, 980, 500); }
+
+// ---- the waking: one house after the other, within it a window every 4 ticks. Resumable: it walks the list again whenever you come back, lighting what is still dark ----
+global fw_ws: i64 = 0;               // 0 not begun for this visit, 1 going, 2 done
+global fw_wk: i64 = 0; global fw_wt: i64 = 0; global fw_t0: i64 = 0; global fw_lit: i64 = 0; global fw_stall: i64 = 0;
+fn fw_set_stage(s: i64) {
+    let e: i64 = fw_entry();
+    if (e >= 0) { fi_es[e] = (fi_es[e] & 24) | s; save_soon(); }
+}
+fn fw_wake_begin(fresh: bool) {
+    fw_ws = 1; fw_wk = 0; fw_wt = 0; fw_stall = 0; fw_lit = 0;
+    fw_t0 = fresh ? fw_tk : fw_tk - 100000;
+    fw_wake_posts();
+    if (fresh) { fw_set_stage(1); fw_ring(); }
+}
+fn fw_wake_step() {
+    if (fw_wt > 0) { fw_wt -= 1; return; }
+    for (let mut n: i64 = 0; n < 6; n += 1) {
+        if (fw_wk >= fw_wn) { fw_ws = 2; return; }
+        if (fw_tk < fw_t0 + fw_wh[fw_wk] * FW_HGAP) { return; }
+        let x: i64 = fw_wx[fw_wk]; let y: i64 = fw_wy[fw_wk]; let z: i64 = fw_wz[fw_wk];
+        let v: i64 = vox_get(x, y, z);
+        if (v < 0) { fw_stall += 1; if (fw_stall > 400) { fw_stall = 0; fw_wk += 1; } fw_wt = 6; return; }      // not in the window yet: wait
+        fw_wk += 1;
+        if (v == B_WIN_DARK) { vox_set(x, y, z, B_WIN_LIT); fw_lit += 1; fw_wt = 3; return; }
+    }
+}
+
+// ---- the Wicks: at most six, on bodies 40 to 47. A Wick is a place in 1/256 block (its body), a state and a few numbers ----
+const W_COLD: i64 = 0; const W_IDLE: i64 = 1; const W_WALK: i64 = 2; const W_DWELL: i64 = 3; const W_LOST: i64 = 4; const W_GIFT: i64 = 5;
+global fw_n: i64 = 0;
+global fw_st: i64[6]; global fw_nm: i64[6]; global fw_ho: i64[6]; global fw_in: i64[6]; global fw_tm: i64[6]; global fw_cr: i64[6]; global fw_kd: i64[6];      // state, name, home house, house it is in (-1), timer, block carried, what it does while it dwells
+global fw_wpx: i64[36]; global fw_wpz: i64[36]; global fw_wpn: i64[6]; global fw_wpi: i64[6];       // waypoints in blocks (cells), six each
+global fw_lx: i64[6]; global fw_lz: i64[6]; global fw_stuck: i64[6]; global fw_out: i64[6];           // where it was 30 ticks ago, how often it did not move, the tick it goes in for the night
+global fw_wake_at: i64[6];            // the tick on which it wakes
+fn fw_bx(i: i64) -> i64 { return body_get(FW_BODY + i, 0); }
+fn fw_by(i: i64) -> i64 { return body_get(FW_BODY + i, 1); }
+fn fw_bz(i: i64) -> i64 { return body_get(FW_BODY + i, 2); }
+fn fw_d2p(i: i64) -> i64 { let dx: i64 = fw_bx(i) - g_px; let dz: i64 = fw_bz(i) - g_pz; return dx * dx + dz * dz; }
+fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER; }
+// the cell in front of a door (outside) and behind it (in the room), and the cell beside the thing of the house's trade
+fn fw_out_x(j: i64) -> i64 { return fw_dcx(j) + fw_ddx(fw_hq[j]) * 2; }
+fn fw_out_z(j: i64) -> i64 { return fw_dcz(j) + fw_ddz(fw_hq[j]) * 2; }
+fn fw_in_x(j: i64) -> i64 { return fw_dcx(j) - fw_ddx(fw_hq[j]) * 2; }
+fn fw_in_z(j: i64) -> i64 { return fw_dcz(j) - fw_ddz(fw_hq[j]) * 2; }
+fn fw_tdx(q: i64) -> i64 { return q == 1 ? 0 - 2 : (q == 3 ? 2 : 0); }          // the thing of the trade stands at the back of the room (ll_house)
+fn fw_tdz(q: i64) -> i64 { return q == 0 ? 0 - 1 : (q == 2 ? 1 : 0); }
+fn fw_work_x(j: i64) -> i64 { return fw_hx[j] + fw_tdx(fw_hq[j]) + fw_ddx(fw_hq[j]); }          // the cell in front of it
+fn fw_work_z(j: i64) -> i64 { return fw_hz[j] + fw_tdz(fw_hq[j]) + fw_ddz(fw_hq[j]); }
+fn fw_trade(j: i64) -> i64 { return ll_trade(fw_vx, fw_vz, fw_hk[j]); }
+fn fw_wspot(i: i64, mx: i64, mz: i64) { body_set(FW_BODY + i, mx * 256 + 128, fw_vy * 256, mz * 256 + 128); }
+// where Wick i sits while its village is cold or its light is lost: three on the square, the rest in doorways
+fn fw_seat_x(i: i64) -> i64 {
+    if (i == 0) { return fw_vx + 4; } if (i == 1) { return fw_vx - 4; } if (i == 2) { return fw_vx + 1; }
+    if (i - 3 < fw_hn) { return fw_out_x(i - 3); }
+    return fw_vx - 1;
+}
+fn fw_seat_z(i: i64) -> i64 {
+    if (i == 0) { return fw_vz + 1; } if (i == 1) { return fw_vz - 1; } if (i == 2) { return fw_vz - 4; }
+    if (i - 3 < fw_hn) { return fw_out_z(i - 3); }
+    return fw_vz + 4;
+}
+fn fw_clear() { for (let mut i: i64 = 0; i < FW_MAXW; i += 1) { fw_st[i] = W_COLD; } fw_n = 0; }
+fn fw_spawn() {          // as soon as the village's piece is there: three to six Wicks, each at its seat
+    let want: i64 = 3 + (hash(g_ll_seed * 13 + fw_vx, fw_vz) >> 4) % 4;
+    if (fw_n >= want) { return; }
+    let i: i64 = fw_n; let sx: i64 = fw_seat_x(i); let sz: i64 = fw_seat_z(i);
+    if (!fw_free(sx, fw_vy, sz)) { if (vox_get(sx, fw_vy, sz) < 0) { return; } fw_n += 1; fw_st[i] = 9; return; }        // a seat that is built over or wet: this Wick is not made (state 9)
+    body_size(FW_BODY + i, 100, 120, 1);
+    fw_wspot(i, sx, sz); body_vel(FW_BODY + i, 0, 0, 0);
+    fw_st[i] = W_COLD; fw_nm[i] = fw_name_h(fw_vx, fw_vz, i); fw_ho[i] = fw_hn > 0 ? i % fw_hn : 0 - 1; fw_in[i] = 0 - 1; fw_tm[i] = 0; fw_cr[i] = 0; fw_kd[i] = 0;
+    fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_lx[i] = fw_bx(i); fw_lz[i] = fw_bz(i); fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;
+    fw_wake_at[i] = fw_t0 + i * 250 + 60;
+    fw_n += 1;
+}
+fn fw_present(i: i64) -> bool { return i < fw_n && fw_st[i] != 9; }
+fn fw_sits(i: i64) -> bool { return fw_st[i] == W_COLD || fw_st[i] == W_LOST; }
+
+// ---- routes: from the cell it stands in to a cell, through the door of its house, by the square (houses stand round it, doors face it) ----
+global fw_wpt: i64[36];              // what a waypoint is: 100 + j inside house j, 200 outdoors
+fn fw_add(i: i64, x: i64, z: i64, t: i64) { let n: i64 = fw_wpn[i]; if (n < 6) { fw_wpx[i * 6 + n] = x; fw_wpz[i * 6 + n] = z; fw_wpt[i * 6 + n] = t; fw_wpn[i] = n + 1; } }
+fn fw_route(i: i64, tx: i64, tz: i64, th: i64) {          // th: the house the target is in, or -1
+    let c: i64 = fw_in[i]; fw_wpn[i] = 0; fw_wpi[i] = 0;
+    if (c >= 0 && c != th) { fw_add(i, fw_in_x(c), fw_in_z(c), 100 + c); fw_add(i, fw_out_x(c), fw_out_z(c), 200); }
+    if ((c >= 0 && c != th) || th >= 0) { fw_add(i, fw_vx, fw_vz, 200); }
+    if (th >= 0 && c != th) { fw_add(i, fw_out_x(th), fw_out_z(th), 200); fw_add(i, fw_in_x(th), fw_in_z(th), 100 + th); }
+    fw_add(i, tx, tz, th >= 0 ? 100 + th : 200);
+    fw_st[i] = W_WALK; fw_stuck[i] = 0;
+}
+fn fw_dwell(i: i64, ticks: i64, kind: i64) { fw_st[i] = W_DWELL; fw_tm[i] = ticks; fw_kd[i] = kind; body_vel(FW_BODY + i, 0, body_get(FW_BODY + i, 4), 0); }
+fn fw_night() -> bool { return night_level() >= 5; }
+// what a Wick does next: by night it goes in; by day it visits, carries, works, warms itself at your hearth, waits for a boat, or stands by the lamp
+fn fw_hearth_near(i: i64) -> i64 {        // a lit hearth of yours within 24 blocks of the Wick: the index in the list of lit things, or -1
+    for (let mut f: i64 = 0; f < NF; f += 1) {
+        if (g_f_k[f] == FK_HEARTH && abs(g_f_x[f] * 256 - fw_bx(i)) < 6144 && abs(g_f_z[f] * 256 - fw_bz(i)) < 6144 && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_HEARTH_LIT) { return f; }
+    }
+    return 0 - 1;
+}
+fn fw_choose(i: i64) {
+    let ho: i64 = fw_ho[i]; let r: i64 = hash(fw_nm[i] + fw_tk / 97, i * 7 + 1) >> 3;
+    if (fw_night() && ho >= 0) {
+        if (fw_in[i] == ho) { fw_dwell(i, 400, 0); return; }
+        if (fw_tk >= fw_out[i] + 0) { fw_route(i, fw_hx[ho], fw_hz[ho], ho); return; }
+    }
+    if (fw_hn == 0) { fw_dwell(i, 200, 0); return; }
+    let a: i64 = r % 6;
+    if (a == 0) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x(j), fw_out_z(j), 0 - 1); fw_kd[i] = 0; return; }
+    if (a == 1) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x(j), fw_out_z(j), 0 - 1); fw_kd[i] = 1; return; }          // to fetch a block
+    if (a == 2) {
+        let mut f: i64 = 0 - 1;
+        for (let mut j: i64 = 0; j < fw_hn; j += 1) { if (f < 0 && fw_trade(j) == B_WORKSTONE) { f = j; } }
+        if (f < 0) { f = (r >> 4) % fw_hn; }
+        fw_route(i, fw_work_x(f), fw_work_z(f), f); fw_kd[i] = 3; return;
+    }
+    if (a == 3) {
+        let f: i64 = fw_hearth_near(i);
+        if (f >= 0) {
+            let hx: i64 = g_f_x[f]; let hz: i64 = g_f_z[f]; let mut sx: i64 = hx + 1; let mut sz: i64 = hz;
+            if (!fw_free(sx, g_f_y[f], sz)) { sx = hx - 1; }
+            if (!fw_free(sx, g_f_y[f], sz)) { sx = hx; sz = hz + 1; }
+            if (fw_free(sx, g_f_y[f], sz)) { fw_in[i] = fw_in[i]; fw_route(i, sx, sz, 0 - 1); fw_kd[i] = 4; return; }
+        }
+    }
+    if (a == 4 && fw_boat_cell() >= 0) { fw_route(i, fw_vx + 5, fw_vz - 5, 0 - 1); fw_kd[i] = 5; return; }          // to wave at a boat (waits for ll-boat: AT THE JOIN)
+    fw_route(i, fw_vx + 2 + (r >> 5) % 5 - 2, fw_vz + 3 + (r >> 9) % 3, 0 - 1); fw_kd[i] = 0;
+}
+fn fw_boat_cell() -> i64 { return 0 - 1; }          // a boat within 24 blocks of the square: not yet (ll-boat gives the bodies 1 to 4); AT THE JOIN this looks at them
+
+// ---- one Wick, one tick ----
+const FW_SPEED: i64 = 76;            // 1/4096 block a tick: 1.1 blocks a second
+fn fw_arrive(i: i64) {
+    let k: i64 = fw_kd[i];
+    if (k == 1) { fw_cr[i] = B_PLASTER; fw_route(i, fw_vx + 3, fw_vz + 3, 0 - 1); fw_kd[i] = 2; return; }          // took a block: carries it to the square
+    if (k == 2) { fw_cr[i] = 0; fw_dwell(i, 90, 0); return; }
+    fw_dwell(i, k == 3 ? 420 : (k == 4 ? 540 : (k == 5 ? 300 : 150 + (hash(fw_nm[i], fw_tk / 50) & 127))), k);
+}
+fn fw_walk(i: i64) {
+    let b: i64 = FW_BODY + i; let k: i64 = i * 6 + fw_wpi[i];
+    let x: i64 = body_get(b, 0); let z: i64 = body_get(b, 2);
+    let dx: i64 = fw_wpx[k] * 256 + 128 - x; let dz: i64 = fw_wpz[k] * 256 + 128 - z;
+    let ax: i64 = abs(dx); let az: i64 = abs(dz); let d: i64 = max(ax, az) + (min(ax, az) >> 1);          // a length to a few in a hundred: no square root a tick
+    if (d < 40) {
+        let t: i64 = fw_wpt[k]; fw_in[i] = t >= 100 && t < 200 ? t - 100 : (t == 200 ? 0 - 1 : fw_in[i]);
+        fw_wpi[i] += 1;
+        if (fw_wpi[i] >= fw_wpn[i]) { fw_arrive(i); }
+        return;
+    }
+    body_vel(b, (dx * FW_SPEED) / d, body_get(b, 4), (dz * FW_SPEED) / d);
+    // the door it is about to pass opens (the house it leaves, or the one it enters: the waypoint after the one it walks to says which)
+    let t2: i64 = fw_wpt[k]; let c: i64 = fw_in[i]; let dj: i64 = t2 >= 100 && t2 < 200 && c != t2 - 100 ? t2 - 100 : (c >= 0 && t2 == 200 ? c : 0 - 1);
+    if (dj >= 0 && fw_dopen[dj] == 0 && abs(fw_dcx(dj) * 256 + 128 - x) < 1100 && abs(fw_dcz(dj) * 256 + 128 - z) < 1100) { fw_door_set(dj, true); fw_dopen[dj] = 90; }
+    if ((fw_tk + i) % 30 == 0) {          // not moving: it will do something else (a door that stays shut, a block a player put down)
+        let mx: i64 = x - fw_lx[i]; let mz: i64 = z - fw_lz[i];
+        fw_lx[i] = x; fw_lz[i] = z;
+        if (mx * mx + mz * mz < 40 * 40) { fw_stuck[i] += 1; if (fw_stuck[i] >= 4) { fw_dwell(i, 60, 0); fw_cr[i] = 0; } } else { fw_stuck[i] = 0; }
+    }
+}
+fn fw_one(i: i64) {
+    let st: i64 = fw_st[i];
+    if (st == W_COLD) {
+        if (fw_ws >= 1 && fw_tk >= fw_wake_at[i] && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }          // it stands up: the flame is lit
+        return;
+    }
+    if (st == W_LOST) { return; }
+    if (st == W_WALK) { fw_walk(i); }
+    else if (fw_tm[i] > 0) { fw_tm[i] -= 1; if (fw_tm[i] == 0) { fw_choose(i); } if (fw_kd[i] == 5) { } }
+    body_step(FW_BODY + i);
+}
+// doors: a Wick that comes near one opens it (the two cells of a closed door of the rule are swapped for the open leaf); it is shut again when nobody is near
+fn fw_door_set(j: i64, open: bool) {
+    let q: i64 = fw_hq[j]; let x: i64 = fw_dcx(j); let z: i64 = fw_dcz(j);
+    let c: i64 = open ? B_DOOR_O + 2 * q : fw_closed_id(q); let w: i64 = open ? fw_closed_id(q) : B_DOOR_O + 2 * q;
+    if (vox_get(x, fw_vy, z) == w && vox_get(x, fw_vy + 1, z) == w) { vox_set(x, fw_vy, z, c); vox_set(x, fw_vy + 1, z, c); }
+}
+fn fw_wick_near_door(j: i64, r: i64) -> bool {
+    let x: i64 = fw_dcx(j) * 256 + 128; let z: i64 = fw_dcz(j) * 256 + 128;
+    for (let mut i: i64 = 0; i < fw_n; i += 1) {
+        if (fw_st[i] != 9 && fw_st[i] != W_COLD && fw_st[i] != W_LOST && abs(fw_bx(i) - x) < r && abs(fw_bz(i) - z) < r) { return true; }
+    }
+    return false;
+}
+fn fw_doors() {          // the shutting (the opening is done by the walker): a door whose time is up is shut when nobody stands in it
+    for (let mut j: i64 = 0; j < fw_hn; j += 1) {
+        if (fw_dopen[j] > 0) { fw_dopen[j] -= 1; if (fw_dopen[j] == 0) { if (fw_wick_near_door(j, 560)) { fw_dopen[j] = 20; } else { fw_door_set(j, false); } } }
+    }
+}
+
+// ---- the tick ----
+fn fw_deactivate() {
+    for (let mut j: i64 = 0; j < fw_hn; j += 1) { if (fw_dopen[j] != 0) { fw_door_set(j, false); fw_dopen[j] = 0; } }
+    fw_on = 0; fw_n = 0; fw_hn = 0; fw_wn = 0; fw_ws = 0; fw_sp_t = 0;
+}
+fn fw_activate(i: i64) {
+    fw_on = 1; fw_mx = ft_mx[i]; fw_mz = ft_mz[i]; fw_vx = fw_tvx[i]; fw_vy = fw_tvy[i]; fw_vz = fw_tvz[i]; fw_kind = ft_k[i];
+    fw_fx = ft_x[i]; fw_fz = ft_z[i];
+    fw_layout(); fw_n = 0; fw_ws = 0; fw_wk = 0; fw_t0 = fw_tk;
+    let h: i64 = fw_hood(fw_kind); fw_pics(h >> 4, h & 15);
+}
+fn fw_scan() {
+    let mut best: i64 = 0 - 1; let mut bd: i64 = FW_R_ON * FW_R_ON;
+    for (let mut i: i64 = 0; i < fw_tn; i += 1) {
+        if (fw_tvy[i] != 0) {
+            let dx: i64 = fw_tvx[i] - (g_px >> 8); let dz: i64 = fw_tvz[i] - (g_pz >> 8); let d: i64 = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = i; }
+        }
+    }
+    if (best >= 0) { fw_activate(best); }
+}
+fn lw_tick() {
+    fw_tk += 1;
+    fw_table_step();
+    if (fw_on == 0) { if (fw_tk % 8 == 1) { fw_scan(); } return; }
+    let dx: i64 = fw_vx - (g_px >> 8); let dz: i64 = fw_vz - (g_pz >> 8);
+    if (dx * dx + dz * dz > FW_R_OFF * FW_R_OFF) { fw_deactivate(); return; }
+    if (vox_ready() < 64) { return; }
+    if (fw_n < 6 && fw_tk % 3 == 0) { fw_spawn(); }
+    if (fw_ws == 0 && fw_n >= 3) {
+        let s: i64 = fw_stage();
+        if (s == 0) { fw_wake_begin(true); } else if (s >= 1) { fw_wake_begin(false); }
+    }
+    if (fw_ws == 1) { fw_wake_step(); }
+    for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i)) { fw_one(i); } }
+    fw_doors();
+}
+
+// ---- drawing: far ones first (sprites do not hide each other) ----
+global fw_ord: i64[6]; global fw_drawn: i64 = 0;
+fn lw_draw() {
+    fw_drawn = 0;
+    if (fw_on == 0) { return; }
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < fw_n; i += 1) {
+        if (!fw_present(i)) { continue; }
+        let d: i64 = fw_d2p(i); let mut j: i64 = n;
+        while (j > 0 && fw_d2p(fw_ord[j - 1]) < d) { fw_ord[j] = fw_ord[j - 1]; j -= 1; }
+        fw_ord[j] = i; n += 1;
+    }
+    for (let mut q: i64 = 0; q < n; q += 1) {
+        let i: i64 = fw_ord[q]; let st: i64 = fw_st[i];
+        vox_at(fw_bx(i), fw_by(i), fw_bz(i));
+        if (st == W_COLD || st == W_LOST) { fw_drawn += vox_spr(51, 200, 200, 0); continue; }
+        let fr: i64 = st == W_WALK && ((fw_tk >> 3) & 1) == 1 ? 1 : 0; let mir: i64 = st == W_DWELL && fw_kd[i] == 5 ? (fw_tk >> 3) & 1 : 0;
+        fw_drawn += vox_spr(49 + fr, 200, 200, mir); let ox: i64 = g_px - fw_bx(i); let oz: i64 = g_pz - fw_bz(i); let od: i64 = max(abs(ox) + abs(oz), 1);
+        vox_at(fw_bx(i) + (ox * 24) / od, fw_by(i), fw_bz(i) + (oz * 24) / od); vox_spr(55 + fr, 200, 200, 2 + mir);
+        if (fw_cr[i] != 0) { vox_at(fw_bx(i), fw_by(i) + 120, fw_bz(i)); vox_spr(64 + side_tex(fw_cr[i]), 60, 60, 0); }
+    }
+}
+global fw_sp_t: i64 = 0;
+fn lw_hud() { if (g_dbg_fw != 0) { color(C_TEXT); cursor(60, 60); num(fw_on); text(" "); num(fw_n); text(" "); num(fw_drawn); text(" "); num(fw_ws); text(" "); num(fw_st[0]); text(" "); num(fw_hn); } }
+global g_dbg_fw: i64 = 0;
+fn lw_load() { fw_pics(14, 4); fw_sit_pic(); fw_bell_pic(); }
+fn lw_new() { fw_deactivate(); fw_tb = 0 - 1; fw_tn = 25; }
+fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool { return false; }
