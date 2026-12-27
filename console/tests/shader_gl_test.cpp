@@ -1243,6 +1243,7 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // vox_see (RAYS.md steps 1 and 2): the engine's walk in a pass of its own, then the colours. The same view as vox_tests, each pixel asking
 // `vox_see(x, y, 64.0)` in place of `walk(vox, vox_pos(), vox_ray(x, y), 64.0)`: the chip's picture has to be the walk's picture, the processor's too.
+void aim_rest(ShaderGl& sg);
 void see_tests(ShaderGl& sg, const std::string& repo) {
   std::string err;
   std::string src;
@@ -1271,7 +1272,7 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
     }
   }
   ec_vox_aim(0);
-  sg.set_chip_aim(nullptr, nullptr);
+  aim_rest(sg);
   // two calls in a frame draw the pass twice: the picture stays
   {
     const std::string two = repl(see_src, "shade(land);", "shade(land); shade(land);");
@@ -1660,6 +1661,8 @@ const char* aimed_too_far(int kind) {
   return t[kind].c_str();
 }
 // the walk text of the coarse start must exist for all three worlds (an empty text means a piece was not found and the host falls back to the plain walk)
+// the coarse start between the sections: off, as the tests were written; AIM_ALL=1 (for development) leaves it on in every section, as the console has it by default
+void aim_rest(ShaderGl& sg) { if (std::getenv("AIM_ALL")) sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed); else sg.set_chip_aim(nullptr, nullptr); }
 bool aim_texts_exist() { for (int k = 0; k < 3; ++k) if (!*ec_aim_glsl(k) || !*ec_see_glsl_aimed(k)) return false; return true; }
 
 // The far map (console/tests/shaders_vox/far_view.ember): the chip draws the processor's picture near and far from home, in every direction over the map's own seam
@@ -1729,7 +1732,7 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
       const EPic a = epicture(sg, 1, carts[size_t(i)], 1 << 30, err);
       if (a.good && plain[size_t(i)].good && !chip_matches(a.idx, plain[size_t(i)].idx)) ++caught;
     }
-    sg.set_chip_aim(nullptr, nullptr);
+    aim_rest(sg);
     std::printf("AIM_CHIP_CONTROL start 1.5 blocks too far caught in %d of 14 views\n", caught);
     ok(caught >= 3, "coarse start control: a start 1.5 blocks too far is seen to be wrong (" + std::to_string(caught) + " of 14 views)");
     (void)aimed_draws;
@@ -1828,6 +1831,59 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
     g_no_boxes = false;
     std::printf("SHAPES_ENDLESS_CONTROL %s: the second pass left out is seen to be wrong in %d of %d views\n", K.name, caught, tried);
     ok(caught >= 8, std::string("shapes in an endless world (") + K.name + ") control: with the second pass left out the chip shows cubes and is seen to be wrong (" + std::to_string(caught) + " of " + std::to_string(tried) + ")");
+  }
+  // One cart, both worlds in one run (a game that goes from an island to an endless land): the second pass has a text for each kind of world, and the host must keep a program for each.
+  // The cart starts in a bounded world with shapes in view (the bounded second pass is linked and drawn), then makes the endless world; the chip's picture there is the processor's.
+  {
+    std::string base;
+    if (!read_file(repo + "/console/tests/shaders_vox/endless_view.ember", base)) { ok(false, "read endless_view.ember"); return; }
+    auto r = [&](const std::string& a, const std::string& b) { bool f = false; base = repl(base, a, b, &f); if (!f) { std::fprintf(stderr, "both worlds cart: no '%s'\n", a.c_str()); std::exit(2); } };
+    r("            if ((lx & 63) == 11 && (lz & 63) < 40 && h > 21) { vox_box(at(x, h, z), at(x, h + 3, z), STONE, -1); }",
+      "            if ((lx & 63) == 11 && (lz & 63) < 40 && h > 21) { vox_box(at(x, h, z), at(x, h + 3, z), STONE, -1); }\n"
+      "            if (h > 22 && h < 34 && hash(lx + 17, lz) % 6 == 0) { vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }");
+    std::string blocks;
+    const int shape[12] = {4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20};
+    for (int k = 0; k < 12; ++k) blocks += "    vox_block(" + std::to_string(8 + k) + ", 3, 3, 2 + " + std::to_string(shape[k]) + " * 256);\n";
+    r("    vox_endless(1);", blocks + "    vox_new(64, 40, 64);\n    vox_box(at(0, 0, 0), at(63, 20, 63), STONE, -1);\n"
+      "    for (let mut i: i64 = 0; i < 400; i += 1) { vox_set(8 + (i * 7) % 48, 21, 8 + (i * 13) % 48, 8 + i % 12); }");
+    r("const STONE: i64 = 1;", "global g_t: i64 = 0;\nconst STONE: i64 = 1;");
+    r("    cls(0);", "    g_t = g_t + 1;\n    if (g_t == 4) { vox_endless(1); }\n    cls(0);");
+    r("walk(vox, eye, d, REACH)", "vox_see(x, y, REACH)");
+    r("const PITCH: i64 = -200;", "const PITCH: i64 = -90;");
+    // how 1: the chip (one ShaderGl, its programs kept from the bounded picture to the endless one, as a console keeps them), how 0: the processor
+    auto run = [&](int how, std::vector<uint8_t>& first, std::vector<uint8_t>& second, int& kinds, int& boxes) {
+      std::string err; std::vector<int> prog_of; kinds = 0; boxes = 0;
+      sg.clear_programs(); ec_shade_host(how); g_vox_budget = 1 << 30; ec_vox_gpu_reset();
+      if (!load_src(base)) { ec_shade_host(0); return false; }
+      bool good = true;
+      for (int t = 0; t < 3; ++t) { ec_tick(0); if (how) plan_exec(sg, 1 << 30); }
+      kinds |= 1 << ec_shader_info(ec_shade_info(0, 0), 9); boxes += ec_vox_boxes() != 0;
+      if (how) { Compared c; good = draw_gpu(sg, prog_of, c, err, nullptr) && good; first = c.gpu_idx; } else first.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+      int64_t u = 0; int quiet = 0, last = -1;
+      for (int t = 0; t < 1500 && quiet < 6; ++t) {
+        ec_tick(0);
+        const int n = how ? plan_exec(sg, 1 << 30) : 0;
+        const int rd = int(vox::ready_radius(&u));
+        const bool copy = !how || (ec_vox_info(7) >= 0 && ec_vox_info(8) == 1 && n == 0);
+        quiet = (vox::state().endless && rd >= 112 && rd == last && copy) ? quiet + 1 : 0;
+        last = rd;
+      }
+      ec_tick(0);
+      kinds |= 1 << ec_shader_info(ec_shade_info(0, 0), 9); boxes += ec_vox_boxes() != 0;
+      if (how) { Compared c; good = draw_gpu(sg, prog_of, c, err, nullptr) && good; second = c.gpu_idx; } else second.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+      ec_shade_host(0);
+      if (!good) std::printf("  both worlds: %s\n", err.c_str());
+      return good && last >= 112;
+    };
+    std::vector<uint8_t> g1, g2, c1, c2; int gk = 0, ck = 0, gb = 0, cb = 0;
+    const bool gok = run(1, g1, g2, gk, gb), cok = run(0, c1, c2, ck, cb);
+    Diff d1, d2;
+    const bool m1 = gok && cok && chip_matches(g1, c1, &d1) && d1.total <= 40, m2 = gok && cok && chip_matches(g2, c2, &d2) && d2.total <= 40;
+    std::printf("SHAPES_BOTH_WORLDS one run, bounded then endless: kinds seen %d (3: both), shapes in view in %d of 2 pictures; bounded %d px differ from the processor, endless %d px (%d inside a face)\n",
+                gk, gb, d1.total, d2.total, d2.interior);
+    ok(gk == 3 && gb == 2, "shapes in both worlds: the run draws a bounded world and then an endless one, shapes in view in both");
+    ok(m1, "shapes in both worlds: the bounded picture is the processor's");
+    ok(m2, "shapes in both worlds: after the bounded world the endless picture is the processor's (the second pass keeps a program for each kind of world)");
   }
 }
 
@@ -2710,6 +2766,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
+  aim_rest(sg);
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
   if (const char* seq = std::getenv("SEQ")) {   // for development: SEQ=vox,see,skip,endless,sun runs only those sections, in that order (a leak of state from one into the next shows)
     ec_set_backend(0);

@@ -553,7 +553,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear(); see_box_ = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; for (int k = 0; k < 3; ++k) aimc_prog_[k] = aimed_prog_[k] = -1; see_key_valid_ = false;
+  by_hash_.clear(); see_box_[0] = see_box_[1] = see_box_[2] = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; for (int k = 0; k < 3; ++k) aimc_prog_[k] = aimed_prog_[k] = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -819,8 +819,9 @@ bool ShaderGl::see_pass(const CallDesc& c0, std::string& err) {
   if (!boxes || !c.see_alone)
     if (!see_draw(see_prog, c, aimed, err)) return false;
   if (boxes) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target (or alone, with the eye in the cell of one)
-    if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
-    if (!see_draw(see_box_, c, false, err)) return false;
+    int& sb = see_box_[kind];   // (a text of its own for a bounded world, an endless one and one with a far map: a game may go from one to the other in one run)
+    if (sb < 0) { sb = add_program(0x5EE5EE5EE5EE5F1ull + unsigned(kind), c.see_boxes, {}, {}, err, {}); if (sb < 0) return false; }
+    if (!see_draw(sb, c, false, err)) return false;
   }
   return true;
 }
