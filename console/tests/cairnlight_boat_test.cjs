@@ -456,6 +456,29 @@ async function restartScene(src) {
   if (process.env.BOAT_DEBUG) console.log('  restart scene: after the restart ' + JSON.stringify(l2) + ' made ' + (await B(s2, 8)).made);
   return { n: l2[0], on, moved: l1[1] !== l[1] };
 }
+
+// reeds slow the boat to two fifths, ice stops it: the found boat rowed east through a stretch of one or the other
+async function terrainScene(src, what) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  if (!R.made) return { ok: false };
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  const [bx, ys, bz] = l[1].split(',').map(Number);
+  await hop(s, bx, R.sea, bz - 2, 0, -10, 8);
+  await pressX(s);
+  if (!(await B(s, 8)).on) return { ok: false };
+  // a stretch east of the boat, where the river is wide enough: the cells of the boat's way, 3 wide
+  for (let x = bx + 4; x < bx + 60; x++) for (let z = bz - 1; z <= bz + 1; z++) {
+    if (what === 'reeds') { if ((await getBlock(s, x, ys, z)) === 0) await cmd(s, 16, x, ys, z, K.B_REEDS); }
+    else if ((await getBlock(s, x, ys - 1, z)) === K.B_WATER) await cmd(s, 16, x, ys - 1, z, K.B_ICE);
+  }
+  await stick(s, 130, 0, FWD);
+  const a = await B(s, 8);
+  await stick(s, 60, 0, FWD);
+  const c = await B(s, 8);
+  return { ok: true, speedBlocks: Math.hypot(c.px - a.px, c.pz - a.pz) / 256, beach: c.beach, x0: bx, x: c.px / 256, sp: c.sp };
+}
 // a boat built with 3 boards and 1 resin?
 async function buildScene(src, boards) {
   const host = new Host();
@@ -523,6 +546,14 @@ async function controls() {
   control(c.mark < 1, 'no mark on the strip: nothing is seen far away');
   c = await rideScene(mut('    bo_found();', '    // bo_found();'));
   control(c.made !== 1, 'no boat is found at the river when the call is left out');
+  const t0 = await terrainScene(CART, 'reeds');
+  check(t0.ok && t0.speedBlocks > 1.5 && t0.speedBlocks < 3.6, 'in reeds the boat goes at two fifths of its speed (' + (t0.speedBlocks || 0).toFixed(2) + ' blocks in a second, 7 in clear water)');
+  const t1 = await terrainScene(mut('if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }', 'if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = vel; }'), 'reeds');
+  control(t1.ok && t1.speedBlocks > 6, 'a boat that ignores reeds goes at full speed through them');
+  const i0 = await terrainScene(CART, 'ice');
+  check(i0.ok && i0.beach > 0 && i0.x < i0.x0 + 6, 'ice across the way stops the boat (beached ' + i0.beach + ', ' + ((i0.x || 0) - (i0.x0 || 0)).toFixed(1) + ' blocks on)');
+  const i1 = await terrainScene(mut('if (vox_get(cx, ys - 1, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER', 'if (vox_get(cx, ys - 2, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER'), 'ice');
+  control(i1.ok && i1.beach === 0, 'a boat that does not mind the top layer lets ice pass');
   const r0 = await restartScene(CART);
   check(r0.on === 1 && r0.moved, 'the boat was boarded and rowed away from its block');
   check(r0.n === 1, 'the found boat, rowed away and left, is still the only boat at the river after a restart (' + r0.n + ')');
@@ -536,6 +567,7 @@ async function controls() {
 
 async function main() {
   M = await L.openModule(MODULE);
+  if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
   if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();

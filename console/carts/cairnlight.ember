@@ -10632,7 +10632,7 @@ fn bo_found() {
 fn bo_board(id: i64) {
     bt_id = id; bt_ys = thing_get(id, 2); bt_px = bt_x(id); bt_pz = bt_z(id); bt_h = (thing_get(id, 4) & 4095) * 16; bt_sp = 0; bt_beach = 0; bt_push = 0; bt_on = true;
     body_size(BT_BODY, 307, 154, 8);
-    body_set(BT_BODY, bt_px, bt_ys * 256, bt_pz);
+    body_set(BT_BODY, bt_px, (bt_ys + 1) * 256, bt_pz);      // one cell above the water: reeds in the boat's own cell do not stop it (the body sees every block that is not water as a wall)
     g_px = bt_px; g_pz = bt_pz; g_py = bt_ys * 256 + 20; g_vx = 0; g_vz = 0; g_vy = 0; g_wet = 0; g_ground = 1; g_lag = 0 - 110;
     player_place();
     bt_hint_t = 600;
