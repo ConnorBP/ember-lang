@@ -36,7 +36,7 @@ fn zt_view_setup() { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch
 @on_tick
 fn tick() {
     let op: i64 = load(50); if (op != 0) { save(50, 0); }
-    if (op == 1) { lf_new(); tracen(vox_endless(load(51))); }
+    if (op == 1) { lf_load(); lf_new(); tracen(vox_endless(load(51))); }
     if (op == 2) { zt_place(); zt_view_setup(); tracen(vox_ready()); }
     if (op == 3) { lf_tick(); zt_dump(); }
     if (op == 4) { tracen(lf_use(load(51), load(52), load(53), load(54)) ? 1 : 0); zt_dump(); }
@@ -71,6 +71,9 @@ fn tick() {
     if (op == 34) { zt_dump(); }
     if (op == 35) { let a: u8[] = zt_buf[..]; tracen(lf_save(a, 0)); }
     if (op == 36) { tracen(inv_take(B_STONE, 99) ? 1 : 0); }
+    if (op == 39) { gl_force = load(51); }
+    if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
+    if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
 fn fi_units_probe() -> i64 { return 0; }
@@ -163,6 +166,8 @@ async function main() {
   testWeather(text);
   testGoalLine(text);
   testWays(text);
+  testSheets(text);
+  if (process.env.PROBE) probe(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
 }
@@ -635,5 +640,59 @@ function testWays(text) {
   check(d.outf === 0 && d.g !== G.OUT && d.ps === 1, 'a refilled pot ends the line');
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- pictures: smoke by day, dusk and night from the home tower, four ways, as the processor draws them (no chip in node) ----
+function pngBig(fb, w, h, pal, scale) {
+  const zlib = require('zlib');
+  const W = w * scale, H = h * scale, raw = Buffer.alloc((W * 3 + 1) * H);
+  let o = 0;
+  for (let y = 0; y < H; y++) { raw[o++] = 0; for (let x = 0; x < W; x++) { const c = fb[((y / scale) | 0) * w + ((x / scale) | 0)] & 15; raw[o++] = pal[c * 4]; raw[o++] = pal[c * 4 + 1]; raw[o++] = pal[c * 4 + 2]; } }
+  const crcT = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c >>> 0; }
+  const crc = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+function testSheets(text) {
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 520);
+  // stand on the rim of the tower beside the bowl: the four neighbours answer, home burns
+  const yaws = [['north', 2048], ['east', 1024], ['south', 0], ['west', 3072]];
+  const times = [['day', 9000], ['dusk', 26500], ['night', 33000]];
+  const W = 4 * 160, H = 3 * 144;
+  const out = {};
+  for (const gl of [0, 1]) {
+    g.cmd(39, gl);
+    const sheet = new Uint8Array(W * H); const per = []; let drawn = 0;
+    for (let ti = 0; ti < times.length; ti++) for (let yi = 0; yi < yaws.length; yi++) {
+      stand(g, home.x + 2, home.y, home.z + 2, yaws[yi][1] * 16, 0);
+      clock(g, times[ti][1] + (ti === 2 ? 96 * yi : 0), 600, 0, 0);
+      tk(g, 2);
+      for (let k = 0; k < 3; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch);
+      const r = g.cmd(37);
+      const fb = g.s.fb();
+      for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) sheet[(ti * 144 + y) * W + yi * 160 + x] = fb[y * 160 + x];
+      per.push(times[ti][0].slice(0, 2) + '/' + yaws[yi][0][0] + ':' + r[0]);
+      drawn += r[0];
+    }
+    out[gl] = sheet;
+    console.log('  ' + (gl ? 'shader picture (the chip\'s, as the processor works it out), plumes as rectangles' : 'processor picture, vox_spr flag 4') + ': sprite pixels ' + per.join(' '));
+    if (gl === 0) check(drawn > 0, 'the smoke is drawn over the far land without a chip (vox_spr flag 4)');
+    if (SHEETS) { fs.mkdirSync(SHEETS, { recursive: true }); const f = path.join(SHEETS, gl ? 'fires_chip.png' : 'fires_processor.png'); fs.writeFileSync(f, pngBig(sheet, W, H, g.s.palette(), 2)); console.log('  wrote ' + f); }
+  }
+  g.cmd(39, 0);
+}
+function probe(text) {
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g); catchHome(g); tk(g, 520);
+  stand(g, home.x + 2, home.y, home.z, 2048 * 16, 0);
+  clock(g, 9000, 600, 0, 0); tk(g, 2); for (let k = 0; k < 3; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch);
+  for (const D of [30, 100, 200, 300]) for (const [id, w, h, fl] of [[53, 3072, 15360, 4], [1, 3072, 15360, 4], [53, 3072, 15360, 0], [53, 12288, 15360, 4], [2, 1500, 3400, 6]]) {
+    const r = g.cmd(38, home.x + 2, home.y - 10, home.z - D, id, w, h, fl);
+    console.log('  D=' + D + ' sprite ' + id + ' ' + w + 'x' + h + ' flag ' + fl + ' -> pixels ' + r[0]);
+  }
+}
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
 
