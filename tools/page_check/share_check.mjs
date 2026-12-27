@@ -844,9 +844,17 @@ async function once() {
     await unwind(a);
     await fresh(b, BASE + LINK);
     await b.ev("EP.App.phone.open('menu')"); await sleep(600);
-    for (let k = 0; k < 4; k++) { await b.clickText('#previewBarMore button', 'Save as my cart'); if (await b.wait("document.querySelector('.ep-modal')", 5000)) break; }   // a click that met nothing (the sheet was still moving) is given again
+    // a click that met nothing (the sheet was still moving) is given again; each miss is written down for the check's text: was the sheet open, and what lay under the finger (2026-12-27: four misses in a row on GitHub, no cause seen)
+    const misses = [];
+    for (let k = 0; k < 4; k++) {
+      const under = `(function () { const e = ${b.byText('#previewBarMore button', 'Save as my cart')}; if (!e) return 'no button'; const r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return 'button at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' under the finger ' + (h ? h.tagName + '.' + h.className + '#' + h.id : 'nothing') + (e.disabled ? ' (disabled)' : ''); })()`;
+      const before = await b.ev(under);
+      await b.clickText('#previewBarMore button', 'Save as my cart'); if (await b.wait("document.querySelector('.ep-modal')", 5000)) break;
+      misses.push(before + '; after: ' + await b.ev(under) + ', sheets ' + await b.ev('JSON.stringify(EP.App.phone.stack())') + ', loaded ' + await b.ev('EP.App.state.loaded'));
+      if (await b.ev('EP.App.phone.stack().length === 0')) { await b.ev("EP.App.phone.open('menu')"); await sleep(600); }
+    }
     await sleep(300);
-    check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet');
+    check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet' + (misses.length ? ' (missed: ' + misses.join(' | ') + ')' : ''));
     check((await b.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'phone: one tap makes one dialog');
     await b.clickText('.ep-modal button', 'Cancel');
     await unwind(b);
