@@ -77,6 +77,11 @@ fn tick() {
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
     if (op == 41) { for (let mut k: i64 = 1; k <= 12; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
+    if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
+    if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
+    if (op == 45) { gl_force = load(51); set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); tracen(fi_drawn); tracen(fi_seln); tracen(fi_cols); }
+    if (op == 46) { gl_force = load(51); set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } }
+    if (op == 47) { for (let mut i: i64 = 0; i < load(53); i += 1) { fi_add(load(51) + i, load(52)); } tracen(fi_n); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
 fn zt_goal() {
@@ -216,6 +221,14 @@ async function main() {
   testSheets(text);
   testHud(text);
   testTable(text);
+  testStartKept(text);
+  testPotFar(text);
+  testLabelFar(text);
+  testBegunLine(text);
+  testNightLine(text);
+  testBigLoad(text);
+  testTwin(text);
+  testDrawCost(text);
   testControls(text);
   if (process.env.PROBE) probe(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
@@ -785,6 +798,136 @@ function testTable(text) {
   foot(g, east); tk(g); addFire(g, 1, 0); d = tk(g, 3);
   check(d.n >= 1, 'a fire of the east march is on the list');
 }
+// ---- found by the review: each of these was wrong once, and each has its control in testControls ----
+const yawTo = (dx, dz) => Math.round(((Math.atan2(dx, dz) / (2 * Math.PI)) * 4096 + 4096) % 4096) * 16;
+function testStartKept(text) {
+  // before the first fire burns nothing puts the ember out: not water, not a pool beside a pot set down
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g);
+  clock(g, 100, 600, 1, 0); tk(g, 3); clock(g, 100, 600, 0, 0);
+  let d = tk(g, 12);
+  check(d.ps === 1 && d.pot >= 900 && d.outf === 0 && d.g === G.CARRY, 'water before the first fire does not put the ember out: the start can never be lost (pot ' + d.ps + ', ' + d.pot + ', goal ' + d.g + ')');
+  const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3, below = get(g, gx, gy - 1, gz);
+  let r = use(g, below, gx, gy - 1, gz); check(r.ok && r.d.ps === 2, 'the pot is set down before the first fire');
+  setb(g, gx + 1, gy, gz, K.B_WATER); d = tk(g, 25);
+  check(d.ps === 1 && d.pot >= 900 && d.outf === 0 && get(g, gx, gy, gz) === 0, 'water beside a pot set down before the first fire: the pot is in the hands again, its ember alive (' + d.ps + ', ' + d.pot + ')');
+  setb(g, gx + 1, gy, gz, 0);
+  // after the first fire water does put it out, and the line leads to flame
+  catchHome(g); tk(g, 5); refill(g); r = use(g, below, gx, gy - 1, gz); setb(g, gx + 1, gy, gz, K.B_WATER); d = tk(g, 25);
+  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT && get(g, gx, gy, gz) === 0, 'once a fire burns, water beside a pot set down puts it out, with the line THE EMBER IS OUT');
+  d = tk(g, 12); check(d.g === G.OUT && d.fmx === home.x * 256 + 128, 'and the goal line leads to the fire');
+}
+function testPotFar(text) {
+  // a pot set down waits when its land is not loaded (far away, or right after a save is read), and a pot that was dug up is in the hands
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 5); refill(g);
+  const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3, below = get(g, gx, gy - 1, gz);
+  let r = use(g, below, gx, gy - 1, gz); check(r.ok && r.d.ps === 2, 'the pot is set down at home');
+  let worst = 2;
+  for (const far of [200, 400, 900]) { stand(g, gx + far, gy, gz); const d = tk(g, 5); if (d.ps !== 2 || d.ptn !== 1 || d.outf !== 0) worst = d.ps; }
+  check(worst === 2, 'walking 200, 400 and 900 blocks away does not lose the pot that stands at home');
+  stand(g, gx, gy, gz); tk(g, 5);
+  check(get(g, gx, gy, gz) === K.B_POT, 'it still stands there when you come back');
+  r = use(g, K.B_POT, gx, gy, gz); check(r.ok && r.d.ps === 1 && r.d.pot > 8900, 'and is taken up with its ember (it did not burn down while you were far: ' + r.d.pot + ')');
+  // dug up by something else: in the hands, not out
+  use(g, below, gx, gy - 1, gz); tk(g, 100); setb(g, gx, gy, gz, 0);
+  let d = tk(g, 2); check(d.ps === 1 && d.outf === 0 && d.pot > 8700 && d.ptn === 0, 'a pot whose block was dug away is in the hands again with its ember (' + d.ps + ', ' + d.pot + ')');
+  // a save with the pot set down: the first ticks after it is read, before the land is there, do not lose it
+  use(g, below, gx, gy - 1, gz); tk(g, 3);
+  const end = g.cmd(14, 0, 0)[0];
+  g.cmd(1, 7); d = dump(g.cmd(15, end, 0)); check(d.ps === 2 && d.ptn === 1, 'the save is read: the pot stands set down');
+  d = tk(g, 1); check(d.outf === 0 && (d.ps === 2 || (d.ps === 1 && d.pot > 8000)), 'the first ticks after loading do not put it out: it stands, or (this test has no region store, its block is not there) it is in the hands (' + d.ps + ', ' + d.pot + ')');
+  // the pot went out, saved, loaded: the line still leads to flame
+  const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 20); refill(g2);
+  clock(g2, 100, 600, 1, 0); tk(g2, 2); clock(g2, 100, 600, 0, 0); d = tk(g2, 12); check(d.g === G.OUT, 'the pot is out');
+  const e2 = g2.cmd(14, 0, 0)[0]; g2.cmd(1, 7); g2.cmd(15, e2, 0); foot(g2, h2); d = tk(g2, 12);
+  check(d.g === G.OUT && d.outf === 1 && d.ps === 0, 'saved and loaded with the ember out: the goal line still says so and leads to flame (goal ' + d.g + ')');
+}
+function testLabelFar(text) {
+  // looking at a smoke for half a second shows its land and distance, also where home is far (the table of 25 does not hold it)
+  const g = world(text); const b = bowlOf(g, 4, 0), c = bowlOf(g, 5, 0); addFire(g, 5, 0);
+  stand(g, b.x, b.y - K.LL_BOWL, b.z - 3, yawTo(c.x - b.x, c.z - (b.z - 3)), 0); tk(g, 3);
+  let r = g.cmd(43, 40);
+  check(r[0] >= 0 && r[1] >= 30, 'four marches from home, looking at a burning fire for 40 pictures shows its label (entry ' + r[0] + ', ' + r[1] + ' pictures)');
+  const h = bowlOf(g, 0, 0), e = bowlOf(g, 1, 0); addFire(g, 1, 0);
+  stand(g, h.x, h.y - K.LL_BOWL, h.z - 3, yawTo(e.x - h.x, e.z - (h.z - 3)), 0); tk(g, 3);
+  r = g.cmd(43, 40); check(r[0] >= 0 && r[1] >= 30, 'and at home as well');
+  r = g.cmd(43, 1); stand(g, h.x, h.y - K.LL_BOWL, h.z - 3, yawTo(e.x - h.x, e.z - (h.z - 3)) + 600 * 16, 0); tk(g, 1); r = g.cmd(43, 5);
+  check(r[1] < 30, 'looking away ends it');
+}
+function testBegunLine(text) {
+  // a stone waits in a cold Rime bowl; the player goes away and warms up: the rule holds now, the stone catches only when he is back. The line must not be empty meanwhile
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 200);
+  const rime = bowlOf(g, 0, -1); foot(g, rime); clock(g, 9000, 100, 0, 0); tk(g);
+  give(g, K.B_STONE, 1); setb(g, rime.x, rime.y, rime.z, K.B_STONE);
+  let d = put(g, K.B_STONE, rime.x, rime.y, rime.z); check(d.m === FM.COLD && d.n === 1, 'cold hands: the stone waits in the Rime bowl');
+  d = tk(g, 12); let l = lines(g); check(d.g === G.BEGUN && l.w1 > 24 && l.w2 > 24, 'the goal line is the fire half solved, with its why and its way');
+  stand(g, rime.x + 60, rime.y - K.LL_BOWL, rime.z); clock(g, 9000, 600, 0, 0); d = tk(g, 45); l = lines(g);
+  check(d.n === 1 && l.w1 > 24 && l.w2 > 24 && d.g !== G.BEGUN, '60 blocks away and warm again: the line is not empty (goal ' + d.g + ', ends ' + l.w1 + ', ' + l.w2 + ')');
+  check(d.fmx === rime.x * 256 + 128 && d.fmz === rime.z * 256 + 128, 'and its marker still leads to that bowl');
+  foot(g, rime); d = tk(g, 45); check(d.n === 2, 'back at the tower the waiting stone catches');
+}
+function testNightLine(text) {
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 200);
+  const fen = bowlOf(g, 0, 1); foot(g, fen); clock(g, 33000, 600, 0, 0); const d = tk(g, 12); const l = lines(g);
+  check(d.g === G.NIGHT && l.w1 <= 158 && l.w2 <= 158 && l.w2 > 100, 'at night beside a cold bowl that answers both lines fit the screen (LIGHT IT, OR SIT THE NIGHT OUT HERE: ' + l.w2 + ' px of 160)');
+  // CARRY THE EMBER UP: at the foot the second line is about the stair, at the top about the bowl
+  const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2, 12); const a = lines(g2);
+  stand(g2, h2.x, h2.y, h2.z + 1); tk(g2, 12); const b = lines(g2);
+  check(a.g === G.CARRY && b.g === G.CARRY && a.w2 !== b.w2 && b.w2 > 60 && b.w2 <= 158, 'with the pot at the top of the tower the second line is USE ON THE BOWL LIGHTS IT, not the broken stair (' + a.w2 + ' and ' + b.w2 + ' px)');
+}
+function testBigLoad(text) {
+  // 4,096 fires in a square of 64 x 64 marches, as a player lights them: saved, then read into a new world inside one tick of this test's budget (1,000,000 units, half of the console's).
+  // Before the review reading them cost 1.8 million units and the walk over the whole hash 0.23 million more: over the console's own 2,000,000, so such a save could not be read at all.
+  const g = world(text);
+  for (let r = 0; r < 64; r++) g.cmd(47, -32, r - 32, 64);
+  g.cmd(34); const b = g.units; const end = g.cmd(35)[0]; const su = g.units - b;
+  check(end === 3 + 2 * 4096 + 5, '4,096 fires are saved as ' + end + ' words');
+  let n = -1, lu = -1, err = '';
+  g.cmd(1, 7);
+  try { n = g.cmd(44, end)[0]; lu = g.units - b; } catch (e) { err = String(e.message).split('\n')[0]; }
+  console.log('  4,096 fires: saving ' + su + ' units, reading ' + lu + ' units (a tick has 2,000,000)');
+  check(n === 4096 && lu > 0 && lu < 950000 && su < 600000, 'a save of 4,096 fires is read inside one tick (' + (err || lu + ' units') + ')');
+  check([[-32, -32], [31, 31], [0, 0], [-1, 17]].every(([mx, mz]) => g.cmd(20, mx, mz)[1] === 1) && g.cmd(20, 32, 0)[0] === -1, 'and every fire burns again, none more');
+  g.cmd(1, 7); check(dump(g.cmd(3)).n === 0 && g.cmd(20, 0, 0)[0] === -1 && g.cmd(20, 31, 31)[0] === -1, 'a new world after it is empty');
+}
+function testTwin(text) {
+  // a Great Cairn's smoke is double, also while it only answers (plan 3, at 1:30): from home the east smoke has two columns
+  const g = world(text, 7); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 520);
+  for (const gl of [0, 1]) {
+    stand(g, home.x + 2, home.y, home.z + 2, 1024 * 16, 0); clock(g, 9000, 600, 0, 0); tk(g, 2);
+    for (let k = 0; k < 3; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch);
+    g.cmd(46, 0); const one = g.cmd(45, gl);
+    check(one[1] === 4 && one[2] === 5, (gl ? 'shaders' : 'processor') + ': four smokes answer and five columns are drawn, the Great Cairn in the east is double (' + one[1] + ' smokes, ' + one[2] + ' columns)');
+  }
+  g.cmd(39, 0);
+}
+function testDrawCost(text) {
+  // eight smokes round the player (every second march burns, the others answer): what lf_draw costs in one picture, on both ways of drawing, by day and by night.
+  // Measured as the same picture with and without lf_draw, the second of two alike each time (the first after a turn makes the land's own cost jump).
+  const g = world(text, 7); const home = bowlOf(g, 0, 0); foot(g, home); tk(g);
+  const bowls = [];
+  for (let mx = -2; mx <= 2; mx++) for (let mz = -2; mz <= 2; mz++) { bowls.push(bowlOf(g, mx, mz)); if (((mx + mz) & 1) === 0) addFire(g, mx, mz); }
+  let at = null;
+  for (let dx = -150; dx <= 150 && !at; dx += 25) for (let dz = -150; dz <= 150 && !at; dz += 25) {
+    const x = home.x + dx, z = home.z + dz;
+    if (Math.floor(x / 320) !== 0 || Math.floor(z / 320) !== 0) continue;
+    const n = bowls.filter((b) => { const d = (b.x - x) ** 2 + (b.z - z) ** 2; return d <= 470 * 470 && d >= 100; }).length;
+    if (n >= 8) at = [x, z];
+  }
+  if (!check(!!at, 'a place in the home march from which eight fires are within 480 blocks')) return;
+  const worst = [0, 0]; let sel = 0; const rows = [];
+  for (const gl of [0, 1]) for (const [nm, t] of [['day', 9000], ['night', 33000]]) for (const yaw of [0, 1024, 2048, 3072]) {
+    stand(g, at[0], home.y + 30, at[1], yaw * 16, 0); clock(g, t, 600, 0, 0); tk(g, 9);
+    for (let k = 0; k < 3; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch);
+    g.cmd(46, gl); g.cmd(46, gl); const u0 = g.units; g.cmd(45, gl); const r = g.cmd(45, gl); const u = g.units - u0;
+    worst[gl] = Math.max(worst[gl], u); sel = Math.max(sel, r[1]); rows.push((gl ? 'gl' : 'cpu') + '/' + nm[0] + '/' + yaw + ':' + u);
+  }
+  g.cmd(39, 0);
+  console.log('  lf_draw with ' + sel + ' smokes, units a picture: ' + rows.join(' '));
+  check(sel === 8, 'eight smokes are shown at once (' + sel + ')');
+  check(worst[0] <= DRAW_LIMIT, 'without a chip lf_draw with eight smokes costs at most ' + DRAW_LIMIT + ' units a picture, the plan\'s limit (worst ' + worst[0] + ')');
+  check(worst[1] <= DRAW_LIMIT_GL, 'with the shaders (48 to 96 rectangles) at most ' + DRAW_LIMIT_GL + ' (worst ' + worst[1] + '; it was 24,000 to 30,000 with six smokes before the review, and is still over the plan\'s 5,000)');
+}
+const DRAW_LIMIT = 5000, DRAW_LIMIT_GL = 14000;
 // controls: each is a change of the cart on purpose; the named tests have to turn red with it, else they check nothing
 function runRed(name, text, from, to, tests) {
   if (!text.includes(from)) { check(false, 'control ' + name + ': the place to change was not found'); return; }
@@ -802,6 +945,18 @@ function testControls(text) {
   runRed('"the four fires of a Great Cairn left out"', text, 'let n: i64 = 4 - fi_great_n(mx, mz);', 'let n: i64 = 0;', [testGreat]);
   runRed('"the table not renewed at a new march"', text, 'if (cx != fi_cmx || cz != fi_cmz) { fi_fill(cx, cz); }', 'if (fi_builds == 0) { fi_fill(cx, cz); }', [testTable]);
   runRed('"the 4,097th fire accepted"', text, 'const FI_MAX: i64 = 4096;', 'const FI_MAX: i64 = 4200;', [testSave, testCost]);
+  // the review's repairs, each taken out again
+  runRed('"water puts the ember out before the first fire"', text, 'if (fi_n == 0) { if (g_pot > FI_POT_FLOOR) { g_pot -= 1; } else { g_pot = FI_POT_FLOOR; } return; }', 'if (g_wet != 0) { fi_pot_out(1); return; } if (fi_n == 0 && g_pot <= FI_POT_FLOOR) { g_pot = FI_POT_FLOOR; return; }', [testStartKept]);
+  runRed('"land that is not loaded counts as a pot taken away"', text, 'if (v < 0) { i += 1; continue; }', '', [testPotFar]);
+  runRed('"the ember that went out is not in the save"', text, 'put32(a, p + 2, fi_ps | (fi_outf << 8));', 'put32(a, p + 2, fi_ps);', [testPotFar]);
+  runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
+  runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
+  runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
+  runRed('"the top of the tower still talks of the stair"', text, '(g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN")', 'text("STAIR BROKEN: USE SETS THE POT DOWN")', [testNightLine]);
+  runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
+  runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
+  runRed('"the smokes chosen anew in every picture"', text, 'if (fi_sdirty == 0 && fi_tk >= fi_selt && fi_tk - fi_selt < 8) { return; }', '', [testDrawCost]);
+  runRed('"the hash walked whole when a save is read"', text, 'fi_slot[s] = 0;\n    }\n    fi_n = 0;', 'fi_slot[s] = 0;\n    }\n    for (let mut s: i64 = 0; s < 16384; s += 1) { fi_slot[s] = 0; }\n    fi_n = 0;', [testBigLoad]);
 }
 function probe(text) {
   const g = world(text, 7);

@@ -103,15 +103,14 @@ global fi_sel: i64[8]; global fi_seld: i64[8]; global fi_seln: i64 = 0; global f
 global fi_vsy: i64 = 0; global fi_vcy: i64 = 0; global fi_vsp: i64 = 0; global fi_vcp: i64 = 0; global fi_ln: i64 = 0;                 // the camera's sines and the lean of the day, worked out once a picture
 fn fi_cam() { let yaw: i64 = g_yaw16 >> 4; fi_vsy = isin(yaw); fi_vcy = icos(yaw); let p: i64 = g_pitch16 >> 4; fi_vsp = isin(p); fi_vcp = icos(p); fi_ln = fi_lean(); }
 fn fi_lean() -> i64 { return (hash(g_time / DAY_TICKS, 9) % 15) - 7 + (ll_gale() ? 6 : 0); }       // blocks of lean over 60 blocks of smoke
-fn fi_shown(i: i64) -> bool {                  // a smoke is there: a burning fire, or one that has answered
-    if (ft_b[i] != 0) { return true; }
-    return ft_a[i] != 0 && !fi_pending(ft_mx[i], ft_mz[i]);
-}
-fn fi_select() {                               // the nearest eight within 480 blocks that are shown and not behind you
-    fi_seln = 0;
+global fi_selt: i64 = 0 - 1000;
+fn fi_select() {                               // the nearest eight within 480 blocks that have a smoke: a burning fire, or one that has answered. Chosen anew every eight ticks, and at once when a fire catches, answers or the table changes
+    if (fi_sdirty == 0 && fi_tk >= fi_selt && fi_tk - fi_selt < 8) { return; }
+    fi_sdirty = 0; fi_selt = fi_tk; fi_seln = 0;
+    let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8;
     for (let mut i: i64 = 0; i < 25; i += 1) {
-        if (!fi_shown(i)) { continue; }
-        let d: i64 = fi_d2(i);
+        if (ft_b[i] == 0 && (ft_a[i] == 0 || (fi_rv_n > 0 && fi_pending(ft_mx[i], ft_mz[i])))) { continue; }
+        let dx: i64 = ft_x[i] - bx; let dz: i64 = ft_z[i] - bz; let d: i64 = dx * dx + dz * dz;
         if (d > 480 * 480 || d < 36) { continue; }
         let mut j: i64 = fi_seln;
         if (j >= 8) { if (d >= fi_seld[7]) { continue; } j = 7; } else { fi_seln += 1; }
@@ -130,21 +129,24 @@ fn fi_proj(bx: i64, by: i64, bz: i64) {
     fi_sx = clamp(80 + (114 * r) / f2, 0 - 9000, 9000); fi_sy = clamp(72 - (114 * h2) / f2, 0 - 9000, 9000);
 }
 fn fi_plume(i: i64, twin: bool) {              // one column of smoke, six stacked rectangles that widen upward. A Great Cairn has two: the twin stands beside it on the screen with a gap of two pixels at least, so that it reads as double from any side and any distance
-    let bx: i64 = ft_x[i]; let bz: i64 = ft_z[i]; let by: i64 = ft_y[i]; let lean: i64 = fi_ln;
+    let bx: i64 = ft_x[i]; let bz: i64 = ft_z[i]; let by: i64 = ft_y[i];
     let white: bool = ft_b[i] != 0;
     fi_cols += twin ? 2 : 1;
-    fi_proj(bx, by, bz);
+    fi_proj(bx, by, bz);                         // its foot and its top are worked out, the six steps between lie on the line (the smoke is far: 60 blocks of it are a few pixels)
     if (fi_f <= 64 || abs(fi_sx - 80) > 300) { return; }
-    let d: i64 = fi_f; let mut px: i64 = fi_sx; let mut py: i64 = fi_sy;
+    let d: i64 = max(fi_f, 256); let x0: i64 = fi_sx; let y0: i64 = fi_sy;
+    fi_proj(bx, by + FI_HIGH, bz);
+    if (fi_f <= 64) { return; }
+    let ex: i64 = fi_sx - x0; let ey: i64 = fi_sy - y0; let k: i64 = 466944 / d;          // 16 x the pixels of one block at that distance
+    let w0: i64 = white ? 9 : 7; let w1: i64 = white ? 4 : 3; let c1: i64 = white ? C_FROST : C_FOG; let c2: i64 = white ? C_MIST : C_SLATE;
+    let mut px: i64 = x0; let mut py: i64 = y0;
     away(d);
     for (let mut s: i64 = 1; s <= 6; s += 1) {
-        fi_proj(bx + (lean * s * s) / 36, by + (FI_HIGH * s) / 6, bz);
-        let w: i64 = max(2, (114 * (white ? 9 + 4 * s : 7 + 3 * s) * 256) / max(d, 256));
-        let h: i64 = py - fi_sy + 1;
-        let e: i64 = max(1, w / 3); let x0: i64 = px - w / 2; let x1: i64 = x0 + w + max(2, w / 2);
-        color(white ? C_FROST : C_FOG); rect(x0, fi_sy, w, h); if (twin) { rect(x1, fi_sy, w, h); }
-        color(white ? C_MIST : C_SLATE); rect(x0 + w - e, fi_sy, e, h); if (twin) { rect(x1 + w - e, fi_sy, e, h); }
-        px = fi_sx; py = fi_sy;
+        let sy: i64 = y0 + (ey * s) / 6; let w: i64 = max(2, (k * (w0 + w1 * s)) >> 4); let h: i64 = py - sy + 1;
+        let e: i64 = max(1, w / 3); let xa: i64 = px - w / 2;
+        color(c1); rect(xa, sy, w, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w, h); }
+        color(c2); rect(xa + w - e, sy, e, h); if (twin) { rect(xa + w + max(2, w / 2) + w - e, sy, e, h); }
+        px = x0 + (ex * s) / 6 + ((fi_ln * s * s * k) >> 4) / 36; py = sy;
     }
     away(0 - 1);
 }
@@ -175,7 +177,7 @@ fn lf_draw() {
             if (night) { fi_dot(i); }
             else { fi_plume(i, ft_g[i] != 0); }
         } else if (!night) { fi_spr(i, ft_g[i] != 0); }
-        else if (ft_b[i] != 0 || (((fi_tk >> 5) + i) & 1) == 0) { vox_at(ft_x[i] * 256 + 128, ft_y[i] * 256 + 256, ft_z[i] * 256 + 128); fi_drawn += vox_spr(2, max(384, fi_dist(i) * 6), max(384, fi_dist(i) * 6), 4); }
+        else if (ft_b[i] != 0 || (((fi_tk >> 5) + i) & 1) == 0) { let sz: i64 = max(384, isqrt(fi_seld[k]) * 6); vox_at(ft_x[i] * 256 + 128, ft_y[i] * 256 + 256, ft_z[i] * 256 + 128); fi_drawn += vox_spr(2, sz, sz, 4); }
     }
 }
 

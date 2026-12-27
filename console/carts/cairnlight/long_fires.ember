@@ -46,22 +46,28 @@ fn fi_add(mx: i64, mz: i64) -> i64 {          // the index of its entry; -1 when
 }
 fn fi_clear() {                               // only the slots that hold an entry: never a walk over all 16,384
     for (let mut i: i64 = 0; i < fi_n; i += 1) {
-        let mut s: i64 = fi_hash(fi_ex[i], fi_ez[i]); let mut k: i64 = 0;
+        let mut s: i64 = hash(fi_ex[i] + 77, fi_ez[i] - 5) & 16383; let mut k: i64 = 0;
         while (fi_slot[s] != i + 1 && k < 16384) { s = (s + 1) & 16383; k += 1; }
         fi_slot[s] = 0;
     }
     fi_n = 0;
 }
-fn fi_put(mx: i64, mz: i64, st: i64) {        // the loader's way in: one walk finds it or its free slot
-    let mut s: i64 = fi_hash(mx, mz);
-    while (fi_slot[s] != 0) {
-        let v: i64 = fi_slot[s] - 1;
-        if (fi_ex[v] == mx && fi_ez[v] == mz) { fi_es[v] = st; return; }
-        s = (s + 1) & 16383;
+// the loader's way in: n fires of 8 bytes each from byte q of a. One walk of the hash finds each or its free slot; no call for a fire (4,096 of them have to fit into one tick beside the rest of the load)
+fn fi_read(a: u8[], q0: i64, n: i64) {
+    let mut q: i64 = q0;
+    for (let mut i: i64 = 0; i < n && fi_n < FI_MAX; i += 1) {
+        let mut x: i64 = (a[q] as i64) | ((a[q + 1] as i64) << 8) | ((a[q + 2] as i64) << 16); let mut z: i64 = (a[q + 4] as i64) | ((a[q + 5] as i64) << 8) | ((a[q + 6] as i64) << 16);
+        if (x >= 8388608) { x -= 16777216; } if (z >= 8388608) { z -= 16777216; }
+        let st: i64 = (a[q + 3] as i64) & 31;
+        q += 8;
+        let mut s: i64 = hash(x + 77, z - 5) & 16383; let mut dup: bool = false;
+        while (fi_slot[s] != 0) {
+            let v: i64 = fi_slot[s] - 1;
+            if (fi_ex[v] == x && fi_ez[v] == z) { fi_es[v] = st; dup = true; break; }
+            s = (s + 1) & 16383;
+        }
+        if (!dup) { let e: i64 = fi_n; fi_ex[e] = x; fi_ez[e] = z; fi_es[e] = st; fi_n = e + 1; fi_slot[s] = e + 1; }
     }
-    if (fi_n >= FI_MAX) { return; }
-    let i: i64 = fi_n;
-    fi_ex[i] = mx; fi_ez[i] = mz; fi_es[i] = st; fi_n = i + 1; fi_slot[s] = i + 1;
 }
 fn fi_great_n(mx: i64, mz: i64) -> i64 {      // how many of a Great Cairn's four fires burn
     let mut n: i64 = 0;
@@ -73,8 +79,9 @@ fn fi_answers(mx: i64, mz: i64) -> bool { return fi_burns(mx - 1, mz) || fi_burn
 // ---- the table of the 25 marches round the player: made anew only when the march changes (and its flags when a fire catches) ----
 global ft_mx: i64[25]; global ft_mz: i64[25]; global ft_x: i64[25]; global ft_z: i64[25]; global ft_y: i64[25]; global ft_k: i64[25];
 global ft_b: i64[25]; global ft_a: i64[25]; global ft_g: i64[25];          // burning, answering (a smoke over a cold fire), is a Great Cairn
-global fi_cmx: i64 = 1 << 40; global fi_cmz: i64 = 0; global fi_tk: i64 = 0; global fi_builds: i64 = 0; global fi_gdirty: i64 = 1;
+global fi_cmx: i64 = 1 << 40; global fi_cmz: i64 = 0; global fi_tk: i64 = 0; global fi_builds: i64 = 0; global fi_gdirty: i64 = 1; global fi_sdirty: i64 = 1;      // fi_sdirty: the smokes to draw have to be chosen anew
 fn fi_flags() {
+    fi_sdirty = 1;
     for (let mut i: i64 = 0; i < 25; i += 1) {
         let b: bool = fi_burns(ft_mx[i], ft_mz[i]);
         ft_b[i] = b ? 1 : 0; ft_a[i] = (!b && fi_answers(ft_mx[i], ft_mz[i])) ? 1 : 0;
@@ -254,7 +261,7 @@ fn fi_answer_tick() {
     let mut i: i64 = 0;
     while (i < fi_rv_n) {
         if (fi_rv_t[i] <= fi_tk) {
-            fi_note(fi_rv_k[i]);
+            fi_note(fi_rv_k[i]); fi_sdirty = 1;
             let n: i64 = fi_rv_n - 1; fi_rv_x[i] = fi_rv_x[n]; fi_rv_z[i] = fi_rv_z[n]; fi_rv_t[i] = fi_rv_t[n]; fi_rv_k[i] = fi_rv_k[n]; fi_rv_n = n;
         } else { i += 1; }
     }
@@ -430,12 +437,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
         if (len < 0 || p + 2 + len > end) { return; }
         if (tag == FI_TAG_FIRE && len >= 1) {
             let n: i64 = min(get32(a, p + 2), min(FI_MAX, (len - 1) / 2));
-            let mut q: i64 = (p + 3) * 4;
-            for (let mut i: i64 = 0; i < n; i += 1) {
-                let x: i64 = (a[q] as i64) | ((a[q + 1] as i64) << 8) | ((a[q + 2] as i64) << 16); let z: i64 = (a[q + 4] as i64) | ((a[q + 5] as i64) << 8) | ((a[q + 6] as i64) << 16);
-                fi_put(x >= 8388608 ? x - 16777216 : x, z >= 8388608 ? z - 16777216 : z, (a[q + 3] as i64) & 31);
-                q += 8;
-            }
+            fi_read(a, (p + 3) * 4, n);
         } else if (tag == FI_TAG_POTS && len >= 3) {
             let w: i64 = get32(a, p + 2);
             fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
