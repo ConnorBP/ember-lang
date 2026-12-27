@@ -1073,7 +1073,7 @@ The driver's calls are 8.3 ms of the main thread in every picture, all real work
 | the order before | 17.1 |
 | **The tick really beside the chip.** `glFlush` starts the passes into textures, but the driver leaves the window's pass for the swap (6 ms after a flush the swap still took 2.4). A sync object asked with the flush bit starts it: `DisplayGl::begin_now` | 14.85 |
 | **The world's plan and uploads there, too**, before the swap (`world_early` in `pocket_sdl.cpp`) | 14.3 to 14.7 |
-| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`, on for a Mali with ES 3.1, `EMBER_HALO=gpu` keeps the passes): 3 ms of the driver's calls less | 12.7 |
+| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`; on by itself only for the chip and driver measured here, a Mali-G31 with r13p0: `halo_compute_wanted`; `EMBER_HALO=compute` asks for it anywhere, `=gpu` keeps the passes): 3 ms of the driver's calls less | 12.7 |
 
 The planes in one texture (`ShaderGl::send_planes`) take 0.5 ms of the processor away; in the old order that changed nothing.
 In games that never needed the tick beside the chip the dispatch alone counts: Ridge Run 8.3 to 5.6 ms, Mosskeep 6.5 to 4.7, Wyrm Grid (a small shader) 8.7 to 7.0.
@@ -1085,6 +1085,17 @@ those take the rounding of `LINEAR`. It is compared with the passes at every sta
 
 **In play** (40 s each, the real program, old and new in turn, pictures a second with the lowest second): village with 48 lamps 58.5 (54) to 60.6 (60), the same with sound 59.5 (57) to 60.5 (60), forest walk 58.9 to 60.1 (55 to 57) to 60.3 to 60.5 (60), running by night 58.9 (53) to 60.6 (60);
 the old island 60.6 before and after. The whole program's processor time falls by a quarter there, from 24.5 to 14.2 s of 40 in Wyrm Grid and from 14.6 to 7.2 in Ridge Run.
+
+**After the review (the same day):**
+
+- **Only where it was measured.** The dispatch was the default for every chip that names itself a Mali. The comparison at the start sees a wrong halo for one picture; it does not see a driver that
+  stops in its compiler or is slower this way, and the two handhelds of 640 x 480 were not tried. Another Mali keeps the passes until it has been.
+- **The tick beside the chip goes off again.** Its switch counts the chip's rest behind the draw calls. That was asked without a wait and taken as a whole second when the chip was not through, so
+  a small game whose tick (0.7 ms) is shorter than the chip's work never showed room: Wyrm Grid, switched on by its slow first second, went off after 71 s before and never after, and kept the
+  tick of input delay. The loop now waits for the chip before the swap, at most 20 ms (the swap waits for it anyway), and counts the real rest (`OverlapSwitch::chip_rest_s`): off after 71 s
+  again; the village and the forest walk stay on at 60.5 (60) pictures a second with sound.
+- **Pictures, old against new:** nine games with input, 17 ticks each from the first to the 260th, on software GL and on a desk computer's chip, the old program and the new, each with the overlap
+  off and on: the same window byte for byte, but where the world is still being sent (that depends on how many pictures the machine made, before and after). The dispatch against the passes there: at most 3 of 255.
 
 ### 18.3 Tried and not taken
 
