@@ -40,6 +40,7 @@ struct Far {
     uint8_t st[N * N];                            // 0 nothing, 1 coarse, 2 exact (made by the rule or by the real land)
     uint32_t row_stamp[kFarRows];
     uint32_t stamp = 1;
+    uint32_t life = 1;                            // the stamp this map began with: a host that holds an older one saw another life (far_rects sends it all)
     uint32_t piece_seen[256];
     bool active = false, have_cam = false;
     int64_t ccx = 0, ccz = 0;
@@ -49,6 +50,7 @@ struct Far {
     FarProf prof;
 };
 Far* g_far = nullptr;
+uint32_t g_next_stamp = 1;   // the first stamp of the next map (it runs on across far_free)
 int g_far_knob = 0;
 int64_t g_rule_x = 0, g_rule_z = 0;
 bool g_rule_on = false;   // the author's @far function runs: its block (what __far_x and __far_z answer)
@@ -64,7 +66,7 @@ inline int slot_of(int64_t cx, int64_t cz) { return int(cx & 255) * N + int(cz &
 inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 Far& F() {
-    if (!g_far) { g_far = new Far(); std::memset(g_far->data, 0, sizeof g_far->data); std::memset(g_far->tag, 0, sizeof g_far->tag); std::memset(g_far->st, 0, sizeof g_far->st); std::memset(g_far->row_stamp, 0, sizeof g_far->row_stamp); std::memset(g_far->piece_seen, 0, sizeof g_far->piece_seen); g_far->prof = FarProf(); }
+    if (!g_far) { g_far = new Far(); g_far->stamp = g_far->life = g_next_stamp; std::memset(g_far->data, 0, sizeof g_far->data); std::memset(g_far->tag, 0, sizeof g_far->tag); std::memset(g_far->st, 0, sizeof g_far->st); std::memset(g_far->row_stamp, 0, sizeof g_far->row_stamp); std::memset(g_far->piece_seen, 0, sizeof g_far->piece_seen); g_far->prof = FarProf(); }
     return *g_far;
 }
 
@@ -98,8 +100,12 @@ bool put_cell(Far& f, int64_t cx, int64_t cz, int h, int id, int st, int lamp = 
     uint8_t* t = &f.data[size_t(s) * 4];
     const uint8_t nh = uint8_t(std::min(std::max(h, 0), 64)), nb = uint8_t(h > 0 ? id & 127 : 0), nl = uint8_t(std::min(std::max(lamp, 0), 255));
     const bool changed = t[0] != nh || t[1] != nb || t[3] != nl;
+    // a cell that was not valid before (never set, forgotten, or of another world cell) is now a neighbour the sweeps skipped until now: the rows that look at it are swept again
+    // even when its height is the old one (the sea's level, a flat plain)
+    const bool fresh = f.st[s] == 0 || f.tag[s] != tag_of(cx, cz);
     f.tag[s] = tag_of(cx, cz);
     f.st[s] = uint8_t(st);
+    if (fresh) mark_sun(f, sx);
     if (changed) {
         const uint8_t old = t[0];
         t[0] = nh; t[1] = nb; t[3] = nl;
@@ -236,6 +242,7 @@ bool far_active_xz(int64_t* x, int64_t* z) {
     return true;
 }
 void far_free() {
+    if (g_far) g_next_stamp = g_far->stamp + 2;   // the next map's stamps run on above these: no host's old stamp can look like a recent one of the new map
     delete g_far;
     g_far = nullptr;
 }
@@ -263,6 +270,7 @@ int far_dirty_rows(uint32_t seen, int* first) {
 }
 int far_rects(uint32_t seen, FarRect* out, int max) {
     Far& f = F();
+    if (seen < f.life) return -1;   // (a stamp from another life, or none yet)
     if (f.stamp == seen) return 0;
     const uint32_t have = f.chg_n < uint32_t(kFarLog) ? f.chg_n : uint32_t(kFarLog);
     if (have == 0 || f.stamp - seen > have) return -1;   // (the stamps run one by one: more changes than the log holds, or a stamp from another life)

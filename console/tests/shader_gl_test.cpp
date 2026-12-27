@@ -1505,6 +1505,11 @@ void cairnlight_views_test(ShaderGl& sg) {
       std::vector<int> prog_of;
       Compared r;
       if (draw_gpu(sg, prog_of, r, err, nullptr)) out = r.gpu_idx;
+      if (std::getenv("CL_FAR_EQ")) {   // (the chip's far texture is the core's)
+        std::vector<uint8_t> cf; int n = 0, first = -1;
+        if (sg.read_far(cf) && cf.size() == size_t(vox::kFarBytes)) for (size_t i = 0; i < cf.size(); ++i) if (cf[i] != vox::far_data()[i]) { ++n; if (first < 0) first = int(i); }
+        std::printf("CL_FAR_EQ %s: %d bytes differ (first %d)\n", sc.name, n, first);
+      }
     }
     ec_shade_host(0);
     return out;

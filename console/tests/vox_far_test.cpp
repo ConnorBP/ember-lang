@@ -364,6 +364,15 @@ void rect_old_tests() {
   ok(vox::far_rects(vox::far_stamp(), r, 256) == 0, "nothing changed since the present stamp");
   ok(vox::far_rects(0, r, 256) == -1 || vox::far_stamp() < uint32_t(vox::kFarLog), "a stamp older than the log is answered with the whole map");
   ok(vox::far_rects(vox::far_stamp() + 5, r, 256) == -1, "a stamp from the future (another life) is answered with the whole map");
+  {   // another life of the map (the cart is loaded again): the stamps of the old one are no news to the new one, however near they lie (the control: a host that holds a stamp of the new life gets rects)
+    const uint32_t old = vox::far_stamp();
+    vox::far_free();
+    vox::FarRect rr[256];
+    uint32_t nw = vox::far_stamp();
+    ok(nw > old, "the stamps run on above the old life's (" + std::to_string(old) + " then " + std::to_string(nw) + ")");
+    ok(vox::far_rects(old, rr, 256) == -1, "a host that holds the old life's last stamp is sent the whole map");
+    control("the new life's own stamp is no reason for a whole map", vox::far_rects(nw, rr, 256) == 0);
+  }
 }
 
 // ---- the sun's byte (the far map's third) ---------------------------------------------------------------------------------------------------------------------------------------------
