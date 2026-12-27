@@ -16,8 +16,10 @@ fn cl_set_player() {
     g_vy = 0; g_lag = 0; g_ground = 0;
 }
 global g_cl_viol: i64 = 0;
-// an independent check of the body (it does not use the console's body natives): never inside a solid cell (touching one is allowed: the
-// body stops flush against it), never outside the world
+// an independent check of the body (it does not use the console's body natives): never inside a solid cube (touching one is allowed: the
+// body stops flush against it), never outside the world. A block with a shape (stairs, half blocks, doors, shutters, ladders: ids 33 to 37 and 67 to 97) may share its cell with the body; where the body
+// stands inside such a cell against its boxes is proven by vox_shapes_test (bodies, 100,000 ticks).
+fn is_shaped(v: i64) -> bool { return (v >= 33 && v <= 37) || (v >= 67 && v <= 97); }
 fn cl_check() {
     if (g_mode == M_LOAD || g_mode == M_TITLE) { return; }
     let mut bad: i64 = 0;
@@ -32,7 +34,7 @@ fn cl_check() {
         for (let mut b: i64 = y0; b <= y1; b += 1) {
             for (let mut c: i64 = z0; c <= z1; c += 1) {
                 let v: i64 = vox_get(a, b, c);
-                if (v < 0 || (v > 0 && v != 5)) { bad = 1; }
+                if (v < 0 || (v > 0 && v != 5 && !is_shaped(v))) { bad = 1; }
             }
         }
     }

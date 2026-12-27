@@ -492,6 +492,9 @@ wave2_cairnlight_survive() {
   # cairnlight_hint_test: the controls panel at the start of play holds its four lines with a free row each side, for every set of controls
   node "$ROOT/console/tests/cairnlight_hint_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_hint.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_hint.log"; echo "::error::cairnlight_hint_test failed"; sub_rc=1; }
   grep -q '^cairnlight_hint_test: PASS' "$LOGDIR/cairnlight_hint.log" || { show_log 20 "$LOGDIR/cairnlight_hint.log"; echo "::error::cairnlight_hint_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_shapes_test: stairs, doors, putting by the look, ladders and a world saved before the shapes, through the real module
+  node "$ROOT/console/tests/cairnlight_shapes_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_shapes.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_shapes.log"; echo "::error::cairnlight_shapes_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_shapes_test: PASS' "$LOGDIR/cairnlight_shapes.log" || { show_log 20 "$LOGDIR/cairnlight_shapes.log"; echo "::error::cairnlight_shapes_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
