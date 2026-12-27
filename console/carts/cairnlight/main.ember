@@ -30,6 +30,7 @@ import "looks3.ember";
 import "looks4.ember";
 import "things.ember";
 import "use.ember";
+import "shaped.ember";
 import "survive.ember";
 import "cairns.ember";
 import "year.ember";

@@ -301,19 +301,20 @@ fn place_block() -> bool {
     if (g_inv_n[g_sel] <= 0) { return false; }
     let id: i64 = g_inv_id[g_sel];
     if (!placeable(id)) { return false; }
-    let t: i64 = place_target();
+    let m: i64 = merge_cell(id);
+    let t: i64 = m >= 0 ? m : place_target();
     if (t < 0) { return false; }
     let x: i64 = t & 255;
     let y: i64 = (t >> 8) & 255;
     let z: i64 = (t >> 16) & 255;
     if (!place_ok(id)) { return false; }
-    vox_set(x, y, z, id);
+    vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
     g_stat_used += 1;
-    g_lp_id = id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
+    g_lp_id = m >= 0 ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
     on_placed(id, x, y, z);
     if (id == B_STONE) { cairn_placed(x, y, z); }
@@ -325,11 +326,11 @@ fn place_block() -> bool {
 fn take_back() -> bool {
     if (g_lp_id == 0 || g_time - g_lp_t > 300) { return false; }
     let id: i64 = vox_get(g_lp_x, g_lp_y, g_lp_z);
-    if (id != g_lp_id || !drop_room(id)) { return false; }
+    if (kin(id) != g_lp_id || !drop_room(kin(id))) { return false; }
     if (id == B_CRATE && crate_used_at(g_lp_x, g_lp_y, g_lp_z) > 0) { return false; }
     on_broken(id, g_lp_x, g_lp_y, g_lp_z);
     vox_set(g_lp_x, g_lp_y, g_lp_z, water_beside(g_lp_x, g_lp_y, g_lp_z) ? B_WATER : B_AIR);
-    if (inv_add_n(id, 1) > 0) { spill(id, 1); }
+    if (inv_add_n(kin(id), 1) > 0) { spill(kin(id), 1); }
     g_stat_used -= 1;
     g_lp_id = 0;
     sfx_pickup();

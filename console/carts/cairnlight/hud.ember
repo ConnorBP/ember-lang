@@ -109,7 +109,6 @@ fn view_draw() {
     items_draw();
     falls_draw();
     bundles_draw();
-    doors_draw();
     creatures_draw();
 }
 
