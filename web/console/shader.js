@@ -459,7 +459,7 @@
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
     }
-    function clearPrograms() { seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
+    function clearPrograms() { seeBox = -1; seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
     function resolve(plane, chan, dst, away) {
       gl.useProgram(pResolve);
       bind(0, tFb); gl.uniform1i(uR.fb, 0);
@@ -576,7 +576,7 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
+    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
     let snapUploads = 0;
     function sameBytes(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
@@ -586,11 +586,22 @@
       if (!seeOk || !c.see) return false;
       let sp = c.seeFar ? seeProgF : (c.seeEndless ? seeProgE : seeProg);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
       if (sp < 0) { sp = addProgram(c.seeFar ? 'see_far' : (c.seeEndless ? 'see_endless' : 'see'), c.see, [], [], []); if (sp < 0) return false; if (c.seeFar) seeProgF = sp; else if (c.seeEndless) seeProgE = sp; else seeProg = sp; }
-      const k = { vend: c.vend || null, camX: c.camX, camY: c.camY, reach: c.seeReach, prog: sp, gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
+      const boxes = !!c.seeBoxes;   // the shapes made of boxes (plan_BLOCK_SHAPES.md): a second pass over the first's hits, or alone with the eye in the cell of one (seeAlone)
+      const k = { vend: c.vend || null, camX: c.camX, camY: c.camY, reach: c.seeReach, prog: sp * 4 + (boxes ? 1 + (c.seeAlone ? 1 : 0) : 0), gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
       if (seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog && sameFloats(seeKey.vend, k.vend) &&
           seeKey.gen === k.gen && seeKey.display === k.display && sameFloats(seeKey.dims, k.dims) && sameFloats(seeKey.vcam, k.vcam) && sameFloats(seeKey.aim, k.aim)) { seeSkips++; return true; }
       seeKey = k;
       seeDraws++;
+      if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c)) return false; }
+      if (boxes) {
+        if (seeBox < 0) { seeBox = addProgram('see_boxes', c.seeBoxes, [], [], []); if (seeBox < 0) return false; }
+        if (!seeDraw(seeBox, c)) return false;
+      }
+      return true;
+    }
+    // one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
+    function seeDraw(sp, c) {
+      const first = seeTex[seeAt] || null;
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
         gl.activeTexture(gl.TEXTURE0 + U_HIT);              // newTex binds on the active unit: this one is cleared again below
@@ -604,6 +615,7 @@
       bind(U_HIT, null);
       drawState();
       setupCall(pr, Object.assign({}, c, { uniforms: [] }), [], null);
+      if (pr.hit && first) { bind(U_HIT, first); gl.uniform1i(pr.hit, U_HIT); }
       if (pr.reach) gl.uniform1f(pr.reach, c.seeReach);
       gl.bindFramebuffer(gl.FRAMEBUFFER, seeFbo[seeAt]); gl.viewport(0, 0, W, H);
       gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0xffffffff, 0, 0, 0]));   // a ray that finds nothing writes 0xffffffff
@@ -939,6 +951,12 @@
       if (sr && !seeE && !seeF && !state.seeGlsl) state.seeGlsl = M.UTF8ToString(M._ec_see_glsl());
       if (seeE && !state.seeGlslE) state.seeGlslE = M.UTF8ToString(M._ec_see_glsl_endless());
       if (seeF && !state.seeGlslF) state.seeGlslF = M.UTF8ToString(M._ec_see_glsl_far());
+      // the shapes made of boxes: the second pass's text for a bounded world, drawn while a cell with such a shape may be in view (1; 2: the eye is in the cell of one: the first pass is not drawn)
+      let seeB = null, seeA = false;
+      if (sr && sk === 0 && M._ec_vox_boxes && M._ec_see_glsl_boxes) {
+        const bx = M._ec_vox_boxes();
+        if (bx) { if (!state.seeGlslB) state.seeGlslB = M.UTF8ToString(M._ec_see_glsl_boxes(0)); if (state.seeGlslB) { seeB = state.seeGlslB; seeA = bx === 2; } }
+      }
       const ve = M._ec_shade_vend ? M._ec_shade_vend(ci) : 0;
       const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(ci) : 0;
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
@@ -963,7 +981,7 @@
         }
       }
       calls.push({
-        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
+        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
         sun: sp ? new Float32Array(M.HEAPU8.buffer.slice(sp, sp + 36)) : null, sunBuf: sp ? M._ec_shade_info(ci, 17) : -1,
         arrays: arrays,
