@@ -319,7 +319,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -376,7 +376,7 @@ const uint8_t* skins() {
     }
     return &g_skin[0][0];
 }
-int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
+int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame) {
     const int ti = tex_of(id, side);
     if (ti >= kTextures) return 6 | 128;
     if (side == kSideCross) return paint(id, side, u, v, near_face(far, d[0], d[1], d[2], side)) | 128;
@@ -386,6 +386,10 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     const float k = far * 16.0f / focal * calm * (0.8f + float(int(r & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
     const int lu = (ku >= 1.0f) + (ku >= 2.0f) + (ku >= 4.0f), lv = (kv >= 1.0f) + (kv >= 2.0f) + (kv >= 4.0f);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every kSlideTicks frames (the GLSL's e_vox_skin)
+        const int sl = (frame / kSlideTicks) & 7, sq = flags_slide_side(state().blk[id].flags);
+        if (sq == 0) vv = (vv - sl) & 7; else if (sq == 1) uu = (uu - sl) & 7; else if (sq == 2) vv = (vv + sl) & 7; else uu = (uu + sl) & 7;
+    }
     if ((block_flags(id) & kKindLoose) != 0) { uu = (uu + int((r >> 4) & 7u)) & 7; if (side == 0 || side == 3) vv = (vv + int((r >> 8) & 7u)) & 7; }
     return skins()[size_t(ti) * 256 + size_t((16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu))];
 }
@@ -405,6 +409,7 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0));
         const Shape& sh = shape_of(S.blk[id].flags);
         for (int k = 0; k < 6 && sh.n; ++k) {
             const ShapeBox& b = sh.box[k / 3];

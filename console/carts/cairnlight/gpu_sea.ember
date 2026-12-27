@@ -54,7 +54,8 @@ fn sea(x: f32, y: f32) -> i64 {
         let nk: f32 = gl_rays * clamp(1.0 - h.far * 0.07, 0.0, 1.0);
         let sun: f32 = facing * seen * gl_beams * (1.0 + nk * (smoothstep(0.35, 0.85, net) * 1.3 - 0.35));
         let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day);
-        if ((vox_kind(h) & 2) != 0) { b = 1.0; }
+        let kd: i64 = vox_kind(h);
+        if ((kd & 2) != 0 || ((kd & 128) != 0 && (c == C_AMBER || c == C_EMBER || c == C_FLAME))) { b = 1.0; }   // a light, or the glowing texels of a look (veins, lit windows, slag)
         b = min(b, 1.0) * vox_skin_light(skin);
         f = clamp(0.06 + 0.015 * below + h.far * 0.072, 0.0, 1.0);
         l = b * (gl_tone[2048 + c] as i64) as f32;

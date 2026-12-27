@@ -98,6 +98,8 @@ const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) 
   vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
   ivec2 l = ivec2(step(vec2(1.0), k) + step(vec2(2.0), k) + step(vec2(4.0), k));
   ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  int fx = side == 0 ? e_vlook(173, id) : 0;
+  if ((fx & 1) != 0) { int sl = (int(u_view.z) / 12) & 7, sq = (fx >> 1) & 3; q = (q + (sq == 0 ? ivec2(0, -sl) : (sq == 1 ? ivec2(-sl, 0) : (sq == 2 ? ivec2(0, sl) : ivec2(sl, 0))))) & 7; }
   if ((e_vox_kind(id) & 32) != 0) q = (q + (side == 0 || side == 3 ? ivec2((r >> 4) & 7u, (r >> 8) & 7u) : ivec2((r >> 4) & 7u, 0u))) & 7;
   q = 16 - (ivec2(16) >> l) + (q >> l);
   return e_vlook(176 + ti, q.y * 16 + q.x);

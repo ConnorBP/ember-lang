@@ -731,7 +731,7 @@ int64_t n_vox_paint(int64_t id, int64_t side) {
 }
 // four whole numbers: the interpreters (ThinIR, the web module's) call natives of at most four ints; `pk` is the block id, the side << 8 and y << 16, calm in thousandths
 int64_t n_vox_skin(int64_t pk, int64_t x, int64_t z, int64_t calm_milli) {
-    return vox::skin(int(pk & 127), int((pk >> 8) & 7), int(x), int((pk >> 16) & 0xFFFF), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), float(calm_milli) * 0.001f);
+    return vox::skin(int(pk & 127), int((pk >> 8) & 7), int(x), int((pk >> 16) & 0xFFFF), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), float(calm_milli) * 0.001f, int(n_frame()));
 }
 float g_sun_n[3] = {0.0f, 1.0f, 0.0f};   // the face's normal, set by __vox_sunn before the point comes (a native takes three numbers at most)
 float n_vox_sunn(float nx, float ny, float nz) { g_sun_n[0] = nx; g_sun_n[1] = ny; g_sun_n[2] = nz; return 0.0f; }

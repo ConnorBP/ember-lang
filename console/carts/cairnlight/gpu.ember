@@ -395,7 +395,7 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
     // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
-    if ((kind & 2) != 0) {
+    if ((kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = (gl_tone[2048 + col] as i64) as f32;
         fogf = fogf * (0.2 + 0.8 * gl_day);

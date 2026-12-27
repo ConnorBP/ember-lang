@@ -772,10 +772,10 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
   // Equal on every ray but the few where the GPU's u or v (fused multiply-add) lands on the other side of a texel's border: at most 0.3 % of the hits may differ.
   {
     const std::string src = rd("skin_view.ember");
-    const char* what[5] = {"block", "colour", "light bits", "light", "side"};
+    const char* what[6] = {"block", "colour", "light bits", "light", "side", "look"};
     for (const char* calm : {"0.25", "1.2", "3.0"}) {
-      std::vector<uint8_t> G[5], C[5];
-      for (int mode = 0; mode < 5; ++mode) {
+      std::vector<uint8_t> G[6], C[6];
+      for (int mode = 0; mode < 6; ++mode) {
         const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
         ec_vox_gpu_reset();
         G[mode] = picture(sg, 1, m, 46, err);
@@ -788,7 +788,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       for (size_t i = 0; i < 23040; ++i) {
         if (G[0][i] == 0 && C[0][i] == 0) continue;
         ++hits;
-        const bool same = G[0][i] == C[0][i] && G[4][i] == C[4][i] && G[1][i] == C[1][i] && G[2][i] == C[2][i] && G[3][i] == C[3][i];
+        const bool same = G[0][i] == C[0][i] && G[4][i] == C[4][i] && G[1][i] == C[1][i] && G[2][i] == C[2][i] && G[3][i] == C[3][i] && G[5][i] == C[5][i];
         diff += !same;
         lights.insert(G[2][i] & 15);
       }
@@ -797,6 +797,18 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's on all but 0.3 % of the hits (calm ") + calm + ", " + std::to_string(diff) + " of " + std::to_string(hits) + ")");
       ok(lights.size() >= 3, std::string("skin: the light bits vary (calm ") + calm + ")");
       if (std::string(calm) == "1.2") write_ppm(outdir, "skin_colour.gpu", G[1]);
+    }
+    // the sliding pictures (the blocks 5 to 8 and 10 of skin_view.ember) move with the frame: at ticks 46, 58 and 70 the chip draws the processor's colours, and the pictures
+    // of the three ticks differ from each other (control: a look that did not slide would give three equal pictures)
+    {
+      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
+      std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
+      const int ticks[3] = {46, 58, 70};
+      for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
+      for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
+      std::printf("SLIDE chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", off, moved);
+      ok(off * 1000 <= 3 * 23040 * 3, "slide: the chip's sliding pictures equal the processor's at ticks 46, 58 and 70 (" + std::to_string(off) + " px differ)");
+      ok(moved > 200, "slide control: the pictures move with the clock (" + std::to_string(moved) + " px change between the ticks)");
     }
     // control: the processor at another calm than the chip is seen by the comparison
     {

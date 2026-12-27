@@ -152,13 +152,13 @@ fn ll_load_blocks() {
     vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4);
     vox_block(B_ASH, T_LL + 1, T_LL + 1, 512);
     vox_block(B_CLINKER, T_LL + 2, T_LL + 2, 512);
-    vox_block(B_SLAG, T_LL + 3, T_LL + 3, 2 + 12 * 16);
+    vox_block(B_SLAG, T_LL + 3, T_LL + 3, BF_SLIDE_GLOW + 12 * 16);   // its glowing texels at full strength, the picture on top flowing toward +z
     vox_block(B_CRUST, T_LL + 4, T_LL + 4, 512);
     vox_block(B_ROAD, T_LL + 5, T_LL + 5, 512);
     vox_block(B_ROOF, T_LL + 6, T_LL + 6, 0);
     vox_block(B_THATCH, T_LL + 7, T_LL + 7, 0);
     vox_block(B_PLASTER, T_LL + 8, T_LL + 8, 0);
     vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
-    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, 2 + 9 * 16);
+    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, BF_GLOWTEX + 9 * 16);   // the panes are at full strength, the frame is lit like the wall
     vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
 }
