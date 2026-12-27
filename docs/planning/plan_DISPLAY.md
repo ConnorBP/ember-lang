@@ -1081,6 +1081,11 @@ In games that never needed the tick beside the chip the dispatch alone counts: R
 **The picture:** the same frame drawn both ways on the handheld: 0.02 % of the window's bytes differ in the block game, 0.8 to 1.8 % elsewhere, by 1, a few hundred by 2, sixteen by 3 of 255. The dispatch is nearer to `ref.py` than the passes are, because
 those take the rounding of `LINEAR`. It is compared with the passes at every start on a made-up picture; a chip on which it is more than 4 apart keeps the passes.
 
+**The price:** the first start after an update that changes its text builds the program for 1.2 s more (saved afterwards); every other start takes 57 ms more, most of it the comparison.
+
+**In play** (40 s each, the real program, old and new in turn, pictures a second with the lowest second): village with 48 lamps 58.5 (54) to 60.6 (60), the same with sound 59.5 (57) to 60.5 (60), forest walk 58.9 to 60.1 (55 to 57) to 60.3 to 60.5 (60), running by night 58.9 (53) to 60.6 (60);
+the old island 60.6 before and after. The whole program's processor time falls by a quarter there, from 24.5 to 14.2 s of 40 in Wyrm Grid and from 14.6 to 7.2 in Ridge Run.
+
 ### 18.3 Tried and not taken
 
 - **`glInvalidateFramebuffer` instead of the clears:** nothing.
