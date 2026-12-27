@@ -10539,7 +10539,7 @@ global lk_blasts: i64 = 0; global lk_hole: i64 = 0; global lk_loot: i64 = 0; glo
 global lk_la: i64[40]; global lk_ln: i64[40];       // the loot: thing and how many
 global lk_ml: i64 = 0; global lk_mh: i64 = 0;       // the kinds in the hole: bit k of the first mask is kind k, bit k of the second is kind 64 + k
 global lk_lx: i64[48]; global lk_ly: i64[48]; global lk_lz: i64[48]; global lk_lk: i64[48]; global lk_ln2: i64 = 0;     // cells whose lists have to be settled once the hole is made (48: all sixteen crates and all 32 lit things)
-global lk_qx: i64[48]; global lk_qy: i64[48]; global lk_qz: i64[48]; global lk_qn: i64 = 0; global lk_qt: i64 = 0;     // columns of sand that pour into a hole: the lowest block that hangs; the ticks since the last block was let go
+global lk_qx: i64[128]; global lk_qy: i64[128]; global lk_qz: i64[128]; global lk_qn: i64 = 0; global lk_qt: i64 = 0;     // columns of sand that pour into a hole: the lowest block that hangs (a column cut twice by two holes has two); the ticks since the last block was let go
 
 fn lk_new() {
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { lk_kt[i] = 0; }
@@ -10770,11 +10770,11 @@ fn lk_shock(x: i64, y: i64, z: i64) {
 // (lk_qx..) and lk_pour lets its blocks go one after the other, from the lowest up, until the column rests on something: a pillar of sand comes down whole, none hangs in the air.
 fn lk_fall_above() {
     for (let mut i: i64 = 0; i < lk_sn; i += 1) {
-        let mut at: i64 = 0 - 1;
-        for (let mut k: i64 = 0; k < lk_qn; k += 1) { if (lk_qx[k] == lk_sx[i] && lk_qz[k] == lk_sz[i]) { at = k; } }
-        if (at < 0 && lk_qn < 48) { at = lk_qn; lk_qn += 1; }
-        if (at < 0) { fall_check(lk_sx[i], lk_sy[i], lk_sz[i]); continue; }
-        lk_qx[at] = lk_sx[i]; lk_qy[at] = lk_sy[i]; lk_qz[at] = lk_sz[i];
+        let mut known: bool = false;                    // (a second hole in the same column adds its own block: the one that hangs lower is not forgotten)
+        for (let mut k: i64 = 0; k < lk_qn && !known; k += 1) { known = lk_qx[k] == lk_sx[i] && lk_qy[k] == lk_sy[i] && lk_qz[k] == lk_sz[i]; }
+        if (known) { continue; }
+        if (lk_qn >= 128) { fall_check(lk_sx[i], lk_sy[i], lk_sz[i]); continue; }
+        lk_qx[lk_qn] = lk_sx[i]; lk_qy[lk_qn] = lk_sy[i]; lk_qz[lk_qn] = lk_sz[i]; lk_qn += 1;
     }
     lk_qt = 0;
 }
