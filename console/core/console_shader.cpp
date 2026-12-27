@@ -1558,7 +1558,7 @@ EC_API int ec_shader_see_info(int k) {
 EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
 EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
-EC_API const char* ec_box_glsl(int vertex) { static const std::string v = see_box_glsl(true), f = see_box_glsl(false); return vertex ? v.c_str() : f.c_str(); }
+EC_API const char* ec_see_glsl_boxes(int kind) { static const std::string t = see_boxes_glsl(); return kind == 0 ? t.c_str() : ""; }
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {

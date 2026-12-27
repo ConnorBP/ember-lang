@@ -41,7 +41,7 @@ class ShaderGl {
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
     const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
-    const uint32_t* boxes = nullptr; int n_boxes = 0; uint32_t box_ver = 0; const char* box_vs = nullptr; const char* box_fs = nullptr;   // the shapes made of boxes (ec_box_data, ec_box_info, ec_box_glsl), drawn into vox_see's target after the walk
+    const char* see_boxes = nullptr; bool see_alone = false;   // ec_see_glsl_boxes while ec_vox_boxes() is not 0, else null: the second pass of vox_see; see_alone: ec_vox_boxes() is 2, the first is not drawn
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* sun = nullptr;             // ec_shade_sun: the 9 floats of the sun map the call kept (null: none); its buffer is ec_shade_info(i, 17)
     int sun_buf = -1;
@@ -199,7 +199,7 @@ class ShaderGl {
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
-    int u_aim = -1, u_hit = -1, u_boxes = -1, u_reach = -1, u_far = -1;
+    int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
     int u_sun = -1, u_sunp = -1;   // the sun map (vox_sunlit)
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
@@ -231,23 +231,22 @@ class ShaderGl {
   bool make_fused_target();
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
-  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3], hitz_[3];   // hitz_: the same targets with a depth buffer (box_z_), while there are shapes made of boxes to draw
-  unsigned box_z_ = 0, box_tex_ = 0; int box_rows_ = 0; uint32_t box_ver_ = 0;
+  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
   int hit_at_ = 0, see_box_ = -1, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
   bool see_ok_ = false;
   // The walk pass is drawn again only when its input changed (J14): the same camera, aim, reach, rectangle origin, program and world as the pass drawn last
   // (one see call in the picture; with more the passes share the ring and are always drawn). `see_gen_` counts everything that changes what the walk reads.
-  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0; uint32_t box_ver = 0;
-    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && box_ver == o.box_ver && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
+  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
+    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
   SeeKey see_key_;
   unsigned sun_tex_[3] = {}, blank_sun_ = 0; long long sun_uploads_ = 0, sun_bytes_ = 0;
   bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
-  bool box_draw(const CallDesc& c, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

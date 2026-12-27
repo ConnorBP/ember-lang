@@ -164,8 +164,6 @@ int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
 uint8_t g_boxed[kMapW * kMapW];   // how many cells of each column hold a shape made of boxes (while S.boxes_on)
 int g_boxed_sum = 0;
-bool g_boxed_moved = false;   // the list of boxes is not that of the world
-constexpr int kBoxMost = 8192;
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
 // one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
@@ -195,7 +193,6 @@ void heights_reset() {
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
-    if (g_boxed_sum) g_boxed_moved = true;
     g_boxed_sum = 0;
     g_hs_cells = nullptr;
     g_top = 0;
@@ -239,7 +236,6 @@ void heights_sync() {
                 int k = 0;
                 for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags);
                 uint8_t& n = g_boxed[size_t(x) * kMapW + z];
-                if (k || n) g_boxed_moved = true;
                 g_boxed_sum += k - n;
                 n = uint8_t(k);
             }
@@ -284,33 +280,26 @@ int world_top() {
     return g_top;
 }
 int box_cells() { heights_sync(); return g_boxed_sum; }
-// The boxes of the shaped cells, for the chip (shader_glsl.cpp kSeeBoxVs says how they are packed): made again when a column that holds or held one changed.
-std::vector<uint32_t> g_box_list;
-uint32_t g_box_ver = 1;
-void box_sync() {
-    heights_sync();
-    if (!g_boxed_moved) return;
-    g_boxed_moved = false;
-    ++g_box_ver;
-    g_box_list.clear();
+// Is a shaped cell where the camera could see it (a piece of 16 x 16 columns that holds one, as a ball, against the four sides of the picture and the reach of the shaders)?
+bool boxes_in_view() {
+    if (box_cells() == 0) return false;
     const State& S = state();
-    if (!S.cells || g_boxed_sum == 0) return;
-    for (int x = 0; x < S.sx; ++x)
-        for (int z = 0; z < S.sz; ++z) {
-            if (!g_boxed[size_t(x) * kMapW + z]) continue;
-            const uint8_t* c = S.cells + (int64_t(x) * S.sz + z) * S.sy;
-            for (int y = 0; y < S.sy; ++y) {
-                if ((c[y] & 0x80) || c[y] == 0 || !flags_boxes(S.blk[c[y]].flags)) continue;
-                const Shape& sh = shape_of(S.blk[c[y]].flags);
-                for (int k = 0; k < sh.n && g_box_list.size() < size_t(2 * kBoxMost); ++k) {
-                    const ShapeBox& b = sh.box[k];
-                    uint32_t v = (S.blk[c[y]].flags & kFlagHoles) ? 1u << 24 : 0u;
-                    for (int i = 0; i < 3; ++i) v |= uint32_t(b.lo[i]) << (4 * i) | uint32_t(b.hi[i] - 1) << (12 + 4 * i);
-                    g_box_list.push_back(uint32_t(x) | uint32_t(z) << 8 | uint32_t(y) << 16 | uint32_t(c[y]) << 22);
-                    g_box_list.push_back(v);
-                }
-            }
+    if (S.endless) return true;
+    float c[kCamValues];
+    camera(c);
+    if (c[23] > 0.5f) return true;
+    const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
+    for (int px = 0; px < S.sx; px += 16)
+        for (int pz = 0; pz < S.sz; pz += 16) {
+            int n = 0;
+            for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
+                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += g_boxed[size_t(x) * kMapW + zz];
+            if (!n) continue;
+            const float r[3] = {float(px) + 8.0f - c[0], float(S.sy) * 0.5f - c[1], float(pz) + 8.0f - c[2]}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
+            const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
+            if (f > -ball && std::fabs(a) - f * ax < ball * nx && std::fabs(b) - f * ay < ball * ny) return true;
         }
+    return false;
 }
 
 // ------------------------------------------------------------------ looks
@@ -416,6 +405,11 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+        const Shape& sh = shape_of(S.blk[id].flags);
+        for (int k = 0; k < 6 && sh.n; ++k) {
+            const ShapeBox& b = sh.box[k / 3];
+            out[size_t(kLookBoxes + k) * kLookW + id] = k / 3 < sh.n ? uint8_t(b.lo[k % 3] | (b.hi[k % 3] - 1) << 4) : 15;
+        }
     }
 }
 
@@ -909,6 +903,10 @@ void camera(float* c) {
     c[18] = float(S.mark_col);
     c[19] = float(S.sky_high); c[20] = float(S.sky_low); c[21] = float(S.night);
     c[22] = float(S.lamp) * (1.0f / 256.0f);
+    if (S.boxes_on) {   // the eye stands in the cell of a shape made of boxes (an open door): the one cell a walk does not try, so vox_see's second pass walks alone, from the eye
+        const int64_t w = world_cell(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8));
+        c[23] = w > 0 && w < 128 && flags_boxes(S.blk[w].flags) ? 1.0f : 0.0f;
+    }
 }
 
 void latch_frame() {
@@ -1156,8 +1154,13 @@ EC_API int ec_vox_info(int which) {
 }
 EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
 // the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
-EC_API const uint32_t* ec_box_data(void) { vox::box_sync(); return vox::g_box_list.data(); }
-EC_API int ec_box_info(int k) { vox::box_sync(); return k == 0 ? int(vox::g_box_list.size() / 2) : k == 1 ? int(vox::g_box_ver) : int((vox::g_box_list.size() / 2 + 1023) / 1024); }
+EC_API int ec_vox_boxes(void) {   // (the copy on the chip may still hold a shape that was just taken away)
+    if (!vox::state().boxes_on) return 0;
+    if (!vox::boxes_in_view() && vox::gpu_ready()) return 0;
+    float c[vox::kCamValues];
+    vox::camera(c);
+    return c[23] > 0.5f ? 2 : 1;
+}
 EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
 EC_API const uint8_t* ec_vox_look(void) {
     static std::vector<uint8_t> buf;

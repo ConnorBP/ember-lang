@@ -567,8 +567,6 @@ void ShaderGl::free_all() {
   arrays_.clear();
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
-  for (HitT& h : hitz_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); h = HitT(); }
-  for (unsigned* t : {&box_z_, &box_tex_}) { if (*t) g_.DeleteTextures(1, t); *t = 0; } box_rows_ = 0; box_ver_ = 0;
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned& t : sun_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   if (blank_sun_) { g_.DeleteTextures(1, &blank_sun_); blank_sun_ = 0; }
@@ -624,10 +622,10 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_last = U("u_last");
   p.u_grid[0] = U("u_grid0"); p.u_grid[1] = U("u_grid1"); p.u_grid[2] = U("u_grid2"); p.u_grid[3] = U("u_grid3");
   p.u_ve = U("u_ve[0]");
-  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_boxes = U("u_boxes"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
+  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
   p.u_sun = U("u_sun"); p.u_sunp = U("u_sunp[0]");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
-  if (p.u_vox >= 0 || p.u_boxes >= 0)
+  if (p.u_vox >= 0)
     for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
   progs_.push_back(std::move(p));
   const int id = int(progs_.size()) - 1;
@@ -681,7 +679,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
     if (c.vend && pr.u_ve >= 0 && g_.Uniform1iv) g_.Uniform1iv(pr.u_ve, 8, c.vend);   // an endless world: home, the ready cells, the eye's cell
-    if (c.vcam && (pr.u_vox >= 0 || pr.u_boxes >= 0)) {   // (the camera's locations are looked up only for a shader that has u_vox) one call for the 24 numbers (J14: 24 driver calls a pass)
+    if (c.vcam && pr.u_vox >= 0) {   // (the camera's locations are looked up only for a shader that has u_vox) one call for the 24 numbers (J14: 24 driver calls a pass)
       if (pr.u_vcam[0] >= 0 && g_.Uniform1fv) g_.Uniform1fv(pr.u_vcam[0], 24, c.vcam);
       else for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);   // (element 0 unused: the others one by one)
     }
@@ -781,7 +779,7 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (sp < 0) { sp = add_program(c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
   const int see_prog = sp;
   SeeKey k;
-  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog; k.box_ver = c.n_boxes > 0 ? c.box_ver : 0; k.reach = c.see_reach; k.gen = see_gen_;
+  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog * 4 + (c.see_boxes && *c.see_boxes ? 1 + c.see_alone : 0); k.reach = c.see_reach; k.gen = see_gen_;
   std::memcpy(k.dims, vox_dims_, sizeof k.dims);
   if (c.vcam) std::memcpy(k.vcam, c.vcam, sizeof k.vcam);
   if (c.vend) std::memcpy(k.ve, c.vend, sizeof k.ve);
@@ -792,6 +790,18 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   see_key_ = k;
   see_key_valid_ = true;
   ++see_draws_;
+  const bool boxes = c.see_boxes && *c.see_boxes;
+  if (!boxes || !c.see_alone)
+    if (!see_draw(see_prog, c, err)) return false;
+  if (boxes) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target (or alone, with the eye in the cell of one)
+    if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
+    if (!see_draw(see_box_, c, err)) return false;
+  }
+  return true;
+}
+// one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
+bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
+  const unsigned first = hit_[hit_at_].tex;
   hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
   if (!h.tex) {
     g_.GenTextures(1, &h.tex); bind(5, h.tex);
@@ -800,55 +810,17 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
     g_.GenFramebuffers(1, &h.fbo); g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
-  const bool boxes = c.n_boxes > 0 && c.boxes && c.box_vs && c.box_fs && g_.Enable && g_.DisableVertexAttribArray && !c.see_endless;
-  if (boxes && !hitz_[hit_at_].fbo) {
-    if (!box_z_) {
-      g_.GenTextures(1, &box_z_); bind(5, box_z_);
-      g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
-      g_.tex_image(TEXTURE_2D, 0, 0x8CAC /* DEPTH_COMPONENT32F */, kW, kH, 0, 0x1902 /* DEPTH_COMPONENT */, FLOAT, nullptr);
-    }
-    HitT& z = hitz_[hit_at_];
-    g_.GenFramebuffers(1, &z.fbo); g_.bind_fbo(FRAMEBUFFER, z.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0); g_.FramebufferTexture2D(FRAMEBUFFER, 0x8D00 /* DEPTH_ATTACHMENT */, TEXTURE_2D, box_z_, 0);
-    if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no depth for the shapes of vox_see"; return false; }
-  }
-  const Prog& pr = progs_[size_t(see_prog)];
+  const Prog& pr = progs_[size_t(prog)];
   CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
   bind(5, 0);
   set_call_state(pr, d);
+  if (pr.u_hit >= 0) { bind(5, first); g_.Uniform1i(pr.u_hit, 5); }
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
-  g_.bind_fbo(FRAMEBUFFER, boxes ? hitz_[hit_at_].fbo : h.fbo); g_.Viewport(0, 0, kW, kH);
+  g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};
-  if (boxes) { g_.Enable(DEPTH_TEST); g_.Clear(0x100 /* DEPTH_BUFFER_BIT */); }
-  if ((see_clear_ || boxes) && g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff; the pass writes every pixel itself, so the clear is for measuring only)
+  if (see_clear_ && g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff; the pass writes every pixel itself, so the clear is for measuring only)
   g_.draw(TRIANGLE_STRIP, 0, 4);
-  bool ok = true;
-  if (boxes) { ok = box_draw(d, err); g_.Disable(DEPTH_TEST); }
   g_.bind_fbo(FRAMEBUFFER, 0);
-  return ok;
-}
-// the shapes made of boxes, into the target that is bound (the walk pass's, with its depth)
-bool ShaderGl::box_draw(const CallDesc& c, std::string& err) {
-  if (see_box_ < 0) {   // a program with a vertex shader of its own
-    const unsigned plain = vs_; unsigned own = 0;
-    if (!compile(VERTEX_SHADER, c.box_vs, own, err)) return false;
-    vs_ = own; see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.box_fs, {}, {}, err, {}); vs_ = plain; g_.DeleteShader(own);
-    if (see_box_ < 0) return false;
-  }
-  const int rows = (c.n_boxes + 1023) / 1024;
-  if (!box_tex_ || rows > box_rows_ || box_ver_ != c.box_ver) {
-    if (!box_tex_) { g_.GenTextures(1, &box_tex_); bind(5, box_tex_); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); }
-    bind(5, box_tex_);
-    std::vector<uint32_t> full(size_t(rows) * 2048, 0u); std::memcpy(full.data(), c.boxes, size_t(c.n_boxes) * 8);
-    g_.tex_image(TEXTURE_2D, 0, (GLint)kRG32UI, 1024, rows, 0, kRGInteger, kUnsignedInt, full.data());
-    box_rows_ = rows; box_ver_ = c.box_ver;
-  }
-  const Prog& pr = progs_[size_t(see_box_)];
-  set_call_state(pr, c);
-  if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
-  bind(5, box_tex_); g_.Uniform1i(pr.u_boxes, 5);
-  g_.DisableVertexAttribArray(0);
-  g_.draw(0x0004 /* TRIANGLES */, 0, 18 * c.n_boxes);
-  g_.EnableVertexAttribArray(0);
   return true;
 }
 
