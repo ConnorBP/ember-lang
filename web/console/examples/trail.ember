@@ -1,0 +1,48 @@
+// TRAIL - a spark that remembers everywhere it has been. A growable list has no fixed size, so the path never runs out:
+// a bounded list `Pt[..256]` would forget the start after 256 steps; `Pt[..]` keeps all of them (up to the cart's memory allowance).
+//   ARROWS move the spark   A  replay the path from the start (the spark flies along what you drew)   B  clear the path
+// The list grows by itself, doubling, and keeps its memory: clearing and drawing again allocates nothing new.
+
+struct Pt { x: i64; y: i64; }
+
+global path: Pt[..];           // every step, no capacity to pick
+global x: i64 = 80;
+global y: i64 = 60;
+global replay: i64 = -1;       // index of the replay spark, -1 when not replaying
+
+fn draw_path(l: Pt[..]) {      // a function that takes a list gets YOUR list, not a copy
+    let n: i64 = len(l);
+    let mut i: i64 = 0;
+    let stride: i64 = 1 + n / 1500;                 // only so many pixels are drawn in one frame
+    while (i < n) {
+        let c: i64 = 4 + (i * 8) / (n + 1);          // old end dark, new end bright
+        pset(l[i].x, l[i].y, c);
+        i += stride;
+    }
+}
+
+@on_tick
+fn tick() {
+    let mut moved: bool = false;
+    if (btn(0)) { x -= 1; moved = true; }
+    if (btn(1)) { x += 1; moved = true; }
+    if (btn(2)) { y -= 1; moved = true; }
+    if (btn(3)) { y += 1; moved = true; }
+    if (x < 0) { x = 0; }
+    if (x > 159) { x = 159; }
+    if (y < 0) { y = 0; }
+    if (y > 127) { y = 127; }
+    if (moved && replay < 0) { push(path, Pt { x: x, y: y }); }
+    if (btnp(4) && len(path) > 0) { replay = 0; }
+    if (btnp(5)) { clear(path); replay = -1; }       // clear keeps the memory
+    if (replay >= 0) {
+        replay += 3;
+        if (replay >= len(path)) { replay = -1; }
+    }
+
+    cls(1);
+    draw_path(path);
+    if (replay >= 0) { color(12); circ(path[replay].x, path[replay].y, 2); } else { color(12); rect(x - 1, y - 1, 3, 3); }
+    color(7); cursor(4, 4); text("STEPS "); num(len(path));
+    color(5); cursor(4, 12); text("A REPLAY  B CLEAR");
+}

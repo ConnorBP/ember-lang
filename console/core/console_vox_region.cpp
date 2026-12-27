@@ -37,6 +37,7 @@ struct Th {
     int64_t w[4] = {0, 0, 0, 0};
     int64_t last = 0;
     uint8_t kind = 0;
+    bool pend = false;   // awake, its piece is not ready (or the cart's @wake has not run for it yet): the cart does not see it. Not stored.
     bool here = false;   // `last` was set in this run of the program (a put, or the cart set the ticks): it is on this run's clock, and moves with the clock when a newer file raises it. A thing as a file gave it keeps the file's time. Not stored.
 };
 typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the region; every vector holds 1..64 things
@@ -84,13 +85,18 @@ int64_t g_world = 0, g_world_over = 0;
 bool g_world_set = false;
 std::map<Key, Reg> g_regs;
 std::deque<Job> g_out;
+// the list of the worlds the host has stored (vox_world_count, vox_world_nth): asked once, kept until an erase or a first write of a new world
+int g_wl_state = 0;                  // 0 not asked (or to be asked again), 1 asked, 2 here
+std::vector<int64_t> g_wl;           // ascending, no number twice
+int64_t g_wl_retry = 0;              // a failed list is asked again at this tick
+int g_wl_old = 0;                    // lists asked for before an erase and not answered yet: their answers are from before it and are not taken
 Job g_cur;
 std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
-int g_knob[8] = {};
+int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
 std::string g_msg;
 bool g_msg_ready = false;
@@ -522,6 +528,7 @@ void reg_attach(bool on) {
         g_out.clear();
         g_orphans_open = g_erases_open = 0;
         g_cur = Job();
+        g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0;
         regs_clear();
         things_reset_awake();
         g_nedits = g_bytes = 0;
@@ -570,6 +577,9 @@ int64_t reg_erase_world(int64_t id) {
         else ++it;
     }
     Job j;
+    if (g_wl_state == 1) ++g_wl_old;   // a list that is on its way was asked for before this erase: it may still name the world, so its answer is dropped
+    g_wl_state = 0;   // the list is asked for again (after the erase: the host does its jobs in order)
+    g_wl.erase(std::remove(g_wl.begin(), g_wl.end(), id), g_wl.end());
     j.kind = kRegErase;
     j.world = id;
     j.counter = ++g_counter;
@@ -596,7 +606,7 @@ int64_t reg_saved() {
     int64_t v = 0;
     if (g_att) {
         if (g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
-        for (const Job& j : g_out) if (j.kind != kRegLoad) v |= kSavedOpen;
+        for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) v |= kSavedOpen;
         for (const auto& e : g_regs) {
             const Reg& r = e.second;
             if (r.dirty || r.wr_busy) v |= kSavedOpen;
@@ -688,7 +698,7 @@ void reg_flush() {
 bool reg_busy() {
     if (!g_att) return false;
     if (g_orphans_open > 0 || g_erases_open > 0) return true;
-    for (const Job& j : g_out) if (j.kind != kRegLoad) return true;
+    for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) return true;
     for (const auto& e : g_regs)
         if (e.second.dirty || e.second.wr_busy) return true;
     return false;
@@ -789,6 +799,7 @@ void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len) {
     r.state = 2;
 }
 void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status) {
+    if (status == 1 && g_wl_state == 2 && !std::binary_search(g_wl.begin(), g_wl.end(), world) && g_wl.size() < size_t(kWorldsMax)) g_wl.insert(std::lower_bound(g_wl.begin(), g_wl.end(), world), world);
     const auto fr = g_regs.find(Key{rx, rz});
     if (world != g_world || fr == g_regs.end() || fr->second.counter != counter) {
         // a write of a world that has gone (or an older one): the orphans are counted down by their number
@@ -819,6 +830,33 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
         }
     }
 }
+void reg_listed(int status, int count) {
+    if (g_wl_old > 0) { --g_wl_old; return; }   // the answer to a list asked for before an erase (the host answers in the order it was asked)
+    if (g_wl_state != 1) return;
+    if (status == 1 && count >= 0 && count <= kWorldsMax && g_buf.size() >= size_t(count) * 8) {
+        std::vector<int64_t> v;
+        for (int i = 0; i < count; ++i) { uint64_t u = 0; for (int b = 7; b >= 0; --b) u = (u << 8) | g_buf[size_t(i) * 8 + size_t(b)]; v.push_back(int64_t(u)); }
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        g_wl.swap(v);
+        g_wl_state = 2;
+        return;
+    }
+    g_wl_state = 0;
+    g_wl_retry = g_tick + kRetryTicks;
+}
+int64_t reg_world_count() {
+    if (!g_att) return 0;   // nothing is stored without a host
+    if (g_wl_state == 2) return int64_t(g_wl.size());
+    if (g_wl_state == 0 && g_tick >= g_wl_retry) {
+        Job j;
+        j.kind = kRegList;
+        g_out.push_back(std::move(j));
+        g_wl_state = 1;
+    }
+    return -1;
+}
+int64_t reg_world_nth(int64_t i) { return g_wl_state == 2 && g_att && i >= 0 && i < int64_t(g_wl.size()) ? g_wl[size_t(i)] : 0; }
 void reg_erased(int64_t world, int ok) {
     (void)world;
     (void)ok;
@@ -834,11 +872,11 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
-        regs_clear(); things_reset_awake(); g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
+        regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
         g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
-    if (which > 0 && which < 8) g_knob[which] = value;
+    if (which > 0 && which < 12) g_knob[which] = value;
 }
 bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
 bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {

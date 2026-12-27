@@ -64,7 +64,7 @@ case "$PART" in ''|1/5|2/5|3/5|4/5|5/5) ;; *) echo "::error::CONSOLE_WEB_PART: e
 wave_part() {
   case "$1" in
     wave1_*) echo 1/5 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
     wave2_cart_*|wave3_glasskey_hall) echo 3/5 ;;
     wave2_cairnlight_*|wave3_vox_wall) echo 4/5 ;;
     wave3_romis_castle|wave4_romis_sweeps) echo 5/5 ;;
@@ -184,6 +184,11 @@ wave1_music_wasm_and_fast() {
   # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
   node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
   grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
+  # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
+  node "$ROOT/console/tests/palette_test.cjs" "$ROOT" > "$LOGDIR/palette_test.log" 2>&1 || { show_log 40 "$LOGDIR/palette_test.log"; echo "::error::palette_test failed"; sub_rc=1; }
+  grep -q '^palette_test: PASS$' "$LOGDIR/palette_test.log" || { show_log 20 "$LOGDIR/palette_test.log"; echo "::error::palette_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/shader_notice_test.cjs" "$ROOT" > "$LOGDIR/shader_notice_test.log" 2>&1 || { show_log 40 "$LOGDIR/shader_notice_test.log"; echo "::error::shader_notice_test failed"; sub_rc=1; }
+  grep -q '^shader_notice_test: PASS$' "$LOGDIR/shader_notice_test.log" || { show_log 20 "$LOGDIR/shader_notice_test.log"; echo "::error::shader_notice_test printed no PASS line"; sub_rc=1; }
   # cart_share_test: the share link (the page's own inflate against zlib, every broken or hostile link), the project schema, the embed snippet, the import kinds; node only
   t_sh=$SECONDS
   node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { show_log 40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }
@@ -357,6 +362,16 @@ wave2_spire_flight() {
   return "$sub_rc"
 }
 
+wave2_ember_brawl() {
+  local sub_rc=0 t_eb=$SECONDS
+  # ember_brawl_test: EMBER BRAWL: the cart's step and the rival's head equal the model's at every tick, a bot that guards and strikes back wins the ladder, one
+  # button or one move never passes the third fight (with a control that must fail), every sign shows on the first tick, practice, leave and go on, random buttons
+  node "$ROOT/console/tests/ember_brawl_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ember_brawl.log" 2>&1 || { show_log 40 "$LOGDIR/ember_brawl.log"; echo "::error::ember_brawl_test failed"; sub_rc=1; }
+  grep -q '^ember_brawl_test: PASS' "$LOGDIR/ember_brawl.log" || { show_log 20 "$LOGDIR/ember_brawl.log"; echo "::error::ember_brawl_test printed no PASS line"; sub_rc=1; }
+  echo "== ember_brawl_test: $((SECONDS - t_eb)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_wildfire_karts() {
   local sub_rc=0 t_wk=$SECONDS
   # wildfire_karts_test: WILDFIRE KARTS: a bot drives a whole cup by buttons, drifting beats braking by 15 s (with a control that must fail), the cart's step
@@ -451,6 +466,21 @@ wave2_cairnlight_survive() {
   # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
   node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
   grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { show_log 20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_wet_view_test: the surface seen from under the sea (a light moving ceiling, darker with depth), the open sea by day a step lighter
+  node "$ROOT/console/tests/cairnlight_wet_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_wet_view.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wet_view_test: PASS' "$LOGDIR/cairnlight_wet_view.log" || { show_log 20 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_shade_fade_test: the shade's hue comes in by dither as the evening sun weakens, not at one line
+  node "$ROOT/console/tests/cairnlight_shade_fade_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_shade_fade.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_shade_fade_test: PASS' "$LOGDIR/cairnlight_shade_fade.log" || { show_log 20 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_make_page_test: the make page's five groups, L1 and R1, every recipe reachable, the goal's next recipe, the remembered group
+  node "$ROOT/console/tests/cairnlight_make_page_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_make_page.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_make_page.log"; echo "::error::cairnlight_make_page_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_make_page_test: PASS' "$LOGDIR/cairnlight_make_page.log" || { show_log 20 "$LOGDIR/cairnlight_make_page.log"; echo "::error::cairnlight_make_page_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_think_test: creatures think in turns (at most a third in one tick, none waits more than 6 ticks), the worst tick is cheaper
+  node "$ROOT/console/tests/cairnlight_think_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_think.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_think_test: PASS' "$LOGDIR/cairnlight_think.log" || { show_log 20 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_label_test: the selected thing's label says what it is for (item_use) where that fits, for two seconds after a change
+  node "$ROOT/console/tests/cairnlight_label_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_label.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_label_test: PASS' "$LOGDIR/cairnlight_label.log" || { show_log 20 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
@@ -619,7 +649,7 @@ if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
 fi
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side

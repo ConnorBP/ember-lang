@@ -140,3 +140,73 @@ fn draw_danger() {
         else { rect(156, y, 4, 5); rect(154, y + 1, 2, 3); color(C_TEXT); rect(158, y + 1, 1, 2); rect(158, y + 4, 1, 1); }
     }
 }
+
+// ---- the blow with its wind-up ----
+fn c_begin_blow(i: i64) {
+    c_st[i] = 1; c_t[i] = 0; c_wind[i] = 0;
+}
+// a creature that bites: walks to you, winds up when you are within a block, lands the blow if you are still there, rests. Returns true if it is busy
+fn c_bite(i: i64) {
+    let k: i64 = c_k[i];
+    let st: i64 = c_st[i];
+    c_t[i] += 1;
+    if (st == 3) {
+        // staggered by a hit: shoved, no wind-up
+        body_vel(24 + i, c_kx[i], body_get(24 + i, 4), c_kz[i]);
+        c_kx[i] = (c_kx[i] * 3) / 4; c_kz[i] = (c_kz[i] * 3) / 4;
+        if (c_t[i] >= 20) { c_st[i] = 0; c_t[i] = 0; c_kx[i] = 0; c_kz[i] = 0; }
+        return;
+    }
+    if (st == 1) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        c_wind[i] = c_t[i];
+        if ((c_t[i] & 7) == 1) { sfx_creak(c_t[i]); }
+        if (c_t[i] >= c_windlen(k)) {
+            let dx: i64 = g_px - c_x(i);
+            let dz: i64 = g_pz - c_z(i);
+            if (dx * dx + dz * dz < 330 * 330 && g_py < c_y(i) + c_h(k) && g_py + BH > c_y(i)) {
+                g_blow_min = min_i64(g_blow_min, c_wind[i]);
+                hit_player(c_dmg(k), c_x(i), c_z(i), 460);
+            }
+            c_st[i] = 2; c_t[i] = 0;
+        }
+        return;
+    }
+    if (st == 2) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        if (c_t[i] >= 60) { c_st[i] = 0; c_t[i] = 0; }
+        return;
+    }
+    // walking toward the player
+    let shy: bool = (k == K_RIMER || k == K_SLAG);
+    c_goal(i);
+    let dxp: i64 = g_px - c_x(i);
+    let dzp: i64 = g_pz - c_z(i);
+    let near: bool = dxp * dxp + dzp * dzp < 270 * 270 && abs_i64(g_py - c_y(i)) < 400;
+    if (near && g_slept == 0) { c_begin_blow(i); return; }
+    let mv: i64 = c_walk(i, (k == K_GNAWL || k == K_DRIFT) ? g_px : g_goal_x, (k == K_GNAWL || k == K_DRIFT) ? g_pz : g_goal_z, c_speed(k), shy);
+    if (mv == 1 && shy) {
+        // the invariant of the Rimer: it never moves into lamp light of 8 or more (counted here, read by the tests)
+        let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+        if (l >= 0 && (l & 15) >= LIGHT_SHY && k == K_RIMER) { g_light_viol += 1; }
+    }
+    let r: i64 = c_step(i);
+    // a Gnawl eats what is in front of it: loam, sand and boards, never slate
+    if (k == K_GNAWL && (r & 6) != 0 && hit_t(g_time, 16, 0)) { gnaw(i); }
+}
+fn gnaw(i: i64) {
+    let dx: i64 = g_px - c_x(i);
+    let dz: i64 = g_pz - c_z(i);
+    let sx: i64 = abs_i64(dx) > abs_i64(dz) ? (dx > 0 ? 1 : 0 - 1) : 0;
+    let sz: i64 = sx == 0 ? (dz > 0 ? 1 : 0 - 1) : 0;
+    let x: i64 = cx(c_x(i)) + sx; let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i)) + sz;
+    for (let mut h: i64 = 0; h < 2; h += 1) {
+        let v: i64 = vox_get(x, y + h, z);
+        if (v == B_LOAM || v == B_SAND || v == B_TURF || v == B_BOARDS) {
+            on_broken(v, x, y + h, z);
+            vox_set(x, y + h, z, B_AIR);
+            fall_check(x, y + h + 1, z);
+            sfx_chip();
+        }
+    }
+}

@@ -79,7 +79,7 @@ def after(site):
                 runtime[rel] = bytes_
                 continue
             size += bytes_
-            if rel.startswith('carts/') and rel.endswith('.ember'):
+            if rel.startswith(('carts/', 'examples/')) and rel.endswith('.ember'):   # (the editor's examples are asked for the same way, examples/ID.ember?v=...)
                 # the page asks for a game as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js): the worker keeps it under that address,
                 # and checks the bytes against it when it installs. carts/index.json is plain.
                 digest = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()

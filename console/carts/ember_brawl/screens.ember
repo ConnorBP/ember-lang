@@ -1,0 +1,109 @@
+// EMBER BRAWL - the screens between the fights: what the buttons do on each card (the cards themselves are cards.ember), the questions, the pause.
+
+// a question over the screen: returns -1 while it is open, else the line chosen (0 the upper)
+fn ask_poll() -> i64 {
+    if (btnp(2) || btnp(3)) { g_asel = 1 - g_asel; sfx_ui_move(); }
+    if (btnp(4)) { sfx_ui_ok(); g_ask = 0 - 1; return g_asel; }
+    if (btnp(5)) { sfx_ui_back(); let k: i64 = g_ask; g_ask = 0 - 1; return k == 0 ? 1 : 0; }
+    return 0 - 1;
+}
+fn ask_open(kind: i64) { g_ask = kind; g_asel = 0; }
+fn go_pick() { g_sel = 0; open_mode(M_PICK); }
+fn new_ladder() { g_step = 0; g_score = 0; g_me = sv_clampn(g_sv[3], 0, 3); go_pick(); }
+
+fn title_tick() {
+    let go: bool = g_sv[4] != 0;
+    if (g_ask >= 0) {
+        let k: i64 = g_ask;
+        let r: i64 = ask_poll();
+        if (r >= 0) {
+            if (k == 0) { sv_setbit(1, true); sv_commit(); if (r == 0) { practice_begin(); } else { new_ladder(); } }
+            else if (k == 2) { if (r == 1) { leave_ladder(); new_ladder(); } }
+        }
+        card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age); ask_box(k, g_asel);
+        return;
+    }
+    if (btnp(3)) { g_sel = (g_sel + 1) % 5; sfx_ui_move(); }
+    if (btnp(2)) { g_sel = (g_sel + 4) % 5; sfx_ui_move(); }
+    if ((btnp(0) || btnp(1)) && g_sel == 0 && sv_bit(0) && !go) { g_heat = 1 - g_heat; sfx_ui_move(); }
+    if ((btnp(0) || btnp(1)) && g_sel == 4) { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); sfx_ui_move(); }
+    if (btnp(5) && g_sel == 0 && go) { ask_open(2); }
+    if (btnp(4)) {
+        sfx_ui_ok();
+        if (g_sel == 0) {
+            if (go) { resume_ladder(); }
+            else if (!sv_bit(1)) { ask_open(0); }
+            else { new_ladder(); }
+        }
+        else if (g_sel == 1) { practice_begin(); }
+        else if (g_sel == 2) { open_mode(M_RECORDS); }
+        else if (g_sel == 3) { g_me = sv_clampn(g_sv[3], 0, 3); open_mode(M_HOW); }
+        else { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); }
+    }
+    card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age);
+}
+fn resume_ladder() {
+    let l: i64 = g_sv[4];
+    g_step = (l & 7) - 1; g_heat = (l >> 3) & 1; g_me = (l >> 4) & 3; g_score = g_sv[5];
+    open_mode(M_NEXT);
+}
+fn pick_tick() {
+    if (btnp(1)) { g_me = (g_me + 1) % 4; g_age = 0; sfx_ui_move(); }
+    if (btnp(0)) { g_me = (g_me + 3) % 4; g_age = 0; sfx_ui_move(); }
+    if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; save_ladder(0); open_mode(M_NEXT); return; }
+    card_pick(g_me, rec[g_me * 4 + g_heat * 2], g_age);
+}
+fn next_tick() {
+    if (btnp(4)) { sfx_ui_ok(); begin_fight(); return; }
+    card_next(g_me, g_step, g_heat == 1, g_age);
+}
+fn points_tick() {
+    if (btnp(4)) {
+        if (g_age < 130) { g_age = 130; }
+        else if (g_wstep >= 4) { sfx_ui_ok(); open_mode(M_ENDING); return; }
+        else { sfx_ui_ok(); open_mode(M_NEXT); return; }
+    }
+    card_points(g_me, g_wstep, g_score, g_age);
+}
+fn why_tick() {
+    if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; begin_fight(); return; }
+    if (btnp(5)) { sfx_ui_back(); au_stinger(3); leave_ladder(); open_mode(M_TITLE); return; }
+    card_why(g_foe, g_score / 2, g_age);
+}
+fn ending_tick() {
+    if (btnp(4) && g_age > 90) { sfx_ui_ok(); open_mode(M_TITLE); return; }
+    card_ending(g_me, g_wild_was, g_score, g_age);
+}
+fn records_tick() {
+    if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    card_records(g_sv[6], g_age);
+}
+fn how_tick() {
+    if (btnp(1)) { g_me = (g_me + 1) % 5; sfx_ui_move(); }
+    if (btnp(0)) { g_me = (g_me + 4) % 5; sfx_ui_move(); }
+    if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    card_moves(g_me, false);
+}
+
+// ---- a fight: START stops it; the card shows the moves, RIGHT the rival's, B asks whether to leave
+fn fight_screen() {
+    if (g_pause == 0) {
+        if (btnp(6)) { g_pause = 1; g_pview = 0; au_pause(1); sfx_ui_ok(); }
+        else { fight_tick(); }
+        draw_fight();
+        return;
+    }
+    draw_fight();
+    if (g_ask >= 0) {
+        let r: i64 = ask_poll();
+        card_moves(g_pview == 0 ? g_f[0] : g_f[1], true); ask_box(1, g_asel);
+        if (r == 1) { au_pause(0); au_stinger(3); leave_ladder(); open_mode(M_TITLE); g_pause = 0; }
+        return;
+    }
+    if (btnp(1)) { g_pview = 1; sfx_ui_move(); }
+    if (btnp(0)) { g_pview = 0; sfx_ui_move(); }
+    if (btnp(4) || btnp(6)) { g_pause = 0; au_pause(0); sfx_ui_ok(); }
+    if (btnp(5)) { ask_open(1); }
+    card_moves(g_pview == 0 ? g_f[0] : g_f[1], true);
+}

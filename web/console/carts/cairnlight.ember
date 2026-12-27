@@ -242,6 +242,7 @@ global g_lp_t: i64 = 0;
 // the satchel screen
 global g_bag: i64 = 0;          // 0 satchel, 1 make, 2 ledger page
 global g_bag_cur: i64 = 0;
+global g_mk_grp: i64 = 0;       // the make page's group (things.ember REC_GRP), kept in settings slot 11
 global g_bag_scroll: i64 = 0;
 global g_bag_lift: i64 = 0 - 1;
 global g_bag_crate: i64 = 0 - 1;
@@ -3191,6 +3192,24 @@ const REC: i64[315] = [
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
+// the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
+const NGRP: i64 = 5;
+const REC_GRP: i64[35] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0];
+fn group_name(g: i64) -> i64 {
+    if (g == 0) { return text("TOOLS"); }
+    if (g == 1) { return text("HOUSE"); }
+    if (g == 2) { return text("FOOD"); }
+    if (g == 3) { return text("LIGHT"); }
+    return text("CAIRNS");
+}
+// the recipe the goal line asks for next, or -1: the workstone, then the pick, then the first night's hearth (the cairns have several answers each, so none is marked for them)
+fn goal_recipe() -> i64 {
+    let st: i64 = goal_step();
+    if (st == 3) { return 3; }
+    if (st == 4) { return 4; }
+    if (st == 5) { return 8; }
+    return 0 - 1;
+}
 fn rec_name(r: i64) -> i64 {
     let o: i64 = rec(r, 0);
     if (o >= 200) {
@@ -4413,7 +4432,7 @@ fn last_think(i: i64) -> bool {
     if (dxp * dxp + dzp * dzp < 8 * 256 * 8 * 256 && g_slept == 0) { return false; }
     if (c_st[i] != 0) { return false; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return true; } } else { c_a[i] = 0; }
+    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return true; } } else { c_a[i] = 0; }
     c_walk(i, cairn_bx(4) * 256 + 128, cairn_bz(4) * 256 + 128, c_speed(K_RIMER), true);
     c_step(i);
     return true;
@@ -4955,80 +4974,14 @@ fn c_step(i: i64) -> i64 {
 }
 fn c_face_flash(i: i64) { c_flash[i] = 6; }
 
-// ---- the blow with its wind-up ----
-fn c_begin_blow(i: i64) {
-    c_st[i] = 1; c_t[i] = 0; c_wind[i] = 0;
-}
-// a creature that bites: walks to you, winds up when you are within a block, lands the blow if you are still there, rests. Returns true if it is busy
-fn c_bite(i: i64) {
-    let k: i64 = c_k[i];
-    let st: i64 = c_st[i];
-    c_t[i] += 1;
-    if (st == 3) {
-        // staggered by a hit: shoved, no wind-up
-        body_vel(24 + i, c_kx[i], body_get(24 + i, 4), c_kz[i]);
-        c_kx[i] = (c_kx[i] * 3) / 4; c_kz[i] = (c_kz[i] * 3) / 4;
-        if (c_t[i] >= 20) { c_st[i] = 0; c_t[i] = 0; c_kx[i] = 0; c_kz[i] = 0; }
-        return;
-    }
-    if (st == 1) {
-        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
-        c_wind[i] = c_t[i];
-        if ((c_t[i] & 7) == 1) { sfx_creak(c_t[i]); }
-        if (c_t[i] >= c_windlen(k)) {
-            let dx: i64 = g_px - c_x(i);
-            let dz: i64 = g_pz - c_z(i);
-            if (dx * dx + dz * dz < 330 * 330 && g_py < c_y(i) + c_h(k) && g_py + BH > c_y(i)) {
-                g_blow_min = min_i64(g_blow_min, c_wind[i]);
-                hit_player(c_dmg(k), c_x(i), c_z(i), 460);
-            }
-            c_st[i] = 2; c_t[i] = 0;
-        }
-        return;
-    }
-    if (st == 2) {
-        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
-        if (c_t[i] >= 60) { c_st[i] = 0; c_t[i] = 0; }
-        return;
-    }
-    // walking toward the player
-    let shy: bool = (k == K_RIMER || k == K_SLAG);
-    c_goal(i);
-    let dxp: i64 = g_px - c_x(i);
-    let dzp: i64 = g_pz - c_z(i);
-    let near: bool = dxp * dxp + dzp * dzp < 270 * 270 && abs_i64(g_py - c_y(i)) < 400;
-    if (near && g_slept == 0) { c_begin_blow(i); return; }
-    let mv: i64 = c_walk(i, (k == K_GNAWL || k == K_DRIFT) ? g_px : g_goal_x, (k == K_GNAWL || k == K_DRIFT) ? g_pz : g_goal_z, c_speed(k), shy);
-    if (mv == 1 && shy) {
-        // the invariant of the Rimer: it never moves into lamp light of 8 or more (counted here, read by the tests)
-        let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-        if (l >= 0 && (l & 15) >= LIGHT_SHY && k == K_RIMER) { g_light_viol += 1; }
-    }
-    let r: i64 = c_step(i);
-    // a Gnawl eats what is in front of it: loam, sand and boards, never slate
-    if (k == K_GNAWL && (r & 6) != 0 && (g_time & 15) == 0) { gnaw(i); }
-}
-fn gnaw(i: i64) {
-    let dx: i64 = g_px - c_x(i);
-    let dz: i64 = g_pz - c_z(i);
-    let sx: i64 = abs_i64(dx) > abs_i64(dz) ? (dx > 0 ? 1 : 0 - 1) : 0;
-    let sz: i64 = sx == 0 ? (dz > 0 ? 1 : 0 - 1) : 0;
-    let x: i64 = cx(c_x(i)) + sx; let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i)) + sz;
-    for (let mut h: i64 = 0; h < 2; h += 1) {
-        let v: i64 = vox_get(x, y + h, z);
-        if (v == B_LOAM || v == B_SAND || v == B_TURF || v == B_BOARDS) {
-            on_broken(v, x, y + h, z);
-            vox_set(x, y + h, z, B_AIR);
-            fall_check(x, y + h + 1, z);
-            sfx_chip();
-        }
-    }
-}
-
 // ---- each kind ----
+// A creature that took turns thinks after g_gap ticks of walking on: its clocks are credited for those ticks (c_t and c_a count real ticks), and a test of a moment (every 120th
+// tick, the 16th of the game clock) asks whether the moment passed in the gap (hit_t), so nothing runs slower than when everybody thinks every tick.
+global g_gap: i64 = 0;
+fn hit_t(t: i64, n: i64, k: i64) -> bool { return (((t - k) % n) + n) % n <= g_gap; }
 fn think_tuft(i: i64) {
     let b: i64 = 24 + i;
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     let dx: i64 = c_x(i) - g_px;
     let dz: i64 = c_z(i) - g_pz;
     let d2: i64 = dx * dx + dz * dz;
@@ -5040,7 +4993,7 @@ fn think_tuft(i: i64) {
         c_walk(i, c_x(i) + (dx * 800) / d, c_z(i) + (dz * 800) / d, 215, false);
         if (c_t[i] > 80) { c_st[i] = 0; c_t[i] = 0; }
     } else {
-        if (c_t[i] % 120 == 1) { c_hx[i] = c_x(i) + (rnd(9) - 4) * 256; c_hz[i] = c_z(i) + (rnd(9) - 4) * 256; if (rnd(3) == 0) { c_hx[i] = c_x(i); c_hz[i] = c_z(i); } }
+        if (hit_t(c_t[i], 120, 1)) { c_hx[i] = c_x(i) + (rnd(9) - 4) * 256; c_hz[i] = c_z(i) + (rnd(9) - 4) * 256; if (rnd(3) == 0) { c_hx[i] = c_x(i); c_hz[i] = c_z(i); } }
         c_walk(i, c_hx[i], c_hz[i], c_speed(K_TUFT), false);
         if (d2 < 12 * 256 * 12 * 256 && c_a[i] <= g_time) { hint_show(H_TUFT); }
     }
@@ -5051,13 +5004,13 @@ fn think_rimer(i: i64) {
     if (night_level() < 3) { c_kill(i, false); return; }
     if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
+    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
 }
 fn think_wing(i: i64) {
     let b: i64 = 24 + i;
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     if (night_level() < 3 || c_t[i] > 1500) { c_k[i] = 0; return; }
     // the nearest light it can put out
     let mut best: i64 = 0 - 1;
@@ -5090,7 +5043,7 @@ fn think_gnawl(i: i64) {
     if (g_slept != 0 && d2p(i) > 8 * 256 * 8 * 256) { c_step(i); return; }
     // by day in the open it goes under: it leaves when the sky is overhead
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && ((l >> 4) & 7) >= 6 && night_level() < 3) { c_a[i] += 1; if (c_a[i] > 300) { c_k[i] = 0; return; } }
+    if (l >= 0 && ((l >> 4) & 7) >= 6 && night_level() < 3) { c_a[i] += 1 + g_gap; if (c_a[i] > 300) { c_k[i] = 0; return; } }
     c_bite(i);
 }
 fn think_drift(i: i64) {
@@ -5114,7 +5067,7 @@ fn think_slag(i: i64) {
     c_bite(i);
 }
 fn think_toll(i: i64) {
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     body_vel(24 + i, 0, body_get(24 + i, 4), 0);
     c_step(i);
     if (g_toll_stuffed != 0) { return; }
@@ -5140,12 +5093,12 @@ fn sees(i: i64) -> bool {
     return true;
 }
 fn think_stilt(i: i64) {
-    c_t[i] += 1;
-    if (c_t[i] % 150 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+    c_t[i] += 1 + g_gap;
+    if (hit_t(c_t[i], 150, 1)) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
     c_walk(i, c_hx[i], c_hz[i], c_speed(K_STILT), false);
     c_step(i);
     // it digs where it stands on sand by the water: a lump of clay
-    if (c_t[i] % 400 == 200) {
+    if (hit_t(c_t[i], 400, 200)) {
         let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
         if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) {
             drop_out(I_CLAY, 1, x, y + 1, z);
@@ -5154,43 +5107,89 @@ fn think_stilt(i: i64) {
     }
 }
 fn think_moss(i: i64) {
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     if (g_ms_tame != 0) {
         // it follows whoever fed it, a few blocks behind
         let dx: i64 = g_px - c_x(i); let dz: i64 = g_pz - c_z(i);
         if (dx * dx + dz * dz > 4 * 256 * 4 * 256) { c_walk(i, g_px, g_pz, 100, false); } else { body_vel(24 + i, 0, body_get(24 + i, 4), 0); }
         if (dx * dx + dz * dz > 30 * 256 * 30 * 256) { body_set(24 + i, g_px + 300, g_py, g_pz + 300); }
     } else {
-        if (c_t[i] % 220 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+        if (hit_t(c_t[i], 220, 1)) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
         c_walk(i, c_hx[i], c_hz[i], c_speed(K_MOSS), false);
     }
     c_step(i);
 }
 
+// Thinking in turns: of the creatures that are not busy with you, at most a third think in one tick (never fewer than one), the ones near you most often; the others keep
+// walking the way they last decided (c_step moves them), and none waits more than 6 ticks for its turn. A creature that is winding up, recovering, staggered or within
+// four blocks always thinks, so a blow lands exactly when it did. The tests read g_think_n (this tick), g_think_max (the most in one tick) and g_gap_max (the longest wait).
+const THINK_GAP: i64 = 5;
+global c_since: i64[16];          // ticks since this creature last thought
+global g_think_n: i64 = 0;
+global g_think_max: i64 = 0;
+global g_gap_max: i64 = 0;
+global g_think_all: i64 = 0;      // tests: every creature thinks every tick (the control)
+fn think_one(i: i64) {
+    let k: i64 = c_k[i];
+    if (k == K_TUFT) { think_tuft(i); }
+    else if (k == K_RIMER) { think_rimer(i); }
+    else if (k == K_WING) { think_wing(i); }
+    else if (k == K_GNAWL) { think_gnawl(i); }
+    else if (k == K_TOLL) { think_toll(i); }
+    else if (k == K_DRIFT) { think_drift(i); }
+    else if (k == K_SLAG) { think_slag(i); }
+    else if (k == K_STILT) { think_stilt(i); }
+    else { think_moss(i); }
+    if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+}
 fn creatures_tick() {
     weather_tick();
     spawn_tick();
     spawn_peaceful();
     field_tick();
-    // a Toll's bell calls everything near it: everything walks to where you were
+    // first the bookkeeping, and who is about
+    let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NC; i += 1) {
         let k: i64 = c_k[i];
-        if (k == 0) { continue; }
+        if (k == 0) { c_since[i] = 0; continue; }
         c_age[i] += 1;
         if (c_flash[i] > 0) { c_flash[i] -= 1; }
         // far from you they are gone (a tamed Mossback and a Toll stay)
-        if (d2p(i) > 48 * 256 * 48 * 256 && k != K_TOLL && !(k == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; continue; }
-        if (k == K_TUFT) { think_tuft(i); }
-        else if (k == K_RIMER) { think_rimer(i); }
-        else if (k == K_WING) { think_wing(i); }
-        else if (k == K_GNAWL) { think_gnawl(i); }
-        else if (k == K_TOLL) { think_toll(i); }
-        else if (k == K_DRIFT) { think_drift(i); }
-        else if (k == K_SLAG) { think_slag(i); }
-        else if (k == K_STILT) { think_stilt(i); }
-        else { think_moss(i); }
-        if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+        if (d2p(i) > 48 * 256 * 48 * 256 && k != K_TOLL && !(k == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; c_since[i] = 0; continue; }
+        n += 1;
     }
+    // who thinks now: the busy and the near always; then the ones that have waited longest (the near ones count double), up to a third of all
+    let mut now: i64 = 0;           // a bit a creature
+    let mut free: i64 = max_i64(1, n / 3);
+    let mut cand: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0) { continue; }
+        let d2: i64 = d2p(i);
+        if (g_think_all != 0 || (c_st[i] >= 1 && c_st[i] <= 3) || d2 < 4 * 256 * 4 * 256) { now = now | (1 << i); }
+        else { cand = cand | (1 << i); }
+    }
+    while (free > 0 && cand != 0) {
+        let mut best: i64 = 0 - 1;
+        let mut bs: i64 = 0 - 1;
+        for (let mut i: i64 = 0; i < NC; i += 1) {
+            if (((cand >> i) & 1) == 0) { continue; }
+            let d2: i64 = d2p(i);
+            let w: i64 = d2 < 12 * 256 * 12 * 256 ? 4 : (d2 < 24 * 256 * 24 * 256 ? 2 : 1);
+            let sc: i64 = (c_since[i] + 1) * w + (c_since[i] >= THINK_GAP ? 1000 : 0);
+            if (sc > bs) { bs = sc; best = i; }
+        }
+        now = now | (1 << best);
+        cand = cand & (0 - 1 - (1 << best));
+        free -= 1;
+    }
+    let mut thought: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0) { continue; }
+        if (((now >> i) & 1) != 0) { g_gap = c_since[i]; c_since[i] = 0; thought += 1; think_one(i); g_gap = 0; }
+        else { c_since[i] += 1; g_gap_max = max_i64(g_gap_max, c_since[i]); c_step(i); }
+    }
+    g_think_n = thought;
+    g_think_max = max_i64(g_think_max, thought);
 }
 // --- end import: creatures.ember ---
 // --- begin import: creatures2.ember ---
@@ -5334,6 +5333,76 @@ fn draw_danger() {
         if (on) { rect(sx - 2, 120, 5, 3); rect(sx - 1, 117, 3, 2); }
         else if (left) { rect(0, y, 4, 5); rect(4, y + 1, 2, 3); color(C_TEXT); rect(1, y + 1, 1, 2); rect(1, y + 4, 1, 1); }
         else { rect(156, y, 4, 5); rect(154, y + 1, 2, 3); color(C_TEXT); rect(158, y + 1, 1, 2); rect(158, y + 4, 1, 1); }
+    }
+}
+
+// ---- the blow with its wind-up ----
+fn c_begin_blow(i: i64) {
+    c_st[i] = 1; c_t[i] = 0; c_wind[i] = 0;
+}
+// a creature that bites: walks to you, winds up when you are within a block, lands the blow if you are still there, rests. Returns true if it is busy
+fn c_bite(i: i64) {
+    let k: i64 = c_k[i];
+    let st: i64 = c_st[i];
+    c_t[i] += 1;
+    if (st == 3) {
+        // staggered by a hit: shoved, no wind-up
+        body_vel(24 + i, c_kx[i], body_get(24 + i, 4), c_kz[i]);
+        c_kx[i] = (c_kx[i] * 3) / 4; c_kz[i] = (c_kz[i] * 3) / 4;
+        if (c_t[i] >= 20) { c_st[i] = 0; c_t[i] = 0; c_kx[i] = 0; c_kz[i] = 0; }
+        return;
+    }
+    if (st == 1) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        c_wind[i] = c_t[i];
+        if ((c_t[i] & 7) == 1) { sfx_creak(c_t[i]); }
+        if (c_t[i] >= c_windlen(k)) {
+            let dx: i64 = g_px - c_x(i);
+            let dz: i64 = g_pz - c_z(i);
+            if (dx * dx + dz * dz < 330 * 330 && g_py < c_y(i) + c_h(k) && g_py + BH > c_y(i)) {
+                g_blow_min = min_i64(g_blow_min, c_wind[i]);
+                hit_player(c_dmg(k), c_x(i), c_z(i), 460);
+            }
+            c_st[i] = 2; c_t[i] = 0;
+        }
+        return;
+    }
+    if (st == 2) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        if (c_t[i] >= 60) { c_st[i] = 0; c_t[i] = 0; }
+        return;
+    }
+    // walking toward the player
+    let shy: bool = (k == K_RIMER || k == K_SLAG);
+    c_goal(i);
+    let dxp: i64 = g_px - c_x(i);
+    let dzp: i64 = g_pz - c_z(i);
+    let near: bool = dxp * dxp + dzp * dzp < 270 * 270 && abs_i64(g_py - c_y(i)) < 400;
+    if (near && g_slept == 0) { c_begin_blow(i); return; }
+    let mv: i64 = c_walk(i, (k == K_GNAWL || k == K_DRIFT) ? g_px : g_goal_x, (k == K_GNAWL || k == K_DRIFT) ? g_pz : g_goal_z, c_speed(k), shy);
+    if (mv == 1 && shy) {
+        // the invariant of the Rimer: it never moves into lamp light of 8 or more (counted here, read by the tests)
+        let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+        if (l >= 0 && (l & 15) >= LIGHT_SHY && k == K_RIMER) { g_light_viol += 1; }
+    }
+    let r: i64 = c_step(i);
+    // a Gnawl eats what is in front of it: loam, sand and boards, never slate
+    if (k == K_GNAWL && (r & 6) != 0 && hit_t(g_time, 16, 0)) { gnaw(i); }
+}
+fn gnaw(i: i64) {
+    let dx: i64 = g_px - c_x(i);
+    let dz: i64 = g_pz - c_z(i);
+    let sx: i64 = abs_i64(dx) > abs_i64(dz) ? (dx > 0 ? 1 : 0 - 1) : 0;
+    let sz: i64 = sx == 0 ? (dz > 0 ? 1 : 0 - 1) : 0;
+    let x: i64 = cx(c_x(i)) + sx; let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i)) + sz;
+    for (let mut h: i64 = 0; h < 2; h += 1) {
+        let v: i64 = vox_get(x, y + h, z);
+        if (v == B_LOAM || v == B_SAND || v == B_TURF || v == B_BOARDS) {
+            on_broken(v, x, y + h, z);
+            vox_set(x, y + h, z, B_AIR);
+            fall_check(x, y + h + 1, z);
+            sfx_chip();
+        }
     }
 }
 // --- end import: creatures2.ember ---
@@ -5518,7 +5587,8 @@ fn region_hints() {
 // CAIRNLIGHT - the satchel and making. The game does not stop while it is open (QUIET worlds stop). Two pages, L1 and R1 turn them.
 //   SATCHEL  a grid of 8 x 3 (the bottom row is the hotbar), the belt, and an open crate or pannier above.  A takes and puts (swaps), X splits a stack,
 //            Y sends a stack to the crate and back (with no crate: eats the food, sharpens), B or START closes.
-//   MAKE     a plain list: what you have against what it needs and what it is for. A makes one, X makes five. Rows you cannot make show what is missing.
+//   MAKE     five groups (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS; L1 and R1 change the group, the last is remembered): the recipes with what you have against what they need
+//            and what they are for, what can be made now first, the one the goal needs next marked. A makes one, X makes five. Rows you cannot make show what is missing.
 //            The workstone, a lit hearth and a lit kiln within four blocks add their rows.
 
 const GW: i64 = 19;
@@ -5564,17 +5634,29 @@ fn stations_scan() {
     if (k >= 0 && g_f_a[k] == 0) { m = m | 8; }
     g_stn = m;
 }
-// the list of recipes: the ones you can make first, then the rest
+// the list of the page's group: the ones you can make first, then the rest
 fn build_order() {
-    let mut ok: i64 = 0;       // a bit a recipe: 34 fit
+    let mut ok: i64 = 0;       // a bit a recipe: 35 fit
     for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if ((pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
+}
+// L1 and R1: on the satchel they open the make page at the group you used last; on the make page they change the group, and past the ends return to the satchel
+fn bag_page_step(dir: i64) {
+    let mut grp: i64 = g_mk_grp;
+    let mut page: i64 = 1;
+    if (g_bag != 0) {
+        grp = g_mk_grp + dir;
+        if (grp < 0 || grp >= NGRP) { page = 0; grp = g_mk_grp; }
+    }
+    g_bag = page; g_mk_grp = grp; g_bag_cur = 0; g_bag_lift = 0 - 1;
+    if (page == 1) { save(11, grp + 1); }
+    stations_scan(); build_order(); sfx_tick();
 }
 
 // the grid position p: crate rows first (when one is open), then the satchel's three rows from the top. Returns the slot, or -1 - crate slot for a crate cell
@@ -5661,7 +5743,7 @@ fn bag_tick() {
     if (g_diff != 0) { world_tick(false); } else { static_view(); }
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
-    if (btnp(10) || btnp(11)) { g_bag = 1 - g_bag; g_bag_cur = 0; g_bag_lift = 0 - 1; stations_scan(); build_order(); sfx_tick(); }
+    if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }
     // move: left stick or the D-pad
     let up: bool = btnp(2) || btnp(14);
     let dn: bool = btnp(3) || btnp(15);
@@ -5698,7 +5780,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text(kb() ? "Q E PAGE" : "L1 R1 PAGE");
+    cursor(88, 5); text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E PAGE" : "L1 R1 PAGE"));
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -5767,17 +5849,30 @@ fn draw_need(r: i64, x: i64, y: i64) {
 }
 fn draw_bag_make() {
     bag_tabs();
+    // the groups in a row, the open one lit
+    let mut gx: i64 = 6;
+    for (let mut g: i64 = 0; g < NGRP; g += 1) {
+        color(g == g_mk_grp ? C_ACCENT : C_DIM);
+        cursor(gx, 16);
+        gx = group_name(g);
+        if (goal_recipe() >= 0 && REC_GRP[goal_recipe()] == g) { color(C_AMBER); gx = text("*"); }
+        gx += 5;
+    }
+    color(C_LINE);
+    rect(2, 23, 156, 1);
     let cur: i64 = clamp_i64(g_bag_cur, 0, g_norder - 1);
-    let first: i64 = clamp_i64(cur - 4, 0, max_i64(0, g_norder - 9));
-    for (let mut k: i64 = 0; k < 9; k += 1) {
+    let first: i64 = clamp_i64(cur - 3, 0, max_i64(0, g_norder - 8));
+    let goal: i64 = goal_recipe();
+    for (let mut k: i64 = 0; k < 8; k += 1) {
         let q: i64 = first + k;
         if (q >= g_norder) { break; }
         let r: i64 = g_order[q];
-        let y: i64 = 16 + k * 9;
+        let y: i64 = 26 + k * 9;
         let ok: bool = rec_missing(r) == 0;
         color(q == cur ? C_ACCENT : (ok ? C_GOOD : C_DIM));
-        cursor(q == cur ? 4 : 8, y);
-        if (q == cur) { text(">"); cursor(10, y); }
+        if (q == cur) { cursor(3, y); text(">"); }
+        if (r == goal) { color(C_AMBER); cursor(8, y); text("*"); color(q == cur ? C_ACCENT : (ok ? C_GOOD : C_DIM)); }
+        cursor(14, y);
         rec_name(r);
         if (rec(r, 1) > 1) { text(" X"); num(rec(r, 1)); }
         // where
@@ -5785,6 +5880,9 @@ fn draw_bag_make() {
         cursor(112, y);
         station_name(rec(r, 2));
     }
+    color(C_DIM);
+    if (first > 0) { cursor(142, 16); text("^"); }
+    if (first + 8 < g_norder) { cursor(150, 16); text("v"); }
     let r: i64 = g_order[cur];
     let miss: i64 = rec_missing(r);
     color(C_LINE);
@@ -5797,7 +5895,8 @@ fn draw_bag_make() {
     else if (miss >= 1000) { text("NEEDS A "); station_name(miss - 1000); text(" NEAR (LIT)"); }
     else { text("MISSING "); item_name(miss); }
     cursor(6, 119);
-    if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
+    if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
+    else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
 }
 // --- end import: menu.ember ---
 // --- begin import: interact.ember ---
@@ -6455,6 +6554,7 @@ fn view_from_save(code: i64) -> i64 {
 }
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
     g_set_inv = load(2) != 0 ? 1 : 0;
@@ -6468,7 +6568,7 @@ fn load_settings() {
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -7335,7 +7435,8 @@ fn draw_ledger_year() {
 
 global g_set_hand: i64 = 1;      // 1 = the hand is shown (the settings screen, saved in slot 10)
 global g_lab_key: i64 = 0 - 1;   // slot * 256 + thing of the last tick; a change starts the bright label and the dip
-global g_lab_t: i64 = 0;         // ticks the label stays bright
+global g_lab_t: i64 = 0;         // ticks the label stays bright (two seconds after a change)
+global g_lab_long: i64 = 0;      // 1: the bright label says what the thing is for (item_use) because that fits the width; 0: the short hint of the button
 global g_hd_dip: i64 = 0;
 global g_hd_show: i64 = 0;       // the thing in the hand (changes in the middle of a dip)
 global g_hd_push: i64 = 0;
@@ -7428,7 +7529,7 @@ fn hand_tick() {
     if (key != g_lab_key) {
         if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; g_hd_lv = hand_light_target(); }
         g_lab_key = key;
-        g_lab_t = 90;
+        g_lab_t = 120;
     }
     if (g_lab_t > 0) { g_lab_t -= 1; }
     if (g_hd_dip > 0) { g_hd_dip -= 1; if (g_hd_dip <= 7) { g_hd_show = id; } } else { g_hd_show = id; }
@@ -7602,6 +7703,11 @@ fn lab_use(id: i64) -> i64 {
     if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" USE"); }
     return 0 - 5000;
 }
+// what the bright label adds after the name: the longer text when it fits, else the button's short hint
+fn lab_tail(id: i64) -> i64 {
+    if (g_lab_long != 0) { return item_use(id); }
+    return lab_use(id);
+}
 fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     cursor(x, y);
     color(c1);
@@ -7609,20 +7715,29 @@ fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     if (bright && id != 0) {
         cursor(e + 6, y);
         color(c2);
-        lab_use(id);
+        lab_tail(id);
     }
 }
+const LAB_OFF: i64 = 400;        // where the label is measured: this far left of the screen, so nothing of the measuring is ever seen
 fn draw_label() {
     if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }
     let y: i64 = 112;
-    // the width: the name, and while bright what the button does
-    cursor(0 - 100, y);
+    // the width: the name, and while bright what the button does. Measured far off the screen's left (LAB_OFF): a label can be 140 wide, and measured from -100 its end
+    // showed at the left edge beside the plate of a thing in the right slots
+    cursor(0 - LAB_OFF, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
-    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u > 0 - 1000) { e = u; } }
-    let w: i64 = e + 100;
+    g_lab_long = 0;
+    if (bright && id != 0) {
+        // the short hint (it also tells the game that the button was shown), then the longer text if it says something and the whole label still fits
+        let st: i64 = e + 6;
+        cursor(st, y); let u: i64 = lab_use(id);
+        cursor(st, y); let ul: i64 = item_use(id);
+        if (ul > st && ul + LAB_OFF <= 140) { g_lab_long = 1; e = ul; } else if (u > 0 - 1000) { e = u; }
+    }
+    let w: i64 = e + LAB_OFF;
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
     // always on a dark plate: the name must read on sand, snow, water and beside a lamp (the plate is small and flat, rows 110 to 119)
@@ -8302,6 +8417,7 @@ global gl_sz: f32 = 0.0;
 global gl_cloud: f32 = 0.4;         // how much of the sky the clouds cover
 global gl_lantern: f32 = 6.0;       // how far the light you carry reaches, in blocks
 global gl_wet: i64 = 0;             // the eye is under water
+global gl_surf: f32 = 0.0;          // under water: the height of the surface above the eye (the first cell up that is not water)
 global gl_mx: i64 = 0 - 1;          // the block you point at (gl_my < 0: none)
 global gl_my: i64 = 0 - 1;
 global gl_mz: i64 = 0 - 1;
@@ -8389,6 +8505,11 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_reach = gl_reach_now();
     gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
+    if (gl_wet != 0) {
+        let wx: i64 = ex >> 8; let wz: i64 = ez >> 8; let mut wy: i64 = ey >> 8;
+        for (let mut k: i64 = 0; k < 40 && vox_get(wx, wy, wz) == B_WATER; k += 1) { wy += 1; }
+        gl_surf = wy as f32;
+    }
     let mc: i64 = mark_cell();
     if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
@@ -8483,13 +8604,36 @@ fn sky_lvl(d: vec3) -> f32 {
 }
 // how bright the water is, seen from under it
 fn wet_lvl() -> i64 { return 52 + (46.0 * gl_day) as i64; }
+// what the eye under water sees where no land is: level and down, the water's own dark blue; up, the surface from below, a light ceiling of moving rings that is brightest
+// straight above the player (the ceiling is near), darker the deeper you are and the farther along it you look, and a few motes drifting in the water
+fn wet_view(d: vec3, x: f32, y: f32, eye: vec3) -> i64 {
+    let base: i64 = wet_lvl();
+    let up: f32 = max(gl_surf - eye.y, 0.2);
+    if (d.y > 0.04) {
+        let t: f32 = up / d.y;   // along the ray to the surface
+        let near: f32 = 1.0 - clamp(t / 14.0, 0.0, 1.0);
+        if (near > 0.0) {
+            let tm: f32 = frame() as f32 * 0.0167;
+            let px: f32 = eye.x + d.x * t;
+            let pz: f32 = eye.z + d.z * t;
+            let ln: f32 = abs(sin(px * 3.2 + tm * 0.8 + sin(pz * 2.2 - tm * 0.5))) + abs(sin(pz * 3.6 - tm * 0.6 + sin(px * 1.9 + tm * 0.4)));   // small rings of light, not shards
+            let dpn: f32 = 1.0 - 0.5 * clamp(up / 8.0, 0.0, 1.0);
+            let glow: f32 = near * dpn;
+            if (ln < 0.35 + 0.9 * glow) { return lit(glow > 0.55 ? C_MIST : C_FOG, base - 22 + (glow * 22.0) as i64); }
+            return lit(C_SLATE, base - 40 + (glow * 40.0) as i64);   // the light is capped at 100: the far, deep ceiling is dimmer than the water level, the near one as bright
+        }
+    }
+    let hh: i64 = (floor(d.x * 84.0 + frame() as f32 * 0.03) as i64 * 7919 + floor(d.y * 84.0 - frame() as f32 * 0.015) as i64 * 104729 + floor(d.z * 84.0) as i64 * 15485863) & 1023;
+    if (hh < 3) { return lit(C_MIST, base + 8); }
+    return lit(C_SLATE, base);
+}
 // the colour and brightness of the horizon in direction d: what the far land turns into
 fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
 fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
 // the sky seen along d (where the ray found no land)
-fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
-    if (gl_wet != 0) { return lit(C_SLATE, wet_lvl()); }
+fn sky_px(d: vec3, x: f32, y: f32, eye: vec3) -> i64 {
+    if (gl_wet != 0) { return wet_view(d, x, y, eye); }
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
     if (gl_sun.y > -0.04) {
@@ -8599,7 +8743,7 @@ fn land(x: f32, y: f32) -> i64 {
     let d: vec3 = vox_ray(x, y);
     // the whole reach in every direction: the cairns and the peaks are the goals, and a cut for steep rays took the tops of the tall ones away
     let h: Hit = vox_see(x, y, gl_reach);   // the engine walks the ray in a pass of its own, before these colours (measured on the handheld: a third less time on the chip)
-    if (h.id == 0) { return sky_px(d, x, y); }
+    if (h.id == 0) { return sky_px(d, x, y, eye); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
     let skin: i64 = vox_skin(h, 1.2);       // the block's own picture, at every distance
@@ -8654,7 +8798,10 @@ fn land(x: f32, y: f32) -> i64 {
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.6;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (gl_glow > 0.0 && seen > 0.5 && !wet && gl_glow * 54.0 - 62.0 + h.y as f32 > dth * 4.0) { let q: i64 = gl_hue[col + 16] as i64; col = q & 15; b = b * vox_skin_light(q); }
-        if (seen < 0.5 && !wet && warm < 0.1) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
+        // the shade's cooler hue by the ordered dither, never at a line: the more shade the more of it, and while the sun and the moon change over (their light is weak) the whole land
+        // (a face turned from the low sun, the changeover) takes it a little at a time and gives it back the same way, so the changeover is no hard step
+        let sunny: f32 = seen * clamp(gl_beams * 8.0, 0.0, 1.0) * clamp(facing * 5.0, 0.0, 1.0);   // a face the low sun only grazes is fading out of the sun, not cut out of it
+        if (!wet && warm < 0.1 && 1.0 - sunny > 0.1 + 0.8 * dth) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
         if (wet) {
             if (side == 0 && gl_wet == 0) {
                 // the water seen from above: foam at the shore, depth decides the colour, waves with glints on their crests
@@ -8699,7 +8846,7 @@ fn land(x: f32, y: f32) -> i64 {
                     let m: i64 = fl / 64;
                     // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
                     col = C_TIDE;
-                    b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 : 0.72));
+                    b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 + 0.08 * gl_day : 0.72 + 0.2 * gl_day));   // the open sea by day is a step or two lighter than it was
                     if (m <= 2 && !plain) {
                         // the place on the ground that this pixel sees, bent by the waves
                         let gx: f32 = ax + sx * (m as f32 - 0.5) + crest * 0.1;

@@ -221,7 +221,7 @@ async function main() {
   // ---- carts (always gating) ----
   const shipped = [
     'last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater',
-    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'cairnlight', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'romis_castle', 'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'room_404', 'wildfire_karts', 'launcher'
+    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'cairnlight', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'romis_castle', 'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'room_404', 'wildfire_karts', 'ember_brawl', 'launcher'
   ];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
@@ -469,7 +469,8 @@ async function main() {
       steamworks:['0b0e14151b27212a3a323e534b5a7071819aa5b2c4dde5ee3e13168e1d19d4401cf47b1bffb53dffe38bfff8e73fa6e8', '0,0,0,0,0,0,0,0,0,16,48,64,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,255,255,0'],
       prism_break:['07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff', '0,0,0,0,0,0,0,0,0,32,48,64,48,64,48,96,0,0,0,0,0,0,0,0,0,0,255,255,0,0,0,255'],
       room_404:['0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8', '0,0,0,0,0,0,0,0,0,0,16,32,64,80,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0'],
-      wildfire_karts:['0b0e142b2f4220304e38527a565a6c666b7ea3acbff6f3e84a1a227c2a24d9381ef58220ffc8403fae52a45fd856b6e6', '0,0,0,0,0,0,0,0,0,0,32,48,64,0,0,0,0,0,0,0,0,0,0,255,0,255,255,255,255,0,0,0']};   // name -> [16 colours as hex, 32 glow bytes]
+      wildfire_karts:['0b0e142b2f4220304e38527a565a6c666b7ea3acbff6f3e84a1a227c2a24d9381ef58220ffc8403fae52a45fd856b6e6', '0,0,0,0,0,0,0,0,0,0,32,48,64,0,0,0,0,0,0,0,0,0,0,255,0,255,255,255,255,0,0,0'],
+      ember_brawl:['0b0e142b2f421b16303a274856396a4a3a4ea3acbff6f3e88a2f24e0b080d9381ef58220ffc8403fae52a45fd856b6e6', '0,0,0,0,0,0,0,0,0,0,32,32,48,0,0,0,0,0,0,0,0,0,0,255,255,255,255,255,255,0,0,0']};   // name -> [16 colours as hex, 32 glow bytes]
     let allConsole = true;
     for (let i = 0; i < M._ec_cart_count(); i++) {
       load(cartSource(i), 1);
@@ -735,10 +736,10 @@ async function main() {
   // ---- runtime version & WASM Ed25519 market ABI cross-verification ----
   {
     const MC = require(path.join(repo, 'tools', 'market', 'crypto.cjs'));
-    check(typeof M._ec_runtime_version === 'function' && M._ec_runtime_version() === 10200,
-      'ec_runtime_version() returns 10200');
-    check(M.UTF8ToString(M._ec_runtime_version_ptr(), M._ec_runtime_version_len()) === '1.2.0',
-      'ec_runtime_version_ptr() returns 1.2.0');
+    check(typeof M._ec_runtime_version === 'function' && M._ec_runtime_version() === 10300,
+      'ec_runtime_version() returns 10300');
+    check(M.UTF8ToString(M._ec_runtime_version_ptr(), M._ec_runtime_version_len()) === '1.3.0',
+      'ec_runtime_version_ptr() returns 1.3.0');
     check(typeof M._ec_market_buffer === 'function' && typeof M._ec_market_add_entry === 'function' &&
       typeof M._ec_market_verify_download === 'function',
       'cart market ABI functions are exported');

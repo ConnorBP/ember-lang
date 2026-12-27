@@ -32,6 +32,8 @@ export function defaultFlags() {
   // (the checks that need a mouse, hover and a pointer: fine, run on chrome-headless-shell: headless=new loses the hover when touch emulation is switched off)
   const flags = ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
   if (!/headless-shell/.test(HS || '')) flags.push('--headless=new');
+  // a page the browser takes for hidden or covered stops its frames and slows its timers (a game 'at frame 0', no presented frames to measure)
+  flags.push('--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling');
   // (the software renderer is asked for by name: a newer Chrome gives a machine without a graphics chip no WebGL by itself, and the page's screen is then another canvas)
   if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
   return flags;
@@ -79,6 +81,7 @@ export async function launch(dir, port, extra = []) {
     return rawSend(method, params);
   };
   await send('Page.enable'); await send('Runtime.enable');
+  try { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { /* an older browser */ }   // a page that is taken for hidden or unfocused stops its frames: the checks drive a page that is meant to be in front
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
   const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) { const d = r.result.exceptionDetails; throw new Error('eval: ' + ((d.exception && d.exception.description) || d.text || '').split('\n')[0] + ' ' + JSON.stringify({ line: d.lineNumber, col: d.columnNumber }) + ' in ' + String(expr).slice(Math.max(0, (d.columnNumber || 0) - 40), (d.columnNumber || 0) + 60).replace(/\s+/g, ' ')); } return r.result && r.result.result ? r.result.result.value : undefined; };
   const nav = async (url) => { await send('Page.navigate', { url }); await sleep(300); for (let i = 0; i < 100; i++) { if ((await ev('document.readyState')) === 'complete') break; await sleep(100); } };

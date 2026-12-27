@@ -126,38 +126,39 @@ echo "== [2/5] Live D-Pad + A/START navigation launching all $GAMES shipped game
 #   1: cairnlight    (Right, A)
 #   2: cinder_run    (2x Right, A)
 #   3: drift_rock    (3x Right, A)
-#   4: ember_pinball (Down, A)
-#   5: ember_pong    (Down, Right, START)
-#   6: glasskey_hall (Down, 2x Right, A)
-#   7: hello         (Down, 3x Right, A)
-#   8: homefire      (2x Down, A)
-#   9: iron_crater   (2x Down, Right, A)
-#  10: kiln_stack    (2x Down, 2x Right, A)
-#  11: lantern_cross (2x Down, 3x Right, A)
-#  12: lantern_wall  (3x Down, A)
-#  13: last_ember    (3x Down, Right, A)
-#  14: mosskeep      (3x Down, 2x Right, A)
-#  15: prism_break   (3x Down, 3x Right, A)
-#  16: ridge_run     (4x Down, A)
-#  17: romis_castle  (4x Down, Right, A)
-#  18: room_404      (4x Down, 2x Right, A)
-#  19: spire_flight  (4x Down, 3x Right, A)
-#  20: steamworks    (5x Down, A)
-#  21: sunward       (5x Down, Right, A)
-#  22: tidewatch     (5x Down, 2x Right, A)
-#  23: updraft       (5x Down, 3x Right, A)
-#  24: warmlings     (6x Down, A)
-#  25: wildfire_karts (6x Down, Right, A)
-#  26: wyrm_grid     (6x Down, 2x Right, A)
-CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wildfire_karts wyrm_grid)
+#   4: ember_brawl   (Down, A)
+#   5: ember_pinball (Down, Right, A)
+#   6: ember_pong    (Down, 2x Right, START)
+#   7: glasskey_hall (Down, 3x Right, A)
+#   8: hello         (2x Down, A)
+#   9: homefire      (2x Down, Right, A)
+#  10: iron_crater   (2x Down, 2x Right, A)
+#  11: kiln_stack    (2x Down, 3x Right, A)
+#  12: lantern_cross (3x Down, A)
+#  13: lantern_wall  (3x Down, Right, A)
+#  14: last_ember    (3x Down, 2x Right, A)
+#  15: mosskeep      (3x Down, 3x Right, A)
+#  16: prism_break   (4x Down, A)
+#  17: ridge_run     (4x Down, Right, A)
+#  18: romis_castle  (4x Down, 2x Right, A)
+#  19: room_404      (4x Down, 3x Right, A)
+#  20: spire_flight  (5x Down, A)
+#  21: steamworks    (5x Down, Right, A)
+#  22: sunward       (5x Down, 2x Right, A)
+#  23: tidewatch     (5x Down, 3x Right, A)
+#  24: updraft       (6x Down, A)
+#  25: warmlings     (6x Down, Right, A)
+#  26: wildfire_karts(6x Down, 2x Right, A)
+#  27: wyrm_grid     (6x Down, 3x Right, A)
+CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_brawl ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wildfire_karts wyrm_grid)
 INPUTS=(
     "10:16,11:0"
     "10:2,11:0,16:16,17:0"
     "10:2,11:0,14:2,15:0,20:16,21:0"
     "10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
     "10:8,11:0,16:16,17:0"
-    "10:8,11:0,14:2,15:0,20:64,21:0"
-    "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
+    "10:8,11:0,14:2,15:0,20:16,21:0"
+    "10:8,11:0,14:2,15:0,18:2,19:0,24:64,25:0"
     "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0"
     "10:8,11:0,14:8,15:0,20:16,21:0"
     "10:8,11:0,14:8,15:0,18:2,19:0,24:16,25:0"
@@ -178,9 +179,25 @@ INPUTS=(
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,36:16,37:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,40:16,41:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
+    "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,38:2,39:0,42:2,43:0,48:16,49:0"
 )
 
-for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26; do
+[ "${#CARTS[@]}" -eq "${#INPUTS[@]}" ] || { echo "error: ${#CARTS[@]} games but ${#INPUTS[@]} button rows" >&2; exit 1; }
+
+# way_to GAME: its place in the launcher (IDX), the buttons that lead there (WAY) and the tick of the last press (AT), from the two tables above.
+# A new game moves the others, so no later step names a place or a row of buttons by itself.
+way_to() {
+    local i
+    for i in "${!CARTS[@]}"; do
+        if [ "${CARTS[$i]}" = "$1" ]; then
+            IDX="$i"; WAY="${INPUTS[$i]}"; AT="${WAY%,*}"; AT="${AT##*,}"; AT="${AT%%:*}"
+            return 0
+        fi
+    done
+    echo "error: $1 is not in the table of games" >&2; exit 1
+}
+
+for idx in "${!CARTS[@]}"; do
     cart="${CARTS[$idx]}"
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"
@@ -212,12 +229,13 @@ else
         exit 1
     fi
 
-    # 3a. Determinism: SDL2 vs Headless launching homefire (idx=8) from launcher.
+    # 3a. Determinism: SDL2 vs Headless launching homefire from the launcher.
+    way_to homefire
     HL_HOME="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_hl" \
-        --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
+        --seed 42 --ticks 40 --input "$WAY")"
     SDL_HOME="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_sdl" \
-        --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0" \
+        --width 720 --height 720 --seed 42 --ticks 40 --input "$WAY" \
         --dump-ppm "$FRAME_DIR/sdl_ans13_homefire.ppm")"
     HL_FNV="$(echo "$HL_HOME" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     SDL_FNV="$(echo "$SDL_HOME" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
@@ -228,14 +246,13 @@ else
     check_ppm "$FRAME_DIR/sdl_ans13_homefire.ppm" 4 "SDL2 ANS13 720x720 launcher->homefire (fnv=$SDL_FNV)"
 
     # 3b. Full handheld Select+Start chord lifecycle on R36S 640x480:
-    #   t=10: Down, t=14,18,22: Right -> select homefire (idx 7)
-    #   t=20: A -> launch homefire
+    #   before t=40: the way to homefire, A at t=$AT -> launch homefire
     #   t=40..66: hold Select+Start (192) for 26 ticks -> return to launcher!
     #   t=70..99: hold Select+Start (192) for 25 ticks in launcher -> clean quit BEFORE t=140!
     CHORD_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$SDL_SAVES" \
         --width 640 --height 480 --fit --seed 42 --ticks 140 \
-        --input "10:8,11:0,14:8,15:0,20:16,21:0,40:192,66:0,70:192" \
+        --input "$WAY,40:192,66:0,70:192" \
         --dump-ppm "$FRAME_DIR/sdl_chord_exit.ppm")"
     echo "$CHORD_OUT"
     BOOT_COUNT="$(echo "$CHORD_OUT" | grep -c "BOOT launcher")"
@@ -243,7 +260,7 @@ else
         echo "error: expected 2 'BOOT launcher' lines (initial + chord return), got $BOOT_COUNT" >&2
         exit 1
     fi
-    echo "$CHORD_OUT" | grep -q "LAUNCH t=20 target=homefire idx=8"
+    echo "$CHORD_OUT" | grep -q "LAUNCH t=$AT target=homefire idx=$IDX"
     echo "$CHORD_OUT" | grep -q "BOOT homefire"
     echo "$CHORD_OUT" | grep -q "DONE cart=launcher"
     FINAL_TICKS="$(echo "$CHORD_OUT" | sed -n 's/.*ticks=\([0-9]*\).*/\1/p')"
@@ -261,12 +278,13 @@ bash "$REPO_ROOT/tools/package_portmaster.sh" --bin "$BIN" --out "$PM_ZIP" >/dev
 unzip -q "$PM_ZIP" -d "$PM_UNPACK"
 bash -n "$PM_UNPACK/Ember Pocket.sh"
 python3 -m json.tool "$PM_UNPACK/emberpocket/port.json" >/dev/null
+way_to last_ember
 PM_OUT="$(run_bin "$PM_UNPACK/emberpocket/ember_pocket_native" --headless \
     --scripts-dir "$PM_UNPACK/emberpocket/scripts" \
     --saves-dir "$PM_UNPACK/emberpocket/saves" \
-    --seed 42 --ticks 55 --input "10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0")"
+    --seed 42 --ticks 55 --input "$WAY")"
 echo "$PM_OUT" | grep -q "BOOT launcher"
-echo "$PM_OUT" | grep -q "LAUNCH t=28 target=last_ember idx=13"
+echo "$PM_OUT" | grep -q "LAUNCH t=$AT target=last_ember idx=$IDX"
 echo "$PM_OUT" | grep -q "BOOT last_ember"
 echo "$PM_OUT" | grep -q "DONE cart=last_ember ticks=55 launches=1 catalog=$GAMES"
 echo "  [portmaster ok] zip unpacked and ran launcher -> last_ember cleanly"

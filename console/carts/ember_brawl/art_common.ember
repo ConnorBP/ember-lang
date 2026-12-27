@@ -1,0 +1,440 @@
+// EMBER BRAWL - what flies, bursts and warns, Romi the judge, and the five heads. Slots 8 to 36, loaded once.
+const S_BOLT0: i64 = 8;     // 19 x 9
+const S_BOLT1: i64 = 9;     // 19 x 10
+const S_HAND0: i64 = 10;     // 13 x 8
+const S_HAND1: i64 = 11;     // 13 x 9
+const S_COAL0: i64 = 12;     // 16 x 14
+const S_COAL1: i64 = 13;     // 16 x 15
+const S_WAVE0: i64 = 14;     // 17 x 14
+const S_WAVE1: i64 = 15;     // 17 x 17
+const S_HIT_S: i64 = 16;     // 10 x 8
+const S_HIT_M: i64 = 17;     // 17 x 17
+const S_HIT_L: i64 = 18;     // 28 x 28
+const S_BLOCK0: i64 = 19;     // 6 x 11
+const S_BLOCK1: i64 = 20;     // 8 x 11
+const S_FRESH: i64 = 21;     // 15 x 15
+const S_DUST0: i64 = 22;     // 9 x 4
+const S_DUST1: i64 = 23;     // 13 x 4
+const S_DOOR0: i64 = 24;     // 15 x 10
+const S_DOOR1: i64 = 25;     // 15 x 10
+const S_TELL_LOW: i64 = 26;     // 11 x 11
+const S_TELL_OVER: i64 = 27;     // 11 x 11
+const S_TELL_JUMP: i64 = 28;     // 11 x 11
+const S_ROMI0: i64 = 29;     // 17 x 16
+const S_ROMI1: i64 = 30;     // 17 x 16
+const S_RING: i64 = 31;     // 14 x 5
+const S_HEAD_FLINT: i64 = 32;     // 12 x 12
+const S_HEAD_KETTLE: i64 = 33;     // 12 x 12
+const S_HEAD_WICK: i64 = 34;     // 12 x 12
+const S_HEAD_NIX: i64 = 35;     // 12 x 12
+const S_HEAD_GRATE: i64 = 36;     // 12 x 12
+
+fn art_common1() {
+sprite(r"""
+........00000000...
+.....0008aaaaaaa0..
+....08aaabbbcccaa0.
+...08aabbbbcc777ba0
+..08aabbbbbcc777b80
+.08aaaaabbbbcccb80.
+08aaa88888aa88880..
+.088800000880000...
+..000.....00.......
+""", S_BOLT0);
+sprite(r"""
+........00000000...
+......008aaaaaaa0..
+.....08aabbbcccaa0.
+....08abbbbcc777ba0
+...08abbbbbcc777b80
+..08aaaabbbbcccb80.
+.08aaaaaaaaa88880..
+0888aaaa88880000...
+.00088880000.......
+....0000...........
+""", S_BOLT1);
+sprite(r"""
+......00.....
+.0000077000..
+077770770770.
+0777777777770
+e777777777770
+0e77777777700
+.0ee7070707e0
+..000.0.0.00.
+""", S_HAND0);
+sprite(r"""
+..0000.......
+.077770000...
+0777777777000
+0777777777770
+e777777777770
+0e77777777770
+.0e777777ee0.
+..0e00e00e0..
+..000.00.0...
+""", S_HAND1);
+sprite(r"""
+..bb....aa......
+..bb.aaa66aaa...
+....a16666666a..
+.bba1111666666a.
+.bba111111aa66a.
+..a1111bb111166a
+..a111111111bb1a
+..a111111111111a
+bba11111111cc11a
+bb.a11aa111111a.
+...a1111111111a.
+....a11111111a..
+.....aaa11aaa...
+........aa......
+""", S_COAL0);
+sprite(r"""
+....bb..........
+....bb..aa......
+.....aaa66aaa...
+....a16666666a..
+...a1111666666a.
+...a11aa116666a.
+bba11111111bb66a
+bba111111111111a
+..a1111cc111111a
+..a111111111111a
+...a11111111aaa.
+.bba1111bb1111a.
+.bb.a11111111a..
+.....aaa11aaa...
+........aa......
+""", S_COAL1);
+sprite(r"""
+.........8.......
+........8c8......
+.......8cc8......
+.......8ac8..8...
+.......8aac88c8..
+......8cabc88c8..
+...8..8aabbccbc8.
+..8c8.8a77bbbbc8.
+..8ac8ca777bbbc8.
+.8cabcb7777bbbc8.
+.8aabbb7777bbbbc8
+.8aaaaa77777aaac8
+8caaaa777777aaac8
+.888888888888888.
+""", S_WAVE0);
+sprite(r"""
+.........8.......
+........8c8......
+.......8cc8......
+.......8ac8......
+.......8aac8.8...
+.......8aac88c8..
+......8cabc88c8..
+......8aabbccbc8.
+...8..8aa7bbbbc8.
+..8c88ca77bbbbc8.
+..8ac8ba777bbbc8.
+.8cabcb7777bbbc8.
+.8aabbb7777bbbc8.
+.8aabbb7777bbbbc8
+8caaaa777777aaac8
+8aaaaa777777aaac8
+.888888888888888.
+""", S_WAVE1);
+sprite(r"""
+......bb..
+..bbbbcb..
+..bccccb..
+..bc77cb..
+.bc7777cb.
+bbbbcccbbb
+....bcb...
+....bb....
+""", S_HIT_S);
+sprite(r"""
+....a............
+....aa...........
+....aaa..........
+....acaa..aaa....
+.....ccaaaaa.....
+.....accacca.....
+.....a77ccca.....
+..aaaac777ca.....
+aaacc77777ccaa...
+..aacc77777cccaaa
+...aac7777ccaaaaa
+...aac7ccccaa....
+...acccaacca.....
+...acaa.aaaa.....
+...aaa...aaa.....
+..aa......a......
+..a..............
+""", S_HIT_M);
+sprite(r"""
+................a...........
+................a...........
+...............aaa..........
+...............aaa..........
+.......a......aaaa..........
+.......aa.....acaa..........
+.......aaaa..aacca..........
+.......aaaaa.acccaaaaaaa....
+.......aaccaaacccaaaaaa.....
+.......aaccccc7ccaacaa......
+..aaaaaaaac7cc77ccccaa......
+aaaaaaacccc7777777caa.......
+..aaaccccc7777777cca........
+....aaacc77777777ccaaa......
+......aaacc77777777ccaaa....
+........acc7777777cccccaaa..
+.......aac7777777ccccaaaaaaa
+......aacccc77cc7caaaaaaaa..
+......aacaacc7cccccaa.......
+.....aaaaaacccaaaccaa.......
+....aaaaaaaccca.aaaaa.......
+..........accaa..aaaa.......
+..........aaca.....aa.......
+..........aaaa......a.......
+..........aaa...............
+..........aaa...............
+...........a................
+...........a................
+""", S_HIT_L);
+sprite(r"""
+..66..
+...77.
+...677
+....77
+.6..77
+.7..77
+.6..77
+....77
+...677
+...77.
+..66..
+""", S_BLOCK0);
+sprite(r"""
+.6......
+..66....
+....6...
+.....7..
+......6.
+.....67.
+......6.
+.....7..
+....6...
+..66....
+.6......
+""", S_BLOCK1);
+sprite(r"""
+.......c.......
+.......c.......
+..c...777...c..
+...c...7...c...
+....c.777.c....
+......777......
+..7..77777..7..
+cc77777777777cc
+..7..77777..7..
+......777......
+....c.777.c....
+...c...7...c...
+..c...777...c..
+.......c.......
+.......c.......
+""", S_FRESH);
+}
+
+fn art_common2() {
+sprite(r"""
+.....66..
+..66.666.
+.6666666.
+666666666
+""", S_DUST0);
+sprite(r"""
+......6....6.
+.6......6....
+...6.6....6..
+6..66..6..66.
+""", S_DUST1);
+sprite(r"""
+.6666666666....
+6000000000660..
+60cbbccbbc06160
+60b7cb77cb06160
+60c77c77cc06160
+60b7777c7b06160
+60a7777cba06160
+600000000006c60
+.6666666666.660
+..............0
+""", S_DOOR0);
+sprite(r"""
+.6666666666....
+6000000000660..
+60cbbccbbc06160
+60cb77cb7c06160
+60c7c777cb06160
+60bc7777cc06160
+60a7777cba06160
+600000000006c60
+.6666666666.660
+..............0
+""", S_DOOR1);
+sprite(r"""
+.000000000.
+0aaaaaaaaa0
+0aaa777aaa0
+0aaa777aaa0
+0aaa777aaa0
+0a7777777a0
+0aa77777aa0
+0aaa777aaa0
+0aaaa7aaaa0
+0aaaaaaaaa0
+.000000000.
+""", S_TELL_LOW);
+sprite(r"""
+.000000000.
+0ccccccccc0
+0c0000000c0
+0c0777770c0
+0c0777770c0
+0c0777770c0
+0cc07770cc0
+0ccc070ccc0
+0cccc0cccc0
+0ccccccccc0
+.000000000.
+""", S_TELL_OVER);
+sprite(r"""
+.000000000.
+0eeeeeeeee0
+0eeee7eeee0
+0eee777eee0
+0ee77777ee0
+0e7777777e0
+0eee777eee0
+0eee777eee0
+0eee777eee0
+0eeeeeeeee0
+.000000000.
+""", S_TELL_JUMP);
+sprite(r"""
+....000000.......
+...0bbccbb0......
+..0bbcbbbbb0.....
+..0bbb999bb0.ff..
+.0bb999990b0f77f.
+.0b90909990f777f.
+.0b9090990f777f..
+.0b9999900f77f...
+..0b99a90fff.....
+...00000aaf77f...
+..090aaaaa0f77f..
+.0c0090aaa0.ff...
+.0cc00aaaaa0.....
+..00.0aaaaa0.....
+......090900.....
+......0.0........
+""", S_ROMI0);
+sprite(r"""
+....000000.......
+...0bbccbb0......
+..0bbcbbbbb0.....
+..0bbb999bb0.....
+.0bb999990b0.....
+.0b9090999fff....
+.0b9090990f777f..
+.0b9999900f7777f.
+..0b99a90fff77f..
+...00000aaff.....
+..090aaaaa0ff....
+.0c0090aaa0f7f...
+.0cc00aaaaa0f....
+..00.0aaaaa0.....
+......090900.....
+......0.0........
+""", S_ROMI1);
+sprite(r"""
+...eeeeeeee...
+.ee........ee.
+e...7e..e7...e
+.ee........ee.
+...eeeeeeee...
+""", S_RING);
+sprite(r"""
+.000...000..
+0998009980..
+0988009880..
+.09800980...
+.099009900..
+.09999999900
+099990099970
+099990099777
+099999997770
+09999999770.
+0aaaaaaa00..
+.0000000....
+""", S_HEAD_FLINT);
+sprite(r"""
+.....00.....
+....0660....
+..00000000..
+.0cbbbbbbb0.
+000000000000
+0cc00cc00cb0
+0c0770770bb0
+0b0700700bb0
+0bb00b00bba0
+0abb0000baa0
+.0aabbbbaa0.
+..00000000..
+""", S_HEAD_KETTLE);
+sprite(r"""
+.....0......
+....0a0.....
+....0ba0....
+...0bcba0...
+...0b7ca0...
+..00777000..
+..0777777c0.
+..07cccccc0.
+..0c0cc0cc0.
+..0c0cc0cb0.
+..0ccccccb0.
+..0cc000cb0.
+""", S_HEAD_WICK);
+sprite(r"""
+...0000.....
+..077770....
+..00077700..
+.0007777770.
+.07777777770
+077700770070
+077700770070
+07777777777e
+077770000770
+0e7770a07770
+.0ee777777e0
+..000000000.
+""", S_HEAD_NIX);
+sprite(r"""
+0c0..00..0c0
+0cc00cc00cc0
+0cccccaccccc
+0ccccccccc90
+000000000000
+016666661110
+010000000010
+010cc00cc010
+011100001110
+.0bccbcbcb0.
+..0bc0bcb0..
+...00.000...
+""", S_HEAD_GRATE);
+}
+
+fn art_common() { art_common1(); art_common2(); }

@@ -121,6 +121,12 @@
     for (var i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;
     return ('0000000' + h.toString(16)).slice(-8);
   }
+  // the id of the example (web/console/examples/index.json) that a guide's `console/examples/...` names, or '' for any other text
+  function exampleIdOf(text) {
+    var x = /^console\/examples\/(shaders\/)?(?:lagoon\/)?([a-z0-9_]+)(\.ember)?$/.exec(String(text || ''));
+    if (!x || (!x[3] && !(x[2] === 'voxel' && !x[1]))) return '';
+    return (x[1] ? 'shader_' : '') + x[2];
+  }
   function offersInsert(m, lex, text) { return insertable(m, lex, text) && NOT_IN_A_CART.indexOf(exampleKey(text)) < 0; }
   // the call a native inserts: its name and parameter names, no types, no semicolon
   function nativeTemplate(n) {
@@ -970,7 +976,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, planProbe: planProbe, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, exampleIdOf: exampleIdOf, planInsert: planInsert, planProbe: planProbe, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet,
     maskCode: maskCode, scanCode: scanCode, misplacement: misplacement, braceKinds: braceKinds, warmScan: warmScan
@@ -1011,6 +1017,7 @@
     function inlineCode(code, text) {
       var spans = inlineSpans(m, lex, text);
       code.className = 'dx-ic';
+      if (o.openExample && exampleIdOf(text)) code.setAttribute('data-example', exampleIdOf(text));
       if (spans) spansInto(code, spans); else code.textContent = text;
       if (/^#[0-9a-fA-F]{6}$/.test(text)) { var chip = el('i', 'dx-chip'); chip.style.background = text; code.insertBefore(chip, code.firstChild); }
     }
@@ -1036,10 +1043,21 @@
     // ---- guide blocks
     function renderBlocks(blocks, parent, path, baseLevel) {
       var p = pageBy[path];
-      parent.appendChild(md.render(blocks, doc, highlight, {
+      var rendered = md.render(blocks, doc, highlight, {
         baseLevel: baseLevel, toc: false, page: path, paths: pagePaths, applies: p && p.applies, callouts: true, inlineCode: inlineCode,
         copy: o.copy, openPage: function (q, id) { open({ tab: 'guide', page: q, id: id }); }, scrollTo: scrollToId, codeActions: codeActions
-      }));
+      });
+      // an example the guide names (console/examples/...) gets a button that opens a copy of it as a game of the reader's own
+      Array.prototype.forEach.call(rendered.querySelectorAll('code[data-example]'), function (c) {
+        var id = c.getAttribute('data-example');
+        var b = btn('dx-act dx-openex', 'OPEN AS A GAME', null, function (e) {
+          var t = e.currentTarget; t.disabled = true;
+          Promise.resolve(o.openExample(id)).then(function (r) { t.disabled = false; if (r && r.ok) showToast({ ok: true, message: r.message }); }, function () { t.disabled = false; });   // the message is shown where the reader is looking
+        });
+        b.setAttribute('aria-label', 'Open a copy of the example ' + id.replace(/^shader_/, '') + ' as a game of your own');
+        c.parentNode.insertBefore(b, c.nextSibling);
+      });
+      parent.appendChild(rendered);
     }
     function codeActions(box, info) {
       var row = el('div', 'dx-codeacts'), copyBtn = box.querySelector('.doc-copy');

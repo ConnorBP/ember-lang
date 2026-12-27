@@ -267,25 +267,27 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
     trap 'rm -rf "$CMP_DIR"; cleanup' EXIT
-    for spec_pair in \
-        "cairnlight|10:2,11:0,16:16,17:0" \
-        "glasskey_hall|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0" \
-        "homefire|10:8,11:0,14:8,15:0,20:16,21:0" \
-        "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,32:16,33:0" \
-        "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,36:16,37:0" \
-        "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,40:16,41:0" \
-        "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,38:2,39:0,44:16,45:0" \
-        "cinder_run|10:2,11:0,14:2,15:0,20:16,21:0" \
-        "lantern_wall|10:8,11:0,14:8,15:0,18:8,19:0,24:16,25:0" \
-        "ember_pinball|10:8,11:0,16:16,17:0" \
-        "romis_castle|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0" \
-        "romis_castle_hub|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0,100:16,101:0,140:64,141:0,200:0,230:2,330:0|400" \
-        "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0" \
-        "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0"; do
-        cart="${spec_pair%%|*}"
-        inp="${spec_pair#*|}"
-        ticks=55
-        case "$inp" in *"|"*) ticks="${inp#*|}"; inp="${inp%%|*}" ;; esac
+    # way_to GAME: the buttons that lead to a game in the launcher's grid (four a row, the games by name). Worked out from the files, because a new game
+    # moves the others: rows written down by hand started other games than they named (2026-12-26).
+    way_to() {
+        local g i=0 k t=10; WAY=""
+        for g in $(cd "$REPO_ROOT/console/carts" && printf '%s\n' *.ember | sed 's/\.ember$//' | grep -v '^launcher$' | LC_ALL=C sort); do
+            if [ "$g" = "$1" ]; then
+                for ((k = 0; k < i / 4; k++)); do WAY+="$t:8,$((t + 1)):0,"; t=$((t + 4)); done
+                for ((k = 0; k < i % 4; k++)); do WAY+="$t:2,$((t + 1)):0,"; t=$((t + 4)); done
+                WAY+="$((t + 2)):16,$((t + 3)):0"
+                return 0
+            fi
+            i=$((i + 1))
+        done
+        echo "error: no game $1 in console/carts" >&2; exit 1
+    }
+    # GAME, or LABEL=GAME+more buttons|ticks
+    for spec in cairnlight glasskey_hall homefire sunward tidewatch updraft warmlings cinder_run lantern_wall ember_pinball ember_brawl romis_castle \
+        "romis_castle_hub=romis_castle+100:16,101:0,140:64,141:0,200:0,230:2,330:0|400" spire_flight steamworks; do
+        cart="${spec%%=*}"; game="${spec#*=}"; game="${game%%+*}"; ticks=70; more=""
+        case "$spec" in *"+"*) more="${spec#*+}"; ticks="${more#*|}"; more=",${more%%|*}" ;; esac
+        way_to "$game"; inp="$WAY$more"
         # Each run gets its own copy of the bundles: the native binary writes <cart>.epsav next to
         # the carts whatever --saves-dir says, so a shared dir would hand the host run's save to the ARM run.
         mkdir -p "$CMP_DIR/host_carts_$cart" "$CMP_DIR/arm_carts_$cart"
@@ -296,6 +298,7 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
         # shellcheck disable=SC2086
         ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$CMP_DIR/arm_carts_$cart" \
             --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
+        grep -q "^BOOT $game " <<< "$HOST_OUT" || { echo "$HOST_OUT" >&2; echo "error: the buttons did not start $game" >&2; exit 1; }
         HOST_FNV="$(echo "$HOST_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         ARM_FNV="$(echo "$ARM_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         if [ -z "$HOST_FNV" ] || [ "$HOST_FNV" != "$ARM_FNV" ]; then

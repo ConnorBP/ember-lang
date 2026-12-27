@@ -1112,6 +1112,11 @@ struct MemHost {
         const uint8_t* d = vox::reg_req_data();
         mem[key] = std::vector<uint8_t>(d, d + out[4]);
         vox::reg_written(out[0], out[1], out[2], out[3], 1);
+      } else if (kind == vox::kRegList) {
+        std::vector<int64_t> ws;
+        for (const auto& e : mem) if (ws.empty() || ws.back() != std::get<0>(e.first)) ws.push_back(std::get<0>(e.first));
+        for (size_t i = 0; i < ws.size(); ++i) for (int b = 0; b < 8; ++b) vox::reg_buffer()[i * 8 + size_t(b)] = uint8_t(uint64_t(ws[i]) >> (8 * b));
+        vox::reg_listed(1, int(ws.size()));
       } else {
         for (auto it = mem.begin(); it != mem.end();) { if (std::get<0>(it->first) == out[0]) it = mem.erase(it); else ++it; }
         vox::reg_erased(out[0], 1);
@@ -1768,11 +1773,528 @@ void things_fixture_test(const std::string& repo, bool write) {
   control("the fixture: one changed byte of the region file gives other things (or the file is refused)", hash4 != hash || cnt4 != cnt);
 }
 
+
+// ------------------------------------------------------------------ @wake: the things of a piece that comes back are asked for once, after the piece is ready
+// The core's part: pieces made in small stages, the host takes the wakes after each stage (as the runtime does after land_step).
+struct WakeRun { std::map<int64_t, int> times; int64_t n = 0, notwhole = 0, slept_bad = 0, noblock = 0; };
+WakeRun wake_core_run(bool knob_twice, bool knob_early) {
+  WakeRun r;
+  TW w;
+  w.start();
+  fill_farm();
+  bool bad = false;
+  int64_t u = 0;
+  vox::set(1, 29, 1, 5, &u, &bad);   // a block in the piece of the first crops (the one under the first crop)
+  const int64_t c0 = vox::things_clock();
+  w.flush();
+  w.go(100000000, -50000000);
+  w.ticks(300);
+  vox::wake_set_active(true);
+  if (knob_twice) vox::reg_test_knob(8, 1);
+  if (knob_early) vox::reg_test_knob(9, 1);
+  cam_at(0, 30, 0);
+  for (int i = 0; i < 4000 && r.n < 520; ++i) {
+    vox::reg_tick(); w.h.poll();
+    int made = 0;
+    vox::land_step(4000, &land_rule, &w.L, &made);
+    int64_t id, kind, slept;
+    while (vox::wake_take(&id, &kind, &slept)) {
+      ++r.n;
+      ++r.times[id];
+      const int64_t x = t_get(id, 1), z = t_get(id, 3);
+      const int slot = int((((x >> 4) & 15) << 4) | ((z >> 4) & 15));
+      if (!vox::win_slot_whole(slot)) ++r.notwhole;
+      if (slept != vox::things_clock() - c0) ++r.slept_bad;
+      if (kind == 1 && x == 0 && z == 0 && vox::get(1, 29, 1) != 5) ++r.noblock;   // (the stored block of that piece is in before its things wake)
+    }
+  }
+  vox::reg_test_knob(8, 0);
+  vox::reg_test_knob(9, 0);
+  vox::wake_set_active(false);
+  return r;
+}
+// A thing whose piece is here but not ready (its light is still being made, over several ticks) is hidden: thing_near does not list it, and a put at its place does not
+// replace it. The pieces are made in small stages, and after every stage the test does what a cart could do in a tick of its own.
+struct HiddenRun { int64_t window = 0, seen_early = 0, puts_taken = 0, value = -1, woken = 0; };
+HiddenRun wake_hidden_run() {
+  HiddenRun r;
+  TW w;
+  w.start();
+  fill_farm();   // the crop at (0, 30, 0) holds 7
+  w.flush();
+  w.go(100000000, -50000000);
+  w.ticks(300);
+  vox::wake_set_active(true);
+  cam_at(0, 30, 0);
+  bool woke0 = false;
+  for (int i = 0; i < 4000 && r.woken < 510; ++i) {
+    vox::reg_tick(); w.h.poll();
+    int made = 0;
+    vox::land_step(4000, &land_rule, &w.L, &made);
+    // the cart's tick, before the things of this stage are woken
+    if (!woke0 && vox::win_resident_slot(0)) {
+      ++r.window;
+      int64_t u = 0;
+      if (vox::thing_near(0, 0, 0, 1, &u) > 0) ++r.seen_early;
+      else if (t_put(1, 0, 30, 0, 999999, 0, 0, 0) > 0) ++r.puts_taken;
+    }
+    int64_t id, kind, slept;
+    while (vox::wake_take(&id, &kind, &slept)) {
+      ++r.woken;
+      if (kind == 1 && t_get(id, 1) == 0 && t_get(id, 3) == 0) { woke0 = true; r.value = t_get(id, 4); }
+      vox::wake_done(id);
+    }
+  }
+  vox::wake_set_active(false);
+  return r;
+}
+void wake_tests() {
+  // ---- the core: each thing once, when its piece is whole, with the ticks it slept
+  {
+    const WakeRun r = wake_core_run(false, false);
+    ok(r.n == 510 && int64_t(r.times.size()) == 510, "@wake: 510 things (500 crops, nine stacks, a cow) are asked for, each id once (" + std::to_string(r.n) + " asked, " + std::to_string(r.times.size()) + " ids)");
+    ok(r.notwhole == 0, "@wake: a thing is asked for only when its piece is ready (blocks and light made): " + std::to_string(r.notwhole) + " asked too early");
+    ok(r.slept_bad == 0, "@wake: the ticks slept are exactly the ticks of the clock since the thing last ran (" + std::to_string(r.slept_bad) + " differ)");
+    const HiddenRun hd = wake_hidden_run();
+    ok(hd.window >= 2, "@wake: the piece of the first crop is here for some stages before its things are woken (" + std::to_string(hd.window) + " stages; the two checks below need them)");
+    ok(hd.seen_early == 0, "@wake: thing_near does not list a thing whose woke has not run (" + std::to_string(hd.seen_early) + " stages listed it)");
+    ok(hd.puts_taken == 0 && hd.value == 7 && hd.woken == 510, "@wake: a put at the place of a thing that has not been woken answers 0, and the thing wakes with what it held (" + std::to_string(hd.puts_taken) + " puts taken, it holds " + std::to_string(hd.value) + ")");
+    const WakeRun twice = wake_core_run(true, false);
+    int64_t more = 0;
+    for (const auto& e : twice.times) more += e.second > 1;
+    control("@wake: a core that asks for each thing twice", more > 0);
+    const WakeRun early = wake_core_run(false, true);
+    control("@wake: a core that asks for the things when they are made, before their piece is ready", early.notwhole > 0);
+  }
+  // ---- the cart: 500 crops, the camera leaves and comes back; woke runs once for each, at most 256 a tick, before the first tick that sees the thing, and vox_ready waits for the last
+  std::string cart = std::string(kCartCommon) + R"EMB(
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+global stage: i64 = 0;
+global n: i64 = 0;
+global c: i64 = 0;
+global bx: i64 = 0;
+global bz: i64 = 0;
+global f_first: i64 = 0;
+global f_last: i64 = 0;
+global lo: i64 = 99999999;
+global hi: i64 = 0;
+global lastw: i64 = 0;
+global maxw: i64 = 0;
+global seen_at_wakes: i64 = 0;
+@wake
+fn woke(id: i64, kind: i64, slept: i64) {
+    save(0, load(0) + 1);
+    let f: i64 = frame() - slept + 1;
+    if (f < lo) { lo = f; }
+    if (f > hi) { hi = f; }
+    let x: i64 = thing_get(id, 1);
+    let y: i64 = thing_get(id, 2);
+    let z: i64 = thing_get(id, 3);
+    if (load(12) == 0) { save(12, vox_get(x, y - 1, z) + 1000); save(13, vox_get(x, y - 6, z)); save(14, vox_get(x, y, z)); }
+    if (kind != 1 || vox_get(x, y - 1, z) != 2) { save(3, load(3) + 1); }
+}
+fn put_some() {
+    for (let mut i: i64 = 0; i < 50; i += 1) {
+        let k: i64 = n;
+        n += 1;
+        let x: i64 = bx + (k % 25) * 3;
+        let z: i64 = bz + (k / 25) * 3;
+        if (thing_put(1, x, hgt(x, z), z, k, 0, 0, 0) > 0) { save(4, load(4) + 1); }
+    }
+}
+fn wake_probe() {
+    let r: i64 = vox_ready();
+    if (stage == 0 && r >= 1 && frame() > 100) { bx = px / 256; bz = pz / 256; stage = 1; f_first = frame(); }
+    else if (stage == 1) {
+        put_some();
+        if (n >= 500) { f_last = frame(); stage = 2; c = 0; }
+    } else if (stage == 2) {
+        c += 1;
+        if (c >= 20) { px = px + 1000000 * 256; stage = 3; c = 0; }
+    } else if (stage == 3) {
+        c += 1;
+        if (c >= 700) { px = px - 1000000 * 256; stage = 4; save(5, frame()); }
+    } else if (stage == 4) {
+        let w: i64 = load(0);
+        if (load(15) == 0) { save(15, r + 1); }
+        if (w - lastw > maxw) { maxw = w - lastw; }
+        lastw = w;
+        if (thing_near(bx, bz, 300, 1) > w) { save(6, load(6) + 1); }
+        if (r >= 90) { save(7, w); save(8, maxw); save(9, lo - f_first - 1); save(10, f_last - hi); stage = 5; save(11, 1); }
+    }
+}
+)EMB";
+  cart.replace(cart.find("fn tick() {\n") + 12, 0, "    wake_probe();\n");
+  { const size_t q = cart.find("global dx: i64 = 40;"); cart.replace(q, 20, "global dx: i64 = 0;"); }
+  for (int be = 1; be >= 0; --be) {
+    const std::string tag = std::string(" (") + (be ? "interpreter" : "default back end") + ")";
+    const bool loaded = load_cart(cart, be);
+    ok(loaded, "the @wake cart loads" + tag);
+    if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); continue; }
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int t = 0; t < 12000 && ec_saves()[11] == 0; ++t) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    if (sv[11] != 1 || sv[7] != 500) { for (int i = 0; i < 16; ++i) std::fprintf(stderr, "save[%d]=%d ", i, sv[i]); std::fprintf(stderr, "\n%s\n", log_text().c_str()); }
+    ok(sv[11] == 1 && sv[7] == 500, "@wake: woke ran once for each of the 500 crops, and vox_ready (90 blocks) was not there before the last" + tag);
+    ok(sv[3] == 0, "@wake: the block under each thing and its kind were there when woke ran" + tag);
+    ok(sv[8] >= 1 && sv[8] <= 256, "@wake: at most 256 wake in a tick (" + std::to_string(sv[8]) + " was the most)" + tag);
+    ok(sv[6] == 0, "@wake: the cart never sees a thing whose woke has not run (" + std::to_string(sv[6]) + " ticks saw more things than woke had run for)" + tag);
+    ok(sv[9] == 0 && sv[10] == 0, "@wake: slept is exact: the first and the last crop slept the ticks since they were put (" + std::to_string(sv[9]) + ", " + std::to_string(sv[10]) + ")" + tag);
+  }
+  vox::wake_set_active(false);
+  // ---- a function that traps: named in the log, the thing stays, the others wake; and a wrong shape is refused at load
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    t.replace(t.find(cnt), cnt.size(), cnt + "\n    if (id % 7 == 0) { let z: i64 = kind - 1; save(1, 1 / z); }");
+    const bool loaded = load_cart(t, 1);
+    ok(loaded, "a @wake function that can trap loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int tk = 0; tk < 12000 && ec_saves()[11] == 0; ++tk) ec_tick(0);
+    const std::string lg = log_text();
+    ok(lg.find("wake: the @wake function 'woke' failed") != std::string::npos, "a trap in @wake is logged with the function's name");
+    ok(ec_saves()[11] == 1 && ec_saves()[0] == 500, "the other things woke all the same (" + std::to_string(ec_saves()[0]) + " calls)");
+    std::string bad = cart;
+    bad.replace(bad.find("fn woke(id: i64, kind: i64, slept: i64)"), 39, "fn woke(id: i64, kind: i64)");
+    ok(!load_cart(bad, 1) && std::string(ec_diag_ptr(), size_t(ec_diag_len())).find("@wake function 'woke' takes the thing as (id: i64, kind: i64, slept: i64)") != std::string::npos, "a @wake function of another shape is refused with the shape it needs");
+    std::string two = cart + "\n@wake\nfn woke2(id: i64, kind: i64, slept: i64) { }\n";
+    ok(!load_cart(two, 1), "two @wake functions are refused");
+  }
+  // ---- the calls of one tick share a budget: a function that runs to its limit for every thing does not get 256 such calls in a tick (51 million units beside a tick of 2 million)
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    t.replace(t.find(cnt), cnt.size(), cnt + "\n    let mut spin: i64 = 0;\n    while (true) { spin += 1; }");
+    const bool loaded = load_cart(t, 0);
+    ok(loaded, "a @wake function that never returns loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    int ticks = 0;
+    for (; ticks < 12000 && ec_saves()[11] == 0; ++ticks) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    ok(sv[11] == 1 && sv[0] == 500, "@wake at its limit: every thing is still asked for once (" + std::to_string(sv[0]) + " calls)");
+    ok(sv[8] >= 1 && sv[8] <= 2, "@wake at its limit: the calls of a tick share a budget, so two of 200,000 units run in a tick and not 256 (" + std::to_string(sv[8]) + " was the most)");
+  }
+  // ---- 256 a tick: the first 150 calls run to their limit (two a tick) while the other pieces come in and their things queue up behind them; then the calls are cheap
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    const size_t w0 = t.find("@wake\nfn woke("), w1 = t.find("fn put_some()");
+    t.replace(w0, w1 - w0, "@wake\nfn woke(id: i64, kind: i64, slept: i64) {\n" + cnt + "\n    let mut spin: i64 = 0;\n    while (load(0) <= 150) { spin += 1; }\n}\n");
+    const bool loaded = load_cart(t, 0);
+    ok(loaded, "a @wake function that is slow for the first 150 things loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int tk = 0; tk < 12000 && ec_saves()[11] == 0; ++tk) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    ok(sv[11] == 1 && sv[0] == 500, "@wake with a queue: every thing is asked for once (" + std::to_string(sv[0]) + " calls)");
+    ok(sv[8] > 200 && sv[8] <= 256, "@wake with a queue of more than 256 things: 256 are asked for in a tick, the rest in the next (" + std::to_string(sv[8]) + " was the most)");
+  }
+  // ---- a thing that has not been woken is not replaced: a game that makes its crate when it sees none ("thing_near says 0, so thing_put") asks while the piece is being made,
+  // when its stored crate is there and hidden; the put must not wipe what the crate holds
+  {
+    std::string c2 = std::string(kCartCommon) + R"EMB(
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+global stage: i64 = 0;
+global c: i64 = 0;
+global bx: i64 = 0;
+global bz: i64 = 0;
+@wake
+fn woke(id: i64, kind: i64, slept: i64) { save(0, load(0) + 1); }
+fn crate_x(k: i64) -> i64 { return bx - 40 + (k % 5) * 16 + 5; }
+fn crate_z(k: i64) -> i64 { return bz - 40 + (k / 5) * 16 + 5; }
+fn crates(first: bool) {
+    let mut found: i64 = 0;
+    let mut wrong: i64 = 0;
+    for (let mut k: i64 = 0; k < 25; k += 1) {
+        let x: i64 = crate_x(k);
+        let z: i64 = crate_z(k);
+        if (thing_near(x, z, 0, 2) == 0) {
+            if (thing_put(2, x, 40, z, first ? 1000 + k : 0, 0, 0, 0) > 0 && !first) { save(2, load(2) + 1); }
+        } else {
+            found += 1;
+            if (thing_get(thing_nth(0), 4) != 1000 + k) { wrong += 1; }
+            if (!first && thing_get(thing_nth(0), 8) > c + 2) { save(5, load(5) + 1); }   // (c: the ticks since the camera came back)
+        }
+    }
+    save(3, found);
+    save(4, wrong);
+}
+fn clobber_probe() {
+    let r: i64 = vox_ready();
+    if (stage == 0 && r >= 90 && frame() > 100) { bx = px / 256; bz = pz / 256; crates(true); stage = 1; c = 0; }
+    else if (stage == 1) { c += 1; if (c >= 20) { px = px + 1000000 * 256; stage = 2; c = 0; } }
+    else if (stage == 2) { c += 1; if (c >= 400) { px = px - 1000000 * 256; stage = 3; c = 0; } }
+    else if (stage == 3) {
+        crates(false);
+        c += 1;
+        if (r >= 90 && c > 30) { stage = 4; save(11, 1); }
+    }
+}
+)EMB";
+    c2.replace(c2.find("fn tick() {\n") + 12, 0, "    clobber_probe();\n");
+    { const size_t q = c2.find("global dx: i64 = 40;"); c2.replace(q, 20, "global dx: i64 = 0;"); }
+    for (int be = 1; be >= 0; --be) {
+      const std::string tag = std::string(" (") + (be ? "interpreter" : "default back end") + ")";
+      const bool loaded = load_cart(c2, be);
+      ok(loaded, "the cart that makes its crates once loads" + tag);
+      if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); continue; }
+      for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+      for (int t = 0; t < 12000 && ec_saves()[11] == 0; ++t) ec_tick(0);
+      const int32_t* sv = ec_saves();
+      ok(sv[11] == 1 && sv[0] == 25 && sv[3] == 25, "@wake: the 25 crates come back and are woken once each (" + std::to_string(sv[3]) + " found, " + std::to_string(sv[0]) + " woken)" + tag);
+      ok(sv[2] == 0 && sv[4] == 0, "@wake: a put at the place of a crate that has not been woken answers 0 and the crate keeps what it holds (" + std::to_string(sv[2]) + " puts taken, " + std::to_string(sv[4]) + " crates wiped)" + tag);
+      ok(sv[5] == 0, "@wake: when woke has returned the thing has run: field 8 counts from there, not from the 400 ticks it slept (" + std::to_string(sv[5]) + " looks at a crate that still counted them)" + tag);
+    }
+    vox::wake_set_active(false);
+  }
+}
+
+
+// ------------------------------------------------------------------ console/examples/farm.ember: sow, walk 150 blocks away, come back, harvest; the program killed at any moment
+// The farm lies at (100,000,000, -50,000,000). The player starts at (OX + 7, OZ - 3) looking along +z and walks 70 units (0.27 block) a tick, so a scripted walk is exact.
+const int64_t kOX = 100000000, kOZ = -50000000;
+// the view of the screen below the two lines of text (rows 24 to 129, the part that is the world) as a number, and a picture of the whole screen as a PPM when FARM_SHOT names a
+// folder (to look at what the example draws). The text has the store's state in it ("SAVING" or "SAVED"), which depends on the host's speed, so it is not part of the number.
+uint64_t farm_shot(const char* name) {
+  const uint8_t* fb = ec_framebuffer();
+  const uint8_t* pal = ec_palette_rgba();
+  uint64_t h = 1469598103934665603ull;
+  for (int i = 24 * 160; i < 130 * 160; ++i) { h ^= fb[i]; h *= 1099511628211ull; }
+  if (const char* dir = std::getenv("FARM_SHOT")) {
+    if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
+      std::fprintf(f, "P6\n160 144\n255\n");
+      for (int i = 0; i < 160 * 144; ++i) std::fwrite(pal + 4 * (fb[i] & 15), 1, 3, f);
+      std::fclose(f);
+    }
+  }
+  return h;
+}
+struct FarmRun {
+  MemHost h;
+  bool loaded = false;
+  std::vector<MemHost>* snaps = nullptr;   // a copy of what the host holds every `every` ticks, over the whole walk (the program may be killed at any of them)
+  int every = 10, count = 0;
+  void tick(int buttons = 0, int n = 1) {
+    for (int i = 0; i < n; ++i) {
+      ec_tick(buttons); h.poll();
+      if (snaps && ++count % every == 0 && snaps->size() < 200) snaps->push_back(h);
+    }
+  }
+  void press(int bit) { tick(1 << bit); tick(0); }   // a button is pressed and let go (the next tick's btnp)
+  bool start(const std::string& src, int be, const MemHost* from, int level = 0) {
+    vox::reg_test_knob(0, 0);
+    vox::reg_test_knob(3, 15);   // a save every 15 ticks, so that the host holds a new state soon after each change
+    ec_set_codegen_level(level);
+    loaded = load_cart(src, be);
+    if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
+    ec_reg_attach(1);
+    if (from) h = *from;
+    return true;
+  }
+  // ready: the view is made 40 blocks round, and three ticks later the crate and the cow stand (the web test does the same, so the ticks are the same)
+  bool ready(int max = 3000) { for (int t = 0; t < max; ++t) { tick(); if (ec_vox_info(9) >= 40) { tick(0, 3); return vox::things_awake() >= 2; } } return false; }
+  void flush() { for (int i = 0; i < 8; ++i) { ec_reg_flush(); h.poll(); h.poll(); if (!ec_reg_busy()) break; } }
+};
+int64_t farm_block(int64_t dx, int64_t dz) { return vox::get(kOX + dx, 20, kOZ + dz); }
+std::vector<int64_t> farm_plants() { std::vector<int64_t> v; for (int64_t z = 4; z <= 10; z += 2) v.push_back(farm_block(8, z)); return v; }
+struct FarmCounts { int64_t crops = 0, crates = 0, cows = 0, wrong_look = 0; };
+FarmCounts farm_things() {   // what stands round the farm (awake): and whether every plant's block is the look of its age
+  FarmCounts c;
+  int64_t u = 0;
+  const int64_t n = vox::thing_near(kOX + 12, kOZ + 6, 40, 0, &u);
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t id = vox::thing_nth(i, &u), kind = t_get(id, 0);
+    if (kind == 1) {
+      ++c.crops;
+      const int64_t age = t_get(id, 4) + t_get(id, 8);
+      // the game looks at its plants every 15 ticks: a block may be one stage behind for up to 15 ticks
+      const int64_t want = age >= 900 ? 7 : (age >= 300 ? 6 : 5), late = age - 15 >= 900 ? 7 : (age - 15 >= 300 ? 6 : 5);
+      const int64_t have = vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3));
+      if (have != want && have != late) ++c.wrong_look;
+    } else if (kind == 2) ++c.crates;
+    else if (kind == 3) { ++c.cows; if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != 10) ++c.wrong_look; }
+  }
+  return c;
+}
+struct FarmOut {
+  bool ok = false;
+  std::vector<int64_t> before, home, after;
+  uint64_t pic[3] = {0, 0, 0};
+  int64_t awake_home = -1, awake_far = -1, first_sight_bad = 0, crate_grain = -1, crops_left = -1, ripe_ticks = 0;
+  MemHost kept;
+  bool operator==(const FarmOut& o) const { return pic[0] == o.pic[0] && pic[1] == o.pic[1] && pic[2] == o.pic[2] && before == o.before && home == o.home && after == o.after && awake_home == o.awake_home && awake_far == o.awake_far && crate_grain == o.crate_grain && crops_left == o.crops_left && first_sight_bad == o.first_sight_bad; }
+};
+FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost>* snaps = nullptr) {
+  FarmOut o;
+  FarmRun r;
+  if (!r.start(src, be, nullptr, level)) return o;
+  r.snaps = snaps;
+  if (!r.ready()) return o;
+  farm_shot(level == 0 && be == 1 ? "1_start" : "x");
+  r.tick(1 << 0, 26);                                              // forward to the first plot (z = OZ + 4)
+  r.press(4);
+  for (int k = 0; k < 3; ++k) { r.tick(1 << 0, 8); r.press(4); }   // the plots at OZ + 6, 8, 10
+  r.tick(0, 5);
+  r.tick(0, 4);
+  o.pic[0] = farm_shot(level == 0 && be == 1 ? "2_sown" : "x");
+  o.before = farm_plants();
+  o.awake_home = vox::things_awake();
+  r.tick(1 << 0, 560 - 8);                                         // 150 blocks away along +z: the farm leaves the window
+  o.awake_far = vox::things_awake();
+  r.tick(0, 1200);
+  // the same way back; from the first tick a plant is in sight its block must be the ripe one
+  const int back = 26 + 3 * 8 + (560 - 8);   // the ticks walked forward: the same number back is home
+  for (int t = 0; t < back + 60; ++t) {
+    r.tick(t < back ? (1 << 1) : 0);
+    if (t < back + 20) {
+      int64_t u = 0;
+      const int64_t n = vox::thing_near(kOX + 8, kOZ + 7, 8, 1, &u);
+      for (int64_t i = 0; i < n; ++i) { const int64_t id = vox::thing_nth(i, &u); if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != 7) ++o.first_sight_bad; }
+    }
+  }
+  o.pic[1] = farm_shot(level == 0 && be == 1 ? "3_home" : "x");
+  o.home = farm_plants();
+  // harvest: the two plots near, then the two others, then the crate
+  r.tick(1 << 0, 26);
+  for (int k = 0; k < 2; ++k) r.press(4);
+  r.tick(1 << 0, 16);
+  for (int k = 0; k < 2; ++k) r.press(4);
+  r.tick(1 << 1, 18);
+  r.press(5);
+  o.pic[2] = farm_shot(level == 0 && be == 1 ? "4_crate" : "x");
+  o.after = farm_plants();
+  int64_t u = 0;
+  o.crops_left = vox::thing_near(kOX + 12, kOZ + 6, 40, 1, &u);
+  if (vox::thing_near(kOX + 9, kOZ, 0, 2, &u) == 1) o.crate_grain = t_get(vox::thing_nth(0, &u), 4);
+  r.flush();
+  o.kept = r.h;
+  o.ok = true;
+  return o;
+}
+void farm_example_test(const std::string& repo, bool write_fixture) {
+  std::string src;
+  if (FILE* f = std::fopen((repo + "/console/examples/farm.ember").c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) src.push_back(char(c)); std::fclose(f); }
+  ok(!src.empty(), "farm: the example is read");
+  if (src.empty()) return;
+  if (std::getenv("FARM_SHOT")) {   // pictures only: sow four plots, turn round and look at the field, wait until it is ripe
+    FarmRun r;
+    if (r.start(src, 1, nullptr, 0) && r.ready()) {
+      r.tick(1 << 0, 26);
+      r.press(4);
+      for (int k = 0; k < 3; ++k) { r.tick(1 << 0, 8); r.press(4); }
+      r.tick(1 << 3, 86);
+      r.tick(0, 10);
+      farm_shot("5_plants");
+      r.tick(0, 400);
+      farm_shot("6_young");
+      r.tick(0, 700);
+      farm_shot("7_ripe");
+      r.tick(1 << 0, 40);
+      r.tick(0, 10);
+      farm_shot("8_cow");
+    }
+    FarmRun q;
+    if (q.start(src, 1, nullptr, 0) && q.ready()) {
+      q.tick(1 << 0, 38);
+      q.tick(1 << 3, 43);
+      q.tick(1 << 0, 40);
+      q.tick(0, 90);
+      farm_shot("9_pen");
+    }
+  }
+  std::vector<MemHost> snaps;
+  const FarmOut a = farm_play(src, 1, 0, &snaps);
+  ok(a.ok, "farm: the example loads on the interpreter and plays");
+  if (!a.ok) return;
+  const std::vector<int64_t> seeds(4, 5), ripe(4, 7), empty(4, 0);
+  ok(a.before == seeds && a.awake_home == 6, "farm: four plots are sown (a seedling each); the crate, the cow and the four plants are six things (" + std::to_string(a.awake_home) + ")");
+  ok(a.awake_far == 0, "farm: 150 blocks away nothing of the farm is awake (" + std::to_string(a.awake_far) + ")");
+  ok(a.home == ripe, "farm: coming back, every plant is ripe (the ticks it slept were counted)");
+  ok(a.first_sight_bad == 0, "farm: from the first tick a plant can be seen its block is the ripe one (" + std::to_string(a.first_sight_bad) + " looks at an unwoken plant)");
+  ok(a.after == empty && a.crops_left == 0 && a.crate_grain == 4, "farm: harvested, the field is bare and the crate holds the four grains (" + std::to_string(a.crate_grain) + ")");
+  // the three pictures (the world part of the screen) are pinned in a file; the web module plays the same walk and must draw the same (region_store_test.cjs)
+  {
+    const std::string fx = repo + "/console/tests/fixtures/farm_example.txt";
+    char line[256];
+    std::snprintf(line, sizeof line, "sown %llu\nhome %llu\ncrate %llu\n", (unsigned long long)a.pic[0], (unsigned long long)a.pic[1], (unsigned long long)a.pic[2]);
+    if (write_fixture) { if (FILE* f = std::fopen(fx.c_str(), "wb")) { std::fputs(line, f); std::fclose(f); } }
+    std::string pinned;
+    if (FILE* f = std::fopen(fx.c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) pinned.push_back(char(c)); std::fclose(f); }
+    ok(pinned == line, "farm: the three pictures of the walk are the pinned ones (console/tests/fixtures/farm_example.txt) so the web can be compared with them");
+  }
+  // the same on the JIT, at every level
+  for (int level = 0; level <= 2; ++level) {
+    const FarmOut j = farm_play(src, 0, level);
+    ok(j.ok && j == a, "farm: the same game on the JIT level " + std::to_string(level) + " as on the interpreter");
+  }
+  ec_set_codegen_level(0);
+  // a hot swap keeps the things as they were, asleep or awake: one swap while the plant is awake, one while it sleeps (the new text has another line for the walk)
+  {
+    FarmRun r;
+    std::string v2 = src, v3 = src;
+    v2.replace(v2.find("WALK FAR, THEN COME BACK"), 24, "GO FOR A LONG WALK AWAY!");
+    v3.replace(v3.find("WALK FAR, THEN COME BACK"), 24, "GO FOR A WALK, COME BACK");
+    auto swap = [&](const std::string& t) { char* sb = ec_src_buffer(int(t.size())); std::memcpy(sb, t.data(), t.size()); return ec_load(int(t.size()), 0) >= 0; };
+    bool good = r.start(src, 1, nullptr, 0) && r.ready();
+    if (good) {
+      r.tick(1 << 0, 26);
+      r.press(4);
+      r.tick(0, 4);
+      const int64_t before = vox::things_awake();
+      good = swap(v2);
+      r.tick(0, 3);
+      ok(good && vox::things_awake() == before && farm_block(8, 4) == 5, "farm: a hot swap while the plant is awake keeps it (things " + std::to_string(vox::things_awake()) + " of " + std::to_string(before) + ")");
+      r.tick(1 << 0, 552 + 0);
+      const int64_t far_awake = vox::things_awake();
+      good = swap(v3);
+      r.tick(0, 1100);
+      ok(good && far_awake == 0, "farm: a hot swap while the things sleep");
+      r.tick(1 << 1, 26 + 552 + 0);
+      r.tick(0, 60);
+      ok(vox::things_awake() == before && farm_block(8, 4) == 7, "farm: and after both swaps the plant wakes ripe, with every thing there (things " + std::to_string(vox::things_awake()) + " of " + std::to_string(before) + ", block " + std::to_string(farm_block(8, 4)) + ")");
+    } else ok(false, "farm: the hot swap run starts");
+  }
+  // the control: without @wake the plants stand unwoken for a while (the block is the old one)
+  {
+    std::string nowake = src;
+    const size_t at = nowake.find("@wake\n");
+    nowake.replace(at, 6, "");
+    const FarmOut n = farm_play(nowake, 1, 0);
+    control("farm: a cart without @wake shows plants that are not ripe yet", n.ok && n.first_sight_bad > 0);
+  }
+  // the program killed at 200 moments of the walk: what the host held starts a farm again, never a broken one (a plant whose block does not fit its age, a second crate or cow)
+  int64_t bad = 0, started = 0, with_crops = 0, bare = 0;
+  for (const MemHost& m : snaps) {
+    FarmRun k;
+    if (!k.start(src, 1, &m, 0) || !k.ready(2500)) { ++bad; continue; }
+    k.tick(0, 20);
+    const FarmCounts c = farm_things();
+    ++started;
+    if (c.crates != 1 || c.cows != 1 || c.wrong_look != 0 || c.crops > 4) { ++bad; if (std::getenv("FARM_DEBUG")) std::fprintf(stderr, "broken kill %d: crates %d cows %d wrong %d crops %d\n", int(started), int(c.crates), int(c.cows), int(c.wrong_look), int(c.crops)); }
+    if (c.crops == 4) ++with_crops;
+    if (c.crops == 0) ++bare;
+  }
+  // the kills cover the walk from the first tick to the crate, so they meet different stored states: a field not yet sown, the four plants, a field harvested
+  ok(started == int64_t(snaps.size()) && started >= 150 && bad == 0 && with_crops >= 30 && bare >= 5, "farm: " + std::to_string(started) + " kills of the program over the whole walk: every restart is a whole farm (" + std::to_string(bad) + " broken, " + std::to_string(with_crops) + " with the four plants, " + std::to_string(bare) + " with a bare field)");
+  // the stored farm, after the game is over: a new program starts from it with the field bare and the grain in the crate
+  FarmRun k;
+  if (k.start(src, 1, &a.kept, 0) && k.ready(2500)) {
+    k.tick(0, 20);
+    const FarmCounts c = farm_things();
+    ok(c.crops == 0 && c.crates == 1 && c.cows == 1 && c.wrong_look == 0, "farm: after a restart the crate and the cow stand where they were");
+    int64_t u = 0;
+    ok(vox::thing_near(kOX + 9, kOZ, 0, 2, &u) == 1 && t_get(vox::thing_nth(0, &u), 4) == 4, "farm: and the crate still holds the four grains");
+  } else ok(false, "farm: the stored farm starts again");
+  vox::reg_test_knob(3, 0);
+}
+
 int main(int argc, char** argv) {
-  std::string repo; bool write_things = false, review = false;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
+  std::string repo; bool write_things = false, write_farm = false, review = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--write-farm-fixture")) write_farm = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
   if (review) { things_review_tests(true); if (!repo.empty()) things_farm_test(repo); std::printf("review: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (write_things) { things_fixture_test(repo, true); return g_fails ? 1 : 0; }
+  if (write_farm) { farm_example_test(repo, true); return g_fails ? 1 : 0; }
   path_field_tests();
   places_tests();
   ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
@@ -1789,8 +2311,9 @@ int main(int argc, char** argv) {
   hostile_land_tests();
   cart_tests();
   things_tests();
+  wake_tests();
   things_review_tests(false);
-  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); }
+  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); farm_example_test(repo, false); }
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

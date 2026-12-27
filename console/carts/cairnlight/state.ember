@@ -222,6 +222,7 @@ global g_lp_t: i64 = 0;
 // the satchel screen
 global g_bag: i64 = 0;          // 0 satchel, 1 make, 2 ledger page
 global g_bag_cur: i64 = 0;
+global g_mk_grp: i64 = 0;       // the make page's group (things.ember REC_GRP), kept in settings slot 11
 global g_bag_scroll: i64 = 0;
 global g_bag_lift: i64 = 0 - 1;
 global g_bag_crate: i64 = 0 - 1;

@@ -257,6 +257,7 @@ try {
     check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
     check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
     const fromServer = seen.filter((s) => s.path !== '/app/' && s.path !== LIST && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
+    for (let t = 0; t < 15000 && !seen.some((s) => s.path === LIST); t += 100) await sleep(100);   // the list is asked after the boot: wait for the request itself
     check(seen.some((s) => s.path === LIST), 'the list of games was asked from the server, like the page');
     check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");

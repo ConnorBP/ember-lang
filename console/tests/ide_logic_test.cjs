@@ -243,6 +243,38 @@ section('lexer: 130,000 lines (whole-file flips, mass delete)');
   console.log('   130k-line section: ' + ((now() - T0) / 1000).toFixed(1) + ' s');
 }
 
+section('lexer: the names of the cart colours (code colours)');
+{
+  const CART = 'const TAU: i64 = 5;\nfn load() {\n    palette(r"""\n        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a*3:SLATE\n        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST\n        3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER\n        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE\n    """);\n}\nfn f() { color(FOG); let x: i64 = MOSS + TIDE; // EMBER\n}\n';
+  const slots = Lex.paletteSlots(CART);
+  eq([slots.VOID, slots.SLATE, slots.MOSS, slots.TIDE, slots.NIGHT], [0, 3, 4, 15, 1], 'paletteSlots gives each name its slot from the first 16 tokens');
+  const sixteen = (a) => 'palette("' + a.concat(Array(16 - a.length).fill('000000')).join(' ') + '");';
+  eq(Object.keys(Lex.paletteSlots(sixteen(['123456:ONE', '654321:TWO', '111111:ONE']))), ['ONE', 'TWO'], 'the first slot of a name wins');
+  eq(Object.keys(Lex.paletteSlots('x 123456:ONE 654321:TWO')), [], 'six-digit words outside a palette block are not slots');
+  eq(Object.keys(Lex.paletteSlots(sixteen(['123456:lower', '123456:TOOLONGNAME1', '123456:OK']))), [], 'a text with a name that breaks the console rule is no palette (the console refuses it)');
+  eq(Object.keys(Lex.paletteSlots('')), [], 'no text, no names');
+  check(Lex.setPaletteSlots(null) === false, 'no names and none before: no change');
+  const before = fullLex(CART).html.join('\n');
+  check(Lex.setPaletteSlots(slots) === true && Lex.setPaletteSlots(Lex.paletteSlots(CART)) === false, 'setPaletteSlots reports a change once');
+  const hl = fullLex(CART), html = hl.html.join('\n');
+  check(/<span class="str">[^<]*151b27:<\/span><span class="pn sw-1">NIGHT<\/span>/.test(html) && /<span class="pn sw-6">MIST<\/span>/.test(html), 'a name in the palette text is drawn with its slot');
+  check(/<span class="pn sw-5">FOG<\/span>/.test(html) && /<span class="pn sw-4">MOSS<\/span> \+ <span class="pn sw-15">TIDE<\/span>/.test(html), 'a name used in the code is drawn with its slot');
+  check(/<span class="com">\/\/ EMBER<\/span>/.test(html), 'a name inside a comment stays a comment');
+  check(/<span class="const">TAU<\/span>/.test(html), 'a name the cart did not give a colour is plain');
+  check(Lex.lexBlock('color(FOG);', true).indexOf('pn sw') < 0 && Lex.tokens('color(FOG);', 0, { text: 'x', lineStart: 0 }).tokens.every((t) => t[0].indexOf('pn') < 0), 'the guide code blocks never take the cart colours');
+  check(html !== before, 'the names change the lines');
+  const h2 = Lex.Highlighter(); h2.update(CART);
+  Lex.setPaletteSlots(null); h2.invalidate(); h2.update(CART);
+  check(h2.html.join('\n') === before, 'incremental == full after the names go (invalidate lexes every line again)');
+  Lex.setPaletteSlots(slots); h2.invalidate(); h2.update(CART);
+  check(h2.html.join('\n') === html, 'and after they come back');
+  const edited = CART.replace('color(FOG)', 'color(MIST)');
+  h2.update(edited);
+  check(sameHl(h2, fullLex(edited)), 'an edit with the names set: incremental == full');
+  check(Lex.setPaletteSlots(Lex.paletteSlots(CART.replace('151b27:NIGHT', '151b27:DUSKY'))) === true, 'a renamed colour is a change');
+  Lex.setPaletteSlots(null);     // the other tests lex without names
+}
+
 section('lexer: shiftMarks (E1)');
 {
   const text = 'l0\nl1\nl2\nl3\nl4\nl5';
@@ -612,6 +644,17 @@ section('suggestions, signature help, hover, snippets');
   // snippets: statement start only inside a body, top-level only outside
   check(lbl(comp('fo|')).indexOf('for') >= 0 && comp('fo|').find((x) => x.label === 'for').letter === '>', 'the for snippet at a statement start');
   check(lbl(comp('let n = fo|')).indexOf('for') < 0 || comp('let n = fo|').find((x) => x.label === 'for' && x.letter === '>') === undefined, 'no statement snippets inside an expression');
+  { // the shader words: offered in a cart that has a @shader, not in one that has none, and a function of the cart's own with the same name wins
+    const comp = (src) => { const m = atMarker(src); return Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); };
+    const plain = comp('fn a() {\n    smooth|\n}'), shaded = comp('@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn a() {\n    smooth|\n}');
+    check(!plain.some((x) => x.label === 'smoothstep'), 'no shader word is offered in a cart without a @shader');
+    check(shaded.some((x) => x.label === 'smoothstep' && x.cat === 'native'), 'smoothstep is offered in a cart with a @shader');
+    const own = comp('@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn hash(a: i64) -> i64 { return a; }\nfn a() {\n    has|\n}').filter((x) => x.label === 'hash');
+    check(own.length === 1 && own[0].cat !== 'native', 'a function of the cart named like a shader word is the one offered');
+    const src = '@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn hash(a: i64) -> i64 { return a; }\n';
+    eq(Assist.lookupCallee ? (Assist.lookupCallee(Sym.index(src), 'hash') || {}).kind : 'fn', 'fn', 'help for hash( is the cart function, not the console word');
+    check(!Assist.lookupCallee || (Assist.lookupCallee(Sym.index(src), 'walk') || {}).kind === 'native', 'help for walk( is the console word');
+  }
   { const src = 'fn a() {\n}\nst|'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'struct') && !it.some((x) => x.label === 'while'), 'top-level snippets outside bodies only'); }
   { const src = 'fn a() {\n    wh|\n}'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'while') && !it.some((x) => x.letter === '>' && x.label === 'cart'), 'statement snippets inside bodies only'); }
   { const src = 'fn a() {\n}\n// a note\nst|'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'struct'), 'top-level snippets are offered after a comment line'); }
@@ -1308,6 +1351,24 @@ section('editor tables');
   eq(saveRow[2], 'store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)', 'the save row text (4.E.2)');
   eq(Editor.NATIVES.find((r) => r[0] === 'load')[2], 'read a saved slot', 'the load row is unchanged');
   Editor.NATIVES.concat(Editor.MATH).forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'row shape: ' + r[0]));
+  // The shader guide and the editor's word list cannot drift: every `word(` the guide shows is a row (a native, a math word or a shader word) or is named below with its reason.
+  {
+    const SG = Editor.SHADER_FNS || [];
+    SG.forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'shader row shape: ' + r[0]));
+    const known = new Set(Editor.NATIVES.concat(Editor.MATH, SG).map((r) => r[0]));
+    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word', as: 'a keyword', i64: 'a type', f32: 'a type', x: 'a field of Hit and vec3', y: 'a field of vec3', z: 'a field of Hit and vec3', u: 'a field of Hit', v: 'a field of Hit' };
+    const wordsOf = (text) => [...text.matchAll(/`([a-z_][a-z_0-9]*)\(/g)].map((m) => m[1]).concat([...text.matchAll(/`((?:[a-z][a-z_0-9]* )+[a-z][a-z_0-9]*)`/g)].map((m) => m[1].split(' ')).flat());   // `word(` and the bare lists of section 2 (`sin cos ...`)
+    const missingOf = (text) => [...new Set(wordsOf(text))].filter((n) => !known.has(n) && !(n in guideNotWords));
+    const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '20-gpu-shaders.md'), 'utf8');
+    eq(missingOf(guide), [], 'every word the shader guide shows has a help row');
+    // control: a word that only the guide knows must fail the list test
+    eq(missingOf(guide + '\nUse `zorble_new(x)` here.\n'), ['zorble_new'], 'control: a word added to the guide only is found missing');
+    // the lexer colours every shader word
+    SG.filter((r) => r[0][0] !== '@').forEach((r) => check(Lex.NATIVE_NAMES.indexOf(r[0]) >= 0 || Lex.SHADER_NAMES.indexOf(r[0]) >= 0, 'the lexer knows the shader word ' + r[0]));
+    // completion and hover reach them
+    const nat = EP.Sym.natives ? EP.Sym.natives() : null;
+    if (nat) check(nat.has('vox_sunlit') && nat.has('smoothstep') && nat.has('sget'), 'hover sees shader words');
+  }
   eq(Editor.MATH.length, 47, 'MATH has 47 rows');
   const cpp = path.join(REPO, 'extensions', 'math', 'ext_math.cpp');
   if (fs.existsSync(cpp)) {

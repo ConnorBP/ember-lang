@@ -585,7 +585,31 @@ static void voice_block_tests() {
     CHECK(diff == 0, "voice blocks: a block-wise voice renders the same samples as frame by frame (%ld of %ld differ)", diff, total);
 }
 
+// The loudness choice of the settings screen: the user's gain is a plain factor on the master gain (volume 7 is 1.0 and leaves the sound as it was).
+static void user_gain_test() {
+    auto peak_with = [](float g) {
+        AudioScheduler a(48000);
+        a.set_master_stage(false);
+        a.user_gain.store(g);
+        const int32_t rec[5] = {0, 440, 440, 200, 15};
+        a.queue(rec, 1, 99, 1);
+        float pk = 0.0f;
+        for (int blk = 0; blk < 40; ++blk) {
+            std::vector<float> x(512, 0.0f);
+            a.note_callback(512, int64_t(blk) * 10000000);
+            a.render(x.data(), 512);
+            for (float v : x) pk = std::max(pk, std::fabs(v));
+        }
+        return pk;
+    };
+    const float full = peak_with(1.0f), half = peak_with(0.5f), none = peak_with(0.0f);
+    CHECK(full > 0.01f, "user gain: the test note is not silent (%g)", double(full));
+    CHECK(std::fabs(half - full * 0.5f) < full * 0.02f, "user gain: half is half (%g of %g)", double(half), double(full));
+    CHECK(none == 0.0f, "user gain: volume 0 is silent (%g)", double(none));
+}
+
 int main() {
+    user_gain_test();
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
         AudioScheduler a(L[0]);

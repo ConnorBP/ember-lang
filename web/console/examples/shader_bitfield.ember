@@ -1,0 +1,15 @@
+// bits(m) counts the set bits of a whole number, low_bit(m) finds the lowest one (-1: none). Written out for the chip, the same numbers on the CPU.
+global t: f32 = 0.0;
+
+@shader
+fn bitfield(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64 + (t as i64);
+    let py: i64 = y as i64;
+    let tri: i64 = bits(px & py);                       // Pascal's triangle mod 2 grows out of the number of shared bits
+    let edge: i64 = low_bit(px ^ py) + 1;               // which bit makes the two places differ: 0 for none, 1 and up for the lowest
+    if (tri == 0) { return lit(7, 100); }
+    return lit(1 + (tri * 2 + edge) % 14, 40 + tri * 8);
+}
+
+@on_tick
+fn tick() { t += 0.25; shade(bitfield); color(7); cursor(4, 4); text("BITS"); }

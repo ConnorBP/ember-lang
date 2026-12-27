@@ -161,6 +161,98 @@ async function limitTests() {
   check((await b.write('9', 2, 0, new Uint8Array(60).fill(2))) === 6, 'a fresh page counts what the store already holds');
 }
 
+// the list of the stored worlds (vox_world_count, vox_world_nth): the records alone, then the module's calls over the same store
+async function worldsTests() {
+  const be = new MemBackend();
+  const rec = (w, rx, rz, c) => ({ world: w, rx: rx, rz: rz, counter: c, crc: 0, bytes: new Uint8Array([1]) });
+  for (const [w, rx, rz, c] of [['7', 0, 0, 'a'], ['7', 1, -2, 'b'], ['-3', 0, 0, 'a'], ['12', 5, 5, 'a'], ['9223372036854775807', 0, 0, 'a']]) be.m.set('w:reg:' + w + ':' + rx + ':' + rz + ':' + c, rec(w, rx, rz, 1));
+  be.m.set('w:reg:8:0:a', rec('8', 0, 0, 1));             // a cut key
+  be.m.set('w:reg:6:x:0:a', rec('6', 0, 0, 1));            // not a number
+  be.m.set('w:reg:99999999999999999999:0:0:a', rec('1', 0, 0, 1));   // too long for 64 bits
+  be.m.set('w:regj:5:0:0', rec('5', 0, 0, 1));             // the journal is no world
+  be.m.set('other:reg:4:0:0:a', rec('4', 0, 0, 1));        // another cart
+  const rs = new RegionStore(be, 'w:');
+  const ws = await rs.worlds();
+  check(ws && ws.map(String).join(',') === '-3,7,12,9223372036854775807', 'worlds(): the exact keys only, ascending, no number twice (' + (ws && ws.map(String).join(',')) + ')');
+  const lax = [...be.m.keys()].filter((k) => k.startsWith('w:')).length;
+  control(lax > ws.length, 'a listing that takes every key as a world');
+}
+async function worldsModule(M) {
+  const src = '@on_tick\nfn t() { save(0, vox_world_count()); save(1, vox_world_nth(0)); save(2, vox_world_nth(1)); save(3, vox_world_nth(2)); save(4, vox_world_nth(3)); }\n';
+  const be = new MemBackend();
+  for (const [w, rx] of [['7', 0], ['7', 1], ['-3', 0], ['12', 2]]) be.m.set('l:reg:' + w + ':' + rx + ':0:a', { world: w, rx: rx, rz: 0, counter: 1, crc: 0, bytes: new Uint8Array([1]) });
+  const s = new Session(M, be, 'l:');
+  if (s.start(src) < 0) { console.log('region_store_test: the module has no vox_world_count yet: the list of worlds is skipped until the web modules are rebuilt'); return; }
+  await s.tick(1);
+  check(s.getSlot(0) === -1, 'the module: the cart gets -1 until the store has answered (' + s.getSlot(0) + ')');
+  await s.tick(10);
+  check(s.getSlot(0) === 3 && s.getSlot(1) === -3 && s.getSlot(2) === 7 && s.getSlot(3) === 12 && s.getSlot(4) === 0, 'the module: the cart reads three worlds, ascending, and 0 past the end (' + [0, 1, 2, 3, 4].map((i) => s.getSlot(i)).join(',') + ')');
+  // a menu of worlds: the player erases world 12 and the menu is drawn in the same tick (it asks for the list again). The erase waits for its lock, so a host that
+  // starts the list at once reads the store before the erase and the menu shows the erased world from then on.
+  const menu = '@on_tick\nfn t() { if (load(8) == 1) { save(8, 2); vox_world_erase(12); }\n save(0, vox_world_count()); save(1, vox_world_nth(0)); save(2, vox_world_nth(1)); save(3, vox_world_nth(2)); }\n';
+  const runMenu = async (Driver) => {
+    const be2 = new MemBackend();
+    for (const [w, rx] of [['7', 0], ['7', 1], ['-3', 0], ['12', 2]]) be2.m.set('m:reg:' + w + ':' + rx + ':0:a', { world: w, rx: rx, rz: 0, counter: 1, crc: 0, bytes: new Uint8Array([1]) });
+    const s2 = new Session(M, be2, 'm:');
+    if (s2.start(menu) < 0) return null;
+    if (Driver) { s2.driver.unbind(); s2.driver = new Driver(M, s2.store); s2.driver.bind(); }
+    await s2.tick(10);
+    const before = s2.getSlot(0);
+    s2.setSlot(8, 1);
+    await s2.tick(1);
+    const asked = s2.getSlot(0);
+    await s2.tick(20);
+    return { before: before, asked: asked, count: s2.getSlot(0), list: [1, 2, 3].map((i) => s2.getSlot(i)).join(','), stored: [...be2.m.keys()].some((k) => k.startsWith('m:reg:12:')) };
+  };
+  const mr = await runMenu(null);
+  check(mr && mr.before === 3 && mr.asked === -1 && mr.count === 2 && mr.list === '-3,7,0' && !mr.stored, 'the module: an erase and a list in the same tick: the erased world is gone from the store and from the list (' + JSON.stringify(mr) + ')');
+  // the control: a driver whose list does not wait for the erases before it
+  class EagerDriver extends RegionDriver { constructor(M2, st) { super(M2, st); Object.defineProperty(this, 'erases', { get: function () { return { then: function (f) { return Promise.resolve(f()); } }; }, set: function () {} }); } }   // (the list starts at once)
+  const me = await runMenu(EagerDriver);
+  control(me && me.count === 3, 'a host that lists the worlds without waiting for the erase before it (' + JSON.stringify(me) + ')');
+}
+
+// console/examples/farm.ember on the web module: the same scripted walk as the native test (vox_endless_test.cpp, farm_play): sow four plots, walk 150 blocks away, wait, come
+// back, harvest, put the grain in the crate. The world part of the screen at three moments must be the native pictures (console/tests/fixtures/farm_example.txt).
+async function farmWeb(M) {
+  const fx = {};
+  for (const l of fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'farm_example.txt'), 'utf8').split('\n')) { const m = /^(\w+) (\d+)$/.exec(l); if (m) fx[m[1]] = BigInt(m[2]); }
+  const src = fs.readFileSync(path.join(repo, 'console', 'examples', 'farm.ember'), 'utf8');
+  const be = new MemBackend();
+  const s = new Session(M, be, 'f:');
+  if (s.start(src) < 0) { console.log('region_store_test: the module cannot load the farm example yet (@wake, vox_world_count): skipped until the web modules are rebuilt'); return; }
+  const tk = async (b, n) => { for (let i = 0; i < (n || 1); i++) { M._ec_tick(b); s.driver.poll(); await tick(); } };
+  const press = async (bit) => { await tk(1 << bit); await tk(0); };
+  const pic = () => {
+    const fb = M._ec_framebuffer();
+    let h = 1469598103934665603n;
+    for (let i = 24 * 160; i < 130 * 160; i++) { h ^= BigInt(M.HEAPU8[fb + i]); h = BigInt.asUintN(64, h * 1099511628211n); }
+    return h;
+  };
+  let ready = false;
+  for (let t = 0; t < 3000 && !ready; t++) { await tk(0); if (M._ec_vox_info(9) >= 40) { await tk(0, 3); ready = true; } }
+  check(ready, 'farm: the view of the farm is made on the web');
+  await tk(1, 26); await press(4);
+  for (let k = 0; k < 3; k++) { await tk(1, 8); await press(4); }
+  await tk(0, 9);
+  const p0 = pic();
+  await tk(1, 552);
+  await tk(0, 1200);
+  const back = 26 + 24 + 552;
+  for (let t = 0; t < back + 60; t++) await tk(t < back ? 2 : 0);
+  const p1 = pic();
+  await tk(1, 26); await press(4); await press(4);
+  await tk(1, 16); await press(4); await press(4);
+  await tk(2, 18); await press(5);
+  const p2 = pic();
+  check(p0 === fx.sown, 'farm: the web draws the native picture of the sown field (' + p0 + ' and ' + fx.sown + ')');
+  check(p1 === fx.home, 'farm: the web draws the native picture of the ripe field after the walk away and back (' + p1 + ' and ' + fx.home + ')');
+  check(p2 === fx.crate, 'farm: the web draws the native picture after the harvest, at the crate (' + p2 + ' and ' + fx.crate + ')');
+  control(p0 !== p1 && p1 !== p2, 'the three pictures are three different pictures');
+  check(await s.flush(), 'farm: the web store has the farm');
+  check([...be.m.keys()].some((k) => /^f:reg:4242:/.test(k)), 'farm: the farm is stored in a region of world 4242');
+}
+
 // the control: one record per region, written in place
 class NaiveStore extends RegionStore {
   write(world, rx, rz, bytes) {
@@ -369,6 +461,7 @@ async function cuts(M, src) {
 (async function main() {
   await recordsTests();
   await limitTests();
+  await worldsTests();
   const factory = require(modulePath);
   const M = await factory();
   if (typeof M._ec_reg_pull !== 'function') {
@@ -383,6 +476,8 @@ async function cuts(M, src) {
     console.log('region_store_test: ' + (failures ? 'FAIL' : 'PASS') + ' (' + checks + ' checks, ' + failures + ' failed)');
     process.exit(failures ? 1 : 0);
   }
+  await worldsModule(M);
+  await farmWeb(M);
   await sameWorld(M, src);
   await sameThings(M, src);
   await cuts(M, src);

@@ -146,13 +146,14 @@
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
-    musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
+    musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), palettePanel: $('palettePanel'), paletteBody: $('paletteBody'), btnPalette: $('btnPalette'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
   };
 
   // ---- app state ----------------------------------------------------------------------------------------
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let paletteHook = null;               // the Palette panel hook (ide_palette.js), lazy-loaded on first use
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
   let plusShell = null;                 // EP.PlusShell instance (Ember Pocket Plus / EP-16+ shell controller)
@@ -1738,6 +1739,13 @@
     cartMarket.clearActiveCart();
   }
 
+  // the names the cart gives its colours are drawn in those colours in the code (ide_lex.js); the lines are lexed again only when the names change
+  function refreshCodeColours(text) {
+    try {
+      if (!editor || !EP.Lex || !EP.Lex.setPaletteSlots) return;
+      if (EP.Lex.setPaletteSlots(EP.Lex.paletteSlots(text))) editor.ext.relex();
+    } catch (e) { /* the code stays as it was */ }
+  }
   function compile(mode) {
     if (!M || crashed) return;
     clearTimeout(compileTimer);
@@ -1746,6 +1754,7 @@
     persistDraft();                                  // the guard rebuilds the project from storage and compares the marker with it: save it first
     if (wasRestored && session.active !== session.entry) cartStore.writeEntry(cartId, session.texts[session.entry], cartOrig());
     const proj = currentProject();
+    refreshCodeColours(Object.keys(proj.files).map(function (k) { return proj.files[k]; }).join('\n'));
     const src = proj.files[session.entry];
     lastCompiledSrc = editor.getValue();
     applyShell(cartById(cartId), src);
@@ -1837,6 +1846,7 @@
     applyShell(c);
     if (musicHook) musicHook.onCartSwitch();
     if (tilemapHook) tilemapHook.onCartSwitch();
+    if (paletteHook) paletteHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
     bootWatchdogArmed = false;
@@ -2619,8 +2629,42 @@
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
+    if (now - gpuNoteAt > 400) updateGpuNote(now);
     compileStep();
     requestAnimationFrame(frame);
+  }
+  // The shader guard's news for the player (shader.js: stopped the device last time, too slow, refused to build): plain words over the screen, with TRY AGAIN.
+  // CARRY ON closes the note for good for this game and this cause (the game plays on under it; a note that came back would hide the screen of a slow device for ever).
+  let gpuNoteAt = 0, gpuNoteKind = '', gpuGate = null;
+  function updateGpuNote(now) {
+    gpuNoteAt = now;
+    const note = $('gpuNote');
+    if (!note || !renderer || !renderer.shadeNotice) return;
+    let kind = '';
+    try { kind = renderer.shadeNotice() || ''; } catch (e) { kind = ''; }
+    if (kind === gpuNoteKind) return;
+    gpuNoteKind = kind;
+    if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind] || !EPS.NoticeGate) { note.hidden = true; return; }
+    if (!gpuGate) gpuGate = EPS.NoticeGate();
+    const g = gpuGate.look(cartId, kind);
+    if (g.log) addLog(EPS.notices[kind], 'warn');
+    if (!g.show) { note.hidden = true; return; }
+    $('gpuMsg').textContent = EPS.notices[kind];
+    note.dataset.kind = kind;
+    note.hidden = false;
+  }
+  function gpuCarryOn() {
+    const note = $('gpuNote');
+    if (!note) return;
+    if (gpuGate && !note.hidden) gpuGate.carryOn(cartId, note.dataset.kind || '');
+    note.hidden = true;
+  }
+  function gpuTryAgain() {
+    const note = $('gpuNote');
+    if (note) note.hidden = true;
+    gpuNoteKind = '';
+    if (renderer && renderer.shadeRetry) renderer.shadeRetry();
+    gpuNoteAt = performance.now() + 1500;    // a moment before the next look: the first pictures of the new run are not yet timed
   }
   function updatePerf(now) {
     perfAt = now;
@@ -2826,6 +2870,44 @@
     return { tilemapHost: tilemapHost, onCartSwitch: onCartSwitch, open: openFromTrigger, ui: function () { return tilemapUI; } };
   }
   // ---- Tilemap panel hook: end ----
+  // ---- Palette panel hook: begin ----
+  // The cart's own 16 colours (ide_palette.js, loaded on first use like the sprite panel). The panel writes one ext.apply per change: the hot swap shows it.
+  function installPaletteHook(env) {
+    var EP = env.EP, el = env.el, ui = null, loading = false;
+    var host = {
+      text: function () { return env.editor.textarea.value; },
+      readOnly: function () { return env.editor.ext.ta.readOnly; },
+      palette: env.palette,
+      consoleColours: env.consoleColours,
+      otherFiles: env.otherFiles,
+      openFile: env.openFile,
+      reset: env.reset,
+      log: function (m) { env.addLog(m, 'warn'); }
+    };
+    function ensureLoaded() {
+      if (ui) { ui.render(); return; }
+      if (loading) return;
+      loading = true;
+      env.loadScript('ide_palette.js').then(function () {
+        ui = EP.Palette.mount(el.paletteBody, env.editor.ext, host);
+        loading = false;
+      }).catch(function (e) {
+        loading = false;
+        el.paletteBody.textContent = 'The Palette panel could not load: ' + String((e && e.message) || e);
+      });
+    }
+    el.palettePanel.addEventListener('toggle', function () { if (el.palettePanel.open) ensureLoaded(); });
+    function openFromTrigger() {
+      if (env.isEmbed) return;
+      if (env.openPhonePanel && env.openPhonePanel()) { el.palettePanel.open = true; return; }
+      el.palettePanel.open = true;
+      ensureLoaded();
+      if (el.palettePanel.scrollIntoView) el.palettePanel.scrollIntoView({ block: 'nearest' });
+    }
+    if (el.btnPalette) el.btnPalette.addEventListener('click', openFromTrigger);
+    return { open: openFromTrigger, ui: function () { return ui; }, onCartSwitch: function () { if (ui) ui.render(); } };
+  }
+  // ---- Palette panel hook: end ----
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
@@ -3021,6 +3103,7 @@
     showKeptStuck(id);
   }
   el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
+  { const gt = $('gpuTry'); if (gt) gt.addEventListener('click', gpuTryAgain); const gc = $('gpuCarry'); if (gc) gc.addEventListener('click', gpuCarryOn); }
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
   function copyOut(button, label, text, fallback, manualTitle) {
@@ -3290,7 +3373,7 @@
         if (bad >= 0) { file = ['ide_md.js', 'ide_docs_data.js', 'ide_docs.css', 'ide_docs_ui.js'][bad]; throw got[bad].reason; }
         const t0 = performance.now();
         docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
-          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, openExample: myCarts ? openExampleAsGame : null, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
           place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
         if (status) status.remove();
         $('docsKeys').hidden = true;
@@ -3595,6 +3678,45 @@
     rebuildPicker();
     return id;
   }
+  // The examples of the guide (console/examples/, web/console/examples/): files the page fetches, checked against examples/index.json like the games. They open
+  // as a My cart that belongs to the user: a copy of the text, a name that is free, nothing shared with the example.
+  let exampleFetch = null;
+  function examples() {
+    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
+    return exampleFetch;
+  }
+  // -> Promise<{ ok, id?, error? }>; asks nothing: the text is a copy and the name is the example's own, made free
+  function openExampleAsGame(exId) {
+    const f = examples();
+    if (!f || !myCarts) return Promise.resolve({ ok: false, error: 'Examples cannot be opened as a game here.' });
+    return f.list().then(function (m) {
+      const e = m.get(exId);
+      if (!e) throw new Error('there is no example ' + exId);
+      return f.text(exId).then(function (text) { return { e: e, text: text }; });
+    }).then(function (r) {
+      const title = freeTitle(r.e.title);
+      const id = createUserCart({ title: title, files: { 'main.ember': r.text }, tabs: [], active: '', from: 'new' });
+      if (!id) return { ok: false, error: 'No room for another cart of your own.' };
+      openCart(id);
+      const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';
+      say2(made);
+      return { ok: true, id: id, title: title, message: made };
+    }).catch(function (err) {
+      const m = 'The example could not be opened: ' + String((err && err.message) || err);
+      if (shareUi) refuse('Cannot open the example', m); else say2(m, 'err');   // the Log is below the fold: the reader is told where they are looking
+      return { ok: false, error: m };
+    });
+  }
+  function openExamplesDialog() {
+    const f = examples();
+    if (!f) { say2('Examples cannot be opened here.', 'err'); return; }
+    f.list().then(function (m) {
+      const rows = Array.from(m.values()), label = function (e) { return e.title; };
+      const choices = rows.map(function (e) { return { value: e.id, label: label(e) }; });
+      return shareUi.ask({ title: 'Examples', text: 'Opens a copy as a cart of your own. The example itself never changes.', choices: choices,
+        buttons: [{ label: 'Open as a game', value: 'open', kind: 'primary' }] }).then(function (res) { if (res.value === 'open') openExampleAsGame(res.choice); });
+    }).catch(function (err) { say2('The list of examples could not be fetched: ' + String((err && err.message) || err), 'err'); });
+  }
   // a copy of a cart's saves goes to Put back previous saves: code that replaces the cart can write to them at once
   function setAsideSaves(id) {
     if (id === cartId && M && !crashed && savesFresh()) safe(function () { persistSaves(); });
@@ -3774,6 +3896,7 @@
       try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }
       catch (e) { say2('This browser could not open the share sheet.', 'warn'); }
     },
+    examples: function () { openExamplesDialog(); },
     newCart: function () {
       const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
       const make = function (res) {
@@ -4070,6 +4193,12 @@
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); } });
+    paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
+      consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
+      otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
+      openFile: function (path, then) { switchTo(path); then(); },
+      reset: function () { const b = $('btnReset'); if (b) b.click(); },
+      openPhonePanel: function () { return inApp() ? phone.open('palette') : false; } });
     tilemapHook = installTilemapHook({ EP: EP, el: el, doc: document, isEmbed: !!EMBED, loadScript: loadScript,
       editor: editor, getCartId: function () { return cartId; }, getActivePath: function () { return session.active; },
       addLog: addLog, palette: palette, compileNow: compileNow,

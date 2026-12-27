@@ -17,15 +17,19 @@ struct ThState {
     std::map<std::pair<int64_t, int64_t>, std::vector<int64_t>> thp;   // the awake things of each piece (cx, cz), in the order they came
     std::map<Key, int64_t> thr;                                    // how many awake things each region has
     std::vector<int64_t> near;                                     // the last thing_near
+    std::deque<int64_t> wq;                                        // the things whose @wake is to run, oldest first (ids; an id that is gone or no longer waiting is skipped)
+    bool wake_on = false;                                          // the cart has a @wake function
 };
 ThState& th_state() { static ThState s; return s; }
 #define g_th (th_state().th)
 #define g_thp (th_state().thp)
 #define g_thr (th_state().thr)
 #define g_near (th_state().near)
+#define g_wq (th_state().wq)
+#define g_wake_on (th_state().wake_on)
 int64_t g_th_next = 0, g_sleep_total = 0, g_clock = 0;
 
-void things_reset_awake() { g_th.clear(); g_thp.clear(); g_thr.clear(); g_near.clear(); }
+void things_reset_awake() { g_th.clear(); g_thp.clear(); g_thr.clear(); g_near.clear(); g_wq.clear(); }
 void regs_clear() { g_regs.clear(); g_sleep_total = 0; }
 inline bool same_key(const Key& a, const Key& b) { return a.rx == b.rx && a.rz == b.rz; }
 
@@ -59,6 +63,7 @@ void thr_add(const Key& k, int64_t n) {
 Th local_of(const Th& t) {   // the sleeping form: place inside the piece, no id
     Th s = t;
     s.id = 0;
+    s.pend = false;
     s.x = t.x & 15;
     s.z = t.z & 15;
     return s;
@@ -113,10 +118,12 @@ void things_wake(int64_t cx, int64_t cz) {
     const int64_t n = int64_t(f->second.size());
     for (Th t : f->second) {
         t.id = ++g_th_next;
+        t.pend = g_wake_on;
         t.x += cx * 16;
         t.z += cz * 16;
         list.push_back(t.id);
         g_th[t.id] = t;
+        if (t.pend && g_knob[9]) g_wq.push_back(t.id);   // (the control: asked for at once, before the piece's blocks and light are in)
     }
     thr_add(k, n);
     rg->second.nsleep -= n;
@@ -141,6 +148,9 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
         if (f == g_th.end()) continue;
         Th& t = f->second;
         if (t.kind == kind && t.x == x && t.y == y && t.z == z && t.w[3] == d) {
+            // A thing that has not been woken yet (the cart has a @wake function that has not run for it, so thing_near does not list it) is not replaced: the cart
+            // cannot see it, and the put of a game that makes its crate once ("none here, so make one") would wipe the stored crate it is about to be handed. The answer is 0.
+            if (t.pend) return 0;
             if (t.w[0] != a || t.w[1] != b || t.w[2] != c || t.last != g_clock) { t.w[0] = a; t.w[1] = b; t.w[2] = c; t.last = g_clock; reg_note(cx, cz); }
             t.here = true;
             return id;
@@ -259,6 +269,7 @@ int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units
             if (f == g_th.end()) continue;
             ++seen;
             const Th& t = f->second;
+            if (t.pend) continue;   // it has not been woken yet: the cart does not see it
             if (kind != 0 && t.kind != kind) continue;
             const int64_t dx = t.x - x, dz = t.z - z, d2 = dx * dx + dz * dz;
             if (d2 <= r2) hit.emplace_back(d2, id);
@@ -275,6 +286,51 @@ int64_t thing_nth(int64_t i, int64_t* units) {
     *units += 1;
     return i >= 0 && i < int64_t(g_near.size()) ? g_near[size_t(i)] : 0;
 }
+// ---- @wake: the queue of the things whose function is to run (console_runtime.cpp takes them, at most 256 a tick)
+void wake_set_active(bool on) {
+    if (on == g_wake_on) return;
+    g_wake_on = on;
+    if (!on) {   // the cart has no @wake function (any more): what waits wakes unchanged
+        g_wq.clear();
+        for (auto& e : g_th) e.second.pend = false;
+    }
+}
+// the piece is ready (its blocks and its light are in): its things are asked for. (Before this the things of the piece are hidden from the cart.)
+void things_ready(int64_t cx, int64_t cz) {
+    if (!g_wake_on) return;
+    const auto it = g_thp.find({cx, cz});
+    if (it == g_thp.end()) return;
+    for (int64_t id : it->second) {
+        const auto f = g_th.find(id);
+        if (f == g_th.end() || !f->second.pend) continue;
+        if (!g_knob[9]) g_wq.push_back(id);
+        if (g_knob[8]) g_wq.push_back(id);   // (the control: each thing twice)
+    }
+}
+bool wake_take(int64_t* id, int64_t* kind, int64_t* slept) {
+    while (!g_wq.empty()) {
+        const int64_t i = g_wq.front();
+        g_wq.pop_front();
+        const auto f = g_th.find(i);
+        if (f == g_th.end() || (!f->second.pend && !g_knob[8])) continue;   // gone (its piece went away, or the cart deleted it) or already woken
+        Th& t = f->second;
+        t.pend = false;
+        *id = i;
+        *kind = t.kind;
+        *slept = g_clock > t.last ? g_clock - t.last : 0;
+        return true;
+    }
+    return false;
+}
+void wake_done(int64_t id) {   // the function returned: the thing has run now (field 8 counts from here)
+    const auto f = g_th.find(id);
+    if (f == g_th.end()) return;
+    if (f->second.last != g_clock) { f->second.last = g_clock; reg_note(fl_shr(f->second.x, 4), fl_shr(f->second.z, 4)); }
+    f->second.here = true;
+}
+int64_t wake_pending() { return g_wake_on ? int64_t(g_wq.size()) : 0; }   // (entries of things that are gone are taken off by the next wake_take)
+void wake_discard() { g_wq.clear(); for (auto& e : g_th) e.second.pend = false; }
+
 void things_sleep_all() {
     std::vector<std::pair<int64_t, int64_t>> pcs;
     for (const auto& e : g_thp) pcs.push_back(e.first);
@@ -288,4 +344,6 @@ int64_t things_clock() { return g_clock; }
 #undef g_thp
 #undef g_thr
 #undef g_near
+#undef g_wq
+#undef g_wake_on
 #endif

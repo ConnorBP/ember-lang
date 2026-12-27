@@ -1,0 +1,241 @@
+// EMBER BRAWL - the screens between the fights, as layouts: the game fills the arguments and the few globals below. All use pal_menu().
+// What you can act on is AMBER; the line at the foot always says what the buttons do; what Romi says stands in colour 15.
+
+global pt_n: i64[5];                     // the points of a fight: health, seconds, best chain, fresh guards, flawless rounds (counts)
+global pt_v: i64[5];                     // and what they are worth
+global why_n: i64[5];                    // health lost to: plain blows, low ones, from above, throws, what flies
+
+fn panel(x: i64, y: i64, w: i64, h: i64, edge: i64) { color(0); rect(x, y, w, h); color(edge); rectb(x + 1, y + 1, w - 2, h - 2); }
+fn foot(s: u8[]) { color(0); rect(0, 135, 160, 9); color(12); cursor((160 - textw(s)) / 2, 137); text(s); }
+fn mid(s: u8[], y: i64, c: i64) { color(c); cursor((160 - textw(s)) / 2, y); text(s); }
+fn rays(cx: i64, cy: i64, t: i64) {                                                 // a slow wheel of light behind a figure
+    color(3);
+    for (let mut i: i64 = 0; i < 8; i += 1) { let a: i64 = i * 4 + t / 16; for (let mut k: i64 = 0; k < 5; k += 1) { line(cx + (k - 2) / 2, cy, cx + WAVE[(a + 8) & 31] * 2 + (k - 2) * 2, cy + WAVE[a & 31] * 2); line(cx, cy + (k - 2) / 2, cx + WAVE[(a + 8) & 31] * 2, cy + WAVE[a & 31] * 2 + (k - 2) * 2); } }
+}
+
+// ---- title: the logo over a sparring pair. sel = line, wild = the WILD ladder is open, heat 0 WARM 1 WILD, calls = Romi's calls on, go = a ladder is under way
+fn card_title(sel: i64, go: bool, wild: bool, heat: i64, calls: bool, t: i64) {
+    cls(2);
+    color(3); rect(0, 100, 160, 44); color(4); rect(0, 100, 160, 1); color(5); rect(0, 118, 160, 26); color(3); rect(0, 118, 160, 1);
+    let a: i64 = (t / 240) % 4;
+    let b: i64 = (a + 1) % 4;
+    let p: i64 = t % 240;
+    // they circle, one strikes, the other guards; every four seconds another pair
+    let mut pa: i64 = (t / 14) % 2;
+    let mut pb: i64 = (t / 17) % 2;
+    if (p > 60 && p < 74) { pa = P_HWIND; } else if (p >= 74 && p < 92) { pa = P_HHIT; pb = P_GUARD; }
+    if (p > 140 && p < 156) { pb = P_CHWIND; } else if (p >= 156 && p < 174) { pb = P_CHHIT; pa = P_GUARDL; }
+    color(0); rect(12, 131, 24, 2); rect(124, 131, 24, 2);
+    fig_draw(0, a, pa, 24, 131, 1, false); fig_draw(1, b, pb, 136, 131, 0 - 1, false);
+    title_logo_draw(3, 2, t);
+    let n: i64 = 5;
+    panel(47, 66, 66, 48, 12);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let y: i64 = 70 + i * 8;
+        if (i == sel) { color(12); rect(50, y - 1, 60, 7); }
+        color(i == sel ? 0 : 7); cursor(53, y);
+        if (i == 0) { if (go) { text("GO ON"); } else if (heat == 0) { text("THE LADDER"); } else { text("WILD LADDER"); } }
+        else if (i == 1) { text("PRACTICE"); } else if (i == 2) { text("RECORDS"); } else if (i == 3) { text("HOW TO FIGHT"); } else { text("ROMI CALLS "); if (calls) { text("ON"); } else { text("OFF"); } }
+    }
+    foot(go ? "A: GO ON    B: A NEW LADDER" : (wild ? "LEFT RIGHT: WARM OR WILD   A: GO" : "UP DOWN: CHOOSE    A: GO"));
+}
+
+// ---- who fights? f 0 to 3; t = ticks since this one was chosen
+fn trait_bar(y: i64, v: i64) { for (let mut i: i64 = 0; i < 5; i += 1) { color(i < v ? 12 : 1); rect(118 + i * 7, y, 6, 5); } }
+fn card_pick(f: i64, best: i64, t: i64) {
+    cls(2); rays(42, 66, t);
+    color(5); rect(0, 108, 80, 6); color(4); rect(0, 108, 80, 1);
+    fig_draw(0, f, t < 40 ? P_WIN : (t / 14) % 2, 42, 108, 1, true);
+    color(0); rect(0, 0, 160, 11); mid("WHO FIGHTS?", 3, 7);
+    panel(80, 14, 78, 98, 4);
+    textscale(2); name_at(f, 85, 20, 12); textscale(1);
+    color(11); cursor(85, 34); if (f == 0) { text("FAST"); } else if (f == 1) { text("STRONG"); } else if (f == 2) { text("FAR"); } else { text("TRICKY"); }
+    color(7); cursor(85, 45); text("SPEED"); cursor(85, 53); text("POWER"); cursor(85, 61); text("REACH");
+    trait_bar(45, f == 0 ? 5 : (f == 1 ? 2 : (f == 2 ? 2 : 4))); trait_bar(53, f == 0 ? 3 : (f == 1 ? 5 : (f == 2 ? 3 : 3))); trait_bar(61, f == 0 ? 2 : (f == 1 ? 3 : (f == 2 ? 5 : 3)));
+    color(6); cursor(85, 72);
+    if (f == 0) { text("KICKS FIRST.\nGETS IN, HITS,\nIS GONE."); } else if (f == 1) { text("A GUARD IS NO\nHELP: IT GRABS\nAND THROWS."); }
+    else if (f == 2) { text("A LONG POLE,\nA FLAME THAT\nFLIES."); } else { text("COMES OUT\nWHERE YOU DO\nNOT LOOK."); }
+    color(7); cursor(85, 100); text("BEST STEP "); color(best > 5 ? 13 : 12); if (best > 5) { text("KING"); } else { num(best); }
+    color(0); rect(0, 114, 160, 21);
+    for (let mut i: i64 = 0; i < 4; i += 1) { let x: i64 = 32 + i * 28; if (i == f) { color(12); rectb(x - 3, 116, 18, 18); rectb(x - 2, 117, 16, 16); } spr(S_HEAD_FLINT + i, x, 119, 0); }
+    foot("LEFT RIGHT: LOOK  A: TAKE  B: BACK");
+}
+
+// ---- the ladder: who was beaten, who comes now, who waits. Then the two against each other and one thing to know about the other
+fn ladder_row(me: i64, step: i64, y: i64) {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let f: i64 = LADDER[me * 5 + i];
+        let x: i64 = 22 + i * 26;
+        if (i == step) { color(12); rectb(x - 3, y - 3, 18, 18); rectb(x - 2, y - 2, 16, 16); }
+        if (i < step) { for (let mut c: i64 = 6; c < 16; c += 1) { pal(c, 3); } }
+        else if (f == me) { fig_dress(1, f); }
+        spr(S_HEAD_FLINT + f, x, y, 0); palreset();
+        if (i < step) { color(13); line(x + 3, y + 6, x + 5, y + 9); line(x + 5, y + 9, x + 10, y + 3); line(x + 3, y + 7, x + 5, y + 10); line(x + 5, y + 10, x + 10, y + 4); }
+        if (i < 4) { color(i < step ? 13 : 1); rect(x + 17, y + 5, 6, 2); }
+    }
+}
+fn foe_tip(f: i64, twin: bool) {
+    if (twin) { task2("YOUR OWN SPARK. IT KNOWS YOUR MOVES.", "WHAT WOULD YOU HATE? DO THAT."); }
+    else if (f == 0) { task2("FLINT IS QUICK BUT LIGHT.", "GUARD, THEN STRIKE AT ONCE."); }
+    else if (f == 1) { task2("KETTLE GRABS WHO ONLY GUARDS.", "A VIOLET SIGN? JUMP."); }
+    else if (f == 2) { task2("WICK STRIKES FROM FAR.", "DUCK UNDER THE FLAME, GET CLOSE."); }
+    else if (f == 3) { task2("NIX FADES AND COMES OUT BEHIND YOU.", "THE RING SHOWS WHERE. WALK AWAY."); }
+    else { task2("SHUT, HIS DOOR HALVES YOUR BLOWS.", "GUARD. IT OPENS AFTER HIS BIG ONES."); }
+}
+fn task2(a: u8[], b: u8[]) { color(7); cursor((160 - textw(a)) / 2, 120); text(a); color(15); cursor((160 - textw(b)) / 2, 128); text(b); }
+fn card_next(me: i64, step: i64, wild: bool, t: i64) {
+    let foe: i64 = LADDER[me * 5 + step];
+    cls(2); color(3); rect(80, 0, 80, 144);
+    color(12); for (let mut y: i64 = 18; y < 116; y += 1) { let x: i64 = 80 + (y / 6 % 2 == 0 ? y % 6 : 6 - y % 6) - 3; color(0); rect(x - 2, y, 6, 1); color(y % 3 == 0 ? 11 : 12); rect(x, y, 2, 1); }
+    let slide: i64 = t < 14 ? (14 - t) * 7 : 0;
+    fig_draw(0, me, t < 14 ? P_S1WIND : (t / 14) % 2, 38 - slide, 112, 1, true);
+    if (foe == me) { fig_dress(1, foe); }
+    fig_draw(1, foe, t < 14 ? P_S1WIND : (t / 16) % 2, 122 + slide, foe == 4 ? 134 : 112, 0 - 1, true); palreset();
+    color(0); rect(0, 0, 160, 19); ladder_row(me, step, 3);
+    color(0); rect(0, 103, 160, 32); color(12); rect(0, 103, 160, 1);
+    name_mid(me, 38, 108, 7); textscale(1); say("AGAINST", 80, 108, 1, 6); name_mid(foe, 122, 108, 12); color(1); rect(8, 116, 144, 1);
+    foe_tip(foe, foe == me);
+    foot(step == 4 ? "THE LAST STEP            A: FIGHT" : "A: FIGHT"); color(6); cursor(4, 137); if (step < 4) { text("STEP "); num(step + 1); text(" OF 5"); }
+}
+
+// ---- after a won fight: what it was worth, and who comes next. t runs, a line every 20 ticks
+fn card_points(me: i64, step: i64, sum: i64, t: i64) {
+    cls(2); rays(34, 60, t);
+    color(0); rect(0, 0, 160, 13); color(12); cursor(96, 4); text("FIGHT WON");
+    fig_draw(0, me, P_WIN, 34, 106, 1, true);
+    panel(68, 18, 90, 74, 4);
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (t < 20 + i * 20) { continue; }
+        let y: i64 = 23 + i * 9;
+        color(6); cursor(73, y);
+        if (i == 0) { text("HEALTH "); } else if (i == 1) { text("SECONDS "); } else if (i == 2) { text("CHAIN "); } else if (i == 3) { text("FRESH "); } else { text("FLAWLESS "); }
+        num(pt_n[i]); color(pt_v[i] > 0 ? 7 : 1); cursor(132, y); numz(pt_v[i], 4);
+    }
+    color(4); rect(72, 70, 82, 1);
+    if (t >= 130) { color(12); cursor(73, 77); text("SCORE"); textscale(2); cursor(108, 75); numz(sum, 5); textscale(1); }
+    color(0); rect(0, 106, 160, 29); color(4); rect(0, 106, 160, 1);
+    let nx: i64 = LADDER[me * 5 + (step < 4 ? step + 1 : 4)];
+    if (step < 4) { color(6); cursor(30, 117); text("NEXT:"); textscale(2); name_at(nx, 54, 114, 12); textscale(1); if (nx == me) { fig_dress(1, nx); } spr(S_HEAD_FLINT + nx, 12, 113, 0); palreset(); }
+    foot("A: GO ON");
+}
+
+// ---- after a lost fight: what took your health, in bars, and what helps against the worst of it. half = the score a new try leaves you
+fn why_line(i: i64) {
+    if (i == 0) { text("PLAIN BLOWS"); } else if (i == 1) { text("LOW ONES"); } else if (i == 2) { text("FROM ABOVE"); } else if (i == 3) { text("THROWS"); } else { text("WHAT FLIES"); }
+}
+fn card_why(foe: i64, half: i64, t: i64) {
+    cls(2); color(0); rect(0, 0, 160, 13); mid("WHAT TOOK YOUR HEALTH", 4, 7);
+    let mut top: i64 = 0;
+    let mut sum: i64 = 1;
+    for (let mut i: i64 = 0; i < 5; i += 1) { sum += why_n[i]; if (why_n[i] > why_n[top]) { top = i; } }
+    panel(2, 17, 156, 58, 4);
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let y: i64 = 22 + i * 10;
+        color(i == top ? 12 : 6); cursor(8, y); why_line(i);
+        color(1); rect(60, y, 74, 5);
+        let w: i64 = why_n[i] * 74 / (why_n[top] > 0 ? why_n[top] : 1);
+        color(i == top ? 10 : 4); rect(60, y, t * 2 < w ? t * 2 : w, 5);
+        color(i == top ? 7 : 6); cursor(138, y); num(why_n[i]);
+    }
+    romi(16, 82, 1, t);
+    color(15); cursor(32, 81);
+    if (top == 0) { text("HOLD BACK AND GUARD.\nTHEN IT IS YOUR TURN: A, B."); } else if (top == 1) { text("A RED SIGN MEANS LOW:\nHOLD DOWN AND BACK."); }
+    else if (top == 2) { text("AN AMBER SIGN MEANS ABOVE:\nSTAND UP AND HOLD BACK."); } else if (top == 3) { text("A VIOLET SIGN IS A GRAB:\nJUMP. GUARDING DOES NOT HELP."); }
+    else { if (foe == 2) { text("THE FLAME FLIES HIGH:\nDUCK, OR HOLD BACK."); } else { text("WHAT CRAWLS OR ROLLS:\nJUMP IT, OR DOWN AND BACK."); } }
+    color(5); rect(0, 112, 160, 23);
+    fig_draw(1, foe, (t / 14) % 2, 140, 131, 0 - 1, false);
+    color(0); rect(4, 106, 104, 26); color(12); rectb(5, 107, 102, 24);
+    color(12); cursor(10, 112); text("A: ONCE MORE"); color(6); cursor(10, 121); text("YOU KEEP "); num(half); text(" POINTS");
+    foot("A: ONCE MORE    B: LEAVE THE LADDER");
+}
+
+// ---- the moves of one fighter: in the pause menu, from HOW TO FIGHT, and left and right show the rival's
+fn key(k: i64, x: i64, y: i64) {                                                    // 0 right, 1 left, 2 up, 3 down, 4 A, 5 B
+    color(k < 4 ? 1 : (k == 4 ? 10 : 11)); rect(x, y, 7, 7);
+    color(7);
+    if (k == 0) { rect(x + 2, y + 1, 1, 5); rect(x + 3, y + 2, 1, 3); rect(x + 4, y + 3, 1, 1); } else if (k == 1) { rect(x + 4, y + 1, 1, 5); rect(x + 3, y + 2, 1, 3); rect(x + 2, y + 3, 1, 1); }
+    else if (k == 2) { rect(x + 1, y + 4, 5, 1); rect(x + 2, y + 3, 3, 1); rect(x + 3, y + 2, 1, 1); } else if (k == 3) { rect(x + 1, y + 2, 5, 1); rect(x + 2, y + 3, 3, 1); rect(x + 3, y + 4, 1, 1); }
+    else { cursor(x + 2, y + 1); if (k == 4) { text("A"); } else { text("B"); } }
+}
+fn special_name(f: i64, n: i64) {
+    if (f == 0) { if (n == 1) { text("SKITTER KICK"); } else { text("STRIKE A LIGHT"); } } else if (f == 1) { if (n == 1) { text("BOIL OVER"); } else { text("LID CLAMP"); } }
+    else if (f == 2) { if (n == 1) { text("FLICKER"); } else { text("FLARE"); } } else if (f == 3) { if (n == 1) { text("SLIP"); } else { text("LOST HAND"); } }
+    else { if (n == 1) { text("COAL SPILL"); } else { text("STAMP"); } }
+}
+fn special_line(f: i64, n: i64) {
+    if (f == 0) { if (n == 1) { text("RUNS IN, FELLS"); } else { text("UP, SAFE START"); } } else if (f == 1) { if (n == 1) { text("TAKES ONE BLOW"); } else { text("GRABS FROM FAR"); } }
+    else if (f == 2) { if (n == 1) { text("FLIES, DUCK IT"); } else { text("ALL ROUND, FELLS"); } } else if (f == 3) { if (n == 1) { text("FROM BEHIND"); } else { text("CRAWLS, LOW"); } }
+    else { if (n == 1) { text("HOPS, FELLS"); } else { text("A WAVE, LOW"); } }
+}
+fn move_row(i: i64, y: i64, f: i64) {
+    let c: i64 = i % 2 == 0 ? 2 : 0;
+    color(c); rect(3, y - 1, 154, 9);
+    if (i == 0) { key(4, 5, y); } else if (i == 1) { key(5, 5, y); } else if (i == 2) { key(3, 5, y); key(4, 13, y); } else if (i == 3) { key(3, 5, y); key(5, 13, y); }
+    else if (i == 4) { key(2, 5, y); key(4, 13, y); key(5, 21, y); } else if (i == 5) { key(4, 5, y); color(7); cursor(13, y + 1); text("+"); key(5, 17, y); }
+    else if (i == 6) { key(0, 5, y); key(5, 13, y); } else { key(1, 5, y); key(5, 13, y); }
+    color(i >= 6 ? 12 : 7); cursor(32, y + 1);
+    if (i == 0) { text("LIGHT"); } else if (i == 1) { text("HEAVY"); } else if (i == 2) { text("LOW LIGHT"); } else if (i == 3) { text("SWEEP"); } else if (i == 4) { text("FROM THE AIR"); } else if (i == 5) { text("THROW"); } else { special_name(f, i - 5); }
+    color(6); cursor(92, y + 1);
+    if (i == 0) { text("QUICK"); } else if (i == 1) { text("SLOW, HURTS"); } else if (i == 2) { text("QUICK"); } else if (i == 3) { text("LOW, FELLS"); } else if (i == 4) { text("FROM ABOVE"); } else if (i == 5) { text("BEATS A GUARD"); }
+    else { special_line(f, i - 5); }
+}
+fn card_moves(f: i64, paused: bool) {
+    color(0); rect(0, 0, 160, 144); color(4); rectb(1, 1, 158, 133);
+    name_mid(f, 80, 5, 12);
+    for (let mut i: i64 = 0; i < 8; i += 1) { move_row(i, 14 + i * 9, f); }
+    color(4); rect(3, 87, 154, 1);
+    key(1, 5, 90); color(7); cursor(32, 91); text("GUARD"); color(6); cursor(92, 91); text("STAND: HIGH, MID");
+    key(3, 5, 99); key(1, 13, 99); color(7); cursor(32, 100); text("LOW GUARD"); color(6); cursor(92, 100); text("LOW, MID");
+    color(15); cursor(6, 110); text("CHAIN: A, B, THEN A SPECIAL. EACH");
+    cursor(6, 117); text("BLOW THAT TOUCHES CAN GROW.");
+    cursor(6, 125); text("PRESS BACK LATE: A FRESH GUARD.");
+    if (paused) { foot("A: FIGHT ON  RIGHT: RIVAL  B: LEAVE"); } else { foot("LEFT RIGHT: FIGHTER    B: BACK"); }
+}
+
+// ---- the king is beaten
+fn card_ending(f: i64, wild: bool, sum: i64, t: i64) {
+    cls(2); rays(80, 60, t);
+    for (let mut i: i64 = 0; i < 18; i += 1) { let y: i64 = 104 - (t / 2 + i * 23) % 104; pset((i * 37 + WAVE[(t / 6 + i * 5) & 31] / 16 + 160) % 160, y, i % 3 == 0 ? 12 : (i % 3 == 1 ? 11 : 10)); }
+    color(1); rect(48, 104, 64, 4); color(6); rect(48, 104, 64, 1);
+    fig_draw(0, f, P_WIN, 80, 106, 1, true);
+    color(0); rect(0, 108, 160, 27); color(12); rect(0, 108, 160, 1);
+    if (f == 0) { mid("FLINT STRUCK THE FIRST SPARK OF WINTER.", 112, 7); mid("THE WHOLE FAIR WARMED ITS PAWS ON IT.", 120, 7); }
+    else if (f == 1) { mid("KETTLE SAT DOWN ON THE KING'S STOVE.", 112, 7); mid("THERE WAS TEA FOR EVERYBODY.", 120, 7); }
+    else if (f == 2) { mid("WICK LIT EVERY CANDLE FROM THE THRONE.", 112, 7); mid("NOBODY SLEPT, AND NOBODY MINDED.", 120, 7); }
+    else { mid("NIX SITS ON THE THRONE. OR DOES NOT.", 112, 7); mid("THE CROWN FLOATS, THAT MUCH IS SURE.", 120, 7); }
+    color(12); cursor(54, 128); text("SCORE "); num(sum);
+    foot(wild ? "A: ON" : "THE WILD LADDER IS OPEN      A: ON");
+}
+
+// ---- records: by fighter the best step and the best score, WARM and WILD
+global rec: i64[16];                     // four per fighter: WARM step, WARM score, WILD step, WILD score (step 6 = the king fell)
+fn card_records(chain: i64, t: i64) {
+    cls(2); color(0); rect(0, 0, 160, 13); mid("RECORDS", 4, 7);
+    panel(2, 17, 156, 92, 4);
+    color(11); cursor(60, 22); text("WARM"); cursor(112, 22); text("WILD");
+    for (let mut f: i64 = 0; f < 4; f += 1) {
+        let y: i64 = 32 + f * 19;
+        spr(S_HEAD_FLINT + f, 8, y, 0); name_at(f, 25, y + 4, 7);
+        for (let mut h: i64 = 0; h < 2; h += 1) {
+            let s: i64 = rec[f * 4 + h * 2];
+            let x: i64 = 58 + h * 52;
+            for (let mut i: i64 = 0; i < 5; i += 1) { color(i + 1 < s ? 13 : 1); rect(x + i * 6, y, 5, 4); }
+            if (s > 5) { color(12); cursor(x + 33, y); text("KING"); }
+            color(s > 0 ? 12 : 1); cursor(x, y + 7); numz(rec[f * 4 + h * 2 + 1], 5);
+        }
+    }
+    color(6); cursor(8, 115); text("LONGEST CHAIN "); color(12); num(chain); color(6); text(" HITS");
+    foot("B: BACK");
+}
+
+// ---- a small question over whatever is there. kind 0 the first time, 1 leave the ladder?, 2 a new ladder over the one under way? sel 0 the upper line
+fn ask_box(kind: i64, sel: i64) {
+    panel(24, 48, 112, 40, 12);
+    if (kind == 0) { mid("FIRST TIME HERE?", 53, 7); } else if (kind == 1) { mid("LEAVE THE LADDER?", 53, 7); } else { mid("GIVE UP THE OTHER LADDER?", 53, 7); }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let y: i64 = 64 + i * 10;
+        if (i == sel) { color(12); rect(28, y - 2, 104, 9); }
+        let c: i64 = i == sel ? 0 : 6;
+        if (kind == 0) { if (i == 0) { mid("PRACTICE, TWO MINUTES", y, c); } else { mid("FIGHT AT ONCE", y, c); } } else { if (i == 0) { mid("NO", y, c); } else { mid("YES", y, c); } }
+    }
+}

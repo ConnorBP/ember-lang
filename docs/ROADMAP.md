@@ -3959,3 +3959,15 @@ A picture with exactly one `shade` call used to take the one-pass way only when 
 
 The toolbar's Sound button is out of reach while one plays on a phone, so the console has its own: a small speaker beside the ? button (Pocket), between L3 and the face buttons (Plus), under R3 when a phone is held sideways (`wideLayout`: R3 moved up to share its column). It is the same setting (`prefs.muted`), is remembered, and the key M does the same while the game has the keys. An embedded frame keeps its one Sound button. `tools/page_check/mute_check.mjs` reads the gain that reaches the speakers at five sizes.
 
+## Wave Three: Ember Brawl, Things That Wake, Author Tools, Handheld Settings (2026-12-26, `feat/wave-three`)
+
+Five packages, each built, reviewed once and repaired once, then joined. What a player or author gets:
+
+- **EMBER BRAWL** (`console/carts/ember_brawl`): a 2D fighter with four fighters, a ladder of four fights and King Grate, practice, a move list in the pause menu and a card after a defeat that says what took the health. The fight is a model in whole numbers (`docs/planning/ember_brawl/brawl_model.cjs`); the cart equals it tick by tick on every back end.
+- **Things that wake** (`@wake fn woke(id, kind, slept)`): a crop has grown when the player comes back. `vox_world_count` and `vox_world_nth` list the stored worlds. The console is version 1.3.0 (10300), and a game that needs a newer console is refused with a plain sentence.
+- **Author tools on the page:** a Palette panel that writes only the changed digits, help for every shader word, 30 examples that open as the author's own cart, and plain words when the shader guard steps in (TRY AGAIN, CARRY ON).
+- **Cairnlight:** the surface seen from below, a shade that fades by dither, a make page in five groups.
+- **The native console:** a settings screen (SELECT on the pause screen: volume, look, border, calm, speed) that is kept in `settings.txt`, a pause when the window loses the focus, and `--watch FILE.ember` for authors.
+
+The open points of each package are in `TODO.md`, "Wave Three".
+

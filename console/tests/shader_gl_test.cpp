@@ -1335,6 +1335,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"cave", 0, 106.5, 84.5, 17, 0, 90, 0, 9000, false, false},
     {"dense_reeds", 1, 60.5, 68.5, -1, 0, 0, 2, 9000, false, true},
     {"under_water", 1, 92.5, 78.5, -1, -2, 180, 5, 9000, false, false},
+    {"under_up", 1, 92.5, 78.5, -1, -2, 180, 35, 9000, false, false},   // the surface seen from below
     {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");

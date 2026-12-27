@@ -43,6 +43,10 @@ function main() {
   const check = args[0] === '--check'; if (check) args.shift();
   const repo = path.resolve(args[0] || path.join(__dirname, '..'));
   const out = path.resolve(args[1] || path.join(repo, 'web', 'console', 'carts'));
+  if (!args[1]) {   // the examples (build_web_examples.cjs) are kept in step by the same command and the same gate
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'build_web_examples.cjs')].concat(check ? ['--check'] : [], [repo]), { stdio: 'inherit' });
+    if (r.status !== 0) process.exit(r.status || 1);
+  }
   const want = build(repo);
   const have = fs.existsSync(out) ? fs.readdirSync(out).filter((n) => !n.startsWith('.')) : [];
   const bad = [];

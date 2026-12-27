@@ -452,7 +452,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[148] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[150] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -472,10 +472,10 @@ static void sec_shapes() {
         "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
         "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving",
         "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready", "vox_face", "far",
-        "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget"};
-    std::set<std::string> want(kConsole, kConsole + 148);
+        "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
+    std::set<std::string> want(kConsole, kConsole + 150);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 148 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 148 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far) and the sun map (vox_sun) and the things that sleep (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth)");
+    check(cn.size() == 150 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 150 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far) and the sun map (vox_sun) and the things that sleep (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth)");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
@@ -2414,6 +2414,7 @@ static const OwnPal kOwnPal[] = {
         {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
         {"room_404", "0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 80, 0, 0}},
         {"wildfire_karts", "0b0e142b2f4220304e38527a565a6c666b7ea3acbff6f3e84a1a227c2a24d9381ef58220ffc8403fae52a45fd856b6e6", {0,0,0,0,0,0,0,0,0,0,32,48,64,0,0,0}},
+        {"ember_brawl", "0b0e142b2f421b16303a274856396a4a3a4ea3acbff6f3e88a2f24e0b080d9381ef58220ffc8403fae52a45fd856b6e6", {0,0,0,0,0,0,0,0,0,0,32,32,48,0,0,0}},
 };
 static const OwnPal* own_pal_of(const std::string& name) {
     for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
@@ -2798,9 +2799,9 @@ static void sec_palette() {
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
             "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless",
-            "vox_ready", "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 59,
-              "(h) the overridable natives are exactly the 59 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far, and the saving calls vox_saved, vox_world and vox_world_erase and the sun map's vox_sun and the six calls of the sleeping things (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth)");
+            "vox_ready", "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 61,
+              "(h) the overridable natives are exactly the 61 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far, and the saving calls vox_saved, vox_world and vox_world_erase and the sun map's vox_sun and the six calls of the sleeping things (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth)");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
@@ -8302,7 +8303,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "wildfire_karts", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "wildfire_karts", "ember_brawl", "launcher"
     };
     sec_nomodule();
     sec_shapes();

@@ -31,7 +31,12 @@ P="$T/p1"; mkport "$P"
 (cd / && bash "$P/Ember Pocket.sh") >/dev/null 2>&1
 A="$P/emberpocket/stub_args.txt"
 check "launcher starts the program from another working directory" test -f "$A"
-check "launcher passes fullscreen, border, display, status" grep -q -- '--fullscreen --border handheld --display soft --status on' "$A"
+check "launcher passes fullscreen and status" grep -q -- '--fullscreen .*--status on' "$A"
+refuse "no ember.conf: no --border and no --display, so the choices of the settings screen (saves/settings.txt) are used" grep -q -e '--border' -e '--display' "$A"
+printf 'EMBER_POCKET_BORDER=full\n' > "$P/emberpocket/ember.conf"
+(cd / && bash "$P/Ember Pocket.sh") >/dev/null 2>&1
+check "ember.conf names the border: it is passed, the look is not" bash -c "grep -q -- '--border full' '$A' && ! grep -q -- '--display' '$A'"
+: > "$P/emberpocket/ember.conf"
 check "launcher points the program at its own scripts and saves" grep -q -- "--scripts-dir $P/emberpocket/scripts --saves-dir $P/emberpocket/saves" "$A"
 check "launcher bakes the market address in" grep -q -- '--market-url https://market.test/api' "$A"
 check "launcher runs the program in its own folder" grep -q "^PWD: $P/emberpocket\$" "$A"

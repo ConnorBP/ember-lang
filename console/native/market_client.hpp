@@ -256,7 +256,7 @@ inline bool http_get_loopback(const MarketUrl& base, const std::string& rel_path
     const std::string req =
         "GET " + full_path + " HTTP/1.1\r\n"
         "Host: " + host_hdr + "\r\n"
-        "User-Agent: EmberPocket/1.2.0\r\n"
+        "User-Agent: EmberPocket/1.3.0\r\n"
         "Accept: */*\r\n"
         "Connection: close\r\n\r\n";
 
@@ -434,7 +434,7 @@ inline bool http_post_json_loopback(const MarketUrl& base, const std::string& re
     const std::string req =
         "POST " + full_path + " HTTP/1.1\r\n"
         "Host: " + host_hdr + "\r\n"
-        "User-Agent: EmberPocket/1.2.0\r\n"
+        "User-Agent: EmberPocket/1.3.0\r\n"
         "Content-Type: application/json\r\n"
         "Content-Length: " + std::to_string(json_body.size()) + "\r\n"
         "Accept: application/json\r\n"

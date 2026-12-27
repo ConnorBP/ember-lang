@@ -144,8 +144,8 @@ async function runModule(tag, hash) {
     check(swapped && chip1 === 'LIVE' && st1.errCount === 0 && !st1.trapped, T('hot-swap after tile paint succeeded (chip ' + chip1 + ', errors ' + st1.errCount + ')'));
 
     // Undo via panel Undo button
-    await clickSel('#tilemapBody button[aria-label="Undo tilemap edit"]');
-    await sleep(150);
+    // the click goes where the button was a moment before: a click that undid nothing is given again (one Undo only: it stops when the text is back)
+    for (let k = 0; k < 3; k++) { await clickSel('#tilemapBody button[aria-label="Undo tilemap edit"]'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 3000)) break; }
     const afterUndo = await text();
     check(afterUndo === before, T('panel Undo restores exact zones.ember source byte-for-byte'));
 
