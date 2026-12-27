@@ -91,6 +91,7 @@
 #pragma once
 #include "ast.hpp"          // Type, Loc, Prim (the value types the IR tags)
 #include "x64_emitter.hpp"  // AbsFixup::Kind (reloc base kind carried in meta)
+#include "thin_vec.hpp"     // PtrVec, RareString (the members that are nearly always empty)
 
 #include <cstdint>
 #include <memory>
@@ -223,7 +224,7 @@ struct ThinMeta {
                                 // the tree-walker records via
                                 // mov_reg_imm64_external).
     uint32_t addend = 0;        // rodata / globals addend for base_kind.
-    std::string native_name;    // CallNative symbolic binding (serialize-ready;
+    RareString native_name;     // CallNative symbolic binding (serialize-ready;
                                 // NEVER recover a ptr from native_fn — Stage B
                                 // drops native_fn and rebinds by this name).
     const Type* type = nullptr; // Cast target type / value type. NOT serialized
@@ -265,15 +266,15 @@ struct ThinInstr {
     VReg dst = 0, src1 = 0, src2 = 0;   // three-address; unused fields = 0
     ThinImm imm;
     ThinMeta meta;
-    std::vector<VReg> args;          // call arg vregs IN ORDER (slice arg =
+    PtrVec<VReg> args;               // call arg vregs IN ORDER (slice arg =
                                      // two consecutive vregs ptr,len).
-    std::vector<int32_t> arg_frame_offs; // parallel to args: struct-by-value
+    PtrVec<int32_t> arg_frame_offs;  // parallel to args: struct-by-value
                                      // arg i's frame-slot ABSOLUTE rbp offset,
                                      // or -1 = this arg is a plain vreg. A
                                      // struct-by-value arg is represented by
                                      // args[i] = 0 (invalid vreg sentinel) +
                                      // arg_frame_offs[i] = the slot offset.
-    std::vector<const Type*> arg_types; // call arg types (parallel to args);
+    PtrVec<const Type*> arg_types;   // call arg types (parallel to args);
                                      // Stage B replaces with stable type IDs.
     const Type* ret_type = nullptr;  // call return type (Stage B: type ID).
     void* native_fn = nullptr;       // CallNative JIT-time ptr. NOT serialized
