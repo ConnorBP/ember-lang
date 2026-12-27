@@ -307,6 +307,7 @@ fn place_block() -> bool {
     let x: i64 = t & 255;
     let y: i64 = (t >> 8) & 255;
     let z: i64 = (t >> 16) & 255;
+    if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
     if (!place_ok(id)) { return false; }
     vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }

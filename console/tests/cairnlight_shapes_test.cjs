@@ -4,7 +4,8 @@
 //   stairs   a flight is walked up with the D-pad alone, no jump, no tick rises more than half a block
 //   door     a closed door stops you, X opens both of its halves as a thin panel (it is a block, not air: kin and is_open lead back to the thing), you walk through, from the doorway it
 //            refuses to close, from the room it closes; wind and cold treat an open door as no wall and a closed one as a wall
-//   put      stairs rise the way you look, a door stands on your side of the opening, a slab is low or high by where the crosshair is, two slabs make a board block, a ladder leans on the wall
+//   put      stairs rise the way you look, a door stands on your side of the opening, a slab is low or high by where the crosshair is, two slabs make a board block (not under your own
+//            feet), a ladder leans on the wall
 //   ladder   pushing against it climbs, and the top is walked off
 //   old      a world saved by the cart from before the shapes (whole cubes with the plain ids) loads: doors, shutters, ladders and stairs get a direction from their neighbours, once,
 //            in slices (no tick over the budget), and a second load changes nothing
@@ -147,6 +148,21 @@ async function putSection() {
   set(s, 31, 31, 43, B.SLAB); put(s, 31.5, 31, 40.5, 0, aim(0, 40.5, 31.5, 43.5)); give(s, B.SLAB, 9); s.cmd(201); s.tick(0);
   const m = get(s, 31, 31, 43);
   check(m === B.BOARDS, 'put: a second slab on the first makes whole boards (' + m + ')');
+  return onSlab(s, true);
+}
+// standing on a half block and putting its other half under your own feet would close the whole block round you: it is refused, the half stays, nothing is used up
+function onSlab(s, want) {
+  set(s, 25, 31, 25, B.SLAB); put(s, 25.5, 31.5, 25.5, 0, -88); for (let i = 0; i < 10; i++) s.tick(0);
+  give(s, B.SLAB, 9); s.cmd(13); s.tick(0);
+  s.cmd(201); const placed = s.tick(0).extra[0];
+  let st; for (let i = 0; i < 30; i++) st = s.tick(0);
+  const now = get(s, 25, 31, 25); s.cmd(14, 0, 0, 0, B.SLAB); const left = s.tick(0).extra[1];
+  const r = { placed, now, left, y: st.py / 256, viol: st.viol };
+  if (want) {
+    check(placed === 0 && now === B.SLAB && left === 9, 'put: the other half is not put under your own feet (placed ' + placed + ', the cell holds ' + now + ', ' + left + ' of 9 left)');
+    check(st.py === 31.5 * 256 && st.viol === 0, 'put: you still stand on the half block, in no cube (y ' + r.y + ')');
+  }
+  return r;
 }
 function kin_(v) { if (v < B.STAIRS_1 || v > 97) return v; if (v < B.DOOR_1) return B.STAIRS; if (v < B.SHUTTER_1) return B.DOOR; if (v < B.LADDER_1) return B.SHUTTER; if (v < B.HALF_HIGH) return B.LADDER; if (v === B.HALF_HIGH) return B.HALF; return B.SLAB; }
 
@@ -213,6 +229,15 @@ async function oldSection(cartNew, label, mustTurn) {
   await stairsSection();
   await doorSection();
   await putSection();
+  {
+    const guard = 'if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }';
+    const c0 = L.cartSource(REPO);
+    if (c0.split(guard).length !== 2) throw new Error('control: the guard of the merge is not in the bundle once');
+    const o = await boot(mk(c0.replace(guard, '')));
+    o.s.cmd(2); o.s.tick(0); arena(o.s);
+    muted = true; const r = onSlab(o.s, false); muted = false;
+    check(r.now === B.BOARDS && r.viol > 0, 'control: without the guard the block closes round you (the cell holds ' + r.now + ', ' + r.viol + ' ticks inside a cube), which the check above refuses');
+  }
   await ladderSection();
   const cart = L.cartSource(REPO);
   await oldSection(mk(cart), 'old world', true);
