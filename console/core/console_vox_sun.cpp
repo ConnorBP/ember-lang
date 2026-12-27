@@ -170,9 +170,13 @@ float sunlit(const float* at, const float* n) {   // the GLSL's e_vox_sunlit
     const float* P = V.p;
     if (P[0] < 0.5f || V.buf < 0) return 1.0f;
     const bool ax = P[1] < 0.5f;
-    const float qx = at[0] + P[7], qz = at[2] + P[8];
+    float ax_ = at[0], ay = at[1], az = at[2];
+    if (std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]) < 0.9995f) {   // a face inside its cell (the top of a slab, a step of a stair): to the sun its block is whole, so it is lit as the whole block's face is
+        if (n[1] > 0.0f) ay = std::floor(ay) + 1.0f;
+        ax_ += n[0] * 0.5f; az += n[2] * 0.5f;
+    }
+    const float qx = ax_ + P[7], qz = az + P[8];
     const float qa = (ax ? qx : qz) + (ax ? n[0] : n[2]) * 0.01f, qc = (ax ? qz : qx) + (ax ? n[2] : n[0]) * (0.5f / float(kSunLines));
-    const float ay = n[1] > 0.9f && n[1] < 0.9995f ? std::floor(at[1]) + 1.0f : at[1];   // the top of a slab or a step: to the sun its block is whole, so it is lit as the whole block's top is
     const float a = P[2] * qa + P[3], k = std::floor(a), y = ay + n[1] * 0.01f + P[5] * (k + 1.0f - a);
     if (!(a >= 0.0f && a < P[6])) return 1.0f;
     if (state().endless && !(qc >= 0.0f && qc < 256.0f)) return 1.0f;   // outside the window the map was swept from
@@ -186,7 +190,7 @@ float sunlit(const float* at, const float* n) {   // the GLSL's e_vox_sunlit
         l[i] = std::min(std::max((y - s) * kSunSoft + 1.0f, 0.0f), 1.0f) * (1.0f - std::min(std::max(std::min(y - b0, b1 - y) * kSunSoft, 0.0f), 1.0f));
     }
     const float m = std::min(std::max((f - 0.5f) * kSunSharp + 0.5f, 0.0f), 1.0f);
-    const float o = float(column_over(int64_t(std::floor(at[0] + n[0] * 0.01f)), int64_t(std::floor(at[2] + n[2] * 0.01f))));   // what hangs over this very column
+    const float o = float(column_over(int64_t(std::floor(ax_ + n[0] * 0.01f)), int64_t(std::floor(az + n[2] * 0.01f))));   // what hangs over this very column
     const float under = ay + n[1] * 0.01f < o ? std::min(std::max((y - o) * kSunSoft, 0.0f), 1.0f) : 0.0f;
     return (l[0] * (1.0f - m) + l[1] * m) * (1.0f - under);
 }

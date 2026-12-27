@@ -111,7 +111,7 @@ vec3 e_sunn = vec3(0.0, 1.0, 0.0);
 float e_vox_sunn(float nx, float ny, float nz) { e_sunn = vec3(nx, ny, nz); return 0.0; }   // the face's normal first (the processor's natives take three numbers at most), then the point
 float e_vox_sunlit(float x, float y, float z) {
   float nx = e_sunn.x, ny = e_sunn.y, nz = e_sunn.z;
-  if (ny > 0.9 && ny < 0.9995) y = floor(y) + 1.0;   // the top of a slab or a step: lit as the whole block's
+  if (abs(nx) + abs(ny) + abs(nz) < 0.9995) { if (ny > 0.0) y = floor(y) + 1.0; x += nx * 0.5; z += nz * 0.5; }   // a face inside its cell (a slab, a step): lit as the whole block's
   if (u_sunp[0] < 0.5) return 1.0;
   vec2 q = vec2(x, z) SUNHOME, m = vec2(nx, nz);
   if (u_sunp[1] >= 0.5) { q = q.yx; m = m.yx; }
