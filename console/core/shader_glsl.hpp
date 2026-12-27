@@ -87,6 +87,7 @@ extern bool g_shader_see_gpu;
 std::string see_glsl();
 // The same pass for an endless world (no aim; the hit's cell is its place counted from home).
 std::string see_boxes_glsl();   // the second pass: the shapes made of boxes
+std::string see_boxes_glsl_endless(bool with_far);   // the same for an endless world, and for one with a far map (after a miss the walk goes on over it)
 std::string see_glsl_endless();
 // And for a cart with a far map: the walk of the endless pass, then the walk over the far map (u_far, console_vox_far.hpp), the seam sprinkled by the pixel's dither.
 std::string see_glsl_far();
