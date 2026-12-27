@@ -17,6 +17,7 @@
 #include "console_vox.hpp"
 #include "console_vox_sun.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_body.hpp"
 #include "console_vox_region.hpp"
 
 #include <algorithm>
@@ -305,6 +306,7 @@ const State& state() { return g; }
 uint8_t* mut_cells_for_test() { touch_all(); return g.cells; }
 
 void reset() {
+    body_reset();
     free_world();
     reg_attach(false);
     reg_cold_start();

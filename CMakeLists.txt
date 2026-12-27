@@ -3423,6 +3423,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_pack.cpp
         console/core/console_vox_region.cpp
         console/core/console_vox_gpu.cpp
+        console/core/console_vox_body.cpp
         console/core/console_vox_path.cpp
         console/core/console_vox_window.cpp
         console/core/console_vox_far.cpp
@@ -3925,6 +3926,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(vox_sun_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME vox_sun COMMAND vox_sun_test)
             set_tests_properties(vox_sun PROPERTIES TIMEOUT 900)
+            # bodies made of boxes (vox_model, vox_body): the words, an exact walk of every pixel's ray, the eye's plane, land in front, a pinned picture, the units, and the controls that must fail
+            add_executable(vox_body_test console/tests/vox_body_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_body_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_body_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_compile_options(vox_body_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME vox_body COMMAND vox_body_test)
+            set_tests_properties(vox_body PROPERTIES TIMEOUT 900)
             # an endless block world as a shader sees it on the processor: the reads of the walk, the light and the heights against a bounded world of the same cells, the same picture at any place
             add_executable(shader_endless_test console/tests/shader_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_endless_test PRIVATE ember_console_core ember_console_carts)
