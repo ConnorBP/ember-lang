@@ -10859,12 +10859,15 @@ fn bo_draw() {
 }
 
 // ---- the lines on the screen ----
+// the name of the key that uses, as the player's own pad has it: C on a keyboard, X on a pad with sticks, B on the D-pad alone (67, 88, 66)
+fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }
+fn bo_key() -> i64 { let k: i64 = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
 fn bo_msg_text(m: i64) -> i64 {
-    if (m == BT_MSG_BUILT) { return text("A BOAT. X TO GET IN"); }
+    if (m == BT_MSG_BUILT) { text("A BOAT. "); bo_key(); return text(" TO GET IN"); }
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
     if (m == BT_MSG_OUT) { return text(""); }
     if (m == BT_MSG_SHALLOW) { return text("THREE BLOCKS OF WATER"); }
-    return text("BEACHED: X PUSHES IT OFF");
+    text("BEACHED: "); bo_key(); return text(" PUSHES IT OFF");
 }
 fn bo_hud() {
     bt_mark_x = 0 - 1;
@@ -10892,12 +10895,13 @@ fn bo_hud() {
         return;
     }
     if (bt_on) {
-        if (bt_hint_t > 0) { ctext(y, C_ACCENT, g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT"); }
+        if (bt_hint_t > 0) { ctext(y, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
         return;
     }
-    if (bt_near > 0) { ctext(y, C_ACCENT, "X: GET IN THE BOAT"); }
+    let key: i64 = bo_keych();
+    if (bt_near > 0) { ctext(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
-    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { if (bt_prompt == 1) { ctext(y, C_ACCENT, "X: BUILD A BOAT HERE"); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
+    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { if (bt_prompt == 1) { ctext(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
 }
 
 // ---- the save: a section of its own ----

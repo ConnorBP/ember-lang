@@ -67,6 +67,7 @@ const OPS = `
             let tx: i64 = march_x(dx, dz); let tz: i64 = march_z(dx, dz);
             tracen(river_between(0, 0, dx, dz) ? 1 : 0); tracen(hx); tracen(hz); tracen(tx); tracen(tz); } }
     if (op == 319) { fi_ps = FP_EMPTY; g_pot = 0; }
+    if (op == 320) { tracen(bo_keych()); tracen(g_stk); }
     if (op == 310) { tracen(bt_air(load(51)) ? 1 : 0); }
 `;
 const cartWith = (src) => L.instrument(src || CART, 3).replace('    if (op == 12 || op == 60) {', OPS + '    if (op == 12 || op == 60) {');
@@ -572,6 +573,11 @@ async function dpadScene(src) {
     out.feet = await getBlock(s, pl.bx, (pl.py >> 8) - 1, pl.bz);
     await tk(s, bit(BTN.B)); await run(s, 3, 0);      // and the next press gets you in again
     out.again = (await B(s, 8)).on;
+    // the key the lines on the screen name: B here, C once a keyboard is there, X with a pad that has sticks
+    s.cmd(320); out.keyDpad = (await tk(s, 0)).extra[0];
+    await tk(s, bit(BTN.B)); await run(s, 3, 0);      // (out again, so the game reads the pad's kind)
+    CAPS = 128; await run(s, 3, 0); s.cmd(320); out.keyKeys = (await tk(s, 0)).extra[0];
+    CAPS = 3; await run(s, 3, 0); s.cmd(320); out.keyPad = (await tk(s, 0)).extra[0];
     return out;
   } finally { CAPS = -1; M._ec_set_pad_caps(0); }
 }
@@ -662,6 +668,8 @@ async function controls() {
   check(u0.aim && u0.made === 0, 'with 3 boards and 1 resin no boat is built (' + JSON.stringify(u0) + ')');
   const u1 = await buildScene(mut('const BT_BOARDS: i64 = 6;', 'const BT_BOARDS: i64 = 2;'), 3);
   control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
+  const dp2 = await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }'));
+  control(dp2.ok && (dp2.keyDpad !== 66 || dp2.keyKeys !== 67), 'lines that always say X name a key the keyboard and the D-pad do not have for it');
   const dp1 = await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', ''));
   control(dp1.ok && dp1.on === 1 && dp1.onNext === 1, 'on the D-pad the press that lets you out would get you in again in the same tick (' + JSON.stringify(dp1) + ')');
   const w1 = await wallScene(mutate(CART, 'if (bt_wet_way(x, z, ys, a, d)) {', 'if (k == 0) {'));
@@ -672,7 +680,7 @@ async function main() {
   M = await L.openModule(MODULE);
   if (process.env.BOAT_ONLY === 'dig') { console.log(JSON.stringify(await digScene(CART))); console.log(JSON.stringify(await digScene(mutate(CART, 'fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }')))); return; }
   if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
-  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
+  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('dpad keys control', JSON.stringify(await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }')))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
   if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();
@@ -701,6 +709,7 @@ async function main() {
   check(dp.ok && dp.on === 1 && dp.rowed > 0.5, 'on the D-pad alone B gets you into the boat and UP rows it (' + JSON.stringify(dp) + ')');
   check(dp.ok && dp.beach >= 20 && dp.onNext === 0 && dp.onLater === 0 && dp.feet !== 0 && dp.feet !== K.B_WATER, 'B at the bank lets you out and you stay out, on the ground (in the boat the next tick ' + dp.onNext + ', later ' + dp.onLater + ', under you ' + dp.feet + ')');
   check(dp.ok && dp.again === 1, 'the next press of B gets you in again');
+  check(dp.keyDpad === 66 && dp.keyKeys === 67 && dp.keyPad === 88, 'the lines name the key of the pad in the hand: B on the D-pad alone, C on a keyboard, X on a pad with sticks (' + [dp.keyDpad, dp.keyKeys, dp.keyPad].map((c) => String.fromCharCode(c)).join(' ') + ')');
   section('the four ways from home');
   await fourWays();
   if (!process.env.BOAT_NO_CONTROLS) await controls();
