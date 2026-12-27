@@ -55,6 +55,7 @@ import "long_hooks.ember";
 import "long_start.ember";
 import "long_fires.ember";
 import "long_fires_hud.ember";
+import "long_pot.ember";
 import "long_first.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.

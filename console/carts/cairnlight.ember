@@ -11220,26 +11220,6 @@ fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; 
 fn fi_pot_out(why: i64) {
     g_pot = 0; fi_ps = FP_EMPTY; fi_outf = 1; fi_gdirty = 1; fi_say(FM_OUT); sfx_hiss(); save_soon();
 }
-// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out.
-// And only near a bank: dry ground to stand on within two blocks. A puddle, a pool's rim, a brook up to four wide can be waded; out in a river the spray takes the ember
-// (the river stays what the plan makes of it: its bridge is mended, or one swims without the pot, or walks on to the dry pass)
-fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
-    for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
-        for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
-            let c: i64 = vox_get(x + dx, y, z + dz);
-            if (c != B_WATER) {
-                let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);      // air over ground, or ground with air over it (level with the water, or one step up)
-                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
-            }
-        }
-    }
-    return false;
-}
-fn fi_pot_wet() -> bool {
-    if (g_wet == 0) { return false; }
-    if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }
-    return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);
-}
 fn fi_pot_tick() {
     if (fi_ps != FP_HAND) { return; }
     let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
@@ -11255,14 +11235,6 @@ fn fi_pot_set(x: i64, y: i64, z: i64) -> bool {      // USE on the ground: the p
     fi_pt_x[i] = x; fi_pt_y[i] = y; fi_pt_z[i] = z; fi_pt_t[i] = g_pot; fi_pt_n = i + 1;
     vox_set(x, y, z, B_POT); fi_ps = FP_DOWN; g_pot = 0; fi_gdirty = 1; g_ll_full = 0; sfx_place(); save_soon();
     return true;
-}
-// A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
-// (never more than a third of a block, so it works on a causeway one block wide, too)
-fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }      // the column one stands in holds one by itself
-fn fi_step_clear(cx: i64, cz: i64) {
-    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
-    if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
-    if (cz > z) { g_pz = min(g_pz, cz * 256 - HW - 1); } else if (cz < z) { g_pz = max(g_pz, cz * 256 + 256 + HW); }
 }
 // USE with the pot in the hands and nothing to use: it is set down on the ground you point at, else on the nearest free place beside you: ahead first, never where nothing holds it
 fn fi_pot_near() -> bool {
@@ -12003,6 +11975,39 @@ fn fires_line2(y: i64) -> i64 {
     return fi_at(t);
 }
 // --- end import: long_fires_hud.ember ---
+// --- begin import: long_pot.ember ---
+// THE LONG LAND: the ember pot in water and beside the body (the rules of long_fires.ember that ask the blocks round the player). ASCII only.
+
+// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out.
+// And only near a bank: dry ground to stand on within two blocks. A puddle, a pool's rim, a brook up to four wide can be waded; out in a river the spray takes the ember
+// (the river stays what the plan makes of it: its bridge is mended, or one swims without the pot, or walks on to the dry pass)
+fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
+    for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
+        for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
+            let c: i64 = vox_get(x + dx, y, z + dz);
+            if (c != B_WATER) {
+                let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);      // air over ground, or ground with air over it (level with the water, or one step up)
+                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
+            }
+        }
+    }
+    return false;
+}
+fn fi_pot_wet() -> bool {
+    if (g_wet == 0) { return false; }
+    if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }
+    return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);
+}
+
+// A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
+// (never more than a third of a block, so it works on a causeway one block wide, too)
+fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }      // the column one stands in holds one by itself
+fn fi_step_clear(cx: i64, cz: i64) {
+    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
+    if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
+    if (cz > z) { g_pz = min(g_pz, cz * 256 - HW - 1); } else if (cz < z) { g_pz = max(g_pz, cz * 256 + 256 + HW); }
+}
+// --- end import: long_pot.ember ---
 // --- begin import: long_first.ember ---
 // THE LONG LAND: the first minutes and what the hands show (docs/planning/plan_LONG_LAND.md, section 3): where one wakes (before the tower's door, the tower whole in the picture), the state of
 // home's broken stair, the prompt at the crosshair, the pot in both hands, the lines about the keys, and waking after a death. The fires themselves are long_fires.ember.
