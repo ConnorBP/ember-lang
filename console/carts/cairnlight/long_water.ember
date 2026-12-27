@@ -7,7 +7,7 @@
 // What lies outside the piece is known by the rule only, square by square of 4 x 4 (a neighbour may have put its ground between the corners of such a square or not: what is said here holds for both). Asked
 // is the pure land, not ll_ground (a tenth of its units), so the answer is on the safe side where a border, a fire or a village is near: no cave there, a rim there.
 fn ll_least4(b: i64, x: i64, z: i64) -> i64 { return b == LL_FEN ? min(min(ll_h_fen(x, z), ll_h_fen(x + 4, z)), min(ll_h_fen(x, z + 4), ll_h_fen(x + 4, z + 4))) : 99; }
-global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_v: i64 = 0;
+global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_q: i64 = 0; global ll_ow_v: i64 = 0;
 fn ll_low_square(x: i64, z: i64) -> i64 {
     if (ll_plain != 0) { return ll_least4(ll_t_b[ll_q[0]], x, z); }
     let mut v: i64 = 99;
@@ -17,25 +17,32 @@ fn ll_low_square(x: i64, z: i64) -> i64 {
 }
 fn ll_out_low(x: i64, z: i64) -> i64 {          // the lowest that the ground of a column beside the piece can be; over LL_SEA: it is dry
     let k: i64 = ((x >> 2) << 30) + (z >> 2);
-    if (k != ll_ow_k || ll_ow_s != g_ll_seed) { ll_ow_k = k; ll_ow_s = g_ll_seed; ll_ow_v = ll_low_square((x >> 2) << 2, (z >> 2) << 2); }
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;          // (the answer hangs on the piece that asks, too: which marches it knows of)
+    if (k != ll_ow_k || q != ll_ow_q || ll_ow_s != g_ll_seed) { ll_ow_k = k; ll_ow_q = q; ll_ow_s = g_ll_seed; ll_ow_v = ll_low_square((x >> 2) << 2, (z >> 2) << 2); }
     return ll_ow_v;
 }
-global ll_ok_k: i64 = 0 - 1; global ll_ok_s: i64 = 0; global ll_ok_v: i64 = 0;
-fn ll_own_land(x: i64, z: i64) -> bool {          // is the square a Kettle's own land, out of reach of a border, a fire's knoll and a village's flat?
+global ll_ok_k: i64 = 0 - 1; global ll_ok_s: i64 = 0; global ll_ok_q: i64 = 0; global ll_ok_v: i64 = 0;
+fn ll_flat_far(x: i64, z: i64) -> i64 { let a: i64 = ll_h_kettle(x, z); return a == ll_h_kettle(x + 4, z) && a == ll_h_kettle(x, z + 4) && a == ll_h_kettle(x + 4, z + 4) ? a : 0; }
+global ll_ok_sure: bool = true;          // the whole square is at that height; false: each column has to be asked
+fn ll_flat_near(x: i64, z: i64) -> i64 {          // near a fire, a village or a border: only a Kettle's own land, out of reach of the border
     let mut i: i64 = ll_q[0];
-    if (ll_q_n > 1) { ll_w_at(x, z); if (ll_w_bd < 38) { return false; } i = ll_w_i1; }
-    let dx: i64 = x - ll_t_x[i]; let dz: i64 = z - ll_t_z[i];
-    return ll_t_b[i] == LL_KETTLE && dx * dx + dz * dz > 44 * 44 && (ll_t_vy[i] == 0 || max(abs(x - ll_t_vx[i]), abs(z - ll_t_vz[i])) > 37);
+    if (ll_q_n > 1) { ll_w_at(x + 2, z + 2); if (ll_w_bd < 38) { return 0; } i = ll_w_i1; }
+    if (ll_t_b[i] != LL_KETTLE) { return 0; }
+    let dx: i64 = x + 2 - ll_t_x[i]; let dz: i64 = z + 2 - ll_t_z[i];
+    if (dx * dx + dz * dz > 44 * 44 && (ll_t_vy[i] == 0 || max(abs(x + 2 - ll_t_vx[i]), abs(z + 2 - ll_t_vz[i])) > 37)) { return ll_flat_far(x, z); }          // out of reach of the knoll and the flat
+    ll_ok_sure = false;
+    let a: i64 = ll_ground_near(x, z);
+    return a == ll_ground_near(x + 4, z) && a == ll_ground_near(x, z + 4) && a == ll_ground_near(x + 4, z + 4) ? a : 0;
 }
-fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of 4 x 4 of a Kettle that is all one terrace, else 0
-    if (ll_plain == 0 && !ll_own_land(x + 2, z + 2)) { return 0; }
-    let a: i64 = ll_h_kettle(x, z);
-    return a == ll_h_kettle(x + 4, z) && a == ll_h_kettle(x, z + 4) && a == ll_h_kettle(x + 4, z + 4) ? a : 0;
+fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of 4 x 4 of a Kettle whose corners are all on one terrace, else 0
+    ll_ok_sure = true;
+    return ll_plain != 0 ? ll_flat_far(x, z) : ll_flat_near(x, z);
 }
 fn ll_out_flat(x: i64, z: i64, h: i64) -> bool {
     let k: i64 = ((x >> 2) << 30) + (z >> 2);
-    if (k != ll_ok_k || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
-    return ll_ok_v == h && (ll_e_n == 0 || !ll_on_road(x, z));
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;
+    if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_q = q; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
+    return ll_ok_v == h && (ll_ok_sure || ll_ground_near(x, z) == h) && (ll_e_n == 0 || !ll_on_road(x, z));
 }
 // would a cave in this column (i in ll_g), up to y1, open a river or a pond beside it?
 fn ll_bank_in(i: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[i - 16] & 255, ll_g[i + 16] & 255), min(ll_g[i - 1] & 255, ll_g[i + 1] & 255)); return g <= LL_SEA && g <= y1; }

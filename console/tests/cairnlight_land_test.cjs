@@ -180,6 +180,14 @@ async function orderOf(c, c2, seed) {
   if (h1 !== h2) ok = false;
   return ok;
 }
+async function sidesOf(a, b) {          // the 25 pieces round a place are the same whether one comes there at once or from the side (what a piece knows of its neighbours' water, pools and roads is asked in another order)
+  let ok = true; const places = [LAND.KETTLE, LAND.FEN, LAND.CINDER].map((k) => { const m = findMarch(a, k, 0), f = a.op(4, m[0], m[1]); return [f[1] - 100, f[2] + 40]; }); for (const k of [0, 1]) { const m = a.op(13, 0, 0, k, 150, 150); places.push([m[1], m[2]]); }
+  for (const [x, z] of places) {
+    const px = x >> 4 << 4, pz = z >> 4 << 4; a.settle(x, z, 112); b.settle(x + 90, z + 70, 112); b.settle(x, z, 112);
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (a.op(6, px + i * 16, pz + j * 16)[0] !== b.op(6, px + i * 16, pz + j * 16)[0]) { if (ok) console.log('  the piece at ' + [px + i * 16, pz + j * 16] + ' is another one when one comes from the side'); ok = false; }
+  }
+  return ok;
+}
 // 9. the pins (rule 1): the hashes of 200 pieces near home, 200 at 100,000 and 200 at 130 million blocks out, from the file cairnlight_land_pins.json (renew: --update-pins)
 const PINS_FILE = path.join(__dirname, 'cairnlight_land_pins.json');
 const PIN_SPOTS = { near: [0, 0], far100k: [100000, -100000], far130m: [130000000, 130000000] };
@@ -466,7 +474,7 @@ async function skylines(s) {          // no two lands have the same tower on the
   for (const m of kinds) L.push(await skyline(s, m[0], m[1]));
   for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) { const d = apart(L[i], L[j]); if (d < 4) { ok = false; console.log('  the towers of the lands ' + i + ' and ' + j + ' differ in ' + d + ' of 14 rows of the far map'); } }
   const width = (l) => l.slice(0, 7).filter((c) => c[1]).length; let gm = null; for (let i = 0; i < 40 && !gm; i++) { const m = findMarch(s, i % 8, i >> 3); if (m && s.op(4, m[0], m[1])[3] && i % 8 !== LAND.CINDER) gm = m; }
-  const g = await skyline(s, gm[0], gm[1]); const a = g.slice(0, 7), first = a.findIndex((c) => c[1]), last = 6 - a.slice().reverse().findIndex((c) => c[1]); const mid = Math.min(...a.slice(first, last + 1).map((c) => c[0]));
+  const g = await skyline(s, gm[0], gm[1]); const a = g.slice(0, 7).map((c) => (c[0] >= -1 ? c : [0, 0])), first = a.findIndex((c) => c[1]), last = 6 - a.slice().reverse().findIndex((c) => c[1]); const mid = Math.min(...a.slice(first, last + 1).map((c) => c[0]));
   if (last - first < 3 || a[first][0] < mid + 4 || a[last][0] < mid + 4) { ok = false; console.log('  the Great Cairn of march ' + gm + ' has no two horns on the far map: ' + JSON.stringify(a)); }
   return ok;
 }
@@ -623,6 +631,9 @@ async function main() {
     check(await orderOf(a, b, seed), 'seed ' + seed + ': a piece is the same in either order, with the far map and the api asked between, and made again over its neighbours');
     s.other.push(...a.other, ...b.other);
   }
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 10)) { const a = await lib.session(REPO, MODULE, undefined, seed), b = await lib.session(REPO, MODULE, undefined, seed); check(await sidesOf(a, b), 'seed ' + seed + ': the pieces round pools, ponds, rivers and roads are the same from whatever side one comes'); s.other.push(...a.other, ...b.other); }
+  const sided = (tx, n) => (n === 'long_water.ember' ? tx.replace('if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed)', 'if (ll_ok_k < 0 || k % 3 == 0)') : undefined);
+  await control('a memory of the last square of a terrace that is not emptied', sided, async (c) => { const c2 = await lib.session(REPO, MODULE, sided); return sidesOf(c, c2); });
   // (vox_get beyond the piece gives -1 to @land in every order, so a tree that asks it cannot differ; what can is a piece that remembers the pieces made before it)
   const hidden = (tx, n) => (n === 'long_caves.ember' ? tx.replace('fn ll_scatter(x0: i64, z0: i64) {', 'global ll_seen: i64 = 0;\nfn ll_scatter(x0: i64, z0: i64) { ll_seen += 1;').replace('&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && (ll_seen & 3) != 1') : undefined);
   await control('a piece that depends on how many were made before it', hidden, async (c) => { const c2 = await lib.session(REPO, MODULE, hidden); return orderOf(c, c2, 5); });
@@ -696,7 +707,7 @@ async function main() {
   await control('water in the caves at the height of each floor', (tx, n) => (n === 'long_caves.ember' ? tx.replace('max(5 + ll_hills(52, 6, x, z, 26), 8)', '5 + ll_hills(52, 6, x, z, 26)') : undefined), near(LAND.MEADOW, -140, -20));
   await control('caves that open the rivers', mutate('long_caves.ember', '(ll_c_y > LL_SEA || ', '(ll_c_y >= 0 || '), near(LAND.CINDER, -79, -155));
   for (const seed of SEEDS.slice(0, QUICK ? 1 : 4)) { const c = await lib.session(REPO, MODULE, undefined, seed); check(await farPools(c), 'seed ' + seed + ': the far map shows the pools of the Kettles\' terraces and the pool round the Fens\' tower where the land has them'); s.other.push(...c.other); }
-  await control('a far map whose terraces are water to the edge', mutate('long_far.ember', 'll_far_level(x, z, h) ? B_WATER : B_CRUST', 'h > 0 ? B_WATER : B_CRUST'), farPools);
+  await control('a far map whose terraces are water to the edge', mutate('long_far.ember', 'll_far_pool((x >> 2) << 2, (z >> 2) << 2, h) ? B_WATER : B_CRUST', 'h > 0 ? B_WATER : B_CRUST'), farPools);
   // 20. the towers
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
     const c = await lib.session(REPO, MODULE, undefined, seed); let ok = true; const list = kindMarches(c).concat([[0, 0], [1, 0]]);

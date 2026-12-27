@@ -64,7 +64,7 @@ fn ll_h_sands(x: i64, z: i64) -> i64 {
     return 18 + (w < 46 ? (w * 11) / 46 : ((64 - w) * 11) / 18) + ll_hills(3, 6, x, z, 5);
 }
 fn ll_h_cinder(x: i64, z: i64, cd: i64) -> i64 {      // one broad cone with a bitten top; cd: the distance to the fire's place
-    return max(17 + ll_hills(3, 5, x, z, 7), cd < 14 ? 46 + cd / 2 : 58 - (cd * 5) / 11);
+    return max(17 + ll_hills(3, 5, x, z, 7), cd < 14 ? 46 + max(cd - 7, 0) : 58 - (cd * 5) / 11);          // (one walks up out of the bitten top)
 }
 fn ll_h_fen(x: i64, z: i64) -> i64 { return 14 + ll_hills(4, 4, x, z, 7); }
 fn ll_h_kettle(x: i64, z: i64) -> i64 { return 18 + ll_hills(3, 5, x, z, 9) * 3; }          // terraces 3 high

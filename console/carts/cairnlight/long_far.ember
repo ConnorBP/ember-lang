@@ -25,7 +25,12 @@ fn ll_far_sand(x: i64, z: i64, h: i64, i: i64) -> i64 {          // the Sands' t
     let d: i64 = max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i]));
     return far(d <= 24 ? max(h, ll_t_fy[i] + LL_BOWL - (d - 2)) : h, B_SAND);
 }
-fn ll_far_level(x: i64, z: i64, h: i64) -> bool { return ll_h_kettle(x + 1, z) == h && ll_h_kettle(x - 1, z) == h && ll_h_kettle(x, z + 1) == h && ll_h_kettle(x, z - 1) == h; }          // a pool, or its rim (ll_level)
+fn ll_far_level(x: i64, z: i64, h: i64) -> bool { return ll_h_kettle(x + 1, z) == h && ll_h_kettle(x - 1, z) == h && ll_h_kettle(x, z + 1) == h && ll_h_kettle(x, z - 1) == h; }
+fn ll_far_pool(x: i64, z: i64, h: i64) -> bool {          // a pool in the middle of the cell, or its rim? (as ll_cols_coarse makes the ground: between the corners where the middle fits them, else column by column)
+    if (ll_coarse == 0) { return ll_far_level(x + 2, z + 2, h); }
+    let a: i64 = ll_h_kettle(x, z) - h; let b: i64 = ll_h_kettle(x + 4, z) - h; let c: i64 = ll_h_kettle(x, z + 4) - h; let d: i64 = ll_h_kettle(x + 4, z + 4) - h;
+    return (a == 0 && b == 0 && c == 0 && d == 0) || (abs(a + b + c + d) > 3 && ll_far_level(x + 2, z + 2, h));
+}
 // the far map says what the piece does: the tower (leaves round the bowl in the Emberwood), the pool of the Fens, the ice of the Rime's lakes, the sand round the Sands' tower, the vent of the Kettles, houses with their roofs, a bridge's deck over water,
 // trees where the piece grows them (not within 7 of a tower), the reeds and the pools of the Kettles
 @far
@@ -50,6 +55,6 @@ fn ll_far(x: i64, z: i64) -> i64 {
     if (!near && ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
     if (b == LL_WOOD && !near && (ll_tree(x >> 2, z >> 2, b, h) || ll_tree((x >> 2) - 1, z >> 2, b, h) || ll_tree(x >> 2, (z >> 2) - 1, b, h) || ll_tree((x >> 2) - 1, (z >> 2) - 1, b, h))) { return far(h + 6, B_RLEAF); }          // a wood from afar: the crowns of its trees stand 5 to 9 over the ground, each 5 wide
     if (b == LL_FEN && (hash((x >> 2) + g_ll_seed * 7919, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
-    if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_level(x, z, h) ? B_WATER : B_CRUST); }
+    if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_pool((x >> 2) << 2, (z >> 2) << 2, h) ? B_WATER : B_CRUST); }
     return far(h, ll_top(b, h, x, z));
 }

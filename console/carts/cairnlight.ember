@@ -10062,7 +10062,7 @@ fn ll_land(x0: i64, z0: i64) {
 // What lies outside the piece is known by the rule only, square by square of 4 x 4 (a neighbour may have put its ground between the corners of such a square or not: what is said here holds for both). Asked
 // is the pure land, not ll_ground (a tenth of its units), so the answer is on the safe side where a border, a fire or a village is near: no cave there, a rim there.
 fn ll_least4(b: i64, x: i64, z: i64) -> i64 { return b == LL_FEN ? min(min(ll_h_fen(x, z), ll_h_fen(x + 4, z)), min(ll_h_fen(x, z + 4), ll_h_fen(x + 4, z + 4))) : 99; }
-global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_v: i64 = 0;
+global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_q: i64 = 0; global ll_ow_v: i64 = 0;
 fn ll_low_square(x: i64, z: i64) -> i64 {
     if (ll_plain != 0) { return ll_least4(ll_t_b[ll_q[0]], x, z); }
     let mut v: i64 = 99;
@@ -10072,25 +10072,32 @@ fn ll_low_square(x: i64, z: i64) -> i64 {
 }
 fn ll_out_low(x: i64, z: i64) -> i64 {          // the lowest that the ground of a column beside the piece can be; over LL_SEA: it is dry
     let k: i64 = ((x >> 2) << 30) + (z >> 2);
-    if (k != ll_ow_k || ll_ow_s != g_ll_seed) { ll_ow_k = k; ll_ow_s = g_ll_seed; ll_ow_v = ll_low_square((x >> 2) << 2, (z >> 2) << 2); }
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;          // (the answer hangs on the piece that asks, too: which marches it knows of)
+    if (k != ll_ow_k || q != ll_ow_q || ll_ow_s != g_ll_seed) { ll_ow_k = k; ll_ow_q = q; ll_ow_s = g_ll_seed; ll_ow_v = ll_low_square((x >> 2) << 2, (z >> 2) << 2); }
     return ll_ow_v;
 }
-global ll_ok_k: i64 = 0 - 1; global ll_ok_s: i64 = 0; global ll_ok_v: i64 = 0;
-fn ll_own_land(x: i64, z: i64) -> bool {          // is the square a Kettle's own land, out of reach of a border, a fire's knoll and a village's flat?
+global ll_ok_k: i64 = 0 - 1; global ll_ok_s: i64 = 0; global ll_ok_q: i64 = 0; global ll_ok_v: i64 = 0;
+fn ll_flat_far(x: i64, z: i64) -> i64 { let a: i64 = ll_h_kettle(x, z); return a == ll_h_kettle(x + 4, z) && a == ll_h_kettle(x, z + 4) && a == ll_h_kettle(x + 4, z + 4) ? a : 0; }
+global ll_ok_sure: bool = true;          // the whole square is at that height; false: each column has to be asked
+fn ll_flat_near(x: i64, z: i64) -> i64 {          // near a fire, a village or a border: only a Kettle's own land, out of reach of the border
     let mut i: i64 = ll_q[0];
-    if (ll_q_n > 1) { ll_w_at(x, z); if (ll_w_bd < 38) { return false; } i = ll_w_i1; }
-    let dx: i64 = x - ll_t_x[i]; let dz: i64 = z - ll_t_z[i];
-    return ll_t_b[i] == LL_KETTLE && dx * dx + dz * dz > 44 * 44 && (ll_t_vy[i] == 0 || max(abs(x - ll_t_vx[i]), abs(z - ll_t_vz[i])) > 37);
+    if (ll_q_n > 1) { ll_w_at(x + 2, z + 2); if (ll_w_bd < 38) { return 0; } i = ll_w_i1; }
+    if (ll_t_b[i] != LL_KETTLE) { return 0; }
+    let dx: i64 = x + 2 - ll_t_x[i]; let dz: i64 = z + 2 - ll_t_z[i];
+    if (dx * dx + dz * dz > 44 * 44 && (ll_t_vy[i] == 0 || max(abs(x + 2 - ll_t_vx[i]), abs(z + 2 - ll_t_vz[i])) > 37)) { return ll_flat_far(x, z); }          // out of reach of the knoll and the flat
+    ll_ok_sure = false;
+    let a: i64 = ll_ground_near(x, z);
+    return a == ll_ground_near(x + 4, z) && a == ll_ground_near(x, z + 4) && a == ll_ground_near(x + 4, z + 4) ? a : 0;
 }
-fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of 4 x 4 of a Kettle that is all one terrace, else 0
-    if (ll_plain == 0 && !ll_own_land(x + 2, z + 2)) { return 0; }
-    let a: i64 = ll_h_kettle(x, z);
-    return a == ll_h_kettle(x + 4, z) && a == ll_h_kettle(x, z + 4) && a == ll_h_kettle(x + 4, z + 4) ? a : 0;
+fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of 4 x 4 of a Kettle whose corners are all on one terrace, else 0
+    ll_ok_sure = true;
+    return ll_plain != 0 ? ll_flat_far(x, z) : ll_flat_near(x, z);
 }
 fn ll_out_flat(x: i64, z: i64, h: i64) -> bool {
     let k: i64 = ((x >> 2) << 30) + (z >> 2);
-    if (k != ll_ok_k || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
-    return ll_ok_v == h && (ll_e_n == 0 || !ll_on_road(x, z));
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;
+    if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_q = q; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
+    return ll_ok_v == h && (ll_ok_sure || ll_ground_near(x, z) == h) && (ll_e_n == 0 || !ll_on_road(x, z));
 }
 // would a cave in this column (i in ll_g), up to y1, open a river or a pond beside it?
 fn ll_bank_in(i: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[i - 16] & 255, ll_g[i + 16] & 255), min(ll_g[i - 1] & 255, ll_g[i + 1] & 255)); return g <= LL_SEA && g <= y1; }
@@ -10268,7 +10275,12 @@ fn ll_far_sand(x: i64, z: i64, h: i64, i: i64) -> i64 {          // the Sands' t
     let d: i64 = max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i]));
     return far(d <= 24 ? max(h, ll_t_fy[i] + LL_BOWL - (d - 2)) : h, B_SAND);
 }
-fn ll_far_level(x: i64, z: i64, h: i64) -> bool { return ll_h_kettle(x + 1, z) == h && ll_h_kettle(x - 1, z) == h && ll_h_kettle(x, z + 1) == h && ll_h_kettle(x, z - 1) == h; }          // a pool, or its rim (ll_level)
+fn ll_far_level(x: i64, z: i64, h: i64) -> bool { return ll_h_kettle(x + 1, z) == h && ll_h_kettle(x - 1, z) == h && ll_h_kettle(x, z + 1) == h && ll_h_kettle(x, z - 1) == h; }
+fn ll_far_pool(x: i64, z: i64, h: i64) -> bool {          // a pool in the middle of the cell, or its rim? (as ll_cols_coarse makes the ground: between the corners where the middle fits them, else column by column)
+    if (ll_coarse == 0) { return ll_far_level(x + 2, z + 2, h); }
+    let a: i64 = ll_h_kettle(x, z) - h; let b: i64 = ll_h_kettle(x + 4, z) - h; let c: i64 = ll_h_kettle(x, z + 4) - h; let d: i64 = ll_h_kettle(x + 4, z + 4) - h;
+    return (a == 0 && b == 0 && c == 0 && d == 0) || (abs(a + b + c + d) > 3 && ll_far_level(x + 2, z + 2, h));
+}
 // the far map says what the piece does: the tower (leaves round the bowl in the Emberwood), the pool of the Fens, the ice of the Rime's lakes, the sand round the Sands' tower, the vent of the Kettles, houses with their roofs, a bridge's deck over water,
 // trees where the piece grows them (not within 7 of a tower), the reeds and the pools of the Kettles
 @far
@@ -10293,7 +10305,7 @@ fn ll_far(x: i64, z: i64) -> i64 {
     if (!near && ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
     if (b == LL_WOOD && !near && (ll_tree(x >> 2, z >> 2, b, h) || ll_tree((x >> 2) - 1, z >> 2, b, h) || ll_tree(x >> 2, (z >> 2) - 1, b, h) || ll_tree((x >> 2) - 1, (z >> 2) - 1, b, h))) { return far(h + 6, B_RLEAF); }          // a wood from afar: the crowns of its trees stand 5 to 9 over the ground, each 5 wide
     if (b == LL_FEN && (hash((x >> 2) + g_ll_seed * 7919, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
-    if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_level(x, z, h) ? B_WATER : B_CRUST); }
+    if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_pool((x >> 2) << 2, (z >> 2) << 2, h) ? B_WATER : B_CRUST); }
     return far(h, ll_top(b, h, x, z));
 }
 // --- end import: long_far.ember ---
@@ -10346,7 +10358,7 @@ fn ll_h_sands(x: i64, z: i64) -> i64 {
     return 18 + (w < 46 ? (w * 11) / 46 : ((64 - w) * 11) / 18) + ll_hills(3, 6, x, z, 5);
 }
 fn ll_h_cinder(x: i64, z: i64, cd: i64) -> i64 {      // one broad cone with a bitten top; cd: the distance to the fire's place
-    return max(17 + ll_hills(3, 5, x, z, 7), cd < 14 ? 46 + cd / 2 : 58 - (cd * 5) / 11);
+    return max(17 + ll_hills(3, 5, x, z, 7), cd < 14 ? 46 + max(cd - 7, 0) : 58 - (cd * 5) / 11);          // (one walks up out of the bitten top)
 }
 fn ll_h_fen(x: i64, z: i64) -> i64 { return 14 + ll_hills(4, 4, x, z, 7); }
 fn ll_h_kettle(x: i64, z: i64) -> i64 { return 18 + ll_hills(3, 5, x, z, 9) * 3; }          // terraces 3 high

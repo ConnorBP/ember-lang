@@ -193,6 +193,9 @@ Far cells and real land agree within 3 blocks in 425 of 430 cells. It gives the 
 - **The kind follows a wave from north (cold) to south (hot)**, one wave in 16 marches: whoever has understood it can *look for* ice or fire. Home and its four neighbours are set by hand (`march_home`).
 - **Four borders in five are rivers**, about 14 blocks wide. With that share 96 % of all river is one connected water; with 65 % only 46 [PC]. So a boat reaches nearly every land, and a dry pass is a find.
 - **Roads** run from every fire to the next one east and south. Where they meet a river there is a bridge; a third of the bridges have a gap.
+  A road is graded: it never rises or falls more than one block at a step, so one walks it with both hands full. Through a spire of the Teeth it is a cut, over a hollow a dam, up a Kettle's terraces a ramp (`ll_grade`).
+- **Water lies in the land.** No cell of water, and no ice of a lake, has a free cell beside or under it: pools have land level with them behind their shore, a Kettle's terraces have rims of salt crust, the water in the caves
+  is one level (y = 8), and a cave keeps a wall to a river. `cairnlight_land_test` counts it in all eight lands and at the borders.
 - **A village** in seven marches of ten, about 80 blocks from the fire, on a flat of 44 x 44 blocks: ten lots round a square, one in five empty.
 
 ### 4.3 The eight lands
@@ -215,7 +218,22 @@ stands 30 blocks high) and Rime and Kettles (15) [PC].
 
 ### 4.4 The fires
 
-The tower: 5 x 5 blocks of cairnstone, 12 high, hollow, a stair round its middle post (one block a step, climbed without a jump), the bowl on top. What stands in the way depends on the land:
+The tower: 5 x 5 blocks of cairnstone, 12 high, hollow, a stair round its middle post (one block a step, climbed without a jump), the bowl on top. Outside it has a foot that spreads, a dark band, a head one block wider than the shaft and teeth round the bowl, and one mark of its land that also the far map shows,
+so that a tower is told from a rock and from the other lands' towers at 100 to 300 blocks:
+
+| Land | Mark |
+|---|---|
+| Meadows | a red banner on a pole |
+| Emberwood | a red crown wider than the head, one bough far over it |
+| Low Fens | one corner of the head has fallen, the opposite one leans out like a finger |
+| The Teeth | yellow streamers on two masts; the tower stands on a crag of 40 to 44, over most of the spires |
+| The Rime | a dark head, tall dark teeth with snow between them, icicles |
+| Pale Sands | the buried rim and a black needle beside it |
+| The Kettles | two white horns of salt |
+| Cinderlands | the slag round the bowl in four black claws |
+| Great Cairn | a second wall and four turrets far over the head, capped in the colour of the land |
+
+What stands in the way of the flame depends on the land:
 
 | Land | The trouble | Answers (each costs something else) | Wave |
 |---|---|---|---|
