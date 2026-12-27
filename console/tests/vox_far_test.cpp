@@ -332,16 +332,23 @@ struct Mirror {
   }
 };
 void rect_tests() {
-  for (int pass = 0; pass < 2; ++pass) {
+  for (int pass = 0; pass < 3; ++pass) {
     const bool forget = pass == 1;
+    // (pass 2) a host that does not look every tick: a picture now and then (one tick in 23 by chance) and none at all for 800 ticks (a hidden page, a paused window)
+    const bool lazy = pass == 2;
     if (!load(walk_cart())) { std::fprintf(stderr, "load failed\n"); std::exit(2); }
     Mirror mir;
     long long walk_bytes = 0, walk_pics = 0, worst = 0;
-    int bad_at = -1, sweeps = 0;
+    int bad_at = -1, sweeps = 0, looks = 0;
+    unsigned lz = 2463534242u;
     for (int t = 0; t < 5000; ++t) {
       if (t == 700) vox::far_prof_reset();
       ec_tick(0);
+      lz = lz * 1664525u + 1013904223u;
+      if (lazy && (((lz >> 16) % 23u) != 0 || (t >= 1500 && t < 2300)) && t != 4999) continue;
+      ++looks;
       const long long b = mir.take(forget);
+      if (lazy) { if (std::memcmp(mir.m.data(), vox::far_data(), mir.m.size()) != 0 && bad_at < 0) bad_at = t; continue; }
       // the first 700 ticks fill the map; a jump of the camera (every 400th tick) is followed by about 100 ticks of refilling, which is not a walk: a walk is counted from 150 ticks after a jump
       if (t > 700 && (t % 400) >= 150 && (t % 400) < 399) { walk_bytes += b; ++walk_pics; worst = std::max(worst, b); }
       if (t % 250 == 249 || t == 4999) {
@@ -350,6 +357,11 @@ void rect_tests() {
       }
     }
     (void)sweeps;
+    if (lazy) {
+      std::printf("FAR_RECTS_LAZY a host that looked %d times in 5,000 ticks: %lld bytes sent (%d whole maps)\n", looks, mir.bytes, mir.whole);
+      ok(bad_at < 0 && looks > 100, "a host that looks only now and then, and not at all for 800 ticks, holds the far map byte for byte at every look (first difference at tick " + std::to_string(bad_at) + ")");
+      continue;
+    }
     if (!forget) { const vox::FarProf& pr = vox::far_prof(); std::printf("FAR_WALK_COST the far map's work a tick over the walks and jumps: %.3f ms on the mean (the sun sweep, the rings and the pieces), %.3f ms at most\n", pr.steps ? double(pr.ns) / double(pr.steps) / 1.0e6 : 0.0, double(pr.worst_ns) / 1.0e6); }
     if (!forget) {
       std::printf("FAR_RECTS 5,000 ticks of walks and jumps: %lld bytes sent in all (%d whole maps); at a walk %lld bytes a picture on the mean, %lld at most\n", mir.bytes, mir.whole, walk_pics ? walk_bytes / walk_pics : 0, worst);
