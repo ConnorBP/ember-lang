@@ -116,7 +116,11 @@ static std::string deep_shader_cart(int terms) {
 // The same on one thread and on several; 0 when it is. (450 terms: little for the stack of a loading thread. Which thread takes which piece
 // of work is not defined, so every number of threads loads it `rounds` times.)
 static int deep_shader_same(int rounds) {
+#if defined(LOAD_THREADS_SANITIZED)
+    const std::string src = deep_shader_cart(12);   // (a sanitizer's frames are many times larger: more is refused as too deep there)
+#else
     const std::string src = deep_shader_cart(450);
+#endif
     const Seen one = look(src, 1, 2);
     check(one.rc >= 0, "the cart with a long shader expression loads: " + first_line(one.diag));
     for (int r = 0; r < rounds; ++r)
