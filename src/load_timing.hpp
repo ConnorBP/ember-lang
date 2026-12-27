@@ -1,8 +1,11 @@
 // load_timing.hpp - EMBER_LOAD_TIMING=1: nanoseconds per phase of loading a cart (parse, sema, lowering, emission, mapping).
 // Off (the default) a scope costs one load of a cached flag and a branch; nothing is printed. The sums are process-wide and printed
-// to stderr by lt_report() (the console calls it after every load).
+// to stderr by lt_report() (the console calls it after every load). Work that several threads did is the sum of their times, so the phases inside
+// `emit_total` and `lower` (plan_frame, body, ...) can add up to more than the time that passed; `emit_total` and `lower` themselves are taken on
+// the loading thread.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,8 +26,12 @@ inline const char* lt_name(LtPhase p) {
 }
 
 struct LtState {
-    uint64_t ns[int(LtPhase::kCount)] = {};
-    uint64_t calls[int(LtPhase::kCount)] = {};
+    std::atomic<uint64_t> ns[int(LtPhase::kCount)] = {};
+    std::atomic<uint64_t> calls[int(LtPhase::kCount)] = {};
+    void add(LtPhase p, uint64_t t) {
+        ns[int(p)].fetch_add(t, std::memory_order_relaxed);
+        calls[int(p)].fetch_add(1, std::memory_order_relaxed);
+    }
 };
 inline LtState& lt_state() { static LtState s; return s; }
 inline bool lt_on() {
@@ -37,7 +44,7 @@ inline uint64_t lt_now() {
 struct LtScope {
     LtPhase p; uint64_t t0;
     explicit LtScope(LtPhase ph) : p(ph), t0(lt_on() ? lt_now() : 0) {}
-    ~LtScope() { if (t0) { LtState& s = lt_state(); s.ns[int(p)] += lt_now() - t0; ++s.calls[int(p)]; } }
+    ~LtScope() { if (t0) lt_state().add(p, lt_now() - t0); }
     LtScope(const LtScope&) = delete;
     LtScope& operator=(const LtScope&) = delete;
 };
@@ -48,8 +55,7 @@ struct LtMark {
     void to(LtPhase ph) {
         if (!t) return;
         const uint64_t n = lt_now();
-        LtState& s = lt_state();
-        s.ns[int(ph)] += n - t; ++s.calls[int(ph)];
+        lt_state().add(ph, n - t);
         t = n;
     }
 };
@@ -59,7 +65,8 @@ inline void lt_report(const char* label) {
     LtState& s = lt_state();
     std::fprintf(stderr, "LOADTIME %s", label ? label : "");
     for (int i = 0; i < int(LtPhase::kCount); ++i)
-        if (s.calls[i]) std::fprintf(stderr, " %s=%.2f/%llu", lt_name(LtPhase(i)), double(s.ns[i]) / 1e6, (unsigned long long)s.calls[i]);
+        if (const uint64_t c = s.calls[i].load(std::memory_order_relaxed))
+            std::fprintf(stderr, " %s=%.2f/%llu", lt_name(LtPhase(i)), double(s.ns[i].load(std::memory_order_relaxed)) / 1e6, (unsigned long long)c);
     std::fprintf(stderr, "\n");
     for (int i = 0; i < int(LtPhase::kCount); ++i) { s.ns[i] = 0; s.calls[i] = 0; }
 }

@@ -108,9 +108,15 @@ uint32_t FnLayoutTable::intern(const std::string& key) {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = ids_.find(key);
     if (it != ids_.end()) return it->second;
+    if (frozen_) return next_;   // no slot's number: those are all below
     const uint32_t id = next_++;
     ids_.emplace(key, id);
     return id;
+}
+
+void FnLayoutTable::freeze() {
+    std::lock_guard<std::mutex> lock(mu_);
+    frozen_ = true;
 }
 
 std::string FnLayoutTable::callee_layout_key(const ThinFunction& callee, const StructLayoutTable* structs) {

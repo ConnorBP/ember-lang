@@ -146,6 +146,12 @@ std::string jit_code_map();
 // hash=H" (FNV-1a 64 over every function's name, code and read-only data), then "fn NAME BYTES HASH" per function. Empty when no
 // module is loaded or on the web; "error: ..." when the emitter refuses a function or the spec is bad.
 std::string jit_emit_digest(int arch, const char* spec);
+// Tests only: FNV-1a over the printed form (dump) of every lowered function of the current module and what the print leaves out of it (frame,
+// source places, scopes), in slot order: "fns=N instrs=I hash=H". Empty when no module is loaded.
+std::string lowered_digest();
+// How many threads the NEXT load (and jit_emit_digest) may use for its per-function work, the calling thread among them; 0 is the default
+// (EMBER_LOAD_THREADS, else all cores but one, 3 at most). The module, its code and its messages are the same for every number.
+void set_load_threads(int n);
 // JIT code ranges registered process-wide (the trap-location registry) and JIT functions of the current module:
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();

@@ -8,6 +8,7 @@
 #include "jit_memory.hpp"
 #include "load_timing.hpp"
 #include "lifecycle.hpp"
+#include "load_workers.hpp"
 #include "safety.hpp"
 #include "thin_emit.hpp"
 #include "thin_ir.hpp"
@@ -16,6 +17,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <utility>
+#include <vector>
 #endif
 
 namespace ember::console {
@@ -47,66 +50,100 @@ bool g_native_recheck = true;
 
 void set_native_recheck(bool on) { g_native_recheck = on; }
 
-JitModule::~JitModule() {
-    for (CompiledFn& f : fns)
-        if (f.exec) free_executable(f.exec);   // also unregisters the trap-location table of that range
+JitModule::~JitModule() { free_image(image, fns); }   // also unregisters the trap-location tables
+
+namespace {
+
+// One function: verify, then emit. "" or why it was refused. Reads the function and the context only, writes `cf` only: any thread may call it.
+std::string emit_one(const ThinFunction& src, const CodeGenCtx& j, int arch, CompiledFn& cf) {
+    try {
+        std::string verr;
+        if (!verify_thin_function_for_codegen(src, &verr)) return "verify " + src.name + ": " + verr;
+        // The emitter reads the function and never writes it, so the interpreter's own IR is used as it is. A function that carries a
+        // register allocation (the lowering never makes one) is copied and cleared: no register allocation in v1.
+        ThinFunction cleared;
+        const bool has_ra = src.ra.enabled || !src.ra.map.empty() || !src.ra.frame_reg_map.empty() || !src.ra.used_reg_ids.empty() ||
+                            !src.ra.save_offsets.empty() || src.ra.num_regs != 0;
+        if (has_ra) { cleared = src; cleared.ra = RegAllocResult{}; }
+        const ThinFunction& thf = has_ra ? cleared : src;
+        cf = arch == 2 ? emit_arm64(thf, j) : emit_x64(thf, j);
+        if (cf.bytes.empty()) return "emit " + src.name + ": the emitter produced no code";
+        cf.name = src.name;
+        return "";
+    } catch (const std::exception& e) {
+        return "emit " + src.name + ": " + e.what();
+    } catch (...) {
+        return "emit " + src.name + ": internal error";
+    }
 }
 
-std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeGenCtx& base, std::string& reason) {
+}  // namespace
+
+size_t emit_functions(const InterpDispatch& dispatch, const std::vector<size_t>& slots, const CodeGenCtx& j, int arch, int threads,
+                      std::vector<CompiledFn>& out, std::string& reason) {
+    const size_t n = slots.size();
+    out.clear();
+    out.resize(n);
+    if (threads > 1 && n > 1) {
+        // The largest functions first, so that no thread starts a long one when the others are done.
+        std::vector<std::pair<size_t, uint32_t>> order(n);
+        for (size_t k = 0; k < n; ++k) {
+            size_t size = 0;
+            for (const ThinBlock& b : dispatch[slots[k]]->blocks) size += b.instrs.size() + 1;
+            order[k] = {size, uint32_t(k)};
+        }
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        std::vector<uint8_t> done(n, 0);
+        (void)for_each_on(threads, n, [&](size_t i) {
+            const size_t k = order[i].second;
+            done[k] = emit_one(*dispatch[slots[k]], j, arch, out[k]).empty();
+        });
+        for (size_t k = 0; k < n; ++k) {   // what a helper did not do or refused is done here, in order: the answer is the calling thread's
+            if (done[k]) continue;
+            out[k] = CompiledFn{};
+            reason = emit_one(*dispatch[slots[k]], j, arch, out[k]);
+            if (!reason.empty()) return k;
+        }
+        return n;
+    }
+    for (size_t k = 0; k < n; ++k) {
+        reason = emit_one(*dispatch[slots[k]], j, arch, out[k]);
+        if (!reason.empty()) return k;
+    }
+    return n;
+}
+
+std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeGenCtx& base, std::string& reason, int threads) {
     auto jm = std::make_unique<JitModule>();
     jm->table.assign(dispatch.size(), nullptr);
-    jm->fns.reserve(dispatch.size());
     CodeGenCtx j = base;
     j.dispatch_base = int64_t(reinterpret_cast<intptr_t>(jm->table.data()));
     j.trap_stub = reinterpret_cast<void*>(&console_jit_trap);
     j.native_budget_recheck = g_native_recheck;   // RC58 + pending traps: trap right after the native (Stage 2)
     j.debug_trap_locs = true;   // trap line/column, as the interpreter reports them (cold paths only)
-    for (size_t slot = 0; slot < dispatch.size(); ++slot) {
-        if (!dispatch[slot]) continue;
-        const ThinFunction& src = *dispatch[slot];
-        try {
-            LtMark lt;
-            std::string verr;
-            if (!verify_thin_function_for_codegen(src, &verr)) {
-                reason = "verify " + src.name + ": " + verr;
-                return nullptr;
-            }
-            lt.to(LtPhase::Verify);
-            // The emitter reads the function and never writes it, so the interpreter's own IR is used as it is. A function that carries a
-            // register allocation (the lowering never makes one) is copied and cleared: no register allocation in v1.
-            ThinFunction cleared;
-            const bool has_ra = src.ra.enabled || !src.ra.map.empty() || !src.ra.frame_reg_map.empty() || !src.ra.used_reg_ids.empty() ||
-                                !src.ra.save_offsets.empty() || src.ra.num_regs != 0;
-            if (has_ra) { cleared = src; cleared.ra = RegAllocResult{}; }
-            const ThinFunction& thf = has_ra ? cleared : src;
-            lt.to(LtPhase::CopyFn);
-#if defined(__aarch64__)
-            CompiledFn cf = emit_arm64(thf, j);
-#else
-            CompiledFn cf = emit_x64(thf, j);
-#endif
-            if (cf.bytes.empty()) {
-                reason = "emit " + src.name + ": the emitter produced no code";
-                return nullptr;
-            }
-            cf.name = src.name;
-            lt.to(LtPhase::Emit);
-            const bool fin_ok = finalize(cf);
-            lt.to(LtPhase::MapPage);
-            if (!fin_ok) {
-                reason = "executable memory: cannot map the code of " + src.name;
-                return nullptr;
-            }
-            jm->table[slot] = cf.entry;
-            jm->max_stack_bytes = std::max(jm->max_stack_bytes, cf.stack_bytes);
-            jm->fns.push_back(std::move(cf));
-        } catch (const std::exception& e) {
-            reason = "emit " + src.name + ": " + e.what();
-            return nullptr;
-        } catch (...) {
-            reason = "emit " + src.name + ": internal error";
+    std::vector<size_t> slots;
+    slots.reserve(dispatch.size());
+    for (size_t slot = 0; slot < dispatch.size(); ++slot)
+        if (dispatch[slot]) slots.push_back(slot);
+    LtMark lt;
+    try {
+        if (emit_functions(dispatch, slots, j, jit_backend_id(), threads, jm->fns, reason) != slots.size()) return nullptr;
+        lt.to(LtPhase::Emit);
+        if (slots.empty()) return jm;
+        size_t bad = 0;
+        jm->image = finalize_image(jm->fns, &bad);
+        lt.to(LtPhase::MapPage);
+        if (!jm->image) {
+            reason = "executable memory: cannot map the code of " + (bad < slots.size() ? dispatch[slots[bad]]->name : std::string("the module"));
             return nullptr;
         }
+    } catch (const std::exception& e) {
+        reason = std::string("emit: ") + e.what();
+        return nullptr;
+    }
+    for (size_t k = 0; k < slots.size(); ++k) {
+        jm->table[slots[k]] = jm->fns[k].entry;
+        jm->max_stack_bytes = std::max(jm->max_stack_bytes, jm->fns[k].stack_bytes);
     }
     return jm;
 }

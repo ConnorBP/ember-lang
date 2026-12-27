@@ -34,7 +34,8 @@ void set_native_recheck(bool on);
 // no JIT frame is live). Constructed only by jit_build.
 struct JitModule {
     std::vector<void*> table;          // entry address per script slot (nullptr = no function): the JIT dispatch table
-    std::vector<CompiledFn> fns;       // keeps `exec` for the destructor
+    std::vector<CompiledFn> fns;       // in slot order; `entry` points into `image`
+    void* image = nullptr;             // the one executable mapping with the code of all functions (finalize_image)
     uint32_t max_stack_bytes = 0;      // the largest CompiledFn::stack_bytes of the module
     JitModule() = default;
     JitModule(const JitModule&) = delete;
@@ -44,8 +45,15 @@ struct JitModule {
 
 // Emits every function of `dispatch` (indexed by script slot) from its lowered ThinIR with `base` (the module's
 // lowering context) plus the JIT additions (trap stub, JIT dispatch table, trap locations). Returns nullptr and
-// sets `reason` on the first refusal (verify, emitter, exception, executable memory); nothing stays allocated then.
-std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeGenCtx& base, std::string& reason);
+// sets `reason` on the first refusal (verify, emitter, exception, executable memory), first in slot order; nothing stays
+// allocated then. `threads`: how many threads emit (load_workers.hpp); the code and the reason are the same for every number.
+std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeGenCtx& base, std::string& reason, int threads = 1);
+
+// The part of jit_build that makes bytes, without a mapping: verifies and emits the functions in `slots` of `dispatch` with `j`, for the
+// architecture `arch` (1 = x86-64, 2 = AArch64). out[k] belongs to slots[k]. Returns the index of the first slot that was refused, with
+// `reason`, or slots.size(). debug::jit_emit_digest uses the same call, so what it compares is what the console runs.
+size_t emit_functions(const InterpDispatch& dispatch, const std::vector<size_t>& slots, const CodeGenCtx& j, int arch, int threads,
+                      std::vector<CompiledFn>& out, std::string& reason);
 
 // Calls `entry` (a no-argument host entry) on `ctx` under a trap checkpoint. Returns true when the call trapped
 // (ctx.last_trap / last_error / last_trap_loc are set); otherwise stores the return value in *value.

@@ -1,0 +1,168 @@
+// load_threads_test.cpp - loading a cart on several threads gives what loading it on one gives (console/core/load_workers.hpp).
+//
+//   * Every bundled cart, on 1, 2, 3 and 8 threads: the same messages, the same lowered program (a digest of its printed form), the same machine
+//     code of both emitters at levels 0 and 2 (debug::jit_emit_digest, which emits through the same call as the JIT), the same numbers for a
+//     tick run on the JIT (units, picture, audio records).
+//   * What goes wrong goes wrong in the same words: functions that cannot be lowered (all of them, in the program's order), a cart over the
+//     instruction limit (the function at which it is passed).
+//   * An indirect call whose layout no function has: its number in the code does not depend on the order of emission. The control: a table that
+//     is not frozen gives numbers by order.
+//   * for_each_on itself: every index once, an exception comes back as false and nothing is left running.
+#include "call_layout.hpp"
+#include "ember_console.hpp"
+#include "load_workers.hpp"
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace dbg = ember::console::debug;
+
+static int g_fail = 0, g_pass = 0;
+static void check(bool c, const std::string& m) {
+    if (c) { ++g_pass; return; }
+    ++g_fail;
+    std::fprintf(stderr, "FAIL: %s\n", m.c_str());
+}
+static std::string first_line(const std::string& s) { return s.substr(0, s.find('\n')); }
+static std::string diag() { return std::string(ec_diag_ptr(), size_t(ec_diag_len())); }
+static int load(const std::string& src) {
+    char* buf = ec_src_buffer(int(src.size()));
+    if (!buf) return -99;
+    std::memcpy(buf, src.data(), src.size());
+    return ec_load(int(src.size()), 1);
+}
+
+struct Seen {
+    int rc = 0;
+    std::string diag, ir, x0, x2, a0, a2, run;
+    bool operator==(const Seen& o) const {
+        return rc == o.rc && diag == o.diag && ir == o.ir && x0 == o.x0 && x2 == o.x2 && a0 == o.a0 && a2 == o.a2 && run == o.run;
+    }
+};
+static std::string differs(const Seen& a, const Seen& b) {
+    if (a.rc != b.rc) return "result";
+    if (a.diag != b.diag) return "messages: " + first_line(a.diag) + " | " + first_line(b.diag);
+    if (a.ir != b.ir) return "lowered program";
+    if (a.x0 != b.x0) return "x64 level 0";
+    if (a.x2 != b.x2) return "x64 level 2";
+    if (a.a0 != b.a0) return "arm64 level 0";
+    if (a.a2 != b.a2) return "arm64 level 2";
+    if (a.run != b.run) return "run: " + a.run + " | " + b.run;
+    return "";
+}
+
+static Seen look(const std::string& src, int threads, int ticks) {
+    dbg::set_load_threads(threads);
+    ec_set_backend(0);
+    ec_set_codegen_level(2);
+    ec_set_seed(7);
+    Seen s;
+    s.rc = load(src);
+    s.diag = diag();
+    if (s.rc < 0) return s;
+    s.ir = dbg::lowered_digest();
+    s.x0 = dbg::jit_emit_digest(1, "0");
+    s.x2 = dbg::jit_emit_digest(1, "2");
+    s.a0 = dbg::jit_emit_digest(2, "0");
+    s.a2 = dbg::jit_emit_digest(2, "2");
+    int64_t units = 0, audio = 0;
+    int rc = 0;
+    for (int t = 0; t < ticks && rc == 0; ++t) { rc = ec_tick(0); units += ec_stat(0); audio += ec_audio_count(); }
+    uint64_t h = 14695981039346656037ULL;
+    const uint8_t* fb = reinterpret_cast<const uint8_t*>(ec_framebuffer());
+    for (int i = 0; i < ec_width() * ec_height(); ++i) { h ^= fb[i]; h *= 1099511628211ULL; }
+    s.run = "rc " + std::to_string(rc) + " units " + std::to_string(units) + " audio " + std::to_string(audio) + " picture " + std::to_string(h) +
+            " backend " + std::to_string(ec_stat(16)) + " level " + std::to_string(ec_stat(19));
+    return s;
+}
+
+int main() {
+    using ember::console::for_each_on;
+    const int kThreads[] = {2, 3, 8};
+
+    // ---- the helper ----
+    for (int t : {0, 1, 2, 3, 8, 99}) {
+        std::vector<std::atomic<int>> hit(1000);
+        check(for_each_on(t, hit.size(), [&](size_t i) { hit[i].fetch_add(1); }), "for_each_on succeeds");
+        bool once = true;
+        for (auto& h : hit) once = once && h.load() == 1;
+        check(once, "every index once on " + std::to_string(t) + " threads");
+        check(for_each_on(t, 0, [&](size_t) { throw std::runtime_error("never"); }), "nothing to do is no failure");
+        check(!for_each_on(t, 100, [&](size_t i) { if (i == 40) throw std::runtime_error("x"); }), "an exception comes back as false");
+    }
+
+    // ---- every bundled cart ----
+    int carts = 0;
+    for (int i = 0; i < ec_cart_count(); ++i) {
+        const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+        const std::string src(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+        const Seen one = look(src, 1, 20);
+        check(one.rc >= 0, name + " loads: " + first_line(one.diag));
+        check(one.x0 != one.x2 || one.a0 != one.a2, name + ": the digest tells two levels apart (control)");
+        check(!one.ir.empty() && one.x0.rfind("error", 0) != 0 && one.a2.rfind("error", 0) != 0, name + ": there is a program and code to compare");
+        for (int t : kThreads) {
+            const Seen many = look(src, t, 20);
+            check(one == many, name + " on " + std::to_string(t) + " threads differs in " + differs(one, many));
+        }
+        ++carts;
+    }
+    check(carts >= 20, "at least 20 bundled carts");
+
+    // ---- refusals: the same words in the same order ----
+    {
+        std::string bad;
+        for (int k = 0; k < 40; ++k) {
+            const std::string n = std::to_string(k);
+            if (k % 7 == 3) bad += "@obf_keyed fn big" + n + "(x: i64) -> i64 {\n  return x + " + n + ";\n}\n";   // the lowering has no form for it
+            else bad += "fn ok" + n + "(x: i64) -> i64 {\n  return x * " + n + ";\n}\n";
+        }
+        bad += "@on_tick fn tick() { }\n";
+        const Seen one = look(bad, 1, 0);
+        check(one.rc < 0, "a cart with functions that cannot be lowered is refused: " + first_line(one.diag) + "");
+        int lines = 0;
+        for (size_t p = 0; (p = one.diag.find("lower\t", p)) != std::string::npos; ++p) ++lines;
+        check(lines == 6, "one message per function that cannot be lowered (" + std::to_string(lines) + ")");
+        for (int t : kThreads) { const Seen many = look(bad, t, 0); check(one == many, "refusals on " + std::to_string(t) + " threads differ in " + differs(one, many)); }
+    }
+    {
+        std::string huge = "global g: i64 = 0;\n";   // over the cart's limit of 524,288 IR instructions, in little text
+        std::string body;
+        for (int k = 0; k < 900; ++k) body += "g=g*3+x;";
+        for (int f = 0; f < 130; ++f) huge += "fn fun" + std::to_string(f) + "(x: i64) {\n" + body + "\n}\n";
+        huge += "@on_tick fn tick() { }\n";
+        const Seen one = look(huge, 1, 0);
+        check(one.rc < 0 && one.diag.find("IR instructions in all") != std::string::npos, "a cart over the instruction limit is refused: " + first_line(one.diag));
+        for (int t : kThreads) { const Seen many = look(huge, t, 0); check(one == many, "the limit on " + std::to_string(t) + " threads differs in " + differs(one, many)); }
+    }
+
+    // ---- layout numbers ----
+    {
+        std::string ind;   // handles of layouts that only some call sites have
+        for (int k = 0; k < 30; ++k) {
+            const std::string n = std::to_string(k);
+            std::string ps, as;
+            for (int a = 0; a < k % 6; ++a) { ps += std::string(a ? ", " : "") + ((k + a) % 3 ? "i64" : "f64"); as += std::string(a ? ", " : "") + ((k + a) % 3 ? "1" : "1.0"); }
+            ind += "fn call" + n + "(h: fn(" + ps + ") -> i64, go: bool) -> i64 {\n  if (go) { return h(" + as + "); }\n  return 0;\n}\n";
+        }
+        ind += "@on_tick fn tick() { }\n";
+        const Seen one = look(ind, 1, 3);
+        check(one.rc >= 0, "the cart of indirect calls loads: " + first_line(one.diag));
+        for (int t : kThreads)
+            for (int k = 0; k < 5; ++k) { const Seen many = look(ind, t, 3); check(one == many, "indirect calls on " + std::to_string(t) + " threads differ in " + differs(one, many)); }
+
+        ember::FnLayoutTable loose(4), frozen(4);
+        for (auto* tb : {&loose, &frozen}) { tb->set_slot(0, tb->intern("a")); tb->set_slot(1, tb->intern("b")); }
+        frozen.freeze();
+        check(loose.intern("x") != loose.intern("y"), "a table that is not frozen numbers unknown layouts by order (control)");
+        check(frozen.intern("x") == frozen.intern("y"), "a frozen table has one number for every layout no function has");
+        check(frozen.intern("x") != frozen.slot(0) && frozen.intern("x") != frozen.slot(1) && frozen.intern("x") != 0, "and no slot holds it");
+        check(frozen.intern("a") == frozen.slot(0) && frozen.intern("b") == frozen.slot(1), "a layout that a function has keeps its number");
+    }
+
+    std::printf("load_threads_test: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}

@@ -35,6 +35,10 @@ public:
 
     // The number of a layout key (assigned on first sight, from 1).
     uint32_t intern(const std::string& key);
+    // Every function of the module is recorded: from now on a key that no function has gets one and the same number, which no slot holds (such
+    // a call never matches, whatever the layout it was compiled for). So the numbers in the code do not depend on the order in which the
+    // functions are emitted, and several threads may emit at once. set_slot(slot, number) with a key interned before stays possible.
+    void freeze();
     // Record the layout of the function now installed in `slot`.
     void set_slot(size_t slot, uint32_t number) { if (slot < slots_.size()) slots_[slot] = number; }
     void set_slot(size_t slot, const ThinFunction& callee, const StructLayoutTable* structs) {
@@ -57,6 +61,7 @@ private:
     std::mutex mu_;
     std::unordered_map<std::string, uint32_t> ids_;
     uint32_t next_ = 1;
+    bool frozen_ = false;
 };
 
 }  // namespace ember

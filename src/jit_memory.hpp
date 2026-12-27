@@ -24,6 +24,10 @@ void* alloc_executable(const std::vector<uint8_t>& code);
 // executable) pointer. Caller patches bytes (relocs), then calls
 // seal_executable() to flip RX. Returns nullptr on alloc/copy failure.
 void* alloc_executable_rw(const std::vector<uint8_t>& code);
+// The same without the copy: `size` writable zero bytes (rounded up to whole pages).
+void* alloc_executable_rw(size_t size);
+// alloc_executable_rw(size) for the code of many functions at once, with the memory failsafe's check first (as alloc_executable does).
+void* alloc_executable_image(size_t size);
 // Flip a page from alloc_executable_rw to EXECUTE_READ (W^X seal). Returns
 // false on VirtualProtect failure (caller should free_executable the page).
 bool  seal_executable(void* ptr, size_t size);
@@ -43,6 +47,7 @@ class ScopedExecPage {
 public:
     explicit ScopedExecPage(const std::vector<uint8_t>& code)
         : page_(alloc_executable_rw(code)), size_(code.size()) {}
+    ScopedExecPage(void* writable_page, size_t size) : page_(writable_page), size_(size) {}   // takes over a page not sealed yet
     ~ScopedExecPage() { reset(); }
     ScopedExecPage(const ScopedExecPage&) = delete;
     ScopedExecPage& operator=(const ScopedExecPage&) = delete;
