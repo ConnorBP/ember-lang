@@ -54,6 +54,7 @@ fn draw_msg() {
 // the prompt by the crosshair: what you point at and which button does what; the mining prompt stops after you have done it three times
 fn draw_prompt() {
     if (g_wet == 2) { ctext(88, C_ACCENT, "HOLD A TO SWIM UP"); return; }
+    if (g_world == 3 && ll_prompt()) { return; }
     if (g_aimc >= 0) {
         let k: i64 = c_k[g_aimc];
         cname(k, 80, hostile_kind(k) ? C_FLAME : C_TEXT);
@@ -75,7 +76,7 @@ fn draw_prompt() {
             if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
         }
-        if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
+        if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3 && !(g_world == 3 && ll_holds_block() && !is_none(place_target()))) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && !is_none(place_target()) && placeable(g_inv_id[g_sel])) {
         if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
@@ -255,7 +256,7 @@ fn draw_ledger() {
     panel(4, 14, 152, 112);
     ctext(18, C_SAND, "THE LEDGER");
     let step: i64 = goal_step();
-    if (g_world == 3) { draw_goal(); }        // the Long Land has no list of nine steps: its own two lines stand over the ledger (long_fires.ember)
+    if (g_world == 3) { fires_ledger(); }     // the Long Land has no list of nine steps: its own two lines, and the fires near you (long_fires_hud.ember)
     else { for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(28 + i * 8, i, step); } }
     color(C_LINE); rect(6, 101, 148, 1);
     // the day and your things

@@ -167,9 +167,10 @@ fn c_spawn_cell(k: i64, c: i64) -> i64 {
     if (hostile_kind(k) && (hearth_near(x, y, z, 12) || near_cairn(x, z))) { g_sp_bad += 1; }
     return c_add(k, x * 256 + 128, y * 256, z * 256 + 128);
 }
-fn gale_now() -> bool { return g_gale != 0; }
+fn gale_now() -> bool { return g_gale != 0 && (g_world != 3 || (day_index() >= 1 && g_time % DAY_LEN >= 14400 && g_time % DAY_LEN < 19200)); }     // (the Long Land's Teeth have a gale all day: its Drifts come in the afternoon, never on the first day)
 // the weather: a gale on some days in the afternoon, a minute of warning
 fn weather_tick() {
+    if (g_world == 3) { return; }             // the Long Land: the land is the weather (long_fires.ember fi_weather)
     let d: i64 = day_index();
     let t: i64 = g_time % DAY_LEN;
     let gale_day: bool = d >= 1 && (hash2(d, 5) % 3) == 0;

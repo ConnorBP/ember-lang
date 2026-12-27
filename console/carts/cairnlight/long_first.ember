@@ -1,0 +1,308 @@
+// THE LONG LAND: the first minutes and what the hands show (docs/planning/plan_LONG_LAND.md, section 3): where one wakes (before the tower's door, the tower whole in the picture), the state of
+// home's broken stair, the prompt at the crosshair, the pot in both hands, the lines about the keys, and waking after a death. The fires themselves are long_fires.ember.
+
+// ---- which world a first start shows ----
+global g_ll_first: i64 = 0;             // 1: no world was ever chosen at the title (save.ember load_settings)
+// Whoever has an island stays there; everybody else sees the Long Land. The host hands the stored games over a moment after the cart is loaded. true when it is known
+fn ll_first_pick() -> bool {
+    if (g_ll_first == 0 || g_world != 3) { return true; }
+    if (g_mt < 3) { return false; }
+    for (let mut w: i64 = 0; w < 3; w += 1) { if (blob_info(w, 0) == 1) { return false; } }
+    g_ll_first = 0;
+    if (blob_info(3, 0) == 0) { for (let mut k: i64 = 0; k < 3; k += 1) { let w: i64 = k == 0 ? 1 : (k == 1 ? 0 : 2); if (blob_info(w, 0) != 0) { g_world = w; g_mt = 0; return true; } } }
+    return true;
+}
+
+// ---- where one wakes: before a tower's door, looking at it, the tower whole in the picture ----
+fn ll_clear(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64) -> bool {       // nothing stands on the line between two places (1/256 block), but for the last block of it
+    let dx: i64 = x1 - x0; let dy: i64 = y1 - y0; let dz: i64 = z1 - z0; let n: i64 = max(max(abs(dx), abs(dz)), abs(dy)) / 200 + 1;
+    for (let mut k: i64 = 1; k < n - 1; k += 1) { if (vox_get((x0 + (dx * k) / n) >> 8, (y0 + (dy * k) / n) >> 8, (z0 + (dz * k) / n) >> 8) > 0) { return false; } }
+    return true;
+}
+// how many of nine points of the tower's front one sees from over the cell (x, y, z)
+fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += 1; } }
+    return n;
+}
+fn ll_stand_y(x: i64, z: i64, fy: i64) -> i64 {          // the cell to stand in on the column, or 0: dry firm ground, two free cells, not far over or under the tower's foot
+    let y: i64 = top_cell(x, z, min(fy + 14, 62)) + 1; let g: i64 = vox_get(x, y - 1, z);
+    if (g <= 0 || g == B_WATER || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
+    return y;
+}
+const LW_D: i64[7] = [24, 21, 27, 18, 30, 15, 12];
+const LW_S: i64[7] = [8, 11, 5, 2, 0 - 4, 0 - 8, 14];       // east of the door's line first: the morning's light lies on the tower's east side, its door side is in the shade
+fn ll_wake_before(mx: i64, mz: i64) {        // (the land round the tower is there: vox_ready)
+    fire_bowl(mx, mz);
+    let fx: i64 = g_fb_x; let fy: i64 = g_fb_y - LL_BOWL; let fz: i64 = g_fb_z;
+    let mut best: i64 = 0 - 1000; let mut bx: i64 = fx; let mut by: i64 = 0; let mut bz: i64 = fz - 4;
+    for (let mut i: i64 = 0; i < 7 && best < 880; i += 1) { for (let mut s: i64 = 0; s < 7 && best < 880; s += 1) {
+        let x: i64 = fx + LW_S[s]; let z: i64 = fz - LW_D[i]; let y: i64 = ll_stand_y(x, z, fy);
+        if (y > 0) {
+            let v: i64 = ll_seen(x, y, z, fx, fy, fz) * 100 - i * 6 - s * 2;
+            if (v > best) { best = v; bx = x; by = y; bz = z; }
+        }
+    } }
+    if (by == 0) { let c: i64 = bundle_cell(fx, fy, fz - 3); bx = px_of(c); by = py_of(c); bz = pz_of(c); }
+    g_px = bx * 256 + 128; g_py = by * 256; g_pz = bz * 256 + 128;
+    // the look: at the tower's middle, and up so far that its top stands under the two lines at the top of the picture
+    let dx: i64 = fx - bx; let dz: i64 = fz - bz; let d: i64 = max(isqrt((dx * dx + dz * dz) * 65536) - 512, 256);
+    let up: i64 = (fy + LL_BOWL + 1) * 256 - g_py - EYE;
+    g_yaw16 = fi_bearing(dx, dz) * 16;
+    g_pitch16 = clamp(((up > d ? 1024 - fi_atan8(d, up) : fi_atan8(max(up, 0), d)) - 175) * 16, 0 - 1600, 9000);
+    player_place();
+    g_lag = 0;
+}
+// a new world begins (long_start.ember: the land is there): the first picture shows what the goal line speaks of
+fn ll_begin() { ll_wake_before(0, 0); g_time = 600; g_wnext = 660; }      // (a day begins; its dusk falls at minute seven to eight)
+
+// waking after a death: at the last fire you lit, or by the hearth when it was lit (or slept by) after that fire. The land there may be far away: it is made first, behind a dark picture
+global g_ll_wk: i64 = 0;                // ticks the waking has waited for the land; 0: nobody is waking
+fn ll_by_hearth() -> bool { return g_home != 0 && fi_hw != 0; }
+fn ll_wake_go() {                        // the way back is chosen: the eye is there from now on
+    if (ll_by_hearth()) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; } else { fires_home(); }
+    g_ll_wk = 1;
+}
+fn ll_wake_wait() -> bool {              // true while the land is being made
+    g_ll_wk += 1;
+    vox_cam(g_px, g_py + EYE, g_pz);
+    backlight(100);
+    g_gen = min_i64(vox_ready(), LL_READY);
+    if (g_ll_wk < 6 || (vox_ready() < LL_READY && g_ll_wk < 1200)) { draw_loading(); return true; }
+    g_ll_wk = 0;
+    return false;
+}
+fn ll_wake_stand() {                     // (respawn, survive.ember): the exact place
+    if (ll_by_hearth()) {
+        let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+        g_px = px_of(c) * 256 + 128; g_py = py_of(c) * 256; g_pz = pz_of(c) * 256 + 128;
+        return;
+    }
+    fi_last_lit();
+    ll_wake_before(g_fm_mx, g_fm_mz);
+}
+
+// ---- home's stair: steps 4 and 5 are gone (long_land.ember ll_tower). How many of the two cells are open is asked of the world, so it is right after a load, too ----
+const FC_GO: i64 = 0; const FC_GAP: i64 = 1; const FC_DIG: i64 = 2; const FC_SET: i64 = 3; const FC_TAKE: i64 = 4; const FC_UP: i64 = 5; const FC_TOP: i64 = 6; const FC_STONE: i64 = 7;
+global fi_cs: i64 = 0;                  // what the way up is waiting for (FC_*), worked out with the goal
+global fi_gl: i64 = 0;                  // open cells of the gap
+global fi_gap: i64 = 0;                 // 1: you have stood before the gap (kept in the save)
+// In a tower's stairwell the pot is let down to its floor, into the corner where no step begins: on a step it would close the stair (a pot is as solid as a block). false: you stand somewhere else, or the floor is taken
+fn ll_pot_floor() -> bool {
+    let i: i64 = fi_ti(fdiv(g_px >> 8, LL_MS), fdiv(g_pz >> 8, LL_MS));
+    if (i < 0) { return false; }
+    let h: i64 = ft_y[i] - LL_BOWL; let y: i64 = (g_py + 32) >> 8;
+    if (abs((g_px >> 8) - ft_x[i]) > 1 || abs((g_pz >> 8) - ft_z[i]) > 1 || y <= h || y >= h + LL_BOWL - 1) { return false; }
+    for (let mut k: i64 = 1; k >= 0 - 1; k -= 1) { if (vox_get(ft_x[i] - 1, h, ft_z[i] + k) == 0 && vox_get(ft_x[i] - 1, h - 1, ft_z[i] + k) > 0 && !cell_hits_body(ft_x[i] - 1, h, ft_z[i] + k)) { return fi_pot_set(ft_x[i] - 1, h, ft_z[i] + k); } }
+    return false;
+}
+fn ll_open(v: i64) -> i64 { return (v > 0 && v != B_WATER && v != B_POT) ? 0 : 1; }
+fn ll_blocks() -> i64 {                  // blocks in the satchel that make a step
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { let id: i64 = g_inv_id[i]; if (g_inv_n[i] > 0 && placeable(id) && !falls(id) && hardness(id) >= 20) { n += g_inv_n[i]; } }
+    return n;
+}
+fn ll_carry_calc(i: i64) {               // i: home's tower in the table of 25 marches (or -1: far from home)
+    fi_gl = 0; fi_cs = FC_GO;
+    if (i < 0) { return; }
+    let h: i64 = ft_y[i] - LL_BOWL; let dx: i64 = (g_px >> 8) - ft_x[i]; let dz: i64 = (g_pz >> 8) - ft_z[i]; let y: i64 = (g_py >> 8) - h;
+    fi_gl = ll_open(vox_get(ft_x[i] - 1, h + 4, ft_z[i] + 1)) + ll_open(vox_get(ft_x[i] - 1, h + 5, ft_z[i]));
+    if (fi_gl > 0 && abs(dx) <= 1 && abs(dz) <= 1 && y >= 3 && y <= 5) { fi_gap = 1; }
+    if (abs(dx) <= 3 && abs(dz) <= 3 && y >= LL_BOWL - 1) { fi_cs = fi_ps == FP_HAND ? FC_TOP : (inv_count(B_STONE) > 0 ? FC_STONE : FC_TAKE); return; }
+    if (fi_ps == FP_HAND) { fi_cs = fi_gap == 0 ? FC_GO : (fi_gl > 0 ? FC_GAP : FC_UP); return; }
+    if (inv_count(B_STONE) > 0) { fi_cs = FC_STONE; return; }
+    fi_cs = (fi_gap == 0 || fi_gl == 0) ? FC_TAKE : (ll_blocks() >= fi_gl ? FC_SET : FC_DIG);
+}
+fn ll_carry1() -> i64 {
+    if (fi_cs == FC_GAP) { return text("TWO STEPS OF THE STAIR ARE GONE"); }
+    if (fi_cs == FC_DIG || fi_cs == FC_SET) { return text("MEND THE STAIR"); }
+    if (fi_cs == FC_TAKE) { return text("TAKE THE POT UP AGAIN"); }
+    if (fi_cs == FC_TOP) { return text("THE COLD BOWL IS BESIDE YOU"); }
+    if (fi_cs == FC_STONE) { return text("SET THE EMBERSTONE IN THE BOWL"); }
+    return text("CARRY THE EMBER UP");
+}
+fn ll_carry2() -> i64 {
+    if (fi_cs == FC_GO) {                // the first steps: how one walks, until one does
+        if (g_dist_walked < 500) { return ll_walk_keys(); }
+        return text("INTO THE TOWER AND UP ITS STAIR");
+    }
+    if (fi_cs == FC_GAP) { text("SET THE POT DOWN: "); return hint_place(); }
+    if (fi_cs == FC_DIG) { text("DIG "); num(fi_gl); text(fi_gl == 1 ? " BLOCK OUTSIDE: HOLD " : " BLOCKS OUTSIDE: HOLD "); return hint_mine(); }
+    if (fi_cs == FC_SET) { text("PUT A BLOCK IN EACH GAP: "); return hint_place(); }
+    if (fi_cs == FC_TAKE) { text("POINT AT IT AND PRESS "); return hint_place(); }
+    if (fi_cs == FC_UP) { return text("THE STAIR HOLDS. TO THE TOP"); }
+    if (fi_cs == FC_TOP) { text("POINT AT IT. "); hint_place(); return text(" LIGHTS IT"); }
+    return text("PLACE IT IN THE BOWL ON TOP");
+}
+fn ll_walk_keys() -> i64 { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+
+// ---- the prompt at the crosshair ----
+global g_ll_edges: i64 = 0;              // blocks set before the feet at an edge: the prompt stops after a dozen
+global g_ll_full: i64 = 0;               // ticks left in which "both hands are full" is said (you pressed the button that digs)
+const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5;
+// At an edge, looking out over it, a block goes before your feet, level with the ground you stand on: a bridge is mended walking on. It is asked where the crosshair finds nothing to build on, or
+// only the bed of a water. NONE where something stands ahead or the ground goes on
+fn ll_edge_target() -> i64 {
+    if (g_world != 3 || g_ground == 0 || g_pitch16 > 6000) { return NONE; }
+    let x: i64 = g_px >> 8; let y: i64 = (g_py + 32) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
+    if (y < 2 || vox_get(x, y, z) != 0) { return NONE; }
+    let u: i64 = vox_get(x, y - 1, z);
+    if (u == B_AIR || u == B_WATER) { return cell(x, y - 1, z); }          // you lean out over the edge already
+    let a: i64 = vox_get(x + sdx(q), y - 1, z + sdz(q));
+    if ((a != B_AIR && a != B_WATER) || vox_get(x + sdx(q), y, z + sdz(q)) != B_AIR) { return NONE; }
+    let below: i64 = vox_get(x + sdx(q), y - 2, z + sdz(q));
+    return (a == B_WATER || below == B_AIR || below == B_WATER) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;       // (one step down is no edge)
+}
+// In home's tower: whatever height of the wall behind a gap one points at, the block goes where the step was (a block set too high would close the stair). NONE: the cell has nothing to do with the gaps
+fn ll_gap_target(x: i64, y: i64, z: i64) -> i64 {
+    let i: i64 = fi_ti(0, 0);
+    if (i < 0 || fi_gl == 0 || x != ft_x[i] - 1 || (z != ft_z[i] && z != ft_z[i] + 1)) { return NONE; }
+    let g: i64 = ft_y[i] - LL_BOWL + (z == ft_z[i] ? 5 : 4);
+    return (abs(y - g) <= 2 && vox_get(x, g, z) == B_AIR && !cell_hits_body(x, g, z)) ? cell(x, g, z) : NONE;
+}
+fn ll_holds_block() -> bool { let id: i64 = g_inv_id[g_sel]; return g_inv_n[g_sel] > 0 && placeable(id) && hardness(id) >= 20; }
+global fi_pjx: i64 = 0; global fi_pjy: i64 = 0;
+fn ll_pt(x: i64, y: i64, z: i64) -> bool {      // a place in 1/256 block on the screen (fi_cam has been called): false behind the eye
+    let dx: i64 = x - g_px; let dz: i64 = z - g_pz; let dy: i64 = y - eye_y();
+    let f: i64 = (dx * fi_vsy + dz * fi_vcy) >> 14; let r: i64 = (dx * fi_vcy - dz * fi_vsy) >> 14;
+    let f2: i64 = (f * fi_vcp + dy * fi_vsp) >> 14; let h2: i64 = (dy * fi_vcp - f * fi_vsp) >> 14;
+    if (f2 < 40) { return false; }
+    fi_pjx = clamp(80 + (114 * r) / f2, 0 - 400, 560); fi_pjy = clamp(72 - (114 * h2) / f2, 0 - 400, 560);
+    return true;
+}
+fn ll_side(x0: i64, z0: i64, x1: i64, z1: i64, y: i64) {
+    if (!ll_pt(x0, y, z0)) { return; }
+    let ax: i64 = fi_pjx; let ay: i64 = fi_pjy;
+    if (ll_pt(x1, y, z1)) { line(ax, ay, fi_pjx, fi_pjy); }
+}
+fn ll_ghost(x: i64, y: i64, z: i64) {         // where a block belongs: the outline of its top, coming and going
+    color(((fi_tk >> 4) & 1) == 0 ? C_AMBER : C_SAND);
+    let x0: i64 = x * 256 + 12; let z0: i64 = z * 256 + 12; let x1: i64 = x0 + 232; let z1: i64 = z0 + 232; let t: i64 = y * 256 + 256;
+    ll_side(x0, z0, x1, z0, t); ll_side(x1, z0, x1, z1, t); ll_side(x1, z1, x0, z1, t); ll_side(x0, z1, x0, z0, t);
+}
+fn ll_ghosts_draw() {
+    if (fi_n == 0 && fi_gl > 0 && (fi_cs == FC_GAP || fi_cs == FC_SET || fi_cs == FC_DIG)) {
+        let i: i64 = fi_ti(0, 0);
+        if (i < 0 || fi_d2(i) > 9) { return; }
+        fi_cam();
+        let h: i64 = ft_y[i] - LL_BOWL;
+        if (ll_open(vox_get(ft_x[i] - 1, h + 4, ft_z[i] + 1)) != 0) { ll_ghost(ft_x[i] - 1, h + 4, ft_z[i] + 1); }
+        if (ll_open(vox_get(ft_x[i] - 1, h + 5, ft_z[i])) != 0) { ll_ghost(ft_x[i] - 1, h + 5, ft_z[i]); }
+        return;
+    }
+    if (ll_busy() || !ll_holds_block()) { return; }
+    let e: i64 = ll_edge_target();
+    if (!is_none(e) && place_target() == e) { fi_cam(); ll_ghost(px_of(e), py_of(e), pz_of(e)); }
+}
+fn ll_aim() -> i64 {                     // what a press of USE would do with the block pointed at, where the fires answer it
+    let c: i64 = hit_cell();
+    if (is_none(c)) { return LP_NONE; }
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let id: i64 = vox_get(x, y, z);
+    if (id == B_POT) { return LP_TAKE; }
+    if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
+    let b: i64 = fi_bowl_at(x, y, z);
+    if (b < 0) { return LP_NONE; }
+    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY ? LP_FILL : LP_NONE; }
+    return fi_ps == FP_HAND ? LP_LIGHT : (id == B_STONE ? LP_NONE : LP_COLD);
+}
+// is the outline of the block pointed at of any use? With both hands full only what USE answers has one
+fn ll_marks() -> bool {
+    if (!ll_busy() || ll_aim() != LP_NONE) { return true; }
+    return usable(aimed_id());
+}
+fn ll_key2(s: u8[]) {                    // the key and what it does, centred at row 80
+    g_ll_said = g_play_t;
+    let y: i64 = 80;
+    cursor(0 - 200, y); hint_place(); text(": ");
+    let w: i64 = text(s) + 200; let x: i64 = (160 - w) / 2;
+    for (let mut k: i64 = 0; k < 5; k += 1) {
+        color(k == 4 ? C_ACCENT : C_TEXT_SHADOW);
+        cursor(x + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)), y + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0)));
+        hint_place(); text(": "); text(s);
+    }
+}
+global g_ll_said: i64 = 0;               // the tick in which a prompt of the Long Land was drawn last (the list of keys waits for it)
+fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none belongs here
+    if (g_aimc < 0 && !is_none(g_hit) && fi_n == 0 && aimed_id() == B_CAIRN && ll_aim() == LP_NONE && !ll_busy() && !ll_holds_block()) { return true; }      // (the tower's own wall: nothing to say)
+    if (g_aimc >= 0) { return false; }
+    let a: i64 = ll_aim();
+    if (a == LP_LIGHT) { ll_key2("LIGHT THE FIRE"); return true; }
+    if (a == LP_FILL) { ll_key2("FILL THE POT"); return true; }
+    if (a == LP_TAKE) { ll_key2("TAKE THE POT UP"); return true; }
+    if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
+    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
+    if (!ll_busy()) {
+        if (!ll_holds_block()) { return false; }
+        let t: i64 = place_target();
+        if (is_none(t)) { return false; }
+        if (fi_n == 0 && t == ll_gap_target(px_of(t), py_of(t), pz_of(t))) { ll_key2("MEND THE STEP"); return true; }
+        if (g_ll_edges < 12 && t == ll_edge_target()) { ll_key2("BUILD AHEAD"); return true; }
+        return g_mine_acts < 3 && hardness(aimed_id()) == 0 && g_place_acts >= 3;      // (a block in the hand and a wall too hard to dig: the wall is there to build on)
+    }
+    if (usable(aimed_id())) { return false; }
+    if (g_ll_full > 0) { ctext(72 - 16, C_TEXT, "BOTH HANDS HOLD THE POT"); }
+    if (g_ll_full > 0 || fi_cs == FC_GAP) { ll_key2("SET THE POT DOWN"); }
+    return true;
+}
+fn ll_full_tick() {                      // the button that digs, pressed with the pot in the hands: say why nothing happens
+    if (g_ll_full > 0) { g_ll_full -= 1; }
+    if (g_stk != 0 ? btnp(13) : (btnp(4) && !btn(7) && g_wet == 0)) { g_ll_full = 150; }
+}
+
+// ---- the pot in both hands: seen from above, before you, a glove on each side (hand_art.ember's arm and fist, mirrored for the left one) ----
+fn ll_load_hands() {
+    sprite(r"""
+        .........00000000000000.........
+        ......000dcacadacacadac000......
+        ....00acadadadadadadadacac00....
+        ...0cadadd7dad77dadd7dadaca00...
+        ..0cacadad7ddad7dda7dadadaca00..
+        ..0bcacadadadaddadadadadaccb00..
+        ..05bbcacacadacacacadacacbb530..
+        ..0555bbbccacacacacaccbbb55330..
+        ..055665555bbbbbbbbbb555553330..
+        ..0666655555555555555555533330..
+        ...06666555555555555555333330...
+        ...00556666666655555533333200...
+        ....055555555555555333333320....
+        ....056655555555553333333220....
+        ....056665555555553333333220....
+        ....056665555555553333333220....
+        ....055665555555553333332220....
+        .....0566555555555333333220.....
+        .....0556655555555333332220.....
+        ......05566555555333333220......
+        ......00556655555333332200......
+        .......005556553333332200.......
+        .........0055533333200..........
+        ...........0000000000...........
+    """, 55);
+}
+fn ll_draw_hands() {
+    g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
+    let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
+    let glow: bool = g_hd_st > 0;
+    hd_pal(0, glow);
+    spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);          // the arms
+    spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
+    palreset();
+    spr(55, 64 + ox, 92 + oy, 0);
+    let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the ember
+    pset(74 + f * 3 + ox, 88 + oy - f, C_AMBER); pset(86 - f * 2 + ox, 87 + oy - ((f + 2) & 3), C_FLAME);
+}
+
+// ---- the keys that the first minute did not need: once, on the first steps away from the first fire ----
+global g_ll_keys: i64 = 0;               // ticks this list has been shown (kept in the save as "seen")
+const LL_KEYS: i64 = 480;
+fn ll_keys_draw() {
+    if (g_set_hints == 0 || fi_n == 0 || g_ll_keys >= LL_KEYS || fi_ban_t > 0) { return; }
+    let i: i64 = fi_ti(0, 0);
+    if (i < 0 || fi_n > 1) { g_ll_keys = LL_KEYS; return; }
+    if (g_ll_keys == 0 && (fi_d2(i) < 36 || g_py >> 8 > ft_y[i] - 6)) { return; }     // still in the tower or on it
+    if (g_play_t - g_ll_said < 20) { return; }      // a prompt stands there: it goes first
+    g_ll_keys += 1;
+    panel(12, 82, 136, 28);
+    if (kb()) { ctext(85, C_TEXT, "G SPRINT   SPACE JUMP"); ctext(93, C_TEXT, "V SATCHEL AND MAKING"); ctext(101, C_DIM, "SHIFT LEDGER   ENTER PAUSE"); }
+    else if (g_stk != 0) { ctext(85, C_TEXT, "PRESS LEFT STICK: SPRINT"); ctext(93, C_TEXT, "A JUMP   Y SATCHEL"); ctext(101, C_DIM, "SELECT LEDGER   START PAUSE"); }
+    else { ctext(85, C_TEXT, "TAP UP TWICE: SPRINT"); ctext(93, C_TEXT, "SELECT + A JUMP"); ctext(101, C_DIM, "SELECT LEDGER   START PAUSE"); }
+}

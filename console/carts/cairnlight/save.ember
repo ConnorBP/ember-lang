@@ -198,10 +198,14 @@ fn snapshot_run() {
     write_header(a);
     let l2: i64[] = g_ld[..];
     for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l2[i] = get32(a, i); }
+    if (g_world == 3) { g_ll_end = ll_save_all(a, HDR_WORDS); }      // (the sections as they are now, too: the save before may have been refused while another was being written)
     g_ld_ver = 2;
     g_ld_ok = 1;
 }
 
+// How many entries of `size` words the header holds from word p on: a count is a word of the file like any other, and a damaged one must never lead past the packed part (words 200 to EXT0 - 2) or
+// over more entries than there can be
+fn ld_count(n: i64, p: i64, size: i64, most: i64) -> i64 { return clamp_i64(n, 0, min_i64(most, max_i64(EXT0 - 1 - p, 0) / size)); }
 // the saved run, put on the player and the satchel (after reset_run)
 fn apply_save() {
     if (g_ld_ok == 0) { return; }
@@ -252,30 +256,35 @@ fn apply_save() {
     g_rim_day = ld[172]; g_rim_used = ld[173]; g_stat_made = ld[174]; g_stat_found = ld[175]; g_stat_used = ld[176];
     g_kills = ld[177]; g_blows = ld[178]; g_sleep_to = ld[179];
     let mut p: i64 = 200;
-    for (let mut k: i64 = 0; k < ld[180]; k += 1) {
+    let n_f: i64 = ld_count(ld[180], p, 9, NF);
+    for (let mut k: i64 = 0; k < n_f; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, NF - 1);
         g_f_k[i] = ld[p + 1]; g_f_x[i] = ld[p + 2]; g_f_y[i] = ld[p + 3]; g_f_z[i] = ld[p + 4];
         g_f_t[i] = ld[p + 5]; g_f_a[i] = ld[p + 6]; g_f_b[i] = ld[p + 7]; g_f_c[i] = ld[p + 8];
         p += 9;
     }
-    for (let mut k: i64 = 0; k < ld[181]; k += 1) {
+    let n_cr: i64 = ld_count(ld[181], p, 36, NCR);
+    for (let mut k: i64 = 0; k < n_cr; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, NCR - 1);
         g_cr_on[i] = 1; g_cr_x[i] = ld[p + 1]; g_cr_y[i] = ld[p + 2]; g_cr_z[i] = ld[p + 3];
         for (let mut q: i64 = 0; q < 16; q += 1) { g_cr_id[i * 16 + q] = ld[p + 4 + 2 * q]; g_cr_n[i * 16 + q] = ld[p + 5 + 2 * q]; }
         p += 36;
     }
-    for (let mut k: i64 = 0; k < ld[182]; k += 1) {
+    let n_bd: i64 = ld_count(ld[182], p, 100, NBD);
+    for (let mut k: i64 = 0; k < n_bd; k += 1) {
         let b: i64 = clamp_i64(ld[p], 0, NBD - 1);
         g_bd_on[b] = 1; g_bd_x[b] = ld[p + 1]; g_bd_y[b] = ld[p + 2]; g_bd_z[b] = ld[p + 3];
         for (let mut q: i64 = 0; q < 48; q += 1) { g_bd_id[b * 48 + q] = ld[p + 4 + 2 * q]; g_bd_n[b * 48 + q] = ld[p + 5 + 2 * q]; }
         p += 100;
     }
-    for (let mut k: i64 = 0; k < ld[183]; k += 1) {
+    let n_dr: i64 = ld_count(ld[183], p, 4, 16);
+    for (let mut k: i64 = 0; k < n_dr; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 15);
         open_old(ld[p + 1], ld[p + 2], ld[p + 3]);   // (an open door of an old save; nothing writes this list any more)
         p += 4;
     }
-    for (let mut k: i64 = 0; k < ld[184]; k += 1) {
+    let n_gh: i64 = ld_count(ld[184], p, 4, 8);
+    for (let mut k: i64 = 0; k < n_gh; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 7);
         g_gh_on[i] = 1; g_gh_x[i] = ld[p + 1]; g_gh_y[i] = ld[p + 2]; g_gh_z[i] = ld[p + 3];
         p += 4;
@@ -312,7 +321,7 @@ fn view_from_save(code: i64) -> i64 {
     return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
-    if (load(8) >= 1 && load(8) <= 4) { g_world = load(8) - 1; }
+    if (load(8) >= 1 && load(8) <= 4) { g_world = load(8) - 1; } else { g_ll_first = 1; }
     g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);

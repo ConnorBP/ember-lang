@@ -46,7 +46,7 @@ fn warmth_rate() -> i64 {
     if (g_wet == 2) { g_where = 3; return night ? 0 - 8 : 0 - 4; }
     let mut r: i64 = 0;
     g_where = 0;
-    let near_fire: bool = hearth_near(x, y, z, 4) || cairn_warm_near(x, z);
+    let near_fire: bool = hearth_near(x, y, z, 4) || cairn_warm_near(x, z) || (g_world == 3 && ll_fire_dist(x, z) <= 8);      // (a watch fire warms whoever sits at its tower)
     let roof: bool = roof_over(x, y + 1, z);
     let lamp: i64 = vox_light(x, y + 1, z);
     if (near_fire) { g_where = 4; r = 12; }
@@ -259,12 +259,14 @@ fn respawn() {
     g_breath = 600;
     g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_sprint = 0;
-    if (g_world == 3) { fires_home(); }      // the last fire that was lit (the tower you woke at, before any); long_fires.ember
+    if (g_world == 3) { ll_wake_stand(); }      // before the last tower that was lit, or by the hearth when that is newer (long_first.ember)
     else if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
     else { g_px = SPAWN_X * 256 + 128; g_py = GROUND * 256; g_pz = SPAWN_Z * 256 + 128; }
     // the nearest free standing place at that spot
-    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    g_px = px_of(c) * 256 + 128; g_py = (py_of(c)) * 256; g_pz = (pz_of(c)) * 256 + 128;
+    if (g_world != 3) {
+        let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+        g_px = px_of(c) * 256 + 128; g_py = (py_of(c)) * 256; g_pz = (pz_of(c)) * 256 + 128;
+    }
     player_place();
     g_lag = 0;
     g_mode = M_PLAY;
@@ -286,7 +288,7 @@ fn try_sleep(x: i64, y: i64, z: i64) {
     g_mode = M_SLEEP;
     g_mt = 0;
     g_slept = 1;
-    g_home = 1; g_home_x = hearth_x_near(x, y, z); g_home_y = y; g_home_z = hearth_z_near(x, y, z);
+    g_home = 1; g_home_x = hearth_x_near(x, y, z); g_home_y = y; g_home_z = hearth_z_near(x, y, z); fi_hw = 1;
     sfx_tick();
 }
 fn hearth_x_near(x: i64, y: i64, z: i64) -> i64 {

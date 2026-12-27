@@ -15,13 +15,13 @@ const FI_STEP: i64 = 40;           // ticks between two answers
 const FI_BANNER: i64 = 420;        // seven seconds
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 // what a bowl says when it will not take a flame, and the other lines
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_COLD: i64 = 12;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14;
 // the goal line's sources (the step number the game sees in world 3)
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
 // ---- the burning fires: a list in the order they were lit, and a hash of its places ----
 global fi_n: i64 = 0;
-global fi_ex: i64[4096]; global fi_ez: i64[4096]; global fi_es: i64[4096];     // march x, march z, bits: stage 0..4 (1..7), burning (8), the gift is taken (16)
+global fi_ex: i64[4096]; global fi_ez: i64[4096]; global fi_es: i64[4096];     // march x, march z, bits: stage 0..4 (1..7), burning (8), the gift is taken (16), where its crate stands (32 x a number, see fi_crate_at)
 global fi_slot: i64[16384];                                                       // index + 1, 0 free
 fn fi_hash(mx: i64, mz: i64) -> i64 { return hash(mx + 77, mz - 5) & 16383; }
 fn fi_find(mx: i64, mz: i64) -> i64 {
@@ -59,7 +59,7 @@ fn fi_read(a: u8[], q0: i64, n: i64) {
     for (let mut i: i64 = 0; i < n && fi_n < FI_MAX; i += 1) {
         let mut x: i64 = (a[q] as i64) | ((a[q + 1] as i64) << 8) | ((a[q + 2] as i64) << 16); let mut z: i64 = (a[q + 4] as i64) | ((a[q + 5] as i64) << 8) | ((a[q + 6] as i64) << 16);
         if (x >= 8388608) { x -= 16777216; } if (z >= 8388608) { z -= 16777216; }
-        let st: i64 = (a[q + 3] as i64) & 31;
+        let st: i64 = ((a[q + 3] as i64) & 31) | (((a[q + 7] as i64) & 127) << 5);
         q += 8;
         let mut s: i64 = hash(x + 77, z - 5) & 16383; let mut dup: bool = false;
         while (fi_slot[s] != 0) {
@@ -123,9 +123,36 @@ fn lf_fire_dist(x: i64, z: i64) -> i64 {       // blocks from (x, z) to the near
     for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] != 0) { let dx: i64 = ft_x[i] - x; let dz: i64 = ft_z[i] - z; let d: i64 = dx * dx + dz * dz; if (d < bd) { bd = d; } } }
     return bd == 1 << 60 ? 100000 : isqrt(bd);
 }
-fn fi_crate_x(i: i64) -> i64 { return ft_x[i] + 1; }
-fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL; }
-fn fi_crate_z(i: i64) -> i64 { return ft_z[i] - 3; }
+// ---- the crate at a tower's foot. It stands beside the door where that cell is free; where the land or the player has filled it (sand to the bowl's rim in the Pale Sands, a wall somebody built), in the next
+// of eight columns round the tower, on top of what lies there. Its place is a number kept with the fire: 0 not set yet, else 1 + 14 x column + how high over the tower's foot ----
+const FI_CRX: i64[8] = [1, 0 - 1, 2, 0 - 2, 3, 0 - 3, 3, 0 - 3];
+const FI_CRZ: i64[8] = [0 - 3, 0 - 3, 0 - 3, 0 - 3, 0 - 1, 0 - 1, 1, 1];
+fn fi_code(i: i64) -> i64 { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e < 0 ? 0 : fi_es[e] >> 5; }
+fn fi_crate_x(i: i64) -> i64 { return ft_x[i] + FI_CRX[(max(fi_code(i), 1) - 1) / 14]; }
+fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 1) % 14; }
+fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
+fn fi_crate_put(i: i64) -> bool {               // sets the crate of a burning fire whose gift waits (its land is there); false: every place is taken, tried again later (fi_wait_poll)
+    let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
+    if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
+    let fy: i64 = ft_y[i] - LL_BOWL;
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
+        while (k < 14 && vox_get(x, fy + k, z) > 0) { k += 1; }
+        if (k < 14 && vox_get(x, fy + k, z) == 0 && !cell_hits_body(x, fy + k, z)) {
+            vox_set(x, fy + k, z, B_CRATE);
+            fi_es[e] = (fi_es[e] & 31) | ((1 + 14 * c + k) << 5);
+            return true;
+        }
+    }
+    return false;
+}
+// the table entry whose waiting gift stands in this cell, or -1
+fn fi_gift_at(x: i64, y: i64, z: i64) -> i64 {
+    let t: i64 = fi_ti(fdiv(x, LL_MS), fdiv(z, LL_MS));
+    if (t < 0 || ft_b[t] == 0) { return 0 - 1; }
+    let e: i64 = fi_find(ft_mx[t], ft_mz[t]);
+    return (e >= 0 && (fi_es[e] & 16) == 0 && (fi_es[e] >> 5) != 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) ? t : 0 - 1;
+}
 
 // ---- the weather of the land (no seasons: the land is the weather). Pure functions of the land under the player, the day and the hour ----
 global fi_lc_x: i64 = 1 << 40; global fi_lc_z: i64 = 0; global fi_lc_k: i64 = 0;
@@ -148,16 +175,25 @@ fn ll_gale() -> bool {                         // the Teeth always but at dawn; 
     if (k == LL_TEETH) { return true; }
     return k == LL_RIME && hash(g_time / DAY_TICKS + 31, (g_time % DAY_TICKS) / 4800) % 3 == 0;
 }
-fn ll_sleet() -> bool {                        // never on the first day; the Rime one slice in four of 40 seconds, the Teeth one in eight
-    if (g_time < DAY_TICKS) { return false; }
+fn ll_sleet_at(t: i64) -> bool {               // never on the first day; the Rime one slice in four of 40 seconds, the Teeth one in eight
+    if (t < DAY_TICKS) { return false; }
     let k: i64 = fi_land_here();
     if (k != LL_RIME && k != LL_TEETH) { return false; }
-    return hash(g_time / DAY_TICKS + 5, (g_time % DAY_TICKS) / 2400 + k * 40) % (k == LL_RIME ? 4 : 8) == 0;
+    return hash(t / DAY_TICKS + 5, (t % DAY_TICKS) / 2400 + k * 40) % (k == LL_RIME ? 4 : 8) == 0;
+}
+fn ll_sleet() -> bool { return ll_sleet_at(g_time); }
+
+// what the rest of the game asks (the word beside the day clock, the Drifts that a gale brings): from the land in this world. A sleet that comes is told ten seconds before to whoever carries the ember
+fn fi_weather() {
+    if (fi_tk % 30 != 11) { return; }
+    g_gale = ll_gale() ? 1 : 0; g_sleet = ll_sleet() ? 1 : 0;
+    if (g_sleet == 0 && ll_sleet_at(g_time + 600) && lf_busy()) { say(M_LL_SLEET); }
 }
 
 // ---- the pot ----
 global g_pot: i64 = 0;           // ticks of flame left in the pot
 global fi_ps: i64 = FP_HAND;     // FP_EMPTY: no flame (the pot is yours still), FP_HAND, FP_DOWN: set down (the list)
+global fi_hw: i64 = 0;           // 1: your hearth was lit (or slept by) after the last fire: you wake there
 global fi_outf: i64 = 0;         // 1 after a pot went out by itself, until you have a flame again
 global fi_pt_x: i64[4]; global fi_pt_y: i64[4]; global fi_pt_z: i64[4]; global fi_pt_t: i64[4]; global fi_pt_n: i64 = 0;
 fn lf_busy() -> bool { return fi_ps == FP_HAND; }
@@ -178,20 +214,34 @@ fn fi_pot_set(x: i64, y: i64, z: i64) -> bool {      // USE on the ground: the p
     if (fi_ps != FP_HAND || fi_pt_n >= 4 || vox_get(x, y, z) != 0) { return false; }
     let i: i64 = fi_pt_n;
     fi_pt_x[i] = x; fi_pt_y[i] = y; fi_pt_z[i] = z; fi_pt_t[i] = g_pot; fi_pt_n = i + 1;
-    vox_set(x, y, z, B_POT); fi_ps = FP_DOWN; g_pot = 0; sfx_place(); save_soon();
+    vox_set(x, y, z, B_POT); fi_ps = FP_DOWN; g_pot = 0; fi_gdirty = 1; g_ll_full = 0; sfx_place(); save_soon();
     return true;
+}
+// USE with the pot in the hands and nothing to use: it is set down on the ground you point at, else on the nearest free place beside you: ahead first, never where nothing holds it
+fn fi_pot_near() -> bool {
+    if (g_wet != 0) { return false; }
+    let x: i64 = g_px >> 8; let y: i64 = (g_py + 64) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
+        for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
+            let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) { return fi_pot_set(x + sdx(s), y + d, z + sdz(s)); }
+        }
+    }
+    return false;
 }
 fn fi_pot_drop(i: i64) { fi_pt_n -= 1; fi_pt_x[i] = fi_pt_x[fi_pt_n]; fi_pt_y[i] = fi_pt_y[fi_pt_n]; fi_pt_z[i] = fi_pt_z[fi_pt_n]; fi_pt_t[i] = fi_pt_t[fi_pt_n]; }
 fn fi_pot_take(x: i64, y: i64, z: i64) -> bool {
     if (fi_ps != FP_DOWN) { return false; }
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) {
         if (fi_pt_x[i] == x && fi_pt_y[i] == y && fi_pt_z[i] == z) {
-            g_pot = fi_pt_t[i]; fi_ps = FP_HAND; vox_set(x, y, z, 0); fi_pot_drop(i); sfx_pickup(); save_soon();
+            g_pot = fi_pt_t[i]; fi_ps = FP_HAND; vox_set(x, y, z, 0); fi_pot_drop(i); fi_gdirty = 1; sfx_pickup(); save_soon();
             return true;
         }
     }
     return false;
 }
+fn fi_pot_i(x: i64, y: i64, z: i64) -> i64 { for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { if (fi_pt_x[i] == x && fi_pt_y[i] == y && fi_pt_z[i] == z) { return i; } } return 0 - 1; }
 // pots set down burn on while you are within 160 blocks; water or sleet puts them out. Land that is not loaded (far away, or the first ticks after a save is read) says nothing about the pot:
 // it waits as it is. A pot whose block was taken away by something else (dug) is in your hands again, and before the first fire burns nothing puts it out.
 fn fi_pots_tick() {
@@ -251,6 +301,7 @@ global fi_m: i64 = 0; global fi_m_t: i64 = 0; global fi_m_p: i64 = 0;
 fn fi_say(m: i64) { fi_m = m; fi_m_t = 240; fi_m_p = fi_mp; }
 
 // ---- the answers: after a fire catches its cold neighbours answer one after the other ----
+global fi_up_x: i64[4]; global fi_up_z: i64[4]; global fi_up_t: i64[4]; global fi_up_n: i64 = 0;          // the last four smokes that began: their march and the tick (they rise in a second and a half)
 global fi_rv_x: i64[16]; global fi_rv_z: i64[16]; global fi_rv_t: i64[16]; global fi_rv_n: i64 = 0; global fi_rv_k: i64[16];
 fn fi_pending(mx: i64, mz: i64) -> bool { for (let mut i: i64 = 0; i < fi_rv_n; i += 1) { if (fi_rv_x[i] == mx && fi_rv_z[i] == mz) { return true; } } return false; }
 fn fi_schedule(mx: i64, mz: i64) {            // north to south: north, west, east, south
@@ -269,6 +320,7 @@ fn fi_answer_tick() {
     while (i < fi_rv_n) {
         if (fi_rv_t[i] <= fi_tk) {
             fi_note(fi_rv_k[i]); fi_sdirty = 1;
+            let u: i64 = fi_up_n & 3; fi_up_x[u] = fi_rv_x[i]; fi_up_z[u] = fi_rv_z[i]; fi_up_t[u] = fi_tk; fi_up_n += 1;
             let n: i64 = fi_rv_n - 1; fi_rv_x[i] = fi_rv_x[n]; fi_rv_z[i] = fi_rv_z[n]; fi_rv_t[i] = fi_rv_t[n]; fi_rv_k[i] = fi_rv_k[n]; fi_rv_n = n;
         } else { i += 1; }
     }
@@ -277,8 +329,10 @@ fn fi_answer_tick() {
 // ---- the catch ----
 global fi_ban_t: i64 = 0; global fi_ban_i: i64 = 0; global fi_ban_g: i64 = 0; global fi_ban_k: i64 = 0; global fi_wider: i64 = 0; global fi_ring: i64 = 0;
 global fi_gi: i64[4]; global fi_gn: i64[4];
-fn fi_gift_fill(k: i64, great: bool) {         // what a tower's crate holds: goods of the land and one thing that helps with another
+fn fi_gift_fill(k: i64, great: bool, home: bool) {         // what a tower's crate holds: goods of the land and one thing that helps with another
     for (let mut s: i64 = 0; s < 4; s += 1) { fi_gi[s] = 0; fi_gn[s] = 0; }
+    // home's: what the first way asks for, and no flame (two emberstones here would settle the choice between the pot and the hut's stone before it is made): boards for a gap in a bridge, food for the cold
+    if (home) { fi_gi[0] = B_BOARDS; fi_gn[0] = 10; fi_gi[1] = I_ROAST; fi_gn[1] = 3; return; }
     if (great) { fi_gi[0] = I_SKYIRON; fi_gn[0] = 2; fi_gi[1] = B_STONE; fi_gn[1] = 4; return; }
     if (k == LL_WOOD) { fi_gi[0] = B_BOARDS; fi_gn[0] = 12; fi_gi[1] = I_RESIN; fi_gn[1] = 2; return; }
     if (k == LL_FEN) { fi_gi[0] = B_REEDS; fi_gn[0] = 12; fi_gi[1] = I_CLAY; fi_gn[1] = 8; return; }
@@ -293,10 +347,9 @@ fn fi_catch(i: i64, by_pot: bool) -> bool {
     let e: i64 = fi_add(mx, mz);
     if (e < 0) { fi_mp = FI_MAX; fi_say(FM_FULL); return false; }
     vox_set(ft_x[i], ft_y[i], ft_z[i], B_FIRE);
-    let cx: i64 = fi_crate_x(i); let cy: i64 = fi_crate_y(i); let cz: i64 = fi_crate_z(i);
-    if (vox_get(cx, cy, cz) == 0) { vox_set(cx, cy, cz, B_CRATE); }
+    fi_crate_put(i);
     if (by_pot) { fi_ps = FP_EMPTY; g_pot = 0; }
-    fi_outf = 0; fi_flags(); fi_schedule(mx, mz); fi_gdirty = 1;
+    fi_outf = 0; fi_hw = 0; fi_m_t = 0; fi_flags(); fi_schedule(mx, mz); fi_gdirty = 1;
     fi_ban_t = FI_BANNER; fi_ban_i = i; fi_ban_g = ft_g[i]; fi_ban_k = ft_k[i];
     fi_wider = fi_n == 2 ? 5400 : 0; fi_ring = ft_g[i] != 0 ? 10800 : 0;
     sfx_light(); music_lit(); save_soon();
@@ -321,40 +374,47 @@ fn fi_ground_block(id: i64) -> bool {
 }
 fn fi_claim(i: i64) {                          // the crate at a tower's foot, once
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-    fi_gift_fill(ft_k[i], ft_g[i] != 0);
+    fi_gift_fill(ft_k[i], ft_g[i] != 0, ft_mx[i] == 0 && ft_mz[i] == 0);
     for (let mut s: i64 = 0; s < 4; s += 1) {
         if (fi_gn[s] > 0) { let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]); if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); } }
     }
     fi_es[e] = fi_es[e] | 16;
     thing_put(40, fi_crate_x(i), fi_crate_y(i), fi_crate_z(i), 0, 0, 0, 0);
-    fi_say(FM_CRATE); sfx_pickup(); save_soon();
+    fi_say(ft_mx[i] == 0 && ft_mz[i] == 0 ? FM_CRATE_HOME : FM_CRATE); sfx_pickup(); save_soon();
 }
 // USE on a block (id 0: on nothing). true: answered here
 fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     fi_sync();
-    if (id == B_POT) { return fi_pot_take(x, y, z); }
-    if (id == B_CRATE) {                         // the crate at a tower's foot
-        let t: i64 = fi_ti(fdiv(x, LL_MS), fdiv(z, LL_MS));
-        if (t >= 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) {
-            let e: i64 = fi_find(ft_mx[t], ft_mz[t]);
-            if (e < 0 || (fi_es[e] & 8) == 0) { fi_say(FM_CRATE_COLD); return true; }
-            if ((fi_es[e] & 16) != 0) { return false; }
-            fi_claim(t); return true;
-        }
+    if (id == B_POT) {                           // one of yours is taken up; a pot nobody remembers (its save was older than its land) is a cold shell: it goes
+        if (fi_pot_i(x, y, z) >= 0) { return fi_pot_take(x, y, z); }
+        vox_set(x, y, z, 0); sfx_pickup();
+        return true;
+    }
+    if (id == B_CRATE) {                         // the crate at a tower's foot, while its gift waits; any other crate is the game's
+        let t: i64 = fi_gift_at(x, y, z);
+        if (t >= 0) { fi_claim(t); return true; }
         return false;
     }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b >= 0) {
         if (ft_b[b] != 0) {                      // a burning fire fills the pot
-            if (fi_ps == FP_DOWN) { fi_say(FM_DOWN); return true; }
+            if (fi_ps == FP_DOWN) {              // the pot stands somewhere: within reach of the land that is loaded it is fetched; farther away it is lost, and the fire gives a new one
+                let mut near: bool = false;
+                for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { if (vox_get(fi_pt_x[i], fi_pt_y[i], fi_pt_z[i]) >= 0) { near = true; } }
+                if (near) { fi_say(FM_DOWN); return true; }
+                fi_pt_n = 0;
+            }
             g_pot = FI_POT_MAX; fi_ps = FP_HAND; fi_outf = 0; fi_gdirty = 1; fi_say(FM_FILLED); sfx_light(); return true;
         }
         if (fi_ps == FP_HAND) { fi_try(b, true, false); return true; }
         if (inv_count(B_STONE) == 0) { fi_say(FM_NOFLAME); return true; }
         return false;                            // an emberstone is set in the bowl by placing it
     }
-    if (id != 0 && fi_ps == FP_HAND && fi_ground_block(id)) { return fi_pot_set(x, y + 1, z); }
-    return false;
+    if (fi_ps != FP_HAND || usable(id)) { return false; }
+    if (ll_pot_floor()) { fi_say(FM_FLOOR); return true; }
+    if (id != 0 && fi_ground_block(id) && !cell_hits_body(x, y + 1, z) && fi_pot_set(x, y + 1, z)) { return true; }
+    if (!fi_pot_near()) { fi_say(FM_NOROOM); }      // (with both hands full a press of USE is always the pot's)
+    return true;
 }
 // a block was put down: an emberstone in a bowl
 fn lf_put(id: i64, x: i64, y: i64, z: i64) {
@@ -363,12 +423,23 @@ fn lf_put(id: i64, x: i64, y: i64, z: i64) {
     let b: i64 = fi_bowl_at(x, y, z);
     if (b >= 0 && y == ft_y[b] && ft_b[b] == 0) { fi_try(b, false, false); }
 }
-fn lf_dug(id: i64, x: i64, y: i64, z: i64) { }
+fn lf_dug(id: i64, x: i64, y: i64, z: i64) {      // a crate that is dug while its gift waits gives the gift first
+    if (id != B_CRATE) { return; }
+    let t: i64 = fi_gift_at(x, y, z);
+    if (t >= 0) { fi_claim(t); }
+}
 fn lf_wake(id: i64, kind: i64, slept: i64) { }
 // an emberstone that waits in a bowl catches the moment its rule holds
+fn fi_gift_waits(i: i64) -> bool {             // a burning fire whose crate could not be set, or is gone from its place, with its gift not taken
+    let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
+    if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
+    return (fi_es[e] >> 5) == 0 || vox_get(fi_crate_x(i), fi_crate_y(i), fi_crate_z(i)) != B_CRATE;
+}
 fn fi_wait_poll() {
     for (let mut i: i64 = 0; i < 25; i += 1) {
-        if (ft_b[i] == 0 && vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE && abs(ft_x[i] - (g_px >> 8)) < 48 && abs(ft_z[i] - (g_pz >> 8)) < 48) { fi_try(i, false, true); }
+        if (abs(ft_x[i] - (g_px >> 8)) >= 48 || abs(ft_z[i] - (g_pz >> 8)) >= 48) { continue; }
+        if (ft_b[i] == 0) { if (vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE) { fi_try(i, false, true); } }
+        else if (fi_gift_waits(i)) { fi_crate_put(i); }
     }
 }
 
@@ -393,6 +464,8 @@ fn fi_goal_calc() {
     fi_gw = 0 - 1;
     for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] == 0 && vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE && fi_gw < 0) { fi_gw = i; } }
     let home: i64 = fi_pick(1);
+    if (fi_n == 0) { ll_carry_calc(fi_ti(0, 0)); }
+    fi_hut_calc();
     fi_gfill = (fi_ps == FP_EMPTY && home >= 0 && fi_d2(home) < 14 * 14 && inv_count(B_STONE) == 0) ? 1 : 0;
     let mut g: i64 = G_FAR; let mut t: i64 = home;
     if (fi_outf != 0 && !fi_hasflame()) { g = G_OUT; }
@@ -407,18 +480,32 @@ fn fi_goal_calc() {
     else if (fi_pick(4) >= 0) { g = G_NEAR; t = fi_pick(4); }
     fi_g = g; fi_gt = t;
     if (t >= 0) { g_fm_x = ft_x[t] * 256 + 128; g_fm_z = ft_z[t] * 256 + 128; } else { g_fm_x = NONE; g_fm_z = NONE; }
+    if (g == G_CARRY && fi_cs == FC_TAKE && fi_pt_n > 0) { g_fm_x = fi_pt_x[0] * 256 + 128; g_fm_z = fi_pt_z[0] * 256 + 128; }      // the mark leads to the pot
+    if (g == G_CARRY && fi_cs == FC_DIG) { g_fm_x = NONE; g_fm_z = NONE; }                                                          // earth is everywhere
+}
+// the huts on the three ways from home hold an emberstone: the first one you come near is named, until its crate was opened. Only on the first trip
+global fi_hut: i64 = 0 - 1; global fi_hut_x: i64 = 0; global fi_hut_z: i64 = 0;
+fn fi_hut_calc() {
+    fi_hut = 0 - 1;
+    if (fi_n != 1) { return; }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        home_hut(i);
+        let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8);
+        if (dx * dx + dz * dz < 72 * 72 && !ll_cache_done(g_hh_x, g_hh_y, g_hh_z)) { fi_hut = i; fi_hut_x = g_hh_x * 256 + 128; fi_hut_z = g_hh_z * 256 + 128; }
+    }
 }
 fn fires_goal() -> i64 { return fi_g; }
 fn fires_marker() { if (fi_gt < 0) { g_fm_x = NONE; g_fm_z = NONE; } }
 
 // ---- the start, the save, the way home ----
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1;
 }
-fn fires_home() {                              // wake at the foot of the last tower that was lit, or of home's
-    let mut mx: i64 = 0; let mut mz: i64 = 0;
-    if (fi_n > 0) { mx = fi_ex[fi_n - 1]; mz = fi_ez[fi_n - 1]; }
-    fire_bowl(mx, mz);
+global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
+fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }      // the march of the fire lit last, or home's before any
+fn fires_home() {                              // where you wake: at the last tower that was lit, or at home's; the exact place before its door is found when the land is there (long_first.ember ll_wake_before)
+    fi_last_lit();
+    fire_bowl(g_fm_mx, g_fm_mz);
     g_px = g_fb_x * 256 + 128; g_pz = (g_fb_z - 3) * 256 + 128; g_py = (g_fb_y - LL_BOWL) * 256;
     fi_cmx = 1 << 40;
 }
@@ -427,14 +514,14 @@ const FI_TAG_POTS: i64 = 0x504F5453;           // "POTS"
 fn lf_save(a: u8[], at: i64) -> i64 {
     put32(a, at, FI_TAG_FIRE); put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, fi_n);
     let mut q: i64 = (at + 3) * 4;
-    for (let mut i: i64 = 0; i < fi_n; i += 1) {          // 8 bytes a fire: the march x (24 bits), its bits, the march z (24 bits), a byte of nothing
+    for (let mut i: i64 = 0; i < fi_n; i += 1) {          // 8 bytes a fire: the march x (24 bits), its bits, the march z (24 bits), the place of its crate
         let x: i64 = fi_ex[i]; let z: i64 = fi_ez[i];
         a[q] = (x & 255) as u8; a[q + 1] = ((x >> 8) & 255) as u8; a[q + 2] = ((x >> 16) & 255) as u8; a[q + 3] = (fi_es[i] & 31) as u8;
-        a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = 0 as u8;
+        a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = ((fi_es[i] >> 5) & 127) as u8;
         q += 8;
     }
     let p: i64 = at + 3 + fi_n * 2;
-    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
+    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { put32(a, p + 5 + i * 4, fi_pt_x[i]); put32(a, p + 6 + i * 4, fi_pt_y[i]); put32(a, p + 7 + i * 4, fi_pt_z[i]); put32(a, p + 8 + i * 4, fi_pt_t[i]); }
     return p + 5 + fi_pt_n * 4;
 }
@@ -443,7 +530,7 @@ fn fi_load_end() {                             // a save that says "no fire burn
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -453,7 +540,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
             fi_read(a, (p + 3) * 4, n);
         } else if (tag == FI_TAG_POTS && len >= 3) {
             let w: i64 = get32(a, p + 2);
-            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
+            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
             let n: i64 = min(min(get32(a, p + 4), 4), (len - 3) / 4);
             fi_pt_n = max(n, 0);
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_x[i] = get32(a, p + 5 + i * 4); fi_pt_y[i] = get32(a, p + 6 + i * 4); fi_pt_z[i] = get32(a, p + 7 + i * 4); fi_pt_t[i] = get32(a, p + 8 + i * 4); }
@@ -467,7 +554,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
 fn lf_tick() {
     fi_tk += 1;
     fi_sync();
-    fi_pot_tick(); fi_pots_tick(); fi_answer_tick();
+    fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
     if (fi_ban_t > 0) { fi_ban_t -= 1; }

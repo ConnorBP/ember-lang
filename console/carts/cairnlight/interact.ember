@@ -209,6 +209,7 @@ fn mine_recall(c: i64, id: i64) -> i64 {
 }
 // the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
+    if (g_world == 3 && !ll_marks()) { return NONE; }      // both hands hold the pot: only what USE answers has an outline
     if (!is_none(g_hit)) { return hit_cell(); }
     return (g_mprog > 0 && !is_none(g_mcell)) ? g_mcell : NONE;
 }
@@ -285,7 +286,7 @@ fn cell_hits_body(x: i64, y: i64, z: i64) -> bool {
 
 // where a block would go: the cell in front of the pointed face, or NONE when it cannot go there
 fn place_target() -> i64 {
-    if (is_none(g_hit)) { return NONE; }
+    if (is_none(g_hit)) { return ll_edge_target(); }
     let c: i64 = hit_cell();
     let f: i64 = g_face;
     let nx: i64 = px_of(c) + face_dx(f);
@@ -294,6 +295,8 @@ fn place_target() -> i64 {
     if (!in_land(nx, nz) || ny < 1 || ny > g_wy - 5) { return NONE; }
     let there: i64 = vox_get(nx, ny, nz);
     if (there != B_AIR && there != B_WATER) { return NONE; }
+    if (there == B_WATER && g_world == 3 && ny < cx(g_py) - 1) { let e: i64 = ll_edge_target(); if (!is_none(e)) { return e; } }      // not the bed of the river: the bridge before your feet
+    if (g_world == 3 && fi_n == 0) { let s: i64 = ll_gap_target(nx, ny, nz); if (!is_none(s)) { return s; } }      // a step of home's broken stair
     if (cell_hits_body(nx, ny, nz)) { return NONE; }
     return cell(nx, ny, nz);
 }
@@ -315,7 +318,7 @@ fn place_block() -> bool {
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
-    if (g_world == 3) { ll_put(id, x, y, z); }
+    if (g_world == 3) { if (g_ll_edges < 12 && y < cx(g_py)) { g_ll_edges += 1; } ll_put(id, x, y, z); }
     g_stat_used += 1;
     g_lp_id = !is_none(m) ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();

@@ -223,6 +223,7 @@ fn hd_pal(tier: i64, glow: bool) {
 }
 fn draw_hand() {
     if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
+    if (g_world == 3 && ll_busy()) { ll_draw_hands(); return; }
     // the light this frame: from the eased level, in steps of the dark ramp
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
     let hx: i64 = g_hd_ox; let hy: i64 = g_hd_oy;
@@ -297,7 +298,7 @@ fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
 }
 const LAB_OFF: i64 = 400;        // where the label is measured: this far left of the screen, so nothing of the measuring is ever seen
 fn draw_label() {
-    if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
+    if (g_mode != M_PLAY || g_blind || g_msg_t > 0 || (g_world == 3 && ll_busy())) { return; }
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }

@@ -29,10 +29,10 @@ fn lt_tool(id: i64) -> i64 {
     if (id == B_RLEAF || id == B_THATCH || id == B_WIN_DARK || id == B_WIN_LIT || id == B_KEG || id == B_BLAZE || id == B_SHINE) { return 4; }
     return 0;
 }
-// what a broken block leaves: itself, but a lit window leaves the dark one, a blaze nothing and every piece of track the first
+// what a broken block leaves: itself, but a lit window leaves the dark one, a blaze and the ember pot nothing, and every piece of track the first
 fn lt_drop(id: i64) -> i64 {
     if (id == B_WIN_LIT) { return B_WIN_DARK; }
-    if (id == B_BLAZE) { return 0; }
+    if (id == B_BLAZE || id == B_POT) { return 0; }      // (a pot that is dug away is in the hands again: long_fires.ember fi_pots_tick)
     if (lt_is_track(id)) { return B_TRACK; }
     return id;
 }

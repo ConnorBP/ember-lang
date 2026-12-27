@@ -4,7 +4,7 @@
 const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
 const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
 const LL_LAND_NO: i64 = 1;              // the land number in the save: which rule the changes were made against (a file without one means 1)
-const M_CACHE: i64 = 43;
+const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44;
 const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
 global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before
@@ -150,17 +150,17 @@ fn ll_corner() -> i64 {
 fn ll_draw_corner() {
     let c: i64 = ll_corner();
     if (c == 0 || (g_sv_t > 300 && c < 3)) { return; }
-    if (c == 1) { otext(2, 2, C_DIM, "SAVING"); }
-    else if (c == 2) { otext(2, 2, C_GOOD, "SAVED"); }
-    else if (c == 4) { otext(2, 2, C_FLAME, "WORLD FILES FULL"); }
-    else if (c == 5) { otext(2, 2, C_FLAME, "A SAVED PLACE IS DAMAGED"); }
-    else if (c == 6) { otext(2, 2, C_FLAME, "THE STORE IS FULL OR REFUSES"); }
-    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
+    // under the goal's two lines, at the left (the strip and the lines keep rows 0 to 23)
+    if (c < 3 && (g_hint_now >= 0 || fi_m_t > 0)) { return; }      // (a hint or a message stands there: SAVED is no news; trouble is)
+    if (c == 1) { otext(3, 27, C_DIM, "SAVING"); }
+    else if (c == 2) { otext(3, 27, C_GOOD, "SAVED"); }
+    else if (c == 4) { otext(3, 27, C_FLAME, "WORLD FILES FULL"); }
+    else if (c == 5) { otext(3, 27, C_FLAME, "A SAVED PLACE IS DAMAGED"); }
+    else if (c == 6) { otext(3, 27, C_FLAME, "THE STORE IS FULL OR REFUSES"); }
+    else { otext(3, 27, C_FLAME, "NOT SAVED"); }
 }
-// a new world has begun in the Long Land (no save was read): the player stands at the foot of the home tower, on the ground the console made
+// a new world has begun in the Long Land (no save was read): the player stands before the home tower and looks at it (long_first.ember)
 fn ll_start_new() {
-    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    g_px = px_of(c) * 256 + 128; g_py = py_of(c) * 256; g_pz = pz_of(c) * 256 + 128;
-    player_place();
     ll_new();
+    ll_begin();
 }

@@ -55,6 +55,7 @@ import "long_hooks.ember";
 import "long_start.ember";
 import "long_fires.ember";
 import "long_fires_hud.ember";
+import "long_first.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
@@ -142,6 +143,7 @@ fn boot() -> i64 {
     load_hand_art();
     title_logo_load();
     ll_load();
+    ll_load_hands();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -238,6 +240,7 @@ fn world_tick(control: bool) {
             }
         }
         let busy: bool = g_world == 3 && ll_busy();     // both hands are full (the ember pot): no blow, no digging, no placing
+        if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }      // (but USE: the bowl, a crate, a door, or the pot is set down)
         let striking: bool = !busy && swing_tick(mine_held);
         if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
         if (!busy) { place_tick(place_held && !striking, place_press); }
@@ -289,6 +292,7 @@ fn tick() {
         if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        if (!ll_first_pick()) { draw_loading(); return; }
         if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }      // the Long Land: no island is laid; the console makes the land round the camera
         if (g_lt == 0) {
             let done: i64 = gen_step();
@@ -380,6 +384,7 @@ fn tick() {
 
 // your ember has gone out: a still moment, then dawn at the last hearth
 fn dead_tick() {
+    if (g_ll_wk != 0) { if (!ll_wake_wait()) { respawn(); } return; }      // (the Long Land: the land where you wake is made first)
     static_view();
     backlight(clamp_i64(100 - g_mt / 2, 35, 100));
     panel(10, 40, 140, 56);
@@ -388,5 +393,5 @@ fn dead_tick() {
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
     if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, "PRESS A"); }
-    if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); respawn(); }
+    if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }

@@ -5,7 +5,7 @@
 fn ll_load() { lf_load(); }                                         // once, after load_looks(): pictures, blocks, models
 fn ll_new() { lf_new(); }                                          // a fresh world (no save was read)
 fn ll_tick() { lf_tick(); }                                         // each tick of play, after the creatures, before the camera
-fn ll_draw() { lf_draw(); }                                         // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_draw() { lf_draw(); ll_ghosts_draw(); }                                      // after the land is drawn: vox_spr, vox_body, rectangles with away()
 fn ll_hud() { lf_hud(); }                                          // last
 fn ll_busy() -> bool { return lf_busy(); }                   // both hands are full: no digging, no placing, no blow
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return lf_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered

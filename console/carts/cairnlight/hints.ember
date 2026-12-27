@@ -41,7 +41,21 @@ const H_ASH: i64 = 36;
 const NHINT: i64 = 37;
 const HINT_TICKS: i64 = 400;
 
+// what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
+fn hint_long(h: i64, line: i64) -> i64 {
+    if (g_world != 3) { return 0; }
+    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: IT LIGHTS ONE COLD BOWL.") : text("NO WATER, NO WIND PUTS IT OUT"); }
+    if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
+    if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
+    if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
+    if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
+    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
+    if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
+    return 0;
+}
 fn hint_l1(h: i64) -> i64 {
+    let l: i64 = hint_long(h, 1);
+    if (l != 0) { return l; }
     if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
     if (h == H_COLD) { return text("THE COLD TAKES YOUR EMBERS."); }
     if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
@@ -81,6 +95,8 @@ fn hint_l1(h: i64) -> i64 {
     return text("ASHROOT ROASTS AT A HEARTH.");
 }
 fn hint_l2(h: i64) -> i64 {
+    let l: i64 = hint_long(h, 2);
+    if (l != 0) { return l; }
     if (h == H_NIGHT) { return text("A HEARTH KEEPS THE COLD OFF"); }
     if (h == H_COLD) { return text("FIND A WALL, A ROOF OR A FIRE"); }
     if (h == H_RIMER) { return text("IT WILL NOT STEP INTO LAMP LIGHT"); }
@@ -154,16 +170,19 @@ fn hint_watch() {
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
-    panel(4, 21, 152, 19);
+    let y: i64 = g_world == 3 ? 26 : 21;          // (the Long Land's strip stands over the goal's lines)
+    if (g_world == 3 && fi_m_t > 0) { return; }     // (and what a bowl says goes before a hint)
+    panel(4, y, 152, 19);
     color(C_TEXT);
-    cursor(7, 23); hint_l1(g_hint_now);
+    cursor(7, y + 2); hint_l1(g_hint_now);
     color(C_DIM);
-    cursor(7, 32); hint_l2(g_hint_now);
+    cursor(7, y + 11); hint_l2(g_hint_now);
 }
 
 // the island teaches its places as you come to them
 fn region_hints() {
     let r: i64 = region_of(cx(g_px), cx(g_pz));
+    if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_WOOD) { hint_show(H_PEAK); }      // (region_of has asked march_at)
     if (r == 1) { hint_show(H_FEN); }
     if (r == 2) { hint_show(H_TEETH); }
     if (r == 3) { hint_show(H_RIME); }

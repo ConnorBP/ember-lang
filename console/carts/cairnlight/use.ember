@@ -38,6 +38,7 @@ fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
     if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
+    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE EMBER"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
     if (m == M_LIT) { return text("LIT"); }
@@ -283,7 +284,7 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
         inv_take(fu, 1);
         g_f_t[i] = g_time + fuel_of(fu);
         vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
-        if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; hint_show(H_HEARTH); }
+        if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; fi_hw = 1; hint_show(H_HEARTH); }
         else { hint_show(H_KILN); }
         sfx_fire();
         say(M_LIT);
