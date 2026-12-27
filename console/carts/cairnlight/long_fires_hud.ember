@@ -245,7 +245,7 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET A STONE"); }
-    if (m == FM_LEAVES) { return text("CUT THE LEAVES NEAR THE BOWL"); }
+    if (m == FM_LEAVES) { return lf_busy() ? text("SET THE POT DOWN AND CUT THEM") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
     if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
     if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
@@ -305,7 +305,7 @@ fn fi_marks_draw() {
         let dx: i64 = fi_pt_x[0] - (g_px >> 8); let dz: i64 = fi_pt_z[0] - (g_pz >> 8);
         if (dx * dx + dz * dz > 25) { marker_at(fi_pt_x[0] * 256 + 128, fi_pt_z[0] * 256 + 128, 74, C_FLAME); }
     }
-    if (fi_hut >= 0) { marker_at(fi_hut_x, fi_hut_z, 74, C_SAND); }
+    if (fi_hut >= 0 && abs(fi_hut_x - g_px) + abs(fi_hut_z - g_pz) > 1500) { marker_at(fi_hut_x, fi_hut_z, 74, C_SAND); }      // (inside the hut the crate speaks for itself)
 }
 // the ledger's middle in the Long Land (hud2.ember draw_ledger): the two lines of now, then the fires near you
 fn fires_ledger() {
