@@ -63,7 +63,7 @@ fn ll_lot_bad_ground(cx: i64, cz: i64, k: i64) -> bool {     // wet, steep or a 
     let m: i64 = k == 3 ? 8 : 6;
     let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
     for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
-    if (lo <= LL_SEA + 2 || hi - lo > 5 || ll_o_v != 0) { return true; }
+    if (lo <= LL_SEA + 2 || hi > 50 || hi - lo > 5 || ll_o_v != 0) { return true; }          // (a place stands 14 high at most: under the roof of the world)
     for (let mut i: i64 = 0; i < 9; i += 1) {
         if (ll_t_vy[i] != 0 && max(abs(cx - ll_t_vx[i]), abs(cz - ll_t_vz[i])) < 40) { return true; }
         if (max(abs(cx - ll_t_x[i]), abs(cz - ll_t_z[i])) < 24) { return true; }

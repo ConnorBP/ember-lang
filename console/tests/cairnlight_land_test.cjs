@@ -229,9 +229,14 @@ function blockColours(repo) {          // block id -> mean colour of its top tex
   const consts = {}; for (const m of src.matchAll(/const ([A-Z_0-9]+): i64 = (\d+);/g)) consts[m[1]] = +m[2];
   const val = (e) => e.split('+').map((p) => { p = p.trim(); return /^\d+$/.test(p) ? +p : consts[p]; }).reduce((a, b) => a + b, 0);
   const pal = palette(repo); const tex = {};
-  for (const m of src.matchAll(/vox_tex\(r"""([\s\S]*?)""",\s*([^)]*)\)/g)) { let r = 0, g = 0, b = 0, n = 0; for (const ch of m[1].replace(/\s/g, '')) { const i = parseInt(ch, 16); if (i >= 0 && i < 16) { r += pal[i][0]; g += pal[i][1]; b += pal[i][2]; n++; } } if (n) tex[val(m[2])] = [r / n, g / n, b / n];
-  }
-  const out = {}; for (const m of src.matchAll(/vox_block\((B_[A-Z_0-9]+),\s*([^,]+),/g)) { const t = tex[val(m[2])]; if (t) out[consts[m[1]]] = t; }
+  const mean = (g) => { let r = 0, gg = 0, b = 0, n = 0; for (const ch of g.replace(/\s/g, '')) { const i = parseInt(ch, 16); if (i >= 0 && i < 16) { r += pal[i][0]; gg += pal[i][1]; b += pal[i][2]; n++; } } return n ? [r / n, gg / n, b / n] : null; };
+  for (const m of src.matchAll(/\bvox_tex\(r"""([\s\S]*?)""",\s*([^)]*)\)/g)) { const c = mean(m[1]); if (c) tex[val(m[2])] = c; }
+  for (const m of src.matchAll(/\bll_tex\(r"""([\s\S]*?)""",\s*(\d+)\)/g)) { const c = mean(m[1]); if (c) tex[consts.T_LL + +m[2]] = c; }
+  for (const m of src.matchAll(/\btx\(r"""([\s\S]*?)""",\s*([^)]*)\)/g)) { const c = mean(m[1]); if (c) tex[2 + val(m[2])] = c; }
+  for (const m of src.matchAll(/\btt\(r"""([\s\S]*?)""",\s*([^)]*)\)/g)) { const c = mean(m[1]); if (c) tex[consts.T_TOP0 + val(m[2])] = c; }
+  const out = {};
+  for (const m of src.matchAll(/\bvox_block\((B_[A-Z_0-9]+),\s*([^,]+),/g)) { const t = tex[val(m[2])]; if (t) out[consts[m[1]]] = t; }
+  for (const m of src.matchAll(/\bblk\((B_[A-Z_0-9]+),\s*(true|false)/g)) { const id = consts[m[1]]; const t = tex[m[2] === 'true' ? consts.T_TOP0 + id : 2 + id]; if (t) out[id] = t; }
   return out;
 }
 function lab([r, g, b]) {
@@ -265,6 +270,11 @@ function farUnits(s, seed) {
   return out.reduce((a, b) => a + b, 0) / out.length;
 }
 async function main() {
+  if (process.env.LL_COLOURS) {          // a table of the distances between the lands (for tuning)
+    const names = ['Meadows', 'Emberwood', 'Fens', 'Teeth', 'Rime', 'Sands', 'Kettles', 'Cinder'];
+    for (const seed of SEEDS.slice(0, 2)) { const c = await lib.session(REPO, MODULE, undefined, seed); const l = await colours(c, REPO, seed); const out = []; for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) out.push([Math.hypot(...l[i].map((v, k) => v - l[j][k])), names[i] + '-' + names[j]]); out.sort((a, b) => a[0] - b[0]); console.log(seed, out.slice(0, 6).map((o) => o[1] + ' ' + o[0].toFixed(1)).join(', ')); }
+    return;
+  }
   const s = await lib.session(REPO, MODULE);
   check(await seedCheck(s), 'a seed gives its own land, and going back and forth between two seeds answers from no stale cache');
   // the control: a rule that forgets the seed in its place cache (the table of nine marches) answers the old seed's land after a change
@@ -328,7 +338,9 @@ async function main() {
     check(await orderOf(a, b, seed), 'seed ' + seed + ': a piece is the same in either order, with the far map and the api asked between, and made again over its neighbours');
     s.other.push(...a.other, ...b.other);
   }
-  await control('a tree that asks beyond its piece', mutate('long_caves.ember', '&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x + 15, (v & 255) - 1, z) != 7777 && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && vox_get(x + 16, 20, z) == 0 - 1'), async (c) => { const c2 = await lib.session(REPO, MODULE, (tx, n) => (n === 'long_caves.ember' ? tx.replace('&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x + 15, (v & 255) - 1, z) != 7777 && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && vox_get(x + 16, 20, z) == 0 - 1') : undefined)); return orderOf(c, c2, 5); });
+  // (vox_get beyond the piece gives -1 to @land in every order, so a tree that asks it cannot differ; what can is a piece that remembers the pieces made before it)
+  const hidden = (tx, n) => (n === 'long_caves.ember' ? tx.replace('fn ll_scatter(x0: i64, z0: i64) {', 'global ll_seen: i64 = 0;\nfn ll_scatter(x0: i64, z0: i64) { ll_seen += 1;').replace('&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)', '&& vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && (ll_seen & 3) != 1') : undefined);
+  await control('a piece that depends on how many were made before it', hidden, async (c) => { const c2 = await lib.session(REPO, MODULE, hidden); return orderOf(c, c2, 5); });
   // 9. pins (rule 1)
   let pins = fs.existsSync(PINS_FILE) ? JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) : null; const got = {};
   for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
@@ -343,7 +355,7 @@ async function main() {
   let so = 0, sn = 0;
   for (const seed of SEEDS.slice(0, QUICK ? 1 : 20)) { const c = await lib.session(REPO, MODULE, undefined, seed); const [o, n] = await smokeOf(c, QUICK ? 3 : 5); so += o; sn += n; s.other.push(...c.other); }
   check(so >= 0.95 * sn, 'from the bowl 3 of 4 neighbours are in sight with 60 blocks of smoke in 95% of marches (' + so + ' of ' + sn + ')');
-  await control('fires on the Teeth 40 blocks higher', mutate('long_land.ember', 'if (b == LL_TEETH) { return ll_h_teeth(x, z); }', 'if (b == LL_TEETH) { return ll_h_teeth(x, z) + 40; }'), async (c) => { const [o, n] = await smokeOf(c, 3); return o >= 0.95 * n; });
+  await control('smokes that stand under the ground of their fires', mutate('driver.ember', 'LL_BOWL + 60', 'LL_BOWL - 20'), async (c) => { const [o, n] = await smokeOf(c, 3); return o >= 0.95 * n; });
   let rv = 1;
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) { const c = await lib.session(REPO, MODULE, undefined, seed); rv = Math.min(rv, await riverOf(c, QUICK ? 6 : 10)); }
   check(rv >= 0.9, 'the largest connected river touches 90% of the marches (least over the seeds: ' + (rv * 100).toFixed(0) + '%)');
@@ -352,12 +364,13 @@ async function main() {
   let cmin = 1e9;
   for (const seed of SEEDS.slice(0, QUICK ? 1 : 3)) { const c = await lib.session(REPO, MODULE, undefined, seed); cmin = Math.min(cmin, minDist(await colours(c, REPO, seed))); s.other.push(...c.other); }
   check(cmin >= 11, 'no two lands are under a colour distance of 11 on the far map (closest ' + cmin.toFixed(1) + ')');
-  await control('the Fens as the Teeth', mutate('long_far.ember', 'if (h <= LL_SEA) {', 'if (h <= LL_SEA && b != LL_FEN) {'), async (c) => minDist(await colours(c, REPO, 3)) >= 11);
+  const fenTeeth = (tx, n) => (n === 'long_far.ember' ? tx.replace('return far(h, B_REEDS);', 'return far(h, B_SLATE);').replace('return far(h, ll_top(b, h, x, z));', 'return far(h, b == LL_FEN ? B_SLATE : ll_top(b, h, x, z));').replace('if (h <= LL_SEA) {', 'if (h <= LL_SEA && b != LL_FEN) {') : undefined);
+  await control('the Fens as the Teeth', fenTeeth, async (c) => minDist(await colours(c, REPO, 3)) >= 11);
   // 12. units
   let um = 0, ux = 0, fm = 0, ms = 1e9, un = 0;
   for (const seed of SEEDS.slice(0, QUICK ? 1 : 20)) {
     const c = await lib.session(REPO, MODULE, undefined, seed); await idle(c);
-    const u = unitsOf(c, seed, QUICK ? 40 : 60); um += u.mean; ux = Math.max(ux, u.max); fm = Math.max(fm, farUnits(c, seed)); ms = Math.min(ms, u.ms); un++; s.other.push(...c.other);
+    const u = unitsOf(c, seed, QUICK ? 40 : 60); um += u.mean; ux = Math.max(ux, u.max); fm = Math.max(fm, farUnits(c, seed)); ms = Math.min(ms, u.ms); un++;          // (op 2 calls the rule outside the window: the console drops and logs what it writes there, so this session's log is not read)
   }
   check(um / un <= 400000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (at most 400,000)');
   check(ux <= 650000, 'the dearest piece costs ' + ux + ' units (at most 650,000)');
