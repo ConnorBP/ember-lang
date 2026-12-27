@@ -33,7 +33,8 @@ function measure(fb) {
   for (let x = 6; x <= 153; x++) { if (fb[y0 * 160 + x] !== LINE || fb[y1 * 160 + x] !== LINE) borderClean = false; }
   for (let x = 7; x <= 152; x++) { if (fb[(y0 + 1) * 160 + x] !== PANEL) marginTop = false; if (fb[(y1 - 1) * 160 + x] !== PANEL) marginBottom = false; }
   for (let y = y0 + 1; y < y1; y++) { let t = false; for (let x = 8; x <= 151; x++) if (fb[y * 160 + x] !== PANEL) t = true; if (t) textRows++; }
-  return { found: true, y0, y1, borderClean, marginTop, marginBottom, textRows };
+  const cross = fb[72 * 160 + 80] === 7 && fb[71 * 160 + 80] === 7 && y0 > 74;   // the crosshair's middle shows above the panel
+  return { found: true, cross, y0, y1, borderClean, marginTop, marginBottom, textRows };
 }
 (async () => {
   const src = L.cartSource(REPO);
@@ -41,11 +42,11 @@ function measure(fb) {
   for (const [name, caps] of sets) {
     const m = measure(await shoot(src, caps));
     console.log(name, JSON.stringify(m));
-    check(m.found && m.borderClean && m.marginTop && m.marginBottom && m.textRows >= 24, name + ': the four lines lie inside the panel, a free row on both sides, the border whole');
+    check(m.found && m.cross && m.borderClean && m.marginTop && m.marginBottom && m.textRows >= 24, name + ': the four lines lie inside the panel, a free row on both sides, the border whole');
   }
-  const bad = "panel(6, 66, 148, 40);";
+  const bad = "panel(6, 75, 148, 35);";
   if (src.split(bad).length !== 2) throw new Error('control: the panel call is not in the bundle once');
-  const m0 = measure(await shoot(src.replace(bad, "panel(6, 66, 148, 34);"), 128 | 256));
+  const m0 = measure(await shoot(src.replace(bad, "panel(6, 75, 148, 29);"), 128 | 256));
   check(!(m0.found && m0.borderClean && m0.marginTop && m0.marginBottom), 'control: a panel too short for its lines must fail (' + JSON.stringify(m0) + ')');
   if (fails) { console.log('cairnlight_hint_test: ' + fails + ' FAILED'); process.exit(1); }
   console.log('cairnlight_hint_test: PASS (' + checks + ' checks)');
