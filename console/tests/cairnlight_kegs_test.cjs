@@ -178,6 +178,7 @@ async function main() {
   testCache(text);
   testWood(text);
   testPour(text);
+  testPourTwo(text);
   testWorlds(text);
   console.log('cairnlight_kegs_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
@@ -378,6 +379,21 @@ function testPour(text) {
   check(h.n === 0 && h.sand === 930, 'a keg under four layers of sand: after ' + t + ' ticks no sand hangs over air and none is lost (' + h.n + ' hang, ' + h.sand + ' of 930 blocks of sand)');
   check(t < 900 && maxU < 30000, 'the sand has come to rest within 15 seconds and no tick of it cost 30,000 units (' + t + ' ticks, ' + maxU + ')');
   for (let x = AX - 1; x <= AX + 1; x++) { const col = []; for (let y = Y; y <= cy + 7; y++) col.push(get(g, x, y, AZ) === K.B_SAND ? 1 : 0); check(col.join('').replace(/0+$/, '').indexOf('0') < 0, 'the column at ' + (x - AX) + ' is whole from the floor up (' + col.join('') + ')'); }
+}
+
+// two kegs one over the other in sand, the lower one lit: the second hole cuts the same columns again, and neither hole leaves sand hanging (before: the second forgot the first's)
+function testPourTwo(text) {
+  const g = world(text); arena(g, 12);
+  const cy = Y + 5;
+  box(g, AX - 5, Y, AZ - 5, AX + 5, cy + 12, AZ + 5, K.B_SAND);
+  keg(g, AX, cy, AZ); keg(g, AX, cy + 3, AZ);
+  g.cmd(7, AX, cy, AZ);
+  let t = 0, q = [1, 1], blasts = 0;
+  for (; t < 2400; t++) { const st = STATE(g.cmd(3, 1)); blasts = st.blasts; q = g.cmd(66); if (blasts === 2 && q[0] === 0 && q[1] === 0) break; }
+  let hang = 0, sand = 0;
+  for (let x = AX - 5; x <= AX + 5; x++) for (let z = AZ - 5; z <= AZ + 5; z++) for (let y = Y; y <= cy + 13; y++) { if (get(g, x, y, z) === K.B_SAND) { sand++; if (get(g, x, y - 1, z) === 0) hang++; } }
+  check(blasts === 2 && t < 2400, 'the keg above went off with the one below and the sand came to rest (' + blasts + ' blasts, ' + t + ' ticks)');
+  check(hang === 0, 'after two holes in the same columns no sand hangs over air (' + hang + ' of ' + sand + ' blocks hang)');
 }
 
 // the keg belongs to the Long Land: the three old worlds have no pot and no keg on their make pages
