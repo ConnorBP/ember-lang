@@ -66,6 +66,7 @@ const OPS = `
             let dx: i64 = k == 0 ? 0 - 1 : (k == 3 ? 1 : 0); let dz: i64 = k == 1 ? 0 - 1 : (k == 2 ? 1 : 0);
             let tx: i64 = march_x(dx, dz); let tz: i64 = march_z(dx, dz);
             tracen(river_between(0, 0, dx, dz) ? 1 : 0); tracen(hx); tracen(hz); tracen(tx); tracen(tz); } }
+    if (op == 319) { fi_ps = FP_EMPTY; g_pot = 0; }
     if (op == 310) { tracen(bt_air(load(51)) ? 1 : 0); }
 `;
 const cartWith = (src) => L.instrument(src || CART, 3).replace('    if (op == 12 || op == 60) {', OPS + '    if (op == 12 || op == 60) {');
@@ -479,6 +480,27 @@ async function terrainScene(src, what) {
   const c = await B(s, 8);
   return { ok: true, speedBlocks: Math.hypot(c.px - a.px, c.pz - a.pz) / 256, beach: c.beach, x0: bx, x: c.px / 256, sp: c.sp };
 }
+
+// sitting in the boat: nothing is dug. Beached at the south bank, looking at it, the mine button held
+async function digScene(src) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  if (!R.made) return { ok: false };
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  const [bx, , bz] = l[1].split(',').map(Number);
+  await hop(s, bx, R.sea, bz - 2, 0, -10, 8);
+  await pressX(s);
+  if (!(await B(s, 8)).on) return { ok: false };
+  s.cmd(319); await tk(s, 0);                  // the pot is out: the hands are free but for the boat
+  s.cmd(307, 0, 0); await tk(s, 0);
+  let b;
+  for (let i = 0; i < 60; i++) { await stick(s, 25, 0, FWD); b = await B(s, 8); if (b.beach >= 21) break; }
+  const m0 = (await tk(s, 0)).mined;
+  await stick(s, 600, 0, 0, 0, 0, bit(BTN.R2));
+  const m1 = (await tk(s, 0)).mined;
+  return { ok: b.beach >= 21, mined: m1 - m0 };
+}
 // a boat built with 3 boards and 1 resin?
 async function buildScene(src, boards) {
   const host = new Host();
@@ -554,6 +576,10 @@ async function controls() {
   check(i0.ok && i0.beach > 0 && i0.x < i0.x0 + 6, 'ice across the way stops the boat (beached ' + i0.beach + ', ' + ((i0.x || 0) - (i0.x0 || 0)).toFixed(1) + ' blocks on)');
   const i1 = await terrainScene(mut('if (vox_get(cx, ys - 1, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER', 'if (vox_get(cx, ys - 2, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER'), 'ice');
   control(i1.ok && i1.beach === 0, 'a boat that does not mind the top layer lets ice pass');
+  const d0 = await digScene(CART);
+  check(d0.ok && d0.mined === 0, 'sitting in the boat at the bank with the mine button held digs nothing (' + d0.mined + ' blocks mined)');
+  const d1 = await digScene(mut('fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }'));
+  control(d1.ok && d1.mined > 0, 'a boat that does not hold your hands lets you dig the bank');
   const r0 = await restartScene(CART);
   check(r0.on === 1 && r0.moved, 'the boat was boarded and rowed away from its block');
   check(r0.n === 1, 'the found boat, rowed away and left, is still the only boat at the river after a restart (' + r0.n + ')');
@@ -567,6 +593,7 @@ async function controls() {
 
 async function main() {
   M = await L.openModule(MODULE);
+  if (process.env.BOAT_ONLY === 'dig') { console.log(JSON.stringify(await digScene(CART))); console.log(JSON.stringify(await digScene(mutate(CART, 'fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }')))); return; }
   if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
   if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
