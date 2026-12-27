@@ -86,11 +86,11 @@ fn ll_land_h(b: i64, x: i64, z: i64, cd: i64) -> i64 {
 // the ground a fire's tower stands on: a knoll of its own, or the cone's bitten top
 fn ll_fire_y(b: i64, x: i64, z: i64) -> i64 { return b == LL_CINDER ? 46 : clamp(ll_land_h(b, x, z, 90) + 6, 24, 44); }
 
-// a village in seven marches of ten, some 80 blocks from the fire; home and its four neighbours always have one. Gives the height of its flat (0: none), its middle in ll_vx, ll_vz
+// a village in seven marches of ten, some 80 blocks from the fire, east of it and beside the road to the east; home and its four neighbours always have one. Gives the height of its flat (0: none), its middle in ll_vx, ll_vz
 global ll_vx: i64 = 0; global ll_vz: i64 = 0;
 fn ll_village(ax: i64, az: i64, b: i64, x: i64, z: i64) -> i64 {
     let hv: i64 = hash(g_ll_seed * 7919 + ax * 13 + 3, az * 17 + 1) >> 2;
-    ll_vx = x + 62 + ((hv >> 3) & 15); ll_vz = z + (((hv >> 7) & 1) == 0 ? 44 : 0 - 44);
+    ll_vx = x + 62 + ((hv >> 3) & 15); ll_vz = z + (march_z(ax + 1, az) < z ? 44 : 0 - 44);          // on the side the road to the east fire turns away from: no road runs into a house
     return ((hv & 3) != 0 || abs(ax) + abs(az) <= 1) && b != LL_CINDER ? clamp(ll_land_h(b, ll_vx, ll_vz, 90), 19, 40) : 0;
 }
 

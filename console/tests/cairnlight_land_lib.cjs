@@ -70,6 +70,12 @@ fn dr_surf(x0: i64, z0: i64) {          // columns (every 3rd) of a lot whose bl
     ll_q_px = 1 << 40;
     tracen(n); tracen(bad); tracen(far);
 }
+fn dr_vroad(mx: i64, mz: i64) -> i64 {          // -1: the march has no village; else the places of its road to the east fire (3 wide) that lie in a house of its village
+    if (!village_at(mx, mz)) { return 0 - 1; }
+    let l: i64 = road_at(mx, mz, 0, 0); let mut n: i64 = 0;
+    for (let mut t: i64 = 0; t <= min(l, 160); t += 1) { road_at(mx, mz, 0, t); for (let mut s: i64 = 0 - 1; s <= 1; s += 1) { if (ll_lot(g_vp_x, g_vp_z, g_rd_x + s, g_rd_z) >= 0 || ll_lot(g_vp_x, g_vp_z, g_rd_x, g_rd_z + s) >= 0) { n += 1; } } }
+    return n;
+}
 fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 0) { g_ll_seed = a; }
     if (k == 1) { march_at(a, b); tracen(g_ma_x); tracen(g_ma_z); }
@@ -109,6 +115,7 @@ fn tick() {
     if (op == 28) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += x0 + i * 4 + z0 + j; } } tracen(s); }
     if (op == 29) { tracen(dr_smoke(load(51), load(52))); }
     if (op == 30) { tracen(river_between(load(51), load(52), load(53), load(54)) ? 1 : 0); }
+    if (op == 31) { tracen(dr_vroad(load(51), load(52))); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
