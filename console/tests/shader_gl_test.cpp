@@ -458,6 +458,12 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
         const Diff d = compare_pics(picture(sg, 1, repl(src, cam0, cam), 3, err), picture(sg, 1, repl(holes, cam0, cam), 3, err));
         ok(d.total * 100 > 23040, "shapes places: the clear texels of a cut-out panel show what is behind it (" + std::to_string(d.total) + " px differ from the solid panel)");
       }
+      // the fixture's colour says which block is at a pixel. This one says the rest of the hit as well: its cell, its face, how far it is (in half blocks), where on the face (in quarters) and
+      // whether the face lies inside its cell: a hit on the wrong box of a stair, on the wrong face or at the wrong depth is another colour
+      const std::string paint = "    return lit(vox_paint(h), 100);";
+      const std::string told = "    let inner: i64 = (h.out.x * h.out.x + h.out.y * h.out.y + h.out.z * h.out.z) < 0.999 ? 1 : 0;\n"
+                               "    return lit(2 + (h.side * 3 + (floor(h.far * 2.0) as i64) + (floor(h.u * 4.0) as i64) * 5 + (floor(h.v * 4.0) as i64) * 7 + h.x + h.y * 2 + h.z * 3 + inner * 6 + h.id) % 14, 100);";
+      ok(src.find(paint) != std::string::npos, "shapes places: the fixture's colour line is there");
       static const int in_shape[][3] = {{19, 4, 17}, {19, 5, 17}, {15, 4, 14}, {16, 5, 14}, {14, 4, 10}, {17, 4, 11}, {14, 5, 7}, {15, 7, 9}, {21, 4, 6}, {22, 5, 6}, {15, 4, 18}, {16, 4, 19}, {17, 4, 19}, {13, 4, 20}, {13, 4, 16}, {12, 5, 18}, {19, 5, 19}};
       uint32_t r = 0x51A9E5u;
       auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
@@ -467,12 +473,13 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
         if (i % 3 == 0) { const int* c = in_shape[rnd(int(sizeof in_shape / sizeof in_shape[0]))]; x = c[0] * 256 + 3 + 2 * rnd(125); y = c[1] * 256 + 3 + 2 * rnd(125); z = c[2] * 256 + 3 + 2 * rnd(125); ++eye_in; }
         else { x = 256 + 1 + 2 * rnd(15 * 256 - 1); y = 4 * 256 + 3 + 2 * rnd(5 * 128); z = 256 + 1 + 2 * rnd(15 * 256 - 1); }
         const std::string cam = "vox_cam(" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) + ");\n    vox_look(" + std::to_string(rnd(4096)) + ", " + std::to_string(rnd(700) - 450) + ", 40, 0);";
-        const std::string s1 = repl((i & 1) ? holes : src, cam0, cam);
+        std::string s1 = repl((i & 1) ? holes : src, cam0, cam);
+        if (i & 2) s1 = repl(s1, paint, told);   // every other pair of places: the colour says the whole hit, not the block alone
         const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err);
         if (B.size() != 23040 || C.size() != 23040) { ok(false, "shapes places: the pictures of place " + std::to_string(i) + " were made (" + err + ")"); break; }
         const Diff bc = compare_pics(B, C);
         if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
-        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_SHAPES_PLACE %d (%s world): chip vs processor %d px (%d inside a face): %s\n", i, (i & 1) ? "cut-out" : "solid", bc.total, bc.interior, cam.c_str()); }
+        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_SHAPES_PLACE %d (%s world%s): chip vs processor %d px (%d inside a face): %s\n", i, (i & 1) ? "cut-out" : "solid", (i & 2) ? ", the whole hit" : "", bc.total, bc.interior, cam.c_str()); }
       }
       std::printf("VOX_SHAPES_PLACES %d places (%d with the eye in a shape's cell): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
       ok(bad == 0, "shapes places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
