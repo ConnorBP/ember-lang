@@ -187,7 +187,7 @@ async function way(b, R, name, flame, o) {
 // ---- the whole way, six times: three lands, the pot and the stone; one of them through a night ----
 const table = [];
 async function wholeWay(b, name, flame, o) {
-  const what = name + '/' + flame; const R = {}; b.maxUnits = 0;
+  const what = (o && o.tag ? o.tag + ' ' : '') + name + '/' + flame; const R = {}; b.maxUnits = 0;
   await b.boot(CART, { seed: 42 });
   if (!check(await firstFire(b, R), what + ': from the title up to the mended stair with buttons and sticks (' + (R.why || 'pot in the hands again at ' + R.mended.t + ' ticks') + ')')) return R;
   check(R.wake.mode === 2 && R.wake.ps === 1 && R.wake.g === K.G_CARRY && R.wake.cs === K.FC_GO, what + ': awake with the pot in the hands, the line speaks of the tower, not of a stair nobody has seen');
@@ -240,7 +240,7 @@ async function afterwards(b, R) {
   check((await inv(b, K.B_BOARDS)) === 0 && (await b.state()).bundles === 1 && boards >= 0, 'what one carried lies in a bundle where one fell');
   // a hearth that is lit after the last fire is where one wakes; a fire lit after the hearth is it again
   const c = await b.cell(); let hx = 0, hz = 0; const hy = c.y; const top = async (x, z) => { const e = await b.cmd(121, x, z); return e[2]; };
-  for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) if ((await top(c.x + dx, c.z + dz)) === hy - 1 && (await top(c.x + dx / 2, c.z + dz / 2)) === hy - 1) { hx = c.x + dx; hz = c.z + dz; break; }
+  for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, 2], [2, -2], [-2, -2]]) if ((await top(c.x + dx, c.z + dz)) <= hy - 1 && (await top(c.x + dx / 2, c.z + dz / 2)) <= hy - 1) { hx = c.x + dx; hz = c.z + dz; break; }      // (a free cell two steps away with nothing between; the hearth is set by the driver, so it may stand over a dip)
   await b.cmd(16, hx, hy, hz, K.B_HEARTH); await b.cmd(4, 0, K.I_KINDLING, 3); await b.cmd(4, 1, K.B_BOARDS, 3); await b.idle(3);
   await b.lookAt(hx + 0.5, hy + 0.5, hz + 0.5); await b.press(BTN.L2, 5); let e = await b.cmd(156);
   check(e[0] === 1 && e[1] === hx && e[3] === hz && e[4] === 1, 'a hearth is lit after the second fire (' + e + ')');
@@ -427,6 +427,30 @@ async function keptSection() {
   const q2 = await crate(mutate(CART, "if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept", '// (kept')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
 }
 
+// ---- the D-pad layout (a pad without sticks, the touch screen), and the pot in water ----
+async function padsSection() {
+  section('the D-pad layout; wading with the pot');
+  // the whole way with UP DOWN LEFT RIGHT, A, B and SELECT: B sets the pot down, takes it up, lights the bowl and fills the pot; the second fire is lit with the hut's emberstone
+  const b = new Bot(M, new Host(), K); b.dpad = true;
+  const R = await wholeWay(b, 'emberwood', 'stone', { tag: 'D-pad:' }); const s = await b.state();
+  check(R.n2 === 2 && s.stk === 0, 'D-pad: two fires burn and no stick was moved on the whole way (fires ' + R.n2 + ', layout ' + s.stk + ')');
+  const noUse = mutate(CART, 'if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }', 'if (busy) { ll_full_tick(); }');
+  const c = new Bot(M, new Host(), K); c.dpad = true; await c.boot(noUse, { seed: 42 }); const Rc = {}; const okc = await firstFire(c, Rc);
+  control(!(okc && Rc.down && Rc.down.ps === 2), 'USE is dead while both hands hold the pot: on the D-pad the pot cannot be set down (' + (Rc.down ? Rc.down.ps : Rc.why) + ')');
+  // wading: water one block deep keeps the flame (the pot is carried before the chest), deeper water puts it out
+  const wade = async (src) => {
+    const q = new Bot(M, new Host(), K); await q.boot(src); await q.toTitle(); await q.press(BTN.A, 20); await q.cmd(152, 0, 0); await q.idle(10); const at = await q.cell();
+    await q.cmd(16, at.x, at.y, at.z, K.B_WATER); await q.idle(60); const s1 = await q.state();
+    await q.cmd(16, at.x, at.y + 1, at.z, K.B_WATER); await q.idle(20); const s2 = await q.state();
+    return [s1.ps, s1.wet, s1.outf, s2.ps, s2.outf];
+  };
+  let w = await wade(CART);
+  check(w[0] === 1 && w[1] === 1 && w[2] === 0, 'the feet in water one block deep for a second: the ember burns on (pot ' + w[0] + ', wet ' + w[1] + ')');
+  check(w[3] === 0 && w[4] === 1, 'water up to the chest puts it out (pot ' + w[3] + ')');
+  w = await wade(mutate(CART, 'fn fi_pot_wet() -> bool { return g_wet >= 2 || ', 'fn fi_pot_wet() -> bool { return g_wet != 0 || '));
+  control(w[0] === 0, 'wet feet put the ember out');
+}
+
 // ---- the picture: nothing about digging or placing while both hands hold the pot; the strip and the goal's lines keep their rows ----
 async function pictureSection() {
   section('what the picture says');
@@ -453,11 +477,13 @@ async function pictureSection() {
 async function main() {
   M = await L.openModule(MODULE);
   if (process.env.EXPLORE) {
-    const [w, f, seed, time] = process.env.EXPLORE.split(','); const b = new Bot(M, new Host(), K); await b.boot(CART, { seed: seed ? +seed : 42 }); const R = {};
+    const [w, f, seed, time] = process.env.EXPLORE.split(','); const b = new Bot(M, new Host(), K); b.dpad = !!process.env.DPAD; if (process.env.BOT_RECORD) b.record = []; await b.boot(CART, { seed: seed ? +seed : 42 }); const R = {};
     let ok = await firstFire(b, R); if (ok) { ok = (await toTop(b, R.home)) === 'ok' && (await light(b, R.home, 'pot')) === 1; } if (ok) { R.lit1 = b.ticks - R.t0; await answers(b, R, f === 'pot' && w !== 'fens'); ok = await way(b, R, w, f, time ? { time: +time } : null); }
-    console.log(ok, JSON.stringify(R)); console.log('ticks', b.ticks, 'units', b.maxUnits, 'ms', Date.now() - t0); return;
+    console.log(ok, JSON.stringify(R)); console.log('ticks', b.ticks, 'units', b.maxUnits, 'ms', Date.now() - t0, 'state', JSON.stringify(await b.state()), 'bar', JSON.stringify(await b.bar()));
+    if (b.record) require('fs').writeFileSync(process.env.BOT_RECORD, JSON.stringify({ title: R.title, t0: R.t0, R, input: b.record }));
+    return;
   }
-  const S = { ways: waysSection, wakes: wakesSection, crates: cratesSection, headers: headersSection, start: startSection, kept: keptSection, picture: pictureSection };
+  const S = { ways: waysSection, pads: padsSection, wakes: wakesSection, crates: cratesSection, headers: headersSection, start: startSection, kept: keptSection, picture: pictureSection };
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_first_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }

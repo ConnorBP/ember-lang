@@ -77,7 +77,31 @@ class Bot {
     this.tiles.clear(); this.ticks = 0;
     return this.idle(1);
   }
+  // The D-pad layout (a pad without sticks, the touch screen): this.dpad makes every step of the bot one of UP DOWN LEFT RIGHT, A, B, SELECT and START. L2 (use, place) is B, R2 (mine) is A,
+  // a jump is SELECT+A (in water A alone), the next block SELECT+LEFT or RIGHT, the look up and down SELECT+UP or DOWN; walking is a turn toward the way and UP. No stick is ever moved
+  padInput(mask, lx, ly) {
+    const s = this.st || {}; let m = mask & (bit(BTN.START) | bit(BTN.B) | bit(BTN.SELECT) | 15);
+    if (mask & bit(BTN.L2)) m |= bit(BTN.B);
+    if (mask & bit(BTN.R2)) m |= bit(BTN.A);
+    if (mask & bit(BTN.R1)) m |= bit(BTN.SELECT) | bit(BTN.RIGHT);
+    else if (mask & bit(BTN.L1)) m |= bit(BTN.SELECT) | bit(BTN.LEFT);
+    else if (mask & bit(BTN.A)) { m |= bit(BTN.A); if (s.mode === 2 && !(s.wet > 0)) m |= bit(BTN.SELECT); }
+    else if (lx || ly) {
+      const yaw = (s.yaw16 / 65536) * 2 * Math.PI, fwd = -ly, side = lx;
+      let e = (this.yawTo(fwd * Math.sin(yaw) + side * Math.cos(yaw), fwd * Math.cos(yaw) - side * Math.sin(yaw)) - s.yaw16) & 65535; if (e > 32768) e -= 65536;
+      if (Math.abs(e) > 330) m |= bit(e > 0 ? BTN.RIGHT : BTN.LEFT);
+      if (Math.abs(e) < 1000) m |= bit(BTN.UP);
+      // the sprint: UP tapped twice (the stick layout's click of the left stick)
+      if ((mask & (1 << 18)) && !this.padTap && (m & bit(BTN.UP))) this.padTap = 4;
+      if (this.padTap) { if (this.padTap === 4 || this.padTap === 2) m &= ~bit(BTN.UP); this.padTap--; }
+    }
+    // SELECT counts as used only when its partner is pressed while it is down: a partner that is held already is let go for one tick
+    if ((m & bit(BTN.SELECT)) && !((this.padLast || 0) & bit(BTN.SELECT))) m &= ~((this.padLast || 0) & (15 | bit(BTN.A) | bit(BTN.B)));
+    this.padLast = m; return m;
+  }
   async raw(mask, lx, ly, rx, ry) {
+    if (this.dpad) { mask = this.padInput(mask | 0, lx | 0, ly | 0); lx = 0; ly = 0; rx = 0; ry = 0; }
+    if (this.record) this.record.push([this.ticks, mask | 0, lx | 0, ly | 0, rx | 0, ry | 0]);          // (what was pressed, tick by tick: the same way can be played again in the console's own program, for pictures)
     const st = this.s.tick(mask | 0, lx | 0, ly | 0, rx | 0, ry | 0);
     if (this.host.drv) this.host.drv.poll();
     if (this.M._ec_reg_busy && this.M._ec_reg_busy()) await nextTurn(); else if ((this.ticks & 15) === 0) await nextTurn();
@@ -172,6 +196,14 @@ class Bot {
     return [this.stickFor(e, 5), pitch === undefined ? 0 : -this.stickFor(pitch - this.st.pitch16, 3), Math.abs(e), pitch === undefined ? 0 : Math.abs(pitch - this.st.pitch16)];
   }
   async look(yaw, pitch, mask, max) {        // turns until the look is there
+    if (this.dpad) {
+      for (let i = 0; i < (max || 400); i++) {
+        let e = (yaw - this.st.yaw16) & 65535; if (e > 32768) e -= 65536; const ep = pitch === undefined ? 0 : pitch - this.st.pitch16;
+        if (Math.abs(e) <= 300 && Math.abs(ep) <= 200) return true;
+        if (Math.abs(e) > 300) await this.raw(bit(e > 0 ? BTN.RIGHT : BTN.LEFT)); else await this.raw(bit(BTN.SELECT) | bit(ep > 0 ? BTN.UP : BTN.DOWN));
+      }
+      return false;
+    }
     for (let i = 0; i < (max || 220); i++) { const [rx, ry, ey, ep] = this.lookSticks(yaw, pitch); if (ey < 60 && ep < 60) return true; await this.raw(mask || 0, 0, 0, rx, ry); }
     return false;
   }
@@ -263,7 +295,7 @@ class Bot {
       if (this.at(to.x, to.y - 1, to.z) !== 1) { const e = await this.cmd(14, to.x, to.y - 1, to.z, 0); if (e[0] > 0 && e[0] !== K.B_WATER) { this.put(to.x, to.y - 1, to.z, 1); this.built = (this.built || 0) + 1; return 'ok'; } }
       void s;
     }
-    const s = await this.state(); this.why = 'no block set at ' + JSON.stringify(to) + ' target ' + [s.tgt, s.tx, s.ty, s.tz].join(',') + ' ground ' + s.ground; return 'nobuild';
+    const s = await this.state(); this.why = 'no block set at ' + JSON.stringify(to) + ' from ' + JSON.stringify(from) + ' target ' + [s.tgt, s.tx, s.ty, s.tz].join(',') + ' ground ' + s.ground + ' at ' + [s.px / 256, s.py / 256, s.pz / 256, s.yaw16, s.pitch16, s.hit, s.hx, s.hy, s.hz, s.blocks, s.ps].join(' '); return 'nobuild';
   }
   // goes to a place: plans over what it knows, walks, plans again, until goalFn holds where it stands
   async go(goalFn, tx, tz, o) {

@@ -461,8 +461,11 @@ function testPotMoves(text) {
   clock(g, 100, 600, 0, 0);
   tk(g, 5);
   clock(g, 100, 600, 1, 0);
-  let d = tk(g, 2);
-  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT, 'a pot in water goes out at once (' + JSON.stringify([d.ps, d.outf, d.m]) + ')');
+  let d = tk(g, 30);
+  check(d.ps === 1 && d.outf === 0 && d.pot > 8900, 'wading with the feet in water keeps the flame: the pot is carried before the chest (' + JSON.stringify([d.ps, d.outf, d.pot]) + ')');
+  clock(g, 100, 600, 2, 0);
+  d = tk(g, 2);
+  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT, 'a pot in deep water goes out at once (' + JSON.stringify([d.ps, d.outf, d.m]) + ')');
   clock(g, 100, 600, 0, 0);
   d = tk(g, 12);
   check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'the goal line says THE EMBER IS OUT. YOUR FIRE HAS MORE');
@@ -614,7 +617,7 @@ function testGoalLine(text) {
     if (i % 200 === 100) {
       const e = rnd();
       if (e < 0.2) time = Math.floor(rnd() * 5 * DAY);
-      else if (e < 0.35) { wet = 1; }
+      else if (e < 0.35) { wet = 2; }
       else if (e < 0.45) { wet = 0; warm = Math.floor(rnd() * 600); }
       else if (e < 0.6) { const m = [Math.floor(px / 320), Math.floor(pz / 320)]; addFire(g, m[0] + Math.floor(rnd() * 5) - 2, m[1] + Math.floor(rnd() * 5) - 2); }
       else if (e < 0.7) { give(g, K.B_STONE, 1); }
@@ -783,7 +786,7 @@ function testHud(text) {
   g.cmd(6, 9000, 600, 0, 0, 1); refill(g); stand(g, wood.x, wood.y - K.LL_BOWL, wood.z - 3, 3072 * 16, 0);
   for (const [dx, dy, dz] of [[1, 0, 0], [-3, -3, 3], [0, 3, -3]]) setb(g, wood.x + dx, wood.y + dy, wood.z + dz, K.B_RLEAF);
   tk(g, 3); use(g, K.B_CAIRN, wood.x, wood.y - 1, wood.z); tk(g, 12); shot('refused');
-  clock(g, 20000, 600, 1, 0); tk(g, 3); clock(g, 20000, 600, 0, 0); tk(g, 14); shot('out');
+  clock(g, 20000, 600, 2, 0); tk(g, 3); clock(g, 20000, 600, 0, 0); tk(g, 14); shot('out');
   const W = 3 * 160, H = 2 * 144, sheet = new Uint8Array(W * H);
   shots.forEach((s, k) => { const cx = (k % 3) * 160, cy = Math.floor(k / 3) * 144; for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) sheet[(cy + y) * W + cx + x] = s.fb[y * 160 + x]; });
   if (SHEETS) { const f = path.join(SHEETS, 'fires_hud.png'); fs.writeFileSync(f, pngBig(sheet, W, H, g.s.palette(), 3)); console.log('  wrote ' + f); }
@@ -812,7 +815,7 @@ const yawTo = (dx, dz) => Math.round(((Math.atan2(dx, dz) / (2 * Math.PI)) * 409
 function testStartKept(text) {
   // before the first fire burns nothing puts the ember out: not water, not a pool beside a pot set down
   const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g);
-  clock(g, 100, 600, 1, 0); tk(g, 3); clock(g, 100, 600, 0, 0);
+  clock(g, 100, 600, 2, 0); tk(g, 3); clock(g, 100, 600, 0, 0);
   let d = tk(g, 12);
   check(d.ps === 1 && d.pot >= 900 && d.outf === 0 && d.g === G.CARRY, 'water before the first fire does not put the ember out: the start can never be lost (pot ' + d.ps + ', ' + d.pot + ', goal ' + d.g + ')');
   const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3, below = get(g, gx, gy - 1, gz);
@@ -846,7 +849,7 @@ function testPotFar(text) {
   d = tk(g, 1); check(d.outf === 0 && (d.ps === 2 || (d.ps === 1 && d.pot > 8000)), 'the first ticks after loading do not put it out: it stands, or (this test has no region store, its block is not there) it is in the hands (' + d.ps + ', ' + d.pot + ')');
   // the pot went out, saved, loaded: the line still leads to flame
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 20); refill(g2);
-  clock(g2, 100, 600, 1, 0); tk(g2, 2); clock(g2, 100, 600, 0, 0); d = tk(g2, 12); check(d.g === G.OUT, 'the pot is out');
+  clock(g2, 100, 600, 2, 0); tk(g2, 2); clock(g2, 100, 600, 0, 0); d = tk(g2, 12); check(d.g === G.OUT, 'the pot is out');
   const e2 = g2.cmd(14, 0, 0)[0]; g2.cmd(1, 7); g2.cmd(15, e2, 0); foot(g2, h2); d = tk(g2, 12);
   check(d.g === G.OUT && d.outf === 1 && d.ps === 0, 'saved and loaded with the ember out: the goal line still says so and leads to flame (goal ' + d.g + ')');
 }
@@ -1017,6 +1020,7 @@ function testControls(text) {
   runRed('"the 4,097th fire accepted"', text, 'const FI_MAX: i64 = 4096;', 'const FI_MAX: i64 = 4200;', [testSave, testCost]);
   // the review's repairs, each taken out again
   runRed('"water puts the ember out before the first fire"', text, 'if (fi_n == 0) { if (g_pot > FI_POT_FLOOR) { g_pot -= 1; } else { g_pot = FI_POT_FLOOR; } return; }', 'if (g_wet != 0) { fi_pot_out(1); return; } if (fi_n == 0 && g_pot <= FI_POT_FLOOR) { g_pot = FI_POT_FLOOR; return; }', [testStartKept]);
+  runRed('"wet feet put the ember out"', text, 'fn fi_pot_wet() -> bool { return g_wet >= 2 || ', 'fn fi_pot_wet() -> bool { return g_wet != 0 || ', [testPotMoves]);
   runRed('"land that is not loaded counts as a pot taken away"', text, 'if (v < 0) { i += 1; continue; }', '', [testPotFar]);
   runRed('"the ember that went out is not in the save"', text, 'fi_ps | (fi_outf << 8) | (fi_gap << 9)', 'fi_ps | (fi_gap << 9)', [testPotFar]);
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
