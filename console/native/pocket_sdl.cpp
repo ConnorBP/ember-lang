@@ -999,6 +999,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     const double pc_hz = SDL_GetPerformanceFrequency() > 0 ? double(SDL_GetPerformanceFrequency()) : 1000000.0;
     double turn_wait_s = 0.0;       // the time of this turn spent waiting (the buffer swap, the sleep for the next tick): what is left of the turn is its work
     double turn_top_s = 0.0;        // when this turn began
+    uint64_t begun_at = 0;          // when the chip was told to begin (overlap)
+    double turn_chip_s = 0.0;       // the chip's rest behind the draw calls that this turn hid beside the tick (at most so long; a second when the swap still had to wait for it): without the overlap the turn would be longer by it
     bool panel_logged = false;      // the panel's rate is printed once, when a quiet stretch of swaps has measured it
     { SDL_DisplayMode dm; if (win && SDL_GetWindowDisplayMode(win, &dm) == 0 && dm.refresh_rate > 0) overlap.set_named_hz(double(dm.refresh_rate)); }   // the rate the system names; the swaps measure the real one
     void (*gl_flush)() = nullptr;
@@ -1031,6 +1033,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             gl_counts_before = n;
         }
         if (swap && overlap.on()) {
+            begun_at = SDL_GetPerformanceCounter();
             if (glp.dg.begin_now()) { overlap_pending = true; return; }
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));   // (a context without sync objects)
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
@@ -1863,7 +1866,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // The loop time the ladder sees: taken at the top of the iteration (rAF's timestamp).
         const double t_top_ms = double(SDL_GetPerformanceCounter()) * 1000.0 / freq;
         turn_top_s = t_top_ms / 1000.0;
-        turn_wait_s = 0.0;
+        turn_wait_s = turn_chip_s = 0.0;
         msink.drew = false;
         border_changed = false;
         relaid = false;
@@ -2158,6 +2161,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
+            turn_chip_s = glp.dg.begun_done() ? double(s0 - begun_at) / freq : 1.0;
             SDL_GL_SwapWindow(win);
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
@@ -2308,7 +2312,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 std::printf("DISPLAY panel named_hz=%.1f measured_hz=%.2f\n", overlap.named_hz(), overlap.panel_hz());
                 std::fflush(stdout);
             }
-            if (overlap.turn(steps, now_s, std::max(0.0, now_s - turn_top_s - turn_wait_s)) && !opt.quiet) {
+            if (overlap.turn(steps, now_s, std::max(0.0, now_s - turn_top_s - turn_wait_s) + turn_chip_s) && !opt.quiet) {
                 std::printf("DISPLAY overlap=%s panel_hz=%.2f\n", overlap.on() ? "on" : "off", overlap.panel_hz());
                 std::fflush(stdout);
             }

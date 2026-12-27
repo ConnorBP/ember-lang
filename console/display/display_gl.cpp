@@ -515,6 +515,7 @@ void DisplayGl::free_all() {
   for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
+  if (begun_) { g_.DeleteSync(begun_); begun_ = nullptr; }
   if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
   cs_state_ = 0;
   for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_, &cs_p_}) {
@@ -825,11 +826,19 @@ void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, 
 
 bool DisplayGl::begin_now() {
   if (!ready_ || !g_.can_fence()) return false;
-  const GLsync s = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!s) { g_.GetError(); return false; }
-  g_.ClientWaitSync(s, SYNC_FLUSH_COMMANDS_BIT, 0);
-  g_.DeleteSync(s);
+  if (begun_) g_.DeleteSync(begun_);
+  begun_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!begun_) { g_.GetError(); return false; }
+  g_.ClientWaitSync(begun_, SYNC_FLUSH_COMMANDS_BIT, 0);
   return true;
+}
+
+bool DisplayGl::begun_done() {
+  if (!begun_) return true;
+  const GLenum r = g_.ClientWaitSync(begun_, 0, 0);
+  g_.DeleteSync(begun_);
+  begun_ = nullptr;
+  return r == ALREADY_SIGNALED || r == CONDITION_SATISFIED;
 }
 
 bool DisplayGl::read_pixels(unsigned fbo, int x, int y, int w, int h, std::vector<uint8_t>& rgba) {

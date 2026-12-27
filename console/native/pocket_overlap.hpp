@@ -7,7 +7,8 @@
 // kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
 // spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
 // second change of the minute is always left for a switch-on). A switch-off that is followed by a switch-on within kFlapSeconds was a
-// mistake (the busy time cannot see the GPU's share): that cart then stays on until it ends.
+// mistake: that cart then stays on until it ends. (The busy time holds the chip's rest behind the draw calls as far as it was hidden beside the tick, and a second when the swap still had to
+// wait for the chip: a game whose processor has room and whose chip has none stays on.)
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -87,7 +88,7 @@ public:
     // A new cart starts at today's timing (the forced mode stays; the panel's measurement stays, it belongs to the panel).
     void reset() { on_ = mode_ == 1; started_ = false; off_at_ = 0.0; ticks_ = turns_ = bad_ = good_ = 0; busy_sum_ = 0.0; busy_n_ = 0; changes_.clear(); off_blocked_ = false; }
     // One turn of the main loop that finished its frame: `steps` ticks ran in it, `now_s` is a monotonic clock in seconds, `busy_s` the time of
-    // this turn that was not a wait (the swap, a sleep for the next tick), or negative when unknown. Returns true in the turn that changes the state.
+    // this turn that was not a wait (the swap, a sleep for the next tick), with the chip's rest that the overlap hid in it, or negative when unknown. Returns true in the turn that changes the state.
     bool turn(int steps, double now_s, double busy_s = -1.0) {
         if (mode_ != 2) return false;
         if (!started_) { started_ = true; t0_ = now_s; }
