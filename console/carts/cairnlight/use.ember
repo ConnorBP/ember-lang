@@ -204,50 +204,7 @@ fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[]
     return left < n;
 }
 
-// ---- doors and curtains ----
-fn door_find(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < 16; i += 1) { if (g_dr_on[i] != 0 && g_dr_x[i] == x && g_dr_y[i] == y && g_dr_z[i] == z) { return i; } }
-    return 0 - 1;
-}
-fn door_open(x: i64, y: i64, z: i64) -> bool {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] == 0) {
-            g_dr_on[i] = 1; g_dr_x[i] = x; g_dr_y[i] = y; g_dr_z[i] = z;
-            vox_set(x, y, z, B_AIR);
-            return true;
-        }
-    }
-    return false;
-}
-fn door_close(i: i64) -> bool {
-    let x: i64 = g_dr_x[i]; let y: i64 = g_dr_y[i]; let z: i64 = g_dr_z[i];
-    if (vox_get(x, y, z) != B_AIR) { g_dr_on[i] = 0; return true; }       // something was built there: the door is gone
-    if (cell_hits_body(x, y, z) || creature_in_cell(x, y, z)) { say(M_CLOSE); return false; }
-    vox_set(x, y, z, B_DOOR);
-    g_dr_on[i] = 0;
-    return true;
-}
-// the open door nearest the crosshair within 4 blocks, or -1
-fn door_aimed() -> i64 {
-    let yaw: i64 = g_yaw16 >> 4;
-    let pit: i64 = g_pitch16 >> 4;
-    let fx: i64 = (isin(yaw) * icos(pit)) >> 14;
-    let fy: i64 = isin(pit);
-    let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
-    let mut best: i64 = 0 - 1;
-    let mut bd: i64 = 1000000000;
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] == 0) { continue; }
-        let dx: i64 = g_dr_x[i] * 256 + 128 - g_px;
-        let dy: i64 = g_dr_y[i] * 256 + 128 - eye_y();
-        let dz: i64 = g_dr_z[i] * 256 + 128 - g_pz;
-        let along: i64 = (dx * fx + dy * fy + dz * fz) >> 14;
-        if (along < 0 || along > 4 * 256) { continue; }
-        let d2: i64 = dx * dx + dy * dy + dz * dz - along * along;
-        if (d2 < 150 * 150 && along < bd) { bd = along; best = i; }
-    }
-    return best;
-}
+// ---- curtains (the doors are in shaped.ember) ----
 // the curtains the player is passing through are air while they are near (the console has no passable blocks, so the cart opens them)
 fn curtains_open() {
     let x0: i64 = cx(g_px) - 1; let z0: i64 = cx(g_pz) - 1; let y0: i64 = cx(g_py);
@@ -382,7 +339,7 @@ fn eat_selected() -> bool {
 
 // ---- the use button ----
 fn usable(id: i64) -> bool {
-    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || id == B_DOOR || id == B_RUSH_OUT || id == B_LAMP_OUT;
+    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT;
 }
 fn aimed_cell() -> i64 { return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff); }
 fn aimed_id() -> i64 {
@@ -393,14 +350,14 @@ fn aimed_id() -> i64 {
 // use what is pointed at; returns true if there was something to use
 fn do_use_target() -> bool {
     if (creature_use()) { return true; }
-    let di: i64 = door_aimed();
     let c: i64 = aimed_cell();
     let id: i64 = aimed_id();
-    // an open door in front of the block you point at (closer than it) is the one to close
-    if (di >= 0) { door_close(di); sfx_place(); return true; }
+    // the open door you look through (before the block you point at) is the one to close
+    let di: i64 = is_swing(id) ? 0 - 1 : swing_aimed();
+    if (di >= 0) { if (swing(di & 255, (di >> 8) & 255, (di >> 16) & 255)) { sfx_place(); } return true; }
     if (c < 0 || !usable(id)) { return false; }
     let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
-    if (id == B_DOOR) { if (door_open(x, y, z)) { sfx_place(); } else { say(M_TOO_MANY); } return true; }
+    if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }
     if (id == B_WORKSTONE) {
         if (tools_dull() && inv_count(B_SLATE) > 0) { inv_take(B_SLATE, 1); sharpen_all(); sfx_make(); say(M_SHARP); return true; }
         open_bag(1);

@@ -221,15 +221,6 @@ fn bundles_draw() {
         }
     }
 }
-fn doors_draw() {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] != 0) {
-            vox_at(g_dr_x[i] * 256 + 20, g_dr_y[i] * 256, g_dr_z[i] * 256 + 128);
-            vox_spr(14, 40, 480, 0);
-        }
-    }
-}
-
 // ---- the pause screen and the ledger ----
 fn draw_pause() {
     panel(14, 30, 132, 84);

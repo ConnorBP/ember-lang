@@ -24,6 +24,12 @@ const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leav
 const C_TIDE: i64 = 15;
 // block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
 const BF_CROSS: i64 = 256;
+// ... and the shapes made of boxes (vox_block flags bits 8..13). + q * 256: the side q as the look turns, 0 +z, 1 +x, 2 -z, 3 -x
+const BF_SLAB_LOW: i64 = 1024;
+const BF_SLAB_HIGH: i64 = 1280;
+const BF_STAIRS: i64 = 2048;     // rising to side q
+const BF_PANEL: i64 = 3072;      // a closed door on side q: a whole block to the sun
+const BF_LEAF: i64 = 4096;       // the same panel, but the sun comes through its cell: an open door, a ladder
 // jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
 const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
@@ -74,11 +80,11 @@ const B_COPPERSTONE: i64 = 29;
 const B_LAMP: i64 = 30;
 const B_LAMP_OUT: i64 = 31;
 const B_GLAZED: i64 = 32;       // a lamp behind glass: Gutterwings cannot put it out
-const B_DOOR: i64 = 33;         // closed; an open door is air, kept in the door list
+const B_DOOR: i64 = 33;         // a closed door on side 0; this id is also the thing in the satchel, as with the four below
 const B_SHUTTER: i64 = 34;
 const B_LADDER: i64 = 35;       // climbed by pushing against its face
-const B_STAIRS: i64 = 36;       // stand-in cubes until shapes exist (plan 4.6)
-const B_HALF: i64 = 37;
+const B_STAIRS: i64 = 36;
+const B_HALF: i64 = 37;         // the lower half of a cell, in slate
 const B_SLATEBRICK: i64 = 38;
 const B_SIGN: i64 = 39;
 const B_MUD: i64 = 40;        // fen ground
@@ -111,6 +117,17 @@ const I_SEED_K: i64 = 64;     // rimekale seed
 const I_SKYIRON: i64 = 65;
 const I_KALE: i64 = 66;       // a cooked-free meal: rimekale, eaten raw
 const I_LAST: i64 = 66;
+// the other directions and states of the shaped blocks (kin() says which thing they are)
+const B_STAIRS_1: i64 = 67;      // stairs rising to side 1, 2, 3
+const B_DOOR_1: i64 = 70;        // a closed door on side 1, 2, 3
+const B_DOOR_O: i64 = 73;        // + 2 * q + h: the door of side q standing open, folded to the left (h 0) or the right (h 1) of one who looks at side q
+const B_SHUTTER_1: i64 = 81;
+const B_SHUTTER_O: i64 = 84;
+const B_LADDER_1: i64 = 92;
+const B_HALF_HIGH: i64 = 95;     // the upper half of a cell, in slate
+const B_SLAB: i64 = 96;          // the lower half, in boards: the thing in the satchel
+const B_SLAB_HIGH: i64 = 97;
+const B_LAST: i64 = 97;
 
 // ---- textures (0..95): the slot each block uses ----
 const T_TURF_TOP: i64 = 0;

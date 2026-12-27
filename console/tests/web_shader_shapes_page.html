@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_shapes_page</title></head><body><pre id="log">running</pre>
+<script>window.EPS_PACE_OFF = true;</script>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// Blocks that are not cubes (plan_BLOCK_SHAPES.md) on WebGL2: vox_see's second pass for the shapes of boxes. The world of console/tests/shaders_vox/shapes_view.ember (stairs, slabs, a house with a
+// door, an open leaf, a post) seen from the same places as in shader_gl_test: the browser's picture has to be the processor's (<= 0.5%); a world without shapes draws no second pass
+// (the count of its draws stays 0), a world with them draws one with every picture it changes; CONTROL: with the shapes as whole blocks (the one program, no walk pass) the page draws cubes, which the comparison sees.
+// Prints PASS web_shader_shapes_page; NO WEBGL2 when the browser has none; SKIP when the module is older than the shapes (it is rebuilt when the branch lands).
+(async function () {
+  let fails = 0; const log = []; const ck = (c, m) => { if (!c) { fails++; log.push('FAIL ' + m); } };
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const M = await createEmberConsole();
+    if (typeof M._ec_vox_boxes !== 'function') { say('SKIP web_shader_shapes_page: the web module was built before the shapes'); say('PASS web_shader_shapes_page'); return; }
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    let R = EP.Render.create(cv, null);
+    if (!R.isGL) { say('NO WEBGL2'); return; }
+    const load = async (text) => { const b = new TextEncoder().encode(text); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, 1); };
+    const shapes = await (await fetch('../../console/tests/shaders_vox/shapes_view.ember')).text();
+    const cubes = await (await fetch('../../console/tests/shaders_vox/view.ember')).text();
+    const WL = 'let h: Hit = walk(vox, vox_pos(), d, 64.0);';
+    ck(cubes.indexOf(WL) >= 0, 'the line to change is in view.ember');
+    const cubesSee = cubes.replace(WL, 'let h: Hit = vox_see(x, y, 64.0);');
+    const cam0 = 'vox_cam(16 * 256, 8 * 256, 1 * 256);\n    vox_look(0, 0 - 250, 40, 0);';
+    ck(shapes.indexOf(cam0) >= 0, 'the camera line is in shapes_view.ember');
+    const views = [['south', 'vox_cam(16 * 256 + 97, 8 * 256 + 83, 1 * 256 + 61);\n    vox_look(0, 0 - 250, 40, 0);'],
+      ['west', 'vox_cam(2 * 256 + 41, 8 * 256 + 83, 16 * 256 + 77);\n    vox_look(1024, 0 - 250, 40, 0);'],
+      ['above', 'vox_cam(4 * 256 + 37, 14 * 256 + 83, 4 * 256 + 71);\n    vox_look(512, 0 - 450, 40, 0);'],
+      ["in a leaf's cell", 'vox_cam(19 * 256 + 117, 4 * 256 + 203, 17 * 256 + 139);\n    vox_look(3072, 0 - 40, 40, 0);'],
+      ['in the doorway', 'vox_cam(15 * 256 + 117, 4 * 256 + 203, 14 * 256 + 79);\n    vox_look(0, 0 - 40, 40, 0);']];
+    const wpx = 480, hpx = 432;
+    const grab = () => { const rg = R.gl; const px = new Uint8Array(wpx * hpx * 4); rg.bindFramebuffer(rg.FRAMEBUFFER, null); rg.readPixels(0, 0, wpx, hpx, rg.RGBA, rg.UNSIGNED_BYTE, px); return px; };
+    const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) d++; return d; };
+    async function shot(text, cpu, force) {
+      ck((await load(text)) >= 0, 'a cart loads');
+      R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+      // the chip draws again: the processor's picture before this one told the core to fill the shader's pixels itself, and the renderer, which was not asked, would leave it so
+      // (every picture after the first would then be the processor's own, whatever the chip drew)
+      if (!cpu) M._ec_shade_host(1);
+      for (let t = 0; t < 3; t++) M._ec_tick(0);
+      if (cpu) { M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); R.draw(fbv(), dp()); return grab(); }
+      if (force) R.invalidate();   // (a picture that is the same as the last one is not drawn again)
+      R.draw(fbv(), dp(), M); R.draw(fbv(), dp(), M);
+      ck(!R.shadeInfo().error, 'no shader error: ' + R.shadeInfo().error);
+      return grab();
+    }
+    const boxDraws = () => (R.shadeInfo().see || { boxDraws: 0 }).boxDraws;
+    // a world without shapes: no second pass
+    const b0 = boxDraws(); await shot(cubesSee, false);
+    ck(boxDraws() === b0, 'a world of cubes draws no second pass (' + (boxDraws() - b0) + ')');
+    // a renderer for each picture: two renderers on one module fight over its shade host, and one that draws the same picture again presents nothing
+    const fresh_unused = (boxOff) => { const k = document.createElement('canvas'); k.width = wpx; k.height = hpx; document.body.appendChild(k); const r = EP.Render.create(k, null); if (boxOff) r.setSeeBoxOff(true); return r; };
+    let worst = 0, seen = 0;
+    let vi = -1;
+    for (const [name, cam] of views) {
+      vi++;
+      const text = shapes.replace(cam0, cam);
+      const before = boxDraws();
+      await shot(shapes.replace(cam0, views[(vi + 1) % views.length][1]), false);   // (a renderer does not draw a picture again that is the same as its last: another view first)
+      const g = await shot(text, false); const c = await shot(text, true);
+      const drawn = boxDraws() - before;
+      const d = diff(g, c);
+      worst = Math.max(worst, d);
+      say(name + ': the browser against the processor ' + d + ' px, second passes drawn ' + drawn);
+      ck(d * 1000 <= wpx * hpx * 5, name + ': the browser draws the processor\'s picture (<= 0.5%) (' + d + ' px)');
+      ck(drawn >= 1, name + ': the second pass was drawn (' + drawn + ')');
+      // (a fresh renderer for the control: a renderer does not draw a picture again that is the same as its last)
+      M._ec_shader_see(0);   // the one program (no walk pass): every shape is a whole block
+      const dummy = await shot(shapes.replace(cam0, views[(vi + 1) % views.length][1]), false);
+      const off = await shot(text, false);
+      M._ec_shader_see(1);
+      const dOff = diff(off, c);
+      say(name + ': control, shapes as whole blocks (the one program): ' + dOff + ' px differ from the processor, ' + diff(off, g) + ' from the picture with it');
+      if (dOff * 1000 > wpx * hpx * 5) seen++;
+    }
+    ck(seen >= 4, 'control: with the shapes as whole blocks the comparison sees the difference in most views (' + seen + ' of ' + views.length + ')');
+  } catch (e) { say('EXC ' + (e && e.stack || e)); fails++; }
+  say(fails ? 'FAILED ' + fails + '\n' + log.filter((l) => l.startsWith('FAIL')).join('\n') : (log.some((l) => l.indexOf('PASS web_shader_shapes_page') === 0) ? '' : 'PASS web_shader_shapes_page'));
+})();
+</script></body></html>

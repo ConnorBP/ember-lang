@@ -6,6 +6,7 @@
 // tick. Integer arithmetic only: the same light on every platform.
 #include "console_vox_internal.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <vector>
@@ -36,12 +37,16 @@ std::vector<uint32_t>* g_addq = &L.add;   // the queue raise() and spread() use:
 size_t* g_headp = &L.head;
 
 inline int64_t idx(int x, int y, int z) { return (int64_t(x) * mut().sz + z) * mut().sy + y; }
-// A cross block (a plant) is open to light like air; its cell holds the block, so its light is in xl (console_vox.hpp). slot(i) is the byte the light lives in.
-inline bool open_byte(uint8_t v) { return (v & 0x80) || (v != 0 && cross_id(v) && mut().xl_on); }
+// A cross block (a plant) and a shape of boxes are open to light like air; the cell holds the block, so its light is in xl (console_vox.hpp). slot(i) is the byte the light lives in.
+// A shape closes the sides its boxes cover (Block::closed: a door the side it stands on, a slab its floor): no light crosses there, in either direction.
+inline bool open_byte(uint8_t v) { return (v & 0x80) || (v != 0 && open_id(v) && mut().xl_on); }
+inline int closed_byte(uint8_t v) { return (v & 0x80) ? 0 : mut().blk[v].closed; }
+// may the light go from a cell that holds `a` over its side `face` (0 -x, 1 +x, 2 -y, 3 +y, 4 -z, 5 +z) into the one that holds `b`?
+inline bool crosses(uint8_t a, uint8_t b, int face) { return !((closed_byte(a) >> face) & 1) && !((closed_byte(b) >> (face ^ 1)) & 1); }
 inline uint8_t& slot(int64_t i) {
     State& S = mut();
     uint8_t& v = S.cells[i];
-    return (S.xl_on && !(v & 0x80) && v != 0 && flags_cross(S.blk[v].flags)) ? S.xl[i] : v;
+    return (S.xl_on && !(v & 0x80) && v != 0 && S.blk[v].open) ? S.xl[i] : v;
 }
 inline int get(uint8_t v, int ch) { return !(v & 0x80) ? 0 : (ch ? (v >> 3) & 15 : v & 7); }
 inline void put(uint8_t& v, int ch, int l) {
@@ -55,6 +60,23 @@ template <class F>
 inline void around(uint32_t e, F f) {   // f(x, y, z, down)
     const State& S = mut();
     const int x = int(e & 255), y = int((e >> 8) & 255), z = int((e >> 16) & 255);
+    if (S.closed_on) {   // some block closes a side of its cell: ask at every step
+        const uint8_t a = S.cells[idx(x, y, z)];
+        const int nb = S.endless ? g_win_nbr[win_slot(x, z)] : 0;
+        for (int d = 0; d < 6; ++d) {   // the order of the plain way below: down, up, then the sides
+            static const int kFace[6] = {2, 3, 0, 1, 4, 5}, kFaceEnd[6] = {2, 3, 1, 0, 5, 4};
+            const int face = S.endless ? kFaceEnd[d] : kFace[d], ax = face >> 1, s = (face & 1) ? 1 : -1;
+            int nx = x + (ax == 0 ? s : 0), ny = y + (ax == 1 ? s : 0), nz = z + (ax == 2 ? s : 0);
+            if (ny < 0 || ny >= S.sy) continue;
+            if (S.endless) {
+                if (ax == 0 && (x & 15) == (s > 0 ? 15 : 0) && !(nb & (s > 0 ? 1 : 2))) continue;
+                if (ax == 2 && (z & 15) == (s > 0 ? 15 : 0) && !(nb & (s > 0 ? 4 : 8))) continue;
+                nx &= 255; nz &= 255;
+            } else if (nx < 0 || nx >= S.sx || nz < 0 || nz >= S.sz) continue;
+            if (crosses(a, S.cells[idx(nx, ny, nz)], face)) f(nx, ny, nz, face == 2);
+        }
+        return;
+    }
     if (y > 0) f(x, y - 1, z, true);
     if (y + 1 < S.sy) f(x, y + 1, z, false);
     if (!S.endless) {
@@ -147,12 +169,16 @@ void darken(int ch, int x, int y, int z, int l) {
     darken_run(ch, lamps);
 }
 
+// the highest cell of a column the open sky does not fall into: a block, the cell under a slab (its floor is closed), a cell whose own top is closed; -1 for none
+int sky_floor(const uint8_t* c, int sy) {
+    int h = sy - 1;
+    while (h >= 0 && open_byte(c[h]) && !(closed_byte(c[h]) & 8) && !(h + 1 < sy && (closed_byte(c[h + 1]) & 4))) --h;
+    return h;
+}
 void recover_col(int64_t col) {
     State& S = mut();
     const uint8_t* c = S.cells + col * S.sy;
-    int h = S.sy - 1;
-    while (h >= 0 && open_byte(c[h])) --h;
-    S.cover[col] = uint8_t(h + 1);
+    S.cover[col] = uint8_t(sky_floor(c, S.sy) + 1);
 }
 
 // The first step of lighting a column from nothing: every air cell is reset (the ones above the first block get the sky), the cover is made, the
@@ -164,16 +190,14 @@ void reset_column(int64_t col, int x, int z, std::vector<uint32_t>& lamps, bool 
     uint8_t before[256], xbefore[256];   // sy <= 255: the column as it was, to stamp only the cells that change (not when the caller stamps the whole piece)
     uint8_t* xc = S.xl_on ? S.xl + col * sy : nullptr;   // the light of the plants of the column
     if (stamp) { std::memcpy(before, c, size_t(sy)); if (xc) std::memcpy(xbefore, xc, size_t(sy)); }
-    int h = sy - 1;
-    while (h >= 0 && open_byte(c[h])) {
-        if (c[h] & 0x80) c[h] = uint8_t(0x80 | 7); else xc[h] = uint8_t(0x80 | 7);   // a plant lets the sky down too
-        --h;
-    }
+    const int h = sky_floor(c, sy);
+    for (int y = sy - 1; y > h; --y)
+        if (c[y] & 0x80) c[y] = uint8_t(0x80 | 7); else xc[y] = uint8_t(0x80 | 7);   // a plant lets the sky down too
     S.cover[col] = uint8_t(h + 1);
     for (int y = 0; y <= h; ++y) {
         const int v = c[y];
         if (v & 0x80) c[y] = 0x80;
-        else if (xc && v != 0 && cross_id(v)) xc[y] = 0x80;
+        else if (xc && v != 0 && open_id(v)) xc[y] = 0x80;
         else if (emit_of(v)) lamps.push_back(pack(x, y, z, 0));
     }
     if (stamp)
@@ -295,6 +319,46 @@ int64_t change_plain(int x, int y, int z, int id) {
     recover_col(int64_t(x) * S.sz + z);
     return L.visited;
 }
+// A cell whose block closes sides, or will: the cell is first shut wholly (the light that came through it goes), then it holds the new block and takes in what its open sides give.
+int64_t change_closed(int x, int y, int z, int id) {
+    State& S = mut();
+    const int64_t i = idx(x, y, z);
+    uint8_t& v = S.cells[i];
+    if (v == id) return 0;
+    L.visited = 0;
+    touch_ptr(&v);
+    if (!open_byte(v)) {   // a whole block goes first, as ever
+        const int oe = emit_of(v);
+        v = 0;
+        if (oe) darken(1, x, y, z, oe);
+    } else {
+        const uint8_t was = slot(i);
+        S.xl[i] = 0;
+        v = 0;   // no block and no air: shut to the light, gives none
+        if (get(was, 0)) darken(0, x, y, z, get(was, 0));
+        if (get(was, 1)) darken(1, x, y, z, get(was, 1));
+    }
+    if (id != 0 && !open_id(id)) {
+        v = uint8_t(id);
+        const int ne = emit_of(id);
+        if (ne) { around(pack(x, y, z, 0), [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, ne - 1); }); spread(1, nullptr); }
+    } else {
+        if (id == 0) v = 0x80; else { v = uint8_t(id); S.xl[i] = 0x80; }
+        int s = y + 1 >= S.sy && !(closed_byte(v) & 8) ? 7 : 0, t = 0;
+        around(pack(x, y, z, 0), [&](int nx, int ny, int nz, bool) {
+            const int64_t k = idx(nx, ny, nz);
+            const uint8_t n = slot(k);
+            const int ns = get(n, 0), nt = (n & 0x80) ? get(n, 1) : emit_of(n & 127);
+            s = (ny > y && ns == 7) ? 7 : std::max(s, ns - 1);
+            t = std::max(t, nt - 1);
+        });
+        if (s > 0) { raise(0, x, y, z, s); spread(0, nullptr); }
+        if (t > 0) { raise(1, x, y, z, t); spread(1, nullptr); }
+    }
+    touch_ptr(&v);
+    recover_col(int64_t(x) * S.sz + z);
+    return L.visited;
+}
 }  // namespace
 
 // A plant (a cross block) is air to the light: when the cell holds one it is first made a plain air cell with its own light (the light does not change), the
@@ -304,13 +368,14 @@ int64_t light_change(int x, int y, int z, int id) {
     if (!S.xl_on) return change_plain(x, y, z, id);
     const int64_t i = idx(x, y, z);
     uint8_t& v = S.cells[i];
-    if (!(v & 0x80) && v != 0 && flags_cross(S.blk[v].flags)) {   // a plant here: back to air with its light
+    if (S.closed_on && L.fresh && (closed_byte(v) | S.blk[id].closed) != 0) return change_closed(x, y, z, id);
+    if (!(v & 0x80) && v != 0 && S.blk[v].open) {   // a plant here: back to air with its light
         v = uint8_t(S.xl[i] | 0x80);
         S.xl[i] = 0;
         touch_ptr(&v);
         touch_ptr(&S.xl[i]);
     }
-    const bool plant = id != 0 && cross_id(id);
+    const bool plant = id != 0 && open_id(id);
     const int64_t r = change_plain(x, y, z, plant ? 0 : id);
     if (plant) {
         S.xl[i] = uint8_t(v | 0x80);
@@ -414,7 +479,7 @@ int64_t light_hash() {
     const int64_t n = int64_t(S.sx) * S.sy * S.sz;
     for (int64_t i = 0; i < n; ++i) {
         h ^= S.cells[i]; h *= 16777619u;
-        if (S.xl_on && S.cells[i] != 0 && !(S.cells[i] & 0x80) && cross_id(S.cells[i])) { h ^= S.xl[i]; h *= 16777619u; }   // a plant's own light counts
+        if (S.xl_on && S.cells[i] != 0 && !(S.cells[i] & 0x80) && open_id(S.cells[i])) { h ^= S.xl[i]; h *= 16777619u; }   // a plant's own light counts
     }
     return int64_t(h & 0x7fffffffu);
 }
@@ -477,6 +542,7 @@ void light_piece_add(int sl, int64_t* units) {
             int qx, qz, nx, nz;
             border(sd, i, &qx, &qz, &nx, &nz);
             for (int y = 0; y < sy; ++y) {
+                if (S.closed_on && !crosses(S.cells[idx(nx, y, nz)], S.cells[idx(qx, y, qz)], sd.dx > 0 ? 0 : sd.dx < 0 ? 1 : sd.dz > 0 ? 4 : 5)) continue;
                 const uint8_t v = slot(idx(nx, y, nz));
                 if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);   // what a visit of the old cell would do: the new piece's cell beside it
             }
@@ -496,6 +562,7 @@ void light_piece_add(int sl, int64_t* units) {
             int qx, qz, nx, nz;
             border(sd, i, &qx, &qz, &nx, &nz);
             for (int y = 0; y < sy; ++y) {
+                if (S.closed_on && !crosses(S.cells[idx(nx, y, nz)], S.cells[idx(qx, y, qz)], sd.dx > 0 ? 0 : sd.dx < 0 ? 1 : sd.dz > 0 ? 4 : 5)) continue;
                 const uint8_t v = slot(idx(nx, y, nz));
                 if (v & 0x80) {
                     if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);
@@ -554,6 +621,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used) {
                     int qx, qz, nx, nz;
                     border(sd, i, &qx, &qz, &nx, &nz);
                     for (int y = 0; y < sy; ++y) {
+                        if (S.closed_on && !crosses(S.cells[idx(nx, y, nz)], S.cells[idx(qx, y, qz)], sd.dx > 0 ? 0 : sd.dx < 0 ? 1 : sd.dz > 0 ? 4 : 5)) continue;
                         const uint8_t v = slot(idx(nx, y, nz));
                         if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);
                     }
@@ -574,6 +642,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used) {
                     int qx, qz, nx, nz;
                     border(sd, i, &qx, &qz, &nx, &nz);
                     for (int y = 0; y < sy; ++y) {
+                        if (S.closed_on && !crosses(S.cells[idx(nx, y, nz)], S.cells[idx(qx, y, qz)], sd.dx > 0 ? 0 : sd.dx < 0 ? 1 : sd.dz > 0 ? 4 : 5)) continue;
                         const uint8_t v = slot(idx(nx, y, nz));
                         if (v & 0x80) {
                             if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);

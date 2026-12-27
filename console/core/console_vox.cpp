@@ -26,6 +26,50 @@
 namespace ember::console::vox {
 
 State g_vox_state;
+
+// ---- the shapes made of boxes: the one table (console_vox.hpp) ----
+namespace {
+struct ShapeTable { Shape s[64]; };
+constexpr int kPanelThick = 2;   // sixteenths: one texel
+constexpr ShapeBox bx(int x0, int y0, int z0, int x1, int y1, int z1) { return ShapeBox{{uint8_t(x0), uint8_t(y0), uint8_t(z0)}, {uint8_t(x1), uint8_t(y1), uint8_t(z1)}}; }
+// the part of the box beside side q (0 +z, 1 +x, 2 -z, 3 -x), `deep` sixteenths deep, from y0 to y1
+constexpr ShapeBox at_side(int q, int deep, int y0, int y1) {
+    return q == 0 ? bx(0, y0, 16 - deep, 16, y1, 16) : q == 1 ? bx(16 - deep, y0, 0, 16, y1, 16) : q == 2 ? bx(0, y0, 0, 16, y1, deep) : bx(0, y0, 0, deep, y1, 16);
+}
+constexpr bool covers(const Shape& s, int face, int a, int b) {   // the sixteenth (a, b) of the cell's side `face` is behind a box
+    const int ax = face >> 1, ua = ax == 0 ? 1 : 0, ub = ax == 2 ? 1 : 2;
+    for (int i = 0; i < s.n; ++i) {
+        const ShapeBox& k = s.box[i];
+        if (((face & 1) ? k.hi[ax] == 16 : k.lo[ax] == 0) && a >= k.lo[ua] && a < k.hi[ua] && b >= k.lo[ub] && b < k.hi[ub]) return true;
+    }
+    return false;
+}
+constexpr Shape shape(bool sun, ShapeBox a) { Shape s{}; s.n = 1; s.box[0] = a; s.sun = sun; return s; }
+constexpr ShapeTable make_shapes() {
+    ShapeTable t{};
+    t.s[kShapeSlabLow] = shape(true, bx(0, 0, 0, 16, 8, 16));
+    t.s[kShapeSlabHigh] = shape(true, bx(0, 8, 0, 16, 16, 16));
+    for (int q = 0; q < 4; ++q) {
+        Shape& st = t.s[kShapeStairs + q];
+        st = shape(true, bx(0, 0, 0, 16, 8, 16));
+        st.n = 2;
+        st.box[1] = at_side(q, 8, 8, 16);
+        t.s[kShapePanel + q] = shape(true, at_side(q, kPanelThick, 0, 16));
+        t.s[kShapeLeaf + q] = shape(false, at_side(q, kPanelThick, 0, 16));
+    }
+    t.s[kShapePost] = shape(false, bx(5, 0, 5, 11, 16, 11));
+    for (Shape& s : t.s)
+        for (int f = 0; f < 6; ++f) {
+            bool all = s.n != 0;
+            for (int a = 0; a < 16; ++a) for (int b = 0; b < 16; ++b) all = all && covers(s, f, a, b);
+            if (all) s.closed = uint8_t(s.closed | 1 << f);
+        }
+    return t;
+}
+constexpr ShapeTable kTable = make_shapes();
+}  // namespace
+const Shape (&kShapes)[64] = kTable.s;
+
 namespace {
 
 const int16_t kQuarter[1025] = {
@@ -543,20 +587,26 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     b.side = uint8_t(side);
     b.top = uint8_t(top);
     const int old_emit = (b.flags >> kFlagEmitShift) & 15;
-    const bool was_cross = flags_cross(b.flags);
+    const bool was_open = b.open, was_thin = b.thin, was_boxes = b.set && flags_boxes(b.flags);
+    const uint8_t was_closed = b.closed;
     b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
+    b.open = flags_open(b.flags); b.closed = shape_of(b.flags).closed; b.thin = b.open && !shape_of(b.flags).sun;
     look_changed();
-    if (flags_cross(b.flags)) g.xl_on = true;   // the texture holds the light of the crosses from here on; stays on until a new world
+    if (b.open) g.xl_on = true;   // the texture holds the light of the crosses and the shapes from here on; stays on until a new world
+    if (b.closed) g.closed_on = true;
+    const bool is_boxes = flags_boxes(b.flags);
+    if (is_boxes) g.boxes_on = true;
+    if (g.cells && was_boxes != is_boxes) heights_kinds_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
-    if (g.cells && (was_liquid != is_liquid || was_cross != flags_cross(b.flags))) sun_flags_changed();   // what throws a shadow: everything but liquids and plants
+    if (g.cells && (was_liquid != is_liquid || was_thin != b.thin)) sun_flags_changed();   // what throws a shadow: everything but liquids, plants and thin shapes
     if (g.cells && was_liquid != is_liquid) {
         heights_kinds_changed();
         int64_t scanned = 0;
         rescan_all(&scanned);
         *units = 1 + (scanned >> 3);   // every column is read from its top down to its first block
     }
-    if (g.cells && (old_emit != int((b.flags >> kFlagEmitShift) & 15) || was_cross != flags_cross(b.flags))) light_restart();   // a lamp changed what it gives, or a block became a cross or stopped being one
+    if (g.cells && (old_emit != int((b.flags >> kFlagEmitShift) & 15) || was_open != b.open || was_closed != b.closed)) light_restart();   // a lamp changed what it gives, or a block became a cross or a shape or stopped being one
     return true;
 }
 
@@ -620,6 +670,34 @@ inline int fog_level(int64_t dist256, int64_t d256) {
     if (dist256 >= d256 - (d256 >> 3)) return 2;    // 7/8
     if (dist256 >= d256 - (d256 >> 2)) return 1;    // 3/4
     return 0;
+}
+
+// ---- a ray and the boxes of a shape (vox_draw, vox_pick) ----
+// The point after q is o + d * q / 2^32 (all in 1/256 block, as for the cross). The nearest box the ray enters at q0 or later and before q1; its face as vox_pick numbers them, and whether
+// that face lies inside the cell. `skip(face, q)`: the texel there is clear, the ray goes on.
+struct BoxRay { int64_t q = 0; int face = 0; bool inner = false; };
+template <class Skip>
+bool ray_boxes(const Shape& sh, const int64_t o[3], const int64_t d[3], const int64_t c[3], int64_t q0, int64_t q1, BoxRay* r, Skip skip) {
+    bool got = false;
+    for (int k = 0; k < sh.n; ++k) {
+        const ShapeBox& b = sh.box[k];
+        int64_t in = INT64_MIN, out = INT64_MAX;
+        int ax = -1;
+        bool miss = false;
+        for (int i = 0; i < 3; ++i) {   // x first: the first of equal ones is the face
+            const int64_t lo = c[i] + b.lo[i] * 16 - o[i], hi = c[i] + b.hi[i] * 16 - o[i];
+            if (d[i] == 0) { if (lo > 0 || hi < 0) miss = true; continue; }
+            const int64_t a = ((d[i] > 0 ? lo : hi) * (int64_t(1) << 32)) / d[i], e = ((d[i] > 0 ? hi : lo) * (int64_t(1) << 32)) / d[i];
+            if (a > in) { in = a; ax = i; }
+            if (e < out) out = e;
+        }
+        if (miss || ax < 0 || in < 0 || in > out || in >= q1 || (got && in >= r->q)) continue;
+        const int face = ax * 2 + (d[ax] > 0 ? 0 : 1), w = d[ax] > 0 ? b.lo[ax] : b.hi[ax];
+        if (skip(face, std::max(in, q0))) continue;
+        r->q = std::max(in, q0); r->face = face; r->inner = w > 0 && w < 16;
+        got = true;
+    }
+    return got;
 }
 
 // Light: a face's own darkness in 1/64 steps by the face the ray hit (0 east or west, 2 up-looking is the underside).
@@ -719,7 +797,7 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const int64_t idx0 = Wr ? widx(x0, y0, z0) : x0 * strideX + z0 * strideZ + y0;
     const uint8_t* cells = S.cells;
     const int m0 = cells[idx0];
-    const bool eye_wet = !is_air(m0) && liquid(m0);
+    const bool eye_wet = !is_air(m0) && liquid(m0), eye_boxes = S.boxes_on && !is_air(m0) && flags_boxes(S.blk[m0].flags);
     const int m0l = cell_lb(idx0);   // a plant's cell has its light as an air cell has
     const int la0 = is_air(m0l) ? m0l : 0x87;   // the light seen from the eye while no air cell has been passed (water: sky)
     int64_t mark_idx = -1;
@@ -732,6 +810,16 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const int64_t crack = S.mark_crack;
     const int mark_col = S.mark_col;
     int64_t steps = 0, hits = 0;
+    // a cut-out block's texel at the place a ray meets a face of one of its boxes is clear, and near enough to be seen (the rule of the cubes below)
+    auto holes_at = [&](const Block& B, int face, const int64_t o[3], const int64_t d[3], int64_t q, int64_t dist, uint32_t lenq) {
+        const int ti = face == 3 ? B.top : B.side;
+        if (!(B.flags & kFlagHoles) || !B.set || ti == kNoTex || !S.texset[ti]) return false;
+        const int64_t da = d[face >> 1] >= 0 ? d[face >> 1] : -d[face >> 1];
+        if (dist * int64_t(lenq) * 64 >= kApp * da) return false;
+        auto at = [&](int i) { const int64_t mag = ((d[i] >= 0 ? d[i] : -d[i]) * q) >> 32; return int(((d[i] >= 0 ? o[i] + mag : o[i] - mag) & 255) >> 5); };
+        const int u = face < 2 ? at(2) : at(0), v = (face == 2 || face == 3) ? at(2) : 7 - at(1);
+        return S.tex[ti][v * 8 + u] == 255;
+    };
 
     for (int py = 0; py < kViewRows; ++py) {
         const int64_t v2 = 142 - 4 * py;
@@ -767,10 +855,15 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
             int c = -1, level = 100;
             int la = la0;
             int64_t depth = kSky;
+            bool here = eye_boxes;   // the eye stands in the cell of a shape (an open door): the one cell the steps do not reach
             for (;;) {
                 int64_t kk;
                 int face;
-                if (kx < ky && kx < kz) {
+                if (here) {
+                    here = false;
+                    kk = 0;
+                    face = 0;
+                } else if (kx < ky && kx < kz) {
                     kk = kx;
                     if (kk >= LK) break;
                     kx += stx;
@@ -860,7 +953,15 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                     if (!shown) continue;
                     break;
                 }
-                const int64_t t = kk >> 2;
+                int64_t t = kk >> 2;
+                bool inner = false;
+                if (B.open) {   // a shape of boxes: the ray goes on when it passes them; a face inside the cell is lit by the cell's own light
+                    const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
+                    BoxRay br;
+                    if (!ray_boxes(shape_of(B.flags), o, d, c0, t, LK >> 2, &br, [&](int f2, int64_t q) { return holes_at(B, f2, o, d, q, (q * int64_t(g_lenq[p])) >> 26, g_lenq[p]); })) { la = cell_lb(idx); continue; }
+                    t = br.q; face = br.face; inner = br.inner;
+                    if (inner) la = cell_lb(idx);
+                }
                 const int64_t dist256 = (t * int64_t(g_lenq[p])) >> 26;
                 const int ti = face == 3 ? B.top : B.side;
                 const bool textured = B.set && ti != kNoTex && S.texset[ti];
@@ -896,14 +997,15 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 // the light of the air cell in front, blended with its three neighbours in the face's plane when the hit is close
                 const int fv = la;
                 int64_t pi = idx - last;
-                if constexpr (Wr) pi = widx(face < 2 ? xx - sgnx : xx, (face == 2 || face == 3) ? yy - sgny : yy, face >= 4 ? zz - sgnz : zz);
+                if (inner) pi = idx;
+                else if (B.open || Wr) pi = Wr ? widx(face < 2 ? xx - sgnx : xx, (face == 2 || face == 3) ? yy - sgny : yy, face >= 4 ? zz - sgnz : zz) : idx - (face < 2 ? idxx : face < 4 ? idy : idxz);
                 int dk = dark_of(fv);
                 if (B.flags & kFlagGlow) {
                     c = tc;
                     level = 100;
                 } else {
                     if (textured && near && is_air(cell_lb(pi))) {
-                        const int64_t fx_ = face < 2 ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) ? yy - sgny : yy, fz_ = face >= 4 ? zz - sgnz : zz;
+                        const int64_t fx_ = face < 2 && !inner ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) && !inner ? yy - sgny : yy, fz_ = face >= 4 && !inner ? zz - sgnz : zz;
                         if ((Wr || (fx_ >= 1 && fx_ <= sxm - 2 && fz_ >= 1 && fz_ <= szm - 2)) && fy_ >= 1 && fy_ <= sym - 2) {
                             const int ga = int(fa), gb = int(fb);
                             const int64_t sa = face < 2 ? strideZ : strideX;
@@ -1004,9 +1106,16 @@ int64_t pick_impl(int64_t reach, int64_t* units) {
     if (ey_k < LK) LK = ey_k;
     if (ez_k < LK) LK = ez_k;
     int64_t x = x0, y = y0, z = z0, steps = 0;
+    bool here = S.boxes_on;   // the eye's own cell is looked at only for a shape (the eye stands in the cell of an open door)
+    if (here) {
+        const int m = Wr ? S.cells[widx(x, y, z)] : S.cells[(x * szm + z) * sym + y];
+        here = !is_air(m) && flags_boxes(S.blk[m].flags);
+    }
     for (;;) {
-        int face;
-        if (kx < ky && kx < kz) {
+        int face = 0;
+        if (here) {
+            here = false;
+        } else if (kx < ky && kx < kz) {
             if (kx >= LK) break;
             kx += tdx << 2; x += sgnx; face = sgnx > 0 ? 0 : 1;
         } else if (ky < kz) {
@@ -1033,6 +1142,11 @@ int64_t pick_impl(int64_t reach, int64_t* units) {
                 if (t2 < tout) tout = t2;
             }
             if (!inside || tin > tout || (tin << 2) >= LK) continue;
+        } else if (S.blk[m].open) {   // a shape of boxes: what is aimed at is the box, not the cell round it (a clear texel of its picture is aimed at, too: a ladder is taken by its gaps)
+            const int64_t o[3] = {ex, ey, ez}, dd[3] = {dx, dy, dz}, c0[3] = {x * 256, y * 256, z * 256};
+            BoxRay br;
+            if (!ray_boxes(shape_of(S.blk[m].flags), o, dd, c0, 0, LK >> 2, &br, [](int, int64_t) { return false; })) continue;
+            face = br.face;
         }
         *units = 1 + steps;
         S.last_face = face;

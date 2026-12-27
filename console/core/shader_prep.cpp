@@ -933,7 +933,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
                  "    if (side == 3) { nrm = vec3(z, m, z); }\n"
                  "    else if (side == 1) { nrm = vec3(dir.x >= z ? m : o, z, z); }\n"
                  "    else if (side == 2) { nrm = vec3(z, z, dir.z >= z ? m : o); }\n"
-                 "    let eps: f32 = 0.002;\n"
+                 "    let eps: f32 = 0.002; nrm = nrm * (1.0 - (__vox_hi(5) >> 8) as f32 * 0.002);\n"
                  "    let at: vec3 = from + dir * tf + nrm * eps;\n"
                  "    return " + lit(true) + ";\n"
                  "}\n";
@@ -941,7 +941,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
                  "    let s: f32 = __vox_start(x, y);\n"
                  "    let z: f32 = 0.0;\n"
-                 "    return vox_walk(vox_pos(), vox_ray(x, y), s < z ? z : reach);\n"
+                 "    " + std::string(has_out ? "let mut h: Hit = vox_walk(vox_pos(), vox_ray(x, y), s < z ? z : reach); h.out = h.out * (1.0 - (__vox_hi(5) >> 8) as f32 * 0.002); return h;" : "return vox_walk(vox_pos(), vox_ray(x, y), s < z ? z : reach);") + "\n"   // (a face inside its cell, a slab's top, has a normal a little shorter than one: console_vox_gpu.hpp kInnerNormal)
                  "}\n";
         else   // the one program: the shader walks itself, as `walk(vox, ...)` does
             t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"

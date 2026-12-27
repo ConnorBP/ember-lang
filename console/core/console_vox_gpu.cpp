@@ -143,7 +143,7 @@ int cell_raw(int64_t x, int64_t y, int64_t z) {
 int cell_lraw(int64_t x, int64_t y, int64_t z) {
     const int r = cell_raw(x, y, z);
     const State& S = state();
-    if (r > 0 && r < 128 && S.xl_on && flags_cross(S.blk[r].flags)) {
+    if (r > 0 && r < 128 && S.xl_on && S.blk[r].open) {
         if (S.endless && !(g_vox_knob[6] & 4)) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
         return S.xl[(x * S.sz + z) * S.sy + y] | 0x80;
     }
@@ -162,6 +162,8 @@ uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texe
 uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
 int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
+uint8_t g_boxed[kMapW * kMapW];   // how many cells of each column hold a shape made of boxes (while S.boxes_on)
+int g_boxed_sum = 0;
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
 // one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
@@ -190,6 +192,8 @@ void heights_reset() {
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
+    std::memset(g_boxed, 0, sizeof g_boxed);
+    g_boxed_sum = 0;
     g_hs_cells = nullptr;
     g_top = 0;
     g_heights_dirty = true;
@@ -228,6 +232,13 @@ void heights_sync() {
             uint8_t b[4];
             column_bytes(S.cells + col * sy, sy, b);
             sun_column(x, z, S.cells + col * sy, sy);
+            if (S.boxes_on) {
+                int k = 0;
+                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags);
+                uint8_t& n = g_boxed[size_t(x) * kMapW + z];
+                g_boxed_sum += k - n;
+                n = uint8_t(k);
+            }
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2] || t[3] != b[3]) {
                 t[0] = b[0]; t[1] = b[1]; t[2] = b[2]; t[3] = b[3];
@@ -268,6 +279,28 @@ int world_top() {
     heights_sync();
     return g_top;
 }
+int box_cells() { heights_sync(); return g_boxed_sum; }
+// Is a shaped cell where the camera could see it (a piece of 16 x 16 columns that holds one, as a ball, against the four sides of the picture and the reach of the shaders)?
+bool boxes_in_view() {
+    if (box_cells() == 0) return false;
+    const State& S = state();
+    if (S.endless) return true;
+    float c[kCamValues];
+    camera(c);
+    if (c[23] > 0.5f) return true;
+    const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
+    for (int px = 0; px < S.sx; px += 16)
+        for (int pz = 0; pz < S.sz; pz += 16) {
+            int n = 0;
+            for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
+                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += g_boxed[size_t(x) * kMapW + zz];
+            if (!n) continue;
+            const float r[3] = {float(px) + 8.0f - c[0], float(S.sy) * 0.5f - c[1], float(pz) + 8.0f - c[2]}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
+            const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
+            if (f > -ball && std::fabs(a) - f * ax < ball * nx && std::fabs(b) - f * ay < ball * ny) return true;
+        }
+    return false;
+}
 
 // ------------------------------------------------------------------ looks
 namespace {
@@ -286,7 +319,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -372,6 +405,11 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+        const Shape& sh = shape_of(S.blk[id].flags);
+        for (int k = 0; k < 6 && sh.n; ++k) {
+            const ShapeBox& b = sh.box[k / 3];
+            out[size_t(kLookBoxes + k) * kLookW + id] = k / 3 < sh.n ? uint8_t(b.lo[k % 3] | (b.hi[k % 3] - 1) << 4) : 15;
+        }
     }
 }
 
@@ -427,6 +465,33 @@ inline bool cross_far_clear(int ti, int row, int col) {
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
 }
 
+// a block of boxes: the nearest box the ray enters (the GLSL's e_vox_box, operation for operation). A face at the border of the cell is a face like a cube's, one inside it says so (bit 16 of h.id).
+bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
+    const Shape& sh = shape_of(C.S.blk[id].flags);
+    const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz}; const int c[3] = {cx, cy, cz};
+    float o[3], v[3]; bool q[3];
+    for (int a = 0; a < 3; ++a) { o[a] = (f[a] - float(c[a])) * 16.0f; q[a] = d[a] >= 0.0f; v[a] = 0.0625f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] ? 1.0f : -1.0f)); }
+    bool got = false;
+    for (int k = 0; k < sh.n; ++k) {
+        const ShapeBox& b = sh.box[k];
+        float a[3], e[3], w[3];
+        for (int i = 0; i < 3; ++i) { const float lo = float(b.lo[i]), hi = float(b.hi[i]); w[i] = q[i] ? lo : hi; a[i] = (w[i] - o[i]) * v[i]; e[i] = ((q[i] ? hi : lo) - o[i]) * v[i]; }
+        const float p = std::max(a[0], std::max(a[1], a[2]));
+        if (p < 0.0f || p >= m || p > std::min(e[0], std::min(e[1], e[2]))) continue;
+        const int side = p == a[0] ? 1 : (p == a[2] ? 2 : (q[1] ? 3 : 0));
+        const float at = side == 1 ? w[0] : (side == 2 ? w[2] : w[1]);
+        const float rx = fx + dx * p - float(cx), ry = fy + dy * p - float(cy), rz = fz + dz * p - float(cz);
+        const float u = std::min(std::max(side == 1 ? rz : rx, 0.0f), 0.999f), y = std::min(std::max((side == 1 || side == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
+        if ((kind & 4) != 0 && p < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {
+            const int ti = tex_of(id, side);
+            if (ti < 160 && C.S.tex[ti][int(y * 8.0f) * 8 + int(u * 8.0f)] == 255) continue;
+        }
+        h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8) | (at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = y;
+        m = p; got = true;
+    }
+    return got;
+}
+
 // is the cell a block the ray stops at?
 bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
     if (cy < 0 || cy >= C.vdy || (!C.endless && (cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz))) { ++g_oob_reads; return false; }
@@ -456,7 +521,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
     const float qx = fx + dx * t - float(cx), qy = fy + dy * t - float(cy), qz = fz + dz * t - float(cz);
     h.u = std::min(std::max(side == 1 ? qz : qx, 0.0f), 0.999f);
     h.v = std::min(std::max((side == 1 || side == 2) ? 0.999f - qy : qz, 0.0f), 0.999f);
-    if ((kind & 4) != 0 && t < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule for a unit direction (the GLSL's e_vox_nearf)
+    if ((kind & (4 | kKindBoxes)) == 4 && t < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule for a unit direction (the GLSL's e_vox_nearf)
         const int ti = tex_of(id, side);
         if (ti < 160 && C.S.tex[ti][int(h.v * 8.0f) * 8 + int(h.u * 8.0f)] == 255) return false;
     }
@@ -542,7 +607,53 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     }
 }
 
-// 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0; start inside the column area, finite numbers below 1e6
+// vox_see and the shapes. The walk takes a shaped cell as a cube (the first pass on the chip); this tests its boxes and goes on where the ray passes them (the second pass, e_vox_seek): one flat
+// loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
+void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
+    const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
+    float q[3], v[3]; int c[3], st[3];
+    for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
+    const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
+    if ((k0 & kKindBoxes) != 0) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
+        h = VH();
+        if (box_cell(C, i0, k0, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
+    }
+    go(C, fx, fy, fz, dx, dy, dz, reach, t0, groups, h);
+    if ((h.id & (kKindBoxes << 8)) == 0) return;
+    c[0] = h.cx; c[1] = h.cy; c[2] = h.cz;
+    float t = h.t; int s = h.side;
+    h.id = 0; h.t = reach;
+    float far = reach;
+    if (C.endless) far = std::min(far, C.square_exit(fx, fz, q[0], q[2], v[0], v[2]));
+    const bool wet = (k0 & 1) != 0;
+    for (int i = 0; i < 224; ++i) {
+        ++g_turns;
+        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], id = cell_at(C.S, C.padded, j);
+        if (id != 0 && id < 128) {
+            const int kind = block_flags(id);
+            if ((kind & kKindBoxes) != 0 ? box_cell(C, id, kind, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
+        }
+        const float ex = (float(c[0]) + q[0] - fx) * v[0], ey = (float(c[1]) + q[1] - fy) * v[1], ez = (float(c[2]) + q[2] - fz) * v[2];
+        const float tn = std::min(ex, ez), y0 = fy + dy * t, y1 = fy + dy * tn;
+        auto open = [&](const uint8_t* m, float a, float b) { const float lo = std::min(a, b), hi = std::max(a, b); return lo >= float(wet ? m[3] : m[0]) || (lo >= float(m[1]) && hi <= float(m[2])); };
+        auto side_step = [&]() { t = tn; if (ex < ez) { c[0] += st[0]; s = 1; } else { c[2] += st[2]; s = 2; } };
+        if (open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
+            const int gx = c[0] >> 2, gz = c[2] >> 2;
+            const float egx = (float(gx * 4) + 4.0f * q[0] - fx) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - fz) * v[2], tg = std::min(egx, egz);
+            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, fy + dy * tg)) {
+                const int px = std::min(std::max(ifl(fx + dx * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(fz + dz * tg), gz * 4), gz * 4 + 3);
+                t = tg;
+                if (egx < egz) { c[0] = gx * 4 + (st[0] > 0 ? 4 : -1); c[2] = pz; s = 1; } else { c[2] = gz * 4 + (st[2] > 0 ? 4 : -1); c[0] = px; s = 2; }
+            } else side_step();
+            c[1] = ifl(fy + dy * t);
+        } else if (ey < tn) { t = ey; c[1] += st[1]; s = q[1] > 0.0f ? 3 : 0; }
+        else side_step();
+        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && dy >= 0.0f)) return;
+        c[1] = std::min(c[1], C.vdy - 1);
+    }
+}
+
+// 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0 (a shape of boxes is a whole block to both); start inside the column area, finite numbers below 1e6
 float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
     const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
     const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
@@ -673,7 +784,7 @@ int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
 int64_t walk_map_oob_reads() { return g_map_oob; }
 
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start, int groups) {
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start, int groups, bool boxes) {
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
@@ -684,9 +795,9 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const int cx = ifl(fx), cz = ifl(fz);
     if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
+    if (boxes) seek(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v); else go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
     if (v.id == 0) return;
-    h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+    h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
 
 float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
@@ -792,6 +903,10 @@ void camera(float* c) {
     c[18] = float(S.mark_col);
     c[19] = float(S.sky_high); c[20] = float(S.sky_low); c[21] = float(S.night);
     c[22] = float(S.lamp) * (1.0f / 256.0f);
+    if (S.boxes_on) {   // the eye stands in the cell of a shape made of boxes (an open door): the one cell a walk does not try, so vox_see's second pass walks alone, from the eye
+        const int64_t w = world_cell(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8));
+        c[23] = w > 0 && w < 128 && flags_boxes(S.blk[w].flags) ? 1.0f : 0.0f;
+    }
 }
 
 void latch_frame() {
@@ -828,7 +943,7 @@ void fill_light_range(int64_t first, int64_t width) {
     if (len < width) std::memset(out + len, 0, size_t(width - len));
     bool cr[128];
     bool any = false;
-    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && flags_cross(S.blk[v].flags));
+    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && S.blk[v].open);
     if (!any) return;
     const uint8_t* src = S.cells + first;
     for (int64_t k = 0; k < len; ++k) {   // the plants: the light's own byte for the block
@@ -1039,6 +1154,13 @@ EC_API int ec_vox_info(int which) {
 }
 EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
 // the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
+EC_API int ec_vox_boxes(void) {   // (the copy on the chip may still hold a shape that was just taken away)
+    if (!vox::state().boxes_on) return 0;
+    if (!vox::boxes_in_view() && vox::gpu_ready()) return 0;
+    float c[vox::kCamValues];
+    vox::camera(c);
+    return c[23] > 0.5f ? 2 : 1;
+}
 EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
 EC_API const uint8_t* ec_vox_look(void) {
     static std::vector<uint8_t> buf;
@@ -1083,9 +1205,9 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     const bool far_on = S.endless && (E[7] & 255) != 0;
     const float rn = far_on ? std::min(reach, float(ncap) - float(kFarBand) * dth) : reach;
     VH v;
-    go(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
+    seek(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
     if (v.id != 0) {
-        h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+        h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;
     }
     if (!far_on) return;

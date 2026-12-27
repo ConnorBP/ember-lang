@@ -897,7 +897,7 @@ function textFitCheck(src) {
   if (CONTROLS) {
   ctl('player cannot move (full speed = 0)', 'const WALK16: i64 = 288;', 'const WALK16: i64 = 0;', walkCheck);
   ctl('turf cannot be mined', 'if (id == B_TURF) { return 36; }', 'if (id == B_TURF) { return 0; }', (c) => { const ok = mineCheck(c); return ok; });
-  ctl('placing changes nothing in the world', '    vox_set(x, y, z, id);\n    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', '    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', placeCheck);
+  ctl('placing changes nothing in the world', '    vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));\n    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', '    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', placeCheck);
   ctl('the goal never ticks off the loam step', 'g_loam_taken >= NEED_LOAM) { g_done = g_done | 2;', 'g_loam_taken >= 1000) { g_done = g_done | 2;', goalTickCheck);
   // the console's collision is replaced by plain movement (the body is put where the stick says, through anything)
   const NOCOLL = [['g_px = body_get(PB, 0);', 'g_px = g_px + vx / 16;'], ['g_pz = body_get(PB, 2);', 'g_pz = g_pz + vz / 16;']];

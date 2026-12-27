@@ -109,7 +109,6 @@ fn view_draw() {
     items_draw();
     falls_draw();
     bundles_draw();
-    doors_draw();
     creatures_draw();
 }
 
@@ -268,7 +267,7 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 74, 148, 34);
+    panel(6, 75, 148, 35);   // four lines of 7 rows (a line drawn at y covers y - 1 to y + 5 with its shadow), a row between them and a free row on each side of the lot; the crosshair (rows 70 to 74) stays clear above it
     if (kb()) {
         ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
         ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
