@@ -56,17 +56,18 @@ std::vector<uint8_t> reference_map() {
       }
       uint8_t* t = &m[(size_t(x) * vox::kMapW + z) * 4];
       t[0] = uint8_t(h); t[1] = uint8_t(g); t[2] = uint8_t(k);
+      for (int q = 0; q < h; ++q) { const int v = vox::cell_raw(x, q, z); if (!is_free(v) && (vox::block_flags(v) & 1) == 0) t[3] = uint8_t(q + 1); }   // the highest block that is not a liquid
     }
   for (int gx = 0; gx < 64; ++gx)
     for (int gz = 0; gz < 64; ++gz) {
-      int r = 0, g = 0, k = 255;
+      int r = 0, g = 0, k = 255, d = 0;
       for (int dx = 0; dx < 4; ++dx)
         for (int dz = 0; dz < 4; ++dz) {
           const uint8_t* t = &m[(size_t(gx * 4 + dx) * vox::kMapW + gz * 4 + dz) * 4];
-          r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+          r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]); d = std::max<int>(d, t[3]);
         }
       uint8_t* t = &m[(size_t(256 + gx) * vox::kMapW + gz) * 4];
-      t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k);
+      t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); t[3] = uint8_t(d);
     }
   return m;
 }
@@ -1139,6 +1140,47 @@ void skin_tests(const std::string& repo) {
   }
 }
 
+// ---- the map's fourth byte (the top of the ground without liquid, read by the walk passes that start in liquid) ----
+// A block that becomes a liquid, or stops being one, changes the fourth byte of every column that holds it: the map must follow (heights_kinds_changed).
+void liquid_flip_tests() {
+  ok(vox::new_world(96, 40, 96, &U) > 0, "a world for the liquid flip");
+  block_setup();
+  vox::box(0, 95 | (3 << 8) | (95 << 16), 2, -1, &U, &B);
+  for (int i = 0; i < 40; ++i) vox::ball(rnd(96) | ((4 + rnd(12)) << 8) | (rnd(96) << 16), 4 + rnd(10), 4, -1, &U, &B);   // hills of block 4
+  vox::box(0, 95 | (9 << 8) | (95 << 16), 9, 0, &U, &B);   // water over the low ground
+  relight_all();
+  int64_t u;
+  vox::heights_sync();
+  ok(map_is_live(), "the map before the flip");
+  // block 4 turns into a liquid: the hills are water now, the fourth byte of their columns drops to the ground under them
+  vox::set_block(4, 0, 0, vox::kFlagLiquid, &u);
+  while (!vox::relight(&u)) {}
+  vox::heights_sync();
+  ok(map_is_live(), "the map follows a block that becomes a liquid (the fourth byte)");
+  vox::set_block(4, 0, 0, 0, &u);
+  while (!vox::relight(&u)) {}
+  vox::heights_sync();
+  ok(map_is_live(), "the map follows a block that stops being a liquid");
+}
+
+// ---- 160 blocks along the diagonal: a see crosses 64 groups, so a column 100 blocks away on both axes (a Manhattan reach of 200 blocks, past what 48 groups cross) is found ----
+void far_diagonal_tests() {
+  ok(vox::new_world(256, 24, 256, &U) > 0, "a world for the diagonal look");
+  block_setup();
+  vox::box(0, 255 | (2 << 8) | (255 << 16), 2, -1, &U, &B);
+  const int sg[4][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+  for (const auto& d : sg) vox::box((128 + 100 * d[0] - 1) | (3 << 8) | ((128 + 100 * d[1] - 1) << 16), (128 + 100 * d[0] + 1) | (20 << 8) | ((128 + 100 * d[1] + 1) << 16), 3, -1, &U, &B);
+  relight_all();
+  vox::heights_sync();
+  for (const auto& d : sg) {
+    vox::WalkHit h;
+    vox::see_far(128.5f, 10.5f, 128.5f, float(d[0]) * 0.70710678f, 0.0f, float(d[1]) * 0.70710678f, 160.0f, 0.0f, &h);
+    char nm[96];
+    std::snprintf(nm, sizeof nm, "a look of 160 blocks along the diagonal (%d, %d) finds the column 141 blocks away (id %d, far %g)", d[0], d[1], h.id, h.far);
+    ok(h.id == 3 && h.far > 138.0f && h.far < 143.0f, nm);
+  }
+}
+
 int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
@@ -1152,6 +1194,8 @@ int main(int argc, char** argv) {
   map_tests();
   cross_tests();
   skin_tests(repo);
+  liquid_flip_tests();   // (last: the earlier tests draw their random numbers in the same order as before)
+  far_diagonal_tests();
   if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("shader_core_vox_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

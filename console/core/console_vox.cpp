@@ -551,6 +551,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && (was_liquid != is_liquid || was_cross != flags_cross(b.flags))) sun_flags_changed();   // what throws a shadow: everything but liquids and plants
     if (g.cells && was_liquid != is_liquid) {
+        heights_kinds_changed();
         int64_t scanned = 0;
         rescan_all(&scanned);
         *units = 1 + (scanned >> 3);   // every column is read from its top down to its first block

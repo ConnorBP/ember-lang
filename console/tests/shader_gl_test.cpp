@@ -1318,10 +1318,10 @@ void cairnlight_see_test(ShaderGl& sg) {
 }
 
 
-// Cairnlight at its three view distances (40, 80 and 112 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
-// whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water, the far teeth. The cart is the bundled one with a small driver that starts the
+// Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
+// whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
 // world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
-struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; };
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; };
 void cairnlight_views_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -1336,10 +1336,15 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"dense_reeds", 1, 60.5, 68.5, -1, 0, 0, 2, 9000, false, true},
     {"under_water", 1, 92.5, 78.5, -1, -2, 180, 5, 9000, false, false},
     {"under_up", 1, 92.5, 78.5, -1, -2, 180, 35, 9000, false, false},   // the surface seen from below
+    {"under_slope", 1, 86.5, 78.5, -1, -2, 270, -12, 9000, false, false},   // the sea bed rising to the shore (the walk under water stops at the ground)
+    {"under_bed", 1, 92.5, 78.5, -1, -2, 180, -38, 9000, false, false},      // the net of light on the bed
+    {"under_raft", 1, 92.5, 78.5, -1, -2, 180, 35, 9000, false, false, true},   // a raft of blocks above: a gap in the beams
+    {"under_dusk", 1, 92.5, 78.5, -1, -2, 180, 30, 26500, false, false},
+    {"under_night", 1, 92.5, 78.5, -1, -2, 180, 30, 31000, false, false},
     {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");
-  const int views[3] = {40, 80, 112};
+  const int views[3] = {64, 128, 160};
   auto text_for = [&](const ClScene& sc, int vi, bool* good) {
     bool f1 = false, f2 = false, f3 = false;
     std::string t = repl(src, "global g_set_view: i64 = 1;", "global g_set_view: i64 = " + std::to_string(vi) + ";", &f1);
@@ -1348,9 +1353,11 @@ void cairnlight_views_test(ShaderGl& sg) {
     *good = f1 && f2 && f3;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
+    if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
     if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
     d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
     if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
+    if (sc.raft) d += "  if (bv_play == 2) { bv_raft(); }\n";
     if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
     const int px = int(std::floor(sc.x)), pz = int(std::floor(sc.z));
     d += "  g_vy = 0; g_lag = 0; g_ground = 0;\n  g_px = " + std::to_string(int(sc.x * 256)) + "; g_pz = " + std::to_string(int(sc.z * 256)) + ";\n  g_py = " + (sc.y >= 0 ? std::to_string(int(sc.y * 256)) : "(top_cell(" + std::to_string(px) + ", " + std::to_string(pz) + ", 46) + 1 + (" + std::to_string(int(sc.dy)) + ")) * 256") + ";\n";
@@ -1378,6 +1385,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     return out;
   };
   sg.clear_programs();
+  std::vector<std::pair<std::string, std::vector<uint8_t>>> unders;   // the pictures under water at the default view: they must differ from each other
   for (const ClScene& sc : scenes) {
     if (only && std::string(only).find(sc.name) == std::string::npos) continue;
     std::vector<uint8_t> cpu_by[3], chip_by[3];
@@ -1394,14 +1402,21 @@ void cairnlight_views_test(ShaderGl& sg) {
       ok(colours >= 4, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the picture is a world, not a loading screen");
       ok(d.total * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the chip's picture is the processor's (<= 0.5%)");
     }
-    // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 112 is not the one at 40, on the chip and on the processor, and the chip at 112 is
-    // not the processor at 40 (so a chip that ignored the setting would fail the comparison above)
+    if (std::string(sc.name).compare(0, 6, "under_") == 0 && cpu_by[1].size() == 23040) unders.emplace_back(sc.name, cpu_by[1]);
+    // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 160 is not the one at 64, on the chip and on the processor, and the chip at 160 is
+    // not the processor at 64 (so a chip that ignored the setting would fail the comparison above)
     if (cpu_by[0].size() == 23040 && cpu_by[2].size() == 23040 && chip_by[2].size() == 23040 && sc.world == 1 && !sc.reeds && sc.dy == 0 && !sc.lamps) {
       const int a = compare_pics(cpu_by[0], cpu_by[2]).total, b = compare_pics(chip_by[0], chip_by[2]).total, c = compare_pics(cpu_by[0], chip_by[2]).total;
-      std::printf("CAIRNLIGHT_VIEW %-12s the view setting changes %d px on the processor, %d on the chip; the chip at 112 against the processor at 40: %d\n", sc.name, a, b, c);
-      ok(a > 20 && b > 20 && c > 20, std::string("cairnlight view ") + sc.name + ": 112 blocks show more than 40 (a control: the comparison above can fail)");
+      std::printf("CAIRNLIGHT_VIEW %-12s the view setting changes %d px on the processor, %d on the chip; the chip at 160 against the processor at 64: %d\n", sc.name, a, b, c);
+      ok(a > 20 && b > 20 && c > 20, std::string("cairnlight view ") + sc.name + ": 160 blocks show more than 64 (a control: the comparison above can fail)");
     }
   }
+  // each scene under water is its own picture (a scene that was not under water, or one the driver did not place, would repeat another)
+  for (size_t i = 0; i < unders.size(); ++i)
+    for (size_t j = i + 1; j < unders.size(); ++j) {
+      const int d = compare_pics(unders[i].second, unders[j].second).total;
+      ok(d > 300, "cairnlight under water: " + unders[i].first + " and " + unders[j].first + " are different pictures (" + std::to_string(d) + " px)");
+    }
 }
 
 

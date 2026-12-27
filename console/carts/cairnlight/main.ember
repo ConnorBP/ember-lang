@@ -46,6 +46,7 @@ import "hand.ember";
 import "hand_art.ember";
 import "title_logo.ember";
 import "gpu.ember";
+import "gpu_sea.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {

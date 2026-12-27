@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // cairnlight_wet_view_test.cjs <REPO> <module.js>   (CART_FILE=path runs another bundled cart: the control, the cart before this change, must FAIL it)
 // The eye under the sea (gpu.ember wet_view): looking up shows the surface from below, a light moving ceiling that is brighter straight above the player than far along it,
-// with the water's own dark blue below it; the air meter's colour (TIDE) stays free of it; and the open sea seen from above by day is lighter than it was.
+// with the water's own dark blue below it; not one flat blue; and the open sea seen from above by day is lighter than it was.
 // ASCII only. Prints "cairnlight_wet_view_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -42,7 +42,8 @@ function stats(f) {
   const lightPx = (up.n[C_FOG] || 0) + (up.n[C_MIST] || 0) + (up.n[C_FROST] || 0);
   check(lightPx > 120, 'water view: looking up shows the light surface (' + lightPx + ' light pixels in the top rows)');
   check(up.colours >= 3, 'water view: the ceiling is made of several tones (' + up.colours + ')');
-  check((up.n[C_TIDE] || 0) < 100, 'water view: the air meter colour is not the ceiling (' + (up.n[C_TIDE] || 0) + ' TIDE pixels)');
+  // the ceiling may be TIDE (the water's own blue); the air meter has a dark ground of its own (cairnlight_gpu_fix_test), so only a flat blue is wrong
+  check((up.n[C_TIDE] || 0) < 0.85 * 48 * 160, 'water view: the ceiling is not one flat blue (' + (up.n[C_TIDE] || 0) + ' of ' + 48 * 160 + ' pixels TIDE)');
   check(up.light > flat.light + 3, 'water view: straight above is brighter than the level view (' + up.light.toFixed(1) + ' against ' + flat.light.toFixed(1) + ')');
   // it moves: two pictures a second apart differ in the ceiling
   const a = await shot(Object.assign({}, base, { pitch: 45, settle: 3 }));

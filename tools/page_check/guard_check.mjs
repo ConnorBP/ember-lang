@@ -19,11 +19,14 @@ const loadPlasma = async () => {
 };
 const note = () => evj("(function () { const n = document.getElementById('gpuNote'); return { hidden: n.hidden, kind: n.dataset.kind || '', msg: document.getElementById('gpuMsg').textContent }; })()");
 const texts = () => evj('EPS.notices');
+// a software chip on a busy machine really is too slow, and the page then rightly says so: where another cause is looked at, no picture counts as slow
+const CALM = 'window.EPS_PACE_LIMITS = { slowMs: 1e9, slowRun: 1e9, badMs: 1e9, recoverMs: 1e9 }';
 
 for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 390, 844, true]]) {
   const T = (s) => label + ': ' + s;
   await section(T('guard'), async () => {
     check(await S.boot(w, h, mobile), T('the page loads'));
+    await ev(CALM);
     await loadPlasma();
     const gl = await ev("!!(EP.App.renderer() && EP.App.renderer().isGL && EP.App.renderer().gl && typeof WebGL2RenderingContext !== 'undefined' && EP.App.renderer().gl instanceof WebGL2RenderingContext)");
     if (!gl) { check(true, T('no WebGL2 in this browser: nothing to force (the chip is not used)')); return; }
@@ -35,6 +38,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const key = await ev("(localStorage.getItem('ember.shader.good') || localStorage.getItem('ember.shader.booting') || '').split('\\n')[0]");
     check(key.length > 0, T('the guard keeps the key of the cart it has seen (' + key.slice(0, 20) + '...)'));
     check(await S.boot(w, h, mobile), T('the page loads again (its store is cleared)'));
+    await ev(CALM);
     await ev("localStorage.setItem('ember.shader.quarantine', " + JSON.stringify(key) + ")");
     await loadPlasma();
     check(await wait("!document.getElementById('gpuNote').hidden", 10000), T('stopped: the page tells the player'));

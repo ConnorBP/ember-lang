@@ -469,6 +469,14 @@ wave2_cairnlight_survive() {
   # cairnlight_wet_view_test: the surface seen from under the sea (a light moving ceiling, darker with depth), the open sea by day a step lighter
   node "$ROOT/console/tests/cairnlight_wet_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_wet_view.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test failed"; sub_rc=1; }
   grep -q '^cairnlight_wet_view_test: PASS' "$LOGDIR/cairnlight_wet_view.log" || { show_log 20 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_sea_test: the picture under water (bend at the sides and never the HUD, beams that a raft above leaves a gap in, the net of light on the bed, PLAIN with none), each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_sea_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_sea.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_sea.log"; echo "::error::cairnlight_sea_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_sea_test: PASS' "$LOGDIR/cairnlight_sea.log" || { show_log 20 "$LOGDIR/cairnlight_sea.log"; echo "::error::cairnlight_sea_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_haze_test: block pictures far out (a wall at 85 blocks keeps its colour), a haze that grows without a jump, with controls
+  node "$ROOT/console/tests/cairnlight_haze_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_haze.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_haze_test: PASS' "$LOGDIR/cairnlight_haze.log" || { show_log 20 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test printed no PASS line"; sub_rc=1; }
+  # the table of hues in gpu.ember is the palette's (a palette change: node tools/make_cairnlight_tone.cjs)
+  node "$ROOT/tools/make_cairnlight_tone.cjs" --check "$ROOT" || { echo "::error::GL_TONE in cairnlight/gpu.ember is not the palette's: run node tools/make_cairnlight_tone.cjs"; sub_rc=1; }
   # cairnlight_shade_fade_test: the shade's hue comes in by dither as the evening sun weakens, not at one line
   node "$ROOT/console/tests/cairnlight_shade_fade_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_shade_fade.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test failed"; sub_rc=1; }
   grep -q '^cairnlight_shade_fade_test: PASS' "$LOGDIR/cairnlight_shade_fade.log" || { show_log 20 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test printed no PASS line"; sub_rc=1; }

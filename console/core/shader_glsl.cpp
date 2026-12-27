@@ -1967,6 +1967,20 @@ private:
 
 }  // namespace
 
+// A walk that starts in liquid passes liquid, so for it a column ends at its highest block that is NOT a liquid: the fourth byte of the map (console_vox_gpu.cpp column_bytes).
+// Without it every look under water went cell by cell through the whole sea (5 to 8 ms a picture on the handheld). The hit is the same to the bit; only the walk passes ask.
+// And a pass may look farther than a walk in a shader: 64 groups of 4 x 4 columns instead of 48, so 160 blocks (181 from corner to corner) are seen along the diagonal, too
+// (the processor's vox_see the same: kSeeGroups).
+bool pass_walk(std::string& v) {
+    for (const auto& [a, b] : {std::pair<const char*, const char*>{"float hh = float(m4.r);", "float hh = float(wet ? m4.a : m4.r);"}, {" float hc = float(m1.r);", " float hc = float(wet ? m1.a : m1.r);"},
+                               {"for (int i = 0; i < 48; i++) {                  // group by group", "for (int i = 0; i < 64; i++) {                  // group by group"}}) {
+        const size_t i = v.find(a);
+        if (i == std::string::npos) return false;
+        v.replace(i, std::strlen(a), b);
+    }
+    return true;
+}
+
 std::string see_glsl() {
     std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
@@ -1994,7 +2008,7 @@ std::string see_glsl() {
             "  if (g.x < 0 || g.y < 0 || g.x >= gn.x || g.y >= gn.y) return;\n") &&
         sub("  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);\n  float t = 0.0;\n",
             "  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);\n") &&
-        sub("          if (s < 0) y = c.y;", "          if (s < 0 && !e_far0) y = c.y;");
+        sub("          if (s < 0) y = c.y;", "          if (s < 0 && !e_far0) y = c.y;") && pass_walk(v);
     if (!ok) return std::string();
     g += v;
     g += "uniform float u_reach;\nvoid main() {\n  o_hit = uvec2(0xffffffffu, 0u); float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y;\n"
@@ -2010,8 +2024,8 @@ std::string see_glsl_endless() {
     std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
-    const std::string& v = endless_vox_glsl();
-    if (v.empty()) return std::string();
+    std::string v; v += endless_vox_glsl();
+    if (v.empty() || !pass_walk(v)) return std::string();
     g += v;
     // (no aim: the walk of an endless world starts at the eye; a place counted from home is below 1,024 in each axis, so it packs as in a bounded world)
     g += "uniform float u_reach;\nvoid main() {\n  o_hit = uvec2(0xffffffffu, 0u); float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y;\n"
@@ -2087,8 +2101,8 @@ std::string see_glsl_far() {
     std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
-    const std::string& v = endless_vox_glsl();
-    if (v.empty()) return std::string();
+    std::string v; v += endless_vox_glsl();
+    if (v.empty() || !pass_walk(v)) return std::string();
     g += v;
     g += kFarWalkGlsl;
     // the near walk to the near view (cut short by the pixel's dither: the seam is a sprinkle), the far map from where it ended; the far hit is packed with bit 31 set

@@ -37,6 +37,7 @@ inline void touch_idx(int64_t i) { if (mut().endless) g_piece_stamp[piece_of_ind
     g_world_moved = true; g_heights_dirty = true; }
 inline void touch_ptr(const uint8_t* p) { const State& S = mut(); touch_idx(S.xl && p >= S.xl && p < S.xl + S.xl_off ? p - S.xl : p - S.cells); }   // a cell, or a cross cell's light (xl)
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
+void heights_kinds_changed();             // a block became a liquid or stopped being one (console_vox_gpu.cpp)
 void touch_all();                         // a new world, a load: every row
 void look_changed();                      // a texture or a block look changed
 void unwant_skin();                       // a new world: the look table carries no smaller pictures until a shader asks again (want_skin)

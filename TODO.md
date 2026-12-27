@@ -1509,6 +1509,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 ## A Mute Button On The Console (2026-12-26, branch `feat/mute-button`)
 
 - [x] A speaker button on the console itself (both shells, a phone upright and sideways) and the key M: the same setting as the toolbar's Sound button, remembered (the owner's wish: listening to one's own music). Page check `mute_check.mjs`, in the page checks on GitHub.
+- [x] Wave 3 (#143) is merged (2026-12-26): Ember Brawl, the author tools, the handheld settings, things that wake. A new game moves the others in the launcher: `test_live_run.sh` and `test_qemu_aarch64.sh` work the way to a game out now.
 - [x] Wave 2 (#141) is merged and live: the games are files the page fetches, the shader extras, the clearer messages.
 - [x] #142 is merged (2026-12-26). The Steamworks test had taken 50 to 56 minutes on GitHub since #141, because its bots gave up waiting for the compiler's thread and played everything through the interpreter; they compile at once now (5.5 minutes).
 - [ ] Muted, the page's audio context goes on running (silent). Whether a phone's own music player ever pauses for that is not tried on a real phone.
@@ -1577,7 +1578,15 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 
 ## Cairnlight: Smooth Light, Far Block Pictures, Under Water (the owner's wish, 2026-12-26)
 
-- [ ] "I want us to have pretty smooth lighting if possible and better under water shader with a distortion effect and god rays, also longer distance on shader textures on blocks." In work on `feat/cairnlight-light` (plan first, with measured trials). What is known: the haze starts at a fixed 24.8 blocks although the view is 80, and from its second step on it replaces every colour, so block pictures end at about 43 blocks; the landscape shader has 62 of its 64 KB, so the water gets a program of its own.
+- [x] "I want us to have pretty smooth lighting if possible and better under water shader with a distortion effect and god rays, also longer distance on shader textures on blocks." Built on `feat/cairnlight-light` (2026-12-26), plan with every number: `docs/planning/plan_CAIRNLIGHT_LIGHT.md`. View distance 64, 128 and 160 blocks; a block keeps its colour family out to about 104 blocks (52 before); haze without rings, softer shadow edges, lamp light from a table of hues; under water a shader of its own with sway, beams that follow the sun map, a net of light on the bed. On the handheld: day, dusk, forest at 160 and under water 60.7 to 61.0 pictures a second, no second under 60 after the start.
+- [ ] The program for the picture under water is built half a second into the title, 1.4 s once for each installed version: the title stands still for it. If the player leaves the title sooner, the first dive waits instead.
+- [ ] Walks counted for shimmer have no test (measured by hand: 0.24 to 0.68 % of the pixels when turning on a high place, else as before). `gl_counts.txt` has no row for the picture under water (one pass, seen in the browser).
+- [ ] `web_shader_cairn_page.html` draws only `land`: add the bench cart under water, so that WebGL covers `sea`.
+- [ ] Names of the bench carts (`_v40`, `_v80`, `_v112`) and some comments still speak of the old view distances 40, 80 and 112.
+- [ ] A graphics chip that cannot draw the walk's own pass walks 48 groups: FARTHEST has holes past about 135 blocks on the diagonals there (read, not seen).
+- [ ] Every 16.7 minutes the waves, the sway and the beams jump once (`frame() % 60000`).
+- [ ] Ideas not built: the sunset's colours on the water's far edge, creatures under water a step toward the water's colours.
+- [ ] The creature checks of `cairnlight_gpu_fix_test.cjs` compare pictures after different numbers of ticks and count any changed pixel (the reach checks had the same weakness and are repaired).
 
 ## The Start On The Handheld (measured again, 2026-12-26)
 
