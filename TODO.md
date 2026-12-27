@@ -1509,6 +1509,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 ## A Mute Button On The Console (2026-12-26, branch `feat/mute-button`)
 
 - [x] A speaker button on the console itself (both shells, a phone upright and sideways) and the key M: the same setting as the toolbar's Sound button, remembered (the owner's wish: listening to one's own music). Page check `mute_check.mjs`, in the page checks on GitHub.
+- [x] Cairnlight's light, distance and water (#144) are merged (2026-12-26).
 - [x] Wave 3 (#143) is merged (2026-12-26): Ember Brawl, the author tools, the handheld settings, things that wake. A new game moves the others in the launcher: `test_live_run.sh` and `test_qemu_aarch64.sh` work the way to a game out now.
 - [x] Wave 4, first part, is joined on `feat/wave-four`; its second part, real stairs, slabs, doors and ladders (`cairnlight-shapes`), is in work.
 - [x] Wave 2 (#141) is merged and live: the games are files the page fetches, the shader extras, the clearer messages.
