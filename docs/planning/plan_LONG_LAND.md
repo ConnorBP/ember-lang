@@ -69,7 +69,7 @@ Trains of blocks that move. Logic with memory. Carts that work while you are awa
 | the horizon alone, over a view of 112 blocks [H] | + 0.7 to 0.8 ms |
 | a piece of the endless example: rule, cells, light, the old piece leaving [H] | 0.53 + 0.09 + 0.43 + 0.19 = 1.25 ms |
 | sending to the chip: standing, 6 blocks a second, 42 blocks a second [H] | 0.3, 1.1, 3.2 ms a picture |
-| of the 13.5 ms, neither rays nor colours (glow, window, driver) [H] | about 8 |
+| of the 13.5 ms, neither rays nor colours (glow, window, driver) [H] | about 8 (taken apart and cut on 2026-12-27: `plan_DISPLAY.md` 18) |
 
 So the walk is not the dear part, and **the dearest thing about moving is sending, not making**.
 
@@ -459,7 +459,7 @@ A section of the save is: tag, length in words, words. An unknown tag is skipped
 
 | Risk | What we do |
 |---|---|
-| The tours fall under 60 with creatures, HUD, lamps and horizon together: nobody has measured them together | `ll-picture` measures first. Reserves, in this order: the flat loop with the shapes inside (2.6, up to 1.7 ms in villages); the display's own passes (8 of 13.5 ms, never looked at for this); near view 80 instead of 96 |
+| The tours fall under 60 with creatures, HUD, lamps and horizon together: nobody has measured them together | `ll-picture` measures first. Reserves, in this order: the flat loop with the shapes inside (2.6, up to 1.7 ms in villages); the display's own passes (done on 2026-12-27, `plan_DISPLAY.md` 18: the walk through the Emberwood 17.1 to 12.7 ms a picture; left there: the swap only before the next window pass, 1.2 ms more for a longer delay); near view 80 instead of 96 |
 | The land between two fires is empty walking | the owner plays as soon as wave 1 stands. Boat, kegs and villages are built meanwhile (they are wished for anyway); what he says changes gifts first, then what lies on the way, never the number of fires |
 | A block is saved and the satchel is not (power lost between two writes) | wave 3: the regions are written in the same tick as the game's block. Until then up to 30 seconds can differ; a block may be lost or doubled |
 | Old worlds after a change of the rule | the land number (wave 3) before any second rule (wave 4) |
