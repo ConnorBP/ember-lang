@@ -231,13 +231,17 @@ fn lk_loot_add(id: i64, n: i64) {
     for (let mut i: i64 = 0; i < lk_loot; i += 1) { if (lk_la[i] == id) { lk_ln[i] += n; return; } }
     if (lk_loot < 40) { lk_la[lk_loot] = id; lk_ln[lk_loot] = n; lk_loot += 1; }
 }
-// the heaps: the eight most frequent kinds, each at most a stack
+// the heaps: the most frequent kinds first, each at most a stack, for as long as the game has a free heap (it holds eight, and heaps of an earlier blast may still lie there).
+// What gets no heap goes into the satchel, and what the satchel does not take lies in a bundle at the hole: a hole with nine kinds and more (a house), or the second hole of a
+// chain, must not make the one lamp, the door or the kiln that stood there vanish
 fn lk_heaps(x: i64, y: i64, z: i64) {
-    for (let mut r: i64 = 0; r < 8; r += 1) {
+    for (let mut r: i64 = 0; r < 40; r += 1) {
         let mut best: i64 = 0 - 1;
         for (let mut i: i64 = 0; i < lk_loot; i += 1) { if (lk_ln[i] > 0 && (best < 0 || lk_ln[i] > lk_ln[best])) { best = i; } }
         if (best < 0) { return; }
-        drop_out(lk_la[best], min(lk_ln[best], STACK), x, y, z);
+        let n: i64 = min(lk_ln[best], STACK);
+        if (item_free() >= 0) { drop_out(lk_la[best], n, x, y, z); }
+        else { g_stat_found += n; lk_put_bundle(lk_la[best], inv_add_n(lk_la[best], n), x, y, z); }
         lk_ln[best] = 0;
     }
 }

@@ -3,7 +3,8 @@
 // THE LONG LAND, wave two, joined: how the boat, the kegs, the villages and the lamps play TOGETHER, and what a world of wave one looks like in it (each package has a test of its own).
 //   old     a world saved by the game of wave one (console/tests/cairnlight_long_save_w1.json: its block and its regions) comes back with everything in it, plays on, is saved and read again
 //   wood    the Emberwood's bowl: why, a question, then the fire AND the leaves; a leaf cut in between is counted anew
-//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, ash falls, columns that pour are saved
+//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, nor the made things of a
+//           house with more kinds than there are heaps, ash falls, columns that pour are saved
 //   sands   the rule's own buried tower: two kegs put down, lit and run from with the buttons open its stairwell, and its bowl takes the flame
 //   press   one press of USE has one answer: a bowl or a Wick under the crosshair goes before the boat beside you, a keg takes the pot's flame instead of the pot being put down
 //   words   one who walks away from what the goal line names is told to turn round
@@ -64,6 +65,7 @@ const OPS = OPS_OLD + `
     if (op == 552) { tracen(lk_cache_kegs(load(51), load(53))); tracen(ll_is_hut(load(51), load(53)) ? 1 : 0); }
     if (op == 554) { g_dist_walked = 600; }
     if (op == 555) { tracen(fi_away_t); tracen(fi_away_d); }
+    if (op == 556) { let id: i64 = load(51); let mut n: i64 = inv_count(id); for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == id) { n += g_it_n[i]; } } for (let mut k: i64 = 0; k < NBD * 48; k += 1) { if (g_bd_on[k / 48] != 0 && g_bd_id[k] == id) { n += g_bd_n[k]; } } tracen(n); let mut h556: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_n[i] > 0 && g_it_id[i] != 0) { h556 += 1; } } tracen(h556); }
 `;
 async function play(host, src, ops, seed) {          // seed: the machine's own chance (another start of the program has another one)
   const b = new Bot(M, host, K);
@@ -188,8 +190,6 @@ async function land() {
   };
   const host = new Host(), { b, v, f0, f1 } = await wake(undefined, host);
   check((f0.es >> 5) !== 0 && (f1.es >> 5) === (f0.es >> 5) && (f1.es & 7) === 1, 'the village wakes and the tower\'s crate keeps its place in the fire\'s entry (' + f0.es + ' -> ' + f1.es + ')');
-  const c = await wake(mutate(CART, 'fi_es[e] = (fi_es[e] & ~7) | s;', 'fi_es[e] = (fi_es[e] & 24) | s;'));
-  control((c.f1.es >> 5) === 0, 'a waking that writes the whole entry forgets the crate');
   // a keg in the square: the bell stays, the lamp's post goes, a Wick loses its flame and nobody dies
   const w = await b.cmd(540), bx = w[8], bz = w[9];
   check((await get(b, bx, v[1] + 2, bz)) === K.B_BELL, 'the bell hangs in the square');
@@ -211,6 +211,27 @@ async function land() {
   await b.cmd(500, X, y, z, K.B_KEG); await b.cmd(543, X, y, z); const w0 = (await b.cmd(545))[0]; await save(b);
   const mid = async (src) => { const b3 = await play(host, src); await b3.press(BTN.A, 5); const q3 = (await b3.cmd(545))[0]; await stand(b3, X, y + 8, z - 8); await b3.idle(900); let hang = 0, n = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b3, X + dx, yy, z + dz)) === K.B_ASH) { n++; const u = await get(b3, X + dx, yy - 1, z + dz); if (u === 0) hang++; } return { q3, hang, n }; };
   const m1 = await mid(); check(w0 > 0 && m1.q3 > 0 && m1.hang === 0 && m1.n > 0, 'saved while it pours and read again: none hangs (' + JSON.stringify([w0, m1]) + ')');
+  // (the module holds one game at a time: every control loads another one, so the controls of this section come after all its checks, and each begins a world of its own)
+  const c = await wake(mutate(CART, 'fi_es[e] = (fi_es[e] & ~7) | s;', 'fi_es[e] = (fi_es[e] & 24) | s;'));
+  control((c.f1.es >> 5) === 0, 'a waking that writes the whole entry forgets the crate');
+  // a hole in a house: more kinds than the game has heaps (eight). Each thing that was made and stood there once lies there afterwards, as a heap, in the satchel or in a bundle
+  const made = [[K.B_LAMP_OUT, K.B_LAMP], [K.B_DOOR, K.B_DOOR], [K.B_LADDER, K.B_LADDER], [K.B_SIGN, K.B_SIGN], [K.B_SHUTTER, K.B_SHUTTER], [K.B_KILN, K.B_KILN], [K.B_STAIRS, K.B_STAIRS], [K.B_BEDROLL, K.B_BEDROLL], [K.B_HEARTH, K.B_HEARTH], [K.B_WORKSTONE, K.B_WORKSTONE]];
+  const house = async (g, hx) => {
+    const all = async () => { let n = 0; for (const m of made) n += (await g.cmd(556, m[1]))[0]; return n; };
+    await fill(g, hx - 5, y - 5, z - 5, hx + 5, y - 4, z + 5, K.B_BRICKS); let i = 0;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if ((dx || dz) && Math.abs(dx) + Math.abs(dz) <= 3) { await g.cmd(500, hx + dx, y - 3, z + dz, i < made.length ? made[i][0] : [K.B_BOARDS, K.B_GLASS, K.B_TURF, K.B_STONE][i & 3]); i++; }
+    const n0 = await all(); await g.cmd(500, hx, y - 3, z, K.B_KEG); await g.cmd(543, hx, y - 3, z); await g.idle(3); const n1 = await all(), heaps = (await g.cmd(556, 0))[1];
+    // and the next hole of a chain, while the heaps of the first still lie there
+    await g.cmd(500, hx + 4, y - 3, z + 4, K.B_LAMP_OUT); await g.cmd(500, hx + 4, y - 3, z + 3, K.B_KEG); const l0 = (await g.cmd(556, K.B_LAMP))[0]; await g.cmd(543, hx + 4, y - 3, z + 3); await g.idle(3);
+    return { stood: i, got: n1 - n0, heaps, lamp: (await g.cmd(556, K.B_LAMP))[0] - l0 };
+  };
+  const hw = await wake(); const hs = await house(hw.b, x + 16);
+  check(hs.stood > 16 && hs.got === made.length && hs.heaps === 8, 'a keg in a house of ' + hs.stood + ' blocks and fourteen kinds: each of the ' + made.length + ' made things lies there afterwards (' + JSON.stringify(hs) + ')');
+  check(hs.lamp === 1, 'a lamp in the next hole, while all eight heaps of the first lie there, is not lost either');
+  const hc = await wake(mutate(CART, 'for (let mut r: i64 = 0; r < 40; r += 1) {', 'for (let mut r: i64 = 0; r < 8; r += 1) {')); const hc1 = await house(hc.b, x + 16);
+  control(hc1.got < made.length, 'only the eight most frequent kinds as heaps: ' + (made.length - hc1.got) + ' made things are gone');
+  const hd = await wake(mutate(CART, 'else { g_stat_found += n; lk_put_bundle(lk_la[best], inv_add_n(lk_la[best], n), x, y, z); }', 'else { drop_out(lk_la[best], n, x, y, z); }')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
+  control(hd1.got < made.length || hd1.lamp < 1, 'with a full satchel and no bundle for what gets no heap, made things are gone (' + JSON.stringify(hd1) + ')');
 }
 
 // ---- the buried tower of the Pale Sands, as the rule makes it, and two kegs put down, lit and left with the buttons ----
