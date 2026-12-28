@@ -90,11 +90,11 @@ fn lk_load() {
 // ---- what burns, what breaks ----
 fn lk_flammable(v: i64) -> bool { return v == B_RLEAF || v == B_LEAF || v == B_REEDS || v == B_CURTAIN || v == B_THATCH; }
 fn lk_hard(k: i64) -> bool {
-    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || k == B_WATER || k == B_POT || k == B_SLAG || k == B_BELL || k == B_BOARD;      // (the bell and the order board are a village's, not a player's: they stay)
+    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || is_water(k) || k == B_POT || is_slag(k) || k == B_BELL || k == B_BOARD;      // (the bell and the order board are a village's, not a player's: they stay)
 }
 fn lk_soft(k: i64) -> bool { return k > 0 && k < 128 && !lk_hard(k) && hardness(k) > 0; }
-fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && v != B_WATER && v != B_KEG && v != B_POT; }
-fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || v == B_SLAG || v == B_POT || v == B_RUSH; }
+fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && v != B_KEG && v != B_POT; }
+fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || is_slag(v) || v == B_POT || v == B_RUSH; }
 fn lk_hash(x: i64, y: i64, z: i64) -> i64 { return hash(x * 31 + y, z * 17 + lk_tk) & 0xFFFF; }
 
 fn lk_say(m: i64) { fi_mp = 0; fi_say(m); fi_m_t = 150; }
@@ -144,7 +144,7 @@ fn lk_blaze_look(i: i64) {                    // every 30 ticks: water puts it o
     for (let mut d: i64 = 0; d < 6; d += 1) {
         let nx: i64 = x + LK_DX[d]; let ny: i64 = y + LK_DY[d]; let nz: i64 = z + LK_DZ[d];
         let v: i64 = vox_get(nx, ny, nz);
-        if (v == B_WATER) { lk_burnt(i); return; }
+        if (is_water(v)) { lk_burnt(i); return; }
         if (v == B_KEG) { keg_light(nx, ny, nz); }
     }
     for (let mut d: i64 = 0; d < 6; d += 1) {

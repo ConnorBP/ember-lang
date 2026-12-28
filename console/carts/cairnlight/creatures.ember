@@ -117,7 +117,7 @@ fn c_add(k: i64, x: i64, y: i64, z: i64) -> i64 {
         if (c_k[i] == 0) {
             c_k[i] = k; c_hp[i] = c_hp0(k); c_st[i] = 0; c_t[i] = 0; c_a[i] = 0; c_b[i] = 0; c_age[i] = 0; c_flash[i] = 0; c_kx[i] = 0; c_kz[i] = 0; c_wind[i] = 0;
             c_hx[i] = x; c_hz[i] = z;
-            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1);
+            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1 | fl_carry());
             body_set(24 + i, x, y, z);
             return i;
         }

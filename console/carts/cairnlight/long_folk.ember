@@ -129,7 +129,7 @@ fn fw_spawn() {
  if (fw_n >= want) { return; }
  let i: i64 = fw_n; let sx: i64 = fw_seat_x(i); let sz: i64 = fw_seat_z(i);
  if (!fw_free(sx, fw_vy, sz)) { if (vox_get(sx, fw_vy, sz) < 0) { return; } fw_n += 1; fw_st[i] = 9; return; }
- body_size(FW_BODY + i, 130, 330, 1);
+ body_size(FW_BODY + i, 130, 330, 1 | fl_carry());
  fw_wspot(i, sx, sz); body_vel(FW_BODY + i, 0, 0, 0);
  fw_st[i] = W_COLD; fw_nm[i] = fw_name_h(fw_vx, fw_vz, i); fw_ho[i] = fw_hn > 0 ? i % fw_hn : 0 - 1; fw_in[i] = 0 - 1; fw_tm[i] = 0; fw_cr[i] = 0; fw_kd[i] = 0;
  fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;

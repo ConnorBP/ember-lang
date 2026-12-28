@@ -4,30 +4,72 @@ const FLOW_ON: i64 = 0;
 const B_RUN: i64 = 125;        // running water; only the console writes it
 const B_SRUN: i64 = 126;       // running slag
 
-// how: blocks on flat ground | ticks a block << 4 | the largest hollow it fills << 12 | how much a block of channel thins it, of 64 << 24. meets: the other source | what both make << 8
-fn fw_how(blocks: i64, ticks: i64, hollow: i64, channel: i64) -> i64 { return blocks | (ticks << 4) | (hollow << 12) | (channel << 24); }
+// how: blocks on flat ground | ticks a block << 4 | the largest hollow it fills << 12 | how much a block of channel thins it, of 64 << 24 | the largest pond of the land that runs out << 28 | tell every
+// place it comes to << 40. meets: the other source | what both make << 8
+fn fl_how(blocks: i64, ticks: i64, hollow: i64, channel: i64, pond: i64) -> i64 { return blocks | (ticks << 4) | (hollow << 12) | (channel << 24) | (pond << 28) | (1 << 40); }
 fn fl_start() {                // once a world, before its first piece is made
     if (FLOW_ON == 0) { return; }
     vox_block(B_RUN, T_WATER, T_WATER, 1);
     vox_block(B_SRUN, T_LL + 3, T_LL + 3, 1 + 2 + 12 * 16);
-    vox_flow(B_WATER, B_RUN, fw_how(7, 12, 512, 1), 0);
-    vox_flow(B_SLAG, B_SRUN, fw_how(3, 48, 0, 2), B_WATER | (B_CLINKER << 8));
+    vox_flow(B_WATER, B_RUN, fl_how(7, 12, 512, 1, 1200), 0);
+    vox_flow(B_SLAG, B_SRUN, fl_how(3, 48, 0, 2, 0), B_WATER | (B_CLINKER << 8));
 }
 fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
+fn is_slag(id: i64) -> bool { return id == B_SLAG || id == B_SRUN; }
+fn fl_carry() -> i64 { return FLOW_ON != 0 && g_world == 3 ? 32 : 0; }          // the bit of body_size: running water carries this body
 // what a cell beside water becomes when its block goes: the console lets the water in where it runs; in the old worlds the cell is water at once
 fn fl_hole(x: i64, y: i64, z: i64) -> i64 { return (FLOW_ON == 0 || g_world != 3) && water_beside(x, y, z) ? B_WATER : B_AIR; }
 
-global fl_washed: i64 = 0; global fl_clinker: i64 = 0; global fl_steam_t: i64 = 0; global fl_sx: i64 = 0; global fl_sy: i64 = 0; global fl_sz: i64 = 0;
-fn fl_tick() {
-    if (FLOW_ON == 0) { return; }
-    for (let mut n: i64 = 0; n < 8; n += 1) {      // what the water washed away and what slag set to, eight a tick
-        let c: i64 = flow_next();
-        if (c == 0 - 1) { return; }
-        let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
-        if (was == B_SLAG || was == B_SRUN) { fl_clinker += 1; fl_steam_t = 40; fl_sx = x; fl_sy = y; fl_sz = z; sfx_hiss(); }
-        else { fl_washed += 1; if (was == B_POT) { sfx_hiss(); } else if (was > 0) { drop_out(drop_of(was), 1, x, y, z); } }
+global fl_washed: i64 = 0; global fl_clinker: i64 = 0; global fl_quench: i64 = 0; global fl_steam_t: i64 = 0; global fl_sx: i64 = 0; global fl_sy: i64 = 0; global fl_sz: i64 = 0; global fl_burn_t: i64 = 0;
+// water has come to (x, y, z): the small fires beside it and under it go out
+fn fl_wets(x: i64, y: i64, z: i64) {
+    for (let mut d: i64 = 0; d < 6; d += 1) {
+        let nx: i64 = x + LK_DX[d]; let ny: i64 = y + LK_DY[d]; let nz: i64 = z + LK_DZ[d];
+        let v: i64 = vox_get(nx, ny, nz);
+        if (v == B_RUSH) { let i: i64 = f_find(nx, ny, nz); if (i >= 0) { f_del(i); } vox_set(nx, ny, nz, B_RUSH_OUT); fl_quench += 1; sfx_hiss(); }
+        else if (v == B_HEARTH_LIT) { let i: i64 = f_find(nx, ny, nz); if (i >= 0) { f_del(i); } vox_set(nx, ny, nz, B_HEARTH); fl_quench += 1; sfx_hiss(); }
     }
 }
-// the bucket: empty it takes a source, full it pours one (the rough version keeps what it holds in fl_bucket: 0 empty, 1 water, 2 slag)
+// slag has come to (x, y, z): what burns beside it burns, a keg goes off
+fn fl_burns(x: i64, y: i64, z: i64) {
+    for (let mut d: i64 = 0; d < 6; d += 1) { blaze_start(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]); }
+    lk_neighbours(x, y, z);
+}
+fn fl_tick() {
+    if (FLOW_ON == 0) { return; }
+    for (let mut n: i64 = 0; n < 12; n += 1) {      // where the two have come to, what they washed away, what slag set to: twelve a tick
+        let c: i64 = flow_next();
+        if (c == 0 - 1) { break; }
+        let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let now: i64 = vox_get(x, y, z);
+        if (now == B_CLINKER) { fl_clinker += 1; fl_steam_t = 40; fl_sx = x; fl_sy = y; fl_sz = z; if (n == 0) { sfx_hiss(); } }
+        else if (now == B_SRUN) { fl_burns(x, y, z); }
+        else if (now == B_RUN) { fl_wets(x, y, z); }
+        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } }
+    }
+    let fx: i64 = g_px >> 8; let fz: i64 = g_pz >> 8;      // slag underfoot: an ember a second, and it throws you back
+    if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; hit_player(1, fx * 256 + 128 - g_vx, fz * 256 + 128 - g_vz, 900); } }
+    if (fl_burn_t > 0) { fl_burn_t -= 1; }
+}
+// the bucket (the rough version keeps what it holds here; in earnest the satchel has a thing for each): empty it takes from water or a source of slag, full it pours a source out
 global fl_bucket: i64 = 0;
-fn fl_use(id: i64, x: i64, y: i64, z: i64) -> bool { return false; }
+fn fl_aimed() -> i64 {         // the first water or slag along the look within four blocks, before the block one points at
+    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
+    let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell();
+    for (let mut d: i64 = 0; d < 34; d += 1) {
+        let x: i64 = g_px + ((dx * d) >> 9); let y: i64 = eye_y() + ((dy * d) >> 9); let z: i64 = g_pz + ((dz * d) >> 9);
+        let l: i64 = vox_level(x >> 8, y >> 8, z >> 8) & 15;
+        if (l > 0 && (y & 255) < l * 32) { return cell(x >> 8, y >> 8, z >> 8); }
+        if (!is_none(stop) && cell(x >> 8, y >> 8, z >> 8) == stop) { return NONE; }
+    }
+    return NONE;
+}
+fn fl_use_bucket() -> bool {
+    if (FLOW_ON == 0 || g_world != 3 || g_inv_n[g_sel] <= 0 || g_inv_id[g_sel] != I_BUCKET) { return false; }
+    if (fl_bucket == 0) {
+        let c: i64 = fl_aimed(); if (is_none(c)) { return false; }
+        let id: i64 = vox_dip(px_of(c), py_of(c), pz_of(c)); if (id == 0) { return false; }
+        fl_bucket = id; sfx_pickup(); return true;
+    }
+    let t: i64 = place_target(); if (is_none(t)) { return false; }
+    vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); return true;
+}

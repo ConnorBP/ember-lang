@@ -369,6 +369,7 @@ fn use_press() {
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
+    if (fl_use_bucket()) { return true; }
     if (g_world == 1 && sow_selected()) { return true; }
     return place_block();
 }

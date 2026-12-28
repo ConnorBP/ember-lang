@@ -29,11 +29,14 @@ constexpr int kDX[6] = {1, -1, 0, 0, 0, 0}, kDZ[6] = {0, 0, 1, -1, 0, 0}, kDY[6]
 struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells; uint32_t asker = 0; };
 struct Kind {
     bool on = false;
-    int src = 0, run = 0, cost = 8, chan = 1, period = 12, fill = 512, meets = 0, makes = 0;
+    int src = 0, run = 0, cost = 8, chan = 1, period = 12, fill = 512, meets = 0, makes = 0, pond = 0;
+    bool tell = false;     // every place it comes to is told (flow_next), not only what it washes away
     std::vector<uint32_t> next, cur, wetlist;   // wetlist: the cells of this wave whose hollows are to be measured
     size_t at = 0, wat = 0;
     int stage = 0;
     std::unordered_map<uint32_t, Job> jobs;
+    std::vector<uint32_t> leaks;   // the land's own sources that something runs away from
+    size_t lat = 0;
 };
 Kind K[kFlowKinds];
 uint8_t g_role[kFlowKinds][256];
@@ -393,7 +396,7 @@ void looks(int k, size_t n) {
         }
         if (run && v == val(e.p)) { if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); ch.push_back(e.p); } else if (v || pool(e.p)) L.wetlist.push_back(e.p); continue; }
         if (!run && v == 0) continue;
-        if (!run) { if (g_role[k][id] == kWash) event(e.p, id); g_wr.push_back(Wr{e.p, uint8_t(L.run)}); ++g_st.wet; }
+        if (!run) { if (g_role[k][id] == kWash) event(e.p, id); else if (L.tell) event(e.p, 0); g_wr.push_back(Wr{e.p, uint8_t(L.run)}); ++g_st.wet; }
         ch.push_back(e.p);
         if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); continue; }
         set_val(e.p, v, run && pool(e.p));
@@ -401,6 +404,16 @@ void looks(int k, size_t n) {
         if (!run && K[o].on && K[o].meets) {   // the other one is what sets
             uint32_t q;
             for (int d = 0; d < 6; ++d) { const int r = nrole(o, e.p, d, &q); if (r == kSrc || r == kRun) { g_wr.push_back(Wr{q, uint8_t(K[o].makes)}); event(q, r == kSrc ? K[o].src : K[o].run); ch.push_back(q); ++g_epoch; } }
+        }
+    }
+    if (L.pond && S.endless) for (const N& e : nv) {   // a source of the land that gives: its pond may be a small one, that runs out
+        if (e.v <= 0 || L.leaks.size() >= 64) continue;
+        for (int d = 0; d < 6; ++d) {
+            if (d == 4) continue;
+            uint32_t q;
+            if (nrole(k, e.p, d, &q) != kSrc || win_cell_edited(X(q), Y(q), Z(q)) || (d < 4 && (!rests(k, q, kSrc) || !(ways_memo(k, q) >> (d ^ 1) & 1)))) continue;
+            if (std::find(L.leaks.begin(), L.leaks.end(), q) == L.leaks.end()) L.leaks.push_back(q);
+            break;
         }
     }
     bool solid = false;
@@ -494,6 +507,39 @@ void run_jobs(int k) {
         look(k, J.asker);
     }
 }
+// Every 30 ticks one of the places where a source of the land gives: when the still body it belongs to holds at most `pond` cells it loses 4 of its highest ones. They go on standing as running
+// liquid that the others feed, so the layer sinks as a whole when its last one is gone. A river, a lake: more cells than that, or land that is not here: they give for ever.
+void ponds(int k) {
+    Kind& L = K[k];
+    if (L.leaks.empty()) return;
+    if (L.lat >= L.leaks.size()) L.lat = 0;
+    const uint32_t p = L.leaks[L.lat];
+    auto forget = [&]() { L.leaks.erase(L.leaks.begin() + long(L.lat)); };
+    if (role(k, p) != kSrc || win_cell_edited(X(p), Y(p), Z(p))) { forget(); return; }
+    bool gives = false;
+    for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; gives = nrole(k, p, d, &q) == kRun && !pool(q) && (d == 4 || (rests(k, p, kSrc) && (ways_memo(k, p) >> d & 1))); }
+    if (!gives) { forget(); return; }
+    g_seen.clear(); g_seen.put(p);
+    static std::vector<uint32_t> body;
+    body.assign(1, p);
+    int top = 0;
+    for (size_t h = 0; h < body.size(); ++h) {
+        ++g_st.basin;
+        top = std::max(top, Y(body[h]));
+        for (int d = 0; d < 6; ++d) { uint32_t q; const int r = nrole(k, body[h], d, &q); if (r == kUnknown) { forget(); return; } if (r == kSrc && g_seen.put(q)) body.push_back(q); }
+        if (int(body.size()) > L.pond) { forget(); return; }
+    }
+    std::vector<uint32_t> hi;
+    for (const uint32_t c : body) if (Y(c) == top && !win_cell_edited(X(c), Y(c), Z(c))) hi.push_back(c);
+    std::sort(hi.begin(), hi.end());
+    if (hi.size() > 4) hi.resize(4);
+    if (hi.empty()) { forget(); return; }
+    for (const uint32_t c : hi) g_wr.push_back(Wr{c, uint8_t(L.run)});
+    apply();
+    ++g_epoch;
+    for (const uint32_t c : hi) { set_val(c, 0, true); around(k, c); }
+    ++L.lat;
+}
 // a piece is looked through: the list was full, or it has just come in
 void scan_piece(int slot) {
     const State& S = mut();
@@ -553,7 +599,7 @@ bool flow_run_id(int id) { return g_any && id != 0 && ((K[0].on && id == K[0].ru
 bool flow_live() { if (g_any) for (const uint8_t h : g_has) if (h) return true; return false; }
 FlowStat& flow_stat() { return g_st; }
 void flow_new_world() {
-    for (Kind& k : K) { k.next.clear(); k.cur.clear(); k.wetlist.clear(); k.at = k.wat = 0; k.stage = 0; k.jobs.clear(); }
+    for (Kind& k : K) { k.leaks.clear(); k.lat = 0; k.next.clear(); k.cur.clear(); k.wetlist.clear(); k.at = k.wat = 0; k.stage = 0; k.jobs.clear(); }
     std::memset(g_has, 0, sizeof g_has);
     std::memset(g_scan, 0, sizeof g_scan);
     g_h.clear(); g_cols.clear(); g_ev.clear(); g_ev_at = 0;
@@ -562,7 +608,7 @@ void flow_new_world() {
 void flow_reset() { for (Kind& k : K) k = Kind(); g_any = false; g_now = 0; g_st = FlowStat(); flow_new_world(); }
 bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
     State& S = mut();
-    const int reach = int(how & 15), ticks = int((how >> 4) & 255), fill = int((how >> 12) & 2047), chan = int((how >> 24) & 15);
+    const int reach = int(how & 15), ticks = int((how >> 4) & 255), fill = int((how >> 12) & 2047), chan = int((how >> 24) & 15), pond = int((how >> 28) & 4095);
     if (src < 1 || src >= kBlocks || run < 1 || run >= kBlocks || src == run || reach < 1 || reach > 7 || ticks < 4 || fill > kFlowBasinMost) return false;
     if (!(S.blk[run].flags & kFlagLiquid) || !S.cells) return false;   // (a source may be a solid block: slag one can stand on)
     int k = -1;
@@ -570,7 +616,7 @@ bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
     for (int i = 0; i < kFlowKinds && k < 0; ++i) if (!K[i].on) k = i;
     if (k < 0) return false;
     Kind& L = K[k];
-    L.on = true; L.src = int(src); L.run = int(run); L.cost = 64 / (reach + 1); L.chan = chan; L.period = ticks; L.fill = fill;
+    L.on = true; L.src = int(src); L.run = int(run); L.cost = 64 / (reach + 1); L.chan = chan; L.period = ticks; L.fill = fill; L.pond = std::min(pond, 3000); L.tell = (how >> 40) & 1;
     L.meets = int(meets & 127); L.makes = int((meets >> 8) & 127);
     if (L.makes == 0) L.meets = 0;
     g_any = true;
@@ -648,6 +694,7 @@ void flow_piece_out(int slot) {
         L.next.erase(std::remove_if(L.next.begin(), L.next.end(), in), L.next.end());
         if (L.at < L.cur.size()) { L.cur.erase(L.cur.begin(), L.cur.begin() + long(L.at)); L.cur.erase(std::remove_if(L.cur.begin(), L.cur.end(), in), L.cur.end()); } else L.cur.clear();
         L.at = 0;
+        L.leaks.erase(std::remove_if(L.leaks.begin(), L.leaks.end(), in), L.leaks.end());
         L.wetlist.erase(std::remove_if(L.wetlist.begin(), L.wetlist.end(), in), L.wetlist.end());
         L.wat = 0;
         for (auto it = L.jobs.begin(); it != L.jobs.end();) {   // a hollow that reaches into the piece: it is measured again when the piece is back
@@ -724,6 +771,7 @@ int64_t flow_tick() {
                 make_roles();
             }
         }
+        if (L.pond && mut().endless && g_now % 30 == 7 * k) ponds(k);
         if (L.stage == 0) continue;
         work = true;
         if (L.stage == 1) { const size_t a = L.at; looks(k, size_t(std::max(room, 16))); room -= int(L.at - a); if (L.at >= L.cur.size()) { L.cur.clear(); L.at = 0; L.stage = L.fill ? 2 : 0; if (!L.fill) L.wetlist.clear(); else if (room < kFlowTickLooks / 2) continue; } }
@@ -754,6 +802,35 @@ int flow_level(int64_t x, int64_t y, int64_t z) {
     if (S.endless) { if (!win_locate(x, z, &px, &pz)) return 0; }
     else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 0;
     return flow_level_phys(px, int(y), pz);
+}
+int flow_dip(int64_t x, int64_t y, int64_t z) {
+    State& S = mut();
+    int px = int(x), pz = int(z);
+    if (!g_any || !S.cells || land_mode() || y < 0 || y >= S.sy) return 0;
+    if (S.endless) { if (!win_locate(x, z, &px, &pz)) return 0; } else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 0;
+    make_roles();
+    uint32_t p = pk(px, int(y), pz);
+    for (int k = 0; k < kFlowKinds; ++k) {
+        if (!K[k].on) continue;
+        const int r = role(k, p);
+        if (r != kSrc && r != kRun) continue;
+        if (r == kRun) {
+            if (!K[k].fill) return 0;              // (what fills no hollow is taken at its source only)
+            if (!pool(p)) return K[k].src;         // from what runs one takes and it goes on running
+            std::vector<uint32_t> q{p};            // still water in a hollow: the nearest source in it is taken
+            std::unordered_set<uint32_t> seen{p};
+            uint32_t s = 0; bool got = false;
+            for (size_t h = 0; h < q.size() && h < 1024 && !got; ++h) for (int d = 0; d < 6 && !got; ++d) { uint32_t e; const int re = nrole(k, q[h], d, &e); if (re == kSrc) { s = e; got = true; } else if (re == kRun && seen.insert(e).second) q.push_back(e); }
+            if (!got) return K[k].src;
+            p = s;
+        }
+        int n = 0;
+        uint32_t q;
+        for (int d = 0; d < 5; ++d) n += nrole(k, p, d, &q) == kSrc;
+        if (n < 2) { int64_t u = 0; write_cell_phys(X(p), Y(p), Z(p), 0, &u); }   // (two sources beside it: it is full again at once)
+        return K[k].src;
+    }
+    return 0;
 }
 int64_t flow_next() {
     if (g_ev_at >= g_ev.size()) { g_ev.clear(); g_ev_at = 0; g_was = 0; return -1; }

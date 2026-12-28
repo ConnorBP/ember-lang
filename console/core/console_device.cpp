@@ -184,7 +184,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip"};
     return names.count(name) != 0;
 }
 
@@ -1715,6 +1715,7 @@ int64_t n_vox_flow(int64_t src, int64_t run, int64_t how, int64_t meets) {
     return 0;
 }
 int64_t n_vox_level(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 2; return vox::flow_level(x, y, z); }
+int64_t n_vox_dip(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 200; return vox::flow_dip(x, y, z); }
 int64_t n_flow_next() { Work wk; wk.extra = 2; return vox::flow_next(); }
 int64_t n_flow_was() { Work wk; wk.extra = 1; return vox::flow_was(); }
 void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
@@ -2077,6 +2078,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_vox_level>(m, "vox_level", I, {I, I, I});             // 154
     reg<&n_flow_next>(m, "flow_next", I, {});                    // 155
     reg<&n_flow_was>(m, "flow_was", I, {});                      // 156
+    reg<&n_vox_dip>(m, "vox_dip", I, {I, I, I});                 // 157
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

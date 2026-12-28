@@ -25,7 +25,8 @@ bool flow_live();                       // running liquid is somewhere in the wi
 void flow_reset();                      // another cart
 void flow_new_world();                  // another world: the lists are forgotten, the liquids stay
 // vox_flow: src runs as run. how: bits 0..3 the blocks it reaches on flat ground (1..7), bits 4..11 the ticks a block takes (4..255), bits 12..22 the largest hollow it fills (0..1,024 cells),
-// bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground). meets: a source it does not bear | the block both make << 8 (0: none)
+// bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground), bits 28..39 the largest still body of the land (of cells no player changed) that runs out when something
+// runs away from it (0: none does; endless worlds only), bit 40: flow_next tells every place it comes to. meets: a source it does not bear | the block both make << 8 (0: none)
 bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets);
 void flow_wrote(int x, int y, int z);   // a cell (of the physical columns) was written by the cart: look at what is round it
 void flow_box(int x0, int y0, int z0, int x1, int y1, int z1);   // the same for many cells at once
@@ -35,7 +36,8 @@ int64_t flow_tick();                    // one tick of the running; returns its 
 // what stands at a place: 0 none, else the height in eighths (1..8) | 16 it falls | 32 a source | the way it runs << 8 (0 none, 1..8: +z, +z+x, +x, +x-z, -z, -z-x, -x, -x+z)
 int flow_level(int64_t x, int64_t y, int64_t z);
 int flow_level_phys(int px, int y, int pz);
-int64_t flow_next();                    // the next place where running liquid washed something away or two liquids made a block (-1: none); flow_was() what stood there
+int flow_dip(int64_t x, int64_t y, int64_t z);   // a bucket is dipped in: the source's block, 0 for nothing. A source with two sources beside or under it stays, else it is gone
+int64_t flow_next();                    // the next place where running liquid washed something away, two liquids made a block or (bit 40) it came to (-1: none); flow_was() what stood there, 0 for free air
 int flow_was();
 void flow_draw_all();                   // the map's rows again (heights_reset)
 struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0; };

@@ -258,11 +258,11 @@ fn fi_pots_tick() {
         let x: i64 = fi_pt_x[i]; let y: i64 = fi_pt_y[i]; let z: i64 = fi_pt_z[i];
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { i += 1; continue; }
-        let mut out: bool = v == B_WATER; let taken: bool = v != B_POT && v != B_WATER;
+        let mut out: bool = is_water(v); let taken: bool = v != B_POT && !is_water(v);
         if (v == B_POT && abs(x - bx) < 160 && abs(z - bz) < 160) {
             if (!(fi_n == 0 && fi_pt_t[i] <= FI_POT_FLOOR)) { fi_pt_t[i] -= 1; }
             if (fi_pt_t[i] <= 0) { out = true; }
-            if (fi_tk % 10 == 0 && (vox_get(x, y + 1, z) == B_WATER || vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER || (ll_sleet() && !fi_roofed(x, y, z)))) { out = true; }
+            if (fi_tk % 10 == 0 && (is_water(vox_get(x, y + 1, z)) || is_water(vox_get(x + 1, y, z)) || is_water(vox_get(x - 1, y, z)) || is_water(vox_get(x, y, z + 1)) || is_water(vox_get(x, y, z - 1)) || (ll_sleet() && !fi_roofed(x, y, z)))) { out = true; }
         }
         if (!out && !taken) { i += 1; continue; }
         let t: i64 = fi_pt_t[i];

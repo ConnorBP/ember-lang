@@ -124,7 +124,7 @@ fn merge_cell(id: i64) -> i64 {
 }
 
 // is a block a wall against wind and cold? (an open door and a ladder are not)
-fn is_wall(v: i64) -> bool { return v > 0 && v != B_WATER && !is_open(v) && kin(v) != B_LADDER; }
+fn is_wall(v: i64) -> bool { return v > 0 && !is_water(v) && !is_open(v) && kin(v) != B_LADDER; }
 
 // ---- worlds saved before the blocks had shapes ----
 // They hold whole cubes with the plain ids. After such a world is read (try_load, then turn_step while it loads), every run of its packed changes that is a door, a shutter, a ladder or a stair gets its direction once, from
