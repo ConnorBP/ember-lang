@@ -66,6 +66,8 @@ class DisplayGl : public Sink {
   void set_program_cache(const std::string& dir) { want_cache_dir_ = dir; }
   // tests: replaces the driver's three strings in the key (another driver without another machine); empty = the real ones
   void test_driver_id(const std::string& id) { driver_id_ = id; }
+  std::string driver_tag() const;                // the driver's name as the saved programs keep it
+  bool binary_format_ok(uint32_t format) const;   // a format the driver lists for its program binaries
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
   const CacheStats& cache_stats() const { return cstats_; }
   // Free every GL object. Safe when not initialised; call it while the context is still current.

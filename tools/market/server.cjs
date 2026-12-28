@@ -1124,6 +1124,7 @@ function createMarketServer(opts) {
         if (!body || !M.isValidSlug(body.slug)) {
           return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
         }
+        if (!loadCatalogAll().some((x) => x.entry.slug === body.slug)) return sendJson(req, res, 200, { ok: true });   // only a cart that exists is counted
         const rt = body.runtime_version || req.headers['x-ember-runtime'] || '';
         aa.recordInstall(body.slug, rt);
         return sendJson(req, res, 200, { ok: true });

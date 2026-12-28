@@ -269,6 +269,7 @@ bool meta_signature_good(const MarketEntry& e, const ember::ed25519::PubKey& pub
     p += "\nchangelog:";
     good = good && market_quote(changelog, &p);
     p += "\nshell:";
+    if (shell && *shell && std::strcmp(shell, "plus") != 0 && std::strcmp(shell, "pocket") != 0) return false;   // an unknown shell is no entry of ours, not "pocket"
     p += (shell && std::strcmp(shell, "plus") == 0) ? "plus\n" : "pocket\n";
     return good && ember::ed25519::verify(sig, reinterpret_cast<const uint8_t*>(p.data()), p.size(), pub);
 }

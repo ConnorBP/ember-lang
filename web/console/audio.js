@@ -104,7 +104,8 @@
         const FM = EP.FilterModules;
         if (!FM || c !== ctx) throw new Error('the filter modules are not available');
         const url = URL.createObjectURL(new Blob([FM.worklet], { type: 'text/javascript' }));
-        return c.audioWorklet.addModule(url).then(function () { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } });
+        const done = function () { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } };
+        return c.audioWorklet.addModule(url).then(done, function (e) { done(); throw e; });
       }).then(function () {
         if (c !== ctx) return;
         const FM = EP.FilterModules;
@@ -136,7 +137,23 @@
             glueNode.connect(master);
             dest = musicBus;
             mixReady = true;
+            // M11: a processor that dies is silent for good, and the glue sits in series on the music: take the dead one out of the path
+            revNode.onprocessorerror = function () {
+              if (c !== ctx || !mixReady) return;
+              try { revSend.disconnect(); } catch (e2) { /* ignore */ }
+              try { revNode.disconnect(); } catch (e2) { /* ignore */ }
+              onLog('music mix: the reverb processor stopped, so the music plays without reverb');
+            };
+            glueNode.onprocessorerror = function () {
+              if (c !== ctx || !mixReady) return;
+              try { musicBus.disconnect(); } catch (e2) { /* ignore */ }
+              try { glueNode.disconnect(); } catch (e2) { /* ignore */ }
+              try { musicBus.connect(master); } catch (e2) { /* ignore */ }
+              onLog('music mix: the glue processor stopped, so the music plays without glue and ducking');
+            };
           } catch (e) {
+            // a node made before the throw must not stay connected to the graph
+            [musicBus, revSend, revReturn, revNode, glueNode].forEach(function (nd) { if (nd) { try { nd.disconnect(); } catch (e2) { /* ignore */ } } });
             musicBus = revSend = revNode = revReturn = glueNode = null;
             mixReady = false;
             dest = master;
@@ -184,7 +201,7 @@
       set('dec', filters[r + 4]); set('drive', filters[r + 5]); set('key', filters[r + 6]); set('note', f1);
       if (retrigger) { l.trig = l.trig >= 8388608 ? 1 : l.trig + 1; set('trig', l.trig); }
     }
-    function scheduleMix(mix, t) {
+    function scheduleMix(mix, t, kick) {
       if (!mixReady || !mix || mix.length < 14) return;
       const revOn = mix[0] >= 0 && mix[2] > 0 && (mix[3] | mix[4] | mix[5] | mix[6] | mix[7]) > 0;
       try {
@@ -197,12 +214,26 @@
         }
         glueNode.parameters.get('preset').setValueAtTime(mix[8], t);
         glueNode.parameters.get('mix').setValueAtTime(mix[9], t);
-        glueNode.parameters.get('duckAmt').setValueAtTime(mix[11], t);
-        glueNode.parameters.get('duckRel').setValueAtTime(mix[12] >= 20 ? mix[12] : 140, t);
+        // A step from one counter above 0 to the next is a kick (also with a muted drum lane). A step up from 0 is a kick only when
+        // this window holds a kick record: after a 0 (a stopped tune, a section with no ducking, a glue that became ready in the middle
+        // of a tune, an unmute) the counter that comes is the old one coming back, no kick of this moment, unless a kick sounds in this
+        // very window. Such a counter the glue learns with no duck depth; the depth follows 3 ms later.
         const kt = mix[13] | 0;
-        if (mix[11] > 0 && kt > 0 && kt !== lastKickTrig) {
+        const learn = !kick && lastKickTrig === 0 && kt !== 0 && mix[11] > 0;
+        glueNode.parameters.get('duckAmt').setValueAtTime(learn ? 0 : mix[11], t);
+        if (learn) glueNode.parameters.get('duckAmt').setValueAtTime(mix[11], t + 0.003);
+        glueNode.parameters.get('duckRel').setValueAtTime(mix[12] >= 20 ? mix[12] : 140, t);
+        // the counter follows the console's, 0 included (a new tune starts it again at 0), whether ducking is on or not: a counter that
+        // stayed at the old tune's last value would be taken for no hit when the next tune's counter reaches it (the worklet only
+        // ducks when the depth is on)
+        if (kt !== lastKickTrig) {
           lastKickTrig = kt;
           glueNode.parameters.get('kickTrig').setValueAtTime(kt, t);
+        } else if (kick && kt !== 0 && mix[11] > 0) {
+          // a kick record and the counter did not move: the next tune started in this very window with a kick, and its counter (back
+          // at 0, then this kick) stands where the old tune's stood. The glue sees the 0 for two frames, so the kick is a step for it.
+          glueNode.parameters.get('kickTrig').setValueAtTime(0, t);
+          glueNode.parameters.get('kickTrig').setValueAtTime(kt, t + 2 / ctx.sampleRate);
         }
       } catch (e) { /* ignore */ }
     }
@@ -307,7 +338,7 @@
       const isPad = (w & PAD_FLAG) !== 0;
       const wClean = w & ~MIX_LANE_MASK & ~PAD_FLAG;
       if (isPad && wave <= 3) return playPad(wave, f0, f1, ms, vol, t, sendAmt || 0);
-      if (wClean > 7 && wave <= 3) return playLead(wClean, wave, f0, f1, ms, vol, t, isMusic);
+      if (wClean > 7 && wave <= 3) return playLead(wClean, wave, f0, f1, ms, vol, t, isMusic, sendAmt || 0);
       const dur = Math.max(0.001, ms / 1000);
       const gain = ctx.createGain();
       let src, filter = null;
@@ -378,7 +409,7 @@
       else param.cancelScheduledValues(t);
     }
     // the lead's slide records: HOLD (slurred onward), SLIDE (legato from the held voice, gliding f0 -> f1 over G s)
-    function playLead(w, wave, f0, f1, ms, vol, t, isMusic) {
+    function playLead(w, wave, f0, f1, ms, vol, t, isMusic, sendAmt) {
       const hold = (w & 8) !== 0, slide = (w & 16) !== 0, G = ((w >> 12) & 1023) / 1000;
       const dur = Math.max(0.001, ms / 1000);
       const P = Math.max(0.0002, (vol / 15) * 0.25);
@@ -400,6 +431,10 @@
           g.setValueAtTime(P, t + 0.7 * dur);
           g.exponentialRampToValueAtTime(0.0001, t + dur);
           end = t + dur;
+        }
+        if (sendAmt > 0 && revSend) {                           // the continued note keeps sending to the reverb (M12)
+          if (!v.send) { v.send = ctx.createGain(); v.gain.connect(v.send); v.send.connect(revSend); }
+          v.send.gain.setValueAtTime(sendAmt, t);
         }
         v.src.stop(end + 0.02);                                 // the later stop wins
         v.peak = P; v.end = end + 0.02; v.holdEnd = hold ? holdEnd : null;
@@ -428,7 +463,14 @@
         end = t + dur;
       }
       gain.connect(outNode);
-      const v = { src: src, gain: gain, filter: null, start: t, end: end + 0.02, music: !!isMusic, wave: wave, peak: P, holdEnd: hold ? holdEnd : null };
+      let send = null;
+      if (sendAmt > 0 && revSend) {                             // M12: a slide or slur lead note reaches the reverb as every other note does
+        send = ctx.createGain();
+        send.gain.value = sendAmt;
+        gain.connect(send);
+        send.connect(revSend);
+      }
+      const v = { src: src, gain: gain, filter: null, send: send, start: t, end: end + 0.02, music: !!isMusic, wave: wave, peak: P, holdEnd: hold ? holdEnd : null };
       voices.push(v);
       src.onended = function () { killVoice(v); };
       src.start(t);
@@ -458,7 +500,11 @@
       const mixActive = !!(mix && mix.length >= 14 && ((mix[0] >= 0 && mix[2] > 0) || mix[8] > 0 || mix[11] > 0));
       if (mixActive) {
         if (fstate === 'idle') ensureFilters();
-        if (mixReady) scheduleMix(mix, t);
+        if (mixReady) {
+          let kick = false;                                                 // a kick record of this window (mix lane 5)
+          for (let i = 0; i + 4 < events.length && !kick; i += 5) kick = (mi === Infinity || i / 5 >= mi) && ((events[i] >> MIX_LANE_SHIFT) & 7) === 5;
+          scheduleMix(mix, t, kick);
+        }
         mixWasActive = true;
       } else if (mixWasActive && mixReady) {
         scheduleMix([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 140, 0, 0, 0], t);
@@ -498,7 +544,7 @@
       }
     }
 
-    function setMuted(b) { muted = !!b; applyGain(); }
+    function setMuted(b) { if (muted && !b) lastKickTrig = 0; muted = !!b; applyGain(); }   // the counter went on while muted: what comes next is no step from the last one
     function setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); applyGain(); }
     function suspend() { if (ctx) { try { const p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
     function resume() { if (ctx) { try { const p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }

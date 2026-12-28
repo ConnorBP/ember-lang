@@ -31,6 +31,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 90      # (the default is 360: a hung check would hold the runner for six hours)
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -42,6 +43,8 @@ jobs:
           node-version: 20
 
       - name: Check the committed modules (node ABI test)
+        env:
+          CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ: "1"   # that fuzz takes many minutes in one piece; ci.yml runs it as a job of its own on every change to the games
         run: bash tools/check_console_web.sh .
 
       - name: Stage the site

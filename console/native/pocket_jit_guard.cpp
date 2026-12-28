@@ -170,7 +170,8 @@ std::string cart_text_sha256(const std::string& src) {
     return hex;
 }
 
-std::string jit_key(const std::string& id, const std::string& src) { return cart_text_sha256(src) + " " + id; }
+// (the id is cut at 160 bytes: the key must fit the crash handler's buffer, and the hash of the text already tells the games apart)
+std::string jit_key(const std::string& id, const std::string& src) { return cart_text_sha256(src) + " " + id.substr(0, 160); }
 
 std::string file_identity(const std::string& path) {
     // sha256 of the file's bytes: it survives a copy (the packaged launcher copies the binary to a fresh RAM directory on
@@ -341,6 +342,7 @@ void JitGuard::arm(const std::string& key, int level) {
     // The handler's buffers first, then the flag, then the marker file: a crash while writing the marker is still recorded.
     if (!usable_) { armed_ = false; g_armed = 0; return; }
     const std::string cp = crashed_path();
+    if (cp.size() >= sizeof g_crash_path || key.size() >= sizeof g_crash_key) { armed_ = false; g_armed = 0; return; }   // (a cut path would write the marker somewhere else)
     std::snprintf(g_crash_path, sizeof g_crash_path, "%s", cp.c_str());
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
     g_armed = 1;

@@ -1653,6 +1653,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
+- [ ] **Water and lava that flow** (the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
 - [ ] Things to ride: boats, carts on rails.
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
@@ -1704,3 +1705,41 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
 - [ ] Waves two to six: boat, kegs, village folk, moving lamps (built, being joined); slag, orders, glass; track and carts; belts, cords, weather; the long nights.
+
+## The Code Audit of 2026-12-27
+
+`docs/audit/CODE_AUDIT_2026-12-27.md` says at each point whether it is repaired.
+
+- [x] Core and language: H1, M1 to M5, the launchers' settings file (H12) and the small points of these parts; H2 was not confirmed. Also: a depth limit for shader expressions while a game loads, the folder of saved shader programs, the memory of value numbering in very large functions.
+- [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
+- [x] Sound and music: H3 to H9, M6 to M13. (repaired 2026-12-28, each with a test that fails without it; no shipped tune changes, 28 games compared bit for bit)
+- [ ] M20 (edge cases of the native program and the ahead-of-time filters), the rest of M21 (the arm64 job without the console, traps of helper scripts).
+- [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
+- [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
+- [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.
+
+## Two Games Repaired After the Owner Played Them (2026-12-27)
+
+- [x] **WILDFIRE KARTS**: things beside and on the road grew in three to six jumps, stopped growing near the camera and hopped by whole rows. One perspective in 1/256 pixel now, with large masters for near things and a new console word, `spr_fit(id, x, y, w, h, flags)`: a sprite at any size. `wildfire_karts_view_test` measures every kind of thing while it comes nearer (largest jump in one tick 17 pixels before, 0 now).
+  - [ ] Changes between two masters show when one looks closely; very near things are coarse; far rivals are smaller than before; the horizon never turns in bends.
+- [x] **LANTERN CROSS**: the road was dark as water and its wagons looked like floating logs, so a newcomer jumped onto them. Road and river are drawn anew, short lines say what to do and what happened; a lit shrine no longer drops the frog into open water; one push is one hop; the first stage is kinder. `lantern_cross_river_test`: a hand with a D-pad and rolling thumbs reached the top in 16 % of its lives before, 92 % now.
+- [x] **A stick as a D-pad, in every game**: the weaker axis counts only near the diagonal and with hysteresis, the same rule in the native program, on the page and on touch pads (`stick_steps_test`).
+  - [ ] Try the numbers with a real thumb: they come from a model.
+- [ ] A test for every game that a newcomer's first minute ends as the picture promises: what looks like something to stand on carries, what looks dangerous kills.
+
+## Textures That Reach the Horizon in Cairnlight (2026-12-28)
+
+- [x] Blocks lost their picture beyond about ten blocks: the smaller pictures took the most frequent colour, so every speck, joint and frame lost the vote (1.7 % of the pixels of flat ground still stood out at 10 to 20 blocks, 0.8 % at 20 to 40; about 29 % now). `vox_skin` keeps the shares of colours in loose blocks, frames and joints in built ones, the shape of plants; soft patches carry the far meadow; the far map shows the true blocks.
+- [x] Review: far towers are no zebras (courses of stone melt into the wall's light at the small size), built blocks get no patches, the meadow seen from a tower is calmer, chip and processor agree for a negative calm and hits behind the eye.
+  - [ ] Boards of houses at 45 to 60 blocks are flat again: the price of the calm towers.
+  - [ ] The Fens are still busy; plants far away are boxes; roofs are a little darker.
+  - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
+  - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
+- [ ] Glass (its frame must use the same rule for built blocks, `e_vox_built`) and wave two (the moving picture of lamps and water inside `e_vox_skin`) have to be joined by hand; the generated text for `land` has 57,818 of 65,536 bytes, so wave two's shorter `#line` form has to come with them.
+
+## Left After the Music Repairs (2026-12-28)
+
+- [ ] With reverb, glue or ducking on, the cut that protects a late processor lifts only in a pause of the tune: let the filters fade back in under music that never pauses.
+- [ ] The console sends kick counter 0 while a section has no ducking; send the counter always, then the scheduler and the page need no workaround, and the first kick after it ducks with a muted drum lane too.
+- [ ] A new game on the page does not reset the reverb and the glue; the last room rings out in real time (native starts fresh).
+- [ ] Cost of a block on the handheld for a tune with the whole mix.

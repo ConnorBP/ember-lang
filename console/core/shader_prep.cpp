@@ -34,6 +34,7 @@ template <class T, class B> inline T* exact_as(B& n) { return ast_as<T*>(&n); }
 
 // every expression slot directly below `e` (not `e` itself)
 template <class F> void each_child(Expr& e, const F& f) {
+    safety::check_stack("shader pass");   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
     if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
@@ -58,6 +59,7 @@ template <class F> void each_child(Expr& e, const F& f) {
 
 // the statement's expression slots, in source order, and `blk` for every nested block
 template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
+    safety::check_stack("shader pass");
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
     if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
@@ -171,7 +173,7 @@ fn ember_cross3(a: vec3, b: vec3) -> vec3 { return vec3 { x: a.y * b.z - a.z * b
 
 // The grids a shader fills (plan_GPU_SHADERS 10.5 and 10.12): function name -> (grid number, 1 when its cells are f32). Set by shader_prepare before the
 // prepass; `name[x, y]` then reads the grid (the console's own `__gget_i` / `__gget_f`).
-const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;
+thread_local const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;   // per thread: two loads at once do not share it
 
 struct Prep {
     Program& prog;
@@ -227,6 +229,7 @@ struct Prep {
     std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
 
     std::string infer(const Expr& e) {
+        safety::check_stack("shader pass");   // (a long sum is this deep: the stack of the host may be 1 MB)
         if (ast_as<const IntLit*>(&e)) return "i64";
         if (ast_as<const FloatLit*>(&e)) return "f32";
         if (ast_as<const BoolLit*>(&e)) return "bool";
@@ -841,7 +844,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     }
     // the cart's Hit: which fields it has decides what a hit carries
     std::vector<FieldDecl> hf;
-    bool has_out = false, land_field = false;
+    bool has_out = false, has_at = false, land_field = false;
     if (hit) {
         static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land", "farx"};
         for (const FieldDecl& f : hit->fields) {
@@ -851,6 +854,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             }
             hf.push_back(f);
             if (f.name == "out") has_out = true;
+            if (f.name == "at") has_at = true;
             if (f.name == "land") land_field = true;
         }
     } else {
@@ -858,7 +862,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             FieldDecl f; f.name = n; hf.push_back(f);
         }
         if (has_far) { FieldDecl f; f.name = "land"; hf.push_back(f); }   // (the default Hit)
-        has_out = true;
+        has_out = has_at = true;
     }
     if (has_far && hit && !land_field) {
         errs.push_back({hit->loc.line, hit->loc.col, "a cart with an @far function needs the field `land: i64` in its `Hit` (1 for a hit on the far map)"});
@@ -961,15 +965,26 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    return __vox_paint(h.id as i64, h.side as i64);\n"
              "}\n";
     if (called("vox_skin") && !have("vox_skin"))
-        t += "fn vox_skin(h: Hit, calm: f32) -> i64 {\n"
-             "    if (h.id == 0) { return 0; }\n"
+        t += std::string("fn vox_skin(h: Hit, calm: f32) -> i64 {\n")
+             +             "    if (h.id == 0) { return 0; }\n" +
+             std::string(land && has_at && has_out ?   // a cell of the far map is 4 x 4 blocks: the picture of the very block one looks at, so nothing shows where the near blocks end
+             "    let mut u: f32 = h.u; let mut v: f32 = h.v; let mut x: i64 = h.x as i64; let mut y: i64 = h.y as i64; let mut z: i64 = h.z as i64;\n"
+             "    if (h.land == 1) {\n"
+             "        let p: vec3 = h.at - h.out * 0.01;\n"
+             "        x = floor(p.x) as i64; z = floor(p.z) as i64; u = h.side == 1 ? fract(p.z) : fract(p.x);\n"
+             "        if (h.side == 1 || h.side == 2) { y = floor(p.y) as i64; v = 1.0 - fract(p.y); } else { v = fract(p.z); }\n"
+             "    }\n"
+             "    __vox_uv(u, v);\n"
+             "    __vox_far(h.far);\n"
+             "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | (y << 16), x + __vox_home(0), z + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
+             "}\n" :
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_far(h.far);\n"
              "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | ((h.y as i64) << 16), h.x as i64 + __vox_home(0), h.z as i64 + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
-             "}\n";
+             "}\n");
     if ((called("vox_skin") || called("vox_skin_light")) && !have("vox_skin_light"))   // also for a cart's own table of skin bytes (vox_skin's format)
         t += "fn vox_skin_light(s: i64) -> f32 {\n"
-             "    return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625;\n"
+             "    return ((8 + ((s >> 4) & 7)) << ((s >> 7) & 1)) as f32 * 0.0625;\n"
              "}\n";
     if (called("vox_sunlit") && !have("vox_sunlit")) t += "fn vox_sunlit(h: Hit) -> f32 { __vox_sunn(h.out.x, h.out.y, h.out.z); return __vox_sunlit(h.at.x, h.at.y, h.at.z); }\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";
@@ -1036,6 +1051,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
 void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f) { g_fillers = f; }
+bool shader_fillers_set() { return g_fillers != nullptr; }
 
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
     Census census;

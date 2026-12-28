@@ -124,8 +124,14 @@
       }
       const crc = crc32(copy);
       if (!fromJournal) this.jput(world, rx, rz, counter, crc, copy);
-      const res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc, bytes: copy });
-      if (res === 0) { k[target] = counter; if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
+      // The copy and the counter are taken in this very step, before the put is awaited: a second write that starts while this one is on its way (a save of the
+      // same region, the rescue of a journal entry) must pick the other copy and the next counter, never the same ones. A put that fails gives them back.
+      const was = k[target];
+      k[target] = counter;
+      let res = 1;
+      try { res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc, bytes: copy }); }
+      finally { if (res !== 0 && k[target] === counter) k[target] = was; }
+      if (res === 0) { if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
       return res === 0 ? 1 : (res === 2 ? 2 : 0);
     }
     // the worlds this cart has stored: the numbers in the exact shape of its keys, ascending, no number twice, at most MAX_WORLDS (an array of BigInt; null when the store cannot be listed)

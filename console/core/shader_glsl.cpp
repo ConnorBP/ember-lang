@@ -92,25 +92,49 @@ const char kLastGlsl[] =
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
-// vox_skin: the block's picture at every distance. Rows 176 .. 335 of the look table: a sheet of 15 x 15 texels for each texture, sizes 8, 4, 2, 1 along u and along v
-const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) {
-  int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535;
-  float calm = float(cm) * 0.001;
-  int ti = e_vox_tex(id, side);
-  if (ti >= 160) return 134;
-  if (side == 4) return e_vox_paint(id, side) | 128;
-  vec3 a = abs(e_vdir);
+// vox_skin: the block's picture at every distance (console_vox_gpu.cpp skin is the C++ twin: keep every expression equal). Rows 176 .. 335 of the look table: a sheet of 15 x 15 texels for each texture,
+// sizes 8, 4, 2, 1 along u and along v, for built things. Rows 336 .. 495: four sheets of 8 x 8 for loose stuff and plants, whose texel is picked by the spot's own block. Rows 496 .. 559: soft patches.
+// e_vox_wide: how many of the least width (`cm` thousandths) a texel has along u and v, seen along d from `far`; e_vox_built: the texel of a built thing's picture there, 255 where it is a hole (the C++ built_texel).
+// A walk that must know whether a pane's frame or its glass is hit asks these two: the same answer as vox_skin's at every distance. (The block's place may be the window's: home is a multiple of 16.)
+const char kVoxSkinGlsl[] = R"GLSL(vec2 e_vox_wide(int side, vec3 d, float far, int cm, ivec3 b) {
+  vec3 a = side == 4 ? vec3(1.0) : abs(d);
   float c = max(side == 1 ? a.x : (side == 2 ? a.z : a.y), 0.0001);
-  vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
-  uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
-  vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
-  ivec2 l = ivec2(step(vec2(1.0), k) + step(vec2(2.0), k) + step(vec2(4.0), k));
-  ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
-  int fx = side == 0 ? e_vlook(173, id) : 0;
-  if ((fx & 1) != 0) { int sl = (int(u_view.z) / 12) & 7, sq = (fx >> 1) & 3; q = (q + (sq == 0 ? ivec2(0, -sl) : (sq == 1 ? ivec2(-sl, 0) : (sq == 2 ? ivec2(0, sl) : ivec2(sl, 0))))) & 7; }
-  if ((e_vox_kind(id) & 32) != 0) q = (q + (side == 0 || side == 3 ? ivec2((r >> 4) & 7u, (r >> 8) & 7u) : ivec2((r >> 4) & 7u, 0u))) & 7;
-  q = 16 - (ivec2(16) >> l) + (q >> l);
+  return max(side == 1 ? a.zy : (side == 2 ? a.xy : a.xz), vec2(c)) * (far * 16.0 / u_vcam[12] * (float(cm) * 0.001) * (0.8 + float((b.x * 7 ^ b.y * 5 ^ b.z * 13) & 15) * 0.025) / c);
+}
+int e_vox_built(int ti, int side, ivec3 b, ivec2 q, vec2 k) {
+  ivec2 l = max((floatBitsToInt(max(k, k * 1.5 - 0.5)) >> 23) - 126, 0);
+  l = min(l - ivec2(greaterThan(l, ivec2(1))), 4);
+  ivec2 z = ivec2(8) >> (l - ivec2(greaterThan(l, ivec2(2))));
+  q += (ivec2(side == 1 ? b.z : b.x, side == 1 || side == 2 ? -b.y : b.z) & 1) * 8 + ((ivec2(1) << l) >> 1);
+  q = (((q & 15) >> l) & (z - 1)) + 16 - z * 2;
   return e_vlook(176 + ti, q.y * 16 + q.x);
+}
+int e_vox_skin(int pk, int x, int z, int cm) {
+  int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535, ti = e_vox_tex(id, side), kind = e_vox_kind(id);
+  if (ti >= 160) return 134;
+  vec2 k = e_vox_wide(side, e_vdir, e_vfar, cm, ivec3(x, y, z));
+  ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  bool wall = side == 1 || side == 2, plant = side == 4;
+  if (plant || (kind & 32) != 0) {
+    int t = wall ? (x + z) >> 1 & 127 | (y * 5 & 127) << 7 : x & 127 | (z & 127) << 7;
+    t = e_vlook(496 + (t >> 8), t & 255) << 8;
+    ivec2 l = max((floatBitsToInt(max(k, k * 2.0 - 1.0)) >> 23) - 126, 0);
+    int lo = min(l.x, l.y), hi = min(max(l.x, l.y), 8), n = min((lo + min(hi, 1) * 2) >> 1, plant || (kind & 4) != 0 ? 2 : 3);
+    l = min(max(min(l, 8) - ivec2(greaterThan(l, ivec2(lo + 1))), hi - 3) + (n >> 1 & n), plant ? 2 : 8);
+    ivec2 m = (ivec2(1) << l) - 1, b = ~(m >> 3);
+    if (side == 1) z &= b.x; else x &= b.x;
+    if (wall) y &= b.y; else z &= b.y;
+    uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r = ((r ^ (r >> 13)) * 625341585u) >> 16;
+    if ((kind & 4) != 0 && hi == 0) r = 0u;
+    ivec2 s = ivec2(r >> 4, r >> 8) & 7, o = s & m;
+    q &= ~m;
+    q = ivec2(q.x + (plant ? o.x : s.x), q.y + (plant || wall ? o.y : s.y)) & 7;
+    return t | e_vlook(336 + ti, n * 64 + q.y * 8 + q.x);
+  }
+  int fx = side == 0 ? e_vlook(173, id) : 0;
+  if ((fx & 1) != 0) { int sl = int(u_view.z) / 12 & 15; if ((fx & 4) != 0) sl = -sl; q -= (fx & 2) != 0 ? ivec2(sl, 0) : ivec2(0, sl); }
+  int b = e_vox_built(ti, side, ivec3(x, y, z), q, k);
+  return 32768 | (b == 255 ? e_vlook(160, ti) | 64 : b);
 }
 )GLSL";
 // vox_sunlit: the sun map (console_vox_sun.cpp sunlit is the C++ twin: keep every expression equal). u_sun: row = the row of blocks counted towards the light, texel = line id modulo 512; bits 20.. the
@@ -638,7 +662,7 @@ const std::map<std::string, NativeMap>& native_map_all() {
 
 bool is_draw_native(const std::string& n) {
     static const std::unordered_set<std::string> s = {
-        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "sprite", "text", "num", "cursor", "color", "pal",
+        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "spr_fit", "sprite", "text", "num", "cursor", "color", "pal",
         "palr", "tscale", "cam", "camera", "zsprite", "light", "backlight", "tile", "map", "shade", "__shade"};
     return s.count(n) != 0;
 }
@@ -1195,6 +1219,7 @@ private:
     std::string ind(int n) { return std::string(size_t(n) * 2, ' '); }
 
     std::string block(const Block& b, int depth, bool is_root = false) {
+        safety::check_stack("shader pass");
         std::string s;
         for (const StmtPtr& sp : b.stmts) s += stmt(*sp, depth, is_root);
         return s;
@@ -1216,6 +1241,7 @@ private:
     }
 
     std::string stmt(Stmt& st, int d, bool is_root) {
+        safety::check_stack("shader pass");
         const std::string line = glsl_lines() ? ind(d) + "#line " + std::to_string(st.loc.line) + "\n" : std::string();
         if (auto* x = ast_as<LetStmt*>(&st)) {
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
@@ -1493,6 +1519,7 @@ private:
 
     // ---- expressions used as statements ----
     std::string effect(Expr& e) {
+        safety::check_stack("shader pass");
         if (auto* a = ast_as<AssignExpr*>(&e)) return assign(*a);
         if (auto* c = ast_as<CallExpr*>(&e)) return call(*c);
         fail(e.loc, "this statement does nothing in a shader");
@@ -1553,6 +1580,7 @@ private:
 
     // ---- expressions ----
     std::string expr(Expr& e) {
+        safety::check_stack("shader pass");
         if (auto* x = ast_as<IntLit*>(&e)) {
             if (x->v > INT32_MAX || x->v < INT32_MIN) {
                 if (!(x->ty && is_uns(x->ty) && x->v >= 0 && x->v <= int64_t(UINT32_MAX)))

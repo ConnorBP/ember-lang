@@ -801,14 +801,17 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     // the sliding pictures (the blocks 5 to 8 and 10 of skin_view.ember) move with the frame: at ticks 46, 58 and 70 the chip draws the processor's colours, and the pictures
     // of the three ticks differ from each other (control: a look that did not slide would give three equal pictures)
     {
-      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
-      std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
-      const int ticks[3] = {46, 58, 70};
-      for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
-      for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
-      std::printf("SLIDE chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", off, moved);
-      ok(off * 1000 <= 3 * 23040 * 3, "slide: the chip's sliding pictures equal the processor's at ticks 46, 58 and 70 (" + std::to_string(off) + " px differ)");
-      ok(moved > 200, "slide control: the pictures move with the clock (" + std::to_string(moved) + " px change between the ticks)");
+      // (calm 1.2 shows the picture and its half size, 4 and 9 what a block far away shows: size 2 and size 2 over two blocks; ticks 160 and 190 are past the eighth step, where a slide over one block would jump)
+      for (const char* calm : {"1.2", "4.0", "9.0"}) {
+        const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+        std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
+        const int ticks[3] = {46, std::string(calm) == "1.2" ? 58 : 160, std::string(calm) == "1.2" ? 70 : 190};
+        for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
+        for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
+        std::printf("SLIDE calm %s, chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", calm, off, moved);
+        ok(off * 1000 <= 3 * 23040 * 3, std::string("slide: the chip's sliding pictures equal the processor's at three ticks, calm ") + calm + " (" + std::to_string(off) + " px differ)");
+        ok(moved > 200, std::string("slide control: the pictures move with the clock, calm ") + calm + " (" + std::to_string(moved) + " px change between the ticks)");
+      }
     }
     // control: the processor at another calm than the chip is seen by the comparison
     {
@@ -819,6 +822,25 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       int diff = 0;
       for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
+    }
+    // a calm of zero or less: the chip's sizes come from a shift of a signed word (0 for a negative number), the processor's must be the same; so must a calm too large for a whole number of 32 bits. Control: calm 1.2 is another picture.
+    {
+      std::vector<uint8_t> usual;
+      for (const char* calm : {"1.2", "0.0", "0.0 - 1.3", "0.0 - 4000000.0", "4000000.0"}) {   // (the last two: thousandths beyond 32 bits)
+        long hits = 0, diff = 0, other = 0;
+        for (int mode = 1; mode <= 2; ++mode) {
+          const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+          ec_vox_gpu_reset();
+          std::vector<uint8_t> Gp = picture(sg, 1, m, 46, err), Cp = picture(sg, 0, m, 46, err);
+          if (Gp.size() != 23040 || Cp.size() != 23040) { ok(false, std::string("skin: drawn both ways, calm ") + calm + " (" + err + ")"); continue; }
+          if (mode == 1 && usual.empty()) usual = Cp;
+          for (size_t i = 0; i < 23040; ++i) { hits += Gp[i] != 0 || Cp[i] != 0; diff += Gp[i] != Cp[i]; if (mode == 1) other += Cp[i] != usual[i]; }
+        }
+        std::printf("SKIN calm %s: %ld of %ld differ from the processor, %ld from calm 1.2\n", calm, diff, hits, other);
+        if (std::string(calm) == "1.2") continue;
+        ok(hits > 8000 && diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's at a calm of ") + calm + " (" + std::to_string(diff) + " of " + std::to_string(hits) + ")");
+        ok(other > 800, std::string("skin control: calm ") + calm + " is another picture than calm 1.2 (" + std::to_string(other) + " differ)");
+      }
     }
     // the processor's two ways to run the shader (the native JIT, and the interpreter the web module uses) draw the same picture (a native of more than four ints would trap in the interpreter)
     {
@@ -1111,7 +1133,7 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     ProgramCache pc;
     pc.set_dir(dir);
     pc.set_cap(orig.size() + 100);
-    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, "test driver", 1, orig.data(), orig.size() / 2);
     uint64_t total = 0;
     for (const std::string& f : files()) total += fs::file_size(f);
     ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");

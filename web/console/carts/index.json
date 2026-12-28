@@ -78,8 +78,8 @@
   },
   {
    "id": "cairnlight",
-   "len": 585504,
-   "sha256": "55bfc927c9aed95318fb50f7001eed05817d9c551a00c6be86e480f71a095105"
+   "len": 585588,
+   "sha256": "79d2996627d1e4b87fb21ea8d6cd26187d5e0fc9e982713b216b503234fa7fec"
   },
   {
    "id": "glasskey_hall",
@@ -108,8 +108,8 @@
   },
   {
    "id": "lantern_cross",
-   "len": 87615,
-   "sha256": "f1cbfb38b57bbb5d29b71ff9f42f577e6b9d779cf8e223b0b7f7bb242771848f"
+   "len": 101941,
+   "sha256": "590315db2e5abc519ed4a498e92b0607ee807342bf0f08763d21ca4a2db443d3"
   },
   {
    "id": "kiln_stack",
@@ -133,8 +133,8 @@
   },
   {
    "id": "wildfire_karts",
-   "len": 185430,
-   "sha256": "3f1c2ab539147936cd0ffbb5640dd938237e3a3a9f0bd6e11335e31c052d313d"
+   "len": 220701,
+   "sha256": "e38d2ee131f1ba32df51561c505202ff047c6f9b13d3d185894704959f502fb5"
   },
   {
    "id": "ember_brawl",

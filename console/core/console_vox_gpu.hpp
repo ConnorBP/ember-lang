@@ -10,13 +10,18 @@ namespace ember::console::vox {
 constexpr int kLookFx = 173;                // row 173: a block's look (shapes 32, 36 .. 43): bit 0 the picture on top slides, bits 1..2 toward which side, bit 3 only glowing texels are at full strength
 constexpr int kKindGlowTex = 128;           // block_flags: shape 32 or 40 + q, only the texels of glowing colours are at full strength
 constexpr int kSlideTicks = 12;             // the sliding picture moves one texel every this many frames
-constexpr int kLookW = 256, kLookH = 336;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
-                                            // 163 its kind (block_flags), 167 .. 172 the boxes of its shape (kLookBoxes), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
+constexpr int kLookW = 256, kLookH = 560;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
+                                            // 163 its kind (block_flags), 167 .. 172 the boxes of its shape (kLookBoxes), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made;
+                                            // for a cart that calls vox_skin: 176 .. 335 the smaller pictures of built things, 336 .. 495 the four sheets of loose stuff and plants, 496 .. 559 the large soft patches (see look_pack)
 constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
 constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)
 constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
 constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame = 0);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
+// The rule for frame or hole of a built thing's picture at every distance, for a walk that must know what it hits: skin_wide says how wide a texel is, built_texel gives the texel, 255 for a hole (GLSL: e_vox_wide,
+// e_vox_built). x, y, z may be the window's place (home is a multiple of 16). The look table has the sheets only after want_skin().
+void skin_wide(int side, const float* d, float far, float focal, float calm, int x, int y, int z, float* ku, float* kv);
+int built_texel(int ti, int bu, int bv, int uu, int vv, float ku, float kv);   // bu, bv: the block's place along u and v (v runs down a wall: -y); uu, vv the texel 0..7
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row

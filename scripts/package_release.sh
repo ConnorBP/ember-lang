@@ -7,6 +7,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${1:-buildt}"
 VERSION="${2:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)}"
+# The label ends up in paths that are made and taken away: a plain name only (no slash, no "..", no leading dot).
+case "$VERSION" in
+    ''|.*|*[!A-Za-z0-9._-]*) echo "error: the version must be a plain name of letters, digits, '.', '_' and '-' (got '$VERSION')" >&2; exit 2 ;;
+esac
+[ "${#VERSION}" -le 64 ] || { echo "error: the version is longer than 64 characters" >&2; exit 2; }
 [[ "$BUILD" = /* ]] || BUILD="$ROOT/$BUILD"
 PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]_-')-$(uname -m)"
 STAGE="$ROOT/dist/ember-$VERSION-$PLATFORM"

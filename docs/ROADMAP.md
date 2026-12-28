@@ -4016,3 +4016,17 @@ Open points: `TODO.md`, "Games Start Faster".
 - **Kept:** both islands and the Builder with their saves.
 
 The next waves and what was dropped, each with its reason: `docs/planning/plan_LONG_LAND.md`. Open points: `TODO.md`, "The Long Land, Wave One".
+
+## Water and Lava That Flow (queued on 2026-12-27)
+
+First package of the Long Land's third wave (`ll-flow`): liquids spread with levels, fall, run dry and make new sources; water and slag share the mechanism. What it is for, the rules it must keep and how it is proven: `docs/planning/plan_LONG_LAND.md`, section 5.1b. It replaces the decision of the first plan to leave flowing water out.
+
+## Two Games Repaired After the Owner Played Them (2026-12-27)
+
+- **Wildfire Karts** has one continuous perspective (`docs/planning/design_WILDFIRE_KARTS.md`), as Cinder Run got one before it. The sprite at any size is a word of the console now (`spr_fit`), for every game in which things come nearer.
+- **Lantern Cross** reads at first sight: a road with vehicles, a river with logs and turtles. The lesson for every game: a bot that knows the rules proves that a game can be won, not that a person understands the picture. Its new test plays with a reaction time and a clumsy thumb.
+- **Sticks:** one askew push no longer counts as two directions in games with steps.
+
+## Textures That Reach the Horizon in Cairnlight (2026-12-28)
+
+- Every block keeps a visible picture at every distance, at 60 pictures a second on the handheld (at most 0.4 ms more). The rule lives in the console's own shader helper `vox_skin`, so every block game has it. Next to it: glass and ice with the same rule for their frames.

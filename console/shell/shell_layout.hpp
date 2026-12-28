@@ -318,14 +318,18 @@ inline Target hit_target(const ShellLayout& L, int x, int y) {
 }
 
 // The button bits (d-pad left 1, right 2, up 4, down 8; a 16, b 32, start 64, select 128; menu 192) a pointer at (x, y) holds on target t.
-// The d-pad rule is the web padBits 0.25 deadzone, evaluated even outside the rect (a captured pointer may drift off it). It is done
-// doubled (2*pX - (x0+x1)) so nothing is halved or rounded.
+// The d-pad rule is the web padBits: past a quarter of the half width, and the weaker axis only past three fifths of the stronger one
+// (a thumb a little beside the arm means the arm). It is evaluated even outside the rect (a captured pointer may drift off it), and doubled
+// (2*pX - (x0+x1)) so nothing is halved or rounded.
 inline int target_bits(const ShellLayout& L, Target t, int x, int y) {
   switch (t) {
     case Target::Dpad: {
       detail::Box r = detail::shell_box(L, spec::kDpadRect);
       int64_t pX = int64_t(x) * 8 + 4, pY = int64_t(y) * 8 + 4;
       int64_t dx2 = 2 * pX - (r.x0 + r.x1), dy2 = 2 * pY - (r.y0 + r.y1), w = r.x1 - r.x0, h = r.y1 - r.y0;
+      const int64_t ax = dx2 < 0 ? -dx2 : dx2, ay = dy2 < 0 ? -dy2 : dy2;
+      if (ax * 5 <= ay * 3) dx2 = 0;
+      if (ay * 5 <= ax * 3) dy2 = 0;
       int bits = 0;
       if (dx2 * spec::kDpadDeadzoneDen < -w) bits |= 1 << spec::kDpadBitL;
       if (dx2 * spec::kDpadDeadzoneDen > w) bits |= 1 << spec::kDpadBitR;

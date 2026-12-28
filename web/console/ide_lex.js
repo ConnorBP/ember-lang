@@ -17,7 +17,7 @@
   var LISTW = new Set('push pop insert remove remove_swap clear reserve resize has get keys values'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@wake', '@far', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
-  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
+  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr spr_fit cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
     'music_lane music_filter music_tempo music_transpose music_vary music_section music_queue music_cue ' +

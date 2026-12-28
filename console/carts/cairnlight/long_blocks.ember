@@ -149,7 +149,7 @@ fn ll_load_pictures() {
 // the look: side and top picture, flags (4 holes, 2 glowing, 16 x n the light it gives, 256 a cross)
 fn ll_load_blocks() {
     ll_load_pictures();
-    vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4);
+    vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4 + 512);
     vox_block(B_ASH, T_LL + 1, T_LL + 1, 512);
     vox_block(B_CLINKER, T_LL + 2, T_LL + 2, 512);
     vox_block(B_SLAG, T_LL + 3, T_LL + 3, BF_SLIDE_GLOW + 12 * 16);   // its glowing texels at full strength, the picture on top flowing toward +z

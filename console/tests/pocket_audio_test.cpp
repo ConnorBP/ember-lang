@@ -6,6 +6,7 @@
 #include "audio_dsp_test.hpp"      // unit tests of the web-parity DSP (biquad, noise, band-limiting, envelope, compressor)
 #include "audio_parity_test.hpp"   // native-vs-web A/B against Chromium-derived reference numbers
 #include "slide_audio_test.hpp"    // the legato lead: HOLD and SLIDE records (plan_MUSIC_SLIDE T8)
+#include "mix_fix_test.hpp"        // the repairs of the music mix (safety cut, new game, glue, mute)
 
 #include <algorithm>
 #include <cmath>
@@ -631,6 +632,7 @@ int main() {
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);
     g_fail += audioparity::run_parity_tests_all();
     for (int sr : {44100, 48000, 32000}) g_fail += slidetest::run_slide_tests(sr);
+    for (int sr : {44100, 48000, 32000}) g_fail += mixfix::run_mix_fix_tests(sr);
 
     std::printf(g_fail ? "pocket_audio_test: %d FAILED\n" : "pocket_audio_test: ok\n", g_fail);
     return g_fail ? 1 : 0;
