@@ -979,7 +979,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n");
     if ((called("vox_skin") || called("vox_skin_light")) && !have("vox_skin_light"))   // also for a cart's own table of skin bytes (vox_skin's format)
         t += "fn vox_skin_light(s: i64) -> f32 {\n"
-             "    return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625;\n"
+             "    return ((8 + ((s >> 4) & 7)) << ((s >> 7) & 1)) as f32 * 0.0625;\n"
              "}\n";
     if (called("vox_sunlit") && !have("vox_sunlit")) t += "fn vox_sunlit(h: Hit) -> f32 { __vox_sunn(h.out.x, h.out.y, h.out.z); return __vox_sunlit(h.at.x, h.at.y, h.at.z); }\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";

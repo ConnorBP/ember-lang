@@ -7,7 +7,7 @@
 
 namespace ember::console::vox {
 
-constexpr int kLookW = 256, kLookH = 496;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
+constexpr int kLookW = 256, kLookH = 560;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
                                             // 163 its kind (block_flags), 167 .. 172 the boxes of its shape (kLookBoxes), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
 constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
 constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)

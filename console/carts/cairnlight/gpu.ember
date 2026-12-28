@@ -196,10 +196,6 @@ fn gl_draw() {
 
 // ---- the sky ----
 // smooth value noise 0..1 (the cart has its own `noise` for the island): small whole numbers only, so a graphics chip and the CPU agree
-fn gl_rnd(a: i64, b: i64) -> f32 {
-    let m: i64 = ((a * 73 + b * 151) * (a * 31 + b * 97 + 13)) & 1023;
-    return m as f32 * 0.0009775;
-}
 fn gl_noise(x: f32, y: f32) -> f32 {
     let ix: i64 = floor(x) as i64;
     let iy: i64 = floor(y) as i64;
@@ -207,7 +203,12 @@ fn gl_noise(x: f32, y: f32) -> f32 {
     let fy: f32 = fract(y);
     let ux: f32 = fx * fx * (3.0 - 2.0 * fx);
     let uy: f32 = fy * fy * (3.0 - 2.0 * fy);
-    return mix(mix(gl_rnd(ix, iy), gl_rnd(ix + 1, iy), ux), mix(gl_rnd(ix, iy + 1), gl_rnd(ix + 1, iy + 1), ux), uy);
+    // the number of a corner (a, b): ((73 a + 151 b) (31 a + 97 b + 13)) & 1023; the two factors are worked out once and stepped
+    let p: i64 = ix * 73 + iy * 151;
+    let q: i64 = ix * 31 + iy * 97 + 13;
+    let r0: f32 = mix(((p * q) & 1023) as f32, (((p + 73) * (q + 31)) & 1023) as f32, ux);
+    let r1: f32 = mix((((p + 151) * (q + 97)) & 1023) as f32, (((p + 224) * (q + 128)) & 1023) as f32, ux);
+    return mix(r0, r1, uy) * 0.0009775;
 }
 fn gl_step(a: f32, b: f32, x: f32) -> f32 { return clamp((x - a) / (b - a), 0.0, 1.0); }
 
@@ -423,13 +424,10 @@ fn land(x: f32, y: f32) -> i64 {
         // while the sun stands low it gives the ground little (it only grazes it), so the long shadows of the evening would fade just when they are longest: the shade is
         // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
         b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
-        let wx: f32 = h.at.x + (hx & 16383) as f32;
-        let wz: f32 = h.at.z + (hz & 16383) as f32;
-        let big: f32 = side == 0 ? gl_noise(wx * 0.125, wz * 0.125) : gl_noise((wx + wz) * 0.0625, h.at.y * 0.625);
         // the light of all together rises gently above six tenths (it never stops at a flat top: in the noon sun the corners and the texels still show)
         b = b * vox_skin_light(skin);
         if (b > 0.6) { b = 1.25 - 0.4225 / (b + 0.05); }
-        b = min(b * (0.8 + 0.34 * big), 1.0);   // meadows with lighter and darker patches, layers along the walls
+        b = min(b * (0.8 + (skin >> 8) as f32 * 0.00133), 1.0);   // meadows with lighter and darker patches, layers along the walls
         if (!wet) {
             // from here on the hue moves and the brightness stays: b is how light it is (0 to 255) until the end
             b = b * (gl_tone[2048 + col] as i64) as f32;

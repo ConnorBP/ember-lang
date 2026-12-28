@@ -428,15 +428,31 @@ const uint8_t* loose_skins() {
 }
 inline uint32_t skin_hash(int x, int y, int z) { uint32_t r = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u; r = (r ^ (r >> 13)) * 625341585u; return r >> 16; }
 inline int skin_size(float k) { uint32_t b; std::memcpy(&b, &k, 4); return std::max(int(b >> 23) - 126, 0); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two
+// Large soft patches, so that a field is not one colour from end to end: 128 x 128 blocks of smooth noise (waves of 8 blocks, whole numbers only; it repeats without a seam). On top of a block it is read by
+// x and z, on its sides by the height above all: layers.
+const uint8_t* patches() {
+    static uint8_t P[128 * 128];
+    static const bool made = [] {
+        auto corner = [](int a, int b) { const uint32_t h = skin_hash((a & 15) + 1000, 7, (b & 15) + 2000); return int(h & 255u); };
+        static const int ease[8] = {0, 11, 40, 81, 128, 175, 216, 245};   // 3 t^2 - 2 t^3, of 256
+        for (int z = 0; z < 128; ++z) for (int x = 0; x < 128; ++x) {
+            const int a = x >> 3, b = z >> 3, fx = ease[x & 7], fz = ease[z & 7];
+            P[z * 128 + x] = uint8_t(((corner(a, b) * (256 - fx) + corner(a + 1, b) * fx) * (256 - fz) + (corner(a, b + 1) * (256 - fx) + corner(a + 1, b + 1) * fx) * fz) >> 16);
+        }
+        return true;
+    }();
+    (void)made;
+    return P;
+}
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
     const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross;   // a cross has no face to be seen at an angle
     const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
     const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
-    uint32_t r = skin_hash(x, y, z);
+    const int patch = patches()[side == 1 || side == 2 ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127)] << 8;
     const bool loose = cross || (kind & kKindLoose) != 0;
-    const float k = far * 16.0f / focal * calm * (0.8f + float(int(r & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
+    const float k = far * 16.0f / focal * calm * (0.8f + float(int((uint32_t(x) * 7u ^ uint32_t(y) * 5u ^ uint32_t(z) * 13u) & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
     int lu = skin_size(loose ? std::max(ku, ku * 2.0f - 1.0f) : ku), lv = skin_size(loose ? std::max(kv, kv * 2.0f - 1.0f) : kv);   // (the spots of loose stuff are larger the farther they are, up to twice)
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
     if (loose) {
@@ -449,20 +465,21 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
         const bool wall = side == 1 || side == 2;
         if (side == 1) z &= ~(mu >> 3); else x &= ~(mu >> 3);
         if (wall) y &= ~(mv >> 3); else z &= ~(mv >> 3);
-        r = skin_hash(x, y, z);
+        uint32_t r = skin_hash(x, y, z);
         if ((kind & 4) != 0 && hi == 0) r = 0;   // a picture with holes near by: the holes are the walk's, which does not shift
         const int su = int(r >> 4) & 7, sv = int(r >> 8) & 7;
         uu = cross ? (uu & ~mu) | (su & mu) : ((uu & ~mu) + su) & 7;   // (a plant stands where it stands: any texel of the spot, but never of the other side)
         vv = cross || wall ? (vv & ~mv) | (sv & mv) : ((vv & ~mv) + sv) & 7;
-        return loose_skins()[size_t(ti) * 256 + size_t(sheet) * 64 + size_t(vv * 8 + uu)];
+        return patch | loose_skins()[size_t(ti) * 256 + size_t(sheet) * 64 + size_t(vv * 8 + uu)];
     }
     lu = std::min(lu, 3); lv = std::min(lv, 3);
-    return skins()[size_t(ti) * 256 + size_t((16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu))];
+    return patch | skins()[size_t(ti) * 256 + size_t((16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu))];
 }
 
 void look_pack(uint8_t* out) {
     const State& S = state();
     std::memset(out, 0, size_t(kLookW) * kLookH);
+    if (g_skin_wanted) std::memcpy(out + size_t(496) * kLookW, patches(), 128 * 128);
     for (int t = 0; t < kTextures; ++t) {
         std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
         if (g_skin_wanted) { std::memcpy(out + size_t(176 + t) * kLookW, skins() + size_t(t) * 256, 256); std::memcpy(out + size_t(336 + t) * kLookW, loose_skins() + size_t(t) * 256, 256); }
