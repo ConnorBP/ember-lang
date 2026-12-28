@@ -775,6 +775,49 @@ bool moment_ok(std::string* why) {
   if (!f.released || (f.saved_bits & vox::kSavedFull) == 0) no("a store that is full holds the blob for ever, or vox_saved does not say it");
   return good;
 }
+
+// running water at the seam of two rules: a pond of rule 2 (x 512 to 539, a source of the land at y 29) lies beside the open air of rule 1 (the ground there ends at 19): the land's own water beside the land's own air
+// does not run when the pieces of the two rules meet; a change of the player beside it does (so the test could see a flood)
+std::string cart_rule2_water() {
+  std::string c = cart_rule2();
+  auto sub = [&](const std::string& a, const std::string& b) { const size_t at = c.find(a); if (at != std::string::npos) c.replace(at, a.size(), b); };
+  sub("rule_body(x0, z0, top); }", "rule_body(x0, z0, top); if (rule >= 2) { for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { if (x >= 512 && x < 540 && z >= 0 && z < 32) { vox_set(x, 29, z, 5); } } } } }");
+  sub("    vox_sky(6, 7, 0, 0);\n    vox_endless(seed);\n}", "    vox_sky(6, 7, 0, 0);\n    vox_block(5, 0, 0, 1);\n    vox_block(6, 0, 0, 1);\n    vox_endless(seed);\n}");
+  sub("fn tick() {\n", "fn tick() {\n    save(40, vox_flow(5, 6, 7 | (12 << 4) | (512 << 12) | (1 << 24), 0));\n");
+  return c;
+}
+int64_t running_cells(int64_t x0, int64_t x1, int64_t z0, int64_t z1) {
+  int64_t n = 0;
+  for (int64_t x = x0; x <= x1; ++x) for (int64_t z = z0; z <= z1; ++z) for (int64_t y = 8; y < 40; ++y) if (vox::get(x, y, z) == 6) ++n;
+  return n;
+}
+bool seam_water(bool change, int64_t* wet, int64_t* source_cells) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  g_src_override = cart_rule2_water();
+  // a world with a region of rule 1 on the west of the seam: one block put there before the pond exists makes region 0 rule 1 ... the program of this cart is rule 2 already,
+  // so the number of a region is the newest: the west is made rule 1 by a file of the first program (a block of the player in it)
+  {
+    std::vector<std::pair<int, vox::Edits>> pcs;
+    vox::Edits e; e.emplace_back(uint16_t((5 * 16 + 5) * 64 + 40), 7);
+    pcs.emplace_back(5, e);
+    std::vector<uint8_t> f;
+    vox::reg_encode_for_test(kSeed, 0, 0, pcs, &f, 1);
+    h.mem[std::make_tuple(kSeed, int64_t(0), int64_t(0))] = f;
+  }
+  if (!start(h, 500, 16)) { g_src_override.clear(); return false; }
+  settle_at(h, 500, 16);
+  *source_cells = 0;
+  for (int64_t x = 512; x < 540; ++x) for (int64_t z = 0; z < 32; ++z) if (vox::get(x, 29, z) == 5) ++*source_cells;
+  const bool west_air = vox::get(511, 29, 16) == 0 && vox::get(511, 25, 16) == 0 && vox::get(511, 19, 16) == 2;
+  if (change) { cmd(2, 511, 29, 16, 5); tick(h, 2); }   // the player pours a source of his own at the seam
+  tick(h, 900);
+  *wet = running_cells(480, 560, 0, 40);
+  if (std::getenv("SEAM_DEBUG")) std::fprintf(stderr, "seam change=%d wet=%lld flow=%d level(511,29,16)=%lld at 511: %d log: %s\n", change ? 1 : 0, (long long)*wet, int(S()[40]), (long long)ec_vox_info(0), int(vox::get(511, 29, 16)), log_text().c_str());
+  g_src_override.clear();
+  return west_air;
+}
 // a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
 bool full_store_ok(bool truncating) {
   vox::reg_test_knob(0, 0);
@@ -1229,6 +1272,12 @@ int main(int argc, char** argv) {
     ok(mok, "one moment for the save: blob_save makes the changed regions safe first (in the same tick, in slices), the blob goes to the host only then and blob_info says 1 until then; no change in the world, no wait; a full store does not hold the blob (" + why + ")");
     const Moment c = moment_run(1, 0, true);
     control("one moment: a blob that does not wait for the regions goes to the host at once, with the regions unwritten", c.released && c.waited == 0 && !c.regions_safe_at_release);
+  }
+  {
+    int64_t wet0 = -1, src0 = 0, wet1 = -1, src1 = 0;
+    const bool a0 = seam_water(false, &wet0, &src0), a1 = seam_water(true, &wet1, &src1);
+    ok(a0 && a1 && src0 > 100 && wet0 == 0, "running water at the seam of rule 1 and rule 2: a pond of the land beside the open air of the other rule does not run when the pieces meet (" + std::to_string(src0) + " source cells, " + std::to_string(wet0) + " running)");
+    control("seam water: a change of the player beside the pond does set it running (so the quiet above is not a world where nothing can run)", wet1 > 0);
   }
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
