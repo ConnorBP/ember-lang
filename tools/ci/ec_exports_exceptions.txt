@@ -1,0 +1,3 @@
+# EC_API functions that the web module does not export, each with its reason. See check_ec_exports.py.
+ec_aim_glsl a trial of the native shader host (console/display/shader_gl.hpp, set_chip_aim); the web page does not draw that pass
+ec_see_glsl_aimed the walk pass that goes with ec_aim_glsl; the same trial

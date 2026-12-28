@@ -227,7 +227,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `k[target] = counter` runs only *after* `await this.b.put(...)`. Concurrent writes (including the fire-and-forget `rescued` write at line 99) pick the same `target` and `counter`, defeating A/B double-buffering.
 - **Fix:** Reserve `target` and `counter` synchronously before `await this.b.put(...)` and serialize per-key writes.
 
-### M17. `EC_EXPORTS` omits `ec_sun_ms` (and mangled doc comment)
+### M17. `EC_EXPORTS` omits `ec_sun_ms` (and mangled doc comment) (repaired 2026-12-27: _ec_sun_ms exported, the two comments apart again; tools/ci/check_ec_exports.py compares EC_API with EC_EXPORTS in the ci-coverage job, with a self-test. It also found ec_aim_glsl and ec_see_glsl_aimed, native-host trials, now on tools/ci/ec_exports_exceptions.txt with a reason. Line numbers differ from the audit: it was written before the sun map moved.)
 - **Where:** `CMakeLists.txt:4072-4073`, `console/core/ember_console.hpp:349-350`, `console/core/console_shader.cpp:1667`
 - **Mechanism:** Of all `EC_API` symbols, `ec_sun_ms` is missing from `EC_EXPORTS` (currently exported on web only incidentally via `EMSCRIPTEN_KEEPALIVE`). Commit `4b69320b` also spliced `ec_sun_resend`'s doc comment onto line 350.
 - **Fix:** Add `,_ec_sun_ms` to `EC_EXPORTS`, add a CI check comparing `EC_API` vs `EC_EXPORTS`, and restore line 349's comment.
