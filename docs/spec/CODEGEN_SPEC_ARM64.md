@@ -1,11 +1,11 @@
-# Codegen Spec — ARM64 (AArch64 / macOS Apple Silicon) backend
+# Codegen Spec — ARM64 (AArch64 / macOS Apple Silicon & Linux ARM64) backend
 
-> **Status:** COMPLETE. The macOS Apple Silicon (ARM64) backend ships full
-> language parity: **56/56 CTest, 471/471 lang_suite**, a self-hosted ARM64
-> codegen target, and coroutines. This document is the citable backend
-> reference — the structured distillation of `docs/planning/MACOS_ARM64_PROGRESS.md`
-> (the implementation record) and the in-tree code comments. It is the ARM64
-> companion to `CODEGEN_SPEC.md` (the x86-64 backend).
+> **Status:** COMPLETE. The ARM64 backend ships on both **macOS Apple Silicon**
+> (`EMBER_APPLE_ARM64`) and **Linux ARM64** (`EMBER_LINUX_ARM64`) with full
+> language parity (262 CTest definitions in `CMakeLists.txt`, 1,490 `.ember`
+> files under `tests/lang/`), ARM64 linear-scan register allocation,
+> cross-platform coroutines, and a self-hosted ARM64 codegen target. This
+> document is the citable backend reference companion to `CODEGEN_SPEC.md`.
 >
 > **Scope:** the JIT backend that emits AArch64 machine code and executes it on
 > Apple Silicon. The host-written compiler path: AST → sema → `thin_lower` →
@@ -35,18 +35,14 @@ on ARM64 — it never silently emits x86.
   `#if __aarch64__ emit_arm64(thf, ctx) #else emit_x64 #endif`. The
   tree-walker fallback (`compile_tree_walker_`) throws a hard compile error on
   ARM64 (it would emit unrunnable x86).
-- **`--passes` is a no-op** on ARM64: ThinIR is always on. The optimization
-  passes (`extensions/opt`) are **arch-neutral** — they transform the
-  `ThinFunction` IR, not the emit, so they keep working unchanged. (The x86
-  tree-walker-only transforms — SmartImm peephole, linear-scan regalloc — do
-  not run on the ARM64 IR path; tests assert `CompileBackend::IRBackend` +
-  correct value instead of byte-difference. See `MACOS_ARM64_PROGRESS.md`
-  "arch-aware IR/passes tests".)
-- **Regalloc is skipped** on ARM64: `compile_func_checked` skips
-  `run_regalloc` via an `&& false` guard. The ARM64 emit is **frame-only** —
-  `thf.ra` is ignored (`ra.enabled` treated as false). A target-configured
-  linear-scan over ARM64 callee-saved registers (`x19–x28`, avoiding `x18`) is
-  an additive future item; the emit checks `ra.enabled` (always false now).
+- **`--passes` still selects IR passes** on ARM64: ThinIR is always forced on,
+  and the optimization/obfuscation passes (`extensions/opt`, `extensions/obf`)
+  are arch-neutral transforms over `ThinFunction`.
+- **Linear-scan register allocation IS shipped on ARM64:** `compile_func_checked`
+  (`src/codegen.cpp`) calls `run_regalloc(thf, 0, exclude_r15)` whenever
+  `ctx.enable_regalloc` is true. `src/regalloc.cpp` defines `ARM64_REG_POOL`
+  (`x20..x24` catch-safe, `x25..x28` leaf-only), and `src/thin_emit_arm64.cpp`
+  consumes `thf.ra`.
 
 **Rationale** (from `plan_MACOS_ARM64.md` §1): x86 and ARM64 are not
 isomorphic. The x86 register file (`rax..r15`, `xmm0..15`, REX encoding,

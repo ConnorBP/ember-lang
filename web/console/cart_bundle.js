@@ -5,7 +5,10 @@
  * Import rules are src/import.cpp's: a line counts only when it starts in code. Inlined files sit between
  * begin/end marker lines; a repeat or a cycle leaves one skip line, so split() can rebuild the files (it writes
  * import lines back in the plain form `import "x.ember";`). One file without imports comes out unchanged.
- * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle. */
+ * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle.
+ * A cart whose entry file says `// @cart.bundle: bare` among its first lines is joined without its // comments (all but the entry's
+ * leading comment block, and the lines the editor's tools read: `// @tune ...`, `// @map ...`): its text counts toward the size limit without them. Every line stays, so a line number of an error is
+ * the line of the file, and a bare text splits into bare files that join into the same text again. */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
@@ -99,6 +102,38 @@
     return n;
   }
 
+  // ---- bare lines: a cart that leaves its // comments out of the joined text ----
+  var BARE_RE = /^[ \t]*\/\/[ \t]*@cart\.bundle[ \t]*:[ \t]*bare[ \t]*$/;
+  function wantsBare(entryText) {
+    var lines = splitLines(String(entryText).slice(0, 8192));
+    for (var i = 0; i < lines.length && i < 32; i++) {
+      if (BARE_RE.test(lines[i])) return true;
+      if (lines[i] !== '' && !/^[ \t]*\/\//.test(lines[i])) return false;
+    }
+    return false;
+  }
+  // the line without its // comment (and without the blanks before it); st is the scan state the line starts in and is not moved
+  var TOOL_RE = /^[ \t]*\/\/[ \t]*@(?:tune|map)\b/;   // the marks of a tune (music_kit.js) and of a tile map (ide_tilemap.js): without them the Music and Map panels would find nothing in the joined text
+  function bareLine(line, st) {
+    for (var k = line.indexOf('//'); k >= 0; k = line.indexOf('//', k + 1)) {
+      var p = { mode: st.mode, fbrace: st.fbrace, fnested: st.fnested };
+      scanLine(line.slice(0, k), p);
+      if (p.mode === CODE) return line.slice(0, k).replace(/[ \t]+$/, '');
+    }
+    return line;
+  }
+  // a whole file, for whoever compares a file with what came out of a bare bundle; head: keep its leading comment block (the entry file)
+  function bareText(text, head) {
+    var lines = splitLines(text), st = newScan(), lead = !!head;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (lead && !/^[ \t]*\/\//.test(line)) lead = false;
+      if (!lead && !(st.mode === CODE && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line) || TOOL_RE.test(line)))) lines[i] = bareLine(line, st);   // (a joined text joined again keeps its markers)
+      scanLine(line, st);
+    }
+    return lines.length ? lines.join('\n') + (text.charAt(text.length - 1) === '\n' ? '\n' : '') : text;
+  }
+
   // ---- the line map ----
   // lookup(map, bundleLine) -> { path, line } or null (line 0 and lines past the end have no file line)
   function lookup(map, bundleLine) {
@@ -120,6 +155,7 @@
     var entry = opts && opts.entry;
     var rows = [], out = [], map = [], perFile = {}, included = [], matches = 0;
     var seen = {}, onStack = {};
+    var bare = !!entry && has(files, entry) && typeof files[entry] === 'string' && wantsBare(files[entry]);
 
     var shown = { import: 0, warn: 0 }, dropped = { import: 0, warn: 0 };
     function row(kind, path, line, col, msg) {
@@ -142,6 +178,7 @@
     function inline(path, depth, importer, importLine) {
       var text = files[path];
       if (depth > 0) text = text.replace(/\r\n/g, '\n');
+      if (bare) text = bareText(text, depth === 0);
       var lines = splitLines(text), st = newScan(), i, line, m, name, startsInCode, col;
       for (i = 0; i < lines.length; i++) {
         line = lines[i];
@@ -188,7 +225,7 @@
     inline(entry, 0, null, 0);
     if (matches === 0) {
       // identity: the one file, untouched (no markers, no added final newline)
-      text = entryText;
+      text = bare ? bareText(entryText, true) : entryText;
       perFile = {}; perFile[entry] = utf8Len(text);
     } else {
       text = out.length ? out.join('\n') + '\n' : '';
@@ -269,6 +306,7 @@
   EP.CartBundle = {
     MAX_BYTES: MAX_BYTES, MAX_DEPTH: MAX_DEPTH,
     bundle: bundle, lookup: lookup, split: split, validName: validName, shareableName: shareableName, MAX_NAME_CHARS: MAX_NAME_CHARS, importRefs: importRefs, retarget: retarget,
+    wantsBare: wantsBare, bareText: bareText,
     newScan: newScan, scanLine: scanLine, splitLines: splitLines, utf8Len: utf8Len
   };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.CartBundle;

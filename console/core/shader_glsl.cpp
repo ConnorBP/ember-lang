@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <set>
@@ -15,6 +16,13 @@
 
 namespace ember::console {
 namespace {
+
+// The `#line` directives of the generated text (one a statement: about a tenth of a long shader) are for a person reading a driver's log; no host reads them. They are
+// written only when EMBER_GLSL_LINES is set in the environment (the text is then longer than the pins of shader_pins.txt).
+bool glsl_lines() {
+    static const bool on = std::getenv("EMBER_GLSL_LINES") != nullptr;
+    return on;
+}
 
 struct Stop {};   // thrown after the first error of a construct is recorded
 
@@ -106,6 +114,11 @@ int e_vox_skin(int pk, int x, int z, int cm) {
   if (ti >= 160) return 134;
   vec2 k = e_vox_wide(side, e_vdir, e_vfar, cm, ivec3(x, y, z));
   ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  int fx = side == 0 ? e_vlook(173, id) : 0;
+  if ((fx & 1) != 0) {
+    int sl = int(u_view.z) / 12; if ((fx & 4) != 0) sl = -sl;
+    if ((fx & 2) != 0) { sl = q.x - sl; q.x = sl & 7; x += sl >> 3; } else { sl = q.y - sl; q.y = sl & 7; z += sl >> 3; }
+  }
   bool wall = side == 1 || side == 2, plant = side == 4;
   if (plant || (kind & 32) != 0) {
     int t = wall ? (x + z) >> 1 & 127 | (y * 5 & 127) << 7 : x & 127 | (z & 127) << 7;
@@ -960,13 +973,15 @@ private:
         for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
         if (!sd) return false;
         std::string hit, miss;
+        bool has_farx = false;   // the Hit has a field `farx`: for a far cell the sun byte (bits 0..7) and a lamp bit (bit 8), else 0
         bool has_land = false;   // the Hit has a field `land` (a cart with a far map): 1 for a cell of the far map, else 0
         for (const FieldDecl& f : sd->fields) {
             const Type* ty = f.ty.get();
             if (!ty) return false;
             std::string h, m;
-            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land";
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land" || f.name == "farx";
             if (f.name == "land") has_land = true;
+            if (f.name == "farx") has_farx = true;
             const bool real = f.name == "far" || f.name == "u" || f.name == "v";
             const bool vec = f.name == "at" || f.name == "out";
             if (!whole && !real && !vec) return false;
@@ -987,6 +1002,7 @@ private:
                 else if (f.name == "z") { he = "h.c.z"; me = "0"; }
                 else if (f.name == "side") { he = "h.side"; me = "0"; }
                 else if (f.name == "land") { he = see ? "e_land" : "0"; me = "0"; }
+                else if (f.name == "farx") { he = see ? "e_farx" : "0"; me = "0"; }
                 else if (f.name == "far") { he = "h.t"; me = "e_reach"; }
                 else if (f.name == "u") { he = "h.u"; me = "0.0"; }
                 else { he = "h.v"; me = "0.0"; }
@@ -1003,11 +1019,11 @@ private:
             body =                "  float e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
                "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
                "  e_vdir = e_dir; ivec2 e_p = ivec2(floor(vec2(e_x, e_y) - u_view.xy)); uvec2 w = uvec2(0xffffffffu, 0u); if (e_p.x >= 0 && e_p.y >= 0 && e_p.x < 160 && e_p.y < 144) w = texelFetch(u_hit, e_p, 0).rg;\n"
-               "  float t = uintBitsToFloat(w.y); if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
-               + std::string(has_land ? "  int e_land = 0;\n" : "") +
+               + std::string(out_.far ? "  uint e_wy = (w.x >> 31) != 0u && w.x != 0xffffffffu ? (w.y & ~511u) : w.y; float t = uintBitsToFloat(e_wy);" : "  float t = uintBitsToFloat(w.y);") + " if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
+               + std::string(has_land ? "  int e_land = 0;\n" : "") + std::string(has_farx ? "  int e_farx = 0;\n" : "") +
                std::string(out_.far ? "  VHit h;\n"
                "  if ((w.x >> 31) != 0u) {   // a cell of the far map: the pass packed its side, block, top block and its place beside the eye's cell\n"
-               "    e_land = 1; h.side = int((w.x >> 29) & 3u); h.id = int((w.x >> 22) & 127u); int ly = int((w.x >> 16) & 63u);\n"
+               "    e_land = 1; " + std::string(has_farx ? "e_farx = int(w.y & 511u); " : "") + "h.side = int((w.x >> 29) & 3u); h.id = int((w.x >> 22) & 127u); int ly = int((w.x >> 16) & 63u);\n"
                "    h.c = ivec3((int(w.x & 255u) - 128 + (u_ve[5] >> 2)) * 4, ly, (int((w.x >> 8) & 255u) - 128 + (u_ve[6] >> 2)) * 4); h.t = t;\n"
                "    vec3 p = e_from + e_dir * t; vec3 r = vec3((p.x - float(h.c.x)) * 0.25, p.y - float(ly), (p.z - float(h.c.z)) * 0.25);\n"
                "    h.u = clamp(h.side == 1 ? r.z : r.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2) ? 0.999 - r.y : r.z, 0.0, 0.999);\n"
@@ -1058,7 +1074,7 @@ private:
         scopes_.emplace_back();
         std::string s;
         const Type rt = fn.ret ? *fn.ret : type_void();
-        s += "#line " + std::to_string(fn.loc.line) + "\n";
+        if (glsl_lines()) s += "#line " + std::to_string(fn.loc.line) + "\n";
         s += gl_type(&rt, fn.loc) + " " + nm + "(";
         for (size_t i = 0; i < fn.params.size(); ++i) {
             const Param& p = fn.params[i];
@@ -1206,7 +1222,7 @@ private:
     std::string ind(int n) { return std::string(size_t(n) * 2, ' '); }
 
     std::string block(const Block& b, int depth, bool is_root = false) {
-        safety::check_stack("shader pass");
+        shaderkit::shader_stack();
         std::string s;
         for (const StmtPtr& sp : b.stmts) s += stmt(*sp, depth, is_root);
         return s;
@@ -1228,8 +1244,8 @@ private:
     }
 
     std::string stmt(Stmt& st, int d, bool is_root) {
-        safety::check_stack("shader pass");
-        const std::string line = ind(d) + "#line " + std::to_string(st.loc.line) + "\n";
+        shaderkit::shader_stack();
+        const std::string line = glsl_lines() ? ind(d) + "#line " + std::to_string(st.loc.line) + "\n" : std::string();
         if (auto* x = ast_as<LetStmt*>(&st)) {
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
             if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
@@ -1506,7 +1522,7 @@ private:
 
     // ---- expressions used as statements ----
     std::string effect(Expr& e) {
-        safety::check_stack("shader pass");
+        shaderkit::shader_stack();
         if (auto* a = ast_as<AssignExpr*>(&e)) return assign(*a);
         if (auto* c = ast_as<CallExpr*>(&e)) return call(*c);
         fail(e.loc, "this statement does nothing in a shader");
@@ -1567,7 +1583,7 @@ private:
 
     // ---- expressions ----
     std::string expr(Expr& e) {
-        safety::check_stack("shader pass");
+        shaderkit::shader_stack();
         if (auto* x = ast_as<IntLit*>(&e)) {
             if (x->v > INT32_MAX || x->v < INT32_MIN) {
                 if (!(x->ty && is_uns(x->ty) && x->v >= 0 && x->v <= int64_t(UINT32_MAX)))
@@ -2159,8 +2175,8 @@ std::string see_glsl_endless() {
 // the block (g); rows 256 and on the largest height of each 8 x 8 cells. The places are counted from home (u_ve[0], u_ve[1] its place modulo 256, u_ve[5], u_ve[6] the eye's block, u_ve[7] the ok cells + 1).
 const char kFarWalkGlsl[] = R"GLSL(
 uniform highp usampler2D u_far;
-bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hside, out int hid, out int hy, out ivec2 hc) {
-  ht = 0.0; hside = 0; hid = 0; hy = 0; hc = ivec2(0);
+bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hside, out int hid, out int hy, out ivec2 hc, out uint hx) {
+  ht = 0.0; hside = 0; hid = 0; hy = 0; hc = ivec2(0); hx = 0u;
   int h0 = u_ve[0] + ((u_ve[7] >> 16) & 3) * 256, h1 = u_ve[1] + ((u_ve[7] >> 18) & 3) * 256;
   float bx = float(h0 + 1024), bz = float(h1 + 1024);
   float px = f.x + bx, pz = f.z + bz, fy = f.y;
@@ -2194,7 +2210,7 @@ bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hsid
       continue;
     }
     float te = min(txx, txz);
-    uvec2 c = texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg;
+    uvec4 c = texelFetch(u_far, ivec2(w & 255, u & 255), 0);
     float hh = float(c.r);
     int s = -1;
     float th = t;
@@ -2204,7 +2220,7 @@ bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hsid
     }
     if (s >= 0) {
       if (th > tmax) return false;
-      ht = th; hside = s; hid = int(c.g); hy = int(hh) - 1; hc = ivec2(u - ofc - 256, w - ofz - 256);
+      ht = th; hside = s; hid = int(c.g); hy = int(hh) - 1; hc = ivec2(u - ofc - 256, w - ofz - 256); hx = c.b | (c.a >= 128u ? 256u : 0u);
       return true;
     }
     t = te;
@@ -2281,10 +2297,10 @@ std::string see_boxes_glsl_endless(bool with_far) {
              "  float qx = e_dir.x >= 0.0 ? 1.0 : 0.0, qz = e_dir.z >= 0.0 ? 1.0 : 0.0;\n"
              "  float ix = 1.0 / (max(abs(e_dir.x), 0.000001) * (qx * 2.0 - 1.0)), iz = 1.0 / (max(abs(e_dir.z), 0.000001) * (qz * 2.0 - 1.0));\n"
              "  float t0 = max(min(rn, e_vox_sq(e_from, vec2(qx, qz), vec2(ix, iz))), 0.0);\n"
-             "  float ht; int hside, hid, hy; ivec2 hc;\n"
-             "  if (!e_far_walk(e_from, e_dir, t0, u_reach, ht, hside, hid, hy, hc)) return;\n"
+             "  float ht; int hside, hid, hy; ivec2 hc; uint hx;\n"
+             "  if (!e_far_walk(e_from, e_dir, t0, u_reach, ht, hside, hid, hy, hc, hx)) return;\n"
              "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
-             "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), floatBitsToUint(ht));\n";
+             "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), (floatBitsToUint(ht) & ~511u) | hx);\n";
     g += "}\n";
     return g;
 }
@@ -2309,10 +2325,10 @@ std::string see_glsl_far() {
          "  float qx = e_dir.x >= 0.0 ? 1.0 : 0.0, qz = e_dir.z >= 0.0 ? 1.0 : 0.0;\n"
          "  float ix = 1.0 / (max(abs(e_dir.x), 0.000001) * (qx * 2.0 - 1.0)), iz = 1.0 / (max(abs(e_dir.z), 0.000001) * (qz * 2.0 - 1.0));\n"
          "  float t0 = max(min(rn, e_vox_sq(e_from, vec2(qx, qz), vec2(ix, iz))), 0.0);\n"
-         "  float ht; int hside, hid, hy; ivec2 hc;\n"
-         "  if (!e_far_walk(e_from, e_dir, t0, u_reach, ht, hside, hid, hy, hc)) return;\n"
+         "  float ht; int hside, hid, hy; ivec2 hc; uint hx;\n"
+         "  if (!e_far_walk(e_from, e_dir, t0, u_reach, ht, hside, hid, hy, hc, hx)) return;\n"
          "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
-         "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), floatBitsToUint(ht));\n}\n";
+         "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), (floatBitsToUint(ht) & ~511u) | hx);\n}\n";
     return g;
 }
 

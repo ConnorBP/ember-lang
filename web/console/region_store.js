@@ -226,15 +226,18 @@
         let job;
         if (kind === 1) {
           this.haveLock(world);   // (asked at the first sight of a world, so that the first window to read it is the one that writes it)
-          job = this.store.read(world, rx, rz).then(function (r) {
+          // after every erase asked for before it (as the list below): an erase waits for its lock first, and a read that overtook it brought the old world's houses into the new land
+          job = this.erases.then(function () { return self.store.read(world, rx, rz); }).then(function (r) {
             if (gen !== self.gen) return;
             let n = 0;
             if (r.status === 1) {
-              if (r.best.bytes.length > 0 && r.best.bytes.length <= MAX_BYTES) { M.HEAPU8.set(r.best.bytes, M._ec_reg_buffer()); n = r.best.bytes.length; }
+              // the buffer is asked for first: the module may grow its memory for it, and a view taken before that is of the old memory (the copy would throw, no answer
+              // would ever come, and the land would wait for this region for ever)
+              if (r.best.bytes.length > 0 && r.best.bytes.length <= MAX_BYTES) { const at = M._ec_reg_buffer(); M.HEAPU8.set(r.best.bytes, at); n = r.best.bytes.length; }
               else r.status = 2;
             }
             M._ec_reg_loaded(lo, hi, rx, rz, r.status, n);
-          });
+          }).catch(function () { if (gen === self.gen) M._ec_reg_loaded(lo, hi, rx, rz, 3, 0); });   // (whatever goes wrong here is answered, too: the module asks again a little later)
         } else if (kind === 2) {
           const p = M._ec_reg_data(), bytes = len > 0 ? M.HEAPU8.slice(p, p + len) : new Uint8Array(0);
           job = this.haveLock(world).then(function (mine) {

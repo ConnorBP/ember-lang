@@ -158,6 +158,7 @@ void ShaderGl::set_program_cache(const std::string& dir) {
 }
 
 bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool cacheable) {
+  ++links_;
   using Clock = std::chrono::steady_clock;
   const auto t0 = Clock::now();
   auto ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
@@ -458,15 +459,25 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.GenTextures(1, &far_tex_);
       g_.BindTexture(TEXTURE_2D, far_tex_);
       set_params();
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG8UI, kFarW, kFarRows, 0, kRGInteger, UNSIGNED_BYTE, f.far_data);
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kFarW, kFarRows, 0, kRGBAInteger, UNSIGNED_BYTE, f.far_data);
       far_seen_ = f.far_stamp;
       ++see_gen_;
     } else if (f.far_stamp != far_seen_) {
-      if (f.far_rows > 0 && f.far_first >= 0 && f.far_first + f.far_rows <= kFarRows) {
-        bind(10, far_tex_);
-        g_.TexSubImage2D(TEXTURE_2D, 0, 0, f.far_first, kFarW, f.far_rows, kRGInteger, UNSIGNED_BYTE, f.far_data + size_t(f.far_first) * kFarW * 2);
+      bind(10, far_tex_);
+      if (f.far_n < 0 || !f.far_rects) {   // the whole map (a stamp the core cannot answer, or too many rectangles)
+        g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kFarW, kFarRows, kRGBAInteger, UNSIGNED_BYTE, f.far_data);
         ++vox_calls_;
-        vox_bytes_ += (long long)f.far_rows * kFarW * 2;
+        vox_bytes_ += (long long)kFarW * kFarRows * 4;
+      } else if (f.far_n > 0) {   // thin rectangles: a row, a column of one texel's width, single runs (the map's rows are 1,024 bytes apart)
+        g_.PixelStorei(UNPACK_ROW_LENGTH, kFarW);
+        for (int i = 0; i < f.far_n; ++i) {
+          const int x = f.far_rects[i * 4], y = f.far_rects[i * 4 + 1], w = f.far_rects[i * 4 + 2], h = f.far_rects[i * 4 + 3];
+          if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > kFarW || y + h > kFarRows) continue;
+          g_.TexSubImage2D(TEXTURE_2D, 0, x, y, w, h, kRGBAInteger, UNSIGNED_BYTE, f.far_data + (size_t(y) * kFarW + size_t(x)) * 4);
+          ++vox_calls_;
+          vox_bytes_ += (long long)w * h * 4;
+        }
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 0);
       }
       far_seen_ = f.far_stamp;
       ++see_gen_;
@@ -555,14 +566,14 @@ bool ShaderGl::read_far(std::vector<uint8_t>& out) {
   g_.bind_fbo(FRAMEBUFFER, fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, far_tex_, 0);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
-  out.resize(size_t(kFarW) * kFarRows * 2);
+  out.resize(size_t(kFarW) * kFarRows * 4);
   std::vector<uint32_t> px(size_t(kFarW) * 16 * 4);
   bool ok = true;
   for (int r = 0; r < kFarRows && ok; r += 16) {
     const int n = std::min(16, kFarRows - r);
     g_.ReadPixels(0, r, kFarW, n, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
     ok = g_.GetError() == NO_ERROR_;
-    for (int i = 0; ok && i < kFarW * n; ++i) { out[(size_t(r) * kFarW + size_t(i)) * 2] = uint8_t(px[size_t(i) * 4]); out[(size_t(r) * kFarW + size_t(i)) * 2 + 1] = uint8_t(px[size_t(i) * 4 + 1]); }
+    for (int i = 0; ok && i < kFarW * n; ++i) { for (int k = 0; k < 4; ++k) out[(size_t(r) * kFarW + size_t(i)) * 4 + size_t(k)] = uint8_t(px[size_t(i) * 4 + size_t(k)]); }
   }
   g_.bind_fbo(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);
@@ -813,6 +824,7 @@ void ShaderGl::pace_start(const std::string& dir, const std::string& key, const 
   pace_on_ = true;
   fence_n_ = 0;
   pace_skipped_ = 0;
+  pace_left_ = pace_away_ms_ = 0;
 }
 
 void ShaderGl::pace_stop() {
@@ -823,23 +835,48 @@ void ShaderGl::pace_stop() {
   pace_on_ = false;
 }
 
+// A picture in which a program was built says nothing about how long pictures take: the driver builds it in front of the draw (4 to 7 s for a large shader on a small chip, once),
+// and may finish the work in the first draw. Counted, that one picture sent the cart to "every other picture" for the seconds after every first start (and for as long as its
+// pictures stayed over half the limit), and a second program built later on, for a pass that came into view, could turn the cart's shaders off. So neither that picture nor one
+// before it whose fence is still out is judged; the next picture is, so a shader that is really too slow is found one picture later.
+bool ShaderGl::pace_void() {
+  if (judge_all_ || links_ == pace_links_) return false;
+  if (fence_) { g_.DeleteSync(fence_); fence_ = nullptr; }
+  return true;
+}
+
 void ShaderGl::pace_frame_end() {
-  if (!pace_on_ || fence_ || !g_.can_fence() || pace_.off()) return;
+  if (!pace_on_) return;
+  if (pace_void()) { pace_links_ = links_; return; }
+  if (fence_ || !g_.can_fence() || pace_.off()) return;
   // a good shader is asked once in 16 pictures (0.14 ms a fence); an unproven or slowed one every time
   if (pace_.state() == ShaderPace::kGood && pace_.level() == 0 && (++fence_n_ & 15) != 0) return;
   fence_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  pace_left_ = pace_away_ms_ = 0;
   fence_t_ = render_t0_;   // from the start of render(): a driver that blocks in the draw (Mesa's rasteriser) counts, too
 }
 
-void ShaderGl::pace_poll() {
-  if (!pace_on_ || !fence_) return;
-  const unsigned r = g_.ClientWaitSync(fence_, 0, 0);
-  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) return;
+// The host's own time is not the chip's. A fence is only seen to be done when somebody looks, and between two looks the host may tick for a second (a land being made), load a cart,
+// stand in a menu or be stopped: the picture was done long before. So the host says when it turns away (pace_leave) and every look ends that. A look that finds the chip still at work
+// proves that the time until then was the chip's, too; what the host was away after the last such look is taken off.
+void ShaderGl::pace_leave() {
+  pace_look(true);   // (sent off: a picture that waits in the driver while the host is away would look like one the chip works on)
+  if (fence_ && !judge_all_) pace_left_ = pace_now_ms();
+}
+
+void ShaderGl::pace_poll() { pace_look(false); }
+
+void ShaderGl::pace_look(bool send) {
+  if (pace_left_ > 0) { pace_away_ms_ += pace_now_ms() - pace_left_; pace_left_ = 0; }
+  if (!pace_on_ || !fence_ || pace_void()) return;
+  const unsigned r = g_.ClientWaitSync(fence_, send ? 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */ : 0u, 0);
+  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) { pace_away_ms_ = 0; return; }
   const double now = pace_now_ms();
   g_.DeleteSync(fence_);
   fence_ = nullptr;
   const ShaderPace::State before = pace_.state();
-  pace_.picture(now - fence_t_, now);
+  pace_.picture(now - fence_t_ - pace_away_ms_, now);
+  pace_away_ms_ = 0;
   if (pace_.take_made_good()) guard_.record_good(pace_key_);
   else if (before != pace_.state() && !pace_.needs_marker() && !pace_.off()) guard_.disarm();
   // a cart with a good record whose picture now takes over a second: the marker is written again, so a machine it stops is known at the next start

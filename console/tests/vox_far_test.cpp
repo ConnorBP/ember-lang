@@ -92,7 +92,7 @@ void fill_tests() {
   ok(ec_far_info(0) == 1, "an endless world with an @far function has a far map");
   const std::vector<uint8_t> first = far_bytes();
   int filled = 0;
-  for (int sx = 0; sx < 256; ++sx) for (int sz = 0; sz < 256; ++sz) filled += first[(size_t(sx) * 256 + size_t(sz)) * 2] != 0;
+  for (int sx = 0; sx < 256; ++sx) for (int sz = 0; sz < 256; ++sz) filled += first[(size_t(sx) * 256 + size_t(sz)) * 4] != 0;
   ok(filled > 256 * 256 * 95 / 100, "almost every cell of the map has a height (" + std::to_string(filled) + " of 65536; the rest is open sea floor of no height)");
   // the same cart again: the same bytes (a restart gives the map afresh and the fill is a function of the land)
   ok(settle(cart_for(Pose())) && far_bytes() == first, "when the cart starts again the map fills to the same bytes");
@@ -113,7 +113,7 @@ void height_tests() {
   for (int64_t cx = (440 - 90) / 4; cx <= (440 + 90) / 4; ++cx)
     for (int64_t cz = (40 - 90) / 4; cz <= (40 + 90) / 4; ++cz) {
       const int sx = int(cx & 255), sz = int(cz & 255);
-      const size_t o = (size_t(sx) * 256 + size_t(sz)) * 2;
+      const size_t o = (size_t(sx) * 256 + size_t(sz)) * 4;
       const int ha = A[o], hb = B[o];
       ++n;
       const int d = std::abs(ha - hb);
@@ -128,7 +128,7 @@ void height_tests() {
   int off = 0, m = 0;
   for (int64_t cx = (440 - 90) / 4; cx <= (440 + 90) / 4; ++cx)
     for (int64_t cz = (40 - 90) / 4; cz <= (40 + 90) / 4; ++cz) {
-      const size_t oa = (size_t(cx & 255) * 256 + size_t((cz + 3) & 255)) * 2, ob = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+      const size_t oa = (size_t(cx & 255) * 256 + size_t((cz + 3) & 255)) * 4, ob = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 4;
       ++m; off += std::abs(int(A[oa]) - int(B[ob])) <= 2;
     }
   control("the height measure with the cells compared 3 cells off", off * 100 < m * 95);
@@ -142,7 +142,7 @@ void height_tests() {
       const int64_t bx = (440 + dxb) & ~int64_t(3), bz = (40 + dzb) & ~int64_t(3);
       int top = -1;
       for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) top = std::max<int>(top, int(vox::column_top(bx + i - whx, bz + j - whz)));
-      const size_t o = (size_t((bx >> 2) & 255) * 256 + size_t((bz >> 2) & 255)) * 2;
+      const size_t o = (size_t((bx >> 2) & 255) * 256 + size_t((bz >> 2) & 255)) * 4;
       ++cells; bad += int(B[o]) != top + 1;
     }
   ok(cells > 100 && bad == 0, "a far cell under a made piece has the height of the real land (" + std::to_string(bad) + " of " + std::to_string(cells) + " differ)");
@@ -172,7 +172,7 @@ void example_tests() {
     for (int64_t dxb = 330 - 90; dxb <= 330 + 90; dxb += 4)
       for (int64_t dzb = 70 - 90; dzb <= 70 + 90; dzb += 4) {
         const int64_t cx = (sp.first + dxb) >> 2, cz = (sp.second + dzb) >> 2;
-        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 4;
         const int d = std::abs(int(A[o]) - int(B[o]));
         ++n; w += d <= 2; sm += A[o + 1] == B[o + 1]; hist[std::min(d, 7)]++;
         if (d >= 3 && std::getenv("FAR_DEBUG")) std::printf("  big %d: A h %d id %d, B h %d id %d\n", d, A[o], A[o + 1], B[o], B[o + 1]);
@@ -199,7 +199,7 @@ void example_tests() {
     for (int64_t dxb = 330 - 90; dxb <= 330 + 90; dxb += 4)
       for (int64_t dzb = 70 - 90; dzb <= 70 + 90; dzb += 4) {
         const int64_t cx = (X0 + dxb) >> 2, cz = (Z0 + dzb) >> 2;
-        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 4;
         ++n; w += std::abs(int(A[o]) - int(B[o])) <= 2;
       }
     control("the example's far rule without the trees' spill and crowns (" + std::to_string(w * 100 / n) + "% within 2 blocks)", w * 100 < n * 95);
@@ -256,7 +256,7 @@ void built_tests() {
   ok(t != t0, "the built-tower cart is made from the far test cart");
   auto cell_h = [&](int* id) {
     const int64_t cx = bx >> 2, cz = bz >> 2;
-    const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+    const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 4;
     *id = vox::far_data()[o + 1];
     return int(vox::far_data()[o]);
   };
@@ -290,11 +290,209 @@ void no_far_tests() {
 }
 }  // namespace
 
+
+// ---- what a host holds: the far map sent as thin rectangles (far_rects) ----------------------------------------------------------------------------------------------------------------
+// a walk of 5,000 ticks of a camera that goes on (about 0.16 block a tick (10 blocks a second), a turn now and then) and jumps (300 to 3,000 blocks every 400 ticks); a host that only copies what far_rects names (a row of
+// cells, a column one texel wide, runs of single texels, or the whole map when it says so) must hold the map byte for byte, and at a walk (no jump) it is sent at most 4 KB a picture on the mean
+std::string walk_cart() {
+  std::string t = g_base;
+  t = repl(t, "    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);\n    vox_look(YAW, PITCH, 28, 0);\n    vox_view();\n    shade(land);\n",
+           "    wk_s = (wk_s * 1103515245 + 12345) & 2147483647;\n    wk_n += 1;\n"
+           "    if (wk_n % 400 == 0) { wk_x += ((wk_s >> 8) % 6000 - 3000) * 256; wk_z += ((wk_s >> 20) % 6000 - 3000) * 256; }\n"
+           "    if (wk_n % 53 == 0) { wk_a = (wk_s >> 10) % 4; }\n"
+           "    wk_x += (wk_a == 0 ? 40 : (wk_a == 1 ? 0 - 40 : 0)); wk_z += (wk_a == 2 ? 40 : (wk_a == 3 ? 0 - 40 : 0));\n"
+           "    vox_cam(wk_x, PY, wk_z);\n");
+  t += "\nglobal wk_s: i64 = 987654321;\nglobal wk_n: i64 = 0;\nglobal wk_a: i64 = 0;\nglobal wk_x: i64 = 100000 * 256 + 64;\nglobal wk_z: i64 = (0 - 70000) * 256 + 192;\n";
+  return t;
+}
+struct Mirror {
+  std::vector<uint8_t> m = std::vector<uint8_t>(size_t(vox::kFarBytes), 0);
+  uint32_t seen = 0;
+  long long bytes = 0;
+  int whole = 0;
+  // returns the bytes sent for this picture
+  long long take(bool forget_columns) {
+    const uint32_t now = vox::far_stamp();
+    if (now == seen) return 0;
+    vox::FarRect r[256];
+    const int n = vox::far_rects(seen, r, 256);
+    long long b = 0;
+    const uint8_t* d = vox::far_data();
+    if (n < 0) { std::memcpy(m.data(), d, m.size()); b = (long long)m.size(); ++whole; }
+    else
+      for (int i = 0; i < n; ++i) {
+        if (forget_columns && r[i].w == 1 && r[i].h == vox::kFarW) continue;   // (the control: a column's rectangle forgotten)
+        for (int y = r[i].y; y < r[i].y + r[i].h; ++y)
+          std::memcpy(&m[(size_t(y) * vox::kFarW + size_t(r[i].x)) * 4], &d[(size_t(y) * vox::kFarW + size_t(r[i].x)) * 4], size_t(r[i].w) * 4);
+        b += (long long)r[i].w * r[i].h * 4;
+      }
+    seen = now;
+    bytes += b;
+    return b;
+  }
+};
+void rect_tests() {
+  for (int pass = 0; pass < 3; ++pass) {
+    const bool forget = pass == 1;
+    // (pass 2) a host that does not look every tick: a picture now and then (one tick in 23 by chance) and none at all for 800 ticks (a hidden page, a paused window)
+    const bool lazy = pass == 2;
+    if (!load(walk_cart())) { std::fprintf(stderr, "load failed\n"); std::exit(2); }
+    Mirror mir;
+    long long walk_bytes = 0, walk_pics = 0, worst = 0;
+    int bad_at = -1, sweeps = 0, looks = 0;
+    unsigned lz = 2463534242u;
+    for (int t = 0; t < 5000; ++t) {
+      if (t == 700) vox::far_prof_reset();
+      ec_tick(0);
+      lz = lz * 1664525u + 1013904223u;
+      if (lazy && (((lz >> 16) % 23u) != 0 || (t >= 1500 && t < 2300)) && t != 4999) continue;
+      ++looks;
+      const long long b = mir.take(forget);
+      if (lazy) { if (std::memcmp(mir.m.data(), vox::far_data(), mir.m.size()) != 0 && bad_at < 0) bad_at = t; continue; }
+      // the first 700 ticks fill the map; a jump of the camera (every 400th tick) is followed by about 100 ticks of refilling, which is not a walk: a walk is counted from 150 ticks after a jump
+      if (t > 700 && (t % 400) >= 150 && (t % 400) < 399) { walk_bytes += b; ++walk_pics; worst = std::max(worst, b); }
+      if (t % 250 == 249 || t == 4999) {
+        const bool eq = std::memcmp(mir.m.data(), vox::far_data(), mir.m.size()) == 0;
+        if (!eq && bad_at < 0) bad_at = t;
+      }
+    }
+    (void)sweeps;
+    if (lazy) {
+      std::printf("FAR_RECTS_LAZY a host that looked %d times in 5,000 ticks: %lld bytes sent (%d whole maps)\n", looks, mir.bytes, mir.whole);
+      ok(bad_at < 0 && looks > 100, "a host that looks only now and then, and not at all for 800 ticks, holds the far map byte for byte at every look (first difference at tick " + std::to_string(bad_at) + ")");
+      continue;
+    }
+    if (!forget) { const vox::FarProf& pr = vox::far_prof(); std::printf("FAR_WALK_COST the far map's work a tick over the walks and jumps: %.3f ms on the mean (the sun sweep, the rings and the pieces), %.3f ms at most\n", pr.steps ? double(pr.ns) / double(pr.steps) / 1.0e6 : 0.0, double(pr.worst_ns) / 1.0e6); }
+    if (!forget) {
+      std::printf("FAR_RECTS 5,000 ticks of walks and jumps: %lld bytes sent in all (%d whole maps); at a walk %lld bytes a picture on the mean, %lld at most\n", mir.bytes, mir.whole, walk_pics ? walk_bytes / walk_pics : 0, worst);
+      ok(bad_at < 0, "a host that copies the rectangles holds the far map byte for byte after 5,000 ticks of walks and jumps (first difference at tick " + std::to_string(bad_at) + ")");
+      ok(walk_pics > 1000 && walk_bytes / walk_pics <= 4096, "at a walk the far map is sent at most 4 KB a picture (" + std::to_string(walk_pics ? walk_bytes / walk_pics : -1) + ")");
+    } else control("a column's rectangle forgotten: the host's far map differs from the core's", bad_at >= 0);
+  }
+}
+// a page of before the rectangles beside this core (a browser held the old shader.js): each picture it reads the texels, their bytes, the stamp and then the changed rows, two bytes a cell (height, block).
+// Its first texture is of the wrong form; from its next change on it must hold height and block of every cell
+void old_page_tests() {
+  if (!load(walk_cart())) { std::fprintf(stderr, "load failed\n"); std::exit(2); }
+  ec_far_rects(0);
+  const size_t cells = size_t(vox::kFarW) * vox::kFarRows;
+  ok(ec_far_info(4) == int(cells * 4) && ec_far_data() == vox::far_data(), "a host that asks for rectangles is given four bytes a cell");
+  std::vector<uint8_t> tex;
+  int seen = 0, bad = 0, looks = 0, sent = 0;
+  for (int t = 0; t < 1200; ++t) {
+    ec_tick(0);
+    const uint8_t* d = ec_far_data(); const int nb = ec_far_info(4), stamp = ec_far_info(1), first = ec_far_rows(seen, 0), rows = ec_far_rows(seen, 1);
+    if (tex.empty()) { tex.assign(d, d + cells * 2); seen = stamp; continue; }
+    if (stamp != seen) {
+      if (rows > 0 && first >= 0 && first + rows <= vox::kFarRows) { std::memcpy(&tex[size_t(first) * vox::kFarW * 2], d + size_t(first) * vox::kFarW * 2, size_t(rows) * vox::kFarW * 2); sent += rows; }
+      seen = stamp;
+    }
+    ++looks;
+    bool same = nb == int(cells * 2);
+    for (size_t i = 0; same && i < cells; ++i) same = tex[i * 2] == vox::far_data()[i * 4] && tex[i * 2 + 1] == vox::far_data()[i * 4 + 1];
+    bad += !same;
+  }
+  ok(bad == 0 && looks == 1199, "an old page beside this core holds height and block of every cell from its second picture on (" + std::to_string(bad) + " of " + std::to_string(looks) + " pictures wrong)");
+  control("the old page is not sent the whole map each time", sent < looks * vox::kFarRows);
+  ec_far_rects(0);
+  ok(ec_far_info(4) == int(cells * 4) && ec_far_data() == vox::far_data(), "and a host that asks for rectangles again is given four bytes again");
+}
+// an old stamp (the host was away for long) or a stamp from another life is answered with the whole map
+void rect_old_tests() {
+  vox::FarRect r[256];
+  ok(vox::far_rects(vox::far_stamp(), r, 256) == 0, "nothing changed since the present stamp");
+  ok(vox::far_rects(0, r, 256) == -1 || vox::far_stamp() < uint32_t(vox::kFarLog), "a stamp older than the log is answered with the whole map");
+  ok(vox::far_rects(vox::far_stamp() + 5, r, 256) == -1, "a stamp from the future (another life) is answered with the whole map");
+  {   // another life of the map (the cart is loaded again): the stamps of the old one are no news to the new one, however near they lie (the control: a host that holds a stamp of the new life gets rects)
+    const uint32_t old = vox::far_stamp();
+    vox::far_free();
+    vox::FarRect rr[256];
+    uint32_t nw = vox::far_stamp();
+    ok(nw > old, "the stamps run on above the old life's (" + std::to_string(old) + " then " + std::to_string(nw) + ")");
+    ok(vox::far_rects(old, rr, 256) == -1, "a host that holds the old life's last stamp is sent the whole map");
+    control("the new life's own stamp is no reason for a whole map", vox::far_rects(nw, rr, 256) == 0);
+  }
+}
+
+// ---- the sun's byte (the far map's third) ---------------------------------------------------------------------------------------------------------------------------------------------
+// 2,000 cells of a filled map: the byte says "the light at this height is blocked" as a ray over the map's heights does (every cell along the azimuth x : z = 1 : 0.42, up to 60 cells), for the
+// light coming from either side at three heights. The control reads the nibbles from the wrong side.
+void sun_tests() {
+  ok(settle(cart_for(Pose())), "the far map is filled for the sun's byte");
+  vox::far_prof_reset();
+  for (int t = 0; t < 160; ++t) ec_tick(0);   // (a full sweep is 16 ticks)
+  { const vox::FarProf& pr = vox::far_prof(); std::printf("FAR_SUN_COST a tick of the far map once it is full (the sweep, which has nothing to do then): %.3f ms on the mean, %.3f ms at most\n", pr.steps ? double(pr.ns) / double(pr.steps) / 1.0e6 : 0.0, double(pr.worst_ns) / 1.0e6); }
+  const uint8_t* D = vox::far_data();
+  const double tans[3] = {0.12, 0.25, 0.45};
+  long long agree[2] = {0, 0}, total = 0, shaded = 0;
+  unsigned rng = 12345;
+  int taken = 0;
+  for (int tries = 0; tries < 200000 && taken < 2000; ++tries) {
+    rng = rng * 1664525u + 1013904223u;
+    const int sx = int((rng >> 8) & 255);
+    rng = rng * 1664525u + 1013904223u;
+    const int sz = int((rng >> 8) & 255);
+    // a cell far enough from the edge of the ready square that all its samples are cells of this map's world (60 cells each way, wrapped)
+    const size_t o = (size_t(sx) * 256 + size_t(sz)) * 4;
+    if (D[o] == 0) continue;
+    // only cells whose samples all lie in the ready square: the camera's cell is where the ring of valid cells is centred; the world cell of the slot is told by the cart's camera
+    bool inside = true;
+    for (int d = 0; d < 2 && inside; ++d)
+      for (int k = 1; k <= 60 && inside; k += 1) {
+        const int sg = d == 0 ? 1 : -1, nx = (sx + sg * k) & 255, nz = (sz + sg * ((k * 42 + 50) / 100)) & 255;
+        if (D[(size_t(nx) * 256 + size_t(nz)) * 4] == 0) inside = false;
+      }
+    if (!inside) continue;
+    ++taken;
+    for (int dir = 0; dir < 2; ++dir) {
+      const int sg = dir == 0 ? 1 : -1;
+      for (double tn : tans) {
+        bool blocked = false;
+        for (int k = 1; k <= 60 && !blocked; ++k) {
+          const int nx = (sx + sg * k) & 255, nz = (sz + sg * ((k * 42 + 50) / 100)) & 255;
+          const int dh = int(D[(size_t(nx) * 256 + size_t(nz)) * 4]) - int(D[o]);
+          if (double(dh) > tn * 4.34 * k) blocked = true;
+        }
+        const int nib = dir == 0 ? D[o + 2] >> 4 : D[o + 2] & 15;
+        const int wrong = dir == 0 ? D[o + 2] & 15 : D[o + 2] >> 4;
+        const double t16 = tn * 16.0;
+        // the byte's decision where it is sure (the nibble's step is a sixteenth: inside one step of the light's own height it is a soft edge)
+        const bool byte_shaded = double(nib) > t16 + 0.5, byte_lit = double(nib) < t16 - 1.5;
+        const bool wr_shaded = double(wrong) > t16 + 0.5, wr_lit = double(wrong) < t16 - 1.5;
+        if (byte_shaded || byte_lit) { ++total; agree[0] += byte_shaded == blocked; shaded += blocked; }
+        if (wr_shaded || wr_lit) agree[1] += wr_shaded == blocked;
+      }
+    }
+  }
+  std::printf("FAR_SUN %d cells, %lld decisions (%lld shaded by a direct ray): the byte agrees in %.1f%%, read from the wrong side in %.1f%%\n", taken, total, shaded, total ? 100.0 * double(agree[0]) / double(total) : 0.0, total ? 100.0 * double(agree[1]) / double(total) : 0.0);
+  ok(taken >= 1000 && total > 3000, "enough cells and decisions were compared (" + std::to_string(taken) + " cells)");
+  ok(shaded > total / 20 && shaded < total * 19 / 20, "the cells are neither all shaded nor all lit (a test that could not fail)");
+  ok(double(agree[0]) >= 0.93 * double(total), "the far shade agrees with a direct ray over the map's heights in 93% of the decisions");
+  control("the sweep read from the wrong side: the agreement falls", double(agree[1]) < 0.85 * double(total));
+}
+
+// ---- a window number from the rule: far(h, block) + (light << 16) ------------------------------------------------------------------------------------------------------------------------
+// the rule says a lamp stands in the cells of its tower (light 12): the map's fourth byte is 12 * 16 there and 0 in the cells that do not say so (the control: the rule without the number)
+void rule_lamp_tests() {
+  int lit[2] = {0, 0}, tower[2] = {0, 0};
+  for (int pass = 0; pass < 2; ++pass) {
+    std::string t = cart_for(Pose());
+    if (pass == 0) t = repl(t, "if (tower(lx, lz)) { return far(60, TOWER); }", "if (tower(lx, lz)) { return far(60, TOWER) + (12 << 16); }");
+    if (!settle(t)) { std::fprintf(stderr, "settle failed\n"); std::exit(2); }
+    const uint8_t* D = vox::far_data();
+    for (int i = 0; i < 256 * 256; ++i) { lit[pass] += D[i * 4 + 3] >= 128; tower[pass] += D[i * 4 + 1] == 12 || D[i * 4] == 60; }
+  }
+  std::printf("FAR_RULE_LAMP cells with a lamp byte: %d with the window number, %d without (the tower's cells: %d)\n", lit[0], lit[1], tower[0]);
+  ok(lit[0] > 0 && lit[0] <= tower[0] + 16, "the light that the rule adds to far() is the map's fourth byte (" + std::to_string(lit[0]) + " cells)");
+  control("the rule without the window number gives no lamp cell", lit[1] == 0 && lit[0] > 0);
+}
+
 int main(int argc, char** argv) {
   std::string repo = ".";
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
   setenv("EMBER_REPO", repo.c_str(), 1);
   if (!read_file(repo + "/console/tests/shaders_vox/far_view.ember", g_base)) { std::fprintf(stderr, "cannot read far_view.ember\n"); return 2; }
+  if (std::getenv("FAR_RECTS_ONLY")) { rect_tests(); old_page_tests(); rect_old_tests(); sun_tests(); rule_lamp_tests(); return g_fails ? 1 : 0; }   // (a development run)
   fill_tests();
   height_tests();
   example_tests();
@@ -302,6 +500,11 @@ int main(int argc, char** argv) {
   control_tests();
   built_tests();
   no_far_tests();
+  rect_tests();
+  old_page_tests();
+  rect_old_tests();
+  sun_tests();
+  rule_lamp_tests();
   if (g_fails) { std::fprintf(stderr, "vox_far_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_far_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

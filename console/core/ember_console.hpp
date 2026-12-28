@@ -336,8 +336,10 @@ EC_API const char* ec_see_glsl_far(void);               // the same for a cart w
 EC_API const char* ec_aim_glsl(int kind);               // a trial: the pass of 20 x 18 that works out the coarse start of the walk on the chip (0 bounded, 1 endless, 2 with a far map)
 EC_API const char* ec_see_glsl_aimed(int kind);         // the walk pass that starts there (u_aim is R32UI, the bits of a float)
 EC_API int ec_far_info(int which);                      // the far map (console_vox_far.hpp): 0 kept, 1 stamp, 2 ok cells round the eye (-1 none), 3 of them exact, 4 bytes of ec_far_data, 5 near view in blocks, 6 the worst tick's work in microseconds
-EC_API const uint8_t* ec_far_data(void);                // 256 x 288 RG8UI texels (r height, g block; rows 256.. the largest height of each 8 x 8 cells): the texture u_far, after a plan
-EC_API int ec_far_rows(int seen, int which);            // the rows that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); upload them, then remember ec_far_info(1)
+EC_API const uint8_t* ec_far_data(void);                // 256 x 288 RGBA8UI texels (r height, g block, b sun, a lamp; rows 256.. the largest height of each 8 x 8 cells, r only): the texture u_far, after a plan
+EC_API int ec_far_rects(int seen);                       // the thin rectangles that changed since the stamp `seen`: how many (0 none, -1 send the whole map); upload them, then remember ec_far_info(1)
+EC_API const int* ec_far_rect_data(void);                // x, y, width, height (texels) of each, four ints apiece (a row of the map is 256 texels of 4 bytes)
+EC_API int ec_far_rows(int seen, int which);            // for a page of before the rectangles only: the rows that changed since the stamp `seen`, which 0 the first, 1 how many (0: none). Asking it turns ec_far_data and ec_far_info(4) to that page's two bytes a cell, until ec_far_rects is asked
 EC_API void ec_far_set(int which, int value);           // 0 the near view in blocks (8 to 127), 1 tests only: a control that breaks the walk on purpose
 EC_API int ec_shader_see_info(int k);                   // vox_see of shader k: 0 not used, 1 used (the walk goes as far as the aim), else 2 + the uniform that holds its reach
 EC_API void ec_shader_see(int on);                      // before a cart loads: 0 = the host cannot draw the walk pass into an RG32UI target; vox_see then walks inside the shader (1 is the default)

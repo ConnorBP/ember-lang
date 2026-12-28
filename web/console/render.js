@@ -368,7 +368,10 @@
         dirty = true;
       },
       shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
-      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
+      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)
+      setChipAim: function (on) { EPS.chipAim = !!on; },   // tests: the coarse start made by the chip (default on where the module has it)
+      // the shaders' run time limit must not count what the page does itself: hostTurn() at the start of an animation frame, hostBusy(ms) after each tick
+      hostTurn: function () { if (eps) eps.pacePoll(true); }, hostBusy: function (ms) { if (eps) eps.paceBusy(ms); },
       hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)
       readLast: function () { return eps ? eps.readLast() : null; }, readBack: function () { return eps ? eps.readBack() : null; }, readGrid: function (k) { return eps ? eps.readGrid(k) : null; }, setGridControl: function (on) { if (eps) eps.setGridControl(on); }, setLastControl: function (on) { if (eps) eps.setLastControl(on); },   // tests
       setFlatUnder: function (on) { if (eps) eps.setFlatUnder(on); },   // tests: off draws a call over a flat picture the long way, for the comparison
@@ -677,8 +680,8 @@
       let paced = false;
       // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
       if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
-        const pk = epsState.hash.filter(function (h) { return h !== undefined; }).join('|');
-        if (pk && pk !== pacedKey && epsState.hash.length) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
+        const pk = EPS.cartKey(M);
+        if (pk && pk !== pacedKey) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
         eps.paceFrameStart();
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
         paced = true;
@@ -788,13 +791,13 @@
 
     // forgive(reason): the ladder may try again after giving up (see createLadder). The app calls it when a cart is cold
     // loaded or switched; the page calls it when the tab becomes visible again.
-    function forgive(reason) { lad.forgive(reason); guard.reset(); }
+    function forgive(reason) { lad.forgive(reason); guard.reset(); if (eps) eps.paceForget(); }   // (nor is the picture that was out while the page was hidden, or a cart loaded, a slow one)
     if (typeof document !== 'undefined') watchVisibility(document, forgive);
 
     // The programs and textures of a lost context are dead: drop them (a new context makes its own on the next shader frame) and
     // tell the core to draw the shader pixels itself while there is no GL.
     function resetShade() {
-      eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
+      eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false; pacedKey = '';   // (the next pipeline starts the cart's run time limit afresh)
       if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
       if (shadeM && typeof shadeM._ec_shade_forget === 'function') shadeM._ec_shade_forget();       // before(): the picture before died with the context, on both sides
       if (shadeM && typeof shadeM._ec_vox_gpu_reset === 'function') shadeM._ec_vox_gpu_reset();   // the copies of the block world died with the context: send them again

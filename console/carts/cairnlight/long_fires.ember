@@ -15,7 +15,7 @@ const FI_STEP: i64 = 40;           // ticks between two answers
 const FI_BANNER: i64 = 420;        // seven seconds
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 // what a bowl says when it will not take a flame, and the other lines
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19;
 // the goal line's sources (the step number the game sees in world 3)
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -383,7 +383,11 @@ fn fi_claim(i: i64) {                          // the crate at a tower's foot, o
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
     fi_gift_fill(ft_k[i], ft_g[i] != 0, ft_mx[i] == 0 && ft_mz[i] == 0);
     for (let mut s: i64 = 0; s < 4; s += 1) {
-        if (fi_gn[s] > 0) { let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]); if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); } }
+        if (fi_gn[s] > 0) {          // (what the satchel does not take is a heap; with all eight heaps of the game lying somewhere already, it goes into a bundle: no gift is lost)
+            let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]);
+            if (left > 0 && item_free() >= 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+            else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+        }
     }
     fi_es[e] = fi_es[e] | 16;
     thing_put(40, fi_crate_x(i), fi_crate_y(i), fi_crate_z(i), 0, 0, 0, 0);
@@ -413,7 +417,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
             }
             g_pot = FI_POT_MAX; fi_ps = FP_HAND; fi_outf = 0; fi_gdirty = 1; fi_say(FM_FILLED); sfx_light(); return true;
         }
-        if (fi_ps == FP_HAND) { fi_try(b, true, false); return true; }
+        if (fi_ps == FP_HAND) { if (!fi_anyway(b)) { fi_try(b, true, false); } return true; }
         if (inv_count(B_STONE) == 0) { fi_say(FM_NOFLAME); return true; }
         return false;                            // an emberstone is set in the bowl by placing it
     }
@@ -495,6 +499,7 @@ fn fi_goal_calc() {
         let s: i64 = (fi_bg % 1000) / 10; let c: i64 = fi_ti(ft_mx[t] + (s == 1 ? 0 - 1 : (s == 2 ? 1 : 0)), ft_mz[t] + (s == 0 ? 0 - 1 : (s == 3 ? 1 : 0)));
         if (c >= 0) { t = c; fi_gt = c; }
     }
+    fi_away_calc(g, t);
     if (t >= 0) { g_fm_x = ft_x[t] * 256 + 128; g_fm_z = ft_z[t] * 256 + 128; } else { g_fm_x = NONE; g_fm_z = NONE; }
     if (g == G_CARRY && fi_cs == FC_TAKE && fi_pt_n > 0) { g_fm_x = fi_pt_x[0] * 256 + 128; g_fm_z = fi_pt_z[0] * 256 + 128; }      // the mark leads to the pot
     if (g == G_CARRY && fi_cs == FC_DIG) { g_fm_x = NONE; g_fm_z = NONE; }                                                          // earth is everywhere
@@ -573,7 +578,7 @@ fn lf_tick() {
     fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
-    if (fi_ban_t > 0) { fi_ban_t -= 1; }
+    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } } }      // the fire burns: its village is the next thing to see
     if (fi_m_t > 0) { fi_m_t -= 1; }
     if (fi_wider > 0) { fi_wider -= 1; }
     if (fi_ring > 0) { fi_ring -= 1; }

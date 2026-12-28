@@ -34,7 +34,7 @@ template <class T, class B> inline T* exact_as(B& n) { return ast_as<T*>(&n); }
 
 // every expression slot directly below `e` (not `e` itself)
 template <class F> void each_child(Expr& e, const F& f) {
-    safety::check_stack("shader pass");   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
+    shaderkit::shader_stack();   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
     if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
@@ -59,7 +59,7 @@ template <class F> void each_child(Expr& e, const F& f) {
 
 // the statement's expression slots, in source order, and `blk` for every nested block
 template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
-    safety::check_stack("shader pass");
+    shaderkit::shader_stack();
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
     if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
@@ -229,7 +229,7 @@ struct Prep {
     std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
 
     std::string infer(const Expr& e) {
-        safety::check_stack("shader pass");   // (a long sum is this deep: the stack of the host may be 1 MB)
+        shaderkit::shader_stack();   // (a long sum is this deep: the stack of the host may be 1 MB)
         if (ast_as<const IntLit*>(&e)) return "i64";
         if (ast_as<const FloatLit*>(&e)) return "f32";
         if (ast_as<const BoolLit*>(&e)) return "bool";
@@ -846,10 +846,10 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     std::vector<FieldDecl> hf;
     bool has_out = false, has_at = false, land_field = false;
     if (hit) {
-        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land"};
+        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land", "farx"};
         for (const FieldDecl& f : hit->fields) {
             if (!known.count(f.name)) {
-                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out and land"});
+                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out, land and farx"});
                 return t;
             }
             hf.push_back(f);
@@ -888,6 +888,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "y") v = hitcase ? asint("__vox_hi(1)") : "0 as " + ty;
             else if (f.name == "z") v = hitcase ? asint("__vox_hi(2)") : "0 as " + ty;
             else if (f.name == "land") v = hitcase ? asint("__vox_hi(6)") : "0 as " + ty;
+            else if (f.name == "farx") v = hitcase ? asint("__vox_hi(7)") : "0 as " + ty;
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";

@@ -924,9 +924,41 @@ void big_change_tests() {
   };
   int ticks = 0, none = 0;
   const bool back = huge(60, &ticks);
-  ok(back, "after a change of 48,000 cells the near land is back after " + std::to_string(ticks) + " ticks of the console, without a draw call");
+  ok(back && ticks <= 10, "after a change of 48,000 cells the near land is back within 10 ticks of the console, after " + std::to_string(ticks) + " ticks of the console, without a draw call");
   control("the same with no tick of the console (nothing is ready)", !huge(0, &none));
   control("the world lit again after every big change (ready then: " + std::to_string(low_old) + " blocks)", low_old < 40 && wrong_old > 0);
+}
+
+// 2,000 random boxes and balls in an endless world with lamps, plants, water and every shape among what goes and what comes: the light is the one of a light made from nothing
+void random_change_tests() {
+  static const int kSh[] = {4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+  auto run = [](int knob, int64_t* wrong, int64_t* stale) {
+    new_window(23, 9000, -9000);
+    int64_t u;
+    for (int i = 0; i < 15; ++i) vox::set_block(10 + i, 0, 0, kSh[i] << 8, &u);
+    Land L;
+    for (int k = 0; k < 400 && vox::ready_radius_at(9000 * 256, -9000 * 256, 0) < 40; ++k) { pump(L); vox::relight(&u); }
+    vox::test_knob(7, knob);
+    std::mt19937 r(77);
+    auto n = [&](int k) { return int(r() % unsigned(k)); };
+    *wrong = 0; *stale = 0;
+    for (int i = 0; i < 2000; ++i) {
+      const int64_t x = 9000 - 20 + n(40), y = 10 + n(30), z = -9000 - 20 + n(40);
+      const int k = n(12), id = k < 3 ? 0 : k < 5 ? B_STONE : k == 5 ? B_LAMP : k == 6 ? B_WATER : k == 7 ? B_PLANT : 10 + n(15);
+      bool bad = false;
+      if (n(2)) vox::box(vox::wide_place(x, y, z), vox::wide_place(x + 1 + n(6), y + 1 + n(5), z + 1 + n(6)), id, -1, &u, &bad);
+      else vox::ball(vox::wide_place(x, y, z), 12 + n(24), id, -1, &u, &bad);
+      *stale += !vox::lit();
+      for (int j = 0; j < 400 && !vox::lit(); ++j) vox::relight(&u);
+      if (i % 100 == 99) *wrong += !vox::light_check();
+    }
+    vox::test_knob(7, 0);
+  };
+  int64_t wrong = 0, stale = 0, wrong_c = 0, stale_c = 0;
+  run(0, &wrong, &stale);
+  run(4, &wrong_c, &stale_c);
+  ok(wrong == 0 && stale == 0, "2,000 random boxes and balls with lamps, plants, water and every shape: the light is the one of a light made from nothing (" + std::to_string(wrong) + " of 20 looks wrong, " + std::to_string(stale) + " changes left it stale)");
+  control("lamps found on the way forgotten (" + std::to_string(wrong_c) + " of 20 looks wrong)", wrong_c > 0);
 }
 
 // ------------------------------------------------------------------ Ember carts: @land, natives, the log
@@ -2450,6 +2482,7 @@ int main(int argc, char** argv) {
   step_tests();
   hostile_land_tests();
   big_change_tests();
+  random_change_tests();
   cart_tests();
   things_tests();
   wake_tests();

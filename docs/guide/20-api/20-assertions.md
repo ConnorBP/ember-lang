@@ -1,25 +1,12 @@
 # Assertions
 
-> **STALENESS NOTICE (2026-07-11):** `assert_eq_i64`/`assert_eq_f32`/
-> `assert_eq_bool`/`assert_eq_str` are **host-specific** natives (registered by a particular embedding host), not a standard
-> ember extension (per `extensions/AUDIT.md` + the section of
-> `extensions/README.md` on natives that stay with the host). They route through that host's print sink + assert-
-> failure counter. The standalone `ember` CLI does **not** register them; a
-> script calling `assert_eq_*` against the CLI gets "unknown function". The
-> standard `ember test` runner (the `ember test [dir]` CLI action) classifies
-> `.ember` files by expected outcome instead (a `// expect: N` comment → run,
-> expect exit N; `invalid_*` → parse-only, expect fail; `parse_only_*` →
-> parse-only, expect OK; a file with `// expect-error: TEXT` → expect a compile
-> failure containing TEXT; any other file → fully front-end compiled (parse +
-> imports + sema, no execution), expect OK, so a file that needs host or FFI
-> natives fails unless named `parse_only_*` or given `// flags: --ffi` with
-> `--trust-test-flags`). This page
-> documents that host's assertion surface for historical context; a host that
-> wants in-script assertions registers its own `assert_eq_*` natives.
+> **NOTE:** Standard Ember includes the built-in statement
+> `assert(cond)` / `assert(cond, "msg")` (see [Statements](../10-language/30-statements.md#assert))
+> and the `ember test [dir]` CLI runner (`// expect: N`, `// expect-error: TEXT`,
+> `invalid_*`, `parse_only_*`, `--trust-test-flags`). The `assert_eq_*` natives
+> below are **host-specific** (not registered by `ember_cli`).
 
-Assertions are how Ember scripts check their own work while running. There is no separate test runner, no assertion library to import, and no test discovery step: `assert_eq_*` is a small family of native functions, always available, that compare two values and trap the script if they do not match.
-
-> **NOTE:** A trap is not a normal error. When an `assert_eq_*` call fails, it prints `ASSERT FAIL` along with the two values, then halts script execution immediately. There is no catch, no recovery, and no continuing past it.
+Assertions check invariants at runtime. A failed `assert(...)` or host `assert_eq_*` raises a host-recoverable trap (`assertion failed`), halting the current script call immediately without running `defer` or `catch`.
 
 ## The Idiom
 
@@ -30,10 +17,11 @@ fn add(a: i64, b: i64) -> i64 {
     return a + b;
 }
 
-fn main() -> void {
+fn main() -> i64 {
     let result: i64 = add(2, 3);
     assert_eq_i64(result, 5);
     print_i64(result);
+    return 0;
 }
 ```
 
@@ -131,11 +119,12 @@ fn factorial(n: i64) -> i64 {
     return result;
 }
 
-fn main() -> void {
+fn main() -> i64 {
     assert_eq_i64(factorial(0), 1);
     assert_eq_i64(factorial(1), 1);
     assert_eq_i64(factorial(5), 120);
     print_i64(factorial(5));
+    return 0;
 }
 ```
 

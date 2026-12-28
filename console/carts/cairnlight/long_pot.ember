@@ -29,3 +29,12 @@ fn fi_step_clear(cx: i64, cz: i64) {
     if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
     if (cz > z) { g_pz = min(g_pz, cz * 256 - HW - 1); } else if (cz < z) { g_pz = max(g_pz, cz * 256 + 256 + HW); }
 }
+
+// the Emberwood's bowl with leaves near it, asked again: the first press says why and what can be done, the second asks whether to light it anyway, the third does it: the fire catches at once, and so do
+// the leaves (long_kegs.ember). The quick way costs the wood; cutting them costs time and gives kindling
+fn fi_anyway(i: i64) -> bool {
+    if (fi_m_t <= 0 || (fi_m != FM_LEAVES && fi_m != FM_ANYWAY) || ft_b[i] != 0 || fi_rule(i) != FM_LEAVES || fi_mp != fi_m_p) { return false; }          // (a leaf cut meanwhile: the count is told anew first)
+    if (fi_m == FM_LEAVES) { fi_say(FM_ANYWAY); return true; }
+    if (fi_catch(i, true)) { lk_leaves_burn(ft_x[i], ft_y[i], ft_z[i]); sfx_fire(); }
+    return true;
+}

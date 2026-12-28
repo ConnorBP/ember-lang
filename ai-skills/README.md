@@ -8,33 +8,25 @@ teaches an assistant how to work with ember at the current version.
 
 | Skill | Description |
 |---|---|
-| [`ember-language`](./ember-language/SKILL.md) | Write and debug `.ember` scripts: type system, syntax, CLI, passes, VST3, extensions, safety model |
+| [`ember-language`](./ember-language/SKILL.md) | Write and debug `.ember` scripts: type system, containers, syntax, 5 backends, 30 IR pass names, CLI, VST3, extensions, safety model |
+| [`ember-console`](./ember-console/SKILL.md) | Build games for the Ember Pocket (`EP-16`) & Plus (`EP-16+`) retro console: 153 natives, sprites/depth/palettes, `@shader` GLSL ES 3.00 GPU shaders, `vox_*` voxel/block worlds, dynamic audio & S3–S5 music mix, saves, leaderboards, cart bundling & testing |
 
-## Installing into pi
+## Installing
 
-pi loads skills from `~/.pi/skills/`. To install a skill, copy its folder:
+Copy a skill folder into your assistant's skills directory (for example, `~/.pi/skills/`):
 
 ```bash
-# Windows (Git Bash / MSYS2)
+# Linux / macOS / Git Bash
 cp -r ai-skills/ember-language ~/.pi/skills/
-
-# Linux / macOS
-cp -r ai-skills/ember-language ~/.pi/skills/
+cp -r ai-skills/ember-console ~/.pi/skills/
 ```
 
-pi discovers the skill from the `SKILL.md` frontmatter (`name` + `description`)
-and injects it when the assistant works on matching files.
+Assistants discover each skill from its `SKILL.md` YAML frontmatter (`name` + `description`). Any assistant that supports markdown instruction files can also consume either `SKILL.md` directly — point it at the file or include it in system instructions.
 
-## Using with other assistants
-
-The `SKILL.md` format is plain YAML-frontmatter + markdown. Any AI assistant
-that supports skill/instruction files can consume it directly — point the
-assistant at the file, or paste its contents into a system prompt / custom
-instruction.
+For repository-level build, test, web-module, and PR conventions, see [`AGENTS.md`](../AGENTS.md) at the repo root.
 
 ## Updating
 
-These skills are kept in sync with the current ember version. When the
-language gains features (new passes, new extensions, syntax changes), update
-the skill here and re-copy to `~/.pi/skills/`. The skill body documents the
-version it targets (see the header in each `SKILL.md`).
+Keep these skills in sync with the implementation:
+- Language/compiler changes → update [`ember-language/SKILL.md`](./ember-language/SKILL.md).
+- Console native, shader, voxel, music, or cart-packaging changes → update [`ember-console/SKILL.md`](./ember-console/SKILL.md).

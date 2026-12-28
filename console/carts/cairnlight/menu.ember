@@ -55,7 +55,7 @@ fn build_order() {
     let mut n: i64 = 0;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if (REC_GRP[r] == g_mk_grp && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && rec_here(r) && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;

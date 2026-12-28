@@ -17,6 +17,7 @@
 #include "console_vox.hpp"
 #include "console_vox_sun.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_body.hpp"
 #include "console_vox_region.hpp"
 
 #include <algorithm>
@@ -305,6 +306,7 @@ const State& state() { return g; }
 uint8_t* mut_cells_for_test() { touch_all(); return g.cells; }
 
 void reset() {
+    body_reset();
     free_world();
     reg_attach(false);
     reg_cold_start();
@@ -1024,7 +1026,7 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 if (inner) pi = idx;
                 else if (B.open || Wr) pi = Wr ? widx(face < 2 ? xx - sgnx : xx, (face == 2 || face == 3) ? yy - sgny : yy, face >= 4 ? zz - sgnz : zz) : idx - (face < 2 ? idxx : face < 4 ? idy : idxz);
                 int dk = dark_of(fv);
-                if (B.flags & kFlagGlow) {
+                if (flags_glows(B.flags)) {
                     c = tc;
                     level = 100;
                 } else {
@@ -1277,7 +1279,7 @@ int icon_pixel(int64_t id, int x, int y, bool big) {
     if (ti == kNoTex || !g.texset[ti]) return 6;
     int c = g.tex[ti][(top_part ? y + 2 : y) * 8 + x];
     if (c == 255) c = g.texmain[ti];
-    if (!top_part && !(B.flags & kFlagGlow)) c = g_icon_shade[c & 15];
+    if (!top_part && !flags_glows(B.flags)) c = g_icon_shade[c & 15];
     return c;
 }
 

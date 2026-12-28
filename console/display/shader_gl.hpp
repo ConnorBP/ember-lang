@@ -91,13 +91,14 @@ class ShaderGl {
     int look_ver = 0;
     int look_h = 176;                 // rows of the look table (ec_vox_info(12); 176 for a core that does not say)
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
-    // the far map of an endless world (ec_far_*): its texels (256 x 288 RG8UI, ec_far_data), the stamp (ec_far_info(1)) and the rows that changed since far_seen() (ec_far_rows); null: none
+    // the far map of an endless world (ec_far_*): its texels (256 x 288 RGBA8UI, ec_far_data), the stamp (ec_far_info(1)) and the rectangles that changed since far_seen() (ec_far_rects: far_n of them, -1 the whole map, ec_far_rect_data); null: none
     const uint8_t* far_data = nullptr;
     uint32_t far_stamp = 0;
-    int far_first = 0, far_rows = 0;
+    const int* far_rects = nullptr;   // x, y, w, h of each
+    int far_n = -1;
   };
-  uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rows with it)
-  bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 2 bytes
+  uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rects with it)
+  bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 4 bytes
   void vox_frame(const VoxFrame& f);
   // The sun map (console_vox_sun.hpp): rows of buffer buf (kSunRows x kSunW R32UI texels) the chip does not have; sun_has() is false until the first upload and after a lost context (then ask the core for every row: ec_sun_resend)
   static constexpr int kSunRows = 256, kSunW = 512;
@@ -155,10 +156,12 @@ class ShaderGl {
   void pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim = ShaderPace::Limits());
   void pace_stop();                  // a clean end of the cart: the marker goes
   void pace_frame_end();             // after render() (before the swap): the fence
-  void pace_poll();                  // after the swap, and at the start of render(): reads a fence that is done
+  void pace_poll();                  // before and after the swap, before any upload and at the start of render(): reads a fence that is done
+  void pace_leave();                 // the host does something of its own now (a tick, a load, a pause, sleep) until the next pace_poll(): that time is not the chip's
   bool pace_active() const { return pace_on_; }
   const ShaderPace& pace() const { return pace_; }
   ShaderGuard& guard() { return guard_; }
+  void test_judge_all(bool on) { judge_all_ = on; }
   const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
@@ -266,6 +269,11 @@ class ShaderGl {
   double fence_t_ = 0, render_t0_ = 0;
   unsigned long long fence_n_ = 0;
   int pace_skipped_ = 0;
+  int links_ = 0, pace_links_ = 0;   // how many programs were built or loaded, and how many of them at the end of the picture before
+  double pace_left_ = 0, pace_away_ms_ = 0;   // when the host turned to something else (0: it has not), and how long it was away since the chip was last seen at work
+  bool judge_all_ = false;           // (tests: the fault again, builds and the host's own time counted)
+  bool pace_void();
+  void pace_look(bool send);
   ProgramCache cache_;
   std::string driver_id_;
   std::string want_cache_dir_;

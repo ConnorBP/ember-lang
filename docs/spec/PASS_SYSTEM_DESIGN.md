@@ -1,6 +1,6 @@
 # ember — composable pass architecture design (Stage C)
 
-**Status:** shipped (Steps 1-5, 2026-07-11, plus four additional IR optimization passes beyond the original plan — **eight** IR optimization passes + the `SubstitutionPass` obfuscation pass are all shipped; `EmberAnalysisManager` and the `FlatteningPass`/`MBAPass` obfuscation passes remain FUTURE, see §8). The research basis is `docs/LLVM_PASS_SYSTEM_RESEARCH.md` (LLVM 18.1.8 pass-manager patterns). The extension-pattern basis is `src/binding_builder.hpp` + the `register_natives` / `ember_add_extension` CMake pattern.
+**Status:** shipped (`extensions/opt/ext_opt.cpp` registers **23 optimization pass names / 22 unique classes** — `ssa` and `mem2reg` alias `SSAPromotePass`; `extensions/obf/ext_obf.cpp` registers **7 obfuscation passes**, all `is_required = true`). The historical design notes below reflect the initial 8-pass milestone; see `extensions/README.md` and `extensions/opt/ext_opt.cpp` for the current full list.
 
 ## 0. What this is
 

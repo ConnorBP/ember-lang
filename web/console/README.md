@@ -46,6 +46,8 @@ and they open as a project of several files. `node tools/bundle_carts.cjs` joins
 embeds, with the bundler of the page (`cart_bundle.js`); `--check` exits 1 when a bundle is stale (`tools/check_console_web.sh` runs it). The page splits the embedded text
 back into its files, so an unedited shipped cart is still the stock cart (a short `?cart=` link, one `prev:` copy only for a project that differs), and only the files you
 change are stored. HELLO is still one file. After editing a part: run the tool, then `node tools/build_web_carts.cjs`.
+CAIRNLIGHT is joined without its `//` comments (`// @cart.bundle: bare` in its `main.ember`): the text is a quarter smaller and every line stays where it is, so an error on the page names the line of the
+file in `console/carts/cairnlight/`. Whoever opens the game in the editor reads the files without their comments; the files with them are in the repository.
 
 **Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
 (`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`

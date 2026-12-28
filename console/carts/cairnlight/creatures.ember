@@ -324,7 +324,6 @@ fn c_step(i: i64) -> i64 {
     let r: i64 = body_step(24 + i);
     return r;
 }
-fn c_face_flash(i: i64) { c_flash[i] = 6; }
 
 // ---- each kind ----
 // A creature that took turns thinks after g_gap ticks of walking on: its clocks are credited for those ticks (c_t and c_a count real ticks), and a test of a moment (every 120th

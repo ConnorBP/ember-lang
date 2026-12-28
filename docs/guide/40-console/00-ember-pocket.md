@@ -429,13 +429,13 @@ fn tick() {
 | `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
 | `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
 | `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
-| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to four lanes of 16 steps per bar and a `chords` line); returns 1 when it now plays, 0 when the text was rejected (one `music:` line in the Log, and the music that was playing plays on). The same tune name keeps its place with the new rows; another name starts at step 0 |
+| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to five lanes — `lead`/`bass`/`arp`/`drums`/`pad` — of 16 steps per bar, optional `filter`/`fallback`/`reverb`/`send`/`glue`/`duck`, and a `chords` line); returns 1 when it now plays, 0 when rejected (one `music:` line in the Log, and the prior music plays on). Same tune name keeps its place; another starts at step 0 |
 | `music_stop()` | stop the music and forget the tune and any duck; the next `music` starts at step 0 |
 | `music_pause(on: i64)` | nonzero freezes the music in place, 0 resumes it; does nothing while no tune plays |
 | `music_volume(v: i64)` | music loudness 0..15 (15 is full, 0 is silent); your own `tone` and `beep` calls are not touched |
 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
 | `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
-| `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..3` (`lead`/`bass`/`arp`/`drums`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
+| `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..4` (`lead`/`bass`/`arp`/`drums`/`pad`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
 | `music_filter(lane: i64, cut: i64, res: i64)` | move the filter of lane `0..2` (`lead`/`bass`/`arp`, `-1` for all) to cutoff `20..20000` Hz and resonance `0..15`; `(lane, 0, 0)` turns it off and a negative `cut` gives the lane back to the tune's own `filter` line. See [Dynamic Audio & Music](10-dynamic-audio.md) |
 | `music_tempo(tps: i64)` | override ticks per step (`2..30`) dynamically at runtime; `0` restores the active section's default tempo |
 | `music_transpose(semi: i64, mode: i64)` | shift key signature live by `-24..24` semitones and optionally remap scale degrees to `mode` `0..7` (`-1` keeps the tune's mode) |
@@ -453,9 +453,9 @@ Global online high scores for market-synced carts (see [Cart Market & Signing Gu
 | `lb_available() -> i64` | `1` when running an unmodified market-synced cart online, else `0` |
 | `lb_status() -> i64` | request status: `0` idle, `1` loading, `2` ready, `3` error |
 | `lb_board(name: u8[]) -> i64` | select active board (`1..16` chars `[a-z0-9_-]`, default `"main"`) |
-| `lb_fetch(board: u8[]) -> i64` | fetch top 20 entries for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
+| `lb_fetch(board: u8[]) -> i64` | fetch top entries (core holds up to 50) for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
 | `lb_submit(tag: u8[], score: i64) -> i64` | submit `score` with `3..8` char tag (`[A-Z0-9_-]`); `1` queued, `0` rejected |
-| `lb_count() -> i64` | number of loaded entries (`0..20`) |
+| `lb_count() -> i64` | number of loaded entries (`0..50`) |
 | `lb_rank(idx: i64) -> i64` | 1-based rank of entry `idx` (`0` out of range) |
 | `lb_score(idx: i64) -> i64` | score of entry `idx` (`0` out of range) |
 | `lb_draw_name(idx: i64, x: i64, y: i64) -> i64` | draw entry `idx`'s player tag at `(x, y)` |
@@ -498,6 +498,8 @@ A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays,
 | `vox_pick(reach: i64) -> i64` | what the crosshair points at within `reach`: `cell + (face << 24)`, or -1. Faces: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z |
 | `vox_at(x: i64, y: i64, z: i64)` | where the next `vox_spr` stands (the middle of its feet) |
 | `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | an upright picture in the world, hidden by nearer blocks. `id` 0..63 is a sprite you made with `sprite()`, 64..223 is texture `id - 64`. Returns the screen pixels drawn, 0 when hidden |
+| `vox_model(m: i64, lo: i64, hi: i64, tex: i64)` | adds a box to model `m` (0 to 7, up to 16 boxes each; more are ignored). `lo` and `hi` are two corners in sixteenths of a block from the model's foot, `x \| y << 8 \| z << 16` with 128 added to each part (so -128 to 127). `tex`: the side picture (a texture number 0 to 159) `\| top << 8`, plus 65,536 for a box that glows. Both corners negative forget the model. A new cart starts with no boxes |
+| `vox_body(m: i64, turn: i64, light: i64) -> i64` | draws model `m` at the place `vox_at` gave, turned by `turn` = yaw + 65,536 * pitch + 4,294,967,296 * roll (4,096 to a turn, the same way as `vox_look`'s yaw; the model's front is its +z). `light` 0 to 100 is the level of a face that looks up, the other faces are dimmer by their direction. Returns the screen pixels drawn; 0 before `vox_draw` or `vox_view` in the tick and for a body more than 64 blocks away |
 | `vox_icon(id: i64, x: i64, y: i64, flags: i64)` | block `id` as an 8 x 8 icon at screen `x`, `y` (flag 1 draws it 16 x 16): for a hotbar |
 
 **Block flags** (`vox_block`, add them up): 1 liquid (opaque from outside, invisible while the eye is inside it, and `vox_pick` passes through it); 2 glowing (never shaded, and lit at level 100 when the cart uses `light()`); 4 holes (a ray passes through `.` pixels: leaves, glass, grates; without it a `.` draws as the texture's main colour); 8 not a target (`vox_pick` passes through it); 16 to 128 how far the block lights its surroundings, 0 to 15 (add `emit * 16`: a lamp, a fire; the light spreads one step less each block and every block stops it); 256 to 8,192 the shape, a number 0 to 63 times 256 (0 a cube; **256 a cross**: in its cell stand two flat upright planes from corner to corner, each showing the block's side picture, a `.` pixel of it lets the ray through, and both sides of a plane show it; nothing is on the top and the bottom, so from straight above one sees the thin cross at most. A cross is for plants, grass and reeds: it casts no hard shadow, gives no corner shade, `vox_pick` aims at the middle part of its cell (0.2 to 0.8 across, the whole height), and light goes through it like air (sky light and lamp light; its cell holds the light that is there, and the faces beside, above and under it, and the plant itself, are lit by what they find), so a plant never darkens the ground it stands on, nor a plant stacked on another. Within 9 blocks it shows its picture; beyond that it is the box round the pixels of its picture, solid, in the picture's main colour (in a shader, `vox_skin` keeps its leaves over its root). **512 a cube of loose stuff** (turf, loam, sand, snow: it looks like a cube; in a shader, `vox_skin` shifts its picture from block to block and keeps the shares of its colours at every distance; add 4 as well for leaves). The numbers 4 to 20 are the shapes of boxes described under "Blocks that are not cubes" below; other numbers draw as cubes).
@@ -515,7 +517,16 @@ A block can stand in its cell as one or two boxes: a half block, stairs, a thin 
 | 16 to 19 | the same boxes that let the sun pass (an open door, a ladder) | as the panel | stops it on side q | none |
 | 20 | post | 5 0 5 to 11 16 11 | | none |
 
-A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, so the side one looks at is `((yaw + 512) / 1,024) & 3` with the yaw of `vox_look`, and a quarter turn to the right is one more. The other numbers are cubes, and a liquid with a shape is a cube. A block with a shape gives no light of its own (the emit bits are ignored, as for a cross).
+A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, so the side one looks at is `((yaw + 512) / 1,024) & 3` with the yaw of `vox_look`, and a quarter turn to the right is one more. Some of the numbers that are cubes carry a look instead of a shape (the block stays a whole cube for the picture, the light, `vox_pick` and the walk):
+
+| Number | Look |
+|---|---|
+| 32 | the look "glows by texel": a cart's own shader reads it (`vox_kind(h) & 128`) and shows the texels of its glowing colours at full strength, the rest lit like any block (veins in stone, lit windows, slag under a crust); `vox_draw` without a graphics chip shows the whole block at full light |
+| 33 | clear glass (kept for the glass's own look) |
+| 36 to 39 | the picture on the top face slides toward side 0 to 3, one texel in 12 ticks, wrapping round the block; with `vox_skin` it moves the same way at every distance |
+| 40 to 43 | the same, and the glowing texels as for 32: molten stuff. `vox_skin` treats it as loose stuff (it has no lines to keep), so it flows at every distance |
+
+Every other number is a cube, and a liquid with a shape is a cube. A block with a shape gives no light of its own (the emit bits are ignored, as for a cross).
 
 ![a house in Cairnlight: steps up to an open door, the door from close by, a ladder on a wall, and a stair with the mark round its two boxes](img/block_shapes.png)
 
@@ -543,7 +554,7 @@ vox_spr(3, 128, 128, 0);                 // a creature: hidden by blocks in fron
 vox_icon(1, 4, 132, 0);
 ```
 
-Build the world once in `@entry` (or over several ticks, a few rows each: the first call may use 10,000,000 units, a tick 1,000,000):
+Build the world once in `@entry` (or over several ticks, a few rows each: the first call may use 10,000,000 units, a tick 2,000,000):
 
 ```ember
 @entry
@@ -566,6 +577,21 @@ fn boot() -> i64 {
 ```
 
 **What `vox_draw` follows and ignores.** It follows `pal()` and the light plane, and ignores `camera()` and `zmode()` and does not write the depth buffer. It fills all 160 x 144 pixels; draw the HUD afterwards with `rect`, `text`, `spr` and `vox_icon`. `vox_spr` and `vox_pick` work from the camera as it is, and `vox_spr` draws nothing before `vox_draw` in the same tick. Sprites do not hide each other: draw far ones first. Flag 4 of `vox_spr` draws only where the view shows sky (the sun, the moon, smoke above a tower: it works beyond the view distance); flag 1 mirrors; flag 2 draws at full brightness.
+
+**Bodies of boxes.** A boat, a cart, a sled: make the model once with `vox_model` (a box a call, in sixteenths, so a thin plank is 2 wide), then each tick `vox_at(x, y, z)` and `vox_body(m, turn, light)`. The console works out, for every pixel the body covers, which box is nearest and how far away it is, and hands each pixel to the picture with its own distance: land in front of the body hides it exactly where the land is nearer, also where a bank cuts through the middle of it, and the same pixels come out whether the console or a graphics chip draws the world. A box is cut where it passes the eye's plane, so a body one sits in or passes close by is drawn right. The call costs `24 + 8 x boxes + rows of the boxes on the screen + pixels looked at + pixels drawn` units, plus a sixteenth of the rectangle round the boxes (boxes that end up beside the screen still pay for their rows): a boat across a third of the screen is about 4,000, one far off a few hundred, and four boats in view stay under 20,000 of the 1,000,000 a tick.
+
+![a boat of twelve boxes on the water seen from a few blocks off, and the same boat seen from inside it, beached with the bow at a bank](img/vox_body.png)
+
+
+
+```ember
+fn plank(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, tex: i64) {
+    vox_model(0, (x0 + 128) | ((y0 + 128) << 8) | ((z0 + 128) << 16), (x1 + 128) | ((y1 + 128) << 8) | ((z1 + 128) << 16), tex | (tex << 8));
+}
+// once: plank(-8, 0, -16, 8, 2, 16, 3);  plank(-10, 1, -16, -8, 8, 16, 3);  plank(8, 1, -16, 10, 8, 16, 3);
+// each tick, after vox_draw or vox_view:
+//   vox_at(bx, by, bz);  vox_body(0, heading, 100);
+```
 
 **Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1) + (hits >> 3)` units plus the light work still owed: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one plus one per column and one per 2 pixels (it was one per 16), and a change to the liquid flag of a block one plus one per 8 cells scanned. A `vox_set` that changes the light charges one plus two per cell the light visited. Every machine draws the same pixels.
 
@@ -603,7 +629,7 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_endless(seed: i64) -> i64` | an endless world instead of `vox_new`: see below. Call it in `@entry` or later, never in `@on_reload` (the world would be erased) Returns 1, or 0 when refused |
 | `vox_ready() -> i64` | in an endless world: how many blocks around the camera have their cells made (up to about 128), 0 while light is owed and in a world from `vox_new`; the light of the last 14 of them can still gain from a piece to come |
 | `vox_face() -> i64` | the face the last `vox_pick` found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z, as in `vox_pick` of a world from `vox_new` (the one way to read it in an endless world, where `vox_pick` returns a wide place) |
-| `far(h: i64, block: i64) -> i64` | what an `@far` function returns for a cell: `h` is 1 plus the y of its highest block (0 for none, up to 127), `block` its id (1..255). It only packs the two numbers (`h \| block << 8`); see Endless worlds, the far map |
+| `far(h: i64, block: i64) -> i64` | what an `@far` function returns for a cell: `h` is 1 plus the y of its highest block (0 for none, up to 127), `block` its id (1..255). It only packs the two numbers (`h \| block << 8`; a lamp that stands in the cell is told by adding `light << 16`, light 1 to 15, which the far map keeps in its fourth byte); see Endless worlds, the far map |
 | `vox_saved() -> i64` | in an endless world: 0 when everything the player changed is safely stored, else the sum of: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory), 4 a stored region is damaged (the land there is made new and the region is never overwritten), 8 some changes could not be kept, 16 the cart's world files have reached their total (new regions are not stored). See Remembering what the player built |
 | `vox_world(id: i64) -> i64` | the number the next `vox_endless` world is stored under (without it: the seed). Call it before `vox_endless` |
 | `vox_world_erase(id: i64) -> i64` | forgets everything stored for world `id`; the world in play starts again from the land rule |
@@ -994,8 +1020,7 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
   sound. Call it where the scene starts.
 - The music steps after `@on_tick`, so the cart needs an `@on_tick` function for it to play. An empty one
   will do.
-- The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
-  sounds can cut each other this way. Ducking, below, makes room.
+- The synth plays 8 main/SFX notes at once (cutting the oldest when a ninth starts), plus a **dedicated 3-voice pool for `pad` chords** so pads never cut SFX or main voices. Ducking makes more room.
 - Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`,
   `music_pos`, `music_lane`, `music_filter`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
   `music_cue`. The console's own functions are found first, so yours would be shadowed or the cart would
@@ -1054,11 +1079,11 @@ settings in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
 | `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
 | `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+| `bass W [V]` | the bass wave and optional volume 1 to 15 | triangle 10 |
+| `pad W [V]` | the pad triad wave and optional volume 1 to 15 | triangle 6 |
 | `glide G` | milliseconds a slide takes, 0 to 1000 | 60 |
 
-Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
-(the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
-required. A lane you leave out is silent. Every row is 17 characters per bar, minus 1.
+Then come up to five lanes (max 16 words per line), each with one row of 16 steps per bar and a `|` between bars. A `chords` line has one digit 0 to 6 per bar (1 to 8 bars) and is required. Omitted lanes stay silent. Every row is `17 * bars - 1` characters.
 
 | Lane | Characters |
 |---|---|
@@ -1066,6 +1091,7 @@ required. A lane you leave out is silent. Every row is 17 characters per bar, mi
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
 | `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
 | `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |
+| `pad` | `0`-`6` triad degree or `c` (follows bar chord); `.` holds; `-` rests (octave 3-4, dedicated 3-voice pool) |
 
 In `pentatonic` and `minor_pentatonic` the lead digits still count the 7-note major or minor scale.
 For the lead, the panel's generator (the presets, Generate, New seed and Re-roll) only picks the five
@@ -1122,10 +1148,10 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Work per `@on_tick` | 2,000,000 units |
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
-| Source size | 1,048,576 bytes |
+| Source size | 1,048,576 bytes; a game of several files whose `main.ember` says `// @cart.bundle: bare` among its first comments is joined without its `//` comments (that first block stays, and so do the marks `// @tune` and `// @map` that the Music and Map panels read), and its line numbers stay those of the files |
 | Compiled size | no limit; the status bar shows the ops of code after a successful build, and its log line has the exact ops and string literal bytes |
 | Sprites | 64 slots, each up to 32 x 32 |
-| Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
+| Notes per tick | 32 from your cart, plus 12 for the music (up to 9 with a pad triad) |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
 
 Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a

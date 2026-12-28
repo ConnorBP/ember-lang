@@ -196,6 +196,46 @@ async function worldsTests() {
   const lax = [...be.m.keys()].filter((k) => k.startsWith('w:')).length;
   control(lax > ws.length, 'a listing that takes every key as a world');
 }
+// the module's memory grows at the moment the driver asks for the buffer (a big region while the heap is full): the views of before are of a detached memory from then on. The driver must still
+// hand the bytes over; and whatever fails on the way is answered with "later" (3), for a request without an answer holds the land back for ever
+async function growingMemory() {
+  const bytes = new Uint8Array(5000).map((_, i) => (i * 7) & 255);
+  const run = async (order, broken) => {
+    const be = new MemBackend(), store = new RegionStore(be, 'g:'); await store.write('5', 0, 0, bytes);
+    if (broken) store.read = () => Promise.reject(new Error('the store fell over'));
+    const M = { HEAPU8: new Uint8Array(4096), HEAP32: null, answers: [], asked: 0 };
+    M.HEAP32 = new Int32Array(M.HEAPU8.buffer);
+    M._ec_reg_attach = () => {}; M._ec_reg_busy = () => 0; M._ec_reg_flush = () => {};
+    M._ec_reg_req = () => 0; M._ec_reg_pull = () => { if (M.asked++) return 0; M.HEAP32.set([5, 0, 0, 0, 0, 0]); return 1; };
+    M._ec_reg_buffer = () => { const old = M.HEAPU8.buffer; const big = new Uint8Array(65536); big.set(M.HEAPU8); structuredClone(old, { transfer: [old] }); M.HEAPU8 = big; M.HEAP32 = new Int32Array(big.buffer); return 256; };
+    M._ec_reg_loaded = (lo, hi, rx, rz, st, n) => { M.answers.push({ st, n, ok: n === bytes.length && M.HEAPU8.slice(256, 256 + n).every((v, i) => v === bytes[i]) }); };
+    if (order) { const get = M._ec_reg_buffer; const view = M.HEAPU8; Object.defineProperty(M, 'HEAPU8', { get: () => view, set: () => {} }); M._ec_reg_buffer = get; }      // (the control: a driver that holds the view of before)
+    const d = new RegionDriver(M, store); d.bind(); d.poll(); await d.erases; for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    return M.answers;
+  };
+  const a = await run(false, false);
+  check(a.length === 1 && a[0].st === 1 && a[0].ok, 'the memory grows while a region is handed over: it arrives whole (' + JSON.stringify(a) + ')');
+  const b = await run(false, true);
+  check(b.length === 1 && b[0].st === 3, 'a store that fails is answered: the module asks again later (' + JSON.stringify(b) + ')');
+  const c = await run(true, false);
+  control(!(c.length === 1 && c[0].st === 1 && c[0].ok), 'a copy into the view of before the growth (' + JSON.stringify(c) + ')');
+}
+// a new world over an old one: the cart erases the world and lays another land in the same tick, the module asks for the erase and then for the regions. The erase waits for its lock first; the reads
+// must not overtake it (the old world's houses stood in the new land until the next start)
+async function eraseThenRead() {
+  const run = async (eager) => {
+    const be = new MemBackend(), store = new RegionStore(be, 'e:'); await store.write('5', 0, 0, new Uint8Array([1, 2, 3]));
+    const jobs = [3, 1], M = { HEAPU8: new Uint8Array(4096), HEAP32: null, read: null, erased: 0 }; M.HEAP32 = new Int32Array(M.HEAPU8.buffer);
+    M._ec_reg_attach = () => {}; M._ec_reg_busy = () => 0; M._ec_reg_flush = () => {}; M._ec_reg_req = () => 0; M._ec_reg_buffer = () => 256;
+    M._ec_reg_pull = () => { M.HEAP32.set([5, 0, 0, 0, 0, 0]); return jobs.shift() || 0; };
+    M._ec_reg_erased = () => { M.erased = 1; }; M._ec_reg_loaded = (lo, hi, rx, rz, st, n) => { M.read = { st, n }; };
+    const d = new RegionDriver(M, store); if (eager) Object.defineProperty(d, 'erases', { get: () => ({ then: (f) => Promise.resolve(f()) }), set: () => {} });
+    d.bind(); d.poll(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    return M;
+  };
+  const a = await run(false); check(a.erased === 1 && a.read && a.read.st === 0 && a.read.n === 0, 'a read asked for after an erase finds nothing (' + JSON.stringify(a.read) + ')');
+  const b = await run(true); control(b.read && b.read.st === 1, 'a read that does not wait for the erase (' + JSON.stringify(b.read) + ')');
+}
 async function worldsModule(M) {
   const src = '@on_tick\nfn t() { save(0, vox_world_count()); save(1, vox_world_nth(0)); save(2, vox_world_nth(1)); save(3, vox_world_nth(2)); save(4, vox_world_nth(3)); }\n';
   const be = new MemBackend();
@@ -481,6 +521,8 @@ async function cuts(M, src) {
   await recordsTests();
   await limitTests();
   await worldsTests();
+  await growingMemory();
+  await eraseThenRead();
   const factory = require(modulePath);
   const M = await factory();
   if (typeof M._ec_reg_pull !== 'function') {

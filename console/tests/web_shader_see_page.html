@@ -44,8 +44,12 @@
       return grab();
     }
     const poses = [['as the view', null], ['outside the world', 'vox_cam(0 - 5 * 256, 7 * 256, 3 * 256);'], ['inside the ground', 'vox_cam(16 * 256, 1 * 256, 3 * 256);'], ['high above', 'vox_cam(16 * 256, 20 * 256, 3 * 256);']];
-    for (const aim of [0, 1]) {
-      M._ec_vox_aim(aim);
+    // aim 0: no coarse start; 1: the processor's table; 2: the chip's own pass (the web page's default since the module has it: ec_aim_glsl)
+    const haveChip = typeof M._ec_aim_glsl === 'function' && typeof M._ec_see_glsl_aimed === 'function';
+    ck(haveChip, 'the module exports the chip\'s coarse start (ec_aim_glsl, ec_see_glsl_aimed)');
+    for (const aim of haveChip ? [0, 1, 2] : [0, 1]) {
+      M._ec_vox_aim(aim === 1 ? 1 : 0); R.setChipAim(aim === 2);
+      const d0 = R.shadeInfo().see ? R.shadeInfo().see.aimDraws : 0;
       for (const [name, cam] of poses) {
         const a = await shot(see, false, cam), w = await shot(walk, false, cam), c = await shot(see, true, cam);
         const dw = diff(a, w), dc = diff(a, c);
@@ -54,8 +58,11 @@
         ck(aim ? dw * 1000 <= wpx * hpx * 5 : dw === 0, name + ': the same picture as the walk' + (aim ? ' (aim on, <= 0.5%)' : ''));
         ck(dc * 1000 <= wpx * hpx * 5, name + ': the processor\'s picture (<= 0.5%)');
       }
+      const d1 = R.shadeInfo().see.aimDraws - d0;
+      say('aim ' + aim + ': the coarse start pass drew ' + d1 + ' times');
+      ck(aim === 2 ? d1 > 0 : d1 === 0, 'the chip\'s coarse start pass is drawn with aim 2 only (' + d1 + ')');
     }
-    M._ec_vox_aim(0);
+    M._ec_vox_aim(0); R.setChipAim(false);
     // control: a camera six blocks aside is another picture
     const a = await shot(see, false, null), m = await shot(see, false, 'vox_cam(10 * 256, 9 * 256, 3 * 256);');
     ck(diff(a, m) > wpx * hpx / 50, 'control: a camera six blocks aside is seen by the comparison');

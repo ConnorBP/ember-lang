@@ -3,45 +3,40 @@
 ![calcifer in a prism](./img/calcifer_prism.png)
 
 **A native-JIT embedded scripting language.** Ember compiles scripts to
-native machine code (x86-64 on Windows/MinGW, AArch64 on macOS Apple Silicon)
-at runtime — no interpreter dispatch loop, no bytecode VM. A hot
-loop runs as real native instructions, not a switch-on-opcode interpreter, so
-it posts **6-7x faster than AngelScript's bytecode interpreter** on compute-
-heavy workloads (`fib`, `tight_loop`, `nested_calls`) and **within 1.04x of
-g++-O2** on integer division (the one path where ember's tree-walker codegen
-is already near-optimal). Around that core it ships a sandbox (per-frame
-byte budget, stack-depth guard, recoverable traps — when the host installs a
-trap stub and checkpoint, as `ember_cli` does, a fault unwinds to your host
-instead of killing the process; see `docs/spec/SAFETY_AND_SANDBOX.md` §2 for
-the host checklist), **hot-reload** of live modules with stable
-dispatch slots, **`.em` module bundling** (signed, native-code bundles with a
-relocation contract, plus a v5 IR-on-disk variant that is re-emitted to x64 at
-load time), a **VST3 audio plugin wrapper** (write VST plugins fully in ember
-with hot-reload DSP), and a Rust-like syntax built for game-engine /
+native machine code (x86-64 on Windows/MinGW and Linux SysV, AArch64 on macOS
+Apple Silicon and Linux ARM64), or runs via the ThinIR interpreter
+(`EMBER_WASM_INTERP`) or AOT WebAssembly emitter (`ember emit-wasm`) — no
+bytecode VM on native hosts. A hot loop runs as real native instructions,
+posting **6-7x faster than AngelScript's bytecode interpreter** on compute-heavy
+workloads (`fib`, `tight_loop`, `nested_calls`) and **within 1.04x of g++-O2**
+on integer division. Around that core it ships a sandbox (per-frame instruction
+budget, stack-depth guard, bounds checks, recoverable traps — when the host
+installs a trap stub and checkpoint, as `ember_cli` does, a fault unwinds to
+your host instead of killing the process; see `docs/spec/SAFETY_AND_SANDBOX.md`
+§2 for the host checklist), **hot-reload** of live modules with stable
+dispatch slots, **`.em` module bundling** (v4 signed native-code bundles, v5
+IR-on-disk, and v6 keyed dispatch), a **VST3 audio plugin wrapper** (write VST
+plugins fully in ember with hot-reload DSP), the **Ember Pocket retro game
+console** (`EP-16` / `EP-16+`), and a Rust-like syntax built for game-engine /
 modding embedding.
 
-The **default codegen path is a baseline JIT** — correctness-first, tree-
-walking, stack-spilling — which is 5-8x slower than `g++ -O2` on most paths
-(loop_overhead 5.1x, call_overhead 5.1x, dce_dead_store 7.2x). Closing that gap
-is the purpose of the **IR backend + optimization passes + register allocator**,
-which ship behind the `--passes` flag (default-off, so the default path is the
-unchanged baseline tree-walker). With `--passes`, the optimization passes
-provide targeted speedups: **constprop 1.34x**, **int_div 1.31x** (closing to
-within 1.30x of g++-O2). The linear-scan register allocator promotes hot
-loop-carried frame slots to callee-saved registers, reducing memory traffic in
-tight loops.
+On Win64, the **default codegen path is the baseline x86-64 tree-walker** —
+passing `--passes` selects the ThinIR backend + optimization/obfuscation passes.
+On **Linux x86-64 SysV, macOS ARM64, and Linux ARM64**, **ThinIR is forced on**
+(`--passes` still selects which IR passes run). Linear-scan register allocation
+runs on both Win64/SysV x86-64 and ARM64 (`x20..x24` catch-safe, `x25..x28`
+leaf-only).
 
-**23 IR passes shipped** (16 optimization + 7 obfuscation):
-- Optimization: constprop, dce, cse, licm, forward, copyprop, instcombine, dse,
-  simplifycfg, bounds-elim, sccp, lsr, unroll, spill_elim, peephole, branch_folding
-- Obfuscation: subst (MBA), mba_expand, const_encode, opaque_pred, deadcode,
-  str_encrypt, block_split
+**30 registered IR pass names (29 unique classes: 23 opt + 7 obf):**
+- Optimization (23 names / 22 classes): `constprop`, `dce`, `cse`, `gvn`,
+  `licm`, `lsr`, `forward`, `copyprop`, `instcombine`, `dse`, `simplifycfg`,
+  `bounds-elim`, `sccp`, `unroll`, `spill_elim`, `peephole`, `branch_folding`,
+  `boolbranch`, `tailcall`, `tco`, `ssa`/`mem2reg` (Cytron-style SSA/phi
+  promotion aliases), `inline`
+- Obfuscation (7 names): `subst` (MBA), `mba_expand`, `const_encode`,
+  `opaque_pred`, `deadcode`, `str_encrypt`, `block_split`
 
-Full SSA construction (phi nodes, SSA renaming) remains the future upgrade;
-the shipped regalloc is the linear-scan-over-thin-IR subset (assigns scalar
-int/bool VRegs to Win64 callee-saved registers, spills to frame slots under
-pressure, promotes hot loop-carried frame slots to registers). Current
-version: **v1.2**.
+Project version in `CMakeLists.txt`: **1.0.0** (Ember Pocket runtime **1.3.0**).
 
 ## What it looks like
 
@@ -135,19 +130,24 @@ macOS Apple Silicon) at runtime — no interpreter, no bytecode.
 
 ## Platforms
 
-ember ships **two native backends**:
+ember ships **five compiler backends**:
 
-- **x86-64 / Win64** (the original, MinGW g++ + Ninja) — the tree-walker
-  codegen (`codegen.cpp`) **and** the ThinIR backend (`emit_x64`). Win64 ABI
-  (shadow space, `rcx/rdx/r8/r9`, `r14 = context_t*`).
-- **AArch64 / AAPCS64** (macOS Apple Silicon) — the **ThinIR-only** backend
-  (`emit_arm64`). The tree-walker is a **hard compile error** here (x86-only);
-  ThinIR is forced on (`--passes` is a no-op, the optimization passes are
-  arch-neutral). Frame-only, no register allocator (yet). Apple Clang + Ninja.
-  W^X JIT via `MAP_JIT` + `pthread_jit_write_protect_np` + a mandatory
-  `mprotect(PROT_READ|PROT_EXEC)` + `sys_icache_invalidate` (16 KiB pages).
-  Full language parity: **56/56 CTest, 471/471 lang_suite.** See
-  `docs/spec/CODEGEN_SPEC_ARM64.md` for the backend reference.
+- **x86-64 / Win64** (MinGW g++ + Ninja) — tree-walker codegen (`codegen.cpp`)
+  and ThinIR backend (`emit_x64`), with linear-scan register allocation.
+- **x86-64 / Linux SysV** (GCC/Clang + Ninja) — ThinIR-only (`emit_x64`,
+  `sysv_x64_classify.cpp`); the tree-walker is disabled here.
+- **AArch64 / AAPCS64** (macOS Apple Silicon & Linux ARM64) — ThinIR-only
+  (`emit_arm64`, `aapcs64_classify.cpp`), with ARM64 linear-scan regalloc
+  (`x20..x24` catch-safe, `x25..x28` leaf-only). W^X JIT via `MAP_JIT` on
+  macOS (16 KiB pages) and `mmap`/`mprotect` on Linux.
+- **ThinIR interpreter** (`src/thin_interp.cpp`, `EMBER_WASM_INTERP` / web
+  console fallback).
+- **ThinIR AOT WebAssembly** (`src/thin_emit_wasm.cpp`, `ember emit-wasm`,
+  used for browser-compiled console carts and audio filters).
+
+**Test suite size:** 262 CTest definitions in `CMakeLists.txt` and 1,490 `.ember`
+tests under `tests/lang/`. See `docs/spec/CODEGEN_SPEC_ARM64.md` for the ARM64
+backend reference and `AGENTS.md` for agent build/test workflows.
 
 > **macOS distribution note:** a hardened-runtime build needs the
 > `com.apple.security.cs.allow-jit` entitlement for the W^X `MAP_JIT` path
@@ -156,9 +156,10 @@ ember ships **two native backends**:
 ## Getting started
 
 C++17, no external deps beyond `Windows.h` (Windows) / POSIX + Mach APIs
-(macOS). Builds clean on **MinGW g++ 15.2.0 + Ninja** (the supported Windows
-path) and on **Apple Clang + Ninja** (macOS Apple Silicon). MSVC x64 is
-unsupported — CMake fails loudly because no working MSVC B1 thunk exists.
+(macOS) / POSIX (Linux). Builds clean on **MinGW g++ + Ninja** (Windows),
+**GCC/Clang + Ninja** (Linux x86-64 & ARM64), and **Apple Clang + Ninja**
+(macOS Apple Silicon). MSVC x64 is unsupported — CMake fails loudly because no
+working MSVC B1 thunk exists.
 
 ```bash
 cd ember
@@ -179,14 +180,14 @@ ember test tests/lang --trust-test-flags   # native test runner: classify + comp
 CLI reference:
 
 ```
-ember run <file.ember> [--fn NAME] [--dump] [--debug] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
-ember emit-em <file.ember> <out.em>      # precompile without running
+ember run <file.ember> [--fn NAME] [--dump] [--debug] [--emit-em OUT.em] [--passes P1,P2,...] [--jit-level 0|1|2|WORDS] [--budget N] [--max-depth N] [--mem-limit SIZE] [--strict-globals] [--tick [--tick-count N] [--tick-interval MS] [--poll-ms MS]]
+ember emit-em <file.ember> <out.em>      # precompile without running (.em v4/v5/v6)
+ember emit-wasm <file.ember> <out.wasm> [--profile script|audio] [--passes P1,...] [--export NAME] [--max-call-depth N] [--print-sites] [--print-imports] [--no-depth-elision]
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
-ember test [dir] [--trust-test-flags]   # run every .ember file in <dir> (default tests/lang/); a file's
-                                        # `// flags: --ffi` header is honoured only with --trust-test-flags
-ember run --load-em <file.em> [--fn NAME]
-ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|ffi] [--output-permissions stub|preserve]   # bundle into standalone exe
-ember pipe <config>                     # dataflow pipeline runner (Family C): load N .em modules, wire a stage graph, stream i64s through it
+ember test [dir] [--trust-test-flags] [--shard K/N] [--in-process] [--strict-expect]
+ember run --load-em <file.em> [--fn NAME] [--allow-unsigned-em] [--allow-raw-em] [--deny-raw-em] [--module-path DIR] [--link-any-path]
+ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|ffi] [--output-permissions stub|preserve]
+ember pipe <config>                     # dataflow pipeline runner (Family C): load N .em modules, stream i64s through it
 ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile on file change, show tick output evolve
 ```
 
@@ -345,9 +346,9 @@ ember run my_script.ember --passes constprop,forward,copyprop,instcombine,dce,li
 ember run my_script.ember --passes opaque_pred,deadcode,mba_expand,const_encode,str_encrypt,block_split
 ```
 
-**23 passes shipped (16 optimization + 7 obfuscation):**
-- Optimization: ConstProp, DCE, CSE, LICM, Forward, CopyProp, InstCombine, DSE, SimplifyCFG, bounds-elim, SCCP, LSR, Unroll, SpillElim, Peephole, BranchFolding
-- Obfuscation: SubstitutionPass (MBA), mba_expand, const_encode, opaque_pred, deadcode, str_encrypt, block_split
+**30 registered pass names (29 unique classes: 23 opt + 7 obf):**
+- Optimization: `constprop`, `dce`, `cse`, `gvn`, `licm`, `lsr`, `forward`, `copyprop`, `instcombine`, `dse`, `simplifycfg`, `bounds-elim`, `sccp`, `unroll`, `spill_elim`, `peephole`, `branch_folding`, `boolbranch`, `tailcall`, `tco`, `ssa`/`mem2reg` (aliases), `inline`
+- Obfuscation: `subst` (MBA), `mba_expand`, `const_encode`, `opaque_pred`, `deadcode`, `str_encrypt`, `block_split`
 
 String encryption (`str_encrypt`) and block splitting (`block_split`) are
 shipped obfuscation passes: string encryption transforms `ConstStringRef` IR
@@ -392,31 +393,28 @@ run with `--passes str_encrypt` / `--passes block_split`).
 ## Language spec
 
 **Type system.** Primitives `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`,
-`bool`, `string` (owned, via the string extension), and `slice[T]` (a bounded
-view — the no-raw-pointer rule). User types: `struct` (value type, field layout
-queryable via `sizeof`/`offsetof`) and `enum` — **untyped** (`enum E { ... }`,
-i32 variants, `E::A` rewrites to an `i64` literal at sema) **or typed**
-(`enum E : T`, e.g. `enum Color : i32`, makes the enum name a real type backed
-by `T`; enum→int implicit widening is allowed, int→enum is rejected). First-class `fn` handles (`&fn` / `handle(args)`)
-backed by the dispatch table.
+`bool`, `string` (owned, via the string extension), `slice[T]` (a bounded
+view — the no-raw-pointer rule), managed GC refs `*T` (`new` / `delete` /
+`null`), fixed arrays `T[N]`, bounded lists `T[..N]`, growable lists `T[..]`,
+and typed maps `map[K]V` (integer/bool/enum/`string` keys; plain data or
+`string` values; `keys`, `values`, `resize`, `reserve`). User types: `struct`
+(value type, field defaults, layout queryable via `sizeof`/`offsetof`),
+`namespace`, and `enum` — **untyped** (`enum E { ... }`, i32 variants) **or
+typed** (`enum E : T`, enum→int implicit widening, int→enum rejected).
+First-class `fn` handles (`&fn` / `handle(args)`).
 
 **Syntax (Rust-like).**
 - Bindings: `let x: i64 = 0;`, `let mut x = 0;`, `const N: u64 = sizeof(i64);`
+- Literals: `42`, `0xFF`, `0b1010`, `1_000_000`, `'A'` (`u8` char literal), `3.14f`, `3.14`, `"..."`, `r"""..."""`, `f"..."` (with format specs `{x:.2}`, `{n:x}`, `{dir:?}`)
 - Functions: `fn name(p: i64) -> i64 { ... }`; default+trailing-optional params;
-  `constexpr fn name(...) -> i64 { ... }` — a fn that **can** be const-evaluated
-  at sema time when called with all-constant args (the call is rewritten to an
-  `IntLit`; bounded interpreter, i64 integer fns only, falls back to a runtime
-  call for non-constant args or float/bool/struct fns)
-- Compile-time assertions: `static_assert(cond, "msg");` — folds `cond` at
-  sema (cond may be a literal expr or a `constexpr fn` call); a false result is
-  a compile error with `msg`, a true result is elided (no runtime code)
-- Control: `if`/`else`, `while`, `for (init; cond; step)`, `for (x in slice)`
-  (and `for (x in array_handle)` via the `iterable()` hook),
-  `do { } while(cond);`, `switch`/`case`/`default`/`break`,
-  `match (expr) { pat => body, _ => default }`, `continue`, `return`
-- `defer` — cleanup runs at **lexical-block exit** (LIFO), including on
-  `break`/`continue`/`return` edges
-- Operators: `+ - * / %`, comparisons, `&& ||`, `as` casts, `++/--`, `+=` etc.
+  `constexpr fn name(...) -> i64 { ... }` (const-evaluated at sema for all-constant i64 args)
+- Assertions: `static_assert(cond, "msg");` (compile-time) and `assert(cond[, "msg"]);` (runtime trap)
+- Control: `if`/`else`, `while`, `for (init; cond; step)`, `for (i in a..b)` / `a..=b`,
+  `for (x in slice/array/list/map)`, `for (i, x in list)`, `for (k, v in map)`,
+  `do { } while(cond);`, `switch`/`case`/`default`/`break` (supports `|` and `..=`),
+  `match (expr) { pat => body, _ => default }` (supports `|` and `..=`), `try`/`catch`/`throw`, `continue`, `return`, `yield`
+- `defer` — cleanup runs at **lexical-block exit** (LIFO), including on `break`/`continue`/`return` edges
+- Operators: `+ - * / %`, bitwise `& | ^ ~ << >>`, comparisons, `&& || !`, ternary `? :`, `as` casts, `++`/`--`, `+= -= *= /= %= &= |= ^= <<= >>=`
 - F-string lowering through the string extension
 
 **Safety model.** W^X JIT memory; a per-frame byte budget (instructions), a
@@ -435,7 +433,7 @@ stores (strings, arrays, maps, vec/quat/mat, sync objects) are bounded earlier
 and recoverably: each context has a byte and a handle quota (default 256 MiB
 and 2^22 handles), and exceeding it traps `out of memory`
 (`ember_cli run --mem-limit SIZE`, bytes with K/M/G suffixes, 0 = unlimited).
-`PERM_FFI` gates native calls. v1.0 adds call-target
+`PERM_FFI` gates OS/FFI native calls (in `ember_cli`, `ext_io` uses `console_free = true`, so `print`/`println`/`print_i64`/`print_f64` run without `--ffi`, while `read_line`/file/path/dir/exec/spawn remain `PERM_FFI`-gated). v1.0 adds call-target
 provenance (the REDSHELL #6 guard, emitted only when the host configures the
 function allowlist) and context thread-safety (per-thread `context_t`, one
 compiled body serves N contexts). The full host checklist and the documented
@@ -443,10 +441,10 @@ gaps are in `SAFETY_AND_SANDBOX.md`.
 
 **Modules / `.em`.** `link "mod.em" as m;` resolves a compiled bundle to a
 dispatch table + globals block; `m::fn()` cross-module calls go through the real
-grammar. `.em` bundles are signed, carry relocations (`DispatchTableBase` /
-`GlobalsBase`), and keep slot stability across hot reloads. A v1 `.em` is
-ABI/process-trusted (process-local pointers), not a portable format —
-cross-process portability is a versioned-relocation v2+ item.
+grammar. `.em` bundles use **v4** (signed native-code default, `EM_VERSION = 4u`),
+**v5** (IR-on-disk), or **v6** (keyed dispatch), carry relocations
+(`DispatchTableBase` / `GlobalsBase`), and keep slot stability across hot
+reloads.
 
 **Binding API.** Register natives with `BindingBuilder` + `NativeSig`; the
 host maps script types to Win64 slots and ships a slice convention. The fifteen

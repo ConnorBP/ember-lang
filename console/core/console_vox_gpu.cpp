@@ -319,7 +319,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -535,14 +535,19 @@ const uint8_t* patches() {
     (void)made;
     return P;
 }
-int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
+int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame) {
     const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
-    // (built things have no patches, 128 is the middle: a tower whose rows of blocks differ in light is a tower of stripes; the sum wraps as the chip's does)
-    const int patch = (loose ? patches()[wall ? ((y * 5) & 127) * 128 + ((int(uint32_t(x) + uint32_t(z)) >> 1) & 127) : (z & 127) * 128 + (x & 127)] : 128) << 8;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every kSlideTicks frames: the PLACE it is read at moves (block and texel), so at every
+        const int q = flags_slide_side(state().blk[id].flags), sl = q < 2 ? frame / kSlideTicks : -(frame / kSlideTicks);   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
+        int& at = (q & 1) != 0 ? uu : vv; int& block = (q & 1) != 0 ? x : z;
+        const int p = at - sl; at = p & 7; block = int(uint32_t(block) + uint32_t(p >> 3));
+    }
+    // (built things have no patches, 128 is the middle: a tower whose rows of blocks differ in light is a tower of stripes; the sum wraps as the chip's does)
+    const int patch = (loose ? patches()[wall ? ((y * 5) & 127) * 128 + ((int(uint32_t(x) + uint32_t(z)) >> 1) & 127) : (z & 127) * 128 + (x & 127)] : 128) << 8;
     if (loose) {
         int lu = skin_size(std::max(ku, ku * 2.0f - 1.0f)), lv = skin_size(std::max(kv, kv * 2.0f - 1.0f));   // (the spots of loose stuff are larger the farther they are, up to twice)
         const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, cross || (kind & 4) != 0 ? 2 : 3);
@@ -580,6 +585,7 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0));
         const Shape& sh = shape_of(S.blk[id].flags);
         for (int k = 0; k < 6 && sh.n; ++k) {
             const ShapeBox& b = sh.box[k / 3];
@@ -1393,9 +1399,12 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     FarHit fh;
     if (!far_walk(fx, fy, fz, dx, dy, dz, t0, reach, E, &fh)) return;
     if (fh.dcx < 0 || fh.dcz < 0 || fh.dcx > 255 || fh.dcz > 255) return;   // (the pass packs the cell beside the eye's in 8 bits)
+    {   // the pass packs the hit's distance with the low nine bits cleared (they carry the cell's sun byte and its lamp bit): the same here
+        uint32_t tb; std::memcpy(&tb, &fh.t, 4); tb &= ~511u; std::memcpy(&fh.t, &tb, 4);
+    }
     const float px = fx + dx * fh.t, py = fy + dy * fh.t, pz = fz + dz * fh.t;
     const float rx = (px - float(fh.cx * 4)) * 0.25f, rz = (pz - float(fh.cz * 4)) * 0.25f, ry = py - float(fh.y);
-    h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1;
+    h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1; h->farx = fh.sun | (fh.lamp >= 128 ? 256 : 0);
     h->u = std::min(std::max(fh.side == 1 ? rz : rx, 0.0f), 0.999f);
     h->v = std::min(std::max((fh.side == 1 || fh.side == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
 }
@@ -1403,22 +1412,46 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
 
 // ------------------------------------------------------------------ the far map for a host (console_vox_far.hpp)
 // 0 a far map is kept (an endless world whose cart has an @far function), 1 its stamp (raised when a texel changes), 2 the cells all valid round the eye (-1 none),
-// 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RG8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
+// 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RGBA8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
+// A page of before the rectangles may stand in a browser's store beside this module. It takes two bytes a cell (height, block) and asks ec_far_rows, which no other host does: from its first question on it
+// gets the map in that form, all of it once, and draws the far land as it did. ec_far_rects ends that.
+static bool g_far_two = false;
+static uint32_t g_far_two_from = 0;   // the stamp at that question: what the page holds up to there was read in the wrong form
 EC_API int ec_far_info(int which) {
     switch (which) {
     case 0: return vox::far_active() && vox::state().endless ? 1 : 0;
     case 1: return int(vox::far_stamp());
     case 2: return vox::far_ok_cells();
     case 3: return vox::far_ok_exact();
-    case 4: return vox::kFarBytes;
+    case 4: return g_far_two ? vox::kFarBytes / 2 : vox::kFarBytes;
     case 5: return vox::g_far_near;
     case 6: return int(vox::far_worst_ns_take() / 1000);
     default: return 0;
     }
 }
-EC_API const uint8_t* ec_far_data(void) { return vox::far_data(); }
-// the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none)
+EC_API const uint8_t* ec_far_data(void) {
+    if (!g_far_two) return vox::far_data();
+    static uint8_t two[vox::kFarBytes / 2];
+    const uint8_t* d = vox::far_data();
+    for (int i = 0; i < vox::kFarBytes / 4; ++i) { two[i * 2] = d[i * 4]; two[i * 2 + 1] = d[i * 4 + 1]; }
+    return two;
+}
+// the rectangles of the texture that changed since the stamp `seen` (console_vox_far.hpp far_rects): ec_far_rects(seen) says how many (0 none, -1 the whole map), then
+// ec_far_rect_data() their x, y, width and height, four ints each
+static vox::FarRect g_rects[256];
+static int g_rect_ints[256 * 4];
+static int g_nrects = 0;
+EC_API int ec_far_rects(int seen) {
+    g_far_two = false;
+    g_nrects = vox::far_rects(uint32_t(seen), g_rects, 256);
+    for (int i = 0; i < g_nrects; ++i) { g_rect_ints[i * 4] = g_rects[i].x; g_rect_ints[i * 4 + 1] = g_rects[i].y; g_rect_ints[i * 4 + 2] = g_rects[i].w; g_rect_ints[i * 4 + 3] = g_rects[i].h; }
+    return g_nrects;
+}
+EC_API const int* ec_far_rect_data(void) { return g_rect_ints; }   // x, y, w, h of each rectangle ec_far_rects counted
+// the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); for a page of before the rectangles (g_far_two)
 EC_API int ec_far_rows(int seen, int which) {
+    if (!g_far_two) { g_far_two = true; g_far_two_from = vox::far_stamp(); }
+    if (uint32_t(seen) <= g_far_two_from) return which == 0 ? 0 : vox::kFarRows;
     int first = 0;
     const int n = vox::far_dirty_rows(uint32_t(seen), &first);
     return which == 0 ? first : n;

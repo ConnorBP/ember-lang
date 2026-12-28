@@ -178,6 +178,43 @@ fn tick() {
     cl_dump();
 }
 `;
+// counts that only the tests ask for (they were functions of the game that nobody in it called: each one is compiled at every start). helpers(src): those a cart does not have itself
+const HELPERS = `
+fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step)); }
+fn bundle_count() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
+    return n;
+}
+fn bundle_total() -> i64 { let bd_n: i64[] = g_bd_n[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += bd_n[i]; }
+    return n;
+}
+fn items_flying() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += g_it_n[i]; } }
+    return n;
+}
+fn heaps() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
+    return n;
+}
+fn crates_total() -> i64 { let cr_n: i64[] = g_cr_n[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NCR; i += 1) {
+        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += cr_n[i * 16 + s]; } }
+    }
+    return n;
+}
+fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += 1; } }
+    return n;
+}
+`;
+function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const m = /^fn (\w+)\(/.exec(f); return m && !new RegExp('^fn ' + m[1] + '\\(', 'm').test(src); }).join('\n') + '\n'; }
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
@@ -185,7 +222,7 @@ function instrument(src, world) {
   const GW = /global g_world: i64 = \d;/;
   if (!GW.test(src)) throw new Error('cannot find g_world');
   // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
-  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
+  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src);
   if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
     if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
     out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');
@@ -324,4 +361,4 @@ async function openModule(modPath) {
 }
 function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
 
-module.exports = { Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
+module.exports = { helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };

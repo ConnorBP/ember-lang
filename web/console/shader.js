@@ -25,18 +25,18 @@
   // States: 0 new, 1 good, 2 slow, 3 bad, 4 locked. Coarser pixels are not built: a step goes straight to every other picture (coarse: false).
   EPS.Pace = function (limits) {
     const L = Object.assign({ goodPictures: 60, slowMs: 40, slowRun: 6, badMs: 1000, recoverMs: 5000, maxLevel: 3, coarse: false }, limits || {});
-    let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0;
+    let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0, wait = 1, upAt = -1;
     let everGood = false, badSeen = false, off = false, madeGood = false, flip = false, why = '';
     const self = {
       start: function (knownGood, locked) {
         state = locked ? 4 : (knownGood ? 1 : 0); everGood = !!knownGood; why = locked ? 'stopped' : '';
-        level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0;
+        level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0; wait = 1; upAt = -1;
       },
       picture: function (ms, now) {
         if (state === 4 || off) return;
         pictures++; lastMs = ms; if (ms > maxMs) maxMs = ms;
         const slow = ms > L.slowMs, bad = ms > L.badMs;
-        if (ms > L.slowMs * 0.5) since = now;
+        if (ms > (level >= 3 ? L.slowMs : L.slowMs * 0.5)) since = now;   // (room: see shader_pace.hpp; every picture again needs no more than pictures that are not slow)
         if (bad) {
           if (badSeen) { off = true; return; }
           badSeen = true; state = 3; level = Math.max(level, L.coarse ? 2 : L.maxLevel); run = 0;
@@ -45,7 +45,10 @@
         if (slow) {
           if (++run >= L.slowRun) {
             run = 0;
-            if (level < L.maxLevel) level = L.coarse ? level + 1 : L.maxLevel;
+            if (level < L.maxLevel) {
+              level = L.coarse ? level + 1 : L.maxLevel;
+              wait = upAt >= 0 && now - upAt < L.recoverMs * wait ? Math.min(wait * 2, 8) : 1;
+            }
             if (state !== 3) state = 2;
             goodRun = 0;
           }
@@ -53,9 +56,9 @@
         }
         run = 0;
         if (state === 0 && level === 0 && ++goodRun >= L.goodPictures) { state = 1; madeGood = true; everGood = true; }
-        if (level > 0 && now - since >= L.recoverMs) {
-          level = L.coarse ? level - 1 : 0; since = now;
-          if (level === 0 && state === 2) state = everGood ? 1 : 0;
+        if (level > 0 && now - since >= L.recoverMs * wait) {
+          level = L.coarse ? level - 1 : 0; since = upAt = now;
+          if (level === 0 && (state === 2 || state === 3)) { state = everGood ? 1 : 0; goodRun = 0; }
         }
       },
       contextLost: function () { if (++lost >= 2) { state = 4; why = 'context'; } },
@@ -202,7 +205,9 @@
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(e); }
       return s;
     }
+    let links = 0;   // how many programs were built (the run time limit does not judge a picture in which one was)
     function prog(fs) {
+      links++;
       const v = sh(gl.VERTEX_SHADER, VS);
       let f;
       try { f = sh(gl.FRAGMENT_SHADER, fs); } catch (e) { gl.deleteShader(v); throw e; }
@@ -317,7 +322,7 @@
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
     const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0], sunTex = [null, null, null], SUN_W = 512, SUN_ROWS = 256, SUN_ZERO = new Float32Array(9);   // the sun map (vox_sunlit): three R32UI textures of 512 x 256, a row of the map a row
-    let sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
+    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
     function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -364,16 +369,26 @@
         }
       }
       if (v.far) {   // the far map: one texture, only the rows that changed since the stamp the pipeline holds (farSeen); a new texture takes them all
+        const two = v.far.cell === 2, fmt = two ? gl.RG_INTEGER : gl.RGBA_INTEGER;   // (two bytes a cell: an older module, see EPS.farAsk)
         gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
         if (!farTex) {
           farTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, farTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, FAR_W, FAR_ROWS, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
+          gl.texImage2D(gl.TEXTURE_2D, 0, two ? gl.RG8UI : gl.RGBA8UI, FAR_W, FAR_ROWS, 0, fmt, gl.UNSIGNED_BYTE, v.far.data); farCell = v.far.cell;
           farSeen = v.far.stamp; seeGen++;
         } else if (v.far.stamp !== farSeen) {
-          if (v.far.rows > 0 && v.far.first >= 0 && v.far.first + v.far.rows <= FAR_ROWS) {
-            gl.bindTexture(gl.TEXTURE_2D, farTex);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, v.far.first, FAR_W, v.far.rows, gl.RG_INTEGER, gl.UNSIGNED_BYTE, v.far.data.subarray(v.far.first * FAR_W * 2, (v.far.first + v.far.rows) * FAR_W * 2));
-            voxCalls++; voxBytes += v.far.rows * FAR_W * 2;
+          gl.bindTexture(gl.TEXTURE_2D, farTex);
+          if (v.far.n < 0) {   // the whole map (a stamp the core cannot answer, or more rectangles than it lists)
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FAR_W, FAR_ROWS, fmt, gl.UNSIGNED_BYTE, v.far.data);
+            voxCalls++; voxBytes += FAR_W * FAR_ROWS * v.far.cell;
+          } else if (v.far.n > 0) {   // thin rectangles: a row, a column one texel wide, runs of single texels (the rows of the map are FAR_W texels apart)
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, FAR_W);
+            for (let i = 0; i < v.far.n; i++) {
+              const x = v.far.rects[i * 4], y = v.far.rects[i * 4 + 1], w = v.far.rects[i * 4 + 2], h = v.far.rects[i * 4 + 3];
+              if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > FAR_W || y + h > FAR_ROWS) continue;
+              gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, fmt, gl.UNSIGNED_BYTE, v.far.data.subarray((y * FAR_W + x) * v.far.cell, ((y + h - 1) * FAR_W + x + w) * v.far.cell));
+              voxCalls++; voxBytes += w * h * v.far.cell;
+            }
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
           }
           farSeen = v.far.stamp; seeGen++;
         }
@@ -576,7 +591,7 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = [-1, -1, -1], seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
+    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, aimTexC = [], aimFboC = [], aimAtC = 0, aimDraws = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = [-1, -1, -1], seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
     let snapUploads = 0;
     function sameBytes(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
@@ -584,25 +599,51 @@
     // (seeGen); the target of the last pass (what seeKey describes) is then still right, for the next call as for the next picture.
     function seePass(c) {
       if (!seeOk || !c.see) return false;
+      const kind = c.seeFar ? 2 : (c.seeEndless ? 1 : 0);
+      // the coarse start made by the chip (as in the native host): a pass of 20 x 18 pixels before the walk, which starts where the squares of 8 x 8 rays are surely free
+      const aimed = !!(EPS.chipAim !== false && c.aimText && c.seeAimed && c.vcam);
       let sp = c.seeFar ? seeProgF : (c.seeEndless ? seeProgE : seeProg);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
-      if (sp < 0) { sp = addProgram(c.seeFar ? 'see_far' : (c.seeEndless ? 'see_endless' : 'see'), c.see, [], [], []); if (sp < 0) return false; if (c.seeFar) seeProgF = sp; else if (c.seeEndless) seeProgE = sp; else seeProg = sp; }
+      if (aimed) { sp = addProgram('see_aimed' + kind, c.seeAimed, [], [], []); if (sp < 0) return false; }
+      else if (sp < 0) { sp = addProgram(c.seeFar ? 'see_far' : (c.seeEndless ? 'see_endless' : 'see'), c.see, [], [], []); if (sp < 0) return false; if (c.seeFar) seeProgF = sp; else if (c.seeEndless) seeProgE = sp; else seeProg = sp; }
       const boxes = !!c.seeBoxes;   // the shapes made of boxes (plan_BLOCK_SHAPES.md): a second pass over the first's hits, or alone with the eye in the cell of one (seeAlone)
       const k = { vend: c.vend || null, camX: c.camX, camY: c.camY, reach: c.seeReach, prog: sp * 4 + (boxes ? 1 + (c.seeAlone ? 1 : 0) : 0), gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
       if (seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog && sameFloats(seeKey.vend, k.vend) &&
           seeKey.gen === k.gen && seeKey.display === k.display && sameFloats(seeKey.dims, k.dims) && sameFloats(seeKey.vcam, k.vcam) && sameFloats(seeKey.aim, k.aim)) { seeSkips++; return true; }
       seeKey = k;
       seeDraws++;
-      if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c)) return false; }
+      if (aimed && (!boxes || !c.seeAlone) && !aimPass(c, kind)) return false;
+      if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c, aimed)) return false; }
       if (boxes) {
         const bk = c.seeFar ? 2 : (c.seeEndless ? 1 : 0);   // the second pass has a text for a bounded world, an endless one and one with a far map
         if (seeBox[bk] < 0) { seeBox[bk] = addProgram('see_boxes' + bk, c.seeBoxes, [], [], []); if (seeBox[bk] < 0) return false; }
-        if (!seeDraw(seeBox[bk], c)) return false;
+        if (!seeDraw(seeBox[bk], c, false)) return false;
         seeBoxDraws++;
       }
       return true;
     }
     // one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
-    function seeDraw(sp, c) {
+    function aimPass(c, kind) {
+      const ap = addProgram('aim' + kind, c.aimText, [], [], []); if (ap < 0) return false;
+      aimAtC = (aimAtC + 1) % 3;
+      if (!aimTexC[aimAtC]) {
+        gl.activeTexture(gl.TEXTURE0 + U_AIM);              // newTex binds on the active unit
+        const t = aimTexC[aimAtC] = newTex();
+        bind(U_AIM, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, 20, 18, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+        const f = aimFboC[aimAtC] = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      }
+      bind(U_AIM, null);
+      drawState();
+      setupCall(progs[ap], Object.assign({}, c, { uniforms: [], aim: null }), [], null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, aimFboC[aimAtC]); gl.viewport(0, 0, 20, 18);
+      gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0, 0, 0, 0]));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      aimDraws++;
+      return true;
+    }
+    function seeDraw(sp, c, aimed) {
       const first = seeTex[seeAt] || null;
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
@@ -616,7 +657,8 @@
       const pr = progs[sp];
       bind(U_HIT, null);
       drawState();
-      setupCall(pr, Object.assign({}, c, { uniforms: [] }), [], null);
+      setupCall(pr, Object.assign({}, c, { uniforms: [], aim: aimed ? null : c.aim }), [], null);
+      if (aimed && pr.aim) { bind(U_AIM, aimTexC[aimAtC]); gl.uniform1i(pr.aim, U_AIM); }
       if (pr.hit && first) { bind(U_HIT, first); gl.uniform1i(pr.hit, U_HIT); }
       if (pr.reach) gl.uniform1f(pr.reach, c.seeReach);
       gl.bindFramebuffer(gl.FRAMEBUFFER, seeFbo[seeAt]); gl.viewport(0, 0, W, H);
@@ -841,7 +883,7 @@
     // The run time limit: a fence after each picture, never waited for. paceStart(key) per cart on this driver; paceFrameStart() before render;
     // paceFrameEnd() after the picture is presented (a fused pass draws at present); pacePoll() every animation frame. paceOff() true: draw the CPU
     // version; paceSkip() true: show the picture before again.
-    let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0;
+    let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0, paceLinks = 0, busyMs = 0;
     let paceHooked = false;
     const nowMs = function () { return EPS.clock ? EPS.clock() : (typeof performance !== 'undefined' ? performance.now() : Date.now()); };   // EPS.clock: tests give their own
     function paceStart(key, opts) {
@@ -866,14 +908,26 @@
       if (pace && guard) guard.disarm();   // a clean end: the marker goes (a run that was off is not locked, only a run that stopped the machine)
       pace = null;
     }
-    function pacePoll() {
-      if (!pace || !fence) return;
+    // A picture in which a program was built is not judged, nor one before it whose fence is still out (shader_gl.cpp pace_void): the driver builds in front of the draw, for
+    // seconds, once. Counted, that one picture sent the cart to every other picture, and a second program built later on could turn its shaders off.
+    function paceVoid() {
+      if (links === paceLinks || EPS.paceJudgeAll) return false;   // (EPS.paceJudgeAll: tests, everything counted, as it was)
+      if (fence) { gl.deleteSync(fence); fence = null; }
+      return true;
+    }
+    // The host's own time is not the chip's (shader_gl.cpp pace_leave): a slow tick, a land being made. The host adds it up here (paceBusy) and it is taken off the picture that is out.
+    // first: the first look of an animation frame. A fence that is still out there proves that the chip worked until now, so what was added before is the chip's, too; a later look
+    // in the same frame proves nothing (a browser tells a fence's end only between two tasks). paceForget: a page that was hidden, a cart that was loaded: the picture that is out is not judged.
+    function paceBusy(ms) { if (fence && !EPS.paceJudgeAll) busyMs += ms; }
+    function paceForget() { if (fence) { gl.deleteSync(fence); fence = null; } }
+    function pacePoll(first) {
+      if (!pace || !fence || paceVoid()) return;
       const r = EPS.fakeFences ? gl.ALREADY_SIGNALED : gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0);   // EPS.fakeFences: headless tests run in virtual time and have no chip to wait for
-      if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) return;
+      if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) { if (first === true) busyMs = 0; return; }
       const now = nowMs();
       gl.deleteSync(fence); fence = null;
       const before = pace.state();
-      pace.picture(now - fenceT, now);
+      pace.picture(Math.max(0, now - fenceT - busyMs), now);
       if (pace.takeMadeGood()) guard.recordGood(paceKey);
       else if (before !== pace.state() && !pace.needsMarker() && !pace.off()) guard.disarm();
       if (pace.state() === 3 && before !== 3 && !pace.off()) guard.arm(paceKey);   // a cart with a good record whose picture now takes over a second: the marker again
@@ -890,19 +944,21 @@
     }
     function paceFrameStart() { frameT0 = nowMs(); pacePoll(); }
     function paceFrameEnd() {
-      if (!pace || fence || pace.off()) return;
+      if (!pace) return;
+      if (paceVoid()) { paceLinks = links; return; }
+      if (fence || pace.off()) return;
       if (pace.state() === 1 && pace.level() === 0 && (++fenceN & 15) !== 0) return;   // a good shader is asked once in 16 pictures
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      fenceT = frameT0;
+      fenceT = frameT0; busyMs = 0;
     }
     return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
-             paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
+             paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceBusy: paceBusy, paceForget: paceForget, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
-             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
+             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, farCell, new Uint8Array(FAR_W * FAR_ROWS * farCell)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
-             seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
+             seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, aimDraws: aimDraws, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 
@@ -915,6 +971,10 @@
     return { w: w, h: h };
   };
   // opts.fills: the fills of this tick (their numbers are 1048576 + i for the per-call accessors) instead of the picture's calls
+  EPS.shaderHash = function (M, k) { return (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16); };
+  // The name of the loaded cart for the run time limit: all its shaders, asked of the core. (It was the list of the shaders drawn so far, which only a drawn picture renews: after one
+  // cart's shaders were turned off no picture was drawn by the chip, so the next carts kept that cart's name and stayed off, too.)
+  EPS.cartKey = function (M) { const n = typeof M._ec_shader_count === 'function' ? M._ec_shader_count() : 0, a = []; for (let k = 0; k < n; k++) a.push(EPS.shaderHash(M, k)); return a.join('|'); };
   EPS.frame = function (M, pipe, state, opts) {
     const fills = !!(opts && opts.fills), base = fills ? 1048576 : 0;
     const n = fills ? M._ec_shade_fill_count() : M._ec_shade_count();
@@ -922,7 +982,7 @@
     state.vox = null; state.away = null;
     for (let i = 0; i < n; i++) {
       const ci = base + i, k = M._ec_shade_info(ci, 0);
-      const hash = (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16);
+      const hash = EPS.shaderHash(M, k);
       if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
         state.hash[k] = hash;
         const nu = M._ec_shader_info(k, 0), names = [], kinds = [];
@@ -959,6 +1019,12 @@
         const bx = M._ec_vox_boxes();
         if (bx) { if (!state.seeGlslB) state.seeGlslB = {}; if (state.seeGlslB[sk] === undefined) state.seeGlslB[sk] = M.UTF8ToString(M._ec_see_glsl_boxes(sk)); if (state.seeGlslB[sk]) { seeB = state.seeGlslB[sk]; seeA = bx === 2; } }
       }
+      let aimT = null, aimS = null;   // the coarse start's two texts for this kind of world (an older module has neither)
+      if (sr && M._ec_aim_glsl && M._ec_see_glsl_aimed) {
+        if (!state.aimGlsl) { state.aimGlsl = {}; state.seeGlslA = {}; }
+        if (state.aimGlsl[sk] === undefined) { state.aimGlsl[sk] = M.UTF8ToString(M._ec_aim_glsl(sk)); state.seeGlslA[sk] = M.UTF8ToString(M._ec_see_glsl_aimed(sk)); }
+        if (state.aimGlsl[sk] && state.seeGlslA[sk]) { aimT = state.aimGlsl[sk]; aimS = state.seeGlslA[sk]; }
+      }
       const ve = M._ec_shade_vend ? M._ec_shade_vend(ci) : 0;
       const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(ci) : 0;
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
@@ -977,13 +1043,10 @@
           for (let b = 0; b < 3; b++) { const n = M._ec_sun_rows(b, 1); if (n > 0) sun.bufs[b] = { first: M._ec_sun_rows(b, 0), rows: n, data: new Uint32Array(M.HEAPU8.buffer, M._ec_sun_data(b), 256 * 512) }; }
           state.vox.sun = sun;
         }
-        if (M._ec_far_info && M._ec_far_info(0)) {   // the far map: its texels, the stamp and the rows that changed since the stamp the pipeline holds
-          const seen = pipe.farSeen ? pipe.farSeen() : 0, fp = M._ec_far_data(), nb = M._ec_far_info(4);
-          state.vox.far = { data: M.HEAPU8.subarray(fp, fp + nb), stamp: M._ec_far_info(1), first: M._ec_far_rows(seen, 0), rows: M._ec_far_rows(seen, 1) };
-        }
+        if (M._ec_far_info && M._ec_far_info(0)) state.vox.far = EPS.farAsk(M, pipe.farSeen ? pipe.farSeen() : 0);
       }
       calls.push({
-        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
+        see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, aimText: aimT, seeAimed: aimS, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
         sun: sp ? new Float32Array(M.HEAPU8.buffer.slice(sp, sp + 36)) : null, sunBuf: sp ? M._ec_shade_info(ci, 17) : -1,
         arrays: arrays,
@@ -998,6 +1061,22 @@
     const hp = M._ec_away_hu ? M._ec_away_hu() : 0, dp = M._ec_away_dist ? M._ec_away_dist() : 0;
     if (hp && dp) state.away = { hu: M.HEAPU8.subarray(hp, hp + W * H), dz: M.HEAPU8.subarray(dp, dp + W * H * 2) };
     return calls;
+  };
+  // The far map: its texels, how many bytes a cell has, the stamp and what changed since the stamp `seen` (the one the pipeline holds): n thin rectangles, or -1 for all of it. A browser may still hold a console
+  // module of before this file: its map has two bytes a cell and it names whole rows. The land is then drawn as that module drew it (no far lamps, no shade behind hills), and the console of the browser says it once.
+  let farOldSaid = false;
+  EPS.farAsk = function (M, seen) {
+    const fp = M._ec_far_data(), nb = M._ec_far_info(4), cell = nb === FAR_W * FAR_ROWS * 2 ? 2 : 4;
+    const far = { data: M.HEAPU8.subarray(fp, fp + nb), cell: cell, stamp: M._ec_far_info(1), n: 0, rects: null };
+    if (typeof M._ec_far_rects === 'function') {
+      far.n = M._ec_far_rects(seen);
+      if (far.n > 0) { const rp = M._ec_far_rect_data(); far.rects = new Int32Array(M.HEAP32.buffer.slice(rp, rp + far.n * 16)); }
+    } else {
+      const rows = M._ec_far_rows(seen, 1);
+      if (rows > 0) { far.n = 1; far.rects = new Int32Array([0, M._ec_far_rows(seen, 0), FAR_W, rows]); }
+      if (!farOldSaid) { farOldSaid = true; console.warn('Ember Pocket: the browser holds an older console module beside this page: far land is drawn without its lamps and hill shade. Load the page again without the cache to get both of one version.'); }
+    }
+    return far;
   };
   EPS.newState = function () { return { prog: [], hash: [], error: '' }; };
 })();

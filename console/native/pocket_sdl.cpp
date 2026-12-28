@@ -1038,15 +1038,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (swap && overlap.on()) {
             begun_at = SDL_GetPerformanceCounter();
-            if (glp.dg.begin_now()) { overlap_pending = true; return; }
+            if (glp.dg.begin_now()) { overlap_pending = true; glp.sg.pace_leave(); return; }   // (a tick comes next: its time is not the chip's)
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));   // (a context without sync objects)
-            if (gl_flush) { gl_flush(); overlap_pending = true; return; }
+            if (gl_flush) { gl_flush(); overlap_pending = true; glp.sg.pace_leave(); return; }
         }
         if (swap) {
             const uint64_t sw0 = SDL_GetPerformanceCounter();
             SDL_GL_SwapWindow(win);
             { static bool once = false; ember::lt_event_once("first_swap", once); }
-            glp.sg.pace_poll();
+            glp.sg.pace_leave();
             const uint64_t sw1 = SDL_GetPerformanceCounter();
             overlap.swapped(double(sw1) / pc_hz, double(sw1 - sw0) / pc_hz);
             turn_wait_s += double(sw1 - sw0) / pc_hz;
@@ -1140,7 +1140,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);
-        if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }
+        if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_n = ec_far_rects(int(glp.sg.far_seen())); vf.far_rects = ec_far_rect_data(); }
         glp.sg.vox_frame(vf);
         if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
         for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }
@@ -1149,6 +1149,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // The same, straight after the tick, while the chip still draws the picture before (the tick beside the chip, `overlap`): the chip can only begin the next picture when the world is
     // sent, and on the handheld the plan and the uploads are 2.5 ms of a picture that is made while walking. Only uploads into copies nothing draws from; the passes come after the swap.
     auto world_early = [&]() {
+        if (use_gl) glp.sg.pace_poll();
         if (!use_gl || gl_dead || mscreen.active() || shade_off || !shade_active || !glp.sg.ready() || ec_shade_count() <= 0) return;
         for (int k = 0, ns = ec_shader_count(); k < ns; ++k)
             if ((ec_shader_info(k, 1) & 16) != 0) { vox_gpu_frame(); vox_sent = true; return; }
@@ -1178,6 +1179,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         });
     };
     auto shade_gpu_frame = [&](const uint8_t* d, bool offscreen = false) -> bool {   // offscreen: a tick that no picture of its own is shown for (a catch-up tick of a cart that reads before()): drawn, kept, not presented
+        glp.sg.pace_poll();   // the host is back from its tick: what follows (uploads, fills, the picture) may wait for the chip
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
         // The run time limit (plan_GPU_SHADERS 10.1): one record for each cart on this driver and build. A new cart starts again (also after a run that
@@ -1323,7 +1325,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             return false;
         }
         glp.sg.pace_frame_end();
-        if (offscreen) return true;
+        {   // the run time limit took a step: a line, so that a log that counts pictures says when every other one is the one before again
+            static int shown = 0;
+            const int lv = glp.sg.pace_active() ? glp.sg.pace().level() : 0;
+            if (lv != shown && !opt.quiet) { if (lv) std::printf("SHADER pace: every other picture (the slowest took %.0f ms)\n", glp.sg.pace().max_ms()); else std::printf("SHADER pace: every picture\n"); std::fflush(stdout); }
+            shown = lv;
+        }
+        if (offscreen) { glp.sg.pace_leave(); return true; }   // (the next tick follows)
         if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
         glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
         shade_active = true;
@@ -1850,9 +1858,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     double perf_last_ms = perf_on ? perf_now_ms() : 0.0, f_draw_ms = 0.0, f_present_ms = 0.0;
     double backlog_peak_ms = 0.0;   // the largest backlog seen this second, measured BEFORE the D7 clamp drops it
+    int perf_skips = 0;             // the pictures the shaders' run time limit left out (ShaderGl counts them from the start of the cart)
     auto perf_frame = [&](int steps) {
         if (!perf_on) return;
         perf.add_frame(steps, f_draw_ms, f_present_ms);
+        { const int now = use_gl ? glp.sg.pace_skipped() : 0; perf.skipped += now >= perf_skips ? now - perf_skips : now; perf_skips = now; }
         const double t = perf_now_ms();
         if (t - perf_last_ms < 1000.0) return;
         perf_last_ms = t;
@@ -2167,11 +2177,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const uint64_t s0 = SDL_GetPerformanceCounter();
             // The chip's rest: waited for here (the swap would wait for it anyway), so that it is known how long it was. Asked without a wait, a light game whose tick is
             // shorter than the chip's few milliseconds never looked as if it had room, and the overlap, once on, stayed on with its tick of input delay (measured on the handheld).
+            glp.sg.pace_poll();   // from here the host waits for the chip
             const bool chip_done = glp.dg.begun_done(ember::pocket::OverlapSwitch::kChipWaitSeconds);
             turn_chip_s = ember::pocket::OverlapSwitch::chip_rest_s(chip_done, double(SDL_GetPerformanceCounter() - begun_at) / freq);
             SDL_GL_SwapWindow(win);
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
-            glp.sg.pace_poll();
+            glp.sg.pace_leave();
             const uint64_t s1 = SDL_GetPerformanceCounter();
             overlap.swapped(double(s1) / freq, double(s1 - s0) / freq);
             turn_wait_s += double(s1 - s0) / freq;

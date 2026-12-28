@@ -267,13 +267,13 @@ let combined: string = greeting + " world";
 If you actually want the `u8[]` slice form from a type-less local, give it an explicit type instead
 of relying on inference: `let raw: u8[] = "raw bytes";`.
 
-`const` locals are checked as compile-time constants, distinct from `let` (which just means
-"immutable after init," not necessarily foldable). Use `const` when the value needs to be a
-compile-time constant, such as a fixed array size or a value you want sema to fold.
+A top-level `const` is checked as a compile-time constant (a local `const` cannot size an array — declare array sizes as top-level `const`).
 
 ```ember
-const SIZE: i64 = 8;
-let buf: u8[SIZE] = ...;
+const SIZE: i64 = 8;        // top-level const
+fn make_buf() {
+    let buf: u8[SIZE] = [0; SIZE];
+}
 ```
 
 Loop-scoped locals follow the same rules and are common in `for` init clauses:
@@ -384,6 +384,7 @@ A misspelled annotation is an error that names the nearest known one and its lin
 | `@noinline` / `@inline` | Asks the optimizer not to inline / to inline the function. |
 | `@shader`, `@grid(w, h)` | Console shader functions and shader grids. |
 | `@param`, `@plugin`, `@preset`, `@sidechain`, `@export` | Read by the plugin hosts. |
+| `@land`, `@far`, `@wake` | Recognized lifecycle/placement tags. |
 
 A console cart with neither `@entry` nor `@on_tick` gets the warning "no @on_tick function ... this cart does nothing";
 the command line says `entry function 'main' not found` and names the nearest function or what to write.

@@ -4030,3 +4030,13 @@ First package of the Long Land's third wave (`ll-flow`): liquids spread with lev
 ## Textures That Reach the Horizon in Cairnlight (2026-12-28)
 
 - Every block keeps a visible picture at every distance, at 60 pictures a second on the handheld (at most 0.4 ms more). The rule lives in the console's own shader helper `vox_skin`, so every block game has it. Next to it: glass and ice with the same rule for their frames.
+
+## The Long Land, Wave Two (2026-12-28, `feat/wave-two-land`)
+
+- **What is new:** the boat, kegs, villages that wake with folk of their own, lamps that move, sparks on the horizon. How they are met one after the other, and what each costs: `docs/planning/plan_LONG_LAND.md`, sections 5 and 6.7. The rule of the land is still number 1: not one pinned piece moved, and a world of wave one loads and wakes.
+- **For every block game:** `vox_model` and `vox_body` (bodies of up to 16 boxes, drawn by the processor with a distance for every pixel), looks by shape number in `vox_block`, a far map with sun and lamps that goes to the chip in thin rectangles (about 2 KB a picture at a walk), the coarse start of the rays on the web page too, `Hit.farx`.
+- **One rule for the surface of blocks.** The textures at a distance and the pictures that slide were written apart. Now the slide moves the place a picture is read at, block and texel, before the rule picks anything, so whatever the size, the pattern moves as one piece. Lesson: ask of every new block whether it is stuff, a thing with lines or a plant. Slag had been filed under things and lost its flow after 14 blocks.
+- **Two versions side by side:** a browser may keep the old console module beside a new page or the other way round. Each now knows the other's form of the far map. The next change of a form between page and module needs the same thought.
+- **Next:** wave three (flowing water and slag, orders, glass). It has to bring its own room at the start: the second wave used what the faster start had won.
+
+Open points: `TODO.md`, "The Long Land, Wave Two".

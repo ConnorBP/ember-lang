@@ -1,0 +1,141 @@
+// THE LONG LAND: what a Wick looks like, what it is called and what it says (package ll-folk; how it lives is long_folk.ember).
+// A Wick is somebody: feet that walk, a robe, two arms with hands, a pointed hood in the colour of its land, and in the dark of the hood a small flame where a face would be. It is made of
+// boxes (vox_model, vox_body), so one sees it from every side: the back of the hood when it walks away, the flame when it looks at you. The one model (FW_MODEL) is made anew for each
+// Wick in each picture, so every pose is a handful of numbers: the swing of the feet and arms, a block carried before the chest, hands held to a hearth, an arm that waves.
+// Pictures of blocks taken by this package: the bell (138) and three of cloth (139 hood, 140 robe, both in the colours of the land one is in; 141 the grey of a cold one). No sprites.
+const FW_T_BELL: i64 = 138;
+const FW_T_HOOD: i64 = 139;
+const FW_T_ROBE: i64 = 140;
+const FW_T_GREY: i64 = 141;
+const FW_T_RED: i64 = T_LL + 3;
+const FW_MODEL: i64 = 7;
+global fw_pix: u8[96];
+fn fw_hex(c: i64) -> u8 { return (c < 10 ? 48 + c : 87 + c) as u8; }
+// a picture of cloth: H, K, B in the art are the hood's colour, its shade and a third one
+fn fw_cloth(src: u8[], t: i64, h: i64, k: i64, b: i64) {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < src.len && n < 96; i += 1) { let c: u8 = src[i]; if (c != 32) { fw_pix[n] = c == 72 ? fw_hex(h) : (c == 75 ? fw_hex(k) : (c == 66 ? fw_hex(b) : c)); n += 1; } }
+    let o: u8[] = fw_pix[..];
+    vox_tex(o[..n], t);
+}
+// the cloth of a land: hood, its shade, robe, its shade (16 to a number, the hood's first)
+fn fw_dye(kind: i64) -> i64 {
+    if (kind == LL_MEADOW) { return 0xE8B8; }
+    if (kind == LL_WOOD) { return 0x98B8; }
+    if (kind == LL_FEN) { return 0x4153; }
+    if (kind == LL_TEETH) { return 0x32B8; }
+    if (kind == LL_RIME) { return 0x7632; }
+    if (kind == LL_SANDS) { return 0xDB98; }
+    if (kind == LL_KETTLE) { return 0x65B8; }
+    return 0x8153;
+}
+fn fw_dress(kind: i64) {
+    let d: i64 = fw_dye(kind);
+    fw_cloth(r"""
+        HHHHHHHH
+        HKHHKHHK
+        KKKKKKKK
+        HHHHHHHH
+        HHKHHKHH
+        HHHHHHHH
+        KKKKKKKK
+        HHHHHHHH
+    """, FW_T_HOOD, d >> 12, (d >> 8) & 15, 0);
+    fw_cloth(r"""
+        HHHHHHHH
+        HHHHHHHH
+        BBBBBBBB
+        HHHHHHHH
+        KHHKHHKH
+        KKKKKKKK
+        HHHHHHHH
+        KKKKKKKK
+    """, FW_T_ROBE, (d >> 4) & 15, d & 15, C_SAND);
+}
+fn fw_grey_pic() {
+    fw_cloth(r"""
+        HHHHHHHH
+        HKHHKHHK
+        KKKKKKKK
+        HHHHHHHH
+        HHKHHKHH
+        KKKKKKKK
+        HHHHHHHH
+        KKKKKKKK
+    """, FW_T_GREY, C_FOG, C_SLATE, 0);
+}
+fn fw_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(FW_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
+// the hood, counted from the shoulders and open to the front: its back, two cheeks, the brow, the point that leans back, the dark inside
+const FW_HOODB: i64[49] = [ -4, 0, -5, 4, 6, -2, FW_T_HOOD,   -4, 0, -2, -2, 6, 4, FW_T_HOOD,   2, 0, -2, 4, 6, 4, FW_T_HOOD,   -4, 5, -5, 4, 7, 5, FW_T_HOOD,
+    -3, 7, -5, 3, 9, 2, FW_T_HOOD,   -1, 9, -6, 1, 12, -2, FW_T_HOOD,   -2, 0, -2, 2, 5, 1, BT_T_SPOT ];
+// the robe of one who is awake: wide below, narrow at the shoulders; and of a cold one: it lies round the knees, the dark feet before it
+const FW_ROBEB: i64[14] = [ -4, 2, -4, 4, 7, 4, FW_T_ROBE,   -3, 6, -3, 3, 12, 3, FW_T_ROBE ];
+const FW_COLDB: i64[21] = [ -5, 0, -5, 5, 4, 5, FW_T_GREY,   -3, 3, -4, 3, 6, 3, FW_T_GREY,   -3, 0, 4, 3, 2, 8, BT_T_SPOT ];
+fn fw_hood_boxes(y: i64, t: i64) { bm_rows(FW_MODEL, FW_HOODB[..], 6, y, t); bm_rows(FW_MODEL, FW_HOODB[42..], 1, y, 0); }
+// the flame where a face would be: red round amber, its tip licks up and down (the pictures are the slag's, whose corner is red, and the rushlight's, whose corner is amber)
+fn fw_flame(y: i64, up: i64) {
+    bm(FW_MODEL, 0 - 2, y, 1, 2, y + 2 + up, 2, FW_T_RED, true);
+    bm(FW_MODEL, 0 - 1, y, 2, 1, y + 2, 3, 2 + B_RUSH, true);
+    bm(FW_MODEL, 0 - 1, y + 2 + up, 1, 1, y + 4, 2, FW_T_RED, true);
+}
+// a Wick that is awake. s: the swing of its step (-3 to 3 sixteenths), pose: 0 walks or stands, 1 carries the block with side picture `tex`, 2 warms its hands, 3 works (its arms go up and down),
+// 4 waves; f: a number that runs with the ticks (the flicker of its flame, the arms). near: one sees its arms and hands
+fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
+    vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
+    fw_box(0 - 4, 0, 0 - 2 + s, 0 - 1, 3, 3 + s, BT_T_SPOT);          // the feet
+    fw_box(1, 0, 0 - 2 - s, 4, 3, 3 - s, BT_T_SPOT);
+    bm_rows(FW_MODEL, FW_ROBEB[..], 2, 0, 0);
+    fw_hood_boxes(12, FW_T_HOOD);
+    fw_flame(12, (f >> 3) & 1);
+    if (pose == 1) { fw_box(0 - 5, 7, 0 - 1, 5, 9, 5, FW_T_HOOD); fw_box(0 - 4, 5, 4, 4, 13, 12, tex); return; }
+    if (!near) { return; }
+    let w: i64 = pose == 3 ? ((f >> 2) & 3) : 0; let v: i64 = pose == 4 ? ((f >> 3) & 1) * 2 : 0;
+    if (pose == 2 || pose == 3) { fw_box(0 - 5, 7 + w, 0 - 1, 0 - 3, 10 + w, 7, FW_T_HOOD); fw_box(3, 7 + w, 0 - 1, 5, 10 + w, 7, FW_T_HOOD); return; }
+    fw_box(0 - 5, 6, 0 - 2 - s, 0 - 3, 12, 1 - s, FW_T_HOOD);
+    if (pose == 4) { fw_box(3 + v, 10, 0 - 1, 5 + v, 18, 2, FW_T_HOOD); } else { fw_box(3, 6, 0 - 2 + s, 5, 12, 1 + s, FW_T_HOOD); }
+}
+// a cold one sits on the ground, grey, the hood sunk on its knees, one spark left in it
+fn fw_boxes_cold(f: i64) {
+    vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
+    bm_rows(FW_MODEL, FW_COLDB[..], 3, 0, 0);
+    fw_hood_boxes(5, FW_T_GREY);
+    if (((f >> 5) & 3) != 0) { bm(FW_MODEL, 0 - 1, 6, 1, 1, 7, 2, FW_T_RED, true); }
+}
+// ---- names and lines. Row n of a list of texts (a list is one text, its rows parted by |): forty lines are one function and not forty ifs ----
+fn fw_row(list: u8[], n: i64) -> i64 {
+    let mut a: i64 = 0; let mut k: i64 = n;
+    while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
+    let mut b: i64 = a;
+    while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
+}
+fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
+fn fw_name(h: i64) -> i64 { fw_row("BRI|MOS|TAL|FEN|ASH|WIS|COR|LUM|SED|PIP|NOR|KIN", h % 12); return fw_row("A|EL|IN|O|WICK|ET|ORA|IE", (h / 12) & 7); }
+const FW_LINES: i64 = 40;
+// line n (0 to 39), who says it (a name's number), t: the fire it speaks of (an entry of the fires' table, -1 for none). At most 26 letters a line
+fn fw_line(n: i64, who: i64, t: i64) -> i64 {
+    if (n == 0) { text("I AM "); return fw_name(who); }
+    if (n < 23) {
+        return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS EMBER DRY.", n);
+    }
+    if (n < 31) {          // what the eight lands ask of whoever lights their fire (the lands' own numbers, LL_MEADOW first)
+        return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: WALK UP THE DUNE|KETTLES: MIND THE HOT JET|CINDERS: BRIDGE THE SLAG", n - 23);
+    }
+    if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
+    if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
+    if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
+    return fw_row("DARK FIRES WANT A VISIT.|THE LAMP KEEPS THE SQUARE.|WALK LONG, LIGHT THE NEXT.|KEGS LIE IN SOME HUTS.|SLEEP BY A FIRE. IT HELPS.|MIND THE NIGHT, WALKER.", n - 34);
+}
+fn fw_bell_pic() {
+    vox_tex(r"""
+        bbbbbbbb
+        b..88..b
+        b..dd..b
+        b.dd7d.b
+        b.dd7d.b
+        b.dddd.b
+        bddddddb
+        b..88..b
+    """, FW_T_BELL);
+ vox_block(B_BELL, FW_T_BELL, T_WOOD_SIDE, 4);          // a bell in a frame one sees through (a cross would be a plain box from nine blocks on)
+}
