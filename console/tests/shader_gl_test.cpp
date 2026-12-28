@@ -583,6 +583,30 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       std::printf("VOX_FLOW_LOWERED water as whole blocks %d px, running %d px on the processor, %d px on the chip\n", q, p, c);
       ok(Q.size() == 23040 && q - p > 300 && q - c > 300, "flow view: the running water stands lower than whole blocks on both (" + std::to_string(q) + ", " + std::to_string(p) + ", " + std::to_string(c) + " px, " + err + ")");
     }
+    // the same water with pictures on its blocks, read by vox_skin (its smaller pictures and patches; the running block once as a cube, once as loose stuff whose top slides and glows) and by vox_run:
+    // height and way are in the colour, so a wrong one is seen, near by and from twenty blocks
+    {
+      std::string art = src;
+      for (const char* c : {"9", "A", "B", "C"}) {
+        const std::string l = std::string(8, *c), row = "        " + l + "\n", four = row + row + row + row;
+        std::string x = l, y = l; x[2] = '7'; y[5] = 'D'; y[6] = 'D';
+        art = repl(art, four, "        " + x + "\n" + row + "        " + y + "\n" + row);
+      }
+      art = repl(art, "return lit(vox_paint(h), 100);", "let k: i64 = vox_skin(h, 1.3); let r: i64 = vox_run(h); return lit((k & 15) ^ (r & 7) ^ ((r >> 4) & 3), clamp((vox_skin_light(k) * 60.0) as i64, 0, 100));");
+      const std::string loose = repl(art, "vox_block(4, 3, 3, 1);", "vox_block(4, 3, 3, 1 + 40 * 256);");
+      static const char* const cams[] = {"vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);", "vox_cam(19 * 256 + 41, 10 * 256 + 83, 7 * 256 + 77);\n    vox_look(3438, 0 - 330, 40, 0);",
+                                         "vox_cam(13 * 256 + 41, 5 * 256 + 83, 21 * 256 + 77);\n    vox_look(900, 0 - 400, 40, 0);", "vox_cam(31 * 256 + 41, 20 * 256 + 83, 31 * 256 + 77);\n    vox_look(2560, 0 - 500, 40, 0);"};
+      int k = 0;
+      for (const std::string& c : {art, loose}) for (const char* cam : cams) {
+        const std::string s1 = repl(c, cam0, cam);
+        const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+        const Diff bc = compare_pics(B, C);
+        int colours[16] = {}, n = 0; for (const uint8_t v : C) ++colours[v & 15]; for (const int v : colours) n += v > 40;
+        std::printf("VOX_FLOW_SKIN %d: cpu vs gpu shader %d px (%d inside a face), %d colours\n", k, bc.total, bc.interior, n);
+        ok(C.size() == 23040 && bc.total * 1000 <= 23040 * 5 && n >= 6, "flow view with pictures on the water, place " + std::to_string(k) + ": the chip matches the processor (<= 0.5%) " + std::to_string(bc.total) + " px, " + std::to_string(n) + " colours, " + err);
+        ++k;
+      }
+    }
     // a cart that never makes anything run, or that asks for running liquid in a world without a spring, draws every picture as before
     {
       const std::string off = repl(src, arm, "");
