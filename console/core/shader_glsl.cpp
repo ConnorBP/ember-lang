@@ -2387,9 +2387,9 @@ void e_end(vec3 f, vec3 d, float T) { e_pf = f; e_pd = d; e_pT = T; }
 vec3 e_axis(int s) { return s == 1 ? vec3(1.0, 0.0, 0.0) : (s == 2 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)); }
 bool e_ice(int id) { return (e_vlook(173, id) & 32) != 0; }
 // glass: the ray meets side s of the cell c at the place r in it, tt from the eye. True where the pixel is the pane's frame: where vox_skin's picture of built things (e_vox_built) has a texel that is
-// no hole, near by and far off, so what is frame and which colour it has follow one rule. w: the word's bits 12..17, 26 and 28..29
+// no hole, near by and far off, so what is frame and which colour it has follow one rule (its `calm` here is 1.3, the one Cairnlight's land gives vox_skin). w: the word's bits 12..17, 26 and 28..29
 bool e_pane_frame(int id, int kind, int s, ivec3 c, vec3 r, vec3 d, float tt, out uint w) {
-  vec2 lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999), k = e_vox_wide(s, d, tt, 1200, c); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz), t8 = ivec2(lk * 8.0);
+  vec2 lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999), k = e_vox_wide(s, d, tt, 1300, c); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz), t8 = ivec2(lk * 8.0);
   w = uint(t8.x) << 12 | uint(t8.y) << 15 | uint(max(k.x, k.y) < 1.0) << 26 | uint((lc.x + lc.y) & 3) << 28;
   int ti = e_vlook(s == 0 ? 162 : 161, id);
   return (kind & 4) != 0 && ti < 160 && e_vox_built(ti, s, c, ivec2(t8.x, (s == 1 || s == 2) ? int(clamp(0.999 - r.y, 0.0, 0.999) * 8.0) : t8.y), k) != 255;

@@ -426,7 +426,7 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 | Cairnlight's colours, endless, horizon 480, coarse start [H] | 11.9 to 13.7 | 15.2 |
 | shapes in view: waited / in play [D] | + 1.6 / + 0.13 | |
 | wave 2, living light | + 0.5 at most, 0 without lamps | |
-| wave 3, glass, only in view [H, in play] | house with six windows + 1 to 3, ice + 0 to 1, greenhouse over half of the picture + 5.7 | + 4.6 to 6, a wall right before the nose (18 to 19.6 in all) |
+| wave 3, glass, only in view [H, in play] | house with six windows + 1 to 2, ice + 0 to 1.5, greenhouse over half of the picture + 6 | + 4.5 to 6.5, a wall right before the nose (18.4 in all) |
 | wave 5, weather | + 0.4 at most | |
 | **limit** without glass and shapes in view | **14.6** | **16.7** |
 
@@ -616,7 +616,7 @@ Each has a default that is used until he does.
 |---|---|---|
 | 1 | Which world does a new player see first in the title? | THE LONG LAND; whoever has a save stays where he was |
 | 2 | May a keg break a house of boards? | yes: bricks, slate brick and clinker hold, boards and plaster do not |
-| 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed (measured: 50 pictures a second); windows and ice stay at 60, a greenhouse that fills half of the picture has 52 |
+| 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed (measured: 52 pictures a second); windows and ice stay at 60, a greenhouse that fills half of the picture has 54 |
 | 4 | Really no jump from fire to fire? | none; you wake at the last fire you lit, boats and carts come when a bell calls |
 | 5 | The names: Wick, Emberwood, Kettles, Pale Sands, Cinderlands, march, "the long night" of a Great Cairn. | as here, after the usual check against other games, books and trade marks; "the long night" is the one most likely to be taken for somebody else's |
 | 6 | Arm's offline compiler shows the registers of a shader at the desk (a free download with its own licence). | not used; the handheld decides |

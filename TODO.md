@@ -1777,9 +1777,9 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] Glass: one sees what lies behind, bent by the first pane near by; every pane keeps its frame from 3 blocks to 45, by the rule of built things; light streaks and a lighter top row, so that nobody walks into a wall. Running water, lamps, plants, stairs and the land are seen through it.
 - [x] Ice: a face of its own, milky with white edges and blue cracks, the sky in it; a lamp behind it glows through at night.
 - [x] `vox_behind` for every block game; the exact reference test (0 of 4,983 looks differ), chip against processor in 140 views with glass (worst 1 pixel of 23,040), a brook through two panes (0 pixels).
-- [x] The next picture's walk goes to the chip before the program waits for the picture before (`ShaderGl::see_ahead`): 45 pictures a second to 51 before a wall of glass, and a gain wherever the chip is the slow one.
+- [x] The next picture's walk goes to the chip before the program waits for the picture before (`ShaderGl::see_ahead`): 45 pictures a second to 52 before a wall of glass, and a gain wherever the chip is the slow one.
 - [x] A driver gets a shader's text without the notes in it: 4,900 bytes less for Cairnlight's land.
-- [ ] A greenhouse that fills half of the picture runs at 52 pictures a second, not 60 (17 ms of chip a picture). The streaks, the sheen and the cooler hue are 1 ms of it. What is left to try: hand over the colour pass, too, before the swap.
+- [ ] A greenhouse that fills half of the picture runs at 54 pictures a second, not 60 (17.5 ms of chip a picture). The streaks, the sheen and the cooler hue are 1 ms of it. What is left to try: hand over the colour pass, too, before the swap.
 - [ ] The bend ends at 10 blocks: walking up to a window its view jumps by a pixel or two there.
 - [ ] Ice is not looked through. A clear look through ice cost 16 to 21 ms; a stronger chip could have it.
 - [ ] Ice behind a pane is drawn as a solid block in its old picture.

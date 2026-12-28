@@ -382,8 +382,9 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
 // on it, diagonals four blocks long (they keep their width far off), and its top row mirrors a little more of the sky toward its upper edge.
 // n and w are the hit's `panes` and `pane` (the whole Hit handed to a function costs every pixel a copy: 0.6 ms a picture on the handheld); d is the look's direction at the pane; sc and slv are the sky's hue and level that land has worked out for this pixel already (the horizon's for land, the look's own for the sky):
 // a second sky for the mirrored direction cost every pixel of every picture 0.8 ms on the handheld, also with no glass in view.
-fn glass_tint(v: i64, n: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
-    if (n == 0) { return v; }
+fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
+    if (w == 0) { return v; }
+    let n: i64 = (w >> 10) & 3;
     let s: i64 = (w >> 7) & 7;
     let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
     let k2: f32 = k * k;
@@ -405,7 +406,7 @@ fn glass_tint(v: i64, n: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
     return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
 }
 // the same for the rare ends of land (a glint, an outline, water at a low angle): only the light that is lost. (Each call of glass_tint is a copy of it in the chip's program.)
-fn glass_dim(v: i64, n: i64) -> i64 { return n == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - n * 4)) >> 5) << 8); }
+fn glass_dim(v: i64, w: i64) -> i64 { return w == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - ((w >> 10) & 3) * 4)) >> 5) << 8); }
 // ice: the look ends at its face. It is milky: v, the sky in the look's own direction (clouds, stars, the horizon), shines through the milk, and the milk is as light as the light a block deep in it
 // (sk the sky's, lp the lamps': a lamp in a cave of ice makes its walls glow outside). Its outer edges and top row are light, and near by the light texels of its picture are cracks.
 fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
@@ -438,8 +439,7 @@ fn land(x: f32, y: f32) -> i64 {
     // there (the second pass for them), and the hit is what lies behind: `panes` says how many, and the colours below are tinted where the colours are done
     let h: Hit = vox_behind(x, y, gl_reach);
     let eye: vec3 = vox_pos();
-    let d0: vec3 = vox_ray(x, y);
-    let d: vec3 = h.id == 0 && h.panes > 0 ? h.out : d0;   // (behind a pane a miss has the bent ray's direction in `out`)
+    let d: vec3 = h.id == 0 && h.pane != 0 ? h.out : vox_ray(x, y);   // (behind a pane a miss has the bent ray's direction in `out`; a pane's tint asks only how steep the look is, which is the same)
     // an endless world counts its places from home, which jumps 16 blocks: what is hashed or drawn by place takes the true place (0 in the islands)
     let hx: i64 = vox_home(0);
     let hz: i64 = vox_home(1);
@@ -454,17 +454,15 @@ fn land(x: f32, y: f32) -> i64 {
     let spot: f32 = gl_spot(floor(h.at.x * sq) as i64 + hx * (sq as i64), floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64 + hz * (sq as i64));
     let fc: i64 = sky_hue(sd, h.id == 0 ? 0.0 : spot - 0.5);   // the sky itself: clean bands, never dithered; in the haze over the land the bands meet block by block
     let fb: f32 = sky_lvl(sd);
+    let mut hs: Hit = h;
     if (h.id == 0) {
-        if (h.panes > 0 && (h.pane & 127) == B_ICE) {   // the light in the cell a block deep in the ice (h.at; side 4: the cell's own)
-            let mut g: Hit = h;
-            g.x = floor(h.at.x) as i64; g.y = floor(h.at.y) as i64; g.z = floor(h.at.z) as i64; g.side = 4;
-            return ice_px(sky_px(d, fc, fb), h.pane, vox_glow_sky(g), vox_glow_lamp(g));
-        }
-        return glass_tint(sky_px(d, fc, fb), h.panes, h.pane, d0, fc, fb);
+        let v: i64 = sky_px(d, fc, fb);
+        if ((h.pane & 127) != B_ICE) { return glass_tint(v, h.pane, d, fc, fb); }
+        hs.x = floor(h.at.x) as i64; hs.y = floor(h.at.y) as i64; hs.z = floor(h.at.z) as i64; hs.side = 4;   // the light in the cell a block deep in the ice (side 4: the cell's own)
+        return ice_px(v, h.pane, vox_glow_sky(hs), vox_glow_lamp(hs));
     }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
-    let mut hs: Hit = h;
     if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
     let skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
     let col0: i64 = skin & 15;
@@ -484,7 +482,7 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
     // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
-    if (h.panes > 0) { fogf = max(fogf, clamp((h.far - 36.0) / 12.0, 0.0, 1.0)); }   // behind a pane the view ends at 48 blocks in haze
+    if (h.pane != 0) { fogf = max(fogf, clamp((h.far - 36.0) / 12.0, 0.0, 1.0)); }   // behind a pane the view ends at 48 blocks in haze
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
@@ -622,7 +620,7 @@ fn land(x: f32, y: f32) -> i64 {
                     if (lamp > 0.2 && gl_day < 0.7 && ripple > 0.5 && dth > 0.55) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
                     // at a low angle the water takes the sky's colour
                     let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-                    if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.panes); }
+                    if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.pane); }
                 }
             } else {
                 // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
@@ -635,10 +633,10 @@ fn land(x: f32, y: f32) -> i64 {
                 if (gl_sunk > 0.05 && side == 0) {
                     let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
                     let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
-                    if (sp > 0.9935 && ripple > 0.1) { return glass_dim(deep(C_FROST, 100, dep), h.panes); }
+                    if (sp > 0.9935 && ripple > 0.1) { return glass_dim(deep(C_FROST, 100, dep), h.pane); }
                 }
                 let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-                if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.panes); }
+                if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.pane); }
             }
         }
         if (wet) { b = b * (gl_tone[2048 + col] as i64) as f32; }
@@ -647,12 +645,12 @@ fn land(x: f32, y: f32) -> i64 {
     if (h.x + hx == gl_mx && h.y == gl_my && h.z + hz == gl_mz) {
         if (cross) {
             // a plant is aimed at by the middle of its cell (0.2 to 0.8 across): the outline is the thin box round it, drawn where the planes cut its sides
-            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return glass_dim(deep(C_OUTLINE, 100, dep), h.panes); }
-        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return glass_dim(deep(C_OUTLINE, 100, dep), h.panes); }
+            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return glass_dim(deep(C_OUTLINE, 100, dep), h.pane); }
+        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return glass_dim(deep(C_OUTLINE, 100, dep), h.pane); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
             let ty: i64 = min((h.v * 8.0) as i64, 7);
-            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return glass_dim(deep(C_VOID, 100, dep), h.panes); }
+            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return glass_dim(deep(C_VOID, 100, dep), h.pane); }
         }
     }
     // the haze: how light a pixel is runs smoothly from the land's own light to the horizon's; the hue goes there in steps of the table at the very same brightness, every block
@@ -665,5 +663,5 @@ fn land(x: f32, y: f32) -> i64 {
     }
     // light past a colour's own full strength (a lamp on dark turf, a light texel in the sun) goes on in its brighter neighbour
     if (b > (gl_tone[2048 + col] as i64) as f32) { col = gl_tone[2064 + col] as i64; }
-    return glass_tint(deep(col, clamp(b * 100.0 / (gl_tone[2048 + col] as i64) as f32, 6.0, 100.0) as i64, dep), h.panes, h.pane, d0, fc, fb);
+    return glass_tint(deep(col, clamp(b * 100.0 / (gl_tone[2048 + col] as i64) as f32, 6.0, 100.0) as i64, dep), h.pane, d, fc, fb);
 }

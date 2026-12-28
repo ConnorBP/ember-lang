@@ -887,7 +887,7 @@ inline bool is_ice(int id) { return (state().blk[id].flags >> kFlagShapeShift & 
 // the GLSL's e_pane_frame: true where the pixel is the pane's frame (where vox_skin's picture of it has a texel that is no hole); w: the word's bits 12..17, 26 and 28..29
 bool pane_frame(float focal, int id, int kind, int s, const int c[3], const float r[3], const float d[3], float tt, unsigned& w) {
     const PaneFace p(s, c, r);
-    float ku, kv; skin_wide(s, d, tt, focal, float(1200) * 0.001f, c[0], c[1], c[2], &ku, &kv);
+    float ku, kv; skin_wide(s, d, tt, focal, float(1300) * 0.001f, c[0], c[1], c[2], &ku, &kv);
     w = unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(std::max(ku, kv) < 1.0f) << 26 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
     const int ti = tex_of(id, s == 0 ? 0 : 1);
     const bool wall = s == 1 || s == 2;
