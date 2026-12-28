@@ -139,7 +139,8 @@ ways (a full drop stays in the mask, farther ones join), so it never takes water
 ```
 
 **What puts cells on the list from outside.** The cart's writes are noted and looked at once, at the beginning of the next tick (a keg is up to eight calls of `vox_ball`): the changed cells and their neighbours, everything free
-within five blocks on the same layer and the one over it (a new hole turns water that is four blocks away), and **what the change closes**: from the free cells beside it the basins are measured, and what runs in them is looked at.
+within five blocks on the same layer and the one over it (a new hole turns water that is four blocks away), **what the change closes**: from the free cells beside it the basins are measured, and what runs in them is looked at,
+and **what the change opens far above**: a hollow that grows at its foot past its limit sinks at its top, so one goes up from the change through everything that is full and looks once a layer.
 A piece that comes in: its changed cells, over its four borders running cells and changed cells beside a source, and what runs within four blocks of them on the other side (it may see a way down now). The land's own water beside the land's own air is never set going by this; only a change beside it does.
 
 **Ties.** Values have none (a maximum). Cells are taken in the order y, x, z of the window; a layer's jobs by their lowest cell; both liquids want the same free cell: the first one defined is served first in a tick and has it.
@@ -185,9 +186,9 @@ vox_flow(slag, running_slag, 3 | (48 << 4) | (2 << 24) | (1 << 40), water | (cli
 
 A cart that writes the running number itself gets a cell without a source: it is dry a wave later.
 
-**A hostile cart.** Two liquids, 256 looks and 4,096 cells of basins a tick are the most it gets, whatever it writes: the worst tick is under 5 ms on the handheld (section 7). Writing itself is charged as ever; the looks that
-follow a write are the console's and are bounded by the list. Every tick the units of the running (looks x 8, ways x 60, basin cells x 6, blocks x 40) are known; they are not taken from the cart's budget, as the making of land is
-not, but `COST` lines should show them. Files: format 3 is checked as formats 1 and 2 are (a state may be any byte: the rule looks at it and repairs it). A liquid that gives light repairs light at every cell: see 7.
+**A hostile cart.** What it writes is noted at the price of a write; looked at are 512 single cells and 16 boxes a tick, 256 cells of the list, 1,536 cells of basins; for everything beyond that the piece is marked and looked
+through later. So it can make the running dear, but not without end: HOSTILE. **To build:** the units of the running (looks x 8, ways x 60, basin cells x 6, blocks x 40; `flow_tick` returns them) beyond 60,000 a tick are taken
+from the cart's next tick, and `COST` lines show them. Files: format 3 is checked as formats 1 and 2 are (a state may be any byte: the rule looks at it and repairs it).
 
 **The lists a word must be entered in** (8 places) are named in `plan_LONG_LAND.md` 7. Done here: `native_is_overridable`, the two counts in the tests. To do: guide, `editor.js`, `ide_lex.js`, the service's list, the reviewer's list.
 
@@ -224,7 +225,7 @@ house. A bucket poured out by mistake is taken up again where it was poured: the
 **The three old worlds** keep their water: `vox_flow` is called for the Long Land only. Afterwards they can have it with the same call after `vox_base()`; the core runs in bounded worlds (the test's first half), the packed form of
 their saves keeps the numbers but not the states, so a brook runs in anew when a world is loaded. To be looked at then: the wide island's sluice (its pool is drained by the game), ice by the calendar, the digging rule above.
 
-**How one learns it without a word.** The first river has a bank where one digs loam for the bridge anyway: the hole fills before one's feet. The hut on the way north stands beside a dry ditch that ends one block short of the
+**How one learns it without a word** (the rule of the land is frozen: what is new here the game sets by `vox_set` when one comes near for the first time, or it waits for rule 2). The first river has a bank where one digs loam for the bridge anyway: the hole fills before one's feet. The hut on the way north stands beside a dry ditch that ends one block short of the
 brook. A Kettle's terrace pool runs down the steps when its rim is broken. The bucket's picture shows what it holds. In the Cinderlands a tongue of black clinker lies where a pool once met slag.
 
 ---
@@ -233,11 +234,11 @@ brook. A Kettle's terrace pool runs down the steps when its rim is broken. The b
 
 | | Limit | Measured |
 |---|---|---|
-| looks a tick | 256 cells | most at once: 374 on the list (nine streams down a hill) |
-| basins a tick | 4,096 cells | a keg 584 in all, nine streams 16,875 in 115 waves |
+| looks a tick | 256 cells, 3 that a liquid with light comes to or leaves | most at once: 374 on the list (nine streams down a hill) |
+| basins a tick | 1,536 cells; a wave that needs more goes on in the next tick | a keg 584 in all, nine streams 16,875 in 115 waves |
 | a tick that works, mean / worst [H] | 1.0 / 5.0 ms | in the game: two kegs at the bank 1.04 / 2.7, the hill 0.81 / 2.3. By itself: a keg 0.38 / 1.5, three 0.42 / 1.3, a bucket on open ground 0.84 / 3.3 |
 | the tick after a blast (the looks that follow it) [H] | 3 ms | keg 1.6, three kegs 3.5 |
-| light | in the above | water next to nothing (0.1 ms a keg). **Slag is the dear one: a lamp a cell, 0.6 ms each**; nine streams at once were 5.4 ms a tick on average, 9.9 at worst, before the limit of three cells a tick; SLAGNOW |
+| light | in the above | water next to nothing (0.1 ms a keg). **Slag is the dear one: a lamp a cell, 0.6 ms each**; nine streams at once were 5.4 ms a tick on average, 9.9 at worst; with at most three cells a tick 1.1 and 3.0, a tower of the Cinderlands with slag down three sides 0.7 and 2.2, both at 60 pictures a second |
 | sent to the chip, mean / most a tick [PC] | 32 / 256 KB | keg 4 / 71, three kegs 4 / 156, nine streams 18 / 246 |
 | the picture [H] | 59.5 a second, no second under 57 | 60.4 to 60.6, no second under 59 |
 | text of `land` | + 3,000 bytes | + 2,414 |
@@ -256,14 +257,14 @@ a third of them in the middle of a flood. After every settling each cell equal: 
 |---|---|
 | bounded worlds: reach 7 with hollows of 512, 40 and none, reach 3 | 2,200 settled states a run |
 | endless: over borders of pieces and regions, the player goes away and comes back, the console is switched off in the middle, water that waits at the edge of the land | 350 states a run; what is stored is the player's own cells, the wet ones, the washed ones, nothing else |
-| far-off changes: a hole four steps from a source; a dam where no water has come | |
+| far-off changes: a hole four steps from a source; a dam where no water has come; a hollow that grows at its foot | |
 | ponds: 300 cells run out in 2,276 ticks, a river gives for ever, a pond nobody touched is not written | |
 
-**Controls** (`--knob N`): a list of 200 cells must not be noticed, and is not. What runs round a change not looked at again: noticed. Nor what the change closes: noticed. Nor the borders of a piece that comes in: noticed.
+**Controls** (`--knob N`): a list of 200 cells must not be noticed, and is not. What runs round a change not looked at again: noticed. Nor what the change closes or opens far away: noticed. Nor the borders of a piece that comes in: noticed.
 Land that is not here taken for a wall: noticed. The state not stored: not noticed, by design (it comes back from the sources).
 
-**Three faults the test found late**, each once in 600 to 6,000 states, so it must stay long: a full hollow under a filling one that nobody asked again; a rising layer that lost its feed; water four blocks from the border that
-did not see the way down in land that had just come. Two hundred seconds a run; the nightly run takes other seeds.
+**What the test found late**, each once in 600 to 6,000 states, so it must stay long and take other seeds every night: a full hollow under a filling one that nobody asked again; a rising layer that lost its feed; water four blocks
+from the border that did not see the way down in land that had just come; a hollow that grew past its limit at its foot while its top stayed full. All four were a look that was missing, never the rule.
 
 **To build:** `shader_core_vox_test` and `shader_gl_test`: 200 random cameras over a brook, a fall, a rising hollow, the eye in its own shallow cell, chip against processor; `vox_flow_test` for two liquids at once (the outcome
 hangs on time there, so: no slag beside water anywhere, no source of water lost, each clinker told once); a cart in node that floods for an hour; `cairnlight_flow_test`: bucket, pot, blaze, crops, the cellar dry again, a save in the
