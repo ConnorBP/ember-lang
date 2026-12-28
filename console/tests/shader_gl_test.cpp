@@ -808,10 +808,10 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
     }
-    // a calm of zero or less: the chip's sizes come from a shift of a signed word (0 for a negative number), the processor's must be the same. Control: calm 1.2 is another picture.
+    // a calm of zero or less: the chip's sizes come from a shift of a signed word (0 for a negative number), the processor's must be the same; so must a calm too large for a whole number of 32 bits. Control: calm 1.2 is another picture.
     {
       std::vector<uint8_t> usual;
-      for (const char* calm : {"1.2", "0.0", "0.0 - 1.3", "0.0 - 4000000.0"}) {
+      for (const char* calm : {"1.2", "0.0", "0.0 - 1.3", "0.0 - 4000000.0", "4000000.0"}) {   // (the last two: thousandths beyond 32 bits)
         long hits = 0, diff = 0, other = 0;
         for (int mode = 1; mode <= 2; ++mode) {
           const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
