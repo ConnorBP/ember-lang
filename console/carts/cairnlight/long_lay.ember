@@ -268,7 +268,7 @@ fn tk_hud() {
         return;
     }
     if (ct_hand()) {       // the cart in the hand: where it goes
-        let c: i64 = hit_cell(); let o: i64 = ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        let c: i64 = hit_cell(); let o: i64 = ct_aimed > 0 ? ct_aimed : ct_on_piece(px_of(c), py_of(c), pz_of(c));
         g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
         return;
     }
@@ -280,7 +280,7 @@ fn tk_hud() {
     }
     tk_prompt_t = 0;
     // an empty hand on a piece: what USE makes of it
-    if (g_inv_n[g_sel] <= 0 && ct_near == 0 && !is_none(g_hit) && !ll_busy()) {
+    if (g_inv_n[g_sel] <= 0 && ct_near == 0 && ct_aimed == 0 && !is_none(g_hit) && !ll_busy()) {
         let v: i64 = aimed_id();
         if (!tk_is(v)) { return; }
         let k: i64 = bo_keych();
@@ -297,6 +297,6 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
     if (ll_busy()) { return false; }          // (the press is the pot's)
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }       // the press that begins the laying: it opens no satchel (a workstone, a crate, a fire still answer)
-    if (!tk_is(id) || g_inv_n[g_sel] > 0) { return false; }          // (with a thing in the hand the press is that thing's: a bucket scoops the water that runs over the line, a block is set down)
+    if (!tk_is(id) || g_inv_n[g_sel] > 0 || ct_aimed > 0) { return false; }          // (with a thing in the hand the press is that thing's: a bucket scoops the water that runs over the line, a block is set down)
     tk_cycle(x, y, z); sfx_place(); return true;
 }

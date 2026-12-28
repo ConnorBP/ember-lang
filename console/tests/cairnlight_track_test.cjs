@@ -845,7 +845,10 @@ async function takeScene(src) {
   // the one you sit in never; not with the pot in both hands; a load the rest has no room for holds its tub back
   const c = (await E(s, 405, X + 14, PY, Z, 1))[0]; await E(s, 407, c, 6, 1); await E(s, 436, 16384, -2000); await E(s, 427, c); await run(s, 90, r2); await run(s, 2, 0); out.sit = [(await thing(s, c)).c & 3, (await ride435(s)).on]; await tk(s, bit(BTN.B)); await run(s, 3, 0);
   await E(s, 407, c, 5, 0); out.loaded = [(await E(s, 457, c, 5))[0]]; await at((await thing(s, c)).x); await run(s, 60, r2); out.loaded.push((await thing(s, c)).c & 3); await run(s, 70, 0); await E(s, 457, c, -1); await run(s, 40, r2); out.loaded.push((await thing(s, c)).c & 3); await run(s, 60, r2); out.loaded.push((await thing(s, c)).k);
-  // the D-pad alone digs with A
+  // USE does not get one into a cart behind glass, nor into one with a block where the head would be; the pane gone, it does
+  const g = X + 20; await E(s, 405, g, PY, Z, 1); await E(s, 401, g, PY + 1, Z - 1, K.B_GLASS); await E(s, 401, g, PY + 2, Z - 1, K.B_GLASS); await cmd(s, 6, 5); await run(s, 30, 0);        // (an empty slot: with a cart in the hand USE couples it)
+  const use = async () => { await tele(s, g, PY + 1, Z - 2, 0, -20); await run(s, 6, 0); await tk(s, bit(BTN.X)); await run(s, 4, 0); const o = (await ride435(s)).on; if (o) { await tk(s, bit(BTN.B)); await run(s, 3, 0); } if ((await tk(s, 0)).mode !== 2) { await tk(s, bit(BTN.B)); await run(s, 6, 0); } return o; };
+  out.pane = [await use()]; await E(s, 401, g, PY + 1, Z - 1, 0); await E(s, 401, g, PY + 2, Z - 1, 0); await E(s, 401, g, PY + 2, Z, K.B_GLASS); out.pane.push(await use()); await E(s, 401, g, PY + 2, Z, 0); out.pane.push(await use());
   return out;
 }
 // one op of the driver in a tick in which buttons are held
@@ -1254,6 +1257,7 @@ async function realScenes(src = CART) {
     check(r.other === 11, 'the cart beside it that nobody struck stays');
     check(r.full.join() === '11,0', 'a full satchel takes none and loses none (' + r.full + ')');
     check(r.blows.join() === '0,1', 'three short blows do it, too (' + r.blows + ')');
+    check(r.pane.join() === '0,0,1', 'USE gets nobody into a cart behind glass or under a block at the head, and does when it is gone (' + r.pane + ')');
     check(r.sit.join() === '1,1', 'the cart one sits in cannot be taken (' + r.sit + ')');
     check(r.loaded.slice(0, 3).join() === '1,1,0' && r.loaded[3] === 11, 'a tub whose load the rest has no room for stays until the load is out (' + r.loaded + ')');
   }

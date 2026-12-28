@@ -64,6 +64,7 @@ fn draw_prompt() {
         if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
         return;
     }
+    if (g_world == 3 && ct_aimed > 0) { return; }          // (a cart has prompts of its own)
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));

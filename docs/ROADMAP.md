@@ -4063,3 +4063,14 @@ Open points: `TODO.md`, "Glass and Ice One Sees Through".
 ## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
 
 - The land of an endless world can grow with later versions without moving the ground under a player's house: each region keeps the rule it was built under. Next in Cairnlight: caves with signs, doors that ask for light, small places.
+
+## Track and Rail Carts (2026-12-28)
+
+- **What is new:** one lays a railway of one's own through Cairnlight's Long Land by walking, and rides it in a mine cart with wagons. How it works and what it costs: `docs/planning/plan_LONG_LAND.md`, section 5.4.
+- **The idea that carries it:** a piece of track is a whole block whose number follows from its neighbours, and a cart is no body but a place on the line. So a line is right after any edit, blast or restart, a cart cannot leave it or get stuck, and neither costs the picture anything.
+- **Lesson of the join:** a game that asks `== WATER` in forty places has to learn a second water in each of them, also in the packages that were written beside it. Whoever adds a kind of a thing adds the question (`is_water`, `is_slag`, `ct_thin`) and looks for the places that still compare numbers.
+- **Lesson about sounds:** they can be judged without ears, by measure against sounds a game already has: loudness, the share over 3 kHz, how many a second. The wind of a fast ride was a hiss that nobody would have borne for a march.
+- **Lesson about gates:** a test that no gate runs is a test for its author. The track's test and the limit of lines a file were both missing until the join asked for them.
+- **Next:** faster land (`ll-fast`), then the limit goes to 10 blocks a second; orders and loads; stations as links between villages.
+
+Open points: `TODO.md`, "Track and Rail Carts".
