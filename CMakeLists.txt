@@ -4085,6 +4085,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME runtime_version
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/runtime_version_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(runtime_version PROPERTIES TIMEOUT 60)
+                # a page older than the game it fetched: one check of the site's own page, one reload at most (node only)
+                add_test(NAME console_one_version
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/one_version_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_one_version PROPERTIES TIMEOUT 60)
             endif()
         endif()
     else()
