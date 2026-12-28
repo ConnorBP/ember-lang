@@ -46,9 +46,10 @@ void touch_all() {
 }
 void look_changed() { ++g_look_ver; }
 static bool g_skin_wanted = false;
+static bool skins_on() { return g_skin_wanted || state().clear_on; }   // the smaller pictures are in the look table: a shader calls vox_skin, or a block is clear glass (its frame is theirs)
 static uint32_t g_pal_sig = 0;
 uint32_t look_version() {
-    if (g_skin_wanted) {   // the smaller pictures depend on the palette's brightness: a cart that sets its colours remakes them
+    if (skins_on()) {   // the smaller pictures depend on the palette's brightness: a cart that sets its colours remakes them
         const uint8_t* pal = ec_palette_rgba();
         uint32_t h = 2166136261u;
         for (int i = 0; i < 64; ++i) { h ^= pal[i]; h *= 16777619u; }
@@ -176,6 +177,9 @@ int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
 uint8_t g_boxed[kMapW * kMapW];   // how many cells of each column hold a shape made of boxes (while S.boxes_on)
 int g_boxed_sum = 0;
+uint8_t g_cleared[kMapW * kMapW];   // the same for clear blocks (glass, ice), while S.clear_on
+int g_cleared_sum = 0;
+int g_cleared_piece[(kMapW / 16) * (kMapW / 16)];   // ... and their sums over the pieces of 16 x 16 columns: the in-view test is asked in every picture and must not read 65,536 columns for it
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
 // one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
@@ -207,6 +211,9 @@ void heights_reset() {
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
     g_boxed_sum = 0;
+    std::memset(g_cleared, 0, sizeof g_cleared);
+    g_cleared_sum = 0;
+    std::memset(g_cleared_piece, 0, sizeof g_cleared_piece);
     g_hs_cells = nullptr;
     g_top = 0;
     g_heights_dirty = true;
@@ -245,12 +252,16 @@ void heights_sync() {
             uint8_t b[4];
             column_bytes(S.cells + col * sy, sy, b);
             sun_column(x, z, S.cells + col * sy, sy);
-            if (S.boxes_on) {
-                int k = 0;
-                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (((S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags)) || flow_run_id(*c));
-                uint8_t& n = g_boxed[size_t(x) * kMapW + z];
-                g_boxed_sum += k - n;
-                n = uint8_t(k);
+            if (S.boxes_on || S.clear_on) {
+                int k = 0, kc = 0;
+                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) {
+                    if ((*c & 0x80) || *c == 0) continue;
+                    if ((S.blk[*c].flags & (kFlagMask ^ 255)) != 0) { k += flags_boxes(S.blk[*c].flags) || flow_run_id(*c); kc += S.blk[*c].clear; } else k += flow_run_id(*c);
+                }
+                uint8_t& n = g_boxed[size_t(x) * kMapW + z], &nc = g_cleared[size_t(x) * kMapW + z];
+                g_boxed_sum += k - n; g_cleared_sum += kc - nc;
+                g_cleared_piece[(x >> 4) * (kMapW / 16) + (z >> 4)] += kc - nc;
+                n = uint8_t(k); nc = uint8_t(kc);
             }
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2] || t[3] != b[3]) {
@@ -293,20 +304,38 @@ int world_top() {
     return g_top;
 }
 int box_cells() { heights_sync(); return g_boxed_sum; }
+int clear_cells() { heights_sync(); return g_cleared_sum; }
 // Is a shaped cell where the camera could see it (a piece of 16 x 16 columns that holds one, as a ball, against the four sides of the picture and the reach of the shaders)?
-bool boxes_in_view() {
-    if (box_cells() == 0) return false;
+// `clear`: the same for the cells of glass and ice.
+bool boxes_in_view(bool clear) {
+    if ((clear ? clear_cells() : box_cells()) == 0) return false;
     const State& S = state();
-    if (S.endless) return true;
+    const uint8_t* const cnt = clear ? g_cleared : g_boxed;
+    if (S.endless && !clear) return true;
     float c[kCamValues];
     camera(c);
-    if (c[23] > 0.5f) return true;
+    if (!clear && c[23] > 0.5f) return true;
+    if (S.endless) {   // glass and ice in the window of an endless world: the pieces of 16 x 16 columns that hold some, as above, at the place the window has them (a column is (x + home's offset) & 255; the nearest of the window's turns round)
+        const int* E = end_now();
+        const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
+        for (int px = 0; px < kMapW; px += 16)
+            for (int pz = 0; pz < kMapW; pz += 16) {
+                if (!g_cleared_piece[(px >> 4) * (kMapW / 16) + (pz >> 4)]) continue;
+                float rx = float(((px - E[0]) & 255) + 8) - c[0], rz = float(((pz - E[1]) & 255) + 8) - c[2];
+                rx -= 256.0f * std::floor((rx + 128.0f) * (1.0f / 256.0f)); rz -= 256.0f * std::floor((rz + 128.0f) * (1.0f / 256.0f));
+                const float r[3] = {rx, float(S.sy) * 0.5f - c[1], rz}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
+                const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
+                if (f > -ball && std::fabs(a) - f * ax < ball * nx && std::fabs(b) - f * ay < ball * ny) return true;
+            }
+        return false;
+    }
     const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
     for (int px = 0; px < S.sx; px += 16)
         for (int pz = 0; pz < S.sz; pz += 16) {
-            int n = 0;
-            for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
-                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += g_boxed[size_t(x) * kMapW + zz];
+            int n = clear ? g_cleared_piece[(px >> 4) * (kMapW / 16) + (pz >> 4)] : 0;
+            if (!clear)
+                for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
+                    for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
             if (!n) continue;
             const float r[3] = {float(px) + 8.0f - c[0], float(S.sy) * 0.5f - c[1], float(pz) + 8.0f - c[2]}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
             const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
@@ -332,7 +361,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) || flow_run_id(id) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) || flow_run_id(id) ? kKindBoxes : 0) | (flags_clear(f) ? kKindClear : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -585,10 +614,10 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
 void look_pack(uint8_t* out) {
     const State& S = state();
     std::memset(out, 0, size_t(kLookW) * kLookH);
-    if (g_skin_wanted) std::memcpy(out + size_t(496) * kLookW, patches(), 128 * 128);
+    if (skins_on()) std::memcpy(out + size_t(496) * kLookW, patches(), 128 * 128);
     for (int t = 0; t < kTextures; ++t) {
         std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
-        if (g_skin_wanted) { std::memcpy(out + size_t(176 + t) * kLookW, skins() + size_t(t) * 256, 256); std::memcpy(out + size_t(336 + t) * kLookW, loose_skins() + size_t(t) * 256, 256); }
+        if (skins_on()) { std::memcpy(out + size_t(176 + t) * kLookW, skins() + size_t(t) * 256, 256); std::memcpy(out + size_t(336 + t) * kLookW, loose_skins() + size_t(t) * 256, 256); }
         out[size_t(160) * kLookW + t] = S.texmain[t];
         out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
         out[size_t(164) * kLookW + t] = S.texrows[t];
@@ -598,7 +627,7 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
-        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0));
+        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0) | (flags_clear(S.blk[id].flags) ? 16 | (flags_look(S.blk[id].flags) == kShapeClearIce ? 32 : 0) : 0));
         const Shape& sh = shape_of(S.blk[id].flags);
         for (int k = 0; k < 6 && sh.n; ++k) {
             const ShapeBox& b = sh.box[k / 3];
@@ -843,49 +872,156 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
 
 // vox_see and the shapes. The walk takes a shaped cell as a cube (the first pass on the chip); this tests its boxes and goes on where the ray passes them (the second pass, e_vox_seek): one flat
 // loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
+struct Pane { unsigned word = 0; float f[3] = {0, 0, 0}, d[3] = {0, 0, 0}, T = 0; };   // what the last seek did to the ray: the pane (see WalkHit), where the ray ended and the way before that
+Pane g_pane;
+// a face of a clear block: the place r (in the cell c) where the ray meets side s, the face's two axes a0 and a1 and its own, an
+struct PaneFace {
+    int a0, a1, an, lc[2], t8[2];
+    float lk[2];
+    PaneFace(int s, const int c[3], const float r[3]) : a0(s == 1 ? 2 : 0), a1((s == 1 || s == 2) ? 1 : 2), an(s == 1 ? 0 : (s == 2 ? 2 : 1)) {
+        lk[0] = std::min(std::max(r[a0], 0.0f), 0.999f); lk[1] = std::min(std::max(r[a1], 0.0f), 0.999f); lc[0] = c[a0]; lc[1] = c[a1];
+        t8[0] = int(lk[0] * 8.0f); t8[1] = int(lk[1] * 8.0f);
+    }
+};
+inline bool is_ice(int id) { return (state().blk[id].flags >> kFlagShapeShift & 63) == kShapeClearIce; }   // (the GLSL's e_ice: look row 173 bit 32)
+// the GLSL's e_pane_frame: true where the pixel is the pane's frame (where vox_skin's picture of it has a texel that is no hole); w: the word's bits 12..17, 26 and 28..29
+bool pane_frame(float focal, int id, int kind, int s, const int c[3], const float r[3], const float d[3], float tt, unsigned& w) {
+    const PaneFace p(s, c, r);
+    float ku, kv; skin_wide(s, d, tt, focal, float(1300) * 0.001f, c[0], c[1], c[2], &ku, &kv);
+    w = unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(std::max(ku, kv) < 1.0f) << 26 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
+    const int ti = tex_of(id, s == 0 ? 0 : 1);
+    const bool wall = s == 1 || s == 2;
+    return (kind & 4) != 0 && ti < 160 && built_texel(ti, s == 1 ? c[2] : c[0], wall ? -c[1] : c[2], p.t8[0], wall ? int(std::min(std::max(0.999f - r[1], 0.0f), 0.999f) * 8.0f) : p.t8[1], ku, kv) != 255;
+}
+// the GLSL's e_ice_word: the pane word of ice but its count
+unsigned ice_word(const WalkCtx& C, const float cam[kCamValues], int id, int s, const int c[3], const float r[3], const float d[3], float tt) {
+    const PaneFace p(s, c, r);
+    const float px = tt * (2.0f / cam[12]) / std::max(std::fabs(d[p.an]), 0.25f), hw = std::max(px * 0.5f, 0.125f);
+    const bool nr = px <= 0.125f;
+    int tq = 0;
+    if (nr) { const int ti = tex_of(id, s == 0 ? 0 : 1); if (ti < 160) tq = C.S.tex[ti][((s == 1 || s == 2) ? 7 - p.t8[1] : p.t8[1]) * 8 + p.t8[0]] & 15; }
+    auto beside = [&](int axis, int by) { int n[3] = {c[0], c[1], c[2]}; n[axis] += by; return cell_id(n[0], n[1], n[2]) != id; };
+    const int ex = p.lk[0] < hw ? -1 : (p.lk[0] >= 1.0f - hw ? 1 : 0), ey = p.lk[1] < hw ? -1 : (p.lk[1] >= 1.0f - hw ? 1 : 0);
+    const bool edge = (ex != 0 && beside(p.a0, ex)) || (ey != 0 && beside(p.a1, ey)), top = (s == 1 || s == 2) && beside(1, 1);
+    return unsigned(id) | unsigned(s) << 7 | unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(edge) << 21 | unsigned(tq) << 22 | unsigned(nr) << 26 | unsigned(top) << 27 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
+}
+// The second pass's twin (see_clear_glsl, where the rules of glass and ice stand: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
 void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
-    const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
-    float q[3], v[3]; int c[3], st[3];
-    for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
-    const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
-    C.dry = (k0 & (kKindBoxes | 1)) == (kKindBoxes | 1) && (fy - float(c[1])) * 8.0f >= float(run_height(C.texh(kFlowRow0 + C.colx(c[0]), C.colz(c[2])), c[1]));   // the eye is over running liquid in its own cell
+    g_pane = Pane();
+    float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
+    const int i0 = cell_id(ifl(fx), ifl(fy), ifl(fz)), k0 = block_flags(i0);
+    C.dry = (k0 & (kKindBoxes | 1)) == (kKindBoxes | 1) && (fy - float(ifl(fy))) * 8.0f >= float(run_height(C.texh(kFlowRow0 + C.colx(ifl(fx)), C.colz(ifl(fz))), ifl(fy)));   // the eye is over running liquid in its own cell
     if ((k0 & kKindBoxes) != 0 && ((k0 & 1) == 0 || C.dry)) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
         h = VH();
-        if (box_cell(C, i0, k0, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
+        if (box_cell(C, i0, k0, ifl(fx), ifl(fy), ifl(fz), fx, fy, fz, dx, dy, dz, reach, h)) return;
     }
     go(C, fx, fy, fz, dx, dy, dz, reach, t0, groups, h);
     if ((h.id & (kKindBoxes << 8)) == 0) return;
-    c[0] = h.cx; c[1] = h.cy; c[2] = h.cz;
-    float t = h.t; int s = h.side;
+    int c[3] = {h.cx, h.cy, h.cz};
+    float t = h.t, T = 0.0f; int s = h.side, gin = 0;
+    const bool wet = (k0 & 1) != 0 && !C.dry;
+    bool bent = false;
+    float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
+    auto need_camera = [&] { if (!have_cam) { camera(cam); have_cam = true; } };
+    auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
+    auto place = [&](float r[3]) { for (int a = 0; a < 3; ++a) r[a] = f[a] + d[a] * t - float(c[a]); };
+    auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
+    auto axis = [](int side, float ax[3]) { ax[0] = side == 1 ? 1.0f : 0.0f; ax[1] = (side == 1 || side == 2) ? 0.0f : 1.0f; ax[2] = side == 2 ? 1.0f : 0.0f; };
+    // Snell at the face of side `side`, from an index to another (nn: their quotient): the new direction, or false where the ray cannot get out
+    auto snell = [&](int side, float nn, float out[3]) {
+        float ax[3], w[3]; axis(side, ax);
+        for (int a = 0; a < 3; ++a) w[a] = d[a] * nn * (1.0f - ax[a]);
+        const float r = 1.0f - (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+        if (!(r > 0.0f)) return false;
+        const float sr = std::sqrt(r);
+        for (int a = 0; a < 3; ++a) out[a] = w[a] + ax[a] * sgn(d[a]) * sr;
+        return true;
+    };
+    auto frame_hit = [&](int id, int kind, const float r[3]) {
+        h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T;
+        h.u = std::min(std::max(s == 1 ? r[2] : r[0], 0.0f), 0.999f); h.v = std::min(std::max((s == 1 || s == 2) ? 0.999f - r[1] : r[2], 0.0f), 0.999f);
+        end();
+    };
+    {   // a clear block first (nearly always): glass, or ice
+        const int id = h.id & 127, kind = block_flags(id);
+        if ((kind & kKindClear) == kKindClear && !wet) {
+            float r[3]; place(r);
+            unsigned pw = 0;
+            if (is_ice(id)) {
+                need_camera();
+                g_pane.word = ice_word(C, cam, id, s, c, r, d, t) | 1u << 10;
+                float in[3] = {d[0], d[1], d[2]}; snell(s, 1.0f / 1.31f, in);
+                T = t;
+                for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a] + d[a] * t + in[a]; g_pane.d[a] = d[a]; }
+                g_pane.T = T; h.id = 0; h.t = reach; return;
+            }
+            need_camera();
+            if (pane_frame(cam[12], id, kind, s, c, r, d, t, pw)) { frame_hit(id, kind, r); return; }
+            g_pane.word = unsigned(id) | unsigned(s) << 7 | 1u << 10 | pw | unsigned((s == 1 || s == 2) && cell_id(c[0], c[1] + 1, c[2]) != id) << 27;
+            gin = id; reach = std::min(reach, t + 48.0f);
+            if (t < 10.0f) {
+                float in[3] = {d[0], d[1], d[2]}; snell(s, 1.0f / 1.5f, in);
+                for (int a = 0; a < 3; ++a) { f[a] += d[a] * t; d[a] = in[a]; }
+                T = t; reach -= t; t = 0.0f; bent = true;
+            }
+        }
+    }
+    float q[3], v[3]; int st[3];
+    auto aim = [&] { for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); st[a] = int(q[a]) * 2 - 1; } };
+    aim();
     h.id = 0; h.t = reach;
     float far = reach;
-    if (C.endless) far = std::min(far, C.square_exit(fx, fz, q[0], q[2], v[0], v[2]));
-    const bool wet = (k0 & 1) != 0 && !C.dry;
+    if (C.endless) far = std::min(far, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
     for (int i = 0; i < 224; ++i) {
         ++g_turns;
-        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], id = cell_at(C.S, C.padded, j);
-        if (id != 0 && id < 128) {
+        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1];
+        int id = cell_at(C.S, C.padded, j);
+        if (id >= 128) id = 0;
+        if (gin != 0 && id != gin && !bent) gin = 0;   // out of a block that did not bend it: straight on
+        if (gin != 0) {
+            if (id != gin) {   // the block the ray is bent in is left
+                float ax[3], out[3]; axis(s, ax);
+                for (int a = 0; a < 3; ++a) f[a] += d[a] * t;
+                T += t; reach -= t; t = 0.0f;
+                if (id != 0) { gin = 0; bent = false; }
+                else if (snell(s, 1.5f, out)) { for (int a = 0; a < 3; ++a) d[a] = out[a]; gin = 0; bent = false; }
+                else for (int a = 0; a < 3; ++a) { c[a] -= st[a] * int(ax[a]); d[a] -= 2.0f * d[a] * ax[a]; }
+                aim();
+                h.t = reach;
+                if (C.endless) far = std::min(reach, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
+                continue;
+            }
+        } else if (id != 0) {
             const int kind = block_flags(id);
-            if ((kind & kKindBoxes) != 0 ? box_cell(C, id, kind, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
+            if ((kind & kKindClear) == kKindClear && !wet && !is_ice(id)) {   // glass, after the first pane or behind a shape: its frame, or straight through
+                float r[3]; place(r);
+                unsigned pw = 0;
+                need_camera();
+                if (pane_frame(cam[12], id, kind, s, c, r, d, t + T, pw)) { frame_hit(id, kind, r); return; }
+                if (g_pane.word == 0) { g_pane.word = unsigned(id) | unsigned(s) << 7 | pw; reach = std::min(reach, t + 48.0f); h.t = reach; far = std::min(far, reach); }
+                if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
+                gin = id;
+            } else if ((kind & kKindClear) == kKindBoxes ? box_cell(C, id, kind, c[0], c[1], c[2], f[0], f[1], f[2], d[0], d[1], d[2], reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, f[0], f[1], f[2], d[0], d[1], d[2], wet, h)) { h.t += T; end(); return; }
         }
-        const float ex = (float(c[0]) + q[0] - fx) * v[0], ey = (float(c[1]) + q[1] - fy) * v[1], ez = (float(c[2]) + q[2] - fz) * v[2];
-        const float tn = std::min(ex, ez), y0 = fy + dy * t, y1 = fy + dy * tn;
+        const float ex = (float(c[0]) + q[0] - f[0]) * v[0], ey = (float(c[1]) + q[1] - f[1]) * v[1], ez = (float(c[2]) + q[2] - f[2]) * v[2];
+        const float tn = std::min(ex, ez), y0 = f[1] + d[1] * t, y1 = f[1] + d[1] * tn;
         auto open = [&](const uint8_t* m, float a, float b) { const float lo = std::min(a, b), hi = std::max(a, b); return lo >= float(wet ? m[3] : m[0]) || (lo >= float(m[1]) && hi <= float(m[2])); };
         auto side_step = [&]() { t = tn; if (ex < ez) { c[0] += st[0]; s = 1; } else { c[2] += st[2]; s = 2; } };
-        if (open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
+        if (gin == 0 && open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
             const int gx = c[0] >> 2, gz = c[2] >> 2;
-            const float egx = (float(gx * 4) + 4.0f * q[0] - fx) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - fz) * v[2], tg = std::min(egx, egz);
-            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, fy + dy * tg)) {
-                const int px = std::min(std::max(ifl(fx + dx * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(fz + dz * tg), gz * 4), gz * 4 + 3);
+            const float egx = (float(gx * 4) + 4.0f * q[0] - f[0]) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - f[2]) * v[2], tg = std::min(egx, egz);
+            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, f[1] + d[1] * tg)) {
+                const int px = std::min(std::max(ifl(f[0] + d[0] * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(f[2] + d[2] * tg), gz * 4), gz * 4 + 3);
                 t = tg;
                 if (egx < egz) { c[0] = gx * 4 + (st[0] > 0 ? 4 : -1); c[2] = pz; s = 1; } else { c[2] = gz * 4 + (st[2] > 0 ? 4 : -1); c[0] = px; s = 2; }
             } else side_step();
-            c[1] = ifl(fy + dy * t);
+            c[1] = ifl(f[1] + d[1] * t);
         } else if (ey < tn) { t = ey; c[1] += st[1]; s = q[1] > 0.0f ? 3 : 0; }
         else side_step();
-        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && dy >= 0.0f)) return;
+        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && d[1] >= 0.0f && gin == 0)) { end(); return; }
         c[1] = std::min(c[1], C.vdy - 1);
     }
+    end();
 }
 
 // 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0 (a shape of boxes is a whole block to both); start inside the column area, finite numbers below 1e6
@@ -1019,6 +1155,16 @@ int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
 int64_t walk_map_oob_reads() { return g_map_oob; }
 
+namespace {
+// what the second pass wrote to its second target: the pane word with the signs of the direction at the end, and the place (the hit's, or the ray's end when it hit nothing: `t` is the hit's distance, 0 for none)
+void note_pane(WalkHit* h, float t) {
+    if (g_pane.word == 0) return;
+    h->pane = g_pane.word | unsigned(g_pane.d[0] < 0.0f) << 18 | unsigned(g_pane.d[1] < 0.0f) << 19 | unsigned(g_pane.d[2] < 0.0f) << 20;
+    const float tt = t != 0.0f ? t - g_pane.T : 0.0f;
+    for (int a = 0; a < 3; ++a) { h->at[a] = g_pane.f[a] + g_pane.d[a] * tt; h->dir[a] = g_pane.d[a]; }
+}
+}  // namespace
+
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start, int groups, bool boxes) {
     *h = WalkHit();
     h->far = reach;
@@ -1030,7 +1176,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const int cx = ifl(fx), cz = ifl(fz);
     if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    if (boxes) seek(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v); else go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
+    if (boxes) { seek(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v); note_pane(h, v.id != 0 ? v.t : 0.0f); } else go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
     if (v.id == 0) return;
     h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
@@ -1400,11 +1546,15 @@ EC_API int ec_vox_info(int which) {
 EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
 // the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
 EC_API int ec_vox_boxes(void) {   // (the copy on the chip may still hold a shape that was just taken away)
-    if (!vox::state().boxes_on) return 0;
-    if (!vox::boxes_in_view() && vox::gpu_ready()) return 0;
+    if (!vox::state().boxes_on && !vox::state().clear_on) return 0;
+    if (!vox::boxes_in_view() && !vox::boxes_in_view(true) && vox::gpu_ready()) return 0;
     float c[vox::kCamValues];
     vox::camera(c);
     return c[23] > 0.5f ? 2 : 1;
+}
+EC_API int ec_vox_clear(void) {   // 1 while a clear block (glass, ice) may be in view: the second pass takes the text of ec_see_glsl_clear and bends the rays; else 0
+    if (!vox::state().clear_on) return 0;
+    return vox::boxes_in_view(true) || !vox::gpu_ready() ? 1 : 0;
 }
 EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
 EC_API const uint8_t* ec_vox_look(void) {
@@ -1451,11 +1601,12 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     const float rn = far_on ? std::min(reach, float(ncap) - float(kFarBand) * dth) : reach;
     VH v;
     seek(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
+    note_pane(h, v.id != 0 ? v.t : 0.0f);
     if (v.id != 0) {
         h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;
     }
-    if (!far_on) return;
+    if (!far_on || g_pane.word != 0) return;   // (behind a pane the look has ended long before)
     const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
     const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
     const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));

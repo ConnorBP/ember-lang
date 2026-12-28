@@ -1736,7 +1736,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
   - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
 - [x] Joined with wave two of the Long Land: the picture that slides is part of `vox_skin`'s rule, the generated text for `land` has 55,355 of 65,536 bytes (57,818 before the `#line` lines went).
-- [ ] Glass has to be joined by hand: its frame must use the same rule for built blocks, `e_vox_built`.
+- [x] Glass is joined: its frame uses the same rule for built blocks, `e_vox_built`, in the walk and in the colours.
 
 ## Left After the Music Repairs (2026-12-28)
 
@@ -1789,3 +1789,38 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] `land16` (sixteen standing views one after the other) stays a little under 60 pictures a second on the handheld, with and without running water: two seconds in which the view jumps.
 - [ ] A flood of more than 65,000 cells of hollows in one go takes minutes to settle.
 - [ ] A bounded world read from a pack gets its running water anew; the pack does not hold how far it had come.
+
+## Glass and Ice One Sees Through (2026-12-28)
+
+- [x] Light, lamps and the sun go through glass and ice (shapes 33 and 34); old houses are bright inside, in the three older worlds, too.
+- [x] Glass: one sees what lies behind, bent by the first pane near by; every pane keeps its frame from 3 blocks to 45, by the rule of built things; light streaks and a lighter top row, so that nobody walks into a wall. Running water, lamps, plants, stairs and the land are seen through it.
+- [x] Ice: a face of its own, milky with white edges and blue cracks, the sky in it; a lamp behind it glows through at night.
+- [x] `vox_behind` for every block game; the exact reference test (0 of 4,983 looks differ), chip against processor in 140 views with glass (worst 1 pixel of 23,040), a brook through two panes (0 pixels).
+- [x] The next picture's walk goes to the chip before the program waits for the picture before (`ShaderGl::see_ahead`): 45 pictures a second to 50 and 52 right before a wall of glass (on and off in turn), and a gain wherever the chip is the slow one.
+- [x] A driver gets a shader's text without the notes in it: 4,900 bytes less for Cairnlight's land.
+- [ ] Glass costs 0.6 to 0.7 ms of chip a picture where none is in view (12.0 against 11.4; the goal was 0.1). About 0.5 is the mere presence of the code of ice and of the tint in `land`: with either taken out it is 11.7 to 11.8. Reading the pane's texture only on demand, one sky in place of three and fewer live numbers gained nothing one can measure (spread 0.2 to 0.3); one sky even cost walls of glass 0.5 ms and was taken back. The heaviest scene with running water (a river that breaks its bank) has 57 to 60 pictures a second with it, 60 without. Left to try: a program of its own for pictures without glass.
+- [ ] A greenhouse that fills half of the picture runs at 51 to 55 pictures a second, not 60 (17.5 to 18 ms of chip a picture); a wall of glass at 9 blocks at 51 to 54, right before the nose at 45 to 52 (18.4 to 20 ms). A view this near the limit either holds the rhythm of the screen or misses it, so runs differ by 1 ms. Accepted for now. The streaks, the sheen and the cooler hue are 1 ms of it. What is left to try: hand over the colour pass, too, before the swap.
+- [ ] The bend ends at 10 blocks: walking up to a window its view jumps by a pixel or two there.
+- [ ] Ice is not looked through. A clear look through ice cost 16 to 21 ms; a stronger chip could have it.
+- [ ] Ice behind a pane is drawn as a solid block in its old picture.
+- [ ] A pane first met behind a stair or a torch has no lighter top row and no bend.
+- [ ] Glass of one block only: no thin panes, no coloured glass, no light bent on the floor.
+
+## A Page Older Than the Game It Fetches (2026-12-28)
+
+- [x] A shipped game (in `carts/index.json`, text unchanged, not a Market cart, not the visitor's own, not an example) that does not compile in a page with the `ember-build` meta makes the page ask once for its own address (cache `no-store`; with a service worker in charge a fresh query is added, as the worker holds the page under its plain address). Same build, no network, no answer in 3 s, an answer that is no page: nothing happens. Another build: the page reloads once, to the same game, after the draft, the view, the saves and the regions are written; a mark in `sessionStorage` holds the pair of builds. Storage refused, or something that cannot be made safe: no reload, a line with a button (`web/console/one_version.js`, `leaveSafe` in `app.js`).
+- [x] `console/tests/one_version_test.cjs` (in `tools/check_console_web.sh`, the deploy quick tests and `CMakeLists.txt` as `console_one_version`): each rule has a control that fails without it.
+- [x] Seen in Chromium with two staged sites (an older module that does not know `spr_fit`, then the current one), with and without the service worker: the page reloaded once to `?cart=wildfire_karts` and the game ran; with the same build on the server, the error stayed and nothing was asked twice.
+- [ ] The service worker is not asked to update before the reload: it needs none (a navigation is network first), and the new worker takes over when the app is next opened. A worker made before this change would answer the page's question from its cache without the fresh query; the query is what gets round it.
+- [ ] Only the boot of a game that fails to compile asks. A game that fails at run time, or whose text cannot be fetched, does not.
+- [ ] `tools/check_console_web.sh` was not run here (it is run by CI); only the node test and the browser check were.
+
+## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
+
+- [x] Every region of an endless world remembers the number of the land's rule it was built under (`@land(2)`, `@far(2)`, region format 4 only where the number is not 1); regions nobody changed take the newest land. Files of formats 1 to 3 stay byte for byte.
+- [x] A save waits for the regions of its moment: never a satchel newer than its world. 200 kills of the program while building and 200 while digging lose at most the last save.
+- [x] Repaired on the way: a game that saves in every tick never got one stored; a reset, the pause screen, another world or closing the game could lose the last moments; a much-built region cost up to 53 ms in one tick on the handheld when it was saved, 3 to 6 ms now.
+  - [ ] After a power cut a placed block can be there twice or a dug one be missing, one save at most: the hosts would have to hand back the older copy of a region.
+  - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
+  - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
+- [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.

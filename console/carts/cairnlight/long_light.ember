@@ -154,3 +154,22 @@ fn far_spark(h: Hit) -> bool {
     let b: f32 = abs(h.at.z - floor(h.at.z * 0.25) * 4.0 - 2.0);
     return (h.side == 1 ? b : (h.side == 2 ? a : max(a, b))) < r && h.y as f32 + 1.0 - h.at.y < 2.0 * r;
 }
+
+// ---- for the shader of the land (gpu.ember) ----
+// the lamps that move. Each is two numbers (uniforms are text, and text is short): gl_lK.x = x * 4096 + z, the place in the window in sixteenths of a block; gl_lK.y = (y * 32 + reach) * 256
+// + the light it gives at its own place (0 to 255 of 1), y in sixteenths, reach in blocks. A soft fall (the square of the nearness) and a little of 'faces the lamp' (0.75 to 1). Light goes through walls
+// (the short ones may); the colour is the warm of every lamp's light. One loop and a choice by number: eight copies of the body would be 3,000 bytes
+fn ml_light(at: vec3, n: vec3) -> f32 {
+    let mut s: f32 = 0.0;
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        if (k >= gl_ln) { break; }
+        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
+        let px: f32 = floor(v.x * 0.000244140625);
+        let py: f32 = floor(v.y * 0.0001220703125);
+        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
+        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
+        let d: f32 = length(dv);
+        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
+    }
+    return s;
+}

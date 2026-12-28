@@ -618,18 +618,19 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     b.side = uint8_t(side);
     b.top = uint8_t(top);
     const int old_emit = (b.flags >> kFlagEmitShift) & 15;
-    const bool was_open = b.open, was_thin = b.thin, was_boxes = b.set && flags_boxes(b.flags);
+    const bool was_open = b.open, was_thin = b.thin, was_boxes = b.set && flags_boxes(b.flags), was_clear = b.clear;
     const uint8_t was_closed = b.closed;
     b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
-    b.open = flags_open(b.flags); b.closed = shape_of(b.flags).closed; b.thin = b.open && !shape_of(b.flags).sun;
+    b.open = flags_open(b.flags); b.clear = flags_clear(b.flags); b.closed = shape_of(b.flags).closed; b.thin = b.open && !shape_of(b.flags).sun;
     look_changed();
     if (b.open) g.xl_on = true;   // the texture holds the light of the crosses and the shapes from here on; stays on until a new world
     if (b.closed) g.closed_on = true;
     const bool is_boxes = flags_boxes(b.flags);
     if (is_boxes) g.boxes_on = true;
     flow_block_changed(int(id));
-    if (g.cells && was_boxes != is_boxes) heights_kinds_changed();
+    if (b.clear) g.clear_on = true;
+    if (g.cells && (was_boxes != is_boxes || was_clear != b.clear)) heights_kinds_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && (was_liquid != is_liquid || was_thin != b.thin)) sun_flags_changed();   // what throws a shadow: everything but liquids, plants and thin shapes
     if (g.cells && was_liquid != is_liquid) {
@@ -999,7 +1000,7 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                         t = br.q; face = br.face;
                     }
                 }
-                if (B.open) {   // a shape of boxes: the ray goes on when it passes them; a face inside the cell is lit by the cell's own light
+                if (B.open && !B.clear) {   // a shape of boxes: the ray goes on when it passes them; a face inside the cell is lit by the cell's own light
                     const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
                     BoxRay br;
                     if (!ray_boxes(shape_of(B.flags), o, d, c0, t, LK >> 2, &br, [&](int f2, int64_t q) { return holes_at(B, f2, o, d, q, (q * int64_t(g_lenq[p])) >> 26, g_lenq[p]); })) { la = cell_lb(idx); continue; }
@@ -1188,7 +1189,7 @@ int64_t pick_impl(int64_t reach, int64_t* units) {
                 if (t2 < tout) tout = t2;
             }
             if (!inside || tin > tout || (tin << 2) >= LK) continue;
-        } else if (S.blk[m].open) {   // a shape of boxes: what is aimed at is the box, not the cell round it (a clear texel of its picture is aimed at, too: a ladder is taken by its gaps)
+        } else if (S.blk[m].open && !S.blk[m].clear) {   // a shape of boxes: what is aimed at is the box, not the cell round it (a clear texel of its picture is aimed at, too: a ladder is taken by its gaps)
             const int64_t o[3] = {ex, ey, ez}, dd[3] = {dx, dy, dz}, c0[3] = {x * 256, y * 256, z * 256};
             BoxRay br;
             if (!ray_boxes(shape_of(S.blk[m].flags), o, dd, c0, 0, LK >> 2, &br, [](int, int64_t) { return false; })) continue;

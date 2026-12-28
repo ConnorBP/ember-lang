@@ -2213,3 +2213,8 @@ html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: c
 .gpu-try { min-height: 40px; padding: 4px 14px; border-radius: 6px; border: 1px solid #ffb53d; background: #d4401c; color: #fff; font: 800 12px var(--sans); letter-spacing: .06em; cursor: pointer; }
 .gpu-carry { background: transparent; border-color: rgba(244,246,250,.55); }
 html.ph .gpu-try { min-height: 44px; }
+
+/* a newer build of the page is out (one_version.js) */
+.newer-build { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; max-width: calc(100vw - 24px); display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #0b0e14; color: #ffb53d; border: 1px solid #d4401c; border-radius: 6px; font: 600 13px var(--sans); }
+.newer-build[hidden] { display: none; }
+.newer-build button { font: inherit; color: #0b0e14; background: #ffb53d; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }

@@ -48,9 +48,12 @@ bool load(const std::string& src) {
   std::memcpy(sb, src.data(), src.size());
   return ec_load(int(src.size()), 1) >= 0;
 }
+bool g_ref_glass = false;   // the reference lets the sun through block 4 whatever its flags (the control)
+int g_glass_in = 3;      // one cell in this many of what stands on the ground is glass
+int g_glass_flags = -1;   // >= 0: block 4 is defined with these flags and the world is made with glass in it (33 << 8: clear glass; the control: holes only)
 std::string cart(int sx, int sy, int sz) {
   return "@entry\nfn boot() -> i64 {\n    vox_new(" + std::to_string(sx) + ", " + std::to_string(sy) + ", " + std::to_string(sz) + ");\n"
-         "    vox_block(1, 0, 0, 0);\n    vox_block(2, 0, 0, 1);\n    vox_block(3, 0, 0, 256);\n    return 1;\n}\n@on_tick\nfn tick() { }\n";
+         "    vox_block(1, 0, 0, 0);\n    vox_block(2, 0, 0, 1);\n    vox_block(3, 0, 0, 256);\n" + (g_glass_flags >= 0 ? "    vox_block(4, 0, 0, " + std::to_string(g_glass_flags) + ");\n" : std::string()) + "    return 1;\n}\n@on_tick\nfn tick() { }\n";
 }
 
 // ---- the world ----
@@ -62,7 +65,7 @@ struct World {
     if (x < 0 || z < 0 || x >= sx || z >= sz || y < 0) return y < 0;
     if (y >= sy) return false;
     const int v = at(x, y, z);
-    return v != 0 && v < 128 && v != 2 && v != 3;   // 2 a liquid, 3 a plant
+    return v != 0 && v < 128 && v != 2 && v != 3 && !(v == 4 && (g_glass_flags == 8448 + 4 || g_ref_glass));   // 2 a liquid, 3 a plant, 4 clear glass (when it is defined so)
   }
 };
 World g_w;
@@ -109,6 +112,8 @@ void make_world(int sx, int sy, int sz, bool layers, bool plants) {
       for (int y = h; y < h + 8 && y < sy - 1; ++y) if (!(i >= 1 && i < len - 1 && y < h + 4)) g_w.at(x, y, z) = 1;
     }
   }
+  if (g_glass_flags >= 0)   // a third of what stands on the ground is glass (windows, roofs, a glass tree): the hills themselves stay stone
+    for (int x = 0; x < sx; ++x) for (int z = 0; z < sz; ++z) for (int y = hh[size_t(x) * sz + z]; y < sy; ++y) if (g_w.at(x, y, z) == 1 && ((x * 7 + y * 13 + z * 29) % g_glass_in) == 0) g_w.at(x, y, z) = 4;
   vox::touch_all();
 }
 
@@ -251,6 +256,28 @@ void shade_tests() {
     std::printf("SUN_CONTROL %s: %ld of %ld differ, %ld not at an edge\n", k.name, C.differ, C.n, C.differ - C.excused);
     control(k.name, bad);
   }
+}
+
+// glass: the sun goes through a clear block (shape 33), against the same exact walk that lets the ray pass glass. The control: the block defined without the shape (holes only, as glass was)
+// throws its shadow, and the check must see it.
+void glass_tests() {
+  g_glass_flags = 8448 + 4; g_glass_in = 3;
+  const Tally G = shade_run(18, 160, false);
+  std::printf("SUN_GLASS %ld points in worlds with glass: %ld differ (%.2f%%), %ld of them within 0.6 block of an edge\n", G.n, G.differ, 100.0 * double(G.differ) / double(std::max(G.n, 1L)), G.excused);
+  ok(G.n > 20000, "enough points were tried in the glass worlds (" + std::to_string(G.n) + ")");
+  ok(G.differ * 100 <= G.n * 4, "in worlds with glass at most 4% of the points have another light than the exact ray's");
+  ok((G.differ - G.excused) * 1000 <= G.n, "the points that differ lie within 0.6 block of an edge of a shadow, but for at most 1 in 1,000 (" + std::to_string(G.differ - G.excused) + " do not)");
+  g_glass_in = 1;   // everything that stands on the ground is glass: the exact ray sees bare hills, so the map must show no shadow of a tower or a tree
+  const Tally A = shade_run(18, 160, false);
+  std::printf("SUN_GLASS_ALL %ld points, everything on the ground glass: %ld differ (%.2f%%)\n", A.n, A.differ, 100.0 * double(A.differ) / double(std::max(A.n, 1L)));
+  ok(A.differ * 100 <= A.n * 4, "with everything on the ground made of glass at most 4% of the points have another light than the bare hills' exact ray");
+  // the control's reference lets the sun through glass (as it should be) while the engine, with the shape left out (holes only), does not
+  g_glass_flags = 4; g_ref_glass = true;
+  const Tally C = shade_run(18, 160, false);
+  g_ref_glass = false; g_glass_in = 3;
+  std::printf("SUN_GLASS_CONTROL shape 33 left out: %ld of %ld differ\n", C.differ, C.n);
+  control("shape 33 left out of glass (the towers' and trees' shadows come back: 1.3 times the differences of the glass)", C.differ * 10 > A.differ * 13);
+  g_glass_flags = -1;
 }
 
 // ---- how many ticks ----
@@ -441,6 +468,7 @@ int main(int argc, char** argv) {
   bytes_test();   // first: the buffers of the map are still clean (the other tests make worlds with sines, which differ a little between targets)
   reference_test();
   shade_tests();
+  glass_tests();
   tick_tests();
   dig_tests();
   day_tests();

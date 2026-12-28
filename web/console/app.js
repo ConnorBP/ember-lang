@@ -187,7 +187,7 @@
   // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
-  function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true }; }
+  function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
     if (!c.lazy) return;
     const f = shippedCart(c.id, text);
@@ -260,7 +260,7 @@
     M.HEAPU8.set(bytes, p);
     markCompiling(cartId, bytes);
     applyBackend();
-    if (flags & 1) { if (!crashed) safe(function () { blobPoll(true); }); regionFlush(); }   // a cold load ends the cart that ran: what it saved and built is handed to the store first
+    if (flags & 1) handOver();   // a cold load ends the cart that ran: what it saved and built is handed to the store first
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
@@ -704,6 +704,18 @@
   }
   function regionPoll() { if (regionDriver) regionDriver.poll(); }
   function regionFlush() { if (regionDriver && M && !crashed) safe(function () { regionDriver.flush(); }); }
+  // The cart that runs is about to be unloaded, and no tick of it comes any more: the changes of its world and its saves go to the store now. leaving() is up while the saves are taken:
+  // a save that still waits for the regions of its moment (console_vox_region.cpp) is given out then.
+  function handOver() {
+    regionFlush();
+    if (!M || crashed) return;
+    safe(function () {
+      const flag = typeof M._ec_set_leaving === 'function';
+      if (flag) M._ec_set_leaving(1);
+      blobPoll(true);
+      if (flag) M._ec_set_leaving(0);
+    });
+  }
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
@@ -713,6 +725,9 @@
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
+        let saved = false;
+        for (let s = 0; s < 4; s++) saved = !!M._ec_blob_pending(s) || saved;
+        if (saved) regionFlush();   // what the cart changed in the world in the ticks of leaving goes to the store before the save that speaks of it
         blobPoll(true);
         let writing = false;
         for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
@@ -1714,6 +1729,51 @@
     return ops > 0 ? ' ' + MID + ' ' + shortCount(ops) + '\u00a0ops' : '';
   }
 
+  // ---- a page older than the game it fetched (one_version.js) ----------------------------------------------------------------
+  // A shipped game that does not compile, unchanged by the visitor, may use a word that this (older) program does not know: the site is asked once
+  // for its own page, and when that is another build the page is reloaded, to the same game, once everything unsaved is safe.
+  let oneVersion = null, wantedCart = '';
+  function reloadToGame() {                         // the same page, to the game that did not load; the rest of the address (query, hash) stays
+    try {
+      const u = new URL(location.href);
+      if (wantedCart && u.searchParams.get('cart') !== wantedCart) { u.searchParams.set('cart', wantedCart); location.replace(u.href); return; }
+    } catch (e) { /* reload as it is */ }
+    location.reload();
+  }
+  function newerBuildBanner(a) {
+    let b = document.getElementById('newerBuild');
+    if (!b) {
+      b = document.createElement('div'); b.id = 'newerBuild'; b.className = 'newer-build'; b.setAttribute('role', 'status');
+      b.appendChild(document.createElement('span')); b.appendChild(document.createElement('button'));
+      b.lastChild.type = 'button';
+      document.body.appendChild(b);
+    }
+    b.firstChild.textContent = a.text; b.lastChild.textContent = a.button; b.lastChild.onclick = a.click; b.hidden = false;
+  }
+  // what the page does before it goes away, and a check that nothing is left that a reload would lose
+  function leaveSafe() {
+    persistDraft(); persistView();
+    if (M && !crashed && typeof M._ec_saves_dirty === 'function' && M._ec_saves_dirty()) { if (savesFresh()) safe(function () { persistSaves(); }); else return false; }
+    blobLeave();
+    if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < 4; s++) if (M._ec_blob_pending(s)) return false; }
+    if (draftDirty) return false;
+    if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
+    return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost
+  }
+  function newerBuildCheck() {
+    const c = cartById(cartId), OV = window.EmberOneVersion;
+    if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: !isOriginalNow() })) return;
+    const meta = document.querySelector('meta[name="ember-build"]');
+    if (!meta) return;
+    wantedCart = c.id;
+    if (!oneVersion) oneVersion = OV.create({
+      build: meta.content, fetch: window.fetch.bind(window), pageUrl: location.origin + location.pathname,
+      storage: function () { return window.sessionStorage; }, reload: reloadToGame, prepare: leaveSafe,
+      announce: newerBuildBanner, nonce: function () { return Date.now() + '-' + Math.floor(Math.random() * 1e9); },
+      AbortController: window.AbortController, setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window)
+    });
+    oneVersion.check().then(function (r) { if (r && r.action !== 'none') addLog('a newer version of this page is out (' + r.action + ', ' + r.why + ')', 'warn'); });
+  }
   function handleLoad(r, mode) {
     // mode: 'edit' | 'reset' | 'boot'
     const diag = r.diag;
@@ -1726,6 +1786,7 @@
       setStatus([errorsText(diag) + ' ' + MID + ' ' +
         (loaded ? 'still running build #' + id : 'nothing running yet')]);
       refreshChip();
+      if (mode === 'boot') newerBuildCheck();
       return;
     }
     // some program is now installed
