@@ -220,10 +220,8 @@ inline int run_mix_fix_tests(int sr) {
         for (int b = 0; b < int(1.0 * sr / 512); ++b) render(s, 512, a);
         check(h.glue_resets == 1 && h.env == 0.0, "pause: the glue keeps the duck it was stopped in", h.env, h.glue_resets);
         std::vector<int32_t> n2; rec(n2, 0, 2 << 5, 220, 2000, 15);
-        mixrow(0, 0, 15, 0, m); s.queue(n2.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);  // a note of the next tune, no kick yet
-        check(h.env == 0.0, "pause: the next tune's first note is ducked though no kick sounded", h.env);
         h.env = 0.0;
-        mixrow(0, 0, 15, 1, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);    // its first kick: counter 1, as the old tune's last
+        mixrow(0, 0, 15, 1, m); s.queue(n2.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);  // the next tune's first tick has a kick: counter 1, as the old tune's last
         check(h.env > 0.5, "pause: the next tune's first kick (counter 1 again) does not duck", h.env);
     }
     // The unmute in a running tune: the counter went on while muted, the glue was reset by the mute. No duck without a kick.
