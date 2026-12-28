@@ -80,9 +80,9 @@ function withRule2(src) {
 class Mem {
   constructor() { this.m = new Map(); }
   async get(k) { await tick(); return { ok: true, v: this.m.has(k) ? this.m.get(k) : undefined }; }
-  async put(k, v) { await tick(); this.m.set(k, v); return 0; }
+  async put(k, v) { await tick(); if (this.dead) return 0; this.m.set(k, v); return 0; }
   async keys(p) { await tick(); return [...this.m.keys()].filter((k) => k.startsWith(p)); }
-  async del(k) { await tick(); this.m.delete(k); return true; }
+  async del(k) { await tick(); if (this.dead) return true; this.m.delete(k); return true; }
 }
 class Host {
   constructor() { this.be = new Mem(); this.bs = new L.BlobStore(); this.drv = null; this.settings = null; }
@@ -93,13 +93,17 @@ class Host {
 async function boot(host, src, o) {
   if (host.drv) host.drv.unbind();
   const s = new L.Sess(M);
+  if (host.slotDelay) s.slotDelay = host.slotDelay;
   s.host = host;
   s.start(instrumentWorlds(src || CART), (o && o.seed) || 42, host.bs);
   host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
   if (host.settings) for (const [i, v] of Object.entries(host.settings)) s.setSlot(+i, v);
   return s;
 }
-const tk = async (s, mask, lx, ly) => { const st = s.tick(mask || 0, lx, ly); if (s.host.drv) s.host.drv.poll(); await tick(); return st; };
+const KILLED = { killed: true };
+let QUIET = false;
+let KILL_IN = null;                              // ticks left until the process is killed (null: never)
+const tk = async (s, mask, lx, ly) => { if (KILL_IN !== null && --KILL_IN < 0) { KILL_IN = null; throw KILLED; } const st = s.tick(mask || 0, lx, ly); if (s.host.drv) s.host.drv.poll(); await tick(); return st; };
 const run = async (s, n, mask) => { let st; for (let i = 0; i < n; i++) st = await tk(s, mask); return st; };
 const cmd = async (s, ...a) => { s.cmd(...a); return tk(s, 0); };
 let LOOP = 0;
@@ -404,12 +408,193 @@ async function growSections() {
   control(Rc.farOld === K.B_SLATE, 'a game that gives every world the newest land');
 }
 
+
+// ================================================================ kills
+const idWord = (b) => b.length > 7672 ? (b[7668] | (b[7669] << 8) | (b[7670] << 16) | (b[7671] << 24)) >>> 0 : -1;
+const seedWord = (b) => b.length > 7672 ? (b[7652] | (b[7653] << 8) | (b[7654] << 16) | (b[7655] << 24)) >>> 0 : -1;
+function rng(seed) { let x = seed >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x; }; }
+async function killAct(s, host, kind, R, n) {           // one thing the player does, from the title
+  const w = await worlds(s);
+  if (kind === 0 && w.n < 12) { await openList(s); await newWorld(s, { name: 'K' + n, seed: String(n * 7919 + 13) }); await touch(s, 1); }
+  else if (kind === 1) {
+    const i = R() % w.n;
+    const st = await listPlay(s, i);
+    const c = await cur(s);
+    KILL_IN = null;
+    if (!QUIET) check(c.id === w.w[i].id && c.slot === w.w[i].slot && c.seed === w.w[i].seed, 'kills ' + n + ': PLAY on row ' + i + ' loads that world (' + JSON.stringify(c) + ' for ' + JSON.stringify(w.w[i]) + ')');
+    await touch(s, 2);
+  } else if (kind === 2 && w.n > 1) { const i = 1 + R() % (w.n - 1); await listChoose(s, i, 2); await press(s, BTN.A, 4); await run(s, 4, 0); KILL_IN = null; await holdA(s, 100); KILL_IN = 1 + R() % 45; await run(s, 60, 0); }       // the kill falls in the steps after the hold
+  else if (kind === 3) { const i = R() % w.n; await listChoose(s, i, 1); await clearField(s); await typeText(s, 'R' + (n % 10)); await press(s, BTN.START, 4); await run(s, 6, 0); }
+}
+async function killsSection() {
+  section('kills');
+  const r = await killsRun(CART, QUICK ? 30 : 200, false);
+  check(r.bad === 0, r.kinds.join('/') + ' actions (new, switch, erase, rename), ' + r.killed + ' of them killed in the middle, ' + r.N + ' restarts, ' + r.blocks + ' blocks read: no world lost, none twice, no block in another world\'s slot');
+  check(r.killed >= r.N / 4, 'the kills did fall inside the actions (' + r.killed + ' of ' + r.N + ')');
+  // the control: the leavings of an erase written at once, as a cart that trusts the host to write in our order would (the directory is the slow slot here)
+  const wrong = mutate(CART, 'g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;', 'blob_save(g_wd_img[..], sl); vox_world_erase(id);');
+  const c = await killsRun(wrong, QUICK ? 60 : 120, true);
+  control(c.bad > 0, 'an erase that empties the block without waiting for the directory (' + c.bad + ' lost worlds seen)');
+}
+async function killsRun(src, N, quiet) {
+  let badTotal = 0; QUIET = quiet;
+  const host = new Host(), R = rng(20261228);
+  let prev = null, homeOk = 0, kinds = [0, 0, 0, 0], killed = 0, blocks = 0;
+  host.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 11) * (slot === 4 ? 4 : 1);        // the host writes the slots in no order of ours: each slot has its own time
+  host.salt = 0;
+  let s = await boot(host, src);
+  await toTitle(s);
+  const first = await worlds(s); prev = { ids: first.w.map((x) => x.id), blk: {} };
+  for (let n = 1; n <= N; n++) {
+    const kind = (n < 6 ? 0 : R() % 4);
+    kinds[kind]++;
+    host.salt = R() % 97;
+    const budget = 1 + (R() % 700);
+    KILL_IN = kind === 2 ? null : budget;
+    try { await killAct(s, host, kind, R, n); } catch (e) { if (e !== KILLED) throw e; killed++; }
+    KILL_IN = null;
+    s.kill(true); host.be.dead = true; host.drv.unbind(); host.be.dead = false;      // the process is gone: torn writes, nothing else
+    s = await boot(host, src); await toTitle(s);
+    const w = await worlds(s);
+    const ids = w.w.map((x) => x.id);
+    let bad = [];
+    if (w.n < 1 || !ids.includes(HOME_ID)) bad.push('HOME is gone');
+    if (new Set(ids).size !== ids.length) bad.push('an id twice');
+    if (new Set(w.w.map((x) => x.slot)).size !== w.n) bad.push('a slot twice');
+    for (const x of w.w) {
+      const b = blockOf(host, x.slot);
+      if (b && b.length > 7672) {
+        blocks++;
+        const bid = idWord(b);
+        if (x.id === HOME_ID ? (bid !== 0 && bid !== HOME_ID) : (bid !== x.id || seedWord(b) !== x.seed)) bad.push('the block in slot ' + x.slot + ' is not the world ' + x.id + ' (names ' + bid + ')');
+      }
+      const was = prev.blk[x.id];
+      if (was && (!b || b.length <= 7672)) bad.push('world ' + x.id + ' lost its block');
+    }
+    for (const id of prev.ids) if (!ids.includes(id) && !(kind === 2)) bad.push('world ' + id + ' is gone though nothing erased it (action ' + kind + ')');
+    if (kind === 2 && prev.ids.length - ids.length > 1) bad.push('an erase took more than one world');
+    if (kind === 0 && ids.length - prev.ids.length > 1) bad.push('a new world made two');
+    if (bad.length) { badTotal++; if (!quiet) check(false, 'kills ' + n + ' (action ' + kind + ', killed at tick ' + budget + '): ' + bad.join('; ')); }
+    prev = { ids, blk: {} };
+    for (const x of w.w) { const b = blockOf(host, x.slot); if (b && b.length > 7672) prev.blk[x.id] = 1; }
+  }
+  host.drv.unbind();
+  return { kinds, killed, N, blocks, bad: badTotal };
+}
+
+
+// ================================================================ old: saves of every version since 27 Dec (fixtures made once by the game of that day: --make-old DIR)
+const zlib = require('zlib');
+const OLDVER = [['w1', '', 'wave one'], ['w2', '38d899ef', 'wave two (the boat, the kegs and the villages joined)'], ['water', '653833d2', 'the running water'], ['glass', '87f9bf20', 'the glass (the game just before the worlds)']];
+const FXDIR = __dirname;
+const fxFile = (tag) => path.join(FXDIR, 'cairnlight_long_save_' + tag + '.json');
+const MARK = { x: 7, y: 41, z: -9 };                  // a changed cell, far from the start, written by the old game (relative to where one stands)
+async function makeOld(dir) {
+  for (const [tag, commit, what] of OLDVER) {
+    const src = cp.execFileSync('git', ['show', commit + ':console/carts/cairnlight.ember'], { cwd: REPO, maxBuffer: 1 << 26 }).toString();
+    const host = new Host();
+    const s = new L.Sess(M); s.host = host;
+    s.start(L.instrument(src, 3), 42, host.bs);
+    host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
+    await untilMode(s, 1, 4000); await run(s, 5, 0);
+    await press(s, BTN.A, 4); await untilMode(s, 2, 6000); await run(s, 30, 0);
+    const st0 = await tk(s, 0);
+    const px = st0.px, pz = st0.pz;
+    const cx = (px >> 8) - 16 + MARK.x, cz = (pz >> 8) - 16 + MARK.z;
+    s.cmd(16, cx, MARK.y, cz, 16); await tk(s, 0); await run(s, 10, 0);
+    s.cmd(17); await run(s, 20, 0); await flush(s);
+    s.cmd(17); await run(s, 20, 0); await flush(s);
+    const best = host.bs.best(3); if (!best) throw new Error(tag + ': no block was saved');
+    const regs = [];
+    for (const [k, v] of host.be.m) regs.push([k, v && v.bytes ? Object.assign({}, v, { bytes: Buffer.from(v.bytes).toString('base64') }) : v]);
+    const f = { what: 'a world of THE LONG LAND saved by the game of ' + what + ' (' + commit + '), made by cairnlight_worlds_test.cjs --make-old: the block of slot 3, the regions, and what was in it', cell: { x: cx, y: MARK.y, z: cz, v: 16 }, px, pz, bytes: best.bytes.length,
+      block: { counter: best.counter, gz: zlib.gzipSync(Buffer.from(best.bytes)).toString('base64') }, regions: zlib.gzipSync(Buffer.from(JSON.stringify(regs))).toString('base64') };
+    fs.writeFileSync(path.join(dir, 'cairnlight_long_save_' + tag + '.json'), JSON.stringify(f) + '\n');
+    console.log('made ' + tag + ' from ' + commit + ': block ' + best.bytes.length + ' bytes, ' + regs.length + ' region records, cell ' + cx + ',' + MARK.y + ',' + cz);
+    host.drv.unbind();
+  }
+}
+const hostOf = (f, slot) => {
+  const host = new Host(); host.bs.write(slot === undefined ? 3 : slot, f.block.counter, new Uint8Array(zlib.gunzipSync(Buffer.from(f.block.gz, 'base64'))), false);
+  for (const [k, v] of JSON.parse(zlib.gunzipSync(Buffer.from(f.regions, 'base64')).toString())) host.be.m.set(k, v && v.bytes ? Object.assign({}, v, { bytes: new Uint8Array(Buffer.from(v.bytes, 'base64')) }) : v);
+  return host;
+};
+async function oldSection() {
+  section('old');
+  for (const tag of OLDVER.map((o) => o[0])) {
+    if (!fs.existsSync(fxFile(tag))) { check(false, 'the fixture of ' + tag + ' is missing (' + fxFile(tag) + ')'); continue; }
+    const f = JSON.parse(fs.readFileSync(fxFile(tag), 'utf8'));
+    const host = hostOf(f);
+    const hb = Buffer.from(blockOf(host, 3));
+    let s = await boot(host); await toTitle(s);
+    let w = await worlds(s);
+    check(w.n === 1 && w.w[0].id === HOME_ID && w.w[0].slot === 3 && w.w[0].name === 'HOME' && w.w[0].ver === 1, tag + ': the save of that day is one world, HOME, land 1 (nothing was copied)');
+    check(blockOf(host, 4) === null && blockOf(host, 5) === null, tag + ': the title wrote no slot beyond HOME\'s');
+    await playWorld(s);
+    let c = await cur(s);
+    check(c.id === HOME_ID && c.ver === 1 && c.have === 1, tag + ': one press of A reads it (' + JSON.stringify(c) + ')');
+    if (f.cell) { s.cmd(305, f.cell.x, f.cell.y, f.cell.z); check((await tk(s, 0)).extra[0] === f.cell.v, tag + ': the block its player changed is there'); }
+    if (f.cell) check(Math.abs(c.bx - (f.px >> 8)) <= 2 && Math.abs(c.bz - (f.pz >> 8)) <= 2, tag + ': one stands where one stood');
+    else check(Math.abs(c.bx - f.world.state.px / 256) <= 3 && Math.abs(c.bz - f.world.state.pz / 256) <= 3, tag + ': one stands where one stood');
+    await touch(s, 3); await leaveToTitle(s);
+    const nb = blockOf(host, 3);
+    check(nb.length > 8192 && Buffer.compare(nb, hb) !== 0, tag + ': the first save of this game replaces the block');
+    // once more: restart and read what this game saved
+    s = await boot(host); await toTitle(s); await playWorld(s);
+    c = await cur(s);
+    if (f.cell) s.cmd(305, f.cell.x, f.cell.y, f.cell.z);
+    check(c.have === 1 && c.id === HOME_ID && (!f.cell || (await tk(s, 0)).extra[0] === f.cell.v), tag + ': read again after the new game saved it');
+    host.drv.unbind();
+  }
+  {   // the control: a game that keeps HOME somewhere else than slot 3 would lose every save of the days before
+    const f = JSON.parse(fs.readFileSync(fxFile('glass'), 'utf8')), host = hostOf(f);
+    const s = await boot(host, mutate(CART, 'const WD_HOME_SLOT: i64 = 3;', 'const WD_HOME_SLOT: i64 = 5;')); await toTitle(s); await playWorld(s);
+    control((await cur(s)).have === 0, 'a game that moves HOME out of slot 3 starts it empty');
+    host.drv.unbind();
+  }
+  // the game as it was, meeting a store of many worlds: it plays HOME and never touches a slot above 3
+  await oldProgram();
+}
+async function oldProgram() {
+  const host = new Host(); let s = await boot(host); await toTitle(s);
+  await playWorld(s); await touch(s, 0); await leaveToTitle(s);
+  await openList(s); await newWorld(s, { name: 'TWO', seed: 'LANTERN' }); await touch(s, 1); await leaveToTitle(s);
+  host.drv.unbind();
+  const snap = []; for (let i = 3; i < 16; i++) { const b = blockOf(host, i); snap.push(b ? b.toString('base64') : null); }
+  const dirBefore = blockOf(host, 4), homeBefore = blockOf(host, 3);
+  check(dirBefore && dirBefore.length === 832, 'two worlds: the directory is in slot 4');
+  const old = cp.execFileSync('git', ['show', '87f9bf20:console/carts/cairnlight.ember'], { cwd: REPO, maxBuffer: 1 << 26 }).toString();
+  const writes = [];
+  const s2 = new L.Sess(M); s2.host = host;
+  s2.start(L.instrument(old, 3), 42, host.bs);
+  host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
+  await untilMode(s2, 1, 4000); await run(s2, 5, 0);
+  await press(s2, BTN.A, 4); await untilMode(s2, 2, 6000); await run(s2, 30, 0);
+  s2.cmd(16, 3, 40, 3, 16); await tk(s2, 0); await run(s2, 10, 0);
+  s2.cmd(17); await run(s2, 20, 0); await flush(s2);
+  const st = await tk(s2, 0);
+  check(st.mode === 2 && st.havesave === 1, 'the game from before the worlds plays HOME from a store of many worlds (it reads slot 3 as it always did)');
+  let same = true; for (let i = 4; i < 16; i++) { const b = blockOf(host, i); if ((b ? b.toString('base64') : null) !== snap[i - 3]) same = false; }
+  check(same, 'and writes no slot beyond HOME\'s: the directory and the other worlds\' blocks are byte for byte as they were');
+  check(Buffer.compare(blockOf(host, 3), homeBefore) !== 0 && blockOf(host, 3).length > 8192, 'it saves HOME in slot 3 as before');
+  host.drv.unbind();
+  // the new game reads on: the directory and the worlds are all there
+  const s3 = await boot(host); await toTitle(s3);
+  const w = await worlds(s3);
+  check(w.n === 2 && w.w[1].name === 'TWO' && w.w[1].stext === 'LANTERN', 'the game with worlds, back again: both worlds are there');
+  host.drv.unbind();
+}
+
 // ================================================================ main
 async function main() {
   M = await require(MODULE)();
+  const mk = process.argv.indexOf('--make-old');
+  if (mk > 0) { await makeOld(path.resolve(process.argv[mk + 1])); return; }
   if (want('seeds')) await seedsSection();
   if (want('worlds')) await worldsSection();
   if (want('grow')) await growSections();
+  if (want('kills')) await killsSection();
+  if (want('old')) await oldSection();
   console.log('cairnlight_worlds_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }

@@ -268,7 +268,7 @@ class Sess {
     for (let slot = 0; slot < 16; slot++) {
       if (!M._ec_blob_pending(slot)) continue;
       const n = M._ec_blob_len(slot), ctr = M._ec_blob_counter(slot), p = M._ec_blob_data(slot);
-      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.delay });
+      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.slotDelay ? this.slotDelay(slot) : this.delay });
       M._ec_blob_taken(slot);
     }
     for (const q of this.queue.slice()) {
