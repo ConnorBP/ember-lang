@@ -19,7 +19,7 @@ constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map 
 constexpr int kFlowBasinMost = 1024;    // `fill` at most
 constexpr int kHollowWide = 32;         // a hollow fits into so many blocks each way (so a change of a block matters within 48)
 constexpr int kFlowWavePieces = 6;      // pieces that are looked through in one wave
-constexpr int64_t kFlowTickUnits = 250000;   // the work of one tick, in units of a cart's tick (5.4 ns on the handheld, so 1.4 ms): nothing new is started beyond it (a basin that has begun is finished)
+constexpr int64_t kFlowTickUnits = 200000;   // the work of one tick, in units of a cart's tick (5.4 ns on the handheld, so 1.1 ms): nothing new is started beyond it (a basin that has begun is finished)
 constexpr int64_t kFlowFreeUnits = 100000;   // what a tick may use without the cart paying for it: the rest is taken from the cart's next tick
 constexpr int kFlowTickLooks = 256;     // cells one tick looks at
 constexpr int kFlowTickNotes = 512, kFlowTickBoxes = 16;   // single cells and boxes the cart writes in a tick that are looked at by themselves; more: their pieces are looked through instead
