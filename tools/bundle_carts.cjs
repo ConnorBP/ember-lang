@@ -49,7 +49,8 @@ function bundleCart(cart) {
   if (unused.length) throw new Error(unused.join(', ') + ': imported by no file of the cart');
   const back = Bundle.split(b.text, ENTRY);
   const names = Object.keys(files);
-  if (!back.split || Object.keys(back.files).length !== names.length || names.some((n) => back.files[n] !== files[n])) {
+  const bare = Bundle.wantsBare(files[ENTRY]);        // (// @cart.bundle: bare: the joined text leaves the // comments out, line by line: cart_bundle.js)
+  if (!back.split || Object.keys(back.files).length !== names.length || names.some((n) => back.files[n] !== (bare ? Bundle.bareText(files[n], n === ENTRY) : files[n]))) {
     throw new Error('the bundle does not split back into the files of the directory (an import line must read exactly import "name.ember";)');
   }
   return { id: cart.id, text: b.text, files, sub: cart.sub || 'carts' };

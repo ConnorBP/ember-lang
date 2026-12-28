@@ -1146,7 +1146,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Work per `@on_tick` | 2,000,000 units |
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
-| Source size | 1,048,576 bytes |
+| Source size | 1,048,576 bytes; a game of several files whose `main.ember` says `// @cart.bundle: bare` among its first comments is joined without its `//` comments (that first block stays), and its line numbers stay those of the files |
 | Compiled size | no limit; the status bar shows the ops of code after a successful build, and its log line has the exact ops and string literal bytes |
 | Sprites | 64 slots, each up to 32 x 32 |
 | Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
