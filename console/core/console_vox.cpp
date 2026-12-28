@@ -841,6 +841,7 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const int64_t crack = S.mark_crack;
     const int mark_col = S.mark_col;
     int64_t steps = 0, hits = 0;
+    const bool runs = flow_on();
     // a cut-out block's texel at the place a ray meets a face of one of its boxes is clear, and near enough to be seen (the rule of the cubes below)
     auto holes_at = [&](const Block& B, int face, const int64_t o[3], const int64_t d[3], int64_t q, int64_t dist, uint32_t lenq) {
         const int ti = face == 3 ? B.top : B.side;
@@ -986,6 +987,17 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 }
                 int64_t t = kk >> 2;
                 bool inner = false;
+                if (runs && flow_run_id(m)) {   // running liquid: a block as high as it stands, the ray goes on over it
+                    const int lv = flow_level(xx, yy, zz) & 15;
+                    if (lv < 8) {
+                        Shape low;
+                        low.n = 1; low.box[0] = ShapeBox{{0, 0, 0}, {16, uint8_t(std::max(1, lv) * 2), 16}};
+                        const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
+                        BoxRay br;
+                        if (!ray_boxes(low, o, d, c0, t, LK >> 2, &br, [](int, int64_t) { return false; })) continue;
+                        t = br.q; face = br.face;
+                    }
+                }
                 if (B.open) {   // a shape of boxes: the ray goes on when it passes them; a face inside the cell is lit by the cell's own light
                     const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
                     BoxRay br;
