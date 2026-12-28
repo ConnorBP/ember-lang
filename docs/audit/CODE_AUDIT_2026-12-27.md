@@ -217,7 +217,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `reboot()` creates a fresh WASM instance without calling `blobBind(cartId)`. Pre-crash in-flight writes still match `gen === blobGen` and invoke `M._ec_blob_done(...)` on the new instance, and blob-backed carts lose their loaded worlds.
 - **Fix:** Call `blobBind(cartId)` (or increment `blobGen` and re-bind) during `reboot()`.
 
-### M15. `Object.prototype` keys pass `isValidSlug`, plus unbounded slug growth in `/api/v1/telemetry/install`
+### M15. `Object.prototype` keys pass `isValidSlug`, plus unbounded slug growth in `/api/v1/telemetry/install` (repaired 2026-12-27: isValidSlug refuses names that every object already has, the install counter counts only carts that exist, on both servers; market_robust_test section "slug names and the install counter")
 - **Where:** `functions/api/v1/[[route]].js:759-761, 1063, 1194, 1335, 2016, 2642-2646`
 - **Mechanism:** `isValidSlug('constructor')` and `isValidSlug('prototype')` return `true`. On plain objects (`stats.cart_installs`, `mod.deleted`, `mod.overrides`, `stats.cart_stars`), `constructor` resolves to `Object` (making `mod.deleted['constructor']` truthy and string-concatenating `"function Object() { [native code] }1"`). `/api/v1/telemetry/install` also accepts arbitrary valid-format slugs not in the catalog, growing the single `stats:v1` KV JSON indefinitely.
 - **Fix:** Use `Object.prototype.hasOwnProperty.call(...)` (or `Object.create(null)`), block prototype property names in `isValidSlug`, and validate `body.slug` against the catalog in `/api/v1/telemetry/install`.

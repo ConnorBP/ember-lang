@@ -756,8 +756,9 @@ function isValidHex(str, byteLen) {
   return typeof str === 'string' && str.length === byteLen * 2 && /^[0-9a-f]+$/.test(str);
 }
 
+// A slug is a key of plain objects (counters, overrides, tombstones): a name that is already on every object ("constructor") must not be one.
 function isValidSlug(slug) {
-  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug);
+  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug) && !(slug in Object.prototype) && slug !== 'prototype';
 }
 
 function isValidSemver(ver) {
@@ -2641,6 +2642,11 @@ export async function onRequest(context) {
     }
     if (!body || !isValidSlug(body.slug)) {
       return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
+    }
+    // only a cart that exists is counted: the record of counters must not grow with names a client makes up
+    {
+      const catalog = await loadMergedCatalog(env, rawUrl, false);
+      if (!catalog.carts.some((c) => c.slug === body.slug)) return jsonResp(200, { ok: true, persisted: false }, request, env);
     }
     stats.total_installs = (stats.total_installs || 0) + 1;
     stats.cart_installs[body.slug] = (stats.cart_installs[body.slug] || 0) + 1;

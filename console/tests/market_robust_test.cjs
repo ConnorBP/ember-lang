@@ -639,6 +639,27 @@ async function scCaps(S) {
   check((await publish(S, us[0], 'cap_0', 101)).status === 200, t + 'an update of an existing cart is not refused');
 }
 
+async function scSlugNames(S) {
+  const t = S.name + ': ';
+  S.ai.fn = cleanAi();
+  const adm = await S.login('admin');
+  const alice = await S.login('alice');
+  check((await publish(S, alice, 'real_cart', 100)).status === 201, t + 'a cart to count');
+  const total = async () => (await S.call('GET', '/api/v1/admin/stats', { cookie: adm.cookie })).json.stats.total_installs;
+  const tel = (slug) => S.call('POST', '/api/v1/telemetry/install', { body: { slug } });
+  const t0 = await total();
+  for (const bad of ['constructor', 'prototype', '__proto__', 'tostring', 'hasownproperty']) {
+    const r = await tel(bad);
+    if (bad === 'constructor' || bad === 'prototype') check(r.status === 400, t + 'the name "' + bad + '" is no slug (' + r.status + ')');
+  }
+  check((await S.call('GET', '/api/v1/carts/constructor/cart.ember')).status === 400, t + 'a download of "constructor" is refused as a bad slug');
+  check((await tel('ghostcart')).status === 200 && (await total()) === t0, t + 'a name that is no cart in the Market is not counted');
+  for (let i = 0; i < 5; i++) await tel('made_up_' + i);
+  check((await total()) === t0, t + 'made-up names do not grow the counters');
+  const ok = await tel('real_cart');
+  check(ok.status === 200 && (await total()) === t0 + 1, t + 'a real cart is counted');
+}
+
 async function scAuthorCap(S) {
   const t = S.name + ': ';
   S.ai.fn = cleanAi();
@@ -1055,6 +1076,7 @@ async function main() {
     ['admin rights', () => mkBoth({ queue: false }, scAdminRights)],
     ['dev sign-in', scDevAuth],
     ['caps', () => mkBoth({ queue: false, maxCarts: 3 }, scCaps)],
+    ['slug names and the install counter', () => mkBoth({ queue: false }, scSlugNames)],
     ['author cap', () => mkBoth({ queue: false }, scAuthorCap)],
     ['review quota', () => mkBoth({ queue: true, aiKey: true }, scAiQuota)],
     ['review quota, all', () => mkBoth({ queue: true, aiKey: true, aiDailyAll: 3 }, scAiQuotaAll)],
