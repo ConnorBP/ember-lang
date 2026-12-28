@@ -96,9 +96,22 @@ const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) 
   vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
   uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
   vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
-  ivec2 l = ivec2(step(vec2(1.0), k) + step(vec2(2.0), k) + step(vec2(4.0), k));
-  ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
-  if ((e_vox_kind(id) & 32) != 0) q = (q + (side == 0 || side == 3 ? ivec2((r >> 4) & 7u, (r >> 8) & 7u) : ivec2((r >> 4) & 7u, 0u))) & 7;
+  ivec2 l = max((floatBitsToInt(k) >> 23) - 126, 0), q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  int kind = e_vox_kind(id);
+  if ((kind & 32) != 0) {
+    l = min(l, 8);
+    ivec2 m = (ivec2(1) << l) - 1, b = ~(m >> 3);
+    bool wall = side == 1 || side == 2;
+    if (side == 1) z &= b.x; else x &= b.x;
+    if (wall) y &= b.y; else z &= b.y;
+    r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
+    if ((kind & 4) != 0 && l.x + l.y == 0) r = 0u;
+    ivec2 s = ivec2((r >> 4) & 7u, (r >> 8) & 7u);
+    q &= ~m;
+    q = ivec2(q.x + s.x, wall ? q.y | (s.y & m.y) : q.y + s.y) & 7;
+    return e_vlook(336 + ti, min(min(l.x, l.y) + min(l.x + l.y, 1), 3) * 64 + q.y * 8 + q.x);
+  }
+  l = min(l, 3);
   q = 16 - (ivec2(16) >> l) + (q >> l);
   return e_vlook(176 + ti, q.y * 16 + q.x);
 }

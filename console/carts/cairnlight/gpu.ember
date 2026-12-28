@@ -423,9 +423,13 @@ fn land(x: f32, y: f32) -> i64 {
         // while the sun stands low it gives the ground little (it only grazes it), so the long shadows of the evening would fade just when they are longest: the shade is
         // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
         b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
+        let wx: f32 = h.at.x + (hx & 16383) as f32;
+        let wz: f32 = h.at.z + (hz & 16383) as f32;
+        let big: f32 = side == 0 ? gl_noise(wx * 0.125, wz * 0.125) : gl_noise((wx + wz) * 0.0625, h.at.y * 0.625);
         // the light of all together rises gently above six tenths (it never stops at a flat top: in the noon sun the corners and the texels still show)
-        b = b * vox_skin_light(skin) * (0.92 + 0.08 * gl_spot(h.x + hx, h.y, h.z + hz));   // no two blocks quite alike
+        b = b * vox_skin_light(skin);
         if (b > 0.6) { b = 1.25 - 0.4225 / (b + 0.05); }
+        b = min(b * (0.74 + 0.4 * big), 1.0);   // meadows with lighter and darker patches, layers along the walls
         if (!wet) {
             // from here on the hue moves and the brightness stays: b is how light it is (0 to 255) until the end
             b = b * (gl_tone[2048 + col] as i64) as f32;

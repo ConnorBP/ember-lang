@@ -960,12 +960,23 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    return __vox_paint(h.id as i64, h.side as i64);\n"
              "}\n";
     if (called("vox_skin") && !have("vox_skin"))
-        t += "fn vox_skin(h: Hit, calm: f32) -> i64 {\n"
-             "    if (h.id == 0) { return 0; }\n"
+        t += std::string("fn vox_skin(h: Hit, calm: f32) -> i64 {\n")
+             +             "    if (h.id == 0) { return 0; }\n" +
+             std::string(land ?   // a cell of the far map is 4 x 4 blocks: the picture of the very block one looks at, so nothing shows where the near blocks end
+             "    let mut u: f32 = h.u; let mut v: f32 = h.v; let mut x: i64 = h.x as i64; let mut y: i64 = h.y as i64; let mut z: i64 = h.z as i64;\n"
+             "    if (h.land == 1) {\n"
+             "        let p: vec3 = h.at - h.out * 0.01;\n"
+             "        x = floor(p.x) as i64; z = floor(p.z) as i64; u = h.side == 1 ? fract(p.z) : fract(p.x);\n"
+             "        if (h.side == 1 || h.side == 2) { y = floor(p.y) as i64; v = 1.0 - fract(p.y); } else { v = fract(p.z); }\n"
+             "    }\n"
+             "    __vox_uv(u, v);\n"
+             "    __vox_far(h.far);\n"
+             "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | (y << 16), x + __vox_home(0), z + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
+             "}\n" :
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_far(h.far);\n"
              "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | ((h.y as i64) << 16), h.x as i64 + __vox_home(0), h.z as i64 + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
-             "}\n";
+             "}\n");
     if ((called("vox_skin") || called("vox_skin_light")) && !have("vox_skin_light"))   // also for a cart's own table of skin bytes (vox_skin's format)
         t += "fn vox_skin_light(s: i64) -> f32 {\n"
              "    return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625;\n"
