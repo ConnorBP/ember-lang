@@ -136,7 +136,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** Both scripts only strip `\r` and a UTF-8 BOM before executing `eval "$CONF_CLEAN"` / `. "$GAMEDIR/ember.conf"` / `eval "$CONF"`, allowing arbitrary shell execution from a user-editable config file on devices where launchers may run privileged.
 - **Fix:** Parse `KEY=VALUE` line-by-line against an explicit allowlist of supported `EMBER_*` variables instead of `eval` or `.`.
 
-### H13. Unpinned, unverified `pluginval` binary downloads executed in CI
+### H13. Unpinned, unverified `pluginval` binary downloads executed in CI (repaired 2026-12-27: pluginval pinned to v1.0.4 (what "latest" was) with the SHA-256 checked before it is unpacked; tools/ci/check_action_pins.py now also refuses "releases/latest" downloads and event inputs inside run: text, with a self-test. The other downloads (emsdk, Debian packages, handheld runtime) were already pinned or checked.)
 - **Where:** `.github/workflows/filter-plugin.yml:110` (Windows) and `:225` (macOS)
 - **Mechanism:** Downloads `https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_{Windows,macOS}.zip` and executes immediately with no version pin and no SHA-256 check (`continue-on-error: true` does not prevent compromised assets from executing on runners).
 - **Fix:** Pin an exact release tag URL and verify its SHA-256 checksum before unzipping/executing.
