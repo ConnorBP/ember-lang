@@ -8,6 +8,9 @@
 const fs = require('fs');
 const path = require('path');
 const lib = require('./cairnlight_land_lib.cjs');
+const L = require('./cairnlight_lib.cjs');
+const Carts = require(path.join(path.resolve(process.argv[2] || '.'), 'tools', 'bundle_carts.cjs'));
+const Bundle = require(path.join(path.resolve(process.argv[2] || '.'), 'web', 'console', 'cart_bundle.js'));
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const QUICK = process.argv.includes('--quick');
@@ -58,6 +61,76 @@ function caveBox(s, o, ym) {
   return grid(s, Math.min(a[0], b[0]), F - 4, Math.min(a[1], b[1]), Math.max(a[0], b[0]), o.y + 9, Math.max(a[1], b[1]));
 }
 const surfaceOf = (g, x, z) => { for (let y = g.y1; y >= g.y0; y--) { const b = g.get(x, y, z); if (b > 0 && !FREE.has(b)) return y; } return g.y0; };
+
+
+// ---- the whole game, for the light door and the pages: the game's own files with a driver (as the kegs test does) ----
+const DRIVER = `
+@on_tick
+fn tick() {
+    let op: i64 = load(50); if (op != 0) { save(50, 0); }
+    if (op == 1) { g_world = 3; ll_load_blocks(); ll_load(); ll_new(); g_ll_seed = load(51); tracen(vox_endless(load(51))); }
+    if (op == 2) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = 0; g_pitch16 = 0; view_setup(eye_x(), eye_y(), eye_z(), 0, 0, false); tracen(vox_ready()); }
+    if (op == 3) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; kp_tick(); } tracen(kp_i); tracen(kp_open); }
+    if (op == 4) { tracen(vox_get(load(51), load(52), load(53))); }
+    if (op == 5) { vox_set(load(51), load(52), load(53), load(54)); }
+    if (op == 6) { tracen(vox_light(load(51), load(52), load(53))); }
+    if (op == 7) { g_time = load(51); }
+    if (op == 8) { lamp_moving(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128, load(54), load(55)); }
+    if (op == 9) { tracen(kp_use(load(51), load(52), load(53), load(54)) ? 1 : 0); tracen(kp_page); tracen(inv_count(I_SKYIRON)); tracen(inv_count(I_BRONZE)); kp_pt = 0; kp_page = 0 - 1; }
+    if (op == 10) { kp_new(); }
+    if (op == 11) { tracen(inv_add_n(load(51), load(52))); }
+}
+`;
+let M;
+async function buildGame(mut) {
+  const files = Carts.readParts(path.join(REPO, 'console', 'carts', 'cairnlight'));
+  if (!files['main.ember'].includes('@on_tick\nfn tick() {')) throw new Error('no cart tick');
+  files['main.ember'] = files['main.ember'].replace('@on_tick\nfn tick() {', 'fn cl_inner() {');
+  files['zz_driver.ember'] = DRIVER + L.helpers(Object.values(files).join('\n'));
+  files['main.ember'] += '\nimport "zz_driver.ember";\n';
+  if (mut) { if (files['long_keeper.ember'].split(mut[0]).length !== 2) throw new Error('control text not found exactly once: ' + mut[0]); files['long_keeper.ember'] = files['long_keeper.ember'].replace(mut[0], mut[1]); }
+  const b = Bundle.bundle({ files, entry: 'main.ember' });
+  if (b.rows.length) throw new Error(b.rows.map((r) => r.path + ':' + r.line + ': ' + r.msg).join('\n'));
+  return b.text;
+}
+function game(text, seed) {
+  const g = { s: new L.Sess(M) }; g.s.start(text, 42);
+  g.cmd = (op, ...a) => {
+    g.s.cmd(op, a[0], a[1], a[2], a[3], a[4]); if (a[5] !== undefined) g.s.setSlot(56, a[5]);
+    const rc = M._ec_tick_ex(0, 0, 0, 0, 0); if (rc !== 0) throw new Error('tick rc ' + rc + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+    const txt = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()); M._ec_log_clear();
+    return txt.split('\n').filter((l) => /^-?\d+$/.test(l)).map(Number);
+  };
+  g.cmd(1, seed);
+  return g;
+}
+// a keeper's stair: the cell u along and v across, and the door
+async function doorTests(text, o, label) {
+  const g = game(text, o.seed); const F = o.y - 7; const c = (u, v) => cell(o, u, v);
+  const front = c(-3, 0);
+  for (let i = 0; i < 3000 && g.cmd(2, front[0], o.y + 1, front[1])[0] < 64; i++);
+  for (let i = 0; i < 40 && g.cmd(3, 1)[0] < 9; i++);          // the nine lots round the player are copied one a tick
+  const d = c(16, 0), here = c(15, 0), side = c(15, 1);
+  const open = () => g.cmd(4, d[0], F, d[1])[0] === 0 && g.cmd(4, d[0], F + 1, d[1])[0] === 0, shut = () => g.cmd(4, d[0], F, d[1])[0] === B.LDOOR && g.cmd(4, d[0], F + 1, d[1])[0] === B.LDOOR;
+  const tick = (n) => { for (let i = 0; i < n; i += 8) g.cmd(3, 8); };
+  const stand = (u) => { const q = c(u, 0); g.cmd(2, q[0], F, q[1]); };
+  g.cmd(7, 26000);          // night
+  stand(8); tick(32); const out = { dark: shut() };
+  const put = (u, v, y, b) => { const q = c(u, v); g.cmd(5, q[0], y, q[1], b); };
+  const results = { label, dark: out.dark };
+  if (process.env.DBG) console.log('door cell', d, 'F', F, 'blocks', g.cmd(4, d[0], F, d[1]), g.cmd(4, d[0], F + 1, d[1]), g.cmd(4, d[0], F, c(16, 1)[1]), 'kp', g.cmd(3, 1), 'light', g.cmd(6, here[0], F + 1, here[1]));
+  put(14, 1, F + 1, 30 /* B_LAMP */); tick(32); results.lamp = open();
+  put(14, 1, F + 1, 0); tick(32); results.lampOff = shut();
+  put(14, 1, F, 101 /* B_SLAG */); tick(32); results.slag = open(); put(14, 1, F, 3); tick(32);
+  put(14, 1, F, 111 /* B_BLAZE */); tick(32); results.blaze = open(); put(14, 1, F, 3); tick(32);
+  results.afterAll = shut();
+  g.cmd(8, here[0], F + 1, here[1], 12, 11); tick(8); results.boat = open(); tick(32); results.boatOff = shut();
+  g.cmd(7, 0);          // day: a shaft to the sun down the corridor
+  for (let y = F + 3; y < 63; y++) put(15, 0, y, 0);
+  tick(32); results.sun = open();
+  g.cmd(7, 26000); tick(32); results.sunDark = shut();
+  return results;
+}
 
 async function main() {
   const s0 = await lib.session(REPO, MODULE, undefined, 7);
@@ -221,6 +294,49 @@ async function main() {
       gaps.push(Math.round(gap / 6)); worstGap = Math.max(worstGap, gap / 6); if (gap / 6 <= 90) good++;
     }
     check(good >= Math.ceil(walks * 0.9), 'straight walks of 20 minutes meet something at least every 90 seconds: ' + good + ' of ' + walks + ' (longest gaps in seconds ' + gaps.join(' ') + ')');
+  }
+  // 7. the light door and the pages in the whole game
+  {
+    M = await L.openModule(MODULE); const text = await buildGame();
+    check(text.length < 1048576, 'the game with the keeper is under the cart limit: ' + text.length + ' bytes');
+    const stairs = byKind(3).slice(0, QUICK ? 1 : 3); let r = null;
+    for (const o of stairs) {
+      r = await doorTests(text, o);
+      const ok = r.dark && r.lamp && r.lampOff && r.slag && r.blaze && r.afterAll && r.boat && r.boatOff && r.sun && r.sunDark;
+      const o0 = o; void o0;
+      check(ok, 'the light door of the stair at ' + o.lx + ',' + o.lz + ' (seed ' + o.seed + ') is shut in the dark, opens to a lamp, slag, a blaze, a boat lamp and the noon sun down a shaft, and shuts again: ' + JSON.stringify(r));
+    }
+    {          // the controls: a door that wants more light than a lamp gives never opens; a door that never shuts stays open in the dark
+      const o = stairs[0];
+      const r1 = await doorTests(await buildGame(['const KP_T: i64 = 8;', 'const KP_T: i64 = 16;']), o);
+      check(!(r1.lamp && r1.slag && r1.boat && r1.sun), 'control: a door that asks for more light than any lamp gives is caught (lamp ' + r1.lamp + ')');
+      const r2 = await doorTests(await buildGame(['else if (!lit && now == 0 &&', 'else if (false && now == 0 &&']), o);
+      check(!(r2.lampOff && r2.boatOff && r2.sunDark), 'control: a door that never shuts again is caught');
+    }
+    // the pages: a stair's room gives its part once (also after the game is begun again: a thing of the console remembers), a grave gives its page and no part
+    {
+      const o = stairs[0], g = game(text, o.seed), F = o.y - 7, q = cell(o, 23, 0), fr = cell(o, -3, 0);
+      for (let i = 0; i < 3000 && g.cmd(2, fr[0], o.y + 1, fr[1])[0] < 64; i++);
+      for (let i = 0; i < 40 && g.cmd(3, 1)[0] < 9; i++);
+      g.cmd(2, q[0], F, q[1]); for (let i = 0; i < 3000 && g.cmd(2, q[0], F, q[1])[0] < 64; i++);
+      const sign = g.cmd(4, q[0], F + 1, q[1])[0];
+      const a = g.cmd(9, B.SIGN, q[0], F + 1, q[1]), b = g.cmd(9, B.SIGN, q[0], F + 1, q[1]); g.cmd(10);
+      for (let i = 0; i < 12; i++) g.cmd(3, 8);
+      const c2 = g.cmd(9, B.SIGN, q[0], F + 1, q[1]);
+      check(sign === B.SIGN && a[0] === 1 && a[1] === (o.h >> 2) % 24 && a[2] === 1 && a[3] === 3, 'the page in the keeper\'s room is read, and its part taken: page ' + a[1] + ', skyiron ' + a[2] + ', bronze ' + a[3]);
+      check(b[0] === 1 && b[2] === 1 && b[3] === 3 && c2[2] === 1 && c2[3] === 3, 'the part is taken once, also after the game is begun again: ' + b.join(',') + ' / ' + c2.join(','));
+      const miss = g.cmd(9, B.SIGN, q[0] + 5, F + 1, q[1]);
+      check(miss[0] === 0, 'a sign that is no page is left to the player');
+      const gr = byKind(17)[0], g2 = game(text, gr.seed);
+      for (let i = 0; i < 3000 && g2.cmd(2, gr.x, gr.y + 1, gr.z)[0] < 64; i++);
+      for (let i = 0; i < 40 && g2.cmd(3, 1)[0] < 9; i++);
+      const ga = g2.cmd(9, B.SIGN, gr.x + 2, gr.y, gr.z);
+      check(ga[0] === 1 && ga[1] === (gr.h >> 2) % 24 && ga[2] === 0, 'the page of a grave is read and gives no part: page ' + ga[1]);
+      const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
+      const lines = {}; for (const m of kp.matchAll(/if \(p == (\d+) && l == (\d)\) \{ return text\("([^"]*)"\); \}/g)) { (lines[m[1]] = lines[m[1]] || {})[m[2]] = m[3]; }
+      let bad = 0; for (let p = 0; p < 24; p++) { const ls = lines[p] || {}; if (!ls[0] || Object.values(ls).some((x) => x.length > 26 || !/^[A-Z0-9 ,.:'?!-]+$/.test(x))) bad++; }
+      check(Object.keys(lines).length === 24 && bad === 0, '24 pages of at most 4 lines of 26 letters: ' + Object.keys(lines).length + ' pages, ' + bad + ' bad');
+    }
   }
   check(s0.other.length === 0 && sx.other.length === 0, 'no log line from the land: ' + s0.other.concat(sx.other).slice(0, 2).join(' / '));
   console.log('cairnlight_places_test: ' + (fails ? 'FAIL ' + fails + ' of ' + checks : 'PASS ' + checks));
