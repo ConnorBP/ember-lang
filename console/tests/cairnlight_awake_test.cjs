@@ -5,6 +5,7 @@
 //   wood    the Emberwood's bowl: why, a question, then the fire AND the leaves; a leaf cut in between is counted anew
 //   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, ash falls, columns that pour are saved
 //   press   one press of USE has one answer: a bowl or a Wick under the crosshair goes before the boat beside you, a keg takes the pot's flame instead of the pot being put down
+//   words   one who walks away from what the goal line names is told to turn round
 //   broken  a damaged save: the land stays, the run begins again (and a new world still erases)
 //   hints   the hints from the 38th on are kept
 // Each rule has a control: the same game with the rule broken must fail. ASCII only; prints "cairnlight_awake_test: PASS".
@@ -60,12 +61,12 @@ const OPS = OPS_OLD + `
     if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS); }
     if (op == 551) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 552) { tracen(lk_cache_kegs(load(51), load(53))); tracen(ll_is_hut(load(51), load(53)) ? 1 : 0); }
-    if (op == 553) { tracen(fi_wait_n()); }
+    if (op == 554) { g_dist_walked = 600; }
+    if (op == 555) { tracen(fi_away_t); tracen(fi_away_d); }
 `;
-const EXTRA_FN = '\nfn fi_wait_n() -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] != 0 && fi_gift_waits(i)) { n += 1; } } return n; }\n';
 async function play(host, src, ops, seed) {          // seed: the machine's own chance (another start of the program has another one)
   const b = new Bot(M, host, K);
-  await b.boot((src || CART) + EXTRA_FN, { ops: ops || OPS, seed });
+  await b.boot(src || CART, { ops: ops || OPS, seed });
   await b.toTitle(); await b.idle(5);
   return b;
 }
@@ -178,13 +179,13 @@ async function wood() {
 // ---- what lies in the land ----
 async function land() {
   section('fires, villages, kegs and ash');
-  const wake = async (src) => {
-    const b = await play(new Host(), src); await b.press(BTN.A, 5);
+  const wake = async (src, host) => {
+    const b = await play(host || new Host(), src); await b.press(BTN.A, 5);
     const h = await b.bowl(0, 0); await stand(b, h.x + 9, h.foot + 8, h.z - 9); await b.cmd(506, 0, 0, 1); await b.idle(30);
     const f0 = await fire(b, 0, 0), v = await b.cmd(551, 0, 0); await stand(b, v[0], v[1] + 1, v[2] - 24); await b.idle(1600);
     return { b, v, f0, f1: await fire(b, 0, 0), h };
   };
-  const { b, v, f0, f1 } = await wake();
+  const host = new Host(), { b, v, f0, f1 } = await wake(undefined, host);
   check((f0.es >> 5) !== 0 && (f1.es >> 5) === (f0.es >> 5) && (f1.es & 7) === 1, 'the village wakes and the tower\'s crate keeps its place in the fire\'s entry (' + f0.es + ' -> ' + f1.es + ')');
   const c = await wake(mutate(CART, 'fi_es[e] = (fi_es[e] & ~7) | s;', 'fi_es[e] = (fi_es[e] & 24) | s;'));
   control((c.f1.es >> 5) === 0, 'a waking that writes the whole entry forgets the crate');
@@ -203,6 +204,12 @@ async function land() {
   const a = []; const ash = async () => { let n = 0, hang = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b, x + dx, yy, z + dz)) === K.B_ASH) { n++; if ((await get(b, x + dx, yy - 1, z + dz)) === 0) hang++; } return [n, hang]; };
   check(q0[0] > 0, 'ash over a hole pours as sand does: ' + q0[0] + ' columns wait');
   await b.idle(900); a.push(...(await ash())); check(a[1] === 0 && a[0] > 0, 'and none hangs in the air when it has settled (' + a + ')');
+  // the program ends in the middle of it: the columns that still pour are in the save, and go on
+  const X = x - 16;
+  await fill(b, X - 5, y - 5, z - 5, X + 5, y - 1, z + 5, K.B_BRICKS); await fill(b, X - 2, y - 1, z - 2, X + 2, y - 1, z + 2, K.B_TURF); await fill(b, X - 2, y + 1, z - 2, X + 2, y + 6, z + 2, K.B_ASH); await fill(b, X - 2, y, z - 2, X + 2, y, z + 2, K.B_TURF);
+  await b.cmd(500, X, y, z, K.B_KEG); await b.cmd(543, X, y, z); const w0 = (await b.cmd(545))[0]; await save(b);
+  const mid = async (src) => { const b3 = await play(host, src); await b3.press(BTN.A, 5); const q3 = (await b3.cmd(545))[0]; await stand(b3, X, y + 8, z - 8); await b3.idle(900); let hang = 0, n = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b3, X + dx, yy, z + dz)) === K.B_ASH) { n++; const u = await get(b3, X + dx, yy - 1, z + dz); if (u === 0) hang++; } return { q3, hang, n }; };
+  const m1 = await mid(); check(w0 > 0 && m1.q3 > 0 && m1.hang === 0 && m1.n > 0, 'saved while it pours and read again: none hangs (' + JSON.stringify([w0, m1]) + ')');
 }
 
 // ---- one press, one answer ----
@@ -240,6 +247,19 @@ async function press() {
   control((await b2.b.cmd(545))[3] === 0 || (await fire(b2.b, 0, 0)).ps !== K.FP_HAND, 'the pot asked before the keg is put down beside it');
 }
 
+// ---- one who walks the wrong way is told ----
+async function words() {
+  section('turned round');
+  const b = await play(new Host()); await b.press(BTN.A, 5); const h = await b.bowl(0, 0);
+  const lines = async () => (await b.cmd(145)).slice(0, 2);
+  await b.cmd(554); const near = await lines(); await stand(b, h.x, 50, h.z - 70); const far = await lines();
+  check(far[1] !== near[1], 'seventy blocks from the first tower, the ember still in the hands: the second line says TURN ROUND (' + near + ' -> ' + far + ')');
+  await stand(b, h.x, h.y + 1, h.z + 2); await b.cmd(506, 0, 0, 1); await b.idle(400); const d = await b.bowl(0, 1);
+  const go = async (z, n) => { for (let i = 0; i < n; i++) { await b.cmd(120, d.x, 58, z, 0, 0); await b.cmd(19); await b.cmd(21, 600, 0); } return (await b.cmd(555))[0]; };
+  const a0 = await go(d.z - 100, 20), a1 = await go(d.z - 125, 14), a2 = await go(d.z - 145, 14);
+  check(a0 === 0 && a1 === 0 && a2 > 0, 'a hundred blocks before the fire the line names, then 45 back: YOU WALK AWAY (' + [a0, a1, a2] + ')');
+  const a3 = await go(d.z - 90, 40); control(a3 === 0, 'nearer again: nothing is said');
+}
 // ---- a damaged save, and the hints ----
 async function broken() {
   section('a damaged save: the land stays');
@@ -286,7 +306,7 @@ async function hints() {
     host.saves = new Map(); for (let i = 0; i < 16; i++) host.saves.set(i, M.HEAP32[(M._ec_saves() >> 2) + i]);
     fs.writeFileSync(FIXTURE, JSON.stringify(packHost(host, W), null, 1) + '\n'); console.log('wrote ' + FIXTURE + ' (' + fs.statSync(FIXTURE).size + ' bytes)'); return;
   }
-  const S = { old: oldWorld, wood, land, press, broken, hints };
+  const S = { old: oldWorld, wood, land, press, words, broken, hints };
   for (const n of Object.keys(S)) if (!ONLY || ONLY.includes(n)) await S[n]();
   console.log('cairnlight_awake_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'));
   process.exit(fails ? 1 : 0);

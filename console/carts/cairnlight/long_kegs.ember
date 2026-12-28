@@ -280,7 +280,11 @@ fn lk_pour() {                          // (looks only at as many columns as fal
     let mut i: i64 = lk_qn - 1;
     while (i >= 0 && free > 0) {
         let x: i64 = lk_qx[i]; let y: i64 = lk_qy[i]; let z: i64 = lk_qz[i];
-        if (!falls(vox_get(x, y, z)) || !free_cell(x, y - 1, z)) { lk_qdrop(i); }      // the column rests, or it is gone
+        if (!falls(vox_get(x, y, z)) || !free_cell(x, y - 1, z)) {      // the column rests, or it is gone; or it hangs a little higher by now (the land's file may be some seconds newer than the list in the save)
+            let mut up: i64 = 0;
+            if (free_cell(x, y, z)) { let mut k: i64 = 1; while (k < 12 && up == 0) { let v: i64 = vox_get(x, y + k, z); if (falls(v)) { up = k; } else if (v != B_AIR) { k = 12; } k += 1; } }
+            if (up > 0) { lk_qy[i] = y + up; } else { lk_qdrop(i); }
+        }
         else {
             fall_check(x, y, z);
             if (falls(vox_get(x, y, z))) { lk_qdrop(i); }                              // (it may not fall here)

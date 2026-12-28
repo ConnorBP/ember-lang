@@ -20,7 +20,7 @@ fn fw_cloth(src: u8[], t: i64, h: i64, k: i64, b: i64) {
 }
 // the cloth of a land: hood, its shade, robe, its shade (16 to a number, the hood's first)
 fn fw_dye(kind: i64) -> i64 {
-    if (kind == LL_MEADOW) { return 0xE4B8; }
+    if (kind == LL_MEADOW) { return 0xE8B8; }
     if (kind == LL_WOOD) { return 0x98B8; }
     if (kind == LL_FEN) { return 0x4153; }
     if (kind == LL_TEETH) { return 0x32B8; }
