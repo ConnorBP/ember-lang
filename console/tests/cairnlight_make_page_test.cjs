@@ -48,8 +48,9 @@ const bit = (b) => 1 << b;
     const q = peek();
     check(q.cur === p.n - 1 && p.n >= 2, 'make page: group ' + g + ' has ' + p.n + ' recipes and the down button reaches the last (cursor ' + q.cur + ')');
   }
-  // (the keg is a recipe of the Long Land only: this island's page holds all the others)
-  check(all === NREC - 1 && seen.size === NREC - 1 && [...seen.values()].every((v) => v === 1), 'make page: the five groups hold all ' + (NREC - 1) + ' recipes of this world, each once (' + seen.size + ' different, ' + all + ' rows)');
+  // (the keg, the track and the cart are recipes of the Long Land only: this island's page holds all the others)
+  const LLONLY = 3;
+  check(all === NREC - LLONLY && seen.size === NREC - LLONLY && [...seen.values()].every((v) => v === 1), 'make page: the five groups hold all ' + (NREC - LLONLY) + ' recipes of this world, each once (' + seen.size + ' different, ' + all + ' rows)');
   // what can be made now comes first: with one cinderwood the boards are makeable, the crate (boards and resin) is not
   s.cmd(37, 0, 6, 4); s.tick(0);   // slot 0: four cinderwood (B_WOOD 6)
   s.cmd(82, 1); s.tick(0);
