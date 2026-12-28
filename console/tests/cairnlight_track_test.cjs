@@ -13,11 +13,12 @@ const RS = require(path.join(__dirname, '..', '..', 'web', 'console', 'region_st
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const QUICK = process.argv.includes('--quick');
-const ONLY = process.env.TRACK_ONLY || '';
+let ONLY = process.env.TRACK_ONLY || '';
+let QUIET = false, qfails = 0;
 const SHOTS = process.env.TRACK_SHOTS || '';
 let M, fails = 0, checks = 0;
 const t0 = Date.now();
-const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else console.log('ok ' + name); return !!ok; };
+const check = (ok, name) => { if (QUIET) { if (!ok) qfails++; return !!ok; } checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else console.log('ok ' + name); return !!ok; };
 const control = (caught, name) => { checks++; if (caught) console.log('ok control ' + name + ': caught'); else { fails++; console.log('FAIL control not caught: ' + name); } };
 const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 const tick = () => new Promise((r) => setImmediate(r));
@@ -570,6 +571,24 @@ async function main() {
   const R = await field(CART);
   check(R.ok, 'a field of stone is made high over the land (' + R.x0 + ',' + R.z0 + ')');
   const s = R.s;
+  await piecesScene(R);
+  const Y1 = PY + 1;
+  section('a cart on the flat');
+  for (let i = 0; i < 150; i += 15) { for (let j = 0; j < 15; j++) { s.cmd(401, R.x0 + i + j, Y1, R.z0 + 2, K.B_TRACK + 1); await tk(s, 0); } }
+  const c1 = (await E(s, 405, R.x0 + 2, Y1, R.z0 + 2, 1))[0];
+  check(c1 > 0, 'a cart is set on a piece of track (thing ' + c1 + ')');
+  await E(s, 407, c1, 5, VMAX);
+  const e = await runCart(s, c1, 6000);
+  const flat = e.dist / 256;
+  check(flat > 85 && flat < 115 && e.vmax > VMAX - 50 && e.vmax <= VMAX, 'on the flat it rolls a hundred blocks from full speed (' + flat.toFixed(1) + ' blocks, fastest ' + e.vmax + ')');
+  const t1 = await E(s, 406, c1);
+  check(t1[5] === 0, 'and it stands still then (speed ' + t1[5] + ')');
+  await scenes(R);
+  await realScenes();
+  if (!process.env.TRACK_ONLY && !QUICK || process.env.TRACK_ONLY === 'controls') await controls();
+}
+async function piecesScene(R) {
+  const s = R.s;
   section('pieces by their neighbours');
   let e = await E(s, 403, R.x0 + 10, PY + 1, R.z0 + 10);
   check(e[0] === 0, 'every set of neighbours gives the right piece: ' + (e[0] ? e[0] + ' wrong, the first set ' + e[1] + ' gave ' + e[2] + ' not ' + e[3] : 'all 16'));
@@ -583,18 +602,26 @@ async function main() {
   check(l0 === 116 && l1 === 119 && l2 === 117, 'three pieces laid in an L: a straight, the bend between, a straight (' + [l0, l1, l2] + ')');
   await E(s, 401, R.x0 + 101, Y1, R.z0 + 6, 0);
   check((await rd(s, R.x0 + 100, Y1, R.z0 + 6)) === 116, 'the bend lost its neighbour and is a straight again (' + (await rd(s, R.x0 + 100, Y1, R.z0 + 6)) + ')');
-  section('a cart on the flat');
-  for (let i = 0; i < 150; i += 15) { for (let j = 0; j < 15; j++) { s.cmd(401, R.x0 + i + j, Y1, R.z0 + 2, K.B_TRACK + 1); await tk(s, 0); } }
-  const c1 = (await E(s, 405, R.x0 + 2, Y1, R.z0 + 2, 1))[0];
-  check(c1 > 0, 'a cart is set on a piece of track (thing ' + c1 + ')');
-  await E(s, 407, c1, 5, VMAX);
-  e = await runCart(s, c1, 6000);
-  const flat = e.dist / 256;
-  check(flat > 85 && flat < 115 && e.vmax > VMAX - 50 && e.vmax <= VMAX, 'on the flat it rolls a hundred blocks from full speed (' + flat.toFixed(1) + ' blocks, fastest ' + e.vmax + ')');
-  const t1 = await E(s, 406, c1);
-  check(t1[5] === 0, 'and it stands still then (speed ' + t1[5] + ')');
-  await scenes(R);
-  await realScenes();
+}
+// controls: the same game with one rule broken must fail the check of that rule
+async function controls() {
+  const sets = [
+    ['neighbours not told', mutate(CART, 'while (i < n && i < 96) {', 'while (i < 1) {'), 'pieces'],
+    ['speed limit left out', mutate(CART, 'if (v > CT_VMAX) { v = CT_VMAX; }', 'if (v > CT_VMAX * 100) { v = CT_VMAX; }'), 'hills'],
+    ['a climb that costs nothing', mutate(CART, 'v -= CT_G * slope;', 'v -= CT_G * min(slope, 0);'), 'hills'],
+    ['a point that is not looked at', mutate(CART, 'return st == 0 ? (inn + 2) & 3 : side;', 'return (inn + 2) & 3;'), 'points'],
+    ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
+  ];
+  section('controls');
+  for (const [name, src, sect] of sets) {
+    QUIET = true; qfails = 0; const keep = ONLY; ONLY = sect;
+    try {
+      const R = await field(src);
+      if (sect === 'pieces') await piecesScene(R); else await scenes(R);
+    } catch (e) { qfails++; }
+    QUIET = false; ONLY = keep;
+    control(qfails > 0, name + ' (' + qfails + ' checks failed)');
+  }
 }
 async function realScenes() {
   const want = (n) => !ONLY || ONLY.split(',').includes(n);
