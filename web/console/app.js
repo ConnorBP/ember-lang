@@ -586,15 +586,23 @@
   async function blobStore(id, slot, counter, bytes) {
     const db = await blobOpen();
     if (!db) return false;
+    const r = await blobReadSlot(db, id, slot);
+    const known = blobCopies(r);
     if (id === blobId && blobUnread[slot]) {
-      // a copy of this slot could not be read at the cart load: look again now. When the store holds just what the cart was given (nothing, or the world it loaded),
+      // a copy of this slot could not be read at the cart load: this is the next look. When the store holds just what the cart was given (nothing, or the world it loaded),
       // the write goes on. A save the cart never saw (it was told "none", or it got the older copy because the newer one did not read) is never written over,
-      // and a store that still does not answer takes no write: NOT SAVED.
-      const r0 = await blobReadSlot(db, id, slot);
-      if (r0.failed || r0.damaged || (r0.best ? r0.best.counter : -1) !== blobGiven[slot]) return false;
+      // and a store that does not answer takes no write: NOT SAVED.
+      if (r.damaged || (r.failed && !r.best) || (r.best ? r.best.counter : -1) !== blobGiven[slot]) return false;
+      // One copy is the world the cart loaded and the other one still does not read, after every try at the load and now: that copy is lost. It is the one written
+      // over, so the slot can be saved again (and erased) instead of staying NOT SAVED for good.
+      if (r.failed) {
+        known.failed = false;
+        const done = await blobPut(db, id, slot, counter, bytes, known);
+        if (done && id === blobId) blobUnread[slot] = false;   // (a write that failed leaves the slot as it was: the next save looks again)
+        return done;
+      }
       blobUnread[slot] = false;
     }
-    const known = blobCopies(await blobReadSlot(db, id, slot));
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
     return blobPut(db, id, slot, counter, bytes, known);

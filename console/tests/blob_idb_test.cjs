@@ -16,7 +16,7 @@ function check(c, what) { if (!c) { failures++; console.log('FAIL ' + what); } e
 // ---- a model of IndexedDB: one store "b"; a connection can be closed from outside (with or without the events), reads can fail ----
 function makeIdb() {
   const data = new Map();
-  const world = { data, conns: [], failGets: 0, opens: 0 };
+  const world = { data, conns: [], failGets: 0, failPuts: 0, opens: 0 };
   function conn() {
     const db = { closed: false, onversionchange: null, onclose: null };
     db.close = function () { db.closed = true; };
@@ -44,7 +44,10 @@ function makeIdb() {
           delete(key) { queued.push(function () { data.delete(key); }); return {}; },
         };
       };
-      setImmediate(function () { setImmediate(function () { for (const f of queued) f(); tx.oncomplete && tx.oncomplete(); }); });
+      setImmediate(function () { setImmediate(function () {
+        if (mode === 'readwrite' && world.failPuts > 0) { world.failPuts--; tx.onabort && tx.onabort(); return; }
+        for (const f of queued) f(); tx.oncomplete && tx.oncomplete();
+      }); });
       return tx;
     };
     world.conns.push(db);
@@ -175,6 +178,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     w2.failKey = null;
     check(c2.provided[1] && c2.provided[1].counter === 6, 'the older copy unreadable: the newer world is loaded');
     check((await c2.api.blobStore(id, 1, 7, Uint8Array.from([7]))) === true && w2.data.get(b2 + '1a').counter === 7 && w2.data.get(b2 + '1b').counter === 6, 'and its next save goes to the older copy');
+  }
+  // 2e. a copy that never reads again (its record is lost for good), beside a good one: the game loads the good one, and the next save goes over the lost copy;
+  //     the slot is not NOT SAVED for ever, and it can be erased
+  {
+    const world = makeIdb();
+    const { api, provided } = load(world);
+    const id = 'cartI', base = api.blobKeyBase(id);
+    const good = rec(5, Uint8Array.from([5, 5]));
+    world.data.set(base + '0a', good);
+    world.data.set(base + '0b', rec(4, Uint8Array.from([4])));
+    let dead = true;
+    world.failKey = (k) => dead && k === base + '0b';
+    api.blobBind(id); await sleep(1200);
+    check(provided[0] && provided[0].state === 2 && provided[0].counter === 5, 'beside a copy that never reads the good one is loaded');
+    const origSet = world.data.set.bind(world.data);
+    world.data.set = (k, v) => { if (k === base + '0b') dead = false; return origSet(k, v); };   // a new record in its place reads again
+    world.failPuts = 1;
+    check((await api.blobStore(id, 0, 6, Uint8Array.from([6, 6, 6]))) === false && world.data.get(base + '0b').counter === 4, 'a write that fails changes nothing');
+    check((await api.blobStore(id, 0, 6, Uint8Array.from([6, 6, 6]))) === true, 'the next save is taken');
+    check(world.data.get(base + '0a') === good && world.data.get(base + '0b').counter === 6, 'it went over the lost copy, the good one is untouched');
+    check((await api.blobStore(id, 0, 7, Uint8Array.from([7]))) === true && world.data.get(base + '0a').counter === 7, 'and the save after it goes on as usual');
+    // no good copy at all and the store keeps failing: nothing is written
+    const w2 = makeIdb(); const c2 = load(w2);
+    w2.data.set(base + '0a', rec(5, Uint8Array.from([5, 5])));
+    w2.failKey = (k) => k === base + '0a';
+    c2.api.blobBind(id); await sleep(1200);
+    check((await c2.api.blobStore(id, 0, 1, Uint8Array.from([1]))) === false && !w2.data.has(base + '0b'), 'a slot whose only copy does not read takes no write');
   }
   // 2c. the region store's key list and erase on a connection the browser has closed: a new one is opened, the list is not empty by mistake
   {
