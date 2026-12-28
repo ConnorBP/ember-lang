@@ -131,7 +131,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"` and `--market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}"` interpolate inputs directly into shell scripts (`fuzz-nightly.yml:45-48, 84-87` already uses safe `env:` indirection).
 - **Fix:** Pass `inputs.version` and `inputs.market_url` via `env:`, double-quote them, validate `version` against `^[A-Za-z0-9._-]+$`, and use the resolved version at line 290.
 
-### H12. Arbitrary `eval` of `ember.conf` in handheld launchers
+### H12. Arbitrary `eval` of `ember.conf` in handheld launchers (repaired 2026-12-27: both launchers read the file line by line, only NAME=value with a known name counts, the value is text; tests: tools/ans13/test_launcher.sh section 9c and tools/arkos/test_arkos.sh, each fails with the old launcher)
 - **Where:** `tools/ans13/Ember Pocket.sh:65` and `tools/arkos/Ember Pocket.sh:49`
 - **Mechanism:** Both scripts only strip `\r` and a UTF-8 BOM before executing `eval "$CONF_CLEAN"` / `. "$GAMEDIR/ember.conf"` / `eval "$CONF"`, allowing arbitrary shell execution from a user-editable config file on devices where launchers may run privileged.
 - **Fix:** Parse `KEY=VALUE` line-by-line against an explicit allowlist of supported `EMBER_*` variables instead of `eval` or `.`.

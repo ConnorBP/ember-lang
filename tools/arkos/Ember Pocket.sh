@@ -43,10 +43,34 @@ done
 # are kept in saves/settings.txt, and the command line would win over that file. Without them the program starts with the stored choice, and
 # with no stored choice with handheld and soft, as before.
 EMBER_POCKET_BORDER=; EMBER_POCKET_DISPLAY=; EMBER_POCKET_STATUS=on
+# ember.conf is READ, never run: only lines NAME=value with a name from this list count, and the value is taken as plain text (a pair of quotes around
+# it is removed; nothing is expanded, no command runs). A file written on a PC (CR LF line ends, a BOM) is fine. Anything else is named in the log.
+ember_conf_names=" EMBER_POCKET_DISPLAY EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_CLOCK EMBER_POCKET_TRIAL_SECS EMBER_POCKET_GPTOKEYB EMBER_POCKET_STOP_ES EMBER_POCKET_EARLY_START EMBER_MARKET_URL "
+ember_conf_read() {
+  local file="$1" line name val n=0 first=1
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    if [ "$first" = 1 ]; then line="${line#$'\xef\xbb\xbf'}"; first=0; fi
+    line="${line#"${line%%[![:space:]]*}"}"                       # leading blanks
+    case "$line" in ""|"#"*) continue ;; esac
+    line="${line#export }"; line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in *=*) ;; *) echo "  ember.conf line $n ignored (not NAME=value)"; continue ;; esac
+    name="${line%%=*}"; val="${line#*=}"
+    name="${name%"${name##*[![:space:]]}"}"
+    case "$name" in ""|*[!A-Z_0-9]*) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac
+    case "$ember_conf_names" in *" $name "*) ;; *) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac
+    case "$val" in
+      \"*\") val="${val#\"}"; val="${val%\"}" ;;
+      \'*\') val="${val#\'}"; val="${val%\'}" ;;
+      *) val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}" ;;   # an unquoted value ends at a blank and #
+    esac
+    case "$val" in *[[:cntrl:]]*) echo "  ember.conf line $n ignored (control characters)"; continue ;; esac
+    printf -v "$name" '%s' "$val"
+  done < "$file"
+}
 if [ -f ember.conf ]; then
-  CONF="$(tr -d '\r' < ember.conf)"
-  CONF="${CONF#$'\xef\xbb\xbf'}"
-  eval "$CONF"
+  ember_conf_read ember.conf
 fi
 export EMBER_POCKET_CLOCK
 chmod 755 ./ember_pocket_native 2>/dev/null

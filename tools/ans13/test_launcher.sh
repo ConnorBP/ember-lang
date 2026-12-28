@@ -236,6 +236,14 @@ printf 'EMBER_POCKET_DISPLAY=glow\n' > "$GD/ember.conf"
 run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
 check "the look is named: --display glow and no --border" 'grep "^args:" $T/out.log | grep -q -- "--display glow" && ! grep "^args:" $T/out.log | grep -q -e "--border"'
 
+echo "== 9c. ember.conf is read, never run: commands and expansions in it do nothing, unknown names change nothing, known names count =="
+new_env hostile ark; make_fwdb "$T/fwdb.txt" 1000
+printf '%s\n' "touch '$T/pwned1'" "\$(touch '$T/pwned2')" "EMBER_POCKET_DISPLAY=\$(touch '$T/pwned3')" 'EMBER_POCKET_STATUS=off;touch "'"$T"'/pwned4"' "PATH=/nonexistent" "FOO=bar" 'EMBER_POCKET_BORDER=full # a comment' > "$GD/ember.conf"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "no command in ember.conf ran" '! ls $T/pwned* >/dev/null 2>&1'
+check "a known name with a plain value still counts" 'grep "^args:" $T/out.log | grep -q -- "--border full"'
+check "a value is text, not shell (the look is refused as the letters it is)" 'LOGF | grep -q -F -- "ignoring EMBER_POCKET_DISPLAY='"'"'\$(touch"'
+
 echo "== 10. the probe runs on the EmuELEC layout and gives a verdict =="
 new_env probe emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 1000
 ( cd "$T" && env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" EMBER_POCKET_FWDB="$T/fwdb.txt" EP_PROC_INPUT_DEVICES="$SRC/testdata/ans13_input_devices.txt" bash "$SCRIPT_DIR/Ember Pocket Probe.sh" ) > "$T/probe_stdout.txt" 2>&1
