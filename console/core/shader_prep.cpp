@@ -34,7 +34,7 @@ template <class T, class B> inline T* exact_as(B& n) { return ast_as<T*>(&n); }
 
 // every expression slot directly below `e` (not `e` itself)
 template <class F> void each_child(Expr& e, const F& f) {
-    safety::check_stack("shader pass");   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
+    shaderkit::shader_stack();   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
     if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
@@ -59,7 +59,7 @@ template <class F> void each_child(Expr& e, const F& f) {
 
 // the statement's expression slots, in source order, and `blk` for every nested block
 template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
-    safety::check_stack("shader pass");
+    shaderkit::shader_stack();
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
     if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
@@ -229,7 +229,7 @@ struct Prep {
     std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
 
     std::string infer(const Expr& e) {
-        safety::check_stack("shader pass");   // (a long sum is this deep: the stack of the host may be 1 MB)
+        shaderkit::shader_stack();   // (a long sum is this deep: the stack of the host may be 1 MB)
         if (ast_as<const IntLit*>(&e)) return "i64";
         if (ast_as<const FloatLit*>(&e)) return "f32";
         if (ast_as<const BoolLit*>(&e)) return "bool";
