@@ -10,107 +10,107 @@ fn art_big_hearth() {
         ..............................
         ..............................
         .........000000000000000000000
-        .......00aaaaaaaaaaaaaaaaaaaaa
-        .......0aaaaaaaaaaaaaaaaaaaaaa
-        .....00aaaaaaaaaaaaaaaaaaaaaaa
-        .....0aaaaaaaaaaaaaaaaaaaaaaaa
+        .......00bbbbbbbbbbbbbbbbbbbbb
+        .......0abaa0aabaa0aabaa0aabaa
+        .....00aaaaa0aaaaa0aaaaa0aaaaa
+        .....0a0aaa0a0aaa0a0aaa0a0aaa0
         ....0aaaaaaaaaaaaaaaaaaaaaaaaa
-        ....0aaaaaaaaaaaaaaaaaaaaaaaaa
-        ...0aaaaaaaaaaaaaaaaaaaaaaaaaa
-        ...0aaaaaaaaaaaaaaaaaaaaaaaaaa
+        ....0abaa0aabaa0aabaa0aabaa0aa
+        ...0aaaaa0aaaaa0aaaaa0aaaaa0aa
+        ...00aaa0a0aaa0a0aaa0a0aaa0a0a
         ..0aaaaaaaaaaaaaaaaaaaaaaaaaaa
-        ..0aaaaaaaaaaaaaaaaaaaaaaaaaaa
-        .0aaaaaaaaaaaaaaaaaaaaaaaaaaaa
-        .0aaaaaaaaaaaaaaaaaaaaaaaaaaaa
-        0aaaaaaaaa00aaaaaaaaaa00aaaaaa
-        00aaaaaaa0000aaaaaaaa0000aaaaa
+        ..0baa0aabaa0aabaa0aabaa0aabaa
+        .0aaaa0aaaaa0aaaaa0aaaaa0aaaaa
+        .0aaa0a0aaa0a0aaa0a0aaa0a0aaa0
+        0aaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        000000000000000000000000000000
         .00007777777777777777777777777
         .00077777777777777777777777777
+        ..0666666666666666666666666666
         ..0777777777777777777777777777
         ..0777777777777777777777777777
-        ..0777777777777777777777777777
-        ..0777777777777777777777777777
+        ..0777770000000000000077000000
     """, 49);
     sprite(r"""
-        ...............000000.........
-        ..............00066000........
-        ..............00666600........
-        .............0066666600.......
-        0000000000000006666660000.....
-        aaaaaaaaaaaaaaa666666aa000....
-        aaaaaaaaaaaaaaaa6666aaaaa0....
-        aaaaaaaaaaaaaaaa6666aaaaaa0...
-        aaaaaaaaaaaaaaaaa66aaaaaaa0...
+        .............000000000........
+        .............067766610........
+        .............066666610........
+        .............0000000000.......
+        0000000000000a0676160aa00.....
+        bbbbbbbbbbbbbb0666610bbbb0....
+        0aabaa0aabaa0a0761660baa00....
+        0aaaaa0aaaaa0a0666610aaa0a0...
+        a0aaa0a0aaa0a00676160aa0a00...
         aaaaaaaaaaaaaaaaaaaaaaaaaaa0..
-        aaaaaaaaaaaaaaaaaaaaaaaaaaa0..
-        aaaaaaaaaaaaaaaaaaaaaaaaaaaa0.
-        aaaaaaaaaaaaaaaaaaaaaaaaaaaa0.
+        baa0aabaa0aabaa0aabaa0aabaa0..
+        aaa0aaaaa0aaaaa0aaaaa0aaaaa00.
+        aa0a0aaa0a0aaa0a0aaa0a0aaa0a0.
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaa0
-        aaaaaaaaaaaaaaaaaaaaaaaaaaaaa0
-        aaaaaaaaaaaaaaaaaaaaaaaaaaaaa0
+        0aabaa0aabaa0aabaa0aabaa0aaba0
+        0aaaaa0aaaaa0aaaaa0aaaaa0aaaa0
+        a0aaa0a0aaa0a0aaa0a0aaa0a0aaa0
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-        aaaa00aaaaaaaaaa00aaaaaaaaaaaa
-        aaa0000aaaaaaaa0000aaaaaaaaaa0
+        000000000000000000000000000000
         77777777777777777777776660000.
         77777777777777777777776666000.
-        7777777777777777777777666660..
-        7777777777777777777777666660..
-        7777777777777777777777666660..
-        7777777777777777777776666660..
+        6666666666666666666666666610..
+        7777777777777777777777666610..
+        7777777777777777777777666610..
+        0000007700000000000000666610..
     """, 50);
     sprite(r"""
-        ..077777700ccc11ccc00777700111
-        ..07777770cccc11cccc0777701111
-        ..0777777ccccc11ccccc777711111
-        ..0777777ccccc11ccccc7777111bb
-        ..0777777cccc1111cccc777711bbb
-        ..07777771111111111117777bbbb1
-        ..07777771111111111117777bbb11
-        ..0777777cccc1111cccc777711111
-        ..0777777ccccc11ccccc777711111
-        ..0777777ccccc11ccccc777711111
-        ..07777770cccc11cccc0777711111
-        ..077777700ccc11ccc00777711111
-        ..0777777777777777777777711111
-        ..0777777777777777777777711111
-        ..0777777777777777777777711111
-        ..0777777777777777777777711111
-        ..0777777777777777777777711111
-        ..0666666666666666666666611111
-        ..0066666666666666666666001111
-        ..0006666666666666666660000111
-        ...0dddd00dddd0000000000000000
-        ....dddd..dddd................
-        ...ddddd..ddddd...............
-        ..dddddddddddddddd............
-        ..dddddddddddddddd............
+        ..0777770ccccc11ccccc077011111
+        ..0766670c77cc1177ccc077011111
+        ..0777770c7ccc117cccc077011000
+        ..0777770ccccc11ccccc0770110bb
+        ..0777770ccccc11ccccc0770110bb
+        ..07777701111111111110660110bb
+        ..0777770111111111111077011000
+        ..0777770ccccc11ccccc077011111
+        ..0777770ccccc11ccccc077011111
+        ..0766670cccbb11ccbbc077011001
+        ..0777770cccbb11ccbbc077011001
+        ..0777770ccccc11ccccc077011001
+        ..0777770000000000000077011001
+        ..0777766666666666666667011111
+        ..077777addaddaddaddad77011111
+        ..077777d9dd9dd9dd9dd977011001
+        ..0777777777777777777777011001
+        ..0666666666666666666666011001
+        ..0066666666666666666666011001
+        ..0006666666666666666660011111
+        ...0dddd00dddd0000000000011111
+        ....d9dd..dd98.........6666666
+        ...ddd8d..d8ddd...............
+        ..dd9dddd8d9dd8ddd............
+        ..8dddd9dddd8d9dd8............
     """, 51);
     sprite(r"""
-        11100777700ccc11ccc006666660..
-        1111077770cccc11cccc06666660..
-        111117777ccccc11ccccc6666660..
-        bb1117777ccccc11ccccc6666660..
-        bb1117777cccc1111cccc6666660..
-        1111177771111111111116666660..
-        1111177771111111111116666660..
-        111117777cccc1111cccc6666660..
-        111117777ccccc11ccccc6666660..
-        111117777ccccc11ccccc6666660..
-        1111177770cccc11cccc06666660..
-        cc111777700ccc11ccc006666660..
-        cc11177777777777777776666660..
-        1111177777777777777777666660..
-        1111177777777777777777666660..
-        1111177777777777777777666660..
-        1111177777777777777776666660..
-        1111166666666666666666666660..
-        1111006666666666666666666600..
-        1110000666666666666666666000..
-        0000000000000000dddd00dddd0...
-        ................dddd..dddd....
-        ...............ddddd..ddddd...
-        ............dddddddddddddddd..
-        ............dddddddddddddddd..
+        111110770ccccc11ccccc0666610..
+        111110770c77cc1177ccc0666610..
+        000110770c7ccc117cccc0666610..
+        bc0110770ccccc11ccccc0611110..
+        bc0110660ccccc11ccccc0666610..
+        bc01107701111111111110666610..
+        0001107701111111111110666610..
+        111110770ccccc11ccccc0666610..
+        111110770ccccc11ccccc0666610..
+        100110770cccbb11ccbbc0666610..
+        100110770cccbb11ccbbc0666610..
+        100110770ccccc11ccccc0611110..
+        100c107700000000000000666610..
+        111c107666666666666666666610..
+        11111077addaddaddaddad666610..
+        10011066d9dd9dd9dd9dd9666610..
+        1001107777777777777776666610..
+        1001106666666666666666666610..
+        1001106666666666666666666600..
+        1111100666666666666666666000..
+        1111100000000000dddd00dddd0...
+        6666666.........d98d..d89d....
+        ...............d8ddd..dddd8...
+        ............dd8d9dd8ddd98ddd..
+        ............9dddd8d9dd8ddd98..
     """, 52);
     // apple tree, 48 x 60 in four pictures
     sprite(r"""
@@ -118,126 +118,126 @@ fn art_big_hearth() {
         ...............00ddddddd
         .............00ddddddddd
         ...........00ddddddddddd
-        ...........0dddddddddddd
-        .........00ddddddddddddd
-        .......00dddddd999dddddd
-        .....00dddddd99999dddddd
-        .....0ddddddd9999ddddddd
-        ....0ddddddd999ddddddddd
-        ....0ddddddd999ddddddddd
-        ...0dddddddd99dddddddddd
-        ...0dddddddddddddddddddd
-        ..0ddddddddddddddddddddd
-        ..0ddddddaadddddddd99ddd
-        .0ddddddaaaaddddd99999dd
-        .0ddddddaaaaddd9999999dd
-        0ddddddddaaddd9999999ddd
-        0ddddddddddddd99999ddddd
-        0dddddddddddddd99ddddddd
-        0ddddddddddddddddddddddd
-        0ddddddddddddddddddddddd
-        0ddddddddddd99dddd999ddd
-        0ddddddddddd99dddd9999dd
-        0dddddddddddddddddddaaad
-        .0ddddddddddddddddddaaaa
-        .0ddddddddddddddddddaaaa
+        ...........09999998ddddd
+        .........0099999d8d8dd99
+        .......009999dd999dddd99
+        .....00dd998d99999ddd8d8
+        .....0dd8d8dd9999dddd11d
+        ....0dddd8dd999dddddd0dd
+        ....0ddddddd999ddddd1aad
+        ...0dddddddd99ddddd1abaa
+        ...0dddddddd1111111daaaa
         ..0ddddddddddddddddddaad
-        ..0dddddddaaaadddddddddd
-        ..0dddddddaaaadddddddddd
+        ..0dddddd0ddddd999999dd9
+        .0dddddd9aadd999999999d9
+        .0ddd999abaa99999999998d
+        0dd99998aaaa999999999dd8
+        0dd99ddddaad8d99999ddddd
+        0dd8d8ddddddd1199ddddddd
+        0dddddddddddd1ddddddddd1
+        0ddddddddddd11dddddddd11
+        0dddd11ddd1199d1111111dd
+        0ddddddd1ddd99dddd999999
+        0dddddddd999999dddd90999
+        .0ddddd9999998d8dd99aadd
+        .0dddd99998ddddddd9abaad
+        ..0ddd99d8ddddddd8daaaad
+        ..0ddd8d8dd0dddddd11aadd
+        ..0ddddddddaaddddd1ddddd
     """, 53);
     sprite(r"""
         0000000.................
         ddddddd00...............
         ddddddddd00.............
-        ddddddddddd00...........
-        dddddddddddd0...........
-        ddddddddddddd00.........
+        ddd9ddddddd00...........
+        99999d8ddddd0...........
+        99d8d89dddddd00.........
         999dddddddddddd00.......
-        9999ddddddddddddd00.....
-        d999dddddddddddddd0.....
-        dd99ddddddddddddddd0....
-        dddddddaadddddddddd0....
-        ddddddaaaadddddddddd0...
-        ddddd9aaaadddddddddd0...
-        ddd9999aadddddddddddd0..
-        dd999999ddddddddddddd0..
-        dd99999ddddddddddddddd0.
-        ddd9999ddddddddddddddd0.
-        dddd99ddddddddddddddddd0
-        ddddddddddddddddddddddd0
-        ddddddddddddddddddddddd0
-        dddd99ddddddddddddddddd0
-        ddd9999dddddddddddddddd0
-        dd999999dddddaadddddddd0
-        dd999999ddddaaaaddddddd0
-        ddd9999dddddaaaaddddddd0
-        dddd99dddddddaaddddddd0.
-        dddddddddddddddddddddd0.
-        ddddddddddddddddddddd0..
-        ddddddddddddddddddddd0..
-        ddddddddddddddddddddd0..
+        9999dddd11ddddddd00.....
+        d999dddd1ddddddddd0.....
+        dd99ddd11dddddddddd0....
+        11ddd110dddddd9dddd0....
+        ddd1dddaadd99999d8dd0...
+        dd9999abaa999d8d8ddd0...
+        999999aaaa98ddddddddd0..
+        9999999aad8dddddddd110..
+        9899999dddddddddddd1dd0.
+        8dd9999dddd11dddd011dd0.
+        dddd99ddddd11ddd1aadddd0
+        11dddddddd11dd1dabaaddd0
+        1dddddddd11dddddaaaaddd0
+        1d1111111dddddd99aaddd10
+        ddd9999d99999999dddddd10
+        dd99999999998d8dddddd110
+        9999999998ddd10ddddd1d10
+        9d89999d8dddddaa1111dd10
+        dddd99d8dddddabaa11dd10.
+        dddddddddddddaaaa1ddd10.
+        dddddd11ddddddaa11dd10..
+        dddddd1dddddddd11ddd10..
+        ddddd11d1111111ddddd10..
     """, 54);
     sprite(r"""
-        ..0ddddddddddddddddddddd
-        ...0dddddddddddddddddddd
-        ...00ddddddddddddddddddd
-        .....0dddddddddddddddddd
-        .....00ddddddddddddddddd
-        .......00ddddddd0ddddddd
+        ..0dddddddabaaddd11ddddd
+        ...0ddddddaaaadd11ddd111
+        ...00dddd11aa111dddddddd
+        .....0ddddddddddddd999dd
+        .....00dddddddddd9999d8d
+        .......00ddddddd09ddddd8
         .........00dddd00ddddddd
         ...........0000000dddddd
-        .................00ddddd
-        ..................000166
-        ..................001166
-        ..................011166
-        ..................011166
-        ..................011166
-        ..................011166
-        ..................011166
+        .................00dddd1
+        ..................000111
+        ..................001111
+        ..................011611
+        ..................011661
+        ..................011661
+        ..................011661
+        ..................011661
+        ..................011661
+        ..................011611
         ..................011111
         ..................011111
-        ..................011166
-        ..................011166
-        ..................011166
-        ..................011166
-        ..................011111
-        .................0111111
-        .................0111111
+        ..................011611
+        ..................011661
+        ..................011661
+        .................0111661
+        .................0111661
         ...............001111111
-        ...............011111111
-        ..............0111111111
+        ...............011161111
+        ..............0110111011
         ..............0011111111
         ...............000000000
     """, 55);
     sprite(r"""
-        ddddddddddddddddddddd0..
-        dddddddddddddddddddd0...
-        ddaaaaddddddddddddd00...
-        ddaaaadddddddddddd0.....
-        ddddddddddddddddd00.....
-        ddddddd0ddddddd00.......
-        ddddddd00dddd00.........
-        dddddd0000000...........
-        ddddd00.................
+        dddd11dddddddddddddd10..
+        1110ddddddddddddddd10...
+        dddaa9dddddddddddd100...
+        d9abaad8ddddddddd10.....
+        99aaaad1ddddddd1100.....
+        d8daad1011ddd1100.......
+        11dddd100111100.........
+        1dddd10000000...........
+        ddd1100.................
+        011000..................
         111000..................
-        111100..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        111110..................
-        1111110.................
-        1111110.................
+        111010..................
+        101110..................
+        001110..................
+        100110..................
+        100010..................
+        001010..................
+        111010..................
+        011110..................
+        011110..................
+        011110..................
+        011010..................
+        111010..................
+        1110110.................
+        1011110.................
         111111100...............
-        111111110...............
-        1111111110..............
+        611111110...............
+        1101110110..............
         1111111100..............
         000000000...............
     """, 39);
@@ -248,105 +248,108 @@ fn art_big_pier() {
     sprite(r"""
         ...........000
         .........00111
-        .........01111
+        .........06666
         .......0011111
         ...00000001111
         ..001111111111
-        ..011111111111
+        ..011666666666
         ...01111111111
         ....0111111111
-        ....0777cccc77
-        ...0cc77cccc77
-        .00ccc77ccccc7
-        .0cccc77cccccc
-        0cccc777cccccc
-        0ccc77ccccccca
-        0ccc77cccccaaa
-        0cccc777cccaab
-        0ccccc77ccaabb
-        0ccccc77ccaabb
-        0ccccc777caabb
-        0ccccc7777aabb
-        0cccccc777aabb
-        0bbcccc777cccc
-        .0bbbccc77cccc
-        .00bbbbb77cccc
-        ...0bbbb77cccc
-        ...00bbb77cccc
+        ....0ccc0ccccc
+        ...0c77c0cccca
+        .00cc77c0cccaa
+        .0cc77cc0cccaa
+        0ccc77cc0ccaab
+        0ccc77cc0caabb
+        0ccc77cc0cabbc
+        0ccc77cc0cabcc
+        0ccc77cc0aabc7
+        0ccc77cc0abbc7
+        0ccc77cc0abbc7
+        0ccc77cc0aabc7
+        0ccccccc0cabbc
+        0ccc7ccc0ccaab
+        .0cccccc0ccccc
+        .00ccccc0ccccc
+        ...0bbbb0bbbbb
+        ...00bbb0bbbbb
         .....000111111
-        .....001111111
+        .....001666666
         .......0111111
     """, 49);
     sprite(r"""
         000...........
         11100.........
-        11110.........
+        61110.........
         1111100.......
         11110000000...
         1111111111000.
-        11111111111000
+        66666111111000
         11111111110000
         1111111110....
-        77cccc7770....
-        77cccc77cc0...
-        7ccccc77ccc00.
-        cccccc77cccc0.
-        cccccc77cccc70
-        accccccccc7770
-        aaaccccccc7770
-        baacccccccccc0
-        bbaaccccccccc0
-        bbaaccccbbccc0
-        bbaaccccbbbcc0
-        bbaaccc7bbbbb0
-        bbaccc77bbbbb0
-        cccccc77bbbbb0
-        ccccc77bbbbb0.
-        ccccc77bbbb00.
-        cccc77bbbb0...
-        cccc77bbb00...
+        ccccc0cbb0....
+        ccccc0bcbb0...
+        ccccc0cbbbb00.
+        bcccc0bcbbbb0.
+        bcacc0cbbbbbb0
+        baccc0bcbbbbb0
+        bbacc0cbbbbbb0
+        bbacc0bcbbbbb0
+        cbbac0cbbbbbb0
+        7cbac0bcbbbbb0
+        7cbac0cbbbbbb0
+        7cbac0bcbbbbb0
+        cbbac0cbbbbbb0
+        baacc0bcbbbbb0
+        ccccc0cbbbbb0.
+        ccccc0bcbbb00.
+        bbbbb0bbbb0...
+        bbbbb0bbb00...
         111111000.....
-        111111100.....
+        666666100.....
         1111110.......
     """, 50);
     sprite(r"""
-        .......0011111
-        .........00006
-        .........00066
+        .......0011661
+        .........00001
+        .........00061
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0000
         ..........0666
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0661
+        ..........0000
         ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        ..........0666
-        .........00666
-        .........00666
+        ..........0661
+        ..........0661
+        ..........0661
+        .........00661
+        .........00661
         ........000066
         ........000001
         .........00000
     """, 51);
     sprite(r"""
         1111100.......
-        60000.........
-        66000.........
-        6610..........
-        6110..........
+        10000.........
+        11000.........
+        1110..........
+        1110..........
+        1110..........
+        0000..........
+        6660..........
         1110..........
         1110..........
         1110..........
@@ -359,11 +362,8 @@ fn art_big_pier() {
         1110..........
         1110..........
         1110..........
-        1110..........
-        1110..........
-        1110..........
-        1110..........
-        1110..........
+        0000..........
+        6660..........
         1110..........
         1110..........
         1110..........
@@ -376,89 +376,89 @@ fn art_big_pier() {
     // reeds and lotus, 56 x 40 in four pictures
     sprite(r"""
         ...........00...............
-        .........00bb00.............
-        .........0bbbb0.............
-        ........0bbbbbb0............
-        ........0bbbbbb0............
-        ........0bbbbbb0............
-        ...00...0bbbbbb0.....00.....
-        .00bb0..0bbbbbb0...00bb00...
-        .0bbbb000bbbbbb0...0bbbb0...
-        0bbbbbb000bbbb0...0bbbbbb0..
-        0bbbbbb0..0bb0....0bbbbbb0..
-        0bbbbbb0..00d0....0bbbbbb0..
-        0bbbbbb0..0ddd0...0bbbbbb0..
-        .0bbbb0...0dddd0...0bbbb0...
-        .00bb0....0dddd0...00bb0....
-        ..00d0....0dddd0....00d0....
-        ..0ddd0...0dddd0....0ddd0...
-        ..0dddd0..0dddd0....0dddd0..
-        ..0dddd0..0dddd0....0dddd0..
-        ..0dddd0...0dddd0...0dddd0..
+        .........00ca00.............
+        .........0cbaa0.............
+        ........0cbbbaa0............
+        ........0cbbbaa0............
+        ........0cbbbaa0............
+        ...00...0cbbbaa0.....00.....
+        .00ca0..0cbbbaa0...00ca00...
+        .0cbaa000cbbbaa0...0cbaa0...
+        0cbbbaa000cbaa0...0cbbbaa0..
+        0cbbbaa0..0ca0....0cbbbaa0..
+        0cbbbaa0..0080....0cbbbaa0..
+        0cbbbaa0..0dd80...0cbbbaa0..
+        .0cbaa0...0ddd80...0cbaa0...
+        .00ca0....0ddd80...00ca0....
+        ..0080....0ddd80....0080....
+        ..0dd80...0ddd80....0dd80...
+        ..0ddd80..0ddd80....0ddd80..
+        ..0ddd80..0ddd80....0ddd80..
+        ..0ddd80...0ddd80...0ddd80..
     """, 53);
     sprite(r"""
         ............................
         ............................
         .....00.....................
-        ...00bb00...................
-        ...0bbbb0...................
-        ..0bbbbbb0..................
-        ..0bbbbbb0..................
-        ..0bbbbbb0..................
-        ..0bbbbbb0..................
-        ..0bbbbbb0..................
-        ..0bbbbbb0..................
-        ...0bbbb0...................
-        ...00bb0....................
-        ....00d0....................
-        ....0ddd0........00.........
-        ....0dddd0.....00ee00.......
-        ....0dddd0.....0eeee0.......
-        ...0dddd0....00eeeeee00.....
-        ...0dddd0....0eeeeeee00.....
-        ..0dddd0...00eeeeeeee0e00...
+        ...00ca00...................
+        ...0cbaa0...................
+        ..0cbbbaa0..................
+        ..0cbbbaa0..................
+        ..0cbbbaa0..................
+        ..0cbbbaa0..................
+        ..0cbbbaa0..................
+        ..0cbbbaa0..................
+        ...0cbaa0...................
+        ...00ca0....................
+        ....0080....................
+        ....0dd80........00.........
+        ....0dddd0.....007e00.......
+        ....0dddd0.....07eee0.......
+        ...0ddd80....007eeeee00.....
+        ...0ddd80....07eeeeee00.....
+        ..0ddd80...007eeeeeee0700...
     """, 54);
     sprite(r"""
-        ..0ddddd0...0ddd0...0dddd0..
-        ...0ddddd0..0dddd0..0dddd0..
-        ...0ddddd0..0dddd0..0dddd0..
-        ....0dddd0..0dddd0..0dddd0..
-        ....0dddd0..0dddd0..0dddd0..
-        ....0dddd0..0dddd0..0dddd0..
-        ....0ddddd000dddd000ddddd000
-        .....0ddddd00dddd00ddddd000d
-        .....0ddddd00dddd00dddd0..0d
-        ......0dddd00ddddd0dddd0..0d
-        ......0dddd00ddddd0dddd0..0d
-        ......0ddddd0dddddddddd0..0d
-        ......0ddddd0dddddddddd000dd
-        .......0ddddddddddddddd0dddd
-        .......0ddddddddddddddd0dddd
-        ........0ddddddddddddddddddd
-        ........0ddddddddddddddddddd
-        ........00dddddddddddddddddd
-        ........000ddddddddddddddddd
+        ..0dddd80...0dd80...0ddd80..
+        ...0dddd80..0ddd80..0ddd80..
+        ...0dddd80..0ddd80..0ddd80..
+        ....0ddd80..0ddd80..0ddd80..
+        ....0ddd80..0ddd80..0ddd80..
+        ....0ddd80..0ddd80..0ddd80..
+        ....00ddd8000d0d8000d9d08000
+        .....0d9d0800d0d800dddd80000
+        .....0ddd08000d9800ddd80..00
+        ......0d0d8000ddd80ddd80..0d
+        ......0d09800dddd80d9080..0d
+        ......00ddd80ddd09ddd080..0d
+        ......00ddd80d9d0ddd0d8000dd
+        .......0ddd0ddd0dddd0d800ddd
+        .......09d0dddd0ddd0dd800ddd
+        ........0d0ddd0d9dd0ddd0ddd9
+        ........08ddd98ddd8dddd89dd8
+        ........009dd8dddd8dd98dddd8
+        ........000dd8ddd89ddd8ddd8d
         .........0000000000000000000
     """, 55);
     sprite(r"""
-        ..0dddd0...00eee77eeeeee0...
-        .0ddddd0..00eeee777eeeeee00.
-        .0ddddd0..0eeee777777eeeee0.
-        0ddddd0...0eeee77777eeeeeee0
-        0dddd0...00eeeee777eeeeeeee0
-        0ddd0...0eeeeeee77eeeeeeeee0
-        ddd0..00eeeeeeeeeeeeeeeeeee0
-        ddd0..00eeeeeeeeeeeeeeeeee0.
-        dddd00..0eeeeeeeeeeeeeeee0..
-        dddd00..0eeeeeeeeeeeeeeee0..
-        ddd0...0000eeeeeeeeeeeee000.
-        ddd0..0dddddddddddddddddddd0
-        ddd000dddddddddddddddddddddd
-        dd00dddddddddddddddddddddddd
-        d00ddddddddddddddd9999ddddd0
-        dd0ddddddddddddddd9999dddd0.
-        ddd0ddddddddddddddddddddd00.
-        ddd0000ddddddddddddddddd0...
+        ..0ddd80...007eeeeeeeeee0...
+        .0dddd80..0007eeeeeeeeee000.
+        .0dddd80..0707eeeeeeeeee070.
+        0dddd80...07e07eeeeeeee07ee0
+        0ddd80...000707eeeeeeee07070
+        0dd80...07e07e07ee7eee07e070
+        0d80..00eeee0e0eccccce0e0ee0
+        d980..00eeee0ee0cbccb0ee0e0.
+        ddd800..0eeee0e0ccccc0e0e0..
+        ddd800..0eeee0ee0eee0ee0e0..
+        dd80...0000eeeee0eee0eee000.
+        9d80..0dddddddddddddddddddd0
+        d08000dddddddddddddddddddddd
+        d800d999999999988899999999dd
+        800dddddddddd88ddd88ddddddd0
+        080dddddddd88ddddddd88dddd0.
+        dd80dddddd8ddddddddddd8dd00.
+        dd80000888888888888888880...
         d00....00dddddddddddddd00...
         0........00000000000000.....
     """, 39);

@@ -48,8 +48,9 @@ fn draw_race() {
     }
     for (let mut b: i64 = 0; b < g_nb; b += 1) { add(V_BALL, 0, 0, rel_fine(cz, g_balls[b].z * ZF), g_balls[b].x); }
     for (let mut r: i64 = 0; r < g_nr; r += 1) { add(V_BRIAR, 0, 0, rel_fine(cz, g_briars[r].z * ZF), g_briars[r].x); }
-    draw_things(g_k[p].wheel);
     let px: i64 = beside_me(g_k[p].x);
+    g_me_x = px;
+    draw_things(g_k[p].wheel);
     if (g_k[p].dr != 0) { draw_sparks(px, 130, g_k[p].dr, g_k[p].tier, g_t); }
     if (g_k[p].boost > 0) { draw_boost(px, 130, g_t, (g_k[p].big > 0 || g_flame_all) ? 1 : 0); }
     if (g_k[p].bell > 0) { draw_bell(px, 130, g_k[p].bell, g_t); }

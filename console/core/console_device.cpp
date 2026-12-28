@@ -689,7 +689,8 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
 
 // spr_fit(id, x, y, w, h, flags): sprite `id` drawn w pixels wide and h pixels high, its top left corner at (x, y): a picture that comes nearer grows a pixel at a time.
 // Pixel (i, j) of the box takes the texel under its own middle, so a box of the sprite's own size gives spr's picture and a cut box shows exactly the pixels an uncut
-// one shows there. Flags 1 and 2 mirror as in spr. The whole visible box is charged, clear pixels too (they are visited), like a rect of that size.
+// one shows there. Flags 1 and 2 mirror as in spr; 8 draws every second pixel only, like the black fields of a chessboard that lies still on the screen, so what is
+// behind can be seen (a tree between the camera and the player). The whole visible box is charged, clear pixels too (they are visited), like a rect of that size.
 void n_spr_fit(int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t flags) {
     Work wk;
     if (id < 0 || id >= kMaxSprites) return;
@@ -704,7 +705,8 @@ void n_spr_fit(int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t f
     const int j0 = std::max(0, -dy), j1 = std::min(bh, kScreenH - dy);
     if (i1 <= i0 || j1 <= j0) return;
     const int n = i1 - i0;
-    uint8_t col[kScreenW], line[kScreenW];
+    uint8_t col[kScreenW], line[kScreenW], board[kScreenW];
+    const bool sieve = (flags & 8) != 0;
     for (int i = 0; i < n; ++i) {
         const int si = ((2 * (i0 + i) + 1) * s.w) / (2 * bw);   // below 2 * 4096 * 32: fits
         col[i] = uint8_t((flags & 1) ? s.w - 1 - si : si);
@@ -720,13 +722,16 @@ void n_spr_fit(int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t f
         if (plain) {
             if (sj != have) { for (int i = 0; i < n; ++i) line[i] = row[col[i]]; have = sj; }
             const size_t at = size_t((dy + j) * kScreenW + dx + i0);   // on the screen: the bounds above
-            kern::spr_row(g_dev.fb + at, g_dev.disp[2] ? g_dev.lp + at : nullptr, line, n, false, g_dev.palmap, g_dev.dl);
-            if (g_dev.away_used) kern::spr_row(g_dev.hu + at, nullptr, line, n, false, kNothing, 0);   // as in spr: these pixels wait on no shader any more
+            const uint8_t* put = line;
+            if (sieve) { for (int i = 0; i < n; ++i) board[i] = ((dx + i0 + i + dy + j) & 1) ? uint8_t(255) : line[i]; put = board; }
+            kern::spr_row(g_dev.fb + at, g_dev.disp[2] ? g_dev.lp + at : nullptr, put, n, false, g_dev.palmap, g_dev.dl);
+            if (g_dev.away_used) kern::spr_row(g_dev.hu + at, nullptr, put, n, false, kNothing, 0);   // as in spr: these pixels wait on no shader any more
             continue;
         }
         for (int i = 0; i < n; ++i) {
             const uint8_t v = row[col[i]];
-            if (v != 255) plot_cam(x + i0 + i, y + j, v, zmp ? zmp[sj * kMaxSpriteDim + col[i]] : 0);
+            if (v == 255 || (sieve && ((dx + i0 + i + dy + j) & 1))) continue;
+            plot_cam(x + i0 + i, y + j, v, zmp ? zmp[sj * kMaxSpriteDim + col[i]] : 0);
         }
     }
     g_px = int64_t(n) * (j1 - j0);

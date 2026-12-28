@@ -32,7 +32,7 @@ function places(info, name) {
     const n = info.curve.length, bent = (s) => { let v = 0; for (let i = 0; i < 7; i++) v += Math.abs(info.curve[(s + n - i) % n]); return v; };
     let lo = 20, hi = 20;
     for (let s = 20; s < n; s++) { if (bent(s) < bent(lo)) lo = s; if (bent(s) > bent(hi)) hi = s; }
-    return [lo, hi].map((s, i) => ({ kind: { kart: V.KART, ball: V.BALL, briar: V.BRIAR }[name], name, z: s * SEG + 77, lane: i ? -420 : 330, what: { kart: 4, ball: 11, briar: 12 }[name] }));
+    return [lo, hi].map((s, i) => ({ kind: { kart: V.KART, ball: V.BALL, briar: V.BRIAR }[name], name, z: s * SEG + 77, lane: i ? -420 : 330, what: { kart: i ? 2 : 4, ball: 11, briar: 12 }[name] }));       // the two rivals with the thinnest tops
   }
   const l = info.things.filter((t) => t.name === name && Math.abs(t.lane) < 1700), n = info.curve.length;
   const bent = (t) => { let v = 0; for (let i = 0; i < 7; i++) v += Math.abs(info.curve[(Math.floor(t.z / SEG) + n - i) % n]); return v; };

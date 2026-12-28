@@ -1706,7 +1706,7 @@ static void sec_sprite_rows() {
 }
 
 // spr_fit(): a sprite at any size. The picture is compared with one worked out here from the art and the rule "a pixel of the box shows the texel under its middle"
-// (cut boxes, mirrors, palette map, camera and light included); zmode(1) takes the pixel loop and must give the same picture and charge; the own size is spr()
+// (cut boxes, mirrors, the chessboard, palette map, camera and light included); zmode(1) takes the pixel loop and must give the same picture and charge; the own size is spr()
 static void sec_sprite_fit() {
     uint32_t seed = 0x2F6E2B1u;
     auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
@@ -1731,7 +1731,7 @@ static void sec_sprite_fit() {
         if (variant >= 3) { calls += "    pal(3, 9);\n    pal(7, 1);\n"; pm[3] = 9; pm[7] = 1; }
         int64_t area = 0;
         for (int i = 0; i < 60; ++i) {
-            const int id = int(rnd() % 8), flags = int(rnd() % 4);
+            const int id = int(rnd() % 8), flags = int(rnd() % 4) + (i % 4 == 3 ? 8 : 0);
             int w = int(rnd() % 90) - 2, h = int(rnd() % 90) - 2, x = int(rnd() % 230) - 50, y = int(rnd() % 210) - 50;
             if (i % 10 == 0) { w = 300 + int(rnd() % 3000); h = 200 + int(rnd() % 900); x = -int(rnd() % 1500); y = -int(rnd() % 300); }   // far larger than the screen
             calls += "    spr_fit(" + std::to_string(id) + ", " + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(w) + ", " + std::to_string(h) + ", " + std::to_string(flags) + ");\n";
@@ -1744,7 +1744,7 @@ static void sec_sprite_fit() {
                     if (flags & 1) tx = dims[id][0] - 1 - tx;
                     if (flags & 2) ty = dims[id][1] - 1 - ty;
                     const char c = art[id][size_t(ty * dims[id][0] + tx)];
-                    if (c == '.') continue;
+                    if (c == '.' || ((flags & 8) && ((sx + sy) & 1))) continue;       // 8: a chessboard on the screen
                     want[size_t(sy * 160 + sx)] = uint8_t(pm[c >= 'a' ? c - 'a' + 10 : c - '0']);
                     wlp[size_t(sy * 160 + sx)] = 35;
                     ++drawn;
