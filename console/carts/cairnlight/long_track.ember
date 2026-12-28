@@ -565,6 +565,18 @@ fn tk_station(x: i64, y: i64, z: i64, d: i64) {
     vox_set(x + px * 3 + ax * 3, y + 1, z + pz * 3 + az * 3, B_BELL);
     tk_settle(x, y, z);
 }
+// For the villages' links (ll-orders): a station where there is room for it, else false and nothing is built: under the line and the platform the land's own ground at height y, over them three blocks of room
+fn station_offer(x: i64, y: i64, z: i64, d: i64) -> bool {
+    let ax: i64 = TK_DX[d & 1]; let az: i64 = TK_DZ[d & 1];
+    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) { for (let mut k: i64 = 0; k <= 3; k += 1) {
+        if (k > 0 && abs(i) > 3) { continue; }
+        let cx: i64 = x + ax * i + az * k; let cz: i64 = z + az * i - ax * k; let v: i64 = vox_get(cx, y, cz);
+        if (!ck_wild(v) && !tk_fixed(v)) { return false; }
+        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (!(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
+    } }
+    tk_station(x, y, z, d);
+    return true;
+}
 global ck_on: bool = false; global ck_x: i64 = 0; global ck_y: i64 = 0; global ck_z: i64 = 0;
 global ck_qx: i64[1536]; global ck_qy: i64[1536]; global ck_qz: i64[1536]; global ck_qh: i64 = 0; global ck_qt: i64 = 0;
 global ck_seen: i64[4096];

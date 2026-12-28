@@ -26,7 +26,6 @@ global ct_ride_load: i64 = 0;
 global ct_out_t: i64 = 0 - 1; global ct_blow_t: i64 = 0;
 global ct_near: i64 = 0;
 global ct_ids: i64[8]; global ct_n: i64 = 0; global ct_dark: bool = false;
-global ct_oldn: i64 = 0;
 // the place of a cart in the world (ct_world): 1/256 block, and a turn of 4,096
 global ct_ox: i64 = 0; global ct_oy: i64 = 0; global ct_oz: i64 = 0; global ct_oh: i64 = 0; global ct_op: i64 = 0;
 global ct_drawn: i64 = 0;
@@ -64,6 +63,17 @@ fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
 fn ct_nwag(c: i64) -> i64 { return c & 3; }
 fn ct_mass(c: i64) -> i64 { return 4 + 3 * (c & 3) + clamp(c >> 2, 0, 24); }      // an empty cart 4, each wagon 3, each half-load 1 (iron: two); held in bounds, the word comes from a file
+// For the villages' orders (ll-orders): a load is put into a cart, or taken out (weight below 0), its weight in halves (iron twice). False, and nothing is changed, when the tubs have no room (two loads each) or
+// it does not hold so much
+fn cart_load(id: i64, weight: i64) -> bool {
+    if (thing_get(id, 0) != CT_KIND) { return false; }
+    let c: i64 = thing_get(id, 6); let w: i64 = clamp(c >> 2, 0, 24) + weight;
+    if (w < 0 || w > 4 * (1 + ct_nwag(c))) { return false; }
+    thing_set(id, 6, (c & 3) | (w << 2));
+    return true;
+}
+// what an engine adds to a cart's speed each tick: none is known yet (the BOILER of a Great Cairn, wave 6)
+fn cart_engine(id: i64) -> i64 { return 0; }
 fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy: i64 = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
 // the cell over a piece is free for a cart (air, reeds, a curtain or water)
 fn ct_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y + 1, z); return v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER; }
@@ -303,6 +313,7 @@ fn ct_step(id: i64) {
         // the pull of the slope, the friction, the pole and the brake
         let slope: i64 = ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
+        v += cart_engine(id);
         let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }       // in water over its floor it stops softly
@@ -585,7 +596,6 @@ fn ct_tick() {
     ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
     let m: i64 = min(ct_n, CT_AWAKE);
     for (let mut i: i64 = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
-    ct_oldn = m;
     for (let mut i: i64 = 0; i < m; i += 1) {
         let id: i64 = ct_ids[i];
         if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }

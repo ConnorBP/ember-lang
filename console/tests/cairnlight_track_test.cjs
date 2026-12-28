@@ -188,6 +188,12 @@ const OPS = `
         for (let mut i: i64 = 0; i < 40; i += 1) { if (!tk_lay_one(d)) { break; } if (i >= n || t437x[i] != tk_ex * 1000 + tk_ey) { bad += 1; } laid += 1; }
         tracen(n); tracen(laid); tracen(bad); tracen(why); tracen(tk_msg); tracen(bo); }
     if (op == 441) { let x: i64 = load(51); let y: i64 = LL_SEA + 8; let z: i64 = load(53); for (let mut i: i64 = 0; i < 14; i += 1) { vox_set(x + i, y, z, load(54)); for (let mut k: i64 = 1; k < 9; k += 1) { vox_set(x + i, y + k, z, 0); } } vox_set(x + 6, y, z, load(55)); tracen(ck_intro_try(x, z, 1, 0) ? 1 : 0); tracen(vox_get(x + 6, y, z)); tracen(vox_get(x, y, z)); }
+    if (op == 447) { // a station offered on a meadow of turf at the height of the sea + 8, then where a crate stands under its platform
+        let x: i64 = load(51); let y: i64 = LL_SEA + 8; let z: i64 = load(53);
+        for (let mut i: i64 = 0 - 6; i <= 6; i += 1) { for (let mut k: i64 = 0 - 6; k <= 6; k += 1) { vox_set(x + i, y, z + k, B_TURF); for (let mut u: i64 = 1; u < 5; u += 1) { vox_set(x + i, y + u, z + k, 0); } } }
+        vox_set(x + 2, y, z - 2, B_CRATE); tracen(station_offer(x, y, z, 1) ? 1 : 0); tracen(vox_get(x, y, z)); tracen(vox_get(x + 2, y, z - 2));
+        vox_set(x + 2, y, z - 2, B_TURF); tracen(station_offer(x, y, z, 1) ? 1 : 0); tracen(vox_get(x, y, z)); tracen(vox_get(x + 3, y + 1, z - 3)); tracen(vox_get(x + 2, y, z - 2));
+        let c: i64 = ct_put(x, y, z, 1); tracen(cart_load(c, 4) ? 1 : 0); tracen(cart_load(c, 1) ? 1 : 0); tracen(cart_load(c, 0 - 5) ? 1 : 0); tracen(cart_load(c, 0 - 1) ? 1 : 0); tracen(ct_mass(thing_get(c, 6))); thing_del(c); }
     if (op == 442) { hint_show(load(51)); tracen(g_hint_now); tracen(g_hint_t); }
     if (op == 443) { let id: i64 = load(51); for (let mut i: i64 = 0; i < load(52); i += 1) { ct_step(id); } }
     if (op == 445) { let id: i64 = load(51); let k: i64 = load(53); let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let a: i64 = thing_get(id, 4); let mut q: i64 = 0; for (let mut i: i64 = 0; i < load(52); i += 1) { if (k == 0) { q += vox_get(x, y, z); } if (k == 1) { q += tk_at(x, y, z, 1); } if (k == 2) { q += ct_can_go(x, y, z, (a >> 16) & 3) ? 1 : 0; } if (k == 3) { q += thing_get(id, 4); } if (k == 4) { q += thing_near(x, z, 0, CT_KIND); } if (k == 5) { q += ct_go(id, x, y, z, (a >> 16) & 3, 60000) ? 1 : 0; } if (k == 6) { q += tk_mask(x, y, z, TK_P0); } if (k == 7) { ct_step(id); } if (k == 8) { q += ct_room(x, y, z, (a >> 16) & 3, 5); } } tracen(q); }
@@ -200,7 +206,6 @@ const OPS = `
 `;
 
 const EXTRA = `
-global g_hit_dummy: i64 = 0;
 global ty409: i64[600]; global t437x: i64[64]; global t437z: i64[64];
 global t_x0: i64 = 0; global t_y0: i64 = 0; global t_z0: i64 = 0; global t_ca: i64 = 0; global t_cb: i64 = 0; global t_cc: i64 = 0;
 fn t411_line() {
@@ -613,6 +618,7 @@ async function keepScene(src) {
   out.bell = [n0, (await E(s, 444, SX, SZ))[0], (await E(s, 406, c))[1] - SX];
   await E(s, 401, SX, Y1 + 1, SZ, 0); await E(s, 424, SX, Y1, SZ); for (let i = 0; i < 6; i++) await E(s, 426);
   out.bell2 = [(await E(s, 444, SX, SZ))[0], (await E(s, 414, SX, SZ))[2] - SX];
+  out.offer = await E(s, 447, R.x0 + 96, 0, R.z0 + 8);
   // the old line of the first village: on turf it is built, over a crate or boards never
   const crate = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_CRATE), boards = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_BOARDS), turf = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_TURF);
   out.intro = [crate[0], crate[1] === K.B_CRATE, boards[0], boards[1] === K.B_BOARDS, turf[0]];
@@ -937,6 +943,8 @@ async function realScenes(src = CART) {
     check(r.cross.slice(6, 10).join() === '1,0,3,2', 'and thrown, each side turns into another (' + r.cross.slice(6, 10) + ')');
     check(r.bell[0] === r.bell[1] && r.bell[2] === 20, 'the bell with a block over the stop: no cart is lost, it stays where it was (' + r.bell + ')');
     check(r.bell2[0] === r.bell[0], 'with the block gone the bell brings it (' + r.bell2 + ')');
+    check(r.offer.slice(0, 3).join() === [0, K.B_TURF, K.B_CRATE].join() && r.offer.slice(3, 7).join() === [1, 124, K.B_BELL, K.B_BOARDS].join(), 'a station is built where there is room for it, not over a crate (' + r.offer.slice(0, 7) + ')');
+    check(r.offer.slice(7).join() === '1,0,0,1,7', 'a tub takes two loads, no more, and gives back what it holds (' + r.offer.slice(7) + ')');
     check(r.intro[0] === 0 && r.intro[1] && r.intro[2] === 0 && r.intro[3] && r.intro[4] === 1, 'the old line is built on turf, never over a crate or a floor of boards (' + r.intro + ')');
   }
   if (want('give')) {
