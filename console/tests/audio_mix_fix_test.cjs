@@ -62,6 +62,29 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
     assert(JSON.stringify(kt) === JSON.stringify([1, 0, 1]), 'kickTrig values scheduled: ' + JSON.stringify(kt) + ', wanted 1, 0, 1');
     return JSON.stringify(kt);
   });
+  await section('the first mix row of a new glue, and the first after an unmute, teach the counter without a duck', async () => {
+    const p = page();
+    p.A.play(NOTE, 1, 0, undefined, MIX({ 13: 3 }));           // the tune runs, the modules are not ready yet
+    await p.A.prepareFilters();
+    const glue = p.nodes.find((n) => n.name === 'ember-glue');
+    p.A.play(NOTE, 2, 0, undefined, MIX({ 13: 4 }));           // the first row the glue gets: counter 4, no kick of this moment
+    const at = (from) => glue.calls.slice(from).filter((c) => c[0] === 'duckAmt' || c[0] === 'kickTrig');
+    let c = at(0);
+    assert(c.length === 3 && c[0][0] === 'duckAmt' && c[0][1] === 0 && c[1][0] === 'duckAmt' && c[1][1] === 10 && c[1][2] > c[0][2] && c[1][2] < c[0][2] + 0.01 &&
+           c[2][0] === 'kickTrig' && c[2][1] === 4 && c[2][2] === c[0][2], 'first row: ' + JSON.stringify(c));
+    let from = glue.calls.length;
+    p.A.play(NOTE, 3, 0, undefined, MIX({ 13: 5 }));           // a kick: the full depth at its own time
+    c = at(from);
+    assert(c.length === 2 && c[0][1] === 10 && c[1][0] === 'kickTrig' && c[1][1] === 5, 'a kick: ' + JSON.stringify(c));
+    p.A.setMuted(true);
+    p.A.play(NOTE, 4, 0, undefined, MIX({ 13: 7 }));
+    p.A.setMuted(false);
+    from = glue.calls.length;
+    p.A.play(NOTE, 5, 0, undefined, MIX({ 13: 8 }));           // the counter went on while muted
+    c = at(from);
+    assert(c.length === 3 && c[0][1] === 0 && c[1][1] === 10 && c[2][1] === 8, 'after the unmute: ' + JSON.stringify(c));
+    return '';
+  });
   const sendId = async (mixOn) => {   // the node a plain lead note's send connects to (the reverb send)
     const p = page();
     p.A.play(NOTE, 1, 0, undefined, MIX());

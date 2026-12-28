@@ -77,6 +77,11 @@ const level = (proc, params, blocks) => { let last; for (let q = 0; q < blocks; 
   const next = mkGlue(); level(next, gp({ kickTrig: 5 }), 400);   // the fifth kick, long over (400 quanta, about 1 s)
   const c = level(next, gp({ kickTrig: 0 }), 12);
   check('a kick counter that goes back to 0 does not duck', c > a * 0.95, 'open ' + a.toFixed(4) + ' after 5 -> 0 ' + c.toFixed(4));
+  // a counter that arrives with no duck depth for a few frames (the page's first row of a new glue, and after an unmute) is learned, not a hit
+  const late = mkGlue();
+  run(late, sine(128, 0), gp({ kickTrig: 7, duckAmt: arr(128, (i) => (i < 64 ? 0 : 15)) }), 128);
+  let lv; for (let q = 1; q < 12; q++) lv = run(late, sine(128, q * 128), gp({ kickTrig: 7 }), 128);
+  check('a counter taught with no duck depth does not duck', rms(lv, 0, 128) > a * 0.95, 'open ' + a.toFixed(4) + ' taught ' + rms(lv, 0, 128).toFixed(4));
   const d = level(next, gp({ kickTrig: 1 }), 12);
   check('the first kick after the counter went back to 0 ducks', d < a * 0.7, 'open ' + a.toFixed(4) + ' kick ' + d.toFixed(4));
 }
