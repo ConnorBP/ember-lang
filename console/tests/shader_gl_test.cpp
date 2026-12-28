@@ -1471,6 +1471,16 @@ void glass_tests(ShaderGl& sg, const std::string& repo, const std::string& outdi
   std::printf("GLASS_VIEWS 60 views, the second pass with clear blocks drawn in %d of them: worst %d px, %d over 40\n", glass_px, worst, bad);
   ok(glass_px >= 40, "glass: clear blocks were in view in most of the views (" + std::to_string(glass_px) + ")");
   ok(bad == 0, "glass: the chip matches the processor (<= 40 px) in 60 views, worst " + std::to_string(worst) + " px at " + worst_cam);
+  // no second pass without glass in view: looking away from every clear block draws none (a world with glass elsewhere costs the pass nothing)
+  {
+    const std::string big = repl(src, "vox_new(32, 24, 32);", "vox_new(96, 24, 96);");   // (the glass stands in the first 40 blocks; the eye is far off in the corner)
+    picture(sg, 1, repl(big, cam0, "vox_cam(80 * 256 + 97, 5 * 256 + 83, 80 * 256 + 61);\n    vox_look(0, 0 - 20, 40, 0);"), 3, err);
+    const int c_away = ec_vox_clear(), b_away = ec_vox_boxes();
+    picture(sg, 1, repl(big, cam0, "vox_cam(80 * 256 + 97, 5 * 256 + 83, 80 * 256 + 61);\n    vox_look(2549, 0 - 20, 40, 0);"), 3, err);
+    const int c_front = ec_vox_clear();
+    std::printf("GLASS_VIEW_TEST looking away from the glass: second pass %d (clear %d); looking at it: clear %d\n", b_away, c_away, c_front);
+    ok(c_away == 0 && b_away == 0 && c_front == 1, "glass: no second pass while no clear block is in view, one while there is (away " + std::to_string(c_away) + "/" + std::to_string(b_away) + ", front " + std::to_string(c_front) + ")");
+  }
   // controls
   {
     const std::string s1 = repl(src, cam0, "vox_cam(" + std::to_string(views[3].x) + ", " + std::to_string(views[3].y) + ", " + std::to_string(views[3].z) + ");\n    vox_look(0, 0 - 10, 40, 0);");

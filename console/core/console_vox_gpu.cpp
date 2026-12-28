@@ -294,10 +294,27 @@ bool boxes_in_view(bool clear) {
     if ((clear ? clear_cells() : box_cells()) == 0) return false;
     const State& S = state();
     const uint8_t* const cnt = clear ? g_cleared : g_boxed;
-    if (S.endless) return true;
+    if (S.endless && !clear) return true;
     float c[kCamValues];
     camera(c);
     if (!clear && c[23] > 0.5f) return true;
+    if (S.endless) {   // glass and ice in the window of an endless world: the pieces of 16 x 16 columns that hold some, as above, at the place the window has them (a column is (x + home's offset) & 255; the nearest of the window's turns round)
+        const int* E = end_now();
+        const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
+        for (int px = 0; px < kMapW; px += 16)
+            for (int pz = 0; pz < kMapW; pz += 16) {
+                int n = 0;
+                for (int x = px; x < px + 16 && !n; ++x)
+                    for (int zz = pz; zz < pz + 16 && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
+                if (!n) continue;
+                float rx = float(((px - E[0]) & 255) + 8) - c[0], rz = float(((pz - E[1]) & 255) + 8) - c[2];
+                rx -= 256.0f * std::floor((rx + 128.0f) * (1.0f / 256.0f)); rz -= 256.0f * std::floor((rz + 128.0f) * (1.0f / 256.0f));
+                const float r[3] = {rx, float(S.sy) * 0.5f - c[1], rz}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
+                const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
+                if (f > -ball && std::fabs(a) - f * ax < ball * nx && std::fabs(b) - f * ay < ball * ny) return true;
+            }
+        return false;
+    }
     const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
     for (int px = 0; px < S.sx; px += 16)
         for (int pz = 0; pz < S.sz; pz += 16) {
