@@ -1726,3 +1726,13 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] **A stick as a D-pad, in every game**: the weaker axis counts only near the diagonal and with hysteresis, the same rule in the native program, on the page and on touch pads (`stick_steps_test`).
   - [ ] Try the numbers with a real thumb: they come from a model.
 - [ ] A test for every game that a newcomer's first minute ends as the picture promises: what looks like something to stand on carries, what looks dangerous kills.
+
+## Textures That Reach the Horizon in Cairnlight (2026-12-28)
+
+- [x] Blocks lost their picture beyond about ten blocks: the smaller pictures took the most frequent colour, so every speck, joint and frame lost the vote (1.7 % of the pixels of flat ground still stood out at 10 to 20 blocks, 0.8 % at 20 to 40; about 29 % now). `vox_skin` keeps the shares of colours in loose blocks, frames and joints in built ones, the shape of plants; soft patches carry the far meadow; the far map shows the true blocks.
+- [x] Review: far towers are no zebras (courses of stone melt into the wall's light at the small size), built blocks get no patches, the meadow seen from a tower is calmer, chip and processor agree for a negative calm and hits behind the eye.
+  - [ ] Boards of houses at 45 to 60 blocks are flat again: the price of the calm towers.
+  - [ ] The Fens are still busy; plants far away are boxes; roofs are a little darker.
+  - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
+  - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
+- [ ] Glass (its frame must use the same rule for built blocks, `e_vox_built`) and wave two (the moving picture of lamps and water inside `e_vox_skin`) have to be joined by hand; the generated text for `land` has 57,818 of 65,536 bytes, so wave two's shorter `#line` form has to come with them.
