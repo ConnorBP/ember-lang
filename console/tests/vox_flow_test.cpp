@@ -228,6 +228,14 @@ void far_off() {
     for (int x = 21; x < 39; ++x) put(x, 2, 12, 0);                                          // at the foot of the shaft a tunnel is dug: 101 cells, too large; the foot itself stays full
     settle(8000);
     ok(unlike(48, 16, 24, 7, 100, 1) == 0, "a hollow that grows at its foot past its limit sinks at its top: " + std::to_string(unlike(48, 16, 24, 7, 100, 1)) + " cells differ");
+    begin(300);
+    for (int x = 4; x < 24; ++x) for (int z = 10; z < 14; ++z) for (int y = 3; y < 6; ++y) put(x, y, z, 0);   // a basin three deep, full
+    put(4, 6, 10, WATER); settle(8000);
+    ok(unlike(48, 16, 24, 7, 300, 1) == 0, "a basin three deep is full");
+    for (int x = 24; x < 28; ++x) for (int z = 10; z < 14; ++z) put(x, 3, z, 0);             // wider at its foot and, at once, a cell more at its rim: the layer between them stays full and says nothing
+    put(24, 5, 12, 0);
+    settle(8000);
+    ok(unlike(48, 16, 24, 7, 300, 1) == 0, "a hollow dug wider at its foot and at its rim is full in both: " + std::to_string(unlike(48, 16, 24, 7, 300, 1)) + " cells differ");
 }
 
 // ---- an endless world ----

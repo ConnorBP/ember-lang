@@ -29,7 +29,7 @@ constexpr size_t kListMost = 8192, kJobsMost = 24;
 constexpr uint8_t kNoRun[4] = {0, 0, 255, 0};   // a texel that says nothing: what a map is made with
 constexpr int kDX[6] = {1, -1, 0, 0, 0, 0}, kDZ[6] = {0, 0, 1, -1, 0, 0}, kDY[6] = {0, 0, 0, 0, -1, 1};
 
-struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells; uint32_t asker = 0; int64_t wave = 0; };   // wave: the last one in which something asked for it
+struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells, askers; int64_t wave = 0; };   // wave: the last one in which something asked for it; askers: all that ever did, each a cell of another layer over it: the last one is asked again every wave, all of them when it has ended
 struct Kind {
     bool on = false;
     int src = 0, run = 0, cost = 8, chan = 1, period = 12, fill = 512, meets = 0, makes = 0, pond = 0;
@@ -40,8 +40,9 @@ struct Kind {
     int64_t wave = 0;
     std::unordered_map<uint32_t, Job> jobs;
     std::vector<std::vector<uint32_t>> dry;   // hollows(): layers to sink, layers to rise (in order: what is written, and told, is the same on every machine)
-    std::map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>> up;
-    std::vector<uint32_t> leaks;   // the land's own sources that something runs away from
+    std::map<uint32_t, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>> up;   // the layers that want to rise, and who asked
+    struct Leak { uint32_t p; int run; };   // run: the cells that have run out of the highest layer so far
+    std::vector<Leak> leaks;       // the land's own sources that something runs away from, one a pond
     size_t lat = 0;
 };
 Kind K[kFlowKinds];
@@ -61,6 +62,7 @@ std::vector<Ev> g_ev;
 size_t g_ev_at = 0;
 int g_was = 0;
 FlowStat g_st;
+int64_t g_tick_b0 = 0;                       // g_st.basin at the beginning of this tick: one budget for the ways and the hollows
 
 inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 inline uint32_t pk(int x, int y, int z) { return uint32_t(y) << 16 | uint32_t(x) << 8 | uint32_t(z); }   // (sorted: the lowest first)
@@ -346,7 +348,7 @@ void full_changed(int k, const std::vector<uint32_t>& cells) {   // a hollow bec
     for (const uint32_t c : cells) { uint32_t u; if (step(c, 5, &u)) { look(k, u); for (int d = 0; d < 4; ++d) { uint32_t q; if (step(u, d, &q)) look(k, q); } } }
 }
 void fresh_ground() {
-    bool all = g_ground && !g_flow_knob[2];
+    bool all = (g_ground && !g_flow_knob[2]) || g_open[0].k.empty();
     for (int k = 0; k < kFlowKinds; ++k) all = all || g_open[k].n > Hash::kSize / 2 - 2048 || g_shut[k].n > Hash::kSize / 2 - 2048;
     if (all) for (int k = 0; k < kFlowKinds; ++k) { g_open[k].clear(); g_shut[k].clear(); }
     g_ground = false;
@@ -380,15 +382,16 @@ int amount_of(uint32_t p) {
 void end_job(int k, uint32_t key) {   // another one takes its place: its cells stand as the rule has them
     const auto it = K[k].jobs.find(key);
     if (it == K[k].jobs.end()) return;
-    const std::vector<uint32_t> c = std::move(it->second.cells);
+    const std::vector<uint32_t> c = std::move(it->second.cells), a = std::move(it->second.askers);
     K[k].jobs.erase(it);
     for (const uint32_t e : c) { g_h.erase(e); col_dirty(e); if (role(k, e) == kRun) look(k, e); }
+    for (const uint32_t e : a) look(k, e);
 }
 void sink(int k, const std::vector<uint32_t>& cells) {
     std::vector<uint32_t> was;
     for (const uint32_t c : cells) if (role(k, c) == kRun && pool(c)) { set_val(c, val(c), false); was.push_back(c); }
     if (was.empty()) return;
-    if (K[k].jobs.size() < kJobsMost) { uint32_t key = was[0]; for (const uint32_t c : was) { key = std::min(key, c); g_h[c] = 7; } end_job(k, key); for (const uint32_t c : was) g_h[c] = 7; Job& J = K[k].jobs[key]; J.down = true; J.h = 7; J.cells = was; J.asker = was[0]; }
+    if (K[k].jobs.size() < kJobsMost) { uint32_t key = was[0]; for (const uint32_t c : was) { key = std::min(key, c); g_h[c] = 7; } end_job(k, key); for (const uint32_t c : was) g_h[c] = 7; Job& J = K[k].jobs[key]; J.down = true; J.h = 7; J.cells = was; }
     full_changed(k, was);
 }
 
@@ -396,13 +399,12 @@ void sink(int k, const std::vector<uint32_t>& cells) {
 void looks(int k, size_t n) {
     Kind& L = K[k];
     fresh_ground();
-    const int64_t b0 = g_st.basin;
     struct N { uint32_t p; int v; bool unk; };
     static std::vector<N> nv;
     nv.clear();
     const size_t end = std::min(L.cur.size(), L.at + n);
     int lamps = emit_of(L.run) ? kFlowTickLamps : 1 << 30;   // a liquid that gives light repairs light at every cell it comes to or leaves (about 0.6 ms on the handheld): a few a tick
-    for (; L.at < end && lamps > 0 && g_st.basin - b0 < 2 * kFlowTickBasin; ++L.at) {
+    for (; L.at < end && lamps > 0 && (nv.empty() || g_st.basin - g_tick_b0 < kFlowTickBasin); ++L.at) {
         const uint32_t p = L.cur[L.at];
         if (!isfree(role(k, p))) continue;
         bool unk;
@@ -444,7 +446,7 @@ void looks(int k, size_t n) {
             if (d == 4) continue;
             uint32_t q;
             if (nrole(k, e.p, d, &q) != kSrc || win_cell_edited(X(q), Y(q), Z(q)) || (d < 4 && (!rests(k, q, kSrc) || !(ways_memo(k, q) >> (d ^ 1) & 1)))) continue;
-            if (std::find(L.leaks.begin(), L.leaks.end(), q) == L.leaks.end()) L.leaks.push_back(q);
+            if (std::none_of(L.leaks.begin(), L.leaks.end(), [&](const Kind::Leak& l) { return l.p == q; })) L.leaks.push_back({q, 0});
             break;
         }
     }
@@ -463,11 +465,11 @@ bool hollows(int k) {
     if (L.wat == 0) { g_done.clear(); g_held.clear(); L.dry.clear(); L.up.clear(); std::sort(L.wetlist.begin(), L.wetlist.end()); L.wetlist.erase(std::unique(L.wetlist.begin(), L.wetlist.end()), L.wetlist.end()); }
     fresh_ground();
     std::vector<std::vector<uint32_t>>& dry = L.dry;
-    std::map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>>& up = L.up;
-    const int64_t b0 = g_st.basin;
-    bool all = true;
+    std::map<uint32_t, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>>& up = L.up;
+    bool all = true, any = false;
     for (; L.wat < L.wetlist.size(); ++L.wat) {
-        if (g_st.basin - b0 > kFlowTickBasin) { all = false; break; }
+        if (any && g_st.basin - g_tick_b0 > kFlowTickBasin) { all = false; break; }
+        any = true;
         const uint32_t p = L.wetlist[L.wat];
         if (g_done.has(p) || role(k, p) != kRun || !(val(p) > 0 || pool(p))) continue;
         bool unk;
@@ -499,7 +501,9 @@ bool hollows(int k) {
             layer(k, c, R);
             uint32_t key = R[0];
             for (const uint32_t e : R) { g_got.put(e); key = std::min(key, e); }
-            if (!up.count(key)) up[key] = {R, p};
+            auto& u = up[key];
+            if (u.first.empty()) u.first = R;
+            u.second.push_back(p);
         }
     }
     if (!all) return false;   // (what sinks and what rises is known when all of them are measured)
@@ -507,10 +511,15 @@ bool hollows(int k) {
     for (auto& e : up) {
         const std::vector<uint32_t>& C = e.second.first;
         const auto f = L.jobs.find(e.first);
-        if (f != L.jobs.end() && !f->second.down) { f->second.asker = e.second.second; f->second.wave = L.wave; continue; }
+        if (f != L.jobs.end() && !f->second.down) {
+            std::vector<uint32_t>& a = f->second.askers;
+            for (const uint32_t c : e.second.second) { a.erase(std::remove(a.begin(), a.end(), c), a.end()); a.push_back(c); }
+            f->second.wave = L.wave;
+            continue;
+        }
         if (f != L.jobs.end()) end_job(k, e.first);
         Job J;
-        J.cells = C; J.asker = e.second.second; J.wave = L.wave; J.h = 8;
+        J.cells = C; J.askers = e.second.second; J.wave = L.wave; J.h = 8;
         for (const uint32_t c : C) J.h = std::min(J.h, role(k, c) == kRun ? amount_of(c) : 0);
         if (L.jobs.size() >= kJobsMost) J.h = 8;
         for (const uint32_t c : C) if (role(k, c) != kRun) { if (role(k, c) == kWash) event(c, mut().cells[at(c)]); g_wr.push_back(Wr{c, uint8_t(L.run)}); }
@@ -534,7 +543,7 @@ void run_jobs(int k) {
         if (!J.down && J.wave != L.wave) J.down = true;   // nothing feeds it any more: it sinks from where it is
         if (J.down) --J.h; else { J.acc += 32; if (J.acc >= n) { J.h = std::min<int64_t>(8, J.h + std::max<int64_t>(1, J.acc / n)); J.acc %= n; } }
         if (J.h != h0) for (const uint32_t c : J.cells) col_dirty(c);
-        if (!J.down && J.h < 8) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(std::max(1, J.h)); look(k, J.asker); continue; }
+        if (!J.down && J.h < 8) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(std::max(1, J.h)); look(k, J.askers.back()); continue; }
         if (J.down && J.h > 0) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(J.h); continue; }
         ended.push_back(key);
     }
@@ -542,58 +551,54 @@ void run_jobs(int k) {
         Job J = std::move(L.jobs[key]);
         L.jobs.erase(key);
         for (const uint32_t c : J.cells) g_h.erase(c);
+        for (const uint32_t c : J.askers) look(k, c);
         if (J.down) { for (const uint32_t c : J.cells) if (role(k, c) == kRun) look(k, c); continue; }
         for (const uint32_t c : J.cells) if (role(k, c) == kRun) set_val(c, val(c), true);
         full_changed(k, J.cells);
-        look(k, J.asker);
     }
 }
-// Every 30 ticks one of the places where a source of the land gives: when the still body it belongs to holds at most `pond` cells it loses 4 of its highest ones. They go on standing as running
-// liquid that the others feed, so the layer sinks as a whole when its last one is gone. A river, a lake: more cells than that, or land that is not here: they give for ever.
+// Every 30 ticks one of the places where a source of the land gives: when the still body it belongs to holds at most `pond` cells, 4 more cells of its highest layer have run out; when that is all of the
+// layer, it becomes running liquid that nothing feeds and sinks as a whole. A river, a lake: more cells than that, or land that is not here: they give for ever.
 bool pond_step(int k) {   // false: this place says nothing any more, the next one may
     Kind& L = K[k];
     if (L.leaks.empty()) return true;
     if (L.lat >= L.leaks.size()) L.lat = 0;
-    const uint32_t p = L.leaks[L.lat];
-    auto forget = [&]() { L.leaks.erase(L.leaks.begin() + long(L.lat)); };
-    if (role(k, p) != kSrc || win_cell_edited(X(p), Y(p), Z(p))) {   // it is gone: one of its neighbours takes its place on the list
-        for (int d = 4; d >= 0; --d) { uint32_t q; if (nrole(k, p, d, &q) == kSrc && !win_cell_edited(X(q), Y(q), Z(q)) && std::find(L.leaks.begin(), L.leaks.end(), q) == L.leaks.end()) { L.leaks[L.lat] = q; return false; } }
-        forget();
-        return false;
+    const uint32_t p = L.leaks[L.lat].p;
+    auto forget = [&]() { L.leaks.erase(L.leaks.begin() + long(L.lat)); return false; };
+    if (role(k, p) != kSrc || win_cell_edited(X(p), Y(p), Z(p))) {   // it is gone: the next one under or beside it takes its place on the list
+        for (int d = 4; d >= 0; --d) { uint32_t q; if (nrole(k, p, d, &q) == kSrc && !win_cell_edited(X(q), Y(q), Z(q))) { L.leaks[L.lat] = {q, 0}; return false; } }
+        return forget();
     }
-    g_seen.clear(); g_seen.put(p);
     static std::vector<uint32_t> body;
+    static Hash in;
+    in.clear(); in.put(p);
     body.assign(1, p);
     int top = 0;
-    bool gives = false;
     for (size_t h = 0; h < body.size(); ++h) {
         ++g_st.basin;
         top = std::max(top, Y(body[h]));
-        for (int d = 0; d < 6; ++d) {
-            uint32_t q;
-            const int r = nrole(k, body[h], d, &q);
-            if (r == kUnknown) { forget(); return false; }
-            if (r == kSrc && g_seen.put(q)) body.push_back(q);
-        }
-        if (int(body.size()) > L.pond) { forget(); return false; }
+        for (int d = 0; d < 6; ++d) { uint32_t q; const int r = nrole(k, body[h], d, &q); if (r == kUnknown) return forget(); if (r == kSrc && in.put(q)) body.push_back(q); }
+        if (int(body.size()) > L.pond) return forget();
     }
-    const std::vector<uint32_t> still = body;   // (the ways below measure hollows with the same sets)
-    for (size_t h = 0; h < still.size() && !gives; ++h) for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; if (nrole(k, still[h], d, &q) == kRun && !pool(q)) gives = d == 4 || (rests(k, still[h], kSrc) && (ways_memo(k, still[h]) >> d & 1)); }
-    if (!gives) { forget(); return false; }
+    bool gives = false;
+    for (size_t h = 0; h < body.size() && !gives; ++h) for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; if (nrole(k, body[h], d, &q) == kRun && !pool(q)) gives = d == 4 || (rests(k, body[h], kSrc) && (ways_memo(k, body[h]) >> d & 1)); }
+    if (!gives) return forget();
+    for (size_t i = L.leaks.size(); i-- > 0;) if (i != L.lat && in.has(L.leaks[i].p)) { L.leaks[L.lat].run += L.leaks[i].run; L.leaks.erase(L.leaks.begin() + long(i)); if (i < L.lat) --L.lat; }   // (one place a pond)
     std::vector<uint32_t> hi;
     for (const uint32_t c : body) if (Y(c) == top && !win_cell_edited(X(c), Y(c), Z(c))) hi.push_back(c);
+    if (hi.empty()) return forget();
+    Kind::Leak& me = L.leaks[L.lat++];
+    me.run += 4;
+    if (me.run < int(hi.size())) return true;
+    me.run = 0;
     std::sort(hi.begin(), hi.end());
-    if (hi.size() > 4) hi.resize(4);
-    if (hi.empty()) { forget(); return false; }
     for (const uint32_t c : hi) g_wr.push_back(Wr{c, uint8_t(L.run)});
     apply();
     ++g_epoch;
     g_ground = true;   // (a source was a floor and a wall)
     mark_near(X(p), Z(p));
-    for (const uint32_t c : hi) { set_val(c, 0, true); around(k, c); }
-    // (one place a pond is enough on the list)
-    for (size_t i = L.leaks.size(); i-- > 0;) if (i != L.lat && std::find(still.begin(), still.end(), L.leaks[i]) != still.end()) { L.leaks.erase(L.leaks.begin() + long(i)); if (i < L.lat) --L.lat; }
-    ++L.lat;
+    for (const uint32_t c : hi) set_val(c, 0, true);
+    for (const uint32_t c : hi) around(k, c);
     return true;
 }
 void ponds(int k) { for (int n = 0; n < 6 && !pond_step(k); ++n) {} }
@@ -795,7 +800,7 @@ void flow_piece_out(int slot) {
         L.next.erase(std::remove_if(L.next.begin(), L.next.end(), in), L.next.end());
         if (L.at < L.cur.size()) { L.cur.erase(L.cur.begin(), L.cur.begin() + long(L.at)); L.cur.erase(std::remove_if(L.cur.begin(), L.cur.end(), in), L.cur.end()); } else L.cur.clear();
         L.at = 0;
-        L.leaks.erase(std::remove_if(L.leaks.begin(), L.leaks.end(), in), L.leaks.end());
+        L.leaks.erase(std::remove_if(L.leaks.begin(), L.leaks.end(), [&](const Kind::Leak& l) { return in(l.p); }), L.leaks.end());
         L.wetlist.erase(std::remove_if(L.wetlist.begin(), L.wetlist.end(), in), L.wetlist.end());
         L.wat = 0; L.dry.clear(); L.up.clear();
         for (auto it = L.jobs.begin(); it != L.jobs.end();) {   // a hollow that reaches into the piece: it is measured again when the piece is back
@@ -803,6 +808,7 @@ void flow_piece_out(int slot) {
             for (const uint32_t c : it->second.cells) touch = touch || in(c);
             if (!touch) { ++it; continue; }
             for (const uint32_t c : it->second.cells) { g_h.erase(c); if (!in(c)) { look(int(&L - K), c); col_dirty(c); } }
+            for (const uint32_t c : it->second.askers) if (!in(c)) look(int(&L - K), c);
             it = L.jobs.erase(it);
         }
     }
@@ -856,6 +862,7 @@ int64_t flow_tick() {
     if (!lit()) return 1;   // (the world is being lit from nothing: the running waits)
     const int64_t t0 = now_ns(), b0 = g_st.basin, w0 = g_st.ways, l0 = g_st.looks, r0 = g_st.wrote;
     ++g_now;
+    g_tick_b0 = g_st.basin;
     look_notes();
     bool work = false;
     int room = kFlowTickLooks;
