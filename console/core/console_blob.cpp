@@ -1,6 +1,7 @@
 // console_blob.cpp - see console_blob.hpp.
 #include "console_blob.hpp"
 
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -37,7 +38,7 @@ int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units)
     s.len = int(len);
     s.state = 1;
     s.pending = true;
-    s.last_counter = s.last_counter + 1;
+    if (s.last_counter < INT32_MAX) s.last_counter = s.last_counter + 1;   // (no signed overflow: the counter stops at its largest number)
     g_used = true;
     *units += len >> 3;
     return s.last_counter;

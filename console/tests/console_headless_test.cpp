@@ -815,6 +815,15 @@ static void sec_migration() {
         check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset empties the list");
         ec_tick(0);
         check(gi("total") == 0 && fld("dots", 8) == 1, "lists: the emptied list is usable");
+        // after the reset the old elements are gone for good: growing the list again gives zeroes, never what was there before
+        check(load(mk("push(dots, Dot { x: 41, y: 42 }); push(dots, Dot { x: 43, y: 44 }); push(dots, Dot { x: 45, y: 46 });"), 0) >= 0, "lists: the reset probe cart loads");
+        check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset before the probe");
+        ec_tick(0);
+        check(fld("dots", 8) == 3, "lists: the probe pushed three elements");
+        check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset empties the list again");
+        check(load(mk("resize(dots, 3); total = dots[0].x + dots[1].y + dots[2].x;"), 0) >= 0, "lists: the grow-after-reset cart loads");
+        ec_tick(0);
+        check(fld("dots", 8) == 3 && gi("total") == 0, "lists: after ec_reset a list grown again holds zeroes, not the elements it had before");
         // the quota: 16 MiB of list memory in all. A cart that never stops pushing ends with a message that names the list
         check(load(mk("for (let mut i: i64 = 0; i < 4000; i += 1) { push(dots, Dot { x: 1, y: 1 }); }"), 0) >= 0, "lists: the quota cart loads");
         int trapped = 0;
@@ -853,6 +862,11 @@ static void sec_migration() {
         check(ec_reset() == 0 && fld("stock", 8) == 0 && fld("stock", 24) == 0, "maps: ec_reset empties the map");
         ec_tick(0);
         check(gi("total") == 1 && fld("stock", 8) == 1, "maps: the emptied map is usable");
+        // after the reset the old keys are gone for good and a key put again holds its new value (7 and 140 were keys before, 0 held 0 before)
+        check(load(mk("total = (has(stock, 7 as u32) ? 1000 : 0) + (has(stock, 140 as u32) ? 100 : 0) + (has(stock, 0 as u32) ? stock[0 as u32] : -1);"), 0) >= 0,
+              "maps: the look-after-reset cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        ec_tick(0);
+        check(gi("total") == 100 && fld("stock", 8) == 1, "maps: after ec_reset the old keys are not found and the key put again holds its new value (got " + std::to_string(gi("total")) + ")");
         // a changed value type resets the map (the layout is not the same)
         check(load(std::string("global stock: map[u32]i32;\nglobal total: i64;\n@on_tick\nfn tick() { stock[(total * 7) as u32] = 1; total += 1; }\n"), 0) >= 0,
               "maps: a swap that changes the value type loads");

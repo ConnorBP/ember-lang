@@ -943,7 +943,9 @@ void test_market_install_guards() {
     write_text(dir / "comm.ember", body);   // installed from the Market as community
     write_text(dir / ".market_meta.json",
                "{\n \"offi\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": true },\n"
-               " \"comm\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": false }\n}\n");
+               " \"comm\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": false,\n"
+               // text and deeper objects that only look like the records of other games: "mine" has no record of its own, "offi" has one
+               "   \"note\": \"mine\", \"x\": { \"official\": true }, \"also\": { \"offi\": { \"official\": false, \"version_code\": 5 } } }\n}\n");
 
     std::array<uint8_t, 32> seed{};
     for (size_t i = 0; i < 32; ++i) seed[i] = uint8_t(i + 51);

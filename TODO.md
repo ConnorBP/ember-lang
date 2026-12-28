@@ -1704,3 +1704,15 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
 - [ ] Waves two to six: boat, kegs, village folk, moving lamps (built, being joined); slag, orders, glass; track and carts; belts, cords, weather; the long nights.
+
+## The Code Audit of 2026-12-27
+
+`docs/audit/CODE_AUDIT_2026-12-27.md` says at each point whether it is repaired.
+
+- [x] Core and language: H1, M1 to M5, the launchers' settings file (H12) and the small points of these parts; H2 was not confirmed. Also: a depth limit for shader expressions while a game loads, the folder of saved shader programs, the memory of value numbering in very large functions.
+- [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
+- [ ] Sound and music: H3 to H9, M6 to M13.
+- [ ] M20 (edge cases of the native program and the ahead-of-time filters), the rest of M21 (the arm64 job without the console, traps of helper scripts).
+- [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
+- [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
+- [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.

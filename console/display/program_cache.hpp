@@ -1,7 +1,13 @@
 // ProgramCache: saved GPU programs (docs/planning/plan_GPU_SHADERS.md 10.2). One file for each linked program, named by a key made of the
 // shader's text, the driver's name and version and the console's build, so a cart cannot name or write one. A file is used only when its key,
-// its length and its checksum match; a cut, flipped or foreign file is refused and the program is built again. Files are written to a side name
-// and renamed (never half written), the folder is kept under a cap (the oldest go first, one file at a time, by name).
+// its length, the driver's name (kept inside the checked part) and its checksum match; a cut, flipped or foreign file is refused and the program is
+// built again. Files are written to a side name and renamed (never half written), the folder is kept under a cap (the oldest go first, one file at
+// a time, by name). On Unix the folder and the files must be this user's own and not open to others (the folder is made 0700, a file 0600), a
+// link is never followed (a planted link where a file or the side name should be is not read and not written through), and the side file is made
+// exclusively. A write that fails (a full card) is no error: nothing is stored and no half file stays.
+// A card without owners and modes (FAT, exFAT: where the handhelds keep the games and this folder) shows the mount's one owner and mode on everything
+// and chmod changes nothing there: the owner and mode tests say nothing about a file on it and are left out (who may write the card may replace the
+// program itself); the link, the one-name, the length, the driver's name and the checksum tests stay.
 // No GL here: the binary is a byte string and a format number. ShaderGl does the glGetProgramBinary / glProgramBinary part.
 #pragma once
 #include <cstdint>
@@ -12,6 +18,16 @@
 #include <vector>
 #include <filesystem>
 #include <system_error>
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#define EMBER_PC_POSIX 1
+#if defined(__linux__)
+#include <sys/vfs.h>
+#endif
+#endif
 
 namespace ember::display {
 
@@ -23,7 +39,7 @@ class ProgramCache {
   // Two 64-bit FNV-1a runs with different seeds over each part (a part's length goes in first, so "ab"+"c" is not "a"+"bc").
   // The number of OUR file format and of what goes into a key. Change it when either changes; a program update that changes neither keeps the
   // saved files (the key is the program's text, the driver's vendor, renderer and version, and this number: not the date of the build).
-  static constexpr uint32_t kFormat = 1;
+  static constexpr uint32_t kFormat = 2;
 
   class KeyBuilder {
    public:
@@ -66,40 +82,44 @@ class ProgramCache {
   }
   std::string path_of(const Key& k) const { return dir_ + "/" + name_of(k); }
 
-  // False for no file, a wrong key, a wrong length or a wrong checksum.
-  bool load(const Key& key, uint32_t& format, std::vector<uint8_t>& out) const {
-    if (!enabled()) return false;
-    FILE* f = std::fopen(path_of(key).c_str(), "rb");
-    if (!f) return false;
+  // False for no file, a wrong key, a wrong driver name (`tag`), a wrong length or a wrong checksum, a file that is not this user's own regular file
+  // or a folder that is not this user's own.
+  bool load(const Key& key, const std::string& tag, uint32_t& format, std::vector<uint8_t>& out) const {
+    if (!enabled() || !dir_is_ours(false)) return false;
+    Reader r(path_of(key));
+    if (!r.open()) return false;
     Head h;
-    bool ok = std::fread(&h, sizeof h, 1, f) == 1 && std::memcmp(h.magic, "EMSP0001", 8) == 0 && h.ka == key.a && h.kb == key.b &&
-              h.len > 0 && h.len <= kCapBytes;
+    bool ok = r.read(&h, sizeof h) && std::memcmp(h.magic, "EMSP0002", 8) == 0 && h.ka == key.a && h.kb == key.b &&
+              h.len > 0 && h.len <= kCapBytes && h.taglen == tag.size() && h.taglen <= 1024;
+    std::string got_tag;
+    if (ok) { got_tag.resize(h.taglen); ok = h.taglen == 0 || r.read(&got_tag[0], h.taglen); ok = ok && got_tag == tag; }
     if (ok) {
       out.resize(h.len);
-      ok = std::fread(out.data(), 1, h.len, f) == h.len;
-      if (ok) { uint8_t extra; ok = std::fread(&extra, 1, 1, f) == 0; }   // longer than it says: refused
-      ok = ok && checksum(out.data(), out.size()) == h.sum;
+      ok = r.read(out.data(), h.len);
+      if (ok) { uint8_t extra; ok = !r.read(&extra, 1); }   // longer than it says: refused
+      ok = ok && sum_of(h, got_tag, out.data(), out.size()) == h.sum;
     }
-    std::fclose(f);
     if (!ok) { out.clear(); return false; }
     format = h.format;
     return true;
   }
 
-  bool store(const Key& key, uint32_t format, const uint8_t* d, size_t n) const {
-    if (!enabled() || !d || n == 0 || n + sizeof(Head) > cap_) return false;
+  // False when nothing was stored (the cache is off, a bad folder, a planted link, a full card): never an error to the caller.
+  bool store(const Key& key, const std::string& tag, uint32_t format, const uint8_t* d, size_t n) const {
+    if (!enabled() || !d || n == 0 || n + sizeof(Head) + tag.size() > cap_ || tag.size() > 1024) return false;
     std::error_code ec;
     std::filesystem::create_directories(dir_, ec);
+    if (!dir_is_ours(true)) return false;
     const std::string fin = path_of(key), tmp = fin + ".tmp";
-    FILE* f = std::fopen(tmp.c_str(), "wb");
-    if (!f) return false;
     Head h;
-    std::memcpy(h.magic, "EMSP0001", 8);
-    h.ka = key.a; h.kb = key.b; h.format = format; h.len = (uint32_t)n; h.sum = checksum(d, n);
-    bool ok = std::fwrite(&h, sizeof h, 1, f) == 1 && std::fwrite(d, 1, n, f) == n && std::fflush(f) == 0;
-    ok = (std::fclose(f) == 0) && ok;
+    std::memset(&h, 0, sizeof h);
+    std::memcpy(h.magic, "EMSP0002", 8);
+    h.ka = key.a; h.kb = key.b; h.format = format; h.len = (uint32_t)n; h.taglen = (uint32_t)tag.size(); h.sum = sum_of(h, tag, d, n);
+    Writer w(tmp);
+    if (!w.open()) return false;
+    bool ok = w.write(&h, sizeof h) && (tag.empty() || w.write(tag.data(), tag.size())) && w.write(d, n) && w.close();
     if (ok) { std::filesystem::rename(tmp, fin, ec); ok = !ec; }
-    if (!ok) { std::filesystem::remove(tmp, ec); return false; }
+    if (!ok) { w.abandon(); std::filesystem::remove(tmp, ec); return false; }
     trim(name_of(key));
     return true;
   }
@@ -132,7 +152,99 @@ class ProgramCache {
   }
 
  private:
-  struct Head { char magic[8]; uint64_t ka, kb; uint32_t format, len; uint64_t sum; };
+  struct Head { char magic[8]; uint64_t ka, kb; uint32_t format, len; uint32_t taglen, pad; uint64_t sum; };
+  // the checksum covers everything of the file but itself: the head's other fields, the driver's name and the program
+  static uint64_t sum_of(const Head& h, const std::string& tag, const uint8_t* d, size_t n) {
+    Head c = h;
+    c.sum = 0;
+    return checksum((const uint8_t*)&c, sizeof c) * 0x100000001b3ull ^ checksum((const uint8_t*)tag.data(), tag.size()) ^ checksum(d, n);
+  }
+ public:
+  // tests: 1 = treat the folder as lying on a card without owners and modes, 0 = as on a filesystem with them, -1 = ask the system
+  static int& test_modeless() { static int v = -1; return v; }
+ private:
+#ifdef EMBER_PC_POSIX
+  // True when `path` lies on a filesystem that keeps no owner and no mode for a file (FAT, exFAT, NTFS, also through FUSE).
+  static bool modeless(const char* path) {
+    if (test_modeless() >= 0) return test_modeless() == 1;
+#if defined(__linux__)
+    struct statfs sf;
+    if (::statfs(path, &sf) != 0) return false;
+    const unsigned long t = (unsigned long)sf.f_type & 0xfffffffful;
+    return t == 0x4d44ul || t == 0x2011bab0ul || t == 0x65735546ul || t == 0x5346544eul || t == 0x7366746eul;   // msdos/vfat, exfat, fuse, ntfs, ntfs3
+#else
+    (void)path;
+    return false;
+#endif
+  }
+  // The folder is this user's own, is no link, and nobody else may write in it. `make`: the first store may tighten a folder an older
+  // version made (this user's own, 0755) to 0700; a load never changes anything. On a card without modes: a real folder, no link.
+  bool dir_is_ours(bool make) const {
+    struct stat st;
+    if (::lstat(dir_.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+    if (modeless(dir_.c_str())) return true;
+    if (st.st_uid != ::geteuid()) return false;
+    if (st.st_mode & 022) { if (!make || ::chmod(dir_.c_str(), 0700) != 0) return false; }
+    else if (make && (st.st_mode & 077) != 0) ::chmod(dir_.c_str(), 0700);
+    return true;
+  }
+  struct Reader {
+    std::string path; int fd = -1;
+    explicit Reader(const std::string& p) : path(p) {}
+    ~Reader() { if (fd >= 0) ::close(fd); }
+    bool open() {   // never through a link; a regular file of this user's, that nobody else can write, with one name
+      fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+      if (fd < 0) return false;
+      struct stat st;
+      bool good = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size <= kCapBytes + sizeof(Head) + 1100;
+      if (good && !modeless(path.c_str())) good = st.st_uid == ::geteuid() && !(st.st_mode & 022);
+      if (!good) { ::close(fd); fd = -1; return false; }
+      return true;
+    }
+    bool read(void* b, size_t n) {
+      uint8_t* p = (uint8_t*)b;
+      size_t got = 0;
+      while (got < n) { const ssize_t r = ::read(fd, p + got, n - got); if (r <= 0) break; got += (size_t)r; }
+      return got == n;
+    }
+  };
+  struct Writer {
+    std::string path; int fd = -1;
+    explicit Writer(const std::string& p) : path(p) {}
+    ~Writer() { if (fd >= 0) ::close(fd); }
+    bool open() {   // a left-over side file (a crash) is removed (never followed), the new one is made exclusively, 0600
+      ::unlink(path.c_str());
+      fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      return fd >= 0;
+    }
+    bool write(const void* b, size_t n) {
+      const uint8_t* p = (const uint8_t*)b;
+      size_t put = 0;
+      while (put < n) { const ssize_t r = ::write(fd, p + put, n - put); if (r <= 0) return false; put += (size_t)r; }
+      return true;
+    }
+    bool close() { const int r = ::close(fd); fd = -1; return r == 0; }
+    void abandon() { if (fd >= 0) { ::close(fd); fd = -1; } }
+  };
+#else
+  bool dir_is_ours(bool) const { return true; }
+  struct Reader {
+    std::string path; FILE* f = nullptr;
+    explicit Reader(const std::string& p) : path(p) {}
+    ~Reader() { if (f) std::fclose(f); }
+    bool open() { f = std::fopen(path.c_str(), "rb"); return f != nullptr; }
+    bool read(void* b, size_t n) { return std::fread(b, 1, n, f) == n; }
+  };
+  struct Writer {
+    std::string path; FILE* f = nullptr;
+    explicit Writer(const std::string& p) : path(p) {}
+    ~Writer() { if (f) std::fclose(f); }
+    bool open() { f = std::fopen(path.c_str(), "wb"); return f != nullptr; }
+    bool write(const void* b, size_t n) { return std::fwrite(b, 1, n, f) == n; }
+    bool close() { const bool ok = std::fflush(f) == 0; const bool c = std::fclose(f) == 0; f = nullptr; return ok && c; }
+    void abandon() { if (f) { std::fclose(f); f = nullptr; } }
+  };
+#endif
   std::string dir_;
   uint64_t cap_ = kCapBytes;
 };

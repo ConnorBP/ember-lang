@@ -112,6 +112,25 @@ async function recordsTests() {
     const r9 = await new RegionStore(be9, 'x:').read('9', 1, 2);
     control(r9.status === 1 && r9.best.bytes.length === 5, 'without the journal a write dropped by a reload is lost (the older bytes are read)');
   }
+  // two writes of one region that overlap (a save while another is on its way) go to the two different copies, with different counters
+  {
+    const run = async (store) => {
+      const bec = new MemBackend(); const rsc = new RegionStore(bec, 'x:');
+      await rsc.write('3', 0, 0, A); await rsc.write('3', 0, 0, B);   // both copies exist, the region is known
+      const [w1, w2] = await Promise.all([rsc.write('3', 0, 0, new Uint8Array([1])), rsc.write('3', 0, 0, new Uint8Array([2, 2]))]);
+      const ca = bec.m.get('x:reg:3:0:0:a'), cb = bec.m.get('x:reg:3:0:0:b');
+      const rd = await new RegionStore(bec, 'x:').read('3', 0, 0);
+      return { w1, w2, distinct: ca.counter !== cb.counter, newest: rd.best && rd.best.bytes.length, oldest: [ca, cb].some((q) => q.bytes.length === 1) };
+    };
+    const r = await run();
+    check(r.w1 === 1 && r.w2 === 1 && r.distinct && r.newest === 2 && r.oldest, 'two overlapping writes use the two copies (distinct counters, the later one is the newest): ' + JSON.stringify(r));
+    // control: a failing put gives its copy back, so the next write takes it again
+    const bef = new MemBackend(); const rsf = new RegionStore(bef, 'x:');
+    await rsf.write('4', 0, 0, A); await rsf.write('4', 0, 0, B);
+    const kk = rsf.known.get('x:reg:4:0:0:'), before = JSON.stringify(kk);
+    bef.drop = true; await rsf.write('4', 0, 0, C); bef.drop = false;
+    check(JSON.stringify(rsf.known.get('x:reg:4:0:0:')) === before, 'a put that failed leaves the known counters as they were');
+  }
   // erase takes one world's exact keys only
   const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
   await rs4.write('1', 0, 0, A); await rs4.write('12', 0, 0, A); await rs4.write('1', 5, -5, A);

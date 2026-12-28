@@ -64,6 +64,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
 std::string shader_plain_message(const std::string& msg);
 // plan 10.12: the grids a shader fills (function name -> grid number, 1 when its cell is f32), for the prepass's `name[x, y]`; null when there are none.
 void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f);
+bool shader_fillers_set();   // for the tests: true while the calling thread has a table of fillers set
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
 // Before sema, for the functions a shader reaches: whole numbers wrap to 32 bits as on a graphics chip (see shader_prep.cpp).

@@ -1099,7 +1099,7 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     ProgramCache pc;
     pc.set_dir(dir);
     pc.set_cap(orig.size() + 100);
-    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, "test driver", 1, orig.data(), orig.size() / 2);
     uint64_t total = 0;
     for (const std::string& f : files()) total += fs::file_size(f);
     ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");

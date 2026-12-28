@@ -9,7 +9,7 @@
 #      gamecontrollerdb.txt (which maps the ANS13's "play_joystick") is read; and the game runs in a transient systemd unit that stops
 #      EmulationStation while it plays and starts it again afterwards (section 0 below says why).
 # Nothing here depends on gptokeyb: the frontend reads the pad itself (SDL game controller, else raw joystick).
-# Optional tweaks live in emberpocket/ember.conf (plain shell, sourced; CRLF line endings and a BOM are fine); see emberpocket/README.txt.
+# Optional tweaks live in emberpocket/ember.conf (NAME=value lines with known names, read as text and never run; CRLF line endings and a BOM are fine); see emberpocket/README.txt.
 #
 # SAFETY TIMER: when SDL has NO mapping for any connected joystick (the GUIDs are computed from /proc/bus/input/devices and looked up in the
 # mapping text this script exports and in SDL_GAMECONTROLLERCONFIG_FILE), the program runs under a timer (EMBER_POCKET_TRIAL_SECS, default
@@ -56,14 +56,49 @@ echo "Ember Pocket launcher $(date 2>/dev/null)${EMBER_POCKET_IN_UNIT:+ (stage 2
 echo "  script=$SELF user=$(id -un 2>/dev/null) uid=$(id -u 2>/dev/null) arch=$(uname -m 2>/dev/null)"
 echo "  game folder: $GAMEDIR ($GAMEDIR_HOW)"
 
-# Optional user settings (EMBER_POCKET_DISPLAY=off, EMBER_POCKET_BORDER=full, ...). Plain shell. The file is often written on a PC:
-# carriage returns are stripped before it is read (a trailing CR would turn "off" into "off\r" and the setting would be ignored).
+# Optional user settings (EMBER_POCKET_DISPLAY=off, EMBER_POCKET_BORDER=full, ...). The file is often written on a PC (CR LF, a BOM): see ember_conf_read.
+# ember.conf is READ, never run: only lines NAME=value with a name from this list count, and the value is taken as plain text (a pair of quotes around
+# it is removed; nothing is expanded, no command runs). A file written on a PC (CR LF line ends, a BOM) is fine. Anything else is named in the log.
+ember_conf_names=" EMBER_POCKET_DISPLAY EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_CLOCK EMBER_POCKET_TRIAL_SECS EMBER_POCKET_GPTOKEYB EMBER_POCKET_STOP_ES EMBER_POCKET_EARLY_START EMBER_MARKET_URL "
+# Names the program reads itself (see the README): a short word or number only, handed on to it.
+ember_conf_pass=" EMBER_POCKET_PAD_LOG EMBER_POCKET_STICK_DEADZONE EMBER_POCKET_AUDIO_RATE EMBER_POCKET_AUDIO_BUFFER EMBER_POCKET_EVEN_AUDIO "
+ember_conf_read() {
+  local file="$1" line name val rest pass n=0 first=1
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    if [ "$first" = 1 ]; then line="${line#$'\xef\xbb\xbf'}"; first=0; fi
+    line="${line#"${line%%[![:space:]]*}"}"                       # leading blanks
+    case "$line" in ""|"#"*) continue ;; esac
+    line="${line#export }"; line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in *=*) ;; *) echo "  ember.conf line $n ignored (not NAME=value)"; continue ;; esac
+    name="${line%%=*}"; val="${line#*=}"
+    name="${name%"${name##*[![:space:]]}"}"
+    case "$name" in ""|*[!A-Z_0-9]*) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac
+    pass=0
+    case "$ember_conf_names" in *" $name "*) ;; *)
+      case "$ember_conf_pass" in *" $name "*) pass=1 ;; *) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac ;;
+    esac
+    val="${val#"${val%%[![:space:]]*}"}"                          # blanks after the =
+    case "$val" in
+      \"*\"*) rest="${val#\"}"; rest="${rest#*\"}"; rest="${rest#"${rest%%[![:space:]]*}"}"   # "text", then nothing or a comment
+              case "$rest" in ""|"#"*) val="${val#\"}"; val="${val%%\"*}" ;; esac ;;
+      \'*\'*) rest="${val#\'}"; rest="${rest#*\'}"; rest="${rest#"${rest%%[![:space:]]*}"}"
+              case "$rest" in ""|"#"*) val="${val#\'}"; val="${val%%\'*}" ;; esac ;;
+      *) val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}" ;;   # an unquoted value ends at a blank and #
+    esac
+    case "$val" in *[[:cntrl:]]*) echo "  ember.conf line $n ignored (control characters)"; continue ;; esac
+    if [ "$pass" = 1 ]; then
+      case "$val" in ""|*[!A-Za-z0-9]*|?????????????????*) echo "  ember.conf line $n ignored ($name takes a short word or number)"; continue ;; esac
+      printf -v "$name" '%s' "$val"; export "$name"
+      continue
+    fi
+    printf -v "$name" '%s' "$val"
+  done < "$file"
+}
 if [ -f "$GAMEDIR/ember.conf" ]; then
   echo "  settings: $GAMEDIR/ember.conf"
-  CONF_CLEAN="$(tr -d '\r' < "$GAMEDIR/ember.conf" 2>/dev/null)"
-  CONF_CLEAN="${CONF_CLEAN#$'\xef\xbb\xbf'}"      # a UTF-8 byte order mark (Notepad) would glue itself to the first variable name
-  if [ -n "$CONF_CLEAN" ]; then eval "$CONF_CLEAN"; else . "$GAMEDIR/ember.conf"; fi
-  unset CONF_CLEAN
+  ember_conf_read "$GAMEDIR/ember.conf"
 fi
 # ... and again from the variables themselves, in case tr is missing or the value came from the environment.
 EMBER_POCKET_DISPLAY="${EMBER_POCKET_DISPLAY%$'\r'}"
