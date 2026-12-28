@@ -60,12 +60,12 @@ No source files were modified during this audit. All findings are verified direc
   `ListStore` retains pre-reset `pl.blk`/`pl.kblk`/`pl.table`/`pl.bblk`/`pl.len`/`pl.cap` and quota. After `ec_reset()`, reading a list length sees `0` from `gb_store`, while `push`/`insert`/`map_put` reads stale `pl->len` and `publish(*pl)` resurrects pre-reset pointers and contents (also holding quota until reload).
 - **Fix:** When `m.lists` is non-null in `runtime_reset()`, rebuild `m.lists` and `m.list_quota` from `list_places(m.prog, m.gb.offsets, m.layouts)` against `m.gb_store` (matching lines 514-521).
 
-### H3. Safety-cut crossfade silences filtered lanes mid-block (`fl == 0` drop)
+### H3. Safety-cut crossfade silences filtered lanes mid-block (`fl == 0` drop) (repaired 2026-12-28: the lane's voices play dry after the fade of their chunk; console/tests/mix_fix_test.hpp)
 - **Where:** `console/native/pocket_audio.hpp:784-796`
 - **Mechanism:** When `cut_` trips (`fade_left_ = kFadeFrames = 256`) on a 512-sample chunk, `to_bus` stays `true` (line 713), so filtered lane voices sit in `bus_[l]` and not `music_bus_`. For `i = 0..255`, `wet_` crossfades to `bus_`. For `i = 256..511`, `fl == 0`, so `else if (fl > 0)` is false and **neither `wet_[l][i]` nor `bus_[l][i]` is added** — hard-dropping filtered lane audio to `0.0` for the rest of the chunk.
 - **Fix:** Add `else mb += bus_[l][i];` at line 792.
 
-### H4. Hard pop/drop on reverb and `bus_glue` during safety cut; stale `glue_ringing_`
+### H4. Hard pop/drop on reverb and `bus_glue` during safety cut; stale `glue_ringing_` (repaired 2026-12-28: reverb tail and glued sum give way over the same 256-frame fade, `glue_ringing_` cleared; mix_fix_test.hpp)
 - **Where:** `console/native/pocket_audio.hpp:799-825`
 - **Mechanism:**
   1. During the fade chunk (`cut_ == true`, `fade_left_ = 256 > 0`), line 801 still calls `hook_->reverb_process(...)` (spending the CPU that tripped the cut), then line 813 (`if (!cut_)`) discards `rev_out_` with zero crossfade.
@@ -73,7 +73,7 @@ No source files were modified during this audit. All findings are verified direc
   3. When `!to_bus`, `ringing_[l]` and `rev_ringing_` are cleared, but **`glue_ringing_` is never cleared**.
 - **Fix:** Crossfade `rev_out_` and dry vs glued `music_bus_` across `fl` (or skip reverb immediately once cut), and clear `glue_ringing_ = false; glue_idle_ = 0;` when `!to_bus`.
 
-### H5. `bus_glue.ember` swallows the very first kick hit (`bg_init` sets `bg_st[4] = bg_tgt[9]`)
+### H5. `bus_glue.ember` swallows the very first kick hit (`bg_init` sets `bg_st[4] = bg_tgt[9]`) (repaired 2026-12-28: bg_st[4] starts at 0 and a reset after the cut re-arm primes the counter without a duck; pocket_filters_test.cpp, filter_mix_worklet_test.cjs; web/console/filter_modules.js regenerated)
 - **Where:** `examples/filters/bus_glue.ember:119-134` (called via `console/native/pocket_audio.hpp:413-418, 820-824` and `console/native/pocket_filters.cpp:257`)
 - **Mechanism:** On the first kick hit (`0 -> 1`), `glue_process(..., kick_trig = 1)` runs for the first time. Inside `bus_glue.ember`:
   ```ember
@@ -89,7 +89,7 @@ No source files were modified during this audit. All findings are verified direc
   The very first kick trigger is silently dropped.
 - **Fix:** Initialize `bg_st[4] = 0.0` (matching `@param(9, "KickTrig", 0.0, 8388608.0, 0.0, "")`), or prime `bus_glue` at `kick_trig = 0`.
 
-### H6. `clear_voices()` never resets `LaneHook` DSP instances or `comp_`
+### H6. `clear_voices()` never resets `LaneHook` DSP instances or `comp_` (repaired 2026-12-28: LaneHook::reset(), EmberLaneFilters::reset(), comp_.init and load_ewma_ in clear_voices (and on mute); mix_fix_test.hpp, pocket_filters_test.cpp)
 - **Where:** `console/native/pocket_audio.hpp:204-220` (`LaneHook` at lines 60-81; `console/native/pocket_filters.hpp`)
 - **Mechanism:** On cart switch/restart, `clear_voices()` resets voices, `mix_`, `ringing_`, `rev_ringing_`, `glue_ringing_`, and `last_kick_trig_ = 0`, **but**:
   1. `LaneHook` has no `reset()` method, so `EmberLaneFilters` keeps the previous cart's reverb delay rings (~88 KiB), lane filter states, and `bus_glue` envelopes. The next cart blasts stale reverb tail on its first send.
@@ -97,12 +97,12 @@ No source files were modified during this audit. All findings are verified direc
   3. `comp_` (6 ms predelay) and `load_ewma_` are not reset, so prior load/audio bleeds across carts.
 - **Fix:** Add `virtual void reset() {}` to `LaneHook`, implement it in `EmberLaneFilters` (`Instance::reset()` + clear `lane[l].init`/`trig`), call `hook_->reset()` from `clear_voices()`, and reset `comp_.init(float(sr_))` and `load_ewma_ = 0.0`.
 
-### H7. `bus_glue` idles out on zero input, freezing mid-release duck/compressor state
+### H7. `bus_glue` idles out on zero input, freezing mid-release duck/compressor state (repaired 2026-12-28: native glue runs until 5 time constants of the slower envelope, the page's glue and its bypass likewise; mix_fix_test.hpp, filter_mix_worklet_test.cjs)
 - **Where:** `console/native/pocket_audio.hpp:828-837`
 - **Mechanism:** When `!any_music`, `mix_lanes` checks output peak `pk < 1e-5f` for 100 ms. Because `bus_glue` is purely multiplicative, silence in gives `0.0` out immediately even while `duck_env` (up to 500 ms release) or compressor `Release` (up to 600 ms) is active. After 100 ms of silence, `glue_ringing_` turns `false` and **freezes `bg_st[0..3]` and `bg_st[7]`** until the next note arrives seconds later.
 - **Fix:** Keep `glue_ringing_` active for at least `max(duck_rel_ms, glue_release_ms)` of silence (or reset `bus_glue` state when idling out).
 
-### H8. `EmberLane.process()` swallows parameter changes & retriggers during silent idle
+### H8. `EmberLane.process()` swallows parameter changes & retriggers during silent idle (repaired 2026-12-28: the idle path no longer records the values as seen; filter_mix_worklet_test.cjs)
 - **Where:** `web/console/filter_worklet.js:105-110`
 - **Mechanism:**
   ```js
@@ -116,7 +116,7 @@ No source files were modified during this audit. All findings are verified direc
   New `AudioParam` values (`type`, `cut`, `res`, `env`, `dec`, `drive`, `key`, `note`, `trig`) arriving while silent ≥ 100 ms are recorded into `this.last` with `this.have = true` *without* calling `this.apply(vals)`. When audio resumes on the next quantum with those same values, `changed` is `false` — leaving the lane on stale filter settings and dropping the envelope retrigger.
 - **Fix:** Stop overwriting `this.last`/`this.have` in the idle fast path, or call `this.apply(vals)` and reset `this.silent = 0` when `trig`/`type` changes.
 
-### H9. `kickTrig` is not reset when mix/ducking turns off (drops first kick on next tune)
+### H9. `kickTrig` is not reset when mix/ducking turns off (drops first kick on next tune) (repaired 2026-12-28: the counter follows the console's, 0 included, on the page and in the native scheduler, and the bypassed glue is taught the counter; a counter that goes back to 0 is learned by `bus_glue` without a duck, and the native glue is reset when its tune's glue and ducking go off and taught every counter that is no kick before its next block; natively and on the page a step up from 0 is a kick only in a tick that queued a kick record (the console sends 0 while a section has no ducking), a step from one counter above 0 to the next always is, and a kick record with the counter unmoved (the next tune started in the tick of its first kick) is one too; audio_mix_fix_test.cjs, filter_mix_worklet_test.cjs, mix_fix_test.hpp, pocket_filters_test.cpp)
 - **Where:** `web/console/audio.js:187-208, 463-466` and `web/console/filter_worklet.js:288-291`
 - **Mechanism:** `console/core/console_music.inc:598` resets `m.kick_trig = 0` on tune stop, incrementing to `1` on the next kick. When `scheduleMix([-1, ..., 0, ...], t)` turns mix off (`audio.js:464`), `lastKickTrig` is not reset to `0`, and `EmberGlue.process()` bypasses before clearing `bg_st[4]` when `duckAmt <= 0`. If the prior tune stopped at a matching counter (e.g. `1`), the next tune's first kick is ignored.
 - **Fix:** When `mix[11] <= 0`, reset `lastKickTrig = 0` and schedule `kickTrig` to `0` in `audio.js`; reset `this.lastKick = 0` / pass `p[9] = 0` (or clear `bg_st[4]`) in `EmberGlue.process()`.
@@ -170,42 +170,42 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `json.find("\"" + slug + "\"")` matches unanchored substrings inside JSON values or nested keys, potentially reading the wrong entry's `version_code`, `market_record`, or `market_official` flag.
 - **Fix:** Use a minimal JSON depth-1 object walker matching `"<slug>"` strictly as a key followed by `:`.
 
-### M6. `start_lead()` ignores `dry_wave`/`dry_peak` fallback when `join_lane()` fails
+### M6. `start_lead()` ignores `dry_wave`/`dry_peak` fallback when `join_lane()` fails (repaired 2026-12-28: same fallback as start_voice; mix_fix_test.hpp)
 - **Where:** `console/native/pocket_audio.hpp:564-576` (compare `start_voice()` lines `508-519`)
 - **Mechanism:** `HOLD`/`SLIDE` notes that cannot join their lane (e.g., handheld `max_lanes_ == 1`, dead filter, or safety cut) ignore `p.dry_wave`/`p.dry_peak` and play the unfiltered wave at `p.peak`.
 - **Fix:** Apply the same fallback logic as `start_voice()`.
 
-### M7. Safety cut re-arm ignores active music/pad voices using reverb or glue
+### M7. Safety cut re-arm ignores active music/pad voices using reverb or glue (repaired 2026-12-28: music and pad voices hold the cut while the mix is on, the hook is reset before it lifts; mix_fix_test.hpp)
 - **Where:** `console/native/pocket_audio.hpp:381-385`
 - **Mechanism:** After 6 s (`kRearmSeconds`), `cut_` lifts as soon as no voice has `voices_[v].lane > 0`, even while unfiltered music or `pad_voices_` are actively sounding with `rev_on_`/`glue_on_`/`duck_on_`, snapping DSP back on mid-note with stale state.
 - **Fix:** Check active music/pad voices when `rev_on_ || glue_on_ || duck_on_`, and reset `hook_` before clearing `cut_`.
 
-### M8. `mix()` defeats `Compressor` idle skip whenever reverb is enabled
+### M8. `mix()` defeats `Compressor` idle skip whenever reverb is enabled (repaired 2026-12-28: rev_on_ gated by any voice; mix_fix_test.hpp)
 - **Where:** `console/native/pocket_audio.hpp:852`
 - **Mechanism:** `rev_on_` is not gated by `any`, so once a tune enables reverb and goes silent, every callback enters `mix_lanes()` and runs `comp_.process(0.0f)` sample-by-sample forever.
 - **Fix:** Gate `rev_on_` on `any`: `(rev_ringing_ || (rev_on_ && any) || ...)`.
 
-### M9. `AudioScheduler` takes `std::mutex mtx_` on the real-time audio thread
+### M9. `AudioScheduler` takes `std::mutex mtx_` on the real-time audio thread (repaired 2026-12-28: the callback tries the lock for at most 200 us and then plays a silent block with the state kept (the clock catches up, lock_misses() counts); the trip figures are one snapshot; a thread holding the lock is in mix_fix_test.hpp, thread sanitizer run clean. Not done: a lock-free hand-over of queue() (larger change))
 - **Where:** `console/native/pocket_audio.hpp:338` (and `console/native/pocket_sdl.cpp:311-318`)
 - **Mechanism:** `render()` holds `mtx_` across all DSP processing and clock calls; `queue_events()` acquires `mtx_` in `queue()` plus up to 4 more times for trip diagnostics. Main-thread preemption can stall audio callbacks.
 - **Fix:** Return/read trip diagnostics via atomics or one snapshot struct, and consider moving `queue()`/`render()` handoff to a lock-free SPSC ring buffer.
 
-### M10. `reverb_room.ember` and `bus_glue.ember`: `NaN` parameters poison state; `load_state()` unvalidated
+### M10. `reverb_room.ember` and `bus_glue.ember`: `NaN` parameters poison state; `load_state()` unvalidated (repaired 2026-12-28: clamp helpers and parameter reads are NaN-safe, load_state checks and clamps; filter_mix_worklet_test.cjs)
 - **Where:** `examples/filters/reverb_room.ember:48-52, 158-171, 331-346, 397-407`; `examples/filters/bus_glue.ember:47-51, 129, 170-179, 281-289, 353-361`
 - **Mechanism:** `rv_clamp`/`bg_clamp` pass `NaN` through (`v < lo` and `v > hi` are both false), permanently poisoning `rv_sm[]`/`bg_sm[]`; `reverb_room` does not sanitize final `gout`/`mix`/`dry_g` outputs; `NaN != NaN` re-triggers `KickTrig` every block in `bus_glue`; neither `load_state()` validates finite/range-clamped values (`Ratio <= 0` or `DuckRel == 0` divides by zero). *(Console `EmberLaneFilters` clamps all inputs; affects standalone/VST3 or direct callers.)*
 - **Fix:** Check `!(v >= lo)` (return `lo`) in clamp helpers, sanitize final outputs, and validate/clamp in both `load_state()` functions.
 
-### M11. `EmberReverb` and `EmberGlue` have no `onprocessorerror` handler
+### M11. `EmberReverb` and `EmberGlue` have no `onprocessorerror` handler (repaired 2026-12-28: a dead reverb or glue is taken out of the path; audio_mix_fix_test.cjs)
 - **Where:** `web/console/audio.js:121-131, 153-158`
 - **Mechanism:** Because `glueNode` runs in series (`musicBus -> glueNode -> master`), a processor error permanently silences all music until context drop.
 - **Fix:** Attach `onprocessorerror` on both `revNode` and `glueNode` to bypass mix routing back to `master` and log once.
 
-### M12. `playLead()` drops `sendAmt` (slide/slur lead notes never reach reverb)
+### M12. `playLead()` drops `sendAmt` (slide/slur lead notes never reach reverb) (repaired 2026-12-28: playLead makes the send; audio_mix_fix_test.cjs)
 - **Where:** `web/console/audio.js:309-310, 381-439, 484-490`
 - **Mechanism:** `playOne()` drops `sendAmt` when forwarding to `playLead()`, and `playLead()` creates no reverb send node.
 - **Fix:** Pass `sendAmt` into `playLead()`, connect a `send` GainNode to `revSend` when `sendAmt > 0 && revSend`, and store it on `v.send`.
 
-### M13. `EmberReverb` and `EmberGlue` mishandle mid-quantum `a-rate` automation; node leak on mix-setup throw
+### M13. `EmberReverb` and `EmberGlue` mishandle mid-quantum `a-rate` automation; node leak on mix-setup throw (repaired 2026-12-28: the processors split at changes, partial nodes are disconnected; filter_mix_worklet_test.cjs, audio_mix_fix_test.cjs)
 - **Where:** `web/console/filter_worklet.js:215-216, 285-287, 299, 302`; `web/console/audio.js:116-143`
 - **Mechanism:**
   - `size`, `damp`, `preset`, `duckAmt`, `duckRel`, and `mix` read index `[0]`, while `kickTrig` reads `[length - 1]`. Mid-quantum `setValueAtTime` triggers `kickTrig` early and delays param updates (and can hit the `duckAmt <= 0` bypass).

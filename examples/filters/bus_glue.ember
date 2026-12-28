@@ -45,8 +45,16 @@ global bg_init: f64 = 0.0;
 
 @realtime
 fn bg_clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if (v < lo) { return lo; }
+    if (!(v >= lo)) { return lo; }   // also NaN: both comparisons of a NaN are false, so it must not pass through
     if (v > hi) { return hi; }
+    return v;
+}
+
+// A value that is not a finite number (NaN, an infinity, or beyond 1e18) is 0: a NaN would poison the smoothers for good and, as a
+// KickTrig, differ from itself and "hit" at every block.
+@realtime
+fn bg_finite(v: f64) -> f64 {
+    if (!(abs_f64(v) < 1.0e18)) { return 0.0; }
     return v;
 }
 
@@ -113,22 +121,25 @@ fn bg_run(ctx: i64, frames: i64, wide: i64) -> void {
     let np: i64 = 13;
     let mut k: i64 = 0;
     while (k < np) {
-        bg_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        bg_tgt[k] = bg_finite(audio_get_parameter(ctx, k) as f64);
         k = k + 1;
     }
     if (bg_init == 0.0) {
         k = 0;
         while (k < np) { bg_sm[k] = bg_tgt[k]; k = k + 1; }
         bg_reset_state();
-        bg_st[4] = bg_tgt[9];
+        // the KickTrig counter this instance has seen is 0, the parameter's own rest value: a first kick that arrives with the
+        // very first block (counter 1) is a new hit and ducks, it is not the counter the instance was made with
+        bg_st[4] = 0.0;
         bg_init = 1.0;
     }
 
     // Event-based KickTrig counter check (works with zero audio sidechain bus)
+    // (a counter that goes back to 0, its rest value, is learned but is no hit: a tune that stops or starts sets it to 0, no kick sounds)
     let trig_now: f64 = bg_tgt[9];
     if (trig_now != bg_st[4]) {
         bg_st[4] = trig_now;
-        if (bg_tgt[6] > 0.001) {
+        if (trig_now > 0.5 && bg_tgt[6] > 0.001) {
             bg_st[3] = 1.0;
         }
     }
@@ -156,10 +167,10 @@ fn bg_run(ctx: i64, frames: i64, wide: i64) -> void {
         while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
             let pid: i64 = audio_get_param_change_id(ctx, ci);
             if (pid >= 0 && pid < np) {
-                bg_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                bg_tgt[pid] = bg_finite(audio_get_param_change_value(ctx, ci) as f64);
                 if (pid == 9 && bg_tgt[9] != bg_st[4]) {
                     bg_st[4] = bg_tgt[9];
-                    if (bg_tgt[6] > 0.001) { bg_st[3] = 1.0; }
+                    if (bg_tgt[9] > 0.5 && bg_tgt[6] > 0.001) { bg_st[3] = 1.0; }
                 }
                 need_ctrl = 1;
             }
@@ -353,9 +364,35 @@ fn save_state() -> i64 {
 fn load_state(ptr: i64, len: i64) -> void {
     if (ptr == 0 || len != 192) { return; }
     if (load_f64(ptr, 0) != 1111967564.0 || load_f64(ptr, 1) != 1.0) { return; }
-    bg_init = load_f64(ptr, 2);
+    // a state blob is data from outside: every number is checked and brought into its range (a NaN, or a Ratio of 0 or a DuckRel
+    // of 0, would divide by zero or poison the envelopes for good); a blob that does not make sense is not loaded
     let mut i: i64 = 0;
+    while (i < 24) {
+        if (!(abs_f64(load_f64(ptr, i)) < 1.0e18)) { return; }
+        i = i + 1;
+    }
+    bg_init = bg_clamp(load_f64(ptr, 2), 0.0, 1.0);
+    if (bg_init > 0.0) { bg_init = 1.0; }
+    i = 0;
     while (i < 13) { bg_sm[i] = load_f64(ptr, 3 + i); i = i + 1; }
+    bg_sm[0] = bg_clamp(bg_sm[0], -36.0, 0.0);
+    bg_sm[1] = bg_clamp(bg_sm[1], 1.0, 8.0);
+    bg_sm[2] = bg_clamp(bg_sm[2], 1.0, 100.0);
+    bg_sm[3] = bg_clamp(bg_sm[3], 20.0, 600.0);
+    bg_sm[4] = bg_clamp(bg_sm[4], 0.0, 12.0);
+    bg_sm[5] = bg_clamp(bg_sm[5], 0.0, 12.0);
+    bg_sm[6] = bg_clamp(bg_sm[6], 0.0, 1.0);
+    bg_sm[7] = bg_clamp(bg_sm[7], 20.0, 500.0);
+    bg_sm[10] = bg_clamp(bg_sm[10], 0.0, 1.0);
+    bg_sm[11] = bg_clamp(bg_sm[11], -12.0, 6.0);
     i = 0;
     while (i < 8) { bg_st[i] = load_f64(ptr, 16 + i); i = i + 1; }
+    bg_st[0] = bg_clamp(bg_st[0], 0.0, 1.0e6);
+    bg_st[1] = bg_clamp(bg_st[1], 0.0, 1.0e6);
+    bg_st[2] = bg_clamp(bg_st[2], 0.0, 200.0);
+    bg_st[3] = bg_clamp(bg_st[3], 0.0, 1.0);
+    bg_st[4] = bg_clamp(bg_st[4], 0.0, 8388608.0);
+    bg_st[5] = bg_clamp(bg_st[5], 0.0, 1.0e9);
+    bg_st[6] = bg_clamp(bg_st[6], 0.0, 1.0);
+    bg_st[7] = bg_clamp(bg_st[7], 0.2, 1.0);
 }
