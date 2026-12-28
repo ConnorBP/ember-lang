@@ -875,6 +875,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     bool has_panes = false;   // the cart's Hit has a field `panes`: the hit behind glass or ice is placed and turned as the second pass says (the same as the chip's u_hitb)
     for (const FieldDecl& f : hf) if (f.name == "panes") has_panes = true;
     // ... which changes the text of a walk: the normal follows the direction at the end of the ray and the place is the one the pass handed over
+    has_panes = has_panes || census.calls("vox_see") || census.calls("vox_behind");   // (the walk of vox_see is told the place and the way out of a look that went through a pane: the same on the chip, where u_hitb carries them)
     auto bent = [&](std::string s) {
         if (!has_panes) return s;
         auto rep = [&](const std::string& a, const std::string& b) { const size_t i = s.find(a); if (i != std::string::npos) s.replace(i, a.size(), b); };

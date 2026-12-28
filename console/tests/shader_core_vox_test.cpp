@@ -1315,7 +1315,7 @@ void glass_tests() {
     vox::box(x | (y << 8) | (z << 16), (x + rnd(4)) | ((y + rnd(3)) << 8) | ((z + rnd(4)) << 16), id, -1, &U, &B);
   }
   relight_all();
-  long looks = 0, diff = 0, nohit = 0, through = 0, thrown = 0, place_bad = 0, ctl_back = 0, ctl_place = 0, hit_both = 0;
+  long uv_bad = 0, looks = 0, diff = 0, nohit = 0, through = 0, thrown = 0, place_bad = 0, ctl_back = 0, ctl_place = 0, hit_both = 0;
   for (int i = 0; i < 5000; ++i) {
     float fx, fy, fz;
     do { fx = rf(1.0f, 39.0f); fy = rf(4.0f, 24.0f); fz = rf(1.0f, 39.0f); } while (vox::cell_id(int(fx), int(fy), int(fz)) != 0);
@@ -1332,6 +1332,11 @@ void glass_tests() {
     const bool same = h.id == g.id && (h.id == 0 || (h.x == g.x && h.y == g.y && h.z == g.z && h.side == g.side && int((h.pane >> 10) & 3u) == std::min(g.panes, 3)));
     if (!same) { ++diff; if (diff <= 6) std::fprintf(stderr, "glass: ray (%g %g %g) dir (%g %g %g): twin id %d cell %d %d %d side %d panes %u; reference id %d cell %d %d %d side %d panes %d\n", fx, fy, fz, dx, dy, dz, h.id, h.x, h.y, h.z, h.side, (h.pane >> 10) & 3u, g.id, g.x, g.y, g.z, g.side, g.panes); }
     if (g.id == 0) ++nohit; else if (g.panes > 0) ++through;
+    if (same && h.id != 0 && g.panes > 0) {   // u and v are the place's, in the cell (side 1: along z and up; 2: along x and up; else along x and z), as for a hit without panes
+      const double qx = g.at[0] - h.x, qy = g.at[1] - h.y, qz = g.at[2] - h.z;
+      const double eu = h.side == 1 ? qz : qx, ev = (h.side == 1 || h.side == 2) ? 0.999 - qy : qz;
+      if (std::fabs(double(h.u) - std::min(std::max(eu, 0.0), 0.999)) > 0.02 || std::fabs(double(h.v) - std::min(std::max(ev, 0.0), 0.999)) > 0.02) { ++uv_bad; if (uv_bad <= 3) std::fprintf(stderr, "glass: u v %g %g, expected %g %g (side %d)\n", h.u, h.v, eu, ev, h.side); }
+    }
     if (same && h.id != 0 && g.panes > 0) { ++hit_both; for (int a = 0; a < 3; ++a) if (std::fabs(double(h.at[a]) - g.at[a]) > 2e-2) { ++place_bad; break; } }
     const GRef nb = glass_ref(fd, dd, 200.0, false, false);
     if (nb.id != g.id || nb.x != g.x || nb.y != g.y || nb.z != g.z || nb.side != g.side) ++ctl_back;
@@ -1339,6 +1344,7 @@ void glass_tests() {
     (void)thrown;
   }
   std::printf("GLASS_REF %ld looks, %ld through a pane, %ld missed, %ld differ from the exact reference; place off in %ld of %ld; controls: thrown-back left out changes %ld looks, place from the look changes %ld\n", looks, through, nohit, diff, place_bad, hit_both, ctl_back, ctl_place);
+  ok(uv_bad == 0, "glass: the u and v of a hit behind a pane are the place's (" + std::to_string(uv_bad) + " wrong)");
   ok(through > 800, "glass: a fifth of 5,000 looks went through a pane (" + std::to_string(through) + ")");
   ok(diff * 1000 <= looks * 15, "glass: the cell, side and panes equal the exact double reference in 5,000 looks (" + std::to_string(diff) + " differ, at most 1.5%)");
   ok(place_bad * 1000 <= hit_both * 15, "glass: the place of the hit is the reference's (" + std::to_string(place_bad) + " of " + std::to_string(hit_both) + " off by more than 0.02)");

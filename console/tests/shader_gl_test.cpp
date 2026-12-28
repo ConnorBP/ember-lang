@@ -1872,8 +1872,9 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
 // Shapes made of boxes in endless worlds (plan_BLOCK_SHAPES 9, step 2): the endless fixtures with a scatter of slabs, stairs, panels, a leaf and a post over every piece's border. The chip's second pass
 // (a text for an endless world, and for one with the far map: after a miss the walk goes on over the far map) draws the processor's picture, 40 views of each; with the second pass left out
 // the chip shows cubes and is seen to be wrong.
-void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
-  std::printf("== shapes in endless worlds on the chip ==\n");
+// glass: a third of the scattered blocks are glass, a third ice (two high, so a look goes through a wall of them) and the rest the shapes (the chip's second pass bends the looks and draws the shapes behind the glass)
+void shapes_endless_tests(ShaderGl& sg, const std::string& repo, bool glass) {
+  std::printf(glass ? "== glass and ice in endless worlds on the chip ==\n" : "== shapes in endless worlds on the chip ==\n");
   struct Kind { const char* name; const char* file; const char* anchor; const char* pitch; const char* cut; };
   const Kind kinds[2] = {{"endless", "endless_view.ember", "if ((lx & 63) == 11 && (lz & 63) < 40 && h > 21)", "const PITCH: i64 = -200;", "const PITCH: i64 = -90;"},
                          {"far", "far_view.ember", "if (tower(lx, lz)) { vox_box(at(x, h, z), at(x, 59, z), TOWER, -1); }", "const PITCH: i64 = -60;", "const PITCH: i64 = -60;"}};
@@ -1890,8 +1891,9 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
     base.insert(eol + 1, "            if (h > 22 && h < 34 && hash(lx + 17, lz) % 6 == 0) { vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }\n");
     std::string blocks;
     const int shape[12] = {4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20};
-    for (int k = 0; k < 12; ++k) blocks += "    vox_block(" + std::to_string(8 + k) + ", 3, 3, 2 + " + std::to_string(shape[k]) + " * 256);\n";
+    for (int k = 0; k < 12; ++k) blocks += "    vox_block(" + std::to_string(8 + k) + ", 3, 3, " + (glass && k % 3 == 0 ? std::string("33 * 256") : (glass && k % 3 == 1 ? std::string("34 * 256") : "2 + " + std::to_string(shape[k]) + " * 256")) + ");\n";
     r("    vox_endless(1);", blocks + "    vox_endless(1);");
+    if (glass) r("{ vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }", "{ vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); vox_set(x, h + 1, z, 8 + hash(lz, lx + 5) % 12); }");
     if (ki == 0) r("walk(vox, eye, d, REACH)", "vox_see(x, y, REACH)");   // (the fixture's own walk takes a shape as a cube; vox_see tests its boxes)
     int n = 0, bad = 0, worst = 0, boxed = 0, with_far = 0;
     for (const auto& d : P)
@@ -1915,7 +1917,7 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
         worst = std::max(worst, df.total);
         if (!m || df.total > 40) { ++bad; std::printf("  shapes %s place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d, boxes in view %d; %s\n", K.name, (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, bx, err.c_str()); }
       }
-    std::printf("SHAPES_ENDLESS %s: %d views, %d of them with shapes in view, %d beyond the borderline (at most 40 of 23,040 px differ), worst %d px\n", K.name, n, boxed, bad, worst);
+    std::printf("%s %s: %d views, %d of them with shapes or glass in view, %d beyond the borderline (at most 40 of 23,040 px differ), worst %d px\n", glass ? "GLASS_ENDLESS" : "SHAPES_ENDLESS", K.name, n, boxed, bad, worst);
     ok(n == 40 && bad == 0, std::string("shapes in an endless world (") + K.name + "): the chip's second pass draws the processor's picture in 40 views across the pieces' borders (<= 40 px each)");
     ok(boxed >= 30, std::string("shapes in an endless world (") + K.name + "): shapes are in view in most of the views (" + std::to_string(boxed) + " of 40)");
     // control: the second pass left out, the chip shows cubes
@@ -1944,6 +1946,7 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
     std::printf("SHAPES_ENDLESS_CONTROL %s: the second pass left out is seen to be wrong in %d of %d views\n", K.name, caught, tried);
     ok(caught >= 8, std::string("shapes in an endless world (") + K.name + ") control: with the second pass left out the chip shows cubes and is seen to be wrong (" + std::to_string(caught) + " of " + std::to_string(tried) + ")");
   }
+  if (glass) return;
   // One cart, both worlds in one run (a game that goes from an island to an endless land): the second pass has a text for each kind of world, and the host must keep a program for each.
   // The cart starts in a bounded world with shapes in view (the bounded second pass is linked and drawn), then makes the endless world; the chip's picture there is the processor's.
   {
@@ -2889,14 +2892,14 @@ int main(int argc, char** argv) {
     for (std::string q = seq; !q.empty();) {
       const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
       if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
-      else if (w == "glass") glass_tests(sg, repo, outdir); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
+      else if (w == "glass") { glass_tests(sg, repo, outdir); shapes_endless_tests(sg, repo, true); } else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
     }
     sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
   }
   if (only_sun) { ec_set_backend(0); sun_gpu_tests(sg, table, repo, outdir); sun_endless_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (sun only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}, {"/console/tests/shaders/grid_sprite.ember", 40}};
   if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sheet_tests(sg, repo); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
-  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); shapes_endless_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
+  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); shapes_endless_tests(sg, repo, false); shapes_endless_tests(sg, repo, true); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
   for (const std::string& path : carts) {
@@ -3033,7 +3036,8 @@ int main(int argc, char** argv) {
   sun_gpu_tests(sg, table, repo, outdir);
   sun_endless_tests(sg, repo, outdir);
   far_gpu_tests(sg, repo);
-  shapes_endless_tests(sg, repo);
+  shapes_endless_tests(sg, repo, false);
+  shapes_endless_tests(sg, repo, true);
   fuse_tests(table, egl, sg, repo);
   last_tests(sg, table, repo, outdir);
   sheet_tests(sg, repo);

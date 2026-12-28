@@ -947,16 +947,17 @@ private:
         for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
         if (!sd) return false;
         std::string hit, miss;
-        bool want_b = false;     // the Hit has a field `panes`: the cart reads what the pass with clear blocks wrote (u_hitb): how many panes the ray went through, the first one's texel, the place of the hit
-        for (const FieldDecl& f : sd->fields) if (f.name == "panes") want_b = true;
-        if (want_b && !see) return false;
+        bool want_f = false;     // the Hit has a field `panes`: the cart reads how many panes the ray went through and the first one's texel
+        for (const FieldDecl& f : sd->fields) if (f.name == "panes") want_f = true;
+        if (want_f && !see) return false;
+        const bool want_b = see; // every walk of the pass reads the pane word and the true place of its hit (u_hitb): behind a bend they do not follow from the look
         bool has_farx = false;   // the Hit has a field `farx`: for a far cell the sun byte (bits 0..7) and a lamp bit (bit 8), else 0
         bool has_land = false;   // the Hit has a field `land` (a cart with a far map): 1 for a cell of the far map, else 0
         for (const FieldDecl& f : sd->fields) {
             const Type* ty = f.ty.get();
             if (!ty) return false;
             std::string h, m;
-            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land" || f.name == "farx" || (want_b && (f.name == "panes" || f.name == "pane"));
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land" || f.name == "farx" || (want_f && (f.name == "panes" || f.name == "pane"));
             if (f.name == "land") has_land = true;
             if (f.name == "farx") has_farx = true;
             const bool real = f.name == "far" || f.name == "u" || f.name == "v";
