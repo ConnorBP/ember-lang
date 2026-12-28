@@ -184,6 +184,8 @@ option(ENABLE_FUZZERS "Build libFuzzer harnesses (Linux, requires -fsanitize=fuz
 if(ENABLE_FUZZERS)
     add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=fuzzer-no-link,address,undefined;-fno-omit-frame-pointer>")
     add_link_options(-fsanitize=address,undefined)
+    # The default build type is Release, whose flags end in -O3 -DNDEBUG and come before these options: an assert() would be compiled out of every fuzz build.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-UNDEBUG>")
 endif()
 
 # ---- vendored Ed25519 (F2 .em content authentication, docs/spec/SPEC_AUDIT_2026-07-10.md F2) ----

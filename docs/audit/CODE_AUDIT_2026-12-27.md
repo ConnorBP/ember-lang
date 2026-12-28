@@ -237,7 +237,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `VERSION` (and `TARGET_OS`/`TARGET_ARCH` in `tools/package_release.sh`) are concatenated into paths passed to `rm -rf` / `mkdir -p` without rejecting `/` or `..`.
 - **Fix:** Validate against strict character allowlists before constructing paths.
 
-### M19. Sanitizer & fuzzer builds inherit `-O3 -DNDEBUG` from `CMAKE_BUILD_TYPE=Release`
+### M19. Sanitizer & fuzzer builds inherit `-O3 -DNDEBUG` from `CMAKE_BUILD_TYPE=Release` (repaired 2026-12-27: the sanitizer builds of ci.yml and filter-plugin.yml empty CMAKE_CXX_FLAGS_RELEASE, the fuzzer builds add -UNDEBUG; RelWithDebInfo as the audit suggests would still define NDEBUG. tools/ci/check_action_pins.py refuses a build with its own CMAKE_CXX_FLAGS that keeps the Release flags, with a self-test. What it finds new: nothing found by a run, only one assert() is in the product code (codegen.cpp invalid-cast) and the arm64 emitter dump block (#ifndef NDEBUG); the repaired builds were not run here, the CI run is the proof.)
 - **Where:** `.github/workflows/filter-plugin.yml:363-366` and `CMakeLists.txt:37-38, 184-186`
 - **Mechanism:** `filter-plugin.yml:364` passes `-DCMAKE_BUILD_TYPE=Release` with `-DCMAKE_CXX_FLAGS="... -g -O1"`; CMake appends `CMAKE_CXX_FLAGS_RELEASE` (`-O3 -DNDEBUG`) *afterward*, disabling `assert()` under ASan/UBSan/TSan. Similarly `CMakeLists.txt:37-38` defaults to `Release` for `-DENABLE_FUZZERS=ON` (`ci.yml:737-740`).
 - **Fix:** Use `RelWithDebInfo` or explicit `-UNDEBUG` (avoid `Release` for sanitizer/fuzzer builds).

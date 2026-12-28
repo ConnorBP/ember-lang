@@ -366,6 +366,7 @@ jobs:
         run: |
           if [ "${{ matrix.san }}" = "thread" ]; then F="-fsanitize=thread -g -O1"; else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"; fi
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON \
+            -DCMAKE_CXX_FLAGS_RELEASE="" -DCMAKE_C_FLAGS_RELEASE="" \
             -DCMAKE_CXX_FLAGS="$F" -DCMAKE_C_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_EXE_LINKER_FLAGS="$F" -B build
           cmake --build build -j 4 --target cinderbox plugin_host fp_unit hearthbox music_host hb_engine hb_seq
       - name: The test host under the sanitizer, JIT reference left out because it runs unsanitised machine code

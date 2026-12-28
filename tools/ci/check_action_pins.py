@@ -54,6 +54,24 @@ def check_shell(name, text):
     return problems
 
 
+def check_sanitizer(name, text):
+    """A sanitizer build keeps the checks of the code: CMAKE_CXX_FLAGS is given only by sanitizer builds, and the build type's own flags (-O3 -DNDEBUG for
+    Release, which CMakeLists.txt picks when none is given; they come after CMAKE_CXX_FLAGS) must then be emptied or the build type must be Debug."""
+    problems = []
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        start = i
+        cmd = lines[i]
+        while cmd.rstrip().endswith('\\') and i + 1 < len(lines):
+            i += 1
+            cmd = cmd.rstrip()[:-1] + ' ' + lines[i]
+        i += 1
+        if 'cmake' in cmd and '-DCMAKE_CXX_FLAGS=' in cmd and '-DCMAKE_CXX_FLAGS_RELEASE=' not in cmd and '-DCMAKE_BUILD_TYPE=Debug' not in cmd:
+            problems.append('%s:%d: a build with its own CMAKE_CXX_FLAGS (a sanitizer build) still gets the flags of Release (-DNDEBUG): set -DCMAKE_CXX_FLAGS_RELEASE=""' % (name, start + 1))
+    return problems
+
+
 def main(argv):
     if argv[1:] == ['--self-test']:
         good = '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n'
@@ -73,6 +91,11 @@ def main(argv):
         if missed:
             print('self-test: not caught: ' + ', '.join(m.strip() for m in missed))
             return 1
+        san_good = '  cmake -G Ninja \\\n    -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address" \\\n    -DCMAKE_CXX_FLAGS_RELEASE="" \\\n    -B b\n  cmake -B c\n'
+        san_bad = '  cmake -G Ninja \\\n    -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address" \\\n    -B b\n'
+        if check_sanitizer('good', san_good) or not check_sanitizer('bad', san_bad):
+            print('self-test: the sanitizer flag check is wrong')
+            return 1
         print('self-test: pinned passes, %d unpinned forms and %d unsafe shell forms caught' % (len(bad), len(sh_bad)))
         return 0
     root = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
@@ -83,7 +106,7 @@ def main(argv):
     problems = []
     for f in files:
         text = open(f, encoding='utf-8').read()
-        problems += check_text(os.path.relpath(f, root), text) + check_shell(os.path.relpath(f, root), text)
+        problems += check_text(os.path.relpath(f, root), text) + check_shell(os.path.relpath(f, root), text) + check_sanitizer(os.path.relpath(f, root), text)
     for p in problems:
         print('::error::' + p)
     print('%d workflow files checked, %d problems' % (len(files), len(problems)))
