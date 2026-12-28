@@ -274,9 +274,9 @@ fn tk_soft(v: i64) -> bool {
         || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_TINSTONE || v == B_COPPERSTONE || v == B_ASHROOT;
 }
 fn tk_ground(v: i64) -> bool { return v > 0 && v != B_WATER && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
-// the top solid cell of a column near y0 (four above to five below), TK_GAP for water or nothing, TK_UNREADY while the land is not there
+// the top solid cell of a column near y0 (eight above to five below), TK_GAP for water or nothing, TK_UNREADY while the land is not there
 fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
-    for (let mut y: i64 = y0 + 4; y >= y0 - 5; y -= 1) {
+    for (let mut y: i64 = y0 + 8; y >= y0 - 5; y -= 1) {
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
         if (v == B_WATER) { return TK_GAP; }
@@ -408,7 +408,9 @@ fn tk_hud() {
 // USE on a piece of track with the hand empty: straight or bend to a point, a point to a stop, a stop to a straight
 fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
-    if (!tk_is(id) || ct_on || tk_hand()) { return false; }
+    if (ct_on) { return false; }
+    if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }       // the press that begins the laying: it opens no satchel (a workstone, a crate, a fire still answer)
+    if (!tk_is(id)) { return false; }
     if (g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }

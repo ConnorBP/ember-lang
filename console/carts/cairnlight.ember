@@ -2947,7 +2947,7 @@ const NITEM: i64 = 8;
 
 
 fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
-fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_CART && id != B_WAGON; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_TRACK && id != B_CART && id != B_WAGON; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 
@@ -12954,7 +12954,7 @@ fn tk_soft(v: i64) -> bool {
 fn tk_ground(v: i64) -> bool { return v > 0 && v != B_WATER && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 
 fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
-    for (let mut y: i64 = y0 + 4; y >= y0 - 5; y -= 1) {
+    for (let mut y: i64 = y0 + 8; y >= y0 - 5; y -= 1) {
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
         if (v == B_WATER) { return TK_GAP; }
@@ -13086,7 +13086,9 @@ fn tk_hud() {
 
 fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
-    if (!tk_is(id) || ct_on || tk_hand()) { return false; }
+    if (ct_on) { return false; }
+    if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }
+    if (!tk_is(id)) { return false; }
     if (g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }

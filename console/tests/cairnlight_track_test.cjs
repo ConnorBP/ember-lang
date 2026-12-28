@@ -202,14 +202,14 @@ const cartWith = (src) => L.instrument(src || CART, 3).replace('    if (op == 12
 
 const E = async (s, op, ...a) => { s.cmd(op, ...a); return (await tk(s, 0)).extra; };
 // the game from the title into the Long Land, the player on a field of stone high over the land (the field is 64 by 64 blocks, its corner at (FX, FZ))
-async function field(src, host) {
+async function field(src, host, noStick) {
   host = host || new Host();
   const s = await boot(host, src);
   await toTitle(s);
   s.cmd(2); await tk(s, 0);
   s.cmd(302); const e = (await tk(s, 0)).extra;
   const R = { s, host, fx: e[0], fz: e[1], sea: e[2] };
-  await run(s, 3, 0, 0, 0, 90, 0);          // the stick is touched: the sticks' layout
+  if (!noStick) await run(s, 3, 0, 0, 0, 90, 0);          // the stick is touched: the sticks' layout
   await cmd(s, 88); await cmd(s, 33);      // no creatures arrive
   R.x0 = R.fx - 75; R.z0 = R.fz - 12; R.W = 150; R.D = 24;
   await hop(s, R.x0 + 75, PY + 1, R.z0 + 4, 0, 0, 30);
@@ -360,6 +360,48 @@ async function scenes(R) {
   }
 }
 
+// what a player does: lays track with USE held, rides, gets out; the cart across a restart and while its land sleeps
+const st420 = async (s) => { const e = (await E(s, 420)); return { have: e[0], ex: e[1], ey: e[2], ez: e[3], laid: e[4], msg: e[5], px: e[6], py: e[7], pz: e[8], yaw: e[9], track: e[10], boards: e[11], ready: e[12], vx: e[13], vz: e[14], mode: e[15], ride: e[16] }; };
+const rowPieces = async (s, x, y, z) => { const e = await E(s, 418, x, y, z); return { n: e[0], a: e[1], b: e[2], c: e[3] }; };
+async function layScene(src, dpad) {
+  if (dpad) CAPS = 512;
+  const R = await field(src, undefined, dpad), s = R.s, out = { ok: R.ok };
+  await give(s, 0, K.B_TRACK, 60); await cmd(s, 6, 0);
+  const z = R.z0 + 5, x = R.x0 + 10, hold = dpad ? bit(BTN.B) : bit(BTN.X);
+  await tele(s, x, PY + 1, z, 90, 0);
+  const o0 = await st420(s);
+  out.stock0 = o0.track;
+  // walking east with the button held
+  for (let i = 0; i < 8; i++) { await run(s, 30, hold | (dpad ? bit(BTN.UP) : 0), 0, dpad ? 0 : -127, 0, 0); }
+  const o1 = await st420(s); out.mode1 = o1.mode;
+  const row = await rowPieces(s, x - 2, PY, z);
+  out.laid = o1.laid - o0.laid; out.used = o0.track - o1.track; out.row = row.n; out.px = o1.px / 256; out.exx = o1.ex;
+  const above = await rowPieces(s, x - 2, PY + 1, z);
+  out.above = above.n;        // pieces that were set on top of the ground (as a block is placed) and not laid into it
+  out.first = await rd(s, x + 1, PY, z);
+  // let go: nothing more is laid while the button is up
+  await run(s, 90, 0, 0, dpad ? 0 : -127, 0, 0);
+  const o2 = await st420(s); out.afterLet = o2.laid - o1.laid;
+  if (dpad) { CAPS = -1; M._ec_set_pad_caps(0); }
+  else {
+    // a wall five blocks high across the way: TOO STEEP is said, and nothing is laid into it
+    const wx = o2.ex + 4; if (process.env.TRACK_DEBUG) console.log('   mode before wall', o2.mode);
+    for (let k = 1; k <= 5; k++) for (let dz = -1; dz <= 1; dz++) await E(s, 401, wx, PY + k, z + dz, K.B_STONE);
+    if (process.env.TRACK_DEBUG) console.log('   mode after wall build', (await st420(s)).mode);
+    await hop(s, o2.ex - 1, PY + 1, z, 90, 0, 6);
+    if (process.env.TRACK_DEBUG) console.log('   mode after hop', (await st420(s)).mode);
+    let msg = 0, laid0 = (await st420(s)).laid;
+    for (let i = 0; i < 16; i++) { await run(s, 12, hold, 0, -127, 0, 0); const o = await st420(s); if (o.msg) msg = o.msg; if (process.env.TRACK_DEBUG) console.log('   wall', i, JSON.stringify(o), 'wx', wx); }
+    out.wallMsg = msg; out.wallLaid = (await st420(s)).laid - laid0; out.wallIn = (await rd(s, wx, PY, z)) + (await rd(s, wx, PY + 1, z));
+    // B takes the last pieces back (a pad with sticks)
+    const b0 = await st420(s);
+    await tk(s, bit(BTN.B)); await run(s, 2, 0);
+    const b1 = await st420(s);
+    out.back = b1.track - b0.track;
+  }
+  return out;
+}
+
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
 async function trial(dirx, dirz, tag) {
@@ -468,6 +510,24 @@ async function main() {
   const t1 = await E(s, 406, c1);
   check(t1[5] === 0, 'and it stands still then (speed ' + t1[5] + ')');
   await scenes(R);
+  await realScenes();
+}
+async function realScenes() {
+  const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('lay')) {
+    section('laying: track in the hand, USE held, walk');
+    const l = await layScene(CART, false);
+    console.log('  ' + JSON.stringify(l));
+    check(l.laid >= 18 && l.laid <= 40 && l.used === l.laid, 'eight seconds of holding USE and walking lay about a block a step ahead of you (' + l.laid + ' pieces, ' + l.used + ' taken from the hand)');
+    check(l.row === l.laid && l.above === 0, 'every piece is in the ground, none on top of it (' + l.row + ' in the row at ground level, ' + l.above + ' above)');
+    check(l.first === 117, 'a line east is made of straights across the way (' + l.first + ')');
+    check(l.afterLet === 0, 'with USE let go, nothing more is laid');
+    check(l.wallMsg === 1 && l.wallIn === 2 * K.B_STONE, 'a wall five blocks high across the way: TOO STEEP is said and no piece is laid into it (message ' + l.wallMsg + ', the wall column holds ' + l.wallIn + ')');
+    check(l.back > 0, 'B takes pieces back into the hand (' + l.back + ')');
+    const d = await layScene(CART, true);
+    console.log('  dpad ' + JSON.stringify(d));
+    check(d.laid >= 4 && d.above === 0, 'on the D-pad alone B laid with UP held: pieces in the ground, none set on top (' + d.laid + ' laid, ' + d.above + ' on top)');
+  }
 }
 main().then(() => {
   console.log('cairnlight_track_test: ' + (fails ? 'FAIL (' + fails + ' failures)' : 'PASS') + ' ' + checks + ' checks');

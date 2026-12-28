@@ -9,7 +9,7 @@ const NITEM: i64 = 8;
 
 // a thing of the satchel (48 to 66; ids from 98 on are blocks of the Long Land, and 128 on will be things again): never `id < I_FIRST`, which called every new block a thing
 fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
-fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_CART && id != B_WAGON; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_TRACK && id != B_CART && id != B_WAGON; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 // ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
