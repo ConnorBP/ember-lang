@@ -639,7 +639,7 @@ async function main() {
   await control('a piece that depends on how many were made before it', hidden, async (c) => { const c2 = await lib.session(REPO, MODULE, hidden); return orderOf(c, c2, 5); });
   // 9. pins (rule 1)
   let pins = fs.existsSync(PINS_FILE) ? JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) : null; const got = {};
-  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
+  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); c.cap(1); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
   if (UPDATE_PINS) { fs.writeFileSync(PINS_FILE, JSON.stringify(got) + '\n'); pins = got; console.log('pins renewed in ' + PINS_FILE); }
   for (const name of Object.keys(PIN_SPOTS)) check(pins && sameList(got[name], pins[name]), 'rule 1: the hashes of 200 pieces ' + name + ' are the pinned ones');
   check(pins && pins.near.every((h, i) => h !== pins.near[(i + 1) % 200]) , 'the pinned pieces differ from each other');

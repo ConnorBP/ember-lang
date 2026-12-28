@@ -99,6 +99,7 @@ fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 3) { tracen(village_at(a, b) ? 1 : 0); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (k == 4) { fire_vent(a, b); tracen(g_fv_x); tracen(g_fv_y); tracen(g_fv_z); }
     if (k == 5) { home_hut(a); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); }
+    if (k == 6) { g_ll_cap = a; }
 }
 @on_tick
 fn tick() {
@@ -108,8 +109,8 @@ fn tick() {
         vox_cam(dr_x * 256, 40 * 256, dr_z * 256); vox_look(0, 0, 20, 0);
         if (op == 1) { tracen(vox_ready()); }
     }
-    if (op == 2) { ll_land(load(51), load(52)); }
-    if (op == 3) { tracen(ll_far(load(51), load(52))); }
+    if (op == 2) { ll_land(load(51), load(52), 2); }
+    if (op == 3) { tracen(ll_far(load(51), load(52), 2)); }
     if (op == 4) { let mx: i64 = load(51); let mz: i64 = load(52); tracen(march_kind(mx, mz)); tracen(march_x(mx, mz)); tracen(march_z(mx, mz)); tracen(is_great(mx, mz) ? 1 : 0); tracen(ll_fire_y(march_kind(mx, mz), march_x(mx, mz), march_z(mx, mz))); }
     if (op == 5) { tracen(ll_ground(load(51), load(52))); tracen(ll_o_b); tracen(ll_t_ax[ll_o_i]); tracen(ll_t_az[ll_o_i]); tracen(ll_t_x[ll_o_i]); tracen(ll_t_z[ll_o_i]); }
     if (op == 6) { tracen(dr_piece_hash(load(51), load(52))); }
@@ -127,7 +128,7 @@ fn tick() {
     if (op == 23) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_top(0, 20, x, z); } } tracen(s); }
     if (op == 24) { let b: i64 = load(51); let x0: i64 = load(52); let z0: i64 = load(53); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(b, x, z, 90); } } tracen(s); }
     if (op == 26) { tracen(ll_q_px); tracen(ll_q_pz); tracen(ll_q_s); tracen(ll_t_mx); tracen(ll_t_mz); tracen(ll_t_s); tracen(ll_q_n); }
-    if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4); } } tracen(s); }
+    if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4, 2); } } tracen(s); }
     if (op == 28) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += x0 + i * 4 + z0 + j; } } tracen(s); }
     if (op == 29) { tracen(dr_smoke(load(51), load(52))); }
     if (op == 30) { tracen(river_between(load(51), load(52), load(53), load(54)) ? 1 : 0); }
@@ -138,6 +139,8 @@ fn tick() {
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 14) { dr_roadt(load(51), load(52), load(53), load(54), load(55)); }
+    if (op == 40) { let s: i64 = lq_site(load(51), load(52)); ll_q_px = 1 << 40; tracen(lq_k[s]); tracen(lq_x[s]); tracen(lq_y[s]); tracen(lq_z[s]); tracen(lq_dx[s]); tracen(lq_dz[s]); tracen(lq_b[s]); tracen(lq_h[s]); tracen(lq_a[s]); tracen(lq_c[s]); tracen(lq_e[s]); }
+    if (op == 41) { for (let mut i: i64 = 0; i < 16; i += 1) { tracen(lq_why[i]); lq_why[i] = 0; } }
     if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
 }
 @shader
@@ -185,6 +188,8 @@ async function session(repo, modPath, mut, seed) {
     return nums;
   };
   s.seed = (v) => s.op(9, 0, v);
+  s.cap = (v) => s.op(9, 6, v);          // the newest rule the cart makes: 1 gives the land of rule 1 for every piece
+  s.site = (lx, lz) => { const r = s.op(40, lx, lz); return { k: r[0], x: r[1], y: r[2], z: r[3], dx: r[4], dz: r[5], b: r[6], h: r[7], a: r[8], c: r[9], e: r[10] }; };
   // the camera to (x, z) and ticks until the land round it is made (vox_ready 64 or more); returns the ticks it took
   s.settle = (x, z, want) => {
     let n = 0;

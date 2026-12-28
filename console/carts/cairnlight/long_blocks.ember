@@ -145,6 +145,26 @@ fn ll_load_pictures() {
         ..3333..
         ..2222..
     """, 11);
+    ll_tex(r"""
+        ........
+        .e..e.e.
+        .e.ce.e.
+        ee.ee.ee
+        e4eeeee4
+        4e4ece4e
+        e4e4e4ee
+        44e44e44
+    """, 34);          // shine moss (ll-places): a cross of lichen with amber tips
+    ll_tex(r"""
+        33353333
+        35333533
+        33ccc333
+        3cc5cc53
+        3c5.5c33
+        3cc5cc53
+        33ccc333
+        53333353
+    """, 35);          // the light door's stone: slate with a sun cut into it
 }
 // the look: side and top picture, flags (4 holes, 2 glowing, 16 x n the light it gives, 256 a cross)
 fn ll_load_blocks() {
@@ -161,4 +181,6 @@ fn ll_load_blocks() {
     vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
     vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, BF_GLOWTEX + 9 * 16);   // the panes are at full strength, the frame is lit like the wall
     vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
+    vox_block(B_SHINE, T_LL + 34, T_LL + 34, 256 + 4 * 16);       // shine moss: a cross, a little light of its own
+    vox_block(B_LDOOR, T_LL + 35, T_LL + 35, 512);                 // the light door's stone (while it is shut)
 }

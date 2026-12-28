@@ -1,0 +1,193 @@
+// THE LONG LAND: what the game does for rule 2 (ll-places; plan_LONG_LAND.md 4.6 and 4.7). The land itself is long_caves2.ember and long_places2.ember (they run inside the console and write nothing but blocks);
+// here is what only the game can do:
+//   - the LIGHT DOOR (block 115): a keeper's stair is found by its lot (lq_site); while a light shines at the door (the light field in front of it, the sun down a shaft by day, or a lamp that moves, as a boat's)
+//     the two stones are air, and in the dark they are stone again. A thing of kind 41 at the door remembers it. Only a door whose wall is there is looked after (a land of rule 1 has none).
+//   - the PAGES (block 39, a sign, in a keeper's room and at a keeper's grave): USE reads the page; the first reading in a keeper's room takes its part (a thing of kind 42 remembers).
+//   - the mist and the drip at the mouth of a cave: rectangles over the picture, away() behind the land, and a small sound that comes with distance.
+// The lots round the player are looked at one a tick when he crosses into another lot (lq_site is dear: a lot of 64 x 64 costs up to 100,000 units), and their sites are copied here.
+const K_DOOR: i64 = 41; const K_PAGE: i64 = 42;
+const KP_T: i64 = 8;                  // a light of 8 (of 15) or more in front of the door opens it: a lamp lights 13 next to it, emberstone and slag 11, a blaze 10, the pot 9, and a light falls one a block
+global kp_cx: i64 = 1 << 40; global kp_cz: i64 = 0; global kp_s: i64 = 0; global kp_i: i64 = 9;          // the lot in the middle of the nine, its seed, how far the nine are copied
+global kp_k: i64[9]; global kp_x: i64[9]; global kp_y: i64[9]; global kp_z: i64[9]; global kp_dx: i64[9]; global kp_dz: i64[9]; global kp_h: i64[9]; global kp_a: i64[9];
+global kp_page: i64 = 0 - 1; global kp_pt: i64 = 0; global kp_t: i64 = 0; global kp_open: i64 = 0;
+fn kp_load() { }
+fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; }
+fn kp_tick_lots() {          // one lot of the nine a tick
+    let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
+    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; }
+    if (kp_i >= 9 || vox_ready() < 48) { return; }
+    let i: i64 = kp_i; kp_i += 1;
+    let s: i64 = lq_site(lx + i % 3 - 1, lz + i / 3 - 1);
+    kp_k[i] = lq_k[s]; kp_x[i] = lq_x[s]; kp_y[i] = lq_y[s]; kp_z[i] = lq_z[s]; kp_dx[i] = lq_dx[s]; kp_dz[i] = lq_dz[s]; kp_h[i] = lq_h[s]; kp_a[i] = lq_a[s];
+}
+// the cell at u along and v across the way of site i
+fn kp_u(i: i64, u: i64, v: i64) -> i64 { return kp_x[i] + kp_dx[i] * u + kp_dz[i] * v; }
+fn kp_w(i: i64, u: i64, v: i64) -> i64 { return kp_z[i] + kp_dz[i] * u + kp_dx[i] * v; }
+fn kp_door_light(i: i64, f: i64) -> i64 {          // the light at the door of stair i, its floor f: the most of the cells before it and behind it
+    let mut best: i64 = 0;
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let u: i64 = c < 5 ? 15 : (c < 7 ? 14 : 17); let v: i64 = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); let y: i64 = f + (c == 0 ? 0 : (c == 4 ? 2 : 1));
+        let l: i64 = vox_light(kp_u(i, u, v), y, kp_w(i, u, v));
+        if (l < 0) { continue; }
+        best = max(best, max(l & 15, ((l >> 4) & 7) >= 5 && night_level() < 3 ? 12 : 0));
+    }
+    return best;
+}
+fn kp_moving_lamp(i: i64, f: i64) -> bool {          // a lamp that moves (a boat's) within reach of the door
+    if (lm_cstamp < frame() - 1) { return false; }
+    let dx: i64 = kp_u(i, 15, 0) * 256 + 128; let dz: i64 = kp_w(i, 15, 0) * 256 + 128;
+    for (let mut c: i64 = 0; c < lm_cn; c += 1) {
+        let ex: i64 = (lm_cx[c] - dx) >> 8; let ez: i64 = (lm_cz[c] - dz) >> 8; let ey: i64 = (lm_cy[c] >> 8) - f;
+        let d: i64 = ll_isq(ex * ex + ez * ez + ey * ey);
+        if (lm_cs[c] >= 8 && d < lm_cr[c] && lm_cs[c] * (lm_cr[c] - d) / lm_cr[c] >= KP_T) { return true; }
+    }
+    return false;
+}
+fn kp_door(i: i64) {
+    let f: i64 = kp_y[i] - 7; let x: i64 = kp_u(i, 16, 0); let z: i64 = kp_w(i, 16, 0);
+    if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
+    if (vox_get(kp_u(i, 16, 1), f, kp_w(i, 16, 1)) != B_SLATEBRICK) { return; }          // (no wall: no door; the land there is of rule 1)
+    let now: i64 = vox_get(x, f, z);
+    if (now != B_LDOOR && now != 0) { return; }
+    if (thing_near(x, z, 0, K_DOOR) == 0) { thing_put(K_DOOR, x, f, z, now == 0 ? 1 : 0, 0, 0, 0); }
+    let lit: bool = kp_door_light(i, f) >= KP_T || kp_moving_lamp(i, f);
+    if (lit && now == B_LDOOR) { vox_set(x, f, z, 0); vox_set(x, f + 1, z, 0); kp_open += 1; sfx_pickup(); }
+    else if (!lit && now == 0 && !cell_hits_body(x, f, z) && !cell_hits_body(x, f + 1, z)) { vox_set(x, f, z, B_LDOOR); vox_set(x, f + 1, z, B_LDOOR); }
+}
+fn kp_tick() {
+    kp_t += 1;
+    kp_tick_lots();
+    if (kp_pt > 0) { kp_pt -= 1; }
+    if ((kp_t & 7) != 3 || kp_i < 9) { return; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } }
+}
+// ---- pages ----
+fn kp_room_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == LQ_STEP && x == kp_u(i, 23, 0) && z == kp_w(i, 23, 0) && y == kp_y[i] - 6; }
+fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i]; }
+fn kp_page_at(x: i64, y: i64, z: i64) -> i64 {          // the page of a sign that stands where a keeper's room or a grave has one, or -1 (the sign of a player is no page)
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z) || kp_grave_sign(i, x, y, z)) { return (kp_h[i] >> 2) % 24; } }
+    return 0 - 1;
+}
+fn kp_in_room(x: i64, y: i64, z: i64) -> bool { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z)) { return true; } } return false; }
+fn kp_part(x: i64, y: i64, z: i64) {          // the first reading in a keeper's room: its part (a thing remembers)
+    if (thing_near(x, z, 0, K_PAGE) > 0) { return; }
+    if (thing_put(K_PAGE, x, y, z, 0, 0, 0, 0) == 0) { return; }
+    ll_give(I_SKYIRON, 1); ll_give(I_BRONZE, 3); sfx_pickup(); save_soon();
+}
+fn kp_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (id != B_SIGN || kp_pt > 0) { return false; }
+    let p: i64 = kp_page_at(x, y, z);
+    if (p < 0) { return false; }
+    kp_page = p; kp_pt = 30;
+    if (kp_in_room(x, y, z)) { kp_part(x, y, z); }
+    return true;
+}
+fn kp_line(p: i64, l: i64) -> i64 {
+    if (p == 0 && l == 0) { return text("THE FIRST FIRE WAS LIT BY"); }
+    if (p == 0 && l == 1) { return text("ONE HAND AND PASSED ALONG."); }
+    if (p == 0 && l == 2) { return text("EACH KEEPER LIT THE NEXT"); }
+    if (p == 0 && l == 3) { return text("AND WENT DOWN THE STAIR."); }
+    if (p == 1 && l == 0) { return text("A KEEPER NEVER SLEPT ABOVE"); }
+    if (p == 1 && l == 1) { return text("GROUND. THE STAIR IS COOL"); }
+    if (p == 1 && l == 2) { return text("AND DRY. THE DOOR OPENS TO"); }
+    if (p == 1 && l == 3) { return text("LIGHT, AND ONLY TO LIGHT."); }
+    if (p == 2 && l == 0) { return text("WE KEPT THE DOOR SHUT IN"); }
+    if (p == 2 && l == 1) { return text("THE DARK SO NO COLD WIND"); }
+    if (p == 2 && l == 2) { return text("REACHED THE LAMP WITHIN."); }
+    if (p == 2 && l == 3) { return text("IT WAS THOUGHT WISE."); }
+    if (p == 3 && l == 0) { return text("THE FIRES BURNED NINE"); }
+    if (p == 3 && l == 1) { return text("HUNDRED WINTERS. NOBODY"); }
+    if (p == 3 && l == 2) { return text("COUNTED. THEN ONE MORNING"); }
+    if (p == 3 && l == 3) { return text("THE FAR SMOKE STOPPED."); }
+    if (p == 4 && l == 0) { return text("THE NEAREST KEEPER WALKED"); }
+    if (p == 4 && l == 1) { return text("THREE DAYS TO ASK. HIS"); }
+    if (p == 4 && l == 2) { return text("FIRE WAS COLD AND HIS DOOR"); }
+    if (p == 4 && l == 3) { return text("SHUT. HE KNOCKED."); }
+    if (p == 5 && l == 0) { return text("A DOOR THAT OPENS TO LIGHT"); }
+    if (p == 5 && l == 1) { return text("NEEDS A LIGHT FROM"); }
+    if (p == 5 && l == 2) { return text("OUTSIDE. THE KEEPER INSIDE"); }
+    if (p == 5 && l == 3) { return text("HAD NO HAND TO CARRY ONE."); }
+    if (p == 6 && l == 0) { return text("ONE BY ONE THE FIRES WENT"); }
+    if (p == 6 && l == 1) { return text("OUT, EACH KEEPER WAITING"); }
+    if (p == 6 && l == 2) { return text("FOR THE SMOKE OF THE NEXT"); }
+    if (p == 6 && l == 3) { return text("BEFORE ADDING WOOD."); }
+    if (p == 7 && l == 0) { return text("THIS WAS OUR MISTAKE. EACH"); }
+    if (p == 7 && l == 1) { return text("LIT HIS FIRE ONLY WHEN THE"); }
+    if (p == 7 && l == 2) { return text("ONE BEFORE BURNED. THE"); }
+    if (p == 7 && l == 3) { return text("FIRST HAD NO ONE BEFORE."); }
+    if (p == 8 && l == 0) { return text("I WRITE THIS BY A LAMP I"); }
+    if (p == 8 && l == 1) { return text("DARE NOT SPEND. IF YOU"); }
+    if (p == 8 && l == 2) { return text("READ IT, YOU BROUGHT LIGHT"); }
+    if (p == 8 && l == 3) { return text("TO THIS DOOR. THANK YOU."); }
+    if (p == 9 && l == 0) { return text("THE PART IN THIS ROOM FITS"); }
+    if (p == 9 && l == 1) { return text("A MACHINE OF THE OLD LINE."); }
+    if (p == 9 && l == 2) { return text("TAKE IT. A KEEPER'S ROOM"); }
+    if (p == 9 && l == 3) { return text("IS MEANT TO BE EMPTIED."); }
+    if (p == 10 && l == 0) { return text("THE COLD CAME FROM THE"); }
+    if (p == 10 && l == 1) { return text("NORTH ONE WINTER. THE ICE"); }
+    if (p == 10 && l == 2) { return text("CAME DOWN TO THE FENS. THE"); }
+    if (p == 10 && l == 3) { return text("LOWEST FIRES WENT FIRST."); }
+    if (p == 11 && l == 0) { return text("WE COULD HAVE LIT THEM ALL"); }
+    if (p == 11 && l == 1) { return text("AGAIN. WE ARGUED WHO"); }
+    if (p == 11 && l == 2) { return text("SHOULD WALK FIRST, AND THE"); }
+    if (p == 11 && l == 3) { return text("ARGUING TOOK TILL SPRING."); }
+    if (p == 12 && l == 0) { return text("A GREAT CAIRN HOLDS A RING"); }
+    if (p == 12 && l == 1) { return text("OF FOUR. NO ONE KEEPER CAN"); }
+    if (p == 12 && l == 2) { return text("CLOSE IT. THE ORDER IS"); }
+    if (p == 12 && l == 3) { return text("WRITTEN IN THE ASH."); }
+    if (p == 13 && l == 0) { return text("DO NOT CURSE THE KEEPERS."); }
+    if (p == 13 && l == 1) { return text("A FIRE IS EASY TO LIGHT"); }
+    if (p == 13 && l == 2) { return text("AND HARD TO TRUST. THEY"); }
+    if (p == 13 && l == 3) { return text("WERE TIRED. THEY WERE FEW."); }
+    if (p == 14 && l == 0) { return text("A SHADOW TOWER TELLS THE"); }
+    if (p == 14 && l == 1) { return text("HOUR. AT THAT HOUR THE TIP"); }
+    if (p == 14 && l == 2) { return text("OF ITS SHADOW POINTS TO"); }
+    if (p == 14 && l == 3) { return text("WHAT WE HID."); }
+    if (p == 15 && l == 0) { return text("WE HID SKY IRON UNDER THE"); }
+    if (p == 15 && l == 1) { return text("SHADOWS. IT FALLS FROM THE"); }
+    if (p == 15 && l == 2) { return text("SKY IN WINTER AND IT NEVER"); }
+    if (p == 15 && l == 3) { return text("RUSTS."); }
+    if (p == 16 && l == 0) { return text("WHOEVER LIGHTS THE FIRES"); }
+    if (p == 16 && l == 1) { return text("AGAIN WILL FIND THE ROADS"); }
+    if (p == 16 && l == 2) { return text("STILL WALKABLE. WE KEPT"); }
+    if (p == 16 && l == 3) { return text("THE ROADS, LOST THE FIRES."); }
+    if (p == 17 && l == 0) { return text("THE WICKS ARE NOT SPIRITS."); }
+    if (p == 17 && l == 1) { return text("THEY ARE THE SMALL FOLK"); }
+    if (p == 17 && l == 2) { return text("WHO KEPT THE VILLAGE"); }
+    if (p == 17 && l == 3) { return text("LAMPS. THEY WAIT."); }
+    if (p == 18 && l == 0) { return text("THEY WAKE WHEN A FIRE"); }
+    if (p == 18 && l == 1) { return text("BURNS NEAR THEM. THEY ARE"); }
+    if (p == 18 && l == 2) { return text("SHY OF COLD AND OF LOUD"); }
+    if (p == 18 && l == 3) { return text("THINGS. BE GENTLE."); }
+    if (p == 19 && l == 0) { return text("A KEEPER'S LAST DUTY IS TO"); }
+    if (p == 19 && l == 1) { return text("LEAVE THE DOOR EASY FOR"); }
+    if (p == 19 && l == 2) { return text("THE NEXT. THIS DOOR OPENS"); }
+    if (p == 19 && l == 3) { return text("TO ANY LIGHT. WE MEANT IT."); }
+    if (p == 20 && l == 0) { return text("BRING A LAMP. DIG A SHAFT"); }
+    if (p == 20 && l == 1) { return text("TO THE NOON SUN IF YOU"); }
+    if (p == 20 && l == 2) { return text("HAVE NONE. SLAG WILL DO."); }
+    if (p == 20 && l == 3) { return text("BURNING REEDS WILL DO."); }
+    if (p == 21 && l == 0) { return text("A BOAT'S LANTERN WILL DO."); }
+    if (p == 21 && l == 1) { return text("IT WAS OUR OLDEST JEST"); }
+    if (p == 21 && l == 2) { return text("ABOUT THE DOOR: IT OPENS"); }
+    if (p == 21 && l == 3) { return text("TO A LANTERN ON WATER."); }
+    if (p == 22 && l == 0) { return text("WHEN THE LAST FIRE BURNS"); }
+    if (p == 22 && l == 1) { return text("THERE WILL BE NO NEED FOR"); }
+    if (p == 22 && l == 2) { return text("PAGES. UNTIL THEN WE WRITE"); }
+    if (p == 22 && l == 3) { return text("THEM AND LEAVE THEM."); }
+    if (p == 23 && l == 0) { return text("THE FIRES WENT OUT BECAUSE"); }
+    if (p == 23 && l == 1) { return text("EACH WAITED FOR THE OTHER."); }
+    if (p == 23 && l == 2) { return text("LIGHT ONE. THEY WILL"); }
+    if (p == 23 && l == 3) { return text("ANSWER. THEY ALWAYS DID."); }
+    return text("");
+}
+fn kp_hud() {
+    if (kp_page < 0) { return; }
+    for (let mut b: i64 = 0; b < 14; b += 1) { if (kp_pt < 20 && btnp(b)) { kp_page = 0 - 1; return; } }
+    panel(8, 30, 144, 62);
+    color(C_SAND); cursor(14, 35); text("PAGE "); num(kp_page + 1); text(" OF 24");
+    color(C_TEXT);
+    for (let mut l: i64 = 0; l < 4; l += 1) { cursor(14, 47 + l * 9); kp_line(kp_page, l); }
+}
+fn kp_busy() -> bool { return kp_page >= 0; }
+fn kp_draw() { }

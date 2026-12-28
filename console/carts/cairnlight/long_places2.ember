@@ -1,0 +1,173 @@
+// THE LONG LAND, RULE 2: the twelve small places of plan 4.7 (wave 4). Each stands in a lot of 64 x 64 that rule 1 left empty, at most 11 blocks round its middle, and has something to take (a crate: a cache that the game
+// opens once), to use or to know. Never on a road, a river or a village, never the kind of one of the eight neighbours. What a place is made of follows the land (LQ_WALL).
+//   0 stub of old track   1 broken bridge   2 sunken boat   3 charcoal stack   4 shadow tower   5 well into a cave   6 sluice with a dry lake   7 frozen ship   8 salt pan   9 keeper's grave   10 Mossback's nest   11 an arch
+// The shadow tower: the number of its notches is the hour (3 to 5 and 7 to 9 twelfths of the sun's way, 2,400 ticks each; the sun of gpu.ember rises at tick -1,800 of the day); at that hour the tip of its shadow lies on the
+// cache, which is buried one block under the ground. The sun's way is the plane x : z = 1 : 0.42 (gl_sky_setup): the shadow of a point H high is H * cot(angle) / 1.1 along -x and 0.42 as much along -z.
+const LQ_COT: i64[12] = [0, 0, 0, 909, 525, 244, 0, 0 - 244, 0 - 525, 0 - 909, 0, 0];          // thousandths: cot of the sun's angle over 1.1, by twelfths of its way (index 3 to 5, 7 to 9)
+const LQ_TOWER_H: i64 = 10;
+fn lq_pkind(nx: i64, nz: i64) -> i64 { let r: i64 = lq_hash(nx, nz, 1) % 100; return r >= 24 ? lq_hash(nx, nz, 3) % 12 : 0 - 1; }
+fn lq_pbeaten(lx: i64, lz: i64, k: i64) -> bool {          // a neighbour of the same kind with a bigger number wins: never the kind of one of the eight neighbours
+    let h: i64 = lq_hash(lx, lz, 4);
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let nx: i64 = lx + i % 3 - 1; let nz: i64 = lz + i / 3 - 1;
+        if (i != 4 && lq_pkind(nx, nz) == k) { let nh: i64 = lq_hash(nx, nz, 4); if (nh > h || (nh == h && nx * 4096 + nz > lx * 4096 + lz)) { return true; } }
+    }
+    return false;
+}
+fn lq_tower_hour(h: i64) -> i64 { let t: i64 = 3 + (h >> 4) % 6; return t >= 6 ? t + 1 : t; }          // 3, 4, 5, 7, 8, 9
+fn lq_tip_x(cx: i64, hour: i64) -> i64 { return cx - (LQ_TOWER_H * LQ_COT[hour]) / 1000; }          // the shadow of the top face's middle, to the block
+fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] * 42) / 100000; }
+fn lq_bad_ground(cx: i64, cz: i64) -> bool {          // wet, steep, a village, a fire or a road near the middle: no place there (as ll_lot_bad_ground, with the reasons counted)
+    let m: i64 = 8;
+    let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
+    if (ll_o_v != 0) { lq_why[10] += 1; return true; }
+    for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
+    if (lo <= LL_SEA + 2 || hi > 50) { lq_why[9] += 1; return true; }
+    if (hi - lo > 5) { lq_why[11] += 1; return true; }
+    if (!lq_far_from_all(cx, cz, 24, 40)) { lq_why[12] += 1; return true; }
+    if (!lq_no_road(cx, cz)) { lq_why[13] += 1; return true; }
+    return false;
+}
+fn lq_place(s: i64, lx: i64, lz: i64) {
+    let k: i64 = lq_pkind(lx, lz);
+    if (k < 0 || lq_pbeaten(lx, lz, k)) { lq_why[8] += 1; return; }
+    let h: i64 = lq_hash(lx, lz, 5);
+    let cx: i64 = lx * 64 + 24 + (h & 15); let cz: i64 = lz * 64 + 24 + ((h >> 4) & 15);
+    if (lq_bad_ground(cx, cz)) { return; }
+    let hy: i64 = ll_ground(cx, cz); let b: i64 = ll_o_b;
+    if (k == 5 && hy < LL_SEA + 10) { return; }
+    lq_k[s] = 8 + k; lq_x[s] = cx; lq_y[s] = hy; lq_z[s] = cz; lq_b[s] = b; lq_h[s] = h;
+    lq_set_box(s, cx - 11, cz - 11, cx + 11, cz + 11);
+    if (k == 4) {
+        let hour: i64 = lq_tower_hour(h >> 3); lq_e[s] = hour;
+        let tx: i64 = lq_tip_x(cx, hour); let tz: i64 = lq_tip_z(cz, hour);
+        lq_a[s] = tx; lq_c[s] = tz; lq_h[s] = ll_ground(tx, tz);          // (the cache's column and the first free cell over it; this moves the piece's cache: the caller is not done with it)
+    }
+}
+
+// ---- drawing a place ----
+global p_cx: i64 = 0; global p_hy: i64 = 0; global p_cz: i64 = 0; global p_w: i64 = 0;
+fn pl_room(r: i64, up: i64) { ll_b(p_cx - r, p_hy - 4, p_cz - r, p_cx + r, p_hy - 1, p_cz + r, B_LOAM); ll_b(p_cx - r, p_hy, p_cz - r, p_cx + r, p_hy + up, p_cz + r, 0); }
+fn pl_track() {          // a bed of roadstone, sleepers, two lines of slate for rails, a post at the end, a crate behind it
+    pl_room(7, 6);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 1, p_cx + 7, p_hy - 1, p_cz + 1, B_ROAD);
+    for (let mut i: i64 = 0 - 6; i <= 3; i += 1) { if (i % 2 == 0) { ll_b(p_cx + i, p_hy - 1, p_cz - 1, p_cx + i, p_hy - 1, p_cz + 1, B_BOARDS); } }
+    ll_b(p_cx - 6, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz - 1, B_SLATE); ll_b(p_cx - 6, p_hy, p_cz + 1, p_cx + 3, p_hy, p_cz + 1, B_SLATE);
+    ll_b(p_cx + 4, p_hy, p_cz - 1, p_cx + 4, p_hy + 1, p_cz + 1, B_WOOD); ll_s(p_cx + 6, p_hy, p_cz, B_CRATE);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 3, p_cx - 7, p_hy - 1, p_cz + 3, B_ROAD);
+}
+fn pl_bridge() {         // a gorge 7 wide, a deck that stops 4 blocks short of the far side, a crate at the end of the deck
+    pl_room(8, 8);
+    ll_b(p_cx - 3, p_hy - 7, p_cz - 8, p_cx + 3, p_hy - 1, p_cz + 8, 0);
+    ll_b(p_cx - 3, p_hy - 8, p_cz - 8, p_cx + 3, p_hy - 8, p_cz + 8, B_SLATE);
+    ll_b(p_cx - 4, p_hy - 8, p_cz - 1, p_cx - 3, p_hy - 2, p_cz + 1, p_w);          // the piers
+    ll_b(p_cx - 4, p_hy - 1, p_cz - 1, p_cx - 2, p_hy - 1, p_cz + 1, B_BOARDS); ll_b(p_cx + 3, p_hy - 1, p_cz - 1, p_cx + 5, p_hy - 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 1, p_cx - 5, p_hy - 1, p_cz + 1, B_ROAD);
+    ll_s(p_cx - 2, p_hy, p_cz, B_CRATE); ll_s(p_cx + 5, p_hy, p_cz + 1, B_WAYSTONE);
+}
+fn pl_boat() {           // a hull sunk in a hollow of the ground, a crate on its floor
+    pl_room(6, 5);
+    ll_b(p_cx - 4, p_hy - 2, p_cz - 2, p_cx + 4, p_hy - 1, p_cz + 2, 0);
+    ll_b(p_cx - 4, p_hy - 3, p_cz - 2, p_cx + 4, p_hy - 3, p_cz + 2, B_KEEL);
+    ll_b(p_cx - 4, p_hy - 2, p_cz - 2, p_cx + 4, p_hy, p_cz - 2, B_BOARDS); ll_b(p_cx - 4, p_hy - 2, p_cz + 2, p_cx + 4, p_hy, p_cz + 2, B_BOARDS);
+    ll_b(p_cx + 4, p_hy - 2, p_cz - 1, p_cx + 4, p_hy + 1, p_cz + 1, B_BOARDS); ll_b(p_cx - 4, p_hy - 2, p_cz - 1, p_cx - 4, p_hy - 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx - 5, p_hy - 1, p_cz + 3, p_w); ll_b(p_cx + 1, p_hy - 2, p_cz, p_cx + 1, p_hy + 3, p_cz, B_WOOD);          // a mast stump
+    ll_s(p_cx - 2, p_hy - 2, p_cz, B_CRATE);
+}
+fn pl_charcoal() {       // a black dome of ash and clinker with emberstone in its heart
+    pl_room(6, 7);
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz; let h: i64 = d <= 2 ? 4 : (d <= 6 ? 3 : (d <= 12 ? 2 : (d <= 20 ? 1 : 0)));
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, d <= 6 ? B_CLINKER : B_ASH); }
+    } }
+    ll_s(p_cx, p_hy, p_cz, B_STONE); ll_s(p_cx + 1, p_hy, p_cz, B_STONE); ll_s(p_cx, p_hy + 1, p_cz, B_STONE); ll_s(p_cx, p_hy, p_cz + 1, B_STONE);
+    ll_s(p_cx, p_hy + 4, p_cz, 0); ll_s(p_cx + 5, p_hy, p_cz, B_WOOD); ll_s(p_cx - 5, p_hy, p_cz + 1, B_WOOD);
+}
+fn pl_tower(s: i64) {    // a slate tower 3 x 3 and 10 high, the hour cut into its south face, the cache one block under the ground where its shadow ends
+    pl_room(4, 12);
+    ll_b(p_cx - 1, p_hy, p_cz - 1, p_cx + 1, p_hy + LQ_TOWER_H - 1, p_cz + 1, p_w);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx + 2, p_hy, p_cz + 2, p_w);
+    let n: i64 = lq_e[s];
+    for (let mut i: i64 = 0; i < n; i += 1) { ll_s(p_cx - 1 + i % 3, p_hy + 2 + i / 3, p_cz - 1, 0); }          // the notches, three to a row, cut into the face
+    ll_s(p_cx, p_hy + LQ_TOWER_H, p_cz, B_STONE);
+    let tx: i64 = lq_a[s]; let tz: i64 = lq_c[s]; let ty: i64 = lq_h[s] - 2;
+    ll_s(tx, ty, tz, B_CRATE);
+}
+fn pl_well() {           // a ring of stone round a shaft with a spiral stair, a chamber at the bottom
+    pl_room(6, 5);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx + 2, p_hy + 1, p_cz + 2, p_w); ll_b(p_cx - 1, p_hy, p_cz - 1, p_cx + 1, p_hy + 1, p_cz + 1, 0);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx - 2, p_hy, p_cz - 2, 0); ll_b(p_cx - 2, p_hy, p_cz, p_cx - 2, p_hy, p_cz, 0);          // the gap in the ring
+    ll_b(p_cx - 1, p_hy - 9, p_cz - 1, p_cx + 1, p_hy - 1, p_cz + 1, 0);
+    ll_b(p_cx - 3, p_hy - 8, p_cz - 7, p_cx + 3, p_hy - 8, p_cz - 2, B_SLATE);
+    ll_b(p_cx - 3, p_hy - 7, p_cz - 7, p_cx + 3, p_hy - 4, p_cz - 2, 0);          // the chamber
+    for (let mut i: i64 = 0; i < 8; i += 1) {          // the ring of the shaft, a step lower each: (-1,-1) (-1,0) (-1,1) (0,1) (1,1) (1,0) (1,-1) (0,-1)
+        let rx: i64 = i < 3 ? 0 - 1 : (i < 5 ? i - 3 : (i == 5 ? 1 : (i == 6 ? 1 : 0)));
+        let rz: i64 = i < 3 ? i - 1 : (i < 5 ? 1 : (i == 5 ? 0 : (i == 6 ? 0 - 1 : 0 - 1)));
+        ll_b(p_cx + rx, p_hy - 9, p_cz + rz, p_cx + rx, p_hy - 1 - i, p_cz + rz, B_SLATEBRICK);
+    }
+    ll_b(p_cx, p_hy - 9, p_cz, p_cx, p_hy - 8, p_cz, B_WATER);
+    ll_s(p_cx - 3, p_hy - 7, p_cz - 4, B_STONE); ll_s(p_cx + 3, p_hy - 6, p_cz - 5, B_STONE); ll_s(p_cx - 2, p_hy - 7, p_cz - 6, B_CRATE); ll_s(p_cx + 2, p_hy - 7, p_cz - 6, B_TINSTONE);
+}
+fn pl_sluice() {         // a dry bed of cracked mud, a dam of stone with a sluice, a crate in the mud
+    pl_room(8, 6);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 6; dz <= 6; dz += 1) {
+        let d: i64 = dx * dx + dz * dz;
+        if (d <= 36) { ll_b(p_cx + dx, p_hy - 2 - (d <= 16 ? 1 : 0), p_cz + dz, p_cx + dx, p_hy - 1, p_cz + dz, 0); ll_s(p_cx + dx, p_hy - 3 - (d <= 16 ? 1 : 0), p_cz + dz, B_MUD); }
+    } }
+    ll_b(p_cx + 7, p_hy - 3, p_cz - 3, p_cx + 7, p_hy + 1, p_cz + 3, p_w); ll_s(p_cx + 7, p_hy - 2, p_cz, B_SLUICE);
+    ll_s(p_cx - 1, p_hy - 4, p_cz + 1, B_CRATE); ll_s(p_cx - 5, p_hy - 2, p_cz - 3, B_REEDS);
+}
+fn pl_ship() {           // a hull in a dome of ice, one sees it from afar
+    pl_room(7, 8);
+    ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx + 5, p_hy - 1, p_cz + 3, B_SNOW);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx * 3 + dz * dz * 5; let h: i64 = d <= 12 ? 5 : (d <= 40 ? 4 : (d <= 80 ? 3 : (d <= 120 ? 2 : (d <= 150 ? 1 : 0))));
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_ICE); }
+    } }
+    ll_b(p_cx - 3, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz + 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz - 1, p_cx + 3, p_hy + 1, p_cz - 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz + 1, p_cx + 3, p_hy + 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx, p_hy + 1, p_cz, p_cx, p_hy + 3, p_cz, B_WOOD); ll_s(p_cx + 2, p_hy + 1, p_cz, B_CRATE); ll_s(p_cx - 2, p_hy + 1, p_cz, B_SKYIRON);
+}
+fn pl_pan() {            // a salt pan: a flat of crust with a raised rim, a crate under the crust in its middle
+    pl_room(7, 3);
+    ll_b(p_cx - 6, p_hy - 1, p_cz - 5, p_cx + 6, p_hy - 1, p_cz + 5, B_CRUST);
+    ll_b(p_cx - 6, p_hy, p_cz - 5, p_cx + 6, p_hy, p_cz - 5, B_CRUST); ll_b(p_cx - 6, p_hy, p_cz + 5, p_cx + 6, p_hy, p_cz + 5, B_CRUST);
+    ll_b(p_cx - 6, p_hy, p_cz - 5, p_cx - 6, p_hy, p_cz + 5, B_CRUST); ll_b(p_cx + 6, p_hy, p_cz - 5, p_cx + 6, p_hy, p_cz + 5, B_CRUST);
+    ll_s(p_cx, p_hy - 2, p_cz, B_CRATE); ll_s(p_cx, p_hy, p_cz, B_PLASTER); ll_s(p_cx, p_hy, p_cz - 5, 0);
+}
+fn pl_grave() {          // a mound, a headstone, a page of a keeper on a post before it
+    pl_room(5, 5);
+    ll_b(p_cx - 2, p_hy, p_cz - 1, p_cx + 2, p_hy, p_cz + 1, B_LOAM); ll_b(p_cx - 1, p_hy + 1, p_cz, p_cx + 1, p_hy + 1, p_cz, B_LOAM);
+    ll_b(p_cx + 3, p_hy, p_cz - 1, p_cx + 3, p_hy + 2, p_cz + 1, p_w);
+    ll_s(p_cx + 2, p_hy, p_cz, B_SIGN);
+    ll_b(p_cx - 4, p_hy, p_cz - 3, p_cx - 4, p_hy + 1, p_cz - 3, B_WOOD);
+}
+fn pl_nest() {           // a bowl of boards and mud, three pale eggs, a crate under a feather
+    pl_room(6, 4);
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz;
+        if (d <= 16) { ll_s(p_cx + dx, p_hy - 1, p_cz + dz, d <= 9 ? B_MUD : B_BOARDS); }
+        if (d >= 10 && d <= 16) { ll_s(p_cx + dx, p_hy, p_cz + dz, d >= 13 ? B_BOARDS : B_REEDS); }
+    } }
+    ll_s(p_cx - 1, p_hy, p_cz, B_PLASTER); ll_s(p_cx + 1, p_hy, p_cz + 1, B_PLASTER); ll_s(p_cx, p_hy, p_cz - 1, B_PLASTER); ll_s(p_cx + 1, p_hy, p_cz - 2, B_CRATE);
+}
+fn pl_arch() {           // an arch of nine blocks across, nothing but an arch
+    pl_room(6, 11);
+    for (let mut dx: i64 = 0 - 5; dx <= 5; dx += 1) { for (let mut dy: i64 = 0; dy <= 9; dy += 1) {
+        let d: i64 = dx * dx + (dy - 4) * (dy - 4);
+        let ring: bool = dy >= 4 && d >= 13 && d <= 25;
+        if (ring || (dy < 4 && (dx == 0 - 4 || dx == 4 || dx == 0 - 5 || dx == 5))) { ll_b(p_cx + dx, p_hy + dy, p_cz - 1, p_cx + dx, p_hy + dy, p_cz, p_w); }
+    } }
+}
+fn lq_draw_place(s: i64) {
+    p_cx = lq_x[s]; p_hy = lq_y[s]; p_cz = lq_z[s]; p_w = LQ_WALL[lq_b[s]];
+    let k: i64 = lq_k[s] - 8;
+    if (k == 0) { pl_track(); } else if (k == 1) { pl_bridge(); } else if (k == 2) { pl_boat(); } else if (k == 3) { pl_charcoal(); } else if (k == 4) { pl_tower(s); } else if (k == 5) { pl_well(); }
+    else if (k == 6) { pl_sluice(); } else if (k == 7) { pl_ship(); } else if (k == 8) { pl_pan(); } else if (k == 9) { pl_grave(); } else if (k == 10) { pl_nest(); } else { pl_arch(); }
+}
+// rule 2, the end of the piece: what its lot holds, as far as it reaches into the piece
+fn ll_rule2(x0: i64, z0: i64) {
+    let s: i64 = lq_site(fdiv(x0, 64), fdiv(z0, 64));
+    if (lq_k[s] < 0 || x0 + 15 < lq_x0[s] || x0 > lq_x1[s] || z0 + 15 < lq_z0[s] || z0 > lq_z1[s]) { return; }
+    ll_px0 = x0; ll_pz0 = z0;
+    if (lq_k[s] < 8) { lq_draw_cave(s); } else { lq_draw_place(s); }
+}
