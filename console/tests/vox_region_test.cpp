@@ -900,14 +900,14 @@ bool flush_twice(bool back) {
   h.delay = 6;
   g_src_override.clear();
   if (!start(h, 100, 100)) return false;
-  if (back) { cmd(2, 90, 40, 100, 7); tick(h); h.flush(); for (int i = 0; i < 20; ++i) tick(h); }
+  if (back) { cmd(2, 90, 40, 100, 7); tick(h); cmd(2, 100, 40, 100, 7); tick(h); h.flush(); for (int i = 0; i < 20; ++i) tick(h); }
   const auto key = std::make_tuple(kSeed, int64_t(0), int64_t(0));
-  cmd(2, 100, 40, 100, 7); ec_tick(0);
+  cmd(2, 100, 40, 100, back ? 0 : 7); ec_tick(0);
   ec_reg_flush(); h.poll();
-  cmd(2, back ? 100 : 101, 40, 100, back ? 0 : 7); ec_tick(0);
+  cmd(2, back ? 100 : 101, 40, 100, 7); ec_tick(0);
   ec_reg_flush(); h.poll();
   for (int i = 0; i < 40; ++i) h.poll();   // the answers come; no tick any more
-  return h.mem.count(key) != 0 && region_count_7(h.mem[key]) == (back ? 1 : 2) && !ec_reg_busy();
+  return h.mem.count(key) != 0 && region_count_7(h.mem[key]) == 2 && !ec_reg_busy();
 }
 // regions of two numbers above the cart's newest, seen in turns: the log names each once, not one a tick
 int newer_rules_said() {
