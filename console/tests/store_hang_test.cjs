@@ -25,7 +25,7 @@ const until = async (f, ms = 6000) => { for (let t = 0; t < ms; t += 20) { if (f
 // ---- a model of IndexedDB: world.hold(kind) true: the request is kept and answered by world.release(); world.fail(kind) true: it fails. kinds: open, get, put ----
 function makeIdb(data) {
   const world = { data: data || new Map(), held: [], hold: () => false, fail: () => false, opens: 0, puts: 0, writes: [] };
-  const answer = (kind, f) => { if (world.hold(kind)) { world.held.push(f); return; } setImmediate(f); };
+  const answer = (kind, f) => { if (world.hold(kind)) { world.held.push(f); return; } if (world.slow) setTimeout(f, world.slow); else setImmediate(f); };
   world.release = () => { world.hold = () => false; const all = world.held; world.held = []; for (const f of all) setImmediate(f); };
   function conn() {
     const db = { closed: false, close() { db.closed = true; } };
@@ -143,6 +143,13 @@ const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].
     check(p.state().wait === false, 'a game that has no saves in this store starts at once');
     await sleep(500); check(p.line() === '' && p.lines.length === 0, 'and its player hears nothing');
   }
+  // 1c. a slow store is not a silent one: nine answers, 60 ms each, are longer than the limit together
+  for (const change of [null, [['const stop = storeTimer(STORE_LIMIT, without, true);', 'const stop = storeTimer(STORE_LIMIT, without, false);']]]) {
+    const w = makeIdb(new Map([[KEY + '3a', rec(5, [8])]])); w.slow = 60;
+    const p = page(w, change); const t0 = Date.now(); p.blobBind('c', 'blob_load'); await until(() => !p.state().wait);
+    if (!change) check(p.slots[3].state === 2 && p.line() === '' && Date.now() - t0 > 400, 'a store that is slow but answers is waited for: the save is there, no line (' + (Date.now() - t0) + ' ms, limit 300)');
+    else control(p.slots[3].state === 0, 'a limit that does not hear the answers starts the game without a save that was on its way');
+  }
   // 5. failures
   for (const kind of ['open', 'get']) {
     const w = makeIdb(new Map([[KEY + '2a', rec(5, [8])]])); w.fail = (k) => k === kind;
@@ -170,7 +177,7 @@ const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].
   // the controls of 1 and 2
   {
     const w = makeIdb(); w.hold = () => true;
-    const p = page(w, [['const stop = storeTimer(STORE_LIMIT, without);', 'const stop = function () {};'], ['const stop = storeTimer(STORE_LIMIT, function () { over = true; storeSilent = true; resolve(none); if (onLimit) onLimit(); });', 'const stop = function () {};']]);
+    const p = page(w, [['const stop = storeTimer(STORE_LIMIT, without, true);', 'const stop = function () {};'], ['const stop = storeTimer(STORE_LIMIT, function () { over = true; storeSilent = true; resolve(none); if (onLimit) onLimit(); });', 'const stop = function () {};']]);
     p.blobBind('c', 'blob_save'); await sleep(1000);
     control(p.state().wait === true, 'without the limit the game waits for ever');
     const w2 = makeIdb(new Map([[KEY + '0b', rec(57, [5, 7])]])); w2.hold = (k) => k === 'open';

@@ -69,39 +69,38 @@ async function holdStore() {
 }
 const letGo = () => holder.ev('window.held.close(); 1');
 
-async function open(src, held, size = [1280, 900, false]) {
+// (each section has a cart of its own in the picker, so that none finds the saves of another: the store is never deleted here, a deleteDatabase beside an open can stay without any answer)
+async function open(cart, src, held, size = [1280, 900, false], more = '') {
   await S.setViewport(...size);
   await g.nav(S.BASE + '?first=1&embed=1');   // (an embedded page writes nothing when it goes: the draft below stays)
-  await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:draft:hello', ${JSON.stringify(src)})`);
+  await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:draft:${cart}', ${JSON.stringify(src)})`);
   await g.nav('about:blank');
   if (held) check((await holdStore()) === 'held', 'another tab holds the store');
-  await g.nav(S.BASE + '?cart=hello&n=' + size[0]);
-  return wait('window.EP && EP.App && EP.App.state.loaded', 60000);
+  await g.nav(S.BASE + '?cart=' + cart + '&n=' + size[0] + more);
+  return wait("window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === '" + cart + "'", 60000);
 }
 const ticks = () => ev('EP.App.M._ec_stat(0)');
-const clearStore = () => ev(`new Promise(function (ok) { const r = indexedDB.deleteDatabase('${DB}'); r.onsuccess = r.onerror = r.onblocked = function () { ok(1); }; })`);
 
 await S.setViewport(1280, 900, false); await g.nav(S.BASE + '?first=1');
 
 await section('plain', async () => {
-  await open(PLAIN, true);
+  await open('hello', PLAIN, true);
   check(await wait('EP.App.M._ec_stat(0) > 0', 2500), 'plain: a game that keeps nothing in the store starts at once while the store is silent (tick ' + (await ticks()) + ')');
   await sleep(4500);
   check((await line()).what === '', 'plain: and its player hears nothing of it');
   await letGo();
 });
 
-for (const [name, src, there] of [['saves', SAVES, 2], ['land', LAND, 2]]) {
+for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', 'last_ember', LAND, 2]]) {
   await section(name, async () => {
-    await g.nav('about:blank'); await g.nav(S.BASE + '?first=1&embed=1'); await clearStore();
-    // the save of before
-    await open(src, false); await slotIs(42, '> 40', 60000);
+      // the save of before
+    await open(cart, src, false); await slotIs(42, '> 40', 60000);
     await pressB(); await wait('EP.App.M._ec_stat(0) > 0', 5000); await sleep(1300);
     if (name === 'saves') { await pressB(); }
     await slotIs(40, '=== ' + there); check((await slot(40)) === there && (await slotIs(41, name === 'saves' ? '=== 2' : '=== 0', 60000)), name + ': the game of before is stored (' + (await slot(40)) + ', ' + (await slot(41)) + ')');
     const was = await recordsNow(); check(was.length > 10, name + ': ' + was.slice(0, 120));
     // the silent store
-    await open(src, true);
+    await open(cart, src, true);
     const t0 = Date.now(), up = await wait('EP.App.M._ec_stat(0) > 0', 15000);
     check(up && (await lineIs('late', 2000)), name + ': the store is silent: the game starts without its saves after ' + (Date.now() - t0) + ' ms, and the line says so ' + JSON.stringify(await line()));
     await S.shot(name + '_late');
@@ -124,28 +123,28 @@ for (const [name, src, there] of [['saves', SAVES, 2], ['land', LAND, 2]]) {
 }
 
 await section('keep', async () => {
-  await g.nav('about:blank'); await g.nav(S.BASE + '?first=1&embed=1'); await clearStore();
-  await open(SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300);
-  await open(SAVES, true, [390, 844, true]); check(await lineIs('late'), 'keep: on a phone the line comes, too');
-  const over = () => evj("(function () { const l = document.getElementById('storeLine').getBoundingClientRect(); return { in: l.left >= 0 && l.right <= innerWidth && l.top >= 0, small: Array.prototype.some.call(document.querySelectorAll('#storeLine button'), function (b) { return b.getBoundingClientRect().height < 44; }), over: ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'screen'].filter(function (id) { const e = document.getElementById(id); if (!e || !e.getClientRects().length) return false; const r = e.getBoundingClientRect(); return l.left < r.right && l.right > r.left && l.top < r.bottom && l.bottom > r.top; }) }; })()");
-  const a = await over(); await S.shot('phone_late');
+  await open('warmlings', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300);
+  await open('warmlings', SAVES, true, [390, 844, true], '&console=plus'); check(await lineIs('late'), 'keep: on a phone the line comes, too');
+  const over = (screen) => evj("(function () { const l = document.getElementById('storeLine').getBoundingClientRect(); return { in: l.left >= 0 && l.right <= innerWidth && l.top >= 0, small: Array.prototype.some.call(document.querySelectorAll('#storeLine button'), function (b) { return b.getBoundingClientRect().height < 44; }), over: Array.prototype.filter.call(document.querySelectorAll('#shell button, #dpad, #stickL, #stickR, .ph-bar-el, .ph-fab" + (screen ? ', #screen' : '') + "'), function (e) { if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') return false; const r = e.getBoundingClientRect(); return l.left < r.right && l.right > r.left && l.top < r.bottom && l.bottom > r.top; }).map(function (e) { return e.id || e.className; }) }; })()");
+  const a = await over(true); await S.shot('phone_late');
   await pressB(); await letGo(); await lineIs('offer', 20000);
-  const b = await over(); await S.shot('phone_offer');
+  const b = await over(true); await S.shot('phone_offer');
+  await S.setViewport(844, 390, true); await sleep(800); const c = await over(false); await S.shot('phone_offer_sideways'); await S.setViewport(390, 844, true); await sleep(500);
+  check(c.in && !c.small && c.over.length === 0, 'keep: sideways it covers no button either ' + JSON.stringify(c));
   check(a.in && b.in && !a.small && !b.small && a.over.length === 0 && b.over.length === 0, 'keep: the line is on the screen, its buttons are 44 px or more, and it covers neither the picture nor a button of the console ' + JSON.stringify([a, b]));
   await button('Keep this game');
   check((await line()).what === '' && (await slot(40)) === 1, 'keep: the game runs on as it was (' + (await slot(40)) + ')');
   await sleep(1300); await pressB();
   check(await slotIs(41, '=== 2') && (await slot(40)) === 2, 'keep: its next save is kept');
-  await sleep(300); await g.nav(S.BASE + '?cart=hello&n=again'); await wait('window.EP && EP.App && EP.App.state.loaded', 60000);
+  await sleep(300); await g.nav(S.BASE + '?cart=warmlings&n=again'); await wait('window.EP && EP.App && EP.App.state.loaded', 60000);
   check(await slotIs(40, '=== 2') , 'keep: and is the one the next start finds (' + (await slot(40)) + ')');
 });
 
 await section('reset', async () => {
-  await g.nav('about:blank'); await g.nav(S.BASE + '?first=1&embed=1'); await clearStore();
-  await open(SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(200);
+  await open('homefire', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(200);
   await ev("EP.App.editor().ext.apply(0, 0, 'fn broken( {\\\\n', 0, 0, 'type'); EP.App.compile('reset'); 1".replace(/\\\\n/, '\\n'));
   check((await ev('EP.App.state.errCount')) > 0 && await slotIs(40, '=== 2') && await slotIs(41, '=== 2'), 'reset: with a text that does not compile the last good build starts again, with its save (' + (await slot(40)) + ', state ' + (await slot(41)) + ')');
-  await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300); await g.nav('about:blank'); await open(SAVES, false);
+  await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300); await g.nav('about:blank'); await open('homefire', SAVES, false);
   check(await slotIs(40, '=== 3'), 'reset: and what it saves after that is the newest at the next start (' + (await slot(40)) + ')');
 });
 check(S.errs().length === 0, 'no console error (' + S.errs().slice(0, 2).join(' ; ') + ')');

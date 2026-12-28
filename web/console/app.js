@@ -450,9 +450,15 @@
   // Every question to the store has a limit: a store that never answers (another tab holds it, a browser fault) must not hold the game. The time is counted in pieces of a tenth of a
   // second, because a page that is busy (a big game being compiled) holds the answers back as well as the clock.
   const STORE_LIMIT = 3000;
-  function storeTimer(ms, fn) {                   // fn after ms in which the page could have heard an answer; the result stops it
-    let left = ms, t = 0;
-    const step = function () { left -= 100; if (left <= 0) fn(); else t = setTimeout(step, 100); };
+  let storeAnswers = 0;                           // counts what the store has answered
+  // fn after ms in which the page could have heard an answer; the result stops it. alive: every answer begins the time anew, up to three times ms in all: a slow store is not a silent one.
+  function storeTimer(ms, fn, alive) {
+    let left = ms, all = 3 * ms, seen = storeAnswers, t = 0;
+    const step = function () {
+      left -= 100; all -= 100;
+      if (alive && seen !== storeAnswers) { seen = storeAnswers; left = ms; }
+      if (left <= 0 || all <= 0) fn(); else t = setTimeout(step, 100);
+    };
     t = setTimeout(step, 100);
     return function () { clearTimeout(t); };
   }
@@ -463,7 +469,7 @@
       let over = false;
       const stop = storeTimer(STORE_LIMIT, function () { over = true; storeSilent = true; resolve(none); if (onLimit) onLimit(); });
       ask(function (v) {
-        storeSilent = false;
+        storeSilent = false; storeAnswers++;
         if (over) { storeBack(); return; }
         over = true; stop(); resolve(v);
       });
@@ -686,7 +692,7 @@
       blobWait = false;
       storeWithout(gen);
     };
-    const stop = storeTimer(STORE_LIMIT, without);
+    const stop = storeTimer(STORE_LIMIT, without, true);
     Promise.all(before).then(function () {
       if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
       return blobReadAll(id, gen, true);
