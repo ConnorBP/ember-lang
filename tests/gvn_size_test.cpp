@@ -8,7 +8,17 @@
 #include "../src/codegen.hpp"
 #include "../src/ast.hpp"
 #include "../extensions/opt/ext_opt.hpp"
+#if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
+#define GVN_SIZE_HAS_RSS 1
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define GVN_SIZE_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define GVN_SIZE_SANITIZED 1
+#endif
+#endif
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -16,7 +26,20 @@ using namespace ember;
 
 static int g_fail = 0;
 static void ok(bool c, const std::string& what) { if (!c) { std::printf("FAIL %s\n", what.c_str()); ++g_fail; } }
-static long max_rss_kb() { struct rusage r; getrusage(RUSAGE_SELF, &r); return r.ru_maxrss; }
+// The largest size of the process so far in KB; -1 where it cannot be asked (Windows) or says nothing (an address sanitizer build keeps freed
+// memory): the memory check is then left out and the other two still run.
+static long max_rss_kb() {
+#if defined(GVN_SIZE_HAS_RSS) && !defined(GVN_SIZE_SANITIZED)
+    struct rusage r; getrusage(RUSAGE_SELF, &r);
+#if defined(__APPLE__)
+    return long(r.ru_maxrss / 1024);   // bytes there
+#else
+    return r.ru_maxrss;
+#endif
+#else
+    return -1;
+#endif
+}
 
 // k diamonds: block 2i tests a flag, 2i+1 is the arm, the next header is the join. Every block computes the same constant twice.
 static ThinFunction diamonds(int k) {
@@ -73,9 +96,13 @@ int main() {
         ThinFunction f = diamonds(2000);
         const long before = max_rss_kb();
         run_gvn(f);
-        const long grew_mb = (max_rss_kb() - before) / 1024;
-        std::printf("2,000 ifs: the pass grew the process by %ld MB\n", grew_mb);
-        ok(grew_mb < 120, "gvn on 2,000 ifs stays under 120 MB (grew " + std::to_string(grew_mb) + " MB)");
+        if (before >= 0) {
+            const long grew_mb = (max_rss_kb() - before) / 1024;
+            std::printf("2,000 ifs: the pass grew the process by %ld MB\n", grew_mb);
+            ok(grew_mb < 120, "gvn on 2,000 ifs stays under 120 MB (grew " + std::to_string(grew_mb) + " MB)");
+        } else {
+            std::printf("2,000 ifs: the size of the process is not measured in this build\n");
+        }
     }
     {   // over 10,000 blocks the pass leaves the function as it is (its tables are a byte for each pair of blocks)
         ThinFunction f = diamonds(5100);
