@@ -110,6 +110,7 @@ fn pl_well() {           // a ring of stone round a shaft with a spiral stair, a
         let rz: i64 = i < 3 ? i - 1 : (i < 5 ? 1 : (i == 5 ? 0 : (i == 6 ? 0 - 1 : 0 - 1)));
         ll_b(p_cx + rx, p_hy - 9, p_cz + rz, p_cx + rx, p_hy - 1 - i, p_cz + rz, B_SLATEBRICK);
     }
+    ll_b(p_cx - 1, p_hy - 10, p_cz - 1, p_cx + 1, p_hy - 10, p_cz + 1, B_SLATEBRICK);          // (what lies under the shaft may be air: the water has a floor)
     ll_b(p_cx, p_hy - 9, p_cz, p_cx, p_hy - 8, p_cz, B_WATER);
     ll_s(p_cx - 3, p_hy - 7, p_cz - 4, B_STONE); ll_s(p_cx + 3, p_hy - 6, p_cz - 5, B_STONE); ll_s(p_cx - 2, p_hy - 7, p_cz - 6, B_CRATE); ll_s(p_cx + 2, p_hy - 7, p_cz - 6, B_TINSTONE);
 }

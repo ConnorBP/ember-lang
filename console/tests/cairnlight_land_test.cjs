@@ -190,6 +190,7 @@ async function sidesOf(a, b) {          // the 25 pieces round a place are the s
 }
 // 9. the pins (rule 1): the hashes of 200 pieces near home, 200 at 100,000 and 200 at 130 million blocks out, from the file cairnlight_land_pins.json (renew: --update-pins)
 const PINS_FILE = path.join(__dirname, 'cairnlight_land_pins.json');
+const PINS2_FILE = path.join(__dirname, 'cairnlight_land_pins2.json');          // rule 2 (the land of ll-places): its own file, frozen once the rule is
 const PIN_SPOTS = { near: [0, 0], far100k: [100000, -100000], far130m: [130000000, 130000000] };
 async function pinHashes(s, base) {
   const out = [];
@@ -642,6 +643,13 @@ async function main() {
   for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); c.cap(1); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
   if (UPDATE_PINS) { fs.writeFileSync(PINS_FILE, JSON.stringify(got) + '\n'); pins = got; console.log('pins renewed in ' + PINS_FILE); }
   for (const name of Object.keys(PIN_SPOTS)) check(pins && sameList(got[name], pins[name]), 'rule 1: the hashes of 200 pieces ' + name + ' are the pinned ones');
+  let pins2 = fs.existsSync(PINS2_FILE) ? JSON.parse(fs.readFileSync(PINS2_FILE, 'utf8')) : null; const got2 = {};
+  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got2[name] = await pinHashes(c, base); s.other.push(...c.other); }
+  if (UPDATE_PINS && !process.argv.includes('--update-pins2')) console.log('(rule 2 pins are renewed with --update-pins2 only)');
+  if (process.argv.includes('--update-pins2')) { fs.writeFileSync(PINS2_FILE, JSON.stringify(got2) + '\n'); pins2 = got2; console.log('rule 2 pins renewed in ' + PINS2_FILE); }
+  for (const name of Object.keys(PIN_SPOTS)) check(pins2 && sameList(got2[name], pins2[name]), 'rule 2: the hashes of 200 pieces ' + name + ' are the pinned ones');
+  check(pins2 && pins.near.some((h, i) => h !== pins2.near[i]), 'rule 2 differs from rule 1 near home (it adds caves and places)');
+  if (pins2) { const bent2 = JSON.parse(JSON.stringify(pins2)); bent2.near[7] += 1; check(!sameList(got2.near, bent2.near), 'control: one number changed in the rule 2 pins is caught'); }
   check(pins && pins.near.every((h, i) => h !== pins.near[(i + 1) % 200]) , 'the pinned pieces differ from each other');
   check(!sameList(got.near, got.far100k) && !sameList(got.near, got.far130m), 'the three places are not the same land');
   if (pins) { const bent = JSON.parse(JSON.stringify(pins)); bent.near[7] += 1; check(!sameList(got.near, bent.near), 'control: one number changed in the pins is caught'); }
@@ -668,8 +676,8 @@ async function main() {
     const c = await lib.session(REPO, MODULE, undefined, seed); await idle(c);
     const u = unitsOf(c, seed, QUICK ? 40 : 60); um += u.mean; ux = Math.max(ux, u.max); fm = Math.max(fm, farUnits(c, seed)); ms = Math.min(ms, u.ms); un++;          // (op 2 calls the rule outside the window: the console drops and logs what it writes there, so this session's log is not read)
   }
-  check(um / un <= 400000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (at most 400,000)');
-  check(ux <= 650000, 'the dearest piece costs ' + ux + ' units (at most 650,000)');
+  check(um / un <= 480000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (rule 2: at most 480,000)');
+  check(ux <= 720000, 'the dearest piece costs ' + ux + ' units (rule 2: at most 720,000)');
   check(fm <= 3500, 'a far cell costs at most ' + Math.round(fm) + ' units, 16 of a piece in a row (at most 3,500)');
   console.log('info web module: a piece takes ' + ms.toFixed(2) + ' ms (median of one seed, the least over the seeds; the limit on the desk computer is 4 ms)');
   const most = process.env.CI ? 40 : 8;   // (the machines of CI are two to three times slower and shared: 9.3 ms there; the units above are what is judged, this only catches a rule gone wild)

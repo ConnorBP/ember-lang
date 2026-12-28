@@ -232,6 +232,15 @@ async function main() {
     void g; return open === 0;
   }, byKind(2)[0].seed);
 
+  // 3b. no cave and no small place lets river or lake run out by itself when it is made: the console's open-water check (op 32 of the driver) over the box of each site
+  {
+    let n = 0, bad = 0, where = '';
+    for (const o of sites.filter((q) => (q.seed === SEEDS[0] || q.seed === SEEDS[1]) && q.k !== 8 + 7).slice(0, QUICK ? 30 : 80)) {          // (the frozen ship is ice over its own air: the check of the console counts ice, which does not run)
+      const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112); s.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112);
+      const r = s.op(32, o.x0 - 2, o.z0 - 2, o.x1 + 2, o.z1 + 2); n += r[0]; if (r[1] > 0) { bad += r[1]; where += ' [' + o.seed + ' kind ' + o.k + ' ' + r.slice(2, 5).join(',') + ']'; }
+    }
+    check(n > 0 && bad === 0, 'no site lets water run out by itself: ' + n + ' water cells looked at, ' + bad + ' open' + where);
+  }
   // 4. what each small place holds, and a crate to take
   for (let k = 8; k < 20; k++) {
     const list = byKind(k).slice(0, QUICK ? 1 : 3); let allOk = true, why = '';
