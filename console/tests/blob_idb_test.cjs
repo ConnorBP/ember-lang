@@ -30,6 +30,7 @@ function makeIdb() {
             const r = { onsuccess: null, onerror: null, result: undefined };
             setImmediate(function () {
               if (world.failGets > 0) { world.failGets--; r.onerror && r.onerror(); return; }
+              if (world.failKey && world.failKey(key)) { r.onerror && r.onerror(); return; }
               r.result = data.get(key); r.onsuccess && r.onsuccess();
             });
             return r;
@@ -135,6 +136,45 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     world.failGets = 0;
     check((await api.blobStore(id, 0, 1, Uint8Array.from([5, 6]))) === true, 'a slot that could not be read at the load and is empty is written once the store answers');
     check(world.data.has(api.blobKeyBase(id) + '0a'), 'its save is in the store');
+  }
+  // 2d. one of the two copies cannot be read, and it is the newer one: the older world must never silently take its place
+  {
+    // (i) the read fails once: it is tried again and the newer world is loaded
+    const world = makeIdb();
+    const { api, provided, M } = load(world);
+    const id = 'cartG', base = api.blobKeyBase(id);
+    world.data.set(base + '1a', rec(5, Uint8Array.from([5, 5])));
+    world.data.set(base + '1b', rec(6, Uint8Array.from([6, 6, 6])));
+    let n = 1;
+    world.failKey = (k) => k === base + '1b' && n-- > 0;
+    api.blobBind(id); await sleep(150);
+    check(provided[1] && provided[1].state === 2 && provided[1].counter === 6 && provided[1].len === 3, 'the newer copy fails to read once: it is read again and the newer world is loaded (' + JSON.stringify(provided[1]) + ')');
+  }
+  {
+    // (ii) the read keeps failing during the load: the game gets the older world, and when the store answers again a save made from it does not go over the newer one
+    const world = makeIdb();
+    const { api, provided } = load(world);
+    const id = 'cartH', base = api.blobKeyBase(id);
+    const newer = rec(6, Uint8Array.from([6, 6, 6]));
+    world.data.set(base + '1a', rec(5, Uint8Array.from([5, 5])));
+    world.data.set(base + '1b', newer);
+    world.failKey = (k) => k === base + '1b';
+    api.blobBind(id); await sleep(1200);
+    check(provided[1] && provided[1].state !== 4, 'one unreadable copy is no damaged save (state ' + (provided[1] && provided[1].state) + ')');
+    world.failKey = null;
+    const ok = await api.blobStore(id, 1, 6, Uint8Array.from([7]));
+    check(ok === false, 'a save made from the older world is refused when the store turns out to hold a newer one (NOT SAVED)');
+    check(world.data.get(base + '1b') === newer && world.data.get(base + '1a').counter === 5, 'both stored copies are untouched');
+    // and when the copy that failed was the older one, the save goes on as usual
+    const w2 = makeIdb(); const c2 = load(w2);
+    const b2 = c2.api.blobKeyBase(id);
+    w2.data.set(b2 + '1a', rec(5, Uint8Array.from([5, 5])));
+    w2.data.set(b2 + '1b', rec(6, Uint8Array.from([6, 6, 6])));
+    w2.failKey = (k) => k === b2 + '1a';
+    c2.api.blobBind(id); await sleep(1200);
+    w2.failKey = null;
+    check(c2.provided[1] && c2.provided[1].counter === 6, 'the older copy unreadable: the newer world is loaded');
+    check((await c2.api.blobStore(id, 1, 7, Uint8Array.from([7]))) === true && w2.data.get(b2 + '1a').counter === 7 && w2.data.get(b2 + '1b').counter === 6, 'and its next save goes to the older copy');
   }
   // 2c. the region store's key list and erase on a connection the browser has closed: a new one is opened, the list is not empty by mistake
   {

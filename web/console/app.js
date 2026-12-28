@@ -508,6 +508,7 @@
     blobWait = true;
     blobDamaged = [false, false, false, false];
     blobUnread = [true, true, true, true];   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
+    blobGiven = [-1, -1, -1, -1];
     blobId = id;
     blobKnown = [null, null, null, null];
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
@@ -523,15 +524,15 @@
         if (db) {
           let r = await blobReadSlot(db, id, s);
           // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
-          for (let t = 0; t < BLOB_RETRY.length && r.failed && !r.best && !gaveUp && gen === blobGen; t++) {
+          for (let t = 0; t < BLOB_RETRY.length && r.failed && !gaveUp && gen === blobGen; t++) {   // (also when one copy was read: the other may be the newer world)
             if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
             if (blobDb === db) { try { db.close(); } catch (e) { /* ignore */ } blobDb = null; }
             db = await blobOpen();
             if (!db) break;
             r = await blobReadSlot(db, id, s);
           }
-          if (r.failed && !r.best) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
-          if (gen === blobGen) { blobKnown[s] = blobCopies(r); blobUnread[s] = !db || (!!r.failed && !r.best); }
+          if (r.failed) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
+          if (gen === blobGen) { blobKnown[s] = blobCopies(r); blobUnread[s] = !db || !!r.failed; blobGiven[s] = r.best ? r.best.counter : -1; }
           if (r.best) {
             const p = M._ec_blob_buffer(s);
             if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
@@ -551,7 +552,8 @@
   let blobKnown = [null, null, null, null];      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
   let blobAtOnce = [null, null, null, null];     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
   function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged, failed: !!r.failed }; }
-  let blobUnread = [true, true, true, true];     // slots of the loaded cart that were never read from the store: writes to them are refused (NOT SAVED), not guessed
+  let blobUnread = [true, true, true, true];     // slots of the loaded cart with a copy that was never read from the store: a write is let through only when the store holds what the cart was given
+  let blobGiven = [-1, -1, -1, -1];              // the counter of the world each slot gave the cart at its load (-1: none)
   const BLOB_RETRY = [0, 300];              // after a failed read at the cart load: again at once on a fresh connection, then after these waits (ms)
   function blobLater() {   // a paused cart runs no ticks: look again when the gap is over
     if (blobTimer) return;
@@ -585,10 +587,11 @@
     const db = await blobOpen();
     if (!db) return false;
     if (id === blobId && blobUnread[slot]) {
-      // the stored copies of this slot were never read (the read at the cart load failed): look again now. A store that answers and holds nothing is free to write;
-      // a save that is there (the cart was told "none") is never taken for nothing, and a store that still does not answer takes no write: NOT SAVED.
+      // a copy of this slot could not be read at the cart load: look again now. When the store holds just what the cart was given (nothing, or the world it loaded),
+      // the write goes on. A save the cart never saw (it was told "none", or it got the older copy because the newer one did not read) is never written over,
+      // and a store that still does not answer takes no write: NOT SAVED.
       const r0 = await blobReadSlot(db, id, slot);
-      if (r0.failed || r0.best || r0.damaged) return false;
+      if (r0.failed || r0.damaged || (r0.best ? r0.best.counter : -1) !== blobGiven[slot]) return false;
       blobUnread[slot] = false;
     }
     const known = blobCopies(await blobReadSlot(db, id, slot));
