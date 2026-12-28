@@ -5,6 +5,10 @@
 // and from a fresh start of the core: the region holds step n for an n between the last step acknowledged and the next one, with exactly the blocks of step n (never a mixture,
 // never a damaged file). The next child goes on from what it finds, so the 200 kills run in one chain. Control: a store that writes its single copy in place (no temporary
 // file, no second copy) must be caught by the same check. POSIX only (fork, SIGKILL).
+// The save is one moment: the player also keeps a satchel (100 blocks, one less for each block built), saved as a blob (blob_save, slot 3) after every step. The blob goes to the
+// host only when the regions of that step are safe (console_vox_region.cpp moment_*), so after any kill the files hold regions at least as new as the blob (no block is eaten:
+// the blocks of the world are never fewer than the satchel says were built) and the blob is at most one save behind what was acknowledged. Control: the blob goes first and the
+// regions are written after it (the gate off): a kill between them is caught.
 // Prints "vox_region_kill_test: PASS" on success.
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +26,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../native/blob_store.hpp"
 #include "../native/region_store.hpp"
 #include "console_vox.hpp"
 #include "console_vox_region.hpp"
@@ -41,6 +46,7 @@ constexpr int kAx = 5, kAz = 5, kBx = 100, kBz = 100, kMaxStep = 40;
 // ---- the child
 int g_kill_at = 0, g_kill_stage = 0, g_write_no = 0;   // die in the store's `g_kill_at`th write, at stage 1..4
 bool g_naive = false;
+bool g_later = false;   // the control of the moment: the blob goes first, the regions are written after it
 void die_if(int stage) {
   if (g_kill_at > 0 && g_write_no == g_kill_at && g_kill_stage == stage) { std::fflush(stdout); raise(SIGKILL); }
 }
@@ -87,12 +93,17 @@ int child(const std::string& dir, int out_fd) {
   if (!std::freopen("/dev/null", "w", stdout)) return 7;   // (the cart's own prints stay out of the pipe)
   if (!load_cart()) return 5;
   for (int i = 0; i < 64; ++i) S()[i] = 0;
-  ls::RegionHost host;
-  host.writer = staged_writer;
-  host.bind(fs::path(dir) / "world.epsav");
+  ls::BlobHost host;
+  host.min_gap_ms = 0;
+  host.regions.writer = staged_writer;
+  ls::SaveTarget target;
+  target.cart_id = "world";
+  target.script_path = (fs::path(dir) / "world.ember").string();
+  host.bind(target);
+  if (g_later) vox::reg_test_knob(11, 1);
   cam(kAx, kAz);
   S()[11] = 0;
-  auto tick = [&] { ec_tick(0); host.poll(); host.wait_idle(8000); host.drain_done(); };
+  auto tick = [&] { ec_tick(0); host.poll(); host.regions.wait_idle(8000); host.regions.drain_done(); host.wait_idle(8000); host.drain_done(); };
   auto settle = [&](int bx, int bz) { cam(bx, bz); for (int t = 0; t < 4000; ++t) { tick(); if (ec_vox_info(9) >= 100) return true; } return false; };
   if (!settle(kAx, kAz)) return 6;
   const int ha = column_height(kAx, kAz);
@@ -109,22 +120,25 @@ int child(const std::string& dir, int out_fd) {
       tick(); tick();
     }
     std::fprintf(o, "flush %d\n", n);
-    host.flush();
-    if (!ec_reg_busy()) std::fprintf(o, "ack %d\n", n);
+    S()[12] = 11; S()[4] = 100 - 2 * n; S()[11] = ++seq;   // the satchel after this step: blob_save (the cart does it)
+    tick();
+    for (int t = 0; t < 3000 && S()[33] != 2; ++t) tick();   // the blob is stored (and so, in the real store, are the regions of this step)
+    if (g_later) { host.regions.flush(); }                     // (the control: the regions go after the blob)
+    if (S()[33] == 2 && !ec_reg_busy()) std::fprintf(o, "ack %d\n", n);
   }
-  host.flush();
+  host.regions.flush();
   std::fprintf(o, "done\n");
   host.unbind();
   return 0;
 }
 
 // ---- the parent's check: the region as the files hold it
-struct Seen { bool ok = false; int n = -1; int state = 0; };
+struct Seen { bool ok = false; int n = -1; int state = 0; int na = 0, nb = 0, m = 0; bool blob_ok = true; };
 Seen look(const fs::path& base, int max_expected) {
   Seen s;
   const ls::RegionRead r = ls::region_read_best(base, kSeed, 0, 0);
   s.state = r.state;
-  if (r.state == 0) { s.ok = true; s.n = 0; return s; }   // nothing was stored yet
+  if (r.state == 0) { s.ok = true; s.n = 0; const ls::BlobRead b0 = ls::blob_read_best(base, 3); s.blob_ok = b0.state == 0; return s; }   // nothing was stored yet (and no satchel without it)
   if (r.state != 2) return s;
   std::vector<std::pair<int, vox::Edits>> pcs;
   if (!vox::reg_parse_for_test(r.data.data(), r.data.size(), kSeed, 0, 0, &pcs)) return s;
@@ -144,7 +158,20 @@ Seen look(const fs::path& base, int max_expected) {
   }
   // a save may come between the two columns of a step (the first change after a pause is saved at once): A one block ahead of B is a whole save of a step half done
   s.n = nb;
+  s.na = na;
+  s.nb = nb;
   s.ok = exact && (na == nb || na == nb + 1) && na <= max_expected;
+  // the satchel: the blob of slot 3 holds 100 minus twice the step; what it says was built must be in the world (no block eaten)
+  const ls::BlobRead b = ls::blob_read_best(base, 3);
+  if (b.state == 4) s.blob_ok = false;
+  else if (b.state == 2) {
+    if (b.data.size() < 4) s.blob_ok = false;
+    else {
+      const int sat = int(b.data[0]) | int(b.data[1]) << 8 | int(b.data[2]) << 16;
+      s.m = (100 - sat) / 2;
+      if (sat > 100 || (100 - sat) % 2 != 0 || s.m > na || s.m > nb) s.blob_ok = false;   // a satchel that says more was built than the regions hold
+    }
+  }
   return s;
 }
 }  // namespace
@@ -158,10 +185,11 @@ int main(int, char**) {
   int total_bad = 0, total_mid = 0, by_hook = 0, by_time = 0, naive_bad = 0;
   bool started_ok = true;
   std::vector<std::string> made;
-  for (int pass = 0; pass < 2; ++pass) {   // pass 0 the store as it is, pass 1 the control (the single copy written in place)
-    const bool naive = pass == 1;
-    const int kills = naive ? 60 : 200;
-    const std::string dir = root + (naive ? "/naive" : "/real");
+  int later_bad = 0;
+  for (int pass = 0; pass < 3; ++pass) {   // pass 0 the store as it is, pass 1 the control (the single copy written in place), pass 2 the control of the moment (the regions after the blob)
+    const bool naive = pass == 1, later = pass == 2;
+    const int kills = pass == 0 ? 200 : 60;
+    const std::string dir = root + (naive ? "/naive" : later ? "/later" : "/real");
     ::mkdir(dir.c_str(), 0755);
     int last_ack = 0, prev_n = 0, bad = 0, harness_bad = 0, started_runs = 0, mid = 0, hook_kills = 0, time_kills = 0, reached_max = 0;
     for (int it = 0; it < kills * 3 && hook_kills + time_kills < kills; ++it) {
@@ -173,7 +201,7 @@ int main(int, char**) {
       const pid_t pid = fork();
       if (pid == 0) {
         close(pfd[0]);
-        g_kill_at = kill_at; g_kill_stage = stage; g_naive = naive;
+        g_kill_at = kill_at; g_kill_stage = stage; g_naive = naive; g_later = later;
         _exit(child(dir, pfd[1]));
       }
       close(pfd[1]);
@@ -223,7 +251,7 @@ int main(int, char**) {
       const Seen s = look(fs::path(dir) / "world.epsav", kMaxStep);
       // the store never goes back below what was acknowledged or what an earlier look found (a save that landed is durable), and never beyond the step begun
       const int floor_n = std::max(acked, prev_n), hi = std::max(begun, floor_n);
-      const bool fine = s.ok && s.n >= floor_n && s.n <= hi;
+      const bool fine = s.ok && s.n >= floor_n && s.n <= hi && s.blob_ok && s.m >= acked && s.m <= hi;
       if (!fine) ++bad;
       if (!fine && !naive) std::fprintf(stderr, "kill %d (%s, write %d stage %d): store n=%d state=%d ok=%d, acked %d begun %d earlier %d\n", it, hook ? "hook" : "time", kill_at, stage, s.n, s.state, s.ok, acked, begun, prev_n);
       if (fine) prev_n = s.n;
@@ -235,18 +263,21 @@ int main(int, char**) {
       }
     }
     std::printf("KILLS %s: %d kills wanted, %d done (%d by a point inside the store's write, %d by the clock), %d of them while a save was being made, %d runs reached the end, %d checks failed, %d children began their work, %d children failed to run\n",
-                naive ? "control (one copy written in place)" : "store", kills, hook_kills + time_kills, hook_kills, time_kills, mid, reached_max, bad, started_runs, harness_bad);
+                naive ? "control (one copy written in place)" : later ? "control (the regions written after the blob)" : "store", kills, hook_kills + time_kills, hook_kills, time_kills, mid, reached_max, bad, started_runs, harness_bad);
+    std::fflush(stdout);   // (a child forked later must not print this again)
     started_ok = started_ok && started_runs >= kills / 3 && harness_bad == 0;
-    if (!naive) { total_bad = bad; total_mid = mid; by_hook = hook_kills; by_time = time_kills; made.push_back("real"); }
-    else naive_bad = bad;
+    if (pass == 0) { total_bad = bad; total_mid = mid; by_hook = hook_kills; by_time = time_kills; made.push_back("real"); }
+    else if (naive) naive_bad = bad;
+    else later_bad = bad;
   }
   (void)by_hook; (void)by_time;
-  ok(total_bad == 0, "200 kills at random moments of a run of saves: the region always holds the last acknowledged step or the one being saved, with exactly its blocks");
+  ok(total_bad == 0, "200 kills at random moments of a run of saves: the region always holds the last acknowledged step or the one being saved, with exactly its blocks, and the satchel (a blob) never says more was built than the regions hold, and is at most one save behind");
   ok(by_hook + by_time >= 200 && total_mid >= 60, "at least 60 of the 200 kills came while a save was being made (inside or around the store's write)");
   ok(started_ok, "every child program started and did its work (at least a third of the runs of each pass printed their first line, and none stopped in another way): a catch can never be a program that failed to run");
   ok(naive_bad > 0 && started_ok, "control: a store with one copy written in place is caught by the same check");
+  ok(later_bad > 0 && started_ok, "control: a blob that goes before the regions (the regions written after it) is caught by the same check: the satchel says more was built than the world holds");
   // clean up the folders by name (no wildcard, no recursion)
-  for (const char* sub : {"/real", "/naive"}) {
+  for (const char* sub : {"/real", "/naive", "/later"}) {
     const std::string d = root + sub;
     std::error_code ec;
     std::vector<fs::path> v;
