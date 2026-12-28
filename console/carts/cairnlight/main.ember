@@ -1,4 +1,5 @@
 // @cart.shell: plus
+// @cart.bundle: bare
 // CAIRNLIGHT - a survival game of blocks for Ember Pocket. The sun over the island is failing. You wake at the foot of a cold cairn with an empty
 // satchel. Dig, cut cinderwood, make a workstone and a pick; when the light goes amber, make a fire or dig in: something tall waits at the edge of
 // your light. Find emberstone in the cave across the lake and set it in the cairn's bowl. One goal line is always on screen, and a marker points the way.
@@ -15,7 +16,8 @@
 //
 // The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart edits it with vox_set, vox_box and vox_ball. What the game
 // looks like is in looks.ember and looks2.ember; where things are is in places.ember; warmth, food, sleep and dying in survive.ember; the nine
-// creatures in creatures.ember; things, tools and recipes in things.ember; lights, crates and doors in use.ember.
+// creatures in creatures.ember; things, tools and recipes in things.ember; lights, crates and doors in use.ember. The joined game leaves the other comments out (@cart.bundle: bare), line
+// by line, so its line numbers are those of the files; the files with their comments are console/carts/cairnlight/ in the repository.
 
 import "state.ember";
 import "looks.ember";
@@ -174,11 +176,14 @@ fn start_play() {
     sfx_tick();
 }
 
+global g_sel_with: i64 = 0;
 // SELECT opens the ledger when it is let go without another button
 fn select_ledger() -> bool {
     let down: bool = btn(7);
     if (down && g_prev_sel == 0) { g_sel_used = 0; }
     if (down && (btnp(0) || btnp(1) || btnp(2) || btnp(3) || btnp(4) || btnp(5) || btnp(8) || btnp(9) || btnp(10) || btnp(11) || btnp(12) || btnp(13))) { g_sel_used = 1; }
+    // on the D-pad SELECT with UP or DOWN tilts the view: held together for a sixth of a second it was that, also where UP was down before SELECT
+    if (down && g_stk == 0 && (btn(2) || btn(3))) { g_sel_with += 1; if (g_sel_with >= 10) { g_sel_used = 1; } } else { g_sel_with = 0; }
     let released: bool = !down && g_prev_sel != 0 && g_sel_used == 0;
     g_prev_sel = down ? 1 : 0;
     return released;
@@ -221,7 +226,7 @@ fn world_tick(control: bool) {
     view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
     g_aimc = aim_creature(3 * 256);
     if (control) {
-        let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2);
+        let mine_held: bool = (g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2)) && !(g_world == 3 && fw_aim() >= 0);      // (nobody digs through a Wick)
         let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
         let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
         // B with L2 always places (even on a crate); SELECT with B on the D-pad layout
@@ -336,8 +341,9 @@ fn tick() {
             wd = go;
         } else if (wd != 0 && !ll_leave_ok()) { g_ll_go = wd; return; }
         if (wd != 0) { g_world = (g_world + wd) % 4; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        if (g_ll_ask >= 2) { ll_keep_ask(); return; }      // (over a damaged save: long_start.ember)
         if (g_ll_ask != 0) {      // the Long Land asks first: A erases the world, B keeps it
-            panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, "A YES   B NO");
+            panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, kb() ? "SPACE YES   X NO" : "A YES   B NO");
             if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; g_ll_go = 4; return; }
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
@@ -345,7 +351,8 @@ fn tick() {
         if ((g_have_save != 0 || save_bad()) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
-        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
+        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
+        if ((btnp(4) || btnp(6)) && g_world == 3 && g_have_save == 0 && save_bad()) { g_ll_ask = 2; return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
@@ -394,6 +401,6 @@ fn dead_tick() {
     ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW PUT IT OUT" : (g_death_why == 4 ? "THE FALL PUT IT OUT" : "THE COLD TOOK IT")));
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
-    if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, "PRESS A"); }
+    if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
     if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }

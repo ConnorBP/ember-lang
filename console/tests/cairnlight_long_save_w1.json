@@ -1,0 +1,146 @@
+{
+ "what": "a world of THE LONG LAND saved by the game of wave one (made by cairnlight_awake_test.cjs --make-old): the block of slot 3, the regions, the small slots, and what was in it",
+ "world": {
+  "x": 125,
+  "y": 29,
+  "z": 207,
+  "tower": {
+   "x": 116,
+   "y": 43,
+   "z": 216,
+   "kind": 0,
+   "great": false,
+   "foot": 31,
+   "mx": 0,
+   "mz": 0
+  },
+  "bundle": 126,
+  "state": {
+   "time": 1072,
+   "px": 32128,
+   "py": 7424,
+   "pz": 53120,
+   "yaw": 5000,
+   "pitch": -3000,
+   "warm": 384,
+   "home": [
+    1,
+    127,
+    29,
+    209
+   ],
+   "tools": [
+    2,
+    1
+   ],
+   "hintLo": 0,
+   "hintHi": 0,
+   "have": 0,
+   "seed": 704154,
+   "sv": 2,
+   "blob": 2,
+   "deaths": 0
+  },
+  "fire": {
+   "es": 40,
+   "n": 1,
+   "ps": 2,
+   "pot": 0,
+   "pots": 1,
+   "at": [
+    125,
+    29,
+    205
+   ]
+  },
+  "crate": [
+   1,
+   117,
+   31,
+   213
+  ],
+  "lights": [
+   1,
+   127,
+   29,
+   209,
+   3,
+   123,
+   29,
+   209,
+   2
+  ],
+  "hash": 264777814
+ },
+ "slots": [
+  [
+   0,
+   0
+  ],
+  [
+   1,
+   0
+  ],
+  [
+   2,
+   0
+  ],
+  [
+   3,
+   0
+  ],
+  [
+   4,
+   0
+  ],
+  [
+   5,
+   0
+  ],
+  [
+   6,
+   0
+  ],
+  [
+   7,
+   0
+  ],
+  [
+   8,
+   0
+  ],
+  [
+   9,
+   0
+  ],
+  [
+   10,
+   0
+  ],
+  [
+   11,
+   0
+  ],
+  [
+   12,
+   704154
+  ],
+  [
+   13,
+   0
+  ],
+  [
+   14,
+   0
+  ],
+  [
+   15,
+   0
+  ]
+ ],
+ "block": {
+  "counter": 4,
+  "gz": "H4sIAAAAAAAAA+3ZT2rCQBTH8W9iqLboStwogrjq1i7ci9UqCBYV2n2P0dq67Bk8hEfwBlq8i+AydUykY7SSKtLN7wNDMpk/b8K83at3HioecOXBEKAIX8BnFlpL3yemibPbTwO59T4pIBF3kwNqgHvGermMkXXfzy6YrmkfQQqxiMzf3uF22V34vD0SY+XHzz87jmPF2Uj9dZdd0f8qvTh74ybHX6055cgc4y0cnwNVIBMjdh5Innf8g8zp3q3zFIDrC8QRERERERERERERERGR31Ua90+n1FLH05v9mpgI0OzV6uX1yyhs/63RazcTP7lqKrdOf9B9NDVQ1ws+mrFhWLucERQvvwFYNcARyCAAAA=="
+ },
+ "regions": "H4sIAAAAAAAAA5WRT0/CQBDFv8tc7aFIy59NOMx0y1J0NStKJISDrXUbMBALZETDdzdtCWi54G5e3sseXn4zO51CJvLUCs91XVHcF3C+gVf5+ysIKF7BgfwThOtA/lVastouN2kOouFAkicgmk2/3fJbvtdyIN5t0jUIeBhHtMIOnh81QB4lY8uBJUzR9HqwnzlnHPHlHNcHjka32fW8Rsf3L+EYDdALadmfaHpcnxSvlcSntsRQSgxrrtpkuX/PTMhMpVNEaA+ZmbZc9aGhDZpIY5n1yf/b/8vtEIPIcCYR75ZY4zY2k+RvP3bmBmOtQqs6Q1N2lbriiUaDeGIqdl9leiuYjhyIGAZVfi546iyHLv1ntnqH5GOHjeahup0ssnmgNOIiqeYvRZHh4v9nP704jO2JAgAA"
+}

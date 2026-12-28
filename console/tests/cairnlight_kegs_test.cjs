@@ -50,7 +50,7 @@ fn tick() {
     if (op == 13) { tracen(inv_count(load(51))); }
     if (op == 14) { g_stn = load(51); tracen(make_one(load(52)) ? 1 : 0); }
     if (op == 15) { for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; g_it_n[i] = 0; } }
-    if (op == 16) { fi_ps = load(51); tracen(lk_use(load(52), load(53), load(54), load(55)) ? 1 : 0); tracen(lk_m); zt_state(); }
+    if (op == 16) { fi_ps = load(51); tracen(lk_use(load(52), load(53), load(54), load(55)) ? 1 : 0); tracen(fi_m - 16); zt_state(); }
     if (op == 17) { tracen(crate_new(load(51), load(52), load(53)) ? 1 : 0); let c: i64 = crate_find(load(51), load(52), load(53)); g_cr_id[c * 16 + load(54)] = load(55); g_cr_n[c * 16 + load(54)] = load(56); tracen(c); }
     if (op == 18) { for (let mut b: i64 = 0; b < NBD; b += 1) { tracen(g_bd_on[b]); for (let mut s: i64 = 0; s < 48; s += 1) { tracen(g_bd_id[b * 48 + s]); tracen(g_bd_n[b * 48 + s]); } } }
     if (op == 19) { tracen(g_cr_on[load(51)]); for (let mut s: i64 = 0; s < 16; s += 1) { tracen(g_cr_id[load(51) * 16 + s]); tracen(g_cr_n[load(51) * 16 + s]); } }

@@ -43,10 +43,10 @@ const OPS = `    if (op == 141) { cb_state(); }
 `;
 const TILE_OP = '    if (op == 140) { cl_inner(); cl_check(); cls(0); cb_tile(load(51), load(52)); cl_dump(); return; }\n';
 const HEADX = '@on_tick\nfn tick() {\n    let op: i64 = load(50);\n    if (op != 0) { save(50, 0); }\n';
-function instrument(src, world) {
+function instrument(src, world, ops) {          // ops: more ops of a test of its own (numbers from 500 on)
   let out = L.instrument(src, world === undefined ? 3 : world);
   if (!out.includes(HEADX)) throw new Error('the driver of cairnlight_lib.cjs has changed');
-  out = out.replace(HEADX, EXTRA + HEADX + OPS + TILE_OP);
+  out = out.replace(HEADX, EXTRA + HEADX + OPS + (ops || '') + TILE_OP);
   if (!out.includes('global gl_force: i64 = 0;') && !out.includes('global gl_force: i64 = 1;')) throw new Error('cannot find gl_force');
   return out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');      // the shaders' path: no pixel of the land is worked out unless a picture is asked for (many times faster)
 }
@@ -69,7 +69,7 @@ class Bot {
     o = o || {};
     if (this.host.drv) this.host.drv.unbind();
     const s = new L.Sess(this.M); this.s = s;
-    s.start(instrument(src, o.world), o.seed === undefined ? 42 : o.seed, this.host.bs);
+    s.start(instrument(src, o.world, o.ops), o.seed === undefined ? 42 : o.seed, this.host.bs);
     this.M._ec_set_limits(5000000, 10000000, 256);       // (painting a tile costs more than a tick of the game may; the game's own ticks are held against the console's 2,000,000 by maxUnits)
     // the ordinary save slots of the last run (a new load of the cart in the module empties them, as another machine would; the host puts them back)
     for (const [i, v] of this.host.saves) s.setSlot(i, v);

@@ -137,7 +137,7 @@ fn draw_hotbar() {
         if (g_inv_n[i] > 0) {
             vox_icon(g_inv_id[i], x + 2, 133, 0);
             color(C_TEXT);
-            cursor(x + 11, 135);
+            cursor(x + (g_inv_n[i] < 10 ? 12 : 9), 135);          // (two digits end before the chosen slot's inner frame)
             num(g_inv_n[i]);
         }
     }
@@ -358,8 +358,8 @@ fn draw_title() {
     let bad: bool = g_have_save == 0 && save_bad();      // the stored world cannot be read and is never written over: say so, and say the way out
     cursor(12, 123);
     if (bad) { color(C_FLAME); text("THE SAVE IS DAMAGED"); color(C_DIM); } else { text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS"); }
-    if (g_have_save != 0 || bad) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
-    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else if (bad) { cursor(116, 131); text("A: BEGIN"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
+    if (g_have_save != 0 || bad) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
 }
 
 

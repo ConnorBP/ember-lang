@@ -138,3 +138,19 @@ fn lm_frame(ex: i64, ey: i64, ez: i64) {
     lm_choose(now, ex, ey, ez);
     lm_hand(vox_home(0), vox_home(1));
 }
+
+// ---- what the shaders ask of a far cell (gpu.ember land) ----
+// far land in the light: the far map's sun byte holds, for each way the light can come from along its fixed azimuth, how steeply the land rises toward it (sixteenths); the light's own
+// height over its direction on the ground (never lower than the sun map's floor) says if it clears that (a soft edge of one step)
+fn far_seen(fx: i64) -> f32 {
+    let hl: f32 = sqrt(gl_beam.x * gl_beam.x + gl_beam.z * gl_beam.z) + 0.0001;
+    let b: i64 = fx & 255;
+    return clamp(max(gl_beam.y / hl, 0.37) * 16.0 + 0.5 - ((gl_beam.x >= 0.0 ? b >> 4 : b & 15) as f32), 0.0, 1.0);   // (not lower than the sun map's lowest height, 0.4 along x: the near shadows and these agree at the seam)
+}
+// the spark of a far lamp: one or two pixels at the middle of the cell's top edge, whatever its distance (a pixel is 1/114 of the distance wide); the rest of the cell, a cliff's side perhaps, stays land
+fn far_spark(h: Hit) -> bool {
+    let r: f32 = max(h.far * 0.0075, 0.5);
+    let a: f32 = abs(h.at.x - floor(h.at.x * 0.25) * 4.0 - 2.0);
+    let b: f32 = abs(h.at.z - floor(h.at.z * 0.25) * 4.0 - 2.0);
+    return (h.side == 1 ? b : (h.side == 2 ? a : max(a, b))) < r && h.y as f32 + 1.0 - h.at.y < 2.0 * r;
+}

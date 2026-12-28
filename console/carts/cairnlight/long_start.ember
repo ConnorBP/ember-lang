@@ -34,19 +34,21 @@ fn ll_load_step() {
             let l: i64[] = g_ld[..];
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
             if (load(12) != g_ll_seed) { save(12, g_ll_seed); }
+            lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far();      // the fires are known before the land is made: the far map shows which villages are awake
         } else {
             // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
-            if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }
+            let kept: bool = g_new == 0 && load(12) > 0 && (st != 0 || load(LL_KEPT) == 1);      // (a run was begun again on the land of a damaged save, and no save of it was written yet)
+            if (kept) { g_ll_seed = load(12); } else { ll_new_seed(); save(LL_KEPT, 0); }
             save(12, g_ll_seed);
             if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }      // (over a damaged block: length 0, the one write the store lets through; see save_bad)
                  // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
-            ll_home_place();
+            ll_home_place(); ll_aw_n = 0;
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
         vox_world(LL_WORLD_ID);
         vox_endless(g_ll_seed);
         // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold, and keeps its land.)
-        if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }
+        if (g_new != 0 || (st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(LL_WORLD_ID); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
         g_lt = 1;
         g_gen = 0;
@@ -58,6 +60,20 @@ fn ll_load_step() {
         g_smoke_y = 0;
         g_mode = M_TITLE; g_mt = 0; g_lt = 0; g_new = 0;
     }
+}
+// The run's block is damaged, but the regions still hold what was built: A at the title offers to begin the run again on the same land. Yes takes the damaged block out of the store (nothing is ever
+// written over it otherwise: save.ember save_bad), and slot LL_KEPT says that the land stays, until the first save of the new run is written
+const LL_KEPT: i64 = 14;
+fn ll_keep_ask() {
+    panel(8, 46, 144, 38);
+    if (g_ll_ask == 3) {
+        ctext(62, C_SAND, "ONE MOMENT");
+        if (blob_info(3, 0) != 1) { g_ll_ask = 0; start_play(); }
+        return;
+    }
+    ctext(50, C_FLAME, "THE SAVE IS DAMAGED"); ctext(59, C_TEXT, "WHAT YOU BUILT IS STILL THERE."); ctext(67, C_TEXT, "BEGIN AGAIN ON THIS LAND?"); ctext(76, C_SAND, kb() ? "SPACE YES   X NO" : "A YES   B NO");
+    if (btnp(4)) { save(LL_KEPT, 1); save_bad_clear(); g_ll_ask = 3; }
+    if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
 }
 // leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
 // Asked once a tick while the title waits (g_ll_go). A store that is full or refuses, has a damaged region or full world files (bits 2, 4, 16) is never waited for: what
@@ -102,7 +118,9 @@ fn ll_cache_open(x: i64, y: i64, z: i64) {
     let h: i64 = hash(x * 3 + y, z * 5 + k);
     ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
     ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
-    if (ll_is_hut(x, z)) { ll_give(B_STONE, 1); }
+    let hut: bool = ll_is_hut(x, z);
+    if (hut) { ll_give(B_STONE, 1); }
+    if (lk_cache_kegs(x, z) > 0 && (hut || (h & 7) < 3)) { ll_give(B_KEG, 2); hint_found(B_KEG); }      // kegs lie in every second march: in the hut on the way from home, else in about one cache of three
     say(M_CACHE);
 }
 // USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)

@@ -38,7 +38,12 @@ const H_PEAK: i64 = 33;
 const H_WAY: i64 = 34;
 const H_FROST: i64 = 35;
 const H_ASH: i64 = 36;
-const NHINT: i64 = 37;
+const H_KEG: i64 = 37;          // the Long Land's: a keg, a boat, a village asleep, a village that wakes, the Pale Sands
+const H_BOAT: i64 = 38;
+const H_ASLEEP: i64 = 39;
+const H_WOKE: i64 = 40;
+const H_SANDS: i64 = 41;
+const NHINT: i64 = 42;
 const HINT_TICKS: i64 = 400;
 
 // what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
@@ -49,6 +54,11 @@ fn hint_long(h: i64, line: i64) -> i64 {
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
     if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
     if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
+    if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
+    if (h == H_BOAT) { return line == 1 ? text("A BOAT. THE EMBER STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
+    if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
+    if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
+    if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("DIG THE BOWL FREE, OR USE KEGS"); }
     if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
     if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
     return 0;
@@ -160,6 +170,7 @@ fn hint_found(id: i64) {
     if (id == B_STONE) { hint_show(H_EMBER); }
     if (id == B_ASHROOT) { hint_show(H_ASHROOT); }
     if (id == I_DOWN) { hint_show(H_BED); }
+    if (id == B_KEG && g_world == 3) { hint_show(H_KEG); }
 }
 // the things that start a hint by themselves: dusk, the stuff for a workstone, a full satchel, a bedroll
 fn hint_watch() {
@@ -182,6 +193,7 @@ fn draw_hint() {
 // the island teaches its places as you come to them
 fn region_hints() {
     let r: i64 = region_of(cx(g_px), cx(g_pz));
+    if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_SANDS) { hint_show(H_SANDS); }
     if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_WOOD) { hint_show(H_PEAK); }      // (region_of has asked march_at)
     if (r == 1) { hint_show(H_FEN); }
     if (r == 2) { hint_show(H_TEETH); }

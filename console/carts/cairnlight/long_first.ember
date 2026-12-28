@@ -129,6 +129,8 @@ fn ll_carry1() -> i64 {
 fn ll_carry2() -> i64 {
     if (fi_cs == FC_GO) {                // the first steps: how one walks, until one does
         if (g_dist_walked < 500) { return ll_walk_keys(); }
+        let i: i64 = fi_ti(0, 0);
+        if (i < 0 || fi_d2(i) > 45 * 45) { text("TURN ROUND. THE TOWER: "); return fi_dir(march_x(0, 0) - (g_px >> 8), march_z(0, 0) - (g_pz >> 8)); }
         return text("INTO THE TOWER AND UP ITS STAIR");
     }
     if (fi_cs == FC_GAP) { text("SET THE POT DOWN: "); return hint_place(); }
@@ -144,7 +146,7 @@ fn ll_walk_keys() -> i64 { if (kb()) { return text("W A S D WALK, ARROWS LOOK");
 // ---- the prompt at the crosshair ----
 global g_ll_edges: i64 = 0;              // blocks set before the feet at an edge: the prompt stops after a dozen
 global g_ll_full: i64 = 0;               // ticks left in which "both hands are full" is said (you pressed the button that digs)
-const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5;
+const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6;
 // At an edge, looking out over it, a block goes before your feet, level with the ground you stand on: a bridge is mended walking on. It is asked where the crosshair finds nothing to build on, or
 // only the bed of a water. NONE where something stands ahead or the ground goes on
 fn ll_edge_target() -> i64 {
@@ -204,6 +206,7 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
     if (is_none(c)) { return LP_NONE; }
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let id: i64 = vox_get(x, y, z);
     if (id == B_POT) { return LP_TAKE; }
+    if (id == B_KEG && fi_ps == FP_HAND && lk_find(x, y, z) < 0) { return LP_KEG; }
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
@@ -212,14 +215,16 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
 }
 // is the outline of the block pointed at of any use? With both hands full only what USE answers has one
 fn ll_marks() -> bool {
+    if (bt_on || fw_aim() >= 0) { return false; }
     if (!ll_busy() || ll_aim() != LP_NONE) { return true; }
     return usable(aimed_id());
 }
-fn ll_key2(s: u8[]) {                    // the key and what it does, centred at row 80
+fn ll_key2(s: u8[]) { ll_key3(s, 80); }
+fn ll_key3(s: u8[], y: i64) {            // the key and what it does, centred at row y
     g_ll_said = g_play_t;
-    let y: i64 = 80;
     cursor(0 - 200, y); hint_place(); text(": ");
     let w: i64 = text(s) + 200; let x: i64 = (160 - w) / 2;
+    color(C_PANEL); rect(x - 3, y - 2, w + 5, 9);          // (a plate of its own: the hand and the fires behind it are as bright as the letters)
     for (let mut k: i64 = 0; k < 5; k += 1) {
         color(k == 4 ? C_ACCENT : C_TEXT_SHADOW);
         cursor(x + (k == 0 ? 1 : (k == 1 ? 0 - 1 : 0)), y + (k == 2 ? 1 : (k == 3 ? 0 - 1 : 0)));
@@ -228,6 +233,7 @@ fn ll_key2(s: u8[]) {                    // the key and what it does, centred at
 }
 global g_ll_said: i64 = 0;               // the tick in which a prompt of the Long Land was drawn last (the list of keys waits for it)
 fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none belongs here
+    if (bt_on || lw_prompt()) { return true; }      // (in a boat nothing is dug or placed)
     if (g_aimc < 0 && !is_none(g_hit) && fi_n == 0 && aimed_id() == B_CAIRN && ll_aim() == LP_NONE && !ll_busy() && !ll_holds_block()) { return true; }      // (the tower's own wall: nothing to say)
     if (g_aimc >= 0) { return false; }
     let a: i64 = ll_aim();
@@ -235,6 +241,7 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (a == LP_FILL) { ll_key2("FILL THE POT"); return true; }
     if (a == LP_TAKE) { ll_key2("TAKE THE POT UP"); return true; }
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
+    if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
     if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }

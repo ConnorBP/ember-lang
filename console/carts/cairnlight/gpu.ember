@@ -374,13 +374,6 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     }
     return s;
 }
-// far land in the light: the far map's sun byte holds, for each way the light can come from along its fixed azimuth, how steeply the land rises toward it (sixteenths); the light's own
-// height over its direction on the ground (never lower than the sun map's floor) says if it clears that (a soft edge of one step)
-fn far_seen(fx: i64) -> f32 {
-    let hl: f32 = sqrt(gl_beam.x * gl_beam.x + gl_beam.z * gl_beam.z) + 0.0001;
-    let b: i64 = fx & 255;
-    return clamp(max(gl_beam.y / hl, 0.37) * 16.0 + 0.5 - ((gl_beam.x >= 0.0 ? b >> 4 : b & 15) as f32), 0.0, 1.0);   // (not lower than the sun map's lowest height, 0.4 along x: the near shadows and these agree at the seam)
-}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -425,7 +418,7 @@ fn land(x: f32, y: f32) -> i64 {
     // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
-    let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5;
+    let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
     if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night

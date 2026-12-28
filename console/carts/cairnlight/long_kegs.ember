@@ -1,7 +1,7 @@
 // THE LONG LAND, package ll-kegs: the keg and the blaze (plan_LONG_LAND.md, section 5.1). Hangs in the game through long_hooks.ember.
 //   KEG (110): 3 BOARDS + 2 RESIN + 1 EMBERSTONE. Lit by the pot in your hands, a rushlight, a blaze, a set-down pot, a cairnfire or another keg beside it (and slag, wave 3: keg_light(x, y, z)).
 //   It hisses 180 ticks (sparks, a rising tone), at most 8 lit; then the hole: the 343 cells round it are looked at ONCE (which kinds are there, kept as two masks), then one
-//   vox_ball(place, 12, 0, kind) for each soft kind that is there, never a vox_set a cell. Half of what each call changed lies as heaps (eight kinds at most, the most frequent first);
+//   vox_ball(place, 12, 0, kind) for each soft kind that is there, never a vox_set a cell. Half of what each call changed (one of one: a workstone or a lamp is never lost) lies as heaps (eight kinds at most, the most frequent first);
 //   crates and kilns in the hole give back what they held as a bundle (nothing owned is ever deleted: when the bundles have no room for ALL that the crates and kilns in reach
 //   hold, they stay whole; and a crate of the land that nobody has opened yet is never blown away, for what it holds is not given yet). Kegs in reach follow 6 to 18 ticks
 //   later (more than eight wait in a queue). Sand above falls, block after block until its column rests (lk_pour). Within 5 blocks you lose 1 to 3 embers and are thrown; creatures too; Rimers run from the noise for ten seconds.
@@ -9,9 +9,8 @@
 //   ground and sleet stop it. blaze_start(x, y, z) lights one. Rays from the blast, fire damage to boards and powder loads are left out (wave 3).
 // Hard kinds that no keg breaks: cairnstone, bricks, slate brick, clinker, keel, glazed lamp, waystone, fire hold. A keg that stands against such a wall is tamped: the hole is centred one
 // block away from the wall, so a wall two blocks thick shields whatever stands behind it.
-// AT THE JOIN (files of other packages, three small lines): long_start.ember ll_cache_open: ll_give(B_KEG, lk_cache_kegs(x, z)) beside the emberstone of a hut (two kegs in every second march);
-// interact.ember falls(): B_SAND || B_ASH (the blast makes ash fall by fall_check as it does sand); long_fires.ember: an Emberwood bowl with leaves near it may be lit anyway after one
-// more press (line 1 "LIGHT IT ANYWAY?", line 2 "THE LEAVES BURN AND THE WOOD STAYS BARE"), then fi_catch and lk_leaves_burn(bowl x, y, z).
+// Where it is met: two kegs lie in the hut's cache of every second march (long_start.ember ll_cache_open), the Emberwood's village gives two; ash falls as sand does (interact.ember falls()); an
+// Emberwood bowl with leaves near it may be lit anyway (long_fires.ember fi_anyway): then the leaves burn. What a keg says stands where the fires' messages stand (fi_say, FM_KEG...).
 
 const LK_KEGS: i64 = 8;
 const LK_BLZ: i64 = 32;
@@ -31,7 +30,6 @@ global lk_bx: i64[32]; global lk_by: i64[32]; global lk_bz: i64[32]; global lk_b
 global lk_tk: i64 = 0;
 global lk_noise: i64 = 0; global lk_nx: i64 = 0; global lk_nz: i64 = 0;       // Rimers run from a blast for ten seconds: its place (1/256 block)
 global lk_echo: i64 = 0; global lk_fl_t: i64 = 0; global lk_fl_x: i64 = 0; global lk_fl_y: i64 = 0; global lk_fl_z: i64 = 0;
-global lk_m: i64 = 0; global lk_m_t: i64 = 0;
 global lk_blasts: i64 = 0; global lk_hole: i64 = 0; global lk_loot: i64 = 0; global lk_kinds: i64 = 0;       // the last blast: cells changed, loot counted, kinds that were looked at
 global lk_la: i64[40]; global lk_ln: i64[40];       // the loot: thing and how many
 global lk_ml: i64 = 0; global lk_mh: i64 = 0;       // the kinds in the hole: bit k of the first mask is kind k, bit k of the second is kind 64 + k
@@ -40,7 +38,7 @@ global lk_qx: i64[128]; global lk_qy: i64[128]; global lk_qz: i64[128]; global l
 
 fn lk_new() {
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { lk_kt[i] = 0; }
-    lk_pn = 0; lk_bn = 0; lk_qn = 0; lk_noise = 0; lk_echo = 0; lk_fl_t = 0; lk_m_t = 0;
+    lk_pn = 0; lk_bn = 0; lk_qn = 0; lk_noise = 0; lk_echo = 0; lk_fl_t = 0;
 }
 
 // ---- the pictures: 12 and 13 the keg's side and top, 14 the blaze (T_LL + n); sprite 52 sparks ----
@@ -92,14 +90,14 @@ fn lk_load() {
 // ---- what burns, what breaks ----
 fn lk_flammable(v: i64) -> bool { return v == B_RLEAF || v == B_LEAF || v == B_REEDS || v == B_CURTAIN || v == B_THATCH; }
 fn lk_hard(k: i64) -> bool {
-    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || k == B_WATER || k == B_POT || k == B_SLAG;
+    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || k == B_WATER || k == B_POT || k == B_SLAG || k == B_BELL || k == B_BOARD;      // (the bell and the order board are a village's, not a player's: they stay)
 }
 fn lk_soft(k: i64) -> bool { return k > 0 && k < 128 && !lk_hard(k) && hardness(k) > 0; }
 fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && v != B_WATER && v != B_KEG && v != B_POT; }
 fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || v == B_SLAG || v == B_POT || v == B_RUSH; }
 fn lk_hash(x: i64, y: i64, z: i64) -> i64 { return hash(x * 31 + y, z * 17 + lk_tk) & 0xFFFF; }
 
-fn lk_say(m: i64) { lk_m = m; lk_m_t = 150; }
+fn lk_say(m: i64) { fi_mp = 0; fi_say(m); fi_m_t = 150; }
 
 // ---- kegs ----
 fn lk_find(x: i64, y: i64, z: i64) -> i64 {
@@ -258,9 +256,11 @@ fn lk_shock(x: i64, y: i64, z: i64) {
         let ex: i64 = c_x(i) - fx; let ez: i64 = c_z(i) - fz; let ey: i64 = c_y(i) - y * 256;
         if (ex * ex + ez * ez + ey * ey > 1280 * 1280) { continue; }
         let l: i64 = max(1, isqrt(ex * ex + ez * ez));
-        c_hp[i] -= 3; c_flash[i] = 8; c_kx[i] = (ex * 500) / l; c_kz[i] = (ez * 500) / l;
+        if (c_k[i] != K_MOSS) { c_hp[i] -= 3; }          // (the mossback, tame or not, is only thrown)
+        c_flash[i] = 8; c_kx[i] = (ex * 500) / l; c_kz[i] = (ez * 500) / l;
         if (c_hp[i] <= 0) { c_kill(i, true); } else if (bites_kind(c_k[i])) { c_st[i] = 3; c_t[i] = 0; }
     }
+    fw_blast(fx, y * 256, fz);
     lk_noise = 600; lk_nx = fx; lk_nz = fz;
 }
 // sand over the hole falls: what lk_scan saw over the top of the ball. The game has eight falling blocks at a time and lets go of one block a call, so each column is kept
@@ -359,7 +359,7 @@ fn lk_balls(cx0: i64, cy0: i64, cz0: i64) -> i64 {
             lk_kinds += 1;
             let n: i64 = vox_ball(cell(cx0, cy0, cz0), 12, B_AIR, kind);
             changed += n;
-            if (n > 0) { lk_loot_add(drop_of(kind), (n * drop_count(drop_of(kind))) / 2); }
+            if (n > 0) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
         }
     }
     return changed;
@@ -394,8 +394,8 @@ fn keg_blast(x: i64, y: i64, z: i64) -> i64 {
 fn lk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (id != B_KEG) { return false; }
     if (lk_find(x, y, z) >= 0) { return true; }
-    if (!lf_busy()) { lk_say(1); return true; }                   // the pot is the flame you carry
-    if (keg_light(x, y, z)) { lk_say(3); } else { lk_say(2); }
+    if (!lf_busy()) { lk_say(FM_KEG_COLD); return true; }                   // the pot is the flame you carry
+    lk_say(keg_light(x, y, z) ? FM_KEG_LIT : FM_KEG_MANY);
     return true;
 }
 fn lk_put(id: i64, x: i64, y: i64, z: i64) {
@@ -419,7 +419,6 @@ fn lk_flames_tick() {            // flames beside kegs: lit rushlights (the list
 }
 fn lk_tick() {
     lk_tk += 1;
-    if (lk_m_t > 0) { lk_m_t -= 1; }
     let mut i: i64 = 0; let mut now: i64 = 0;                  // (at most two kegs go off in one tick: a chain is spread over the ticks, each one costs a millisecond or two)
     while (i < LK_KEGS) {
         if (lk_kt[i] > 0) {
@@ -460,36 +459,14 @@ fn lk_draw() {                            // sparks over each lit keg
         if (lk_kt[i] > 0 && ((lk_tk + i) & 3) != 0) { vox_at(lk_kx[i] * 256 + 128, lk_ky[i] * 256 + 280, lk_kz[i] * 256 + 128); vox_spr(52, 150 + (lk_tk & 7) * 8, 150 + (lk_tk & 7) * 8, 0); }
     }
 }
-fn lk_msg1(m: i64) -> i64 {
-    if (m == 1) { return text("THE KEG NEEDS A FLAME"); }
-    if (m == 2) { return text("TOO MANY KEGS ARE LIT"); }
-    return text("THE KEG HISSES");
-}
-fn lk_msg2(m: i64) -> i64 {
-    if (m == 1) { return text("USE IT WITH THE POT IN YOUR HANDS"); }
-    if (m == 2) { return text("WAIT FOR THEM TO GO OFF"); }
-    return text("RUN. THREE SECONDS");
-}
-fn lk_hud() {
-    if (lk_m_t <= 0) { return; }
-    cursor(0 - 400, 0 - 30);
-    let w1: i64 = lk_msg1(lk_m) + 400;
-    cursor(0 - 400, 0 - 30);
-    let w2: i64 = lk_msg2(lk_m) + 400;
-    let w: i64 = max(w1, w2);
-    let x: i64 = (160 - w) / 2;
-    panel(x - 4, 71, w + 8, 20);
-    color(C_TEXT); cursor(x, 74); lk_msg1(lk_m);
-    color(C_ACCENT); cursor(x, 82); lk_msg2(lk_m);
-}
-
-// ---- the save: tag KEGS, length, the number of lit kegs, the number of blazes, then four words each (x, y, z, ticks to go or age) ----
+// ---- the save: tag KEGS, length, the number of lit kegs, the number of blazes and (256 times) of columns that pour, then four words each (x, y, z, ticks to go or age) ----
 fn lk_save(a: u8[], at: i64) -> i64 {
     let nk: i64 = lk_lit_n();
-    put32(a, at, LK_TAG); put32(a, at + 1, 2 + (nk + lk_bn) * 4); put32(a, at + 2, nk); put32(a, at + 3, lk_bn);
+    put32(a, at, LK_TAG); put32(a, at + 1, 2 + (nk + lk_bn + lk_qn) * 4); put32(a, at + 2, nk); put32(a, at + 3, lk_bn | (lk_qn << 8));
     let mut p: i64 = at + 4;
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { if (lk_kt[i] > 0) { put32(a, p, lk_kx[i]); put32(a, p + 1, lk_ky[i]); put32(a, p + 2, lk_kz[i]); put32(a, p + 3, lk_kt[i]); p += 4; } }
     for (let mut i: i64 = 0; i < lk_bn; i += 1) { put32(a, p, lk_bx[i]); put32(a, p + 1, lk_by[i]); put32(a, p + 2, lk_bz[i]); put32(a, p + 3, lk_ba[i]); p += 4; }
+    for (let mut i: i64 = 0; i < lk_qn; i += 1) { put32(a, p, lk_qx[i]); put32(a, p + 1, lk_qy[i]); put32(a, p + 2, lk_qz[i]); put32(a, p + 3, 0); p += 4; }      // (columns that still pour: else what has not fallen yet would hang)
     return p;
 }
 fn lk_load_save(a: u8[], at: i64, end: i64) {
@@ -499,12 +476,14 @@ fn lk_load_save(a: u8[], at: i64, end: i64) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
         if (len < 0 || p + 2 + len > end) { return; }
         if (tag == LK_TAG && len >= 2) {
-            let nk: i64 = clamp(get32(a, p + 2), 0, LK_KEGS); let nb: i64 = clamp(get32(a, p + 3), 0, LK_BLZ);
-            if (len >= 2 + (nk + nb) * 4) {
+            let nk: i64 = clamp(get32(a, p + 2), 0, LK_KEGS); let w: i64 = get32(a, p + 3); let nb: i64 = clamp(w & 255, 0, LK_BLZ); let nq: i64 = clamp((w >> 8) & 255, 0, 128);
+            if (len >= 2 + (nk + nb + nq) * 4) {
                 let mut q: i64 = p + 4;
                 for (let mut i: i64 = 0; i < nk; i += 1) { lk_kx[i] = get32(a, q); lk_ky[i] = get32(a, q + 1); lk_kz[i] = get32(a, q + 2); lk_kt[i] = clamp(get32(a, q + 3), 1, LK_HISS); q += 4; }
                 for (let mut i: i64 = 0; i < nb; i += 1) { lk_bx[i] = get32(a, q); lk_by[i] = get32(a, q + 1); lk_bz[i] = get32(a, q + 2); lk_ba[i] = clamp(get32(a, q + 3), 0, LK_AGE); q += 4; }
                 lk_bn = nb;
+                for (let mut i: i64 = 0; i < nq; i += 1) { lk_qx[i] = get32(a, q); lk_qy[i] = get32(a, q + 1); lk_qz[i] = get32(a, q + 2); q += 4; }
+                lk_qn = nq;
             }
         }
         p += 2 + len;

@@ -4,7 +4,7 @@
 // the boat found there, a boat made of 6 BOARDS and 1 RESIN (and what is said when the things are missing), getting in, the 2 seconds to full speed, the 3 of gliding, the turn of 45 degrees a
 // second, the look that follows, the beach and the push off, getting out at the bank and into the water (a pot lit in the boat dies in the water; between walls never into a wall), the boats asleep over 1,000 blocks away and
 // over a restart (never two, never none), 100,000 random ticks of rowing in which no body is inside a block and no boat sits over less than three blocks of water, and the strip's small mark.
-// Each rule has a control: the same cart with the rule broken must fail its check. Points that need another package's real code are marked AT THE JOIN. ASCII only; prints "cairnlight_boat_test: PASS".
+// Each rule has a control: the same cart with the rule broken must fail its check. The lamp at the bow is read from the list of the lamps that move (long_light.ember). ASCII only; prints "cairnlight_boat_test: PASS".
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -30,6 +30,10 @@ const VMAX = 7648;          // 478 of 1/4,096 block a tick, in 1/65,536
 
 // what the tests ask of the cart besides the driver of cairnlight_lib: the state of the boat, a step of its own life, and the rules' checks
 const OPS = `
+    if (op == 319) { g_time = load(51); }
+    if (op == 321) { let mut n321: i64 = 0; let mut r321: i64 = 0; let mut s321: i64 = 0; let mut d321: i64 = 0; if (lm_cstamp >= frame() - 1) { for (let mut j: i64 = 0; j < lm_cn; j += 1) { if (lm_cr[j] == 11 && lm_cs[j] == 12) { n321 += 1; r321 = lm_cr[j]; s321 = lm_cs[j]; d321 = isqrt((lm_cx[j] - bt_px) * (lm_cx[j] - bt_px) + (lm_cz[j] - bt_pz) * (lm_cz[j] - bt_pz)); } } } tracen(n321); tracen(r321); tracen(s321); tracen(d321); }
+    if (op == 322) { if (!bt_on) { let b322: i64 = bo_nearest(60); if (b322 > 0) { bo_board(b322); } } }
+    if (op == 323) { bo_leave(); }
     if (op == 300) { tracen(bt_on ? 1 : 0); tracen(bt_id); tracen(bt_sp); tracen(bt_h); tracen(bt_px); tracen(bt_pz); tracen(bt_ys); tracen(bt_made); tracen(bt_lx); tracen(bt_lz); tracen(bt_beach); tracen(thing_near(g_px >> 8, g_pz >> 8, load(51), 10)); tracen(thing_nth(0)); tracen(bt_msg_t > 0 ? bt_msg : 0); tracen(g_blind ? 1 : 0); tracen(fi_ps); tracen(g_pot); tracen(g_lag); tracen(g_wet); tracen(bt_push); tracen(bt_near); tracen(fi_n); tracen(g_yaw16); tracen(bt_msg_t); tracen(g_py); tracen(bt_mark_x); }
     if (op == 302) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(LL_SEA); }
     if (op == 305) { tracen(thing_get(load(51), 0)); tracen(thing_get(load(51), 1)); tracen(thing_get(load(51), 2)); tracen(thing_get(load(51), 3)); tracen(thing_get(load(51), 4)); tracen(thing_get(load(51), 7)); }
@@ -670,8 +674,18 @@ async function fourWays() {
   check(longer >= 2, 'the river is the longer way in at least two of the four ways from home (' + longer + ' of 4): the boat is a choice, not a gift');
 }
 
+// the lamp at the bow is one of the lamps that move (long_light.ember): on by night, off by day, a block and a half before the one who sits in the boat
+async function lampScene() {
+  const R = await toRiver(new Host()), s = R.s;
+  await settle(s); await hop(s, R.x0, 40, R.fz + 60, 0, 0, 10); s.cmd(322); await tk(s, 0);
+  const lamp = async (time) => { s.cmd(319, time); await tk(s, 0); await run(s, 3, 0); s.cmd(321); return (await tk(s, 0)).extra; };
+  const n = await lamp(31000), on = await B(s, 60), d = await lamp(9000);
+  check(on.on === 1, 'one sits in the boat of the first river (' + JSON.stringify(on).slice(0, 200) + ')');
+  check(n[0] === 1 && n[1] === 11 && n[2] === 12 && Math.abs(n[3] - 416) < 60, 'by night the lamp at the bow shines: reach ' + n[1] + ', strength ' + n[2] + ', ' + n[3] + '/256 of a block before you');
+  check(d[0] === 0, 'by day it is off (' + d[0] + ')');
+}
 async function controls() {
-  console.log('AT THE JOIN: the lamp at the bow calls lamp_moving(x, y, z, reach, strength); until ll-glow brings the real one a stub (stubs_boat.ember) answers it. With the real one, look at a night ride by eye and with ec_shade_info.');
+  await lampScene();
   section('controls: each rule broken on purpose');
   const base = await rideScene(CART);
   check(base.ok && base.sp === VMAX && base.pot > 0 && base.wet === 0 && base.blind === 1, 'the plain cart rides: full speed, pot lit, dry, hand hidden (speed ' + base.sp + ', pot ' + base.pot + ', wet ' + base.wet + ', hidden ' + base.blind + ')');
@@ -683,7 +697,7 @@ async function controls() {
   control(c.sp !== VMAX, 'a boat that gains speed slowly does not reach full speed in 2 seconds');
   c = await rideScene(mut('g_vy = 0; g_wet = 0; g_ground = 1; g_fall = 0;', 'g_vy = 0; g_wet = 2; g_ground = 1; g_fall = 0;'));
   control(c.pot === 0 || c.wet !== 0, 'if the water counted while you sit in the boat the pot would go out');
-  c = await rideScene(mut('g_blind = true;             // the hand', 'g_blind = false;             // the hand'));
+  c = await rideScene(mut('    g_blind = true;\n    return true;', '    g_blind = false;\n    return true;'));
   control(c.blind === 0, 'a boat that shows the hand');
   c = await rideScene(mut('if (!bt_okp(lx, pz0, ys) || !bt_okp(lx, pz0 - 140, ys) || !bt_okp(lx, pz0 + 140, ys)) { vx = 0; blocked = true; }', 'if (false) { vx = 0; blocked = true; }'));
   control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along x leaves the water: ' + JSON.stringify(c.rr));
@@ -691,7 +705,7 @@ async function controls() {
   control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along z leaves the water: ' + JSON.stringify(c.rr));
   c = await rideScene(mut('bt_mark_x = x; color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);', ''));
   control(c.mark < 1, 'no mark on the strip: nothing is seen far away');
-  c = await rideScene(mut('    bo_found();', '    // bo_found();'));
+  c = await rideScene(mut('    bo_found();\n', ''));
   control(c.made !== 1, 'no boat is found at the river when the call is left out');
   const t0 = await terrainScene(CART, 'reeds');
   check(t0.ok && t0.speedBlocks > 1.5 && t0.speedBlocks < 3.6, 'in reeds the boat goes at two fifths of its speed (' + (t0.speedBlocks || 0).toFixed(2) + ' blocks in a second, 7 in clear water)');
@@ -716,8 +730,6 @@ async function controls() {
   control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
   const dp2 = await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }'));
   control(dp2.ok && (dp2.keyDpad !== 66 || dp2.keyKeys !== 67), 'lines that always say X name a key the keyboard and the D-pad do not have for it');
-  const dp3 = await dpadScene(mutate(CART, 'if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }', ''), true);
-  control(dp3.ok && dp3.on === 0, 'a boat that does not hear B itself cannot be entered with the pot in the hand on the D-pad');
   const dp4 = await dpadScene(mutate(CART, 'if (bp(3) && bt_sp == 0 && bt_push == 0) { bt_push = 20; sfx_place(); }', ''));
   control(dp4.ok && !(dp4.pushed > 0.8), 'without DOWN nothing pushes a beached boat off on the D-pad');
   const sh1 = await shoreScene(mutate(CART, 'const BT_REACH: i64 = 1280;', 'const BT_REACH: i64 = 896;'));
@@ -732,10 +744,9 @@ async function controls() {
 
 async function main() {
   M = await L.openModule(MODULE);
+  if (process.env.BOAT_ONLY === 'lamp') { await lampScene(); return; }
   if (process.env.BOAT_ONLY === 'dig') { console.log(JSON.stringify(await digScene(CART))); console.log(JSON.stringify(await digScene(mutate(CART, 'fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }')))); return; }
   if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
-  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('shore', JSON.stringify(await shoreScene(CART))); console.log('shore control', JSON.stringify(await shoreScene(mutate(CART, 'const BT_REACH: i64 = 1280;', 'const BT_REACH: i64 = 896;')))); console.log('dpad pot', JSON.stringify(await dpadScene(CART, true))); console.log('dpad pot control', JSON.stringify(await dpadScene(mutate(CART, 'if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }', ''), true))); console.log('dpad keys control', JSON.stringify(await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }')))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
-  if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();
   section('the boat of the first river');

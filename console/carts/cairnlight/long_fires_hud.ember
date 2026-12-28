@@ -19,17 +19,22 @@ fn fi_rel(dx: i64, dz: i64) -> i64 {          // the bearing relative to where y
     let r: i64 = (fi_bearing(dx, dz) - (g_yaw16 >> 4)) & 4095;
     return r >= 2048 ? r - 4096 : r;
 }
-fn fi_dir(dx: i64, dz: i64) -> i64 {          // a word for the direction, 8 ways (north is -z)
+fn fi_way(dx: i64, dz: i64) -> i64 {          // the direction, 8 ways (north is -z): 1 north, 2 south, 3 west, 4 east, 5 north-west, 6 north-east, 7 south-west, 8 south-east
     let ax: i64 = abs(dx); let az: i64 = abs(dz);
-    if (az * 5 >= ax * 12) { return dz < 0 ? text("NORTH") : text("SOUTH"); }
-    if (ax * 5 >= az * 12) { return dx < 0 ? text("WEST") : text("EAST"); }
-    if (dz < 0) { return dx < 0 ? text("NORTH-WEST") : text("NORTH-EAST"); }
-    return dx < 0 ? text("SOUTH-WEST") : text("SOUTH-EAST");
+    if (az * 5 >= ax * 12) { return dz < 0 ? 1 : 2; }
+    if (ax * 5 >= az * 12) { return dx < 0 ? 3 : 4; }
+    return (dz < 0 ? 5 : 7) + (dx < 0 ? 0 : 1);
 }
+fn fi_way_word(w: i64) -> i64 {
+    if (w == 1) { return text("NORTH"); } if (w == 2) { return text("SOUTH"); } if (w == 3) { return text("WEST"); } if (w == 4) { return text("EAST"); }
+    if (w == 5) { return text("NORTH-WEST"); } if (w == 6) { return text("NORTH-EAST"); } return w == 7 ? text("SOUTH-WEST") : text("SOUTH-EAST");
+}
+fn fi_dir(dx: i64, dz: i64) -> i64 { return fi_way_word(fi_way(dx, dz)); }
 fn fi_dist(i: i64) -> i64 { return isqrt(fi_d2(i)); }
 fn fi_numword(n: i64) -> i64 { return n == 1 ? text("ONE") : (n == 2 ? text("TWO") : (n == 3 ? text("THREE") : (n == 4 ? text("FOUR") : num(n)))); }
 fn fi_at(i: i64) -> i64 {                      // "THE RIME: 298 BLOCKS NORTH" for table entry i
-    land_name(ft_k[i]); text(": "); num(fi_dist(i)); text(" BLOCKS ");
+    let d: i64 = fi_dist(i);
+    if (fi_away_t > 0) { text("YOU WALK AWAY. TURN ROUND: "); } else { land_name(ft_k[i]); text(": "); num(d); text(d == 1 ? " BLOCK " : " BLOCKS "); }
     return fi_dir(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8));
 }
 
@@ -228,7 +233,7 @@ fn fi_strip() {
 // ---- messages, banner, the pot's ring ----
 fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_NOFLAME) { return text("NO FLAME TO GIVE"); }
-    if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(" LEAVES LEFT"); }
+    if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
     if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
     if (m == FM_COLD) { return text("TOO COLD FOR A STEADY HAND"); }
@@ -241,11 +246,16 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_FLOOR) { return text("THE POT STANDS BELOW"); }
     if (m == FM_OUT) { return text("THE EMBER IS OUT"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
+    if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
+    if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
+    if (m == FM_KEG_COLD) { return text("THE KEG NEEDS A FLAME"); }
+    if (m == FM_KEG_MANY) { return text("TOO MANY KEGS ARE LIT"); }
+    if (m == FM_KEG_LIT) { return text("THE KEG HISSES"); }
     return text("");
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET A STONE"); }
-    if (m == FM_LEAVES) { return lf_busy() ? text("SET THE POT DOWN AND CUT THEM") : text("CUT THE LEAVES NEAR THE BOWL"); }
+    if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
     if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
     if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
@@ -258,6 +268,11 @@ fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
     if (m == FM_OUT) { return text("YOUR FIRE HAS MORE. FOLLOW THE MARK"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
+    if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
+    if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
+    if (m == FM_KEG_COLD) { return text("USE IT WITH THE POT IN YOUR HANDS"); }
+    if (m == FM_KEG_MANY) { return text("WAIT FOR THEM TO GO OFF"); }
+    if (m == FM_KEG_LIT) { return text("RUN. THREE SECONDS"); }
     return text("");
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {      // the width of a message line (drawn off the screen)
@@ -339,6 +354,17 @@ fn lf_hud() {
         if (fi_ban_g != 0) { text("A GREAT CAIRN CATCHES"); } else { text("THE FIRE CATCHES"); }
         color(C_TEXT); cursor(26, y + 14); land_name(fi_ban_k); text("  FIRE "); num(fi_n);
     }
+}
+
+// One who walks away from what the goal line names is told to turn round: when he is 30 blocks farther from it than he has been (for five seconds, then again after 30 more)
+global fi_away_t: i64 = 0; global fi_away_d: i64 = 0; global fi_away_k: i64 = 0;
+fn fi_away_calc(g: i64, t: i64) {              // (asked every ten ticks, with the goal)
+    if (fi_away_t > 0) { fi_away_t -= 1; }
+    let k: i64 = (t < 0 || g == G_CHOOSE || g == G_CARRY || g == G_NIGHT || g == G_BEGUN) ? 0 : (ft_mx[t] + (1 << 24)) * (1 << 26) + ft_mz[t] + (1 << 24);
+    let d: i64 = t < 0 ? 0 : fi_dist(t);
+    if (k == 0 || k != fi_away_k) { fi_away_k = k; fi_away_d = d; fi_away_t = 0; return; }
+    if (d < fi_away_d) { fi_away_d = d; }
+    else if (d > fi_away_d + 30) { fi_away_t = 30; fi_away_d = d; }
 }
 
 // ---- the goal line ----

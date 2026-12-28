@@ -83,10 +83,11 @@ fn bo_load() {
     """, BT_T_SPOT);
     let T: i64 = BT_T_DARK; let D: i64 = BT_T_LIGHT;
     vox_model(BT_MODEL, 0 - 1, 0 - 1, 0);
-    // hull: floor, two sides, stern, bow, stem; two benches; two oars; mast and lamp (T dark boards, D light boards)
+    // hull: floor, two sides, stern, bow, stem; two benches; two oars; the lamp low on the stem (T dark boards, D light boards). Whoever sits in it looks over the lamp: its top is a hand's
+    // breadth under the eye, so the crosshair and the way ahead stay free (on a mast it stood in the middle of the picture)
     bm(0, 0 - 8, 0, 0 - 16, 8, 2, 16, T, false);   bm(0, 0 - 10, 1, 0 - 16, 0 - 8, 8, 16, T, false);  bm(0, 8, 1, 0 - 16, 10, 8, 16, T, false);   bm(0, 0 - 8, 1, 0 - 18, 8, 9, 0 - 16, T, false);
     bm(0, 0 - 7, 1, 16, 7, 9, 20, T, false);   bm(0, 0 - 3, 3, 20, 3, 11, 24, T, false);  bm(0, 0 - 8, 5, 0 - 7, 8, 6, 0 - 2, D, false);    bm(0, 0 - 8, 5, 5, 8, 6, 9, D, false);
-    bm(0, 0 - 24, 7, 0 - 2, 0 - 10, 8, 0, D, false);   bm(0, 10, 7, 0 - 2, 24, 8, 0, D, false);    bm(0, 0 - 1, 11, 21, 1, 19, 23, D, false);  bm(0, 0 - 2, 17, 24, 2, 21, 28, T_FIRE, true);
+    bm(0, 0 - 24, 7, 0 - 2, 0 - 10, 8, 0, D, false);   bm(0, 10, 7, 0 - 2, 24, 8, 0, D, false);    bm(0, 0 - 1, 11, 21, 1, 13, 23, 2 + B_RUSH, true);  bm(0, 0 - 2, 13, 20, 2, 14, 24, T, false);
     vox_model(BT_SPOT_MODEL, 0 - 1, 0 - 1, 0);
     bm(BT_SPOT_MODEL, 0 - 14, 0, 0 - 26, 14, 1, 26, BT_T_SPOT, false);
 }
@@ -148,6 +149,7 @@ fn bo_board(id: i64) {
     body_size(BT_BODY, 307, 154, 8);
     body_set(BT_BODY, bt_px, (bt_ys + 1) * 256, bt_pz);      // one cell above the water: reeds in the boat's own cell do not stop it (the body sees every block that is not water as a wall)
     g_px = bt_px; g_pz = bt_pz; g_py = bt_ys * 256 + 20; g_vx = 0; g_vz = 0; g_vy = 0; g_wet = 0; g_ground = 1; g_lag = 0 - 110;
+    g_pitch16 = clamp(g_pitch16, 0 - 1400, 0 - 500);          // the look comes down to the bow and the water ahead
     player_place();
     bt_hint_t = 600;
 }
@@ -307,9 +309,11 @@ fn bo_aim() -> bool {
 }
 
 // ---- USE: get in, push off, build ----
+global bo_other: bool = false;
 fn bo_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }           // the use button (X; on the D-pad alone B places or uses): not L2, which places blocks
     if (bt_out_t == g_play_t) { return true; }      // on the D-pad alone B both leaves the boat and uses: the press that let you out must not get you in again
+    bo_other = ll_answers(id, x, y, z) || (fw_aim() >= 0 && !bt_on);          // a bowl, a crate, the pot, a keg or a Wick under the crosshair goes first
     if (bo_use2(id)) { bt_out_t = g_play_t; return true; }
     return false;
 }
@@ -318,7 +322,7 @@ fn bo_use2(id: i64) -> bool {
         bt_push = 20; bt_sp = 0; sfx_place();
         return true;
     }
-    if (id != 0 && usable(id)) { return false; }
+    if (bo_other) { return false; }
     let b: i64 = bo_reach();
     if (b > 0) { bo_board(b); sfx_place(); return true; }
     // a boat of its own: look at deep water with the boards and the resin in the satchel
@@ -340,7 +344,7 @@ fn bo_tick() {
         bo_sync();
         if (night_level() >= 3) {      // the lamp at the bow
             let a: i64 = (bt_h >> 4) & 4095;
-            lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 80, bt_pz + ((icos(a) * 26) >> 10), 8, 12);
+            lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }
         return;
     }
@@ -351,8 +355,7 @@ fn bo_tick() {
         if (b > 0) { bo_board(b); }
     }
     bt_near = bo_reach();
-    // on the D-pad alone B uses through the hand that places, and a full hand (the ember pot) places nothing: the boat hears that press itself, so the pot can go by water
-    if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }
+    if (g_play_t % 30 == 9 && ((g_hint_seen >> H_BOAT) & 1) == 0 && bo_nearest(18) > 0) { hint_show(H_BOAT); }
 }
 
 // ---- the picture ----
@@ -367,7 +370,7 @@ fn bo_draw() {
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, BT_DRAW_R, BT_KIND);
     let mut shown: i64 = 0;
     if (bt_on) {
-        bo_one(bt_px, bt_ys * 256, bt_pz, (bt_h >> 4) & 4095, bt_light(bt_px >> 8, bt_ys, bt_pz >> 8), 0, false);
+        bo_one(bt_px, bt_ys * 256, bt_pz, (bt_h >> 4) & 4095, max(bt_light(bt_px >> 8, bt_ys, bt_pz >> 8), night_level() >= 3 ? 66 : 0), 0, false);          // (by night its own lamp lights it)
         shown = 1;
     }
     let mut m: i64 = 0;
@@ -414,20 +417,23 @@ fn bo_hud() {
         }
     }
     if (g_msg_t > 0) { return; }
-    let mut y: i64 = 96;
+    let mut y: i64 = 88;
     if (bt_msg_t > 0 && bt_msg != BT_MSG_OUT) {
+        g_ll_said = g_play_t;
         cursor(0 - 400, 0); let w: i64 = bo_msg_text(bt_msg); let wt: i64 = w + 400;
         cursor((160 - wt) / 2, y); color(C_SAND); bo_msg_text(bt_msg);
         return;
     }
     if (bt_on) {
-        if (bt_hint_t > 0) { ctext(y, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
+        g_ll_said = g_play_t;          // (the list of keys waits: long_first.ember ll_keys_draw)
+        if (bt_hint_t > 0) { ctext(78, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
         return;
     }
+    if (fw_aim() >= 0) { return; }          // (a Wick under the crosshair has the prompt)
     let key: i64 = bo_keych();
-    if (bt_near > 0) { ctext(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
+    if (bt_near > 0) { g_ll_said = g_play_t; ctext(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
-    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { if (bt_prompt == 1) { ctext(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
+    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { ctext(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
 }
 
 // ---- the save: a section of its own ----

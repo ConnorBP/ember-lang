@@ -15,11 +15,28 @@ fn ll_far_deck(x: i64, z: i64) -> bool {          // a bridge's deck over the wa
     let ax: i64 = ll_t_ax[ll_o_i]; let az: i64 = ll_t_az[ll_o_i];
     return ll_deck_road(ax, az, 0, x, z) + ll_deck_road(ax, az, 1, x, z) + ll_deck_road(ax - 1, az, 0, x, z) + ll_deck_road(ax, az - 1, 1, x, z) > 0;
 }
+// the villages that are awake (their marches, told by the game's folk; none in the land alone): the only thing the far map shows that is not the land's rule. It is stored nowhere
+global ll_aw_n: i64 = 0; global ll_aw_x: i64[25]; global ll_aw_z: i64[25];
+fn ll_gable(vx: i64, k: i64) -> i64 { return ((vx + k * 5) & 1) == 0 ? 3 : 0 - 3; }          // which of a house's two gables has the high window when its village is awake (from the middle of the house, along x)
+// the light of such a window in the cell of 4 x 4 blocks round (x, z), 0 for none. Only the exact pass of the far map asks with a cell's own middle (x and z end in 2): its coarse pass gives one
+// answer to sixteen cells, and sixteen lights would be a blob. (The window may lie at the edge of a cell whose middle is beside the house: every lot is asked.)
+fn ll_far_lamp(i: i64, x: i64, z: i64) -> i64 {
+    if (ll_aw_n == 0 || (x & 3) != 2 || (z & 3) != 2) { return 0; }
+    let mut up: bool = false;
+    for (let mut j: i64 = 0; j < ll_aw_n && !up; j += 1) { up = ll_aw_x[j] == ll_t_ax[i] && ll_aw_z[j] == ll_t_az[i]; }
+    if (!up) { return 0; }
+    let vx: i64 = ll_t_vx[i]; let vz: i64 = ll_t_vz[i];
+    for (let mut k: i64 = 0; k < 10; k += 1) {
+        if (((vx + LL_LOTX[k] + ll_gable(vx, k)) >> 2) == (x >> 2) && ((vz + LL_LOTZ[k]) >> 2) == (z >> 2) && ll_lot(vx, vz, vx + LL_LOTX[k], vz + LL_LOTZ[k]) == k) { return 9 << 16; }
+    }
+    return 0;
+}
 fn ll_far_village(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {
     let k: i64 = ll_lot(ll_t_vx[i], ll_t_vz[i], x, z);
-    if (k < 0) { return far(h, B_ROAD); }
+    let lamp: i64 = ll_far_lamp(i, x, z);
+    if (k < 0) { return far(h, B_ROAD) + lamp; }
     let r: i64 = h + ll_house_h(ll_t_vx[i], ll_t_vz[i], k, z) + 1;
-    return far(r, ((x >> 2) + (z >> 2)) % 3 == 0 ? B_WIN_DARK : (b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF))));
+    return far(r, ((x >> 2) + (z >> 2)) % 3 == 0 ? B_WIN_DARK : (b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF)))) + lamp;
 }
 fn ll_far_sand(x: i64, z: i64, h: i64, i: i64) -> i64 {          // the Sands' tower is buried to the rim of its bowl: the slope of sand round it (ll_stand_sand)
     let d: i64 = max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i]));
