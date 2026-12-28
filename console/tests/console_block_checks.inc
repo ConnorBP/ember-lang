@@ -335,11 +335,15 @@ static void sec_blob() {
     int64_t u = 0;
     std::vector<uint8_t> data(1000), out(2000);
     for (size_t i = 0; i < data.size(); ++i) data[i] = uint8_t(i * 7);
+    // sixteen slots: the high ones take a save of their own, and the low ones are not touched by it
+    check(bl::save(data.data(), 1000, 15 + 16 * 1000, &u) == 1 && bl::save(data.data(), 1000, 5 + 16 * 1000, &u) == 1 && bl::pending(15) && bl::pending(5) && !bl::pending(0) && bl::info(0, 0) == 0 && bl::info(5, 0) == 1 && bl::info(15, 0) == 1,
+          "block: slots 5 and 15 take a save of their own");
+    bl::reset();
     check(bl::info(0, 0) == 0 && bl::load(out.data(), 2000, 0, &u) == 0, "block: an empty slot is state 0 and loads nothing");
     const int64_t n1 = bl::save(data.data(), 1000, 0 + 16 * 1000, &u);
     check(n1 == 1 && bl::info(0, 0) == 1 && bl::pending(0) && bl::length(0) == 1000 && bl::used(), "block: a save is writing and pending until the host takes it");
-    check(bl::save(data.data(), 1000, 5 + 16 * 10, &u) == 0 && bl::save(data.data(), 10, 0 + 16 * 20, &u) == 0 && bl::save(data.data(), 1000, 0 + 16 * 140000, &u) == 0,
-          "block: a bad slot or length is refused");
+    check(bl::save(data.data(), 10, 0 + 16 * 20, &u) == 0 && bl::save(data.data(), 1000, 0 + 16 * 140000, &u) == 0,
+          "block: a bad length is refused");
     bl::taken(0);
     check(!bl::pending(0) && bl::info(0, 0) == 1, "block: taken, the write is still writing");
     bl::done(0, 1, true);
