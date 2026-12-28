@@ -9258,13 +9258,6 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     }
     return s;
 }
-
-fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
-    let an: f32 = (w - 1) as f32 * 0.785398;
-    let a: f32 = x * sin(an) + z * cos(an);
-    let c: f32 = x * cos(an) - z * sin(an);
-    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
-}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -9319,9 +9312,7 @@ fn land(x: f32, y: f32) -> i64 {
         s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
     }
     if (slag) {
-
-        col = s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER));
-        b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
+        col = gl_slag(s); b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
 
@@ -12847,6 +12838,17 @@ fn fl_use_bucket() -> bool {
     let t: i64 = place_target(); if (is_none(t)) { return false; }
     vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); g_lab_t = 120; return true;
 }
+
+
+
+fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
+    let an: f32 = (w - 1) as f32 * 0.785398;
+    let a: f32 = x * sin(an) + z * cos(an);
+    let c: f32 = x * cos(an) - z * sin(an);
+    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
+}
+
+fn gl_slag(s: f32) -> i64 { return s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER)); }
 // --- end import: long_flow.ember ---
 
 fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); }

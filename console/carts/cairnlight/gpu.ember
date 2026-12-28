@@ -375,13 +375,6 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     }
     return s;
 }
-// running water and slag (long_flow.ember): long streaks that go the way it runs (w: 1 to 8, eighths of a turn from +z toward +x), 0 to 1
-fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
-    let an: f32 = (w - 1) as f32 * 0.785398;
-    let a: f32 = x * sin(an) + z * cos(an);
-    let c: f32 = x * cos(an) - z * sin(an);
-    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
-}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -436,9 +429,7 @@ fn land(x: f32, y: f32) -> i64 {
         s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
     }
     if (slag) {
-        // running slag: a dark crust that breaks into bright cracks, all of it going the way it runs; on a fall it goes down
-        col = s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER));
-        b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
+        col = gl_slag(s); b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
