@@ -261,10 +261,16 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     }
     prep.active = true;
     prep.turns = g_force_turns;
-    shader_set_fillers(fillers.empty() ? nullptr : &fillers);
+    struct FillersScope {   // the prepass reads `fillers` through a pointer: it must not outlive this call, whatever the prepass throws
+        explicit FillersScope(const std::map<std::string, std::pair<int, bool>>* f) { shader_set_fillers(f); }
+        ~FillersScope() { shader_set_fillers(nullptr); }
+    };
     LtMark lt;
-    const bool prepass_ok = shader_language_prepass(prog, src, errs);
-    shader_set_fillers(nullptr);
+    bool prepass_ok;
+    {
+        FillersScope scope(fillers.empty() ? nullptr : &fillers);
+        prepass_ok = shader_language_prepass(prog, src, errs);
+    }
     if (!prepass_ok) return true;
     lt.to(LtPhase::ShPrepass);
 

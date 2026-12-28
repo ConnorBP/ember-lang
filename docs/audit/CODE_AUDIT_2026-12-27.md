@@ -145,7 +145,7 @@ No source files were modified during this audit. All findings are verified direc
 
 ## MEDIUM Findings
 
-### M1. Dangling global pointer `g_fillers` on exception in `shader_prepare`
+### M1. Dangling global pointer `g_fillers` on exception in `shader_prepare` (repaired 2026-12-27: a scope object clears it on every way out, and it is now per thread; test shader_depth, with a grid filler cart that makes the shader pass throw)
 - **Where:** `console/core/console_shader.cpp:264-267` (global at `console/core/shader_prep.cpp:174`, read at `389-392`)
 - **Mechanism:** If `shader_language_prepass` throws (`std::bad_alloc` or `DepthLimitExceeded`), `shader_set_fillers(nullptr)` is skipped, leaving `g_fillers` pointing at the destroyed stack variable `fillers` (use-after-free on next load). Also unsynchronized if called concurrently.
 - **Fix:** Use an RAII scope guard (or pass `&fillers` directly as a parameter).
@@ -261,7 +261,7 @@ No source files were modified during this audit. All findings are verified direc
 - `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters.
 - `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`.
 - `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow.
-- `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`).
+- `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`). (repaired 2026-12-27: iterative; test shader_depth, 200,000 functions in a line on a 256 KB stack)
 - `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing.
 - `src/thin_interp.cpp:2309-2310`, `src/thin_emit.cpp:502`, `src/thin_emit_arm64.cpp:1378`: `max_call_depth - 1` overflows/wraps when `max_call_depth == INT32_MIN`.
 - `src/jit_memory.cpp:68-77`: `check_memory_for_code` wrap on `code_size > SIZE_MAX - 4095` and racy `unchecked.store(0)`.

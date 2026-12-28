@@ -4,6 +4,7 @@
 #pragma once
 #include "ast.hpp"
 #include "ast_cast.hpp"
+#include "safety.hpp"
 
 #include <functional>
 
@@ -63,6 +64,7 @@ template <class F> inline void visit_block(Block& b, const F& f) {
 }
 
 template <class F> inline void visit_expr(Expr& e, const F& f) {
+    safety::check_stack("shader pass");   // a long sum or deep brackets: the host's own stack, which may be 1 MB
     f(e);
     if (auto* x = ast_as<BinExpr*>(&e)) { if (x->lhs) visit_expr(*x->lhs, f); if (x->rhs) visit_expr(*x->rhs, f); return; }
     if (auto* x = ast_as<UnaryExpr*>(&e)) { if (x->operand) visit_expr(*x->operand, f); return; }
