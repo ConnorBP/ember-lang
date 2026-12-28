@@ -472,7 +472,7 @@ async function padsSection() {
   let w = await wade(CART);
   check(w[0] === 1 && w[1] === 1 && w[2] === 0, 'the feet in water one block deep for a second: the ember burns on (pot ' + w[0] + ', wet ' + w[1] + ')');
   check(w[3] === 0 && w[4] === 1, 'water up to the chest puts it out (pot ' + w[3] + ')');
-  w = await wade(mutate(CART, 'if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }', 'if (g_wet != 0) { return true; }'));
+  w = await wade(mutate(CART, 'if (g_wet >= 2 || is_water(vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8))) { return true; }', 'if (g_wet != 0) { return true; }'));
   control(w[0] === 0, 'wet feet put the ember out');
   // and only near a bank: in the middle of water one block deep and seven wide the ember goes out (a river is not waded with the pot: its bridge stays the way), in a pool three wide it burns on
   const pool = async (src, r) => {

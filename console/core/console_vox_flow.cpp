@@ -806,17 +806,34 @@ void look_notes(bool force) {
     Note note;
     std::vector<Bx> boxes;
     boxes.swap(g_boxes);
-    size_t bi = 0;
+    // (a big box is cut in two along its longest side until a piece is small: a tick looks at a few thousand cells of it, the rest waits)
+    std::vector<Bx> work;
+    for (size_t i = boxes.size(); i-- > 0;) work.push_back(boxes[i]);
     const int64_t tb = now_ns();
-    for (; bi < boxes.size(); ++bi) {
-        const Bx& b = boxes[bi];
-        const int64_t cost = kUnitCell * int64_t(b.x1 - b.x0 + 3) * (b.z1 - b.z0 + 3) * (b.y1 - b.y0 + 3);
-        if (!force && bi > 0 && tick_work() + cost > cap()) break;   // (one box at least a tick; the others when there is room)
+    bool first = true;
+    while (!work.empty()) {
+        Bx b = work.back();
+        work.pop_back();
+        int64_t vol = int64_t(b.x1 - b.x0 + 3) * (b.z1 - b.z0 + 3) * (b.y1 - b.y0 + 3);
+        if (!force && vol > 4096) {
+            const int dx = b.x1 - b.x0, dy = b.y1 - b.y0, dz = b.z1 - b.z0;
+            Bx a = b, c = b;
+            if (dx >= dy && dx >= dz && dx > 0) { a.x1 = b.x0 + dx / 2; c.x0 = a.x1 + 1; }
+            else if (dz >= dy && dz > 0) { a.z1 = b.z0 + dz / 2; c.z0 = a.z1 + 1; }
+            else if (dy > 0) { a.y1 = b.y0 + dy / 2; c.y0 = a.y1 + 1; }
+            else { goto whole; }
+            work.push_back(c);
+            work.push_back(a);
+            continue;
+        }
+    whole:
+        const int64_t cost = kUnitCell * vol;
+        if (!force && !first && tick_work() + cost > cap()) { g_boxes.push_back(b); while (!work.empty()) { g_boxes.push_back(work.back()); work.pop_back(); } break; }
+        first = false;
         look_box(b);
         g_extra += cost;
     }
     g_st.box_ns += now_ns() - tb;
-    g_boxes.insert(g_boxes.begin(), boxes.begin() + long(bi), boxes.end());   // (boxes that came meanwhile have merged into these, and none of them is lost)
     std::vector<uint32_t> n;
     n.swap(g_notes);
     std::sort(n.begin(), n.end());

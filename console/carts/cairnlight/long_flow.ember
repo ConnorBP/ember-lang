@@ -49,13 +49,13 @@ fn fl_burns(x: i64, y: i64, z: i64) {
     lk_neighbours(x, y, z);
 }
 global fl_hear_t: i64 = 0;
-// the ear: running water within ten blocks babbles (a brook; louder the more of it, and a drop higher up makes the fall), slag within ten blocks crackles, nearer and faster. One look at 130 cells in 12 ticks.
+// the ear: running water within ten blocks babbles (a brook; louder the more of it, and a drop higher up makes the fall), slag within ten blocks crackles, nearer and faster. One look at 98 cells in 24 ticks.
 fn fl_hear() {
     let px: i64 = g_px >> 8; let py: i64 = g_py >> 8; let pz: i64 = g_pz >> 8;
     let mut wet: i64 = 0; let mut fall: i64 = 0; let mut slag: i64 = 1000;
-    for (let mut dx: i64 = 0 - 9; dx <= 9; dx += 2) {
-        for (let mut dz: i64 = 0 - 9; dz <= 9; dz += 2) {
-            for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) {
+    for (let mut dx: i64 = 0 - 9; dx <= 9; dx += 3) {
+        for (let mut dz: i64 = 0 - 9; dz <= 9; dz += 3) {
+            for (let mut dy: i64 = 0 - 1; dy <= 0; dy += 1) {
                 let v: i64 = vox_get(px + dx, py + dy, pz + dz);
                 if (v == B_RUN) { wet += 1; if (vox_get(px + dx, py + dy - 1, pz + dz) == B_RUN && vox_get(px + dx, py + dy + 1, pz + dz) == B_RUN) { fall += 1; } }
                 else if (v == B_SRUN) { slag = min(slag, dx * dx + dz * dz); }
@@ -67,7 +67,7 @@ fn fl_hear() {
 }
 fn fl_tick() {
     if (FLOW_ON == 0) { return; }
-    fl_hear_t += 1; if (fl_hear_t >= 12) { fl_hear_t = 0; fl_hear(); }
+    fl_hear_t += 1; if (fl_hear_t >= 24) { fl_hear_t = 0; fl_hear(); }
     for (let mut n: i64 = 0; n < 12; n += 1) {      // where the two have come to, what they washed away, what slag set to: twelve a tick
         let c: i64 = flow_next();
         if (c == 0 - 1) { break; }
