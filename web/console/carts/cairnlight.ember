@@ -9356,7 +9356,8 @@ fn land(x: f32, y: f32) -> i64 {
     let dep: f32 = vox_depth(h);
     let mut hs: Hit = h;
     if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }
-    let skin: i64 = vox_skin(hs, 1.3);
+    let mut skin: i64 = vox_skin(hs, 1.3);
+    if (h.id >= B_TRACK && h.id <= TK_STOP && h.side == 0 && h.far > 5.0) { skin = gl_rail(h.id as i64, h.u, h.v, h.far, d, skin); }
     let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
 
@@ -11969,6 +11970,7 @@ fn keg_blast(x: i64, y: i64, z: i64) -> i64 {
     lk_scan(cx0, cy0, cz0);
     lk_lists(cx0, cy0, cz0);
     let changed: i64 = lk_balls(cx0, cy0, cz0);
+    if ((lk_mh & (511 << (B_TRACK - 64))) != 0) { tk_blown(cx0, cy0, cz0); }
     lk_hole = changed;
 
     for (let mut i: i64 = 0; i < lk_ln2; i += 1) {
@@ -12953,7 +12955,7 @@ global tk_have: bool = false;
 global tk_dy1: i64 = 0; global tk_dy2: i64 = 0;
 global tk_lay_t: i64 = 0;
 global tk_hx: i64[16]; global tk_hy: i64[16]; global tk_hz: i64[16]; global tk_hid: i64[16]; global tk_hn: i64 = 0;
-global tk_hc: i64[16]; global tk_hb: i64[16]; global tk_hd: i64[16];
+global tk_hc: i64[16]; global tk_hb: i64[16]; global tk_hd: i64[16]; global tk_hw: i64[16];
 global tk_span: i64 = 0; global tk_set: i64 = 0;
 global tk_laid: i64 = 0;
 global tk_qx: i64[96]; global tk_qy: i64[96]; global tk_qz: i64[96];
@@ -13065,6 +13067,10 @@ fn tk_cycle(x: i64, y: i64, z: i64) {
 }
 fn tk_put(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
 fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
+
+fn tk_blown(x: i64, y: i64, z: i64) {
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) { for (let mut dy: i64 = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
+}
 
 
 
@@ -13197,6 +13203,22 @@ fn tk_load() {
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; tk_span = 0; tf_t = 99; tg_n = 0; tg_why = 0; }
 
 
+
+
+
+
+fn gl_rail(id: i64, u: f32, v: f32, far: f32, d: vec3, skin: i64) -> i64 {
+    let c: f32 = abs(d.y);
+    let w: f32 = 110.0 * c / (far * max(abs(id == B_TRACK ? d.x : d.z), c));
+    if (w > 4.0 || (w > 2.6 && id > B_TRACK + 1)) { return skin; }
+    let a: f32 = (id == B_TRACK ? u : v) - 0.5;
+    return (skin & 32512) | 32768 | (w < 1.5 || id > B_TRACK + 1 || (w < 2.6 ? a > 0.0 : abs(a) > 0.22) ? 128 + C_MIST : 96 + C_TIMBER);
+}
+// --- end import: long_track.ember ---
+// --- begin import: long_lay.ember ---
+
+
+
 const TK_GAP: i64 = 0 - 1000;
 const TK_UNREADY: i64 = 0 - 2000;
 global tk_ghost: bool = false;
@@ -13208,20 +13230,21 @@ fn tk_soft(v: i64) -> bool {
     return v == B_TURF || v == B_LOAM || v == B_SLATE || v == B_SAND || v == B_LEAF || v == B_STONE || v == B_MUD || v == B_SNOW || v == B_ICE || v == B_WOOD
         || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_ASHROOT;
 }
-fn tk_ground(v: i64) -> bool { return v > 0 && v != B_WATER && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
+fn tk_ground(v: i64) -> bool { return v > 0 && !is_water(v) && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 
-fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
-    for (let mut y: i64 = y0 + 8; y >= y0 - 5; y -= 1) {
+fn tk_surface(x: i64, z: i64, y0: i64) -> i64 { return tk_scan(x, z, y0 + 8, y0 - 5); }
+fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
+    for (let mut y: i64 = hi; y >= lo; y -= 1) {
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
-        if (v == B_WATER) { return TK_GAP; }
+        if (is_water(v)) { return TK_GAP; }
         if (tk_ground(v)) { return y; }
     }
     return TK_GAP;
 }
 fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, cut3: i64, boards: i64) {
     if (tk_hn == 16) {
-        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; }
+        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; tk_hw[i] = tk_hw[i + 1]; }
         tk_hn = 15;
     }
     tk_hx[tk_hn] = x; tk_hy[tk_hn] = y; tk_hz[tk_hn] = z; tk_hid[tk_hn] = old; tk_hc[tk_hn] = max(cut1, 0) | (max(cut2, 0) << 8) | (max(cut3, 0) << 16); tk_hb[tk_hn] = boards; tk_hn += 1;
@@ -13229,16 +13252,20 @@ fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, cut3: i64
 
 
 const TK_MSG_QUIET: i64 = 99;
-global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0; global tp_c3: i64 = 0;
-fn tk_open(v: i64) -> bool { return v == 0 || v == B_WATER || v == B_REEDS; }
+global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_run: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0; global tp_c3: i64 = 0;
+fn tk_open(v: i64) -> bool { return v == 0 || is_water(v) || v == B_REEDS; }
 fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
-    tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_fill = false;
+    tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_run = false; tp_fill = false;
     for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
-    let yt: i64 = tk_surface(nx, nz, py);
+
+    let yt: i64 = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
     if (yt == TK_UNREADY) { return TK_MSG_QUIET; }
     let mut yn: i64 = py;
-    if (yt == TK_GAP) { tp_bridge = true; }
+    if (yt == TK_GAP) {
+        tp_bridge = true;
+        if (ok && is_water(vox_get(nx, py + 1, nz))) { yn = py + 1; tp_top = yn; }
+    }
     else {
         yn = ok ? clamp(yt, py - 1, py + 1) : py;
         tp_top = max(yt, yn);
@@ -13255,7 +13282,8 @@ fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     tp_c3 = yn == py ? 0 : (yn > py ? vox_get(ex, py + 3, ez) : vox_get(nx, yn + 3, nz));
     if (tp_c3 < 0) { return TK_MSG_QUIET; }
     if (!(tk_open(tp_c3) || tk_soft(tp_c3))) { return TK_MSG_BLOCKED; }
-    if (tp_bridge) { tp_bridge = tk_open(vox_get(nx, yn - 1, nz)); }
+
+    if (tp_bridge) { let u: i64 = vox_get(nx, yn - 1, nz); tp_run = u == B_RUN; tp_bridge = tk_open(u) && !tp_run; }
     return 0;
 }
 
@@ -13276,12 +13304,16 @@ fn tk_lay_one(d: i64) -> bool {
     if (why != 0) { if (why != TK_MSG_QUIET) { tk_say(why); } return false; }
     let nx: i64 = tp_x; let yn: i64 = tp_y; let nz: i64 = tp_z;
     if (tk_hn > 0 && (tk_hx[tk_hn - 1] != tk_ex || tk_hy[tk_hn - 1] != tk_ey || tk_hz[tk_hn - 1] != tk_ez)) { tk_hn = 0; }
-    let mut boards: i64 = 0;
+    let mut boards: i64 = 0; let mut still: i64 = 0;
+    for (let mut k: i64 = 1; k < 10 && (tp_bridge || tp_run); k += 1) { if (vox_get(nx, yn - k, nz) == B_WATER) { still = still | (1 << k); } }
     if (tp_bridge) {
         if (inv_count(B_BOARDS) < 1) { tk_say(TK_MSG_BOARDS); return false; }
         inv_take(B_BOARDS, 1); vox_set(nx, yn - 1, nz, B_BOARDS); boards = 1;
         tk_span += 1;
         if (tk_span % 6 == 3) { boards += tk_post(nx, yn - 2, nz); }
+    } else if (tp_run) {
+        tk_span += 1;
+        if (tk_span % 6 == 3) { boards = tk_post(nx, yn - 1, nz); }
     } else { tk_span = 0; }
     if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); boards = 0 - 1; }
     let c1: i64 = tk_cuts(tp_c1); let c2: i64 = tk_cuts(tp_c2);
@@ -13289,7 +13321,7 @@ fn tk_lay_one(d: i64) -> bool {
     if (c2 > 0) { vox_set(nx, yn + 2, nz, 0); }
     let c3: i64 = tk_cuts(tp_c3);
     if (c3 > 0) { if (yn > py) { vox_set(tk_ex, py + 3, tk_ez, 0); } else { vox_set(nx, yn + 3, nz, 0); } }
-    tk_remember(nx, yn, nz, tp_here, c1, c2, c3, boards); tk_hd[tk_hn - 1] = d + (yn > py ? 4 : 0);
+    tk_remember(nx, yn, nz, tp_here, c1, c2, c3, boards); tk_hd[tk_hn - 1] = d + (yn > py ? 4 : 0); tk_hw[tk_hn - 1] = still;
     for (let mut k: i64 = 3; k < 7; k += 1) { if (vox_get(nx, yn + k, nz) == B_REEDS) { vox_set(nx, yn + k, nz, 0); } }
     vox_set(nx, yn, nz, B_TRACK);
     inv_take(B_TRACK, 1);
@@ -13307,7 +13339,7 @@ fn tk_drop(x: i64, y: i64, z: i64) { tf_t = 0; tf_x = x; tf_y = y; tf_z = z; tf_
 fn tk_drop_tick() {
     if (tf_t >= 20) { return; }
     tf_t += 1;
-    if (tf_t == TK_FALL) { let n: i64 = TK_NOTE[tf_n & 7]; voice(1, 5); tone(n, n, 70); voice(4, 5); tone(150, 70, 35); }
+    if (tf_t == TK_FALL) { let n: i64 = TK_NOTE[tf_n & 7]; voice(1, 3); tone(n, n, 70); voice(4, 4); tone(150, 70, 35); }
 }
 fn tk_drop_draw() {
     if (tf_t >= 20) { return; }
@@ -13402,12 +13434,12 @@ fn tk_take_back() {
     if (abs((g_px >> 8) - x) > 8 || abs((g_pz >> 8) - z) > 8) { return; }
     if (!tk_is(vox_get(x, y, z))) { tk_hn -= 1; return; }
     if (!inv_room(B_TRACK) || thing_near(x, z, 0, CT_KIND) > 0) { return; }
-    vox_set(x, y, z, tk_hid[i]);
+    vox_set(x, y, z, tk_hid[i] == B_RUN ? 0 : tk_hid[i]);
     let c1: i64 = tk_hc[i] & 255; let c2: i64 = (tk_hc[i] >> 8) & 255; let c3: i64 = tk_hc[i] >> 16;
     if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }
     if (c2 > 0 && tk_clear(x, y + 2, z)) { vox_set(x, y + 2, z, c2); }
     if (c3 > 0) { let d: i64 = tk_hd[i] & 3; let up: bool = tk_hd[i] > 3; let cx: i64 = up ? x - TK_DX[d] : x; let cz: i64 = up ? z - TK_DZ[d] : z; let cy: i64 = up ? y + 2 : y + 3; if (tk_clear(cx, cy, cz)) { vox_set(cx, cy, cz, c3); } }
-    for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, tk_hid[i] == B_WATER || vox_get(x + 1, y - k, z) == B_WATER || vox_get(x, y - k, z + 1) == B_WATER ? B_WATER : 0); } }
+    for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, ((tk_hw[i] >> k) & 1) != 0 ? B_WATER : 0); } }
     if (tk_hb[i] < 0 && vox_get(x, y - 1, z) == B_LOAM) { vox_set(x, y - 1, z, 0); }
     inv_add(B_TRACK);
     tk_settle(x, y, z);
@@ -13417,7 +13449,7 @@ fn tk_take_back() {
     sfx_pickup();
 }
 
-fn tk_clear(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && !(abs(g_px - (x * 256 + 128)) < 210 && abs(g_pz - (z * 256 + 128)) < 210 && g_py < (y + 1) * 256 && g_py + BH > y * 256); }
+fn tk_clear(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return (v == 0 || v == B_RUN) && !(abs(g_px - (x * 256 + 128)) < 210 && abs(g_pz - (z * 256 + 128)) < 210 && g_py < (y + 1) * 256 && g_py + BH > y * 256); }
 fn tk_tick() {
     if (tk_msg_t > 0) { tk_msg_t -= 1; }
     if (tk_prompt_t > 0) { tk_prompt_t -= 1; }
@@ -13483,10 +13515,11 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
     if (ll_busy()) { return false; }
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }
-    if (!tk_is(id)) { return false; }
-    if (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) { return false; }
+    if (!tk_is(id) || g_inv_n[g_sel] > 0) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }
+// --- end import: long_lay.ember ---
+// --- begin import: long_station.ember ---
 
 
 
@@ -13512,7 +13545,7 @@ fn station_offer(x: i64, y: i64, z: i64, d: i64) -> bool {
         if (k > 0 && abs(i) > 3) { continue; }
         let cx: i64 = x + ax * i + az * k; let cz: i64 = z + az * i - ax * k; let v: i64 = vox_get(cx, y, cz);
         if (!ck_wild(v) && !tk_fixed(v)) { return false; }
-        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (!(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
+        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (is_water(o) || !(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
     } }
     tk_station(x, y, z, d);
     return true;
@@ -13544,8 +13577,10 @@ fn ct_bell(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!found) { return false; }
     return ck_start(sx, sy, sz);
 }
+
+fn ck_ring(k: i64) { voice(1, 6); tone(k == 0 ? 784 : 880, k == 0 ? 778 : 874, 650); voice(1, 3); tone(k == 0 ? 1175 : 1319, k == 0 ? 1168 : 1310, 380); }
 fn ck_start(sx: i64, sy: i64, sz: i64) -> bool {
-    sfx_goal();
+    ck_ring(0);
     let here: i64 = thing_near(sx, sz, 0, CT_KIND);
     for (let mut i: i64 = 0; i < here; i += 1) { if (thing_get(thing_nth(i), 2) == sy) { tk_say(TK_MSG_HERE); return true; } }
     ck_x = sx; ck_y = sy; ck_z = sz; ck_on = true;
@@ -13564,7 +13599,7 @@ fn ck_arrive(o: i64) {
     let c6: i64 = thing_get(o, 6); let c7: i64 = thing_get(o, 7);
     let t: i64 = ct_put(ck_x, ck_y, ck_z, 0);
     if (t <= 0) { tk_say(TK_MSG_NONE); return; }
-    thing_set(t, 6, c6); thing_set(t, 7, c7); thing_del(o); sfx_place(); sfx_goal();
+    thing_set(t, 6, c6); thing_set(t, 7, c7); thing_del(o); sfx_place(); ck_ring(1);
 }
 fn ck_tick() {
     ck_intro();
@@ -13638,7 +13673,7 @@ fn ck_intro() {
     }
     ck_intro_done = 2;
 }
-// --- end import: long_track.ember ---
+// --- end import: long_station.ember ---
 // --- begin import: long_cart.ember ---
 
 
@@ -13724,7 +13759,13 @@ fn cart_load(id: i64, weight: i64) -> bool {
 fn cart_engine(id: i64) -> i64 { return 0; }
 fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy: i64 = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
 
-fn ct_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y + 1, z); return v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER; }
+fn ct_thin(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_CURTAIN || is_water(v); }
+
+fn ct_free(x: i64, y: i64, z: i64) -> bool { return ct_thin(vox_get(x, y + 1, z)); }
+
+const CT_DEEP: i64 = 3;
+const CT_WADE: i64 = 1750;
+fn ct_water(x: i64, y: i64, z: i64) -> i64 { let v: i64 = vox_get(x, y + 1, z); return v == B_WATER ? 8 : (v == B_RUN ? vox_level(x, y + 1, z) & 15 : 0); }
 
 
 
@@ -13773,7 +13814,7 @@ fn ct_go(id: i64, x: i64, y: i64, z: i64, eo: i64, al: i64) -> bool {
     for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
     return true;
 }
-fn ct_wall(v: i64) -> bool { return !(v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER); }
+fn ct_wall(v: i64) -> bool { return !ct_thin(v); }
 
 fn ct_room(x0: i64, y0: i64, z0: i64, eo0: i64, n: i64) -> i64 {
     let mut x: i64 = x0; let mut y: i64 = y0; let mut z: i64 = z0; let mut eo: i64 = eo0;
@@ -13872,6 +13913,7 @@ fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
 fn ct_reach() -> i64 {
     if (ct_hand()) { return 0; }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
+    let picky: bool = tk_hand() || (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == I_BUCKET);
     let mut best: i64 = 0; let mut bd: i64 = 2 * 256 * 2 * 256 + 1;
     for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
         let id: i64 = thing_nth(i);
@@ -13879,7 +13921,7 @@ fn ct_reach() -> i64 {
         ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
         let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
-        if (tk_hand()) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
+        if (picky) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
         let dd: i64 = dx * dx + dz * dz;
         if (dd < bd) { bd = dd; best = id; }
     }
@@ -13917,9 +13959,10 @@ fn ct_reseat(id: i64) {
     for (let mut k: i64 = 0; k < 8; k += 1) {
         let v: i64 = vox_get(x, yy, z);
         if (v < 0) { break; }
-        if (v == 0 || v == B_WATER || v == B_REEDS || v == B_CURTAIN) { break; }
+        if (ct_thin(v)) { break; }
         yy += 1;
     }
+    for (let mut k: i64 = 0; k < 16 && yy > 1 && ct_thin(vox_get(x, yy, z)) && ct_thin(vox_get(x, yy - 1, z)); k += 1) { yy -= 1; }
     if (yy != y) { thing_set(id, 2, yy); }
     thing_set(id, 4, a | (1 << 21)); thing_set(id, 5, 0);
 }
@@ -13949,7 +13992,7 @@ fn ct_clacks(v: i64, mine: bool) {
     if (mine) { ct_jolt = 3; }
     ct_clack += 1;
     if (v < 700 || (ct_clack & 1) != 0) { return; }
-    voice(4, mine ? 3 + v / 2200 : 2); tone(110 + v / 50, 60 + v / 110, 26);
+    voice(4, mine ? 3 + v / 3800 : 2); tone(110 + v / 90, 60 + v / 160, 26);
     if (mine) { ct_click_t = max(2, 30000 / v); }
 }
 fn ct_step(id: i64) {
@@ -13959,26 +14002,29 @@ fn ct_step(id: i64) {
     if (pv < 0) { return; }
     let fl: i64 = a >> 20;
     let ridden: bool = (fl & 1) != 0; let mine: bool = ridden && ct_on && id == ct_id;
-    if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !(pv == 0 || pv == B_WATER || pv == B_REEDS || pv == B_CURTAIN)) { ct_reseat(id); } return; }
+    if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !ct_thin(pv)) { ct_reseat(id); } return; }
     if (!tk_is(pv) || !ct_free(x, y, z)) { ct_reseat(id); return; }
     let mut al: i64 = a & 65535; let mut eo: i64 = (a >> 16) & 3; let mut ei: i64 = (a >> 18) & 3;
     let mut back: bool = (fl & 8) != 0;
     let mass: i64 = ct_mass(c);
-    let mut held: bool = (fl & 4) != 0;
+    let mut held: bool = (fl & 4) != 0; let mut soaked: bool = false;
     if (held && ridden) { held = false; }
     if (held) { v = 0; }
     else {
 
-        let slope: i64 = ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
+        let deep: bool = ct_water(x, y, z) >= CT_DEEP;
+        let slope: i64 = deep ? 0 : ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
         v += cart_engine(id);
         let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
-        if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }
+        if (deep && (v > CT_WADE || !(mine && (back ? ct_brake : ct_pole)))) { v = max(0, v - 60 - v / 20); }
+        if (!deep && (fl & 16) != 0) { v = max(v, 1200); }
+        soaked = deep && (v > 0 || (fl & 16) != 0);
         if (mine) {
 
             let want: bool = ct_pole || (ct_brake && back);
-            let up: i64 = (60 * 8) / (mass + 4); let top: i64 = back ? CT_POLE / 2 : CT_POLE;
+            let up: i64 = (60 * 8) / (mass + 4); let top: i64 = deep ? CT_WADE : (back ? CT_POLE / 2 : CT_POLE);
             if (ct_pole && back || ct_brake && !back) {
                 v -= 160;
                 if (v <= 0 && (ct_pole || ct_still > 12)) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; back = !back; v = 0; ct_still = 0; }
@@ -14005,6 +14051,7 @@ fn ct_step(id: i64) {
         let nx: i64 = cx + TK_DX[eo]; let ny: i64 = cy + dy; let nz: i64 = cz + TK_DZ[eo];
         let ni: i64 = (eo + 2) & 3;
         let no: i64 = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni);
+        if (v > 1500 && ct_water(nx, ny, nz) >= CT_DEEP && ct_water(cx, cy, cz) < CT_DEEP) { voice(4, mine ? 6 : 3); tone(420, 110, 190); }
         cx = nx; cy = ny; cz = nz; ei = ni; eo = no; al -= CT_LEN;
         ct_clacks(v, mine);
     }
@@ -14014,10 +14061,168 @@ fn ct_step(id: i64) {
     if (vox_get(cx, cy, cz) == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0) { al = CT_LEN / 2; v = 0; held = true; }
     if (vox_get(cx, cy, cz) != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
-    let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0));
+    let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));
     if (na != a) { thing_set(id, 4, na); }
     if (v != thing_get(id, 5)) { thing_set(id, 5, v); }
 }
+
+
+fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
+    if (ct_out_t == g_play_t) { return true; }
+    if (ct_on) { return false; }
+    if (bo_other_answers(id, x, y, z)) { return false; }
+    let b: i64 = ct_reach();
+    if (b > 0) { ct_board(b); sfx_place(); return true; }
+
+    if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
+        let n: i64 = thing_near(x, z, 0, CT_KIND);
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let o: i64 = thing_nth(i);
+            let c: i64 = thing_get(o, 6);
+            if (thing_get(o, 2) == y && ct_nwag(c) < 3) { thing_set(o, 6, c + 1); inv_take(B_CART, 1); sfx_make(); save_soon(); return true; }
+        }
+        if (n == 0) {
+            let t: i64 = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
+            if (t > 0) { inv_take(B_CART, 1); sfx_make(); save_soon(); return true; }
+        }
+        return false;
+    }
+    return false;
+}
+fn bo_other_answers(id: i64, x: i64, y: i64, z: i64) -> bool { return ll_answers(id, x, y, z) || fw_aim() >= 0; }
+
+
+
+const CT_STRIKE: i64 = 24;
+global ct_hit_id: i64 = 0; global ct_hit_n: i64 = 0; global ct_hit_t: i64 = 0; global ct_hit_was: bool = false; global ct_hit_done: bool = false;
+
+fn ct_aim() -> i64 {
+    let n: i64 = min(thing_near(g_px >> 8, g_pz >> 8, 9, CT_KIND), 6);
+    if (n <= 0) { return 0; }
+    let mut ids: i64[6]; for (let mut i: i64 = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
+    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4; let ey: i64 = eye_y();
+    let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
+    let mut best: i64 = 0; let mut bd: i64 = 3 * 256 + 128;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = ids[i]; let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0; let lost: bool = ((a >> 21) & 1) != 0;
+        let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
+        for (let mut w: i64 = 0; w <= (lost ? 0 : ct_nwag(thing_get(id, 6))); w += 1) {
+            if (lost) { ct_ox = x * 256 + 128; ct_oy = y * 256; ct_oz = z * 256 + 128; }
+            else {
+                if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
+                ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
+            }
+            let dx: i64 = ct_ox - g_px; let dy: i64 = ct_oy + 120 - ey; let dz: i64 = ct_oz - g_pz;
+            let along: i64 = (dx * fx + dy * fy + dz * fz) >> 14;
+            if (along > 0 && along < bd && dx * dx + dy * dy + dz * dz - along * along < 150 * 150) { best = id; bd = along; }
+        }
+    }
+    if (best > 0 && vox_pick(max(8, bd - 150)) != 0 - 1) { return 0; }
+    return best;
+}
+
+fn ct_take(id: i64) -> bool {
+    let c: i64 = thing_get(id, 6); let n: i64 = ct_nwag(c); let w: i64 = clamp(c >> 2, 0, 24);
+    if (w > 4 * n) { ct_full_t = 120; return false; }
+    if (!inv_room(B_CART)) { say(M_FULL); return false; }
+    if (n > 0) { thing_set(id, 6, (n - 1) | (w << 2)); } else { thing_del(id); }
+    inv_add(B_CART); sfx_pickup(); ct_seen = ct_seen | 8; save_soon();
+    return true;
+}
+global ct_full_t: i64 = 0;
+
+fn ct_strike(held: bool) -> bool {
+    if (ct_hit_t > 0) { ct_hit_t -= 1; } else { ct_hit_n = 0; }
+    if (!held) { ct_hit_was = false; ct_hit_done = false; return false; }
+    let press: bool = !ct_hit_was; ct_hit_was = true;
+    let id: i64 = ct_aim();
+    if (id <= 0) { return ct_hit_done; }
+    if (id != ct_hit_id) { ct_hit_id = id; ct_hit_n = 0; }
+    ct_hit_n += press ? 8 : 1; ct_hit_t = 60; if (g_swing_t <= 0) { g_swing_t = 20; }
+    if (press || (ct_hit_n & 7) == 1) { voice(0, 5); tone(190 + ct_hit_n * 6, 140, 30); }
+    if (ct_hit_n >= CT_STRIKE) { ct_hit_n = 0; ct_hit_done = true; ct_take(id); }
+    return true;
+}
+
+
+fn ct_push(id: i64) {
+    let a: i64 = thing_get(id, 4);
+    if (((a >> 20) & 1) != 0) { return; }
+    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+    let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
+    if (abs(ct_oy - g_py) > 700 || dx * dx + dz * dz > 400 * 400) { return; }
+    let eo: i64 = (a >> 16) & 3;
+    let v: i64 = thing_get(id, 5);
+
+    if (v > CT_BLOW && dx * dx + dz * dz < 230 * 230 && ct_blow_t == 0) { ct_blow_t = 60; blow_player(1, ct_ox, ct_oz, 420); sfx_hurt(); }
+
+    let along: i64 = g_vx * TK_DX[eo] + g_vz * TK_DZ[eo];
+    let toward: i64 = dx * TK_DX[eo] + dz * TK_DZ[eo];
+    if (abs(along) < 12 || (along > 0) != (toward > 0)) { return; }
+    let push: i64 = min((abs(along) * 256 * 8) / (ct_mass(thing_get(id, 6)) + 4), CT_POLE);
+    if (along > 0) { if (v < push) { thing_set(id, 5, push); } }
+    else {
+        if (v < 600) { thing_set(id, 4, ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(id, 5, push); }
+    }
+}
+fn ct_tick() {
+    if (ct_blow_t > 0) { ct_blow_t -= 1; }
+    if (g_mode != M_PLAY) { return; }
+    ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
+    let m: i64 = min(ct_n, CT_AWAKE);
+    for (let mut i: i64 = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
+    for (let mut i: i64 = 0; i < m; i += 1) {
+        let id: i64 = ct_ids[i];
+        if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }
+        if (ct_on && id == ct_id) { continue; }
+        if (thing_get(id, 0) != CT_KIND) { continue; }
+
+        if (((thing_get(id, 4) >> 20) & 1) != 0 && ct_ride_load == 0) { thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20))); }
+        ct_push(id);
+        ct_step(id);
+    }
+    if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b: i64 = ct_nearest(4); if (b > 0) { ct_board(b); } }
+    ct_near = ct_on ? 0 : ct_reach();
+    if (ct_pt_t > 0) { ct_pt_t -= 1; }
+
+    ct_dark = night_level() >= 3 || (ct_on && ct_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
+    if (ct_dark && m > 0) {
+        let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
+        if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
+            ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+            let h: i64 = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
+            let far: i64 = ct_on ? 420 : 260;
+            lamp_moving(ct_ox + ((isin(h) * far) >> 14), ct_oy + 200, ct_oz + ((icos(h) * far) >> 14), ct_on ? 14 : 9, ct_on ? 14 : 10);
+        }
+    }
+}
+
+fn ct_wake(id: i64, kind: i64, slept: i64) {
+    if (kind != CT_KIND) { return; }
+
+    if (((thing_get(id, 4) >> 20) & 1) == 0 || ct_ride_load == 0) { thing_set(id, 5, 0); }
+}
+
+
+fn ct_save(a: u8[], at: i64) -> i64 {
+    put32(a, at, CT_TAG); put32(a, at + 1, 2);
+    put32(a, at + 2, (ct_on ? 1 : 0) | (ck_intro_done != 0 ? 2 : 0)); put32(a, at + 3, ct_seen);
+    return at + 4;
+}
+fn ct_load_save(a: u8[], at: i64, end: i64) {
+    ct_on = false; ct_ride_load = 0; ct_seen = 0;
+    let mut p: i64 = at;
+    while (p + 2 <= end) {
+        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
+        if (len < 0 || p + 2 + len > end) { return; }
+        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 15; }
+        p += 2 + len;
+    }
+}
+// --- end import: long_cart.ember ---
+// --- begin import: long_ride.ember ---
+
 
 
 
@@ -14043,7 +14248,7 @@ fn ct_throw(x: i64, y: i64, z: i64, inn: i64, want: i64) -> bool {
     if (!tk_point(v)) { return false; }
     let m: i64 = tk_mask(x, y, z, v);
     for (let mut st: i64 = 0; st < 2; st += 1) {
-        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 7); tone(150, 260, 40); voice(4, 5); tone(500, 160, 50); } return true; }
+        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 6); tone(150, 260, 40); voice(4, 4); tone(360, 130, 50); } return true; }
     }
     return false;
 }
@@ -14079,7 +14284,7 @@ fn ct_sit() {
     g_lag = CT_EYE - EYE + max(ct_tilt, 0) / 200 + clamp((ct_ey >> 4) - ct_oy, 0 - 44, 44) - (ct_jolt > 0 ? (ct_jolt * thing_get(ct_id, 5)) >> 11 : 0);
 }
 fn ct_board(id: i64) {
-    ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_still = 0; ct_calm = 90; ct_jolt = 0; ct_pt = 0;
+    ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_still = 0; ct_calm = 90; ct_jolt = 0; ct_pt = 0; ct_hit_n = 0; if (ct_help == 8) { ct_help_t = 0; }
     let a: i64 = thing_get(id, 4) | (1 << 20);
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
     ct_world(x, y, z, (a >> 18) & 3, (a >> 16) & 3, a & 65535);
@@ -14119,7 +14324,7 @@ fn ct_leave() {
         for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
             let cy: i64 = y + 1 + dy;
             let below: i64 = vox_get(cx, cy - 1, cz);
-            if (below > 0 && below != B_WATER && below != B_REEDS && !tk_is(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy + 1, cz))) { g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = cy * 256; done = true; }
+            if (below > 0 && !is_water(below) && !is_slag(below) && below != B_REEDS && !tk_is(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy + 1, cz))) { g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = cy * 256; done = true; }
         }
     }
     if (!done) { ct_world(x, y, z, (a >> 18) & 3, eo, a & 65535); g_px = ct_ox; g_pz = ct_oz; g_py = ct_oy; }
@@ -14185,7 +14390,11 @@ fn ct_ride() -> bool {
     g_pitch16 = clamp(g_pitch16 + (ct_tilt - tilt0) / 2, 0 - 15900, 15900);
     ct_sit();
     let h: i64 = ct_oh;
-    g_vx = (v * isin(h)) >> 22; g_vz = (v * icos(h)) >> 22; g_vy = 0; g_ground = 1; g_wet = 0; g_fall = 0;
+    g_vx = (v * isin(h)) >> 22; g_vz = (v * icos(h)) >> 22; g_vy = 0; g_ground = 1; g_fall = 0;
+    g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
+
+    let ew: i64 = vox_get(g_px >> 8, eye_y() >> 8, g_pz >> 8);
+    g_wet = ew == B_WATER || (ew == B_RUN && (eye_y() & 255) < (vox_level(g_px >> 8, eye_y() >> 8, g_pz >> 8) & 15) * 32) ? 2 : (ct_water(x, y, z) > 4 ? 1 : 0);
     g_blind = true;
 
     if (v > CT_FAST) { g_sprint = 2; } else if (v < CT_FAST - 700) { g_sprint = 0; }
@@ -14195,98 +14404,15 @@ fn ct_ride() -> bool {
 const CT_FAST: i64 = 5461;
 
 fn ct_noise(v: i64) {
-    if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 2600); tone(150 + v / 45, 80 + v / 100, 20); } }
-    if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 3600); tone(52 + v / 160, 50 + v / 170, 150); }
-    if (v > CT_FAST && g_play_t % 13 == 0) { voice(4, 1 + (v - CT_FAST) / 900); tone(1500, 900 + v / 16, 220); }
-    if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(1, 2 + v / 3000); tone(1250 + v / 16 + (g_play_t % 3) * 40, 1190 + v / 18, 85); }
+    if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 3800); tone(140 + v / 70, 80 + v / 160, 20); } }
+    if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 5000); tone(52 + v / 160, 50 + v / 170, 150); }
+    if (v > CT_FAST && g_play_t % 13 == 0) { let gust: i64 = isin(g_play_t * 23) >> 8; voice(4, v > CT_FAST + 1100 ? 2 : 1); tone(250 + gust, 250 + (isin((g_play_t + 13) * 23) >> 8), 300); }
+    if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(2, 1 + v / 3800); tone(700 + v / 24 + (g_play_t % 3) * 24, 660 + v / 26, 95); }
 }
 
 
-fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
-    if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
-    if (ct_out_t == g_play_t) { return true; }
-    if (ct_on) { return false; }
-    if (bo_other_answers(id, x, y, z)) { return false; }
-    let b: i64 = ct_reach();
-    if (b > 0) { ct_board(b); sfx_place(); return true; }
 
-    if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
-        let n: i64 = thing_near(x, z, 0, CT_KIND);
-        for (let mut i: i64 = 0; i < n; i += 1) {
-            let o: i64 = thing_nth(i);
-            let c: i64 = thing_get(o, 6);
-            if (thing_get(o, 2) == y && ct_nwag(c) < 3) { thing_set(o, 6, c + 1); inv_take(B_CART, 1); sfx_make(); return true; }
-        }
-        if (n == 0) {
-            let t: i64 = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
-            if (t > 0) { inv_take(B_CART, 1); sfx_make(); return true; }
-        }
-        return false;
-    }
-    return false;
-}
-fn bo_other_answers(id: i64, x: i64, y: i64, z: i64) -> bool { return ll_answers(id, x, y, z) || fw_aim() >= 0; }
-
-
-fn ct_push(id: i64) {
-    let a: i64 = thing_get(id, 4);
-    if (((a >> 20) & 1) != 0) { return; }
-    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
-    let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
-    if (abs(ct_oy - g_py) > 700 || dx * dx + dz * dz > 400 * 400) { return; }
-    let eo: i64 = (a >> 16) & 3;
-    let v: i64 = thing_get(id, 5);
-
-    if (v > CT_BLOW && dx * dx + dz * dz < 230 * 230 && ct_blow_t == 0) { ct_blow_t = 60; blow_player(1, ct_ox, ct_oz, 420); sfx_hurt(); }
-
-    let along: i64 = g_vx * TK_DX[eo] + g_vz * TK_DZ[eo];
-    let toward: i64 = dx * TK_DX[eo] + dz * TK_DZ[eo];
-    if (abs(along) < 12 || (along > 0) != (toward > 0)) { return; }
-    let push: i64 = min((abs(along) * 256 * 8) / (ct_mass(thing_get(id, 6)) + 4), CT_POLE);
-    if (along > 0) { if (v < push) { thing_set(id, 5, push); } }
-    else {
-        if (v < 600) { thing_set(id, 4, ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(id, 5, push); }
-    }
-}
-fn ct_tick() {
-    if (ct_blow_t > 0) { ct_blow_t -= 1; }
-    if (g_mode != M_PLAY) { return; }
-    ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
-    let m: i64 = min(ct_n, CT_AWAKE);
-    for (let mut i: i64 = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
-    for (let mut i: i64 = 0; i < m; i += 1) {
-        let id: i64 = ct_ids[i];
-        if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }
-        if (ct_on && id == ct_id) { continue; }
-        if (thing_get(id, 0) != CT_KIND) { continue; }
-
-        if (((thing_get(id, 4) >> 20) & 1) != 0 && ct_ride_load == 0) { thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20))); }
-        ct_push(id);
-        ct_step(id);
-    }
-    if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b: i64 = ct_nearest(4); if (b > 0) { ct_board(b); } }
-    ct_near = ct_on ? 0 : ct_reach();
-    if (ct_pt_t > 0) { ct_pt_t -= 1; }
-
-    ct_dark = night_level() >= 3 || (ct_on && bt_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
-    if (ct_dark && m > 0) {
-        let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
-        if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
-            ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
-            let h: i64 = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
-            let far: i64 = ct_on ? 420 : 260;
-            lamp_moving(ct_ox + ((isin(h) * far) >> 14), ct_oy + 200, ct_oz + ((icos(h) * far) >> 14), ct_on ? 14 : 9, ct_on ? 14 : 10);
-        }
-    }
-}
-
-fn ct_wake(id: i64, kind: i64, slept: i64) {
-    if (kind != CT_KIND) { return; }
-
-    if (((thing_get(id, 4) >> 20) & 1) == 0 || ct_ride_load == 0) { thing_set(id, 5, 0); }
-}
-
-
+fn ct_light(x: i64, y: i64, z: i64) -> i64 { let mut k: i64 = 0; while (k < 4 && is_water(vox_get(x, y + k, z))) { k += 1; } return max(bt_light(x, y + k, z) - k * 8, 0); }
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
 
 fn ct_train(id: i64, mine: bool) {
@@ -14294,7 +14420,7 @@ fn ct_train(id: i64, mine: bool) {
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
     let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
     let night: bool = ct_dark;
-    let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
+    let light: i64 = max(ct_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
     let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
@@ -14307,7 +14433,8 @@ fn ct_train(id: i64, mine: bool) {
         vox_at(ct_ox, ct_oy, ct_oz); ct_drawn += vox_body(FW_MODEL, turn, light);
         if (ahead) { return; }
     } else {
-        ct_one(ct_ox, ct_oy, ct_oz, turn, light);
+        let hit: i64 = id == ct_hit_id && ct_hit_n > 0 && ct_hit_t > 54 ? (ct_hit_n & 2) * 8 - 8 : 0;
+        ct_one(ct_ox + hit, ct_oy, ct_oz + hit, turn, light);
         let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
         if (night || dx * dx + dz * dz < 100) { ct_lamp(night && id == ct_ids[0]); ct_drawn += vox_body(FW_MODEL, turn, light); }
     }
@@ -14369,27 +14496,15 @@ fn ct_hud() {
         else { bo_line(CT_LOW, C_SAND, kb() ? "LOOK BACK AND W: RETURN   X: OUT" : "LOOK BACK AND UP: RETURN   B: OUT"); }
         return;
     }
+    if (ct_full_t > 0) { ct_full_t -= 1; }
     if (g_msg_t > 0 || fw_aim() >= 0) { return; }
     let key: i64 = bo_keych();
+    if (ct_near > 0 && (ct_seen & 1) != 0 && g_set_hints != 0 && !ll_busy() && ct_aim() > 0) { ct_teach(8); }
+    if (ct_full_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, "ITS LOAD MUST COME OUT FIRST"); }
+    else if (ct_help == 8 && ct_help_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "HOLD F: TAKE IT ALONG" : (g_stk != 0 ? "HOLD R2: TAKE IT ALONG" : "HOLD A: TAKE IT ALONG")); }
     if (ct_near > 0) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
 }
-
-fn ct_save(a: u8[], at: i64) -> i64 {
-    put32(a, at, CT_TAG); put32(a, at + 1, 2);
-    put32(a, at + 2, (ct_on ? 1 : 0) | (ck_intro_done != 0 ? 2 : 0)); put32(a, at + 3, ct_seen);
-    return at + 4;
-}
-fn ct_load_save(a: u8[], at: i64, end: i64) {
-    ct_on = false; ct_ride_load = 0; ct_seen = 0;
-    let mut p: i64 = at;
-    while (p + 2 <= end) {
-        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 7; }
-        p += 2 + len;
-    }
-}
-// --- end import: long_cart.ember ---
+// --- end import: long_ride.ember ---
 
 fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); }
 fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); }
@@ -16165,7 +16280,7 @@ fn world_tick(control: bool) {
         }
         let busy: bool = g_world == 3 && ll_busy();
         if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }
-        let striking: bool = !busy && swing_tick(mine_held);
+        let striking: bool = !busy && (swing_tick(mine_held) || (g_world == 3 && ct_strike(mine_held)));
         if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
         if (!busy) { place_tick(place_held && !striking, place_press); }
         if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
