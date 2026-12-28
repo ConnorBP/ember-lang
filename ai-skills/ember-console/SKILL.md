@@ -19,7 +19,7 @@ Reference for creating games ("carts") for **Ember Pocket (`EP-16`)** and **Embe
 | Cost guides | Handheld ANS13 JIT: ~`5.4 ns/unit`; web WASM: ~`1.3 ns/unit`; web interpreter: ~`22 ns/unit` |
 | Sprites | `64` slots (`0..63`), max `32×32` px |
 | Audio queue | `32` SFX records + `12` music records per tick (`kMusicEvents = 12`, max 9/tick with pad triad) |
-| Saves | `64` `i32` slots (`save`/`load`) + `4` big blob slots up to `128 KiB` each (`blob_*`) + endless world regions (`2 MiB` / region, `64 MiB` total) |
+| Saves | `64` `i32` slots (`save`/`load`) + `16` big blob slots up to `128 KiB` each (`blob_*`) + endless world regions (`2 MiB` / region, `64 MiB` total) |
 | Max source / globals | `1,048,576` bytes (`1 MiB`) each |
 | Runtime version | `1.3.0` (`runtime_version()` returns `10300`) |
 | Shells | `pocket` (`EP-16`: D-pad, A/B, Start/Select) or `plus` (`EP-16+`: adds dual analog sticks, X/Y, L/R shoulders) |
