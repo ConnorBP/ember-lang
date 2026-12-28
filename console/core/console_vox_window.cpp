@@ -106,7 +106,7 @@ bool collect_edits(int s, Edits* v) {
         const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
         const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
         uint16_t code = uint16_t(is_air(c) ? 0 : c);
-        if (code && flow_run_id(c)) {   // running liquid: its state goes with it (console_vox_region.hpp, format 3)
+        if (code && flow_run_id(c) && !g_flow_knob[5]) {   // running liquid: its state goes with it (console_vox_region.hpp, format 3)
             const std::vector<uint8_t>& fb = W.flowed[s];
             code = uint16_t(code | S.xl[cell_at_phys(px0 + lx, y, pz0 + lz)] << 7 | (!fb.empty() && (fb[size_t(local >> 3)] >> (local & 7) & 1) ? 1 << 15 : 0));
         }

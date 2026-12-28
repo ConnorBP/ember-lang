@@ -42,5 +42,7 @@ int flow_was();
 void flow_draw_all();                   // the map's rows again (heights_reset)
 struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0; };
 FlowStat& flow_stat();
+extern int g_flow_knob[6];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the rule on purpose: 1 what ran round a change is not looked at again, 2 nor what runs down to it,
+                                        // 3 nor the borders of a piece that comes in, 4 a cell of land that is not here counts as a wall, 5 the state of a running cell is not stored
 
 }  // namespace ember::console::vox

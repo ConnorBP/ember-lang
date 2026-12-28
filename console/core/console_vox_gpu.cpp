@@ -201,7 +201,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[4]) {
 
 void heights_reset() {
     sun_reset();
-    for (int i = 0; i < kMapW * kFlowRow0; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     flow_draw_all();
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;

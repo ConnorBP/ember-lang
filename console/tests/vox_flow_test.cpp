@@ -164,6 +164,43 @@ void bounded(int runs, int reach, int fill, int chan) {
     std::printf("bounded, reach %d, hollows of %d, channel %d: %d worlds, %d settled states equal the plain model\n", reach, fill, chan, runs, settled);
 }
 
+// the present state against the plain model, in a bounded world
+int unlike(int sx, int sy, int sz, int reach, int fill, int chan) {
+    Model m{sx, sy, sz, 64 / (reach + 1), chan, fill, {}, {}, {}};
+    m.t.assign(size_t(sx * sy * sz), 0);
+    const uint8_t* c = vox::state().cells;
+    for (size_t i = 0; i < m.t.size(); ++i) m.t[i] = (c[i] & 0x80) || c[i] == RUN ? 0 : c[i] == WATER ? 2 : 1;
+    ok(m.settle(), "the plain model settles");
+    int bad = 0;
+    for (size_t i = 0; i < m.t.size(); ++i) if (m.t[i] == 0) bad += (c[i] == RUN ? vox::state().xl[i] : 0) != (m.v[i] | m.f[i] << 7);
+    return bad;
+}
+// changes that matter far from where they are made
+void far_off() {
+    int64_t u = 0;
+    auto begin = [&](int fill) {
+        vox::reset();
+        vox::new_world(48, 16, 24, &u);
+        blocks();
+        for (int x = 0; x < 48; ++x) for (int z = 0; z < 24; ++z) for (int y = 0; y < 6; ++y) put(x, y, z, ROCK);
+        while (!vox::relight(&u)) {}
+        vox::flow_define(WATER, RUN, how(7, 4, fill, 1), 0);
+    };
+    begin(0);
+    put(20, 6, 12, WATER); settle(5000);
+    ok(unlike(48, 16, 24, 7, 0, 1) == 0, "a bucket on level ground");
+    put(24, 5, 12, 0); settle(5000);          // a hole four steps away: from now on all of it goes there
+    ok(unlike(48, 16, 24, 7, 0, 1) == 0, "a hole four steps from a source turns the water: " + std::to_string(unlike(48, 16, 24, 7, 0, 1)) + " cells differ");
+    begin(100);
+    for (int x = 4; x < 44; ++x) for (int z = 10; z < 14; ++z) put(x, 5, z, 0);          // a trench of 160 cells: too large to fill
+    put(4, 6, 10, WATER); settle(8000);
+    ok(unlike(48, 16, 24, 7, 100, 1) == 0, "water runs into a long trench");
+    for (int z = 10; z < 14; ++z) put(28, 5, z, ROCK);                                       // a dam where no water has come: 96 cells are left, they fill
+    settle(8000);
+    ok(unlike(48, 16, 24, 7, 100, 1) == 0, "a dam far from the water makes a hollow that fills: " + std::to_string(unlike(48, 16, 24, 7, 100, 1)) + " cells differ");
+    ok((vox::flow_level(20, 5, 12) & 31) == 8, "it is full");
+}
+
 // ---- an endless world ----
 constexpr int B = 44;   // the box compared with the plain model: -B .. B - 1 each way
 int land_height(int64_t x, int64_t z) { return 9 + int(((x >> 3) * 7 + (z >> 3) * 5) & 1); }
@@ -241,7 +278,7 @@ void endless(int runs) {
         open_world();
         std::set<std::tuple<int, int, int>> mine;   // the cells the player changed
         for (int k = 0; k < 14; ++k) {
-            const int e = rnd(12), x = rnd(3) ? 3 + rnd(14) : rnd(34) - 17, z = rnd(34) - 17, y = 6 + rnd(5);
+            const int e = rnd(13), x = rnd(3) ? 3 + rnd(14) : rnd(34) - 17, z = rnd(34) - 17, y = 6 + rnd(5);
             auto w = [&](int a, int b, int c, int id) { const int now = ecell(a, b, c); if (id == 0 ? now == RUN || (now & 0x80) : now == id) return; put(a, b, c, id); mine.insert({a, b, c}); };
             if (e < 5) { const int nx = 1 + rnd(4), nz = 1 + rnd(4), y1 = 6 + rnd(4); for (int a = x; a < x + nx; ++a) for (int c = z; c < z + nz; ++c) if (ecell(a, y1, c) != WATER) w(a, y1, c, 0); }
             else if (e < 7) w(x, y, z, ROCK);
@@ -251,6 +288,13 @@ void endless(int runs) {
                 for (int q = rnd(40); q > 0; --q) tick();
                 vox::set_cam(3000 * 256, 12 * 256, 0); ready(60);
                 vox::set_cam((rnd(200) - 100) * 256, 12 * 256, 0); for (int q = rnd(200); q > 0; --q) tick();
+                vox::set_cam(0, 12 * 256, 0); ready(100);
+            } else if (e == 12) {   // water runs to the edge of the made land and waits there: the window ends at x -16 or at 15 while one stands to the side
+                const int side = rnd(2) ? 1 : -1;
+                vox::set_cam((side > 0 ? 120 : -120) * 256, 12 * 256, 0); ready(110);
+                const int bx = side > 0 ? -14 + rnd(3) : 1 + rnd(4);
+                if (ecell(bx, 11, z) & 0x80) w(bx, 11, z, WATER);
+                for (int q = 150; q > 0; --q) tick();
                 vox::set_cam(0, 12 * 256, 0); ready(100);
             } else {              // the console is switched off in the middle of it: what the store holds comes back
                 for (int q = rnd(40); q > 0; --q) tick();
@@ -284,6 +328,43 @@ void endless(int runs) {
         vox::reg_attach(false);
     }
     std::printf("endless: %d worlds, %d settled states equal the plain model (%d of them reached the edge of the box and were not compared)\n", runs, settled, edges);
+}
+int count(int id, int x0, int x1, int z0, int z1);
+// the edge of the made land: water waits there and goes on when the land has come; a hollow that is cut by the edge is not taken for a closed one
+void edge_of_land() {
+    vox::reset();
+    int64_t u = 0; bool bad = false;
+    vox::endless_new(1, &u);
+    blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 200, 1), 0);
+    vox::set_cam(120 * 256, 12 * 256, 0);       // the window begins at x -16
+    ready(118);
+    ok(ecell(-17, 5, 20) == -1 && ecell(-16, 5, 20) == ROCK, "the land ends at x -16: " + std::to_string(ecell(-17, 5, 20)) + " " + std::to_string(ecell(-16, 5, 20)));
+    vox::box(vox::wide_place(-16, 7, 20), vox::wide_place(-8, 7, 22), 0, -1, &u, &bad);    // a trench up to the edge, open over it
+    vox::box(vox::wide_place(-16, 8, 20), vox::wide_place(-8, 12, 22), 0, -1, &u, &bad);
+    put(-9, 9, 21, WATER);
+    esettle(4000);
+    ok(estate(-12, 7, 21) >> 7 == 0 && (estate(-12, 7, 21) & 127) > 0, "a hollow that is cut by the edge of the land is not full");
+    ok((estate(-16, 7, 21) & 127) > 0, "the water has come to the edge");
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+    esettle(8000);
+    compare("the land behind the edge has come");
+    ok(estate(-12, 7, 21) >> 7 == 1, "and now it is full");
+    // the same without a hollow: a film that waited at the edge
+    vox::reset();
+    vox::endless_new(1, &u);
+    blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 0, 1), 0);
+    vox::set_cam(120 * 256, 12 * 256, 0);
+    ready(118);
+    vox::box(vox::wide_place(-16, 12, 6), vox::wide_place(-8, 12, 18), ROCK, -1, &u, &bad);
+    put(-12, 13, 12, WATER);
+    esettle(4000);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+    esettle(8000);
+    ok(count(RUN, -30, -17, 0, 30) > 0, "a film goes on over the edge when the land has come");
 }
 int count(int id, int x0, int x1, int z0, int z1) { int n = 0; for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = 0; y < 24; ++y) n += ecell(x, y, z) == id; return n; }
 void ponds() {
@@ -366,12 +447,21 @@ void bench() {
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench(); return 0; }
     if (argc > 1 && std::strcmp(argv[1], "--ponds") == 0) { ponds(); return g_fails; }
+    if (argc > 2 && std::strcmp(argv[1], "--knob") == 0) {   // --knob N V [seed]: one thing broken on purpose; the comparison must notice (N 0: the small list, it must not)
+        vox::g_flow_knob[std::atoi(argv[2])] = argc > 3 ? std::atoi(argv[3]) : 1;
+        if (argc > 4) g_seed = uint32_t(std::atoi(argv[4]));
+        far_off(); edge_of_land(); bounded(6, 7, 512, 1); endless(8);
+        std::printf("knob %s: %d checks, %d failed\n", argv[2], g_checks, g_fails);
+        return 0;
+    }
     const int n = argc > 1 && argv[1][0] != '-' ? std::atoi(argv[1]) : 40;
     if (argc > 2) g_seed = uint32_t(std::atoi(argv[2]));
     bounded(n, 7, 512, 1);
     bounded(n, 7, 40, 1);
     bounded(n, 7, 0, 0);
     bounded(n / 2, 3, 0, 2);
+    far_off();
+    edge_of_land();
     ponds();
     endless(n);
     std::printf("vox_flow_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
