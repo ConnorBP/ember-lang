@@ -219,6 +219,9 @@ void interpret_thin_void(const ThinFunction& thf,
 // on ectx->last_trap/last_error. Sets *trapped = true and returns the trap
 // reason ordinal if one fired; otherwise returns the i64 result. No setjmp
 // checkpoint is involved — the C++ exception is the recovery mechanism.
+// For the tests: the bytes of this thread's interpreter arena that are in use (0 when no interpretation is running).
+size_t interp_arena_in_use_for_test();
+
 int64_t interpret_thin_i64_safe(const ThinFunction& thf,
                                 const InterpDispatch& dispatch,
                                 const CodeGenCtx& ctx,

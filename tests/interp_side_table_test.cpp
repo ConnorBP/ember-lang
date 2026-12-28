@@ -14,11 +14,24 @@
 
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <new>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace ember;
+
+// The control for the arena test below: a big array allocation can be made to fail (a host that is out of memory).
+static bool g_fail_big_new = false;
+void* operator new[](size_t n) {
+    if (g_fail_big_new && n >= (size_t(8) << 20)) throw std::bad_alloc();
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 int g_fail = 0;
@@ -68,13 +81,15 @@ int main() {
     tr = false;
     ok(run(*f2, &tr) == 123 && !tr, "the swapped function runs on its own table (100 + 23)");
 
-    // the control: the old table kept over the swap must not work (it was made for VReg numbers up to 3)
+    // an old table kept over a swap (made for VReg numbers up to 3) does not belong to the function: it is seen (the fingerprint holds the
+    // terminator and last instruction) and the tables are built again, so the run is right. (Before the fingerprint saw them, this run gave a
+    // wrong value or a trap.)
     ThinFunction g = make_fn(40, 100, 23);
     g.interp_side.p = stale;
     tr = false;
     const int64_t r = run(g, &tr);
-    ok(tr || r != 123, "control: a table kept over a swap gives a wrong run or a trap (it did: " + std::string(tr ? "trap" : "wrong value") + ")");
-    std::printf("control: stale table -> %s\n", tr ? "trap" : "wrong value");
+    ok(!tr && r == 123, "a table kept over a swap is not taken for the function's own (the run is right)");
+    ok(g.interp_side.p != stale, "and the function has a table of its own again");
 
     // a copy does not take the table along
     ThinFunction c = *f2;
@@ -97,6 +112,49 @@ int main() {
         ThinFunction h = make_fn(300000, 20, 22);
         tr = false;
         ok(run(h, &tr) == 42 && !tr, "a function with register numbers near 300000 runs");
+    }
+    // an edit in place that keeps the number of blocks and instructions: the tables follow it (the result register moved to a number
+    // beyond the old table)
+    {
+        ThinFunction h = make_fn(1, 5, 7);
+        tr = false;
+        ok(run(h, &tr) == 12 && !tr, "an edited function: the first run");
+        h.blocks[0].instrs[2].dst = 60;
+        h.blocks[0].term.ret = 60;
+        tr = false;
+        ok(run(h, &tr) == 12 && !tr, "a function edited in place (same counts, its result moved to register 60) runs on new tables, not the old ones");
+        h.invalidate_interp_side();
+        ok(h.interp_side.p == nullptr, "invalidate_interp_side drops the tables");
+        tr = false;
+        ok(run(h, &tr) == 12 && !tr && h.interp_side.p != nullptr, "and the function runs and builds them again");
+    }
+    // the tables of the same new functions built by four threads at once (for the sanitizers: a race is seen there)
+    {
+        std::vector<ThinFunction> fns;
+        for (int i = 0; i < 200; ++i) fns.push_back(make_fn(1 + i % 7, i, 1));
+        std::vector<int> bad(4, 0);
+        std::vector<std::thread> th;
+        for (int t = 0; t < 4; ++t) th.emplace_back([&, t] {
+            for (int i = 0; i < 200; ++i) { bool trp = false; if (run(fns[i], &trp) != i + 1 || trp) ++bad[t]; }
+        });
+        for (auto& x : th) x.join();
+        ok(bad[0] + bad[1] + bad[2] + bad[3] == 0, "four threads running the same new functions get right results");
+    }
+    // a failed allocation for the tables gives the arena back: the first array of the call is taken, the second cannot be
+    {
+        ThinFunction h = make_fn(1u << 20, 1, 2);   // tables of a million registers: far over what a chunk holds
+        h.frame.frame_size = 4096;
+        tr = false;
+        run(h, &tr);   // (a first run: the thread's first chunk exists afterwards)
+        ok(!tr && interp_arena_in_use_for_test() == 0, "the arena is empty after a run");
+        ThinFunction g = make_fn((1u << 20) + 1, 1, 2);
+        g.frame.frame_size = 4096;
+        g_fail_big_new = true;
+        tr = false;
+        run(g, &tr);
+        g_fail_big_new = false;
+        ok(tr, "a table that cannot be allocated ends the run in a trap");
+        ok(interp_arena_in_use_for_test() == 0, "and the frame taken before it is given back (in use: " + std::to_string(interp_arena_in_use_for_test()) + " bytes)");
     }
     std::printf("interp_side_table: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

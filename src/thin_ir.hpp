@@ -93,6 +93,7 @@
 #include "x64_emitter.hpp"  // AbsFixup::Kind (reloc base kind carried in meta)
 #include "thin_vec.hpp"     // PtrVec, RareString (the members that are nearly always empty)
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -547,12 +548,20 @@ struct ThinFunction {
     struct InterpSide;
     struct InterpSideBox {
         std::shared_ptr<InterpSide> p;
+        // What the interpreter reads without a lock once the tables stand (published after `p` is set). A table that is replaced
+        // (the function was edited in place) is kept in `retired` until the function goes, so a reader on another thread never
+        // holds a dead one.
+        std::atomic<InterpSide*> hot{nullptr};
+        std::vector<std::shared_ptr<InterpSide>> retired;
         InterpSideBox() = default;
         InterpSideBox(const InterpSideBox&) {}
-        InterpSideBox& operator=(const InterpSideBox&) { p.reset(); return *this; }
-        InterpSideBox(InterpSideBox&&) = default;
-        InterpSideBox& operator=(InterpSideBox&&) = default;
+        InterpSideBox& operator=(const InterpSideBox&) { p.reset(); hot.store(nullptr); retired.clear(); return *this; }
+        InterpSideBox(InterpSideBox&& o) noexcept : p(std::move(o.p)), hot(o.hot.load()), retired(std::move(o.retired)) {}
+        InterpSideBox& operator=(InterpSideBox&& o) noexcept { p = std::move(o.p); hot.store(o.hot.load()); retired = std::move(o.retired); return *this; }
     };
+    // A pass that edits an interpreted function in place (the same number of blocks and instructions) calls this: the interpreter
+    // then builds its tables again. (A change of the counts, of a block's last instruction or of its terminator is seen without it.)
+    void invalidate_interp_side() const { interp_side.hot.store(nullptr); if (interp_side.p) interp_side.retired.push_back(std::move(interp_side.p)); interp_side.p.reset(); }
     mutable InterpSideBox interp_side;
 };
 

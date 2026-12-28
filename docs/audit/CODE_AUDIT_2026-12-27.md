@@ -150,12 +150,12 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** If `shader_language_prepass` throws (`std::bad_alloc` or `DepthLimitExceeded`), `shader_set_fillers(nullptr)` is skipped, leaving `g_fillers` pointing at the destroyed stack variable `fillers` (use-after-free on next load). Also unsynchronized if called concurrently.
 - **Fix:** Use an RAII scope guard (or pass `&fillers` directly as a parameter).
 
-### M2. Unsynchronized `mutable` cache & collision-prone fingerprint in `interp_side_of`
+### M2. Unsynchronized `mutable` cache & collision-prone fingerprint in `interp_side_of` (repaired 2026-12-27: building the tables is under a lock and readers take an atomic pointer, replaced tables are kept until the function goes; the fingerprint also holds each block's last instruction and terminator, and `invalidate_interp_side()` is for a pass that edits in place; test interp_side_table)
 - **Where:** `src/thin_interp.cpp:359-394`
 - **Mechanism:** `f.interp_side.p` is a non-atomic `std::shared_ptr` mutated through `const ThinFunction&` (data race if ever shared concurrently), and the cache key checks only `blocks.size() + gc_ptr_frame_offs.size() + sum(instrs.size())` and `frame_size`. Any in-place edit preserving counts silently reuses stale `entry_has_budget_check`, `gc_map`, `nv`, or `entry_cost`.
 - **Fix:** Use atomic `shared_ptr` load/store (or `std::once_flag`/mutex) and either enforce immutability or bump a mutation generation counter.
 
-### M3. `InterpCtx` constructor leaks `t_interp_arena` on `std::bad_alloc`
+### M3. `InterpCtx` constructor leaks `t_interp_arena` on `std::bad_alloc` (repaired 2026-12-27: the constructor gives the arena back when an allocation throws; test interp_side_table, with an allocation that fails)
 - **Where:** `src/thin_interp.cpp:455-469` (reclaim at `174`, top-level catch at `2624`)
 - **Mechanism:** Lines 458-461 allocate from `t_interp_arena` inside the constructor body *after* recording `arena_mark`. If `alloc_zero` throws `std::bad_alloc`, `~InterpCtx()` never runs, permanently leaking that frame/chunk and disabling extra-chunk reclamation on that thread.
 - **Fix:** Use an RAII `ArenaScope` member declared before the allocations, or wrap lines 456-464 in `try { ... } catch (...) { t_interp_arena.rewind(arena_mark); throw; }`.
@@ -259,7 +259,7 @@ No source files were modified during this audit. All findings are verified direc
 
 ### Compiler, ThinIR, Interpreter & JIT (`src/`, `console/core/`)
 - `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters.
-- `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`.
+- `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`. (repaired 2026-12-27: a huge request throws bad_alloc, the chunk start is aligned by its pad, a frame over the limit traps; no separate test for the wrap)
 - `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow.
 - `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`). (repaired 2026-12-27: iterative; test shader_depth, 200,000 functions in a line on a 256 KB stack)
 - `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing.
