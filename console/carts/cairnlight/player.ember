@@ -62,6 +62,7 @@ fn approach(v: i64, target: i64, step: i64) -> i64 {
 
 // the whole input for one tick of play: look, walk, jump
 fn player_tick() {
+    if (g_world == 3 && ll_ride()) { return; }
     read_layout();
     let lx: i64 = dead(sk(0, 0));
     let ly: i64 = dead(sk(0, 1));

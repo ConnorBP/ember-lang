@@ -16,6 +16,7 @@
 #include "console_vox_region.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_gpu.hpp"
+#include "console_vox_body.hpp"
 #include "console_body.hpp"
 #include "console_blob.hpp"
 #include "console_shader.hpp"
@@ -182,7 +183,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "vox_model", "vox_body"};
     return names.count(name) != 0;
 }
 
@@ -1696,6 +1697,14 @@ int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
     const vox::SpriteSink sink{nullptr, &vox_sprite_put, &vox_sprite_put_z};
     return vox::draw_sprite(s, w, h, flags, sink, &wk.extra);
 }
+// vox_model(m, lo, hi, tex): a box of model m, corners in sixteenths + 128 (x | y << 8 | z << 16), tex: side | top << 8 | 1 << 16 for a box that glows (both corners negative: forget the model).
+// vox_body(m, turn, light): the model drawn at vox_at, turn: yaw | pitch << 16 | roll << 32 (4,096 to a turn), light 0..100; returns the pixels drawn.
+void n_vox_model(int64_t m, int64_t lo, int64_t hi, int64_t tex) { Work wk; vox::body_model(int(clampi(m, -1, 99)), lo, hi, tex); }
+int64_t n_vox_body(int64_t m, int64_t turn, int64_t light) {
+    Work wk;
+    const vox::SpriteSink sink{nullptr, &vox_sprite_put, &vox_sprite_put_z};
+    return vox::body_draw(int(clampi(m, -1, 99)), vox::state().at_x, vox::state().at_y, vox::state().at_z, int(turn & 4095), int((turn >> 16) & 4095), int((turn >> 32) & 4095), int(clampi(light, 0, 100)), sink, &wk.extra);
+}
 void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
     Work wk;
     const bool big = (flags & 1) != 0;
@@ -2050,6 +2059,8 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_sget>(m, "sget", I, {I, I, I});                       // 148 (after the others: a native's number is its place in this list)
     reg<&n_vox_world_count>(m, "vox_world_count", I, {});        // 149 (the worlds the cart has stored: -1 until the host has answered)
     reg<&n_vox_world_nth>(m, "vox_world_nth", I, {I});           // 150
+    reg<&n_vox_model>(m, "vox_model", V, {I, I, I, I});          // 151
+    reg<&n_vox_body>(m, "vox_body", I, {I, I, I});               // 152
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it
