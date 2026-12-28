@@ -11,7 +11,7 @@ import "long_cart.ember";
 fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); tk_load(); ct_load(); }                       // once, after load_looks(): pictures, blocks, models
 fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); tk_new(); ct_new(); }                            // a fresh world (no save was read)
 fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); tk_tick(); ct_tick(); ck_tick(); }                       // each tick of play, after the creatures, before the camera
-fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ct_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ct_draw(); tk_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
 fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); }                            // last
 fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy(); }                            // both hands are full: no digging, no placing, no blow
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered

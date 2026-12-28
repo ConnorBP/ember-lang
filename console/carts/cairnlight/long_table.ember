@@ -57,6 +57,8 @@ fn lt_name(id: i64) -> i64 {
     if (id == B_BELL) { return text("BELL"); }
     if (id == B_SHINE) { return text("SHINE MOSS"); }
     if (id == B_LDOOR) { return text("LIGHT DOOR"); }
+    if (id == TK_STOP) { return text("STOP"); }
+    if (id == TK_P0 || id == TK_P1) { return text("POINT"); }
     if (lt_is_track(id)) { return text("TRACK"); }
     if (id == B_CART) { return text("CART"); }
     return text("");
