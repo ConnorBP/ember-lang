@@ -1,0 +1,45 @@
+# The long random test of the running liquids (console/tests/vox_flow_test.cpp): the engine against a plain model of the rule, in many worlds and
+# states. The fixed run of a few seeds is the ctest vox_flow; this runs fresh seeds every night and by hand. A seed that fails is printed; the state
+# it found is repaired in the rule (console/core/console_vox_flow.cpp), never in the test.
+name: flow-nightly
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "first seed (empty: derived from the run number)"
+        required: false
+        default: ""
+      count:
+        description: "number of seeds (each is 40 worlds of every kind)"
+        required: false
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  flow-long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
+      - name: Build the test
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_flow
+          cmake --build build_flow -j "$(nproc)" --target vox_flow_test
+      - name: Run many seeds
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+          COUNT_IN: ${{ github.event.inputs.count }}
+        run: |
+          SEED=${SEED_IN:-$(( 1000 + ${GITHUB_RUN_NUMBER} * 100 ))}
+          COUNT=${COUNT_IN:-30}
+          echo "first seed $SEED, $COUNT seeds"
+          ./build_flow/vox_flow_test --seeds "$COUNT" "$SEED" 40

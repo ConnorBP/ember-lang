@@ -17,7 +17,7 @@
 
 namespace ember::console::vox {
 
-int g_flow_knob[6];
+int g_flow_knob[7];
 extern uint8_t g_map[];
 extern uint32_t g_map_stamp[];
 
@@ -53,7 +53,10 @@ uint8_t g_has[256];                          // the piece (16 x 16 columns) may 
 uint8_t g_scan[256];                         // its cells have to be looked through (the list was full)
 int g_scan_at[256];                          // the column the look through has come to
 std::unordered_map<uint32_t, uint8_t> g_h;   // the height shown of cells whose hollow rises or sinks
-std::vector<uint32_t> g_cols;                // columns whose rows of the map have to be made again
+std::vector<uint32_t> g_cols;                // columns whose rows of the map have to be made again (each once: g_colset; a tick makes as many as its budget allows, the others wait)
+uint8_t g_colset[65536];
+inline void col_add(uint32_t c) { if (!g_colset[c]) { g_colset[c] = 1; g_cols.push_back(c); } }
+void cols_clear() { for (const uint32_t c : g_cols) g_colset[c] = 0; g_cols.clear(); }
 struct Bx { int x0, y0, z0, x1, y1, z1; };
 std::vector<Bx> g_boxes;                     // what the cart wrote since the last flow_tick: boxes, single cells
 std::vector<uint32_t> g_notes;
@@ -62,7 +65,16 @@ std::vector<Ev> g_ev;
 size_t g_ev_at = 0;
 int g_was = 0;
 FlowStat g_st;
-int64_t g_tick_b0 = 0;                       // g_st.basin at the beginning of this tick: one budget for the ways and the hollows
+// THE BUDGET OF A TICK. All the running's work in one tick is counted in the units of a cart's tick (one is 5.4 ns on the handheld), from the counters and not from a clock, so that it is the
+// same on every machine and what is left over waits for the next tick in the same way. The prices are what the handheld measured (a look 5 us with its ways, a cell of a basin 3 us, a lamp's
+// light 0.55 ms, a cell of a box 15 ns). Whatever is queued, a tick stops starting work when cap() are used (what has been started finishes: the worst tick is the budget plus one basin).
+// The rule is a function of blocks and sources alone, so only the time a flood takes can change, never what it comes to. What a tick used is returned to the runtime, which takes the part over
+// kFlowFreeUnits from the cart's next tick: a cart that makes the running dear pays for it.
+inline int64_t cap() { return g_flow_knob[6] ? int64_t(1) << 60 : kFlowTickUnits; }   // (knob 6: no budget)
+constexpr int64_t kUnitLook = 1500, kUnitWay = 400, kUnitBasin = 600, kUnitWrite = 1500, kUnitLamp = 100000, kUnitNote = 250, kUnitCell = 8, kUnitCol = 1000, kUnitScanCol = 200;
+int64_t g_extra = 0;                         // units of this tick that no counter of FlowStat holds (notes, boxes, pieces looked through, lamps, columns)
+int64_t g_b0 = 0, g_w0 = 0, g_l0 = 0, g_r0 = 0;   // the counters at the beginning of this tick
+inline int64_t tick_work() { return (g_st.looks - g_l0) * kUnitLook + (g_st.ways - g_w0) * kUnitWay + (g_st.basin - g_b0) * kUnitBasin + (g_st.wrote - g_r0) * kUnitWrite + g_extra; }
 
 inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 inline uint32_t pk(int x, int y, int z) { return uint32_t(y) << 16 | uint32_t(x) << 8 | uint32_t(z); }   // (sorted: the lowest first)
@@ -240,9 +252,9 @@ bool running_near(int x, int z) {
 
 void col_dirty(uint32_t p) {
     const int x = X(p), z = Z(p);
-    g_cols.push_back(uint32_t(x << 8 | z));
+    col_add(uint32_t(x << 8 | z));
     uint32_t q;
-    for (int d = 0; d < 4; ++d) if (step(p, d, &q)) g_cols.push_back(uint32_t(X(q) << 8 | Z(q)));
+    for (int d = 0; d < 4; ++d) if (step(p, d, &q)) col_add(uint32_t(X(q) << 8 | Z(q)));
 }
 void event(uint32_t p, int was) {
     if (g_ev.size() - g_ev_at >= 256) ++g_ev_at;
@@ -403,14 +415,15 @@ void looks(int k, size_t n) {
     static std::vector<N> nv;
     nv.clear();
     const size_t end = std::min(L.cur.size(), L.at + n);
-    int lamps = emit_of(L.run) ? kFlowTickLamps : 1 << 30;   // a liquid that gives light repairs light at every cell it comes to or leaves (about 0.6 ms on the handheld): a few a tick
-    for (; L.at < end && lamps > 0 && (nv.empty() || g_st.basin - g_tick_b0 < kFlowTickBasin); ++L.at) {
+    const bool lit_run = emit_of(L.run);
+    int lamps = lit_run ? kFlowTickLamps : 1 << 30;   // a liquid that gives light repairs light at every cell it comes to or leaves (about 0.55 ms on the handheld): a couple a tick
+    for (; L.at < end && lamps > 0 && (nv.empty() || tick_work() < cap()); ++L.at) {
         const uint32_t p = L.cur[L.at];
         if (!isfree(role(k, p))) continue;
         bool unk;
         const int v = flow_value(k, p, &unk);
         nv.push_back(N{p, v, unk});
-        if ((v > 0) != (role(k, p) == kRun)) --lamps;
+        if ((v > 0) != (role(k, p) == kRun)) { --lamps; if (lit_run) g_extra += kUnitLamp; }
         ++g_st.looks;
     }
     const State& S = mut();
@@ -468,7 +481,7 @@ bool hollows(int k) {
     std::map<uint32_t, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>>& up = L.up;
     bool all = true, any = false;
     for (; L.wat < L.wetlist.size(); ++L.wat) {
-        if (any && g_st.basin - g_tick_b0 > kFlowTickBasin) { all = false; break; }
+        if (any && tick_work() > cap()) { all = false; break; }
         any = true;
         const uint32_t p = L.wetlist[L.wat];
         if (g_done.has(p) || role(k, p) != kRun || !(val(p) > 0 || pool(p))) continue;
@@ -662,10 +675,9 @@ void make_col(int x, int z) {
     if (std::memcmp(t, b, 4) != 0) { std::memcpy(t, b, 4); g_map_stamp[kFlowRow0 + x] = g_stamp; }
 }
 void make_cols() {
-    std::sort(g_cols.begin(), g_cols.end());
-    g_cols.erase(std::unique(g_cols.begin(), g_cols.end()), g_cols.end());
-    for (const uint32_t c : g_cols) make_col(int(c >> 8), int(c & 255));
-    g_cols.clear();
+    size_t i = 0;
+    for (; i < g_cols.size() && (i < 64 || tick_work() < cap()); ++i) { const uint32_t c = g_cols[i]; g_colset[c] = 0; make_col(int(c >> 8), int(c & 255)); g_extra += kUnitCol; }
+    g_cols.erase(g_cols.begin(), g_cols.begin() + long(i));
 }
 }  // namespace
 
@@ -680,7 +692,7 @@ void flow_new_world() {
     std::memset(g_scan, 0, sizeof g_scan);
     std::memset(g_scan_at, 0, sizeof g_scan_at);
     g_live[0] = g_live[1] = false;
-    g_h.clear(); g_cols.clear(); g_ev.clear(); g_ev_at = 0; g_boxes.clear(); g_notes.clear();
+    g_h.clear(); cols_clear(); g_ev.clear(); g_ev_at = 0; g_boxes.clear(); g_notes.clear();
     g_ground = true;
     ++g_epoch;
 }
@@ -708,9 +720,10 @@ bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
 
 struct Note { int64_t t0 = now_ns(); ~Note() { g_st.note_ns += now_ns() - t0; } };
 // The cart's writes are noted and looked at once, at the beginning of the next flow_tick: a blast is several calls of vox_ball over the same cells.
-void flow_wrote(int x, int y, int z) {
-    if (!g_any || g_self || land_mode()) return;
+int64_t flow_wrote(int x, int y, int z) {
+    if (!g_any || g_self || land_mode()) return 0;
     Note note;
+    int64_t price = kUnitNote;   // (what noting it costs now; looking at it costs as much again in the next tick)
     const uint32_t p = pk(x, y, z);
     State& S = mut();
     const int id = S.cells[at(p)];
@@ -726,22 +739,24 @@ void flow_wrote(int x, int y, int z) {
         if (role(k, p) == kSrc) { for (int d = 0; d < 6; ++d) { const int r = nrole(o, p, d, &u); if (r == kSrc || r == kRun) { set.push_back(p); break; } } }
         else if (role(o, p) == kSrc) for (int d = 0; d < 6; ++d) if (nrole(k, p, d, &u) == kSrc) set.push_back(u);
         for (const uint32_t c : set) { event(c, S.cells[at(c)]); g_wr.push_back(Wr{c, uint8_t(K[k].makes)}); }
+        if (!set.empty()) price += kUnitWrite * int64_t(set.size() + 1);
         apply();
-        for (const uint32_t c : set) if (c != p) flow_wrote(X(c), Y(c), Z(c));
+        for (const uint32_t c : set) if (c != p) price += flow_wrote(X(c), Y(c), Z(c));
     }
     bool wet = running_near(x, z);
     if (wet) col_dirty(p);
     for (int k = 0; k < kFlowKinds && !wet; ++k) { if (!K[k].on) continue; wet = role(k, p) == kSrc; uint32_t q; for (int d = 0; d < 6 && !wet; ++d) wet = nrole(k, p, d, &q) == kSrc; }
     if (wet && (g_notes.empty() || g_notes.back() != p)) { if (g_notes.size() < size_t(kFlowTickNotes)) g_notes.push_back(p); else { mark_piece(slot16(x, z)); mark_near(x, z); } }
+    return price * 2;
 }
-void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
-    if (!g_any || g_self || land_mode()) return;
+int64_t flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
+    if (!g_any || g_self || land_mode()) return 0;
     Note note;
     State& S = mut();
     ++g_epoch;
     g_ground = true;
     const int64_t vol = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-    if (vol > 32768) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
+    if (vol > 32768) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return kUnitNote * 4; }
     for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = std::max(0, y0); y <= std::min(S.sy - 1, y1); ++y) {
         const uint32_t p = pk(x, y, z);
         const int id = S.cells[at(p)];
@@ -749,12 +764,14 @@ void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
         if (!g_h.empty()) g_h.erase(p);
     }
     for (Bx& b : g_boxes)   // the same cells again (another kind of block of the same blast)
-        if (x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0 && y0 <= b.y1 && y1 >= b.y0) {
+        if (x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0 && y0 <= b.y1 && y1 >= b.y0 &&
+            int64_t(std::max(b.x1, x1) - std::min(b.x0, x0) + 1) * (std::max(b.y1, y1) - std::min(b.y0, y0) + 1) * (std::max(b.z1, z1) - std::min(b.z0, z0) + 1) <= 32768) {   // (a merged box is at most as big as one box may be)
             b.x0 = std::min(b.x0, x0); b.x1 = std::max(b.x1, x1); b.y0 = std::min(b.y0, y0); b.y1 = std::max(b.y1, y1); b.z0 = std::min(b.z0, z0); b.z1 = std::max(b.z1, z1);
-            return;
+            return vol * kUnitCell;
         }
-    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
+    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return vol * kUnitCell + kUnitNote * 4; }
     g_boxes.push_back(Bx{x0, y0, z0, x1, y1, z1});
+    return vol * kUnitCell * 2;   // (the cells are reset now and looked through in the tick)
 }
 namespace {
 void look_box(const Bx& b) {
@@ -770,30 +787,43 @@ void look_box(const Bx& b) {
                 if (!(c[y] & 0x80) && !flow_run_id(c[y]) && g_role[0][c[y]] != kWash) continue;
                 for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) look(k, pk(px, y, pz));
             }
-            if (g_has[slot16(px, pz)]) g_cols.push_back(uint32_t(px << 8 | pz));
+            if (g_has[slot16(px, pz)]) col_add(uint32_t(px << 8 | pz));
         }
     mark_round(b.x0, b.z0, b.x1, b.z1);
 }
-void look_notes() {   // at once: the cells beside what was changed; in the next waves: all that runs near it
+// at once: the cells beside what was changed; in the next waves: all that runs near it. Not forced: as many as the budget of the tick allows, the rest waits in its list for the next tick
+void look_notes(bool force) {
     if (g_notes.empty() && g_boxes.empty()) return;
     Note note;
     std::vector<Bx> boxes;
     boxes.swap(g_boxes);
-    for (const Bx& b : boxes) look_box(b);
+    size_t bi = 0;
+    const int64_t tb = now_ns();
+    for (; bi < boxes.size() && (force || tick_work() < cap()); ++bi) {
+        const Bx& b = boxes[bi];
+        look_box(b);
+        g_extra += kUnitCell * int64_t(b.x1 - b.x0 + 3) * (b.z1 - b.z0 + 3) * (b.y1 - b.y0 + 3);
+    }
+    g_st.box_ns += now_ns() - tb;
+    g_boxes.insert(g_boxes.begin(), boxes.begin() + long(bi), boxes.end());   // (boxes that came meanwhile have merged into these, and none of them is lost)
     std::vector<uint32_t> n;
     n.swap(g_notes);
     std::sort(n.begin(), n.end());
     n.erase(std::unique(n.begin(), n.end()), n.end());
     int last = -1;
-    for (const uint32_t p : n) {
+    size_t ni = 0;
+    for (; ni < n.size() && (force || tick_work() < cap()); ++ni) {
+        const uint32_t p = n[ni];
+        g_extra += kUnitNote;
         for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) around(k, p);
         if (slot16(X(p), Z(p)) != last) { last = slot16(X(p), Z(p)); mark_near(X(p), Z(p)); }
     }
+    g_notes.insert(g_notes.end(), n.begin() + long(ni), n.end());
 }
 }  // namespace
 void flow_piece_out(int slot) {
     if (!g_any) return;
-    look_notes();
+    look_notes(true);   // (forced: a piece that goes loses what it had noted)
     auto in = [&](uint32_t p) { return slot16(X(p), Z(p)) == slot; };
     for (Kind& L : K) {
         if (!L.on) continue;
@@ -829,7 +859,7 @@ void flow_piece_in(int slot) {
         for (const uint32_t e : cells) {
             const uint32_t p = pk(int(e & 255), int(e >> 16), int((e >> 8) & 255));
             const int id = S.cells[at(p)];
-            if (flow_run_id(id & 0x80 ? 0 : id)) { g_has[slot] = 1; g_cols.push_back(uint32_t(X(p) << 8 | Z(p))); }
+            if (flow_run_id(id & 0x80 ? 0 : id)) { g_has[slot] = 1; col_add(uint32_t(X(p) << 8 | Z(p))); }
             for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) around(k, p);
         }
     for (int d = g_flow_knob[3] ? 4 : 0; d < 4; ++d)   // over its borders: running liquid on either side, or a changed free cell beside a source
@@ -854,7 +884,7 @@ void flow_piece_in(int slot) {
 void flow_draw_all() {
     if (!g_any) return;
     const State& S = mut();
-    for (int x = 0; x < S.sx; ++x) for (int z = 0; z < S.sz; ++z) if (g_has[slot16(x, z)]) g_cols.push_back(uint32_t(x << 8 | z));
+    for (int x = 0; x < S.sx; ++x) for (int z = 0; z < S.sz; ++z) if (g_has[slot16(x, z)]) col_add(uint32_t(x << 8 | z));
 }
 
 int64_t flow_tick() {
@@ -862,8 +892,8 @@ int64_t flow_tick() {
     if (!lit()) return 1;   // (the world is being lit from nothing: the running waits)
     const int64_t t0 = now_ns(), b0 = g_st.basin, w0 = g_st.ways, l0 = g_st.looks, r0 = g_st.wrote;
     ++g_now;
-    g_tick_b0 = g_st.basin;
-    look_notes();
+    g_b0 = b0; g_w0 = w0; g_l0 = l0; g_r0 = r0; g_extra = 0;
+    look_notes(false);
     bool work = false;
     int room = kFlowTickLooks;
     for (int k = 0; k < kFlowKinds; ++k) {
@@ -871,6 +901,8 @@ int64_t flow_tick() {
         if (!L.on) continue;
         if (L.stage == 0 && g_now % L.period == 0) {
             int pieces = 0;
+            const int64_t ts = now_ns();
+            struct ScanTimer { int64_t t; ~ScanTimer() { g_st.scan_ns += now_ns() - t; } } scan_timer{ts};
             if (L.next.size() < (g_flow_knob[0] ? size_t(g_flow_knob[0]) : kListMost) / 4) for (int s = 0; s < 256; ++s) if (g_scan[s]) {
                 if (mut().endless && !win_slot_whole(s)) { g_scan[s] = 0; g_scan_at[s] = 0; continue; }
                 bool again = g_scan[s] == 2;   // (a cell was left out while the look through was past it: once more from the beginning)
@@ -878,7 +910,8 @@ int64_t flow_tick() {
                 const bool all = scan_piece(s, &g_scan_at[s], (g_flow_knob[0] ? size_t(g_flow_knob[0]) : kListMost) / 3);
                 again = again || g_scan[s] != 0;
                 g_scan[s] = all ? again : again ? 2 : 1;
-                if (!all || ++pieces >= kFlowWavePieces) break;
+                g_extra += kUnitScanCol * 256;
+                if (!all || ++pieces >= kFlowWavePieces || tick_work() > cap() / 2) break;
             }
             if (!L.next.empty() || !L.jobs.empty()) {
                 L.cur.swap(L.next);
@@ -903,7 +936,9 @@ int64_t flow_tick() {
         g_st.ns += dt; ++g_st.ticks;
         g_st.worst_ns = std::max(g_st.worst_ns, dt);
     }
-    return 1 + (g_st.looks - l0) * 8 + (g_st.ways - w0) * 60 + (g_st.basin - b0) * 6 + (g_st.wrote - r0) * 40;
+    const int64_t fu = 1 + tick_work();
+    if (work) { g_st.units += fu; g_st.worst_units = std::max(g_st.worst_units, fu); }
+    return fu;
 }
 
 int flow_level_phys(int px, int y, int pz) {

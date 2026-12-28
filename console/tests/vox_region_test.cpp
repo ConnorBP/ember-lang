@@ -238,6 +238,7 @@ bool hostile_ok(bool control_mode) {
     q.emplace_back(1, e2);
     std::vector<uint8_t> f;
     vox::reg_encode_for_test(W, RX, RZ, q, &f);
+    f[2] = 1;   // (a block of 128 or more is running liquid in format 3: in the older formats it is no block)
     bad(f);
   }
   // a run past the end of the piece
@@ -512,6 +513,76 @@ bool damaged_never_overwritten(bool naive) {
     same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a;
   }
   return told && same && (bits1 & vox::kSavedDamaged) != 0;
+}
+// format 3 (running liquid: a block number may be a state too): a good file is taken, every other form of it is refused, a damaged one never crashes, and what comes after the last format
+// we know (an older program meeting a newer file) is refused and told as such
+bool flow_format_ok() {
+  vox::reg_test_knob(0, 0);
+  const int64_t W = 777, RX = 3, RZ = -2;
+  std::vector<std::pair<int, vox::Edits>> pcs;
+  vox::Edits e;
+  for (int y = 20; y < 30; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 125 | (y - 20) << 7 | 1u << 15);   // running liquid with a state, over land air
+  for (int y = 30; y < 33; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 7);
+  pcs.emplace_back(5, e);
+  vox::Edits e2;
+  e2.emplace_back(uint16_t(40), 3);
+  pcs.emplace_back(900, e2);
+  std::vector<uint8_t> good;
+  vox::reg_encode_for_test(W, RX, RZ, pcs, &good);
+  bool all = good.size() > 19 && good[2] == 3 && vox::reg_validate(good.data(), good.size(), W, RX, RZ);
+  auto bad = [&](const std::vector<uint8_t>& f) { if (vox::reg_validate(f.data(), f.size(), W, RX, RZ)) all = false; };
+  { auto f = good; f[2] = 1; bad(f); }   // an older form of it: a running cell is no block there
+  { auto f = good; f[2] = 2; bad(f); }
+  { auto f = good; f[2] = 4; bad(f); }   // a newer one
+  { auto f = good; f[2] = 255; bad(f); }
+  { auto f = good; f.push_back(0); bad(f); }
+  for (size_t n = 0; n + 1 < good.size(); ++n) { auto f = good; f.resize(n); bad(f); }   // every cut short
+  { // formats 1 and 2 are still taken (a region without running liquid is written as it always was)
+    std::vector<std::pair<int, vox::Edits>> q;
+    q.emplace_back(5, vox::Edits{{uint16_t(100), 7}});
+    std::vector<uint8_t> f;
+    vox::reg_encode_for_test(W, RX, RZ, q, &f);
+    all = all && f[2] == 1 && vox::reg_validate(f.data(), f.size(), W, RX, RZ);
+  }
+  for (int i = 0; i < 30000; ++i) {   // damaged in any way: nothing crashes (a build with the address sanitizer is the strict form of this)
+    auto f = good;
+    const int k = 1 + rnd(3);
+    for (int j = 0; j < k; ++j) f[size_t(rnd(int(f.size())))] = uint8_t(rnd(256));
+    if (rnd(4) == 0) f.resize(size_t(rnd(int(f.size()))));
+    (void)vox::reg_validate(f.data(), f.size(), W, RX, RZ);
+  }
+  return all;
+}
+// a region file of a format newer than this program knows: the land there is made new, the game is told what it is (not "damaged"), and the files are never written over
+bool newer_format_left_alone() {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  std::vector<std::pair<int, vox::Edits>> pcs;
+  vox::Edits e;
+  for (int y = 20; y < 30; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 7);
+  pcs.emplace_back(5, e);
+  std::vector<uint8_t> payload;
+  vox::reg_encode_for_test(kSeed, 0, 0, pcs, &payload);
+  payload[2] = 4;
+  for (char c : {'a', 'b'}) {
+    std::vector<uint8_t> file;
+    ls::region_encode(kSeed, 0, 0, c == 'a' ? 9 : 8, payload.data(), payload.size(), file);
+    h.files.bind(d.base());
+    spit(ls::region_path(d.base(), kSeed, 0, 0, c), file);
+    h.files.unbind();
+  }
+  const auto before_a = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')), before_b = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b'));
+  Host h2;
+  h2.base = d.base();
+  if (!start(h2, 0, 0)) return false;
+  settle(h2);
+  const bool told = log_text().find("newer program") != std::string::npos && (ec_reg_saved() & vox::kSavedDamaged) != 0;
+  cmd(2, 5, 30, 5, 7); tick(h2, 3000);
+  stop(h2);
+  bool same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a && slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b')) == before_b;
+  return told && same;
 }
 // a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
 bool full_store_ok(bool truncating) {
@@ -952,6 +1023,8 @@ int main(int argc, char** argv) {
   // ---- a stranger's file
   ok(hostile_ok(false), "a stranger's region file is refused on every wrong number (the key, the format, a block that does not exist, a run past the piece, the end), and 30,000 damaged ones do nothing");
   control("hostile file: the loader without its checks takes a file with a block that does not exist and a run past the piece", !hostile_ok(true));
+  ok(flow_format_ok(), "region format 3 (running liquid): a good file is taken, every other form of it and every cut is refused, formats 1 and 2 are still taken, 30,000 damaged files do nothing");
+  ok(newer_format_left_alone(), "a region file of a newer format than the program knows is refused, the log says it is a newer program's and not damaged, and the files are never written over");
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
 

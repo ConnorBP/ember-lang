@@ -19,10 +19,11 @@ constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map 
 constexpr int kFlowBasinMost = 1024;    // `fill` at most
 constexpr int kHollowWide = 32;         // a hollow fits into so many blocks each way (so a change of a block matters within 48)
 constexpr int kFlowWavePieces = 6;      // pieces that are looked through in one wave
+constexpr int64_t kFlowTickUnits = 300000;   // the work of one tick, in units of a cart's tick (5.4 ns on the handheld, so 1.6 ms): nothing new is started beyond it (a basin that has begun is finished)
+constexpr int64_t kFlowFreeUnits = 100000;   // what a tick may use without the cart paying for it: the rest is taken from the cart's next tick
 constexpr int kFlowTickLooks = 256;     // cells one tick looks at
 constexpr int kFlowTickNotes = 512, kFlowTickBoxes = 16;   // single cells and boxes the cart writes in a tick that are looked at by themselves; more: their pieces are looked through instead
-constexpr int kFlowTickLamps = 3;       // cells a liquid that gives light comes to or leaves in one tick
-constexpr int kFlowTickBasin = 1536;    // cells one tick visits to measure basins
+constexpr int kFlowTickLamps = 2;       // cells a liquid that gives light comes to or leaves in one tick
 
 bool flow_on();                         // some liquid runs in this cart
 bool flow_run_id(int id);               // the block is a running liquid
@@ -34,8 +35,8 @@ void flow_new_world();                  // another world: the lists are forgotte
 // bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground), bits 28..39 the largest still body of the land (of cells no player changed) that runs out when something
 // runs away from it (0: none does; endless worlds only), bit 40: flow_next tells every place it comes to. meets: a source it does not bear | the block both make << 8 (0: none)
 bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets);
-void flow_wrote(int x, int y, int z);   // a cell (of the physical columns) was written by the cart: look at what is round it
-void flow_box(int x0, int y0, int z0, int x1, int y1, int z1);   // the same for many cells at once
+int64_t flow_wrote(int x, int y, int z);   // (returns its price in units, which the write adds to its own) a cell (of the physical columns) was written by the cart: look at what is round it
+int64_t flow_box(int x0, int y0, int z0, int x1, int y1, int z1);   // (price in units) the same for many cells at once
 void flow_piece_in(int slot);           // an endless world: the piece is here with its cells and the player's changes
 void flow_piece_out(int slot);          // it is about to leave
 int64_t flow_tick();                    // one tick of the running; returns its units
@@ -46,9 +47,9 @@ int flow_dip(int64_t x, int64_t y, int64_t z);   // a bucket is dipped in: the s
 int64_t flow_next();                    // the next place where running liquid washed something away, two liquids made a block or (bit 40) it came to (-1: none); flow_was() what stood there, 0 for free air
 int flow_was();
 void flow_draw_all();                   // the map's rows again (heights_reset)
-struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0; };
+struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0, scan_ns = 0, box_ns = 0, units = 0, worst_units = 0; };
 FlowStat& flow_stat();
-extern int g_flow_knob[6];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of
-                                        // the hollows is kept over a change, 3 nothing is looked at when a piece comes in beside it, 4 a cell of land that is not here counts as a wall, 5 the state is not stored
+extern int g_flow_knob[7];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of
+                                        // the hollows is kept over a change, 3 nothing is looked at when a piece comes in beside it, 4 a cell of land that is not here counts as a wall, 5 the state is not stored, 6 a tick has no budget
 
 }  // namespace ember::console::vox

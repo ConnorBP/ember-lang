@@ -3959,7 +3959,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_link_libraries(vox_flow_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(vox_flow_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             target_compile_options(vox_flow_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
-            add_test(NAME vox_flow COMMAND vox_flow_test)
+            add_test(NAME vox_flow COMMAND vox_flow_test --quick)   # fixed seeds, a few seconds; the nightly run of many seeds: vox_flow_test --seeds COUNT FIRST (.github/workflows/flow-nightly.yml)
             set_tests_properties(vox_flow PROPERTIES TIMEOUT 900)
             # an endless block world as a shader sees it on the processor: the reads of the walk, the light and the heights against a bounded world of the same cells, the same picture at any place
             add_executable(shader_endless_test console/tests/shader_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})

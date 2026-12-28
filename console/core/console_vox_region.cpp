@@ -483,7 +483,7 @@ void save_dirty(bool all) {
     for (auto& e : g_regs) {
         Reg& r = e.second;
         const bool want = r.dirty || (g_knob[4] && r.state == 2);
-        if (!want || r.wr_busy || r.state != 2) continue;
+        if (!want || r.wr_busy || r.state != 2 || r.damaged) continue;   // (a region the core could not read, also one that a newer program wrote, is never written over, whatever the store says of its copies)
         if (!all && r.retry_at > g_tick) continue;
         if (all) save_region(e.first, r, false);
         else if (!r.sl.on) begin_slice(e.first, r);   // the periodic save: read in slices, one region at a time (step_slice)
@@ -509,7 +509,8 @@ void decode_one() {
         if (!ok) {
             ++g_stats.rejected;
             r.damaged = true;
-            say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
+            if (r.raw.size() >= 3 && r.raw[0] == 'E' && r.raw[1] == 'R' && r.raw[2] > 3) say("saving: a region of the world was written by a newer program (format " + std::to_string(int(r.raw[2])) + "); the land there is made new and the region is left as it is");
+            else say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
             r.raw.clear();
         } else {
             for (auto& p : pieces)
@@ -942,6 +943,7 @@ void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vecto
         PieceRec rec;
         pack_runs(p.second, rec.runs);
         rec.ncells = uint32_t(p.second.size());
+        rec.flows = has_flows(p.second);
         m[p.first] = std::move(rec);
     }
     encode(world, rx, rz, m, out);

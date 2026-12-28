@@ -466,6 +466,42 @@ void scene(const char* name, void (*make)()) {
                 (long long)s.basin, (long long)s.ways, (long long)s.list, (long long)s.ticks, s.ns / 1e6 / double(std::max<int64_t>(1, s.ticks)), s.worst_ns / 1e6, s.look_ns / 1e6, s.light_ns / 1e6, s.hollow_ns / 1e6, s.map_ns / 1e6, s.ns / 1e6);
 }
 void eball(int64_t x, int64_t y, int64_t z, int r, int id, int over) { int64_t u = 0; bool bad = false; vox::ball(vox::wide_place(x, y, z), r, id, over, &u, &bad); }
+// a cart that does nothing but trouble the water: many small boxes and cells beside it every tick. Returns the most units one tick of the running used (a tick starts no work beyond its budget)
+int64_t hostile(int kind, int ticks, bool report) {
+    vox::reset();
+    int64_t u = 0; bool bad = false;
+    vox::endless_new(1, &u);
+    blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0);
+    vox::flow_define(SLAG, SLAGRUN, how(3, 4, 0, 2), WATER | CLINK << 8);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+    vox::flow_stat() = vox::FlowStat();
+    double worst = 0, all = 0; int64_t units = 0, tick_units = 0, tick_most = 0;
+    for (int t = 0; t < ticks; ++t) {
+        if (kind == 0) for (int i = 0; i < 1000; ++i) { const int x = 5 - (i % 40), z = (i * 7) % 90 - 45; vox::box(vox::wide_place(x, 7, z), vox::wide_place(x + 3, 10, z + 4), t & 1 ? 0 : ROCK, t & 1 ? ROCK : 0, &u, &bad); units += u; }
+        else if (kind == 1) for (int i = 0; i < 4000; ++i) { vox::set(5 - (i % 40), 8, (i / 40) - 50, t & 1 ? 0 : ROCK, &u, &bad); units += u; }
+        else for (int i = 0; i < 60; ++i) { vox::set(-(i % 40), 14, i * 3 - 90, (t + i) % 3 == 0 ? 0 : i & 1 ? WATER : SLAG, &u, &bad); units += u; }
+        const double a = now_ms();
+        const int64_t fu = vox::flow_tick();
+        tick_units += fu; tick_most = std::max(tick_most, fu);
+        const double d = now_ms() - a;
+        worst = std::max(worst, d); all += d;
+    }
+    if (report) {
+        const vox::FlowStat hs = vox::flow_stat();
+        std::printf("hostile %d: flow_tick mean %.2f ms worst %.2f ms, the writes cost %lld units a tick (notes %.2f ms a tick); the tick's own units: mean %lld most %lld; of its time (ms a tick) looks %.2f hollows %.2f map %.2f boxes %.2f scan %.2f\n", kind, all / ticks, worst, (long long)units / ticks, hs.note_ns / 1e6 / ticks, (long long)tick_units / ticks, (long long)tick_most, hs.look_ns / 1e6 / ticks, hs.hollow_ns / 1e6 / ticks, hs.map_ns / 1e6 / ticks, hs.box_ns / 1e6 / ticks, hs.scan_ns / 1e6 / ticks);
+    }
+    return tick_most;
+}
+// the budget of a tick: three hostile carts, and what a tick of the running uses never goes beyond the budget, a basin that has begun and one box
+void hostile_budget() {
+    const int64_t limit = vox::kFlowTickUnits + 1024 * 600 + 300000;   // the budget, a basin of the largest size that has begun, one box
+    for (int kind = 0; kind < 3; ++kind) {
+        const int64_t most = hostile(kind, 40, false);
+        ok(most <= limit, "hostile cart " + std::to_string(kind) + ": the most one tick of the running used was " + std::to_string(most) + " units, the limit " + std::to_string(limit));
+    }
+}
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });
@@ -478,29 +514,7 @@ void bench() {
         for (int k = 0; k < 24; ++k) vox::box(vox::wide_place(-60, 9, -20 + k), vox::wide_place(-20, 11 + k / 2, -20 + k), ROCK, -1, &u, &bad);
         vox::box(vox::wide_place(-60, 9, 4), vox::wide_place(-20, 26, 5), ROCK, -1, &u, &bad);
         for (int k = 0; k < 9; ++k) put(-56 + k * 4, 23, 3, WATER); });
-    // a cart that does nothing but trouble the water: many small boxes and cells beside it every tick
-    for (int kind = 0; kind < 3; ++kind) {
-        vox::reset();
-        int64_t u = 0; bool bad = false;
-        vox::endless_new(1, &u);
-        blocks();
-        vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0);
-        vox::flow_define(SLAG, SLAGRUN, how(3, 4, 0, 2), WATER | CLINK << 8);
-        vox::set_cam(0, 12 * 256, 0);
-        ready(100);
-        vox::flow_stat() = vox::FlowStat();
-        double worst = 0, all = 0; int64_t units = 0;
-        for (int t = 0; t < 120; ++t) {
-            if (kind == 0) for (int i = 0; i < 1000; ++i) { const int x = 5 - (i % 40), z = (i * 7) % 90 - 45; vox::box(vox::wide_place(x, 7, z), vox::wide_place(x + 3, 10, z + 4), t & 1 ? 0 : ROCK, t & 1 ? ROCK : 0, &u, &bad); units += u; }
-            else if (kind == 1) for (int i = 0; i < 4000; ++i) { vox::set(5 - (i % 40), 8, (i / 40) - 50, t & 1 ? 0 : ROCK, &u, &bad); units += u; }
-            else for (int i = 0; i < 60; ++i) { vox::set(-(i % 40), 14, i * 3 - 90, (t + i) % 3 == 0 ? 0 : i & 1 ? WATER : SLAG, &u, &bad); units += u; }
-            const double a = now_ms();
-            vox::flow_tick();
-            const double d = now_ms() - a;
-            worst = std::max(worst, d); all += d;
-        }
-        std::printf("hostile %d: flow_tick mean %.2f ms worst %.2f ms, the writes cost %lld units a tick (notes %.2f ms a tick)\n", kind, all / 120, worst, (long long)units / 120, vox::flow_stat().note_ns / 1e6 / 120);
-    }
+    for (int kind = 0; kind < 3; ++kind) hostile(kind, 120, true);
 }
 }  // namespace
 
@@ -510,9 +524,26 @@ int main(int argc, char** argv) {
     if (argc > 2 && std::strcmp(argv[1], "--knob") == 0) {   // --knob N V [seed]: one thing broken on purpose; the comparison must notice (N 0: the small list, it must not)
         vox::g_flow_knob[std::atoi(argv[2])] = argc > 3 ? std::atoi(argv[3]) : 1;
         if (argc > 4) g_seed = uint32_t(std::atoi(argv[4]));
+        if (vox::g_flow_knob[6]) hostile_budget();
         far_off(); edge_of_land(); bounded(6, 7, 512, 1); endless(8);
         std::printf("knob %s: %d checks, %d failed\n", argv[2], g_checks, g_fails);
         return 0;
+    }
+    if (argc > 1 && (std::strcmp(argv[1], "--seeds") == 0 || std::strcmp(argv[1], "--quick") == 0)) {
+        // --quick: the fixed seeds of ctest (a few seconds). --seeds COUNT [FIRST [WORLDS]]: COUNT seeds in a row, FIRST, FIRST + 1, ..., each WORLDS worlds of every kind (a long run for the night: a state that
+        // is found is repaired in the rule, never in the test; the seed and the world number that fail are printed)
+        const bool quick = std::strcmp(argv[1], "--quick") == 0;
+        const int count = quick ? 3 : argc > 2 ? std::atoi(argv[2]) : 20, first = quick ? 1 : argc > 3 ? std::atoi(argv[3]) : 1, worlds = quick ? 3 : argc > 4 ? std::atoi(argv[4]) : 40;
+        far_off(); edge_of_land(); ponds(); hostile_budget();
+        for (int k = 0; k < count; ++k) {
+            const int before = g_fails;
+            g_seed = uint32_t(first + k) * 2654435761u;
+            bounded(worlds, 7, 512, 1); bounded(worlds, 7, 40, 1); bounded(worlds, 7, 0, 0); bounded(worlds / 2, 3, 0, 2);
+            endless(worlds);
+            std::printf("seed %d: %s\n", first + k, g_fails == before ? "ok" : "FAILED");
+        }
+        std::printf("vox_flow_test: %s (%d seeds from %d, %d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", count, first, g_checks, g_fails);
+        return g_fails ? 1 : 0;
     }
     const int n = argc > 1 && argv[1][0] != '-' ? std::atoi(argv[1]) : 40;
     if (argc > 2) g_seed = uint32_t(std::atoi(argv[2]));
@@ -523,6 +554,7 @@ int main(int argc, char** argv) {
     far_off();
     edge_of_land();
     ponds();
+    hostile_budget();
     endless(n);
     std::printf("vox_flow_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     return g_fails ? 1 : 0;
