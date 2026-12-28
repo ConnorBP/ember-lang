@@ -164,6 +164,8 @@ int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
 uint8_t g_boxed[kMapW * kMapW];   // how many cells of each column hold a shape made of boxes (while S.boxes_on)
 int g_boxed_sum = 0;
+uint8_t g_cleared[kMapW * kMapW];   // the same for clear blocks (glass, ice), while S.clear_on
+int g_cleared_sum = 0;
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
 // one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
@@ -194,6 +196,8 @@ void heights_reset() {
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
     g_boxed_sum = 0;
+    std::memset(g_cleared, 0, sizeof g_cleared);
+    g_cleared_sum = 0;
     g_hs_cells = nullptr;
     g_top = 0;
     g_heights_dirty = true;
@@ -232,12 +236,15 @@ void heights_sync() {
             uint8_t b[4];
             column_bytes(S.cells + col * sy, sy, b);
             sun_column(x, z, S.cells + col * sy, sy);
-            if (S.boxes_on) {
-                int k = 0;
-                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags);
-                uint8_t& n = g_boxed[size_t(x) * kMapW + z];
-                g_boxed_sum += k - n;
-                n = uint8_t(k);
+            if (S.boxes_on || S.clear_on) {
+                int k = 0, kc = 0;
+                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) {
+                    if ((*c & 0x80) || *c == 0 || (S.blk[*c].flags & (kFlagMask ^ 255)) == 0) continue;
+                    k += flags_boxes(S.blk[*c].flags); kc += S.blk[*c].clear;
+                }
+                uint8_t& n = g_boxed[size_t(x) * kMapW + z], &nc = g_cleared[size_t(x) * kMapW + z];
+                g_boxed_sum += k - n; g_cleared_sum += kc - nc;
+                n = uint8_t(k); nc = uint8_t(kc);
             }
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2] || t[3] != b[3]) {
@@ -280,20 +287,23 @@ int world_top() {
     return g_top;
 }
 int box_cells() { heights_sync(); return g_boxed_sum; }
+int clear_cells() { heights_sync(); return g_cleared_sum; }
 // Is a shaped cell where the camera could see it (a piece of 16 x 16 columns that holds one, as a ball, against the four sides of the picture and the reach of the shaders)?
-bool boxes_in_view() {
-    if (box_cells() == 0) return false;
+// `clear`: the same for the cells of glass and ice.
+bool boxes_in_view(bool clear) {
+    if ((clear ? clear_cells() : box_cells()) == 0) return false;
     const State& S = state();
+    const uint8_t* const cnt = clear ? g_cleared : g_boxed;
     if (S.endless) return true;
     float c[kCamValues];
     camera(c);
-    if (c[23] > 0.5f) return true;
+    if (!clear && c[23] > 0.5f) return true;
     const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
     for (int px = 0; px < S.sx; px += 16)
         for (int pz = 0; pz < S.sz; pz += 16) {
             int n = 0;
             for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
-                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += g_boxed[size_t(x) * kMapW + zz];
+                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
             if (!n) continue;
             const float r[3] = {float(px) + 8.0f - c[0], float(S.sy) * 0.5f - c[1], float(pz) + 8.0f - c[2]}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
             const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
@@ -319,7 +329,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_clear(f) ? kKindClear : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -409,7 +419,7 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
-        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0));
+        out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0) | (flags_clear(S.blk[id].flags) ? 16 | (flags_look(S.blk[id].flags) == kShapeClearIce ? 32 : 0) : 0));
         const Shape& sh = shape_of(S.blk[id].flags);
         for (int k = 0; k < 6 && sh.n; ++k) {
             const ShapeBox& b = sh.box[k / 3];
@@ -1160,11 +1170,15 @@ EC_API int ec_vox_info(int which) {
 EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
 // the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
 EC_API int ec_vox_boxes(void) {   // (the copy on the chip may still hold a shape that was just taken away)
-    if (!vox::state().boxes_on) return 0;
-    if (!vox::boxes_in_view() && vox::gpu_ready()) return 0;
+    if (!vox::state().boxes_on && !vox::state().clear_on) return 0;
+    if (!vox::boxes_in_view() && !vox::boxes_in_view(true) && vox::gpu_ready()) return 0;
     float c[vox::kCamValues];
     vox::camera(c);
     return c[23] > 0.5f ? 2 : 1;
+}
+EC_API int ec_vox_clear(void) {   // 1 while a clear block (glass, ice) may be in view: the second pass takes the text of ec_see_glsl_clear and bends the rays; else 0
+    if (!vox::state().clear_on) return 0;
+    return vox::boxes_in_view(true) || !vox::gpu_ready() ? 1 : 0;
 }
 EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
 EC_API const uint8_t* ec_vox_look(void) {

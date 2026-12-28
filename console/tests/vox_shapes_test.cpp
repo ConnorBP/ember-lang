@@ -31,6 +31,7 @@ static void looks(bool shapes) {
   uint8_t art[64]; for (int i = 0; i < 64; ++i) art[i] = uint8_t(i % 7 == 0 ? 3 : 5); vx::set_texture(1, art);
   int64_t u; vx::set_block(1, 1, 1, 0, &u); vx::set_block(2, 1, 1, 1, &u); vx::set_block(3, 1, 1, 14 << 4, &u); vx::set_block(4, 1, 1, 256, &u);
   if (shapes) for (int i = 0; i < 15; ++i) vx::set_block(10 + i, 1, 1, kSh[i] << 8, &u);
+  if (shapes) { vx::set_block(30, 1, 1, (33 << 8) | 4, &u); vx::set_block(31, 1, 1, 34 << 8, &u); }   // clear glass (with its holes) and clear ice
 }
 static void world(int sx, int sy, int sz) { int64_t u; vx::new_world(sx, sy, sz, &u); while (!vx::relight(&u)) {} }
 int main(int argc, char** argv) {
@@ -74,13 +75,15 @@ int main(int argc, char** argv) {
   long badl = 0, badr = 0, edits = 0;
   for (int rep = 0; rep < 12; ++rep) {
     vx::reset(); looks(true); world(20, 20, 20); int64_t u;
-    for (int i = 0; i < 1500; ++i) setb(rnd(20), rnd(20), rnd(20), rnd(2) ? 1 : 10 + rnd(15));
+    auto shp = [&] { return rnd(3) == 0 ? 30 + rnd(2) : 10 + rnd(15); };   // a shape of boxes, or clear glass or ice
+    for (int i = 0; i < 1500; ++i) setb(rnd(20), rnd(20), rnd(20), rnd(2) ? 1 : shp());
     while (!vx::relight(&u)) {}
-    for (int i = 0; i < 400; ++i) { setb(rnd(20), rnd(20), rnd(20), rnd(4) == 0 ? 0 : rnd(9) == 0 ? 3 : rnd(3) == 0 ? 1 : 10 + rnd(15)); ++edits;
+    for (int i = 0; i < 400; ++i) { setb(rnd(20), rnd(20), rnd(20), rnd(4) == 0 ? 0 : rnd(9) == 0 ? 3 : rnd(3) == 0 ? 1 : shp()); ++edits;
       if (i % 20 == 19) {
         // the flood: every cell with 7 by the sky, then passes until nothing changes
         const vx::State& S = vx::state(); std::vector<int> sky(8000, 0), lamp(8000, 0); auto I = [](int x, int y, int z) { return (x * 20 + z) * 20 + y; };
-        auto op = [&](int v) { return (v & 128) || (v && S.blk[v].open); }; auto cl = [&](int v) { return (v & 128) ? 0 : int(S.blk[v].closed); };
+        auto op = [&](int v) { if (v & 128) return true; if (!v) return false; const int sh = (S.blk[v].flags >> 8) & 63; return sh == 1 || sh == 33 || sh == 34 || vx::kShapes[sh].n != 0; };   // (air, a cross, a shape of boxes, clear glass or ice: written out here, not asked of the engine)
+        auto cl = [&](int v) { return (v & 128) ? 0 : int(S.blk[v].closed); };
         const int D[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
         for (bool ch = true; ch;) { ch = false; for (int x = 0; x < 20; ++x) for (int y = 0; y < 20; ++y) for (int z = 0; z < 20; ++z) { const int v = S.cells[I(x, y, z)]; if (!op(v)) continue; int s = sky[I(x, y, z)], l = lamp[I(x, y, z)]; if (y == 19 && !(cl(v) & 8)) s = 7;
           for (int d = 0; d < 6; ++d) { const int nx = x + D[d][0], ny = y + D[d][1], nz = z + D[d][2]; if (nx < 0 || ny < 0 || nz < 0 || nx > 19 || ny > 19 || nz > 19) continue; const int n = S.cells[I(nx, ny, nz)]; if ((cl(v) >> d & 1) || (cl(n) >> (d ^ 1) & 1)) continue;
@@ -90,11 +93,24 @@ int main(int argc, char** argv) {
         if (!vx::light_check()) ++badr; } }
   }
   CHECK(badl == 0, "light differs from the flood in %ld cells", badl); CHECK(badr == 0, "repairs differ from a relight %ld times", badr); printf("light: %ld edits, %ld cells wrong, %ld relights differ\n", edits, badl, badr);
+  // 3a. a room under a roof and behind a wall of glass: the sky and a lamp outside reach in. The control: the same glass without its shape keeps both out
+  long glass_in = 0, glass_ctl = 0;
+  for (int pass = 0; pass < 2; ++pass) {
+    vx::reset(); looks(true); int64_t u; if (pass == 1) vx::set_block(30, 1, 1, 4, &u);
+    world(20, 20, 20);
+    for (int x = 5; x <= 14; ++x) for (int z = 5; z <= 14; ++z) { setb(x, 0, z, 1); setb(x, 9, z, 30); for (int y = 1; y <= 8; ++y) if (x == 5 || x == 14 || z == 5 || z == 14) setb(x, y, z, x == 5 && y >= 1 && y <= 4 ? 30 : 1); }
+    setb(3, 2, 9, 3);   // a lamp (emits 14) outside the glass wall
+    while (!vx::relight(&u)) {}
+    const int in_sky = int(vx::light_at(9, 3, 9)) >> 4, in_lamp = int(vx::light_at(6, 2, 9)) & 15;
+    if (pass == 0) { glass_in = in_sky * 100 + in_lamp; CHECK(in_sky == 7, "the sky does not come through a glass roof (%d)", in_sky); CHECK(in_lamp >= 10, "a lamp's light does not come through a glass wall (%d)", in_lamp); }
+    else { glass_ctl = in_sky + in_lamp; CHECK(in_sky == 0 && in_lamp == 0, "the control's glass (no shape) let light through (%d, %d)", in_sky, in_lamp); }
+  }
+  printf("glass: sky and lamp inside the room %ld; the control (no shape) %ld\n", glass_in, glass_ctl);
   // 3b. boxes and balls of more than 64 cells (their light is repaired in one go): equal to a relight from nothing, with shapes, plants and lamps among what goes and what comes
   { long many = 0, badm = 0, stale = 0;
     for (int rep = 0; rep < 40; ++rep) {
       vx::reset(); looks(rep % 4 != 3); world(24, 24, 24); int64_t u;   // (every fourth world without shapes: the way of a game that has none)
-      auto any = [&] { const int k = rnd(12); return k < 3 ? 0 : k < 5 ? 1 : k == 5 ? 2 : k == 6 ? 3 : k == 7 ? 4 : rep % 4 != 3 ? 10 + rnd(15) : 1; };
+      auto any = [&] { const int k = rnd(12); return k < 3 ? 0 : k < 5 ? 1 : k == 5 ? 2 : k == 6 ? 3 : k == 7 ? 4 : rep % 4 != 3 ? (rnd(4) == 0 ? 30 + rnd(2) : 10 + rnd(15)) : 1; };
       for (int i = 0; i < 2500; ++i) setb(rnd(24), rnd(24), rnd(24), any());
       while (!vx::relight(&u)) {}
       for (int i = 0; i < 25; ++i) {

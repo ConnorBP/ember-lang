@@ -15,6 +15,7 @@ constexpr int kLookW = 256, kLookH = 336;   // rows 0..159 a texture's 64 pixels
 constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
 constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)
 constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
+constexpr int kKindClear = 192;             // block_flags: shape 33 or 34, a clear block (glass, ice): the bits of boxes and of glowing texels together, which no other block has. The first walk takes it as a cube and marks it as a shape; the second pass bends the ray (kLookFx bit 16; bit 32: ice)
 constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame = 0);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
@@ -59,7 +60,7 @@ int paint_main(int id, int side);
 constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
 constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of its own cell
 int box_cells();   // how many cells of the world hold a shape made of boxes
-bool boxes_in_view();
+bool boxes_in_view(bool clear = false);   // clear: the cells of glass and ice
 int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).
