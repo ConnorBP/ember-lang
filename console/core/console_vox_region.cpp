@@ -428,7 +428,7 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
     j.counter = ++g_counter;
     j.bytes = std::move(bytes);
     if (orphan) g_gone.insert(j.counter);
-    else { r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
+    else { if (r.wr_busy) r.last.clear(); r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
     g_out.push_back(std::move(j));
     ++g_stats.writes;
 }
@@ -440,7 +440,7 @@ void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const Thing
     encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : g_newest);
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
+    if (!r.wr_busy && !g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
@@ -532,7 +532,8 @@ void save_dirty(bool all) {
     for (auto& e : g_regs) {
         Reg& r = e.second;
         const bool want = r.dirty || (g_knob[4] && r.state == 2);
-        if (!want || r.wr_busy || r.state != 2 || r.damaged) continue;   // (a region the core could not read, also one that a newer program wrote, is never written over, whatever the store says of its copies)
+        if (!want || r.state != 2 || r.damaged) continue;   // (a region the core could not read, also one that a newer program wrote, is never written over, whatever the store says of its copies)
+        if (r.wr_busy && !(all && r.gen != r.sent_gen)) continue;   // (one write of a region at a time; but the host that says flush may never tick again (a page that goes away): what changed since the write on its way goes after it)
         if (!all && r.retry_at > g_tick) continue;
         if (all) save_region(e.first, r, false);
         else if (!r.sl.on) r.due = true;   // the periodic save: read in slices (slices_begin, step_slice)
@@ -972,6 +973,7 @@ void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len) {
 void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status) {
     if (status == 1 && g_wl_state == 2 && !std::binary_search(g_wl.begin(), g_wl.end(), world) && g_wl.size() < size_t(kWorldsMax)) g_wl.insert(std::lower_bound(g_wl.begin(), g_wl.end(), world), world);
     const auto fr = g_regs.find(Key{rx, rz});
+    if (status == 1 && world == g_world && fr != g_regs.end()) fr->second.on_disk = true;   // (also a write that a newer one has overtaken)
     if (world != g_world || fr == g_regs.end() || fr->second.counter != counter) {
         // a write of a world that has gone (or an older one)
         g_gone.erase(counter);

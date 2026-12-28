@@ -891,6 +891,24 @@ bool leaving_stores_region() {
   host.unbind();
   return good;
 }
+// the host says flush while a write of the region is on its way (a page that goes away: the cart is ticked and flushed in one go, no answer comes in between): what changed since is written, too.
+// `back`: the change since is the way back to what the store held before the write (which may not be taken for "nothing differs from the store")
+bool flush_twice(bool back) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  h.delay = 6;
+  g_src_override.clear();
+  if (!start(h, 100, 100)) return false;
+  if (back) { cmd(2, 90, 40, 100, 7); tick(h); h.flush(); for (int i = 0; i < 20; ++i) tick(h); }
+  const auto key = std::make_tuple(kSeed, int64_t(0), int64_t(0));
+  cmd(2, 100, 40, 100, 7); ec_tick(0);
+  ec_reg_flush(); h.poll();
+  cmd(2, back ? 100 : 101, 40, 100, back ? 0 : 7); ec_tick(0);
+  ec_reg_flush(); h.poll();
+  for (int i = 0; i < 40; ++i) h.poll();   // the answers come; no tick any more
+  return h.mem.count(key) != 0 && region_count_7(h.mem[key]) == (back ? 1 : 2) && !ec_reg_busy();
+}
 // regions of two numbers above the cart's newest, seen in turns: the log names each once, not one a tick
 int newer_rules_said() {
   vox::reg_test_knob(0, 0);
@@ -1544,6 +1562,7 @@ int main(int argc, char** argv) {
     ok(cw, "a save, and another world in the next tick: the blob still waits for the regions of the world that was left (" + why + ")");
   }
   ok(pause_stores_blob(), "the pause screen opened in the tick of a save (no tick comes any more): the region and the blob are both stored");
+  ok(flush_twice(false) && flush_twice(true), "a flush while a write of the region is on its way writes what changed since, also when that is the way back to the state before it");
   ok(leaving_stores_region(), "the game is closed and the cart changes a block in the tick of its last save: the block is in the region file and the save beside it");
   {
     const int n = newer_rules_said();
