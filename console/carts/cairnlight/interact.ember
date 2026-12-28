@@ -18,7 +18,7 @@ fn items_tick() {
         if (g_it_id[i] != 0) {
             let bi: i64 = 16 + i;
             if (g_it_t[i] == 0) {
-                body_size(bi, 100, 100, 0);
+                body_size(bi, 100, 100, fl_carry());
                 body_set(bi, g_it_x[i], g_it_y[i], g_it_z[i]);
                 body_vel(bi, (rnd(9) - 4) * 24, 520, (rnd(9) - 4) * 24);
             }
@@ -32,7 +32,7 @@ fn items_tick() {
                 body_size(bi, 100, 100, 8);        // pulled: it flies (no weight), but still cannot pass through blocks
                 body_vel(bi, pull(ex), pull(ey), pull(ez));
             } else {
-                body_size(bi, 100, 100, 0);
+                body_size(bi, 100, 100, fl_carry());
             }
             if (g_it_hold[i] == 0 && g_it_t[i] >= 400 && d2 < 1536 * 1536 && inv_room(g_it_id[i])) {
                 body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
@@ -79,7 +79,7 @@ fn drop_out(id: i64, n: i64, x: i64, y: i64, z: i64) {
 fn falls(id: i64) -> bool { return id == B_SAND || id == B_ASH; }
 fn free_cell(x: i64, y: i64, z: i64) -> bool {
     let v: i64 = vox_get(x, y, z);
-    return v == B_AIR || v == B_WATER;
+    return v == B_AIR || is_water(v);
 }
 fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
@@ -89,7 +89,7 @@ fn fall_check(x: i64, y: i64, z: i64) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
             g_fl_t[f] = 0;
-            vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+            vox_set(x, y, z, fl_hole(x, y, z));
             body_size(8 + f, 230, 230, 0);
             body_set(8 + f, x * 256 + 128, y * 256, z * 256 + 128);
             return;
@@ -165,7 +165,7 @@ fn break_block(c: i64) {
     }
     let d: i64 = drop_of(id);
     on_broken(id, x, y, z);
-    vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+    vox_set(x, y, z, fl_hole(x, y, z));
     g_n_mined += 1;
     g_mine_acts += 1;
     if (g_world == 3) { ll_dug(id, x, y, z); }
@@ -294,7 +294,7 @@ fn place_target() -> i64 {
     let nz: i64 = (pz_of(c)) + face_dz(f);
     if (!in_land(nx, nz) || ny < 1 || ny > g_wy - 5) { return NONE; }
     let there: i64 = vox_get(nx, ny, nz);
-    if (there != B_AIR && there != B_WATER) { return NONE; }
+    if (there != B_AIR && !is_water(there)) { return NONE; }
     if (there == B_WATER && g_world == 3 && ny < cx(g_py) - 1) { let e: i64 = ll_edge_target(); if (!is_none(e)) { return e; } }      // not the bed of the river: the bridge before your feet
     if (g_world == 3 && fi_n == 0) { let s: i64 = ll_gap_target(nx, ny, nz); if (!is_none(s)) { return s; } }      // a step of home's broken stair
     if (cell_hits_body(nx, ny, nz)) { return NONE; }
@@ -335,7 +335,7 @@ fn take_back() -> bool {
     if (kin(id) != g_lp_id || !drop_room(kin(id))) { return false; }
     if (id == B_CRATE && crate_used_at(g_lp_x, g_lp_y, g_lp_z) > 0) { return false; }
     on_broken(id, g_lp_x, g_lp_y, g_lp_z);
-    vox_set(g_lp_x, g_lp_y, g_lp_z, water_beside(g_lp_x, g_lp_y, g_lp_z) ? B_WATER : B_AIR);
+    vox_set(g_lp_x, g_lp_y, g_lp_z, fl_hole(g_lp_x, g_lp_y, g_lp_z));
     if (inv_add_n(kin(id), 1) > 0) { spill(kin(id), 1); }
     g_stat_used -= 1;
     g_lp_id = 0;

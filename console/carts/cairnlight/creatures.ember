@@ -117,7 +117,7 @@ fn c_add(k: i64, x: i64, y: i64, z: i64) -> i64 {
         if (c_k[i] == 0) {
             c_k[i] = k; c_hp[i] = c_hp0(k); c_st[i] = 0; c_t[i] = 0; c_a[i] = 0; c_b[i] = 0; c_age[i] = 0; c_flash[i] = 0; c_kx[i] = 0; c_kz[i] = 0; c_wind[i] = 0;
             c_hx[i] = x; c_hz[i] = z;
-            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1);
+            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1 | fl_carry());
             body_set(24 + i, x, y, z);
             return i;
         }
@@ -154,7 +154,7 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     let y: i64 = top_cell(x, z, g_wy - 3);
     if (y < 2 || y > g_wy - 4) { return NONE; }
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
+    if (below <= 0 || is_water(below) || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
     return cell(x, y + 1, z);
 }
 fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
@@ -234,7 +234,7 @@ fn spawn_cave_spot() -> i64 {
     let z: i64 = land_z(cx(g_pz) + (isin(a) * r) / 16384);
     let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
     for (let mut y: i64 = y0; y > 5; y -= 1) {
-        if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z))) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (l & 15) < 4 && !hearth_near(x, y, z, 12)) { return cell(x, y, z); }
             return NONE;
@@ -412,7 +412,7 @@ fn think_drift(i: i64) {
 fn think_slag(i: i64) {
     // it cools and stops when wet; what is left is a crust of emberstone
     let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
-    if (vox_get(x, y, z) == B_WATER || vox_get(x, y - 1, z) == B_WATER) { c_kill(i, false); drop_out(B_STONE, 1, x, y, z); sfx_hiss(); return; }
+    if (is_water(vox_get(x, y, z)) || is_water(vox_get(x, y - 1, z))) { c_kill(i, false); drop_out(B_STONE, 1, x, y, z); sfx_hiss(); return; }
     if (d2p(i) > 14 * 256 * 14 * 256 && c_st[i] == 0) { body_vel(24 + i, 0, body_get(24 + i, 4), 0); c_step(i); return; }
     hint_show(H_SLAG);
     c_bite(i);
@@ -439,7 +439,7 @@ fn sees(i: i64) -> bool {
     let ex: i64 = g_px; let ey: i64 = g_py + EYE; let ez: i64 = g_pz;
     for (let mut s: i64 = 1; s < 6; s += 1) {
         let v: i64 = vox_get(cx(sx + (ex - sx) * s / 6), cx(sy + (ey - sy) * s / 6), cx(sz + (ez - sz) * s / 6));
-        if (v > 0 && v != B_WATER && v != B_LEAF && v != B_GLASS) { return false; }
+        if (v > 0 && !is_water(v) && v != B_LEAF && v != B_GLASS) { return false; }
     }
     return true;
 }

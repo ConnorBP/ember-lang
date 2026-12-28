@@ -1868,6 +1868,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         perf_last_ms = t;
         ++perf_sec;
         std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+        if (ec_vox_info(13)) std::fprintf(stderr, "FLOW t=%d looks=%d waves=%d wrote=%d states=%d basins=%d ticks=%d all_ms=%.2f worst_ms=%.2f\n", perf_sec, ec_vox_info(14), ec_vox_info(15), ec_vox_info(16), ec_vox_info(17), ec_vox_info(18), ec_vox_info(19), ec_vox_info(20) / 1000.0, ec_vox_info(21) / 1000.0);   // the liquids that run
         std::fprintf(stderr, "LAND t=%d worst_step_ms=%.2f\n", perf_sec, ec_vox_info(10) / 1000.0);   // the land work of the worst tick of this second (making pieces, apart from the cart and the upload)
         if (ec_far_info(0)) std::fprintf(stderr, "FAR t=%d ok_coarse=%d ok_exact=%d worst_step_ms=%.2f\n", perf_sec, ec_far_info(2), ec_far_info(3), ec_far_info(6) / 1000.0);   // the far map: how far it is filled (cells round the eye) and the far work of the worst tick of this second
         backlog_peak_ms = 0.0;

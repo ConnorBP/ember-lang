@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace { constexpr unsigned kRG32UI = 0x823C, kRGBA32UI = 0x8D70, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; constexpr unsigned kRG8UI = 0x8238; constexpr int kFarW = 256, kFarRows = 288; }
+namespace { constexpr unsigned kRG32UI = 0x823C, kRGBA32UI = 0x8D70, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 576; constexpr unsigned kRG8UI = 0x8238; constexpr int kFarW = 256, kFarRows = 288; }
 namespace ember::display {
 
 using namespace gl;

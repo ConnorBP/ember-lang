@@ -363,12 +363,14 @@ fn do_use_target() -> bool {
 // X: use what you point at; with nothing, eat the selected thing, else open the satchel
 fn use_press() {
     if (do_use_target()) { return; }
+    if (fl_use_bucket()) { return; }
     if (eat_selected()) { return; }
     open_bag(0);
 }
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
+    if (fl_use_bucket()) { return true; }
     if (g_world == 1 && sow_selected()) { return true; }
     return place_block();
 }
@@ -404,7 +406,7 @@ fn sow_at(x: i64, z: i64) {
 // the dark places: cave floors out of the sky's light
 fn sow_cave(x: i64, z: i64) {
     for (let mut y: i64 = GROUND; y <= GROUND + 6; y += 1) {
-        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z))) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (hash2(x * 17 + z, y) % 9) == 0) { vox_set(x, y, z, B_CELLARCAP); }
             return;

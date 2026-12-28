@@ -1653,7 +1653,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
-- [ ] **Water and lava that flow** (the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
+- [x] **Water and lava that flow** (done 2026-12-28, see "Water and Slag That Run"; the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
 - [ ] Things to ride: boats (done 2026-12-28), carts on rails.
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
@@ -1704,7 +1704,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"): flowing water and slag, orders, glass; track and carts; belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts; belts, cords, weather; the long nights.
 
 ## The Code Audit of 2026-12-27
 
@@ -1770,3 +1770,22 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 - [x] The first start after an update drew every second picture only: the limit took the driver's 4 to 7 seconds of building for one slow picture. It sees the chip's time alone now, natively and on the page, and comes back to every picture (`shader_pace_test`, `shader_gl_test`, `web_shader_pace_page`).
 - [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is.
+
+## Water and Slag That Run (2026-12-28)
+
+- [x] Liquids run in every block world (`docs/planning/plan_FLOW.md`): only springs and solid blocks are real, everything that runs is worked out from them. So a flood ends by itself, what is cut off runs dry and leaves nothing in the save, and no spring is lost or doubled. `vox_flow_test` holds the console against a plain model of the rule; thirty new seeds run every night (`flow-nightly`).
+- [x] Five words: `vox_flow`, `vox_level`, `vox_dip`, `flow_next`, `flow_was`, and `vox_run` in a shader. Guide with a small cart, the editor, the lists, the console skill. A cart that never calls `vox_flow` pays nothing and draws what it drew.
+- [x] A tick of the running keeps to 1.1 ms on the handheld whatever a cart does to it; what is over the free part is taken from the cart. Definitions that would make a liquid out of itself are refused.
+- [x] Cairnlight, the Long Land: a bank blown open becomes a bay, ditches lead water 50 blocks, small ponds run out, rivers never; the bucket (X, and the hand says what it holds); a flooded house is dry again half a minute after the hole is shut, and its hearth is out; slag crawls, is heard before it comes, burns and throws back, sets to clinker with steam; a current carries people, creatures, things and boats. The three old islands keep their still water.
+- [x] The picture: a second pass for the lowered, leaning surface, chip and processor and browser equal to the pixel (`shader_gl_test`, `web_shader_flow_page`), with the pictures of the textures at a distance on it. On the horizon a narrow brook leaves its cell to the land.
+- [x] Played by a bot with buttons (`cairnlight_flow_play_test`): bucket, holes at a river, a flooded house, slag overhead, a boat, the save, and three towers after their pool or slag was let out. The bot won all eight kinds of tower.
+- [x] A region of a newer save format is left alone, also when one builds there; before, the older program wrote over it.
+- [x] The docs file may be 512 KB: it is loaded when somebody opens the docs, never at the start.
+- [ ] No person has played with it yet: the feel of a current, how far slag throws, how loud a brook is.
+- [ ] The slag has no content of its own: orders, the Cinderlands' tower with the slag led into its bowl, what clinker is good for (package `ll-slag`).
+- [ ] One content for all the buckets one carries.
+- [ ] A boat needs three blocks of water under it, so it rides a current only in a deep canal with a weir.
+- [ ] A cart that lets a whole floor of 961 slag cells set in one go makes one tick of 18 ms on the handheld, sixty-four hollows of 961 cells filled in one tick 12 ms once.
+- [ ] `land16` (sixteen standing views one after the other) stays a little under 60 pictures a second on the handheld, with and without running water: two seconds in which the view jumps.
+- [ ] A flood of more than 65,000 cells of hollows in one go takes minutes to settle.
+- [ ] A bounded world read from a pack gets its running water anew; the pack does not hold how far it had come.

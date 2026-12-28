@@ -17,6 +17,7 @@
 #include "console_vox_far.hpp"
 #include "console_vox_gpu.hpp"
 #include "console_vox_body.hpp"
+#include "console_vox_flow.hpp"
 #include "console_body.hpp"
 #include "console_blob.hpp"
 #include "console_shader.hpp"
@@ -183,7 +184,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip"};
     return names.count(name) != 0;
 }
 
@@ -1755,6 +1756,18 @@ int64_t n_vox_body(int64_t m, int64_t turn, int64_t light) {
     const vox::SpriteSink sink{nullptr, &vox_sprite_put, &vox_sprite_put_z};
     return vox::body_draw(int(clampi(m, -1, 99)), vox::state().at_x, vox::state().at_y, vox::state().at_z, int(turn & 4095), int((turn >> 16) & 4095), int((turn >> 32) & 4095), int(clampi(light, 0, 100)), sink, &wk.extra);
 }
+// running liquids (console_vox_flow.hpp)
+int64_t n_vox_flow(int64_t src, int64_t run, int64_t how, int64_t meets) {
+    Work wk;
+    wk.extra = 600;
+    if (vox::flow_define(src, run, how, meets)) return 1;
+    vox_misuse(vox::kMFlow, "vox_flow: two liquids at most, each with a running block of its own (vox_block flag 1, no plant), after the world is there; 1 to 7 blocks, at least 4 ticks; what two of them make is a still block");
+    return 0;
+}
+int64_t n_vox_level(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 2; return vox::flow_level(x, y, z); }
+int64_t n_vox_dip(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 200; return vox::flow_dip(x, y, z, &wk.extra); }
+int64_t n_flow_next() { Work wk; wk.extra = 2; return vox::flow_next(); }
+int64_t n_flow_was() { Work wk; wk.extra = 1; return vox::flow_was(); }
 void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
     Work wk;
     const bool big = (flags & 1) != 0;
@@ -2112,6 +2125,11 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_spr_fit>(m, "spr_fit", V, {I, I, I, I, I, I});        // 151 (a sprite at any size)
     reg<&n_vox_model>(m, "vox_model", V, {I, I, I, I});          // 152
     reg<&n_vox_body>(m, "vox_body", I, {I, I, I});               // 153
+    reg<&n_vox_flow>(m, "vox_flow", I, {I, I, I, I});            // 154 (running liquids)
+    reg<&n_vox_level>(m, "vox_level", I, {I, I, I});             // 155
+    reg<&n_flow_next>(m, "flow_next", I, {});                    // 156
+    reg<&n_flow_was>(m, "flow_was", I, {});                      // 157
+    reg<&n_vox_dip>(m, "vox_dip", I, {I, I, I});                 // 158
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

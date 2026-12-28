@@ -19,6 +19,7 @@
 #include "console_vox_internal.hpp"
 #include "console_vox_body.hpp"
 #include "console_vox_region.hpp"
+#include "console_vox_flow.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -200,6 +201,7 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
             light_recover(col);
         }
     if (changed > 0 && !small && small_mode != kMany) light_restart();
+    if (changed > 0 && !small && flow_on()) extra += flow_box(x0, y0, z0, x1, y1, z1);   // (the running's share of the price)
     *units = 1 + columns + (visited >> 4) + (scanned >> 3) + extra;
     return changed;
 }
@@ -311,6 +313,7 @@ void reset() {
     reg_attach(false);
     reg_cold_start();
     path_reset();
+    flow_reset();
     g = State();
     unwant_skin();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
@@ -338,7 +341,7 @@ int64_t world_hash() {
 }
 
 // ------------------------------------------------------------------ world
-int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units, bool same) {
     *units = 1;
     if (land_mode()) return 0;   // a land rule makes land; it does not make worlds
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
@@ -373,13 +376,14 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     path_reset();
     light_new_world();
     pack_reset();
+    flow_new_world(same);
     touch_all();
     *units = 1 + (n >> 6);
     return n;
 }
 
-int64_t endless_new(int64_t seed, int64_t* units) {
-    const int64_t n = new_world(kWinCols, 64, kWinCols, units);
+int64_t endless_new(int64_t seed, int64_t* units, bool same) {
+    const int64_t n = new_world(kWinCols, 64, kWinCols, units, same);
     if (n == 0) return 0;
     g.endless = true;
     g.seed = seed;
@@ -433,6 +437,7 @@ int64_t write_cell_phys(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* un
         g.top[col] = uint8_t(rescan(col, int(y) - 1, &scanned));
         *units += scanned >> 3;
     }
+    if (flow_on()) *units += flow_wrote(int(x), int(y), int(z));
     return oldid;
 }
 
@@ -623,6 +628,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     if (b.closed) g.closed_on = true;
     const bool is_boxes = flags_boxes(b.flags);
     if (is_boxes) g.boxes_on = true;
+    flow_block_changed(int(id));
     if (g.cells && was_boxes != is_boxes) heights_kinds_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && (was_liquid != is_liquid || was_thin != b.thin)) sun_flags_changed();   // what throws a shadow: everything but liquids, plants and thin shapes
@@ -836,6 +842,7 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const int64_t crack = S.mark_crack;
     const int mark_col = S.mark_col;
     int64_t steps = 0, hits = 0;
+    const bool runs = flow_on();
     // a cut-out block's texel at the place a ray meets a face of one of its boxes is clear, and near enough to be seen (the rule of the cubes below)
     auto holes_at = [&](const Block& B, int face, const int64_t o[3], const int64_t d[3], int64_t q, int64_t dist, uint32_t lenq) {
         const int ti = face == 3 ? B.top : B.side;
@@ -981,6 +988,17 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 }
                 int64_t t = kk >> 2;
                 bool inner = false;
+                if (runs && flow_run_id(m)) {   // running liquid: a block as high as it stands, the ray goes on over it
+                    const int lv = flow_level(xx, yy, zz) & 15;
+                    if (lv < 8) {
+                        Shape low;
+                        low.n = 1; low.box[0] = ShapeBox{{0, 0, 0}, {16, uint8_t(std::max(1, lv) * 2), 16}};
+                        const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
+                        BoxRay br;
+                        if (!ray_boxes(low, o, d, c0, t, LK >> 2, &br, [](int, int64_t) { return false; })) continue;
+                        t = br.q; face = br.face;
+                    }
+                }
                 if (B.open) {   // a shape of boxes: the ray goes on when it passes them; a face inside the cell is lit by the cell's own light
                     const int64_t o[3] = {ex, ey, ez}, d[3] = {dx, ry, dz}, c0[3] = {xx * 256, yy * 256, zz * 256};
                     BoxRay br;

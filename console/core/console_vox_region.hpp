@@ -42,7 +42,7 @@ enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8, kSaved
 // the status of reg_written that means the cart's total (kRegTotalBytes) is reached: a region that is not stored yet is not stored (what is stored is never touched)
 constexpr int kRegWroteLimit = 6;
 
-typedef std::vector<std::pair<uint16_t, uint8_t>> Edits;   // cell number in the piece, block (0 air)
+typedef std::vector<std::pair<uint16_t, uint16_t>> Edits;   // cell number in the piece, block (0 air); running liquid (format 3): block | its state << 7 | 1 << 15 when the land has air there
 
 // the core's side
 void reg_attach(bool on);

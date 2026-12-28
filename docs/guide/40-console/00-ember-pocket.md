@@ -604,7 +604,7 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | Signature | What it does |
 |---|---|
 | `body_set(i: i64, x: i64, y: i64, z: i64)` | put body `i` (0..47) at a place in 1/256 block, `y` its feet, `x` and `z` its middle; at rest |
-| `body_size(i: i64, w: i64, h: i64, flags: i64)` | its width and height in 1/256 block (1 to 1,024 and 1 to 2,048); flags 1 steps up one block, 2 careful (never walks off an edge it stands on), 4 floats (rises to the surface), 8 no weight, 16 curtain (walks through leaves) |
+| `body_size(i: i64, w: i64, h: i64, flags: i64)` | its width and height in 1/256 block (1 to 1,024 and 1 to 2,048); flags 1 steps up one block, 2 careful (never walks off an edge it stands on), 4 floats (rises to the surface), 8 no weight, 16 curtain (walks through leaves), 32 running liquid carries it along (`vox_flow`) |
 | `body_vel(i: i64, vx: i64, vy: i64, vz: i64)` | its speed in 1/4,096 block a tick (clamped to 4,095) |
 | `body_step(i: i64) -> i64` | one tick: weight (64 a tick, at most 2,032; in water 16 and 224), then x, z and y one axis at a time against the cells; it never ends inside a block or outside the world. Returns bits: 1 on ground, 2 hit x, 4 hit z, 8 hit head, 16 feet in water, 32 eyes in water, 64 stepped up, and from bit 8 the quarter blocks fallen when it landed (0 landing in water). A jump speed of 848 rises 1.27 blocks. Charges 24 |
 | `body_get(i: i64, what: i64) -> i64` | 0..2 place (1/256), 3..5 speed, 6 the block underfoot, 7 on ground |
@@ -641,6 +641,85 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `thing_del(id: i64) -> i64` | removes a thing for good. Returns 1, or 0 when it was gone |
 | `thing_near(x: i64, z: i64, r: i64, kind: i64) -> i64` | lists the awake things of `kind` (0 for any) within `r` blocks of `(x, z)`, nearest first and then by id (every machine makes the same list; at most 1,024); returns how many. Read the list with `thing_nth` |
 | `thing_nth(i: i64) -> i64` | the id of the `i`-th thing of the last `thing_near` (0 past the end) |
+
+#### Water and slag that run
+
+A cart can let a liquid run: water that leaves a spring, goes down a hill, fills a hollow at its foot and stops; slag that crawls. Five words, all of them in the world of the blocks above. A cart that never calls `vox_flow` pays nothing for them and draws every picture exactly as before.
+
+| Signature | What it does |
+|---|---|
+| `vox_flow(source: i64, running: i64, how: i64, meets: i64) -> i64` | from now on the block `source` (a still liquid: the cart writes it, and so does the land) runs as the block `running` (which only the console writes). Call it once for each liquid (two at most), after `vox_new` or `vox_endless` and before the first piece of land is made, and give both blocks the liquid flag 1 in `vox_block` (the source may be a solid block too: slag is one you stand on). It holds for this world: after the next `vox_new` or `vox_endless` nothing runs until you call it again. Returns 1, or 0 with one log line when it is refused. `how`: bits 0 to 3 the blocks it reaches over flat ground (1 to 7), bits 4 to 11 the ticks a block takes (4 to 255), bits 12 to 22 the largest hollow it fills (0 to 1,024 cells), bits 24 to 27 how much thinner a block of channel makes it, of 64 (0: not at all), bits 28 to 39 the largest still pond of the land that runs out when something runs away from it (0: none; endless worlds only), bit 40: `flow_next` tells every place it comes to. `meets`: the other liquid's source in bits 0 to 6 (it sets where they touch) and the block that makes in bits 8 to 14 (0: none), a still block that is no part of a liquid |
+| `vox_level(x: i64, y: i64, z: i64) -> i64` | what stands in the cell: 0 nothing, else the height in eighths of a block (1 to 8) plus 16 when it falls plus 32 when it is a source, and the way it runs (1 to 8, in eighths of a turn from +z) in bits 8 and up |
+| `vox_dip(x: i64, y: i64, z: i64) -> i64` | a bucket is dipped into the cell: the source's block, or 0 for nothing. Running water is taken without loss. Of a still body it takes one source, but not when two others stand beside or under it (two sources make a third). The cell is written for you |
+| `flow_next() -> i64` | the next place (a `vox_at` place) where running liquid washed a plant away, where two liquids made a block, or, with bit 40 of `how`, where it came to (each cell of a hollow that fills, too); -1 when there is none. Ask until -1: up to 4,096 places wait |
+| `flow_was() -> i64` | what stood there before, for the place `flow_next` just gave (0: free air) |
+
+**What it does.** Only sources and solid blocks are real; everything that runs is worked out from them, so the same blocks always come to the same picture, whatever happened before, a flood ends by itself, and what is cut off runs dry. Water goes down first, then sideways to the nearest place where it can fall within four blocks, and it goes a block less far for each block over open ground. A hollow of at most the size you gave in `how` that the water cannot leave fills up evenly, a layer at a time, and sinks again when it is cut off. A plant in its way is washed away (you are told by `flow_next`). Do not write the running block yourself: a running cell without a source is dry a moment later. A cart's writes are looked at when the tick ends, a blast of a hundred calls at once.
+
+**Cost.** The running has a budget of its own in every tick, counted in the units of a cart's tick (about 1.1 ms on the handheld, and one basin that has begun, at most); what it does not get done waits for the next tick and only makes a flood slower, never different. A write beside liquid costs up to 800 units more and a box of cells about 4 units a cell; `vox_dip` costs 200 units and, in still water, 110 for each cell it has to look through for the source (at most 1,024); what the running used in a tick beyond 100,000 units is taken from the budget of the next tick of the cart (at most a tenth of it), and the `COST` line of `console_run` counts it in. A liquid that gives light (slag) repairs the light at every cell it comes to or leaves, 0.5 ms each on the handheld, so at most two cells a tick change: slag crawls.
+
+**Bad arguments never trap.** `vox_flow` returns 0 and writes one log line when there is no world yet, when a block is not 1 to 127 or both are the same, when `running` has no liquid flag, when it reaches 0 or over 7 blocks, takes under 4 ticks a block, fills a hollow of over 1,024 cells, when it would be a third liquid, when `running` is a plant, when one block would have two parts (the running block of one liquid is the source of the other), when what two liquids make is itself a source or runs, or when a liquid that runs already would get another running block. What ran before goes on. The same call again changes nothing, so it does no harm in `@on_tick`; other numbers for the same two blocks count from then on. `vox_level`, `vox_dip`, `flow_next` and `flow_was` read: outside the world, in a world where nothing runs, or where nothing stands they give 0 (-1 for `flow_next`); `vox_dip` only writes a source it takes.
+
+A spring on a hill, with a hollow at its foot (the world is built in `@entry`, `vox_level` shows what runs):
+
+```ember
+// A spring on a hill: water that runs down the steps, fills the hollow at the foot, and stops.
+const STONE: i64 = 1;
+const SPRING: i64 = 2;   // still water: a source. Only you write it
+const RUN: i64 = 3;      // running water: only the console writes it
+global tm: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    vox_new(48, 32, 48);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 0);
+    vox_tex(r"""
+        cccccccc
+        c1cccc1c
+        cccccccc
+        cccc1ccc
+        cccccccc
+        c1cccccc
+        cccccc1c
+        cccccccc
+    """, 1);
+    vox_block(STONE, 0, 0, 0);
+    vox_block(SPRING, 1, 1, 1);          // flag 1: a liquid
+    vox_block(RUN, 1, 1, 1);
+    // blocks on flat ground | ticks a block << 4 | largest hollow it fills << 12 | a channel's cost << 24
+    vox_flow(SPRING, RUN, 7 | (12 << 4) | (512 << 12) | (1 << 24), 0);
+    vox_box(0, 47 | (3 << 8) | (47 << 16), STONE, 0 - 1);                         // the ground, four blocks thick
+    for (let mut s: i64 = 0; s < 8; s += 1) {                                     // a hill that steps down towards the viewer
+        vox_box((4 + s) << 8, 47 | ((4 + s) << 8) | ((20 - s * 2) << 16), STONE, 0 - 1);
+    }
+    vox_box(20 | (3 << 8) | (23 << 16), 28 | (3 << 8) | (28 << 16), 0, 0 - 1);     // a hollow dug at the foot
+    vox_set(24, 12, 2, SPRING);                                                    // the spring, at the top
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    tm += 1;
+    vox_cam(24 * 256, 14 * 256, 46 * 256);
+    vox_look(2048, 0 - 250, 24, 0);
+    vox_sky(6, 7, 0, 6 * 256);
+    vox_draw();
+    if (tm % 100 == 0) {             // how many cells of the hollow hold water now
+        let mut n: i64 = 0;
+        for (let mut x: i64 = 20; x <= 28; x += 1) { for (let mut z: i64 = 23; z <= 28; z += 1) { if (vox_level(x, 3, z) > 0) { n += 1; } } }
+        tracen(n);
+    }
+}
+```
 
 #### Endless worlds
 

@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const REL_OUT = 'web/console/ide_docs_data.js';
-const MAX_BYTES = 440 * 1024;
+const MAX_BYTES = 512 * 1024;
 const GATE3 = /alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function/;
 
 // ---- the tables (spec 2.13.8; ASCII only) --------------------------------------------------------------------------
@@ -249,7 +249,7 @@ function build(repo) {
     data.pages.map(aj).join(',\n') + '\n]\n}; })();\n';
   if (/[^\n\x20-\x7e]/.test(out)) throw new Error('embed_console_docs: the output holds a character that is not printable ASCII');
   const bytes = Buffer.byteLength(out);
-  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (440 KB: raised for the walks over lists and maps, the lagoon in six steps, the page on developing locally and the block world shaders; the file is loaded when the Docs open)');
+  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (512 KB: raised for the walks over lists and maps, the lagoon in six steps, the page on developing locally, the block world shaders and the running liquids; the file is loaded when the Docs open)');
   return { out, data, notes };
 }
 
