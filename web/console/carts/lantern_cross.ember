@@ -1483,7 +1483,10 @@ fn read_push() -> i64 {
         // he has only just begun to hop to a side and now UP comes: the push was UP
         g_fx = g_hop_from_x;
         g_hop_t = 0;
+        g_stick_dir = d;
         g_push_dir = d;
+        g_push_t = 0;
+        g_push_away = 0;
         return d;
     }
     return -1;

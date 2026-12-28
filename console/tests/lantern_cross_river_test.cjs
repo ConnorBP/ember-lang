@@ -192,6 +192,11 @@ function pushes(M, src, hands, set, n) {
     g.tick(BTN.R); g.run(5, BTN.R | BTN.U);
     s = g.run(12, 0);
     check(s.row === 8 && s.fx === x1, 'a thumb that comes down on the side of UP goes UP (row ' + s.row + ')');
+    g.tick(0, [0, 0, 9, 100]); g.run(4, 0);
+    const x3 = g.last.fx;
+    g.tick(BTN.R, [60, -50, 0, 0]); g.run(30, BTN.U, [30, -120, 0, 0]);
+    s = g.run(10, 0);
+    check(s.row === 8 && s.fx === x3, 'so does a stick, once, however long it is held (row ' + s.row + ')');
   }
   {
     // a second tap while he flies to the first platform or has only just landed, 4 to 11 ticks after the first
