@@ -12802,7 +12802,19 @@ fn ll_region(x: i64, z: i64) -> i64 {
 
 const LL_CACHE: i64[32] = [B_BOARDS, 3, I_KINDLING, 4,   B_WOOD, 3, I_KINDLING, 6,   B_REEDS, 6, I_BROTH, 1,   I_TIN, 2, I_COPPER, 1,
                            I_KALE, 2, I_DOWN, 1,   B_BRICKS, 3, I_ROAST, 1,   I_CLAY, 3, B_REEDS, 4,   B_SLATE, 6, I_KINDLING, 3];
-fn ll_give(id: i64, n: i64) { if (n <= 0) { return; } g_stat_found += n; let left: i64 = inv_add_n(id, n); if (left > 0) { spill(id, left); } }
+
+
+fn ll_heap_takes(id: i64, n: i64) -> bool {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == id && g_it_n[i] + n <= STACK) { return true; } }
+    return item_free() >= 0;
+}
+fn ll_give(id: i64, n: i64) {
+    if (n <= 0) { return; }
+    g_stat_found += n;
+    let left: i64 = inv_add_n(id, n);
+    if (left <= 0) { return; }
+    if (ll_heap_takes(id, left)) { spill(id, left); } else { lk_put_bundle(id, left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+}
 fn ll_is_hut(x: i64, z: i64) -> bool {
     for (let mut i: i64 = 0; i < 3; i += 1) { home_hut(i); if (g_hh_x == x && g_hh_z == z) { return true; } }
     return false;
@@ -13276,7 +13288,11 @@ fn fi_claim(i: i64) {
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
     fi_gift_fill(ft_k[i], ft_g[i] != 0, ft_mx[i] == 0 && ft_mz[i] == 0);
     for (let mut s: i64 = 0; s < 4; s += 1) {
-        if (fi_gn[s] > 0) { let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]); if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); } }
+        if (fi_gn[s] > 0) {
+            let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]);
+            if (left > 0 && item_free() >= 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+            else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+        }
     }
     fi_es[e] = fi_es[e] | 16;
     thing_put(40, fi_crate_x(i), fi_crate_y(i), fi_crate_z(i), 0, 0, 0, 0);
