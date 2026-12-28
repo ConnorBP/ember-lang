@@ -410,8 +410,9 @@ void light_change_many(const std::vector<ManyCell>& list, int64_t* units) {
         }
         S.closed_on = closed;
         g_remq->clear();
-        for (const uint32_t e : lamps)
-            around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, int(e >> 24) - 1); });
+        if (g_vox_knob[7] != 4)   // (4: the control of a test, the lamps found on the way are forgotten)
+            for (const uint32_t e : lamps)
+                around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, int(e >> 24) - 1); });
         for (const ManyCell& m : list) {
             const uint8_t now = slot(idx(m.x, m.y, m.z));
             if (now & 0x80) {   // open now: what stands round it shines in
