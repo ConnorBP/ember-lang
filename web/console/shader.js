@@ -17,7 +17,7 @@
   // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
   const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_HIT = 4, U_AIM = 5, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12, U_FAR = 6, U_HITB = 7;   // (U_FAR: the far map of an endless world with an @far function: 256 x 288 RG8UI)
   const FAR_W = 256, FAR_ROWS = 288;
-  const VH_W = 256, VH_H = 320;
+  const VH_W = 256, VH_H = 576;
 
   // ---- the run time limit (plan_GPU_SHADERS 10.1): the same states as console/display/shader_pace.hpp ---------------------------------
   // EPS.Pace(limits) is the state machine (the host feeds it the milliseconds of each picture); EPS.Guard(storage, prefix) keeps the marker, the
@@ -1059,7 +1059,7 @@
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);
         const hp2 = typeof M._ec_vox_heights === 'function' ? M._ec_vox_heights() : 0;   // the map of heights (7.3 A): 320 rows of 1,024 bytes; an older module has none
-        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, display: M._ec_vox_info(7),
+        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 576 * 1024) : null, display: M._ec_vox_info(7),
                       lookH: M._ec_vox_info(12) || 176, look: M.HEAPU8.subarray(lp2, lp2 + 256 * (M._ec_vox_info(12) || 176)), lookVer: M._ec_vox_info(6),
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)], far: null };
         if (typeof M._ec_sun_rows === 'function') {   // the sun map: the rows this pipeline does not have yet

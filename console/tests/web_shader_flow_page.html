@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_flow_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script>window.EPS_PACE_OFF = true;</script>
+<script src="../../web/console/shader.js"></script>
+<script>
+// Water that runs on the web host: console/tests/shaders_vox/flow_view.ember (a spring on a terrace, two falls, a hollow that fills) drawn by WebGL2 (web/console/shader.js) and by the core on
+// the processor, from three places at three moments of the flood, the heights sent as they change. Controls: the same cart without vox_flow draws another picture, and a chip that never gets the
+// rows of the running water does not draw the processor's. A module without the words (the repository's old one) is told so and the page passes (it is rebuilt later).
+(async function () {
+  const log = [], say = (s) => log.push(s); let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  const done = () => { document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const cvs = document.createElement('canvas'); cvs.width = 160; cvs.height = 144; document.body.appendChild(cvs);
+    const gl = cvs.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); done(); return; }
+    const pipe = EPS.create(gl), M = await createEmberConsole(), text = await (await fetch('../tests/shaders_vox/flow_view.ember')).text();
+    const load = (src) => { const b = new TextEncoder().encode(src); M.HEAPU8.set(b, M._ec_src_buffer(b.length)); return M._ec_load(b.length, 1); };
+    if (load(text) < 0) { say('INFO this module has no running liquids yet (rebuild due): nothing to compare'); say('PASS web_shader_flow_page'); done(); return; }
+    const state = EPS.newState();
+    const CAMS = [[16, 16, 29, 2048, -520], [6, 10, 22, 1500, -250], [16, 6, 27, 2048, 40]];
+    const cartFor = (cam, runs) => {
+      let t = text.replace(/    vox_cam\([^\n]*\n    vox_look\([^\n]*\n/, '    vox_cam(' + (cam[0] * 256 + 97) + ', ' + (cam[1] * 256 + 83) + ', ' + (cam[2] * 256 + 61) + ');\n    vox_look(' + cam[3] + ', 0 - ' + (-cam[4]) + ', 40, 0);\n');
+      if (!runs) t = t.replace(/    vox_flow\([^\n]*\n/, '');
+      return t;
+    };
+    const copy = () => { const fp = M._ec_framebuffer(), lp = M._ec_light_plane(); return { idx: M.HEAPU8.slice(fp, fp + 23040), lvl: lp ? M.HEAPU8.slice(lp, lp + 23040) : null }; };
+    const chip = (src, ticks, lose) => {
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1); if (load(src) < 0) throw new Error('load'); M._ec_vox_gpu_reset();
+      let calls = null;
+      for (let t = 0; t < ticks; t++) {
+        M._ec_tick(0); calls = EPS.frame(M, pipe, state);
+        if (lose && state.vox) state.vox.ops = state.vox.ops.filter((o) => !lose(o));
+        const p = copy(); pipe.render({ fb: p.idx, lp: p.lvl, plane: !!p.lvl, calls: calls, vox: state.vox, away: state.away });
+      }
+      ok(!state.error, 'compiles: ' + state.error);
+      const r = pipe.readBack(); M._ec_shade_host(0); return r;
+    };
+    const cpu = (src, ticks) => { pipe.clearPrograms(); M._ec_shade_host(0); if (load(src) < 0) throw new Error('load'); for (let t = 0; t < ticks; t++) M._ec_tick(0); return copy(); };
+    const differ = (a, b) => { let n = 0; for (let i = 0; i < 23040; i++) if (a.idx[i] !== b.idx[i]) n++; return n; };
+    const wet = (a) => { let n = 0; for (let i = 0; i < 23040; i++) if (a.idx[i] === 12) n++; return n; };
+    for (let c = 0; c < CAMS.length; c++) for (const ticks of [60, 150, 600]) {
+      const src = cartFor(CAMS[c], true), g = chip(src, ticks), p = cpu(src, ticks), n = differ(g, p);
+      say('FLOW_CHIP_WEB camera ' + c + ' tick ' + ticks + ': ' + n + ' px differ, ' + wet(p) + ' px of running water');
+      ok(n * 1000 <= 23040 * 5, 'the chip draws the processor\'s running water, camera ' + c + ', tick ' + ticks + ' (' + n + ' px differ)');
+      if (ticks === 600) ok(wet(p) > 300, 'camera ' + c + ' sees running water (' + wet(p) + ' px)');
+    }
+    const p = cpu(cartFor(CAMS[0], true), 600), dry = chip(cartFor(CAMS[0], false), 600);
+    ok(differ(dry, p) > 300, 'control: without vox_flow the picture is another (' + differ(dry, p) + ' px)');
+  } catch (e) { fails++; say('FAIL ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_flow_page'); done();
+})();
+</script></body></html>

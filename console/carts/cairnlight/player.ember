@@ -188,7 +188,7 @@ fn player_tick() {
             vy = jump_held ? 420 : (bt(5) ? 0 - 420 : 0);
         }
     }
-    body_size(PB, 2 * HW, BH, flags);
+    body_size(PB, 2 * HW, BH, flags | fl_carry());
     body_vel(PB, vx, vy, vz);
     curtains_open();
     let py0: i64 = g_py;

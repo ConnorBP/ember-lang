@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_flow.hpp"
 #include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 
@@ -20,6 +21,7 @@ uint32_t g_stamp = 1;
 bool g_world_moved = true;
 bool g_heights_dirty = true;
 static uint32_t g_look_ver = 1;
+extern uint8_t g_map[kMapW * kMapH * 4];   // the map of heights (below)
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
@@ -116,6 +118,16 @@ int64_t column_top(int64_t x, int64_t z) {
     const uint8_t* m = heights_data();
     return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
 }
+int run_bits(int64_t x, int64_t y, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return 8;
+    if (S.endless) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 8;
+    const uint8_t* t = &g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4];
+    int a = t[0] | t[1] << 8;
+    if ((a & 32831) != (32768 | int(y))) { a = t[2] | t[3] << 8; if ((a & 32831) != (32768 | int(y))) return 8; }
+    return (((a >> 6) & 7) + 1) | ((a >> 9) & 15) << 4;
+}
 int column_over(int64_t x, int64_t z) {
     const State& S = state();
     if (!S.cells) return 255;
@@ -157,9 +169,9 @@ int cell_id(int64_t x, int64_t y, int64_t z) {
 
 // ------------------------------------------------------------------ the map of heights (plan_GPU_SHADERS 7.3 A)
 // 256 x 320 texels of 4 bytes (r g b a). Texel (z, x) is column (x, z); texel (gz, 256 + gx) is the group of 4 x 4 columns. See heights_sync().
-namespace {
 uint8_t g_map[kMapW * kMapH * 4];
 uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texel of the row (in the stamps of g_row_stamp)
+namespace {
 uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
 int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
@@ -194,6 +206,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[4]) {
 void heights_reset() {
     sun_reset();
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    flow_draw_all();
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
@@ -242,8 +255,8 @@ void heights_sync() {
             if (S.boxes_on || S.clear_on) {
                 int k = 0, kc = 0;
                 for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) {
-                    if ((*c & 0x80) || *c == 0 || (S.blk[*c].flags & (kFlagMask ^ 255)) == 0) continue;
-                    k += flags_boxes(S.blk[*c].flags); kc += S.blk[*c].clear;
+                    if ((*c & 0x80) || *c == 0) continue;
+                    if ((S.blk[*c].flags & (kFlagMask ^ 255)) != 0) { k += flags_boxes(S.blk[*c].flags) || flow_run_id(*c); kc += S.blk[*c].clear; } else k += flow_run_id(*c);
                 }
                 uint8_t& n = g_boxed[size_t(x) * kMapW + z], &nc = g_cleared[size_t(x) * kMapW + z];
                 g_boxed_sum += k - n; g_cleared_sum += kc - nc;
@@ -348,7 +361,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_clear(f) ? kKindClear : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) || flow_run_id(id) ? kKindBoxes : 0) | (flags_clear(f) ? kKindClear : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -650,6 +663,7 @@ struct WalkCtx {
     const uint8_t* vh;   // u_vh: 4 bytes a texel
     bool endless = false;   // the window: places are counted from home, a column is (x + ofx) & 255, a group of 4 x 4 is ((x + ofx) >> 2) & 63; no walls
     int ofx = 0, ofz = 0, ready = 0, ebx = 0, ebz = 0;
+    bool dry = false;   // the eye is in the cell of running liquid, over its surface
     // (test knob 6 leaves one wrap out, so a test can show that it notices: 1 the columns, 2 the groups of 4 x 4, 4 the cells the light and vox[] read)
     inline int colx(int x) const { return endless ? (g_vox_knob[6] & 1 ? x : (x + ofx) & 255) : x; }
     inline int colz(int z) const { return endless ? (g_vox_knob[6] & 1 ? z : (z + ofz) & 255) : z; }
@@ -675,8 +689,47 @@ inline bool cross_far_clear(int ti, int row, int col) {
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
 }
 
+// what the map's rows say of running liquid in the cell y of a column (console_vox_flow.cpp make_col); 448, a whole block, where they say nothing: it falls, or its hollow is full
+inline int run_word(const uint8_t* t, int y) {
+    const int a = t[0] | t[1] << 8, b = t[2] | t[3] << 8;
+    return (a & 32831) == (32768 | y) ? a : (b & 32831) == (32768 | y) ? b : 448;
+}
+inline int run_height(const uint8_t* t, int y) { return ((run_word(t, y) >> 6) & 7) + 1; }
+// running liquid: a block cut off by its surface, which may lean the way it runs (the GLSL's e_vox_water, operation for operation)
+bool water_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
+    const int w = run_word(C.texh(kFlowRow0 + C.colx(cx), C.colz(cz)), cy);
+    const float y = float(((w >> 6) & 7) + 1) * 0.125f, an = float(((w >> 9) & 15) - 1) * 0.7853982f, st = float((w >> 13) & 3) * 0.0625f;
+    auto sg = [](float a) { a = std::floor(a * 2.0f + 0.5f); return a > 0.0f ? 1.0f : a < 0.0f ? -1.0f : 0.0f; };
+    const float gx = st * sg(std::sin(an)), gz = st * sg(std::cos(an));
+    const float o[3] = {fx - float(cx), fy - float(cy), fz - float(cz)}, d[3] = {dx, dy, dz};
+    float a[3], e[3]; bool q[3];
+    for (int i = 0; i < 3; ++i) { q[i] = d[i] >= 0.0f; const float v = 1.0f / (std::max(std::fabs(d[i]), 0.000001f) * (q[i] ? 1.0f : -1.0f)); a[i] = ((q[i] ? 0.0f : 1.0f) - o[i]) * v; e[i] = ((q[i] ? 1.0f : 0.0f) - o[i]) * v; }
+    const float p = std::max(a[0], std::max(a[1], a[2])), l = std::min(e[0], std::min(e[1], e[2]));
+    float n = std::max(p, 0.0f);
+    const float rx = o[0] + dx * n, ry = o[1] + dy * n, rz = o[2] + dz * n;
+    int s = 0;
+    if (p >= 0.0f && ry <= y - (gx * (rx - 0.5f) + gz * (rz - 0.5f))) {
+        s = p == a[0] ? 1 : (p == a[2] ? 2 : (q[1] ? 3 : 0));
+        if (s == 1 || s == 2) {   // a step between two heights of the same water is its surface, not a wall
+            const int nx = s == 1 ? cx + (q[0] ? -1 : 1) : cx, nz = s == 2 ? cz + (q[2] ? -1 : 1) : cz;
+            if ((block_flags(cell_id(nx, cy, nz)) & 1) != 0) s = 0;
+        }
+    } else {
+        const float u = dy + (gx * dx + gz * dz);
+        if (u >= 0.0f) return false;
+        n = (y - (gx * (o[0] - 0.5f) + gz * (o[2] - 0.5f)) - o[1]) / u;
+        if (n < std::max(p, 0.0f) || n > l) return false;
+    }
+    if (n >= m) return false;
+    const float hx = o[0] + dx * n, hy = o[1] + dy * n, hz = o[2] + dz * n;
+    h.cx = cx; h.cy = cy; h.cz = cz; h.side = s; h.id = id | (kind << 8); h.t = n;
+    h.u = std::min(std::max(s == 1 ? hz : hx, 0.0f), 0.999f); h.v = std::min(std::max(s == 1 || s == 2 ? 0.999f - hy : hz, 0.0f), 0.999f);
+    return true;
+}
+
 // a block of boxes: the nearest box the ray enters (the GLSL's e_vox_box, operation for operation). A face at the border of the cell is a face like a cube's, one inside it says so (bit 16 of h.id).
 bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
+    if ((kind & 1) != 0) return water_cell(C, id, kind, cx, cy, cz, fx, fy, fz, dx, dy, dz, m, h);
     const Shape& sh = shape_of(C.S.blk[id].flags);
     const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz}; const int c[3] = {cx, cy, cz};
     float o[3], v[3]; bool q[3];
@@ -752,7 +805,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const bool up = dy >= 0.0f;
     float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
     if (C.endless) far = std::min(far, C.square_exit(fx, fz, qx, qz, ix, iz));
-    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    const bool wet = !C.dry && (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
     int gx = ifl(fx + dx * t0) >> 2, gz = ifl(fz + dz * t0) >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
     if (!C.endless && (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz)) return;
@@ -853,11 +906,12 @@ unsigned ice_word(const WalkCtx& C, const float cam[kCamValues], int id, int s, 
     return unsigned(id) | unsigned(s) << 7 | unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(edge) << 21 | unsigned(tq) << 22 | unsigned(nr) << 26 | unsigned(top) << 27 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
 }
 // The second pass's twin (see_clear_glsl, where the rules of glass and ice stand: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
-void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
+void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
     g_pane = Pane();
     float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
     const int i0 = cell_id(ifl(fx), ifl(fy), ifl(fz)), k0 = block_flags(i0);
-    if ((k0 & kKindBoxes) != 0) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
+    C.dry = (k0 & (kKindBoxes | 1)) == (kKindBoxes | 1) && (fy - float(ifl(fy))) * 8.0f >= float(run_height(C.texh(kFlowRow0 + C.colx(ifl(fx)), C.colz(ifl(fz))), ifl(fy)));   // the eye is over running liquid in its own cell
+    if ((k0 & kKindBoxes) != 0 && ((k0 & 1) == 0 || C.dry)) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
         h = VH();
         if (box_cell(C, i0, k0, ifl(fx), ifl(fy), ifl(fz), fx, fy, fz, dx, dy, dz, reach, h)) return;
     }
@@ -865,7 +919,7 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
     if ((h.id & (kKindBoxes << 8)) == 0) return;
     int c[3] = {h.cx, h.cy, h.cz};
     float t = h.t, T = 0.0f; int s = h.side, gin = 0;
-    const bool wet = (k0 & 1) != 0;
+    const bool wet = (k0 & 1) != 0 && !C.dry;
     bool bent = false;
     float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
     auto camera_now = [&]() -> const float* { if (!have_cam) { camera(cam); have_cam = true; } return cam; };
@@ -1230,6 +1284,7 @@ void camera(float* c) {
     if (S.boxes_on) {   // the eye stands in the cell of a shape made of boxes (an open door): the one cell a walk does not try, so vox_see's second pass walks alone, from the eye
         const int64_t w = world_cell(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8));
         c[23] = w > 0 && w < 128 && flags_boxes(S.blk[w].flags) ? 1.0f : 0.0f;
+        if (w > 0 && w < 128 && flow_run_id(int(w))) c[23] = (ey & 255) >= (flow_level(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8)) & 15) * 32 ? 1.0f : 0.0f;   // over running liquid in its own cell
     }
 }
 
@@ -1308,7 +1363,7 @@ Planner P;
 // read (a walk ends when it leaves the groups of the world), so a small world does not owe them to a copy.
 bool map_row_used(int r) {
     const int gnx = (state().sx + 3) >> 2;
-    return r < gnx * 4 || (r >= 256 && r < 256 + gnx);
+    return r < gnx * 4 || (r >= 256 && r < 256 + gnx) || (r >= kFlowRow0 && r < kFlowRow0 + state().sx && flow_on());
 }
 
 bool behind(int c) {
@@ -1472,6 +1527,15 @@ EC_API int ec_vox_info(int which) {
     case 8: return vox::gpu_ready() ? 1 : 0;
     case 11: return vox::gpu_settled() ? 1 : 0;
     case 10: return int(vox::land_step_worst_ns_take() / 1000);   // the longest land_step call since the last look, in microseconds
+    case 13: return vox::flow_on() ? 1 : 0;   // liquids run in this cart; 14 .. 21 (since the start of the cart): cells looked at, waves, blocks written, states written, cells of basins, ticks that worked, their microseconds in all, the worst (since the last look)
+    case 14: return int(vox::flow_stat().looks);
+    case 15: return int(vox::flow_stat().waves);
+    case 16: return int(vox::flow_stat().wrote);
+    case 17: return int(vox::flow_stat().levels);
+    case 18: return int(vox::flow_stat().basin);
+    case 19: return int(vox::flow_stat().ticks);
+    case 20: return int(vox::flow_stat().ns / 1000);
+    case 21: { const int64_t w = vox::flow_stat().worst_ns; vox::flow_stat().worst_ns = 0; return int(w / 1000); }
     case 9: { int64_t u = 0; return S.cells && S.endless ? int(std::min<int64_t>(vox::ready_radius(&u), 128)) : 0; }
     default: return 0;
     }

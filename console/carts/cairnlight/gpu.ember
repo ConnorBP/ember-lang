@@ -134,8 +134,8 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_wet = g_wet >= 2 ? 1 : 0;
     if (gl_wet != 0) {
         let wx: i64 = ex >> 8; let wz: i64 = ez >> 8; let mut wy: i64 = ey >> 8;
-        for (let mut k: i64 = 0; k < 40 && vox_get(wx, wy, wz) == B_WATER; k += 1) { wy += 1; }
-        gl_surf = wy as f32;
+        for (let mut k: i64 = 0; k < 40 && is_water(vox_get(wx, wy, wz)); k += 1) { wy += 1; }
+        gl_surf = FLOW_ON == 0 || wy == (ey >> 8) ? wy as f32 : (wy - 1) as f32 + (vox_level(wx, wy - 1, wz) & 15) as f32 * 0.125f;
         // the water bends the light toward the vertical (1 to 1.33)
         let hs: f32 = sqrt(gl_sun.x * gl_sun.x + gl_sun.z * gl_sun.z) * 0.75f;
         let dn: f32 = sqrt(1.0f - hs * hs);
@@ -324,7 +324,7 @@ fn gl_plant(id: i64) -> bool { return id == B_POT || id == B_REEDS || id == B_SP
 // 1 where a block is in the way of light and air, 0 where it is not (water, air and the plants are not)
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
+    if (id == 0 || id == B_WATER || id == B_RUN || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
@@ -347,7 +347,7 @@ fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
 }
-fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && !gl_plant(id); }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_RUN && !gl_plant(id); }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -424,6 +424,13 @@ fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
     if (glow > 0.12) { c = gl_tone[1536 + min(glow * 12.0, 6.0) as i64 * 16 + (b > 110.0 ? C_FROST : C_MIST)] as i64; }   // a lamp's warmth
     return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
 }
+// running water and slag (long_flow.ember): long streaks that go the way it runs (w: 1 to 8, eighths of a turn from +z toward +x), 0 to 1
+fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
+    let an: f32 = (w - 1) as f32 * 0.785398;
+    let a: f32 = x * sin(an) + z * cos(an);
+    let c: f32 = x * cos(an) - z * sin(an);
+    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -481,7 +488,19 @@ fn land(x: f32, y: f32) -> i64 {
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
-    if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
+    let slag: bool = h.land == 0 && (h.id == B_SRUN || (FLOW_ON != 0 && h.id == B_SLAG));      // (a source of slag looks like the slag that runs from it)
+    let run: i64 = h.id == B_RUN || slag ? vox_run(h) : 0;          // how high it stands in the cell (1 to 8 eighths) | the way it runs << 4
+    let mut s: f32 = 0.0;
+    if (run > 0 && (run > 15 || side != 0 || slag) && !plain) {      // (one call: the chip writes the noise out wherever it is called)
+        let speed: f32 = (slag ? 0.35 : 2.6) * (side != 0 ? 1.8 : 1.0);
+        s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
+    }
+    if (slag) {
+        // running slag: a dark crust that breaks into bright cracks, all of it going the way it runs; on a fall it goes down
+        col = s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER));
+        b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
+        fogf = fogf * (0.2 + 0.8 * gl_day);
+    } else if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = (gl_tone[2048 + col] as i64) as f32;
         fogf = fogf * (0.2 + 0.8 * gl_day);
@@ -545,6 +564,7 @@ fn land(x: f32, y: f32) -> i64 {
                 let mut e: f32 = 9.0;
                 if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
                 if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                if (run > 0) { e = e * 2.0; }          // (a brook has narrow foam)
                 if (e > 0.5 && h.land == 0 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
@@ -558,7 +578,7 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
                     // two waves that bend each other and drift the same way: crests up, troughs down
-                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : run > 15 ? s * 3.6 - 1.75 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
                     let crest: f32 = ripple * near;
                     // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
                     let dy: f32 = 0.0 - d.y;
@@ -567,7 +587,7 @@ fn land(x: f32, y: f32) -> i64 {
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
                     // PLAIN reads nothing more: the half cell next to land is the shallow step, the rest deep
                     let mut fl: i64 = 320;
-                    if (plain) { if (e < 0.5) { fl = 64; } } else if (h.land == 0) { fl = water_floor(h.at, h.y, sx, sz); }
+                    if (plain) { if (e < 0.5) { fl = 64; } } else if (h.land == 0) { fl = water_floor(h.at, h.y, sx, sz); if (run > 0 && (run & 15) < 6 && fl > 127) { fl -= 64; } }
                     let m: i64 = fl / 64;
                     // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
                     col = C_TIDE;
@@ -585,7 +605,7 @@ fn land(x: f32, y: f32) -> i64 {
                         }
                     }
                     // crests: lighter and rough (a dithered edge), troughs smooth; they run over the shallow part too
-                    if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && dth > 0.5 && m >= 3) { col = C_MIST; b = bw * 0.9; } }
+                    if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && (run > 15 || (dth > 0.5 && m >= 3))) { col = C_MIST; b = bw * (run > 15 ? 1.1 : 0.9); } }
                     else { b = b + crest * 0.05; }
                     // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
                     if (gl_sunk > 0.05 && ripple > 0.3) {
@@ -608,7 +628,7 @@ fn land(x: f32, y: f32) -> i64 {
                 // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
                 let ax: f32 = h.at.x + ox;
                 let az: f32 = h.at.z + oz;
-                let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 + t * 1.7 + sin(az * 1.104466 + t * 0.6)) * sin(az * 2.896156 - t * 1.3 + sin(ax * 0.908117 - t * 0.5));
+                let ripple: f32 = plain ? 0.0 : run > 0 ? s * 3.4 - 1.45 : sin(ax * 2.307107 + t * 1.7 + sin(az * 1.104466 + t * 0.6)) * sin(az * 2.896156 - t * 1.3 + sin(ax * 0.908117 - t * 0.5));
                 col = ripple > 0.62 ? C_MIST : C_TIDE;
                 b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
                 let nx: f32 = ripple * 0.05;

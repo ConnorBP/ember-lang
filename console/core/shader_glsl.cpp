@@ -103,6 +103,10 @@ const char kLastGlsl[] =
     "}\n";
 
 // vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
+// vox_run (running liquid, console_vox_flow.hpp): how high it stands in the cell, 1 to 8 eighths, | the way it runs << 4 (0 none, 1 to 8 in eighths of a turn from +z toward +x); 8 where the map says nothing
+const char kVoxRunGlsl[] =
+    "int e_vrun(int x, int y, int z) { uvec4 t = texelFetch(u_vh, ivec2(E_RC(z, 1), 320 + E_RC(x, 0)), 0); int a = int(t.r | t.g << 8), b = int(t.b | t.a << 8), k = 32768 | y;\n"
+    "  if ((a & 32831) != k) { a = b; if ((a & 32831) != k) return 8; } return ((a >> 6) & 7) + 1 | ((a >> 9) & 15) << 4; }\n";
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
@@ -646,7 +650,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
-        {"__vox_top", {"e_vtop", 30, 2}},      {"__vox_home", {"e_vhome", kCostStep, 1}},
+        {"__vox_top", {"e_vtop", 30, 2}},      {"__vox_run", {"e_vrun", 40, 3}},      {"__vox_home", {"e_vhome", kCostStep, 1}},
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
@@ -736,6 +740,7 @@ public:
         if (out_.uses_behind) g += "uniform highp usampler2D u_hitb;                  // vox_see with panes: what the pass with clear blocks did to each ray: the pane and the place (RGBA32UI)\n";
         if (uses_skin_) { g += kVoxBuiltGlsl; g += kVoxSkinGlsl; }
         if (uses_sun_) g += sun_glsl(out_.endless);
+        if (uses_vox_run_) { g += out_.endless ? "#define E_RC(v, i) (((v) + u_ve[i]) & 255)\n" : "#define E_RC(v, i) (v)\n"; g += kVoxRunGlsl; }
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
         for (unsigned k = 0; k < 8; ++k)
@@ -837,6 +842,7 @@ private:
     bool uses_sun_ = false;
     bool uses_sget_ = false;                      // sget: the sprite sheet is one of the arrays
     bool uses_vox_top_ = false;                   // vox_top
+    bool uses_vox_run_ = false;                   // vox_run
     bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
     bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
@@ -2009,6 +2015,7 @@ private:
         if (bn == "__vox_skin") { uses_skin_ = true; out_.uses_skin = true; }
         if (bn == "__vox_sunlit" || bn == "__vox_sunn") uses_sun_ = true;
         if (bn == "__vox_top") uses_vox_top_ = true;
+        if (bn == "__vox_run") uses_vox_run_ = true;
         if (bn == "__vox_home") uses_vox_home_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
         auto it = native_map_all().find(bn);
@@ -2109,7 +2116,34 @@ std::string see_glsl() {
 // goes on. In the hit it writes bit 30 says that the face lies inside its cell. Not with the nested loops of the first walk (1 ms dearer in a village): one flat loop, cell by cell, and by the
 // column or the group of 4 x 4 where the map of heights says that the ray is free. With the eye in a shaped cell (an open door, a ladder: u_vcam[23]) it does the whole walk from the eye and the
 // first pass is not drawn. u_vlook rows 167 .. 172: the boxes (a constant table in this text was 0.4 ms dearer). The C++ twins: box_cell and seek (console_vox_gpu.cpp).
-const char kSeeBoxBoxGlsl[] = R"GLSL(bool e_vox_box(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
+const char kSeeBoxBoxGlsl[] = R"GLSL(// running liquid (console_vox_flow.hpp): a box as high as the rows 320 .. 575 of the map of heights say (two surfaces a column, 16 bits each); whole where they say nothing
+int e_vox_run(ivec3 c) {
+  uvec4 t = texelFetch(u_vh, ivec2(E_COL(c.z, 1), 320 + E_COL(c.x, 0)), 0); int a = int(t.r | t.g << 8), b = int(t.b | t.a << 8), k = 32768 | c.y;
+  return (a & 32831) == k ? a : ((b & 32831) == k ? b : 448);
+}
+// bits 6..8 its height in eighths less one, 9..12 the way it runs, 13..14 how steep it falls that way, in sixteenths of a block a block (both ways of a slant)
+bool e_vox_water(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
+  int w = e_vox_run(c); float y = float(((w >> 6) & 7) + 1) * 0.125, an = float(((w >> 9) & 15) - 1) * 0.7853982;
+  vec2 g = float((w >> 13) & 3) * 0.0625 * sign(floor(vec2(sin(an), cos(an)) * 2.0 + 0.5));
+  vec3 o = f - vec3(c), q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0)), a = (1.0 - q - o) * v, e = (q - o) * v;
+  float p = max(a.x, max(a.y, a.z)), n = max(p, 0.0), l = min(e.x, min(e.y, e.z)); vec3 r = o + d * n;
+  int s = 0;
+  if (p >= 0.0 && r.y <= y - dot(g, r.xz - 0.5)) {
+    s = p == a.x ? 1 : (p == a.z ? 2 : (q.y > 0.0 ? 3 : 0));
+    if (s == 1 || s == 2) {   // a step between two heights of the same water is its surface, not a wall
+      ivec3 k = s == 1 ? ivec3(q.x > 0.0 ? -1 : 1, 0, 0) : ivec3(0, 0, q.z > 0.0 ? -1 : 1);
+      if ((e_vox_kind(e_vox_get(c.x + k.x, c.y, c.z + k.z)) & 1) != 0) s = 0;
+    }
+  } else {
+    float u = d.y + dot(g, d.xz); if (u >= 0.0) return false;
+    n = (y - dot(g, o.xz - 0.5) - o.y) / u; if (n < max(p, 0.0) || n > l) return false;
+  }
+  if (n >= m) return false;
+  h.c = c; h.side = s; h.id = id | (kind << 8); h.t = n;
+  return true;
+}
+bool e_vox_box(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
+  if ((kind & 1) != 0) return e_vox_water(id, kind, c, f, d, m, h);
   vec3 o = (f - vec3(c)) * 16.0, q = step(0.0, d), v = 0.0625 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
   bool got = false;
   for (int k = 167; k < 173; k += 3) {
@@ -2135,7 +2169,7 @@ const char kSeeBoxSeekGlsl[] = R"GLSL(// from the cell h.c, entered at h.t over 
 void e_vox_seek(vec3 f, vec3 d, float reach, inout VHit h) {
   vec3 q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
   ivec3 c = ivec3(floor(f)), st = ivec3(q) * 2 - 1;
-  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0 && u_vcam[23] < 0.5;
   c = h.c; float t = h.t; int s = h.side;
   h.id = 0; h.t = reach;
   for (int i = 0; i < 224; i++) {
@@ -2168,7 +2202,7 @@ std::string see_boxes_glsl() {
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     std::string v; v += kVoxGlsl;
     if (!pass_walk(v) || !pass_marks(v)) return std::string();
-    g += v; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekGlsl;
+    g += v; g += "#define E_COL(v, i) (v)\n"; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekGlsl;
     g += "uniform float u_reach;\nuniform highp usampler2D u_hit;\nvoid main() {\n"
          "  bool alone = u_vcam[23] > 0.5; uvec2 w = uvec2(0u);\n"
          "  if (!alone) { w = texelFetch(u_hit, ivec2(gl_FragCoord.xy), 0).rg; if ((w.x >> 30) != 1u) { o_hit = w; return; } }\n"
@@ -2266,7 +2300,7 @@ const char kSeeBoxSeekEndlessGlsl[] = R"GLSL(// from the cell h.c, entered at h.
 void e_vox_seek(vec3 f, vec3 d, float reach, inout VHit h) {
   vec3 q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
   ivec3 c = ivec3(floor(f)), st = ivec3(q) * 2 - 1;
-  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0 && u_vcam[23] < 0.5;
   c = h.c; float t = h.t; int s = h.side;
   h.id = 0; h.t = reach;
   float far = min(reach, e_vox_sq(f, q.xz, v.xz));
@@ -2303,7 +2337,7 @@ std::string see_boxes_glsl_endless(bool with_far) {
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     std::string v; v += endless_vox_glsl();
     if (v.empty() || !pass_walk(v) || !pass_marks(v)) return std::string();
-    g += v; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekEndlessGlsl;
+    g += v; g += "#define E_COL(v, i) (((v) + u_ve[i]) & 255)\n"; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekEndlessGlsl;
     if (with_far) g += kFarWalkGlsl;
     g += "uniform float u_reach;\nuniform highp usampler2D u_hit;\nvoid main() {\n"
          "  bool alone = u_vcam[23] > 0.5; uvec2 w = uvec2(0u);\n"
@@ -2376,7 +2410,7 @@ uint e_ice_word(int id, int s, ivec3 c, vec3 r, vec3 d, float tt) {
 // (an endless world: the square of the ready cells), @CELL@ the cell's id and @TRY@ what the plain test is given for it, @COL@ the map of heights' texel of the column, @GRP@ of the group, @END@ the end
 // of the walk, @NEWFAR@ the end of the walk again after a bend, @LESS@ after the look's end came nearer
 const char kClearSeekGlsl[] = R"GLSL(void e_vox_seek(vec3 f, vec3 d, float reach, bool alone, inout VHit h) {
-  ivec3 c = ivec3(floor(f)); bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0, bent = false;
+  ivec3 c = ivec3(floor(f)); bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0 && !alone, bent = false;   // (alone: in the cell of a shape, or over running liquid in its own cell)
   c = h.c; float t = h.t, T = 0.0; int s = h.side, gin = 0; e_pane = 0u; uint pw;
   int id0 = e_vox_get(c.x, c.y, c.z), k0 = e_vlook(163, id0);
   if ((k0 & 192) == 192 && !wet && !alone) {   // a clear block first (nearly always): glass, or ice
@@ -2470,7 +2504,7 @@ std::string see_clear_glsl(int kind) {
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\nlayout(location = 1) out highp uvec4 o_hitb;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     std::string v; v += kind == 0 ? std::string(kVoxGlsl) : endless_vox_glsl();
     if (v.empty() || !pass_walk(v) || !pass_marks(v)) return std::string();
-    g += v; g += kSeeBoxBoxGlsl; g += kVoxBuiltGlsl; g += kClearIorGlsl; g += clear_seek(kind);
+    g += v; g += kind == 0 ? "#define E_COL(v, i) (v)\n" : "#define E_COL(v, i) (((v) + u_ve[i]) & 255)\n"; g += kSeeBoxBoxGlsl; g += kVoxBuiltGlsl; g += kClearIorGlsl; g += clear_seek(kind);
     if (kind == 2) g += kFarWalkGlsl;
     g += kClearMainHead;
     if (kind == 0)

@@ -3433,6 +3433,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox.cpp
         console/core/console_vox_light.cpp
         console/core/console_vox_pack.cpp
+        console/core/console_vox_flow.cpp
         console/core/console_vox_region.cpp
         console/core/console_vox_gpu.cpp
         console/core/console_vox_body.cpp
@@ -3978,6 +3979,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(vox_body_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME vox_body COMMAND vox_body_test)
             set_tests_properties(vox_body PROPERTIES TIMEOUT 900)
+            # liquids that run (console_vox_flow.cpp) against a plain model of the same rule, in a bounded and in an endless world
+            add_executable(vox_flow_test console/tests/vox_flow_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_flow_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_flow_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_compile_options(vox_flow_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME vox_flow COMMAND vox_flow_test --quick)   # fixed seeds, a few seconds; the nightly run of many seeds: vox_flow_test --seeds COUNT FIRST (.github/workflows/flow-nightly.yml)
+            set_tests_properties(vox_flow PROPERTIES TIMEOUT 900)
             # an endless block world as a shader sees it on the processor: the reads of the walk, the light and the heights against a bounded world of the same cells, the same picture at any place
             add_executable(shader_endless_test console/tests/shader_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_endless_test PRIVATE ember_console_core ember_console_carts)
@@ -4019,10 +4027,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
             add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
-            # the endless worlds' pages: heavy for a software GPU, so with a limit of their own
+            # the endless worlds' pages and the one with running water: heavy for a software GPU, so with a limit of their own
             add_test(NAME web_shader_endless COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
-                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page;WEB_SHADER_PAGE_SECONDS=580")
+                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
             # The shaders with memory (the picture before, filled grids): a test of their own, the pages of web_shader fill its ten minutes
             add_test(NAME web_shader_memory COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_memory PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77

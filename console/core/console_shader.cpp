@@ -689,6 +689,7 @@ const float* vcam_now() {
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
 // the y of the highest block of column (x, z), -1 for none or outside the world: one read of the map of heights (plan 10.3)
 int64_t n_vox_top(int64_t x, int64_t z) { return vox::column_top(x, z); }
+int64_t n_vox_run(int64_t x, int64_t y, int64_t z) { return vox::run_bits(x, y, z); }
 // the low 32 bits of home's x (0) or z (anything else): an endless world's places are counted from home, a hit's place is its cell + home (wrapping), 0 in a bounded world
 int64_t n_vox_home(int64_t i) { return vox::home_low(int(i)); }
 int64_t n_vox_dim(int64_t i) {
@@ -1455,6 +1456,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_get", I, {I, I, I}, (void*)&n_vox_get);
     b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
     b.add("__vox_top", I, {I, I}, (void*)&n_vox_top);
+    b.add("__vox_run", I, {I, I, I}, (void*)&n_vox_run);
     b.add("__vox_cam", F, {I}, (void*)&n_vox_cam);
     b.add("__vox_home", I, {I}, (void*)&n_vox_home);
     b.add("__vox_dir", F, {F, F, F}, (void*)&n_vox_dir);

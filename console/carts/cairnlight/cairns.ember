@@ -176,7 +176,7 @@ fn last_spawn() {
     let z: i64 = cairn_bz(4) + (isin(a) * r) / 16384;
     let y: i64 = top_cell(x, z, g_wy - 3);
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return; }
+    if (below <= 0 || is_water(below) || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return; }
     let l: i64 = vox_light(x, y + 1, z);
     if (l < 0 || (l & 15) >= LIGHT_SHY) { return; }
     c_add(K_RIMER, x * 256 + 128, (y + 1) * 256, z * 256 + 128);

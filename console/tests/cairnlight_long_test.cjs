@@ -215,11 +215,13 @@ async function bot(host, X, Z, o) {
   R.ok.island = st.mode === 1;
   await pressOnce(s, BTN.A, 3); st = await run(s, 120, 0);
   R.ok.islandPlay = st.mode === 2;
+  R.ok.islandStill = M._ec_vox_info(13) === 0;               // (no liquid runs in the island worlds: they were built without it)
   await pressOnce(s, BTN.START, 3); await pressOnce(s, BTN.B, 3);
   st = await run(s, 5, 0);
   await pressOnce(s, BTN.LEFT, 3);
   st = await untilMode(s, 1, 4000);
   R.ok.back = st.mode === 1;
+  R.ok.flowBack = M._ec_vox_info(13) === 1;                  // (and here it does)
   s.cmd(121, X, Z); inf = (await tk(s, 0)).extra;
   await pressOnce(s, BTN.A, 3); await run(s, 60, 0);
   inf = await info(s, X, Z);

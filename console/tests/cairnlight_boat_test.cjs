@@ -713,7 +713,7 @@ async function controls() {
   control(t1.ok && t1.speedBlocks > 6, 'a boat that ignores reeds goes at full speed through them');
   const i0 = await terrainScene(CART, 'ice');
   check(i0.ok && i0.beach > 0 && i0.x < i0.x0 + 6, 'ice across the way stops the boat (beached ' + i0.beach + ', ' + ((i0.x || 0) - (i0.x0 || 0)).toFixed(1) + ' blocks on)');
-  const i1 = await terrainScene(mut('if (vox_get(cx, ys - 1, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER', 'if (vox_get(cx, ys - 2, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER'), 'ice');
+  const i1 = await terrainScene(mut('if (!is_water(vox_get(cx, ys - 1, cz)) || !is_water(vox_get(cx, ys - 2, cz))', 'if (!is_water(vox_get(cx, ys - 2, cz)) || !is_water(vox_get(cx, ys - 2, cz))'), 'ice');
   control(i1.ok && i1.beach === 0, 'a boat that does not mind the top layer lets ice pass');
   const d0 = await digScene(CART);
   check(d0.ok && d0.mined === 0, 'sitting in the boat at the bank with the mine button held digs nothing (' + d0.mined + ' blocks mined)');

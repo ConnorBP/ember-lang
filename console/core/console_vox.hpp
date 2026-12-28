@@ -80,7 +80,7 @@ constexpr int kSkyRange = 96;               // the same for the sky at the darke
 constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
 
 // Which native misused its arguments first (one log line each, reset with the device).
-enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMCount };
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMFlow, kMCount };
 
 struct Block {
     uint8_t side = kNoTex, top = kNoTex;
@@ -156,7 +156,7 @@ bool take_misuse(Misuse m);   // true the first time native m reports misuse sin
 
 // ---- world ----
 // Returns the cell count, or 0 when the size is refused (and the old world stays).
-int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units);
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units, bool same = false);
 int64_t get(int64_t x, int64_t y, int64_t z);                    // block; 0 above the world; -1 beside or below it
 int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad);   // old block, or -1 if nothing was written
 int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad);
@@ -195,7 +195,7 @@ int64_t toward(int64_t x, int64_t y, int64_t z, int64_t* units);
 // vox_endless(seed): a world without edges. Returns the cell count (always 256 x 64 x 256), 0 if memory is short. The camera chooses the 16 x 16
 // pieces that are wanted (the piece of the eye and 8 each way west and north, 7 east and south); a piece is made when it is the nearest missing
 // one, by the land rule, and forgotten when it leaves; the player's changes to it are kept (in memory) and put back when it returns.
-int64_t endless_new(int64_t seed, int64_t* units);
+int64_t endless_new(int64_t seed, int64_t* units, bool same = false);   // same: the world that is there is made again (its store was erased): what the cart said of it holds
 // The land rule: called for a piece whose first column is (x0, z0); it writes with vox_set, vox_box, vox_ball inside that piece only. Returns
 // false when the rule failed (the piece stays empty). *units is what it cost.
 typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
