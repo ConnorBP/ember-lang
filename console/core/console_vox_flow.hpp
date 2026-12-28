@@ -40,7 +40,7 @@ int flow_dip(int64_t x, int64_t y, int64_t z);   // a bucket is dipped in: the s
 int64_t flow_next();                    // the next place where running liquid washed something away, two liquids made a block or (bit 40) it came to (-1: none); flow_was() what stood there, 0 for free air
 int flow_was();
 void flow_draw_all();                   // the map's rows again (heights_reset)
-struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0; };
+struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0; };
 FlowStat& flow_stat();
 
 }  // namespace ember::console::vox

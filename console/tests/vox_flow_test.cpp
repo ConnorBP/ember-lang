@@ -15,6 +15,7 @@
 
 #include "console_vox.hpp"
 #include "console_vox_flow.hpp"
+#include "console_vox_gpu.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
 
@@ -283,9 +284,58 @@ void endless(int runs) {
     }
     std::printf("endless: %d worlds, %d settled states equal the plain model (%d of them reached the edge of the box and were not compared)\n", runs, settled, edges);
 }
+// ---- what it costs: scenes in an endless world ----
+double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void scene(const char* name, void (*make)()) {
+    vox::reset();
+    int64_t u = 0;
+    vox::endless_new(1, &u);
+    blocks();
+    vox::flow_define(WATER, RUN, how(7, 12, 512, 1), 0);
+    vox::flow_define(SLAG, SLAGRUN, how(3, 48, 0, 2), WATER | CLINK << 8);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+    esettle(2000);
+    for (int i = 0; i < 40; ++i) vox::gpu_plan(4 << 20);
+    vox::flow_stat() = vox::FlowStat();
+    const int64_t b0 = vox::gpu_stat(3), h0 = vox::light_hash();
+    (void)h0;
+    const double t0 = now_ms();
+    make();
+    const double t1 = now_ms();
+    int quiet = 0, n = 0, busy = 0;
+    int64_t first = 0, most = 0;
+    while (n < 20000 && quiet < 60) {
+        const int64_t l = vox::flow_stat().waves, p0 = vox::gpu_stat(3);
+        tick(); ++n;
+        vox::gpu_plan(4 << 20);
+        const int64_t sent = vox::gpu_stat(3) - p0;
+        if (n <= 3) first += sent; else most = std::max(most, sent);
+        if (vox::flow_stat().waves == l) ++quiet; else { quiet = 0; busy = n; }
+    }
+    std::printf("%-34s sent to the chip: the change %lld KB, the running %lld KB in %d ticks (%.1f KB a tick, at most %lld)\n", name, (long long)first / 1024, (long long)(vox::gpu_stat(3) - b0 - first) / 1024, busy, double(vox::gpu_stat(3) - b0 - first) / 1024.0 / std::max(1, busy), (long long)most / 1024);
+    const vox::FlowStat s = vox::flow_stat();
+    std::printf("%-34s the change itself %.2f ms (its notes %.2f) | looks %lld waves %lld blocks %lld states %lld basin cells %lld ways %lld list %lld | ticks %lld mean %.3f ms worst %.3f | looks %.2f (light %.2f) hollows %.2f map %.2f of %.2f ms\n", name, t1 - t0, s.note_ns / 1e6, (long long)s.looks, (long long)s.waves, (long long)s.wrote, (long long)s.levels,
+                (long long)s.basin, (long long)s.ways, (long long)s.list, (long long)s.ticks, s.ns / 1e6 / double(std::max<int64_t>(1, s.ticks)), s.worst_ns / 1e6, s.look_ns / 1e6, s.light_ns / 1e6, s.hollow_ns / 1e6, s.map_ns / 1e6, s.ns / 1e6);
+}
+void eball(int64_t x, int64_t y, int64_t z, int r, int id, int over) { int64_t u = 0; bool bad = false; vox::ball(vox::wide_place(x, y, z), r, id, over, &u, &bad); }
+void bench() {
+    scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
+    scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });
+    scene("three kegs", [] { eball(4, 9, 0, 12, 0, ROCK); eball(-1, 9, 0, 12, 0, ROCK); eball(-6, 9, 0, 12, 0, ROCK); });
+    scene("a bucket on the ground", [] { put(-20, 12, 0, WATER); });
+    scene("a bucket of slag on the ground", [] { put(-20, 12, 0, SLAG); });
+    scene("one block dug at the bank", [] { put(5, 8, 0, 0); });
+    scene("nine streams down a hill", [] {
+        int64_t u = 0; bool bad = false;
+        for (int k = 0; k < 24; ++k) vox::box(vox::wide_place(-60, 9, -20 + k), vox::wide_place(-20, 11 + k / 2, -20 + k), ROCK, -1, &u, &bad);
+        vox::box(vox::wide_place(-60, 9, 4), vox::wide_place(-20, 26, 5), ROCK, -1, &u, &bad);
+        for (int k = 0; k < 9; ++k) put(-56 + k * 4, 23, 3, WATER); });
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench(); return 0; }
     const int n = argc > 1 && argv[1][0] != '-' ? std::atoi(argv[1]) : 40;
     if (argc > 2) g_seed = uint32_t(std::atoi(argv[2]));
     bounded(n, 7, 512, 1);
