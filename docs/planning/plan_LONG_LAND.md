@@ -428,7 +428,7 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 | Cairnlight's colours, endless, horizon 480, coarse start [H] | 11.9 to 13.7 | 15.2 |
 | shapes in view: waited / in play [D] | + 1.6 / + 0.13 | |
 | wave 2, living light | + 0.5 at most, 0 without lamps | |
-| wave 3, glass, only in view [H, in play] | house with six windows + 1 to 2, ice + 0 to 1.5, greenhouse over half of the picture + 6 | + 4.5 to 6.5, a wall right before the nose (18.4 in all) |
+| wave 3, glass [H, in play] | none in view + 0.6 to 0.7 (its code in `land`; the goal was 0.1), house with six windows + 1 to 2, ice + 0 to 1.5, greenhouse over half of the picture + 6 | + 4.5 to 6.5, a wall right before the nose (18.4 in all) |
 | wave 5, weather | + 0.4 at most | |
 | **limit** without glass and shapes in view | **14.6** | **16.7** |
 
@@ -474,7 +474,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **A second limit: 20,000 steps** of the program written out in full (`kShaderSizeLimit`; both sides of every `if`, a helper once for each call). No report says where `land` stands against it. `ll-picture` reports the number first; every package that owns the picture gives steps and bytes before and after; under 2,000 steps left is told to the main session before the next wave starts.
 
-**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass and running water joined, too (the same day): **58,170 bytes and 3,948 steps**; the driver no longer gets the notes that explain the text (4,900 bytes), so mist and mirror (+ 3,200) come to about 61,400. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
+**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass and running water joined, too (the same day): **58,115 bytes and 3,653 steps**; the driver no longer gets the notes that explain the text (4,900 bytes), so mist and mirror (+ 3,200) come to about 61,400. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
 ### 6.5 The save
 

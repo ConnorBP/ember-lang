@@ -1798,6 +1798,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] `vox_behind` for every block game; the exact reference test (0 of 4,983 looks differ), chip against processor in 140 views with glass (worst 1 pixel of 23,040), a brook through two panes (0 pixels).
 - [x] The next picture's walk goes to the chip before the program waits for the picture before (`ShaderGl::see_ahead`): 45 pictures a second to 52 before a wall of glass, and a gain wherever the chip is the slow one.
 - [x] A driver gets a shader's text without the notes in it: 4,900 bytes less for Cairnlight's land.
+- [ ] Glass costs 0.6 to 0.7 ms of chip a picture where none is in view (12.0 against 11.4; the goal was 0.1). About 0.5 is the mere presence of the code of ice and of the tint in `land`: with either taken out it is 11.7 to 11.8. Reading the pane's texture only on demand, one sky in place of three and fewer live numbers gained nothing one can measure (spread 0.2 to 0.3). Left to try: a program of its own for pictures without glass.
 - [ ] A greenhouse that fills half of the picture runs at 54 pictures a second, not 60 (17.5 ms of chip a picture). The streaks, the sheen and the cooler hue are 1 ms of it. What is left to try: hand over the colour pass, too, before the swap.
 - [ ] The bend ends at 10 blocks: walking up to a window its view jumps by a pixel or two there.
 - [ ] Ice is not looked through. A clear look through ice cost 16 to 21 ms; a stronger chip could have it.
