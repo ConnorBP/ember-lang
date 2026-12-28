@@ -598,6 +598,19 @@ void slag_in_the_floor() {
     }
     ok(beside == 0 && vox::get(15, 2, 15) == CLINK && (vox::flow_level(12, 5, 12) & 31) == 8, "slag in the floor of a hollow that fills has set: " + std::to_string(beside) + " sides where it stands at water");
 }
+// every place it comes to is told, also those that a hollow takes a layer at a time (a hearth under water goes out by it)
+void told() {
+    slab(48, 16, 48);
+    vox::flow_define(WATER, RUN, how(7, 4, 512, 1) | int64_t(1) << 40, 0);
+    fill(10, 3, 10, 19, 5, 19, 0);
+    settle(200);
+    put(10, 6, 10, WATER); settle(8000);
+    std::set<int64_t> places;
+    for (int64_t e; (e = vox::flow_next()) != -1;) places.insert(e);
+    int wet = 0, missed = 0;
+    for (int x = 10; x < 20; ++x) for (int y = 3; y < 6; ++y) for (int z = 10; z < 20; ++z) if (vox::get(x, y, z) == RUN) { ++wet; missed += !places.count(x | y << 8 | z << 16); }
+    ok(wet == 300 && missed == 0, "a hollow that fills tells each of its cells: " + std::to_string(missed) + " of " + std::to_string(wet) + " were not told");
+}
 // two liquids at once: the outcome hangs on time, but nowhere does slag stand beside water, no source of water is lost, and each block they make is told once
 void two_liquids(int runs) {
     static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -790,7 +803,7 @@ void hostile_budget() {
     }
 }
 // everything beside the random worlds
-void corners() { another_world(); refused(); washed(); slag_in_the_floor(); many_hollows(); kept_blocks(); packed(); big_boxes(); many_springs(); heavy_pieces(); ponds(true); }
+void corners() { another_world(); refused(); washed(); slag_in_the_floor(); told(); many_hollows(); kept_blocks(); packed(); big_boxes(); many_springs(); heavy_pieces(); ponds(true); }
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });

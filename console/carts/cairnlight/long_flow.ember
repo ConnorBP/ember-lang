@@ -98,7 +98,7 @@ fn fl_tick() {
     if (FLOW_ON == 0 || g_world != 3) { return; }
     if (fl_crk_t > 0) { fl_crk_t -= 1; }
     fl_hear_t += 1; if (fl_hear_t >= 24) { fl_hear_t = 0; fl_hear(); }
-    for (let mut n: i64 = 0; n < 12; n += 1) {      // where the two have come to, what they washed away, what slag set to: twelve a tick
+    for (let mut n: i64 = 0; n < 40; n += 1) {      // where the two have come to, what they washed away, what slag set to: forty a tick (a cellar that fills is told in a few ticks)
         let c: i64 = flow_next();
         if (c == 0 - 1) { break; }
         let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let now: i64 = vox_get(x, y, z);

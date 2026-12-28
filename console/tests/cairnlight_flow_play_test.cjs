@@ -125,9 +125,11 @@ async function house(s) {
   await box(s, x0, 12, z0, x1, 20, z1, K.B_BOARDS); await box(s, x0 + 1, 13, z0 + 1, x1 - 1, 19, z1 - 1, 0);
   const things = [[x0 + 1, z0 + 1, K.B_CRATE], [x1 - 1, z0 + 1, K.B_LAMP], [x1 - 1, z1 - 1, K.B_HEARTH], [x0 + 1, z1 - 2, K.B_BEDROLL]];
   for (const [x, z, id] of things) await set(s, x, 13, z, id);
+  const flames = [[x0 + 1, z0 + 4, K.B_HEARTH_LIT, K.B_HEARTH], [x1 - 1, z0 + 4, K.B_RUSH, K.B_RUSH_OUT]]; for (const [x, z, id] of flames) await set(s, x, 13, z, id);
   const boards = await count(s, x0, 12, z0, x1, 20, z1, K.B_BOARDS), wet = () => count(s, x0 + 1, 13, z0 + 1, x1 - 1, 19, z1 - 1, K.B_RUN);
   await set(s, X, SEA, z1, 0); await set(s, X, SEA, Z, 0); await run(s, 900);
-  const flood = await wet();
+  const flood = await wet(); let out = 0; for (const [x, z, , cold] of flames) out += (await get(s, x, 13, z)) === cold;
+  check(out === 2, 'the hearth and the rushlight in the flooded room have gone out (' + out + ' of 2)');
   await set(s, X, SEA, z1, K.B_BOARDS);
   let t = 0; for (; t < 40 && await wet() > 0; t++) await run(s, 59);
   let left = 0; for (const [x, z, id] of things) left += (await get(s, x, 13, z)) === id;

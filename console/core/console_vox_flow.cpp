@@ -69,6 +69,7 @@ std::vector<uint32_t> g_notes;
 std::vector<uint32_t> g_come;                // the changed cells of pieces that have come in, not looked at yet (the last ones first)
 struct Ev { int64_t place; uint8_t was; };
 std::vector<Ev> g_ev;
+constexpr size_t kEvents = 4096;             // what is told and not asked for yet: more, and the oldest is forgotten (a cellar that fills tells some hundred places in one tick)
 size_t g_ev_at = 0;
 int g_was = 0;
 FlowStat g_st;
@@ -283,10 +284,10 @@ void col_dirty(uint32_t p) {
     for (int d = 0; d < 4; ++d) if (step(p, d, &q)) col_add(uint32_t(X(q) << 8 | Z(q)));
 }
 void event(uint32_t p, int was) {
-    if (g_ev.size() - g_ev_at >= 256) ++g_ev_at;
+    if (g_ev.size() - g_ev_at >= kEvents) ++g_ev_at;
     int64_t place = int64_t(X(p)) | int64_t(Y(p)) << 8 | int64_t(Z(p)) << 16;
     if (mut().endless) { int64_t cx, cz; if (!win_piece_at(slot16(X(p), Z(p)), &cx, &cz)) return; place = wide_place(cx * 16 + (X(p) & 15), Y(p), cz * 16 + (Z(p) & 15)); }
-    if (g_ev_at > 512) { g_ev.erase(g_ev.begin(), g_ev.begin() + long(g_ev_at)); g_ev_at = 0; }
+    if (g_ev_at > kEvents) { g_ev.erase(g_ev.begin(), g_ev.begin() + long(g_ev_at)); g_ev_at = 0; }
     g_ev.push_back(Ev{place, uint8_t(was)});
 }
 
@@ -618,7 +619,7 @@ bool layers(int k) {
         for (const uint32_t c : J.cells) {
             if (role(k, c) == kRun) continue;
             if (L.meets && touches(o, c)) { event(c, L.run); g_wr.push_back(Wr{c, uint8_t(L.makes)}); made.push_back(c); continue; }
-            if (role(k, c) == kWash) event(c, mut().cells[at(c)]);
+            if (role(k, c) == kWash) event(c, mut().cells[at(c)]); else if (L.tell) event(c, 0);
             g_wr.push_back(Wr{c, uint8_t(L.run)});
             if (K[o].on && K[o].meets) sets_beside(o, c, made);
         }
