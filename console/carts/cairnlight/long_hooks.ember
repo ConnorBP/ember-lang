@@ -5,19 +5,21 @@
 import "long_boat.ember";
 import "long_kegs.ember";
 import "long_folk.ember";
+import "long_track.ember";
+import "long_cart.ember";
 
-fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); }                       // once, after load_looks(): pictures, blocks, models
-fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); }                            // a fresh world (no save was read)
-fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); }                       // each tick of play, after the creatures, before the camera
-fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
-fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); }                            // last
-fn ll_busy() -> bool { return lf_busy() || bo_busy(); }                            // both hands are full: no digging, no placing, no blow
-fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered
-fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); }           // a block was put down
-fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); }           // a block was broken or blown away
-fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); }           // from @wake (kind 40, a cache that was emptied, needs nothing)
-fn ll_save(a: u8[], at: i64) -> i64 { return lk_save(a, bo_save(a, lf_save(a, at))); }             // writes the sections, returns the next word
-fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); }          // reads them (tags it does not know are skipped by the caller's loop; here each package finds its own)
+fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); tk_load(); ct_load(); }                       // once, after load_looks(): pictures, blocks, models
+fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); tk_new(); ct_new(); }                            // a fresh world (no save was read)
+fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); tk_tick(); ct_tick(); }                       // each tick of play, after the creatures, before the camera
+fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ct_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); }                            // last
+fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy(); }                            // both hands are full: no digging, no placing, no blow
+fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered
+fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); }           // a block was put down
+fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); }           // a block was broken or blown away
+fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); ct_wake(id, kind, slept); }           // from @wake (kind 40, a cache that was emptied, needs nothing)
+fn ll_save(a: u8[], at: i64) -> i64 { return ct_save(a, lk_save(a, bo_save(a, lf_save(a, at)))); }             // writes the sections, returns the next word
+fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); ct_load_save(a, at, end); }          // reads them (tags it does not know are skipped by the caller's loop; here each package finds its own)
 
 // a cart has one @wake: this one, which passes the thing on
 @wake
@@ -33,4 +35,4 @@ fn ll_answers(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 
 // the boat you sit in plays the player's step (the first line of player_tick): true when it did
-fn ll_ride() -> bool { return bo_ride(); }
+fn ll_ride() -> bool { return bo_ride() || ct_ride(); }
