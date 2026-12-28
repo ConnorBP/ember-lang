@@ -2696,6 +2696,10 @@ struct EmitCtx {
     // handle was stashed at [rsp+stash_size] by emit_call_arg_stash.
     void emit_indirect_call(const ThinInstr& in) {
         if (keyed_same_module() || unkeyed_cross_handle_dispatch()) {
+            // These two modes resolve the target without the layout table (K1): a host that asked for the check does not get it silently skipped.
+            if (ctx.fn_layouts && ctx.fn_layout_base != 0 && ctx.fn_slot_count > 0 &&
+                (in.call_allowlist_base != 0 || ctx.fn_allowlist_base != 0))
+                throw std::runtime_error("emit_x64: the call-target layout check (fn_layouts) is not available with keyed or cross-module handle dispatch");
             e.call_reg(Reg::r11);
             emit_depth_leave();
             return;

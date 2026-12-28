@@ -69,6 +69,7 @@
 
 #include "../src/engine.hpp"
 #include "../src/thin_emit.hpp"
+#include "../src/call_layout.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/thin_ir.hpp"
 #include "../src/lexer.hpp"
@@ -643,6 +644,20 @@ int main() {
         sites = guard_sites(ck3.bytes, skipped);
         ck(sites == 2 && skipped == 0,
            "[XH] keyed caller without the records tables: no bit-63 skip");
+        // [M4] the call-target layout check (K1) is asked for: the keyed and the cross-handle indirect calls do not have it, so the compile is
+        // refused, not made without the check; a plain indirect call (no keyed dispatch, no records) still gets the check
+        static FnLayoutTable lay_tab(4);
+        auto with_layouts = [&](CodeGenCtx c) { c.fn_layouts = &lay_tab; c.fn_layout_base = 0x7f1000600000LL; return c; };
+        std::string m4;
+        CodeGenCtx kl = with_layouts(base_ctx()); kl.keyed_dispatch = &kd;
+        ck(emit_throws(mk(), kl, &m4) && m4.find("layout check") != std::string::npos,
+           "[M4] keyed caller + layout check asked for: the compile is refused");
+        CodeGenCtx cl = with_layouts(base_ctx()); cl.target_arch = TargetArch::X64_SysV;
+        ck(emit_throws(mk(), cl, &m4) && m4.find("layout check") != std::string::npos,
+           "[M4] cross-handle caller + layout check asked for: the compile is refused");
+        CodeGenCtx pl = with_layouts(base_ctx()); pl.module_handle_records_base = 0; pl.module_dispatch_records_base = 0;
+        ck(!emit_throws(mk(), pl),
+           "[M4] control: no keyed dispatch and no records tables: the call is compiled with its layout check");
     }
     // ── [RH] raw home reloads (RV-arm64loader-5 x86 twin) ──
     {

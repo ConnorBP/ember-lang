@@ -160,12 +160,12 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** Lines 458-461 allocate from `t_interp_arena` inside the constructor body *after* recording `arena_mark`. If `alloc_zero` throws `std::bad_alloc`, `~InterpCtx()` never runs, permanently leaking that frame/chunk and disabling extra-chunk reclamation on that thread.
 - **Fix:** Use an RAII `ArenaScope` member declared before the allocations, or wrap lines 456-464 in `try { ... } catch (...) { t_interp_arena.rewind(arena_mark); throw; }`.
 
-### M4. K1 indirect-call layout check skipped on keyed and cross-module handle paths
+### M4. K1 indirect-call layout check skipped on keyed and cross-module handle paths (repaired 2026-12-27: the x86-64 and ARM64 emitters refuse the compile when the layout table was asked for and the call mode cannot check it; test x86ir_emit_repair [M4]; the ARM64 side has the same refusal and no emit-only test of its own)
 - **Where:** `src/thin_emit.cpp:2697-2702`, `src/thin_emit_arm64.cpp:5499-5525`
 - **Mechanism:** On x86-64, keyed same-module and unkeyed cross-module indirect calls return before the K1 layout check (`2721-2737`). On ARM64, cross-module handles (bit 63 set) branch directly to `cross:` (`5539`), bypassing the layout check (`5506-5525`). (Console builds do not use these modes; other hosts do not get K1 enforcement on those paths.)
 - **Fix:** Propagate layout-ID tables into cross-module handle records and keyed dispatch resolvers, or fail closed when `fn_layouts` is requested with those modes.
 
-### M5. Naive substring matching in `.market_meta.json` parser
+### M5. Naive substring matching in `.market_meta.json` parser (repaired 2026-12-27: a small walker reads the record of a slug only as a key of the top-level object and its members only as keys of that record; test console_bootloader, a record made of another game's text)
 - **Where:** `console/core/console_catalog.cpp:202-241`
 - **Mechanism:** `json.find("\"" + slug + "\"")` matches unanchored substrings inside JSON values or nested keys, potentially reading the wrong entry's `version_code`, `market_record`, or `market_official` flag.
 - **Fix:** Use a minimal JSON depth-1 object walker matching `"<slug>"` strictly as a key followed by `:`.
