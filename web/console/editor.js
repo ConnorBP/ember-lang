@@ -230,6 +230,7 @@
     ['low_bit', 'low_bit(m: i64) -> i64', 'the index of the lowest set bit of m, or -1 when there is none'],
     ['walk', 'walk(vox, from: vec3, dir: vec3, reach: f32) -> Hit', 'the first block along dir (one long: normalize it) as a Hit: id (0 for none), x y z, far, side, u v, at, out'],
     ['vox_see', 'vox_see(x: f32, y: f32, reach: f32) -> Hit', 'the first block this pixel sees, walked by the console in a pass of its own before your colours; keep it to one or two shade calls a picture'],
+    ['vox_behind', 'vox_behind(x: f32, y: f32, reach: f32) -> Hit', 'vox_see through glass and ice: the look is bent in clear blocks (shapes 33 and 34); the Hit fields panes and pane say how many and the first one'],
     ['vox_paint', 'vox_paint(h: Hit) -> i64', 'the colour 0..15 of the block picture at the hit; call it before the next walk'],
     ['vox_skin', 'vox_skin(h: Hit, calm: i64) -> i64', 'the block picture at every distance as one number: s & 15 is the colour, the rest its light (see vox_skin_light)'],
     ['vox_skin_light', 'vox_skin_light(s: i64) -> f32', 'the light 0.5..1.875 of a vox_skin number; multiply your brightness by it'],
