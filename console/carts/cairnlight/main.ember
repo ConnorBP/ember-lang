@@ -285,10 +285,6 @@ fn static_view() {
     view_draw();
 }
 
-fn draw_loading_view() {
-    draw_loading();
-}
-
 @on_tick
 fn tick() {
     g_mt += 1;

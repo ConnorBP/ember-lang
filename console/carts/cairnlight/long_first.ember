@@ -25,11 +25,6 @@ fn ll_seen_v(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
     for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += k < 3 ? 1 : 10; } }
     return n;
 }
-fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
-    let mut n: i64 = 0;
-    for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += 1; } }
-    return n;
-}
 fn ll_stand_y(x: i64, z: i64, fy: i64) -> i64 {          // the cell to stand in on the column, or 0: dry firm ground, two free cells, not far over or under the tower's foot
     let y: i64 = top_cell(x, z, min(fy + 14, 62)) + 1; let g: i64 = vox_get(x, y - 1, z);
     if (g <= 0 || g == B_WATER || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
@@ -146,7 +141,7 @@ fn ll_walk_keys() -> i64 { if (kb()) { return text("W A S D WALK, ARROWS LOOK");
 // ---- the prompt at the crosshair ----
 global g_ll_edges: i64 = 0;              // blocks set before the feet at an edge: the prompt stops after a dozen
 global g_ll_full: i64 = 0;               // ticks left in which "both hands are full" is said (you pressed the button that digs)
-const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6;
+const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6; const LP_BELL: i64 = 7;
 // At an edge, looking out over it, a block goes before your feet, level with the ground you stand on: a bridge is mended walking on. It is asked where the crosshair finds nothing to build on, or
 // only the bed of a water. NONE where something stands ahead or the ground goes on
 fn ll_edge_target() -> i64 {
@@ -207,6 +202,7 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let id: i64 = vox_get(x, y, z);
     if (id == B_POT) { return LP_TAKE; }
     if (id == B_KEG && fi_ps == FP_HAND && lk_find(x, y, z) < 0) { return LP_KEG; }
+    if (id == B_BELL) { return LP_BELL; }
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
@@ -241,6 +237,7 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (a == LP_FILL) { ll_key2("FILL THE POT"); return true; }
     if (a == LP_TAKE) { ll_key2("TAKE THE POT UP"); return true; }
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
+    if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
     if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
     if (!ll_busy()) {

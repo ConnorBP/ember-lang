@@ -105,7 +105,7 @@ async function build() {
   const files = Carts.readParts(DIR);
   if (!files['main.ember'].includes('@on_tick\nfn tick() {')) throw new Error('no cart tick');
   files['main.ember'] = files['main.ember'].replace('@on_tick\nfn tick() {', 'fn cl_inner() {');
-  files['zz_driver.ember'] = DRIVER;
+  files['zz_driver.ember'] = DRIVER + L.helpers(Object.values(files).join('\n'));
   files['main.ember'] += '\nimport "zz_driver.ember";\n';
   const b = Bundle.bundle({ files, entry: 'main.ember' });
   if (b.rows.length) throw new Error(b.rows.map((r) => r.path + ':' + r.line + ': ' + r.msg).join('\n'));

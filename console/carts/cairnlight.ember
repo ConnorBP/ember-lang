@@ -3204,16 +3204,6 @@ fn inv_stacks() -> i64 { let iv_n: i64[] = g_inv_n[..];
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (iv_n[i] > 0) { n += 1; } }
     return n;
 }
-fn items_flying() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += g_it_n[i]; } }
-    return n;
-}
-fn heaps() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
-    return n;
-}
 
 
 fn tool_name(k: i64) -> i64 {
@@ -3555,14 +3545,6 @@ fn crate_has_room() -> bool {
     return false;
 }
 
-fn crates_total() -> i64 { let cr_n: i64[] = g_cr_n[..];
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NCR; i += 1) {
-        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += cr_n[i * 16 + s]; } }
-    }
-    return n;
-}
-
 fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     if (from_bag) {
         let id: i64 = g_inv_id[slot];
@@ -3617,11 +3599,6 @@ fn curtains_close(force: bool) {
         if (cell_hits_body(x, y, z)) { continue; }
         if (force || dx * dx + dz * dz > 2 * 256 * 2 * 256) { vox_set(x, y, z, B_CURTAIN); g_gh_on[i] = 0; }
     }
-}
-fn ghosts_on() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < 8; i += 1) { if (g_gh_on[i] != 0) { n += 1; } }
-    return n;
 }
 
 
@@ -4236,16 +4213,6 @@ fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
 fn bundle_free() -> i64 {
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] == 0) { return b; } }
     return 0 - 1;
-}
-fn bundle_count() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
-    return n;
-}
-fn bundle_total() -> i64 { let bd_n: i64[] = g_bd_n[..];
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += bd_n[i]; }
-    return n;
 }
 
 fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
@@ -5246,7 +5213,6 @@ fn c_step(i: i64) -> i64 {
     let r: i64 = body_step(24 + i);
     return r;
 }
-fn c_face_flash(i: i64) { c_flash[i] = 6; }
 
 
 
@@ -6610,7 +6576,6 @@ fn get32(a: u8[], i: i64) -> i64 {
 }
 
 fn put_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { put32(a, at + i, v[i]); } }
-fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { v[i] = get32(a, at + i); } }
 
 
 
@@ -7046,13 +7011,6 @@ fn goal_tz(step: i64) -> i64 {
     if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
     return CZ * 256 + 128;
 }
-fn goal_ty(step: i64) -> i64 {
-    if (g_world == 3) { return g_py + EYE; }
-    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 : (CAIRN_GY[k] + 4) * 256 + 128; }
-    if (step == 8) { return BOWL_Y * 256 + 128; }
-    return GROUND * 256 + 128;
-}
-
 
 fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
 fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }
@@ -7328,7 +7286,6 @@ fn marker_sx_to(tx: i64, tz: i64) -> i64 {
     if (f > 0) { return clamp_i64(80 + (114 * r) / f, 0 - 999, 999); }
     return r >= 0 ? 999 : 0 - 999;
 }
-fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step)); }
 
 
 fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
@@ -11034,13 +10991,6 @@ fn lt_name(id: i64) -> i64 {
     if (lt_is_track(id)) { return text("TRACK"); }
     return text("");
 }
-
-fn lt_use_text(id: i64) -> i64 {
-    if (id == B_POT) { return text("TAKE THE POT UP"); }
-    if (id == B_BOARD) { return text("READ THE ORDERS"); }
-    if (id == B_BELL) { return text("RING THE BELL"); }
-    return 0;
-}
 // --- end import: long_table.ember ---
 // --- begin import: long_hooks.ember ---
 
@@ -11100,6 +11050,16 @@ global bt_out_t: i64 = 0 - 1;
 fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow: bool) {
     vox_model(m, (x0 + 128) | ((y0 + 128) << 8) | ((z0 + 128) << 16), (x1 + 128) | ((y1 + 128) << 8) | ((z1 + 128) << 16), t | (t << 8) | (glow ? 65536 : 0));
 }
+
+fn bm_rows(m: i64, a: i64[], n: i64, dy: i64, t: i64) {
+    for (let mut i: i64 = 0; i < n * 7; i += 7) { bm(m, a[i], a[i + 1] + dy, a[i + 2], a[i + 3], a[i + 4] + dy, a[i + 5], t != 0 ? t : a[i + 6], false); }
+}
+
+
+const BT_HULL: i64[77] = [
+    -8, 0, -16,  8, 2, 16, BT_T_DARK,    -10, 1, -16, -8, 8, 16, BT_T_DARK,   8, 1, -16, 10, 8, 16, BT_T_DARK,    -8, 1, -18, 8, 9, -16, BT_T_DARK,
+    -7, 1, 16,   7, 9, 20, BT_T_DARK,    -3, 3, 20,   3, 11, 24, BT_T_DARK,   -8, 5, -7, 8, 6, -2, BT_T_LIGHT,    -8, 5, 5,  8, 6, 9, BT_T_LIGHT,
+    -24, 7, -2, -10, 8, 0, BT_T_LIGHT,   10, 7, -2,  24, 8, 0, BT_T_LIGHT,    -2, 13, 20, 2, 14, 24, BT_T_DARK ];
 fn bo_load() {
     vox_tex(r"""
         b8bbbb8b
@@ -11131,13 +11091,9 @@ fn bo_load() {
         11111112
         11121111
     """, BT_T_SPOT);
-    let T: i64 = BT_T_DARK; let D: i64 = BT_T_LIGHT;
     vox_model(BT_MODEL, 0 - 1, 0 - 1, 0);
-
-
-    bm(0, 0 - 8, 0, 0 - 16, 8, 2, 16, T, false);   bm(0, 0 - 10, 1, 0 - 16, 0 - 8, 8, 16, T, false);  bm(0, 8, 1, 0 - 16, 10, 8, 16, T, false);   bm(0, 0 - 8, 1, 0 - 18, 8, 9, 0 - 16, T, false);
-    bm(0, 0 - 7, 1, 16, 7, 9, 20, T, false);   bm(0, 0 - 3, 3, 20, 3, 11, 24, T, false);  bm(0, 0 - 8, 5, 0 - 7, 8, 6, 0 - 2, D, false);    bm(0, 0 - 8, 5, 5, 8, 6, 9, D, false);
-    bm(0, 0 - 24, 7, 0 - 2, 0 - 10, 8, 0, D, false);   bm(0, 10, 7, 0 - 2, 24, 8, 0, D, false);    bm(0, 0 - 1, 11, 21, 1, 13, 23, 2 + B_RUSH, true);  bm(0, 0 - 2, 13, 20, 2, 14, 24, T, false);
+    bm_rows(BT_MODEL, BT_HULL[..], 11, 0, 0);
+    bm(BT_MODEL, 0 - 1, 11, 21, 1, 13, 23, 2 + B_RUSH, true);
     vox_model(BT_SPOT_MODEL, 0 - 1, 0 - 1, 0);
     bm(BT_SPOT_MODEL, 0 - 14, 0, 0 - 26, 14, 1, 26, BT_T_SPOT, false);
 }
@@ -11465,7 +11421,7 @@ fn bo_hud() {
             if (dx * dx + dz * dz > 100) {
                 let rel: i64 = fi_rel(dx, dz);
                 let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157);
-                bt_mark_x = x; color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);
+                bt_mark_x = x; color(C_SAND); rect(x - 2, 3, 5, 1); rect(x - 1, 4, 3, 1); rect(x, 1, 1, 2);
             }
         }
     }
@@ -11643,10 +11599,6 @@ fn lk_neighbours(x: i64, y: i64, z: i64) {
 }
 
 
-fn lk_bfind(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < lk_bn; i += 1) { if (lk_bx[i] == x && lk_by[i] == y && lk_bz[i] == z) { return i; } }
-    return 0 - 1;
-}
 fn lk_wet() -> bool { return ll_sleet(); }
 
 fn blaze_start(x: i64, y: i64, z: i64) -> bool {
@@ -12097,15 +12049,12 @@ fn fw_grey_pic() {
 }
 fn fw_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(FW_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
 
-fn fw_hood_boxes(y: i64, t: i64) {
-    fw_box(0 - 4, y, 0 - 5, 4, y + 6, 0 - 2, t);
-    fw_box(0 - 4, y, 0 - 2, 0 - 2, y + 6, 4, t);
-    fw_box(2, y, 0 - 2, 4, y + 6, 4, t);
-    fw_box(0 - 4, y + 5, 0 - 5, 4, y + 7, 5, t);
-    fw_box(0 - 3, y + 7, 0 - 5, 3, y + 9, 2, t);
-    fw_box(0 - 1, y + 9, 0 - 6, 1, y + 12, 0 - 2, t);
-    fw_box(0 - 2, y, 0 - 2, 2, y + 5, 1, BT_T_SPOT);
-}
+const FW_HOODB: i64[49] = [ -4, 0, -5, 4, 6, -2, FW_T_HOOD,   -4, 0, -2, -2, 6, 4, FW_T_HOOD,   2, 0, -2, 4, 6, 4, FW_T_HOOD,   -4, 5, -5, 4, 7, 5, FW_T_HOOD,
+    -3, 7, -5, 3, 9, 2, FW_T_HOOD,   -1, 9, -6, 1, 12, -2, FW_T_HOOD,   -2, 0, -2, 2, 5, 1, BT_T_SPOT ];
+
+const FW_ROBEB: i64[14] = [ -4, 2, -4, 4, 7, 4, FW_T_ROBE,   -3, 6, -3, 3, 12, 3, FW_T_ROBE ];
+const FW_COLDB: i64[21] = [ -5, 0, -5, 5, 4, 5, FW_T_GREY,   -3, 3, -4, 3, 6, 3, FW_T_GREY,   -3, 0, 4, 3, 2, 8, BT_T_SPOT ];
+fn fw_hood_boxes(y: i64, t: i64) { bm_rows(FW_MODEL, FW_HOODB[..], 6, y, t); bm_rows(FW_MODEL, FW_HOODB[42..], 1, y, 0); }
 
 fn fw_flame(y: i64, up: i64) {
     bm(FW_MODEL, 0 - 2, y, 1, 2, y + 2 + up, 2, FW_T_RED, true);
@@ -12118,8 +12067,7 @@ fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
     vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
     fw_box(0 - 4, 0, 0 - 2 + s, 0 - 1, 3, 3 + s, BT_T_SPOT);
     fw_box(1, 0, 0 - 2 - s, 4, 3, 3 - s, BT_T_SPOT);
-    fw_box(0 - 4, 2, 0 - 4, 4, 7, 4, FW_T_ROBE);
-    fw_box(0 - 3, 6, 0 - 3, 3, 12, 3, FW_T_ROBE);
+    bm_rows(FW_MODEL, FW_ROBEB[..], 2, 0, 0);
     fw_hood_boxes(12, FW_T_HOOD);
     fw_flame(12, (f >> 3) & 1);
     if (pose == 1) { fw_box(0 - 5, 7, 0 - 1, 5, 9, 5, FW_T_HOOD); fw_box(0 - 4, 5, 4, 4, 13, 12, tex); return; }
@@ -12132,60 +12080,34 @@ fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
 
 fn fw_boxes_cold(f: i64) {
     vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
-    fw_box(0 - 5, 0, 0 - 5, 5, 4, 5, FW_T_GREY);
-    fw_box(0 - 3, 3, 0 - 4, 3, 6, 3, FW_T_GREY);
-    fw_box(0 - 3, 0, 4, 3, 2, 8, BT_T_SPOT);
+    bm_rows(FW_MODEL, FW_COLDB[..], 3, 0, 0);
     fw_hood_boxes(5, FW_T_GREY);
     if (((f >> 5) & 3) != 0) { bm(FW_MODEL, 0 - 1, 6, 1, 1, 7, 2, FW_T_RED, true); }
 }
-fn fw_syl(i: i64) -> i64 {
- if (i == 0) { return text("BRI"); } if (i == 1) { return text("MOS"); } if (i == 2) { return text("TAL"); } if (i == 3) { return text("FEN"); }
- if (i == 4) { return text("ASH"); } if (i == 5) { return text("WIS"); } if (i == 6) { return text("COR"); } if (i == 7) { return text("LUM"); }
- if (i == 8) { return text("SED"); } if (i == 9) { return text("PIP"); } if (i == 10) { return text("NOR"); } return text("KIN");
-}
-fn fw_end(i: i64) -> i64 {
- if (i == 0) { return text("A"); } if (i == 1) { return text("EL"); } if (i == 2) { return text("IN"); } if (i == 3) { return text("O"); }
- if (i == 4) { return text("WICK"); } if (i == 5) { return text("ET"); } if (i == 6) { return text("ORA"); } return text("IE");
+
+fn fw_row(list: u8[], n: i64) -> i64 {
+    let mut a: i64 = 0; let mut k: i64 = n;
+    while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
+    let mut b: i64 = a;
+    while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
 }
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
-fn fw_name(h: i64) -> i64 { fw_syl(h % 12); return fw_end((h / 12) & 7); }
+fn fw_name(h: i64) -> i64 { fw_row("BRI|MOS|TAL|FEN|ASH|WIS|COR|LUM|SED|PIP|NOR|KIN", h % 12); return fw_row("A|EL|IN|O|WICK|ET|ORA|IE", (h / 12) & 7); }
 const FW_LINES: i64 = 40;
-fn fw_short(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text("MEADOWS"); } if (kind == LL_WOOD) { return text("EMBERWOOD"); } if (kind == LL_FEN) { return text("FENS"); }
- if (kind == LL_TEETH) { return text("TEETH"); } if (kind == LL_RIME) { return text("RIME"); } if (kind == LL_SANDS) { return text("SANDS"); }
- if (kind == LL_KETTLE) { return text("KETTLES"); }
- return text("CINDERS");
-}
-fn fw_wants(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text(": MEND THE STAIR"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": KEEP YOUR HANDS DRY"); }
- if (kind == LL_TEETH) { return text(": WALL IN THE FLAME"); } if (kind == LL_RIME) { return text(": WARM YOUR HANDS"); } if (kind == LL_SANDS) { return text(": DIG, OR USE KEGS"); }
- if (kind == LL_KETTLE) { return text(": MIND THE HOT JET"); }
- return text(": BRIDGE THE SLAG");
-}
-fn fw_line_a(n: i64) -> i64 {
- if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
- if (n == 4) { return text("GUTTERWINGS SNUFF US OUT."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS WINGS OFF."); }
- if (n == 7) { return text("ONE OF US WATCHES AT NIGHT"); } if (n == 8) { return text("COLD TURNS A HOOD GREY."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
- if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
- return text("STONE RINGS HOLD BRONZE.");
-}
-fn fw_line_b(n: i64) -> i64 {
- if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
- if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
- if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("A BOAT KEEPS EMBER DRY."); }
- if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
- if (n == 37) { return text("KEGS LIE IN SOME HUTS."); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
- return text("MIND THE NIGHT, WALKER.");
-}
+
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
- if (n == 0) { text("I AM "); return fw_name(who); }
- if (n < 14) { return fw_line_a(n); }
- if (n < 23 || n >= 34) { return fw_line_b(n); }
- if (n < 31) { let k: i64 = n - 23; fw_short(k); return fw_wants(k); }
- if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
- if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
- if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
- return text("MIND THE NIGHT, WALKER.");
+    if (n == 0) { text("I AM "); return fw_name(who); }
+    if (n < 23) {
+        return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS EMBER DRY.", n);
+    }
+    if (n < 31) {
+        return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: DIG, OR USE KEGS|KETTLES: MIND THE HOT JET|CINDERS: BRIDGE THE SLAG", n - 23);
+    }
+    if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
+    if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
+    if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
+    return fw_row("DARK FIRES WANT A VISIT.|THE LAMP KEEPS THE SQUARE.|WALK LONG, LIGHT THE NEXT.|KEGS LIE IN SOME HUTS.|SLEEP BY A FIRE. IT HELPS.|MIND THE NIGHT, WALKER.", n - 34);
 }
 fn fw_bell_pic() {
     vox_tex(r"""
@@ -12219,16 +12141,14 @@ global fw_mx: i64 = 0; global fw_mz: i64 = 0; global fw_vx: i64 = 0; global fw_v
 global fw_tk: i64 = 0;
 fn fw_entry() -> i64 { return fi_find(fw_mx, fw_mz); }
 fn fw_stage() -> i64 { let e: i64 = fw_entry(); return e >= 0 && (fi_es[e] & 8) != 0 ? (fi_es[e] & 7) : 0 - 1; }
-fn fw_burns() -> bool { return fw_entry() >= 0 && (fi_es[fw_entry()] & 8) != 0; }
-fn fw_awake() -> bool { return fw_stage() >= 1; }
 global fw_hn: i64 = 0; global fw_hk: i64[10]; global fw_hx: i64[10]; global fw_hz: i64[10]; global fw_hq: i64[10];
 global fw_dopen: i64[10];
+
+global fw_dcx: i64[10]; global fw_dcz: i64[10]; global fw_out_x: i64[10]; global fw_out_z: i64[10]; global fw_in_x: i64[10]; global fw_in_z: i64[10]; global fw_work_x: i64[10]; global fw_work_z: i64[10];
 const FW_WINS: i64 = 7;
 global fw_wn: i64 = 0; global fw_wx: i64[70]; global fw_wz: i64[70]; global fw_wh: i64[70]; global fw_wy: i64[70];
 fn fw_ddx(q: i64) -> i64 { return q == 1 ? 1 : (q == 3 ? 0 - 1 : 0); }
 fn fw_ddz(q: i64) -> i64 { return q == 0 ? 1 : (q == 2 ? 0 - 1 : 0); }
-fn fw_dcx(j: i64) -> i64 { return fw_hx[j] + fw_ddx(fw_hq[j]) * 3; }
-fn fw_dcz(j: i64) -> i64 { return fw_hz[j] + fw_ddz(fw_hq[j]) * 2; }
 fn fw_closed_id(q: i64) -> i64 { return q == 0 ? B_DOOR : B_DOOR_1 + q - 1; }
 fn fw_dist_fire2(x: i64, z: i64) -> i64 { let dx: i64 = x - fw_fx; let dz: i64 = z - fw_fz; return dx * dx + dz * dz; }
 fn fw_layout() {
@@ -12242,6 +12162,10 @@ fn fw_layout() {
  }
  for (let mut j: i64 = 0; j < fw_hn; j += 1) {
   fw_dopen[j] = 0;
+  let q: i64 = fw_hq[j]; let ax: i64 = fw_ddx(q); let az: i64 = fw_ddz(q);
+  fw_dcx[j] = fw_hx[j] + ax * 3; fw_dcz[j] = fw_hz[j] + az * 2;
+  fw_out_x[j] = fw_dcx[j] + ax * 2; fw_out_z[j] = fw_dcz[j] + az * 2; fw_in_x[j] = fw_dcx[j] - ax * 2; fw_in_z[j] = fw_dcz[j] - az * 2;
+  fw_work_x[j] = fw_hx[j] - ax; fw_work_z[j] = fw_hz[j] + (q == 0 ? 0 - 1 : (q == 2 ? 1 : 0)) + az;
   for (let mut s: i64 = 0; s < FW_WINS; s += 1) {
    fw_wx[fw_wn] = fw_hx[j] + (s < 4 ? (s & 1) * 2 - 1 : (s == 4 ? 3 : (s == 5 ? 0 - 3 : ll_gable(fw_vx, fw_hk[j]))));
    fw_wz[fw_wn] = fw_hz[j] + (s < 2 ? 2 : (s < 4 ? 0 - 2 : 0));
@@ -12306,27 +12230,18 @@ fn fw_by(i: i64) -> i64 { return body_get(FW_BODY + i, 1); }
 fn fw_bz(i: i64) -> i64 { return body_get(FW_BODY + i, 2); }
 fn fw_d2p(i: i64) -> i64 { let dx: i64 = fw_bx(i) - g_px; let dz: i64 = fw_bz(i) - g_pz; return dx * dx + dz * dz; }
 fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER; }
-fn fw_out_x(j: i64) -> i64 { return fw_dcx(j) + fw_ddx(fw_hq[j]) * 2; }
-fn fw_out_z(j: i64) -> i64 { return fw_dcz(j) + fw_ddz(fw_hq[j]) * 2; }
-fn fw_in_x(j: i64) -> i64 { return fw_dcx(j) - fw_ddx(fw_hq[j]) * 2; }
-fn fw_in_z(j: i64) -> i64 { return fw_dcz(j) - fw_ddz(fw_hq[j]) * 2; }
-fn fw_tdx(q: i64) -> i64 { return q == 1 ? 0 - 2 : (q == 3 ? 2 : 0); }
-fn fw_tdz(q: i64) -> i64 { return q == 0 ? 0 - 1 : (q == 2 ? 1 : 0); }
-fn fw_work_x(j: i64) -> i64 { return fw_hx[j] + fw_tdx(fw_hq[j]) + fw_ddx(fw_hq[j]); }
-fn fw_work_z(j: i64) -> i64 { return fw_hz[j] + fw_tdz(fw_hq[j]) + fw_ddz(fw_hq[j]); }
 fn fw_trade(j: i64) -> i64 { return ll_trade(fw_vx, fw_vz, fw_hk[j]); }
 fn fw_wspot(i: i64, mx: i64, mz: i64) { body_set(FW_BODY + i, mx * 256 + 128, fw_vy * 256, mz * 256 + 128); }
 fn fw_seat_x(i: i64) -> i64 {
  if (i == 0) { return fw_vx + 4; } if (i == 1) { return fw_vx - 4; } if (i == 2) { return fw_vx + 1; }
- if (i - 3 < fw_hn) { return fw_out_x(i - 3); }
+ if (i - 3 < fw_hn) { return fw_out_x[i - 3]; }
  return fw_vx - 1;
 }
 fn fw_seat_z(i: i64) -> i64 {
  if (i == 0) { return fw_vz + 1; } if (i == 1) { return fw_vz - 1; } if (i == 2) { return fw_vz - 4; }
- if (i - 3 < fw_hn) { return fw_out_z(i - 3); }
+ if (i - 3 < fw_hn) { return fw_out_z[i - 3]; }
  return fw_vz + 4;
 }
-fn fw_clear() { for (let mut i: i64 = 0; i < FW_MAXW; i += 1) { fw_st[i] = W_COLD; } fw_n = 0; }
 fn fw_spawn() {
  let want: i64 = 3 + (hash(g_ll_seed * 13 + fw_vx, fw_vz) >> 4) % 4;
  if (fw_n >= want) { return; }
@@ -12351,9 +12266,9 @@ global fw_wpt: i64[36];
 fn fw_add(i: i64, x: i64, z: i64, t: i64) { let n: i64 = fw_wpn[i]; if (n < 6) { fw_wpx[i * 6 + n] = x; fw_wpz[i * 6 + n] = z; fw_wpt[i * 6 + n] = t; fw_wpn[i] = n + 1; } }
 fn fw_route(i: i64, tx: i64, tz: i64, th: i64) {
  let c: i64 = fw_in[i]; fw_wpn[i] = 0; fw_wpi[i] = 0;
- if (c >= 0 && c != th) { fw_add(i, fw_in_x(c), fw_in_z(c), 100 + c); fw_add(i, fw_out_x(c), fw_out_z(c), 200); }
+ if (c >= 0 && c != th) { fw_add(i, fw_in_x[c], fw_in_z[c], 100 + c); fw_add(i, fw_out_x[c], fw_out_z[c], 200); }
  if ((c >= 0 && c != th) || th >= 0) { fw_add(i, fw_vx, fw_vz, 200); }
- if (th >= 0 && c != th) { fw_add(i, fw_out_x(th), fw_out_z(th), 200); fw_add(i, fw_in_x(th), fw_in_z(th), 100 + th); }
+ if (th >= 0 && c != th) { fw_add(i, fw_out_x[th], fw_out_z[th], 200); fw_add(i, fw_in_x[th], fw_in_z[th], 100 + th); }
  fw_add(i, tx, tz, th >= 0 ? 100 + th : 200);
  fw_st[i] = W_WALK; fw_stuck[i] = 0;
 }
@@ -12374,13 +12289,13 @@ fn fw_choose(i: i64) {
  }
  if (fw_hn == 0) { fw_dwell(i, 200, 0); return; }
  let a: i64 = r % 6;
- if (a == 0) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x(j), fw_out_z(j), 0 - 1); fw_kd[i] = 0; return; }
- if (a == 1) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x(j), fw_out_z(j), 0 - 1); fw_kd[i] = 1; return; }
+ if (a == 0) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x[j], fw_out_z[j], 0 - 1); fw_kd[i] = 0; return; }
+ if (a == 1) { let j: i64 = (r >> 4) % fw_hn; fw_route(i, fw_out_x[j], fw_out_z[j], 0 - 1); fw_kd[i] = 1; return; }
  if (a == 2) {
   let mut f: i64 = 0 - 1;
   for (let mut j: i64 = 0; j < fw_hn; j += 1) { if (f < 0 && fw_trade(j) == B_WORKSTONE) { f = j; } }
   if (f < 0) { f = (r >> 4) % fw_hn; }
-  fw_route(i, fw_work_x(f), fw_work_z(f), f); fw_kd[i] = 3; return;
+  fw_route(i, fw_work_x[f], fw_work_z[f], f); fw_kd[i] = 3; return;
  }
  if (a == 3) {
   let f: i64 = fw_hearth_near(i);
@@ -12406,7 +12321,7 @@ fn fw_stand(i: i64) {
  let dx: i64 = g_px - fw_bx(i); let dz: i64 = g_pz - fw_bz(i); let d2: i64 = dx * dx + dz * dz;
  fw_gt[i] = 0;
  if (fw_hi[i] > 0) { fw_hi[i] -= 1; }
- if (d2 < 1536 * 1536 && fw_in[i] < 0) {
+ if ((d2 < 1536 * 1536 || (fw_hi[i] > 2 && !bt_on)) && fw_in[i] < 0) {
   fw_turn(i, fi_bearing(dx, dz), 120);
   if (fw_met[i] == 0) { fw_met[i] = 1; fw_hi[i] = 90; }
   return;
@@ -12430,7 +12345,7 @@ fn fw_walk(i: i64) {
  body_vel(b, (dx * FW_SPEED) / d, body_get(b, 4), (dz * FW_SPEED) / d);
  fw_turn(i, fi_bearing(dx, dz), 160); fw_gt[i] = (fw_gt[i] + 250) & 4095;
  let t2: i64 = fw_wpt[k]; let c: i64 = fw_in[i]; let dj: i64 = t2 >= 100 && t2 < 200 && c != t2 - 100 ? t2 - 100 : (c >= 0 && t2 == 200 ? c : 0 - 1);
- if (dj >= 0 && fw_dopen[dj] == 0 && abs(fw_dcx(dj) * 256 + 128 - x) < 1100 && abs(fw_dcz(dj) * 256 + 128 - z) < 1100) { fw_door_set(dj, true); fw_dopen[dj] = 90; }
+ if (dj >= 0 && fw_dopen[dj] == 0 && abs(fw_dcx[dj] * 256 + 128 - x) < 1100 && abs(fw_dcz[dj] * 256 + 128 - z) < 1100) { fw_door_set(dj, true); fw_dopen[dj] = 90; }
  if ((fw_tk + i) % 30 == 0) {
   let mx: i64 = x - fw_lx[i]; let mz: i64 = z - fw_lz[i];
   fw_lx[i] = x; fw_lz[i] = z;
@@ -12451,12 +12366,12 @@ fn fw_one(i: i64) {
  body_step(FW_BODY + i);
 }
 fn fw_door_set(j: i64, open: bool) {
- let q: i64 = fw_hq[j]; let x: i64 = fw_dcx(j); let z: i64 = fw_dcz(j);
+ let q: i64 = fw_hq[j]; let x: i64 = fw_dcx[j]; let z: i64 = fw_dcz[j];
  let c: i64 = open ? B_DOOR_O + 2 * q : fw_closed_id(q); let w: i64 = open ? fw_closed_id(q) : B_DOOR_O + 2 * q;
  if (vox_get(x, fw_vy, z) == w && vox_get(x, fw_vy + 1, z) == w) { vox_set(x, fw_vy, z, c); vox_set(x, fw_vy + 1, z, c); }
 }
 fn fw_wick_near_door(j: i64, r: i64) -> bool {
- let x: i64 = fw_dcx(j) * 256 + 128; let z: i64 = fw_dcz(j) * 256 + 128;
+ let x: i64 = fw_dcx[j] * 256 + 128; let z: i64 = fw_dcz[j] * 256 + 128;
  for (let mut i: i64 = 0; i < fw_n; i += 1) {
   if (fw_st[i] != 9 && fw_st[i] != W_COLD && fw_st[i] != W_LOST && abs(fw_bx(i) - x) < r && abs(fw_bz(i) - z) < r) { return true; }
  }
@@ -12466,7 +12381,7 @@ fn fw_doors() {
  for (let mut j: i64 = 0; j < fw_hn; j += 1) { if (fw_dopen[j] > 0) { fw_dopen[j] -= 1; } }
  if (fw_tk % 60 != 31 || !fw_night()) { return; }
  for (let mut j: i64 = 0; j < fw_hn; j += 1) {
-  let x: i64 = fw_dcx(j) * 256 + 128 - g_px; let z: i64 = fw_dcz(j) * 256 + 128 - g_pz;
+  let x: i64 = fw_dcx[j] * 256 + 128 - g_px; let z: i64 = fw_dcz[j] * 256 + 128 - g_pz;
   if (fw_dopen[j] == 0 && abs(x) + abs(z) > 700 && !fw_wick_near_door(j, 560)) { fw_door_set(j, false); }
  }
 }
@@ -12503,7 +12418,7 @@ fn lw_tick() {
  if (fw_ws == 1) { fw_wake_step(); }
  for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i)) { fw_one(i); } }
  fw_doors();
- if (fw_sp_t > 0) { fw_sp_t -= 1; }
+ if (fw_sp_t > 0) { fw_sp_t -= 1; if (fw_sp_t == 322 && !fw_sits(fw_sp_i)) { fw_voice(fw_sp_i, true); } }
  if (fw_tk % 10 == 5) { fw_gift_start(); fw_guard(); }
  fw_lamps();
 }
@@ -12624,7 +12539,9 @@ fn fw_guard() {
 }
 global fw_sp_t: i64 = 0; global fw_sp_i: i64 = 0; global fw_sp_n: i64 = 0; global fw_sp_g: i64 = 0; global fw_sp_gn: i64 = 0; global fw_sp_tg: i64 = 0 - 1;
 global fw_talks: i64[6];
-fn fw_say(i: i64, n: i64) { fw_sp_t = 330; fw_sp_i = i; fw_sp_n = n; fw_sp_g = 0; fi_sync(); fw_sp_tg = fi_pick(2); if (fw_sp_tg < 0) { fw_sp_tg = fi_pick(4); } }
+
+fn fw_voice(i: i64, second: bool) { let f: i64 = 360 + (fw_nm[i] & 127) * 2; voice(1, 6); if (second) { tone(f + 90, f + 130, 90); } else { tone(f, f + (fw_sits(i) ? 0 - 60 : 40), 80); } }
+fn fw_say(i: i64, n: i64) { fw_voice(i, false); fw_sp_t = 330; fw_sp_i = i; fw_sp_n = n; fw_sp_g = 0; fi_sync(); fw_sp_tg = fi_pick(2); if (fw_sp_tg < 0) { fw_sp_tg = fi_pick(4); } }
 fn fw_pick_line(i: i64) -> i64 {
  let n: i64 = ((hash(fw_nm[i], 77) >> 3) + fw_talks[i] * 7) % FW_LINES; fw_talks[i] += 1;
  return n;
@@ -12668,7 +12585,11 @@ fn lw_prompt() -> bool {
 }
 fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool {
  if (fw_on == 0) { return false; }
- if (id == B_BELL) { fw_ring(); return true; }
+ if (id == B_BELL) {
+  fw_ring();
+  for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i) && !fw_sits(i) && fw_in[i] < 0 && fw_st[i] != W_GIFT) { fw_dwell(i, 200, 0); fw_hi[i] = 160; fw_cr[i] = 0; } }
+  return true;
+ }
  let i: i64 = fw_who(id, x, y, z);
  if (i < 0) { return false; }
  if (fw_st[i] == W_COLD) { fw_say(i, 0 - 1); return true; }
@@ -13993,11 +13914,6 @@ fn ll_seen_v(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
     for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += k < 3 ? 1 : 10; } }
     return n;
 }
-fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
-    let mut n: i64 = 0;
-    for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += 1; } }
-    return n;
-}
 fn ll_stand_y(x: i64, z: i64, fy: i64) -> i64 {
     let y: i64 = top_cell(x, z, min(fy + 14, 62)) + 1; let g: i64 = vox_get(x, y - 1, z);
     if (g <= 0 || g == B_WATER || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
@@ -14114,7 +14030,7 @@ fn ll_walk_keys() -> i64 { if (kb()) { return text("W A S D WALK, ARROWS LOOK");
 
 global g_ll_edges: i64 = 0;
 global g_ll_full: i64 = 0;
-const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6;
+const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6; const LP_BELL: i64 = 7;
 
 
 fn ll_edge_target() -> i64 {
@@ -14175,6 +14091,7 @@ fn ll_aim() -> i64 {
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let id: i64 = vox_get(x, y, z);
     if (id == B_POT) { return LP_TAKE; }
     if (id == B_KEG && fi_ps == FP_HAND && lk_find(x, y, z) < 0) { return LP_KEG; }
+    if (id == B_BELL) { return LP_BELL; }
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
@@ -14209,6 +14126,7 @@ fn ll_prompt() -> bool {
     if (a == LP_FILL) { ll_key2("FILL THE POT"); return true; }
     if (a == LP_TAKE) { ll_key2("TAKE THE POT UP"); return true; }
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
+    if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
     if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
     if (!ll_busy()) {
@@ -14511,10 +14429,6 @@ fn play_tick() {
 fn static_view() {
     view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, false);
     view_draw();
-}
-
-fn draw_loading_view() {
-    draw_loading();
 }
 
 @on_tick

@@ -152,16 +152,6 @@ fn bundle_free() -> i64 {
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] == 0) { return b; } }
     return 0 - 1;
 }
-fn bundle_count() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
-    return n;
-}
-fn bundle_total() -> i64 { let bd_n: i64[] = g_bd_n[..];
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += bd_n[i]; }
-    return n;
-}
 // put one stack into bundle b (merging with alike); false if it has no room
 fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     let mut left: i64 = n;

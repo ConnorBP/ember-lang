@@ -266,16 +266,6 @@ fn inv_stacks() -> i64 { let iv_n: i64[] = g_inv_n[..];
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (iv_n[i] > 0) { n += 1; } }
     return n;
 }
-fn items_flying() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += g_it_n[i]; } }
-    return n;
-}
-fn heaps() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
-    return n;
-}
 
 // ---- the belt ----
 fn tool_name(k: i64) -> i64 {

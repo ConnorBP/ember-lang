@@ -65,16 +65,13 @@ fn fw_grey_pic() {
     """, FW_T_GREY, C_FOG, C_SLATE, 0);
 }
 fn fw_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(FW_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
-// the hood: open to the front, a point that leans back; y: where the shoulders are
-fn fw_hood_boxes(y: i64, t: i64) {
-    fw_box(0 - 4, y, 0 - 5, 4, y + 6, 0 - 2, t);          // the back
-    fw_box(0 - 4, y, 0 - 2, 0 - 2, y + 6, 4, t);          // the two cheeks
-    fw_box(2, y, 0 - 2, 4, y + 6, 4, t);
-    fw_box(0 - 4, y + 5, 0 - 5, 4, y + 7, 5, t);          // the brow
-    fw_box(0 - 3, y + 7, 0 - 5, 3, y + 9, 2, t);          // the point
-    fw_box(0 - 1, y + 9, 0 - 6, 1, y + 12, 0 - 2, t);
-    fw_box(0 - 2, y, 0 - 2, 2, y + 5, 1, BT_T_SPOT);      // the dark inside
-}
+// the hood, counted from the shoulders and open to the front: its back, two cheeks, the brow, the point that leans back, the dark inside
+const FW_HOODB: i64[49] = [ -4, 0, -5, 4, 6, -2, FW_T_HOOD,   -4, 0, -2, -2, 6, 4, FW_T_HOOD,   2, 0, -2, 4, 6, 4, FW_T_HOOD,   -4, 5, -5, 4, 7, 5, FW_T_HOOD,
+    -3, 7, -5, 3, 9, 2, FW_T_HOOD,   -1, 9, -6, 1, 12, -2, FW_T_HOOD,   -2, 0, -2, 2, 5, 1, BT_T_SPOT ];
+// the robe of one who is awake: wide below, narrow at the shoulders; and of a cold one: it lies round the knees, the dark feet before it
+const FW_ROBEB: i64[14] = [ -4, 2, -4, 4, 7, 4, FW_T_ROBE,   -3, 6, -3, 3, 12, 3, FW_T_ROBE ];
+const FW_COLDB: i64[21] = [ -5, 0, -5, 5, 4, 5, FW_T_GREY,   -3, 3, -4, 3, 6, 3, FW_T_GREY,   -3, 0, 4, 3, 2, 8, BT_T_SPOT ];
+fn fw_hood_boxes(y: i64, t: i64) { bm_rows(FW_MODEL, FW_HOODB[..], 6, y, t); bm_rows(FW_MODEL, FW_HOODB[42..], 1, y, 0); }
 // the flame where a face would be: red round amber, its tip licks up and down (the pictures are the slag's, whose corner is red, and the rushlight's, whose corner is amber)
 fn fw_flame(y: i64, up: i64) {
     bm(FW_MODEL, 0 - 2, y, 1, 2, y + 2 + up, 2, FW_T_RED, true);
@@ -87,8 +84,7 @@ fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
     vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
     fw_box(0 - 4, 0, 0 - 2 + s, 0 - 1, 3, 3 + s, BT_T_SPOT);          // the feet
     fw_box(1, 0, 0 - 2 - s, 4, 3, 3 - s, BT_T_SPOT);
-    fw_box(0 - 4, 2, 0 - 4, 4, 7, 4, FW_T_ROBE);          // the robe: wide below, narrow at the shoulders
-    fw_box(0 - 3, 6, 0 - 3, 3, 12, 3, FW_T_ROBE);
+    bm_rows(FW_MODEL, FW_ROBEB[..], 2, 0, 0);
     fw_hood_boxes(12, FW_T_HOOD);
     fw_flame(12, (f >> 3) & 1);
     if (pose == 1) { fw_box(0 - 5, 7, 0 - 1, 5, 9, 5, FW_T_HOOD); fw_box(0 - 4, 5, 4, 4, 13, 12, tex); return; }
@@ -101,60 +97,34 @@ fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
 // a cold one sits on the ground, grey, the hood sunk on its knees, one spark left in it
 fn fw_boxes_cold(f: i64) {
     vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
-    fw_box(0 - 5, 0, 0 - 5, 5, 4, 5, FW_T_GREY);
-    fw_box(0 - 3, 3, 0 - 4, 3, 6, 3, FW_T_GREY);
-    fw_box(0 - 3, 0, 4, 3, 2, 8, BT_T_SPOT);
+    bm_rows(FW_MODEL, FW_COLDB[..], 3, 0, 0);
     fw_hood_boxes(5, FW_T_GREY);
     if (((f >> 5) & 3) != 0) { bm(FW_MODEL, 0 - 1, 6, 1, 1, 7, 2, FW_T_RED, true); }
 }
-fn fw_syl(i: i64) -> i64 {
- if (i == 0) { return text("BRI"); } if (i == 1) { return text("MOS"); } if (i == 2) { return text("TAL"); } if (i == 3) { return text("FEN"); }
- if (i == 4) { return text("ASH"); } if (i == 5) { return text("WIS"); } if (i == 6) { return text("COR"); } if (i == 7) { return text("LUM"); }
- if (i == 8) { return text("SED"); } if (i == 9) { return text("PIP"); } if (i == 10) { return text("NOR"); } return text("KIN");
-}
-fn fw_end(i: i64) -> i64 {
- if (i == 0) { return text("A"); } if (i == 1) { return text("EL"); } if (i == 2) { return text("IN"); } if (i == 3) { return text("O"); }
- if (i == 4) { return text("WICK"); } if (i == 5) { return text("ET"); } if (i == 6) { return text("ORA"); } return text("IE");
+// ---- names and lines. Row n of a list of texts (a list is one text, its rows parted by |): forty lines are one function and not forty ifs ----
+fn fw_row(list: u8[], n: i64) -> i64 {
+    let mut a: i64 = 0; let mut k: i64 = n;
+    while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
+    let mut b: i64 = a;
+    while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
 }
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
-fn fw_name(h: i64) -> i64 { fw_syl(h % 12); return fw_end((h / 12) & 7); }
+fn fw_name(h: i64) -> i64 { fw_row("BRI|MOS|TAL|FEN|ASH|WIS|COR|LUM|SED|PIP|NOR|KIN", h % 12); return fw_row("A|EL|IN|O|WICK|ET|ORA|IE", (h / 12) & 7); }
 const FW_LINES: i64 = 40;
-fn fw_short(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text("MEADOWS"); } if (kind == LL_WOOD) { return text("EMBERWOOD"); } if (kind == LL_FEN) { return text("FENS"); }
- if (kind == LL_TEETH) { return text("TEETH"); } if (kind == LL_RIME) { return text("RIME"); } if (kind == LL_SANDS) { return text("SANDS"); }
- if (kind == LL_KETTLE) { return text("KETTLES"); }
- return text("CINDERS");
-}
-fn fw_wants(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text(": MEND THE STAIR"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": KEEP YOUR HANDS DRY"); }
- if (kind == LL_TEETH) { return text(": WALL IN THE FLAME"); } if (kind == LL_RIME) { return text(": WARM YOUR HANDS"); } if (kind == LL_SANDS) { return text(": DIG, OR USE KEGS"); }
- if (kind == LL_KETTLE) { return text(": MIND THE HOT JET"); }
- return text(": BRIDGE THE SLAG");
-}
-fn fw_line_a(n: i64) -> i64 {
- if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
- if (n == 4) { return text("GUTTERWINGS SNUFF US OUT."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS WINGS OFF."); }
- if (n == 7) { return text("ONE OF US WATCHES AT NIGHT"); } if (n == 8) { return text("COLD TURNS A HOOD GREY."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
- if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
- return text("STONE RINGS HOLD BRONZE.");
-}
-fn fw_line_b(n: i64) -> i64 {
- if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
- if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
- if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("A BOAT KEEPS EMBER DRY."); }
- if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
- if (n == 37) { return text("KEGS LIE IN SOME HUTS."); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
- return text("MIND THE NIGHT, WALKER.");
-}
+// line n (0 to 39), who says it (a name's number), t: the fire it speaks of (an entry of the fires' table, -1 for none). At most 26 letters a line
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
- if (n == 0) { text("I AM "); return fw_name(who); }
- if (n < 14) { return fw_line_a(n); }
- if (n < 23 || n >= 34) { return fw_line_b(n); }
- if (n < 31) { let k: i64 = n - 23; fw_short(k); return fw_wants(k); }
- if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
- if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
- if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
- return text("MIND THE NIGHT, WALKER.");
+    if (n == 0) { text("I AM "); return fw_name(who); }
+    if (n < 23) {
+        return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS EMBER DRY.", n);
+    }
+    if (n < 31) {          // what the eight lands ask of whoever lights their fire (the lands' own numbers, LL_MEADOW first)
+        return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: DIG, OR USE KEGS|KETTLES: MIND THE HOT JET|CINDERS: BRIDGE THE SLAG", n - 23);
+    }
+    if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
+    if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
+    if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
+    return fw_row("DARK FIRES WANT A VISIT.|THE LAMP KEEPS THE SQUARE.|WALK LONG, LIGHT THE NEXT.|KEGS LIE IN SOME HUTS.|SLEEP BY A FIRE. IT HELPS.|MIND THE NIGHT, WALKER.", n - 34);
 }
 fn fw_bell_pic() {
     vox_tex(r"""

@@ -129,10 +129,6 @@ fn lk_neighbours(x: i64, y: i64, z: i64) {
 }
 
 // ---- blazes ----
-fn lk_bfind(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < lk_bn; i += 1) { if (lk_bx[i] == x && lk_by[i] == y && lk_bz[i] == z) { return i; } }
-    return 0 - 1;
-}
 fn lk_wet() -> bool { return ll_sleet(); }
 // a leaf, reed, thatch or curtain at (x, y, z) catches. false: it is none of them, the list of 32 is full, or it is wet
 fn blaze_start(x: i64, y: i64, z: i64) -> bool {
