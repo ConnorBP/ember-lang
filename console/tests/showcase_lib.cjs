@@ -173,6 +173,7 @@ function scoreboardSpec(cfg) {
 
 // ---- a game session: the cart with state fields, ticks with buttons and sticks, saves, the music -----------------------------
 // openGame(M, H, { id, fields, extra, inject, online, seed, saves: [[slot, value]...], src }) -> g
+//   (bootloader: true for the launcher, which may list the carts)
 //   g.tick(mask, axes) -> state { name: value }   g.run(n, mask, axes)   g.fb() g.slot(i) g.setSlot(i, v) g.slots()
 //   g.notes()  the number of music records the last tick queued (0 while the music is paused, muted or silent)
 //   g.audio()  the number of sound-effect records of the last tick
@@ -184,7 +185,7 @@ function openGame(M, H, o) {
   for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[sp + i] = 0;
   for (const [i, v] of (o.saves || [])) M.HEAP32[sp + i] = v;
   M._ec_saves_dirty();
-  M._ec_set_bootloader_mode(0);
+  M._ec_set_bootloader_mode(o.bootloader ? 1 : 0);
   M._ec_lb_reset(); M._ec_lb_clear_cart(); M._ec_lb_set_enabled(0);
   M._ec_shade_host(0);
   if (o.backend !== undefined && M._ec_set_backend) M._ec_set_backend(o.backend);

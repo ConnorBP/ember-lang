@@ -7,10 +7,12 @@
 //           stick   an analog stick pushed up to 30 degrees askew, with 3 % of noise on both axes
 //           touch   a finger on the picture of a D-pad, a little beside the arm it wants
 //   play(M, H, L, opts) -> { tries, tops, river (tries that came to the river), deaths: { cause: n }, rows: { row: n }, pushes, doubles }
-//     opts: { root, src, hands, tries, seed, stage, fold, touchBits, look, eager, onDeath(why, state, before, entities), onDouble(state, before, wanted) }
+//     opts: { root, src, hands, tries, seed, stage, fold, touchBits, look, reads, lit, eager, onDeath(why, state, before, entities), onDouble(state, before, wanted) }
 //       fold(rawx, rawy, state) -> bits 0..3    the console's folding (state is an object of the caller's, for its memory)
 //       touchBits(dx, dy, state) -> bits        the page's touch D-pad, dx and dy in -1..1 from its middle
 //       look: 'eyes' (goes when it looks right, no lead) or 'lead' (a player who has learned to aim ahead)
+//       reads: false for a player who does not understand what the blinking of the turtles means
+//       lit: a mask of shrines that are lit already (the player does not mind them)
 //       eager: the chance that a hop from the bank to the river is tapped twice
 const BTN = { L: 1, R: 2, U: 4, D: 8, A: 16 };
 const FP = 256, HOP = 6, NENT = 26;
@@ -75,12 +77,18 @@ fn zz_ent(i: i64) -> i64 {
 global zz_go: bool = false;
 `;
 
+const DRAW_HEAD = '    camera(cam_x, cam_y);\n    light(-1);\n    cls(1);\n';
+
 function open(M, H, L, o) {
-  const fields = { st: 'g_scene', row: 'g_row', fx: 'g_fx', hopt: 'g_hop_t', die: 'g_die_t', dir: 'g_dir', stage: 'g_stage', score: 'g_score', lit: 'count_lit(g_shrines[..])', time: 'g_time' };
+  const fields = { st: 'g_scene', row: 'g_row', fx: 'g_fx', hopt: 'g_hop_t', die: 'g_die_t', dir: 'g_dir', stage: 'g_stage', score: 'g_score', lit: 'count_lit(g_shrines[..])', time: 'g_time', lives: 'g_lives' };
+  Object.assign(fields, o.more || {});
   for (let i = 0; i < NENT; i++) fields['e' + i] = 'zz_ent(' + i + ')';
   const inject = 'if (!zz_go && g_scene == 1) { zz_go = true; g_stage = ' + (o.stage || 1) + '; build_stage_lanes(); } ' +
-    'if (g_lives < 3) { g_lives = 3; } if (g_scene == 1) { for (let mut zi: i64 = 0; zi < SHRINE_COUNT; zi += 1) { g_shrines[zi] = 0; } }' + (o.inject || '');
-  const g = L.openGame(M, H, { root: o.root, id: 'lantern_cross', src: o.src, fields, extra: EXTRA + (o.extra || ''), inject, seed: o.seed || 1 });
+    'if (g_lives < 3) { g_lives = 3; } if (g_scene == 1) { for (let mut zi: i64 = 0; zi < SHRINE_COUNT; zi += 1) { g_shrines[zi] = (' + (o.lit || 0) + ' >> zi) & 1; } }' + (o.inject || '');
+  // the picture is not needed: the tick ends where the drawing would begin (nothing of the rules comes after it)
+  let src = o.src || H.readCart(o.root, 'lantern_cross');
+  if (!o.draw) src = src.replace(DRAW_HEAD, '    if (zz_go || true) { return; }\n' + DRAW_HEAD);
+  const g = L.openGame(M, H, { root: o.root, id: 'lantern_cross', src, fields, extra: EXTRA + (o.extra || ''), inject, seed: o.seed || 1 });
   M._ec_shade_host(1);
   return g;
 }
@@ -110,7 +118,7 @@ function play(M, H, L, o) {
   let queue = [], react = R.int(6, 15), wanted = null, hopped = null, hopsOfPush = 0, prev = g.last, cool = 0;
   const speed = {};                                // what the eye knows of each platform's pace
   const maxTicks = (o.tries || 100) * 4000;
-  let wet = false;
+  let wet = false, top = -99;                      // top: the last tick on which he was at the shrines
   while (res.tries < (o.tries || 100) && res.ticks < maxTicks) {
     // ---- the picture of one reaction ago, and what the player makes of it ----
     past.push(prev);
@@ -130,6 +138,7 @@ function play(M, H, L, o) {
     const k = queue.length ? queue.shift() : { bits: 0 };
     const s = g.tick(k.bits, k.axes);
     res.ticks++;
+    if (s.row === 0) top = res.ticks;
     if (s.hopt === HOP && prev.hopt !== HOP) { hopsOfPush++; hopped = 'URDL'[s.dir]; if (hopsOfPush === 2) { res.doubles++; if (o.onDouble) o.onDouble(s, prev, wanted); } }
     if (s.row <= 4 && !wet && s.st === 1) { wet = true; res.river++; }
     // ---- the end of a try ----
@@ -140,6 +149,7 @@ function play(M, H, L, o) {
       if (s.time <= 0) why = 'time';
       else if (s.row >= 6) why = 'road';
       else if (s.row === 0) why = 'pillar';
+      else if (s.row === 1 && res.ticks - top < 3) why = 'put into the water by a lit shrine';
       else if (hopsOfPush >= 2 && hopped !== wanted) why = 'second hop to a side';
       else if (hopsOfPush >= 2) why = 'second hop onward';
       else if (hopped && hopped !== wanted) why = 'hop the wrong way';
@@ -196,19 +206,24 @@ function decide(s, past, react, R, o, speed) {
     return null;
   }
   // the river: go when the platform above looks right
-  const mine = row <= 4 && row >= 1 ? own(ents, s, pace) : 0;
-  for (const e of ents) {
-    if (e.row !== next || (e.kind !== K_LOG && e.kind !== K_TURTLE) || e.st === 2) continue;
-    let ex = e.x, fx = x;
-    if (o.look === 'lead') { ex += pace(e) * (react + HOP); fx += mine * react; }
-    const mid = ex + e.w / 2, room = Math.max(3, e.w / 2 - 8);
-    if (Math.abs(fx - mid) <= room && e.x > -4 && e.x + e.w < 164) return 'U';
-  }
-  // carried toward the edge of the picture: step back toward the middle when there is wood there
-  if (row >= 1 && row <= 4) {
-    const p = ents.find((e) => e.row === row && x >= e.x - 3 && x <= e.x + e.w + 3 && (e.kind === K_LOG || e.kind === K_TURTLE));
-    if (x < 26 && mine < 0) return p && x + 16 < p.x + p.w - 3 ? 'R' : 'U';
-    if (x > 134 && mine > 0) return p && x - 16 > p.x + 3 ? 'L' : 'U';
+  const under = row <= 4 && row >= 1 ? ents.find((e) => e.row === row && (e.kind === K_LOG || e.kind === K_TURTLE) && x >= e.x - 6 && x <= e.x + e.w + 6) : null;
+  const mine = under ? pace(under) : 0, sinking = !!under && under.st === 1 && o.reads !== false;
+  const looks = (r, hurry) => {
+    for (const e of ents) {
+      if (e.row !== r || (e.kind !== K_LOG && e.kind !== K_TURTLE) || e.st === 2 || (e.st === 1 && o.reads !== false)) continue;     // he sees what blinks
+      let ex = e.x, fx = x;
+      if (o.look === 'lead') { ex += pace(e) * (react + HOP); fx += mine * react; }
+      const mid = ex + e.w / 2, room = hurry ? e.w / 2 : Math.max(3, e.w / 2 - 8);
+      if (Math.abs(fx - mid) <= room && e.x > -4 && e.x + e.w < 164) return true;
+    }
+    return false;
+  };
+  if (looks(next, sinking)) return 'U';
+  if (sinking && looks(row + 1, false)) return 'D';              // it blinks under him and there is nothing ahead: back
+  // carried toward the edge of the picture: a step toward the middle while there is wood there, and at the very edge anything
+  if (under) {
+    if (x < 30 && mine < 0) return x + 16 < under.x + under.w - 3 ? 'R' : (x < 13 ? 'U' : null);
+    if (x > 130 && mine > 0) return x - 16 > under.x + 3 ? 'L' : (x > 147 ? 'U' : null);
   }
   return null;
 }
@@ -218,4 +233,20 @@ function own(ents, s, pace) {
   return p ? pace(p) : 0;
 }
 
-module.exports = { play, open, entities, press, rng, axisValue, BTN, HOP };
+// the page's folding of a stick, taken from its source, and the rule before it (each axis for itself); the touch D-pad of both
+//   fold(rawx, rawy, state) and touch(dx, dy, state) -> bits 0..3
+function folds(repo) {
+  const app = require('fs').readFileSync(require('path').join(repo, 'web', 'console', 'app.js'), 'utf8');
+  const a = app.indexOf('  function foldDirs('), b = app.indexOf('\n  }\n', a);
+  if (a < 0 || b < 0) throw new Error('app.js has no foldDirs');
+  const num = (n) => { const m = new RegExp('const ' + n + ' = (\\d+);').exec(app); if (!m) throw new Error('app.js has no ' + n); return +m[1]; };
+  const foldDirs = require('vm').runInNewContext('(' + app.slice(a, b + 4).trim() + ')', { Math });
+  const on = num('STICK_FOLD'), off = num('STICK_FOLD_OFF');
+  const each = (x, y, t) => (x < -t ? 1 : 0) | (x > t ? 2 : 0) | (y < -t ? 4 : 0) | (y > t ? 8 : 0);
+  return {
+    fold: (x, y, st) => (st.b = foldDirs(x, y, st.b | 0, on, off)), touch: (x, y, st) => (st.b = foldDirs(x, y, st.b | 0, 0.25, 0.2)),
+    foldBefore: (x, y) => each(x, y, 12000), touchBefore: (x, y) => each(x, y, 0.25),
+  };
+}
+
+module.exports = { folds, play, open, entities, press, rng, axisValue, BTN, HOP };

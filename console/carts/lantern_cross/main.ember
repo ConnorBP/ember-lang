@@ -1,9 +1,9 @@
 // ============================================================================
 // LANTERN CROSS - Twilight Marsh Lane-Crossing Arcade for Ember Pocket (160x144)
 // ----------------------------------------------------------------------------
-// Cross four lantern-lit bridge lanes, leap across drifting cedar logs and
-// diving lotus-turtles over caustic marsh water, catch the golden dragonfly,
-// and light all five riverside shrine alcoves before dusk runs out!
+// Dodge the traffic on four lanes of road, ride the cedar logs and the diving
+// turtles over the marsh river, catch the golden dragonfly, and light all five
+// riverside shrines before dusk runs out!
 //
 // Controls:
 //   D-Pad / WASD / Arrows / left stick : Hop one cell: one push is one hop
@@ -18,9 +18,9 @@
 //     the shallow bed, glints), expanding frog ripples and lit-shrine reflections
 //   - Per-pixel light() pools for lanterns, fireflies, shrine flames, dragonfly
 //     and HUD over a gently dimmed backlight() atmosphere
-//   - Hand-crafted sprite() pixel art (4-dir frog idle/hop, lantern carts,
-//     rickshaw, ox-wagon, cedar logs, diving lotus-turtles, koi, dragonfly,
-//     lit/unlit shrines, stone lanterns, HUD icons)
+//   - Hand-crafted sprite() pixel art (4-dir frog idle/hop, motor carriages,
+//     an ox-wagon and rickshaws with wheels that turn and legs that walk, cedar
+//     logs, diving turtles, koi, dragonfly, shrines, stone lanterns, HUD icons)
 //   - Dynamic multi-section music() with vary, main/hurry sections, live
 //     music_tempo(), music_transpose(), music_cue() fanfares, music_pause()
 //   - Persistent save()/load() best score & highest stage (slots 0 & 1)

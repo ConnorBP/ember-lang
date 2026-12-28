@@ -59,7 +59,7 @@ fn build_stage_lanes() {
         });
     }
 
-    // Row 6 (Road top): Fast lantern-beetle carts moving RIGHT
+    // Row 6 (Road top): Fast motor carriages moving RIGHT
     let r6_v: i64 = (210 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -68,7 +68,7 @@ fn build_stage_lanes() {
         });
     }
 
-    // Row 7 (Road): Heavy cedar ox-wagons moving LEFT
+    // Row 7 (Road): Heavy ox-wagons moving LEFT
     let r7_v: i64 = -(108 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 2; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -77,7 +77,7 @@ fn build_stage_lanes() {
         });
     }
 
-    // Row 8 (Road): Brisk spirit rickshaws moving LEFT
+    // Row 8 (Road): Brisk rickshaws moving LEFT
     let r8_v: i64 = -(178 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -86,7 +86,7 @@ fn build_stage_lanes() {
         });
     }
 
-    // Row 9 (Road bottom): Steady lantern-beetle carts moving RIGHT
+    // Row 9 (Road bottom): Steady motor carriages moving RIGHT
     let r9_v: i64 = (132 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -203,6 +203,7 @@ fn stick_way(sx: i64, sy: i64) -> i64 {
 fn read_push() -> i64 {
     // One push of the thumb is one direction, and it is given once. Returns -1 when there is none.
     g_push_t = min_i64(g_push_t + 1, 99);
+    let away: i64 = g_push_away;                 // for how long the last direction was let go before this tick
     g_push_away = dir_held(g_push_dir) ? 0 : min_i64(g_push_away + 1, 99);
     let held: bool = btn(BTN_UP) || btn(BTN_DOWN) || btn(BTN_LEFT) || btn(BTN_RIGHT);
     let sx: i64 = stick(0, 0);
@@ -222,7 +223,7 @@ fn read_push() -> i64 {
         d = fresh_dir();
         if (d < 0) { return -1; }
     }
-    if (g_push_t >= ROLL_TICKS || g_push_away >= AWAY_TICKS) {
+    if (g_push_t >= ROLL_TICKS || away >= AWAY_TICKS) {
         g_stick_dir = by_stick ? d : -1;
         g_push_dir = d;
         g_push_t = 0;

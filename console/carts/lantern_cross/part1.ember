@@ -16,9 +16,9 @@ const DIE_TICKS: i64 = 42;
 // One push is one hop. A thumb rolls: a second direction that comes while the first is still down is the same push for this long.
 const ROLL_TICKS: i64 = 9;
 const AWAY_TICKS: i64 = 2;         // a direction let go for this long can be pushed anew
-const TURN_TICKS: i64 = 2;         // a hop to a side turns into UP when UP comes this soon after it (the thumb came down on the edge)
+const TURN_TICKS: i64 = 1;         // a hop to a side turns into UP when UP comes this soon after it (the thumb came down on the edge)
 const EARLY_TICKS: i64 = 4;        // a push in the air counts for the next hop only in the last ticks before the landing
-const SETTLE_TICKS: i64 = 4;       // the first platform off the bank: the second tap of a double tap does not carry him off it
+const SETTLE_TICKS: i64 = 6;       // the first platform off the bank: the second tap of a double tap does not carry him off it
 
 // The river. The frog is 12 pixels wide: he is on a platform when any part of him touches it, so where he drowns one sees water beside him.
 const FROG_REACH: i64 = 5;         // how far his middle may be beside the platform's edge
