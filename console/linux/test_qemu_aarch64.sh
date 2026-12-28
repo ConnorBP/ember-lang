@@ -287,6 +287,9 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
         "romis_castle_hub=romis_castle+100:16,101:0,140:64,141:0,200:0,230:2,330:0|400" spire_flight steamworks; do
         cart="${spec%%=*}"; game="${spec#*=}"; game="${game%%+*}"; ticks=70; more=""
         case "$spec" in *"+"*) more="${spec#*+}"; ticks="${more#*|}"; more=",${more%%|*}" ;; esac
+        # CAIRNLIGHT after 20 ticks (three of its own), not 70: its first screen says MAKING THE LAND, and how far the bar is later depends on how fast the
+        # store answers, so host and ARM showed two pictures. (The land itself is held equal on every backend by its hashes: cairnlight_land_test.)
+        [ "$cart" = cairnlight ] && ticks=20
         way_to "$game"; inp="$WAY$more"
         # Each run gets its own copy of the bundles: the native binary writes <cart>.epsav next to
         # the carts whatever --saves-dir says, so a shared dir would hand the host run's save to the ARM run.
