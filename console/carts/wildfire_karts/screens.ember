@@ -19,11 +19,11 @@ fn draw_backdrop(t: i64) {
     color(2); rect(0, 0, 160, 58);
     for (let mut i: i64 = 0; i < 20; i += 1) { pset((i * 53 + 7) % 160, (i * 31) % 52, (t / 20 + i) % 6 == 0 ? 7 : 6); }
     hills(t / 6 % 1280, 4, 10, 1);
-    draw_road(0, (t * 8) % g_len, 0, 0);
+    draw_road(0, ((t * 8) % g_len) * ZF, 0, 0);
     for (let mut i: i64 = 7; i >= 1; i -= 1) {
         let dy: i64 = 60 + (i % 2) * 9 - (i / 6) * 16;
         let l: i64 = (i % 4) * 620 - 930 + sin32(t / 6 + i * 9);
-        draw_kart((i + 7) % 8, row_cx[dy] + px_of(l, dy), HZ + dy, dy, 0, 0, t / 3);
+        draw_kart((i + 7) % 8, (row_cx[dy] + px_of(l, dy)) * 256, HZ + dy, (dy >= 60 ? ROW_ME : 55) * 256, 0, 0, t / 3);   // in two sizes only, like a poster
     }
 }
 
@@ -60,7 +60,8 @@ fn driver_tick() {
 }
 fn next_tick() {
     g_race_t = g_t;
-    draw_world(wrap(g_t * 6, g_len), 0, 0);
+    draw_world(wrap(g_t * 6, g_len) * ZF, 0, 0);
+    g_me_x = 0 - 100;                                     // no kart of the player in this picture
     draw_things(0);
     let place: i64 = cup_place_of(g_me);
     card_next(g_cup ? g_cup_race + 1 : 1, g_t, place, g_pts[g_me], g_sv[28 + g_trk], g_sv[36 + g_trk]);

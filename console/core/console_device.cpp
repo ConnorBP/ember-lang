@@ -182,7 +182,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit"};
     return names.count(name) != 0;
 }
 
@@ -685,6 +685,56 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
             else fill_cam(x + 2 * i, y + 2 * j, 2, 2, v, off);
         }
     }
+}
+
+// spr_fit(id, x, y, w, h, flags): sprite `id` drawn w pixels wide and h pixels high, its top left corner at (x, y): a picture that comes nearer grows a pixel at a time.
+// Pixel (i, j) of the box takes the texel under its own middle, so a box of the sprite's own size gives spr's picture and a cut box shows exactly the pixels an uncut
+// one shows there. Flags 1 and 2 mirror as in spr; 8 draws every second pixel only, like the black fields of a chessboard that lies still on the screen, so what is
+// behind can be seen (a tree between the camera and the player). The whole visible box is charged, clear pixels too (they are visited), like a rect of that size.
+void n_spr_fit(int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t flags) {
+    Work wk;
+    if (id < 0 || id >= kMaxSprites) return;
+    const Sprite& s = g_dev.bank[id];
+    if (s.w <= 0 || s.h <= 0) return;
+    x = clampi(x, -4096, 4096);
+    y = clampi(y, -4096, 4096);
+    w = clampi(w, 0, 4096);
+    h = clampi(h, 0, 4096);
+    const int dx = int(x - g_dev.cam_x), dy = int(y - g_dev.cam_y), bw = int(w), bh = int(h);
+    const int i0 = std::max(0, -dx), i1 = std::min(bw, kScreenW - dx);   // the columns and rows of the box that lie on the screen
+    const int j0 = std::max(0, -dy), j1 = std::min(bh, kScreenH - dy);
+    if (i1 <= i0 || j1 <= j0) return;
+    const int n = i1 - i0;
+    uint8_t col[kScreenW], line[kScreenW], board[kScreenW];
+    const bool sieve = (flags & 8) != 0;
+    for (int i = 0; i < n; ++i) {
+        const int si = ((2 * (i0 + i) + 1) * s.w) / (2 * bw);   // below 2 * 4096 * 32: fits
+        col[i] = uint8_t((flags & 1) ? s.w - 1 - si : si);
+    }
+    const bool plain = !g_dev.zm && (!g_dev.away_used || g_dev.away < 0);
+    const uint8_t* zmp = (g_dev.zm && g_dev.zmap_on[id]) ? g_dev.zmap[id] : nullptr;
+    static const uint8_t kNothing[16] = {};
+    int have = -1;   // the source row `line` holds
+    for (int j = j0; j < j1; ++j) {
+        int sj = ((2 * j + 1) * s.h) / (2 * bh);
+        if (flags & 2) sj = s.h - 1 - sj;
+        const uint8_t* const row = s.px + sj * kMaxSpriteDim;
+        if (plain) {
+            if (sj != have) { for (int i = 0; i < n; ++i) line[i] = row[col[i]]; have = sj; }
+            const size_t at = size_t((dy + j) * kScreenW + dx + i0);   // on the screen: the bounds above
+            const uint8_t* put = line;
+            if (sieve) { for (int i = 0; i < n; ++i) board[i] = ((dx + i0 + i + dy + j) & 1) ? uint8_t(255) : line[i]; put = board; }
+            kern::spr_row(g_dev.fb + at, g_dev.disp[2] ? g_dev.lp + at : nullptr, put, n, false, g_dev.palmap, g_dev.dl);
+            if (g_dev.away_used) kern::spr_row(g_dev.hu + at, nullptr, put, n, false, kNothing, 0);   // as in spr: these pixels wait on no shader any more
+            continue;
+        }
+        for (int i = 0; i < n; ++i) {
+            const uint8_t v = row[col[i]];
+            if (v == 255 || (sieve && ((dx + i0 + i + dy + j) & 1))) continue;
+            plot_cam(x + i0 + i, y + j, v, zmp ? zmp[sj * kMaxSpriteDim + col[i]] : 0);
+        }
+    }
+    g_px = int64_t(n) * (j1 - j0);
 }
 
 // ---- text ----
@@ -2050,6 +2100,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_sget>(m, "sget", I, {I, I, I});                       // 148 (after the others: a native's number is its place in this list)
     reg<&n_vox_world_count>(m, "vox_world_count", I, {});        // 149 (the worlds the cart has stored: -1 until the host has answered)
     reg<&n_vox_world_nth>(m, "vox_world_nth", I, {I});           // 150
+    reg<&n_spr_fit>(m, "spr_fit", V, {I, I, I, I, I, I});        // 151 (a sprite at any size)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

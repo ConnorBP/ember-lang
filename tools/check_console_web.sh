@@ -64,7 +64,7 @@ case "$PART" in ''|1/5|2/5|3/5|4/5|5/5) ;; *) echo "::error::CONSOLE_WEB_PART: e
 wave_part() {
   case "$1" in
     wave1_*) echo 1/5 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
     wave2_cart_*|wave3_glasskey_hall) echo 3/5 ;;
     wave2_cairnlight_*|wave3_vox_wall) echo 4/5 ;;
     wave3_romis_castle|wave4_romis_sweeps) echo 5/5 ;;
@@ -385,6 +385,16 @@ wave2_wildfire_karts() {
   return "$sub_rc"
 }
 
+wave2_wildfire_karts_view() {
+  local sub_rc=0 t_wv=$SECONDS
+  # wildfire_karts_view_test: the camera drives toward one thing of every kind and measures it on the screen: size, foot, place and presence follow one
+  # perspective at every tick (four controls, each an old rule put back, must fail)
+  node "$ROOT/console/tests/wildfire_karts_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/wildfire_karts_view.log" 2>&1 || { show_log 40 "$LOGDIR/wildfire_karts_view.log"; echo "::error::wildfire_karts_view_test failed"; sub_rc=1; }
+  grep -q '^wildfire_karts_view_test: PASS' "$LOGDIR/wildfire_karts_view.log" || { show_log 20 "$LOGDIR/wildfire_karts_view.log"; echo "::error::wildfire_karts_view_test printed no PASS line"; sub_rc=1; }
+  echo "== wildfire_karts_view_test: $((SECONDS - t_wv)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_showcase_carts() {
   local sub_rc=0 t_sc=$SECONDS id
   # the five showcase carts (wyrm_grid, lantern_cross, kiln_stack, drift_rock, prism_break): each test plays its game as a player does
@@ -700,7 +710,7 @@ if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
 fi
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_wildfire_karts_view wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side

@@ -41,7 +41,7 @@ fn hud_item(item: i64, big: i64, roll: i64, t: i64) {
 fn hud_corner(kind: i64, right: i64, dist: i64, t: i64) {
     if (dist > 1500) { return; }
     if (dist < 0 && (t / 6) % 2 == 0) { return; }
-    spr(S_SG_L + kind, 67, 3, right);
+    draw_plate(kind, 67, 3, right);
     let w: i64 = clamp_i64(dist * 24 / 1500, 0, 24);
     color(0); rect(67, 19, 26, 4); color(dist < 500 ? 12 : 7); rect(68 + (24 - w) / 2, 20, w, 2);
 }
