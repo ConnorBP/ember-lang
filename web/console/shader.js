@@ -15,7 +15,7 @@
   const W = 160, H = 144, MAXCALLS = 8;
   // Texture units of a shader draw. The merge pass keeps u_fb, u_lp, u_hu, u_dz on 0, 1, 10, 11; a shader has at most 16 samplers, and a sampler
   // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
-  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_HIT = 4, U_AIM = 5, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12, U_FAR = 6, U_HITB = 7;   // (U_FAR: the far map of an endless world with an @far function: 256 x 288 RG8UI)
+  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_HIT = 4, U_AIM = 5, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12, U_FAR = 6, U_HITB = U_AIM;   // (U_HITB: the pane behind which a colour pass looks; the coarse start on that unit belongs to the walk's passes, which do not read the pane. Not U_SCRATCH: a fused pass has the picture beneath the call there, and two kinds of sampler on one unit draw nothing at all.) (U_FAR: the far map of an endless world with an @far function: 256 x 288 RG8UI)
   const FAR_W = 256, FAR_ROWS = 288;
   const VH_W = 256, VH_H = 576;
 
