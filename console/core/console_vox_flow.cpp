@@ -102,7 +102,7 @@ int cost(int k, uint32_t p) {
     int n = 0;
     uint32_t q;
     for (int d = 0; d < 4; ++d) n += nrole(k, p, d, &q) != kWall;
-    return n <= 2 && K[k].chan ? K[k].chan : K[k].cost;
+    return !K[k].chan ? K[k].cost : n <= 2 ? K[k].chan : n == 3 ? K[k].cost >> 1 : K[k].cost;   // the more banks, the farther it goes
 }
 // the sides the liquid in n goes to (a mask): toward the nearest places where it can fall within kLook steps, all of them up to the nearest that is not full; to every free side where there is none
 int ways(int k, uint32_t n) {
@@ -386,13 +386,13 @@ void looks(int k, size_t n) {
         const bool run = g_role[k][id] == kRun;
         int v = e.v;
         if (run && e.unk && v < val(e.p)) v = val(e.p);   // land beside it is not here: it does not run dry before one can see why
-        if (run && v == val(e.p)) { if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); ch.push_back(e.p); } else if (v || pool(e.p)) L.wetlist.push_back(e.p); continue; }
-        if (!run && v == 0) continue;
-        if (v > 0 && L.meets) {   // the other liquid beside it: a block
+        if (L.meets && (v > 0 || (run && val(e.p) > 0))) {   // the other liquid beside it: a block
             uint32_t q; bool hit = false;
             for (int d = 0; d < 6 && !hit; ++d) { const int r = nrole(o, e.p, d, &q); hit = r == kSrc || r == kRun; }
             if (hit) { g_wr.push_back(Wr{e.p, uint8_t(L.makes)}); event(e.p, L.run); ch.push_back(e.p); continue; }
         }
+        if (run && v == val(e.p)) { if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); ch.push_back(e.p); } else if (v || pool(e.p)) L.wetlist.push_back(e.p); continue; }
+        if (!run && v == 0) continue;
         if (!run) { if (g_role[k][id] == kWash) event(e.p, id); g_wr.push_back(Wr{e.p, uint8_t(L.run)}); ++g_st.wet; }
         ch.push_back(e.p);
         if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); continue; }
@@ -556,7 +556,7 @@ bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
     State& S = mut();
     const int reach = int(how & 15), ticks = int((how >> 4) & 255), fill = int((how >> 12) & 2047), chan = int((how >> 24) & 15);
     if (src < 1 || src >= kBlocks || run < 1 || run >= kBlocks || src == run || reach < 1 || reach > 7 || ticks < 4 || fill > kFlowBasinMost) return false;
-    if (!(S.blk[src].flags & kFlagLiquid) || !(S.blk[run].flags & kFlagLiquid) || !S.cells) return false;
+    if (!(S.blk[run].flags & kFlagLiquid) || !S.cells) return false;   // (a source may be a solid block: slag one can stand on)
     int k = -1;
     for (int i = 0; i < kFlowKinds; ++i) if (K[i].on && K[i].src == src) k = i;
     for (int i = 0; i < kFlowKinds && k < 0; ++i) if (!K[i].on) k = i;
@@ -582,6 +582,17 @@ void flow_wrote(int x, int y, int z) {
     if (!flow_run_id(id & 0x80 ? 0 : id) && !(!(id & 0x80) && S.blk[id].open)) S.xl[at(p)] = 0;
     g_h.erase(p);
     ++g_epoch;
+    for (int k = 0; k < kFlowKinds; ++k) {   // slag beside water: sources are not on the lists, so they set here (the one just put, or the ones round the water just put)
+        const int o = k ^ 1;
+        if (!K[k].on || !K[k].meets || !K[o].on) continue;
+        uint32_t u;
+        std::vector<uint32_t> set;
+        if (role(k, p) == kSrc) { for (int d = 0; d < 6; ++d) { const int r = nrole(o, p, d, &u); if (r == kSrc || r == kRun) { set.push_back(p); break; } } }
+        else if (role(o, p) == kSrc) for (int d = 0; d < 6; ++d) if (nrole(k, p, d, &u) == kSrc) set.push_back(u);
+        for (const uint32_t c : set) { event(c, S.cells[at(c)]); g_wr.push_back(Wr{c, uint8_t(K[k].makes)}); }
+        apply();
+        for (const uint32_t c : set) if (c != p) flow_wrote(X(c), Y(c), Z(c));
+    }
     const bool near_run = running_near(x, z);
     if (near_run) col_dirty(p);
     for (int k = 0; k < kFlowKinds; ++k) {
@@ -594,12 +605,6 @@ void flow_wrote(int x, int y, int z) {
         std::vector<uint32_t> seeds{p};
         for (int d = 0; d < 6; ++d) if (d != 4 && step(p, d, &u) && isfree(role(k, u))) seeds.push_back(u);
         upstream(k, seeds);
-        if (K[k].meets && (role(k, p) == kSrc || role(k, p) == kRun)) {   // slag put beside water: the wave's look is for running cells only, so a source sets here
-            const int o = k ^ 1;
-            bool hit = false;
-            for (int d = 0; d < 6 && !hit; ++d) { const int r = nrole(o, p, d, &u); hit = r == kSrc || r == kRun; }
-            if (hit) { g_wr.push_back(Wr{p, uint8_t(K[k].makes)}); event(p, S.cells[at(p)]); apply(); around(o, p); }
-        }
     }
 }
 void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
@@ -732,7 +737,7 @@ int flow_level_phys(int px, int y, int pz) {
     const int id = S.cells[at(p)];
     if ((id & 0x80) || id == 0) return 0;
     if (flow_run_id(id)) return amount_of(p) | (val(p) == kFull ? 16 : 0) | dir_of(p) << 8;
-    return (S.blk[id].flags & kFlagLiquid) ? 8 | 32 : 0;
+    return (S.blk[id].flags & kFlagLiquid) || (K[0].on && id == K[0].src) || (K[1].on && id == K[1].src) ? 8 | 32 : 0;
 }
 int flow_level(int64_t x, int64_t y, int64_t z) {
     const State& S = mut();

@@ -2,8 +2,8 @@
 //
 // A liquid is two block numbers of the cart: the SOURCE (the still water of the land, a bucket poured out: only the cart and the land rule write it) and the RUNNING one, which
 // only the console writes. What runs is worked out from the sources and the solid blocks alone; whatever way it came about, the state it settles in is the same one:
-//   value       64 where water stands or runs over a free cell (it falls); else the best of what the four neighbours give, less `cost` (64 / (reach + 1)) on open ground and `chan` in a
-//               channel (a cell with at most two sides that are not solid)
+//   value       64 where water stands or runs over a free cell (it falls); else the best of what the four neighbours give, less `cost` (64 / (reach + 1)) on open ground, half of it
+//               along one bank (one side of the cell is solid), `chan` in a channel (at most two sides are not solid)
 //   who gives   a source or running water that rests: on a solid block, on a full hollow, a source also on a source. It gives toward the nearest places within four steps where it can fall
 //               (all of them up to the nearest that is not full), and to every free side where there is none
 //   hollows     a layer that has running water in it and whose basin (every cell its water could come to, sideways and down) holds at most `fill` cells is full; it fills from the lowest layer up

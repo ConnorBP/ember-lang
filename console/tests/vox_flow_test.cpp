@@ -43,7 +43,7 @@ struct Model {
     bool free_(int i) const { return i >= 0 && t[size_t(i)] == 0; }
     bool full(int i) const { return free_(i) && f[size_t(i)]; }
     bool rests(int i) const { const int b = nb(i, 4); return wall(b) || full(b) || (src(i) && src(b)); }
-    int cost(int i) const { int k = 0; for (int d = 0; d < 4; ++d) k += !wall(nb(i, d)); return k <= 2 && chan ? chan : open; }
+    int cost(int i) const { int k = 0; for (int d = 0; d < 4; ++d) k += !wall(nb(i, d)); return !chan ? open : k <= 2 ? chan : k == 3 ? open / 2 : open; }
     int ways(int n) const {
         int a[4] = {99, 99, 99, 99}, u[4] = {99, 99, 99, 99}, fr = 0;
         for (int d = 0; d < 4; ++d) {

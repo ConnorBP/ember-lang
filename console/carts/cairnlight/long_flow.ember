@@ -1,0 +1,33 @@
+// THE LONG LAND, package ll-flow (a rough version, off: FLOW_ON is 0): water and slag that run (docs/planning/plan_FLOW.md). The console does the running (vox_flow); this file says which
+// blocks they are and what the game does with them. Hangs in the game through long_hooks.ember.
+const FLOW_ON: i64 = 0;
+const B_RUN: i64 = 125;        // running water; only the console writes it
+const B_SRUN: i64 = 126;       // running slag
+
+// how: blocks on flat ground | ticks a block << 4 | the largest hollow it fills << 12 | how much a block of channel thins it, of 64 << 24. meets: the other source | what both make << 8
+fn fw_how(blocks: i64, ticks: i64, hollow: i64, channel: i64) -> i64 { return blocks | (ticks << 4) | (hollow << 12) | (channel << 24); }
+fn fl_start() {                // once a world, before its first piece is made
+    if (FLOW_ON == 0) { return; }
+    vox_block(B_RUN, T_WATER, T_WATER, 1);
+    vox_block(B_SRUN, T_LL + 3, T_LL + 3, 1 + 2 + 12 * 16);
+    vox_flow(B_WATER, B_RUN, fw_how(7, 12, 512, 1), 0);
+    vox_flow(B_SLAG, B_SRUN, fw_how(3, 48, 0, 2), B_WATER | (B_CLINKER << 8));
+}
+fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
+// what a cell beside water becomes when its block goes: the console lets the water in where it runs; in the old worlds the cell is water at once
+fn fl_hole(x: i64, y: i64, z: i64) -> i64 { return (FLOW_ON == 0 || g_world != 3) && water_beside(x, y, z) ? B_WATER : B_AIR; }
+
+global fl_washed: i64 = 0; global fl_clinker: i64 = 0; global fl_steam_t: i64 = 0; global fl_sx: i64 = 0; global fl_sy: i64 = 0; global fl_sz: i64 = 0;
+fn fl_tick() {
+    if (FLOW_ON == 0) { return; }
+    for (let mut n: i64 = 0; n < 8; n += 1) {      // what the water washed away and what slag set to, eight a tick
+        let c: i64 = flow_next();
+        if (c == 0 - 1) { return; }
+        let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
+        if (was == B_SLAG || was == B_SRUN) { fl_clinker += 1; fl_steam_t = 40; fl_sx = x; fl_sy = y; fl_sz = z; sfx_hiss(); }
+        else { fl_washed += 1; if (was == B_POT) { sfx_hiss(); } else if (was > 0) { drop_out(drop_of(was), 1, x, y, z); } }
+    }
+}
+// the bucket: empty it takes a source, full it pours one (the rough version keeps what it holds in fl_bucket: 0 empty, 1 water, 2 slag)
+global fl_bucket: i64 = 0;
+fn fl_use(id: i64, x: i64, y: i64, z: i64) -> bool { return false; }
