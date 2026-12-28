@@ -1709,13 +1709,13 @@ int64_t n_vox_body(int64_t m, int64_t turn, int64_t light) {
 // running liquids (console_vox_flow.hpp; a rough version)
 int64_t n_vox_flow(int64_t src, int64_t run, int64_t how, int64_t meets) {
     Work wk;
-    wk.extra = 16;
+    wk.extra = 600;
     if (vox::flow_define(src, run, how, meets)) return 1;
     vox_misuse(vox::kMFlow, "vox_flow: two different liquids (vox_block flag 1) after the world is there, 1 to 7 blocks, at least 4 ticks; two liquids at most");
     return 0;
 }
 int64_t n_vox_level(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 2; return vox::flow_level(x, y, z); }
-int64_t n_vox_dip(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 200; return vox::flow_dip(x, y, z); }
+int64_t n_vox_dip(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 200; return vox::flow_dip(x, y, z, &wk.extra); }
 int64_t n_flow_next() { Work wk; wk.extra = 2; return vox::flow_next(); }
 int64_t n_flow_was() { Work wk; wk.extra = 1; return vox::flow_was(); }
 void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {

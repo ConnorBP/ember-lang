@@ -628,7 +628,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     if (b.closed) g.closed_on = true;
     const bool is_boxes = flags_boxes(b.flags);
     if (is_boxes) g.boxes_on = true;
-    flow_blocks_changed();
+    flow_block_changed(int(id));
     if (g.cells && was_boxes != is_boxes) heights_kinds_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && (was_liquid != is_liquid || was_thin != b.thin)) sun_flags_changed();   // what throws a shadow: everything but liquids, plants and thin shapes

@@ -3,6 +3,7 @@
 // dirty chunk: its changed cells in layer order (y, x, z) as runs of the same block, each run a gap, a block and a length, all
 // numbers in 7-bit groups. pack() writes the header and every chunk's bytes; unpack() checks every number before it changes
 // one cell. Light is not stored: it is made again after a load.
+#include "console_vox_flow.hpp"
 #include "console_vox_internal.hpp"
 
 #include <algorithm>
@@ -245,6 +246,7 @@ int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units) {
         *units += 2 * changed;
         rebuild_columns(units);
         light_restart();
+        flow_unpacked();
     }
     return end;
 }

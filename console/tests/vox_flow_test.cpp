@@ -25,7 +25,8 @@ int g_checks = 0, g_fails = 0;
 void ok(bool c, const std::string& w) { ++g_checks; if (!c) { ++g_fails; if (g_fails < 25) std::printf("FAIL %s\n", w.c_str()); } }
 uint32_t g_seed = 1;
 int rnd(int n) { g_seed = g_seed * 1103515245u + 12345u; return int(((g_seed >> 8) & 0xffffff) / double(0x1000000) * n); }
-constexpr int WATER = 5, RUN = 125, SLAG = 101, SLAGRUN = 126, CLINK = 100, ROCK = 3, REED = 19;
+constexpr int WATER = 5, RUN = 125, SLAG = 101, SLAGRUN = 126, CLINK = 100, ROCK = 3, REED = 19, STAIR = 20, SLAB = 21, GLOWREED = 22, CLAY = 23;
+bool plant(int id) { return id == REED || id == GLOWREED; }
 
 // ---- the plain model: a box of the world, everything outside it is wall ----
 struct Model {
@@ -133,6 +134,8 @@ void blocks() {
     vox::set_block(SLAG, 0, 0, 1 | 12 * 16, &u); vox::set_block(SLAGRUN, 0, 0, 1 | 12 * 16, &u);
     vox::set_block(REED, 0, 0, 256, &u);
     vox::set_block(9, 0, 0, 14 * 16, &u);
+    vox::set_block(STAIR, 0, 0, (vox::kShapeStairs + 1) << 8, &u); vox::set_block(SLAB, 0, 0, vox::kShapeSlabLow << 8 | 11 * 16, &u); vox::set_block(GLOWREED, 0, 0, 256 | 9 * 16, &u);
+    vox::set_block(CLAY, 0, 0, 0, &u);
 }
 int64_t how(int reach, int ticks, int fill, int chan) { return reach | ticks << 4 | int64_t(fill) << 12 | int64_t(chan) << 24; }
 int settle(int most) {   // ticks until nothing is to be done
@@ -142,7 +145,8 @@ int settle(int most) {   // ticks until nothing is to be done
 }
 void put(int64_t x, int64_t y, int64_t z, int id) { int64_t u = 0; bool bad = false; vox::set(x, y, z, id, &u, &bad); }
 
-void bounded(int runs, int reach, int fill, int chan) {
+// shapes: walls that let light through (stairs, a slab that glows) and plants, also put into water that runs
+void bounded(int runs, int reach, int fill, int chan, bool shapes = false) {
     int settled = 0;
     for (int r = 0; r < runs && g_fails < 5; ++r) {
         vox::reset();
@@ -157,6 +161,7 @@ void bounded(int runs, int reach, int fill, int chan) {
         for (int k = 0; k < 24; ++k) {
             const int e = rnd(10), x = rnd(sx), z = rnd(sz), y = rnd(sy);
             if (e < 4) { const int y1 = 1 + rnd(5), a1 = std::min(sx, x + 1 + rnd(3)), b1 = std::min(sz, z + 1 + rnd(3)); for (int a = x; a < a1; ++a) for (int b = z; b < b1; ++b) put(a, y1, b, 0); }
+            else if (e < 6 && shapes) { static const int kPut[5] = {STAIR, SLAB, REED, GLOWREED, 9}; for (int n = 1 + rnd(4); n > 0; --n) put(rnd(sx), 1 + rnd(5), rnd(sz), kPut[rnd(5)]); }
             else if (e < 6) put(x, 1 + rnd(5), z, rnd(4) == 0 ? 9 : ROCK);
             else if (e < 8) put(x, y, z, WATER);
             else if (e == 8) { bool bad = false; vox::ball(x | y << 8 | z << 16, 4 + rnd(9), rnd(3) ? 0 : ROCK, -1, &u, &bad); }
@@ -167,7 +172,7 @@ void bounded(int runs, int reach, int fill, int chan) {
             ++settled;
             m.t.assign(size_t(sx * sy * sz), 0);
             const uint8_t* c = vox::state().cells;
-            for (size_t i = 0; i < m.t.size(); ++i) m.t[i] = (c[i] & 0x80) || c[i] == RUN ? 0 : c[i] == WATER ? 2 : 1;
+            for (size_t i = 0; i < m.t.size(); ++i) m.t[i] = (c[i] & 0x80) || c[i] == RUN || plant(c[i]) ? 0 : c[i] == WATER ? 2 : 1;
             ok(m.settle(), "the plain model settles");
             int bad = 0, first = -1, thin = 0;
             for (size_t i = 0; i < m.t.size(); ++i) {
@@ -182,7 +187,7 @@ void bounded(int runs, int reach, int fill, int chan) {
             if (bad) break;
         }
     }
-    std::printf("bounded, reach %d, hollows of %d, channel %d: %d worlds, %d settled states equal the plain model\n", reach, fill, chan, runs, settled);
+    std::printf("bounded%s, reach %d, hollows of %d, channel %d: %d worlds, %d settled states equal the plain model\n", shapes ? " with shapes and plants" : "", reach, fill, chan, runs, settled);
 }
 
 // the present state against the plain model, in a bounded world
@@ -404,7 +409,8 @@ void edge_of_land() {
     ok(count(RUN, -30, -17, 0, 30) > 0, "a film goes on over the edge when the land has come");
 }
 int count(int id, int x0, int x1, int z0, int z1) { int n = 0; for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = 0; y < 24; ++y) n += ecell(x, y, z) == id; return n; }
-void ponds() {
+// `busy`: a cart beside it keeps every tick of the running at its budget
+void ponds(bool busy = false) {
     vox::reset();
     g_store.files.clear();
     int64_t u = 0; bool bad = false;
@@ -420,7 +426,11 @@ void ponds() {
     box(-30, 4, 0, -30, 8, 0, 0);               // a shaft from the pond's edge down into it, as deep as the pond
     int64_t t = 0;
     vox::flow_stat() = vox::FlowStat();
-    for (; t < 40000 && count(WATER, -40, -31, -5, 4) > 0; ++t) tick();
+    for (; t < (busy ? 6000 : 40000) && (t % 16 || count(WATER, -40, -31, -5, 4) > 0); ++t) {
+        if (busy) for (int i = 0; i < 600; ++i) vox::set(5 - (i % 40), 8, 60 + i / 40, t & 1 ? 0 : ROCK, &u, &bad);
+        tick();
+    }
+    if (busy) { ok(count(WATER, -40, -31, -5, 4) == 0, "a pond beside a cart that never lets the running rest runs out, too: " + std::to_string(count(WATER, -40, -31, -5, 4)) + " sources left after " + std::to_string(t) + " ticks"); return; }
     const vox::FlowStat ps = vox::flow_stat();
     ok(ps.worst_units <= vox::kFlowTickUnits + 1024 * 600 + 300000, "a pond that runs out: no tick of the running goes beyond its budget (" + std::to_string(ps.worst_units) + " units)");
     std::printf("ponds: the dearest tick of the running used %lld units, %.3f ms here (mean %.3f ms, %lld ticks)\n", (long long)ps.worst_units, ps.worst_ns / 1e6, ps.ns / 1e6 / double(std::max<int64_t>(1, ps.ticks)), (long long)ps.ticks);
@@ -433,6 +443,215 @@ void ponds() {
     for (int i = 0; i < 3000; ++i) tick();
     ok(count(WATER, 6, 14, -20, 20) == r0, "a river gives for ever");
     ok(count(RUN, -44, 5, -20, 20) > 5, "and runs into the cave");
+}
+
+// ---- what a player or a cart may do that the random worlds above do not ----
+double wall_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+constexpr int64_t kItem = 1024 * 1600;                             // the dearest single piece of work: a layer of the largest hollow, written at once
+constexpr int64_t kMostUnits = vox::kFlowTickUnits + 2 * kItem;    // a tick starts nothing beyond its budget but for the first piece of work of each liquid
+constexpr double kMostMs = 250;                                    // a tick that forgets its budget takes seconds here; one that keeps it well under a millisecond
+void fill(int x0, int y0, int z0, int x1, int y1, int z1, int id) { int64_t u = 0; bool bad = false; vox::box(x0 | y0 << 8 | z0 << 16, x1 | y1 << 8 | z1 << 16, id, -1, &u, &bad); }
+void slab(int sx, int sy, int sz) {
+    int64_t u = 0;
+    vox::reset(); vox::new_world(sx, sy, sz, &u); blocks();
+    fill(0, 0, 0, sx - 1, 5, sz - 1, ROCK);
+    while (!vox::relight(&u)) {}
+}
+struct Worst { double ms = 0; int64_t units = 0; int n = 0; };
+Worst ticks(int n) { Worst w; for (int i = 0; i < n; ++i) { const double a = wall_ms(); const int64_t u = vox::flow_tick(); w.ms = std::max(w.ms, wall_ms() - a); w.units = std::max(w.units, u); } return w; }
+Worst rest(int most) {   // until nothing is to be done
+    Worst w; int quiet = 0;
+    while (w.n < most && quiet < 400) { const int64_t l = vox::flow_stat().waves, b = vox::flow_stat().basin; const Worst t = ticks(1); ++w.n; w.ms = std::max(w.ms, t.ms); w.units = std::max(w.units, t.units); quiet = vox::flow_stat().waves == l && vox::flow_stat().basin == b ? quiet + 1 : 0; }
+    return w;
+}
+int tell(const Worst& w, const char* what) { ok(w.units <= kMostUnits && w.ms < kMostMs, std::string(what) + ": the dearest tick took " + std::to_string(w.ms) + " ms and " + std::to_string(w.units) + " units"); return 0; }
+
+// another world: nothing runs there until the cart says so again (the Long Land's liquids ran in the islands one went to from it)
+void another_world() {
+    int64_t u = 0; bool bad = false;
+    slab(64, 16, 64);
+    vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+    put(20, 6, 20, WATER); settle(4000);
+    ok(vox::get(22, 6, 20) == RUN, "another world: water runs in the first one");
+    vox::new_world(64, 16, 64, &u);
+    fill(0, 0, 0, 63, 5, 63, ROCK);
+    while (!vox::relight(&u)) {}
+    vox::set(20, 6, 20, WATER, &u, &bad);
+    ok(u < 100, "another world: a write costs there what it costs without running liquids: " + std::to_string(u));
+    ticks(200);
+    ok(!vox::flow_on() && vox::get(22, 6, 20) == 0 && vox::get(20, 6, 20) == WATER, "another world: its water stands still");
+}
+// definitions that would make a liquid out of itself, or give one block two parts
+void refused() {
+    int64_t u = 0; bool bad = false;
+    const int64_t w = how(7, 4, 512, 1), g = how(3, 4, 0, 2);
+    slab(64, 32, 64);
+    fill(0, 6, 0, 63, 24, 63, SLAG);
+    ok(vox::flow_define(WATER, RUN, w, 0), "water is taken");
+    ok(!vox::flow_define(SLAG, SLAGRUN, g, WATER | WATER << 8), "slag that makes water beside water is refused");
+    ok(!vox::flow_define(SLAG, SLAGRUN, g, WATER | RUN << 8) && !vox::flow_define(SLAG, SLAGRUN, g, WATER | SLAG << 8) && !vox::flow_define(SLAG, SLAGRUN, g, WATER | SLAGRUN << 8), "nor what is running or the liquid itself");
+    ok(!vox::flow_define(RUN, SLAGRUN, g, 0) && !vox::flow_define(SLAG, WATER, g, 0) && !vox::flow_define(SLAG, RUN, g, 0), "a block has one part");
+    ok(!vox::flow_define(WATER, SLAGRUN, w, 0), "a liquid that runs keeps its running block");
+    vox::set_block(24, 0, 0, 1 | 256, &u);
+    ok(!vox::flow_define(SLAG, 24, g, 0), "a running block is no plant");
+    ok(vox::flow_define(SLAG, SLAGRUN, g, WATER | CLINK << 8), "slag that makes clinker is taken");
+    ok(!vox::flow_define(WATER, RUN, w, SLAG | SLAG << 8) && !vox::flow_define(WATER, RUN, w, SLAG | SLAGRUN << 8), "and water cannot make slag afterwards");
+    vox::set(30, 12, 30, WATER, &u, &bad);   // (refused definitions took a sea of the other liquid for a chain without an end)
+    ok(u > 0 && u < 100000 && vox::get(31, 12, 30) == CLINK, "a source put into a sea of the other liquid has a price: " + std::to_string(u));
+    tell(ticks(200), "a source in a sea of the other");
+    // the same call every tick changes nothing; other numbers count from now on
+    slab(64, 16, 64);
+    vox::flow_define(WATER, RUN, how(7, 4, 0, 0), 0);
+    put(30, 6, 30, WATER);
+    for (int i = 0; i < 400; ++i) { ok(vox::flow_define(WATER, RUN, how(7, 4, 0, 0), 0), "the same call again"); vox::flow_tick(); }
+    ok(unlike(64, 16, 64, 7, 0, 0) == 0, "a cart that says vox_flow every tick has the same water");
+    vox::flow_define(WATER, RUN, how(3, 4, 0, 0), 0); settle(4000);
+    ok(unlike(64, 16, 64, 3, 0, 0) == 0, "a shorter reach counts for the water that runs already");
+}
+// sixty-four hollows filled in one tick, then all of them cut off in one tick; and the list full
+void many_hollows() {
+    slab(256, 16, 256);
+    vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0);
+    for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) fill(a * 32, 5, b * 32, a * 32 + 30, 5, b * 32 + 30, 0);
+    ticks(300);
+    for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) put(a * 32 + 15, 5, b * 32 + 15, WATER);
+    Worst w = rest(60000);
+    ok(w.n < 60000, "sixty-four hollows come to rest: " + std::to_string(w.n) + " ticks");
+    tell(w, "sixty-four hollows filled at once");
+    int full = 0;
+    for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) full += (vox::flow_level(a * 32 + 1, 5, b * 32 + 1) & 31) == 8;
+    ok(full == 64, "sixty-four hollows are full: " + std::to_string(full));
+    for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) put(a * 32 + 15, 5, b * 32 + 15, 0);
+    w = rest(60000);
+    ok(w.n < 60000, "and again when they are cut off: " + std::to_string(w.n) + " ticks");
+    tell(w, "sixty-four hollows cut off at once");
+    int left = 0;
+    for (int x = 0; x < 256; ++x) for (int z = 0; z < 256; ++z) left += vox::get(x, 5, z) == RUN;
+    ok(left == 0, "sixty-four hollows are dry again: " + std::to_string(left));
+}
+// a block put into a hollow that is just filling is not washed away
+void kept_blocks() {
+    slab(256, 16, 64);
+    vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0);
+    int lost = 0, all = 0;
+    for (int r = 0; r < 40; ++r) {
+        fill(0, 5, 0, 127, 5, 63, ROCK); fill(0, 6, 0, 127, 15, 63, 0); ticks(40);
+        for (int i = 0; i < 6; ++i) fill(i * 21, 5, 0, i * 21 + 19, 5, 19, 0);
+        ticks(8);
+        for (int i = 0; i < 6; ++i) put(i * 21 + 10, 5, 10, WATER);
+        ticks(r);
+        for (int i = 0; i < 6; ++i) put(i * 21 + 3, 5, 3, i & 1 ? ROCK : 9);
+        ticks(200);
+        for (int i = 0; i < 6; ++i) { ++all; lost += vox::get(i * 21 + 3, 5, 3) != (i & 1 ? ROCK : 9); }
+    }
+    ok(lost == 0, "blocks put into a hollow while it fills stay: " + std::to_string(lost) + " of " + std::to_string(all) + " are gone");
+}
+// two liquids at once: the outcome hangs on time, but nowhere does slag stand beside water, no source of water is lost, and each block they make is told once
+void two_liquids(int runs) {
+    static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    int settled = 0, made = 0;
+    for (int r = 0; r < runs && g_fails < 5; ++r) {
+        slab(24, 16, 24);
+        vox::flow_define(WATER, RUN, how(7, 4, 300, 1), 0);
+        vox::flow_define(SLAG, SLAGRUN, how(3, 8, 0, 2), WATER | CLINK << 8);
+        std::set<int> water;
+        int told = 0, twice = 0; std::set<int64_t> places;
+        auto step = [&]() { vox::flow_tick(); for (int64_t e; (e = vox::flow_next()) != -1;) { const int x = int(e & 255), y = int(e >> 8 & 255), z = int(e >> 16); if (vox::get(x, y, z) == CLINK) { ++told; twice += !places.insert(e).second; } } };
+        for (int k = 0; k < 16; ++k) {
+            const int x = rnd(24), z = rnd(24), y = 2 + rnd(6), e = rnd(8), key = x | y << 8 | z << 16;
+            if (e < 3) { const int x1 = std::min(23, x + rnd(6)), z1 = std::min(23, z + rnd(6)), y0 = 2 + rnd(4); for (int a = x; a <= x1; ++a) for (int c = z; c <= z1; ++c) for (int h = y0; h < 6; ++h) if (vox::get(a, h, c) != WATER) { put(a, h, c, 0); places.erase(a | h << 8 | c << 16); } }
+            else if (e < 5) { put(x, y, z, WATER); water.insert(key); places.erase(key); }
+            else if (e < 7) { if (!water.count(key)) { put(x, y, z, SLAG); places.erase(key); } }
+            else if (!water.count(key)) { put(x, y, z, ROCK); places.erase(key); }
+            if (rnd(2)) { for (int q = rnd(30); q > 0; --q) step(); continue; }
+            int quiet = 0, n = 0;
+            while (n < 20000 && quiet < 60) { const int64_t l = vox::flow_stat().waves; step(); ++n; quiet = vox::flow_stat().waves == l ? quiet + 1 : 0; }
+            ok(n < 20000, "two liquids: it settles");
+            ++settled;
+            int beside = 0, clinker = 0, lost = 0; std::string first;
+            for (int a = 0; a < 24; ++a) for (int h = 0; h < 16; ++h) for (int c = 0; c < 24; ++c) {
+                const int64_t v = vox::get(a, h, c);
+                clinker += v == CLINK;
+                if (v != SLAG && v != SLAGRUN) continue;
+                for (const auto& d : D) { const int64_t q = vox::get(a + d[0], h + d[1], c + d[2]); if (q == WATER || q == RUN) { if (!beside++) first = std::to_string(a) + " " + std::to_string(h) + " " + std::to_string(c) + ": " + std::to_string(v) + " beside " + std::to_string(q); } }
+            }
+            for (const int w : water) lost += vox::get(w & 255, w >> 8 & 255, w >> 16) != WATER;
+            ok(beside == 0, "two liquids, run " + std::to_string(r) + " step " + std::to_string(k) + ": " + std::to_string(beside) + " sides where slag stands at water, the first at " + first);
+            ok(lost == 0, "two liquids: a source of water is lost: " + std::to_string(lost));
+            ok(twice == 0 && int(places.size()) == clinker, "two liquids: each clinker is told once: " + std::to_string(clinker) + " stand, " + std::to_string(places.size()) + " told, " + std::to_string(twice) + " twice");
+            ok(vox::light_check(), "two liquids: the light is the one of a relight");
+            made = std::max(made, clinker);
+        }
+        (void)told;
+    }
+    std::printf("two liquids: %d worlds, %d settled states, up to %d blocks made in one\n", runs, settled, made);
+}
+// a bounded world out of a pack: the running cells know nothing at first; what the sources in the pack say comes back, what has none runs dry
+void packed() {
+    int64_t u = 0;
+    for (int cut = 0; cut < 2; ++cut) {
+        slab(64, 16, 64);
+        vox::base();
+        vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+        fill(10, 4, 10, 18, 5, 18, 0);
+        fill(40, 6, 40, 52, 8, 52, ROCK); fill(41, 6, 41, 51, 8, 51, 0);
+        put(9, 6, 14, WATER); put(45, 8, 45, WATER);
+        settle(8000);
+        ok(unlike(64, 16, 64, 7, 512, 1) == 0, "packed: the flood before");
+        if (cut) { put(9, 6, 14, 0); put(45, 8, 45, 0); }   // (packed in the very tick the springs are taken away)
+        std::vector<uint8_t> buf(1 << 20);
+        int64_t end = vox::pack(buf.data(), int64_t(buf.size()), 0, &u);
+        while (end == vox::kPackBusy) { while (vox::tidy(&u) > 0) {} end = vox::pack(buf.data(), int64_t(buf.size()), 0, &u); }
+        ok(end > 0, "packed: a pack");
+        slab(64, 16, 64);
+        vox::base();
+        vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+        ok(vox::unpack(buf.data(), end, 0, &u) == end, "packed: it is read");
+        while (!vox::relight(&u)) {}
+        settle(8000);
+        ok(unlike(64, 16, 64, 7, 512, 1) == 0, std::string("packed: ") + (cut ? "without its springs it is dry: " : "the same flood after it: ") + std::to_string(unlike(64, 16, 64, 7, 512, 1)) + " cells differ");
+        ok(vox::light_check(), "packed: the light is the one of a relight");
+    }
+}
+// more boxes than a tick looks at, and boxes too big to be looked at cell by cell
+void big_boxes() {
+    slab(64, 16, 64);
+    vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+    for (int i = 0; i < 6; ++i) put(5 + i * 10, 6, 30, WATER);
+    settle(4000);
+    for (int i = 0; i < 40; ++i) fill((i * 7) % 60, 3 + i % 3, (i * 11) % 60, (i * 7) % 60 + 3, 5, (i * 11) % 60 + 3, 0);
+    settle(20000);
+    ok(unlike(64, 16, 64, 7, 512, 1) == 0, "forty holes in one tick: " + std::to_string(unlike(64, 16, 64, 7, 512, 1)) + " cells differ");
+    fill(0, 6, 0, 63, 15, 63, 0);   // 40,960 cells: all the springs go
+    int64_t u = 0;
+    while (!vox::relight(&u)) {}
+    settle(20000);
+    ok(unlike(64, 16, 64, 7, 512, 1) == 0, "a box over all of the world: " + std::to_string(unlike(64, 16, 64, 7, 512, 1)) + " cells differ");
+}
+// pieces full of changed cells that go out and come in, with boxes noted in the same tick: the work is the ticks', not the window's
+void heavy_pieces() {
+    int64_t u = 0; bool bad = false;
+    vox::reset(); vox::endless_new(1, &u); blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0); vox::flow_define(SLAG, SLAGRUN, how(3, 4, 0, 2), WATER | CLINK << 8);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(60);
+    for (int a = -3; a < 3; ++a) for (int b = -3; b < 3; ++b) for (int y = 0; y < 60; ++y) for (int c = 0; c < 256; ++c) { const int x = a * 16 + (c >> 4), z = b * 16 + (c & 15); vox::set(x, y, z, (x + y + z) % 3 ? 0 : WATER, &u, &bad); }
+    double window = 0, tick_ms = 0;
+    for (int dir = 0; dir < 2; ++dir) {
+        const int at = dir ? 0 : 1000;
+        vox::set_cam(at * 256, 12 * 256, 0);
+        for (int i = 0; i < 500; ++i) {
+            for (int j = 0; j < 20; ++j) vox::box(vox::wide_place(at + (j % 5) * 32 - 80, 8, (j / 5) * 32 - 64), vox::wide_place(at + (j % 5) * 32 - 49, 31, (j / 5) * 32 - 33), i & 1 ? 0 : WATER, -1, &u, &bad);
+            int made = 0;
+            while (!vox::relight(&u)) {}
+            const double a = wall_ms();
+            vox::land_step(400000, land, nullptr, &made);
+            const double c = wall_ms();
+            vox::flow_tick();
+            window = std::max(window, c - a); tick_ms = std::max(tick_ms, wall_ms() - c);
+        }
+    }
+    ok(window < kMostMs && tick_ms < kMostMs, "pieces full of changes come and go: the dearest step of the window " + std::to_string(window) + " ms, of the running " + std::to_string(tick_ms) + " ms");
 }
 
 // ---- what it costs: scenes in an endless world ----
@@ -506,6 +725,8 @@ void hostile_budget() {
         ok(most <= limit, "hostile cart " + std::to_string(kind) + ": the most one tick of the running used was " + std::to_string(most) + " units, the limit " + std::to_string(limit));
     }
 }
+// everything beside the random worlds
+void corners() { another_world(); refused(); many_hollows(); kept_blocks(); packed(); big_boxes(); heavy_pieces(); ponds(true); }
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });
@@ -524,11 +745,14 @@ void bench() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench(); return 0; }
+    if (argc > 1 && std::strcmp(argv[1], "--two") == 0) { if (argc > 3) g_seed = uint32_t(std::atoi(argv[3])); two_liquids(argc > 2 ? std::atoi(argv[2]) : 10); std::printf("two liquids: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
+    if (argc > 1 && std::strcmp(argv[1], "--corners") == 0) { corners(); bounded(6, 7, 512, 1, true); two_liquids(argc > 2 ? std::atoi(argv[2]) : 10); std::printf("corners: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
     if (argc > 1 && std::strcmp(argv[1], "--ponds") == 0) { ponds(); return g_fails; }
     if (argc > 2 && std::strcmp(argv[1], "--knob") == 0) {   // --knob N V [seed]: one thing broken on purpose; the comparison must notice (N 0: the small list, it must not)
         vox::g_flow_knob[std::atoi(argv[2])] = argc > 3 ? std::atoi(argv[3]) : 1;
         if (argc > 4) g_seed = uint32_t(std::atoi(argv[4]));
         if (vox::g_flow_knob[6]) hostile_budget();
+        if (vox::g_flow_knob[7]) kept_blocks();
         far_off(); edge_of_land(); bounded(6, 7, 512, 1); endless(8);
         std::printf("knob %s: %d checks, %d failed\n", argv[2], g_checks, g_fails);
         return 0;
@@ -538,11 +762,11 @@ int main(int argc, char** argv) {
         // is found is repaired in the rule, never in the test; the seed and the world number that fail are printed)
         const bool quick = std::strcmp(argv[1], "--quick") == 0;
         const int count = quick ? 3 : argc > 2 ? std::atoi(argv[2]) : 20, first = quick ? 1 : argc > 3 ? std::atoi(argv[3]) : 1, worlds = quick ? 3 : argc > 4 ? std::atoi(argv[4]) : 40;
-        far_off(); edge_of_land(); ponds(); hostile_budget();
+        far_off(); edge_of_land(); ponds(); hostile_budget(); corners();
         for (int k = 0; k < count; ++k) {
             const int before = g_fails;
             g_seed = uint32_t(first + k) * 2654435761u;
-            bounded(worlds, 7, 512, 1); bounded(worlds, 7, 40, 1); bounded(worlds, 7, 0, 0); bounded(worlds / 2, 3, 0, 2);
+            bounded(worlds, 7, 512, 1); bounded(worlds, 7, 40, 1); bounded(worlds, 7, 0, 0); bounded(worlds / 2, 3, 0, 2); bounded(worlds, 7, 512, 1, true); two_liquids(worlds);
             endless(worlds);
             std::printf("seed %d: %s\n", first + k, g_fails == before ? "ok" : "FAILED");
         }
@@ -559,6 +783,9 @@ int main(int argc, char** argv) {
     edge_of_land();
     ponds();
     hostile_budget();
+    corners();
+    bounded(n, 7, 512, 1, true);
+    two_liquids(n);
     endless(n);
     std::printf("vox_flow_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     return g_fails ? 1 : 0;

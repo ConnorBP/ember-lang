@@ -28,12 +28,13 @@ constexpr int kFlowTickLamps = 2;       // cells a liquid that gives light comes
 bool flow_on();                         // some liquid runs in this cart
 bool flow_run_id(int id);               // the block is a running liquid
 bool flow_live();                       // running liquid is somewhere in the window
-void flow_blocks_changed();             // vox_block was called: which block is a wall, a plant, a liquid
+void flow_block_changed(int id);        // vox_block was called: whether it is a wall, a plant, a liquid
 void flow_reset();                      // another cart
-void flow_new_world();                  // another world: the lists are forgotten, the liquids stay
+void flow_new_world();                  // another world: nothing runs there until the cart calls vox_flow again
 // vox_flow: src runs as run. how: bits 0..3 the blocks it reaches on flat ground (1..7), bits 4..11 the ticks a block takes (4..255), bits 12..22 the largest hollow it fills (0..1,024 cells),
 // bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground), bits 28..39 the largest still body of the land (of cells no player changed) that runs out when something
-// runs away from it (0: none does; endless worlds only), bit 40: flow_next tells every place it comes to. meets: a source it does not bear | the block both make << 8 (0: none)
+// runs away from it (0: none does; endless worlds only), bit 40: flow_next tells every place it comes to. meets: a source it does not bear | the block both make << 8 (0: none; a block that is no part of a liquid).
+// The same call again changes nothing; other numbers for the same two blocks count from now on
 bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets);
 int64_t flow_wrote(int x, int y, int z);   // (returns its price in units, which the write adds to its own) a cell (of the physical columns) was written by the cart: look at what is round it
 int64_t flow_box(int x0, int y0, int z0, int x1, int y1, int z1);   // (price in units) the same for many cells at once
@@ -43,13 +44,14 @@ int64_t flow_tick();                    // one tick of the running; returns its 
 // what stands at a place: 0 none, else the height in eighths (1..8) | 16 it falls | 32 a source | the way it runs << 8 (0 none, 1..8: +z, +z+x, +x, +x-z, -z, -z-x, -x, -x+z)
 int flow_level(int64_t x, int64_t y, int64_t z);
 int flow_level_phys(int px, int y, int pz);
-int flow_dip(int64_t x, int64_t y, int64_t z);   // a bucket is dipped in: the source's block, 0 for nothing. A source with two sources beside or under it stays, else it is gone
+int flow_dip(int64_t x, int64_t y, int64_t z, int64_t* units);   // (*units grows by the cells it walked over) a bucket is dipped in: the source's block, 0 for nothing. A source with two sources beside or under it stays, else it is gone
 int64_t flow_next();                    // the next place where running liquid washed something away, two liquids made a block or (bit 40) it came to (-1: none); flow_was() what stood there, 0 for free air
 int flow_was();
+void flow_unpacked();                   // a bounded world was read from a pack: its running cells know nothing yet, all of it is looked at
 void flow_draw_all();                   // the map's rows again (heights_reset)
 struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0, scan_ns = 0, box_ns = 0, units = 0, worst_units = 0; };
 FlowStat& flow_stat();
-extern int g_flow_knob[7];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of
-                                        // the hollows is kept over a change, 3 nothing is looked at when a piece comes in beside it, 4 a cell of land that is not here counts as a wall, 5 the state is not stored, 6 a tick has no budget
+extern int g_flow_knob[8];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of
+                                        // the hollows is kept over a change, 3 nothing is looked at when a piece comes in beside it, 4 a cell of land that is not here counts as a wall, 5 the state is not stored, 6 a tick has no budget, 7 a layer that rises overwrites what was put there meanwhile
 
 }  // namespace ember::console::vox
