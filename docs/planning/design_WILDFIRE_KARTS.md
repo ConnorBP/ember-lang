@@ -293,8 +293,17 @@ A new cup over one under way asks first; NO is preselected.
 | How to drive | `card_how` | `pal_cards`, `art_road`, `art_signs` | A, B |
 | One race | choose a track with LEFT, RIGHT on `card_next` (its first line reads ONE RACE); a track opens once it was driven in a cup | | A, B |
 
-Sprite slots: 0 to 39 karts, loaded once at the start and on a hot swap. **40 to 63 is a bank every screen loads when it opens**: the logo (40 to 52),
-the faces (40 to 47), or the race (40 to 47 things, 48 to 55 boards, 56 to 63 the track's scenery). Load only on opening, never each tick.
+Sprite slots: 0 to 38 karts, loaded once at the start and on a hot swap. **39 to 63 is a bank every screen loads when it opens**: the logo (40 to 52),
+the faces (40 to 47), or the race (40 to 47 things, 48 the chevron of the boards, 49 to 55 and 39 the large masters of the track's two kinds of scenery,
+56 to 63 its smaller ones and its danger). Load only on opening, never each tick.
+
+**The view has one perspective** (`view.ember`, `things.ember`). A thing at distance z (counted in 1/256 unit ahead of the camera) stands 21280 / z rows below
+the horizon and is as large as that row says: `size(v, row)` is v pixels beside the player (row 76). Places are 1/256 pixel and are rounded once, at the end; the
+bend is added up exactly from the camera on. The pictures are stretched into the thing's box with `spr_fit`; there are two to four masters of a thing, drawn
+as the same thing, and it changes from one to the next where both have nearly the same size. Sizes beside the player, in pixels: kart 28 x 29, cottage 72 x 60, apple
+tree 64 x 80, lantern post 29 x 60, reeds 56 x 40, pine 58 x 80, bell 40 x 62, burning tree 64 x 80, basalt 58 x 63, corner board 48 x 39, lantern 24 x 33, barrel
+30 x 21, fire 28 x 56, briar and ball 18 x 18, gantry 178 x 114. A thing is drawn until it has left the picture; one that would hide the player's kart from in front
+(beside the road, or a fire one drives through) is drawn as a chessboard. A new thing needs only its size here and its masters.
 
 Colours: `palette` once per opening. The title's palette must stay the first `palette(` in `colours.ember`: the logo tool reads it from there.
 Ten slots never change, so a driver looks the same everywhere. The word for the ground beside the road is grass, water, snow, ash by track.
@@ -369,7 +378,10 @@ No engine drone: with 8 voices it would cut the music.
   3. The cart's `step` equals the model's: 2,000 ticks with a fixed list of inputs on every track, lane and speed the same at every 100th.
   4. Every hit had its warning: no rival's fireball reaches the player without at least 90 ticks of `hud_behind`, no fire without its glow.
   5. Leave and go on: the cup, the points and slot 23 survive.
-- `title_logo_test`: the game is listed under SHARES because slots 40 to 63 are a bank.
+- **`console/tests/wildfire_karts_view_test.cjs`:** the camera drives toward one thing of every kind, slowly, fast and with a push, on a straight and in a bend, and
+  measures its box in the picture at every tick: size within one pixel or 4 percent of the perspective, no jump and no shrinking, the foot on its row, the
+  middle at its lane, drawn until it is out of the picture. Four controls put an old rule back each and must fail.
+- `title_logo_test`: the game is listed under SHARES because slots 39 to 63 are a bank.
 - Registering a game touches many lists: `grep -rn spire_flight` outside its folder shows them; the number of games is in `console/tests/bundled_games.txt`.
 
 ---

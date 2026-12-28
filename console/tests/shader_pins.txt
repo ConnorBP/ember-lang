@@ -4,7 +4,7 @@ console/carts/cairnlight.ember 2 57818 62c34a503c8ef61c
 console/carts/cairnlight.ember 3 42009 e3cb78b3b567cda8
 console/carts/drift_rock.ember 0 7917 1a14a8352b55ea21
 console/carts/kiln_stack.ember 0 5673 2cd7c78c42e86b7e
-console/carts/lantern_cross.ember 0 15896 898e8e9a510cf003
+console/carts/lantern_cross.ember 0 15896 8a59c0b1e3d5b133
 console/carts/prism_break.ember 0 4783 10ae8f8b96b8770f
 console/carts/romis_castle.ember 0 12635 50cb03f9730a9bb2
 console/carts/romis_castle.ember 1 11435 94ecb7bf36a12f26

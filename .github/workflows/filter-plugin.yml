@@ -107,7 +107,9 @@ jobs:
         timeout-minutes: 15
         shell: bash
         run: |
-          curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          # pinned release and checksum: nothing that is not this exact file is run
+          curl -fsSL --retry 3 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+          echo "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab  pluginval.zip" | sha256sum -c -
           7z x pluginval.zip -opluginval > /dev/null
           ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Cinderbox.vst3" 2>&1 | tee pluginval_windows.log
           ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Hearthbox.vst3" 2>&1 | tee pluginval_windows_hearthbox.log
@@ -222,7 +224,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         run: |
-          curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          # pinned release and checksum: nothing that is not this exact file is run
+          curl -fsSL --retry 3 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  pluginval.zip" | shasum -a 256 -c -
           unzip -q pluginval.zip -d pluginval
           ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Cinderbox.vst3 2>&1 | tee pluginval_macos.log
           ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Hearthbox.vst3 2>&1 | tee pluginval_macos_hearthbox.log
@@ -283,7 +287,7 @@ jobs:
         with:
           submodules: recursive
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build libgtk-3-dev libgtkmm-3.0-dev
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libx11-dev xvfb ninja-build libgtk-3-dev libgtkmm-3.0-dev
       - name: Configure and build
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
@@ -357,11 +361,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libx11-dev xvfb ninja-build
       - name: Configure and build
         run: |
           if [ "${{ matrix.san }}" = "thread" ]; then F="-fsanitize=thread -g -O1"; else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"; fi
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON \
+            -DCMAKE_CXX_FLAGS_RELEASE="" -DCMAKE_C_FLAGS_RELEASE="" \
             -DCMAKE_CXX_FLAGS="$F" -DCMAKE_C_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_EXE_LINKER_FLAGS="$F" -B build
           cmake --build build -j 4 --target cinderbox plugin_host fp_unit hearthbox music_host hb_engine hb_seq
       - name: The test host under the sanitizer, JIT reference left out because it runs unsanitised machine code

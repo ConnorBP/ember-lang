@@ -32,8 +32,10 @@ fn draw_banks_and_road() {
     // Alcove dark recessed pools & glowing shrine lanterns
     for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
         let cx: i64 = alcove_cx(i);
-        color(2);
+        color(1);
         rect(cx - 10, row_y(0) + 1, 20, CELL_Y - 1);
+        color(8);
+        rect(cx - 10, row_y(0) + 10, 20, 2);          // a wooden step to land on
         color(0);
         rect(cx - 10, row_y(0), 20, 1);
         if (g_shrines[i] != 0) {
@@ -50,13 +52,22 @@ fn draw_banks_and_road() {
             pset(cx + 4, row_y(0) + 10, 13);
             light(100);
             spr(S_SHRINE_LIT, cx - 6, row_y(0), 0);
+            spr(S_LIFE, cx - 3, row_y(0) + 6, 0);        // a frog sits in it: this one is taken
             // Tiny flickering flame pixel
             if (((g_tick_count / 6) + i) % 2 == 0) {
                 pset(cx, row_y(0) + 4, 15);
             }
             light(-1);
         } else {
+            light(62);
             spr(S_SHRINE_OFF, cx - 6, row_y(0), 0);
+            // near the top of the river the free ones beckon: an arrow into the dark lantern
+            if (g_scene == (Marsh::Scene::Play as i64) && g_row >= 1 && g_row <= 2 && (g_tick_count / 12) % 2 == 0) {
+                light(100);
+                color(14);
+                for (let mut k: i64 = 0; k < 3; k += 1) { rect(cx - k, row_y(0) + 8 + k, 1 + k * 2, 1); }
+            }
+            light(-1);
         }
         // Bonus golden dragonfly perched on an unlit alcove
         if (g_df_slot == i) {
@@ -67,59 +78,9 @@ fn draw_banks_and_road() {
         }
     }
 
-    // Safe median stone causeway (row 5, y=72..83)
-    color(5);
-    rect(0, MEDIAN_Y, SCREEN_W, CELL_Y);
-    color(10);
-    for (let mut x: i64 = 0; x < SCREEN_W; x += 16) {
-        rect(x + 1, MEDIAN_Y + 2, 14, CELL_Y - 4);
-        color(11);
-        rect(x + 2, MEDIAN_Y + 2, 12, 1);
-        color(8);
-        rect(x + 1, MEDIAN_Y + CELL_Y - 3, 14, 1);
-        color(10);
-    }
-    color(0);
-    rect(0, MEDIAN_Y, SCREEN_W, 1);
-    rect(0, MEDIAN_Y + CELL_Y - 1, SCREEN_W, 1);
-
-    // Bridge road lanes (rows 6..9, y=84..131) - dark timber plank bridge!
-    color(1);
-    rect(0, ROAD_Y, SCREEN_W, ROAD_H);
-    for (let mut r: i64 = 6; r <= 9; r += 1) {
-        let ry: i64 = row_y(r);
-        color(8);
-        for (let mut x: i64 = (r % 2) * 6; x < SCREEN_W; x += 14) {
-            rect(x, ry + 2, 1, CELL_Y - 4);
-        }
-        // Dashed lane divider
-        if (r < 9) {
-            color(9);
-            for (let mut x: i64 = 4; x < SCREEN_W; x += 16) {
-                rect(x, ry + CELL_Y - 1, 6, 1);
-            }
-        }
-    }
-    // Bridge edge timber rails
-    color(9);
-    rect(0, ROAD_Y, SCREEN_W, 1);
-    rect(0, ROAD_Y + ROAD_H - 1, SCREEN_W, 1);
-
-    // Start marsh bank (row 10, y=132..143)
-    color(5);
-    rect(0, START_Y, SCREEN_W, CELL_Y);
-    color(6);
-    for (let mut x: i64 = 4; x < SCREEN_W; x += 14) {
-        rect(x, START_Y + 2, 8, 2);
-        pset(x + 3, START_Y + 8, 7);
-    }
-    // Stone entry steps centered at x=80
-    color(10);
-    rect(72, START_Y + 1, 16, CELL_Y - 2);
-    color(11);
-    rect(73, START_Y + 1, 14, 1);
-    color(0);
-    rect(0, START_Y, SCREEN_W, 1);
+    draw_grass_bank(MEDIAN_Y);
+    draw_road();
+    draw_grass_bank(START_Y);
 
     // Carved glowing stone lanterns on median and start bank edges
     draw_stone_lantern(6, MEDIAN_Y + 1);
@@ -147,122 +108,32 @@ fn draw_stone_lantern(x: i64, y: i64) {
     light(-1);
 }
 
-fn draw_beam_right(x: i64, y: i64) {
-    // Tapered soft lantern headlight cone facing right
-    light(76);
-    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
-    pset(x + 1, y, 13); pset(x + 1, y + 1, 14); pset(x + 1, y + 2, 13);
-    light(52);
-    pset(x + 2, y - 1, 13); pset(x + 2, y + 1, 13); pset(x + 2, y + 3, 10);
-    pset(x + 3, y, 10); pset(x + 3, y + 2, 10);
-    pset(x + 4, y + 1, 10);
+// He goes under in the river: drawn before the platforms, so it is plain that he is in the water beside them.
+fn draw_drowning() {
+    if (g_die_t == 0 || !g_wet) { return; }
+    let t: i64 = DIE_TICKS - g_die_t;
+    let cx: i64 = frog_cx();
+    let cy: i64 = row_y(g_row) + 6;
+    light(100);
+    if (t < 20) {
+        light(clamp_i64(100 - t * 4, 20, 100));
+        spr(S_FROG_UH, cx - 6, row_y(g_row) + 1 + t / 6, 0);
+    }
+    light(100);
+    color(11);
+    circb(cx, cy, 5 + t / 5);
+    if (t > 8) { circb(cx, cy, 3 + (t - 8) / 6); }
     light(-1);
-}
-
-fn draw_beam_left(x: i64, y: i64) {
-    // Tapered soft lantern headlight cone facing left
-    light(76);
-    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
-    pset(x - 1, y, 13); pset(x - 1, y + 1, 14); pset(x - 1, y + 2, 13);
-    light(52);
-    pset(x - 2, y - 1, 13); pset(x - 2, y + 1, 13); pset(x - 2, y + 3, 10);
-    pset(x - 3, y, 10); pset(x - 3, y + 2, 10);
-    pset(x - 4, y + 1, 10);
-    light(-1);
-}
-
-// what a thing on the water throws on it: a dark shadow a little down and to the right (it floats), and where it is going a small bright
-// bow wave. A turtle that has dived is only its shadow under the surface (st 2) with a ring, never a bright shape.
-fn draw_float_shadow(px: i64, py: i64, w: i64, vx: i64) {
-    color(1);
-    rect(px + 2, py + 2, w - 1, 9);
-    rect(px + 1, py + 3, w + 1, 7);
-    color(4);
-    let fx: i64 = vx > 0 ? px + w + 1 : px - 2;
-    let wob: i64 = (g_tick_count / 9) % 2;
-    pset(fx, py + 2 + wob, 4); pset(fx + (vx > 0 ? 1 : -1), py + 4 + wob, 4); pset(fx, py + 6 + wob, 4); pset(fx + (vx > 0 ? 1 : -1), py + 8, 4);
-}
-
-fn draw_dived_shadow(px: i64, py: i64) {
-    color(1);
-    rect(px + 3, py + 1, 18, 8);
-    rect(px + 1, py + 3, 22, 4);
-    color(0);
-    rect(px + 4, py + 2, 16, 6);      // the shell under the water: the darkest colour of the picture, darker than any water
-    rect(px + 2, py + 4, 20, 2);
-    color(4);
-    let r: i64 = (g_tick_count / 6) % 4;
-    pset(px + 1 - r, py + 4, 4); pset(px + 22 + r, py + 4, 4); pset(px + 1 - r, py + 5, 4); pset(px + 22 + r, py + 5, 4);
-}
-
-fn draw_log(px: i64, py: i64, w: i64) {
-    let segs: i64 = w / 12;
-    for (let mut s: i64 = 0; s < segs; s += 1) {
-        let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
-        spr(sid, px + s * 12, py, 0);
-    }
-}
-
-fn draw_entities() {
-    // Pass 1: underwater koi swim BELOW logs and lotus-turtles!
-    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-        let e: Marsh::Entity = g_entities[i];
-        if (e.kind == K_KOI) {
-            let px: i64 = e.x / FP;
-            if (px + e.w >= -16 && px <= SCREEN_W + 16) {
-                let sway: i64 = ((g_tick_count / 10) & 1);
-                light(72);
-                spr(S_KOI, px, e.y + sway, 0);
-                light(-1);
-            }
-        }
-    }
-
-    // Pass 2: surface rafts, lotus-turtles, and bridge lantern traffic
-    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-        let e: Marsh::Entity = g_entities[i];
-        if (e.kind == K_KOI) { continue; }
-        let px: i64 = e.x / FP;
-        if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
-
-        if (e.kind == K_LOG) {
-            draw_float_shadow(px, e.y, e.w, e.vx);
-            draw_log(px, e.y, e.w);
-        } else if (e.kind == K_TURTLE) {
-            let st: i64 = turtle_state(e.phase);
-            if (st == 2) { draw_dived_shadow(px, e.y); } else { draw_float_shadow(px, e.y, e.w, e.vx); }
-            if (st == 0) {
-                spr(S_TURTLE_UP, px, e.y, 0);
-                spr(S_TURTLE_UP, px + 12, e.y, 0);
-            } else if (st == 1) {
-                spr(S_TURTLE_MID, px, e.y, 0);
-                spr(S_TURTLE_MID, px + 12, e.y, 0);
-            } else {
-                spr(S_TURTLE_WARN, px, e.y, 0);
-                spr(S_TURTLE_WARN, px + 12, e.y, 0);
-            }
-        } else if (e.kind == K_CART) {
-            draw_beam_right(px + 15, e.y + 3);
-            light(100);
-            spr(S_CART, px, e.y, 0);
-            light(-1);
-        } else if (e.kind == K_RICKSHAW) {
-            draw_beam_left(px - 1, e.y + 3);
-            light(100);
-            spr(S_RICKSHAW, px, e.y, 0);
-            light(-1);
-        } else if (e.kind == K_WAGON) {
-            // Flip wagon horizontally so twin glowing lamps face LEFT (travel dir)
-            draw_beam_left(px - 1, e.y + 3);
-            light(100);
-            spr(S_WAGON, px, e.y, 1);
-            light(-1);
-        }
-    }
 }
 
 fn draw_frog() {
     if (g_die_t > 0) {
+        if (g_wet) { return; }
+        // run over: he lies flat on the road
+        color(0); rect(frog_cx() - 7, row_y(g_row) + 6, 15, 4);
+        light(100);
+        color(6); rect(frog_cx() - 6, row_y(g_row) + 7, 13, 2);
+        color(7); rect(frog_cx() - 3, row_y(g_row) + 6, 7, 3);
         // Quick fade-out spiral ring
         let cx: i64 = frog_cx();
         let cy: i64 = row_y(g_row) + 6;
@@ -353,10 +224,70 @@ fn draw_fireflies_and_particles() {
             color(0); cursor(pop.x + 1, pop.y + 1); text("+"); num(pop.val);
             color(pop.col); cursor(pop.x, pop.y); text("+"); num(pop.val);
         } else {
-            color(0); cursor(pop.x + 1, pop.y + 1); text("LIT");
-            color(pop.col); cursor(pop.x, pop.y); text("LIT");
+            color(0); cursor(pop.x + 1, pop.y + 1); text("TAKEN");
+            color(pop.col); cursor(pop.x, pop.y); text("TAKEN");
         }
     }
+    light(-1);
+}
+
+fn tell_line() {
+    match (g_why) {
+        0 => { text("RUN OVER: DODGE THE TRAFFIC"); },
+        1 => { text("FELL IN THE RIVER: RIDE THE LOGS"); },
+        2 => { text("THE TURTLES DIVED: THEY BLINK FIRST"); },
+        3 => { text("CARRIED OFF THE EDGE"); },
+        _ => { text("OUT OF TIME: DUSK CAME"); }
+    }
+}
+
+fn tell_w() -> i64 {
+    match (g_why) {
+        0 => { return textw("RUN OVER: DODGE THE TRAFFIC"); },
+        1 => { return textw("FELL IN THE RIVER: RIDE THE LOGS"); },
+        2 => { return textw("THE TURTLES DIVED: THEY BLINK FIRST"); },
+        3 => { return textw("CARRIED OFF THE EDGE"); },
+        _ => { return textw("OUT OF TIME: DUSK CAME"); }
+    }
+}
+
+// The first two crossings of a run say what each half wants, on the bank he stands on, beside him
+fn draw_hint() {
+    if (g_stage != 1 || g_crossings >= 2 || g_die_t > 0) { return; }
+    textscale(1);
+    if (g_row == 1 || g_row == 2) {
+        light(100);
+        let s: i64 = textw("HOP INTO A DARK SHRINE");
+        color(0); rect((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
+        color(14); rectb((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
+        color(15); cursor((SCREEN_W - s) / 2, MEDIAN_Y + 4); text("HOP INTO A DARK SHRINE");
+        light(-1);
+        return;
+    }
+    if (g_hop_t > 0 || (g_row != 10 && g_row != 5)) { return; }
+    let road: bool = g_row == 10;
+    let w: i64 = road ? textw("ROAD: DODGE THEM") : textw("RIVER: RIDE THEM");
+    let x: i64 = frog_cx() >= SCREEN_W / 2 ? 2 : SCREEN_W - w - 8;
+    let y: i64 = row_y(g_row) + 1;
+    light(100);
+    color(0); rect(x, y, w + 6, 10);
+    color(road ? 12 : 7); rectb(x, y, w + 6, 10);
+    color(15); cursor(x + 3, y + 3);
+    if (road) { text("ROAD: DODGE THEM"); } else { text("RIVER: RIDE THEM"); }
+    light(-1);
+}
+
+// What took the life, in one line on the middle bank (the first two times of each kind)
+fn draw_tell() {
+    if (g_tell_t <= 0) { return; }
+    textscale(1);
+    let w: i64 = tell_w();
+    let x: i64 = (SCREEN_W - w) / 2;
+    light(100);
+    color(0); rect(x - 4, MEDIAN_Y + 1, w + 8, 10);
+    color(13); rectb(x - 4, MEDIAN_Y + 1, w + 8, 10);
+    color(15); cursor(x, MEDIAN_Y + 4);
+    tell_line();
     light(-1);
 }
 

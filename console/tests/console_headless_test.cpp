@@ -452,7 +452,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[150] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[151] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -472,10 +472,10 @@ static void sec_shapes() {
         "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
         "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving",
         "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready", "vox_face", "far",
-        "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
-    std::set<std::string> want(kConsole, kConsole + 150);
+        "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit"};
+    std::set<std::string> want(kConsole, kConsole + 151);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 150 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 150 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far) and the sun map (vox_sun) and the things that sleep (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth)");
+    check(cn.size() == 151 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 151 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far) and the sun map (vox_sun) and the things that sleep (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth) and the sprite of any size (spr_fit)");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
@@ -815,6 +815,15 @@ static void sec_migration() {
         check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset empties the list");
         ec_tick(0);
         check(gi("total") == 0 && fld("dots", 8) == 1, "lists: the emptied list is usable");
+        // after the reset the old elements are gone for good: growing the list again gives zeroes, never what was there before
+        check(load(mk("push(dots, Dot { x: 41, y: 42 }); push(dots, Dot { x: 43, y: 44 }); push(dots, Dot { x: 45, y: 46 });"), 0) >= 0, "lists: the reset probe cart loads");
+        check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset before the probe");
+        ec_tick(0);
+        check(fld("dots", 8) == 3, "lists: the probe pushed three elements");
+        check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset empties the list again");
+        check(load(mk("resize(dots, 3); total = dots[0].x + dots[1].y + dots[2].x;"), 0) >= 0, "lists: the grow-after-reset cart loads");
+        ec_tick(0);
+        check(fld("dots", 8) == 3 && gi("total") == 0, "lists: after ec_reset a list grown again holds zeroes, not the elements it had before");
         // the quota: 16 MiB of list memory in all. A cart that never stops pushing ends with a message that names the list
         check(load(mk("for (let mut i: i64 = 0; i < 4000; i += 1) { push(dots, Dot { x: 1, y: 1 }); }"), 0) >= 0, "lists: the quota cart loads");
         int trapped = 0;
@@ -853,6 +862,11 @@ static void sec_migration() {
         check(ec_reset() == 0 && fld("stock", 8) == 0 && fld("stock", 24) == 0, "maps: ec_reset empties the map");
         ec_tick(0);
         check(gi("total") == 1 && fld("stock", 8) == 1, "maps: the emptied map is usable");
+        // after the reset the old keys are gone for good and a key put again holds its new value (7 and 140 were keys before, 0 held 0 before)
+        check(load(mk("total = (has(stock, 7 as u32) ? 1000 : 0) + (has(stock, 140 as u32) ? 100 : 0) + (has(stock, 0 as u32) ? stock[0 as u32] : -1);"), 0) >= 0,
+              "maps: the look-after-reset cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        ec_tick(0);
+        check(gi("total") == 100 && fld("stock", 8) == 1, "maps: after ec_reset the old keys are not found and the key put again holds its new value (got " + std::to_string(gi("total")) + ")");
         // a changed value type resets the map (the layout is not the same)
         check(load(std::string("global stock: map[u32]i32;\nglobal total: i64;\n@on_tick\nfn tick() { stock[(total * 7) as u32] = 1; total += 1; }\n"), 0) >= 0,
               "maps: a swap that changes the value type loads");
@@ -1705,6 +1719,74 @@ static void sec_sprite_rows() {
     check(bad == 0 && rounds == 12, "sprite rows: picture, light plane and units equal to the pixel loop in all " + std::to_string(rounds) + " scenes");
 }
 
+// spr_fit(): a sprite at any size. The picture is compared with one worked out here from the art and the rule "a pixel of the box shows the texel under its middle"
+// (cut boxes, mirrors, the chessboard, palette map, camera and light included); zmode(1) takes the pixel loop and must give the same picture and charge; the own size is spr()
+static void sec_sprite_fit() {
+    uint32_t seed = 0x2F6E2B1u;
+    auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    const int dims[][2] = {{16, 16}, {5, 3}, {32, 32}, {1, 1}, {31, 1}, {1, 7}, {9, 17}, {24, 30}};
+    int bad = 0, drawn = 0;
+    for (int variant = 0; variant < 6; ++variant) {
+        std::string art[8], boot = "@entry\nfn boot() -> i64 {\n";
+        for (int id = 0; id < 8; ++id) {
+            std::string text;
+            for (int y = 0; y < dims[id][1]; ++y) {
+                for (int x = 0; x < dims[id][0]; ++x) art[id] += (int(rnd() % 8) < variant) ? '.' : "0123456789abcdef"[rnd() % 16];
+                text += art[id].substr(size_t(y * dims[id][0]), size_t(dims[id][0])) + (y + 1 < dims[id][1] ? "\\n" : "");
+            }
+            boot += "    sprite(\"" + text + "\", " + std::to_string(id) + ");\n";
+        }
+        boot += "    return 1;\n}\n";
+        std::vector<uint8_t> want(160 * 144, 2), wlp(160 * 144, 255);
+        int pm[16];
+        for (int i = 0; i < 16; ++i) pm[i] = i;
+        const int cam_x = variant * 3 - 4, cam_y = 5 - variant * 2;
+        std::string calls = "    cls(2);\n    light(35);\n    camera(" + std::to_string(cam_x) + ", " + std::to_string(cam_y) + ");\n";
+        if (variant >= 3) { calls += "    pal(3, 9);\n    pal(7, 1);\n"; pm[3] = 9; pm[7] = 1; }
+        int64_t area = 0;
+        for (int i = 0; i < 60; ++i) {
+            const int id = int(rnd() % 8), flags = int(rnd() % 4) + (i % 4 == 3 ? 8 : 0);
+            int w = int(rnd() % 90) - 2, h = int(rnd() % 90) - 2, x = int(rnd() % 230) - 50, y = int(rnd() % 210) - 50;
+            if (i % 10 == 0) { w = 300 + int(rnd() % 3000); h = 200 + int(rnd() % 900); x = -int(rnd() % 1500); y = -int(rnd() % 300); }   // far larger than the screen
+            calls += "    spr_fit(" + std::to_string(id) + ", " + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(w) + ", " + std::to_string(h) + ", " + std::to_string(flags) + ");\n";
+            for (int j = 0; j < h; ++j)
+                for (int k = 0; k < w; ++k) {
+                    const int sx = x + k - cam_x, sy = y + j - cam_y;
+                    if (sx < 0 || sy < 0 || sx >= 160 || sy >= 144) continue;
+                    ++area;
+                    int tx = int((k + 0.5) * dims[id][0] / w), ty = int((j + 0.5) * dims[id][1] / h);
+                    if (flags & 1) tx = dims[id][0] - 1 - tx;
+                    if (flags & 2) ty = dims[id][1] - 1 - ty;
+                    const char c = art[id][size_t(ty * dims[id][0] + tx)];
+                    if (c == '.' || ((flags & 8) && ((sx + sy) & 1))) continue;       // 8: a chessboard on the screen
+                    want[size_t(sy * 160 + sx)] = uint8_t(pm[c >= 'a' ? c - 'a' + 10 : c - '0']);
+                    wlp[size_t(sy * 160 + sx)] = 35;
+                    ++drawn;
+                }
+        }
+        int units[2] = {0, 0};
+        for (int mode = 0; mode < 2; ++mode) {
+            cold_start_defaults();
+            const bool ran = load(boot + "@on_tick\nfn tick() {\n    zmode(" + std::to_string(mode) + ");\n" + calls + "}\n", 1) == 0 && ec_tick(0) == 0;
+            units[mode] = ec_stat(1);
+            const bool same = ran && std::equal(want.begin(), want.end(), ec_framebuffer());
+            bool lit = ran && ec_display()[2] == 1;
+            for (size_t i = 0; lit && i < wlp.size(); ++i) lit = ec_light_plane()[i] == wlp[i];
+            if (!same || !lit) { ++bad; std::printf("spr_fit: variant=%d mode=%d ran=%d picture %s light %s\n", variant, mode, int(ran), same ? "same" : "DIFFERS", lit ? "same" : "DIFFERS"); }
+        }
+        if (units[0] != units[1] || int64_t(units[0]) < (area >> 4) - 60) { ++bad; std::printf("spr_fit: units %d and %d for %lld pixels\n", units[0], units[1], (long long)area); }
+    }
+    check(bad == 0 && drawn > 100000, "spr_fit: picture, light plane and charge as worked out from the art in 6 scenes, with and without depth (" + std::to_string(drawn) + " pixels)");
+    // its own size is spr, and a box without a size, a bad number and an empty sprite draw nothing
+    cold_start_defaults();
+    check(load("@entry\nfn boot() -> i64 {\n    sprite(\"12.4\\n5678\\n9.ab\", 3);\n    return 1;\n}\n@on_tick\nfn tick() {\n    cls(0);\n    spr(3, 10, 10, 1);\n    spr_fit(3, 30, 10, 4, 3, 1);\n"
+               "    spr_fit(3, 50, 10, 0, 9, 0);\n    spr_fit(3, 50, 10, 9, -4, 0);\n    spr_fit(64, 50, 10, 9, 9, 0);\n    spr_fit(-1, 50, 10, 9, 9, 0);\n    spr_fit(7, 50, 10, 9, 9, 0);\n"
+               "    let mut same: i64 = 1;\n    let mut none: i64 = 0;\n    for (let mut i: i64 = 0; i < 81; i += 1) {\n        if (i % 9 < 6 && i / 9 < 5 && pget(9 + i % 9, 9 + i / 9) != pget(29 + i % 9, 9 + i / 9)) { same = 0; }\n"
+               "        if (pget(50 + i % 9, 10 + i / 9) != 0) { none += 1; }\n    }\n    save(0, same); save(1, none); save(2, pget(33, 10));\n}\n", 1) == 0 && ec_tick(0) == 0 &&
+              ec_saves()[0] == 1 && ec_saves()[1] == 0 && ec_saves()[2] == 1,
+          "spr_fit: a box of the sprite's own size is spr's picture; no size, a bad number or an empty sprite draws nothing");
+}
+
 static void sec_depth() {
     section(33, "depth buffer");
     auto P3 = [](int a, int b, int c) { return a + 256 * b + 65536 * c; };
@@ -1837,6 +1919,7 @@ static void sec_depth() {
         check(p2 == pz, "pset, line and circb charge rejected pixels too (" + std::to_string(p2) + " vs " + std::to_string(pz) + ")");
     }
     sec_sprite_rows();
+    sec_sprite_fit();
     // state: cold start clears it, a hot swap and a trap keep it
     const char* kDirty =
         "@entry\nfn boot() -> i64 {\n"
@@ -2799,9 +2882,9 @@ static void sec_palette() {
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
             "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless",
-            "vox_ready", "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 61,
-              "(h) the overridable natives are exactly the 61 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far, and the saving calls vox_saved, vox_world and vox_world_erase and the sun map's vox_sun and the six calls of the sleeping things (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth)");
+            "vox_ready", "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del", "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 62,
+              "(h) the overridable natives are exactly the 62 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far, and the saving calls vox_saved, vox_world and vox_world_erase and the sun map's vox_sun and the six calls of the sleeping things (thing_put, thing_get, thing_set, thing_del, thing_near, thing_nth) and the list of stored worlds (vox_world_count, vox_world_nth)");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
@@ -6156,6 +6239,7 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
             {"ztent", "zmode(1); ztent(%X%+2, 50, 4, 4); rect(%X%+2, %Y%+2, 20, 10); zmode(0);"},
             {"zsprite", "zmode(1); zdepth(9); spr(2, %X%+5, %Y%+5, 0); zmode(0);"},
             {"spr double", "spr(1, %X%+2, %Y%+2, 4);"},
+            {"spr_fit", "spr_fit(1, %X%+2, %Y%+2, 11, 9, 0);"},
             {"rect inset", "rect(%X%+0, %Y%+0, 9, 9);"},
             {"pset camera", "camera(3, 2); pset(%X%+9, %Y%+9, 9); camera(0, 0);"}};
         const int nc = int(sizeof calls / sizeof calls[0]);
@@ -8276,6 +8360,7 @@ int main(int argc, char** argv) {
     std::printf("backend: %s\n", g_backend_mode == 1 ? "interp" : (g_backend_mode == 2 ? "jit (every load must end on the JIT)" : "auto"));
     if (g_sprites_only) {
         sec_sprite_rows();
+        sec_sprite_fit();
         std::printf("%d checks, %d failed\nconsole_headless_test (sprites only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
         return g_fail ? 1 : 0;
     }

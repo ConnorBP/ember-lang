@@ -652,7 +652,7 @@ const std::map<std::string, NativeMap>& native_map_all() {
 
 bool is_draw_native(const std::string& n) {
     static const std::unordered_set<std::string> s = {
-        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "sprite", "text", "num", "cursor", "color", "pal",
+        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "spr_fit", "sprite", "text", "num", "cursor", "color", "pal",
         "palr", "tscale", "cam", "camera", "zsprite", "light", "backlight", "tile", "map", "shade", "__shade"};
     return s.count(n) != 0;
 }
@@ -1206,6 +1206,7 @@ private:
     std::string ind(int n) { return std::string(size_t(n) * 2, ' '); }
 
     std::string block(const Block& b, int depth, bool is_root = false) {
+        safety::check_stack("shader pass");
         std::string s;
         for (const StmtPtr& sp : b.stmts) s += stmt(*sp, depth, is_root);
         return s;
@@ -1227,6 +1228,7 @@ private:
     }
 
     std::string stmt(Stmt& st, int d, bool is_root) {
+        safety::check_stack("shader pass");
         const std::string line = ind(d) + "#line " + std::to_string(st.loc.line) + "\n";
         if (auto* x = ast_as<LetStmt*>(&st)) {
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
@@ -1504,6 +1506,7 @@ private:
 
     // ---- expressions used as statements ----
     std::string effect(Expr& e) {
+        safety::check_stack("shader pass");
         if (auto* a = ast_as<AssignExpr*>(&e)) return assign(*a);
         if (auto* c = ast_as<CallExpr*>(&e)) return call(*c);
         fail(e.loc, "this statement does nothing in a shader");
@@ -1564,6 +1567,7 @@ private:
 
     // ---- expressions ----
     std::string expr(Expr& e) {
+        safety::check_stack("shader pass");
         if (auto* x = ast_as<IntLit*>(&e)) {
             if (x->v > INT32_MAX || x->v < INT32_MIN) {
                 if (!(x->ty && is_uns(x->ty) && x->v >= 0 && x->v <= int64_t(UINT32_MAX)))

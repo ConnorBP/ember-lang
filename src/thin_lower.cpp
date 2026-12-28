@@ -6903,15 +6903,27 @@ static int32_t longest_call_chain(const std::vector<std::vector<uint32_t>>& edge
     const size_t n = edges.size();
     std::vector<int32_t> depth(n, -1);
     std::vector<uint8_t> col(n, 0);
-    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
-        col[u] = 1;
-        int32_t d = has_native[u] ? 1 : 0;
-        for (uint32_t v : edges[u]) {
-            if (col[v] == 1) return false;
-            if (col[v] == 0 && !go(v)) return false;
-            d = std::max(d, depth[v] + 1);
+    // an explicit stack: a chain of many thousands of functions must not use the thread's stack (a host may give 1 MB)
+    struct Frame { uint32_t u; size_t next; int32_t d; };
+    std::vector<Frame> stk;
+    auto go = [&](uint32_t root) -> bool {
+        col[root] = 1;
+        stk.push_back({root, 0, has_native[root] ? 1 : 0});
+        while (!stk.empty()) {
+            Frame& f = stk.back();
+            if (f.next < edges[f.u].size()) {
+                const uint32_t v = edges[f.u][f.next];
+                if (col[v] == 1) return false;
+                if (col[v] == 0) { col[v] = 1; const int32_t dv = has_native[v] ? 1 : 0; stk.push_back({v, 0, dv}); continue; }   // (f may be invalid after the push: nothing of it is used)
+                f.d = std::max(f.d, depth[v] + 1);
+                ++f.next;
+                continue;
+            }
+            col[f.u] = 2; depth[f.u] = f.d;
+            const uint32_t done = f.u;
+            stk.pop_back();
+            if (!stk.empty()) { Frame& p = stk.back(); p.d = std::max(p.d, depth[done] + 1); ++p.next; }
         }
-        col[u] = 2; depth[u] = d;
         return true;
     };
     int32_t worst = 0;

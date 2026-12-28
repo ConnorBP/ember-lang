@@ -41,6 +41,7 @@
 #include <exception>
 #include <string>
 #include <memory>
+#include <mutex>
 
 namespace ember {
 
@@ -160,7 +161,7 @@ static inline int64_t normalize_int(int64_t v, const Type* t) {
 // live block stays valid across nested calls; they are kept for reuse, so a
 // call does not allocate once the thread has reached its deepest recursion.
 struct InterpArena {
-    struct Chunk { std::unique_ptr<uint8_t[]> mem; size_t size = 0; size_t used = 0; };
+    struct Chunk { std::unique_ptr<uint8_t[]> mem; uint8_t* base = nullptr; size_t size = 0; size_t used = 0; };   // base: the 16-aligned start inside mem
     std::vector<Chunk> chunks;
     size_t cur = 0;   // index of the chunk being filled
     struct Mark { size_t chunk; size_t used; };
@@ -174,13 +175,14 @@ struct InterpArena {
         if (m.chunk == 0 && m.used == 0 && chunks.size() > 1) chunks.resize(1);
     }
     void* alloc_zero(size_t n) {
+        if (n > size_t(INT32_MAX) * 64) throw std::bad_alloc();   // (no frame or table is near this; and n + 15 must not wrap)
         n = (n + 15) & ~size_t(15);
         if (n == 0) n = 16;
         for (;;) {
             if (!chunks.empty()) {
                 Chunk& c = chunks[cur];
                 if (c.size - c.used >= n) {
-                    void* p = c.mem.get() + c.used;
+                    void* p = c.base + c.used;
                     c.used += n;
                     std::memset(p, 0, n);
                     return p;
@@ -190,10 +192,9 @@ struct InterpArena {
             Chunk c;
             c.size = std::max<size_t>(n, size_t(1) << 20);
             c.mem.reset(new uint8_t[c.size + 16]);
-            // 16-align the usable start
-            uintptr_t a = reinterpret_cast<uintptr_t>(c.mem.get());
-            size_t pad = (16 - (a & 15)) & 15;
-            (void)pad;
+            // 16-align the usable start (the extra 16 bytes of the block are for this)
+            const uintptr_t a = reinterpret_cast<uintptr_t>(c.mem.get());
+            c.base = c.mem.get() + ((16 - (a & 15)) & 15);
             c.used = 0;
             chunks.push_back(std::move(c));
             cur = chunks.size() - 1;
@@ -201,6 +202,13 @@ struct InterpArena {
     }
 };
 thread_local InterpArena t_interp_arena;
+}  // namespace
+size_t interp_arena_in_use_for_test() {
+    size_t n = 0;
+    for (size_t i = 0; i < t_interp_arena.chunks.size() && i <= t_interp_arena.cur; ++i) n += t_interp_arena.chunks[i].used;
+    return n;
+}
+namespace {
 
 struct InterpFrame {
     // The frame buffer: frame_size bytes, addressed as base + frame_off (off
@@ -356,11 +364,27 @@ struct ThinFunction::InterpSide {
 };
 namespace {
 constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
-const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
+// What says that the tables still belong to the function: the counts, the frame, and for every block its size, its last instruction and its terminator
+// (one pass over the blocks, not over the instructions: this runs at every call). An edit in place that keeps all of these calls invalidate_interp_side().
+size_t interp_side_fingerprint(const ThinFunction& f) {
     size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
-    for (const ThinBlock& b : f.blocks) n += b.instrs.size();
-    ThinFunction::InterpSide* sd = f.interp_side.p.get();
+    auto mix = [&](uint64_t v) { n = (n ^ size_t(v)) * size_t(0x100000001b3ull) + 0x9e3779b9u; };
+    for (const ThinBlock& b : f.blocks) {
+        n += b.instrs.size();
+        mix(uint32_t(b.term.kind)); mix(b.term.cond); mix(b.term.ret);
+        if (!b.instrs.empty()) { const ThinInstr& l = b.instrs.back(); mix(uint32_t(l.op)); mix(l.dst); mix(l.src1); mix(l.src2); }
+    }
+    return n;
+}
+std::mutex g_interp_side_mu;   // building the tables (not reading them): two threads running the same function for the first time
+const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
+    const size_t n = interp_side_fingerprint(f);
+    ThinFunction::InterpSide* sd = f.interp_side.hot.load(std::memory_order_acquire);
     if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) return *sd;
+    std::lock_guard<std::mutex> lk(g_interp_side_mu);
+    sd = f.interp_side.p.get();
+    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) { f.interp_side.hot.store(sd, std::memory_order_release); return *sd; }
+    if (f.interp_side.p) f.interp_side.retired.push_back(f.interp_side.p);   // (a reader on another thread may still hold the old one)
     auto ns = std::make_shared<ThinFunction::InterpSide>();
     ns->n_instrs = n;
     ns->frame_size = f.frame.frame_size;
@@ -390,6 +414,7 @@ const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
         ns->gc_map = std::make_shared<gc::GcFrameMap>();
     }
     f.interp_side.p = ns;
+    f.interp_side.hot.store(ns.get(), std::memory_order_release);
     return *ns;
 }
 
@@ -454,11 +479,18 @@ struct InterpCtx {
         const ThinFunction::InterpSide& sd = interp_side_of(f);
         arena_mark = t_interp_arena.mark();
         const int32_t fs = f.frame.frame_size;
+        if (fs > THIN_MAX_FRAME_BYTES)
+            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: the frame is larger than the limit");
         frame.frame_size = fs;
-        frame.buf_ = static_cast<uint8_t*>(t_interp_arena.alloc_zero(size_t(fs > 0 ? fs : 0)));
-        nv = sd.nv;
-        vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
-        vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
+        try {   // (a constructor that throws never runs the destructor: give the arena back here)
+            frame.buf_ = static_cast<uint8_t*>(t_interp_arena.alloc_zero(size_t(fs > 0 ? fs : 0)));
+            nv = sd.nv;
+            vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
+            vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
+        } catch (...) {
+            t_interp_arena.rewind(arena_mark);
+            throw;
+        }
         side_gc_map = sd.gc_map.get();
         entry_has_budget_check = sd.entry_has_budget_check;
         entry_cost = sd.entry_cost;
@@ -970,7 +1002,9 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
 static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const NativeArgVal* args, size_t nargs) {
     NativeCallResult r = call_native_typed(fn_ptr, sig, args, nargs);
     if (r.kind != NativeCallResult::K::Unsupported) return r;
-    if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs) {
+    // the general call returns one machine word or one float: a slice, a lambda, an array or a struct is not one (it would be read as a whole number)
+    const bool ret_is_aggregate = sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len != 0 || !sig.ret.struct_name.empty();
+    if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs && !ret_is_aggregate) {
         GenArg ga[kGenericNativeMaxArgs];
         for (size_t i = 0; i < nargs; ++i) {
             switch (args[i].kind) {
@@ -1971,11 +2005,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                             ++wi;
                         }
                     }
-                    // depth-leave (mirrors emit_arm64's emit_depth_leave after a native call)
-                    if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
-                        ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // depth-leave AFTER the native (as the JIT emitters do): a script called back from the native runs one level deeper
+                    if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
+                        ic.ectx->call_depth--;
                     // GA-SAFE-03: an extension store refused an allocation (quota
                     // or bad_alloc) and raised a pending trap: deliver it now,
                     // regardless of emit_budget_checks (JIT code compiled with
@@ -2307,7 +2341,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (!ic.ectx || !ic.ctx.emit_depth_checks) break;
                 int32_t depth = ic.ectx->call_depth;
                 int32_t maxd = ic.ectx->max_call_depth;
-                if (depth < 0 || depth >= maxd - 1) {
+                if (depth < 0 || int64_t(depth) >= int64_t(maxd) - 1) {   // (64 bit: maxd - 1 wraps at INT32_MIN)
                     EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow,
                         "stack overflow: call depth exceeded");
                 }

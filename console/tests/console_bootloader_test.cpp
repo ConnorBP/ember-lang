@@ -943,7 +943,9 @@ void test_market_install_guards() {
     write_text(dir / "comm.ember", body);   // installed from the Market as community
     write_text(dir / ".market_meta.json",
                "{\n \"offi\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": true },\n"
-               " \"comm\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": false }\n}\n");
+               " \"comm\": { \"version\": \"1.2.0\", \"version_code\": 120, \"official\": false,\n"
+               // text and deeper objects that only look like the records of other games: "mine" has no record of its own, "offi" has one
+               "   \"note\": \"mine\", \"x\": { \"official\": true }, \"also\": { \"offi\": { \"official\": false, \"version_code\": 5 } } }\n}\n");
 
     std::array<uint8_t, 32> seed{};
     for (size_t i = 0; i < 32; ++i) seed[i] = uint8_t(i + 51);
@@ -1234,7 +1236,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") g_repo = argv[i + 1];
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 150, "150 console natives registered");
+    check(debug::console_native_names().size() == 151, "151 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();

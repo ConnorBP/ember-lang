@@ -202,7 +202,7 @@ bool finalize(CompiledFn& fn) {
         uint8_t* bytes=static_cast<uint8_t*>(page.get());
         // Bounds-check symmetric with pass 1 above: a malformed fixup with
         // code_offset+8 > image.size() must not write past the allocated page.
-        for(const auto& af:fn.abs_fixups) if(af.kind==AbsFixup::FunctionRodataBase && uint64_t(af.code_offset)+8 <= image.size()) {
+        for(const auto& af:fn.abs_fixups) if(af.kind==AbsFixup::FunctionRodataBase && uint64_t(af.code_offset)+8 <= image.size() && uint64_t(af.addend) <= fn.rodata.size()) {
             uint64_t v=reinterpret_cast<uintptr_t>(bytes+fn.bytes.size()+af.addend);
             for(int i=0;i<8;++i)bytes[af.code_offset+i]=uint8_t(v>>(8*i));
         }
@@ -245,7 +245,7 @@ void* finalize_image(std::vector<CompiledFn>& fns, size_t* refused) {
         if (!fn.rodata.empty()) {
             std::memcpy(p + code, fn.rodata.data(), fn.rodata.size());
             for (const AbsFixup& af : fn.abs_fixups)
-                if (af.kind == AbsFixup::FunctionRodataBase && uint64_t(af.code_offset) + 8 <= n) {
+                if (af.kind == AbsFixup::FunctionRodataBase && uint64_t(af.code_offset) + 8 <= n && uint64_t(af.addend) <= fn.rodata.size()) {
                     const uint64_t v = reinterpret_cast<uintptr_t>(p + code + af.addend);
                     for (int k = 0; k < 8; ++k) p[af.code_offset + size_t(k)] = uint8_t(v >> (8 * k));
                 }

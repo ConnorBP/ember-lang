@@ -481,10 +481,12 @@ struct InputState {
         return r;
     }
 
-    // The attached pad only (controller or raw joystick); no keyboard.
-    PadFrame poll_pad() const {
+    // The attached pad only (controller or raw joystick); no keyboard. Once a tick: the stick's directions remember the tick before.
+    int stick_held = 0;
+    PadFrame poll_pad() {
         if (controller) {
-            PadFrame f = map_controller(read_controller(), deadzone);
+            PadFrame f = map_controller(read_controller(), deadzone, stick_held);
+            stick_held = f.fold;
             // the ANS13's firmware line maps no stick clicks, so SDL's controller view never shows them: read the raw buttons
             SDL_Joystick* j = SDL_GameControllerGetJoystick(controller);
             if (j && name_is_ans13(SDL_JoystickName(j))) {
@@ -494,8 +496,10 @@ struct InputState {
             }
             return f;
         }
-        if (joystick) return map_raw(read_raw(), deadzone);
-        return PadFrame{};
+        PadFrame f;
+        if (joystick) f = map_raw(read_raw(), deadzone, stick_held);
+        stick_held = f.fold;
+        return f;
     }
     // The keyboard's contribution: bits 0..19 and the two key sticks.
     PadFrame poll_keys() const {

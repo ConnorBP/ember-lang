@@ -1,88 +1,4 @@
 fn load_sprites_world() {
-    // 11: Log left cap (12x10)
-    sprite(r"""
-        ..0000000000
-        .0a999989999
-        0a9a9a9999a9
-        09a899998999
-        099998999989
-        089989998999
-        089676888988
-        .08568888888
-        ..0000000000
-        ....34343...
-    """, S_LOG_L);
-
-    // 12: Log middle (12x10)
-    sprite(r"""
-        000000000000
-        99999a999999
-        a999999989a9
-        99899a999999
-        99998999a998
-        899899989999
-        888889888888
-        888888888888
-        000000000000
-        .343..343..4
-    """, S_LOG_M);
-
-    // 13: Log right cap (12x10)
-    sprite(r"""
-        0000000000..
-        99999a999a0.
-        99a99999a990
-        9998999a89a0
-        8999989998a0
-        998999989980
-        88889888880.
-        8888888880..
-        0000000000..
-        ..34343.....
-    """, S_LOG_R);
-
-    // 14: Diving Lotus-Turtle surface (12x10)
-    sprite(r"""
-        ...000000...
-        ..05766750..
-        .067ccdc760.
-        057cdefec750
-        066cdefec660
-        057cdefec750
-        .067ccdc760.
-        ..05666650..
-        ...000000...
-        ..4.3443.4..
-    """, S_TURTLE_UP);
-
-    // 15: Diving Lotus-Turtle half-submerged (12x10)
-    sprite(r"""
-        ............
-        ...400004...
-        ..40566504..
-        .4067cc7604.
-        .406cddc604.
-        ..40566504..
-        ...400004...
-        ..b.4444.b..
-        ............
-        ............
-    """, S_TURTLE_MID);
-
-    // 16: Diving warning bubbles (12x10)
-    sprite(r"""
-        ............
-        ....4..4....
-        ..4..bb..4..
-        ...b3..3b...
-        ..4.3443.4..
-        ...b3..3b...
-        ..4..bb..4..
-        ....4..4....
-        ............
-        ............
-    """, S_TURTLE_WARN);
-
     // 17: Koi fish beneath water (12x7)
     sprite(r"""
         .4..0c00....
@@ -123,19 +39,19 @@ fn load_sprites_world() {
         000000000000
     """, S_SHRINE_LIT);
 
-    // 20: Unlit Shrine Lantern (12x12)
+    // 20: Unlit Shrine Lantern (12x12): grey paper, dark inside
     sprite(r"""
         .0000000000.
         089898989890
         000888888000
-        ..02344320..
-        .0234554320.
-        .0234554320.
-        .022344320..
-        ..08822880..
+        ..0b0bb0b0..
+        .0b00bb00b0.
+        .0b01bb10b0.
+        .0b01bb10b0.
+        ..0b0bb0b0..
+        ..08888880..
         ..08999980..
         .09aaabaa90.
-        0a99bbbb99a0
         000000000000
     """, S_SHRINE_OFF);
 
@@ -260,6 +176,12 @@ fn sfx_splash() {
     tone(2200, 320, 260);
     voice(2, 7);
     tone(320, 140, 160);
+}
+
+fn sfx_dive_warning() {
+    // the turtles under him are about to go: five knocks, a second and a quarter
+    voice(1, 8);
+    tone(520, 390, 60);
 }
 
 fn sfx_dragonfly() {

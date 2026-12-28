@@ -10,7 +10,6 @@ const S_K_L_SIDE: i64 = 3;    // 32x14, large, side on: the second and fourth fr
 const S_K_M: i64 = 4;         // 20x11, middle, straight
 const S_K_M_TURN: i64 = 5;    // 20x11, middle, steering left
 const S_K_S: i64 = 6;         // 14x8, small
-const S_K_T: i64 = 39;         // 7x6, tiny: 7 is the driver, b the kart, c its trim (pal all three)
 
 fn art_karts() {
     sprite(r"""
@@ -117,12 +116,4 @@ fn art_karts() {
         03000000000030
         000........000
     """, S_K_S);
-    sprite(r"""
-        ..777..
-        ..777..
-        .0bbb0.
-        00bbb00
-        01ccc10
-        .00.00.
-    """, S_K_T);
 }

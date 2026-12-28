@@ -36,16 +36,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev
       - name: Resolve version
         id: ver
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Build compilers and native handheld runtime (Linux x86_64)
         run: |
           cmake -G Ninja \
@@ -111,17 +108,14 @@ jobs:
           Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
           EOF
           fi
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ zip unzip \
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ zip unzip \
             g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
       - name: Resolve version
         id: ver
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Cross-compile compilers & native handheld runtime (ARM64) + QEMU validation
         run: |
           bash console/linux/test_qemu_aarch64.sh --build-dir build_rel_arm64
@@ -155,7 +149,11 @@ jobs:
             QEMU_ARGS[1]=max; expect 109 ./build_rel_arm64/ember_cli run hello.ember
           fi
       - name: Package ARM64 Linux release and R36S/RG36 PortMaster zip
+        env:
+          INPUT_MARKET_URL: ${{ inputs.market_url }}
         run: |
+          market_url="${INPUT_MARKET_URL:-https://ember.segfault.site/api/v1}"
+          [[ "$market_url" =~ ^https://[A-Za-z0-9._/-]{1,200}$ ]] || { echo "the market URL is not a plain https URL" >&2; exit 1; }
           mkdir -p dist
           bash tools/package_release.sh \
             --build-dir build_rel_arm64 \
@@ -164,7 +162,7 @@ jobs:
             --out-dir dist
           bash tools/package_portmaster.sh \
             --bin build_rel_arm64/ember_pocket_native \
-            --market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}" \
+            --market-url "$market_url" \
             --out "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip"
           unzip -t "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip" >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -191,12 +189,9 @@ jobs:
       - name: Resolve version
         id: ver
         shell: msys2 {0}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Build compilers and runtime (Windows x86_64)
         shell: msys2 {0}
         run: |
@@ -236,12 +231,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Resolve version
         id: ver
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Build compilers and runtime (macOS ARM64)
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_rel_macos_arm64
@@ -275,19 +267,24 @@ jobs:
     steps:
       - name: Install build deps
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user python3 zip unzip
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user python3 zip unzip
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Let git read the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Make the pinned glibc 2.28 sysroot
         run: bash tools/make_oldglibc_sysroot.sh "$RUNNER_TEMP/sysroot"
       - name: Build the handheld program from this tag
         run: |
           bash tools/build_handheld_runtime.sh --sysroot "$RUNNER_TEMP/sysroot" --out dist-handheld --build-dir build_handheld_runtime \
-            --jobs "$(nproc)" --version "${GITHUB_REF_NAME}"
+            --jobs "$(nproc)" --version "${{ steps.ver.outputs.version }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-handheld-runtime
@@ -312,7 +309,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd release-files
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -133,6 +133,24 @@ int main() {
         ::rmdir((s.dir + "/fresh").c_str());
     }
 
+    // ---- a game with a very long name is guarded like any other: its crash is recorded and counted ----
+    {
+        Saves s;
+        const std::string KL = jit_key(std::string(300, 'n'), "source one");
+        check(KL.size() < 256 && KL != jit_key("n", "source one") && KL != jit_key(std::string(300, 'n'), "source two"), "a long name gives a key that fits and is still the game's own");
+        const int st = in_child([&] {
+            JitGuard g;
+            g.init(s.dir);
+            install_crash_handler();
+            g.arm(KL);
+            std::raise(SIGSEGV);
+        });
+        check(WIFSIGNALED(st) && s.has("jit.crashed") && s.read("jit.crashed") == KL, "long name: the crash is recorded under the key");
+        JitGuard g;
+        g.init(s.dir);
+        check(g.strikes(KL) == 1, "long name: the next start counts one strike");
+    }
+
     // ---- a real SIGSEGV in a child: the record is written, the process still dies of the signal ----
     {
         Saves s;
