@@ -1717,7 +1717,14 @@
   // ---- a page older than the game it fetched (one_version.js) ----------------------------------------------------------------
   // A shipped game that does not compile, unchanged by the visitor, may use a word that this (older) program does not know: the site is asked once
   // for its own page, and when that is another build the page is reloaded, to the same game, once everything unsaved is safe.
-  let oneVersion = null;
+  let oneVersion = null, wantedCart = '';
+  function reloadToGame() {                         // the same page, to the game that did not load; the rest of the address (query, hash) stays
+    try {
+      const u = new URL(location.href);
+      if (wantedCart && u.searchParams.get('cart') !== wantedCart) { u.searchParams.set('cart', wantedCart); location.replace(u.href); return; }
+    } catch (e) { /* reload as it is */ }
+    location.reload();
+  }
   function newerBuildBanner(a) {
     let b = document.getElementById('newerBuild');
     if (!b) {
@@ -1743,10 +1750,11 @@
     if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: !isOriginalNow() })) return;
     const meta = document.querySelector('meta[name="ember-build"]');
     if (!meta) return;
+    wantedCart = c.id;
     if (!oneVersion) oneVersion = OV.create({
       build: meta.content, fetch: window.fetch.bind(window), pageUrl: location.origin + location.pathname,
       get controlled() { return !!(navigator.serviceWorker && navigator.serviceWorker.controller); },
-      storage: function () { return window.sessionStorage; }, reload: function () { location.reload(); }, prepare: leaveSafe,
+      storage: function () { return window.sessionStorage; }, reload: reloadToGame, prepare: leaveSafe,
       announce: newerBuildBanner, nonce: function () { return Date.now() + '-' + Math.floor(Math.random() * 1e9); },
       AbortController: window.AbortController, setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window)
     });

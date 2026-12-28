@@ -135,6 +135,7 @@ const run = async (w) => w.guard.check();
   { const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8'), idx = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
     check(/<script src="one_version\.js"><\/script>/.test(idx) && idx.indexOf('one_version.js') < idx.indexOf('app.js'), 'index.html loads one_version.js before app.js');
     check(/if \(mode === 'boot'\) newerBuildCheck\(\);/.test(app) && /function leaveSafe\(\)[\s\S]*?persistDraft\(\); persistView\(\);[\s\S]*?blobLeave\(\);[\s\S]*?if \(EMBED\) return true;/.test(app), 'app.js asks after a boot compile error and saves (draft, view, saves, regions) in leaveSafe');
+    check(/reload: reloadToGame/.test(app) && /searchParams\.set\('cart', wantedCart\)/.test(app) && /location\.replace\(u\.href\)/.test(app) && /location\.reload\(\)/.test(app), 'the reload goes to the game that did not load (query and hash kept), or reloads as it is');
     check(!/\b(alert|confirm|prompt)\s*\(/.test(SRC), 'one_version.js uses no alert, confirm or prompt');
     check(!/[^\x00-\x7f]/.test(SRC), 'one_version.js is plain ASCII');
   }
