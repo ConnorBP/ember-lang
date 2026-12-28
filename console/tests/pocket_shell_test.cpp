@@ -245,6 +245,7 @@ static void check_pointers() {
   check_int("d-pad right arm bits", target_bits(L, Target::Dpad, 400, 1436), 2);
   check_int("d-pad up arm bits", target_bits(L, Target::Dpad, 262, 1290), 4);
   check_int("d-pad down arm bits", target_bits(L, Target::Dpad, 262, 1585), 8);
+  check_int("d-pad up arm, a little to the right: up only", target_bits(L, Target::Dpad, 310, 1320), 4);
   check_int("d-pad up-left bits", target_bits(L, Target::Dpad, 110, 1285), 5);
 
   {  // a mouse press on A latches 16
