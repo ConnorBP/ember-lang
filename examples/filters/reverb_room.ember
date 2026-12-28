@@ -46,8 +46,15 @@ global rv_tail: f64 = 48000.0;
 
 @realtime
 fn rv_clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if (v < lo) { return lo; }
+    if (!(v >= lo)) { return lo; }   // also NaN: both comparisons of a NaN are false, so it must not pass through
     if (v > hi) { return hi; }
+    return v;
+}
+
+// A value that is not a finite number (NaN, an infinity, or beyond 1e18) is 0, so it cannot poison the smoothers.
+@realtime
+fn rv_finite(v: f64) -> f64 {
+    if (!(abs_f64(v) < 1.0e18)) { return 0.0; }
     return v;
 }
 
@@ -109,7 +116,7 @@ fn rv_run(ctx: i64, frames: i64, wide: i64) -> void {
     let np: i64 = 9;
     let mut k: i64 = 0;
     while (k < np) {
-        rv_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        rv_tgt[k] = rv_finite(audio_get_parameter(ctx, k) as f64);
         k = k + 1;
     }
     if (rv_init == 0.0) {
@@ -148,7 +155,7 @@ fn rv_run(ctx: i64, frames: i64, wide: i64) -> void {
         while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
             let pid: i64 = audio_get_param_change_id(ctx, ci);
             if (pid >= 0 && pid < np) {
-                rv_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                rv_tgt[pid] = rv_finite(audio_get_param_change_value(ctx, ci) as f64);
                 need_ctrl = 1;
             }
             ci = ci + 1;
@@ -397,10 +404,24 @@ fn save_state() -> i64 {
 fn load_state(ptr: i64, len: i64) -> void {
     if (ptr == 0 || len != 176) { return; }
     if (load_f64(ptr, 0) != 1381384274.0 || load_f64(ptr, 1) != 1.0) { return; }
-    rv_init = load_f64(ptr, 2);
-    rv_tail = load_f64(ptr, 3);
+    // a state blob is data from outside: every number is checked and brought into its range; a blob that does not make sense is not loaded
     let mut i: i64 = 0;
+    while (i < 21) {
+        if (!(abs_f64(load_f64(ptr, i)) < 1.0e18)) { return; }
+        i = i + 1;
+    }
+    rv_init = rv_clamp(load_f64(ptr, 2), 0.0, 1.0);
+    if (rv_init > 0.0) { rv_init = 1.0; }
+    rv_tail = rv_clamp(load_f64(ptr, 3), 0.0, 1.0e7);
+    i = 0;
     while (i < 9) { rv_sm[i] = load_f64(ptr, 4 + i); i = i + 1; }
+    rv_sm[0] = rv_clamp(rv_sm[0], 0.0, 1.0);
+    rv_sm[1] = rv_clamp(rv_sm[1], 0.0, 1.0);
+    rv_sm[2] = rv_clamp(rv_sm[2], 0.0, 1.0);
+    rv_sm[3] = rv_clamp(rv_sm[3], 0.0, 60.0);
+    rv_sm[4] = rv_clamp(rv_sm[4], 20.0, 500.0);
+    rv_sm[6] = rv_clamp(rv_sm[6], 0.0, 1.0);
+    rv_sm[7] = rv_clamp(rv_sm[7], -24.0, 12.0);
     i = 0;
     while (i < 8) { rv_st[i] = load_f64(ptr, 13 + i); i = i + 1; }
     rv_reset_all();

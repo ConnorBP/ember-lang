@@ -207,7 +207,7 @@ void EmberLaneFilters::reverb_process(const float* in, float* out, int n, int si
         std::memset(out, 0, size_t(n) * sizeof(float));
         return;
     }
-    if (n > Impl::PocketBlock) n = Impl::PocketBlock;
+    if (n > Impl::PocketBlock) { std::memset(out + Impl::PocketBlock, 0, size_t(n - Impl::PocketBlock) * sizeof(float)); n = Impl::PocketBlock; }
     float* p = I.reverb_params;
     p[0] = float(std::clamp(size, 0, 15)) / 15.0f;   // Size
     p[1] = float(std::clamp(damp, 0, 15)) / 15.0f;   // Damp
@@ -282,6 +282,19 @@ void EmberLaneFilters::glue_process(float* buf, int n, int preset, int mix, int 
         I.glue.dead.store(true, std::memory_order_relaxed);
         dead_.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+// A new game must not hear the last one: the lanes' filter states and settings, the reverb's delay lines and the glue's envelopes (and its
+// KickTrig counter) go back to what a new instance has. Called by the scheduler with its lock held, so no block runs at the same time;
+// a memcpy of each script's initial globals, no allocation. A script that was marked dead stays dead (its code does not run).
+void EmberLaneFilters::reset() {
+    Impl& I = *impl_;
+    for (int l = 0; l < kLanes; ++l) {
+        for (int s = 0; s < kScripts; ++s) if (I.inst[l][s].run) I.inst[l][s].run->reset();
+        I.lane[l] = Impl::Lane();
+    }
+    if (I.reverb.run) { I.reverb.run->reset(); std::memcpy(I.reverb_params, I.reverb.defaults, sizeof I.reverb_params); }
+    if (I.glue.run) { I.glue.run->reset(); std::memcpy(I.glue_params, I.glue.defaults, sizeof I.glue_params); }
 }
 
 const float* EmberLaneFilters::params_for_test(int lane) const { return impl_->lane[lane].params; }

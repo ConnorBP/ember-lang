@@ -70,6 +70,9 @@ struct LaneHook {
     // Filter n samples in place (mono). A lane whose script trapped leaves the samples as they are.
     virtual void process(int lane, float* buf, int n) = 0;
     // Shared music-bus effects (plan_MUSIC_MIX S4/S5). Optional: default no-op so lane-only test hooks keep working.
+    // A new game (clear_voices) or a lifted safety cut: forget every filter state, the reverb tail and the glue's envelopes, as a
+    // fresh instance would have them. Called with the scheduler's lock held, never concurrently with process(). Optional.
+    virtual void reset() {}
     virtual bool reverb_available() const { return false; }
     virtual bool glue_available() const { return false; }
     virtual bool pad_detune() const { return false; }
@@ -195,6 +198,7 @@ public:
     const Voice& voice_for_test(int i) const { return voices_[i]; }
     const Voice& pad_voice_for_test(int i) const { return pad_voices_[i]; }
     bool reverb_ringing_for_test() const { return rev_ringing_; }
+    bool glue_ringing_for_test() const { return glue_ringing_; }
     // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
     // parity tools (slide_compare), which align every record at its own start. Written under the lock in queue(), read by a test.
     int64_t last_target_for_test() const { return last_target_; }
@@ -214,6 +218,9 @@ public:
         rev_ringing_ = false; rev_idle_ = 0;
         glue_ringing_ = false; glue_idle_ = 0;
         last_kick_trig_ = 0;
+        if (hook_) hook_->reset();      // the reverb tail, the lane filters and the glue's envelopes of the last game
+        comp_.init(float(sr_));         // the master compressor's pre-delay and gain memory
+        load_ewma_ = 0.0;
         anchored_ = false;
         anchor_first_ = false;
         unstable_ = false;
@@ -238,7 +245,10 @@ public:
             }
             return;
         }
-        if (muted.load(std::memory_order_relaxed)) return;
+        if (muted.load(std::memory_order_relaxed)) {
+            if (mix) { std::lock_guard<std::mutex> lk(mtx_); apply_mix_locked(mix); }   // the mix follows the tune while muted
+            return;
+        }
         if (filters && hook_) hook_->prepare(filters);
         std::lock_guard<std::mutex> lk(mtx_);
         if (mix) apply_mix_locked(mix);
@@ -337,10 +347,14 @@ public:
         std::memset(out, 0, size_t(nsamples) * sizeof(float));
         std::lock_guard<std::mutex> lk(mtx_);
         if (muted.load(std::memory_order_relaxed)) {
+            // muted: every note that sounds or waits is gone, not frozen until the unmute (once; the clock still runs)
+            if (!mute_dropped_) drop_sound_locked();
+            mute_dropped_ = true;
             pend_n_ = 0;
             pos_ += nsamples;
             return;
         }
+        mute_dropped_ = false;
         call_ns_ = 0;
         const int64_t r0 = hook_ ? now_ns() : 0;
         int i = 0;
@@ -381,12 +395,30 @@ public:
             if (cut_ && !retried_ && fade_left_ == 0 && double(pos_ - cut_pos_) >= kRearmSeconds * double(sr_)) {
                 bool lane_voice = false;
                 for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active && voices_[v].lane > 0) { lane_voice = true; break; }
-                if (!lane_voice) { cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0; }
+                // M7: while the reverb, the glue or the ducking is on, a music or pad voice that sounds also holds the cut: the shared
+                // effects would join in the middle of its note
+                if (!lane_voice && (rev_on_ || glue_on_ || duck_on_)) {
+                    for (int v = 0; v < kMaxVoices && !lane_voice; ++v) if (voices_[v].active && voices_[v].is_music) lane_voice = true;
+                    for (int v = 0; v < kMaxPadVoices && !lane_voice; ++v) if (pad_voices_[v].active) lane_voice = true;
+                }
+                if (!lane_voice) { if (hook_) hook_->reset(); glue_prime_ = hook_ != nullptr; cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0; }
             }
         }
     }
 
 private:
+    // Every voice, pending start and tail of effects gone (the lock is held): what a mute does, so that the unmute starts clean.
+    void drop_sound_locked() {
+        for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
+        for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
+        tie_ = -1;
+        for (int l = 0; l < 3; ++l) { ringing_[l] = false; idle_[l] = 0; }
+        rev_ringing_ = false; rev_idle_ = 0;
+        glue_ringing_ = false; glue_idle_ = 0;
+        if (hook_) hook_->reset();
+        comp_.init(float(sr_));
+    }
+
     struct Pending {
         int64_t target = 0;
         int wave = 0;
@@ -564,13 +596,15 @@ private:
         } else {
             slot = pick_slot();
             const int jl = join_lane(p, true);
+            // a lead that has no filter now plays the tune's fallback sound, as start_voice does (tonal waves only here)
+            const bool fb = jl == 0 && p.dry_wave >= 0 && p.dry_wave != 4;
             Voice& dst = voices_[slot];
             dst = Voice();
             dst.lane = jl;
             dst.active = true;
             dst.is_music = p.music;
-            dst.wave = p.wave;
-            dst.env.init_ext(p.peak, 0.0, p.ms, p.hold, 3.0, sr_);
+            dst.wave = fb ? p.dry_wave : p.wave;
+            dst.env.init_ext(fb ? p.dry_peak : p.peak, 0.0, p.ms, p.hold, 3.0, sr_);
             dst.d = dst.env.d;
             dst.f = p.f0;
         }
@@ -781,19 +815,20 @@ private:
             }
         }
         // Merge filtered lane outputs (or crossfade during safety cut) into music_bus_.
-        int fl = fade0;
+        // The weight of the filtered signal at sample i of this chunk: 1 with no cut, 256 steps down to 0 over the fade, 0 after it.
+        auto wt = [&](int i) { return cut_ ? (i < fade0 ? double(fade0 - i) * w_step : 0.0) : 1.0; };
         for (int i = 0; i < n; ++i) {
             float mb = music_bus_[i];
-            const double w = cut_ ? double(fl) * w_step : 1.0;
+            const double w = wt(i);
             for (int l = 0; l < 3; ++l) {
                 if (!ringing_[l] && !lane_voice[l]) continue;
                 if (!cut_) mb += wet_[l][i];
-                else if (fl > 0) mb += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
+                else if (w > 0.0) mb += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
+                else mb += bus_[l][i];   // H3: after the fade of this chunk the lane plays dry, it does not drop out
             }
-            if (cut_ && fl > 0) --fl;
             music_bus_[i] = mb;
         }
-        fade_left_ = fl;
+        if (cut_) fade_left_ = std::max(0, fade0 - n);
         // Shared reverb tank (runs only when sending or tail ringing, and not safety-cut).
         if (any_rev_send) { rev_ringing_ = true; rev_idle_ = 0; }
         if (rev_ringing_ && hook_ && hook_->reverb_available() && to_bus) {
@@ -807,33 +842,47 @@ private:
             if (!any_rev_send && pk < 1e-5f) {
                 rev_idle_ += n;
                 if (rev_idle_ >= sr_ / 10) rev_ringing_ = false;
-            } else if (any_rev_send) {
-                rev_idle_ = 0;
+            } else {
+                rev_idle_ = 0;   // a send, or a tail that is still above the floor: the idle time starts again
             }
             if (!cut_) {
                 for (int i = 0; i < n; ++i) music_bus_[i] += rev_out_[i] * rev_ret;
+            } else {   // H4: the tail goes out with the same crossfade as the lanes, not with a step
+                for (int i = 0; i < n; ++i) { const double w = wt(i); if (w > 0.0) music_bus_[i] += float(double(rev_out_[i] * rev_ret) * w); }
             }
         } else if (!to_bus) {
             rev_ringing_ = false;
+            glue_ringing_ = false; glue_idle_ = 0;   // H4: the glue is not running either, so no stale tail stays marked
         }
         // Shared music-bus glue compressor + kick ducking (never touches sfx_!).
         const bool want_glue = (glue_on_ || duck_on_) && hook_ && hook_->glue_available() && to_bus;
         if (any_music && want_glue) { glue_ringing_ = true; glue_idle_ = 0; }
         if (want_glue && glue_ringing_) {
+            if (cut_) std::memcpy(glue_dry_, music_bus_, size_t(n) * sizeof(float));
             const int64_t t0 = now_ns();
-            hook_->glue_process(music_bus_, n, mix_[8], mix_[9], mix_[11], mix_[12], last_kick_trig_);
+            // the first block after a reset in the middle of a tune only learns the kick counter (no duck depth), so the reset is not a phantom kick
+            hook_->glue_process(music_bus_, n, mix_[8], mix_[9], glue_prime_ ? 0 : mix_[11], mix_[12], last_kick_trig_);
+            glue_prime_ = false;
             const int64_t dt = now_ns() - t0;
             call_ns_ += dt;
             filter_ns_ += dt;
+            if (cut_) {   // H4: the glued sum gives way to the dry one over the fade (the dry one is what plays from the next chunk)
+                for (int i = 0; i < n; ++i) { const double w = wt(i); music_bus_[i] = float(double(music_bus_[i]) * w + double(glue_dry_[i]) * (1.0 - w)); }
+            }
             if (!any_music) {
+                // H7: the glue is multiplicative, so silence in is silence out at once, but its ducking and compressor envelopes are
+                // still moving (the duck release up to 500 ms, the compressor release up to 160 ms): the script keeps running until
+                // they have settled (5 time constants), so a later note meets them where their release brought them, not frozen.
                 float pk = 0.0f;
                 for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(music_bus_[i]));
                 if (pk < 1e-5f) {
                     glue_idle_ += n;
-                    if (glue_idle_ >= sr_ / 10) glue_ringing_ = false;
+                    if (glue_idle_ >= glue_settle_samples()) glue_ringing_ = false;
                 } else {
                     glue_idle_ = 0;
                 }
+            } else {
+                glue_idle_ = 0;
             }
         }
         const float master = kMaster * user_gain.load(std::memory_order_relaxed);
@@ -849,7 +898,7 @@ private:
         bool any = false, lane_voice = false, pad_any = false;
         for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active) { any = true; if (voices_[v].lane > 0) lane_voice = true; }
         for (int v = 0; v < kMaxPadVoices; ++v) if (pad_voices_[v].active) { any = true; pad_any = true; }
-        const bool mix_on = hook_ && (rev_on_ || rev_ringing_ || ((glue_on_ || duck_on_) && (any || glue_ringing_)));
+        const bool mix_on = hook_ && ((rev_on_ && any) || rev_ringing_ || ((glue_on_ || duck_on_) && (any || glue_ringing_)));
         const bool lanes_on = pad_any || mix_on || (hook_ && (lane_voice || ringing_[0] || ringing_[1] || ringing_[2] || fade_left_ > 0));
         if (lanes_on) {
             for (int c = from; c < to; c += kChunk) mix_lanes(out, c, std::min(kChunk, to - c));
@@ -897,9 +946,15 @@ private:
     bool rev_on_ = false, glue_on_ = false, duck_on_ = false;
     bool rev_ringing_ = false, glue_ringing_ = false;
     int rev_idle_ = 0, glue_idle_ = 0;
+    // the samples of silence after which the glue's envelopes have settled: 5 time constants of the slowest one in use
+    int glue_settle_samples() const {
+        const int rel_ms = std::max(std::clamp(int(mix_[12]), 20, 500), 160);
+        return int(int64_t(sr_) * rel_ms * 5 / 1000);
+    }
     uint32_t last_kick_trig_ = 0;
+    bool mute_dropped_ = false, glue_prime_ = false;
     float dry_[kChunk], bus_[3][kChunk], wet_[3][kChunk];
-    float music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk], vx_[kChunk], sum_[kChunk];
+    float glue_dry_[kChunk], music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk], vx_[kChunk], sum_[kChunk];
     bool block_voices_ = true;   // false: every voice frame by frame (the old way; the test compares the two)
     static int64_t steady_ns() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();

@@ -31,6 +31,7 @@ public:
     int quality() const { return quality_; }
     int dead_count() const { return dead_.load(std::memory_order_relaxed); }
     void prepare(const int32_t* rows) override;
+    void reset() override;   // every lane, the reverb and the glue back to a fresh instance (a new game; the lock of the scheduler is held)
     bool available(int lane, int type) const override;
     void start(int lane, const int32_t* settings, double note_hz, bool retrigger) override;
     void process(int lane, float* buf, int n) override;
