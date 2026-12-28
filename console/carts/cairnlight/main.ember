@@ -247,7 +247,7 @@ fn world_tick(control: bool) {
         }
         let busy: bool = g_world == 3 && ll_busy();     // both hands are full (the ember pot): no blow, no digging, no placing
         if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }      // (but USE: the bowl, a crate, a door, or the pot is set down)
-        let striking: bool = !busy && swing_tick(mine_held);
+        let striking: bool = !busy && (swing_tick(mine_held) || (g_world == 3 && ct_strike(mine_held)));      // (a creature under the crosshair first, then a cart)
         if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
         if (!busy) { place_tick(place_held && !striking, place_press); }
         if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
