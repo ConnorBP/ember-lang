@@ -248,13 +248,13 @@ fn art_sc_pier() {
     """, 60);
     // reeds, far
     sprite(r"""
-        .0..0.....
-        0b00b00...
-        0b00b0b0e0
-        .0d.0d00ee
-        .0d0dd0d0.
-        ..0ddd0dd0
-        ..0000.00.
+        .00.00....
+        0bb0bb0...
+        0bb0bbbb0.
+        .dd0dd0ee0
+        .0d0dd0ee0
+        0ddddddddd
+        0000000000
     """, 61);
     // rolling barrel, near
     sprite(r"""

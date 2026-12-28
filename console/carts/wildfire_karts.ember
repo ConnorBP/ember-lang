@@ -1444,13 +1444,13 @@ fn art_sc_pier() {
     """, 60);
     // reeds, far
     sprite(r"""
-        .0..0.....
-        0b00b00...
-        0b00b0b0e0
-        .0d.0d00ee
-        .0d0dd0d0.
-        ..0ddd0dd0
-        ..0000.00.
+        .00.00....
+        0bb0bb0...
+        0bb0bbbb0.
+        .dd0dd0ee0
+        .0d0dd0ee0
+        0ddddddddd
+        0000000000
     """, 61);
     // rolling barrel, near
     sprite(r"""
@@ -1605,16 +1605,15 @@ fn art_sc_frost() {
     """, 60);
     // frost bell, far
     sprite(r"""
-        00000000
-        07777770
-        00000000
-        .0.cb.0.
-        .00cb00.
-        .00cb00.
-        .0.00.0.
-        .0....0.
-        .0....0.
-        .0....0.
+        000000
+        777777
+        000000
+        0.cb.0
+        00cb00
+        0.00.0
+        0....0
+        0....0
+        0....0
     """, 61);
 }
 
@@ -1746,8 +1745,8 @@ fn art_sc_rim() {
     """, 61);
     // fire column, near
     sprite(r"""
-        .......a........
-        ......aba...a...
+        ......aa........
+        ......aba..aa...
         ......abb..aa...
         ...a..abba.ab...
         ...aa.abcbaaba..
@@ -1781,8 +1780,8 @@ fn art_sc_rim() {
     """, 62);
     // fire column, far
     sprite(r"""
-        ...a....
-        ..aba.a.
+        ..aa....
+        ..aba.aa
         .aabaaa.
         .abcbba.
         .abccba.
@@ -3016,11 +3015,13 @@ fn pic(id: i64, a: i64, c: i64, b: i64, d: i64, flip: i64) {
     spr_fit(id, x, y, at_x(b) - x, at_y(d) - y, flip);
 }
 fn block(a: i64, c: i64, b: i64, d: i64) {
-    let x: i64 = at_x(a);
-    let y: i64 = at_y(c);
-    let w: i64 = at_x(b) - x;
-    let h: i64 = at_y(d) - y;
-    rect(x, y, w < 1 ? 1 : w, h < 1 ? 1 : h);
+    let x1: i64 = at_x(b);
+    let y1: i64 = at_y(d);
+    let mut x0: i64 = at_x(a);
+    let mut y0: i64 = at_y(c);
+    if (x0 >= x1) { x0 = x1 - 1; }
+    if (y0 >= y1) { y0 = y1 - 1; }
+    rect(x0, y0, x1 - x0, y1 - y0);
 }
 
 // ---- karts
@@ -3071,8 +3072,8 @@ fn draw_kart(d: i64, x: i64, y: i64, row: i64, pose: i64, flip: i64, wheel: i64)
 const SC_DIM: i64[40] = [
     72, 60, 10, 18, 30,   64, 80, 8, 14, 24,
     29, 60, 6, 10, 14,    56, 40, 10, 16, 28,
-    58, 80, 8, 14, 22,    40, 62, 8, 12, 18,
-    64, 80, 8, 14, 24,    58, 63, 8, 14, 24
+    58, 80, 8, 14, 22,    40, 62, 6, 12, 18,
+    64, 80, 7, 14, 24,    58, 63, 8, 14, 24
 ];
 // the large master is four pictures, upper left, upper right, lower left, lower right
 const S_BIG: i64[8] = [49, 50, 51, 52, 53, 54, 55, 39];
@@ -3115,7 +3116,7 @@ fn plate_of(k: i64, right: i64) {
 }
 // the plate alone at its own size, 26 x 15, its corner at (x, y): the HUD's next corner and the page that explains the boards
 fn draw_plate(k: i64, x: i64, y: i64, right: i64) { g_bx = x; g_by = y; g_bw = 26; g_bh = 21; g_dw = 26; g_dh = 21; plate_of(k, right); }
-const CHEV_AT: i64[12] = [9, 0, 0, 5, 12, 0, 2, 8, 14, 5, 14, 0];
+const CHEV_AT: i64[12] = [9, 0, 0, 6, 13, 0, 3, 9, 15, 5, 14, 0];
 fn draw_sign(k: i64, right: i64, x: i64, y: i64, row: i64) {
     if (!stand(x, y, size(48, row), size(39, row), 26, 21)) { return; }
     color(0); block(4, 14, 6, 21); block(20, 14, 22, 21);
@@ -3128,7 +3129,7 @@ fn draw_lantern(x: i64, y: i64, row: i64, lane: i64) {
     color(1); block(2, 18, 12, 19);
     let up: i64 = (sin32(g_t / 3 + lane / 80) * g_bh) / 1100;       // it floats, each to its own time
     g_by += up;
-    pic(g_bw >= 11 ? S_BOX_L : S_BOX_S, 0, 0, 14, 16, 0);
+    pic(g_bw >= 13 ? S_BOX_L : S_BOX_S, 0, 0, 14, 16, 0);
 }
 fn draw_fire(st: i64, x: i64, y: i64, row: i64) {
     if (st == 2) {
@@ -3146,22 +3147,23 @@ fn draw_fire(st: i64, x: i64, y: i64, row: i64) {
     color((g_t & 4) == 0 ? 12 : 10); block(3, 24, 25, 27);
     for (let mut i: i64 = 0; i < 4; i += 1) { let r: i64 = (g_t * 2 + i * 9) % 22; block(6 + i * 5, 22 - r, 7 + i * 5, 24 - r); }
 }
+// the gantry over the start line: two red posts outside the kerbs and a chequered beam high over the road, 178 x 114 points beside the player
 fn draw_gantry(x: i64, y: i64, row: i64) {
-    let half: i64 = (1220 * row * 15) / 16000;
-    let x0: i64 = (x - half + 128) >> 8;
-    let x1: i64 = (x + half + 128) >> 8;
-    let h: i64 = size(98, row);
-    let t: i64 = size(12, row) + 1;
-    let pw: i64 = size(5, row) + 1;
-    if (row < 6 * 256) { return; }
-    color(0); rect(x0 - 1, y - h - t, pw + 2, h + t); rect(x1 - pw - 1, y - h - t, pw + 2, h + t);
-    color(10); rect(x0, y - h, pw, h); rect(x1 - pw, y - h, pw, h);
-    color(0); rect(x0 - 1, y - h - t - 1, x1 - x0 + 2, t + 2);
+    if (!stand(x, y, size(178, row), size(114, row), 178, 114)) { return; }
+    let post: i64 = 1 + size(6, row);
+    let beam: i64 = at_y(15) - g_by;
+    let x1: i64 = g_bx + g_bw;
+    color(0); rect(g_bx, g_by, post, g_bh); rect(x1 - post, g_by, post, g_bh);
+    if (post > 2) { color(10); rect(g_bx + 1, g_by, post - 2, g_bh); rect(x1 - post + 1, g_by, post - 2, g_bh); }
+    color(0); rect(g_bx, g_by, g_bw, beam);
+    let edge: i64 = beam >= 6 ? 1 : 0;
+    let high: i64 = (beam - edge * 2 + 1) / 2;
+    let low: i64 = beam - edge * 2 - high;
+    color(7);
     for (let mut i: i64 = 0; i < 16; i += 1) {
-        let a: i64 = x0 + ((x1 - x0) * i) / 16;
-        let b: i64 = x0 + ((x1 - x0) * (i + 1)) / 16;
-        color((i & 1) == 0 ? 7 : 0); rect(a, y - h - t, b - a, (t + 1) / 2);
-        color((i & 1) == 0 ? 0 : 7); rect(a, y - h - t + (t + 1) / 2, b - a, t / 2);
+        let a: i64 = g_bx + edge + ((g_bw - edge * 2) * i) / 16;
+        let b: i64 = g_bx + edge + ((g_bw - edge * 2) * (i + 1)) / 16;
+        if ((i & 1) == 0) { rect(a, g_by + edge, b - a, high); } else { rect(a, g_by + edge + high, b - a, low); }
     }
 }
 
@@ -3205,8 +3207,8 @@ fn draw_things(wheel: i64) {
         else if (k == V_BOARD) { draw_sign(a, b, x, y, row); }
         else if (k == V_FIRE) { draw_fire(a, x, y, row); }
         else if (k == V_GANTRY) { draw_gantry(x, y, row); }
-        else if (k == V_BRIAR) { if (stand(x, y, size(18, row), size(18, row), 1, 1)) { pic(g_bw >= 11 ? S_I_BRIAR : S_BRIAR_S, 0, 0, 1, 1, 0); } }
-        else if (k == V_BALL) { if (stand(x, y, size(18, row), size(19, row), 12, 13)) { color(1); block(1, 12, 11, 13); pic(g_bw >= 11 ? S_I_BALL : S_BALL_S, 0, 0, 12, 12, (g_t / 3) & 3); } }
+        else if (k == V_BRIAR) { if (stand(x, y, size(18, row), size(18, row), 1, 1)) { pic(g_bw >= 12 ? S_I_BRIAR : S_BRIAR_S, 0, 0, 1, 1, 0); } }
+        else if (k == V_BALL) { if (stand(x, y, size(18, row), size(19, row), 12, 13)) { color(1); block(1, 12, 11, 13); pic(g_bw >= 12 ? S_I_BALL : S_BALL_S, 0, 0, 12, 12, (g_t / 3) & 3); } }
         else if (stand(x, y, size(30, row), size(21, row), 20, 14)) { color(1); block(1, 13, 19, 14); pic(g_bw >= 17 ? S_DANGER : S_DANGER + 1, 0, 0, 20, 14, (g_t / 5) & 1); }
     }
 }
