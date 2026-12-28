@@ -33,7 +33,6 @@
     let musicBus = null, revSend = null, revNode = null, revReturn = null, glueNode = null;
     let mixReady = false, mixWasActive = false;
     let lastKickTrig = 0;
-    let mixTaught = false;              // the glue has had a mix row since it was made (or since the unmute)
     let fstate = 'idle';                // idle | loading | ready | off
     let fpromise = null;                // settles when the lane nodes are ready or the filters are off
     let outNode = null;                 // where the voice being made connects (master unless it is a filtered lane's)
@@ -75,7 +74,6 @@
       mixReady = false;
       mixWasActive = false;
       lastKickTrig = 0;
-      mixTaught = false;
       if (fstate !== 'off') fstate = 'idle';
       fpromise = null;
     }
@@ -203,7 +201,7 @@
       set('dec', filters[r + 4]); set('drive', filters[r + 5]); set('key', filters[r + 6]); set('note', f1);
       if (retrigger) { l.trig = l.trig >= 8388608 ? 1 : l.trig + 1; set('trig', l.trig); }
     }
-    function scheduleMix(mix, t) {
+    function scheduleMix(mix, t, kick) {
       if (!mixReady || !mix || mix.length < 14) return;
       const revOn = mix[0] >= 0 && mix[2] > 0 && (mix[3] | mix[4] | mix[5] | mix[6] | mix[7]) > 0;
       try {
@@ -216,11 +214,11 @@
         }
         glueNode.parameters.get('preset').setValueAtTime(mix[8], t);
         glueNode.parameters.get('mix').setValueAtTime(mix[9], t);
-        // The first row this glue gets (the modules became ready in the middle of a tune, or the sound was muted meanwhile) carries a
-        // counter that is no kick of this moment: the glue learns it with no duck depth, and the depth follows 3 ms later.
+        // A counter that changes in a window with no kick record is no kick of this moment: the first row of a glue that became
+        // ready in the middle of a tune, the first one after an unmute, the counter that comes back when a section with ducking follows
+        // one without (the console sends 0 while ducking is off). The glue learns it with no duck depth; the depth follows 3 ms later.
         const kt = mix[13] | 0;
-        const learn = !mixTaught && kt !== 0 && kt !== lastKickTrig && mix[11] > 0;
-        mixTaught = true;
+        const learn = !kick && kt !== 0 && kt !== lastKickTrig && mix[11] > 0;
         glueNode.parameters.get('duckAmt').setValueAtTime(learn ? 0 : mix[11], t);
         if (learn) glueNode.parameters.get('duckAmt').setValueAtTime(mix[11], t + 0.003);
         glueNode.parameters.get('duckRel').setValueAtTime(mix[12] >= 20 ? mix[12] : 140, t);
@@ -496,7 +494,11 @@
       const mixActive = !!(mix && mix.length >= 14 && ((mix[0] >= 0 && mix[2] > 0) || mix[8] > 0 || mix[11] > 0));
       if (mixActive) {
         if (fstate === 'idle') ensureFilters();
-        if (mixReady) scheduleMix(mix, t);
+        if (mixReady) {
+          let kick = false;                                                 // a kick record of this window (mix lane 5)
+          for (let i = 0; i + 4 < events.length && !kick; i += 5) kick = ((events[i] >> MIX_LANE_SHIFT) & 7) === 5;
+          scheduleMix(mix, t, kick);
+        }
         mixWasActive = true;
       } else if (mixWasActive && mixReady) {
         scheduleMix([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 140, 0, 0, 0], t);
@@ -536,7 +538,7 @@
       }
     }
 
-    function setMuted(b) { if (muted && !b) mixTaught = false; muted = !!b; applyGain(); }   // the tune's kick counter went on while muted
+    function setMuted(b) { muted = !!b; applyGain(); }
     function setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); applyGain(); }
     function suspend() { if (ctx) { try { const p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
     function resume() { if (ctx) { try { const p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }

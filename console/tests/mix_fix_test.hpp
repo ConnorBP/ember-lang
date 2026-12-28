@@ -118,7 +118,7 @@ inline int run_mix_fix_tests(int sr) {
         for (AudioScheduler* x : {&s, &ref}) { x->set_master_stage(false); x->even = false; }
         s.set_lane_hook(&h, 3, 0.6, 1); s.set_clock_for_test(now, &c);
         int32_t m[16]; mixrow(0, 1, 15, 1, m);        // glue on, ducking on, a kick already counted: env = 1, the glue halves the sum
-        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 1500, 15);
+        std::vector<int32_t> n; rec(n, 0, 5 << 5, 220, 1500, 15);   // (a kick lane record: the counter of its row is a kick)
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m); ref.queue(n.data(), 1, 0, 1, 0, nullptr, nullptr);
         std::vector<float> a, r;
         render(s, 512, a); render(ref, 512, r);
@@ -154,7 +154,7 @@ inline int run_mix_fix_tests(int sr) {
         Hook h; h.decay = 0.9996;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
         int32_t m[16]; mixrow(0, 1, 15, 1, m);
-        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 50, 15);
+        std::vector<int32_t> n; rec(n, 0, 5 << 5, 220, 50, 15);
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a;
         const int blocks = int(0.30 * sr / 512);
@@ -170,40 +170,47 @@ inline int run_mix_fix_tests(int sr) {
         Hook h; h.decay = 0.9999;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
         std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
+        std::vector<int32_t> kk; rec(kk, 0, 5 << 5, 220, 20, 1);   // a kick record
         int32_t m[16]; mixrow(0, 1, 15, 0, m);
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a;
-        mixrow(0, 1, 15, 1, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);   // the first tune's kick
+        mixrow(0, 1, 15, 1, m); s.queue(kk.data(), 1, 0, 2, 0, nullptr, m); render(s, 512, a);   // the first tune's kick
         h.env = 0.0;
         mixrow(0, 1, 15, 0, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);   // the tune stops: counter 0
-        mixrow(0, 1, 15, 1, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);   // the next tune's first kick
+        mixrow(0, 1, 15, 1, m); s.queue(kk.data(), 1, 0, 4, 0, nullptr, m); render(s, 512, a);   // the next tune's first kick
         check(h.env > 0.5, "H9: the next tune's first kick (counter 1 again) does not duck", h.env);
     }
-    // H9 (native), the other way: a counter that advanced while ducking was off is not a hit when ducking comes on
+    // H9 (native), the other way: a section without ducking (the console sends counter 0 then) and one with ducking again: the old
+    // counter comes back, and without a kick in that tick it is not a hit
     {
         Hook h; h.decay = 0.9999;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
         std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
-        int32_t m[16]; mixrow(0, 1, 0, 0, m);                      // glue on, ducking off
+        std::vector<int32_t> kk; rec(kk, 0, 5 << 5, 220, 20, 1);
+        int32_t m[16]; mixrow(0, 1, 15, 2, m);                     // glue on, ducking on, two kicks so far
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a;
         render(s, 512, a);
-        mixrow(0, 1, 0, 3, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);    // the counter advances, no ducking
-        mixrow(0, 1, 15, 3, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);   // ducking comes on, same counter
-        check(h.env == 0.0, "H9: a counter that advanced while ducking was off ducks when it comes on", h.env);
+        mixrow(0, 1, 15, 3, m); s.queue(kk.data(), 1, 0, 2, 0, nullptr, m); render(s, 512, a);   // the third kick
+        check(h.env > 0.5, "H9: the kick did not duck", h.env);
+        mixrow(0, 1, 0, 0, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);    // a section without ducking: the console sends counter 0
+        h.env = 0.0;
+        mixrow(0, 1, 15, 3, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);   // ducking comes back, the counter is 3 again, no kick in this tick
+        check(h.env == 0.0, "H9: the counter that comes back with the ducking is taken for a kick", h.env);
     }
     // The next tune in the same game: its counter starts at 0 again and its first note is no kick. Nothing ducks (the 0 is no hit).
     {
         Hook h; h.decay = 0.999;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
         std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
+        std::vector<int32_t> kk; rec(kk, 0, 5 << 5, 220, 20, 1);
         int32_t m[16]; mixrow(0, 0, 15, 5, m);
-        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        s.queue(kk.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a;
         for (int b = 0; b < int(1.0 * sr / 512); ++b) render(s, 512, a);                       // the first tune, its fifth kick long over
         mixrow(0, 0, 15, 0, m); s.queue(n.data(), 1, 0, 2, 0, nullptr, m); render(s, 512, a);   // the next tune's first note, counter 0
         check(h.env < 0.01, "tune change: the next tune's first note is ducked though no kick sounded", h.env);
-        mixrow(0, 0, 15, 1, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);
+        mixrow(0, 0, 15, 1, m); s.queue(kk.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);
         check(h.env > 0.5, "tune change: the next tune's first kick does not duck", h.env);
     }
     // A tune that ends at counter 1 with its mix going off (nothing runs the glue then), a pause, and a next tune whose first tick has
@@ -211,7 +218,7 @@ inline int run_mix_fix_tests(int sr) {
     {
         Hook h; h.decay = 0.99999;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
-        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 100, 15);
+        std::vector<int32_t> n; rec(n, 0, 5 << 5, 220, 100, 15);
         int32_t m[16]; mixrow(0, 0, 15, 1, m);
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a; render(s, 512, a);
@@ -219,7 +226,7 @@ inline int run_mix_fix_tests(int sr) {
         mixrow(0, 0, 0, 0, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m);                        // the tune stops: the mix goes off
         for (int b = 0; b < int(1.0 * sr / 512); ++b) render(s, 512, a);
         check(h.glue_resets == 1 && h.env == 0.0, "pause: the glue keeps the duck it was stopped in", h.env, h.glue_resets);
-        std::vector<int32_t> n2; rec(n2, 0, 2 << 5, 220, 2000, 15);
+        std::vector<int32_t> n2; rec(n2, 0, 5 << 5, 220, 2000, 15);
         h.env = 0.0;
         mixrow(0, 0, 15, 1, m); s.queue(n2.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);  // the next tune's first tick has a kick: counter 1, as the old tune's last
         check(h.env > 0.5, "pause: the next tune's first kick (counter 1 again) does not duck", h.env);
@@ -229,6 +236,7 @@ inline int run_mix_fix_tests(int sr) {
         Hook h; h.decay = 0.9999;
         AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
         std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 300, 15);
+        std::vector<int32_t> kk; rec(kk, 0, 5 << 5, 220, 20, 1);
         int32_t m[16]; mixrow(0, 0, 15, 7, m);
         s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
         std::vector<float> a; render(s, 512, a);
@@ -237,7 +245,7 @@ inline int run_mix_fix_tests(int sr) {
         s.muted.store(false);
         s.queue(n.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);                            // the first note after the unmute, no kick
         check(h.glue_calls > 0 && h.env == 0.0, "unmute: the first note is ducked though no kick sounded", h.env);
-        mixrow(0, 0, 15, 10, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);
+        mixrow(0, 0, 15, 10, m); s.queue(kk.data(), 1, 0, 4, 0, nullptr, m); render(s, 512, a);
         check(h.env > 0.5, "unmute: the next kick does not duck", h.env);
     }
     // M6: a lead that cannot join its lane plays the tune's fallback sound (here a triangle, wave 2)

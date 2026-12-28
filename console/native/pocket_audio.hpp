@@ -266,7 +266,12 @@ public:
         }
         if (filters && hook_) hook_->prepare(filters);
         std::lock_guard<std::mutex> lk(mtx_);
-        if (mix) apply_mix_locked(mix);
+        if (mix) {
+            // a kick of this tick: a music record of the kick lane (the console counts a kick in the tick in which it queues that record)
+            bool kick = false;
+            for (int i = std::max(0, music_from); i < count && !kick; ++i) kick = ((aq[i * 5] >> kMixLaneShift) & kMixLaneMask) == 5;
+            apply_mix_locked(mix, kick);
+        }
         int64_t t = 0;
         if (even) {
             const int64_t now = pos_;
@@ -473,7 +478,7 @@ private:
     };
 
     // Wait: if glue/duck were disabled mid-session, clear glue_ringing_ so no stale tail stays active.
-    void apply_mix_locked(const int32_t* mix) {
+    void apply_mix_locked(const int32_t* mix, bool kick = false) {
         std::memcpy(mix_, mix, sizeof mix_);
         const int any_send = (mix_[3] | mix_[4] | mix_[5] | mix_[6] | mix_[7]);
         rev_on_ = (mix_[0] >= 0 && mix_[2] > 0 && any_send > 0);
@@ -489,13 +494,14 @@ private:
         }
         // The kick counter follows the console's, 0 included (a new tune starts it at 0 again), whether ducking is on or not: the glue
         // script compares it with the one it saw last, so a counter that stayed at the old tune's last value would swallow the new tune's
-        // kick that reaches it. A change that is a kick (a counter above 0 while ducking is on) wakes the glue and reaches the script with
-        // its next block. Any other change (the 0 of a tune that stopped or started, a counter that moved while ducking was off) is not a
-        // kick: the script is taught it without a duck before its next block (glue_learn_), also when it is not running now.
+        // kick that reaches it. A change is a kick when ducking is on and this tick queued a kick record (`kick`): it wakes the glue and
+        // reaches the script with its next block. Any other change is no kick: the 0 of a tune that stopped or started, and the counter
+        // that comes back when a section with ducking follows one without (the console sends 0 while ducking is off). The script is
+        // taught such a counter without a duck before its next block (glue_learn_), also when it is not running now.
         const uint32_t kt = uint32_t(mix_[13]);
         if (kt != last_kick_trig_) {
             last_kick_trig_ = kt;
-            if (duck_on_ && kt > 0) { glue_ringing_ = true; glue_idle_ = 0; }
+            if (duck_on_ && kt > 0 && kick) { glue_ringing_ = true; glue_idle_ = 0; }
             else learn = true;
         }
         if (learn) { glue_learn_ = true; glue_learn_trig_ = last_kick_trig_; }

@@ -46,6 +46,7 @@ function page(opts) {
 const MIX = (over) => { const m = new Int32Array(16); m[0] = 8; m[1] = 6; m[2] = 7; m[3] = 5; m[4] = 0; m[5] = 4; m[6] = 10; m[7] = 2; m[8] = 2; m[9] = 12; m[11] = 10; m[12] = 140; m[13] = 0; Object.assign(m, over || {}); return m; };
 const OFF = new Int32Array(16);
 const NOTE = Int32Array.from([3 | (1 << 5), 220, 220, 200, 8]);                      // a lead note with a send
+const KICKNOTE = Int32Array.from([2 | (5 << 5), 140, 45, 80, 12, 3 | (1 << 5), 220, 220, 200, 8]);   // a kick (mix lane 5) and a lead note
 const LEAD = Int32Array.from([3 | 8 | (1 << 5), 220, 220, 200, 8]);                  // the same, held (HOLD: the lead's slur path)
 const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 200, 8]);
 
@@ -62,27 +63,44 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
     assert(JSON.stringify(kt) === JSON.stringify([1, 0, 1]), 'kickTrig values scheduled: ' + JSON.stringify(kt) + ', wanted 1, 0, 1');
     return JSON.stringify(kt);
   });
-  await section('the first mix row of a new glue, and the first after an unmute, teach the counter without a duck', async () => {
+  await section('a counter that changes with no kick record is taught without a duck; with a kick record it is a hit', async () => {
     const p = page();
     p.A.play(NOTE, 1, 0, undefined, MIX({ 13: 3 }));           // the tune runs, the modules are not ready yet
     await p.A.prepareFilters();
     const glue = p.nodes.find((n) => n.name === 'ember-glue');
-    p.A.play(NOTE, 2, 0, undefined, MIX({ 13: 4 }));           // the first row the glue gets: counter 4, no kick of this moment
     const at = (from) => glue.calls.slice(from).filter((c) => c[0] === 'duckAmt' || c[0] === 'kickTrig');
+    const taught = (c, kt) => c.length === 3 && c[0][0] === 'duckAmt' && c[0][1] === 0 && c[1][0] === 'duckAmt' && c[1][1] === 10 && c[1][2] > c[0][2] && c[1][2] < c[0][2] + 0.01 &&
+      c[2][0] === 'kickTrig' && c[2][1] === kt && c[2][2] === c[0][2];
+    const hit = (c, kt) => c.length === 2 && c[0][0] === 'duckAmt' && c[0][1] === 10 && c[1][0] === 'kickTrig' && c[1][1] === kt;
+    p.A.play(NOTE, 2, 0, undefined, MIX({ 13: 4 }));           // the first row the glue gets: counter 4, no kick in this window
     let c = at(0);
-    assert(c.length === 3 && c[0][0] === 'duckAmt' && c[0][1] === 0 && c[1][0] === 'duckAmt' && c[1][1] === 10 && c[1][2] > c[0][2] && c[1][2] < c[0][2] + 0.01 &&
-           c[2][0] === 'kickTrig' && c[2][1] === 4 && c[2][2] === c[0][2], 'first row: ' + JSON.stringify(c));
+    assert(taught(c, 4), 'first row, no kick: ' + JSON.stringify(c));
     let from = glue.calls.length;
-    p.A.play(NOTE, 3, 0, undefined, MIX({ 13: 5 }));           // a kick: the full depth at its own time
+    p.A.play(KICKNOTE, 3, 0, undefined, MIX({ 13: 5 }));       // a kick: the full depth at its own time
     c = at(from);
-    assert(c.length === 2 && c[0][1] === 10 && c[1][0] === 'kickTrig' && c[1][1] === 5, 'a kick: ' + JSON.stringify(c));
+    assert(hit(c, 5), 'a kick: ' + JSON.stringify(c));
     p.A.setMuted(true);
-    p.A.play(NOTE, 4, 0, undefined, MIX({ 13: 7 }));
+    p.A.play(KICKNOTE, 4, 0, undefined, MIX({ 13: 7 }));
     p.A.setMuted(false);
     from = glue.calls.length;
-    p.A.play(NOTE, 5, 0, undefined, MIX({ 13: 8 }));           // the counter went on while muted
+    p.A.play(NOTE, 5, 0, undefined, MIX({ 13: 8 }));           // the counter went on while muted; no kick now
     c = at(from);
-    assert(c.length === 3 && c[0][1] === 0 && c[1][1] === 10 && c[2][1] === 8, 'after the unmute: ' + JSON.stringify(c));
+    assert(taught(c, 8), 'after the unmute: ' + JSON.stringify(c));
+    // a section without ducking (the console sends counter 0), then one with ducking again and no kick in its first tick: no hit
+    from = glue.calls.length;
+    p.A.play(NOTE, 6, 0, undefined, MIX({ 11: 0, 13: 0 }));
+    p.A.play(NOTE, 7, 0, undefined, MIX({ 13: 8 }));
+    c = at(from).filter((x) => x[2] > 0).slice(-3);
+    assert(taught(c, 8), 'ducking comes back: ' + JSON.stringify(at(from)));
+    // a new glue whose very first row holds the tune's first kick: a hit (H5 on the page)
+    const q = page();
+    await q.A.prepareFilters();
+    q.A.play(KICKNOTE, 1, 0, undefined, MIX({ 13: 1 }));
+    await q.A.prepareFilters();
+    const g2 = q.nodes.find((n) => n.name === 'ember-glue');
+    q.A.play(KICKNOTE, 2, 0, undefined, MIX({ 13: 2 }));
+    c = g2.calls.filter((x) => x[0] === 'duckAmt' || x[0] === 'kickTrig');
+    assert(c.length >= 2 && c.every((x) => x[0] !== 'duckAmt' || x[1] === 10), 'the first kick of a new glue is taught, not a hit: ' + JSON.stringify(c));
     return '';
   });
   const sendId = async (mixOn) => {   // the node a plain lead note's send connects to (the reverb send)
