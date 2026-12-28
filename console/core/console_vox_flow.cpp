@@ -161,10 +161,12 @@ int ways(int k, uint32_t n) {
     return m;
 }
 struct WayMemo { uint32_t p = ~0u; int64_t wave = -1; int m = 0; };
-WayMemo g_memo[kFlowKinds][256];
+constexpr int kMemo = 1024;
+WayMemo g_memo[kFlowKinds][kMemo];
 int64_t g_epoch = 0;   // raised whenever a block or a full hollow may have changed
+bool g_ground = true;  // a block may have changed (not only what is full): which cells have a way out has to be found again
 int ways_memo(int k, uint32_t n) {
-    WayMemo& w = g_memo[k][(n * 2654435761u) >> 24];
+    WayMemo& w = g_memo[k][(n * 2654435761u) >> 22];
     if (w.p != n || w.wave != g_epoch) { w.p = n; w.wave = g_epoch; w.m = ways(k, n); }
     return w.m;
 }
@@ -272,6 +274,7 @@ void event(uint32_t p, int was) {
 }
 
 // ---- writes ----
+bool g_live[kFlowKinds];   // the liquid has run somewhere in this world
 struct Wr { uint32_t p; uint8_t id; };   // id 0: dry again
 std::vector<Wr> g_wr;
 std::vector<ManyCell> g_mc;
@@ -299,9 +302,10 @@ void apply() {
         else if (y + 1 == h) { int64_t sc = 0; S.top[col] = uint8_t(rescan_col(col, y, &sc)); }
         light_recover(col);
         col_dirty(w.p);
-        if (flows && w.id) g_has[slot16(x, z)] = 1;
+        if (flows && w.id) { g_has[slot16(x, z)] = 1; g_live[K[1].on && w.id == K[1].run] = true; }
         ++g_st.wrote;
     }
+    if (g_live[0] && g_live[1]) { g_ground = true; ++g_epoch; }   // (each liquid is a wall to the other)
     const int64_t t0 = now_ns();
     int64_t u = 0;
     light_change_many(g_mc, &u);
@@ -322,12 +326,14 @@ void set_val(uint32_t p, int v, bool full) {
 
 // ---- hollows ----
 struct Basin { std::vector<uint32_t> c; };
-Hash g_seen, g_open, g_done, g_held, g_got;   // g_open: cells known to have a way out, in this wave
+Hash g_seen, g_open[kFlowKinds], g_done, g_held, g_got;   // g_open: cells known to have a way out, until a block changes (blocks alone decide it)
+// the cells on the layer one began on hang together: what is true of one of them is true of all
+void layer_open(int k, const std::vector<uint32_t>& c, int y) { for (const uint32_t e : c) if (Y(e) == y) g_open[k].put(e); }
 // every cell the liquid in p could come to, sideways and down; false: more than `fill`, or land that is not here (*unk)
 bool basin(int k, uint32_t p, std::vector<uint32_t>& out, bool* unk) {
     out.clear();
     *unk = false;
-    if (g_open.has(p)) return false;
+    if (g_open[k].has(p)) return false;
     g_seen.clear();
     g_seen.put(p);
     out.push_back(p);
@@ -340,10 +346,10 @@ bool basin(int k, uint32_t p, std::vector<uint32_t>& out, bool* unk) {
             const int r = nrole(k, c, d, &e);
             if (r == kUnknown) { *unk = true; return false; }
             if (!isfree(r)) continue;
-            if (g_open.has(e)) { g_open.put(p); return false; }
+            if (g_open[k].has(e)) { layer_open(k, out, Y(p)); return false; }
             if (g_seen.put(e)) out.push_back(e);
         }
-        if (out.size() > most) { g_open.put(p); return false; }
+        if (out.size() > most) { layer_open(k, out, Y(p)); return false; }
     }
     return true;
 }
@@ -431,7 +437,7 @@ void looks(int k, size_t n) {
     bool solid = false;
     for (const Wr& w : g_wr) solid = solid || (w.id && !flow_run_id(w.id));
     apply();
-    if (solid) ++g_epoch;
+    if (solid) { ++g_epoch; g_ground = true; }
     for (const uint32_t c : ch) { around(k, c); if (solid && K[o].on) around(o, c); }
     if (solid) for (int j = 0; j < kFlowKinds; ++j) if (K[j].on) { std::vector<uint32_t> g = ch; uint32_t u; for (const uint32_t c : ch) if (step(c, 5, &u)) g.push_back(u); ring(j, g, kLook + 1); upstream(j, ch); }
 }
@@ -440,7 +446,7 @@ bool hollows(int k) {
     Kind& L = K[k];
     static std::vector<uint32_t> B, R;
     if (L.wat == 0) { std::sort(L.wetlist.begin(), L.wetlist.end()); L.wetlist.erase(std::unique(L.wetlist.begin(), L.wetlist.end()), L.wetlist.end()); }
-    g_open.clear();
+    if (g_ground || g_open[0].n > Hash::kSize / 2 - 2048 || g_open[1].n > Hash::kSize / 2 - 2048) { g_open[0].clear(); g_open[1].clear(); g_ground = false; }
     g_done.clear(); g_held.clear();
     std::vector<std::vector<uint32_t>> dry;
     std::unordered_map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>> up;
@@ -558,6 +564,7 @@ bool pond_step(int k) {   // false: this place says nothing any more, the next o
     for (const uint32_t c : hi) g_wr.push_back(Wr{c, uint8_t(L.run)});
     apply();
     ++g_epoch;
+    g_ground = true;   // (a source was a floor and a wall)
     for (const uint32_t c : hi) { set_val(c, 0, true); around(k, c); }
     // (one place a pond is enough on the list)
     for (size_t i = L.leaks.size(); i-- > 0;) if (i != L.lat && g_seen.has(L.leaks[i])) { L.leaks.erase(L.leaks.begin() + long(i)); if (i < L.lat) --L.lat; }
@@ -599,7 +606,7 @@ void make_col(int x, int z) {
     uint32_t e[2] = {0, 0};
     int n = 0;
     const uint8_t* c = S.cells + (int64_t(x) * S.sz + z) * S.sy;
-    for (int y = S.sy - 1; y >= 0 && n < 2; --y) {
+    for (int y = int(S.cover[int64_t(x) * S.sz + z]) - 1; y >= 0 && n < 2; --y) {
         if ((c[y] & 0x80) || !flow_run_id(c[y])) continue;
         const uint32_t p = pk(x, y, z);
         const bool h = g_h.count(p) != 0;
@@ -627,7 +634,9 @@ void flow_new_world() {
     for (Kind& k : K) { k.leaks.clear(); k.lat = 0; k.next.clear(); k.cur.clear(); k.wetlist.clear(); k.at = k.wat = 0; k.stage = 0; k.jobs.clear(); }
     std::memset(g_has, 0, sizeof g_has);
     std::memset(g_scan, 0, sizeof g_scan);
+    g_live[0] = g_live[1] = false;
     g_h.clear(); g_cols.clear(); g_ev.clear(); g_ev_at = 0; g_boxes.clear(); g_notes.clear();
+    g_ground = true;
     ++g_epoch;
 }
 void flow_reset() { for (Kind& k : K) k = Kind(); g_any = false; g_now = 0; g_st = FlowStat(); flow_new_world(); }
@@ -664,6 +673,7 @@ void flow_wrote(int x, int y, int z) {
     if ((id & 0x80) || (!flow_run_id(id) && !S.blk[id].open)) S.xl[at(p)] = 0;
     if (!g_h.empty()) g_h.erase(p);
     ++g_epoch;
+    g_ground = true;
     for (int k = 0; k < kFlowKinds; ++k) {   // slag beside water: sources are not on the lists, so they set here (the one just put, or the ones round the water just put)
         const int o = k ^ 1;
         if (!K[k].on || !K[k].meets || !K[o].on) continue;
@@ -686,6 +696,7 @@ void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
     State& S = mut();
     make_roles();
     ++g_epoch;
+    g_ground = true;
     const int64_t vol = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
     if (vol > 32768) { for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) g_scan[(x & 15) << 4 | (z & 15)] = 1; return; }
     for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = std::max(0, y0); y <= std::min(S.sy - 1, y1); ++y) {
@@ -774,12 +785,14 @@ void flow_piece_out(int slot) {
     if (g_has[slot]) { const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16; for (int x = x0; x < x0 + 16; ++x) { std::memset(&g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z0)) * 4], 0, 64); g_map_stamp[kFlowRow0 + x] = g_stamp; } }
     g_has[slot] = g_scan[slot] = 0;
     ++g_epoch;
+    g_ground = true;
 }
 void flow_piece_in(int slot) {
     if (!g_any) return;
     State& S = mut();
     make_roles();
     ++g_epoch;
+    g_ground = true;
     const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16;
     std::vector<uint32_t> cells;
     if (win_edited_cells(slot, &cells))   // what the player changed there (x | z << 8 | y << 16 of the physical columns)
