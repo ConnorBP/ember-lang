@@ -624,8 +624,13 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
 
 // vox_see and the shapes. The walk takes a shaped cell as a cube (the first pass on the chip); this tests its boxes and goes on where the ray passes them (the second pass, e_vox_seek): one flat
 // loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
+struct Pane { unsigned word = 0; float f[3] = {0, 0, 0}, d[3] = {0, 0, 0}, T = 0; };   // what the last seek did to the ray: the pane (see WalkHit), where the ray ended and the way before that
+Pane g_pane;
+inline float ior_of(int id) { return (state().blk[id].flags >> kFlagShapeShift & 63) == kShapeClearIce ? 1.31f : 1.5f; }   // (the GLSL's e_ior: look row bit 32)
+// The second pass's twin, with the bend (see_clear_glsl: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
 void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
-    const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
+    g_pane = Pane();
+    float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
     float q[3], v[3]; int c[3], st[3];
     for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
     const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
@@ -638,34 +643,72 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
     c[0] = h.cx; c[1] = h.cy; c[2] = h.cz;
     float t = h.t; int s = h.side;
     h.id = 0; h.t = reach;
+    float T = 0.0f; int gin = 0;
     float far = reach;
-    if (C.endless) far = std::min(far, C.square_exit(fx, fz, q[0], q[2], v[0], v[2]));
+    if (C.endless) far = std::min(far, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
     const bool wet = (k0 & 1) != 0;
+    auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
     for (int i = 0; i < 224; ++i) {
         ++g_turns;
-        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], id = cell_at(C.S, C.padded, j);
-        if (id != 0 && id < 128) {
+        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1];
+        int id = cell_at(C.S, C.padded, j);
+        if (id >= 128) id = 0;
+        if (gin != 0 || id != 0) {
             const int kind = block_flags(id);
-            if ((kind & kKindBoxes) != 0 ? box_cell(C, id, kind, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
+            const bool clr = (kind & kKindClear) == kKindClear && !wet;
+            if (gin != 0 ? id != gin : clr) {   // a clear block is entered, or the one the ray is in is left
+                if (gin == 0 && (kind & 4) != 0 && t + T < 9.0f * std::fabs(s == 1 ? d[0] : (s == 2 ? d[2] : d[1]))) {   // the frame of a pane: its own texels
+                    const float rx = f[0] + d[0] * t - float(c[0]), ry = f[1] + d[1] * t - float(c[1]), rz = f[2] + d[2] * t - float(c[2]);
+                    const int ti = tex_of(id, s == 0 ? 0 : 1);
+                    const float tu = std::min(std::max(s == 1 ? rz : rx, 0.0f), 0.999f), tv = std::min(std::max((s == 1 || s == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
+                    if (ti < 160 && C.S.tex[ti][int(tv * 8.0f) * 8 + int(tu * 8.0f)] != 255) { h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T; end(); return; }
+                }
+                const float ax[3] = {s == 1 ? 1.0f : 0.0f, (s == 1 || s == 2) ? 0.0f : 1.0f, s == 2 ? 1.0f : 0.0f};
+                for (int a = 0; a < 3; ++a) f[a] += d[a] * t;
+                T += t; reach -= t; t = 0.0f;
+                const float nn = gin != 0 ? ior_of(gin) : 1.0f / ior_of(id);
+                float w[3]; for (int a = 0; a < 3; ++a) w[a] = d[a] * nn * (1.0f - ax[a]);
+                const float r = 1.0f - (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
+                if (gin == 0) {
+                    if (g_pane.word == 0) {
+                        const float kx = f[0] - float(c[0]), ky = f[1] - float(c[1]), kz = f[2] - float(c[2]);
+                        const float u0 = std::min(std::max(s == 1 ? kz : kx, 0.0f), 0.999f), u1 = std::min(std::max(s == 1 ? ky : (s == 2 ? ky : kz), 0.0f), 0.999f);
+                        g_pane.word = unsigned(id) | unsigned(s) << 7 | unsigned(int(u0 * 8.0f)) << 12 | unsigned(int(u1 * 8.0f)) << 15;
+                    }
+                    if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
+                    const float sr = std::sqrt(r);
+                    for (int a = 0; a < 3; ++a) d[a] = w[a] + ax[a] * sgn(d[a]) * sr;
+                    gin = id;
+                } else if (id != 0) gin = 0;
+                else if (r > 0.0f) { const float sr = std::sqrt(r); for (int a = 0; a < 3; ++a) d[a] = w[a] + ax[a] * sgn(d[a]) * sr; gin = 0; }
+                else { for (int a = 0; a < 3; ++a) { c[a] -= st[a] * int(ax[a]); d[a] -= 2.0f * d[a] * ax[a]; } }
+                for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); st[a] = int(q[a]) * 2 - 1; }
+                h.t = reach;
+                if (C.endless) far = std::min(reach, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
+                continue;
+            }
+            if (gin == 0 && ((kind & kKindClear) == kKindBoxes ? box_cell(C, id, kind, c[0], c[1], c[2], f[0], f[1], f[2], d[0], d[1], d[2], reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, f[0], f[1], f[2], d[0], d[1], d[2], wet, h))) { h.t += T; end(); return; }
         }
-        const float ex = (float(c[0]) + q[0] - fx) * v[0], ey = (float(c[1]) + q[1] - fy) * v[1], ez = (float(c[2]) + q[2] - fz) * v[2];
-        const float tn = std::min(ex, ez), y0 = fy + dy * t, y1 = fy + dy * tn;
+        const float ex = (float(c[0]) + q[0] - f[0]) * v[0], ey = (float(c[1]) + q[1] - f[1]) * v[1], ez = (float(c[2]) + q[2] - f[2]) * v[2];
+        const float tn = std::min(ex, ez), y0 = f[1] + d[1] * t, y1 = f[1] + d[1] * tn;
         auto open = [&](const uint8_t* m, float a, float b) { const float lo = std::min(a, b), hi = std::max(a, b); return lo >= float(wet ? m[3] : m[0]) || (lo >= float(m[1]) && hi <= float(m[2])); };
         auto side_step = [&]() { t = tn; if (ex < ez) { c[0] += st[0]; s = 1; } else { c[2] += st[2]; s = 2; } };
-        if (open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
+        if (gin == 0 && open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
             const int gx = c[0] >> 2, gz = c[2] >> 2;
-            const float egx = (float(gx * 4) + 4.0f * q[0] - fx) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - fz) * v[2], tg = std::min(egx, egz);
-            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, fy + dy * tg)) {
-                const int px = std::min(std::max(ifl(fx + dx * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(fz + dz * tg), gz * 4), gz * 4 + 3);
+            const float egx = (float(gx * 4) + 4.0f * q[0] - f[0]) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - f[2]) * v[2], tg = std::min(egx, egz);
+            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, f[1] + d[1] * tg)) {
+                const int px = std::min(std::max(ifl(f[0] + d[0] * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(f[2] + d[2] * tg), gz * 4), gz * 4 + 3);
                 t = tg;
                 if (egx < egz) { c[0] = gx * 4 + (st[0] > 0 ? 4 : -1); c[2] = pz; s = 1; } else { c[2] = gz * 4 + (st[2] > 0 ? 4 : -1); c[0] = px; s = 2; }
             } else side_step();
-            c[1] = ifl(fy + dy * t);
+            c[1] = ifl(f[1] + d[1] * t);
         } else if (ey < tn) { t = ey; c[1] += st[1]; s = q[1] > 0.0f ? 3 : 0; }
         else side_step();
-        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && dy >= 0.0f)) return;
+        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && d[1] >= 0.0f && gin == 0)) { end(); return; }
         c[1] = std::min(c[1], C.vdy - 1);
     }
+    end();
 }
 
 // 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0 (a shape of boxes is a whole block to both); start inside the column area, finite numbers below 1e6
@@ -799,6 +842,16 @@ int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
 int64_t walk_map_oob_reads() { return g_map_oob; }
 
+namespace {
+// what the second pass wrote to its second target: the pane word with the signs of the direction at the end, and the place (the hit's, or the ray's end when it hit nothing: `t` is the hit's distance, 0 for none)
+void note_pane(WalkHit* h, float t) {
+    if (g_pane.word == 0) return;
+    h->pane = g_pane.word | unsigned(g_pane.d[0] < 0.0f) << 18 | unsigned(g_pane.d[1] < 0.0f) << 19 | unsigned(g_pane.d[2] < 0.0f) << 20;
+    const float tt = t != 0.0f ? t - g_pane.T : 0.0f;
+    for (int a = 0; a < 3; ++a) { h->at[a] = g_pane.f[a] + g_pane.d[a] * tt; h->dir[a] = g_pane.d[a]; }
+}
+}  // namespace
+
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start, int groups, bool boxes) {
     *h = WalkHit();
     h->far = reach;
@@ -810,7 +863,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const int cx = ifl(fx), cz = ifl(fz);
     if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    if (boxes) seek(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v); else go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
+    if (boxes) { seek(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v); note_pane(h, v.id != 0 ? v.t : 0.0f); } else go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
     if (v.id == 0) return;
     h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
@@ -1225,22 +1278,29 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     const float rn = far_on ? std::min(reach, float(ncap) - float(kFarBand) * dth) : reach;
     VH v;
     seek(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
+    note_pane(h, v.id != 0 ? v.t : 0.0f);
     if (v.id != 0) {
         h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;
     }
     if (!far_on) return;
-    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
-    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
-    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
-    const float t0 = std::max(std::min(rn, C.square_exit(fx, fz, qx, qz, ix, iz)), 0.0f);
+    // (behind a pane the far map is walked from where the bent ray is: its from, direction and the way before are the second pass's)
+    const bool bent = g_pane.word != 0;
+    const float bx = bent ? g_pane.f[0] : fx, by = bent ? g_pane.f[1] : fy, bz = bent ? g_pane.f[2] : fz, ddx = bent ? g_pane.d[0] : dx, ddy = bent ? g_pane.d[1] : dy, ddz = bent ? g_pane.d[2] : dz, T = bent ? g_pane.T : 0.0f;
+    const float qx = ddx >= 0.0f ? 1.0f : 0.0f, qz = ddz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(ddx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(ddz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const float t0 = std::max(std::min(rn - T, C.square_exit(bx, bz, qx, qz, ix, iz)), 0.0f);
     FarHit fh;
-    if (!far_walk(fx, fy, fz, dx, dy, dz, t0, reach, E, &fh)) return;
+    if (!far_walk(bx, by, bz, ddx, ddy, ddz, t0, reach - T, E, &fh)) return;
     if (fh.dcx < 0 || fh.dcz < 0 || fh.dcx > 255 || fh.dcz > 255) return;   // (the pass packs the cell beside the eye's in 8 bits)
+    float place[3] = {bx + ddx * fh.t, by + ddy * fh.t, bz + ddz * fh.t};   // (behind a pane the hit's place is handed over exactly, not as the masked distance gives it)
+    fh.t += T;
     {   // the pass packs the hit's distance with the low nine bits cleared (they carry the cell's sun byte and its lamp bit): the same here
         uint32_t tb; std::memcpy(&tb, &fh.t, 4); tb &= ~511u; std::memcpy(&fh.t, &tb, 4);
     }
-    const float px = fx + dx * fh.t, py = fy + dy * fh.t, pz = fz + dz * fh.t;
+    if (bent) for (int a = 0; a < 3; ++a) h->at[a] = place[a];
+    const float px = bent ? place[0] : fx + dx * fh.t, py = bent ? place[1] : fy + dy * fh.t, pz = bent ? place[2] : fz + dz * fh.t;
     const float rx = (px - float(fh.cx * 4)) * 0.25f, rz = (pz - float(fh.cz * 4)) * 0.25f, ry = py - float(fh.y);
     h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1; h->farx = fh.sun | (fh.lamp >= 128 ? 256 : 0);
     h->u = std::min(std::max(fh.side == 1 ? rz : rx, 0.0f), 0.999f);

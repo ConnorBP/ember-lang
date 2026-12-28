@@ -30,6 +30,10 @@ struct WalkHit {
     int farx = 0;   // for a far cell: its sun byte (bits 0..7) and a lamp bit (bit 8)
     int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
+    // glass and ice (plan_LONG_LAND 5.7): when the ray went through a clear block, `pane` says how (the word the chip's second pass writes: the first block's id in bits 0..6, its side 7..9, how many blocks were
+    // entered 10..11, the first face's texel 12..17, the signs of the direction at the end 18..20), `at` where the hit is (it no longer follows from the look) and `dir` the direction there. 0: none
+    unsigned pane = 0;
+    float at[3] = {0, 0, 0}, dir[3] = {0, 0, 0};
 };
 // Cell value as a block id: 0 for air, for a column outside the world and for the world's floor and sides.
 int cell_id(int64_t x, int64_t y, int64_t z);

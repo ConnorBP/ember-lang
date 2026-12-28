@@ -41,7 +41,7 @@ class ShaderGl {
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
     const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
-    const char* see_boxes = nullptr; bool see_alone = false;   // ec_see_glsl_boxes while ec_vox_boxes() is not 0, else null: the second pass of vox_see; see_alone: ec_vox_boxes() is 2, the first is not drawn
+    const char* see_boxes = nullptr; bool see_alone = false; bool see_clear = false;   // ec_see_glsl_boxes while ec_vox_boxes() is not 0, else null: the second pass of vox_see; see_alone: ec_vox_boxes() is 2, the first is not drawn
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* sun = nullptr;             // ec_shade_sun: the 9 floats of the sun map the call kept (null: none); its buffer is ec_shade_info(i, 17)
     int sun_buf = -1;
@@ -202,7 +202,7 @@ class ShaderGl {
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
-    int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
+    int u_aim = -1, u_hit = -1, u_hitb = -1, u_reach = -1, u_far = -1;
     int u_sun = -1, u_sunp = -1;   // the sun map (vox_sunlit)
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
@@ -234,8 +234,9 @@ class ShaderGl {
   bool make_fused_target();
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
-  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_box_[3] = {-1, -1, -1}, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
+  struct HitT { unsigned tex = 0, fbo = 0, tex2 = 0, fbo2 = 0; } hit_[3];   // tex2, fbo2: the second target (RGBA32UI: the pane and the place) of the pass with clear blocks (glass, ice), made when it is first drawn
+  unsigned blank_hitb_ = 0; bool seen_clear_ = false;   // blank_hitb_: what u_hitb reads when the last pass was not the one with clear blocks (no pane anywhere)
+  int hit_at_ = 0, see_box_[3] = {-1, -1, -1}, see_clr_[3] = {-1, -1, -1}, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
   bool see_ok_ = false;
@@ -249,7 +250,7 @@ class ShaderGl {
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
-  bool see_draw(int prog, const CallDesc& c, bool aimed, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, bool aimed, std::string& err, bool two = false);
   // the coarse start made by the chip in a pass of its own before the first walk pass (see aim_glsl); off until set_chip_aim
   const char* (*aim_text_)(int) = nullptr; const char* (*aimed_text_)(int) = nullptr;
   struct AimT { unsigned tex = 0, fbo = 0; } aimc_[3]; int aimc_at_ = 0, aimc_prog_[3] = {-1, -1, -1}, aimed_prog_[3] = {-1, -1, -1};
