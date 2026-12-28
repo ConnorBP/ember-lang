@@ -481,7 +481,7 @@ bool hollows(int k) {
     std::map<uint32_t, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>>& up = L.up;
     bool all = true, any = false;
     for (; L.wat < L.wetlist.size(); ++L.wat) {
-        if (any && tick_work() > cap()) { all = false; break; }
+        if (any && tick_work() + kUnitBasin * L.fill / 4 > cap()) { all = false; break; }   // (a basin that has begun is measured to its end, at most `fill` cells: a quarter of that is counted on)
         any = true;
         const uint32_t p = L.wetlist[L.wat];
         if (g_done.has(p) || role(k, p) != kRun || !(val(p) > 0 || pool(p))) continue;

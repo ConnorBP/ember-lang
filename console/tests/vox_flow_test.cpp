@@ -494,7 +494,7 @@ int64_t hostile(int kind, int ticks, bool report) {
     }
     if (report) {
         const vox::FlowStat hs = vox::flow_stat();
-        std::printf("hostile %d: flow_tick mean %.2f ms worst %.2f ms, the writes cost %lld units a tick (notes %.2f ms a tick); the tick's own units: mean %lld most %lld; of its time (ms a tick) looks %.2f hollows %.2f map %.2f boxes %.2f scan %.2f\n", kind, all / ticks, worst, (long long)units / ticks, hs.note_ns / 1e6 / ticks, (long long)tick_units / ticks, (long long)tick_most, hs.look_ns / 1e6 / ticks, hs.hollow_ns / 1e6 / ticks, hs.map_ns / 1e6 / ticks, hs.box_ns / 1e6 / ticks, hs.scan_ns / 1e6 / ticks);
+        std::printf("hostile %d: flow_tick mean %.2f ms worst %.2f ms, the writes cost %lld units a tick (notes %.2f ms a tick); the tick's own units: mean %lld most %lld; of its time (ms a tick) looks %.2f hollows %.2f map %.2f boxes %.2f scan %.2f | a tick: looks %lld ways %lld basin %lld wrote %lld\n", kind, all / ticks, worst, (long long)units / ticks, hs.note_ns / 1e6 / ticks, (long long)tick_units / ticks, (long long)tick_most, hs.look_ns / 1e6 / ticks, hs.hollow_ns / 1e6 / ticks, hs.map_ns / 1e6 / ticks, hs.box_ns / 1e6 / ticks, hs.scan_ns / 1e6 / ticks, (long long)hs.looks / ticks, (long long)hs.ways / ticks, (long long)hs.basin / ticks, (long long)hs.wrote / ticks);
     }
     return tick_most;
 }
