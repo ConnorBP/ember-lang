@@ -922,7 +922,7 @@ void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz
     const bool wet = (k0 & 1) != 0 && !C.dry;
     bool bent = false;
     float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
-    auto camera_now = [&]() -> const float* { if (!have_cam) { camera(cam); have_cam = true; } return cam; };
+    auto need_camera = [&] { if (!have_cam) { camera(cam); have_cam = true; } };
     auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
     auto place = [&](float r[3]) { for (int a = 0; a < 3; ++a) r[a] = f[a] + d[a] * t - float(c[a]); };
     auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
@@ -948,13 +948,15 @@ void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz
             float r[3]; place(r);
             unsigned pw = 0;
             if (is_ice(id)) {
-                g_pane.word = ice_word(C, camera_now(), id, s, c, r, d, t) | 1u << 10;
+                need_camera();
+                g_pane.word = ice_word(C, cam, id, s, c, r, d, t) | 1u << 10;
                 float in[3] = {d[0], d[1], d[2]}; snell(s, 1.0f / 1.31f, in);
                 T = t;
                 for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a] + d[a] * t + in[a]; g_pane.d[a] = d[a]; }
                 g_pane.T = T; h.id = 0; h.t = reach; return;
             }
-            if (pane_frame(camera_now()[12], id, kind, s, c, r, d, t, pw)) { frame_hit(id, kind, r); return; }
+            need_camera();
+            if (pane_frame(cam[12], id, kind, s, c, r, d, t, pw)) { frame_hit(id, kind, r); return; }
             g_pane.word = unsigned(id) | unsigned(s) << 7 | 1u << 10 | pw | unsigned((s == 1 || s == 2) && cell_id(c[0], c[1] + 1, c[2]) != id) << 27;
             gin = id; reach = std::min(reach, t + 48.0f);
             if (t < 10.0f) {
@@ -994,7 +996,8 @@ void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz
             if ((kind & kKindClear) == kKindClear && !wet && !is_ice(id)) {   // glass, after the first pane or behind a shape: its frame, or straight through
                 float r[3]; place(r);
                 unsigned pw = 0;
-                if (pane_frame(camera_now()[12], id, kind, s, c, r, d, t + T, pw)) { frame_hit(id, kind, r); return; }
+                need_camera();
+                if (pane_frame(cam[12], id, kind, s, c, r, d, t + T, pw)) { frame_hit(id, kind, r); return; }
                 if (g_pane.word == 0) { g_pane.word = unsigned(id) | unsigned(s) << 7 | pw; reach = std::min(reach, t + 48.0f); h.t = reach; far = std::min(far, reach); }
                 if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
                 gin = id;
