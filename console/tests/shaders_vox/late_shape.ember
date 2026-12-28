@@ -1,0 +1,50 @@
+// A world of plain ground; at tick 25 two blocks of stairs are put in front of the camera. Until then nothing in it needs the walk's second pass (the shapes made of boxes), so its program is
+// built in the middle of the run. For the tests of the run time limit (shader_gl_test.cpp and web_shader_pace_page.html): what a driver takes to build it is not a slow picture.
+global g_t: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = vox_see(x, y, 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_paint(h), 100);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        99999999
+        99999999
+        99A99999
+        99999999
+        99999A99
+        99999999
+        9A999999
+        99999999
+    """, 0);
+    vox_tex(r"""
+        CCCCCCCC
+        CBBBBBBC
+        CBBBBBBC
+        CBBBBBBC
+        CBBBBBBC
+        CBBBBBBC
+        CBBBBBBC
+        CCCCCCCC
+    """, 1);
+    vox_block(1, 0, 0, 2);              // ground
+    vox_block(2, 1, 1, 2 + 8 * 256);    // stairs
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 25) { vox_set(15, 4, 12, 2); vox_set(17, 4, 12, 2); }
+    vox_cam(16 * 256 + 60, 6 * 256, 2 * 256);
+    vox_look(g_t & 15, 0 - 100, 40, 0);
+    vox_view();
+    shade(land);
+}

@@ -60,6 +60,36 @@ int main() {
     p.picture(1500.0, 2000);
     ok(p.off(), "a second one: off for this run");
   }
+  // the way back to every picture: the native host's limits (no coarser pixels: a step goes straight to every other picture)
+  {
+    ShaderPace::Limits l; l.coarse = false;
+    ShaderPace p(l);
+    p.start(false, false);
+    double t = 100;
+    p.picture(1200.0, t);
+    ok(p.level() == 3 && p.needs_marker(), "one bad picture: every other picture");
+    for (int i = 0; i < 148; ++i) p.picture(33.0, t += 33.0);
+    ok(p.level() == 3, "4.9 s of pictures of 33 ms are not 5 s");
+    for (int i = 0; i < 6; ++i) p.picture(33.0, t += 33.0);
+    ok(p.level() == 0 && !p.off(), "5 s of pictures that are not slow (33 ms, over half the limit): every picture again");
+    for (int i = 0; i < 60; ++i) p.picture(33.0, t += 33.0);
+    ok(p.state() == ShaderPace::kGood && p.take_made_good() && !p.needs_marker(), "60 good pictures after it: good, the marker goes");
+    p.picture(1200.0, t += 1200.0);
+    ok(p.off(), "a second bad one turns it off all the same");
+  }
+  // a chip at the limit: 42 ms with every picture, 38 with every other one. The steps up get rarer, and none is lost for good
+  {
+    ShaderPace::Limits l; l.coarse = false;
+    ShaderPace p(l);
+    p.start(true, false);
+    double t = 0, last_up = 0, gap = 0;
+    int ups = 0;
+    for (int i = 0; i < 6000; ++i) { const int before = p.level(); p.picture(before == 3 ? 38.0 : 42.0, t += 42.0); if (before == 3 && p.level() == 0) { ++ups; gap = t - last_up; last_up = t; } }
+    ok(ups >= 5 && ups <= 12, "a step up that does not hold makes the next one wait longer");
+    ok(gap > 39000.0 && gap < 42000.0, "but never more than 40 s");
+    for (int i = 0; i < 1500; ++i) p.picture(20.0, t += 20.0);
+    ok(p.level() == 0, "and with room it stays up");
+  }
   // control: with the limit off (huge) the same hostile picture changes nothing
   {
     ShaderPace::Limits l;

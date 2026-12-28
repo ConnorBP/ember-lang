@@ -1181,7 +1181,12 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
 // line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
-void hostile_tests(gl::Gles2& table, const std::string& repo) {
+void (EMBER_GLAPI* g_real_link)(gl::GLuint) = nullptr;
+double g_link_ms = 0;                                             // how long a driver takes for a program at least (Mesa's is quick, a handheld's takes seconds)
+void EMBER_GLAPI slow_link(gl::GLuint p) { g_real_link(p); if (g_link_ms > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(g_link_ms)); }
+void hostile_tests(gl::Gles2& table0, const std::string& repo) {
+  gl::Gles2 table = table0;
+  g_real_link = table0.LinkProgram; table.LinkProgram = slow_link;
   namespace fs = std::filesystem;
   const std::string hd = repo + "/console/tests/shaders_hostile/";
   // 1. refused at load, in plain words with the line, fast
@@ -1203,11 +1208,14 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
   if (!mkdtemp(tmpl)) { ok(false, "hostile: a scratch folder"); return; }
   const std::string dir = tmpl;
   struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
+  bool judge_all = false;                                         // the control: builds, pauses and slow ticks counted as the chip's, as it was
+  double away_ms = 0; int away_from = 0, away_every = 1;          // the host does something else for away_ms after a picture (a slow tick, a land being made, a menu, a pause)
   auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
     Res r;
     ShaderGl g;
     std::string err;
     if (!g.init(table, err)) return r;
+    g.test_judge_all(judge_all);
     std::string src;
     if (!read_file(cart, src)) return r;
     char* buf = ec_src_buffer(int(src.size()));
@@ -1228,6 +1236,7 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
       if (pace) g.pace_frame_end();
       r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
       if (good) ++r.drawn; else ++r.off;
+      if (away_ms > 0 && f >= away_from && (f - away_from) % away_every == 0) { if (pace) g.pace_leave(); std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(away_ms)); if (pace) g.pace_poll(); continue; }
       // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
       for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
     }
@@ -1244,6 +1253,21 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
   ok(h.loaded && h.skipped == 0 && h.level == 0 && h.off == 0, "pace: an honest shader keeps every picture and every pixel");
   ok(h.st == ShaderPace::kGood && !fs::exists(dir + "/shader.booting"), "pace: 60 good pictures, the marker is away");
   { ShaderGuard g; g.init(dir); ok(g.known_good("x") == false, "pace: the record is per key"); }
+  // 2b. time that is not the chip's. The pictures are quick in each case, so none may be left out and the shaders stay on; the control counts it all, as it was.
+  {
+    // a driver that takes long to build a program: the walk's programs in the first picture, and one more when stairs come into view at tick 25
+    const std::string late = repo + "/console/tests/shaders_vox/late_shape.ember";
+    ShaderPace::Limits lim; lim.slow_ms = 200.0; lim.bad_ms = 400.0;
+    auto both = [&](const char* what, const std::string& cart, int frames) {
+      judge_all = false; const Res a = run(cart, true, what, frames, lim);
+      judge_all = true; const Res b = run(cart, true, std::string(what) + " control", frames, lim); judge_all = false;
+      std::printf("SHADER_GL pace %s: skipped %d level %d off %d, slowest judged picture %.0f ms; control (all of it counted): skipped %d level %d off %d\n", what, a.skipped, a.level, a.off, a.max_ms, b.skipped, b.level, b.off);
+      ok(a.loaded && a.pictures > 10 && a.skipped == 0 && a.level == 0 && a.off == 0, std::string("pace: ") + what + ": no picture is left out and the shaders stay on");
+      ok(b.skipped > 0 && b.off > 0, std::string("pace control: ") + what + ": counted as the chip's, pictures are left out and the shaders go off");
+    };
+    g_link_ms = 500.0; both("a driver that builds slowly", late, 60); g_link_ms = 0;
+    away_ms = 500.0; away_from = 5; away_every = 16; both("a pause or a slow tick between two pictures", honest, 60); away_ms = 0;
+  }
   // 3. a heavy cart (eight passes): the pace steps down, no call takes long, the CPU is never waiting for the chip
   const std::string heavy = hd + "many_passes.ember";
   const Res base = run(heavy, false, "", 12);
@@ -2853,7 +2877,7 @@ int main(int argc, char** argv) {
     for (std::string q = seq; !q.empty();) {
       const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
       if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
-      else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
+      else if (w == "pace") hostile_tests(table, repo); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
     }
     sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
   }

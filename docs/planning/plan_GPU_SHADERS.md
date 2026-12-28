@@ -1238,6 +1238,14 @@ The work outside such loops stays under 8,000. The program written out in full (
 | bad | one over 1 s | 2 x 2 and bands at once; a second time: off for this run |
 | locked | the marker is still there at the next start, or two lost contexts | `gpu()` is 0 for this cart until cart, console or driver change, or TRY AGAIN |
 
+**What is the chip's time (2026-12-28).** The limit must see the chip's work and nothing else. It had counted the driver's 4 to 7 s for building a large shader, so the first start of a cart after every update showed only every other picture: for seconds, or for the whole run in views of over 20 ms, because the way back asked for pictures under half the limit. A program built over a second late (a pass that comes into view) would have switched the shaders off. Now:
+
+- A picture in which a program was built or loaded is not judged, nor one before it whose fence is still out. A shader that is really too slow is found one picture later.
+- The host says when it turns to something else (`pace_leave`; web: `hostTurn`, `hostBusy`): a slow tick, a land being made, a load, a pause, a hidden page. That time is taken off, unless a look at the fence proves that the chip was still at work.
+- From "every other picture" back to every picture: 5 s without a slow picture (40 ms), not without one over 20. Coarser pixels still need the 20, because finer ones double the work. A step up that does not hold doubles the wait for the next one, up to 40 s. A cart that had one bad picture can become good again; a second bad one turns it off as before.
+- Web: a cart is named by all its shaders. It had been named by the shaders drawn so far, so after one cart was turned off the next carts stayed off, too, until the page was loaded again.
+- `PERF` lines end with `skipped=N`: pictures shown again in that second. `frames` counts shown pictures, so before that number existed a run at half the pictures looked faster than a whole one. The program says `SHADER pace: every other picture` and `SHADER pace: every picture`.
+
 The CPU version works 8 ms a shown picture and goes on in the next; runs that write a file are complete. With both halves and the hostile set in, the Market takes `@shader` carts.
 
 ### 10.2 Saved programs, bar, contexts, Calm

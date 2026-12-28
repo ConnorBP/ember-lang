@@ -25,18 +25,18 @@
   // States: 0 new, 1 good, 2 slow, 3 bad, 4 locked. Coarser pixels are not built: a step goes straight to every other picture (coarse: false).
   EPS.Pace = function (limits) {
     const L = Object.assign({ goodPictures: 60, slowMs: 40, slowRun: 6, badMs: 1000, recoverMs: 5000, maxLevel: 3, coarse: false }, limits || {});
-    let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0;
+    let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0, wait = 1, upAt = -1;
     let everGood = false, badSeen = false, off = false, madeGood = false, flip = false, why = '';
     const self = {
       start: function (knownGood, locked) {
         state = locked ? 4 : (knownGood ? 1 : 0); everGood = !!knownGood; why = locked ? 'stopped' : '';
-        level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0;
+        level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0; wait = 1; upAt = -1;
       },
       picture: function (ms, now) {
         if (state === 4 || off) return;
         pictures++; lastMs = ms; if (ms > maxMs) maxMs = ms;
         const slow = ms > L.slowMs, bad = ms > L.badMs;
-        if (ms > L.slowMs * 0.5) since = now;
+        if (ms > (level >= 3 ? L.slowMs : L.slowMs * 0.5)) since = now;   // (room: see shader_pace.hpp; every picture again needs no more than pictures that are not slow)
         if (bad) {
           if (badSeen) { off = true; return; }
           badSeen = true; state = 3; level = Math.max(level, L.coarse ? 2 : L.maxLevel); run = 0;
@@ -45,7 +45,10 @@
         if (slow) {
           if (++run >= L.slowRun) {
             run = 0;
-            if (level < L.maxLevel) level = L.coarse ? level + 1 : L.maxLevel;
+            if (level < L.maxLevel) {
+              level = L.coarse ? level + 1 : L.maxLevel;
+              wait = upAt >= 0 && now - upAt < L.recoverMs * wait ? Math.min(wait * 2, 8) : 1;
+            }
             if (state !== 3) state = 2;
             goodRun = 0;
           }
@@ -53,9 +56,9 @@
         }
         run = 0;
         if (state === 0 && level === 0 && ++goodRun >= L.goodPictures) { state = 1; madeGood = true; everGood = true; }
-        if (level > 0 && now - since >= L.recoverMs) {
-          level = L.coarse ? level - 1 : 0; since = now;
-          if (level === 0 && state === 2) state = everGood ? 1 : 0;
+        if (level > 0 && now - since >= L.recoverMs * wait) {
+          level = L.coarse ? level - 1 : 0; since = upAt = now;
+          if (level === 0 && (state === 2 || state === 3)) { state = everGood ? 1 : 0; goodRun = 0; }
         }
       },
       contextLost: function () { if (++lost >= 2) { state = 4; why = 'context'; } },
@@ -202,7 +205,9 @@
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(e); }
       return s;
     }
+    let links = 0;   // how many programs were built (the run time limit does not judge a picture in which one was)
     function prog(fs) {
+      links++;
       const v = sh(gl.VERTEX_SHADER, VS);
       let f;
       try { f = sh(gl.FRAGMENT_SHADER, fs); } catch (e) { gl.deleteShader(v); throw e; }
@@ -878,7 +883,7 @@
     // The run time limit: a fence after each picture, never waited for. paceStart(key) per cart on this driver; paceFrameStart() before render;
     // paceFrameEnd() after the picture is presented (a fused pass draws at present); pacePoll() every animation frame. paceOff() true: draw the CPU
     // version; paceSkip() true: show the picture before again.
-    let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0;
+    let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0, paceLinks = 0, busyMs = 0;
     let paceHooked = false;
     const nowMs = function () { return EPS.clock ? EPS.clock() : (typeof performance !== 'undefined' ? performance.now() : Date.now()); };   // EPS.clock: tests give their own
     function paceStart(key, opts) {
@@ -903,14 +908,26 @@
       if (pace && guard) guard.disarm();   // a clean end: the marker goes (a run that was off is not locked, only a run that stopped the machine)
       pace = null;
     }
-    function pacePoll() {
-      if (!pace || !fence) return;
+    // A picture in which a program was built is not judged, nor one before it whose fence is still out (shader_gl.cpp pace_void): the driver builds in front of the draw, for
+    // seconds, once. Counted, that one picture sent the cart to every other picture, and a second program built later on could turn its shaders off.
+    function paceVoid() {
+      if (links === paceLinks || EPS.paceJudgeAll) return false;   // (EPS.paceJudgeAll: tests, everything counted, as it was)
+      if (fence) { gl.deleteSync(fence); fence = null; }
+      return true;
+    }
+    // The host's own time is not the chip's (shader_gl.cpp pace_leave): a slow tick, a land being made. The host adds it up here (paceBusy) and it is taken off the picture that is out.
+    // first: the first look of an animation frame. A fence that is still out there proves that the chip worked until now, so what was added before is the chip's, too; a later look
+    // in the same frame proves nothing (a browser tells a fence's end only between two tasks). paceForget: a page that was hidden, a cart that was loaded: the picture that is out is not judged.
+    function paceBusy(ms) { if (fence && !EPS.paceJudgeAll) busyMs += ms; }
+    function paceForget() { if (fence) { gl.deleteSync(fence); fence = null; } }
+    function pacePoll(first) {
+      if (!pace || !fence || paceVoid()) return;
       const r = EPS.fakeFences ? gl.ALREADY_SIGNALED : gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0);   // EPS.fakeFences: headless tests run in virtual time and have no chip to wait for
-      if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) return;
+      if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) { if (first === true) busyMs = 0; return; }
       const now = nowMs();
       gl.deleteSync(fence); fence = null;
       const before = pace.state();
-      pace.picture(now - fenceT, now);
+      pace.picture(Math.max(0, now - fenceT - busyMs), now);
       if (pace.takeMadeGood()) guard.recordGood(paceKey);
       else if (before !== pace.state() && !pace.needsMarker() && !pace.off()) guard.disarm();
       if (pace.state() === 3 && before !== 3 && !pace.off()) guard.arm(paceKey);   // a cart with a good record whose picture now takes over a second: the marker again
@@ -927,13 +944,15 @@
     }
     function paceFrameStart() { frameT0 = nowMs(); pacePoll(); }
     function paceFrameEnd() {
-      if (!pace || fence || pace.off()) return;
+      if (!pace) return;
+      if (paceVoid()) { paceLinks = links; return; }
+      if (fence || pace.off()) return;
       if (pace.state() === 1 && pace.level() === 0 && (++fenceN & 15) !== 0) return;   // a good shader is asked once in 16 pictures
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      fenceT = frameT0;
+      fenceT = frameT0; busyMs = 0;
     }
     return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
-             paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
+             paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceBusy: paceBusy, paceForget: paceForget, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
@@ -952,6 +971,10 @@
     return { w: w, h: h };
   };
   // opts.fills: the fills of this tick (their numbers are 1048576 + i for the per-call accessors) instead of the picture's calls
+  EPS.shaderHash = function (M, k) { return (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16); };
+  // The name of the loaded cart for the run time limit: all its shaders, asked of the core. (It was the list of the shaders drawn so far, which only a drawn picture renews: after one
+  // cart's shaders were turned off no picture was drawn by the chip, so the next carts kept that cart's name and stayed off, too.)
+  EPS.cartKey = function (M) { const n = typeof M._ec_shader_count === 'function' ? M._ec_shader_count() : 0, a = []; for (let k = 0; k < n; k++) a.push(EPS.shaderHash(M, k)); return a.join('|'); };
   EPS.frame = function (M, pipe, state, opts) {
     const fills = !!(opts && opts.fills), base = fills ? 1048576 : 0;
     const n = fills ? M._ec_shade_fill_count() : M._ec_shade_count();
@@ -959,7 +982,7 @@
     state.vox = null; state.away = null;
     for (let i = 0; i < n; i++) {
       const ci = base + i, k = M._ec_shade_info(ci, 0);
-      const hash = (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16);
+      const hash = EPS.shaderHash(M, k);
       if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
         state.hash[k] = hash;
         const nu = M._ec_shader_info(k, 0), names = [], kinds = [];
