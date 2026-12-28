@@ -726,6 +726,9 @@ wave2_cairnlight_awake() {
   # the same as a player meets it, with buttons: X and the bucket, holes and a flooded house, slag that is heard, a boat that drifts, the save, the towers whose pool or slag was let out
   node "$ROOT/console/tests/cairnlight_flow_play_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow_play.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_play_test: PASS' "$LOGDIR/cairnlight_flow_play.log" || { show_log 20 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test printed no PASS line"; sub_rc=1; }
+  # track and rail carts: the pieces, laying, the ride, wagons, points, the station; with water, slag, kegs and glass; a cart taken along; the page closed while one rides
+  node "$ROOT/console/tests/cairnlight_track_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_track.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_track_test: PASS' "$LOGDIR/cairnlight_track.log" || { show_log 20 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test printed no PASS line"; sub_rc=1; }
   # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
   node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
   grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }
