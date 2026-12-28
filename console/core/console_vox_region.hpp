@@ -8,7 +8,7 @@
 //   host:  ec_reg_loaded(world, rx, rz, status, len) with the bytes in ec_reg_buffer(); ec_reg_written(world, rx, rz, counter, status); ec_reg_erased(world, ok)
 //
 // A region is loaded before the window needs a piece in it (the piece is not made until then, so vox_ready tells the truth). Only a region with changes the
-// player made is written, at most every 30 seconds (1,800 ticks) and when the host says flush (the game stops, pauses, goes to the background).
+// player made is written, at most every 30 seconds (1,800 ticks), when the cart calls blob_save (at most once a second: the blob waits for them), and when the host says flush (the game stops, pauses, goes to the background).
 // Payload of a region (all numbers little endian, v = a number in 7 bit groups):
 //   "ER" 1 | world i64 | rx i32 | rz i32 | v pieces | per piece (ascending index = (cz & 31) * 32 + (cx & 31)): v index delta (index - last - 1),
 //   v length, runs, v farmask (16 bits), per set bit h (0..64) and block (0..127)
