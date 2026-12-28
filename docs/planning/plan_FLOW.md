@@ -16,7 +16,8 @@ Plan of 2026-12-28 for the builders of `ll-flow` and `ll-slag` (`plan_LONG_LAND.
 2. **Closed hollows fill.** A keg's crater at a bank becomes a bay, level with the river, in 3.4 seconds; a cellar fills; a moat of 300 cells takes 15 seconds. Shut the leak and it sinks away evenly, also in seconds.
    This one addition is what makes it look like water; without it a crater beside a river stays a hole with a wet floor for ever.
 3. **It costs the picture nothing while nothing runs, and holds 60 pictures a second when much does** [H]: two kegs at a river bank every six seconds: 60.6 pictures a second, no second under 59, with and without the
-   running. A hill with 360 running cells in view: 60.5; the chip is busy 62 % of the time without water on that hill and 71 to 79 % with it.
+   running. A hill with 360 running cells in view: 60.5; the chip is busy 62 % of the time without water on that hill and 71 to 83 % with it.
+   Two ordinary tours with nothing running, old program against new, in turn: 60.5 and 60.6 pictures a second, chip 67.7 and 68.6 %.
 4. **The first walk's text did not change by a letter.** The heights live in 256 new rows of the map of heights, which the hosts send already; the second walk (the one for stairs and doors) reads them.
 5. Five words for a cart: `vox_flow`, `vox_level`, `vox_dip`, `flow_next`, `flow_was`. Any block game can have running liquids with one call.
 
@@ -51,9 +52,9 @@ Four ways, the same views (`EMBER_FLOW_DRAW` was a local switch and is not in th
 | whole cubes, only the colours say that it is thin | on level ground a wall of water one block high; on a hill hardly to be told from the others | 70.5 % (11.7 ms) |
 | only half and whole blocks | the edge of a puddle is a step to the knee | as the next |
 | heights in level steps | right; small steps show near the source | as the next |
-| **heights that lean the way it runs** | **right, no steps** | **71.1 %, 79.1 % (11.9 to 13.2 ms)** |
+| **heights that lean the way it runs** | **right, no steps** | **71.1, 79.1, 82.8 % (11.9 to 13.8 ms)** |
 
-- So the second walk costs 0.1 to 1.4 ms where much runs, the colours of water instead of turf 1.4 ms, and nothing is paid when none is in view.
+- So where much runs the second walk costs 0.1 to 2 ms (it wanders by that much from one start of the program to the next), the colours of water instead of turf 1.4 ms, and nothing is paid when none is in view.
 - `e_vox_water` (second pass only, bounded and endless, C++ twin `water_cell`): the ray is cut with a plane that leans; a step between two heights of the same water is reported as its surface, so no dark seams show.
   A hit on running liquid is an ordinary face: the light comes from the cell in front, so nothing in any cart's text had to learn it.
 - **The eye over shallow water in its own cell** is the shapes' old case (camera value 23): the second pass walks alone. Under the surface the first pass passes all liquid, as ever.
@@ -124,19 +125,21 @@ ways (a full drop stays in the mask, farther ones join), so it never takes water
 **A wave**, every `ticks` ticks a liquid (both on one clock: 48 is four times 12, so slag's writes fall on water's):
 
 ```
-1. list = the cells to look at, sorted by y, x, z, each once; at most 256 a tick, the rest in the next ticks, all against the state before the slice
+1. list = the cells to look at, sorted by y, x, z, each once; at most 256 a tick, the rest in the next ticks, all against the state before the slice.
+   A liquid that gives light comes to or leaves at most 3 cells a tick (a wave of slag has 48 ticks for it)
    v = value(c). A side of c is unknown and v is less than before: it keeps what it had
    v > 0 and a cell of the other liquid beside, over or under it, and this liquid sets: the cell becomes the block both make
    v > 0 and c was free: the block of running liquid is written; a plant there is told as washed away. v = 0, not full, not rising: air again
    every cell that changed: itself and its six neighbours go on the next list
 2. for the wet cells of the list, the lowest first: measure the basin. Closed and wet: the lowest layer of it that is not full rises. Full but not fed any more, or open: it sinks
+   A deep part of a hollow that is filling, where nothing runs yet, is held and asked again; a layer that rises and that nothing asks for any more sinks from where it is
 3. a layer that rises gains 32 eighths of a cell a wave, shared by its cells; at eight eighths it is full. One that sinks loses an eighth a wave (both only looks: the rule sees "full" or "not")
 4. fullness changed: what runs over it and within five blocks of its rim is looked at
 ```
 
 **What puts cells on the list from outside.** The cart's writes are noted and looked at once, at the beginning of the next tick (a keg is up to eight calls of `vox_ball`): the changed cells and their neighbours, everything free
 within five blocks on the same layer and the one over it (a new hole turns water that is four blocks away), and **what the change closes**: from the free cells beside it the basins are measured, and what runs in them is looked at.
-A piece that comes in: its changed cells, and over its four borders running cells and changed cells beside a source. The land's own water beside the land's own air is never set going by this; only a change beside it does.
+A piece that comes in: its changed cells, over its four borders running cells and changed cells beside a source, and what runs within four blocks of them on the other side (it may see a way down now). The land's own water beside the land's own air is never set going by this; only a change beside it does.
 
 **Ties.** Values have none (a maximum). Cells are taken in the order y, x, z of the window; a layer's jobs by their lowest cell; both liquids want the same free cell: the first one defined is served first in a tick and has it.
 Everything is whole numbers. Two machines with the same input do the same in the same tick, as long as their pieces arrive in the same tick; where the store is slower they differ for a moment and settle the same.
@@ -231,15 +234,15 @@ brook. A Kettle's terrace pool runs down the steps when its rim is broken. The b
 |---|---|---|
 | looks a tick | 256 cells | most at once: 374 on the list (nine streams down a hill) |
 | basins a tick | 4,096 cells | a keg 584 in all, nine streams 16,875 in 115 waves |
-| a tick that works, mean / worst [H] | 1.0 / 5.0 ms | keg 0.38 / 1.5; three kegs 0.42 / 1.3; nine streams 0.78 / 4.8; a bucket of slag 0.71 / 1.4. In the game: kegs at the bank 1.29 / 3.6 before the last speed-up |
+| a tick that works, mean / worst [H] | 1.0 / 5.0 ms | in the game: two kegs at the bank 1.04 / 2.7, the hill 0.81 / 2.3. By itself: a keg 0.38 / 1.5, three 0.42 / 1.3, a bucket on open ground 0.84 / 3.3 |
 | the tick after a blast (the looks that follow it) [H] | 3 ms | keg 1.6, three kegs 3.5 |
-| light | in the above | slag 7.8 ms in 13 waves, 0.6 a wave: a lamp a cell; water next to nothing |
+| light | in the above | water next to nothing (0.1 ms a keg). **Slag is the dear one: a lamp a cell, 0.6 ms each**; nine streams at once were 5.4 ms a tick on average, 9.9 at worst, before the limit of three cells a tick; SLAGNOW |
 | sent to the chip, mean / most a tick [PC] | 32 / 256 KB | keg 4 / 71, three kegs 4 / 156, nine streams 18 / 246 |
 | the picture [H] | 59.5 a second, no second under 57 | 60.4 to 60.6, no second under 59 |
 | text of `land` | + 3,000 bytes | + 2,414 |
 | units | not the cart's | keg: about 1,500 a wave |
 
-The keg of a tour costs one tick of 13 ms in all (blast, light, loot, looks); before the looks were put together it was the same tick that was longest, so `ll-flow` measures it again first.
+The dearest tick of the keg tour is 10.6 ms in all (blast, light, loot, looks), of the hill 4.8.
 
 ---
 
@@ -250,13 +253,16 @@ a third of them in the middle of a flood. After every settling each cell equal: 
 
 | Part | Checked |
 |---|---|
-| bounded worlds: reach 7 with hollows of 512, 40 and none, reach 3 | 550 settled states a run |
-| endless: over borders of pieces and regions, the player goes away and comes back, the console is switched off in the middle, water that waits at the edge of the land | 130 states a run; what is stored is the player's own cells, the wet ones, the washed ones, nothing else |
+| bounded worlds: reach 7 with hollows of 512, 40 and none, reach 3 | 2,200 settled states a run |
+| endless: over borders of pieces and regions, the player goes away and comes back, the console is switched off in the middle, water that waits at the edge of the land | 350 states a run; what is stored is the player's own cells, the wet ones, the washed ones, nothing else |
 | far-off changes: a hole four steps from a source; a dam where no water has come | |
 | ponds: 300 cells run out in 2,276 ticks, a river gives for ever, a pond nobody touched is not written | |
 
 **Controls** (`--knob N`): a list of 200 cells must not be noticed, and is not. What runs round a change not looked at again: noticed. Nor what the change closes: noticed. Nor the borders of a piece that comes in: noticed.
 Land that is not here taken for a wall: noticed. The state not stored: not noticed, by design (it comes back from the sources).
+
+**Three faults the test found late**, each once in 600 to 6,000 states, so it must stay long: a full hollow under a filling one that nobody asked again; a rising layer that lost its feed; water four blocks from the border that
+did not see the way down in land that had just come. Two hundred seconds a run; the nightly run takes other seeds.
 
 **To build:** `shader_core_vox_test` and `shader_gl_test`: 200 random cameras over a brook, a fall, a rising hollow, the eye in its own shallow cell, chip against processor; `vox_flow_test` for two liquids at once (the outcome
 hangs on time there, so: no slag beside water anywhere, no source of water lost, each clinker told once); a cart in node that floods for an hour; `cairnlight_flow_test`: bucket, pot, blaze, crops, the cellar dry again, a save in the
@@ -297,9 +303,10 @@ middle of a flood; region files of format 3 in the fuzz; the web host's picture.
 2. `heights_reset` clears the rows, too: `flow_draw_all` puts the columns on the list again. A fresh texture holds 0, 0, 255, 0, and that must mean "nothing".
 3. Water over a drop gives nothing sideways. A source that hangs in the air falls; it does not spread.
 4. A change of the rule for one cell (`cost`, `rests`) needs the same change in the test's model, and in the ring that is looked at (four steps and one).
-5. The land's own unsettled liquid (the rings of slag at the Cinderlands' towers) stays still only until something changes beside it. A piece that is looked through must not set it going: ask `win_cell_edited`.
-6. `g_ground` must be raised by everything that writes a block: the known ways out are kept from wave to wave.
-7. The binary a test runs with and the carts it runs must be of one age: a cart with a new word does not load in an older program, and says only `rc=-1`.
+5. Nothing may hang on the order of a hash table: what is written and told goes through sorted lists (`std::map` in `hollows`), else the browser and the handheld tell the cart different things.
+6. The land's own unsettled liquid (the rings of slag at the Cinderlands' towers) stays still only until something changes beside it. A piece that is looked through must not set it going: ask `win_cell_edited`.
+7. `g_ground` must be raised by everything that writes a block: the known ways out are kept from wave to wave.
+8. The binary a test runs with and the carts it runs must be of one age: a cart with a new word does not load in an older program, and says only `rc=-1`.
 
 ---
 
