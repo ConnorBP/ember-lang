@@ -1,0 +1,128 @@
+// Glass and ice one sees through (plan_LONG_LAND 5.7): clear blocks bend what lies behind them. A free-standing wall of glass, a window in a wall with a room behind it (stairs, a pillar), a lump of ice,
+// a tower of glass and a lamp-lit corner, drawn by an @shader that asks `vox_behind`. The colour says the whole hit (block, face, place, how many panes), so a ray that ends in another cell
+// or behind another number of panes is another colour, and so is another word of the pane (its outer edge, its texel's colour, near, top row, diagonal: bits 21 to 29). The camera is the line the test replaces (glass_view_cam). console/tests/shader_gl_test.cpp compares the chip's picture with the processor's.
+global g_cpu: i64 = 0;
+
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; panes: i64; pane: i64; }
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = vox_behind(x, y, 64.0);
+    if (h.id == 0) { return lit(h.panes == 0 ? 1 : (h.out.y > 0.0 ? 10 : 11), 100); }
+    let inner: i64 = (h.out.x * h.out.x + h.out.y * h.out.y + h.out.z * h.out.z) < 0.999 ? 1 : 0;
+    let paint: i64 = vox_paint(h);
+    if (paint == 0) { return lit(2 + (h.side * 3 + (floor(h.far * 2.0) as i64) + (floor(h.u * 4.0) as i64) * 5 + (floor(h.v * 4.0) as i64) * 7 + h.x + h.y * 2 + h.z * 3 + inner * 6 + h.id + h.panes * 11 + ((h.pane >> 21) & 511) * 13) % 14, 100); }
+    return lit(2 + (paint * 3 + h.panes * 5 + ((h.pane >> 21) & 511) * 13 + (floor(h.at.x * 2.0) as i64) + (floor(h.at.z * 2.0) as i64) * 3 + (floor(h.at.y * 2.0) as i64) * 7) % 14, 100);
+}
+
+fn put(x: i64, y: i64, z: i64, id: i64) {
+    vox_box(x | (y << 8) | (z << 16), x | (y << 8) | (z << 16), id, 0 - 1);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_tex(r"""
+        66666666
+        6......6
+        6.7....6
+        6......6
+        6....7.6
+        6......6
+        6......6
+        66666666
+    """, 1);
+    vox_tex(r"""
+        6f66f666
+        f6666f66
+        66f66666
+        666f66f6
+        6666f666
+        f66666f6
+        66f6666f
+        6666f666
+    """, 2);
+    vox_tex(r"""
+        99999999
+        99299999
+        99999929
+        99999999
+        92999999
+        99999999
+        99929999
+        99999999
+    """, 3);
+    vox_tex(r"""
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+    """, 4);
+    vox_tex(r"""
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+    """, 5);
+    vox_tex(r"""
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+    """, 6);
+    vox_block(1, 0, 0, 2);                    // ground
+    vox_block(2, 1, 1, 4 + 33 * 256);         // glass (clear, with a frame: its texels that are not clear)
+    vox_block(3, 2, 2, 34 * 256);             // ice (clear all through)
+    vox_block(4, 3, 3, 2);                    // stone
+    vox_block(5, 4, 4, 2 + 8 * 256);          // stairs, rising to +z
+    vox_block(6, 5, 5, 2 + 4 * 256);          // a slab
+    vox_block(7, 6, 6, 2 + 14 * 16);          // a lamp (light 14)
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    // a free-standing wall of glass along z = 8, x 3 to 14, four high, and stones, a stair and a pillar behind it and sky above
+    for (let mut x: i64 = 3; x <= 14; x += 1) { for (let mut y: i64 = 4; y <= 7; y += 1) { put(x, y, 8, 2); } }
+    put(5, 4, 12, 4); put(5, 5, 12, 4); put(9, 4, 11, 5); put(10, 4, 11, 5); put(12, 4, 13, 4); put(12, 5, 13, 4); put(12, 6, 13, 4); put(7, 4, 10, 6);
+    // a house with a window of two by two glass blocks in its south wall and a room behind it: a pillar, stairs and a lamp
+    for (let mut x: i64 = 18; x <= 28; x += 1) { for (let mut y: i64 = 4; y <= 8; y += 1) { put(x, y, 16, 4); put(x, y, 26, 4); } }
+    for (let mut z: i64 = 16; z <= 26; z += 1) { for (let mut y: i64 = 4; y <= 8; y += 1) { put(18, y, z, 4); put(28, y, z, 4); } }
+    for (let mut x: i64 = 18; x <= 28; x += 1) { for (let mut z: i64 = 16; z <= 26; z += 1) { put(x, 9, z, 4); } }
+    put(22, 5, 16, 2); put(23, 5, 16, 2); put(22, 6, 16, 2); put(23, 6, 16, 2);
+    put(22, 4, 21, 4); put(22, 5, 21, 4); put(23, 4, 20, 5); put(24, 4, 20, 5); put(25, 4, 24, 6); put(21, 4, 24, 7);
+    // a lump of ice, two by two by two, with a pillar behind it, and a tower of glass
+    for (let mut x: i64 = 22; x <= 23; x += 1) { for (let mut y: i64 = 4; y <= 5; y += 1) { for (let mut z: i64 = 5; z <= 6; z += 1) { put(x, y, z, 3); } } }
+    put(23, 4, 2, 4); put(23, 5, 2, 4); put(22, 6, 2, 4);
+    for (let mut y: i64 = 4; y <= 8; y += 1) { put(6, y, 20, 2); }
+    put(6, 4, 24, 4); put(6, 5, 24, 4); put(7, 6, 24, 4);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    // glass_view_cam
+    vox_cam(8 * 256 + 97, 5 * 256 + 83, 2 * 256 + 61);
+    vox_look(0, 0 - 20, 40, 0);
+    vox_view();
+    shade(land);
+}

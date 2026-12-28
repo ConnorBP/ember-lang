@@ -63,6 +63,20 @@ const char kPrelude[] =
     "}\n";
 
 
+// The notes in the texts above are for who reads this file. The driver gets none: they took 4,500 of the 60,600 bytes of the block game's land, and a program's bytes are limited (kShaderTextLimit).
+void drop_comments(std::string& g) {
+    std::string out;
+    out.reserve(g.size());
+    for (size_t i = 0; i < g.size();) {
+        const size_t e = std::min(g.find('\n', i), g.size()), c = std::min(g.find("//", i), e);
+        size_t n = c;
+        if (c < e) while (n > i && g[n - 1] == ' ') --n;
+        if (n > i || c == e) { out.append(g, i, n - i); if (e < g.size()) out += '\n'; }   // (a line of notes alone goes whole)
+        i = e + 1;
+    }
+    g = std::move(out);
+}
+
 // Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.
 // layers(n, noise(x, y, z)) takes four floats in the C++ twin's native (the JIT passes 3 at most): one function for each n
 std::string noise_layers3_glsl() {
@@ -100,7 +114,7 @@ const char kVoxTopGlsl[] =
 // sizes 8, 4, 2, 1 along u and along v, for built things. Rows 336 .. 495: four sheets of 8 x 8 for loose stuff and plants, whose texel is picked by the spot's own block. Rows 496 .. 559: soft patches.
 // e_vox_wide: how many of the least width (`cm` thousandths) a texel has along u and v, seen along d from `far`; e_vox_built: the texel of a built thing's picture there, 255 where it is a hole (the C++ built_texel).
 // A walk that must know whether a pane's frame or its glass is hit asks these two: the same answer as vox_skin's at every distance. (The block's place may be the window's: home is a multiple of 16.)
-const char kVoxSkinGlsl[] = R"GLSL(vec2 e_vox_wide(int side, vec3 d, float far, int cm, ivec3 b) {
+const char kVoxBuiltGlsl[] = R"GLSL(vec2 e_vox_wide(int side, vec3 d, float far, int cm, ivec3 b) {
   vec3 a = side == 4 ? vec3(1.0) : abs(d);
   float c = max(side == 1 ? a.x : (side == 2 ? a.z : a.y), 0.0001);
   return max(side == 1 ? a.zy : (side == 2 ? a.xy : a.xz), vec2(c)) * (far * 16.0 / u_vcam[12] * (float(cm) * 0.001) * (0.8 + float((b.x * 7 ^ b.y * 5 ^ b.z * 13) & 15) * 0.025) / c);
@@ -113,7 +127,8 @@ int e_vox_built(int ti, int side, ivec3 b, ivec2 q, vec2 k) {
   q = (((q & 15) >> l) & (z - 1)) + 16 - z * 2;
   return e_vlook(176 + ti, q.y * 16 + q.x);
 }
-int e_vox_skin(int pk, int x, int z, int cm) {
+)GLSL";
+const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) {
   int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535, ti = e_vox_tex(id, side), kind = e_vox_kind(id);
   if (ti >= 160) return 134;
   vec2 k = e_vox_wide(side, e_vdir, e_vfar, cm, ivec3(x, y, z));
@@ -722,7 +737,8 @@ public:
             } else g += kVoxGlsl;
         }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
-        if (uses_skin_) g += kVoxSkinGlsl;
+        if (out_.uses_behind) g += "uniform highp usampler2D u_hitb;                  // vox_see with panes: what the pass with clear blocks did to each ray: the pane and the place (RGBA32UI)\n";
+        if (uses_skin_) { g += kVoxBuiltGlsl; g += kVoxSkinGlsl; }
         if (uses_sun_) g += sun_glsl(out_.endless);
         if (uses_vox_run_) { g += out_.endless ? "#define E_RC(v, i) (((v) + u_ve[i]) & 255)\n" : "#define E_RC(v, i) (v)\n"; g += kVoxRunGlsl; }
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
@@ -753,6 +769,7 @@ public:
             g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
             g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
             g += "}\n";
+            drop_comments(g);
             if (int64_t(g.size()) > kShaderTextLimit) {
                 refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) + ". Use fewer helpers, or fewer places that call them");
                 return false;
@@ -792,6 +809,7 @@ public:
         g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
+        drop_comments(g);
         if (int64_t(g.size()) > kShaderTextLimit) {
             refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
                                  ". Use fewer helpers, or fewer places that call them");
@@ -979,13 +997,17 @@ private:
         for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
         if (!sd) return false;
         std::string hit, miss;
+        bool want_f = false;     // the Hit has a field `panes`: the cart reads how many panes the ray went through and the first one's texel
+        for (const FieldDecl& f : sd->fields) if (f.name == "panes" || f.name == "pane") want_f = true;   // (either of the two alone, too)
+        if (want_f && !see) return false;
+        const bool want_b = see; // every walk of the pass reads the pane word and the true place of its hit (u_hitb): behind a bend they do not follow from the look
         bool has_farx = false;   // the Hit has a field `farx`: for a far cell the sun byte (bits 0..7) and a lamp bit (bit 8), else 0
         bool has_land = false;   // the Hit has a field `land` (a cart with a far map): 1 for a cell of the far map, else 0
         for (const FieldDecl& f : sd->fields) {
             const Type* ty = f.ty.get();
             if (!ty) return false;
             std::string h, m;
-            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land" || f.name == "farx";
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side" || f.name == "land" || f.name == "farx" || (want_f && (f.name == "panes" || f.name == "pane"));
             if (f.name == "land") has_land = true;
             if (f.name == "farx") has_farx = true;
             const bool real = f.name == "far" || f.name == "u" || f.name == "v";
@@ -993,8 +1015,8 @@ private:
             if (!whole && !real && !vec) return false;
             if (vec) {
                 if (ty->struct_name != "vec3") return false;
-                h = f.name == "at" ? "e_from + e_dir * h.t + n * 0.002" : "n";
-                m = f.name == "at" ? "e_from" : "vec3(0.0, 1.0, 0.0)";
+                h = f.name == "at" ? (want_b ? "e_pt + n * 0.002" : "e_from + e_dir * h.t + n * 0.002") : "n";
+                m = f.name == "at" ? (want_b ? "(e_bent ? e_at : e_from)" : "e_from") : (want_b ? "(e_bent ? e_dir : vec3(0.0, 1.0, 0.0))" : "vec3(0.0, 1.0, 0.0)");   // (a miss behind a pane: `out` is the direction the ray has at its end, for the sky)
             } else {
                 if (!ty->struct_name.empty() || ty->is_slice || ty->array_len > 0) return false;
                 const bool isf = ty->prim == Prim::F32;
@@ -1009,6 +1031,8 @@ private:
                 else if (f.name == "side") { he = "h.side"; me = "0"; }
                 else if (f.name == "land") { he = see ? "e_land" : "0"; me = "0"; }
                 else if (f.name == "farx") { he = see ? "e_farx" : "0"; me = "0"; }
+                else if (f.name == "panes") { he = "int((e_pw >> 10) & 3u)"; me = he; }
+                else if (f.name == "pane") { he = "int(e_pw)"; me = he; }
                 else if (f.name == "far") { he = "h.t"; me = "e_reach"; }
                 else if (f.name == "u") { he = "h.u"; me = "0.0"; }
                 else { he = "h.v"; me = "0.0"; }
@@ -1021,22 +1045,27 @@ private:
         const std::string st = glsl_struct(rt.struct_name, fn.loc);
         if (see && out_.far && !has_land) fail(fn.loc, "a cart with an @far function needs the field `land: i64` in its `Hit`");
         if (see) {   // the first pass has done the walk: read where this pixel's ray ended
-            out_.uses_see = true;
+            out_.uses_see = true; if (want_b) out_.uses_behind = true;
+            const std::string bread = want_b ?
+                "  uvec4 wb = uvec4(0u); if (e_p.x >= 0 && e_p.y >= 0 && e_p.x < 160 && e_p.y < 144) wb = texelFetch(u_hitb, e_p, 0);\n"
+                "  uint e_pw = wb.x & 0x3fffffffu; bool e_bent = e_pw != 0u; vec3 e_at = e_from;   // behind a pane: the direction at the end of the ray (its signs; the pane's bend keeps the sizes) and the exact place of the hit\n"
+                "  if (e_bent) { e_dir = abs(e_dir) * vec3((wb.x & 0x40000u) != 0u ? -1.0 : 1.0, (wb.x & 0x80000u) != 0u ? -1.0 : 1.0, (wb.x & 0x100000u) != 0u ? -1.0 : 1.0); e_vdir = e_dir; e_at = uintBitsToFloat(wb.yzw); }\n" : std::string();
             body =                "  float e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
                "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
                "  e_vdir = e_dir; ivec2 e_p = ivec2(floor(vec2(e_x, e_y) - u_view.xy)); uvec2 w = uvec2(0xffffffffu, 0u); if (e_p.x >= 0 && e_p.y >= 0 && e_p.x < 160 && e_p.y < 144) w = texelFetch(u_hit, e_p, 0).rg;\n"
-               + std::string(out_.far ? "  uint e_wy = (w.x >> 31) != 0u && w.x != 0xffffffffu ? (w.y & ~511u) : w.y; float t = uintBitsToFloat(e_wy);" : "  float t = uintBitsToFloat(w.y);") + " if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
+               + bread + std::string(out_.far ? "  uint e_wy = (w.x >> 31) != 0u && w.x != 0xffffffffu ? (w.y & ~511u) : w.y; float t = uintBitsToFloat(e_wy);" : "  float t = uintBitsToFloat(w.y);") + " if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
                + std::string(has_land ? "  int e_land = 0;\n" : "") + std::string(has_farx ? "  int e_farx = 0;\n" : "") +
                std::string(out_.far ? "  VHit h;\n"
                "  if ((w.x >> 31) != 0u) {   // a cell of the far map: the pass packed its side, block, top block and its place beside the eye's cell\n"
                "    e_land = 1; " + std::string(has_farx ? "e_farx = int(w.y & 511u); " : "") + "h.side = int((w.x >> 29) & 3u); h.id = int((w.x >> 22) & 127u); int ly = int((w.x >> 16) & 63u);\n"
                "    h.c = ivec3((int(w.x & 255u) - 128 + (u_ve[5] >> 2)) * 4, ly, (int((w.x >> 8) & 255u) - 128 + (u_ve[6] >> 2)) * 4); h.t = t;\n"
-               "    vec3 p = e_from + e_dir * t; vec3 r = vec3((p.x - float(h.c.x)) * 0.25, p.y - float(ly), (p.z - float(h.c.z)) * 0.25);\n"
+               "    vec3 p = " + std::string(want_b ? "e_bent ? e_at : e_from + e_dir * t" : "e_from + e_dir * t") + "; vec3 r = vec3((p.x - float(h.c.x)) * 0.25, p.y - float(ly), (p.z - float(h.c.z)) * 0.25);\n"
                "    h.u = clamp(h.side == 1 ? r.z : r.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2) ? 0.999 - r.y : r.z, 0.0, 0.999);\n"
                "  } else {\n  " : "  VHit h; ") +
                "h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int((w.x >> 27) & 7u); h.t = t; h.id = " + std::string(out_.endless ? "e_vox_rawo(h.c.x, h.c.y, h.c.z, 0)" : "e_vox_cell((h.c.x * u_vdz + h.c.z) * u_vdy + h.c.y)") + ";\n"
-               "  vec3 q = e_from + e_dir * t - vec3(h.c); h.u = clamp(h.side == 1 ? q.z : q.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2 || h.side == 4) ? 0.999 - q.y : q.z, 0.0, 0.999);\n"
+               "  vec3 q = " + std::string(want_b ? "(e_bent ? e_at : e_from + e_dir * t)" : "e_from + e_dir * t") + " - vec3(h.c); h.u = clamp(h.side == 1 ? q.z : q.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2 || h.side == 4) ? 0.999 - q.y : q.z, 0.0, 0.999);\n"
                + std::string(out_.far ? "  }\n" : "") +
+               std::string(want_b ? "  vec3 e_pt = e_bent ? e_at : e_from + e_dir * h.t;\n" : "") +
                "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else if (h.side == 2) n.z = e_dir.z >= 0.0 ? -1.0 : 1.0; else n.y = 1.0;\n"
                "  if ((w.x >> 30) == 1u) n *= 0.998;                 // a face inside its cell (a slab's top): see kInnerNormal\n"
                "  return " + st + "(" + hit + ");\n";
@@ -1916,7 +1945,7 @@ private:
             call_locs_.push_back(c.loc);
             const std::string nm = emit_fn(*f);
             call_locs_.pop_back();
-            if (f->name == "vox_see" && c.args.size() == 3) if (auto* rid = ast_as<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
+            if ((f->name == "vox_see" || f->name == "vox_behind") && c.args.size() == 3) if (auto* rid = ast_as<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
             std::string s = nm + "(";
             int64_t args_cost = 0;
             for (size_t i = 0; i < c.args.size(); ++i) {
@@ -2336,6 +2365,173 @@ std::string see_boxes_glsl_endless(bool with_far) {
              "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
              "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), (floatBitsToUint(ht) & ~511u) | hx);\n";
     g += "}\n";
+    return g;
+}
+
+// ---- glass and ice one sees through (plan_LONG_LAND 5.7) ---------------------------------------------------------------------------------------------------------------------------------------
+// The second pass of vox_see with clear blocks in view (ec_vox_clear): the same flat loop as see_boxes_glsl over the pixels whose first pass stopped at a shape or a clear block (kind bits 192).
+// GLASS (shape 33). A texel of its frame (its picture's texels that are not clear, when it has clear ones: kind bit 4) is hit like any block, at every distance by the picture vox_skin shows of it (e_vox_built keeps lines), so a pane never loses
+//   its frame. Through a clear texel the look goes on: within 10 blocks the first pane bends it by Snell's law (1.5), it goes through the block cell by cell, is mirrored at the block's own
+//   sides where it cannot get out and bends back where it can. Farther off, and through the panes after the first, it goes straight on: there the bend is a shift of a pixel or two that nobody sees, and
+//   it cost the handheld a fifth of a greenhouse. The look ends 48 blocks behind the first pane, and never reaches the far map.
+// ICE (shape 34, look row 173 bit 32). The look ends at its face: what a cart gets is the pane's word, the look's own direction and a place one block deep in the ice, for the light
+//   that comes from behind. Going on through it cost the handheld 9 to 20 ms a picture in a cave of ice. Ice behind a pane or a shape is hit like any block.
+// A second target (RGBA32UI, u_hitb) holds the PANE and the PLACE: the pane word is the first block's id (bits 0..6), its side (7..9), how many blocks were entered (10..11, at most 3), the texel of the first
+// face (12..14 column, 15..17 row, counted along the face's axes), the signs of the ray's direction at the end (18..20), whether a texel is at least a pixel wide (26), the top row of a pane (27: the block
+// above is another) and the place of the block along the face's diagonal (28..29: the sum of its two cell numbers & 3, for streaks longer than a block); of ice also an outer edge of the block (21: the pixel
+// lies on the block's edge and the block beside it is another) and, while 26 is set, the colour of the picture's texel there (22..25). A pane first met behind a shape has no top row. Then the three
+// floats of the place (the bits of x, y, z). A ray that met no clear block writes 0 there.
+// The C++ twin is `seek` (console_vox_gpu.cpp): keep every expression equal.
+const char kClearIorGlsl[] = R"GLSL(uint e_pane = 0u; vec3 e_pf = vec3(0.0), e_pd = vec3(0.0); float e_pT = 0.0;   // the pane; where the ray ended (from, direction, the way before from)
+void e_end(vec3 f, vec3 d, float T) { e_pf = f; e_pd = d; e_pT = T; }
+vec3 e_axis(int s) { return s == 1 ? vec3(1.0, 0.0, 0.0) : (s == 2 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)); }
+bool e_ice(int id) { return (e_vlook(173, id) & 32) != 0; }
+// glass: the ray meets side s of the cell c at the place r in it, tt from the eye. True where the pixel is the pane's frame: where vox_skin's picture of built things (e_vox_built) has a texel that is
+// no hole, near by and far off, so what is frame and which colour it has follow one rule (its `calm` here is 1.3, the one Cairnlight's land gives vox_skin). w: the word's bits 12..17, 26 and 28..29
+bool e_pane_frame(int id, int kind, int s, ivec3 c, vec3 r, vec3 d, float tt, out uint w) {
+  vec2 lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999), k = e_vox_wide(s, d, tt, 1300, c); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz), t8 = ivec2(lk * 8.0);
+  w = uint(t8.x) << 12 | uint(t8.y) << 15 | uint(max(k.x, k.y) < 1.0) << 26 | uint((lc.x + lc.y) & 3) << 28;
+  int ti = e_vlook(s == 0 ? 162 : 161, id);
+  return (kind & 4) != 0 && ti < 160 && e_vox_built(ti, s, c, ivec2(t8.x, (s == 1 || s == 2) ? int(clamp(0.999 - r.y, 0.0, 0.999) * 8.0) : t8.y), k) != 255;
+}
+// ice: its whole word but the count. One number for the width of a pixel does here: no frame hangs on it
+uint e_ice_word(int id, int s, ivec3 c, vec3 r, vec3 d, float tt) {
+  vec2 lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz), t8 = ivec2(lk * 8.0);
+  float px = tt * (2.0 / u_vcam[12]) / max(abs(s == 1 ? d.x : (s == 2 ? d.z : d.y)), 0.25), hw = max(px * 0.5, 0.125); bool nr = px <= 0.125, edge = false; int tq = 0;
+  if (nr) { int ti = e_vlook(s == 0 ? 162 : 161, id); if (ti < 160) tq = e_vlook(ti, ((s == 1 || s == 2) ? 7 - t8.y : t8.y) * 8 + t8.x) & 15; }
+  int ex = lk.x < hw ? -1 : (lk.x >= 1.0 - hw ? 1 : 0), ey = lk.y < hw ? -1 : (lk.y >= 1.0 - hw ? 1 : 0);
+  if (ex != 0) edge = (s == 1 ? e_vox_get(c.x, c.y, c.z + ex) : e_vox_get(c.x + ex, c.y, c.z)) != id;
+  if (ey != 0 && !edge) edge = ((s == 1 || s == 2) ? e_vox_get(c.x, c.y + ey, c.z) : e_vox_get(c.x, c.y, c.z + ey)) != id;
+  bool top = (s == 1 || s == 2) && e_vox_get(c.x, c.y + 1, c.z) != id;
+  return uint(id) | uint(s) << 7 | uint(t8.x) << 12 | uint(t8.y) << 15 | uint(edge) << 21 | uint(tq) << 22 | uint(nr) << 26 | uint(top) << 27 | uint((lc.x + lc.y) & 3) << 28;
+}
+)GLSL";
+// from the cell h.c, entered at h.t over side h.side. The first pane is worked out before the loop (straight code: all pixels of a wall do it together). Tags: @FAR@ what the world adds before the loop
+// (an endless world: the square of the ready cells), @CELL@ the cell's id and @TRY@ what the plain test is given for it, @COL@ the map of heights' texel of the column, @GRP@ of the group, @END@ the end
+// of the walk, @NEWFAR@ the end of the walk again after a bend, @LESS@ after the look's end came nearer
+const char kClearSeekGlsl[] = R"GLSL(void e_vox_seek(vec3 f, vec3 d, float reach, bool alone, inout VHit h) {
+  ivec3 c = ivec3(floor(f)); bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0 && !alone, bent = false;   // (alone: in the cell of a shape, or over running liquid in its own cell)
+  c = h.c; float t = h.t, T = 0.0; int s = h.side, gin = 0; e_pane = 0u; uint pw;
+  int id0 = e_vox_get(c.x, c.y, c.z), k0 = e_vlook(163, id0);
+  if ((k0 & 192) == 192 && !wet && !alone) {   // a clear block first (nearly always): glass, or ice
+    vec3 r = f + d * t - vec3(c), ax = e_axis(s);
+    if (e_ice(id0)) {
+      vec3 w = d * (1.0 / 1.31) * (1.0 - ax); e_pane = e_ice_word(id0, s, c, r, d, t) | 1u << 10;
+      e_end(f + d * t + (w + ax * sign(d) * sqrt(1.0 - dot(w, w))), d, t); h.id = 0; return;
+    }
+    if (e_pane_frame(id0, k0, s, c, r, d, t, pw)) { h.id = id0 | (k0 << 8); e_end(f, d, T); return; }   // the frame: hit as a block
+    e_pane = uint(id0) | uint(s) << 7 | 1u << 10 | pw | uint((s == 1 || s == 2) && e_vox_get(c.x, c.y + 1, c.z) != id0) << 27;
+    gin = id0; reach = min(reach, t + 48.0);
+    if (t < 10.0) { vec3 w = d * (1.0 / 1.5) * (1.0 - ax); f += d * t; T = t; reach -= t; t = 0.0; d = w + ax * sign(d) * sqrt(1.0 - dot(w, w)); bent = true; }
+  }
+  vec3 q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0)); ivec3 st = ivec3(q) * 2 - 1;
+  h.id = 0; h.t = reach; h.c = ivec3(0); h.side = 0; h.u = 0.0; h.v = 0.0;
+@FAR@  for (int i = 0; i < 224; i++) {
+@CELL@    if (id >= 128) id = 0;
+    if (gin != 0 && id != gin && !bent) gin = 0;   // out of a block that did not bend it: straight on
+    if (gin != 0) {
+      if (id != gin) {   // the block the ray is bent in is left
+        vec3 ax = e_axis(s); f += d * t; T += t; reach -= t; t = 0.0;
+        vec3 w = d * 1.5 * (1.0 - ax); float r = 1.0 - dot(w, w);
+        if (id != 0) { gin = 0; bent = false; }
+        else if (r > 0.0) { d = w + ax * sign(d) * sqrt(r); gin = 0; bent = false; }
+        else { c -= st * ivec3(ax); d -= 2.0 * d * ax; }
+        q = step(0.0, d); v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0)); st = ivec3(q) * 2 - 1; h.t = reach;
+@NEWFAR@        continue;
+      }
+    } else if (id != 0) {
+      int kind = e_vlook(163, id);
+      if ((kind & 192) == 192 && !wet && !e_ice(id)) {   // glass, after the first pane or behind a shape: its frame, or straight through
+        if (e_pane_frame(id, kind, s, c, f + d * t - vec3(c), d, t + T, pw)) { h.c = c; h.side = s; h.id = id | (kind << 8); h.t = t + T; e_end(f, d, T); return; }
+        if (e_pane == 0u) { e_pane = uint(id) | uint(s) << 7 | pw; reach = min(reach, t + 48.0); h.t = reach; @LESS@}
+        if (((e_pane >> 10) & 3u) < 3u) e_pane += 1u << 10;
+        gin = id;
+      } else if ((kind & 192) == 64 ? e_vox_box(id, kind, c, f, d, reach, h) : e_vox_try(@TRY@, c, t, s, f, d, wet, h)) { h.t += T; e_end(f, d, T); return; }
+    }
+    vec3 e = (vec3(c) + q - f) * v;
+    float tn = min(e.x, e.z), y0 = f.y + d.y * t, y1 = f.y + d.y * tn;
+    uvec4 m = gin == 0 ? texelFetch(u_vh, @COL@, 0) : uvec4(0u);
+    if (gin == 0 && (min(y0, y1) >= float(wet ? m.a : m.r) || (min(y0, y1) >= float(m.g) && max(y0, y1) <= float(m.b)))) {   // the way through the column is free: is the group's?
+      ivec2 g = c.xz >> 2; vec2 eg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * v.xz; float tg = min(eg.x, eg.y);
+      m = texelFetch(u_vh, @GRP@, 0); y1 = f.y + d.y * tg;
+      if (min(y0, y1) >= float(wet ? m.a : m.r) || (min(y0, y1) >= float(m.g) && max(y0, y1) <= float(m.b))) {
+        ivec2 p = clamp(ivec2(floor(f.xz + d.xz * tg)), g << 2, (g << 2) + 3); t = tg;
+        if (eg.x < eg.y) { c.x = (g.x << 2) + (st.x > 0 ? 4 : -1); c.z = p.y; s = 1; } else { c.z = (g.y << 2) + (st.z > 0 ? 4 : -1); c.x = p.x; s = 2; }
+      } else { t = tn; if (e.x < e.z) { c.x += st.x; s = 1; } else { c.z += st.z; s = 2; } }
+      c.y = int(floor(f.y + d.y * t));
+    } else if (e.y < tn) { t = e.y; c.y += st.y; s = q.y > 0.0 ? 3 : 0; }
+    else { t = tn; if (e.x < e.z) { c.x += st.x; s = 1; } else { c.z += st.z; s = 2; } }
+    if (@END@) { e_end(f, d, T); return; }
+    c.y = min(c.y, @TOP@);
+  }
+  e_end(f, d, T);
+}
+)GLSL";
+
+namespace {
+std::string clear_seek(int kind) {
+    std::string t = kClearSeekGlsl;
+    auto rep = [&](const char* tag, const std::string& by) { const std::string k = tag; for (size_t i; (i = t.find(k)) != std::string::npos;) t.replace(i, k.size(), by); };
+    if (kind == 0) {
+        rep("@FAR@", ""); rep("@NEWFAR@", ""); rep("@LESS@", "");
+        rep("@CELL@", "    int j = (c.x * u_vdz + c.z) * u_vdy + c.y, id = e_vox_cell(j);\n"); rep("@TRY@", "j");
+        rep("@COL@", "c.zx"); rep("@GRP@", "ivec2(g.y, 256 + g.x)");
+        rep("@END@", "t > reach || c.x < 0 || c.z < 0 || c.x >= u_vdx || c.z >= u_vdz || c.y < 0 || (c.y >= u_vdt && d.y >= 0.0 && gin == 0)"); rep("@TOP@", "u_vdy - 1");
+    } else {
+        rep("@FAR@", "  float far = min(reach, e_vox_sq(f, q.xz, v.xz));\n  ivec2 w0 = ivec2(u_ve[0], u_ve[1]), ge = w0 >> 2;\n"); rep("@NEWFAR@", "        far = min(reach, e_vox_sq(f, q.xz, v.xz));\n"); rep("@LESS@", "far = min(far, reach); ");
+        rep("@CELL@", "    ivec2 pp = (c.xz + w0) & 255, base = e_vox_tx(pp.x, pp.y);\n    int id = int(texelFetch(u_vox, ivec2(base.x + c.y, base.y), 0).r);\n"); rep("@TRY@", "base");
+        rep("@COL@", "pp.yx"); rep("@GRP@", "ivec2(((g + ge) & 63).y, 256 + ((g + ge) & 63).x)");
+        rep("@END@", "t > far || c.y < 0 || (c.y >= 64 && d.y >= 0.0 && gin == 0)"); rep("@TOP@", "63");
+    }
+    return t;
+}
+// the pixel's part: the same for the three worlds but for what follows a miss
+const char kClearMainHead[] = "uniform float u_reach;\nuniform highp usampler2D u_hit;\nvoid main() {\n"
+         "  bool alone = u_vcam[23] > 0.5; uvec2 w = uvec2(0u); o_hitb = uvec4(0u);\n"
+         "  if (!alone) { w = texelFetch(u_hit, ivec2(gl_FragCoord.xy), 0).rg; if ((w.x >> 30) != 1u) { o_hit = w; return; } }\n"
+         "  o_hit = uvec2(0xffffffffu, 0u);\n"
+         "  float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y, e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
+         "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n";
+// what is written when the ray is done (hit h, or none): the pane and the place, and the hit
+const char kClearWrite[] =
+         "  if (e_pane != 0u) o_hitb = uvec4(e_pane | uint(e_pd.x < 0.0) << 18 | uint(e_pd.y < 0.0) << 19 | uint(e_pd.z < 0.0) << 20, floatBitsToUint(e_pf + e_pd * (h.id != 0 ? h.t - e_pT : 0.0)));\n"
+         "  if (h.id != 0) { o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27 | uint(h.id >> 16) << 30, floatBitsToUint(h.t)); return; }\n";
+}  // namespace
+
+std::string see_clear_glsl(int kind) {
+    std::string g; g += kPrelude;
+    auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
+    cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\nlayout(location = 1) out highp uvec4 o_hitb;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
+    std::string v; v += kind == 0 ? std::string(kVoxGlsl) : endless_vox_glsl();
+    if (v.empty() || !pass_walk(v) || !pass_marks(v)) return std::string();
+    g += v; g += kind == 0 ? "#define E_COL(v, i) (v)\n" : "#define E_COL(v, i) (((v) + u_ve[i]) & 255)\n"; g += kSeeBoxBoxGlsl; g += kVoxBuiltGlsl; g += kClearIorGlsl; g += clear_seek(kind);
+    if (kind == 2) g += kFarWalkGlsl;
+    g += kClearMainHead;
+    if (kind == 0)
+        g += "  VHit h; h.id = 0; h.u = 0.0; h.v = 0.0;\n"
+             "  if (alone) { h.c = ivec3(floor(e_from)); h.side = 0; h.t = 0.0; }\n"
+             "  else { h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int((w.x >> 27) & 7u); h.t = uintBitsToFloat(w.y); }\n"
+             "  e_vox_seek(e_from, e_dir, u_reach, alone, h);\n"
+           + std::string(kClearWrite) + "}\n";
+    else {
+        g += "  vec3 e_g = abs(e_from) + abs(e_dir); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || e_from.y < 0.0) return;\n"
+             "  VHit h; h.id = 0; h.u = 0.0; h.v = 0.0;\n"
+             "  if (alone) { h.c = ivec3(floor(e_from)); h.side = 0; h.t = 0.0; }\n"
+             "  else { h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int((w.x >> 27) & 7u); h.t = uintBitsToFloat(w.y); }\n";
+        if (kind == 2) g += "  bool far_on = (u_ve[7] & 255) != 0; float rn = far_on ? min(u_reach, float((u_ve[7] >> 8) & 255) - 12.0 * e_dither(e_x, e_y)) : u_reach;\n  e_vox_seek(e_from, e_dir, rn, alone, h);\n";
+        else g += "  e_vox_seek(e_from, e_dir, u_reach, alone, h);\n";
+        g += kClearWrite;
+        if (kind == 2)
+            g += "  if (!far_on || e_pane != 0u) return;\n"   // (behind a pane the look has ended long before)
+                 "  vec3 e_f = e_pf, e_d = e_pd; float qx = e_d.x >= 0.0 ? 1.0 : 0.0, qz = e_d.z >= 0.0 ? 1.0 : 0.0;\n"
+                 "  float ix = 1.0 / (max(abs(e_d.x), 0.000001) * (qx * 2.0 - 1.0)), iz = 1.0 / (max(abs(e_d.z), 0.000001) * (qz * 2.0 - 1.0));\n"
+                 "  float t0 = max(min(rn - e_pT, e_vox_sq(e_f, vec2(qx, qz), vec2(ix, iz))), 0.0);\n"
+                 "  float ht; int hside, hid, hy; ivec2 hc; uint hx;\n"
+                 "  if (!e_far_walk(e_f, e_d, t0, u_reach - e_pT, ht, hside, hid, hy, hc, hx)) return;\n"
+                 "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
+                 "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), (floatBitsToUint(ht + e_pT) & ~511u) | hx);\n";
+        g += "}\n";
+    }
     return g;
 }
 

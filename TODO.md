@@ -1736,7 +1736,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
   - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
 - [x] Joined with wave two of the Long Land: the picture that slides is part of `vox_skin`'s rule, the generated text for `land` has 55,355 of 65,536 bytes (57,818 before the `#line` lines went).
-- [ ] Glass has to be joined by hand: its frame must use the same rule for built blocks, `e_vox_built`.
+- [x] Glass is joined: its frame uses the same rule for built blocks, `e_vox_built`, in the walk and in the colours.
 
 ## Left After the Music Repairs (2026-12-28)
 
@@ -1789,3 +1789,19 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] `land16` (sixteen standing views one after the other) stays a little under 60 pictures a second on the handheld, with and without running water: two seconds in which the view jumps.
 - [ ] A flood of more than 65,000 cells of hollows in one go takes minutes to settle.
 - [ ] A bounded world read from a pack gets its running water anew; the pack does not hold how far it had come.
+
+## Glass and Ice One Sees Through (2026-12-28)
+
+- [x] Light, lamps and the sun go through glass and ice (shapes 33 and 34); old houses are bright inside, in the three older worlds, too.
+- [x] Glass: one sees what lies behind, bent by the first pane near by; every pane keeps its frame from 3 blocks to 45, by the rule of built things; light streaks and a lighter top row, so that nobody walks into a wall. Running water, lamps, plants, stairs and the land are seen through it.
+- [x] Ice: a face of its own, milky with white edges and blue cracks, the sky in it; a lamp behind it glows through at night.
+- [x] `vox_behind` for every block game; the exact reference test (0 of 4,983 looks differ), chip against processor in 140 views with glass (worst 1 pixel of 23,040), a brook through two panes (0 pixels).
+- [x] The next picture's walk goes to the chip before the program waits for the picture before (`ShaderGl::see_ahead`): 45 pictures a second to 50 and 52 right before a wall of glass (on and off in turn), and a gain wherever the chip is the slow one.
+- [x] A driver gets a shader's text without the notes in it: 4,900 bytes less for Cairnlight's land.
+- [ ] Glass costs 0.6 to 0.7 ms of chip a picture where none is in view (12.0 against 11.4; the goal was 0.1). About 0.5 is the mere presence of the code of ice and of the tint in `land`: with either taken out it is 11.7 to 11.8. Reading the pane's texture only on demand, one sky in place of three and fewer live numbers gained nothing one can measure (spread 0.2 to 0.3); one sky even cost walls of glass 0.5 ms and was taken back. The heaviest scene with running water (a river that breaks its bank) has 57 to 60 pictures a second with it, 60 without. Left to try: a program of its own for pictures without glass.
+- [ ] A greenhouse that fills half of the picture runs at 51 to 55 pictures a second, not 60 (17.5 to 18 ms of chip a picture); a wall of glass at 9 blocks at 51 to 54, right before the nose at 45 to 52 (18.4 to 20 ms). A view this near the limit either holds the rhythm of the screen or misses it, so runs differ by 1 ms. Accepted for now. The streaks, the sheen and the cooler hue are 1 ms of it. What is left to try: hand over the colour pass, too, before the swap.
+- [ ] The bend ends at 10 blocks: walking up to a window its view jumps by a pixel or two there.
+- [ ] Ice is not looked through. A clear look through ice cost 16 to 21 ms; a stronger chip could have it.
+- [ ] Ice behind a pane is drawn as a solid block in its old picture.
+- [ ] A pane first met behind a stair or a torch has no lighter top row and no bend.
+- [ ] Glass of one block only: no thin panes, no coloured glass, no light bent on the floor.

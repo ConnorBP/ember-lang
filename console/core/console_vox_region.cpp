@@ -215,7 +215,7 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
                 for (int y = S.sy - 1; y >= 0; --y) {
                     const int v = c[y];
                     if (v == 0 || (v & 0x80)) continue;
-                    if (S.blk[v].thin) continue;
+                    if (S.blk[v].thin && !S.blk[v].clear) continue;
                     ct = y;
                     if (y + 1 > bh) { bh = y + 1; bid = v; }
                     break;

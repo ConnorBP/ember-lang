@@ -399,11 +399,15 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 
 ### 5.7 Glass and ice one sees through (wave 3)
 
-- **First the light:** shape number 33, "clear": sky light, lamps and the sun go through glass and ice. Today glass keeps the day out like a wall. Costs the chip nothing.
-- **Then the look**, trial commit `7edc59ca`, form f: the first walk stops at the pane as at a cube; a second pass (`clear_glsl`), drawn only while a clear block is in view, bends the ray by Snell's law (glass 1.5, ice 1.31), goes through cell by cell, is thrown back where it cannot get out, and is bent back when it leaves. It hands over the *place* of the hit, because behind a bend it does not follow from the look.
-  It asks the group of 4 x 4 columns first (0.7 ms cheaper). A cooler step of the hue, 0.85 of the light a pane, the sky's brightness at low angles.
-- **The price** [H, waited]: 0 without glass in view; a window + 0.3 to 1.5 ms; ice + 2 to 3; a wall of glass that fills the picture about 21 ms. **What keeps the wall in bounds:** the look behind glass ends at 48 blocks in haze, and the sky's colour is worked out once and shared (0.5 to 0.9 ms). A greenhouse seen from outside is the view to show before landing.
-- New word `vox_behind(x, y)` for the cart's colours; the processor's twin; the endless text.
+As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit `7edc59ca`):
+
+- **Light:** shape numbers 33 (glass) and 34 (ice) are clear: sky light, lamps and the sun go through. It costs the chip nothing.
+- **Glass.** The first walk stops at a pane as at a cube; a second pass, drawn only while a clear block or a shape is in view, goes on (`see_clear_glsl`; the processor's twin is `seek`). The first pane within 10 blocks bends the look (Snell, 1.5, thrown back where it cannot get out); farther panes and all after the first are looked through straight. The look ends 48 blocks behind the first pane, in haze.
+  What is frame and what is hole is `vox_skin`'s rule for built things (`e_vox_built`), asked by the walk and by the colours, so a pane has its frame at every distance. The place of the hit is handed over, because behind a bend it does not follow from the look.
+- **Ice** ends the look at its face. `land` gives it a face of its own: milky, the sky in it, white outer edges, blue cracks near by; the light a block deep in it shines through, so a lamp makes a cave of ice glow at night.
+- **The word** for a cart is `vox_behind(x, y, reach)` with `panes` and `pane` in its `Hit`. Tint: 0.85 of the light a pane, a cooler step where that hue can be as light, the sky at low angles, light streaks four blocks long, a lighter top row.
+- **What was tried and dropped,** each measured by view in the real program with every picture drawn: the whole look through ice, cell by cell (ice 27 to 32 ms a picture where 11 are the land's own); a second wall of ice as a solid block (rough); a look three cells deep into ice (torn dark patches); the first pass's nested walk after the pane, a tight loop for free columns, fewer reads, fewer live numbers, shapes and plants left out of the text (no gain, or worse); 16 or 32 blocks behind a pane instead of 48 (0.5 ms).
+- **The price** [H]: section 6.1.
 
 ### 5.8 Living light (wave 2) and weather (wave 5)
 
@@ -424,7 +428,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 | Cairnlight's colours, endless, horizon 480, coarse start [H] | 11.9 to 13.7 | 15.2 |
 | shapes in view: waited / in play [D] | + 1.6 / + 0.13 | |
 | wave 2, living light | + 0.5 at most, 0 without lamps | |
-| wave 3, glass, only in view | + 0.3 to 1.5 for windows | about 21, a wall before the nose |
+| wave 3, glass [H, in play] | none in view + 0.6 to 0.7 (its code in `land`; the goal was 0.1), house with six windows + 1 to 2, ice + 0 to 1.5, greenhouse over half of the picture + 6 | + 4.5 to 8, a wall right before the nose (18.4 to 20 in all) |
 | wave 5, weather | + 0.4 at most | |
 | **limit** without glass and shapes in view | **14.6** | **16.7** |
 
@@ -470,7 +474,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **A second limit: 20,000 steps** of the program written out in full (`kShaderSizeLimit`; both sides of every `if`, a helper once for each call). No report says where `land` stands against it. `ll-picture` reports the number first; every package that owns the picture gives steps and bytes before and after; under 2,000 steps left is told to the main session before the next wave starts.
 
-**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass, mist and mirror (+ 4,900) it comes to about 60,300: some 5,200 bytes are left then. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
+**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass and running water joined, too (the same day): **58,236 bytes and 3,950 steps**; the driver no longer gets the notes that explain the text (4,900 bytes), so mist and mirror (+ 3,200) come to about 61,500. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
 ### 6.5 The save
 
@@ -614,7 +618,7 @@ Each has a default that is used until he does.
 |---|---|---|
 | 1 | Which world does a new player see first in the title? | THE LONG LAND; whoever has a save stays where he was |
 | 2 | May a keg break a house of boards? | yes: bricks, slate brick and clinker hold, boards and plaster do not |
-| 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed; windows, ice and greenhouses from a few steps away stay at 60 |
+| 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed (measured: 45 to 52 pictures a second); windows and ice stay at 60, a greenhouse that fills half of the picture has 51 to 55 |
 | 4 | Really no jump from fire to fire? | none; you wake at the last fire you lit, boats and carts come when a bell calls |
 | 5 | The names: Wick, Emberwood, Kettles, Pale Sands, Cinderlands, march, "the long night" of a Great Cairn. | as here, after the usual check against other games, books and trade marks; "the long night" is the one most likely to be taken for somebody else's |
 | 6 | Arm's offline compiler shows the registers of a shader at the desk (a free download with its own licence). | not used; the handheld decides |
