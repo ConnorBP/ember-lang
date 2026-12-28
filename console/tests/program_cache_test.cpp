@@ -94,6 +94,25 @@ int main() {
     ok(pc.load(key, "d", fmt, out), "... and taken again at 0600 (control)");
     ok(::link(pc.path_of(key).c_str(), (root + "/f/other_name").c_str()) == 0 && !pc.load(key, "d", fmt, out), "a file with a second name is not taken");
   }
+  // a card without owners and modes (FAT, exFAT: the handhelds): everything on it shows the mount's mode (here 0777 and 0666) and chmod changes
+  // nothing, so a load must not be refused for the mode; a link is still not read. CONTROL: the same folder on a filesystem with modes is refused.
+  {
+    ProgramCache pc; pc.set_dir(root + "/m");
+    ok(pc.store(key, "d", 1, bin.data(), bin.size()), "card without modes: stored (set up)");
+    ok(::chmod((root + "/m").c_str(), 0777) == 0 && ::chmod(pc.path_of(key).c_str(), 0666) == 0, "card without modes: the folder and the file look open to all");
+    ProgramCache::test_modeless() = 0;
+    ok(!pc.load(key, "d", fmt, out), "card without modes: with modes this folder is not trusted (control)");
+    ProgramCache::test_modeless() = 1;
+    ok(pc.load(key, "d", fmt, out) && out == bin, "card without modes: the saved program is taken although the mode says open to all");
+    const ProgramCache::Key k2{33, 44};
+    ok(pc.store(k2, "d", 1, bin.data(), bin.size()) && pc.load(k2, "d", fmt, out), "card without modes: a new program is stored and read back");
+    struct stat st; ok(::stat((root + "/m").c_str(), &st) == 0 && (st.st_mode & 0777) == 0777, "card without modes: the folder's mode is left alone");
+    ok(!pc.load(key, "other", fmt, out), "card without modes: the driver's name still counts");
+    const std::string moved = root + "/m/moved";
+    fs::rename(pc.path_of(key), moved);
+    ok(::symlink(moved.c_str(), pc.path_of(key).c_str()) == 0 && !pc.load(key, "d", fmt, out), "card without modes: a link is still not read");
+    ProgramCache::test_modeless() = -1;
+  }
   // cut, flipped and lengthened files
   {
     ProgramCache pc; pc.set_dir(root + "/g");

@@ -5,6 +5,9 @@
 // a time, by name). On Unix the folder and the files must be this user's own and not open to others (the folder is made 0700, a file 0600), a
 // link is never followed (a planted link where a file or the side name should be is not read and not written through), and the side file is made
 // exclusively. A write that fails (a full card) is no error: nothing is stored and no half file stays.
+// A card without owners and modes (FAT, exFAT: where the handhelds keep the games and this folder) shows the mount's one owner and mode on everything
+// and chmod changes nothing there: the owner and mode tests say nothing about a file on it and are left out (who may write the card may replace the
+// program itself); the link, the one-name, the length, the driver's name and the checksum tests stay.
 // No GL here: the binary is a byte string and a format number. ShaderGl does the glGetProgramBinary / glProgramBinary part.
 #pragma once
 #include <cstdint>
@@ -21,6 +24,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 #define EMBER_PC_POSIX 1
+#if defined(__linux__)
+#include <sys/vfs.h>
+#endif
 #endif
 
 namespace ember::display {
@@ -153,12 +159,31 @@ class ProgramCache {
     c.sum = 0;
     return checksum((const uint8_t*)&c, sizeof c) * 0x100000001b3ull ^ checksum((const uint8_t*)tag.data(), tag.size()) ^ checksum(d, n);
   }
+ public:
+  // tests: 1 = treat the folder as lying on a card without owners and modes, 0 = as on a filesystem with them, -1 = ask the system
+  static int& test_modeless() { static int v = -1; return v; }
+ private:
 #ifdef EMBER_PC_POSIX
+  // True when `path` lies on a filesystem that keeps no owner and no mode for a file (FAT, exFAT, NTFS, also through FUSE).
+  static bool modeless(const char* path) {
+    if (test_modeless() >= 0) return test_modeless() == 1;
+#if defined(__linux__)
+    struct statfs sf;
+    if (::statfs(path, &sf) != 0) return false;
+    const unsigned long t = (unsigned long)sf.f_type & 0xfffffffful;
+    return t == 0x4d44ul || t == 0x2011bab0ul || t == 0x65735546ul || t == 0x5346544eul || t == 0x7366746eul;   // msdos/vfat, exfat, fuse, ntfs, ntfs3
+#else
+    (void)path;
+    return false;
+#endif
+  }
   // The folder is this user's own, is no link, and nobody else may write in it. `make`: the first store may tighten a folder an older
-  // version made (this user's own, 0755) to 0700; a load never changes anything.
+  // version made (this user's own, 0755) to 0700; a load never changes anything. On a card without modes: a real folder, no link.
   bool dir_is_ours(bool make) const {
     struct stat st;
-    if (::lstat(dir_.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid()) return false;
+    if (::lstat(dir_.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+    if (modeless(dir_.c_str())) return true;
+    if (st.st_uid != ::geteuid()) return false;
     if (st.st_mode & 022) { if (!make || ::chmod(dir_.c_str(), 0700) != 0) return false; }
     else if (make && (st.st_mode & 077) != 0) ::chmod(dir_.c_str(), 0700);
     return true;
@@ -171,8 +196,9 @@ class ProgramCache {
       fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
       if (fd < 0) return false;
       struct stat st;
-      if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 022) || st.st_nlink != 1 ||
-          (uint64_t)st.st_size > kCapBytes + sizeof(Head) + 1100) { ::close(fd); fd = -1; return false; }
+      bool good = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size <= kCapBytes + sizeof(Head) + 1100;
+      if (good && !modeless(path.c_str())) good = st.st_uid == ::geteuid() && !(st.st_mode & 022);
+      if (!good) { ::close(fd); fd = -1; return false; }
       return true;
     }
     bool read(void* b, size_t n) {
