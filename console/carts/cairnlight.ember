@@ -4165,7 +4165,12 @@ fn survive_tick() {
     if (g_warm <= 0 && g_bank <= 0) { die(1); }
 }
 
+
 fn hit_player(n: i64, fx: i64, fz: i64, shove: i64) {
+    hint_show(H_HURT);
+    blow_player(n, fx, fz, shove);
+}
+fn blow_player(n: i64, fx: i64, fz: i64, shove: i64) {
     let dmg: i64 = n * EMBER + (g_diff == 2 ? EMBER / 2 : 0);
     take_warmth(dmg);
     g_hurt_t = 14;
@@ -4179,7 +4184,6 @@ fn hit_player(n: i64, fx: i64, fz: i64, shove: i64) {
     g_kn_y = 380;
     g_blows += 1;
     sfx_hurt();
-    hint_show(H_HURT);
     if (g_warm <= 0 && g_bank <= 0) { die(3); }
 }
 
@@ -11640,6 +11644,21 @@ fn lk_blazes_tick() {
     }
 }
 
+
+
+fn lk_listed(x: i64, y: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < lk_bn; i += 1) { if (lk_bx[i] == x && lk_by[i] == y && lk_bz[i] == z) { return true; } }
+    return false;
+}
+fn lk_orphans() {
+    let bx: i64 = (g_px >> 8) - 16; let by: i64 = (g_py >> 8) - 6; let bz: i64 = (g_pz >> 8) - 16;
+    for (let mut k: i64 = 0; k < 8 && lk_bn < LK_BLZ; k += 1) {
+        let h: i64 = ((lk_tk * 8 + k) * 5003) & 16383;
+        let x: i64 = bx + (h & 31); let z: i64 = bz + ((h >> 5) & 31); let y: i64 = by + (h >> 10);
+        if (vox_get(x, y, z) == B_BLAZE && !lk_listed(x, y, z)) { lk_bx[lk_bn] = x; lk_by[lk_bn] = y; lk_bz[lk_bn] = z; lk_ba[lk_bn] = 0; lk_bn += 1; }
+    }
+}
+
 fn lk_leaves_burn(bx: i64, by: i64, bz: i64) -> i64 {
     let mut n: i64 = 0;
     for (let mut x: i64 = bx - 3; x <= bx + 3; x += 1) { for (let mut z: i64 = bz - 3; z <= bz + 3; z += 1) { for (let mut y: i64 = by - 3; y <= by + 3; y += 1) {
@@ -11702,14 +11721,22 @@ fn lk_loot_add(id: i64, n: i64) {
     if (lk_loot < 40) { lk_la[lk_loot] = id; lk_ln[lk_loot] = n; lk_loot += 1; }
 }
 
+
+
+fn lk_rest(x: i64, y: i64, z: i64) {
+    for (let mut i: i64 = 0; i < lk_loot; i += 1) {
+        if (lk_ln[i] > 0) { let n: i64 = min(lk_ln[i], STACK); g_stat_found += n; lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z); lk_ln[i] = 0; }
+    }
+}
 fn lk_heaps(x: i64, y: i64, z: i64) {
-    for (let mut r: i64 = 0; r < 8; r += 1) {
+    for (let mut r: i64 = 0; r < 8 && item_free() >= 0; r += 1) {
         let mut best: i64 = 0 - 1;
         for (let mut i: i64 = 0; i < lk_loot; i += 1) { if (lk_ln[i] > 0 && (best < 0 || lk_ln[i] > lk_ln[best])) { best = i; } }
         if (best < 0) { return; }
         drop_out(lk_la[best], min(lk_ln[best], STACK), x, y, z);
         lk_ln[best] = 0;
     }
+    lk_rest(x, y, z);
 }
 
 fn lk_shock(x: i64, y: i64, z: i64) {
@@ -11717,7 +11744,7 @@ fn lk_shock(x: i64, y: i64, z: i64) {
     let dx: i64 = g_px - fx; let dz: i64 = g_pz - fz; let dy: i64 = g_py + 200 - (y * 256 + 128);
     let d2: i64 = dx * dx + dz * dz + dy * dy;
     if (d2 < 3584 * 3584) { g_lag = min(g_lag, 0 - 60); }
-    if (d2 < 1280 * 1280) { hit_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
+    if (d2 < 1280 * 1280) { blow_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0) { continue; }
         let ex: i64 = c_x(i) - fx; let ez: i64 = c_z(i) - fz; let ey: i64 = c_y(i) - y * 256;
@@ -11908,6 +11935,7 @@ fn lk_tick() {
     while (lk_pn > 0 && lk_lit_n() < LK_KEGS) { lk_pn -= 1; lk_fuse(lk_px[lk_pn], lk_py[lk_pn], lk_pz[lk_pn], 6 + lk_hash(lk_pn, 3, 5) % 13); }
     if (lk_tk % 10 == 3) { lk_flames_tick(); }
     lk_blazes_tick();
+    lk_orphans();
     if (lk_qn > 0) { lk_pour(); }
     if (lk_echo > 0) { lk_echo -= 1; if (lk_echo == 0) { voice(1, 5); tone(120, 70, 500); } }
     if (lk_fl_t > 0) {

@@ -206,6 +206,7 @@ for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false],
 // They find their places from the rule's own names (march_kind, march_x, fire_bowl, village_at, ll_ground), so they run in any seed.
 const hasLong = /\bconst W_LONG\b/.test(src) && /\bfn march_kind\b/.test(src);
 const llCode = `
+global bn_vx: i64 = 0; global bn_vz: i64 = 0;
 fn bn_ll_find(k: i64, skip: i64) -> i64 {
     let mut left: i64 = skip;
     for (let mut r: i64 = 0; r < 9; r += 1) { for (let mut mx: i64 = 0 - r; mx <= r; mx += 1) { for (let mut mz: i64 = 0 - r; mz <= r; mz += 1) {
@@ -232,10 +233,10 @@ const llBody = (kind) => {
 }
 `;
   if (kind === 'village') return `
-        if (bn_play == 2) { village_at(0, 0); }
+        if (bn_play == 2) { village_at(0, 0); bn_vx = g_vp_x; bn_vz = g_vp_z; }   // (kept in the driver's own names: the game asks for other villages too, and each answer lands in g_vp_x)
         if (bn_play == 240 && village_at(0, 0)) { bn_ll_lamps(g_vp_x, g_vp_z); }   // (the land round it stands by now: a lamp outside the window would be refused)
         let a: i64 = (bn_play * 40) & 4095;
-        let x: i64 = g_vp_x + (isin(a) * 10) / 16384; let z: i64 = g_vp_z + (icos(a) * 10) / 16384;
+        let x: i64 = bn_vx + (isin(a) * 10) / 16384; let z: i64 = bn_vz + (icos(a) * 10) / 16384;
         g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = (ll_ground(x, z) + 1) * 256;
         g_yaw16 = ((a + 1024 + isin(bn_play * 7) / 40) & 4095) * 16; g_pitch16 = 0;
     }
