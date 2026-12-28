@@ -14162,12 +14162,13 @@ fn fi_dot(i: i64) {
     fi_proj(ft_x[i], ft_y[i] + 2, ft_z[i]);
     if (fi_f <= 64 || fi_sx < 0 || fi_sx > 159) { return; }
     let g: bool = ft_g[i] != 0; let x: i64 = fi_sx; let y: i64 = fi_sy;
-    away(max(fi_f - 1536, 64));
+    away(max(fi_f - 1536 - fi_f / 40, 64));
     if (ft_b[i] != 0) {
         let r: i64 = clamp(116736 / fi_f, 1, 6);
-        color(C_EMBER); rect(x - r - 1, y - r, 2 * r + 3, 2 * r + 1); rect(x - r, y - r - 1, 2 * r + 1, 2 * r + 3);
-        color(C_FLAME); rect(x - r, y - r, 2 * r + 1, 2 * r + 1); color(C_AMBER); rect(x - r / 2, y - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
-        if (g) { color(C_FLAME); rect(x + 2 * r + 2, y - r, 2 * r + 1, 2 * r + 1); color(C_AMBER); rect(x + 3 * r + 2, y, 1, 1); }
+        let c: i64 = r / 2; let w: i64 = 2 * r + 1;
+        color(C_AMBER); rect(x - c, y - c, 2 * c + 1, 2 * c + 1); if (g) { rect(x + w + 1 - c, y - c, 2 * c + 1, 2 * c + 1); }
+        color(C_FLAME); rect(x - r, y - r, w, w); if (g) { rect(x + r + 2, y - r, w, w); }
+        color(C_EMBER); rect(x - r - 1, y - r, w + 2, w); rect(x - r, y - r - 1, w, w + 2);
     }
     else if ((((fi_tk >> 5) + i) & 1) == 0) { color(C_FLAME); rect(x, y, 2, 2); if (g) { rect(x + 4, y, 2, 2); } }
     away(0 - 1);
@@ -14298,7 +14299,12 @@ fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
 }
 
 
-fn fi_mark_y(i: i64) -> i64 { fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]); if (fi_f <= 64) { return 50; } let top: i64 = fi_panel_up() ? 50 : 30; return fi_d2(i) < 90 * 90 ? clamp(fi_sy - 14, top, 60) : clamp(fi_sy + (night_level() >= 8 ? 9 + clamp(116736 / fi_f, 1, 6) : 7), top, 74); }
+fn fi_mark_y(i: i64) -> i64 {
+    fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]); if (fi_f <= 64) { return 50; }
+    let top: i64 = fi_panel_up() ? 50 : 30; let r: i64 = night_level() >= 8 ? clamp(116736 / fi_f, 1, 6) + 2 : 0;
+    if (fi_d2(i) < 90 * 90) { return clamp(fi_sy - 14, top, 60); }
+    return clamp(fi_sy + 7 + r > 74 && r > 0 ? fi_sy - 13 - r : fi_sy + 7 + r, top, 74);
+}
 fn fi_marks_draw() {
     fi_cam();
     let first: bool = fi_g == G_OUT || (fi_gfill != 0 && (fi_fd > 3 || fi_below()));

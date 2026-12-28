@@ -1849,4 +1849,5 @@ What else stops or bores a newcomer in the first half hour (played by the bot, t
 - [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
 - [ ] A lit hearth does not fill the pot, and nothing says so (`lf_use` knows bowls only).
 - [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
+- [ ] The smoke's shaded side is never seen on the chip: of two draws at one distance (`away`) the first stays, and `fi_plume` draws the light one first.
 - [ ] No person has played with the new words yet.
