@@ -984,6 +984,8 @@ bool land_forms_ok(std::string* why) {
   if (load_text(nl("@land(2)\n" + t3 + "@far(3)\n" + f3), &d) || d.find("different newest rules") == std::string::npos) no("@land(2) with @far(3) is taken or the message does not say they differ: " + d);
   if (load_text(nl("@land(2)\n" + t3 + far2), &d) || d.find("different newest rules") == std::string::npos) no("@land(2) with a plain two parameter @far is taken: " + d);
   if (load_text(nl(std::string("@land\n") + "fn make(x0: i64, z0: i64, rule: i64, more: i64) { }\n"), &d)) no("a land function with four parameters is taken");
+  if (load_text(nl(std::string("@land(2)\n") + "fn make(x0: i64, z0: i64, rule: f64) { }\n"), &d) || d.find("is an i64") == std::string::npos) no("a rule parameter that is no i64 is taken or the message does not say so: " + d);
+  if (load_text(nl(std::string("@far(2)\n") + "fn look(x: i64, z: i64) -> i64 { return far(1, 1); }\n"), &d) || d.find("last parameter") == std::string::npos || d.find("load\t0\t") != std::string::npos) no("@far(2) alone with two parameters is taken or the message names no line: " + d);
   g_src_override.clear();
   return good;
 }

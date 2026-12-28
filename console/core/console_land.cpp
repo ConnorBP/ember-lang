@@ -140,6 +140,7 @@ bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* lin
         far_param = far_found->params.size() == 3;
         bool far_ok = far_param ? (far_found->ret && far_found->ret->is_int() && !far_found->is_lambda && !far_found->is_coroutine && host_return_ok(*far_found->ret, false)) : host_signature_ok(*far_found, HostThunk::I64I64, &why);
         if (far_param) for (const auto& p : far_found->params) far_ok = far_ok && p.ty && host_param_ok(*p.ty);
+        if (!far_ok && why.empty()) why = "each parameter is an i64";
         if (!far_ok || !far_found->ret || !far_found->ret->is_int()) {
             *err = "@far function '" + far_found->name + "' takes the block in the middle of a cell as (x: i64, z: i64), and the rule it is to be made with as a third (rule: i64), and returns far(height, block), an i64" + (why.empty() ? std::string() : ": " + why);
             *line = far_found->loc.line;
@@ -172,7 +173,7 @@ bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* lin
         prep.newest = far_newest;
         if (far_found && far_newest > 1 && !far_param) {
             *err = "@far(" + std::to_string(far_newest) + ") takes the rule as its last parameter (x: i64, z: i64, rule: i64)";
-            *line = *col = 0;
+            *line = far_found->loc.line; *col = far_found->loc.col;
             return false;
         }
         return true;
@@ -184,6 +185,7 @@ bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* lin
     bool land_ok = land_param ? (!found->is_lambda && !found->is_coroutine && host_return_ok(found->ret ? *found->ret : Type{}, false)) : host_signature_ok(*found, HostThunk::I64I64, &why);
     if (land_param) for (const auto& p : found->params) land_ok = land_ok && p.ty && host_param_ok(*p.ty);
     if (!land_ok) {
+        if (why.empty()) why = "each of the three is an i64, and the function returns nothing or a number";
         *err = "@land function '" + found->name + "' takes the first column of a piece as (x0: i64, z0: i64), and the rule it is to be made with as a third (rule: i64): " + why;
         *line = found->loc.line;
         *col = found->loc.col;
