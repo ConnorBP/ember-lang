@@ -220,7 +220,8 @@
         let job;
         if (kind === 1) {
           this.haveLock(world);   // (asked at the first sight of a world, so that the first window to read it is the one that writes it)
-          job = this.store.read(world, rx, rz).then(function (r) {
+          // after every erase asked for before it (as the list below): an erase waits for its lock first, and a read that overtook it brought the old world's houses into the new land
+          job = this.erases.then(function () { return self.store.read(world, rx, rz); }).then(function (r) {
             if (gen !== self.gen) return;
             let n = 0;
             if (r.status === 1) {
