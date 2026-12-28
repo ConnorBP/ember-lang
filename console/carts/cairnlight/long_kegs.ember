@@ -38,7 +38,7 @@ global lk_qx: i64[128]; global lk_qy: i64[128]; global lk_qz: i64[128]; global l
 
 fn lk_new() {
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { lk_kt[i] = 0; }
-    lk_pn = 0; lk_bn = 0; lk_qn = 0; lk_noise = 0; lk_echo = 0; lk_fl_t = 0;
+    lk_pn = 0; lk_bn = 0; lk_qn = 0; for (let mut i: i64 = 0; i < 4; i += 1) { lk_pf_t[i] = 0; } lk_noise = 0; lk_echo = 0; lk_fl_t = 0;
 }
 
 // ---- the pictures: 12 and 13 the keg's side and top, 14 the blaze (T_LL + n); sprite 52 sparks ----
@@ -250,6 +250,7 @@ fn lk_shock(x: i64, y: i64, z: i64) {
     let fx: i64 = x * 256 + 128; let fz: i64 = z * 256 + 128;
     let dx: i64 = g_px - fx; let dz: i64 = g_pz - fz; let dy: i64 = g_py + 200 - (y * 256 + 128);
     let d2: i64 = dx * dx + dz * dz + dy * dy;
+    if (d2 < 3584 * 3584) { g_lag = min(g_lag, 0 - 60); }          // the ground jumps under whoever stands near
     if (d2 < 1280 * 1280) { hit_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0) { continue; }
@@ -386,6 +387,7 @@ fn keg_blast(x: i64, y: i64, z: i64) -> i64 {
     sfx_fire(); sfx_hiss();
     voice(4, 12); tone(90, 40, 360);
     lk_fl_t = 13; lk_fl_x = x; lk_fl_y = y; lk_fl_z = z;
+    lk_pf_x[lk_blasts & 3] = x; lk_pf_y[lk_blasts & 3] = y; lk_pf_z[lk_blasts & 3] = z; lk_pf_t[lk_blasts & 3] = LK_PUFF;
     if (fi_land_here() == LL_TEETH) { lk_echo = 30; }
     return changed;
 }
@@ -454,7 +456,22 @@ fn lk_tick() {
         }
     }
 }
+// what one sees of the last four blasts: a ball of fire that opens, then smoke that stands and thins out. Drawn over the hole's own light (lk_tick's lamp)
+const LK_PUFF: i64 = 60;
+global lk_pf_x: i64[4]; global lk_pf_y: i64[4]; global lk_pf_z: i64[4]; global lk_pf_t: i64[4];
+fn lk_puffs() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (lk_pf_t[i] <= 0) { continue; }
+        lk_pf_t[i] -= 1;
+        let a: i64 = LK_PUFF - lk_pf_t[i]; let x: i64 = lk_pf_x[i] * 256 + 128; let y: i64 = lk_pf_y[i] * 256; let z: i64 = lk_pf_z[i] * 256 + 128;
+        if (a > 5) {          // three columns of smoke, each a little beside the other and thinner as it rises
+            for (let mut k: i64 = 0; k < 3; k += 1) { let w: i64 = 330 + a * 9 - k * 50; if (((a + k) & 3) != 0 || a < 34) { vox_at(x + isin(k * 1365 + 300) / 110, y + a * 10 - 200, z + icos(k * 1365 + 300) / 110); vox_spr(k == 1 ? 53 : 54, w, w * 3 / 2, k & 1); } }
+        }
+        if (a < 13) { let s: i64 = 420 + a * 90; vox_at(x, y - s / 3, z); vox_spr(2, s, s, 2 + ((a >> 1) & 1)); vox_at(x, y - s / 5, z); vox_spr(52, s * 5 / 4, s, 2); }
+    }
+}
 fn lk_draw() {                            // sparks over each lit keg
+    lk_puffs();
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) {
         if (lk_kt[i] > 0 && ((lk_tk + i) & 3) != 0) { vox_at(lk_kx[i] * 256 + 128, lk_ky[i] * 256 + 280, lk_kz[i] * 256 + 128); vox_spr(52, 150 + (lk_tk & 7) * 8, 150 + (lk_tk & 7) * 8, 0); }
     }

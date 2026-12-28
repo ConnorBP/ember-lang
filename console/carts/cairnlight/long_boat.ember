@@ -193,7 +193,7 @@ fn bo_move(fwd: i64, steer: i64) {
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
-    if (ll_gale() && bt_open(px0, pz0, ys)) { vx += 50; }
+    if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
     // three blocks of water at the leading edge, or it beaches
     let mut blocked: bool = false;
     if (vx != 0) {
@@ -289,11 +289,12 @@ fn bo_sync_off() { bt_on = true; bo_sync(); bt_on = false; }       // the thing 
 
 // where the look first enters water within eight blocks, if no block stands in the way: the column and the cell of air over it (bt_ax, bt_ays, bt_az); true when a boat would float there
 global bt_ax: i64 = 0; global bt_ays: i64 = 0; global bt_az: i64 = 0;
+global bt_shal: bool = false;          // the look met water that holds no boat
 fn bo_aim() -> bool {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let sy: i64 = isin(yaw); let cy: i64 = icos(yaw); let sp: i64 = isin(pit); let cp: i64 = icos(pit);
     let dx: i64 = (sy * cp) >> 14; let dy: i64 = sp; let dz: i64 = (cy * cp) >> 14;
-    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz;
+    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz; bt_shal = false;
     for (let mut i: i64 = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
         let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
@@ -301,6 +302,7 @@ fn bo_aim() -> bool {
             let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
             let cx: i64 = x >> 8; let cz: i64 = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
+            bt_shal = true;
             return false;
         }
         if (v != 0 && v != B_REEDS) { return false; }
@@ -331,7 +333,7 @@ fn bo_use2(id: i64) -> bool {
             let t: i64 = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
             if (t > 0) { inv_take(B_BOARDS, BT_BOARDS); inv_take(I_RESIN, BT_RESIN); sfx_make(); bt_say(BT_MSG_BUILT); g_stat_made += 1; return true; }
         } else if (inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) { bt_say(BT_MSG_NEEDS); return true; }
-    }
+    } else if (bt_shal && !lf_busy() && inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) { bt_say(BT_MSG_SHALLOW); return true; }
     return false;
 }
 fn bo_busy() -> bool { return bt_on; }
@@ -387,6 +389,7 @@ fn bo_draw() {
 }
 
 // ---- the lines on the screen ----
+fn bo_line(y: i64, c: i64, s: u8[]) { let w: i64 = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }      // (a plate of its own, as every prompt of the Long Land has)
 // the name of the key that uses, as the player's own pad has it: C on a keyboard, X on a pad with sticks, B on the D-pad alone (67, 88, 66)
 fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }
 fn bo_key() -> i64 { let k: i64 = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
@@ -394,7 +397,7 @@ fn bo_msg_text(m: i64) -> i64 {
     if (m == BT_MSG_BUILT) { text("A BOAT. "); bo_key(); return text(" TO GET IN"); }
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
     if (m == BT_MSG_OUT) { return text(""); }
-    if (m == BT_MSG_SHALLOW) { return text("THREE BLOCKS OF WATER"); }
+    if (m == BT_MSG_SHALLOW) { return text("A BOAT WANTS THREE BLOCKS OF WATER"); }
     if (g_stk == 0) { return text("BEACHED: DOWN PUSHES IT OFF"); }
     text("BEACHED: "); bo_key(); return text(" PUSHES IT OFF");
 }
@@ -426,14 +429,14 @@ fn bo_hud() {
     }
     if (bt_on) {
         g_ll_said = g_play_t;          // (the list of keys waits: long_first.ember ll_keys_draw)
-        if (bt_hint_t > 0) { ctext(78, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
+        if (bt_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
         return;
     }
     if (fw_aim() >= 0) { return; }          // (a Wick under the crosshair has the prompt)
     let key: i64 = bo_keych();
-    if (bt_near > 0) { g_ll_said = g_play_t; ctext(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
+    if (bt_near > 0) { g_ll_said = g_play_t; bo_line(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
-    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { ctext(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
+    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { bo_line(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { bo_line(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
 }
 
 // ---- the save: a section of its own ----

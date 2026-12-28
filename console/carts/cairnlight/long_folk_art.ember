@@ -126,24 +126,24 @@ fn fw_short(kind: i64) -> i64 {
  return text("CINDERS");
 }
 fn fw_wants(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text(": THE STAIR FELL"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": WET HANDS NO SPARK"); }
- if (kind == LL_TEETH) { return text(": WIND TAKES FLAME"); } if (kind == LL_RIME) { return text(": COLD HANDS NO SPARK"); } if (kind == LL_SANDS) { return text(": SAND BURIES BOWL"); }
- if (kind == LL_KETTLE) { return text(": A JET PUTS IT OUT"); }
- return text(": BOWL IN SLAG");
+ if (kind == LL_MEADOW) { return text(": MEND THE STAIR"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": KEEP YOUR HANDS DRY"); }
+ if (kind == LL_TEETH) { return text(": WALL IN THE FLAME"); } if (kind == LL_RIME) { return text(": WARM YOUR HANDS"); } if (kind == LL_SANDS) { return text(": DIG, OR USE KEGS"); }
+ if (kind == LL_KETTLE) { return text(": MIND THE HOT JET"); }
+ return text(": BRIDGE THE SLAG");
 }
 fn fw_line_a(n: i64) -> i64 {
  if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
- if (n == 4) { return text("MOTHS PUT OUT A HOOD."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS THE MOTHS OFF."); }
- if (n == 7) { return text("HOODS FEAR THE MOTHS."); } if (n == 8) { return text("COLD GREYS A HOOD."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
+ if (n == 4) { return text("GUTTERWINGS SNUFF US OUT."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS WINGS OFF."); }
+ if (n == 7) { return text("ONE OF US WATCHES AT NIGHT"); } if (n == 8) { return text("COLD TURNS A HOOD GREY."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
  if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
  return text("STONE RINGS HOLD BRONZE.");
 }
 fn fw_line_b(n: i64) -> i64 {
  if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
  if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
- if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("RIVERS ARE GOOD ROADS."); }
+ if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("A BOAT KEEPS EMBER DRY."); }
  if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
- if (n == 37) { return text("A HOOD TAKES ITS LAND HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
+ if (n == 37) { return text("KEGS LIE IN SOME HUTS."); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
  return text("MIND THE NIGHT, WALKER.");
 }
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {

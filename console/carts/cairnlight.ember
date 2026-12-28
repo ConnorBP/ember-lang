@@ -11243,7 +11243,7 @@ fn bo_move(fwd: i64, steer: i64) {
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
-    if (ll_gale() && bt_open(px0, pz0, ys)) { vx += 50; }
+    if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }
 
     let mut blocked: bool = false;
     if (vx != 0) {
@@ -11339,11 +11339,12 @@ fn bo_sync_off() { bt_on = true; bo_sync(); bt_on = false; }
 
 
 global bt_ax: i64 = 0; global bt_ays: i64 = 0; global bt_az: i64 = 0;
+global bt_shal: bool = false;
 fn bo_aim() -> bool {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let sy: i64 = isin(yaw); let cy: i64 = icos(yaw); let sp: i64 = isin(pit); let cp: i64 = icos(pit);
     let dx: i64 = (sy * cp) >> 14; let dy: i64 = sp; let dz: i64 = (cy * cp) >> 14;
-    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz;
+    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz; bt_shal = false;
     for (let mut i: i64 = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
         let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
@@ -11351,6 +11352,7 @@ fn bo_aim() -> bool {
             let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
             let cx: i64 = x >> 8; let cz: i64 = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
+            bt_shal = true;
             return false;
         }
         if (v != 0 && v != B_REEDS) { return false; }
@@ -11381,7 +11383,7 @@ fn bo_use2(id: i64) -> bool {
             let t: i64 = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
             if (t > 0) { inv_take(B_BOARDS, BT_BOARDS); inv_take(I_RESIN, BT_RESIN); sfx_make(); bt_say(BT_MSG_BUILT); g_stat_made += 1; return true; }
         } else if (inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) { bt_say(BT_MSG_NEEDS); return true; }
-    }
+    } else if (bt_shal && !lf_busy() && inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) { bt_say(BT_MSG_SHALLOW); return true; }
     return false;
 }
 fn bo_busy() -> bool { return bt_on; }
@@ -11437,6 +11439,7 @@ fn bo_draw() {
 }
 
 
+fn bo_line(y: i64, c: i64, s: u8[]) { let w: i64 = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }
 
 fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }
 fn bo_key() -> i64 { let k: i64 = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
@@ -11444,7 +11447,7 @@ fn bo_msg_text(m: i64) -> i64 {
     if (m == BT_MSG_BUILT) { text("A BOAT. "); bo_key(); return text(" TO GET IN"); }
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
     if (m == BT_MSG_OUT) { return text(""); }
-    if (m == BT_MSG_SHALLOW) { return text("THREE BLOCKS OF WATER"); }
+    if (m == BT_MSG_SHALLOW) { return text("A BOAT WANTS THREE BLOCKS OF WATER"); }
     if (g_stk == 0) { return text("BEACHED: DOWN PUSHES IT OFF"); }
     text("BEACHED: "); bo_key(); return text(" PUSHES IT OFF");
 }
@@ -11476,14 +11479,14 @@ fn bo_hud() {
     }
     if (bt_on) {
         g_ll_said = g_play_t;
-        if (bt_hint_t > 0) { ctext(78, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
+        if (bt_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: ROW   A D: TURN   X: GET OUT" : (g_stk != 0 ? "STICK: ROW AND TURN   B: GET OUT" : "UP: ROW  LEFT RIGHT: TURN  B: GET OUT")); }
         return;
     }
     if (fw_aim() >= 0) { return; }
     let key: i64 = bo_keych();
-    if (bt_near > 0) { g_ll_said = g_play_t; ctext(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
+    if (bt_near > 0) { g_ll_said = g_play_t; bo_line(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
-    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { ctext(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { ctext(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
+    if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { bo_line(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { bo_line(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
 }
 
 
@@ -11549,7 +11552,7 @@ global lk_qx: i64[128]; global lk_qy: i64[128]; global lk_qz: i64[128]; global l
 
 fn lk_new() {
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { lk_kt[i] = 0; }
-    lk_pn = 0; lk_bn = 0; lk_qn = 0; lk_noise = 0; lk_echo = 0; lk_fl_t = 0;
+    lk_pn = 0; lk_bn = 0; lk_qn = 0; for (let mut i: i64 = 0; i < 4; i += 1) { lk_pf_t[i] = 0; } lk_noise = 0; lk_echo = 0; lk_fl_t = 0;
 }
 
 
@@ -11761,6 +11764,7 @@ fn lk_shock(x: i64, y: i64, z: i64) {
     let fx: i64 = x * 256 + 128; let fz: i64 = z * 256 + 128;
     let dx: i64 = g_px - fx; let dz: i64 = g_pz - fz; let dy: i64 = g_py + 200 - (y * 256 + 128);
     let d2: i64 = dx * dx + dz * dz + dy * dy;
+    if (d2 < 3584 * 3584) { g_lag = min(g_lag, 0 - 60); }
     if (d2 < 1280 * 1280) { hit_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0) { continue; }
@@ -11897,6 +11901,7 @@ fn keg_blast(x: i64, y: i64, z: i64) -> i64 {
     sfx_fire(); sfx_hiss();
     voice(4, 12); tone(90, 40, 360);
     lk_fl_t = 13; lk_fl_x = x; lk_fl_y = y; lk_fl_z = z;
+    lk_pf_x[lk_blasts & 3] = x; lk_pf_y[lk_blasts & 3] = y; lk_pf_z[lk_blasts & 3] = z; lk_pf_t[lk_blasts & 3] = LK_PUFF;
     if (fi_land_here() == LL_TEETH) { lk_echo = 30; }
     return changed;
 }
@@ -11965,7 +11970,22 @@ fn lk_tick() {
         }
     }
 }
+
+const LK_PUFF: i64 = 60;
+global lk_pf_x: i64[4]; global lk_pf_y: i64[4]; global lk_pf_z: i64[4]; global lk_pf_t: i64[4];
+fn lk_puffs() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (lk_pf_t[i] <= 0) { continue; }
+        lk_pf_t[i] -= 1;
+        let a: i64 = LK_PUFF - lk_pf_t[i]; let x: i64 = lk_pf_x[i] * 256 + 128; let y: i64 = lk_pf_y[i] * 256; let z: i64 = lk_pf_z[i] * 256 + 128;
+        if (a > 5) {
+            for (let mut k: i64 = 0; k < 3; k += 1) { let w: i64 = 330 + a * 9 - k * 50; if (((a + k) & 3) != 0 || a < 34) { vox_at(x + isin(k * 1365 + 300) / 110, y + a * 10 - 200, z + icos(k * 1365 + 300) / 110); vox_spr(k == 1 ? 53 : 54, w, w * 3 / 2, k & 1); } }
+        }
+        if (a < 13) { let s: i64 = 420 + a * 90; vox_at(x, y - s / 3, z); vox_spr(2, s, s, 2 + ((a >> 1) & 1)); vox_at(x, y - s / 5, z); vox_spr(52, s * 5 / 4, s, 2); }
+    }
+}
 fn lk_draw() {
+    lk_puffs();
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) {
         if (lk_kt[i] > 0 && ((lk_tk + i) & 3) != 0) { vox_at(lk_kx[i] * 256 + 128, lk_ky[i] * 256 + 280, lk_kz[i] * 256 + 128); vox_spr(52, 150 + (lk_tk & 7) * 8, 150 + (lk_tk & 7) * 8, 0); }
     }
@@ -12137,24 +12157,24 @@ fn fw_short(kind: i64) -> i64 {
  return text("CINDERS");
 }
 fn fw_wants(kind: i64) -> i64 {
- if (kind == LL_MEADOW) { return text(": THE STAIR FELL"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": WET HANDS NO SPARK"); }
- if (kind == LL_TEETH) { return text(": WIND TAKES FLAME"); } if (kind == LL_RIME) { return text(": COLD HANDS NO SPARK"); } if (kind == LL_SANDS) { return text(": SAND BURIES BOWL"); }
- if (kind == LL_KETTLE) { return text(": A JET PUTS IT OUT"); }
- return text(": BOWL IN SLAG");
+ if (kind == LL_MEADOW) { return text(": MEND THE STAIR"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": KEEP YOUR HANDS DRY"); }
+ if (kind == LL_TEETH) { return text(": WALL IN THE FLAME"); } if (kind == LL_RIME) { return text(": WARM YOUR HANDS"); } if (kind == LL_SANDS) { return text(": DIG, OR USE KEGS"); }
+ if (kind == LL_KETTLE) { return text(": MIND THE HOT JET"); }
+ return text(": BRIDGE THE SLAG");
 }
 fn fw_line_a(n: i64) -> i64 {
  if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
- if (n == 4) { return text("MOTHS PUT OUT A HOOD."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS THE MOTHS OFF."); }
- if (n == 7) { return text("HOODS FEAR THE MOTHS."); } if (n == 8) { return text("COLD GREYS A HOOD."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
+ if (n == 4) { return text("GUTTERWINGS SNUFF US OUT."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS WINGS OFF."); }
+ if (n == 7) { return text("ONE OF US WATCHES AT NIGHT"); } if (n == 8) { return text("COLD TURNS A HOOD GREY."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
  if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
  return text("STONE RINGS HOLD BRONZE.");
 }
 fn fw_line_b(n: i64) -> i64 {
  if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
  if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
- if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("RIVERS ARE GOOD ROADS."); }
+ if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("A BOAT KEEPS EMBER DRY."); }
  if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
- if (n == 37) { return text("A HOOD TAKES ITS LAND HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
+ if (n == 37) { return text("KEGS LIE IN SOME HUTS."); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
  return text("MIND THE NIGHT, WALKER.");
 }
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
