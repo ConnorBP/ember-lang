@@ -624,6 +624,7 @@ bool layers(int k) {
         }
         apply(0);   // (in the price of the layer)
         if (!made.empty()) {
+            g_extra += kUnitWrite * int64_t(made.size());   // (slag is a lamp: a whole floor of it that sets is dearer than the water over it)
             made_solid(made);
             J.cells.erase(std::remove_if(J.cells.begin(), J.cells.end(), [&](uint32_t c) { return role(k, c) != kRun; }), J.cells.end());
             if (J.cells.empty()) continue;

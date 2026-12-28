@@ -1,4 +1,4 @@
-// console_vox_flow.hpp - liquids that run (docs/planning/plan_FLOW.md; a rough version: nothing runs until a cart calls vox_flow).
+// console_vox_flow.hpp - liquids that run (docs/planning/plan_FLOW.md): nothing runs until a cart calls vox_flow.
 //
 // A liquid is two block numbers of the cart: the SOURCE (the still water of the land, a bucket poured out: only the cart and the land rule write it) and the RUNNING one, which
 // only the console writes. What runs is worked out from the sources and the solid blocks alone; whatever way it came about, the state it settles in is the same one:

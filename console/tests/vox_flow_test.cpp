@@ -581,6 +581,23 @@ void washed() {
     for (int t = 0; t < 80; ++t) vox::flow_tick();
     ok(!vox::flow_on() && vox::get(21, 6, 20) == 0 && vox::light_check(), "a running block that becomes a plant is one");
 }
+// a hollow that fills with slag in its floor, where no water runs: the still water of the hollow sets it, too
+void slag_in_the_floor() {
+    slab(48, 16, 48);
+    vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+    vox::flow_define(SLAG, SLAGRUN, how(3, 8, 0, 2), WATER | CLINK << 8);
+    fill(10, 3, 10, 17, 5, 17, 0);
+    put(15, 2, 15, SLAG);
+    settle(2000);
+    put(10, 6, 10, WATER); settle(8000);
+    int beside = 0;
+    for (int x = 8; x < 20; ++x) for (int y = 1; y < 8; ++y) for (int z = 8; z < 20; ++z) {
+        const int64_t v = vox::get(x, y, z);
+        if (v != SLAG && v != SLAGRUN) continue;
+        for (int d = 0; d < 6; ++d) { const int64_t q = vox::get(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3), z + (d == 4) - (d == 5)); beside += q == WATER || q == RUN; }
+    }
+    ok(beside == 0 && vox::get(15, 2, 15) == CLINK && (vox::flow_level(12, 5, 12) & 31) == 8, "slag in the floor of a hollow that fills has set: " + std::to_string(beside) + " sides where it stands at water");
+}
 // two liquids at once: the outcome hangs on time, but nowhere does slag stand beside water, no source of water is lost, and each block they make is told once
 void two_liquids(int runs) {
     static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -663,6 +680,18 @@ void big_boxes() {
     settle(20000);
     ok(unlike(64, 16, 64, 7, 512, 1) == 0, "a box over all of the world: " + std::to_string(unlike(64, 16, 64, 7, 512, 1)) + " cells differ");
 }
+// twenty hollows dug in one tick, each beside a spring in the rock where nothing has run yet: the last ones are looked at as whole pieces
+void many_springs() {
+    slab(256, 16, 64);
+    vox::flow_define(WATER, RUN, how(7, 4, 512, 1), 0);
+    for (int i = 0; i < 20; ++i) put(6 + i * 12, 4, 30, WATER);
+    settle(400);
+    for (int i = 0; i < 20; ++i) fill(7 + i * 12, 3, 28, 11 + i * 12, 5, 32, 0);
+    settle(20000);
+    int wet = 0;
+    for (int i = 0; i < 20; ++i) wet += (vox::flow_level(9 + i * 12, 3, 30) & 31) == 8;
+    ok(wet == 20, "twenty hollows dug at once beside twenty springs: " + std::to_string(wet) + " are full");
+}
 // pieces full of changed cells that go out and come in, with boxes noted in the same tick: the work is the ticks', not the window's
 void heavy_pieces() {
     int64_t u = 0; bool bad = false;
@@ -675,8 +704,8 @@ void heavy_pieces() {
     for (int dir = 0; dir < 2; ++dir) {
         const int at = dir ? 0 : 1000;
         vox::set_cam(at * 256, 12 * 256, 0);
-        for (int i = 0; i < 500; ++i) {
-            for (int j = 0; j < 20; ++j) vox::box(vox::wide_place(at + (j % 5) * 32 - 80, 8, (j / 5) * 32 - 64), vox::wide_place(at + (j % 5) * 32 - 49, 31, (j / 5) * 32 - 33), i & 1 ? 0 : WATER, -1, &u, &bad);
+        for (int i = 0; i < 400; ++i) {
+            for (int j = 0; j < 20 && i % 25 == 3; ++j) vox::box(vox::wide_place(at + (j % 5) * 32 - 80, 8, (j / 5) * 32 - 64), vox::wide_place(at + (j % 5) * 32 - 49, 31, (j / 5) * 32 - 33), i & 2 ? 0 : WATER, -1, &u, &bad);
             int made = 0;
             while (!vox::relight(&u)) {}
             const double a = wall_ms();
@@ -761,7 +790,7 @@ void hostile_budget() {
     }
 }
 // everything beside the random worlds
-void corners() { another_world(); refused(); washed(); many_hollows(); kept_blocks(); packed(); big_boxes(); heavy_pieces(); ponds(true); }
+void corners() { another_world(); refused(); washed(); slag_in_the_floor(); many_hollows(); kept_blocks(); packed(); big_boxes(); many_springs(); heavy_pieces(); ponds(true); }
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });

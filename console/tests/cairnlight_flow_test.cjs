@@ -148,10 +148,13 @@ function testBucket(text) {
   tickN(g, 200);
   // the player stands at AX, Y, AZ - 1 looking along +z, the eye a little over the feet: the water is the first thing along the look
   const use = (yaw, pit, x, y, z) => g.cmd(10, 0, yaw, pit, x, y, z);
-  let r = use(0, -190 * 16, AX, Y, AZ - 1);
-  // (the water cell is three blocks ahead and level with the floor: look a little down)
+  let r = use(0, -700 * 16, AX, Y, AZ - 1);           // steeply down: water that runs before the feet
   check(r[0] === 1 && r[1] === K.B_WATER, 'USE with an empty bucket on water takes it: the bucket holds water (' + r.join(',') + ')');
   check(get(g, AX, Y, AZ + 3) === K.B_WATER, 'running water is taken without loss: the spring is still there');
+  g.cmd(14, 0);
+  r = use(0, -190 * 16, AX, Y, AZ - 1);               // toward the spring, four blocks off: the look goes on through what runs before it
+  check(r[1] === K.B_WATER && get(g, AX, Y, AZ + 3) === 0, 'and pointing at the spring takes the spring (' + r.join(',') + ')');
+  setb(g, AX, Y, AZ + 3, K.B_WATER);
   // with the bucket full and nothing under the crosshair to put it on (the pick is the screen\'s: AT THE JOIN with the land test), USE keeps what it holds
   r = g.cmd(10, 0, 0, -350 * 16, AX, Y, AZ - 1);
   check(r[1] === K.B_WATER, 'a full bucket is not emptied into nothing (' + r.join(',') + ')');

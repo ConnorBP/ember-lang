@@ -1,7 +1,8 @@
 # Water and slag that run
 
-Plan of 2026-12-28 for the builders of `ll-flow` and `ll-slag` (`plan_LONG_LAND.md` 5.1b, 5.2). Everything below stands as a rough version on this branch, off by default: the rule in the console
-(`console_vox_flow.cpp`), its test against a plain model, the drawing on the chip and without one, the storing, and a first game side in Cairnlight (`long_flow.ember`, `FLOW_ON` is 0).
+Plan of 2026-12-28 for the builders of `ll-flow` and `ll-slag` (`plan_LONG_LAND.md` 5.1b, 5.2). `ll-flow` is built and reviewed (the same day): the rule in the console (`console_vox_flow.cpp`), its test against a
+plain model, the drawing on the chip and without one, the storing, the words in the guide, and the game side in Cairnlight, on in the Long Land (`long_flow.ember`). Where the building has changed something, the text says so
+with "as built". What `ll-slag` still has to do stands in section 9, days 5 and 6.
 
 **How sure a number is.** **[H]** measured on the handheld (Mali-G31, four Cortex-A35), in the real program with sound. **[PC]** counted or timed on a computer. **[W]** worked out, not tried.
 
@@ -141,6 +142,10 @@ in two of them water held itself up, once in thousands of states; in the third i
 4. fullness changed: its cells and their neighbours, and what stands over them, go on the list
 ```
 
+**As built, every stage of a wave keeps to the budget of a tick** (`kFlowTickUnits`): looks, hollows measured, layers that begin to rise or sink, the step of the layers. Each does one piece of work a tick in any case (a basin, a
+layer), the rest waits. Between two ticks the cart may write, so a layer leaves cells alone that are no longer free: a block one puts into a hollow while it fills stays. Where a hollow fills beside the other liquid, that one
+sets, as it does where water runs to it.
+
 **What puts cells on the list from outside.** The cart's writes are noted and looked at once, at the beginning of the next tick (a keg is up to eight calls of `vox_ball`): the changed cells and their neighbours at once. And because a
 block can matter far from where it is (a hole four blocks away turns a brook, a dam closes a hollow, a tunnel at its foot opens it), **all that runs in the pieces within three of the change is looked at again**, up to six
 pieces a wave. That is exact, not a guess: a hollow is at most 32 blocks wide and a way four long, so nothing farther than 48 blocks can change. A piece that comes in counts as such a change, too; besides, its changed cells and,
@@ -189,12 +194,13 @@ vox_flow(slag, running_slag, 3 | (48 << 4) | (2 << 24) | (1 << 40), water | (cli
 
 A cart that writes the running number itself gets a cell without a source: it is dry a wave later.
 
-**A hostile cart.** What it writes is noted at the price of a write; looked at are 512 single cells and 16 boxes a tick, 256 cells of the list, 1,536 cells of basins; for everything beyond that the piece is marked and looked
-through later. So it can make the running dear, but not without end. Three such carts, each writing for up to 93,000 units every tick [H]: 7.1, 7.2 and 2.5 ms a tick on average, 16.9 at worst. It loses pictures of its own,
-nothing else. **To build:** the units of the running (looks x 8, ways x 60, basin cells x 6, blocks x 40; `flow_tick` returns them) beyond 60,000 a tick are taken
-from the cart's next tick, and `COST` lines show them. Files: format 3 is checked as formats 1 and 2 are (a state may be any byte: the rule looks at it and repairs it).
+**A hostile cart, as built.** A tick of the running starts no work beyond 200,000 units (1.1 ms on the handheld); what it used beyond 100,000 is taken from the cart's next tick, at most a tenth of it. A full list is sorted once
+and then only marks pieces; the changed cells of a piece that comes in are looked at in portions; a piece that goes out does no looking at all. Worst ticks [H]: many boxes 2.5 ms, thousands of single cells 2.6, slag and
+water mixed 2.7, sixty-four hollows of 961 cells filled in one tick 7.4 (seconds, before the layers were cut into portions). Ponds are put off by a busy tick three turns at most, and what was missed is made up for.
+`vox_flow` refuses what would make a liquid out of itself: a product that is a source or runs, a block with two parts. The liquids belong to their world: after `vox_new` or `vox_endless` nothing runs until the cart says so
+again. Files: format 3 is checked as formats 1 and 2 are (a state may be any byte: the rule looks at it and repairs it).
 
-**The lists a word must be entered in** (8 places) are named in `plan_LONG_LAND.md` 7. Done here: `native_is_overridable`, the two counts in the tests. To do: guide, `editor.js`, `ide_lex.js`, the service's list, the reviewer's list.
+**The lists a word must be entered in** (8 places) are named in `plan_LONG_LAND.md` 7. Done here: `native_is_overridable`, the two counts in the tests. As built: all of them.
 
 ---
 
@@ -207,11 +213,11 @@ version has done the first in the picture, the pot, the kegs, walls and placing.
 | What | Rule | State |
 |---|---|---|
 | **Digging beside water** | the cell becomes air and the console lets the water in. (`water_beside ? B_WATER : B_AIR` stays for the old worlds) | rough version |
-| **Bucket** | USE on water or slag within four blocks takes it, USE again pours it out in front of the face one points at. Two more things in the satchel (BUCKET OF WATER, BUCKET OF SLAG); until wave 4 has numbers for them the content is one word in the save's section FLOW. Never stacks | `fl_use_bucket`, content in a global |
-| **What running water pushes** | player, creatures, Wicks, dropped things (flag 32). The boat takes a tenth of its push as drift, so one steers against a current and can let oneself be carried down a canal | all but the boat |
+| **Bucket** | USE on water or slag within four blocks takes it, USE again pours it out in front of the face one points at. Two more things in the satchel (BUCKET OF WATER, BUCKET OF SLAG); until wave 4 has numbers for them the content is one word in the save's section FLOW, and the label at the hand names it. X or the button that places; the look goes on through running water to the spring behind it | `fl_use_bucket`, content in a global |
+| **What running water pushes** | player, creatures, Wicks, dropped things (flag 32). The boat takes a tenth of its push as drift, so one steers against a current and can let oneself be carried down a canal (as built: 1.2 blocks a second the way the water runs) | done |
 | **What it puts out** | the pot in the hands by the old rule (chest deep, or no bank near); a pot set down, a blaze, a rushlight, a lit hearth beside or under it. A cairn's fire never (a tower's bowl is the goal; losing it to a neighbour's ditch would be hateful) | done, looked at only in part |
 | **What it washes away** | crosses: reeds, crops, sprouts, the set-down pot. They lie as heaps where they stood. Lamps hold, as do doors: a closed door is a wall to water, an open one is a wall too (the console lets liquid only into air and plants) | done |
-| **Slag** | an ember a second and a shove back for who stands in or on it; lights leaves, reeds, thatch and kegs beside each cell it comes to; light 12; clinker where it meets water, with steam (a puff of the smoke sprites, 40 ticks) and a hiss | done but the steam |
+| **Slag** | an ember a second and a shove back for who stands in or on it; lights leaves, reeds, thatch and kegs beside each cell it comes to; light 12; clinker where it meets water, with steam (three puffs, 90 ticks) and a hiss; it crackles where it comes to, within 14 blocks, and throws back three blocks | done |
 | **A keg at a bank, a dug channel, a cave under a river** | nothing to add | looked at |
 | **What a creature thinks of it** | paths: running water is no ground (`vox_path` must take a liquid by its height: under two eighths one walks through). Rimers do not cross running water: a moat is a wall against them, and the first reason to dig one | to build |
 

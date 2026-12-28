@@ -1706,12 +1706,12 @@ int64_t n_vox_body(int64_t m, int64_t turn, int64_t light) {
     const vox::SpriteSink sink{nullptr, &vox_sprite_put, &vox_sprite_put_z};
     return vox::body_draw(int(clampi(m, -1, 99)), vox::state().at_x, vox::state().at_y, vox::state().at_z, int(turn & 4095), int((turn >> 16) & 4095), int((turn >> 32) & 4095), int(clampi(light, 0, 100)), sink, &wk.extra);
 }
-// running liquids (console_vox_flow.hpp; a rough version)
+// running liquids (console_vox_flow.hpp)
 int64_t n_vox_flow(int64_t src, int64_t run, int64_t how, int64_t meets) {
     Work wk;
     wk.extra = 600;
     if (vox::flow_define(src, run, how, meets)) return 1;
-    vox_misuse(vox::kMFlow, "vox_flow: two different liquids (vox_block flag 1) after the world is there, 1 to 7 blocks, at least 4 ticks; two liquids at most");
+    vox_misuse(vox::kMFlow, "vox_flow: two liquids at most, each with a running block of its own (vox_block flag 1, no plant), after the world is there; 1 to 7 blocks, at least 4 ticks; what two of them make is a still block");
     return 0;
 }
 int64_t n_vox_level(int64_t x, int64_t y, int64_t z) { Work wk; wk.extra = 2; return vox::flow_level(x, y, z); }
