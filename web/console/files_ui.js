@@ -204,7 +204,7 @@
     // release, and the browser gives no click then: what comes meanwhile is drawn once the click has its target.
     var held = false, waiting = null, letGo = 0;
     function release() { clearTimeout(letGo); letGo = 0; held = false; if (waiting) setTimeout(function () { var m = waiting; waiting = null; if (m) api.render(m); }, 0); }
-    [strip, list].forEach(function (n) { n.addEventListener('pointerdown', function () { clearTimeout(letGo); held = true; }, true); });
+    [strip, list].forEach(function (n) { n.addEventListener('pointerdown', function (e) { if (e.button > 0) return; clearTimeout(letGo); held = true; }, true); });   // (a right button's menu can take the release)
     window.addEventListener('click', function () { if (held) release(); }, true);
     window.addEventListener('pointercancel', function () { if (held) release(); }, true);
     window.addEventListener('pointerup', function () { if (held) { clearTimeout(letGo); letGo = setTimeout(release, 400); } }, true);   // a finger that moved off gives no click
