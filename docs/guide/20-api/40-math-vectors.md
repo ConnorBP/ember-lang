@@ -53,13 +53,11 @@ assert_eq_f32(mat4_get(scale6, 2, 2), 6.0f);
 
 ## Scalar Math
 
-> **NOTE:** the `math` extension (`extensions/math/ext_math.cpp`) ships the
-> f32 functions `sqrt`/`sin`/`cos`/`tan`, the f64 functions `sqrt_f64`/
-> `sin_f64`/`cos_f64`/`tan_f64`/`floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64`, and
-> `abs_i64`. The `aim_atan2` and `clamp` entries below are **host-specific**
-> natives (registered by a particular embedding host; see the section of `extensions/README.md` on natives that stay with the host), not the
-> standard `math` extension. Free functions operating on `f32` values. None
-> of these are methods on a handle type; call them directly.
+> **NOTE:** `extensions/math/ext_math.cpp` registers 47 scalar natives:
+> `sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32` (`f32`),
+> `sqrt_f64`/`sin_f64`/`cos_f64`/`tan_f64`/`asin_f64`/`acos_f64`/`atan_f64`/`atan2_f64`/`exp_f64`/`log_f64`/`log2_f64`/`log10_f64`/`pow_f64`/`fmod_f64`/`floor_f64`/`ceil_f64`/`round_f64`/`trunc_f64`/`abs_f64`/`min_f64`/`max_f64`/`clamp_f64`/`hypot_f64`/`lerp_f64` (`f64`),
+> and `abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64` (`i64`).
+> `aim_atan2` and `clamp` below are **host-specific** (not in `ext_math`).
 
 | Function | Returns | Description |
 |---|---|---|
@@ -242,7 +240,7 @@ Operator overloads:
 | `mat4 * mat4` | `mat4` | TRUE row-major 4x4 matrix product, NOT component-wise |
 | `mat4 == mat4` | `bool` | Component-wise equality |
 
-`mat4` has no `+`, `-`, `!=`, `<`, `>`, `<=`, or `>=` overloads: only `*` (matrix product) and `==` (component-wise equality) exist. Unlike `vec2`/`vec3`/`vec4`, there is no addition overload for `mat4`; combine matrices by building them with `mat4_set` and composing with `*`.
+`mat4` has no `+`, `-`, `<`, `>`, `<=`, or `>=` overloads: only `*` (matrix product) and `==` (with `!=` desugared by sema). Combine matrices with `mat4_set` and `*`.
 
 `mat4_new()` and `mat4_identity()` are both valid starting points, but they are not the same. `mat4_new()` gives you all zeros, which is rarely useful on its own except as scratch space you intend to fill entirely with `mat4_set`. `mat4_identity()` gives you the identity matrix, the correct starting point for building up a transform by multiplying in scales, rotations, and translations.
 

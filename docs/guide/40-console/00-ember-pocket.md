@@ -429,13 +429,13 @@ fn tick() {
 | `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
 | `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
 | `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
-| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to four lanes of 16 steps per bar and a `chords` line); returns 1 when it now plays, 0 when the text was rejected (one `music:` line in the Log, and the music that was playing plays on). The same tune name keeps its place with the new rows; another name starts at step 0 |
+| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to five lanes — `lead`/`bass`/`arp`/`drums`/`pad` — of 16 steps per bar, optional `filter`/`fallback`/`reverb`/`send`/`glue`/`duck`, and a `chords` line); returns 1 when it now plays, 0 when rejected (one `music:` line in the Log, and the prior music plays on). Same tune name keeps its place; another starts at step 0 |
 | `music_stop()` | stop the music and forget the tune and any duck; the next `music` starts at step 0 |
 | `music_pause(on: i64)` | nonzero freezes the music in place, 0 resumes it; does nothing while no tune plays |
 | `music_volume(v: i64)` | music loudness 0..15 (15 is full, 0 is silent); your own `tone` and `beep` calls are not touched |
 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
 | `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
-| `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..3` (`lead`/`bass`/`arp`/`drums`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
+| `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..4` (`lead`/`bass`/`arp`/`drums`/`pad`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
 | `music_filter(lane: i64, cut: i64, res: i64)` | move the filter of lane `0..2` (`lead`/`bass`/`arp`, `-1` for all) to cutoff `20..20000` Hz and resonance `0..15`; `(lane, 0, 0)` turns it off and a negative `cut` gives the lane back to the tune's own `filter` line. See [Dynamic Audio & Music](10-dynamic-audio.md) |
 | `music_tempo(tps: i64)` | override ticks per step (`2..30`) dynamically at runtime; `0` restores the active section's default tempo |
 | `music_transpose(semi: i64, mode: i64)` | shift key signature live by `-24..24` semitones and optionally remap scale degrees to `mode` `0..7` (`-1` keeps the tune's mode) |
@@ -453,9 +453,9 @@ Global online high scores for market-synced carts (see [Cart Market & Signing Gu
 | `lb_available() -> i64` | `1` when running an unmodified market-synced cart online, else `0` |
 | `lb_status() -> i64` | request status: `0` idle, `1` loading, `2` ready, `3` error |
 | `lb_board(name: u8[]) -> i64` | select active board (`1..16` chars `[a-z0-9_-]`, default `"main"`) |
-| `lb_fetch(board: u8[]) -> i64` | fetch top 20 entries for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
+| `lb_fetch(board: u8[]) -> i64` | fetch top entries (core holds up to 50) for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
 | `lb_submit(tag: u8[], score: i64) -> i64` | submit `score` with `3..8` char tag (`[A-Z0-9_-]`); `1` queued, `0` rejected |
-| `lb_count() -> i64` | number of loaded entries (`0..20`) |
+| `lb_count() -> i64` | number of loaded entries (`0..50`) |
 | `lb_rank(idx: i64) -> i64` | 1-based rank of entry `idx` (`0` out of range) |
 | `lb_score(idx: i64) -> i64` | score of entry `idx` (`0` out of range) |
 | `lb_draw_name(idx: i64, x: i64, y: i64) -> i64` | draw entry `idx`'s player tag at `(x, y)` |
@@ -554,7 +554,7 @@ vox_spr(3, 128, 128, 0);                 // a creature: hidden by blocks in fron
 vox_icon(1, 4, 132, 0);
 ```
 
-Build the world once in `@entry` (or over several ticks, a few rows each: the first call may use 10,000,000 units, a tick 1,000,000):
+Build the world once in `@entry` (or over several ticks, a few rows each: the first call may use 10,000,000 units, a tick 2,000,000):
 
 ```ember
 @entry
@@ -1020,8 +1020,7 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
   sound. Call it where the scene starts.
 - The music steps after `@on_tick`, so the cart needs an `@on_tick` function for it to play. An empty one
   will do.
-- The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
-  sounds can cut each other this way. Ducking, below, makes room.
+- The synth plays 8 main/SFX notes at once (cutting the oldest when a ninth starts), plus a **dedicated 3-voice pool for `pad` chords** so pads never cut SFX or main voices. Ducking makes more room.
 - Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`,
   `music_pos`, `music_lane`, `music_filter`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
   `music_cue`. The console's own functions are found first, so yours would be shadowed or the cart would
@@ -1080,11 +1079,11 @@ settings in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
 | `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
 | `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+| `bass W [V]` | the bass wave and optional volume 1 to 15 | triangle 10 |
+| `pad W [V]` | the pad triad wave and optional volume 1 to 15 | triangle 6 |
 | `glide G` | milliseconds a slide takes, 0 to 1000 | 60 |
 
-Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
-(the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
-required. A lane you leave out is silent. Every row is 17 characters per bar, minus 1.
+Then come up to five lanes (max 16 words per line), each with one row of 16 steps per bar and a `|` between bars. A `chords` line has one digit 0 to 6 per bar (1 to 8 bars) and is required. Omitted lanes stay silent. Every row is `17 * bars - 1` characters.
 
 | Lane | Characters |
 |---|---|
@@ -1092,6 +1091,7 @@ required. A lane you leave out is silent. Every row is 17 characters per bar, mi
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
 | `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
 | `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |
+| `pad` | `0`-`6` triad degree or `c` (follows bar chord); `.` holds; `-` rests (octave 3-4, dedicated 3-voice pool) |
 
 In `pentatonic` and `minor_pentatonic` the lead digits still count the 7-note major or minor scale.
 For the lead, the panel's generator (the presets, Generate, New seed and Re-roll) only picks the five
@@ -1151,7 +1151,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Source size | 1,048,576 bytes; a game of several files whose `main.ember` says `// @cart.bundle: bare` among its first comments is joined without its `//` comments (that first block stays), and its line numbers stay those of the files |
 | Compiled size | no limit; the status bar shows the ops of code after a successful build, and its log line has the exact ops and string literal bytes |
 | Sprites | 64 slots, each up to 32 x 32 |
-| Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
+| Notes per tick | 32 from your cart, plus 12 for the music (up to 9 with a pad triad) |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
 
 Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a

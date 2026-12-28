@@ -8,7 +8,7 @@
 > `TrapReason::BoundsCheck`), and that `for` has no for-each form (`for (x in
 > slice)` shipped). The algorithm walkthrough itself is still accurate.
 
-This page walks through `examples/scripts/bubble_sort.ember`, a small script that sorts a fixed-size array of
+This page walks through an illustrative script that sorts a fixed-size array of
 eight `i64` values in place using the classic bubble sort algorithm. It is a compact demonstration of three
 things at once: fixed arrays with indexed read and write, C-style nested `for` loops, and the `arr[..]` view
 syntax used to pass a fixed array to a function that expects a slice.
@@ -53,7 +53,7 @@ fn main() -> i64 {
 
 `let arr: i64[8];` declares a fixed-size array of eight `i64` elements. This is a value type: the storage for
 all eight elements lives inline, right where `arr` lives, not behind a handle or a pointer. The `8` in `i64[8]`
-must be a compile-time constant integer literal, and it must be greater than 0.
+must be a compile-time constant integer literal or top-level integer `const`, and it must be greater than 0.
 
 Unlike a `let` with an initializer expression, this declaration has no `= ...` on the right side. The array
 starts with its elements in an unspecified state, so the script fills every slot explicitly before reading any
@@ -139,9 +139,7 @@ assert_eq_i64(is_sorted(arr[..]), 0);
 
 `arr[..]` converts the whole fixed-size array `arr` into a slice over the same underlying elements. This
 conversion is required here because `arr` has type `i64[8]` and `is_sorted` expects `i64[]`: a fixed array and a
-slice are different types in Ember, and there is no implicit conversion from one to the other. `arr[..]` is the
-only slicing syntax that exists in this version of the language; there is no partial-range form like `arr[1..3]`,
-only the full-array view.
+slice are different types in Ember, and there is no implicit conversion from one to the other. Partial-range views (`arr[a..b]`, `arr[a..]`, `arr[..b]`) are also supported; see [Expressions and Operators](../10-language/40-expressions-operators.md#view-syntax-array-to-slice).
 
 The script calls `is_sorted(arr[..])` twice: once before sorting, asserting the result is `0` (the initial data
 is not sorted), and once after the nested loops complete, asserting the result is `1`. It then double-checks the
