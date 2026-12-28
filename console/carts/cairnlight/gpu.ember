@@ -429,7 +429,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the light of all together rises gently above six tenths (it never stops at a flat top: in the noon sun the corners and the texels still show)
         b = b * vox_skin_light(skin);
         if (b > 0.6) { b = 1.25 - 0.4225 / (b + 0.05); }
-        b = min(b * (0.74 + 0.4 * big), 1.0);   // meadows with lighter and darker patches, layers along the walls
+        b = min(b * (0.8 + 0.34 * big), 1.0);   // meadows with lighter and darker patches, layers along the walls
         if (!wet) {
             // from here on the hue moves and the brightness stays: b is how light it is (0 to 255) until the end
             b = b * (gl_tone[2048 + col] as i64) as f32;

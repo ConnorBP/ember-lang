@@ -85,31 +85,30 @@ const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
 // vox_skin: the block's picture at every distance. Rows 176 .. 335 of the look table: a sheet of 15 x 15 texels for each texture, sizes 8, 4, 2, 1 along u and along v
-const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) {
-  int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535;
-  float calm = float(cm) * 0.001;
-  int ti = e_vox_tex(id, side);
+const char kVoxSkinGlsl[] = R"GLSL(uint e_vox_skinh(int x, int y, int z) { uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; return ((r ^ (r >> 13)) * 625341585u) >> 16; }
+int e_vox_skin(int pk, int x, int z, int cm) {
+  int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535, ti = e_vox_tex(id, side), kind = e_vox_kind(id);
   if (ti >= 160) return 134;
-  if (side == 4) return e_vox_paint(id, side) | 128;
-  vec3 a = abs(e_vdir);
+  vec3 a = side == 4 ? vec3(1.0) : abs(e_vdir);
   float c = max(side == 1 ? a.x : (side == 2 ? a.z : a.y), 0.0001);
   vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
-  uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
-  vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
+  uint r = e_vox_skinh(x, y, z);
+  vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * (float(cm) * 0.001) * (0.8 + float(int(r & 15u)) * 0.025) / c);
+  if ((kind & 32) != 0) k += max(k - 1.0, 0.0) * 0.9;
   ivec2 l = max((floatBitsToInt(k) >> 23) - 126, 0), q = clamp(ivec2(e_vuv * 8.0), 0, 7);
-  int kind = e_vox_kind(id);
   if ((kind & 32) != 0) {
-    l = min(l, 8);
+    int lo = min(l.x, l.y), hi = min(max(l.x, l.y), 8), n = min((lo + min(hi, 1) * 2) >> 1, (kind & 4) != 0 ? 2 : 3);
+    l = min(max(min(l, 8) - ivec2(greaterThan(l, ivec2(lo + 1))), hi - 3) + (n >> 1 & n), 8);
     ivec2 m = (ivec2(1) << l) - 1, b = ~(m >> 3);
     bool wall = side == 1 || side == 2;
     if (side == 1) z &= b.x; else x &= b.x;
     if (wall) y &= b.y; else z &= b.y;
-    r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
-    if ((kind & 4) != 0 && l.x + l.y == 0) r = 0u;
-    ivec2 s = ivec2((r >> 4) & 7u, (r >> 8) & 7u);
+    r = e_vox_skinh(x, y, z);
+    if ((kind & 4) != 0 && hi == 0) r = 0u;
+    ivec2 s = ivec2(r >> 4, r >> 8) & 7;
     q &= ~m;
     q = ivec2(q.x + s.x, wall ? q.y | (s.y & m.y) : q.y + s.y) & 7;
-    return e_vlook(336 + ti, min(min(l.x, l.y) + min(l.x + l.y, 1), 3) * 64 + q.y * 8 + q.x);
+    return e_vlook(336 + ti, n * 64 + q.y * 8 + q.x);
   }
   l = min(l, 3);
   q = 16 - (ivec2(16) >> l) + (q >> l);

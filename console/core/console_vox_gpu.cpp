@@ -354,11 +354,20 @@ const uint8_t* skins() {
         const uint8_t* pal = ec_palette_rgba();
         int lum[16];
         for (int c = 0; c < 16; ++c) lum[c] = 77 * pal[c * 4] + 150 * pal[c * 4 + 1] + 29 * pal[c * 4 + 2] + 256;
+        bool cross[kTextures] = {};
+        for (int id = 1; id < kBlocks; ++id) if (S.blk[id].set && flags_cross(S.blk[id].flags) && tex_of(id, 1) < kTextures) cross[tex_of(id, 1)] = true;
         for (int t = 0; t < kTextures; ++t) {
             std::memset(g_skin[t], 0, 256);
             if (!S.texset[t]) continue;
             int f[64], n[16] = {};
-            for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; ++n[f[i]]; }
+            for (int i = 0; i < 64; ++i) {
+                f[i] = S.tex[t][i];
+                if (f[i] >= 16) {   // a hole: the colour of the nearest texel that is there (a plant far away keeps its leaves over its root)
+                    int far2 = 1000; f[i] = S.texmain[t];
+                    if (cross[t]) for (int j = 0; j < 64; ++j) { const int a = (i & 7) - (j & 7), b = (i >> 3) - (j >> 3), q = a * a + 4 * b * b; if (S.tex[t][j] < 16 && q < far2) { far2 = q; f[i] = S.tex[t][j]; } }
+                }
+                ++n[f[i]];
+            }
             float mean = 0.0f; for (int i = 0; i < 64; ++i) mean += float(lum[f[i]]) * 0.015625f;
             for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
                 const int cw = 8 / w, ch = 8 / h; int v[16] = {}, sum = 0, best = -1;
@@ -379,7 +388,7 @@ const uint8_t* skins() {
 // Loose stuff (turf, loam, sand, leaves) has no lines to keep: what makes it look like itself is the SHARE of each colour. Its texels are therefore never counted together. One texel stands for a square
 // of 2, 4, 8 .. texels, up to 32 blocks: the one in its corner (so a spot that is cut in four when one comes nearer stays where it was), and every block shows the picture shifted by a hash of its place,
 // so the specks of a field have the shares of the picture at every distance. Four sheets of 8 x 8 for each texture: the picture itself, then the same with less and less difference in light.
-constexpr float kLooseCalm[4] = {1.0f, 0.85f, 0.6f, 0.35f};
+constexpr float kLooseCalm[4] = {1.0f, 0.8f, 0.5f, 0.3f};
 static uint8_t g_loose[kTextures][256];
 static uint32_t g_loose_ver = 0;
 const uint8_t* loose_skins() {
@@ -402,7 +411,8 @@ const uint8_t* loose_skins() {
                 static const int dapple[4] = {0, 3, 5, 7};   // of 32 texels
                 int c = f[i];
                 float light = mean + (float(lum[c]) - mean) * kLooseCalm[q];
-                if (c == S.texmain[t]) {
+                if (n[c] <= 6 && (q == 3 || (q == 2 && float(lum[c]) < mean * 0.6f))) c = S.texmain[t];   // farther away a rare speck is only a darker spot of the main colour, then the light ones too
+                else if (c == S.texmain[t]) {
                     light *= grain[q > 0][((i * 2654435 + 77) >> 9) & 3];
                     if (second >= 0 && n[second] < 12 && ((i * 13 + (i >> 3) * 7) & 31) < dapple[q]) c = second;
                 }
@@ -416,30 +426,35 @@ const uint8_t* loose_skins() {
     }
     return &g_loose[0][0];
 }
-inline uint32_t skin_hash(int x, int y, int z) { uint32_t r = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u; return r ^ (r >> 13); }
-inline int skin_size(float k, int most) { uint32_t b; std::memcpy(&b, &k, 4); return std::min(std::max(int(b >> 23) - 126, 0), most); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two
+inline uint32_t skin_hash(int x, int y, int z) { uint32_t r = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u; r = (r ^ (r >> 13)) * 625341585u; return r >> 16; }
+inline int skin_size(float k) { uint32_t b; std::memcpy(&b, &k, 4); return std::max(int(b >> 23) - 126, 0); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
-    const int ti = tex_of(id, side);
+    const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
-    if (side == kSideCross) return paint(id, side, u, v, near_face(far, d[0], d[1], d[2], side)) | 128;
-    const float ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
+    const bool cross = side == kSideCross;   // a cross has no face to be seen at an angle
+    const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
     const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
     uint32_t r = skin_hash(x, y, z);
+    const float more = (kind & kKindLoose) != 0 ? 0.9f : 0.0f;
     const float k = far * 16.0f / focal * calm * (0.8f + float(int(r & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
+    int lu = skin_size(ku + std::max(ku - 1.0f, 0.0f) * more), lv = skin_size(kv + std::max(kv - 1.0f, 0.0f) * more);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
-    const int kind = block_flags(id);
     if ((kind & kKindLoose) != 0) {
-        const int lu = skin_size(ku, 8), lv = skin_size(kv, 8), mu = (1 << lu) - 1, mv = (1 << lv) - 1;
+        const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, (kind & 4) != 0 ? 2 : 3);
+        // a spot is at most twice as long as it is wide on the ground: long ones would all point at the horizon
+        lu = std::max(std::min(lu, 8) - (lu > lo + 1), hi - 3); lv = std::max(std::min(lv, 8) - (lv > lo + 1), hi - 3);
+        if (sheet == 3) { lu = std::min(lu + 1, 8); lv = std::min(lv + 1, 8); }
+        const int mu = (1 << lu) - 1, mv = (1 << lv) - 1;
         const bool wall = side == 1 || side == 2;
         if (side == 1) z &= ~(mu >> 3); else x &= ~(mu >> 3);
         if (wall) y &= ~(mv >> 3); else z &= ~(mv >> 3);
         r = skin_hash(x, y, z);
-        if ((kind & 4) != 0 && lu + lv == 0) r = 0;   // a picture with holes near by: the holes are the walk's, which does not shift
+        if ((kind & 4) != 0 && hi == 0) r = 0;   // a picture with holes near by: the holes are the walk's, which does not shift
         uu = ((uu & ~mu) + int((r >> 4) & 7u)) & 7;
         vv = wall ? ((vv & ~mv) | (int(r >> 8) & mv & 7)) : ((vv & ~mv) + int((r >> 8) & 7u)) & 7;
-        return loose_skins()[size_t(ti) * 256 + size_t(std::min(std::min(lu, lv) + (lu + lv > 0), 3)) * 64 + size_t(vv * 8 + uu)];
+        return loose_skins()[size_t(ti) * 256 + size_t(sheet) * 64 + size_t(vv * 8 + uu)];
     }
-    const int lu = skin_size(ku, 3), lv = skin_size(kv, 3);
+    lu = std::min(lu, 3); lv = std::min(lv, 3);
     return skins()[size_t(ti) * 256 + size_t((16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu))];
 }
 
