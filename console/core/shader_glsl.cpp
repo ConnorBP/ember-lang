@@ -948,7 +948,7 @@ private:
         if (!sd) return false;
         std::string hit, miss;
         bool want_f = false;     // the Hit has a field `panes`: the cart reads how many panes the ray went through and the first one's texel
-        for (const FieldDecl& f : sd->fields) if (f.name == "panes") want_f = true;
+        for (const FieldDecl& f : sd->fields) if (f.name == "panes" || f.name == "pane") want_f = true;   // (either of the two alone, too)
         if (want_f && !see) return false;
         const bool want_b = see; // every walk of the pass reads the pane word and the true place of its hit (u_hitb): behind a bend they do not follow from the look
         bool has_farx = false;   // the Hit has a field `farx`: for a far cell the sun byte (bits 0..7) and a lamp bit (bit 8), else 0
