@@ -48,6 +48,11 @@ const OPS = `
     if (op == 419) { let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let d: i64 = load(54); let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d]; let dy: i64 = tk_at(x, y, z, d); let nv: i64 = vox_get(nx, y + dy, nz);
         tracen(ct_can_go(x, y, z, d) ? 1 : 0); tracen(dy); tracen(nv); tracen(tk_mask(nx, y + dy, nz, nv)); tracen(ct_exit(nx, y + dy, nz, nv, (d + 2) & 3)); tracen(ct_free(nx, y + dy, nz) ? 1 : 0); tracen(tk_cm(nx, y + dy, nz)); }
     if (op == 422) { thing_del(load(51)); }
+    if (op == 423) { tk_station(load(51), load(52), load(53), load(54)); }
+    if (op == 424) { ck_start(load(51), load(52), load(53)); }
+    if (op == 425) { tracen(ck_on ? 1 : 0); }
+    if (op == 426) { for (let mut i: i64 = 0; i < 40; i += 1) { ck_tick(); } tracen(ck_on ? 1 : 0); }
+    if (op == 427) { ct_board(load(51)); }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -438,6 +443,32 @@ async function restartScene(src) {
   return out;
 }
 
+async function stationScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok };
+  const X0 = R.x0 + 20, Z0 = R.z0 + 8, y = PY + 1;
+  // a station at the west end of a long line, east of it three carts: one ridden (flagged), one near, one far
+  await E(s, 423, X0, y, Z0, 1);
+  for (let i = 6; i < 140; i++) await E(s, 401, X0 + i, y, Z0, K.B_TRACK);
+  await E(s, 401, X0 + 5, y, Z0, K.B_TRACK);
+  const far = (await E(s, 405, X0 + 120, y, Z0, 1))[0];
+  const near = (await E(s, 405, X0 + 60, y, Z0, 1))[0];
+  const ridden = (await E(s, 405, X0 + 20, y, Z0, 1))[0];
+  await E(s, 427, ridden);
+  out.stop = await rd(s, X0, y, Z0); out.bell = await rd(s, X0 + 3, y + 1, Z0 - 3);
+  await E(s, 424, X0, y, Z0);
+  let n = 0; for (; n < 30; n++) { const r = await E(s, 426); if (!r[0]) break; }
+  const here = await E(s, 414, X0, Z0);
+  const ids = []; for (let i = 0; i < here[0]; i++) ids.push(here[1 + i * 8]);
+  const atStop = []; for (const id of ids) { const st = await E(s, 406, id); if (st[1] === X0 && st[3] === Z0) atStop.push(id); }
+  out.calledNear = atStop.length === 1 && (await E(s, 406, near))[1] === 0;
+  out.far = (await E(s, 406, far))[1]; out.ridden = (await E(s, 406, ridden))[1]; out.nearX = (await E(s, 406, near))[1];
+  out.ticks = n; out.x0 = X0; out.ids = [far, near, ridden];
+  // a second ring: a cart waits at the stop already
+  await E(s, 424, X0, y, Z0); out.second = (await E(s, 425))[0];
+  // nothing on the line: both left cars are taken, one is ridden
+  return out;
+}
+
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
 async function trial(dirx, dirz, tag) {
@@ -550,6 +581,15 @@ async function main() {
 }
 async function realScenes() {
   const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('station')) {
+    section('the station and its bell');
+    const r = await stationScene(CART);
+    console.log('  ' + JSON.stringify(r));
+    check(r.stop === 124, 'the station has its stop');
+    check(r.calledNear, 'the bell brought the nearest empty cart (not the far one, not the ridden one)');
+    check(r.far === r.x0 + 120 && r.ridden !== r.x0 && r.ridden > 0, 'the far cart and the ridden one stay where they were');
+    check(r.second === 0, 'a cart that waits at the stop already: ringing again brings none');
+  }
   if (want('restart')) {
     section('a restart in the middle of a bend');
     const r = await restartScene(CART);
