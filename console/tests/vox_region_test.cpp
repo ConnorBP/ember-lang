@@ -1594,6 +1594,16 @@ int main(int argc, char** argv) {
     control("land numbers: the numbers of the regions not read (the tower's region takes the new rule)", !land_numbers_ok(true, nullptr));
   }
   {
+    // the sixteen big-save slots: 4 and 15 take a save, a slot that was never written stays empty
+    vox::reg_test_knob(0, 0);
+    Host h; h.bind_mem(); g_src_override.clear();
+    if (!start(h, 0, 0)) ok(false, "slots: the start");
+    cmd(14); tick(h, 3);
+    ok(S()[31] > 0 && S()[34] > 0, "blob_save takes slots 4 and 15 (the slot is the low four bits of the argument, so 15 is the last)");
+    ok(ec_blob_pending(15) && ec_blob_pending(4) && !ec_blob_pending(5) && S()[36] == 0, "slots 4 and 15 are pending for the host, slot 5 is not and says none");
+    stop(h);
+  }
+  {
     std::string why;
     const bool cok = land_cap_ok(false, &why);
     ok(cok, "a world held at rule 1 (vox_land) keeps rule 1 in land nobody has changed, near and far, across a restart; a first change is stored as rule 1; growing gives untouched regions rule 2 and leaves the built one; above the newest is the newest: " + why);

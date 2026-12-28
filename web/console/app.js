@@ -439,7 +439,9 @@
   // lower counter, and done() is reported only when the transaction has completed. Both copies bad = damaged (state 4): nothing is
   // written over it (a save of length 0, the cart's delete, is let through). The cart is not ticked until its slots are in.
   const BLOB_DB = 'ember-pocket-blobs';
-  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = [false, false, false, false];
+  const BLOB_SLOTS = 16;                          // the big-save slots of a cart (console_blob.hpp kSlots)
+  function blobSlotsOf(v) { const a = []; for (let s = 0; s < BLOB_SLOTS; s++) a.push(v); return a; }
+  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = blobSlotsOf(false);
   function crc32(u8) {
     let t = crc32.t;
     if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } }
@@ -506,20 +508,20 @@
   function blobBind(id) {
     const gen = ++blobGen;
     blobWait = true;
-    blobDamaged = [false, false, false, false];
-    blobUnread = [true, true, true, true];   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
-    blobGiven = [-1, -1, -1, -1];
+    blobDamaged = blobSlotsOf(false);
+    blobUnread = blobSlotsOf(true);   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
+    blobGiven = blobSlotsOf(-1);
     blobId = id;
-    blobKnown = [null, null, null, null];
+    blobKnown = blobSlotsOf(null);
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
     if (!go) { blobWait = false; return; }
     blobOpen().then(async function (db) {
       await Promise.all(before);
       if (db && blobDb !== db) db = await blobOpen();
-      if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
+      if (gen === blobGen) blobAtOnce = blobSlotsOf(null);   // every older write has ended; the counters start again from what the store holds
       let gaveUp = false;
-      for (let s = 0; s < 4 && gen === blobGen; s++) {
+      for (let s = 0; s < BLOB_SLOTS && gen === blobGen; s++) {
         let len = 0, state = 0, counter = 0;
         if (db) {
           let r = await blobReadSlot(db, id, s);
@@ -546,14 +548,14 @@
   // After each tick: take what the cart saved and store it.
   // One waiting write per slot (a newer save replaces the bytes the core still holds), a gap between starts of one slot, and the writes of a slot in order.
   // The page leaving (force) takes at once.
-  const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = [null, null, null, null];
+  const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
-  let blobKnown = [null, null, null, null];      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
-  let blobAtOnce = [null, null, null, null];     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
+  let blobKnown = blobSlotsOf(null);      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
+  let blobAtOnce = blobSlotsOf(null);     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
   function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged, failed: !!r.failed }; }
-  let blobUnread = [true, true, true, true];     // slots of the loaded cart with a copy that was never read from the store: a write is let through only when the store holds what the cart was given
-  let blobGiven = [-1, -1, -1, -1];              // the counter of the world each slot gave the cart at its load (-1: none)
+  let blobUnread = blobSlotsOf(true);     // slots of the loaded cart with a copy that was never read from the store: a write is let through only when the store holds what the cart was given
+  let blobGiven = blobSlotsOf(-1);              // the counter of the world each slot gave the cart at its load (-1: none)
   const BLOB_RETRY = [0, 300];              // after a failed read at the cart load: again at once on a fresh connection, then after these waits (ms)
   function blobLater() {   // a paused cart runs no ticks: look again when the gap is over
     if (blobTimer) return;
@@ -562,7 +564,7 @@
   function blobPoll(force) {
     if (!M || typeof M._ec_blob_pending !== 'function') return;
     const now = Date.now();
-    for (let s = 0; s < 4; s++) {
+    for (let s = 0; s < BLOB_SLOTS; s++) {
       if (!M._ec_blob_pending(s)) continue;
       if (blobPace && !blobPace.mayStart(s, now, force)) { blobLater(); continue; }   // stays pending in the core; a newer save of the cart replaces it
       const n = M._ec_blob_len(s), counter = M._ec_blob_counter(s) >>> 0, p = M._ec_blob_data(s);
@@ -726,11 +728,11 @@
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
         let saved = false;
-        for (let s = 0; s < 4; s++) saved = !!M._ec_blob_pending(s) || saved;
+        for (let s = 0; s < BLOB_SLOTS; s++) saved = !!M._ec_blob_pending(s) || saved;
         if (saved) regionFlush();   // what the cart changed in the world in the ticks of leaving goes to the store before the save that speaks of it
         blobPoll(true);
         let writing = false;
-        for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
+        for (let s = 0; s < BLOB_SLOTS; s++) writing = writing || !!M._ec_blob_pending(s);
         if (i >= 1 && !writing) break;
       }
       M._ec_set_leaving(0);
@@ -1755,7 +1757,7 @@
     persistDraft(); persistView();
     if (M && !crashed && typeof M._ec_saves_dirty === 'function' && M._ec_saves_dirty()) { if (savesFresh()) safe(function () { persistSaves(); }); else return false; }
     blobLeave();
-    if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < 4; s++) if (M._ec_blob_pending(s)) return false; }
+    if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < BLOB_SLOTS; s++) if (M._ec_blob_pending(s)) return false; }
     if (draftDirty) return false;
     if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
     return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost

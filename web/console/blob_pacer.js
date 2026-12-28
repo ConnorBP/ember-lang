@@ -3,7 +3,7 @@
 // A forced take (the page is hidden or closing) ignores the gap and the running write. Pure rules, no storage; app.js (blobPoll) uses it, console/tests/blob_pacer_test.cjs checks it.
 (function (root) {
   'use strict';
-  const GAP_MS = 1000, SLOTS = 4;
+  const GAP_MS = 1000, SLOTS = 16;
   function create(gapMs) {
     const gap = gapMs == null ? GAP_MS : gapMs;
     const busy = [], next = [];
