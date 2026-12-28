@@ -94,20 +94,21 @@ int e_vox_skin(int pk, int x, int z, int cm) {
   vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
   uint r = e_vox_skinh(x, y, z);
   vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * (float(cm) * 0.001) * (0.8 + float(int(r & 15u)) * 0.025) / c);
-  if ((kind & 32) != 0) k += max(k - 1.0, 0.0) * 0.9;
+  bool plant = side == 4, loose = plant || (kind & 32) != 0;
+  if (loose) k = max(k, k * 2.0 - 1.0);
   ivec2 l = max((floatBitsToInt(k) >> 23) - 126, 0), q = clamp(ivec2(e_vuv * 8.0), 0, 7);
-  if ((kind & 32) != 0) {
-    int lo = min(l.x, l.y), hi = min(max(l.x, l.y), 8), n = min((lo + min(hi, 1) * 2) >> 1, (kind & 4) != 0 ? 2 : 3);
-    l = min(max(min(l, 8) - ivec2(greaterThan(l, ivec2(lo + 1))), hi - 3) + (n >> 1 & n), 8);
+  if (loose) {
+    int lo = min(l.x, l.y), hi = min(max(l.x, l.y), 8), n = min((lo + min(hi, 1) * 2) >> 1, plant || (kind & 4) != 0 ? 2 : 3);
+    l = min(max(min(l, 8) - ivec2(greaterThan(l, ivec2(lo + 1))), hi - 3) + (n >> 1 & n), plant ? 2 : 8);
     ivec2 m = (ivec2(1) << l) - 1, b = ~(m >> 3);
     bool wall = side == 1 || side == 2;
     if (side == 1) z &= b.x; else x &= b.x;
     if (wall) y &= b.y; else z &= b.y;
     r = e_vox_skinh(x, y, z);
     if ((kind & 4) != 0 && hi == 0) r = 0u;
-    ivec2 s = ivec2(r >> 4, r >> 8) & 7;
+    ivec2 s = ivec2(r >> 4, r >> 8) & 7, o = s & m;
     q &= ~m;
-    q = ivec2(q.x + s.x, wall ? q.y | (s.y & m.y) : q.y + s.y) & 7;
+    q = ivec2(q.x + (plant ? o.x : s.x), q.y + (plant || wall ? o.y : s.y)) & 7;
     return e_vlook(336 + ti, n * 64 + q.y * 8 + q.x);
   }
   l = min(l, 3);

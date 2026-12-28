@@ -354,20 +354,11 @@ const uint8_t* skins() {
         const uint8_t* pal = ec_palette_rgba();
         int lum[16];
         for (int c = 0; c < 16; ++c) lum[c] = 77 * pal[c * 4] + 150 * pal[c * 4 + 1] + 29 * pal[c * 4 + 2] + 256;
-        bool cross[kTextures] = {};
-        for (int id = 1; id < kBlocks; ++id) if (S.blk[id].set && flags_cross(S.blk[id].flags) && tex_of(id, 1) < kTextures) cross[tex_of(id, 1)] = true;
         for (int t = 0; t < kTextures; ++t) {
             std::memset(g_skin[t], 0, 256);
             if (!S.texset[t]) continue;
             int f[64], n[16] = {};
-            for (int i = 0; i < 64; ++i) {
-                f[i] = S.tex[t][i];
-                if (f[i] >= 16) {   // a hole: the colour of the nearest texel that is there (a plant far away keeps its leaves over its root)
-                    int far2 = 1000; f[i] = S.texmain[t];
-                    if (cross[t]) for (int j = 0; j < 64; ++j) { const int a = (i & 7) - (j & 7), b = (i >> 3) - (j >> 3), q = a * a + 4 * b * b; if (S.tex[t][j] < 16 && q < far2) { far2 = q; f[i] = S.tex[t][j]; } }
-                }
-                ++n[f[i]];
-            }
+            for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; ++n[f[i]]; }
             float mean = 0.0f; for (int i = 0; i < 64; ++i) mean += float(lum[f[i]]) * 0.015625f;
             for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
                 const int cw = 8 / w, ch = 8 / h; int v[16] = {}, sum = 0, best = -1;
@@ -398,11 +389,20 @@ const uint8_t* loose_skins() {
         const uint8_t* pal = ec_palette_rgba();
         int lum[16];
         for (int c = 0; c < 16; ++c) lum[c] = 77 * pal[c * 4] + 150 * pal[c * 4 + 1] + 29 * pal[c * 4 + 2] + 256;
+        bool cross[kTextures] = {};
+        for (int id = 1; id < kBlocks; ++id) if (S.blk[id].set && flags_cross(S.blk[id].flags) && tex_of(id, 1) < kTextures) cross[tex_of(id, 1)] = true;
         for (int t = 0; t < kTextures; ++t) {
             std::memset(g_loose[t], 0, 256);
             if (!S.texset[t]) continue;
             int f[64]; float mean = 0.0f;
-            for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; mean += float(lum[f[i]]) * 0.015625f; }
+            for (int i = 0; i < 64; ++i) {
+                f[i] = S.tex[t][i];
+                if (f[i] >= 16) {   // a hole: the main colour; in a plant (a cross) the colour that is most frequent in the rows near it, so that far away it keeps its leaves over its root
+                    int near[16] = {}; f[i] = S.texmain[t];
+                    if (cross[t]) for (int j = 0; j < 64; ++j) { const int c = S.tex[t][j], dy = (i >> 3) - (j >> 3); if (c < 16 && dy * dy <= 4 && ++near[c] > near[f[i]]) f[i] = c; }
+                }
+                mean += float(lum[f[i]]) * 0.015625f;
+            }
             int n[16] = {}, second = -1;   // the picture's second colour, if it is as light as the picture or lighter: far away some of the main colour's texels take its hue (their light stays)
             for (int i = 0; i < 64; ++i) ++n[f[i]];
             for (int c = 0; c < 16; ++c) if (n[c] && c != S.texmain[t] && float(lum[c]) >= mean && (second < 0 || n[c] > n[second])) second = c;
@@ -435,23 +435,25 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
     const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
     uint32_t r = skin_hash(x, y, z);
-    const float more = (kind & kKindLoose) != 0 ? 0.9f : 0.0f;
+    const bool loose = cross || (kind & kKindLoose) != 0;
     const float k = far * 16.0f / focal * calm * (0.8f + float(int(r & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
-    int lu = skin_size(ku + std::max(ku - 1.0f, 0.0f) * more), lv = skin_size(kv + std::max(kv - 1.0f, 0.0f) * more);
+    int lu = skin_size(loose ? std::max(ku, ku * 2.0f - 1.0f) : ku), lv = skin_size(loose ? std::max(kv, kv * 2.0f - 1.0f) : kv);   // (the spots of loose stuff are larger the farther they are, up to twice)
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
-    if ((kind & kKindLoose) != 0) {
-        const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, (kind & 4) != 0 ? 2 : 3);
+    if (loose) {
+        const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, cross || (kind & 4) != 0 ? 2 : 3);
         // a spot is at most twice as long as it is wide on the ground: long ones would all point at the horizon
         lu = std::max(std::min(lu, 8) - (lu > lo + 1), hi - 3); lv = std::max(std::min(lv, 8) - (lv > lo + 1), hi - 3);
         if (sheet == 3) { lu = std::min(lu + 1, 8); lv = std::min(lv + 1, 8); }
+        if (cross) lu = lv = std::min(lu, 2);   // (a plant keeps its four quarters: leaves above, root below)
         const int mu = (1 << lu) - 1, mv = (1 << lv) - 1;
         const bool wall = side == 1 || side == 2;
         if (side == 1) z &= ~(mu >> 3); else x &= ~(mu >> 3);
         if (wall) y &= ~(mv >> 3); else z &= ~(mv >> 3);
         r = skin_hash(x, y, z);
         if ((kind & 4) != 0 && hi == 0) r = 0;   // a picture with holes near by: the holes are the walk's, which does not shift
-        uu = ((uu & ~mu) + int((r >> 4) & 7u)) & 7;
-        vv = wall ? ((vv & ~mv) | (int(r >> 8) & mv & 7)) : ((vv & ~mv) + int((r >> 8) & 7u)) & 7;
+        const int su = int(r >> 4) & 7, sv = int(r >> 8) & 7;
+        uu = cross ? (uu & ~mu) | (su & mu) : ((uu & ~mu) + su) & 7;   // (a plant stands where it stands: any texel of the spot, but never of the other side)
+        vv = cross || wall ? (vv & ~mv) | (sv & mv) : ((vv & ~mv) + sv) & 7;
         return loose_skins()[size_t(ti) * 256 + size_t(sheet) * 64 + size_t(vv * 8 + uu)];
     }
     lu = std::min(lu, 3); lv = std::min(lv, 3);
