@@ -36,6 +36,14 @@ if [ -z "$BUILD_DIR" ] || [ ! -d "$BUILD_DIR" ] || [ -z "$TARGET_OS" ] || [ -z "
     exit 2
 fi
 
+# The label ends up in paths that are made and taken away: a plain name only (no slash, no "..", no leading dot).
+case "$VERSION" in
+    ''|.*|*[!A-Za-z0-9._-]*) echo "error: the version must be a plain name of letters, digits, '.', '_' and '-' (got '$VERSION')" >&2; exit 2 ;;
+esac
+[ "${#VERSION}" -le 64 ] || { echo "error: the version is longer than 64 characters" >&2; exit 2; }
+case "$TARGET_OS" in linux|macos|windows) ;; *) echo "error: --os must be linux, macos or windows" >&2; exit 2 ;; esac
+case "$TARGET_ARCH" in x86_64|aarch64|arm64) ;; *) echo "error: --arch must be x86_64, aarch64 or arm64" >&2; exit 2 ;; esac
+
 EXE=""
 if [ "$TARGET_OS" = "windows" ]; then
     EXE=".exe"

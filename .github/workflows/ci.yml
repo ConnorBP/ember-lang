@@ -976,6 +976,8 @@ jobs:
         run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
       - name: The release version label is a plain name
         run: bash tools/ci/test_resolve_version.sh
+      - name: The release packagers refuse a version that is a path
+        run: bash tools/ci/test_package_paths.sh "$RUNNER_TEMP"
       - name: A plain build says that the console tests need the option
         run: bash tools/ci/test_console_hint.sh "$RUNNER_TEMP"
       # tools/page_check/*: a file there that no job runs (and that is not on tools/ci/page_check_exceptions.txt with a reason) goes stale unseen

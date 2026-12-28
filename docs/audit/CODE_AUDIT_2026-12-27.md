@@ -232,7 +232,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** Of all `EC_API` symbols, `ec_sun_ms` is missing from `EC_EXPORTS` (currently exported on web only incidentally via `EMSCRIPTEN_KEEPALIVE`). Commit `4b69320b` also spliced `ec_sun_resend`'s doc comment onto line 350.
 - **Fix:** Add `,_ec_sun_ms` to `EC_EXPORTS`, add a CI check comparing `EC_API` vs `EC_EXPORTS`, and restore line 349's comment.
 
-### M18. Path traversal risk before `rm -rf` / `mkdir -p` in release packagers
+### M18. Path traversal risk before `rm -rf` / `mkdir -p` in release packagers (repaired 2026-12-27: version, os and arch are checked against plain-name rules at the top of all three scripts, before anything is made or removed; tools/ci/test_package_paths.sh, run in the ci-coverage job. Shown before: the old packager with a version of x/../.. parts made its folders outside its stage folder.)
 - **Where:** `tools/package_release.sh:44-48`, `scripts/package_release.sh:12,41`, `scripts/prepare_release.sh:136-137`
 - **Mechanism:** `VERSION` (and `TARGET_OS`/`TARGET_ARCH` in `tools/package_release.sh`) are concatenated into paths passed to `rm -rf` / `mkdir -p` without rejecting `/` or `..`.
 - **Fix:** Validate against strict character allowlists before constructing paths.
