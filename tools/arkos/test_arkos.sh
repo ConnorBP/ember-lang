@@ -23,6 +23,7 @@ mkport() {   # mkport DIR: a ports folder with the launcher and a stub program
 echo "ARGS: $*" > "$PWD/stub_args.txt"
 echo "PWD: $PWD" >> "$PWD/stub_args.txt"
 echo "PAD: ${SDL_GAMECONTROLLERCONFIG:-none}" >> "$PWD/stub_args.txt"
+echo "ENV: dz=${EMBER_POCKET_STICK_DEADZONE-unset} rate=${EMBER_POCKET_AUDIO_RATE-unset} log=${EMBER_POCKET_PAD_LOG-unset}" >> "$PWD/stub_args.txt"
 exit "${STUB_RC:-0}"
 STUB
     chmod 644 "$1/emberpocket/ember_pocket_native"       # the launcher must make it executable itself (a FAT card has no mode bits)
@@ -47,6 +48,20 @@ STUB_RC=3 bash "$P/Ember Pocket.sh" >/dev/null 2>&1; check "launcher logs a fail
 printf '\xef\xbb\xbfEMBER_POCKET_DISPLAY=crt\r\nEMBER_POCKET_STATUS=off\r\n' > "$P/emberpocket/ember.conf"
 bash "$P/Ember Pocket.sh" >/dev/null 2>&1
 check "ember.conf with CR LF and a BOM is read" grep -q -- '--display crt --status off' "$A"
+# ember.conf is read, never run: commands, expansions and unknown names in it do nothing, the known names still count
+printf '%s\n' "touch '$T/pwned1'" "\$(touch '$T/pwned2')" "EMBER_POCKET_DISPLAY=\$(touch '$T/pwned3')" 'EMBER_POCKET_STATUS=off;touch "'"$T"'/pwned4"' "PATH=/nonexistent" "EMBER_POCKET_EXTRA_ARGS=--evil" "FOO=bar" 'EMBER_POCKET_BORDER=full # a comment' > "$P/emberpocket/ember.conf"
+bash "$P/Ember Pocket.sh" >/dev/null 2>&1
+check "ember.conf: no command in it ran" bash -c "! ls '$T'/pwned* >/dev/null 2>&1"
+check "ember.conf: a known name with a plain value still counts (a trailing comment is dropped)" grep -q -- '--border full' "$A"
+check "ember.conf: a value is text, not shell (a substitution is passed on as the letters it is)" grep -q -F -- '--display $(touch' "$A"
+check "ember.conf: an unknown name (PATH, EXTRA_ARGS) changes nothing" bash -c "! grep -q -- '--evil' '$A' && grep -q -- '^ARGS: ' '$A'"
+# a value in quotes with a comment after it (fine while the file was shell), and the names the program reads itself (README: the stick's deadzone)
+printf '%s\n' 'EMBER_POCKET_DISPLAY="crt"   # my look' "EMBER_POCKET_BORDER = 'full'" 'export EMBER_POCKET_STICK_DEADZONE=8000' 'EMBER_POCKET_AUDIO_RATE=$(id)' 'EMBER_POCKET_PAD_LOG="1"' > "$P/emberpocket/ember.conf"
+bash "$P/Ember Pocket.sh" >/dev/null 2>&1
+check "ember.conf: a value in quotes followed by a comment counts without its quotes" grep -q -- '--border full --display crt ' "$A"
+check "ember.conf: the stick's deadzone and the pad log reach the program, a value that is not a short word or number does not" grep -q -- '^ENV: dz=8000 rate=unset log=1$' "$A"
+printf '\xef\xbb\xbfEMBER_POCKET_DISPLAY=crt\r\nEMBER_POCKET_STATUS=off\r\n' > "$P/emberpocket/ember.conf"
+bash "$P/Ember Pocket.sh" >/dev/null 2>&1
 check "launcher passes the settings of the runner hook" bash -c "EMBER_POCKET_RUNNER='echo RUNNER' bash '$P/Ember Pocket.sh' >/dev/null 2>&1; grep -q '^RUNNER ./ember_pocket_native --fullscreen' '$P/emberpocket/log.txt'"
 # the script in ports_scripts, the data in ports (the EmuELEC layout): found through ../ports
 Q="$T/p2"; mkport "$Q/ports"; mkdir -p "$Q/ports_scripts"; cp "$Q/ports/Ember Pocket.sh" "$Q/ports_scripts/Ember Pocket.sh"

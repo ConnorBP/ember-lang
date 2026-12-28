@@ -377,6 +377,7 @@ inline bool http_get_https_curl(const MarketUrl& base, const std::string& rel_pa
         out.insert(out.end(), buf, buf + n);
     }
     close(pipefd[0]);
+    if (overflow) kill(pid, SIGKILL);   // (a program that is still writing would keep waitpid waiting)
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (overflow || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
@@ -587,6 +588,7 @@ inline bool http_post_json_https_curl(const MarketUrl& base, const std::string& 
         out.insert(out.end(), buf, buf + n);
     }
     close(out_pipe[0]);
+    if (overflow) kill(pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (overflow || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {

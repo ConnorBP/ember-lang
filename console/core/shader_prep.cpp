@@ -34,6 +34,7 @@ template <class T, class B> inline T* exact_as(B& n) { return ast_as<T*>(&n); }
 
 // every expression slot directly below `e` (not `e` itself)
 template <class F> void each_child(Expr& e, const F& f) {
+    safety::check_stack("shader pass");   // every walk of the prepass comes through here: a plain refusal before the host's stack (1 MB at the least) is used up
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
     if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
@@ -58,6 +59,7 @@ template <class F> void each_child(Expr& e, const F& f) {
 
 // the statement's expression slots, in source order, and `blk` for every nested block
 template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
+    safety::check_stack("shader pass");
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
     if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
@@ -171,7 +173,7 @@ fn ember_cross3(a: vec3, b: vec3) -> vec3 { return vec3 { x: a.y * b.z - a.z * b
 
 // The grids a shader fills (plan_GPU_SHADERS 10.5 and 10.12): function name -> (grid number, 1 when its cells are f32). Set by shader_prepare before the
 // prepass; `name[x, y]` then reads the grid (the console's own `__gget_i` / `__gget_f`).
-const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;
+thread_local const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;   // per thread: two loads at once do not share it
 
 struct Prep {
     Program& prog;
@@ -227,6 +229,7 @@ struct Prep {
     std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
 
     std::string infer(const Expr& e) {
+        safety::check_stack("shader pass");   // (a long sum is this deep: the stack of the host may be 1 MB)
         if (ast_as<const IntLit*>(&e)) return "i64";
         if (ast_as<const FloatLit*>(&e)) return "f32";
         if (ast_as<const BoolLit*>(&e)) return "bool";
@@ -1035,6 +1038,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
 void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f) { g_fillers = f; }
+bool shader_fillers_set() { return g_fillers != nullptr; }
 
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
     Census census;

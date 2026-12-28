@@ -55,6 +55,7 @@ EmberPreserved EmberPassManager::run(ThinFunction& f, EmberAnalysisManager& am) 
                           instrumentation.run_before_pass(nm, f);
         if (!should_run) continue;
         EmberPreserved preserved = p->run(f, am);
+        if (!preserved.all_preserved()) f.invalidate_interp_side();   // an edit in place: the interpreter's tables of an earlier run are not this function's any more
         instrumentation.run_after_pass(nm, f, preserved);
         overall.intersect(preserved);
         // Re-check after the pass: a pass that blew up the IR stops the run.
@@ -476,6 +477,7 @@ bool EmberPassManager::checked_round_(ThinFunction& f, EmberAnalysisManager& am,
         EmberPreserved preserved = EmberPreserved::all();
         try {
             preserved = p->run(f, am);
+            if (!preserved.all_preserved()) f.invalidate_interp_side();   // (as in run() above)
         } catch (const PassError& e) {
             f = snapshot;  // rollback
             rep.stop_reason = PassStopReason::PassError;

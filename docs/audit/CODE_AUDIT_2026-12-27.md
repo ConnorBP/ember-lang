@@ -33,7 +33,7 @@ No source files were modified during this audit. All findings are verified direc
 
 ## HIGH Findings
 
-### H1. Heap buffer under-read in `vox_draw` on shaped block boundary
+### H1. Heap buffer under-read in `vox_draw` on shaped block boundary (repaired 2026-12-27: the place in front of the face is checked against the world before its light is read; test vox_draw_edge, with a control. The GPU twin and the body code already check their bounds)
 - **Where:** `console/core/console_vox.cpp:1025-1033` (also `console/core/console_vox_internal.hpp:18-21`)
 - **Mechanism:** When the camera sits inside a box-shaped block (`eye_boxes == true`, `here == true` at line 886) exactly on its lower face (`ex == 0`, `ey == 0`, or `ez == 0`, permitted by `clampi(S.cx, 0, ...)` at line 804) looking inward along `+x`/`+y`/`+z`, `ray_boxes` hits the outer face at `in == 0` with `inner = false` and `face` in `{0, 2, 4}` (`sgn* == +1`). Line 1025 computes `pi` outside the world, and line 1031 dereferences `cell_lb(pi)` *before* line 1033's bounds check:
   ```cpp
@@ -48,7 +48,7 @@ No source files were modified during this audit. All findings are verified direc
   - Endless world (`Wr == true`): `widx` wraps `x`/`z` with `& 255` but does not clamp `y`, so `ey == 0, y == 0, sgny == +1` reads `y = -1` (`S.cells[-1]` at column `(0, 0)`).
 - **Fix:** Compute `fx_`, `fy_`, `fz_` first and check `0 <= fx_ < sxm && 0 <= fy_ < sym && 0 <= fz_ < szm` (and `0 <= fy_ < sym` for `Wr`) before computing `pi` or calling `cell_lb(pi)`.
 
-### H2. `ec_reset()` overwrites list/map globals without resetting `Module::lists` (`ListStore`)
+### H2. `ec_reset()` overwrites list/map globals without resetting `Module::lists` (`ListStore`) (not confirmed: the store reads an all-zero pair in the globals as a host reset, makes the list empty again and zeroes what it grows into; the old block is reused, not charged twice. console_headless section 8 now grows a list after ec_reset and reads zeroes)
 - **Where:** `console/core/console_runtime.cpp:1183-1200` (vs creation at `514-521`)
 - **Mechanism:** `runtime_reset()` copies `m.initial_image` back into `m.gb_store` (zeroing growable list/map `{ptr, len}` headers), then calls `start_module(true)` without rebuilding `m.lists`:
   ```cpp
@@ -131,7 +131,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"` and `--market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}"` interpolate inputs directly into shell scripts (`fuzz-nightly.yml:45-48, 84-87` already uses safe `env:` indirection).
 - **Fix:** Pass `inputs.version` and `inputs.market_url` via `env:`, double-quote them, validate `version` against `^[A-Za-z0-9._-]+$`, and use the resolved version at line 290.
 
-### H12. Arbitrary `eval` of `ember.conf` in handheld launchers
+### H12. Arbitrary `eval` of `ember.conf` in handheld launchers (repaired 2026-12-27: both launchers read the file line by line, only NAME=value with a known name counts, the value is text; tests: tools/ans13/test_launcher.sh section 9c and tools/arkos/test_arkos.sh, each fails with the old launcher)
 - **Where:** `tools/ans13/Ember Pocket.sh:65` and `tools/arkos/Ember Pocket.sh:49`
 - **Mechanism:** Both scripts only strip `\r` and a UTF-8 BOM before executing `eval "$CONF_CLEAN"` / `. "$GAMEDIR/ember.conf"` / `eval "$CONF"`, allowing arbitrary shell execution from a user-editable config file on devices where launchers may run privileged.
 - **Fix:** Parse `KEY=VALUE` line-by-line against an explicit allowlist of supported `EMBER_*` variables instead of `eval` or `.`.
@@ -145,27 +145,27 @@ No source files were modified during this audit. All findings are verified direc
 
 ## MEDIUM Findings
 
-### M1. Dangling global pointer `g_fillers` on exception in `shader_prepare`
+### M1. Dangling global pointer `g_fillers` on exception in `shader_prepare` (repaired 2026-12-27: a scope object clears it on every way out, and it is now per thread; test shader_depth, with a grid filler cart that makes the shader pass throw)
 - **Where:** `console/core/console_shader.cpp:264-267` (global at `console/core/shader_prep.cpp:174`, read at `389-392`)
 - **Mechanism:** If `shader_language_prepass` throws (`std::bad_alloc` or `DepthLimitExceeded`), `shader_set_fillers(nullptr)` is skipped, leaving `g_fillers` pointing at the destroyed stack variable `fillers` (use-after-free on next load). Also unsynchronized if called concurrently.
 - **Fix:** Use an RAII scope guard (or pass `&fillers` directly as a parameter).
 
-### M2. Unsynchronized `mutable` cache & collision-prone fingerprint in `interp_side_of`
+### M2. Unsynchronized `mutable` cache & collision-prone fingerprint in `interp_side_of` (repaired 2026-12-27: building the tables is under a lock and readers take an atomic pointer, replaced tables are kept until the function goes; the fingerprint also holds each block's last instruction and terminator, and `invalidate_interp_side()` is for an edit in place: the pass manager calls it after every pass that changed the function; test interp_side_table)
 - **Where:** `src/thin_interp.cpp:359-394`
 - **Mechanism:** `f.interp_side.p` is a non-atomic `std::shared_ptr` mutated through `const ThinFunction&` (data race if ever shared concurrently), and the cache key checks only `blocks.size() + gc_ptr_frame_offs.size() + sum(instrs.size())` and `frame_size`. Any in-place edit preserving counts silently reuses stale `entry_has_budget_check`, `gc_map`, `nv`, or `entry_cost`.
 - **Fix:** Use atomic `shared_ptr` load/store (or `std::once_flag`/mutex) and either enforce immutability or bump a mutation generation counter.
 
-### M3. `InterpCtx` constructor leaks `t_interp_arena` on `std::bad_alloc`
+### M3. `InterpCtx` constructor leaks `t_interp_arena` on `std::bad_alloc` (repaired 2026-12-27: the constructor gives the arena back when an allocation throws; test interp_side_table, with an allocation that fails)
 - **Where:** `src/thin_interp.cpp:455-469` (reclaim at `174`, top-level catch at `2624`)
 - **Mechanism:** Lines 458-461 allocate from `t_interp_arena` inside the constructor body *after* recording `arena_mark`. If `alloc_zero` throws `std::bad_alloc`, `~InterpCtx()` never runs, permanently leaking that frame/chunk and disabling extra-chunk reclamation on that thread.
 - **Fix:** Use an RAII `ArenaScope` member declared before the allocations, or wrap lines 456-464 in `try { ... } catch (...) { t_interp_arena.rewind(arena_mark); throw; }`.
 
-### M4. K1 indirect-call layout check skipped on keyed and cross-module handle paths
+### M4. K1 indirect-call layout check skipped on keyed and cross-module handle paths (repaired 2026-12-27: the x86-64 and ARM64 emitters refuse the compile when the layout table was asked for and the call mode cannot check it; test x86ir_emit_repair [M4], which also emits for ARM64: one refusal and two controls)
 - **Where:** `src/thin_emit.cpp:2697-2702`, `src/thin_emit_arm64.cpp:5499-5525`
 - **Mechanism:** On x86-64, keyed same-module and unkeyed cross-module indirect calls return before the K1 layout check (`2721-2737`). On ARM64, cross-module handles (bit 63 set) branch directly to `cross:` (`5539`), bypassing the layout check (`5506-5525`). (Console builds do not use these modes; other hosts do not get K1 enforcement on those paths.)
 - **Fix:** Propagate layout-ID tables into cross-module handle records and keyed dispatch resolvers, or fail closed when `fn_layouts` is requested with those modes.
 
-### M5. Naive substring matching in `.market_meta.json` parser
+### M5. Naive substring matching in `.market_meta.json` parser (repaired 2026-12-27: a small walker reads the record of a slug only as a key of the top-level object and its members only as keys of that record; test console_bootloader, a record made of another game's text)
 - **Where:** `console/core/console_catalog.cpp:202-241`
 - **Mechanism:** `json.find("\"" + slug + "\"")` matches unanchored substrings inside JSON values or nested keys, potentially reading the wrong entry's `version_code`, `market_record`, or `market_official` flag.
 - **Fix:** Use a minimal JSON depth-1 object walker matching `"<slug>"` strictly as a key followed by `:`.
@@ -258,24 +258,24 @@ No source files were modified during this audit. All findings are verified direc
 ## LOW Findings (Summary)
 
 ### Compiler, ThinIR, Interpreter & JIT (`src/`, `console/core/`)
-- `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters.
-- `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`.
-- `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow.
-- `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`).
-- `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing.
-- `src/thin_interp.cpp:2309-2310`, `src/thin_emit.cpp:502`, `src/thin_emit_arm64.cpp:1378`: `max_call_depth - 1` overflows/wraps when `max_call_depth == INT32_MIN`.
-- `src/jit_memory.cpp:68-77`: `check_memory_for_code` wrap on `code_size > SIZE_MAX - 4095` and racy `unchecked.store(0)`.
-- `src/lexer.cpp:148`: `r.toks.reserve(src.size() / 3 + 16)` eagerly reserves ~18.7× input bytes (56 B tokens) even for comment/whitespace-heavy inputs.
-- `src/engine.cpp:205-208, 248-251`: `AbsFixup::addend` is not bounds-checked against `fn.rodata.size()`.
+- `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters. (repaired 2026-12-27: the depth is left after the native, as in the JIT emitters; no separate test)
+- `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`. (repaired 2026-12-27: a huge request throws bad_alloc, the chunk start is aligned by its pad, a frame over the limit traps; no separate test for the wrap)
+- `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow. (repaired 2026-12-27: assign builds the new block before it lets go of the old one, insert checks n + k; no separate test)
+- `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`). (repaired 2026-12-27: iterative; test shader_depth, 200,000 functions in a line on a 256 KB stack)
+- `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing. (repaired 2026-12-27: an aggregate return is refused instead of read as a whole number; no separate test)
+- `src/thin_interp.cpp:2309-2310`, `src/thin_emit.cpp:502`, `src/thin_emit_arm64.cpp:1378`: `max_call_depth - 1` overflows/wraps when `max_call_depth == INT32_MIN`. (repaired 2026-12-27: the interpreter compares in 64 bits (test interp_side_table); the two emitters compute in 64 bits already)
+- `src/jit_memory.cpp:68-77`: `check_memory_for_code` wrap on `code_size > SIZE_MAX - 4095` and racy `unchecked.store(0)`. (repaired 2026-12-27: an absurd size is checked at once instead of wrapping the counter; the store(0) race is left)
+- `src/lexer.cpp:148`: `r.toks.reserve(src.size() / 3 + 16)` eagerly reserves ~18.7× input bytes (56 B tokens) even for comment/whitespace-heavy inputs. (repaired 2026-12-27: the up-front reserve is capped at 1 Mi tokens)
+- `src/engine.cpp:205-208, 248-251`: `AbsFixup::addend` is not bounds-checked against `fn.rodata.size()`. (repaired 2026-12-27: a fixup whose addend is past the rodata is skipped)
 
 ### Console Core (`console/core/`)
 - `console/core/console_device.cpp:89-127, 189-192` & `console_runtime.cpp:1293-1296`: `device_reset()` does not zero `fltab`/`mixtab` (stale values persist after reset/cold-load trap or `music_stop()`+trap).
 - `console/core/console_music.inc:1260, 1422-1426`: A `section`'s `reverb` line overwrites inherited `send` levels from the main tune because `alt_seen_send[cur_sec_idx]` starts all `false`.
-- `console/core/console_market.cpp:271-272`: `meta_signature_good()` silently treats any non-`"plus"` `shell` string as `"pocket"` instead of rejecting unknown values.
+- `console/core/console_market.cpp:271-272`: `meta_signature_good()` silently treats any non-`"plus"` `shell` string as `"pocket"` instead of rejecting unknown values. (repaired 2026-12-27: an unknown shell is refused; covered by the market tests, no separate test)
 - `console/core/console_music.inc:1101, 1476` & `ember_console.hpp:209`: Stale error strings omit newer keywords (`pad`, `reverb`, `send`, `glue`, `duck`, etc.); `ec_audio_mix()` comment says `(all 0 when none)` while `mixtab[0] == -1` when glue/duck runs without reverb.
-- `console/core/console_runtime.cpp:255-261`: `std::atoi` on `EMBER_LOAD_THREADS` (prefer `std::strtol` with range check).
-- `console/core/console_blob.cpp:40`: Signed `int` increment `last_counter + 1`.
-- `console/core/console_shader.cpp:517`: Endless-world shader twin build does not set `g_retry_turns = true` on `t.g.needs_turns && !prep.turns` (unlike line 460).
+- `console/core/console_runtime.cpp:255-261`: `std::atoi` on `EMBER_LOAD_THREADS` (prefer `std::strtol` with range check). (repaired 2026-12-27: strtol with a whole-string check)
+- `console/core/console_blob.cpp:40`: Signed `int` increment `last_counter + 1`. (repaired 2026-12-27: the counter stops at its largest number)
+- `console/core/console_shader.cpp:517`: Endless-world shader twin build does not set `g_retry_turns = true` on `t.g.needs_turns && !prep.turns` (unlike line 460). (repaired 2026-12-27: the endless twin asks for the turn counter pass as the main build does)
 
 ### Native Host, Audio & AOT (`console/native/`, `examples/filter_plugin/aot/`)
 - `console/native/pocket_audio.hpp:807-812`: `rev_idle_` only resets when `any_rev_send` is true (not when tail peak rises above `1e-5f`), risking premature tail cutoff.
@@ -288,8 +288,8 @@ No source files were modified during this audit. All findings are verified direc
 - `console/native/pocket_host.cpp:618-632`: `hot_swap_cart()` (`--watch`) does not re-arm `jit_guard` with the new SHA-256 key, lacks null check on `ec_diag_ptr()`, and skips `choose_backend()`.
 - `console/native/pocket_sdl.cpp:1169-1172`: `pk_cached` pointer+length shortcut can false-hit on same-length `--watch` swap if the allocator reuses the buffer.
 - `console/native/pocket_sdl.cpp`: Minor edge cases at `:1790-1793` (`saw_touch` set before direct-touch check), `:1092-1093` (`recover_gl` ignores `finish()` return & `lay_w > 0`), `:1484` (`hide_message` unpauses audio while backgrounded), `:257` (`EMBER_POCKET_FILTER_QUALITY=""` -> 0), `:272-275` (`AudioWarm` `strtol` unvalidated), `:209-214` (ALSA retry uses `requested` vs `first.freq`), `:1124` (`nops >= 0`), `:1341-1343` (`stamp_flat` `kMsgW - 1`), `:2334-2336` (`ec_palette_rgba()` null check).
-- `console/native/market_client.hpp:373-381, 583-591`: Curl overflow path breaks and calls blocking `waitpid()` without `kill(pid, SIGKILL)`.
-- `console/native/pocket_jit_guard.cpp:344-346`: Silent path truncation at `>= 1024` bytes; missing `atomic_signal_fence` before `g_armed = 1`.
+- `console/native/market_client.hpp:373-381, 583-591`: Curl overflow path breaks and calls blocking `waitpid()` without `kill(pid, SIGKILL)`. (repaired 2026-12-27: the child is killed when the output overflows; no separate test)
+- `console/native/pocket_jit_guard.cpp:344-346`: Silent path truncation at `>= 1024` bytes; missing `atomic_signal_fence` before `g_armed = 1`. (repaired 2026-12-27: a path or key that does not fit disarms the guard instead of being cut, and the key of a game is bounded so that it always fits (test pocket_jit_guard); the signal fence is left)
 - `examples/filter_plugin/aot/ember_aot.cpp:395, 409` & `aot_instance.cpp:51`: Missing `o.good()` check, unescaped `p.name`/`p.units` strings, unguarded `memcpy` if `globals_size == 0`.
 - `console/native/pocket_settings.hpp:198-212`, `pocket_host.cpp:790-791, 1196, 1241`, `region_store.hpp:305`: Missing parent-dir `fsync`/unlink on write error; `std::atoi` on CLI flags; missing null/empty guards.
 
