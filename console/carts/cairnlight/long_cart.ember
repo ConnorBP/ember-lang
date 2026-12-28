@@ -8,7 +8,7 @@
 
 const CT_KIND: i64 = 11;
 const CT_LEN: i64 = 65536;          // one block of path
-const CT_VMAX: i64 = 10923;         // 10 blocks a second (683 of 1/4,096 block a tick), the limit for everything (plan 5.4). ll-fast changes this one number
+const CT_VMAX: i64 = 7648;           // 7 blocks a second (478 of 1/4,096 block a tick) until ll-fast lands; then 10 blocks a second (10923): this one number (plan 5.4)
 const CT_POLE: i64 = 4369;          // 4 blocks a second: what a pole from inside gives
 const CT_BLOW: i64 = 4369;          // above 4 blocks a second a cart is a blow, below it pushes aside
 const CT_G: i64 = 64;               // the pull of a slope a tick, for each half block a piece rises or falls
@@ -91,6 +91,16 @@ fn ct_can_go(x: i64, y: i64, z: i64, eo: i64) -> bool {
     let nv: i64 = vox_get(nx, ny, nz);
     if (nv < 0) { return false; }
     return ct_exit(nx, ny, nz, nv, (eo + 2) & 3) >= 0 && ct_free(nx, ny, nz);
+}
+
+// may this cart leave (x, y, z) by eo: track that takes it, and no other cart in that piece (looked at only in the last quarter of the way)
+fn ct_go(id: i64, x: i64, y: i64, z: i64, eo: i64, al: i64) -> bool {
+    if (!ct_can_go(x, y, z, eo)) { return false; }
+    if (al < CT_LEN * 3 / 4) { return true; }
+    let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo];
+    let n: i64 = thing_near(nx, nz, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
+    return true;
 }
 
 // ---- where it is ----
@@ -238,7 +248,7 @@ fn ct_step(id: i64) {
         // the pull of the slope, the friction, the pole and the brake
         let slope: i64 = ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
-        let fr: i64 = max(3, (CT_FR * 8) / (mass + 4));
+        let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }       // in water over its floor it stops softly
         if (ridden && id == ct_id && ct_pole && v < CT_POLE) { v = min(CT_POLE, v + (60 * 8) / (mass + 4)); }
@@ -248,15 +258,15 @@ fn ct_step(id: i64) {
             else { v = 0; }
         }
         if (v > CT_VMAX) { v = CT_VMAX; }
-        // the end of the track: it stops softly
-        if (!ct_can_go(x, y, z, eo)) { v = min(v, isqrt(2 * 40 * max(CT_LEN - al - 400, 0))); }
+        // the end of the track, or another cart in the next piece: it stops softly
+        if (!ct_go(id, x, y, z, eo, al)) { v = min(v, isqrt(2 * 40 * max(CT_LEN - al - 400, 0))); }
     }
     al += v;
     let mut k: i64 = 0;
     let mut cx: i64 = x; let mut cy: i64 = y; let mut cz: i64 = z;
     while (al >= CT_LEN && k < 2) {
         k += 1;
-        if (!ct_can_go(cx, cy, cz, eo)) { al = CT_LEN - 1; v = 0; break; }
+        if (!ct_go(id, cx, cy, cz, eo, al)) { al = CT_LEN - 1; v = 0; break; }
         let dy: i64 = tk_at(cx, cy, cz, eo);
         let nx: i64 = cx + TK_DX[eo]; let ny: i64 = cy + dy; let nz: i64 = cz + TK_DZ[eo];
         let ni: i64 = (eo + 2) & 3;

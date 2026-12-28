@@ -72,7 +72,7 @@ fn tk_cm(x: i64, y: i64, z: i64) -> i64 {
 // the piece that cm asks for, v being what stands there now
 fn tk_pick(cm: i64, v: i64) -> i64 {
     let n: i64 = tk_pop(cm);
-    if (v == TK_STOP || n == 0) { return v; }
+    if (v == TK_STOP || tk_point(v) || n == 0) { return v; }       // (a point or a stop is the player's choice: only a cycle takes it away)
     if (n == 1) { return (cm & 5) != 0 ? B_TRACK : B_TRACK + 1; }
     if (n == 2) {
         if (cm == 5) { return B_TRACK; }
@@ -82,7 +82,7 @@ fn tk_pick(cm: i64, v: i64) -> i64 {
         if (cm == 12) { return TK_B23; }
         return TK_B30;
     }
-    return tk_point(v) ? v : TK_P0;
+    return TK_P0;
 }
 // the exits of the piece at (x, y, z) (v its number): a fixed piece has its own; a point three of the neighbours that lead to it; a stop a straight line
 fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
@@ -298,15 +298,10 @@ fn tk_lay_one(d: i64) -> bool {
     let mut yn: i64 = py; let mut bridge: bool = false; let mut fill: bool = false;
     if (yt == TK_GAP) { bridge = true; }
     else {
-        let delta: i64 = yt - py;
-        if (delta > 2 || (delta == 2 && !ok)) { tk_say(TK_MSG_STEEP); return false; }
-        if (delta == 2) { yn = py + 1; }
-        else if (delta == 1) { yn = ok ? py + 1 : py; }
-        else if (delta == 0) { yn = py; }
-        else if (delta == 0 - 1) { yn = ok ? py - 1 : py; }
-        else if (delta == 0 - 2) { yn = ok ? py - 1 : py; fill = !ok; }
-        else if (delta == 0 - 3 && ok) { yn = py - 1; fill = true; }
-        else { bridge = true; }
+        yn = ok ? clamp(yt, py - 1, py + 1) : py;       // it follows the ground by a step where the grade allows
+        if (yt - yn > 3) { tk_say(TK_MSG_STEEP); return false; }       // ground more than three over the rail: a cutting of two blocks has no roof it can leave: cut, bank or bridge by hand
+        if (yt < yn - 2) { bridge = true; }
+        else if (yt == yn - 2) { fill = true; }
     }
     // what the piece takes the place of, and the room over it
     let here: i64 = vox_get(nx, yn, nz);
@@ -360,7 +355,7 @@ fn tk_lay_tick() {
         if (tk_lay_t > 0) { return; }
     }
     if (tk_lay_t > 0) { return; }
-    if (abs(g_vx) + abs(g_vz) < 24 && !tk_ghost) { return; }       // walk
+    if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }       // walk (or push to: against a wall one still is told why it stops)
     let dx: i64 = g_px - (tk_ex * 256 + 128); let dz: i64 = g_pz - (tk_ez * 256 + 128);
     if (dx * dx + dz * dz > 2 * 256 * 2 * 256 + 60000) { return; }       // the line stays about two blocks ahead of you
     // the way: the one you look, but never back onto the piece before
@@ -388,6 +383,7 @@ fn tk_tick() {
 }
 
 // ---- the lines on the screen ----
+fn tk_left_text() -> i64 { text("TRACK LEFT "); return num(g_inv_n[g_sel]); }
 fn tk_hud() {
     if (g_mode != M_PLAY || g_msg_t > 0 || ct_on) { return; }
     if (tk_msg_t > 0) {
@@ -396,6 +392,11 @@ fn tk_hud() {
         else if (tk_msg == TK_MSG_BOARDS) { bo_line(88, C_SAND, "A BRIDGE NEEDS A BOARD UNDER EACH PIECE"); }
         else if (tk_msg == TK_MSG_BLOCKED) { bo_line(88, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
         else if (tk_msg == TK_MSG_BACK) { bo_line(88, C_SAND, "PIECE TAKEN BACK"); }
+        return;
+    }
+    if (tk_hand() && tk_use_held() && tk_have && tk_laid > 0) {          // while laying: how much is left
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_left_text(); let wt: i64 = w + 400;
+        cursor((160 - wt) / 2, 96); color(C_SAND); tk_left_text();
         return;
     }
     if (tk_hand() && fw_aim() < 0 && !tk_use_held()) {

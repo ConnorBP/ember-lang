@@ -343,7 +343,7 @@ const REC: i64[360] = [
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0,
     B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0,
     B_KEG, 1, 1,   B_BOARDS, 3, I_RESIN, 2, B_STONE, 1,
-    B_TRACK, 8, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
+    B_TRACK, 16, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
     B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0,
     B_WAGON, 1, 1,   I_BRONZE, 2, B_BOARDS, 3, 0, 0
 ];

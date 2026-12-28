@@ -3281,7 +3281,7 @@ const REC: i64[360] = [
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0,
     B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0,
     B_KEG, 1, 1,   B_BOARDS, 3, I_RESIN, 2, B_STONE, 1,
-    B_TRACK, 8, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
+    B_TRACK, 16, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
     B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0,
     B_WAGON, 1, 1,   I_BRONZE, 2, B_BOARDS, 3, 0, 0
 ];
@@ -12750,7 +12750,7 @@ fn tk_cm(x: i64, y: i64, z: i64) -> i64 {
 
 fn tk_pick(cm: i64, v: i64) -> i64 {
     let n: i64 = tk_pop(cm);
-    if (v == TK_STOP || n == 0) { return v; }
+    if (v == TK_STOP || tk_point(v) || n == 0) { return v; }
     if (n == 1) { return (cm & 5) != 0 ? B_TRACK : B_TRACK + 1; }
     if (n == 2) {
         if (cm == 5) { return B_TRACK; }
@@ -12760,7 +12760,7 @@ fn tk_pick(cm: i64, v: i64) -> i64 {
         if (cm == 12) { return TK_B23; }
         return TK_B30;
     }
-    return tk_point(v) ? v : TK_P0;
+    return TK_P0;
 }
 
 fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
@@ -12976,15 +12976,10 @@ fn tk_lay_one(d: i64) -> bool {
     let mut yn: i64 = py; let mut bridge: bool = false; let mut fill: bool = false;
     if (yt == TK_GAP) { bridge = true; }
     else {
-        let delta: i64 = yt - py;
-        if (delta > 2 || (delta == 2 && !ok)) { tk_say(TK_MSG_STEEP); return false; }
-        if (delta == 2) { yn = py + 1; }
-        else if (delta == 1) { yn = ok ? py + 1 : py; }
-        else if (delta == 0) { yn = py; }
-        else if (delta == 0 - 1) { yn = ok ? py - 1 : py; }
-        else if (delta == 0 - 2) { yn = ok ? py - 1 : py; fill = !ok; }
-        else if (delta == 0 - 3 && ok) { yn = py - 1; fill = true; }
-        else { bridge = true; }
+        yn = ok ? clamp(yt, py - 1, py + 1) : py;
+        if (yt - yn > 3) { tk_say(TK_MSG_STEEP); return false; }
+        if (yt < yn - 2) { bridge = true; }
+        else if (yt == yn - 2) { fill = true; }
     }
 
     let here: i64 = vox_get(nx, yn, nz);
@@ -13038,7 +13033,7 @@ fn tk_lay_tick() {
         if (tk_lay_t > 0) { return; }
     }
     if (tk_lay_t > 0) { return; }
-    if (abs(g_vx) + abs(g_vz) < 24 && !tk_ghost) { return; }
+    if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }
     let dx: i64 = g_px - (tk_ex * 256 + 128); let dz: i64 = g_pz - (tk_ez * 256 + 128);
     if (dx * dx + dz * dz > 2 * 256 * 2 * 256 + 60000) { return; }
 
@@ -13066,6 +13061,7 @@ fn tk_tick() {
 }
 
 
+fn tk_left_text() -> i64 { text("TRACK LEFT "); return num(g_inv_n[g_sel]); }
 fn tk_hud() {
     if (g_mode != M_PLAY || g_msg_t > 0 || ct_on) { return; }
     if (tk_msg_t > 0) {
@@ -13074,6 +13070,11 @@ fn tk_hud() {
         else if (tk_msg == TK_MSG_BOARDS) { bo_line(88, C_SAND, "A BRIDGE NEEDS A BOARD UNDER EACH PIECE"); }
         else if (tk_msg == TK_MSG_BLOCKED) { bo_line(88, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
         else if (tk_msg == TK_MSG_BACK) { bo_line(88, C_SAND, "PIECE TAKEN BACK"); }
+        return;
+    }
+    if (tk_hand() && tk_use_held() && tk_have && tk_laid > 0) {
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_left_text(); let wt: i64 = w + 400;
+        cursor((160 - wt) / 2, 96); color(C_SAND); tk_left_text();
         return;
     }
     if (tk_hand() && fw_aim() < 0 && !tk_use_held()) {
@@ -13102,7 +13103,7 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
 
 const CT_KIND: i64 = 11;
 const CT_LEN: i64 = 65536;
-const CT_VMAX: i64 = 10923;
+const CT_VMAX: i64 = 7648;
 const CT_POLE: i64 = 4369;
 const CT_BLOW: i64 = 4369;
 const CT_G: i64 = 64;
@@ -13185,6 +13186,16 @@ fn ct_can_go(x: i64, y: i64, z: i64, eo: i64) -> bool {
     let nv: i64 = vox_get(nx, ny, nz);
     if (nv < 0) { return false; }
     return ct_exit(nx, ny, nz, nv, (eo + 2) & 3) >= 0 && ct_free(nx, ny, nz);
+}
+
+
+fn ct_go(id: i64, x: i64, y: i64, z: i64, eo: i64, al: i64) -> bool {
+    if (!ct_can_go(x, y, z, eo)) { return false; }
+    if (al < CT_LEN * 3 / 4) { return true; }
+    let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo];
+    let n: i64 = thing_near(nx, nz, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
+    return true;
 }
 
 
@@ -13332,7 +13343,7 @@ fn ct_step(id: i64) {
 
         let slope: i64 = ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
-        let fr: i64 = max(3, (CT_FR * 8) / (mass + 4));
+        let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }
         if (ridden && id == ct_id && ct_pole && v < CT_POLE) { v = min(CT_POLE, v + (60 * 8) / (mass + 4)); }
@@ -13343,14 +13354,14 @@ fn ct_step(id: i64) {
         }
         if (v > CT_VMAX) { v = CT_VMAX; }
 
-        if (!ct_can_go(x, y, z, eo)) { v = min(v, isqrt(2 * 40 * max(CT_LEN - al - 400, 0))); }
+        if (!ct_go(id, x, y, z, eo, al)) { v = min(v, isqrt(2 * 40 * max(CT_LEN - al - 400, 0))); }
     }
     al += v;
     let mut k: i64 = 0;
     let mut cx: i64 = x; let mut cy: i64 = y; let mut cz: i64 = z;
     while (al >= CT_LEN && k < 2) {
         k += 1;
-        if (!ct_can_go(cx, cy, cz, eo)) { al = CT_LEN - 1; v = 0; break; }
+        if (!ct_go(id, cx, cy, cz, eo, al)) { al = CT_LEN - 1; v = 0; break; }
         let dy: i64 = tk_at(cx, cy, cz, eo);
         let nx: i64 = cx + TK_DX[eo]; let ny: i64 = cy + dy; let nz: i64 = cz + TK_DZ[eo];
         let ni: i64 = (eo + 2) & 3;

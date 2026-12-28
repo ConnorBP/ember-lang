@@ -27,7 +27,7 @@ for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 60) + '" occurs ' + n + ' times'); return src.replace(from, to); };
 const BTN = { A: 4, B: 5, START: 6, SELECT: 7, X: 8, Y: 9, L1: 10, R1: 11, L2: 12, R2: 13, LEFT: 0, RIGHT: 1, UP: 2, DOWN: 3 };
 const bit = (b) => 1 << b;
-const VMAX = 10923;         // 10 blocks a second, in 1/65,536 block a tick (683 of 1/4,096)
+const VMAX = 7648;          // 7 blocks a second (478 of 1/4,096 block a tick) until ll-fast lands, in 1/65,536 block a tick
 const PY = 44;              // the field: a platform of stone at this height, in the air over the meadow of home
 
 
@@ -36,6 +36,17 @@ const OPS = `
     if (op == 400) { let x400: i64 = load(51); let z400: i64 = load(52); let n400: i64 = load(53); let y400: i64 = load(54);
         for (let mut i: i64 = 0; i < n400; i += 1) { vox_set(x400 + i, y400, z400, B_STONE); for (let mut k: i64 = 1; k < 10; k += 1) { vox_set(x400 + i, y400 + k, z400, 0); } } tracen(vox_get(x400, y400, z400)); tracen(vox_get(x400, y400 + 1, z400)); }
     if (op == 302) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(LL_SEA); }
+    if (op == 420) { tracen(tk_have ? 1 : 0); tracen(tk_ex); tracen(tk_ey); tracen(tk_ez); tracen(tk_laid); tracen(tk_msg_t > 0 ? tk_msg : 0); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_yaw16); tracen(inv_count(B_TRACK)); tracen(inv_count(B_BOARDS)); tracen(vox_ready()); tracen(g_vx); tracen(g_vz); tracen(g_mode); tracen(ct_on ? 1 : 0); tracen(g_hit_dummy); }
+    if (op == 421) { tracen(march_x(load(51), load(52))); tracen(march_z(load(51), load(52))); }
+    if (op == 414) { let n: i64 = thing_near(load(51), load(52), 200, CT_KIND); tracen(n); for (let mut i: i64 = 0; i < n && i < 6; i += 1) { let id: i64 = thing_nth(i); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(thing_get(id, 4)); tracen(thing_get(id, 5)); tracen(thing_get(id, 6)); tracen(thing_get(id, 7)); } }
+    if (op == 415) { let x0: i64 = load(51); let z0: i64 = load(52); let y0: i64 = load(53); let a: i64 = load(54); let n: i64 = load(55);      // a staircase line of n pieces from (x0, z0) at height y0 going +x +z in turn (a = 0), or a straight along +x (a = 1)
+        let mut x: i64 = x0; let mut z: i64 = z0; for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x, y0, z, B_TRACK); if (a == 1 || (i & 1) == 0) { x += 1; } else { z += 1; } }
+        tracen(x); tracen(z); }
+    if (op == 416) { let x: i64 = load(51); let z: i64 = load(52); let y0: i64 = load(53); let n: i64 = load(54); for (let mut i: i64 = 0; i < n; i += 1) { tk_settle(x + i, y0, z); } }
+    if (op == 417) { tracen(ct_on ? 1 : 0); tracen(ct_id); tracen(thing_get(ct_id, 5)); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(vox_ready()); tracen(g_blind ? 1 : 0); tracen(g_yaw16); tracen(ct_near); tracen(g_mode); tracen(thing_get(ct_id, 1)); tracen(thing_get(ct_id, 2)); tracen(thing_get(ct_id, 3)); tracen(thing_get(ct_id, 4)); }
+    if (op == 418) { let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let mut c: i64 = 0; for (let mut i: i64 = 0; i < 80; i += 1) { if (tk_is(vox_get(x + i, y, z))) { c += 1; } } tracen(c); tracen(vox_get(x, y, z)); tracen(vox_get(x + 1, y, z)); tracen(vox_get(x + 2, y, z)); }
+    if (op == 419) { let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let d: i64 = load(54); let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d]; let dy: i64 = tk_at(x, y, z, d); let nv: i64 = vox_get(nx, y + dy, nz);
+        tracen(ct_can_go(x, y, z, d) ? 1 : 0); tracen(dy); tracen(nv); tracen(tk_mask(nx, y + dy, nz, nv)); tracen(ct_exit(nx, y + dy, nz, nv, (d + 2) & 3)); tracen(ct_free(nx, y + dy, nz) ? 1 : 0); tracen(tk_cm(nx, y + dy, nz)); }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -81,7 +92,7 @@ const OPS = `
             sum += v; if (ct_oy > maxy) { maxy = ct_oy; } if (ct_oy < miny) { miny = ct_oy; } if (v > maxv) { maxv = v; } if (v > 0) { moved += 1; }
         }
         let a: i64 = thing_get(id, 4);
-        tracen(sum >> 8); tracen(maxy - y0); tracen(maxv); tracen(y0 - miny); tracen(thing_get(id, 5)); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(a & 65535); tracen(moved); }
+        tracen(sum >> 8); tracen(maxy); tracen(maxv); tracen(miny); tracen(thing_get(id, 5)); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(a & 65535); tracen(moved); }
     if (op == 409) { // a hilly line along +x: one step of height at most in three pieces; the pieces are placed first and settled after
         let x0: i64 = load(51); let y0: i64 = load(52); let z0: i64 = load(53); let n: i64 = load(54); let sd: i64 = load(55);
         let mut y: i64 = y0; let mut d1: i64 = 0; let mut d2: i64 = 0; let mut hi: i64 = y0; let mut lo: i64 = y0;
@@ -134,6 +145,7 @@ const OPS = `
 `;
 
 const EXTRA = `
+global g_hit_dummy: i64 = 0;
 global ty409: i64[600];
 global t_x0: i64 = 0; global t_y0: i64 = 0; global t_z0: i64 = 0; global t_ca: i64 = 0; global t_cb: i64 = 0; global t_cc: i64 = 0;
 fn t411_line() {
@@ -219,11 +231,10 @@ async function runCart(s, id, n) {
   const oy0 = (await E(s, 406, id))[10];
   for (let left = n; left > 0; left -= 120) {
     const e = await E(s, 408, id, Math.min(120, left));
-    r.dist += e[0]; r.rise = Math.max(r.rise, e[1]); r.vmax = Math.max(r.vmax, e[2]); r.fall = Math.max(r.fall, e[3]);
+    r.dist += e[0]; r.maxy = Math.max(r.maxy === undefined ? -1e9 : r.maxy, e[1]); r.vmax = Math.max(r.vmax, e[2]); r.miny = Math.min(r.miny === undefined ? 1e9 : r.miny, e[3]);
     r.v = e[4]; r.x = e[5]; r.y = e[6]; r.z = e[7]; r.al = e[8]; r.moved += e[9];
-    r.rise = Math.max(r.rise, 0);
   }
-  r.fall = oy0 - (await E(s, 406, id))[10];
+  r.rise = r.maxy - oy0; r.fall = oy0 - (await E(s, 406, id))[10]; r.deep = oy0 - r.miny;
   return r;
 }
 
@@ -242,6 +253,8 @@ async function buildLine(s, x0, z, ys) { for (let i = 0; i < ys.length; i++) awa
 // the rules of the cart's own life on the field (R of field())
 async function scenes(R) {
   const s = R.s, Y1 = PY + 1;
+  const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('hills')) {
   section('a hill gives a swing, and no more than it was given');
   let worst = -1e9, rises = 0, nseed = QUICK ? 3 : 8;
   for (let sd = 1; sd <= nseed; sd++) {
@@ -262,18 +275,171 @@ async function scenes(R) {
   section('the speed limit');
   {
     const z = R.z0 + 22;
-    const ys = heights(-1, 90, PY + 18);       // a descent of thirty blocks in ninety pieces
+    const ys = heights(-1, 90, PY + 18);       // a descent of seventeen blocks to the field, in fifty pieces
     await buildLine(s, R.x0 + 4, z, ys);
     const id = (await E(s, 405, R.x0 + 5, ys[1], z, 1))[0];
     const r = await runCart(s, id, 3000);
     if (process.env.TRACK_DEBUG) console.log('  descent', JSON.stringify(r), JSON.stringify(ys.slice(0, 12)), JSON.stringify(await E(s, 406, id)));
     check(r.vmax > VMAX - 200 && r.vmax <= VMAX, 'down a long hill it reaches 10 blocks a second and no more (' + r.vmax + ' of ' + VMAX + ' in 1/65,536 block a tick)');
-    check(r.fall > 28 * 256, 'the descent was long (' + (r.fall / 256).toFixed(1) + ' blocks)');
+    check(r.fall > 15 * 256, 'the descent was long (' + (r.fall / 256).toFixed(1) + ' blocks)');
   }
+
+  }
+  if (want('points')) {
+  section('points, both ways');
+  {
+    const PX = R.x0 + 130, z = R.z0 + 8;
+    for (let i = 0; i < 12; i++) await E(s, 401, PX + i, Y1, z, K.B_TRACK);
+    for (let j = 1; j <= 5; j++) await E(s, 401, PX + 5, Y1, z + j, K.B_TRACK);
+    await E(s, 401, PX + 5, Y1, z, 122);
+    const go = async (x, zz, d, v) => { const id = (await E(s, 405, x, Y1, zz, d))[0]; await E(s, 407, id, 5, v); const r = await runCart(s, id, 700); await E(s, 401, x, Y1, zz, 0 + (await rd(s, x, Y1, zz))); return r; };
+    const rm = async (x, zz) => { };
+    let r = await go(PX + 2, z, 1, 3000);
+    if (process.env.TRACK_DEBUG) console.log('  can', JSON.stringify(await E(s, 419, PX + 4, Y1, z, 1)));
+    if (process.env.TRACK_DEBUG) console.log('  point', JSON.stringify(r), await rd(s, PX + 5, Y1, z), await rd(s, PX + 4, Y1, z), await rd(s, PX + 6, Y1, z), await rd(s, PX + 5, Y1, z + 1));
+    check(r.x === PX + 11 && r.z === z, 'a point set straight lets a cart from the west go on along the line (it ends at ' + r.x + ',' + r.z + ')');
+    await E(s, 401, PX + 5, Y1, z, 123);
+    r = await go(PX + 2, z, 1, 3000);
+    check(r.x === PX + 5 && r.z === z + 5, 'the same point thrown sends it onto the branch (it ends at ' + r.x + ',' + r.z + ')');
+    r = await go(PX + 5, z + 3, 2, 3000);
+    check(r.x < PX + 5 && r.z === z, 'coming up the branch, a thrown point turns it to the right of its way, the west (' + r.x + ',' + r.z + ')');
+    await E(s, 401, PX + 5, Y1, z, 122);
+    r = await go(PX + 5, z + 3, 2, 3000);
+    check(r.x > PX + 5 && r.z === z, 'and set straight, to the left, the east (' + r.x + ',' + r.z + ')');
+    let t = await E(s, 413, PX + 5, Y1, z, 3, 0);      // a cart from the west wants the branch
+    check(t[0] === 1 && t[1] === 123, 'throwing a point for the branch: it was thrown (' + t[1] + ')');
+    t = await E(s, 413, PX + 5, Y1, z, 3, 1);
+    check(t[0] === 1 && t[1] === 122, 'throwing it back: straight again (' + t[1] + ')');
+    t = await E(s, 413, PX + 5, Y1, z, 3, 3);
+    check(t[0] === 0, 'a way that is no exit of the point cannot be thrown');
+    t = await E(s, 413, PX + 3, Y1, z, 3, 1);
+    check(t[0] === 0, 'a piece that is no point cannot be thrown');
+  }
+  }
+  if (want('stop')) {
+  section('a stop holds, a wagon follows');
+  {
+    const SX = R.x0 + 130, z = R.z0 + 18;
+    for (let i = 0; i < 16; i++) await E(s, 401, SX + i, Y1, z, K.B_TRACK);
+    await E(s, 401, SX + 8, Y1, z, 124);
+    check((await rd(s, SX + 8, Y1, z)) === 124 && (await rd(s, SX + 7, Y1, z)) === 117, 'a stop in a line is a stop, its neighbours stay straight');
+    const id = (await E(s, 405, SX + 2, Y1, z, 1))[0];
+    await E(s, 407, id, 5, 5000);
+    const r = await runCart(s, id, 500);
+    const st = await E(s, 406, id);
+    check(r.x === SX + 8 && st[5] === 0 && ((st[4] >> 22) & 1) === 1, 'a cart that rolls into a stop stands in it, held (at ' + r.x + ', speed ' + st[5] + ', held ' + ((st[4] >> 22) & 1) + ')');
+    await E(s, 407, id, 5, 6000);     // pushed on, nobody in it: the stop holds it still
+    await runCart(s, id, 60);
+    check((await E(s, 406, id))[1] === SX + 8, 'and a push does not take it on while nobody sits in it');
+  }
+  }
+  if (want('wagons')) {
+  section('three wagons stay coupled');
+  {
+    const ids = await E(s, 411, R.x0 + 80, PY + 1, R.z0 + 14, 0, 0);
+    const cc = ids[2];
+    await E(s, 407, cc, 5, 0); await E(s, 407, cc, 1, R.x0 + 80 + 39); await E(s, 407, cc, 3, R.z0 + 14); await E(s, 407, cc, 4, 40000 + (3 << 18));
+    const w = await E(s, 410, cc);
+    check(w[0] === 3 && w[1] >= 230 && w[2] <= 380, 'round the bend three wagons ride one behind the other, 0.9 to 1.5 blocks apart (' + w[1] + ' to ' + w[2] + ' of 256)');
+  }
+  }
+  if (want('fuzz')) {
+  section('edits near a line');
+  {
+    const N = QUICK ? 1500 : 10000;
+    const X0 = R.x0 + 60, Z0 = R.z0 + 36;
+    const ids = await E(s, 411, X0, PY + 1, Z0, 0, 0);
+    let lost = 0, inside = 0, wag = 0, off = 0, stray = 0, moved = 0;
+    for (let i = 0; i < N; i += 8) {
+      const e = await E(s, 412, i, 8, 7);
+      lost += e[0]; inside += e[1]; wag += e[2]; off += e[3]; stray += e[4]; moved += e[5];
+    }
+    check(lost === 0 && wag === 0, N + ' random edits near a line, three carts running: no cart is lost, none loses a wagon (lost ' + lost + ', wagons ' + wag + ')');
+    check(inside === 0 && off === 0, 'none is ever put inside a block or off the track without being strayed (inside ' + inside + ', off ' + off + '; strayed carts counted ' + stray + ', carts moving ' + moved + ')');
+  }
+  }
+}
+
+// THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
+const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
+async function trial(dirx, dirz, tag) {
+  const host = new Host();
+  const s = await boot(host, CART);
+  await toTitle(s);
+  s.cmd(2); await tk(s, 0);
+  s.cmd(302); const h = (await tk(s, 0)).extra;
+  s.cmd(421, dirx, dirz); const tg = (await tk(s, 0)).extra;
+  await run(s, 3, 0, 0, 0, 90, 0);
+  await cmd(s, 88); await cmd(s, 33);
+  await give(s, 0, K.B_TRACK, 400); await give(s, 1, K.B_BOARDS, 60); await cmd(s, 6, 0);
+  // from the fire of home toward the fire of the next march: a start 8 blocks from the tower, looking at the target
+  const sx = h[0] + 8, sz = h[1] + 8, gx = tg[0], gz = tg[1];
+  const bearing = Math.atan2(gx - sx, gz - sz);                 // 0 = +z, as the cart's yaw
+  const yawOf = (a) => ((Math.round((a / (2 * Math.PI)) * 65536) % 65536) + 65536) % 65536;
+  for (let i = 0; i < 40; i++) await tele(s, sx, 40, sz, (bearing * 180) / Math.PI, 0);
+  await settle(s);
+  const hist = [];
+  const st = async (mask, lx, ly, rx, ry) => { s.cmd(420); const r = await tk(s, mask, lx, ly, rx, ry); const e = r.extra; return { have: e[0], ex: e[1], ey: e[2], ez: e[3], laid: e[4], msg: e[5], px: e[6], py: e[7], pz: e[8], yaw: e[9], track: e[10], boards: e[11], ready: e[12], mode: e[15] }; };
+  let o = await st(0, 0, 0, 0, 0);
+  const t0p = { x: o.px / 256, z: o.pz / 256 };
+  const R = { ticks: 0, decisions: 0, steep: 0, boards: 0, blocked: 0, laid0: o.laid, detour: 0, minready: 999, log: [] };
+  let lastDecT = 0; let returning = false; let lastDecision = null, side = 0, grow = 0; let off = 0, offLeft = 0, pause = 0, lastLaid = o.laid, lastLaidT = 0, thumb = 0, thumbT = 0, seenMsg = 0;
+  const startBoards = o.boards;
+  for (let t = 0; t < 36000; t++) {
+    hist.push(o); if (hist.length > 40) hist.shift();
+    const seen = hist[Math.max(0, hist.length - 13)];          // what he saw 13 ticks ago (a fifth of a second)
+    const dx = gx - seen.px / 256, dz = gz - seen.pz / 256;
+    if (Math.hypot(dx, dz) < 12) { R.arrived = true; break; }
+    // a message on the screen: he stops, looks, decides after 18 ticks: round it (a quarter turn left or right) for 30 to 60 blocks
+    if (o.msg && (o.msg !== seenMsg || t - lastDecT > 90) && pause === 0 && offLeft === 0) {
+      lastDecT = t;
+      seenMsg = o.msg; R.decisions++; if (o.msg === 1) R.steep++; if (o.msg === 2) R.boards++; if (o.msg === 3) R.blocked++;
+      const here = [o.px / 256, o.pz / 256];
+      if (lastDecision && Math.hypot(here[0] - lastDecision[0], here[1] - lastDecision[1]) < 30) { side = side || (rnd() < 0.5 ? 1 : -1); grow++; } else { side = rnd() < 0.5 ? 1 : -1; grow = 0; }      // the same hill again: the same side, further
+      lastDecision = here;
+      pause = 18; off = side * (Math.PI / 3 + rnd() * 0.3); offLeft = (40 + 40 * grow) * 10 + Math.floor(rnd() * 200);       // 40 blocks at six a second is 400 ticks
+      R.log.push({ t, msg: o.msg, at: [Math.round(o.px / 256), Math.round(o.pz / 256)], off: Math.round((off * 180) / Math.PI) });
+    }
+    if (!o.msg) seenMsg = 0;
+    if (offLeft > 0) { offLeft--; if (offLeft === 0) off = 0; }
+    thumbT--; if (thumbT <= 0) { thumb = (rnd() - 0.5) * 0.5; thumbT = 6 + Math.floor(rnd() * 10); }       // clumsy thumbs: the aim wanders up to a seventh of a turn
+    // no new piece for two seconds and the end of the line is behind him: he goes back to it (a player sees where the rails stop)
+    const toEnd = Math.hypot(o.ex + 0.5 - o.px / 256, o.ez + 0.5 - o.pz / 256);
+    if (!returning && t - lastLaidT > 120 && o.have && toEnd > 2.3 && toEnd < 14 && offLeft === 0) { returning = true; R.returns = (R.returns || 0) + 1; }
+    if (returning && toEnd < 1.6) { returning = false; lastLaidT = t; side = side || 1; side = -side; off = side * (Math.PI / 3); offLeft = 300; R.decisions++; }
+    const want = returning ? Math.atan2(o.ex + 0.5 - o.px / 256, o.ez + 0.5 - o.pz / 256) : Math.atan2(dx, dz) + off + thumb;
+    const yaw = (seen.yaw / 65536) * 2 * Math.PI;
+    let err = want - yaw; while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
+    const rx = Math.max(-127, Math.min(127, Math.round(err * 180)));
+    let ly = -127;
+    if (pause > 0) { pause--; ly = 0; }
+    // stuck against a step of the line or the ground for half a second: he jumps (A), as a player does
+    const back = hist[Math.max(0, hist.length - 30)];
+    const stuckNow = hist.length >= 30 && Math.hypot(o.px - back.px, o.pz - back.pz) < 40 && ly !== 0;
+    let m = bit(BTN.X); if (stuckNow) { m |= bit(BTN.A); R.jumps = (R.jumps || 0) + 1; }
+    if (t % 20 === 7) { s.cmd(21, 600, 0); await tk(s, m, 0, ly, rx, 0); } else o = await st(m, 0, ly, rx, 0);       // (the warmth is kept: this is a trial of the track, not of the night)
+    R.ticks = t + 1;
+    if (process.env.TRACK_DUMP && t === +process.env.TRACK_DUMP) {
+      const px = Math.floor(o.px / 256), pz = Math.floor(o.pz / 256), py = Math.floor(o.py / 256);
+      console.log('DUMP player', px, py, pz, 'end', o.ex, o.ey, o.ez, 'msg', o.msg, 'yaw', o.yaw);
+      for (let z = pz + 6; z >= pz - 6; z--) { let row = ('z' + z + ' ').padStart(6); for (let x = px - 8; x <= px + 8; x++) { let top = -1, id = 0; for (let y = py + 5; y >= py - 6; y--) { const v = await getBlock(s, x, y, z); if (v > 0 && v !== 5) { top = y; id = v; break; } } row += (top < 0 ? ' ..' : ' ' + (top - py + 10) + (id >= 116 && id <= 124 ? 'T' : (id === 5 ? 'w' : '.'))); } console.log(row); }
+    }
+    if (o.laid !== lastLaid) { lastLaid = o.laid; lastLaidT = t; }
+    R.minready = Math.min(R.minready, o.ready);
+    if (o.mode === 7 || o.mode === 3) { /* waiting for the land: he stands */ }
+    if (t % 600 === 0 && process.env.TRACK_DEBUG) console.log('  t', t, 'laid', o.laid - R.laid0, 'at', Math.round(o.px / 256), Math.round(o.pz / 256), 'ready', o.ready, 'to go', Math.round(Math.hypot(gx - o.px / 256, gz - o.pz / 256)), 'mode', o.mode);
+  }
+  R.laid = o.laid - R.laid0; R.boardsUsed = startBoards - o.boards; R.track = o.track;
+  R.dist = Math.hypot(o.px / 256 - t0p.x, o.pz / 256 - t0p.z);
+  R.seconds = R.ticks / 60;
+  console.log('TRIAL ' + (tag || '') + ' ' + JSON.stringify({ arrived: !!R.arrived, seconds: +R.seconds.toFixed(1), laid: R.laid, boardsUsed: R.boardsUsed, decisions: R.decisions, steep: R.steep, boards: R.boards, blocked: R.blocked, jumps: R.jumps || 0, returns: R.returns || 0, dist: Math.round(R.dist), minready: R.minready }));
+  for (const l of R.log.slice(0, 12)) console.log('   ', JSON.stringify(l));
+  return R;
 }
 
 async function main() {
   M = await L.openModule(MODULE);
+  if (process.env.TRACK_TRIAL) { const d = process.env.TRACK_TRIAL.split(','); await trial(+d[0], +d[1], process.env.TRACK_TRIAL); return; }
   section('the field');
   const R = await field(CART);
   check(R.ok, 'a field of stone is made high over the land (' + R.x0 + ',' + R.z0 + ')');
