@@ -189,6 +189,14 @@ async function stoneSection() {
     for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.foot + 1, h.z - 7, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const q = await n.now();
     check(q.ps === 1 && /^INTO THE TOWER AND UP ITS STAIR$/.test(q.goal[1]), 'at the foot of the next tower: INTO THE TOWER AND UP ITS STAIR ("' + q.goal.join(' / ') + '")');
     await b.cmd(606); await b.idle(420); const l = says(n, /IT HIT YOU\. HIT BACK\. \/ SET THE POT DOWN\. AIM, HOLD (R2|A)/); check(l.length > 0, 'a blow while both hands hold the pot: the hint begins with the pot'); }
+  // the pot in both hands, two steps from the water: the picture says what water does, and how the pot is set down; looking away from it, nothing
+  const bank = async (src) => {
+    const n = new Newcomer(src), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(200); await b.raw(0, 0, 20, 0, 0); const c = await b.cell(), x = c.x, y = c.y + 6, z = c.z;
+    for (let dz = -3; dz <= 5; dz++) for (let dx = -1; dx <= 1; dx++) { await b.cmd(16, x + dx, y - 2, z + dz, K.B_BRICKS); await b.cmd(16, x + dx, y - 1, z + dz, dz >= 2 && dx === 0 ? K.B_WATER : K.B_BRICKS); }
+    await b.cmd(120, x, y, z, 0, 0); await b.idle(30); const at = (await n.now()).all; await b.look(32768, 0); const away = (await n.now()).all; return { at: /WATER PUTS THE FLAME OUT.*L2: SET THE POT DOWN/.test(at), away: /WATER PUTS/.test(away) };
+  };
+  r = await bank(CART); check(r.at && !r.away, 'before the water with the pot in both hands: WATER PUTS THE FLAME OUT, L2: SET THE POT DOWN; with the back to it nothing (' + JSON.stringify(r) + ')');
+  r = await bank(mutate(CART, 'let wet: bool = g_ll_full <= 0 && fi_n > 0 && ll_water_ahead();', 'let wet: bool = false;')); control(!r.at, 'nobody says it');
   // a hut that was emptied is not named again, however far one is, and after a new start of the program neither
   const put = async (b, x, z) => { for (let k = 0; k < 500; k++) { await b.cmd(120, x, 58, z, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const y = (await b.cmd(121, x, z))[2]; await b.cmd(120, x, y + 1, z, 0, 0); await b.idle(340); };          // (longer than TURN ROUND stands)
   const hut = async (src) => {
