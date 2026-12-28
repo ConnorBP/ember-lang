@@ -83,15 +83,15 @@ Bitwise operators only accept integer operands. The two operands of a binary bit
 
 ```ember
 fn set_flag(flags: u32, bit: u32) -> u32 {
-    return flags | (1u << bit);
+    return flags | ((1 as u32) << bit);
 }
 
 fn clear_flag(flags: u32, bit: u32) -> u32 {
-    return flags & ~(1u << bit);
+    return flags & ~((1 as u32) << bit);
 }
 
 fn toggle_flag(flags: u32, bit: u32) -> u32 {
-    return flags ^ (1u << bit);
+    return flags ^ ((1 as u32) << bit);
 }
 ```
 
@@ -131,12 +131,12 @@ total %= 5;
 These apply only to integer lvalues: locals, struct fields, and indexed array/slice elements. Prefix returns the new (post-modification) value; postfix returns the old (pre-modification) value. Under `--debug` a signed `++`/`--` that overflows its type traps `integer overflow`; in release it wraps. Unsigned wraps always.
 
 ```ember
-let mut i: u32 = 0u;
+let mut i: u32 = 0 as u32;
 i++;        // i is now 1, expression value is 0 (old value)
 ++i;        // i is now 2, expression value is 2 (new value)
 
 let mut arr: i32[4] = [0, 0, 0, 0];
-arr[0u]++;  // increments arr[0] in place
+arr[0]++;   // increments arr[0] in place
 ```
 
 ## Casts and Implicit Widening
@@ -204,7 +204,7 @@ The index expression must be an integer type - signed or unsigned both work (`i3
 
 ```ember
 let mut values: i32[8] = [1, 2, 3, 4, 5, 6, 7, 8];
-let idx: u32 = 2u;
+let idx: u32 = 2 as u32;
 let v: i32 = values[idx];
 ```
 
@@ -228,7 +228,7 @@ struct Point {
     y: f32;
 }
 
-fn move_point(mut p: Point, dx: f32, dy: f32) -> f32 {
+fn move_point(p: Point, dx: f32, dy: f32) -> f32 {
     p.x += dx;
     p.y += dy;
     return p.x;
@@ -254,11 +254,11 @@ obj.method(args)
 method(obj, args)
 ```
 
-This is how handle types expose behavior. For example, a `string` handle's `string_length()` method call:
+This is how native functions and handle types expose behavior (the sugar works on natives, callables, and builtins, not script-defined free functions). For example, a `string` handle's `string_length()` method call:
 
 ```ember
 let report: string = "build finished";
-let len: u64 = report.string_length();
+let len: i64 = report.string_length();
 // desugars to: string_length(report)
 ```
 
@@ -352,8 +352,8 @@ fn describe(name: string, hp: i32) -> string {
     return f"{name} has {hp} HP remaining";
 }
 
-let count: u32 = 3u;
-let msg: string = f"retry {count} of {3u}";
+let count: u32 = 3 as u32;
+let msg: string = f"retry {count} of {3 as u32}";
 ```
 
 Any expression valid in that scope can appear inside the braces, including field access, method calls, and arithmetic:
@@ -387,5 +387,5 @@ The spec turns into calls of the `string` extension's existing formatters, so an
 ## See Also
 
 - [Types](10-types.md) for the primitive, struct, array, slice, and handle types that these operators act on.
-- [Declarations](20-declarations.md) for `let`, `auto`, `const`, and `mut`, which control what an lvalue's mutability rules are for assignment and increment/decrement.
+- [Declarations](20-declarations.md) for `let`, `const`, and `mut`, which control what an lvalue's mutability rules are for assignment and increment/decrement.
 - [Gotchas](50-gotchas.md) for common mistakes with the same-type rule, unsigned indexing, and operator overload resolution.

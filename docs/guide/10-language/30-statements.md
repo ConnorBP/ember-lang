@@ -51,10 +51,7 @@ for (let mut i: i64 = 0; i < 5; i += 1) {
 }
 ```
 
-`for` is strictly C-style with three clauses (init, condition, step) separated by semicolons. **Ember also
-ships a `for (x in slice)` / `for (x in array_handle)` for-each form** (see
-`docs/spec/TYPE_SYSTEM.md` §13.2 + `CODEGEN_SPEC.md` §17) — the index-based
-loop below is the manual alternative when you need the index:
+C-style `for` has three clauses (init, condition, step) separated by semicolons. Ember also supports `for (i in a..b)` counting loops and for-each over slices, fixed arrays, lists, array handles, and maps (`for (x in c)`, `for (i, x in c)`, `for (k, v in m)`). The index-based loop below is the manual alternative:
 
 ```ember
 fn sum_all(values: i64[], count: u64) -> i64 {
@@ -273,7 +270,7 @@ The expression's value (if it produces one) is discarded. This is normal for cal
 
 ## Block scoping
 
-Every `{ }` block opens a new scope, this applies to function bodies, `if`/`else` bodies, loop bodies, and any bare `{ }` block written on its own. A name declared inside a block (with `let`, `let mut`, `auto`, or `const`) is only visible from its declaration point to the end of that block.
+Every `{ }` block opens a new scope, this applies to function bodies, `if`/`else` bodies, loop bodies, and any bare `{ }` block written on its own. A name declared inside a block (with `let`, `let mut`, or `const`) is only visible from its declaration point to the end of that block.
 
 ```ember
 let x: i64 = 1;
