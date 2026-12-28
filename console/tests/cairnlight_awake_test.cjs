@@ -55,6 +55,7 @@ const OPS = OPS_OLD + `
     if (op == 542) { tracen(bt_put(load(51), load(52), load(53), 0)); }
     if (op == 543) { tracen(keg_blast(load(51), load(52), load(53))); }
     if (op == 544) { let mut n544: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n544 += g_it_n[i]; } } tracen(n544 + inv_count(load(51))); }
+    if (op == 557) { tracen((g_hint_seen >> H_HURT) & 1); tracen(g_blows); tracen(g_hint_now); }
     if (op == 545) { tracen(lk_qn); tracen(falls_busy()); tracen(lk_bn); tracen(lk_lit_n()); }
     if (op == 546) { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true); fw_at = 0 - 1; g_aimc = 0 - 1; tracen(fw_aim()); tracen(aimed_id()); tracen(ll_aim()); }
     if (op == 547) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); fw_st[load(51)] = W_DWELL; fw_tm[load(51)] = 60000; fw_in[load(51)] = 0 - 1; fw_gw = 9; }
@@ -233,6 +234,15 @@ async function land() {
     await g.cmd(500, hx + 4, y - 3, z + 4, K.B_LAMP_OUT); await g.cmd(500, hx + 4, y - 3, z + 3, K.B_KEG); const l0 = (await g.cmd(556, K.B_LAMP))[0]; await g.cmd(543, hx + 4, y - 3, z + 3); await g.idle(3);
     return { stood: i, got: n1 - n0, heaps, lamp: (await g.cmd(556, K.B_LAMP))[0] - l0 };
   };
+  // a keg that goes off three blocks from the player is a blow, but nothing to hit back at: the hint for a creature's blow is neither shown nor used up
+  const near = async (g) => {
+    const st = await g.state(), kx = (st.px >> 8) + 3, ky = st.py >> 8, kz = st.pz >> 8, h0 = await g.cmd(557); await g.cmd(500, kx, ky, kz, K.B_KEG); await g.cmd(543, kx, ky, kz); await g.idle(3);
+    return { h0, h1: await g.cmd(557) };
+  };
+  const nw = await wake(), nr = await near(nw.b);
+  check(nr.h0[0] === 0 && nr.h1[1] === nr.h0[1] + 1 && nr.h1[0] === 0 && nr.h1[2] !== 4, 'a keg too near is a blow, and the hint to hit back stays for a creature (' + JSON.stringify(nr) + ')');
+  const nc = await wake(mutate(CART, '{ blow_player(d2 < 512 * 512', '{ hit_player(d2 < 512 * 512')), nq = await near(nc.b);
+  control(nq.h1[0] === 1, 'a keg that calls the creature\'s blow uses the hint up (' + JSON.stringify(nq) + ')');
   const oc = await wake(mutate(CART, '    lk_orphans();\n', '')); const oc1 = await orphan(oc.b, oc.v);
   control(oc1.left === K.B_BLAZE, 'without the look round the player such a blaze burns for ever (' + JSON.stringify(oc1) + ')');
   const hw = await wake(); const hs = await house(hw.b, x + 16);

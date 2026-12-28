@@ -102,8 +102,13 @@ fn survive_tick() {
     g_kn_z = (g_kn_z * 3) / 4;
     if (g_warm <= 0 && g_bank <= 0) { die(1); }
 }
-// a blow of n embers from a place (cell units): the bank takes it first, then a shove away and a little up
+// a blow of n embers from a place (cell units): the bank takes it first, then a shove away and a little up. hit_player is a creature's blow, with the hint to hit back;
+// blow_player is the blow alone (a keg that went off too near: there is nothing to hit back at)
 fn hit_player(n: i64, fx: i64, fz: i64, shove: i64) {
+    hint_show(H_HURT);
+    blow_player(n, fx, fz, shove);
+}
+fn blow_player(n: i64, fx: i64, fz: i64, shove: i64) {
     let dmg: i64 = n * EMBER + (g_diff == 2 ? EMBER / 2 : 0);
     take_warmth(dmg);
     g_hurt_t = 14;
@@ -117,7 +122,6 @@ fn hit_player(n: i64, fx: i64, fz: i64, shove: i64) {
     g_kn_y = 380;
     g_blows += 1;
     sfx_hurt();
-    hint_show(H_HURT);
     if (g_warm <= 0 && g_bank <= 0) { die(3); }
 }
 // a fall: nothing up to four blocks, then one ember a block more

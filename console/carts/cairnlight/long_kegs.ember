@@ -270,7 +270,7 @@ fn lk_shock(x: i64, y: i64, z: i64) {
     let dx: i64 = g_px - fx; let dz: i64 = g_pz - fz; let dy: i64 = g_py + 200 - (y * 256 + 128);
     let d2: i64 = dx * dx + dz * dz + dy * dy;
     if (d2 < 3584 * 3584) { g_lag = min(g_lag, 0 - 60); }          // the ground jumps under whoever stands near
-    if (d2 < 1280 * 1280) { hit_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
+    if (d2 < 1280 * 1280) { blow_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0) { continue; }
         let ex: i64 = c_x(i) - fx; let ez: i64 = c_z(i) - fz; let ey: i64 = c_y(i) - y * 256;
