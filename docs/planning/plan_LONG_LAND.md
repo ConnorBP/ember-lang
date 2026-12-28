@@ -406,7 +406,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 ### 5.8 Living light (wave 2) and weather (wave 5)
 
 - **No new flag bits.** The flags of `vox_block` are full, but their shape number (times 256) has 43 values (21 to 63) that mean a plain cube today. Some of them get a meaning: **32** only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust); **33** clear (5.7);
-  **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows. Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
+  **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows: molten stuff, which `vox_skin` treats as loose (slag flows at every distance, while 36 + q, the slats of a belt, stays a built thing with lines). Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
 - **Up to 8 lamps in the pixel:** place, reach, strength. The cart chooses them by strength over distance, with a bonus for those in use, so none flickers; one that drops out fades for 8 ticks. A branch on their number, so a picture without lamps pays nothing.
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
 - **Weather:** mist thickens the haze first and turns its hue only from the third of seven steps (else brown earth goes olive); the shadows of drifting clouds; light in the air (2.5), its strength by "how little sky does the eye's cell see" and by the first and last hour.
@@ -468,7 +468,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **A second limit: 20,000 steps** of the program written out in full (`kShaderSizeLimit`; both sides of every `if`, a helper once for each call). No report says where `land` stands against it. `ll-picture` reports the number first; every package that owns the picture gives steps and bytes before and after; under 2,000 steps left is told to the main session before the next wave starts.
 
-2,900 bytes are left. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
+**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass, mist and mirror (+ 4,900) it comes to about 60,300: some 5,200 bytes are left then. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
 ### 6.5 The save
 

@@ -8,11 +8,12 @@ For quick setup and the full native summary table, see also [Ember Pocket](00-em
 
 ## 1. Two Layers: Sound Effects vs. Music
 
-Your cart can play sound in two independent ways that share the same 8-note polyphonic synth:
+Your cart can play sound in two independent ways:
 
-- **Sound effects (`voice`, `tone`, `beep`)** fire one-shot tones directly from your game logic.
-- **Background music (`music` and `music_*`)** runs a 4-lane step sequencer after `@on_tick` every frame
-  without changing your cart's current `voice` setting.
+- **Sound effects (`voice`, `tone`, `beep`)** fire one-shot tones directly from your game logic (never reverb-sent or ducked by `bus_glue`).
+- **Background music (`music` and `music_*`)** runs a 5-lane step sequencer after `@on_tick` every frame
+  without changing your cart's current `voice` setting. Regular voices share an 8-note pool; `pad` chords
+  use a dedicated 3-voice pool so SFX are never cut by pads.
 
 | Wave | ID | Character |
 |---|---|---|
@@ -60,7 +61,10 @@ or `_`). Remaining settings can appear in any order:
 | `mode M` | `major` (`0`), `dorian` (`1`), `phrygian` (`2`), `lydian` (`3`), `mixolydian` (`4`), `minor` (`5`), `pentatonic` (`6`), `minor_pentatonic` (`7`) | `major` | scale intervals for `lead`, `bass` and `arp` |
 | `lead W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` | `square 8` | timbre and loudness of the `lead` lane |
 | `bass W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` (the volume may be left out: `10`) | `triangle 10` | timbre and loudness of the `bass` lane. A triangle has almost no harmonics, so a low-pass filter on it changes little: give a filtered bass a `saw` or `square` |
+| `pad W [V]` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` | `triangle 6` | sustained scale triads in octave 3-4 on a dedicated 3-voice pool |
 | `glide G` | `0..1000` | `60` | milliseconds a slide (`~`, below) takes to reach the next pitch; a section inherits it and may set its own |
+
+*(Line cap: at most **16** whitespace-separated words per header or directive line; max 4,096 bytes per tune.)*
 
 ### Filters (`filter`)
 
@@ -98,6 +102,17 @@ filter lead howl cut 2500 res 2
   happens at a note's start, never inside a note. A lead or an arpeggio without its filter plays its own wave, as before.
 - Try them in the Music panel: it has a filter row for each lane, with presets.
 
+### Shared Room Reverb, Bus Glue & Kick Ducking
+
+Optional per-tune or per-section mix directives run on the **music bus only** (SFX bypass both `reverb_room` and `bus_glue`; tunes without these lines stay byte-identical):
+
+- `reverb <size 0..15> <damp 0..15> <mix 0..15>` -- shared room reverb (`reverb_room.ember`). Default sends: `lead=5`, `bass=0`, `arp=4`, `pad=10`, `drums=2` (kick skips reverb).
+- `send <lead|bass|arp|pad|drums> <0..15>` -- override one lane's reverb send.
+- `glue <off|gentle|warm|punch> [mix 0..15]` -- music-bus glue compressor (`bus_glue.ember`, default `mix 15`; `off` allows kick ducking without compression).
+- `duck <amount 0..15> [rel 20..500]` -- kick-triggered sidechain ducking (default release `140` ms).
+
+Handheld (aarch64) runs both effects at Eco `Quality = 0` with idle skip and safety-cut bypass.
+
 ### Lane notation
 
 Each bar has **16 steps** separated by `|` between bars (1 to 8 bars total, determined by `chords`).
@@ -109,6 +124,7 @@ Omitting a lane leaves it silent.
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the current bar's chord; `.` sustains; `-` rests |
 | `arp` | `2`, `3`, or `4` cycles the bar's chord notes every 2, 3, or 4 ticks until `-`; `.` continues |
 | `drums` | bitmask `1` kick + `2` snare + `4` hi-hat (`3` = kick+snare, `5` = kick+hat, `6` = snare+hat, `7` = all); `.` rests |
+| `pad` | `0`-`6` triad degree or `c` (follows bar chord); `.` holds; `-` rests (octave 3-4, 3-voice pool) |
 | `chords` | one scale-degree digit `0..6` per bar (required; sets bar count) |
 
 ### Slides (`~`)
@@ -229,7 +245,7 @@ when you start a different tune with `music()` or call `music_stop()`.
 
 | Native | Purpose |
 |---|---|
-| `music_lane(lane, vol)` | Set volume `0..15` on lane `0` (lead), `1` (bass), `2` (arp), `3` (drums), or `-1` (all). Pass `vol = -1` to reset to `15`. |
+| `music_lane(lane, vol)` | Set volume `0..15` on lane `0` (lead), `1` (bass), `2` (arp), `3` (drums), `4` (pad), or `-1` (all). Pass `vol = -1` to reset to `15`. |
 | `music_filter(lane, cut, res)` | Move the filter of lane `0` (lead), `1` (bass), `2` (arp) or `-1` (all) to cutoff `cut` `20..20000` Hz and resonance `res` `0..15`. The tune's own sound, envelope, drive and key tracking stay; a lane with no filter gets a plain `howl`. It holds across sections, and each section keeps its own sound and envelope under it. `(lane, 0, 0)` turns the lane's filter off; a negative `cut` gives the lane back to the tune's `filter` line. It is cheap: move the cutoff with the speed of a car or the height of a boss, not per frame. |
 | `music_tempo(tps)` | Override ticks-per-step (`2..30`) live; `0` restores the section's default `tps`. |
 | `music_transpose(semi, mode)` | Transpose live by `-24..24` semitones and optionally remap scale to `mode` `0..7` (`-1` keeps the tune's mode). |

@@ -114,8 +114,7 @@
   // Examples that no cart compiles (sized integers, string, @obf_keyed, a declaration with a statement after it): keyed by exampleKey of the
   // text. docs_examples_test.cjs compiles every example in a fixture cart and fails, printing the list, when this one differs.
   var NOT_IN_A_CART = [
-    '49058355', '573076c1', '646cc74f', '6b80f4ed', '7c6abdd3', '87338846', 'a06ec159',
-    'a2c058da', 'a5cd9ad8', 'b1febd9c', 'b77c15ba', 'be6501ff', 'c909c5f3', 'ef59bea7']
+    '6b80f4ed', '7c6abdd3', 'a06ec159', 'a2c058da', 'a5cd9ad8', 'b1b78121', 'b1febd9c', 'b77c15ba', 'be6501ff', 'c909c5f3', 'ef59bea7']
   function exampleKey(text) {              // 32-bit FNV-1a of the trimmed text, in hex
     var h = 0x811c9dc5, t = text.trim();
     for (var i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;

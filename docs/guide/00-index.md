@@ -1,37 +1,18 @@
 # Ember Developer Guide
 
-> **STALENESS NOTICE (2026-07-11):** this guide was written against an early
-> pre-v1.0 state of ember and has **not** been kept current with the v1.0
-> language. Several claims below are now **wrong** or **incomplete**:
-> - **Bounds checking IS now emitted at runtime** for slice/fixed-array
->   indexing (`TrapReason::BoundsCheck`, `src/codegen.cpp`); this guide
->   repeatedly says indexing is *not* bounds-checked — that is **false**.
-> - **Structs CAN now be passed by value** across a call boundary (≤8 bytes in
->   a register, >8 bytes via the Win64 hidden-pointer path, native args up to
->   128 bytes); this guide says they cannot — that is **false**.
-> - **`for (x in slice)` / `for (x in array_handle)` for-each**, **`match`**,
->   **enums** (untyped + typed `enum E : T`), **`try`/`catch`/`throw`**,
->   **`constexpr fn`**, **`static_assert`**, **namespaces**, **lambdas**,
->   **coroutines** (`yield`), **parameterized `fn(Args)->Ret` types**, and
->   **cross-module `&mod::fn` handles** all **shipped** and are **not**
->   documented here.
-> - The **standard extension API** documented in §20-api is a particular **embedding host's**
->   native set (`print_str`/`print_f32`/`print_string`/`assert_eq_*`/
->   `str_compare`/`str_length`/`aim_atan2`/`clamp`), **not** the natives the
->   `ember` `io`/`string`/`math` extensions actually ship (`print`/`println`/
->   `print_i64`/`print_f64`/`read_line`, `string_find`/`string_substr`,
->   `floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64`/`abs_i64`, ...). Several
->   guide examples call natives that are **not** in the standard extension set.
-> - The example scripts referenced (`fibonacci.ember`, `vector_math_demo.ember`,
->   `bubble_sort.ember`) **do not exist** in `examples/scripts/`; their
->   "Full Source" blocks are illustrative, not real files.
+> **NOTE (2026-12):** this guide covers Ember **v1.0.0** language syntax and
+> the Ember Pocket console (`40-console/`). Some `20-api/` and `30-examples/`
+> pages still show **host-specific** natives (`print_str`/`print_f32`/
+> `print_string`/`assert_eq_*`/`str_compare`/`str_length`/`aim_atan2`/`clamp`)
+> rather than the standard `io`/`string`/`math` extensions (`print`/`println`/
+> `print_i64`/`print_f64`/`read_line`, `dir_*`, `exec`/`spawn`, `string_*`,
+> `math` 47 natives). The three `30-examples/*.md` walkthroughs are illustrative
+> (real scripts live in `examples/scripts/`, e.g. `fib.ember`).
 >
-> For **accurate, current** language + extension documentation, see the **spec
-> docs** (`docs/spec/TYPE_SYSTEM.md`, `COMPILER_PIPELINE.md`, `CODEGEN_SPEC.md`,
-> `SAFETY_AND_SANDBOX.md`, `BINDING_API.md`, `MEMORY_AND_GC.md`), the
-> **README.md**, `extensions/README.md`, and `docs/ROADMAP.md`. The fixes below
-> correct the most actively-false claims; a full guide rewrite is tracked as a
-> follow-up.
+> For full reference specs, see `docs/spec/` (`TYPE_SYSTEM.md`,
+> `COMPILER_PIPELINE.md`, `CODEGEN_SPEC.md`, `CODEGEN_SPEC_ARM64.md`,
+> `SAFETY_AND_SANDBOX.md`, `BINDING_API.md`, `MEMORY_AND_GC.md`), `README.md`,
+> `extensions/README.md`, and `AGENTS.md`.
 
 Ember is a small, statically-typed scripting language that compiles to native code for embedding in host applications. It gives you fast, checked, near-native execution with a syntax deliberately kept close to C-family languages, plus a standard extension API surface (printing, assertions, string handling, math and vector types, arrays, and more) that every Ember host can expose into a running script.
 
@@ -39,17 +20,21 @@ Ember is a small, statically-typed scripting language that compiles to native co
 
 ## Who This Is For
 
-If you are opening a `.ember` file, writing a script that calls the standard `print_*` / `string_*` / `vec*` / `array_*` natives, or wiring up an `@entry` or `@on_tick` handler, this documentation is for you. It assumes you can already read C-like code. It does not assume you know anything about how Ember is implemented.
+If you are opening a `.ember` file, writing a script that calls the standard `io`/`string`/`math`/`array` natives, or wiring up an `@entry` or `@on_tick` handler, this documentation is for you. It assumes you can already read C-like code. It does not assume you know anything about how Ember is implemented.
 
 ## How the Guide Is Organized
 
-The guide has three sections, meant to be used in different ways.
+The guide has four sections, meant to be used in different ways.
 
 ### Language Reference
 
 The rules of the language itself: types, declarations, statements, operators, and the sharp edges worth knowing about before you hit them. Start with types, since almost everything else (function signatures, struct layout, casts, indexing) is stated in terms of them.
 
 - [Types](10-language/10-types.md)
+- [Declarations](10-language/20-declarations.md)
+- [Statements](10-language/30-statements.md)
+- [Expressions and Operators](10-language/40-expressions-operators.md)
+- [Gotchas](10-language/50-gotchas.md)
 
 ### API Reference
 
@@ -57,12 +42,15 @@ The standard extension natives every Ember host can expose to a running script: 
 
 - [API Overview](20-api/00-overview.md)
 
-### Examples
+### Examples & Console
 
-Complete, working `.ember` scripts with a walkthrough of what each one does and why. Read these when you want to see idioms in context rather than in isolation. Fibonacci is the shortest and the best starting point.
+Complete, illustrative `.ember` walkthroughs and the Ember Pocket retro console reference.
 
 - [Fibonacci](30-examples/10-fibonacci.md)
+- [Vector Math](30-examples/20-vector-math.md)
+- [Bubble Sort](30-examples/50-bubble-sort.md)
 - [Ember Pocket retro console (carts, natives, live editing)](40-console/00-ember-pocket.md)
+- [Dynamic Audio](40-console/10-dynamic-audio.md)
 
 ## Reading Order
 

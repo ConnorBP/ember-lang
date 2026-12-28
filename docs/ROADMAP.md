@@ -4020,3 +4020,23 @@ The next waves and what was dropped, each with its reason: `docs/planning/plan_L
 ## Water and Lava That Flow (queued on 2026-12-27)
 
 First package of the Long Land's third wave (`ll-flow`): liquids spread with levels, fall, run dry and make new sources; water and slag share the mechanism. What it is for, the rules it must keep and how it is proven: `docs/planning/plan_LONG_LAND.md`, section 5.1b. It replaces the decision of the first plan to leave flowing water out.
+
+## Two Games Repaired After the Owner Played Them (2026-12-27)
+
+- **Wildfire Karts** has one continuous perspective (`docs/planning/design_WILDFIRE_KARTS.md`), as Cinder Run got one before it. The sprite at any size is a word of the console now (`spr_fit`), for every game in which things come nearer.
+- **Lantern Cross** reads at first sight: a road with vehicles, a river with logs and turtles. The lesson for every game: a bot that knows the rules proves that a game can be won, not that a person understands the picture. Its new test plays with a reaction time and a clumsy thumb.
+- **Sticks:** one askew push no longer counts as two directions in games with steps.
+
+## Textures That Reach the Horizon in Cairnlight (2026-12-28)
+
+- Every block keeps a visible picture at every distance, at 60 pictures a second on the handheld (at most 0.4 ms more). The rule lives in the console's own shader helper `vox_skin`, so every block game has it. Next to it: glass and ice with the same rule for their frames.
+
+## The Long Land, Wave Two (2026-12-28, `feat/wave-two-land`)
+
+- **What is new:** the boat, kegs, villages that wake with folk of their own, lamps that move, sparks on the horizon. How they are met one after the other, and what each costs: `docs/planning/plan_LONG_LAND.md`, sections 5 and 6.7. The rule of the land is still number 1: not one pinned piece moved, and a world of wave one loads and wakes.
+- **For every block game:** `vox_model` and `vox_body` (bodies of up to 16 boxes, drawn by the processor with a distance for every pixel), looks by shape number in `vox_block`, a far map with sun and lamps that goes to the chip in thin rectangles (about 2 KB a picture at a walk), the coarse start of the rays on the web page too, `Hit.farx`.
+- **One rule for the surface of blocks.** The textures at a distance and the pictures that slide were written apart. Now the slide moves the place a picture is read at, block and texel, before the rule picks anything, so whatever the size, the pattern moves as one piece. Lesson: ask of every new block whether it is stuff, a thing with lines or a plant. Slag had been filed under things and lost its flow after 14 blocks.
+- **Two versions side by side:** a browser may keep the old console module beside a new page or the other way round. Each now knows the other's form of the far map. The next change of a form between page and module needs the same thought.
+- **Next:** wave three (flowing water and slag, orders, glass). It has to bring its own room at the start: the second wave used what the faster start had won.
+
+Open points: `TODO.md`, "The Long Land, Wave Two".

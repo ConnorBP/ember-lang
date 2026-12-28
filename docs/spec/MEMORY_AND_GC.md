@@ -39,9 +39,10 @@ extension trace-callback root providers + a stop-the-world write barrier
 (see Section 8). The GC manages lambda env lifetimes (an env that escapes
 its frame — returned / stored to a global / held in an `array`/`map` — is
 traced from the frame chain / global-root descriptor / extension callback
-and reaped when no root reaches it); it does NOT expose a script-visible
-`new Type{...}` pointer-type surface yet (`gc_new`/`gc_delete` raw-handle
-natives are the substrate). Every category above
+and reaped when no root reaches it). Managed GC references `*T` with `new`
+(including `new Type { ... }`), `delete`, and `null` are now exposed in the
+frontend (`src/lexer.cpp`, `src/parser.cpp`, `src/sema.cpp`), backed by the
+`gc_new`/`gc_delete` runtime substrate. Every category above
 has a lifetime that's either lexically scoped (1), externally owned
 (2), or engine-object-scoped (3/4) - no case requires tracing.
 

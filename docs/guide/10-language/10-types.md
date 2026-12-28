@@ -4,7 +4,7 @@ Ember is statically typed. Every value has exactly one type, decided at compile 
 conversion between unrelated types. This page covers every type category in the language: primitives, structs,
 fixed arrays, slices, string literals and the string handle, and the opaque handle types.
 
-For how these types are used in declarations (`fn`, `struct`, `let`, `auto`, `const`, `global`), see
+For how these types are used in declarations (`fn`, `struct`, `let`, `const`, `global`), see
 [Declarations](20-declarations.md). For the actual functions and operators available on the handle types
 (`vec2`, `vec3`, `vec4`, `quat`, `mat4`), see [Math and Vectors](../20-api/40-math-vectors.md).
 
@@ -134,10 +134,9 @@ struct Rect {
     height: f32;
 }
 
-// Cannot do: fn area(r: Rect) -> f32
-// Instead, pass the fields directly:
-fn area(width: f32, height: f32) -> f32 {
-    return width * height;
+// Structs pass by value (<=8B in a register, >8B via hidden pointer):
+fn area(r: Rect) -> f32 {
+    return r.width * r.height;
 }
 ```
 
@@ -145,10 +144,7 @@ Struct values are read and written field by field with `.` access:
 
 ```ember
 let mut r: Rect = Rect { width: 4.0, height: 2.0 };
-let a: f32 = area(r.width, r.height);
-// structs can also be passed by value now:
-fn rect_area(r: Rect) -> f32 { return r.width * r.height; }
-let a2: f32 = rect_area(r);
+let a: f32 = area(r);
 ```
 
 See [Declarations](20-declarations.md) for full `struct` declaration syntax and field initialization.
@@ -168,15 +164,15 @@ index expression to be *some* integer type. Indexing **is bounds-checked at
 runtime**: an out-of-range index (including a negative signed index, which
 appears as a huge unsigned value under the single unsigned `cmp`/`jae`) traps
 via `TrapReason::BoundsCheck` — a recoverable non-local unwind to the host,
-not undefined behavior. A compile-time-constant index into a fixed array of
-known size is checked at **compile time** instead (zero runtime cost). Keeping
-indices in range is still good practice (the trap aborts the call), but the
-language no longer silently reads/writes past the end.
+not undefined behavior. A compile-time-constant literal index into a fixed array of known size is
+checked at **compile time** instead (a named `const` index is checked at
+runtime). Keeping indices in range is still good practice (the trap aborts the
+call), but the language no longer silently reads/writes past the end.
 
 ```ember
 let mut buf: u8[16];
-let i: u32 = 3u;
-buf[i] = 0xFFu8;
+let i: u32 = 3 as u32;
+buf[i] = 0xFF as u8;
 ```
 
 ### Repeat literals
@@ -626,6 +622,6 @@ Exact constructor and accessor names are listed in [Arrays](../20-api/50-arrays.
 
 ---
 
-Continue to [Declarations](20-declarations.md) for how these types appear in `fn`, `struct`, `let`, `auto`, and
+Continue to [Declarations](20-declarations.md) for how these types appear in `fn`, `struct`, `let`, `mut`, and
 `const` declarations, or jump straight to [Math and Vectors](../20-api/40-math-vectors.md) for the vector and
 matrix handle API.

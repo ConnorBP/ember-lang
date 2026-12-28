@@ -56,12 +56,12 @@ section('a cart directory is written as its bundle, with markers between the par
   eq(read(root, 'game'), BUNDLE, 'bundle');
   assert(/wrote console\/carts\/game.ember \(3 files/.test(r.out), 'says what it wrote: ' + r.out);
 });
-section('a cart that asks for it is joined without its // comments, every line in its place', () => {
+section('a cart that asks for it is joined without its // comments (but for the marks the editor reads), every line in its place', () => {
   const main = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n// a note\nimport "helper.ember";\nfn two() {}   // the second\n';
-  const helper = '// what helps\nfn helper() {  // helps\n  text("http://a // b");  // a link\n  sprite(r"""\n    // no comment\n  """, 1); // done\n  /* a // b\n  c // d */ color(9);   // nine\n}\n';
+  const helper = '// what helps\n// @tune hearth begin  gen=1\n// a note\n// @tune hearth end\n// @map-legend a=1\nfn helper() {  // helps\n  text("http://a // b");  // a link\n  sprite(r"""\n    // no comment\n  """, 1); // done\n  /* a // b\n  c // d */ color(9);   // nine\n}\n';
   const root = repoWith({ game: { 'main.ember': main, 'helper.ember': helper } });
   const r = run(root); eq(r.code, 0, 'exit ' + r.out);
-  const want = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n\n// --- begin import: helper.ember ---\n\nfn helper() {\n  text("http://a // b");\n  sprite(r"""\n    // no comment\n  """, 1);\n  /* a // b\n  c // d */ color(9);\n}\n// --- end import: helper.ember ---\nfn two() {}\n';
+  const want = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n\n// --- begin import: helper.ember ---\n\n// @tune hearth begin  gen=1\n\n// @tune hearth end\n// @map-legend a=1\nfn helper() {\n  text("http://a // b");\n  sprite(r"""\n    // no comment\n  """, 1);\n  /* a // b\n  c // d */ color(9);\n}\n// --- end import: helper.ember ---\nfn two() {}\n';
   eq(read(root, 'game'), want, 'the joined text');
   eq(run(root, '--check').code, 0, '--check');
   const files = { 'main.ember': main, 'helper.ember': helper }, b = Bundle.bundle({ files, entry: 'main.ember' }), full = Bundle.bundle({ files: Object.assign({}, files, { 'main.ember': main.replace('bundle: bare', 'bundle: full') }), entry: 'main.ember' });

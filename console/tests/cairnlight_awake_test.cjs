@@ -55,6 +55,9 @@ const OPS = OPS_OLD + `
     if (op == 542) { tracen(bt_put(load(51), load(52), load(53), 0)); }
     if (op == 543) { tracen(keg_blast(load(51), load(52), load(53))); }
     if (op == 544) { let mut n544: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n544 += g_it_n[i]; } } tracen(n544 + inv_count(load(51))); }
+    if (op == 558) { for (let mut i: i64 = 0; i < 24; i += 1) { g_inv_id[i] = 1 + i; g_inv_n[i] = STACK; } for (let mut i: i64 = 0; i < load(51); i += 1) { g_it_id[i] = 40 + i; g_it_n[i] = 1; g_it_x[i] = g_px + 4096 + i * 512; g_it_y[i] = g_py; g_it_z[i] = g_pz + 4096; g_it_t[i] = 0; } }
+    if (op == 559) { ll_give(load(51), load(52)); }
+    if (op == 553) { fi_sync(); fi_claim(fi_ti(load(51), load(52))); for (let mut s553: i64 = 0; s553 < 4; s553 += 1) { tracen(fi_gi[s553]); tracen(fi_gn[s553]); } }
     if (op == 557) { tracen((g_hint_seen >> H_HURT) & 1); tracen(g_blows); tracen(g_hint_now); }
     if (op == 545) { tracen(lk_qn); tracen(falls_busy()); tracen(lk_bn); tracen(lk_lit_n()); }
     if (op == 546) { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true); fw_at = 0 - 1; g_aimc = 0 - 1; tracen(fw_aim()); tracen(aimed_id()); tracen(ll_aim()); }
@@ -243,6 +246,22 @@ async function land() {
   check(nr.h0[0] === 0 && nr.h1[1] === nr.h0[1] + 1 && nr.h1[0] === 0 && nr.h1[2] !== 4, 'a keg too near is a blow, and the hint to hit back stays for a creature (' + JSON.stringify(nr) + ')');
   const nc = await wake(mutate(CART, '{ blow_player(d2 < 512 * 512', '{ hit_player(d2 < 512 * 512')), nq = await near(nc.b);
   control(nq.h1[0] === 1, 'a keg that calls the creature\'s blow uses the hint up (' + JSON.stringify(nq) + ')');
+  // a gift (a village's, a cache's) to one whose satchel is full while all eight heaps of the game lie somewhere: it lies in a bundle at the feet, not nowhere
+  const gift = async (g, heaps) => { await g.cmd(558, heaps); await g.cmd(559, K.B_KEG, 2); await g.cmd(559, K.I_RESIN, 1); await g.idle(3); return [(await g.cmd(556, K.B_KEG))[0], (await g.cmd(556, K.I_RESIN))[0]]; };
+  const g0 = await gift((await wake()).b, 0), g8 = await gift((await wake()).b, 8);
+  check(g0[0] === 2 && g0[1] === 1 && g8[0] === 2 && g8[1] === 1, 'two kegs and resin given to a full satchel are there afterwards, with no heap lying and with all eight (' + JSON.stringify([g0, g8]) + ')');
+  // the crate at a tower's foot, the same way: each thing of it is there afterwards (the satchel holds 50 each of the things 1 to 24, the heaps one each of 40 to 47)
+  const crate = async (g) => {
+    await g.cmd(558, 8); const c = await g.cmd(553, 0, 0), miss = [];
+    for (let s = 0; s < 4; s++) { const id = c[s * 2], n = c[s * 2 + 1]; if (n > 0) { const have = (await g.cmd(556, id))[0] - (id >= 1 && id <= 24 ? 50 : 0) - (id >= 40 && id <= 47 ? 1 : 0); if (have !== n) miss.push([id, n, have]); } }
+    return { kinds: c.filter((v, k) => (k & 1) && v > 0).length, miss };
+  };
+  const cr = await crate((await wake()).b);
+  check(cr.kinds >= 2 && cr.miss.length === 0, 'the crate at the home tower opened with a full satchel and eight heaps lying: nothing of it is missing (' + JSON.stringify(cr) + ')');
+  const cc = await crate((await wake(mutate(CART, 'else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }'))).b);
+  control(cc.miss.length > 0, 'with heaps alone things of the crate are gone (' + JSON.stringify(cc) + ')');
+  const gc = await gift((await wake(mutate(CART, 'else { lk_put_bundle(id, left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else { spill(id, left); }'))).b, 8);
+  control(gc[0] === 0 && gc[1] === 0, 'with the heaps alone the gift is gone (' + JSON.stringify(gc) + ')');
   const oc = await wake(mutate(CART, '    lk_orphans();\n', '')); const oc1 = await orphan(oc.b, oc.v);
   control(oc1.left === K.B_BLAZE, 'without the look round the player such a blaze burns for ever (' + JSON.stringify(oc1) + ')');
   const hw = await wake(); const hs = await house(hw.b, x + 16);

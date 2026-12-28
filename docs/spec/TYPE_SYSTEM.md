@@ -19,9 +19,11 @@ after plain digits: `1.5`, `1e9`, `1.5e3`, `2.5E-3`, `6.02e+23` (an exponent may
 fraction). A `.` directly before the exponent is also a float: `1.e3` is `1000.0`
 (the fraction digits are optional: `1.` is a float unless it is the `..` slice token).
 
-No `char`/`wchar` distinct type in v1 - text is `u8` byte slices
-(Section 4). String literals come in two forms: `"..."` (the regular
-form, supporting the minimal escape set `\n \t \\ \"`) and `r"""..."""`
+No `char`/`wchar` distinct type in v1 - text is `u8` byte slices (character
+literals `'A'` are `IntLit` tokens typed `u8` by default unless the context
+wants another integer type, supporting `\n \t \r \\ \' \" \0 \xNN`). String
+literals come in two forms: `"..."` (regular form, supporting escapes
+`\n \t \r \\ \" \0 \xNN`) and `r"""..."""`
 (triple-quoted raw strings — no escape processing, may span lines; the lexer
 produces a `RawStringLit` token whose bytes are used verbatim). Both produce a
 `slice<u8>` value at the type level (the owned `string` handle is a separate
@@ -54,13 +56,9 @@ Two layout modes, chosen per struct at declaration:
   hidden-return path. Hosts needing arbitrary C layouts must use explicit
   bindings/handles; a host-layout builder remains deferred.
 - **Nested structs**: allowed, computed recursively with the rule
-  above. **Self-referential structs** (a struct containing a field of
-  its own type, or a cycle through multiple structs) are a **compile
-  error** at struct-declaration sema time - v1 has no pointer/handle
-  type a struct field could use to break the cycle indirectly (see
-  Section 5), so a cycle is always infinite size and always wrong; detect via
-  a simple DFS over the not-yet-finalized struct dependency graph and
-  report the cycle path in the error message.
+  above. Direct **by-value self-referential structs** (infinite size) are a
+  compile error; indirect recursion is supported via managed GC references
+  `*T` (8 bytes, `new`/`delete`/`null`; see `src/sema.cpp`).
 - **Empty struct** (`struct Empty {}`): size 0, align 1 - allowed
   (useful as a marker/tag type for annotations or generic-free
   polymorphism substitutes), but a size-0 struct as a *value* passed

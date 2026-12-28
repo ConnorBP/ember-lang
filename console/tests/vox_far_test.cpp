@@ -370,6 +370,33 @@ void rect_tests() {
     } else control("a column's rectangle forgotten: the host's far map differs from the core's", bad_at >= 0);
   }
 }
+// a page of before the rectangles beside this core (a browser held the old shader.js): each picture it reads the texels, their bytes, the stamp and then the changed rows, two bytes a cell (height, block).
+// Its first texture is of the wrong form; from its next change on it must hold height and block of every cell
+void old_page_tests() {
+  if (!load(walk_cart())) { std::fprintf(stderr, "load failed\n"); std::exit(2); }
+  ec_far_rects(0);
+  const size_t cells = size_t(vox::kFarW) * vox::kFarRows;
+  ok(ec_far_info(4) == int(cells * 4) && ec_far_data() == vox::far_data(), "a host that asks for rectangles is given four bytes a cell");
+  std::vector<uint8_t> tex;
+  int seen = 0, bad = 0, looks = 0, sent = 0;
+  for (int t = 0; t < 1200; ++t) {
+    ec_tick(0);
+    const uint8_t* d = ec_far_data(); const int nb = ec_far_info(4), stamp = ec_far_info(1), first = ec_far_rows(seen, 0), rows = ec_far_rows(seen, 1);
+    if (tex.empty()) { tex.assign(d, d + cells * 2); seen = stamp; continue; }
+    if (stamp != seen) {
+      if (rows > 0 && first >= 0 && first + rows <= vox::kFarRows) { std::memcpy(&tex[size_t(first) * vox::kFarW * 2], d + size_t(first) * vox::kFarW * 2, size_t(rows) * vox::kFarW * 2); sent += rows; }
+      seen = stamp;
+    }
+    ++looks;
+    bool same = nb == int(cells * 2);
+    for (size_t i = 0; same && i < cells; ++i) same = tex[i * 2] == vox::far_data()[i * 4] && tex[i * 2 + 1] == vox::far_data()[i * 4 + 1];
+    bad += !same;
+  }
+  ok(bad == 0 && looks == 1199, "an old page beside this core holds height and block of every cell from its second picture on (" + std::to_string(bad) + " of " + std::to_string(looks) + " pictures wrong)");
+  control("the old page is not sent the whole map each time", sent < looks * vox::kFarRows);
+  ec_far_rects(0);
+  ok(ec_far_info(4) == int(cells * 4) && ec_far_data() == vox::far_data(), "and a host that asks for rectangles again is given four bytes again");
+}
 // an old stamp (the host was away for long) or a stamp from another life is answered with the whole map
 void rect_old_tests() {
   vox::FarRect r[256];
@@ -465,7 +492,7 @@ int main(int argc, char** argv) {
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
   setenv("EMBER_REPO", repo.c_str(), 1);
   if (!read_file(repo + "/console/tests/shaders_vox/far_view.ember", g_base)) { std::fprintf(stderr, "cannot read far_view.ember\n"); return 2; }
-  if (std::getenv("FAR_RECTS_ONLY")) { rect_tests(); rect_old_tests(); sun_tests(); rule_lamp_tests(); return g_fails ? 1 : 0; }   // (a development run)
+  if (std::getenv("FAR_RECTS_ONLY")) { rect_tests(); old_page_tests(); rect_old_tests(); sun_tests(); rule_lamp_tests(); return g_fails ? 1 : 0; }   // (a development run)
   fill_tests();
   height_tests();
   example_tests();
@@ -474,6 +501,7 @@ int main(int argc, char** argv) {
   built_tests();
   no_far_tests();
   rect_tests();
+  old_page_tests();
   rect_old_tests();
   sun_tests();
   rule_lamp_tests();

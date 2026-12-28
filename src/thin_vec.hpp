@@ -76,6 +76,7 @@ public:
         const T* const b = data();
         const size_t i = size_t(std::distance(b, at)), n = size(), k = size_t(std::distance(first, last));
         if (k == 0) return data() + i;
+        if (k > UINT32_MAX || n > UINT32_MAX - k) throw std::bad_alloc();   // (n + k must not wrap)
         if (n + k > capacity()) grow(std::max(n + k, n * 2));
         T* d = vals();
         std::memmove(d + i + k, d + i, (n - i) * sizeof(T));
@@ -113,7 +114,12 @@ private:
         *head() = Head{uint32_t(n), uint32_t(cap)};
     }
     void assign(const T* v, size_t n) {   // v does not lie in this vector
-        if (n > capacity()) { if (p_) head()->n = 0; grow(n); }
+        if (n > capacity()) {   // the old contents are not wanted: a new block first (a failure leaves this vector as it was), then the old one goes
+            PtrVec fresh;
+            fresh.grow(n);
+            fresh.head()->n = 0;
+            std::swap(p_, fresh.p_);
+        }
         if (n) std::memcpy(vals(), v, n * sizeof(T));
         if (p_) head()->n = uint32_t(n);
     }

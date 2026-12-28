@@ -61,10 +61,7 @@ copies. Memory is shared by all lists of the program (16 MiB console, 256 MiB el
 
 ## Maps `map[K]V` (language-level, no handle)
 
-`global m: map[u32]Loot;` finds values by an integer, `bool` or enum key. `m[k] = v;` adds or changes, `m[k]` reads (the key must
-be there), `has(m, k)`, `get(m, k, d)`, `remove(m, k)`, `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` and `for (k, v in m)` (keys in the order they were
-first added). The memory is shared with the growable lists of the program. This is separate from the `map_*` extension natives below
-the handle section, which stay as they are. See [Types](../10-language/10-types.md#maps-mapkv).
+`global m: map[u32]Loot;` finds values by integer, `bool`, enum, or `string` key (and values may be plain data or `string`). `m[k] = v;` adds or changes, `m[k]` reads (must exist), `has(m, k)`, `get(m, k, d)`, `remove(m, k)`, `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` and `for (k, v in m)` (insertion order). Memory is shared with growable lists. See [Types](../10-language/10-types.md#maps-mapkv).
 
 ## Why a Separate Handle Type
 
@@ -74,7 +71,7 @@ Neither of those can express "an array whose length is decided at runtime and ma
 
 ## Handle Lifetime
 
-`array_new` returns an `i64` handle. Treat it exactly like any other handle type (`string`, `vec3`, and so on): store it in a `let` or `auto` binding, pass it around by value, and let the host manage the backing memory. There is no explicit free function; the host reclaims the buffer when the handle is no longer reachable.
+`array_new` returns an `i64` handle. Store it in a `let` binding, pass it around by value, and let the host manage the backing memory. There is no explicit free function; the host reclaims the buffer when the handle is no longer reachable.
 
 ## Function Reference
 
@@ -84,7 +81,7 @@ Neither of those can express "an array whose length is decided at runtime and ma
 | `array_length` | `(h: i64) -> i64` | Returns the current element count of the array. |
 | `array_resize` | `(h: i64, new_count: i64) -> void` | Resizes the array to `new_count` elements. Newly added elements are zero-filled. |
 | `array_set_u8` | `(h: i64, i: i64, v: i64) -> void` | Writes a `u8` element at index `i`. |
-| `array_get_u8` | `(h: i64, i: i64) -> i64` | Reads a `u8` element at index `i`. |
+| `array_get_u8` | `(h: i64, i: i64) -> u8` | Reads a `u8` element at index `i`. |
 | `array_set_f32` | `(h: i64, i: i64, v: f32) -> void` | Writes an `f32` element at index `i`. |
 | `array_get_f32` | `(h: i64, i: i64) -> f32` | Reads an `f32` element at index `i`. |
 | `array_set_i64` | `(h: i64, i: i64, v: i64) -> void` | Writes an `i64` element at index `i`. |
@@ -92,7 +89,7 @@ Neither of those can express "an array whose length is decided at runtime and ma
 | `array_push_u8` | `(h: i64, v: i64) -> void` | Appends a `u8` element, growing the array by one. |
 | `array_push_f32` | `(h: i64, v: f32) -> void` | Appends an `f32` element, growing the array by one. |
 | `array_push_i64` | `(h: i64, v: i64) -> void` | Appends an `i64` element, growing the array by one. |
-| `array_pop_u8` | `(h: i64) -> i64` | Removes and returns the last `u8` element. |
+| `array_pop_u8` | `(h: i64) -> u8` | Removes and returns the last `u8` element. |
 | `array_pop_f32` | `(h: i64) -> f32` | Removes and returns the last `f32` element. |
 | `array_pop_i64` | `(h: i64) -> i64` | Removes and returns the last `i64` element. |
 | `array_clear` | `(h: i64) -> void` | Removes all elements (length → 0). |
@@ -100,7 +97,7 @@ Neither of those can express "an array whose length is decided at runtime and ma
 
 ## Choosing `elem_size`
 
-`array_new` takes `elem_size` in bytes, and it is up to you to pass a value consistent with the accessor family you intend to use afterward: `1` for `array_set_u8`/`array_get_u8`, `4` for `array_set_f32`/`array_get_f32` or `array_set_i64`/`array_get_i64` truncated forms, `8` for full-width `array_set_i64`/`array_get_i64`. Mixing accessor families on the same handle (say, writing with `array_set_i64` into an array created with `elem_size = 1`) is not checked by the language and will corrupt or misread adjacent elements. Pick one element type per handle and stay with its matching accessor pair.
+`array_new` takes `elem_size` in bytes: `1` for `u8`, `4` for `f32`, and `8` for `i64` (`array_set_i64`/`array_get_i64` check `elem_size == 8`). Pick one element type per handle and use its matching accessor pair.
 
 ## Indexing
 

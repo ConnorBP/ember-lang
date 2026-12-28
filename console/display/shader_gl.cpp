@@ -128,6 +128,25 @@ ProgramCache::Key ShaderGl::cache_key(const std::string& fs) const {
       .add(str(SHADING_LANGUAGE_VERSION)).done();
 }
 
+// What the saved file must say it was made by: the driver's name (the same words as the key, inside the checked part of the file).
+std::string ShaderGl::driver_tag() const {
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  if (!driver_id_.empty()) return driver_id_;
+  return str(VERSION) + "|" + str(RENDERER) + "|" + str(VENDOR) + "|" + str(SHADING_LANGUAGE_VERSION);
+}
+
+// A format number the driver itself lists for its program binaries (a saved file with another number is not handed to it).
+bool ShaderGl::binary_format_ok(uint32_t format) const {
+  GLint n = 0;
+  g_.GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &n);
+  if (n <= 0 || n > 64) { g_.GetError(); return false; }
+  std::vector<GLint> f((size_t)n, 0);
+  g_.GetIntegerv(PROGRAM_BINARY_FORMATS, f.data());
+  g_.GetError();
+  for (GLint v : f) if ((uint32_t)v == format) return true;
+  return false;
+}
+
 void ShaderGl::set_program_cache(const std::string& dir) {
   cache_.set_dir(g_.can_save_programs() ? dir : std::string());
   if (cache_.enabled()) {
@@ -139,6 +158,7 @@ void ShaderGl::set_program_cache(const std::string& dir) {
 }
 
 bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool cacheable) {
+  ++links_;
   using Clock = std::chrono::steady_clock;
   const auto t0 = Clock::now();
   auto ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
@@ -148,7 +168,7 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool 
     key = cache_key(fs);
     uint32_t format = 0;
     std::vector<uint8_t> bin;
-    if (cache_.load(key, format, bin)) {
+    if (cache_.load(key, driver_tag(), format, bin) && binary_format_ok(format)) {
       const unsigned p = g_.CreateProgram();
       g_.GetError();
       g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
@@ -194,7 +214,7 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool 
       GLsizei got = 0;
       GLenum format = 0;
       g_.GetProgramBinary(p, len, &got, &format, bin.data());
-      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, driver_tag(), (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
     }
     g_.GetError();
   }
@@ -804,6 +824,7 @@ void ShaderGl::pace_start(const std::string& dir, const std::string& key, const 
   pace_on_ = true;
   fence_n_ = 0;
   pace_skipped_ = 0;
+  pace_left_ = pace_away_ms_ = 0;
 }
 
 void ShaderGl::pace_stop() {
@@ -814,23 +835,48 @@ void ShaderGl::pace_stop() {
   pace_on_ = false;
 }
 
+// A picture in which a program was built says nothing about how long pictures take: the driver builds it in front of the draw (4 to 7 s for a large shader on a small chip, once),
+// and may finish the work in the first draw. Counted, that one picture sent the cart to "every other picture" for the seconds after every first start (and for as long as its
+// pictures stayed over half the limit), and a second program built later on, for a pass that came into view, could turn the cart's shaders off. So neither that picture nor one
+// before it whose fence is still out is judged; the next picture is, so a shader that is really too slow is found one picture later.
+bool ShaderGl::pace_void() {
+  if (judge_all_ || links_ == pace_links_) return false;
+  if (fence_) { g_.DeleteSync(fence_); fence_ = nullptr; }
+  return true;
+}
+
 void ShaderGl::pace_frame_end() {
-  if (!pace_on_ || fence_ || !g_.can_fence() || pace_.off()) return;
+  if (!pace_on_) return;
+  if (pace_void()) { pace_links_ = links_; return; }
+  if (fence_ || !g_.can_fence() || pace_.off()) return;
   // a good shader is asked once in 16 pictures (0.14 ms a fence); an unproven or slowed one every time
   if (pace_.state() == ShaderPace::kGood && pace_.level() == 0 && (++fence_n_ & 15) != 0) return;
   fence_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  pace_left_ = pace_away_ms_ = 0;
   fence_t_ = render_t0_;   // from the start of render(): a driver that blocks in the draw (Mesa's rasteriser) counts, too
 }
 
-void ShaderGl::pace_poll() {
-  if (!pace_on_ || !fence_) return;
-  const unsigned r = g_.ClientWaitSync(fence_, 0, 0);
-  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) return;
+// The host's own time is not the chip's. A fence is only seen to be done when somebody looks, and between two looks the host may tick for a second (a land being made), load a cart,
+// stand in a menu or be stopped: the picture was done long before. So the host says when it turns away (pace_leave) and every look ends that. A look that finds the chip still at work
+// proves that the time until then was the chip's, too; what the host was away after the last such look is taken off.
+void ShaderGl::pace_leave() {
+  pace_look(true);   // (sent off: a picture that waits in the driver while the host is away would look like one the chip works on)
+  if (fence_ && !judge_all_) pace_left_ = pace_now_ms();
+}
+
+void ShaderGl::pace_poll() { pace_look(false); }
+
+void ShaderGl::pace_look(bool send) {
+  if (pace_left_ > 0) { pace_away_ms_ += pace_now_ms() - pace_left_; pace_left_ = 0; }
+  if (!pace_on_ || !fence_ || pace_void()) return;
+  const unsigned r = g_.ClientWaitSync(fence_, send ? 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */ : 0u, 0);
+  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) { pace_away_ms_ = 0; return; }
   const double now = pace_now_ms();
   g_.DeleteSync(fence_);
   fence_ = nullptr;
   const ShaderPace::State before = pace_.state();
-  pace_.picture(now - fence_t_, now);
+  pace_.picture(now - fence_t_ - pace_away_ms_, now);
+  pace_away_ms_ = 0;
   if (pace_.take_made_good()) guard_.record_good(pace_key_);
   else if (before != pace_.state() && !pace_.needs_marker() && !pace_.off()) guard_.disarm();
   // a cart with a good record whose picture now takes over a second: the marker is written again, so a machine it stops is known at the next start

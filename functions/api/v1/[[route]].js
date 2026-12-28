@@ -59,7 +59,7 @@ const EMBER_NATIVES = new Set([
   'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon', 'body_set', 'body_size', 'body_vel', 'body_step',
   'body_get', 'vox_light', 'vox_base', 'vox_tidy', 'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'vox_relight',
   'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving', 'music_filter', 'gpu', 'away', 'vox_view', 'at',
-  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'sget', 'vox_world_count', 'vox_world_nth', 'vox_model', 'vox_body', 'vox_flow', 'vox_level', 'vox_dip', 'flow_next', 'flow_was', 'abs', 'min', 'max',
+  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'sget', 'vox_world_count', 'vox_world_nth', 'spr_fit', 'vox_model', 'vox_body', 'vox_flow', 'vox_level', 'vox_dip', 'flow_next', 'flow_was', 'abs', 'min', 'max',
   'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil', 'len', 'print', 'println', 'print_i64', 'string_length',
   'string_substr', 'srand', 'ticks',
 ]);
@@ -319,7 +319,7 @@ function runDeterministicPreGate(meta, sanitized) {
   if (sanitized.natives.includes('lb_submit') && sanitized.stats.stripped_bytes <= MAX_AI_SOURCE_BYTES && findUnconditionalTickSubmit(sanitized.channelACode)) {
     hardFlags.push('lb_spam'); notes.push('Unconditional lb_submit() inside @on_tick.');
   }
-  if (/\bcls\s*\([^)]*(%|&)\s*[0-9]+[^)]*\)/.test(sanitized.channelACode)) {
+  if (sanitized.channelACode.length <= MAX_AI_SOURCE_BYTES && /\bcls\s*\([^)]{0,200}(%|&)\s*[0-9]+[^)]{0,200}\)/.test(sanitized.channelACode)) {
     advisoryFlags.push('strobe_risk'); notes.push('Possible frame-alternating cls() pattern.');
   }
   return { passed: hardFlags.length === 0, hard_flags: hardFlags, advisory_flags: advisoryFlags, notes };
@@ -756,8 +756,9 @@ function isValidHex(str, byteLen) {
   return typeof str === 'string' && str.length === byteLen * 2 && /^[0-9a-f]+$/.test(str);
 }
 
+// A slug is a key of plain objects (counters, overrides, tombstones): a name that is already on every object ("constructor") must not be one.
 function isValidSlug(slug) {
-  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug);
+  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug) && !(slug in Object.prototype) && slug !== 'prototype';
 }
 
 function isValidSemver(ver) {
@@ -1745,7 +1746,7 @@ async function handleAuthCallback(request, env, url) {
   try {
     profile = await exchangeOAuthProfile(env, tx, code, callbackUri);
   } catch (e) {
-    return jsonResp(502, { ok: false, error: e && e.message ? e.message : 'OAuth exchange failed' }, request, env);
+    return jsonResp(502, { ok: false, error: 'OAuth exchange failed' }, request, env);   // (what the provider or the network said stays out of the answer)
   }
   if (!profile || !profile.sub) {
     return jsonResp(502, { ok: false, error: 'identity provider returned incomplete profile' }, request, env);
@@ -2641,6 +2642,11 @@ export async function onRequest(context) {
     }
     if (!body || !isValidSlug(body.slug)) {
       return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
+    }
+    // only a cart that exists is counted: the record of counters must not grow with names a client makes up
+    {
+      const catalog = await loadMergedCatalog(env, rawUrl, false);
+      if (!catalog.carts.some((c) => c.slug === body.slug)) return jsonResp(200, { ok: true, persisted: false }, request, env);
     }
     stats.total_installs = (stats.total_installs || 0) + 1;
     stats.cart_installs[body.slug] = (stats.cart_installs[body.slug] || 0) + 1;

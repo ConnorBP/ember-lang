@@ -4,12 +4,17 @@
 #pragma once
 #include "ast.hpp"
 #include "ast_cast.hpp"
+#include "safety.hpp"
 
 #include <functional>
 
 namespace ember::shaderkit {
 
 using ExprFn = std::function<void(Expr&)>;   // (kept for callers that name it; the walkers below are templates, a lambda is called directly)
+
+// Before the host's stack (1 MB at the least) is used up, a plain refusal: asked at every step of the walks over a shader, a million times while a big game loads, so the question stands in line
+// (as a call it was 8 of the 1,520 ms that Cairnlight takes to its first picture on the handheld)
+inline void shader_stack() { if (safety::stack_exhausted()) safety::throw_depth("shader pass"); }
 
 template <class F> inline void visit_expr(Expr& e, const F& f);
 
@@ -63,6 +68,7 @@ template <class F> inline void visit_block(Block& b, const F& f) {
 }
 
 template <class F> inline void visit_expr(Expr& e, const F& f) {
+    shader_stack();   // a long sum or deep brackets
     f(e);
     if (auto* x = ast_as<BinExpr*>(&e)) { if (x->lhs) visit_expr(*x->lhs, f); if (x->rhs) visit_expr(*x->rhs, f); return; }
     if (auto* x = ast_as<UnaryExpr*>(&e)) { if (x->operand) visit_expr(*x->operand, f); return; }

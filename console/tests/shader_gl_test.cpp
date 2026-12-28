@@ -884,14 +884,17 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     // the sliding pictures (the blocks 5 to 8 and 10 of skin_view.ember) move with the frame: at ticks 46, 58 and 70 the chip draws the processor's colours, and the pictures
     // of the three ticks differ from each other (control: a look that did not slide would give three equal pictures)
     {
-      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
-      std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
-      const int ticks[3] = {46, 58, 70};
-      for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
-      for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
-      std::printf("SLIDE chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", off, moved);
-      ok(off * 1000 <= 3 * 23040 * 3, "slide: the chip's sliding pictures equal the processor's at ticks 46, 58 and 70 (" + std::to_string(off) + " px differ)");
-      ok(moved > 200, "slide control: the pictures move with the clock (" + std::to_string(moved) + " px change between the ticks)");
+      // (calm 1.2 shows the picture and its half size, 4 and 9 what a block far away shows: size 2 and size 2 over two blocks; ticks 160 and 190 are past the eighth step, where a slide over one block would jump)
+      for (const char* calm : {"1.2", "4.0", "9.0"}) {
+        const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+        std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
+        const int ticks[3] = {46, std::string(calm) == "1.2" ? 58 : 160, std::string(calm) == "1.2" ? 70 : 190};
+        for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
+        for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
+        std::printf("SLIDE calm %s, chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", calm, off, moved);
+        ok(off * 1000 <= 3 * 23040 * 3, std::string("slide: the chip's sliding pictures equal the processor's at three ticks, calm ") + calm + " (" + std::to_string(off) + " px differ)");
+        ok(moved > 200, std::string("slide control: the pictures move with the clock, calm ") + calm + " (" + std::to_string(moved) + " px change between the ticks)");
+      }
     }
     // control: the processor at another calm than the chip is seen by the comparison
     {
@@ -902,6 +905,25 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       int diff = 0;
       for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
+    }
+    // a calm of zero or less: the chip's sizes come from a shift of a signed word (0 for a negative number), the processor's must be the same; so must a calm too large for a whole number of 32 bits. Control: calm 1.2 is another picture.
+    {
+      std::vector<uint8_t> usual;
+      for (const char* calm : {"1.2", "0.0", "0.0 - 1.3", "0.0 - 4000000.0", "4000000.0"}) {   // (the last two: thousandths beyond 32 bits)
+        long hits = 0, diff = 0, other = 0;
+        for (int mode = 1; mode <= 2; ++mode) {
+          const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+          ec_vox_gpu_reset();
+          std::vector<uint8_t> Gp = picture(sg, 1, m, 46, err), Cp = picture(sg, 0, m, 46, err);
+          if (Gp.size() != 23040 || Cp.size() != 23040) { ok(false, std::string("skin: drawn both ways, calm ") + calm + " (" + err + ")"); continue; }
+          if (mode == 1 && usual.empty()) usual = Cp;
+          for (size_t i = 0; i < 23040; ++i) { hits += Gp[i] != 0 || Cp[i] != 0; diff += Gp[i] != Cp[i]; if (mode == 1) other += Cp[i] != usual[i]; }
+        }
+        std::printf("SKIN calm %s: %ld of %ld differ from the processor, %ld from calm 1.2\n", calm, diff, hits, other);
+        if (std::string(calm) == "1.2") continue;
+        ok(hits > 8000 && diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's at a calm of ") + calm + " (" + std::to_string(diff) + " of " + std::to_string(hits) + ")");
+        ok(other > 800, std::string("skin control: calm ") + calm + " is another picture than calm 1.2 (" + std::to_string(other) + " differ)");
+      }
     }
     // the processor's two ways to run the shader (the native JIT, and the interpreter the web module uses) draw the same picture (a native of more than four ints would trap in the interpreter)
     {
@@ -1194,7 +1216,7 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     ProgramCache pc;
     pc.set_dir(dir);
     pc.set_cap(orig.size() + 100);
-    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, "test driver", 1, orig.data(), orig.size() / 2);
     uint64_t total = 0;
     for (const std::string& f : files()) total += fs::file_size(f);
     ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");
@@ -1242,7 +1264,12 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
 // line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
-void hostile_tests(gl::Gles2& table, const std::string& repo) {
+void (EMBER_GLAPI* g_real_link)(gl::GLuint) = nullptr;
+double g_link_ms = 0;                                             // how long a driver takes for a program at least (Mesa's is quick, a handheld's takes seconds)
+void EMBER_GLAPI slow_link(gl::GLuint p) { g_real_link(p); if (g_link_ms > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(g_link_ms)); }
+void hostile_tests(gl::Gles2& table0, const std::string& repo) {
+  gl::Gles2 table = table0;
+  g_real_link = table0.LinkProgram; table.LinkProgram = slow_link;
   namespace fs = std::filesystem;
   const std::string hd = repo + "/console/tests/shaders_hostile/";
   // 1. refused at load, in plain words with the line, fast
@@ -1264,11 +1291,14 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
   if (!mkdtemp(tmpl)) { ok(false, "hostile: a scratch folder"); return; }
   const std::string dir = tmpl;
   struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
+  bool judge_all = false;                                         // the control: builds, pauses and slow ticks counted as the chip's, as it was
+  double away_ms = 0; int away_from = 0, away_every = 1;          // the host does something else for away_ms after a picture (a slow tick, a land being made, a menu, a pause)
   auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
     Res r;
     ShaderGl g;
     std::string err;
     if (!g.init(table, err)) return r;
+    g.test_judge_all(judge_all);
     std::string src;
     if (!read_file(cart, src)) return r;
     char* buf = ec_src_buffer(int(src.size()));
@@ -1289,6 +1319,7 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
       if (pace) g.pace_frame_end();
       r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
       if (good) ++r.drawn; else ++r.off;
+      if (away_ms > 0 && f >= away_from && (f - away_from) % away_every == 0) { if (pace) g.pace_leave(); std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(away_ms)); if (pace) g.pace_poll(); continue; }
       // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
       for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
     }
@@ -1305,6 +1336,21 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
   ok(h.loaded && h.skipped == 0 && h.level == 0 && h.off == 0, "pace: an honest shader keeps every picture and every pixel");
   ok(h.st == ShaderPace::kGood && !fs::exists(dir + "/shader.booting"), "pace: 60 good pictures, the marker is away");
   { ShaderGuard g; g.init(dir); ok(g.known_good("x") == false, "pace: the record is per key"); }
+  // 2b. time that is not the chip's. The pictures are quick in each case, so none may be left out and the shaders stay on; the control counts it all, as it was.
+  {
+    // a driver that takes long to build a program: the walk's programs in the first picture, and one more when stairs come into view at tick 25
+    const std::string late = repo + "/console/tests/shaders_vox/late_shape.ember";
+    ShaderPace::Limits lim; lim.slow_ms = 200.0; lim.bad_ms = 400.0;
+    auto both = [&](const char* what, const std::string& cart, int frames) {
+      judge_all = false; const Res a = run(cart, true, what, frames, lim);
+      judge_all = true; const Res b = run(cart, true, std::string(what) + " control", frames, lim); judge_all = false;
+      std::printf("SHADER_GL pace %s: skipped %d level %d off %d, slowest judged picture %.0f ms; control (all of it counted): skipped %d level %d off %d\n", what, a.skipped, a.level, a.off, a.max_ms, b.skipped, b.level, b.off);
+      ok(a.loaded && a.pictures > 10 && a.skipped == 0 && a.level == 0 && a.off == 0, std::string("pace: ") + what + ": no picture is left out and the shaders stay on");
+      ok(b.skipped > 0 && b.off > 0, std::string("pace control: ") + what + ": counted as the chip's, pictures are left out and the shaders go off");
+    };
+    g_link_ms = 500.0; both("a driver that builds slowly", late, 60); g_link_ms = 0;
+    away_ms = 500.0; away_from = 5; away_every = 16; both("a pause or a slow tick between two pictures", honest, 60); away_ms = 0;
+  }
   // 3. a heavy cart (eight passes): the pace steps down, no call takes long, the CPU is never waiting for the chip
   const std::string heavy = hd + "many_passes.ember";
   const Res base = run(heavy, false, "", 12);
@@ -2914,7 +2960,7 @@ int main(int argc, char** argv) {
     for (std::string q = seq; !q.empty();) {
       const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
       if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
-      else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
+      else if (w == "pace") hostile_tests(table, repo); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
     }
     sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
   }

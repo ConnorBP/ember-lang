@@ -1,18 +1,9 @@
 # Strings
 
-> **STALENESS NOTICE (2026-07-11):** the native table below lists
-> `str_compare` and `str_length`. Those are **host-specific** natives (registered by a particular embedding host; raw-
-> pointer string ops), **not** the standard `string` extension — they are not
-> registered by `ext_string::register_natives`. The standard `string`
-> extension ships `string_new`/`string_from_slice`/`string_from_i64`/
-> `string_from_u64`/`string_from_f32`/`string_from_f64`/`string_from_bool`/`string_length`/
-> `string_char_at`/`string_identity`/`string_find`/`string_substr` — the table
-> below **omits `string_find` and `string_substr`** (both shipped). Use `==`
-> for content comparison (the `str_compare` stub note is obsolete — the
-> standard extension never had a `str_compare`). The `print_string` calls in
-> the examples are also host-specific natives; the standard `io` extension uses
-> `print(s: string)` / `println(s: string)` instead. See
-> `extensions/string/ext_string.cpp` for the authoritative native list.
+> **NOTE:** `extensions/string/ext_string.cpp` registers 28 natives (all using
+> the typed `string` handle). `str_compare`, `str_length`, and `print_string`
+> are **host-specific** (use `==`, `string_length`, and `print`/`println` on
+> `ember_cli`).
 
 String values in Ember are handles: opaque `i64` references to host-owned string memory. A script never sees the bytes directly. All string work goes through the native functions on this page, or through the `+` and `==` operator overloads registered for the string type. For the underlying type rules (handle types, string literals, byte slices), see [10-language/10-types.md](../10-language/10-types.md).
 
@@ -40,20 +31,28 @@ In `greet`, `"Hello, "` and `"!"` are bare literals next to a `+` on a string, s
 
 | Function | Signature | Description |
 |---|---|---|
-| `string_new` | `() -> i64` | Creates a new, empty string handle. |
-| `string_from_slice` | `(s: u8[]) -> i64` | Creates a string handle from a byte slice. Rarely called directly; bare literals convert implicitly instead. |
-| `string_length` | `(s: i64) -> i64` | Byte length of a string handle. Callable as `s.string_length()`. |
-| `string_char_at` | `(s: i64, i: i64) -> i64` | Byte at index `i`, returned as an `i64`. Returns `0` if `i` is out of bounds. |
-| `string_from_i64` | `(v: i64) -> i64` | Formats an `i64` value as a string handle (signed decimal). |
-| `string_from_u64` | `(v: u64) -> i64` | Formats a `u64` value as unsigned decimal (`18446744073709551615`, not `-1`). f-strings use it for unsigned operands. |
-| `string_from_f32` | `(v: f32) -> i64` | Formats an `f32` value as a string handle. |
-| `string_from_f64` | `(v: f64) -> i64` | Formats an `f64` value as a string handle. |
-| `string_from_bool` | `(v: bool) -> i64` | Formats a `bool` as `"true"` or `"false"`. |
-| `string_identity` | `(s: i64) -> i64` | Returns its input string handle unchanged. |
-| `string_find` | `(s: i64, sub: i64) -> i64` | Byte offset of the first occurrence of `sub` in `s`, or -1 if not found. |
-| `string_substr` | `(s: i64, start: i64, len: i64) -> i64` | A new string handle with the substring `[start, start+len)`. |
-| `str_compare` | *(host-specific native, not the standard extension)* | Not registered by `ext_string`. Use `==` for content comparison. |
-| `str_length` | *(host-specific native, not the standard extension)* | Not registered by `ext_string`. Use `string_length` for string handles. |
+| `string_new` | `() -> string` | New empty string handle. |
+| `string_from_slice` | `(s: u8[]) -> string` | String handle from byte slice. |
+| `string_length` | `(s: string) -> i64` | Byte length (`s.string_length()`). |
+| `string_char_at` | `(s: string, i: i64) -> i64` | Byte at `i`, or `0` if out of bounds. |
+| `string_from_i64` | `(v: i64) -> string` | Signed decimal string. |
+| `string_from_u64` | `(v: u64) -> string` | Unsigned decimal string. |
+| `string_from_f32` | `(v: f32) -> string` | Format `f32`. |
+| `string_from_f64` | `(v: f64) -> string` | Format `f64`. |
+| `string_from_bool` | `(v: bool) -> string` | `"true"` or `"false"`. |
+| `string_from_enum` | `(v: i64, names: u8[]) -> string` | Enum variant name (used by `f"{e:?}"`). |
+| `string_identity` | `(s: string) -> string` | Returns input unchanged. |
+| `string_find` | `(s: string, sub: string) -> i64` | First offset of `sub`, or `-1`. |
+| `string_substr` | `(s: string, start: i64, len: i64) -> string` | Substring `[start, start+len)`. |
+| `string_replace` | `(s: string, from: string, to: string) -> string` | Replace occurrences of `from`. |
+| `string_trim` | `(s: string) -> string` | Trim surrounding whitespace. |
+| `string_starts_with`/`ends_with` | `(s: string, p: string) -> bool` | Prefix / suffix test. |
+| `string_to_upper`/`to_lower` | `(s: string) -> string` | ASCII case conversion. |
+| `string_repeat` | `(s: string, n: i64) -> string` | Repeat `s` `n` times. |
+| `string_pad_left`/`pad_right` | `(s: string, w: i64, ch: i64) -> string` | Pad to width `w` with byte `ch`. |
+| `string_format_i64` | `(v: i64, base: i64, w: i64, zero: bool) -> string` | Formatted integer (base/width/pad). |
+| `string_format_f64` | `(v: f64, prec: i64) -> string` | Fixed-precision float. |
+| `str_compare`/`str_length` | *(host-specific)* | Not in `ext_string`; use `==` / `string_length`. |
 
 ### string_new
 
@@ -115,7 +114,7 @@ Returns its argument unchanged. It exists mainly as a no-op handle pass-through,
 
 ## Operator overloads
 
-The string handle type has two registered operator overloads.
+The `string` handle registers `+` and `==` (sema desugars `!=` from `==`):
 
 | Operator | Signature | Behavior |
 |---|---|---|

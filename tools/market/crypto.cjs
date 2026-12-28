@@ -30,8 +30,9 @@ function isValidHex(str, byteLen) {
   return /^[0-9a-f]+$/.test(str);
 }
 
+// A slug is a key of plain objects (counters, overrides, tombstones): a name that is already on every object ("constructor") must not be one.
 function isValidSlug(slug) {
-  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug);
+  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug) && !(slug in Object.prototype) && slug !== 'prototype';
 }
 
 function isValidSemver(ver) {

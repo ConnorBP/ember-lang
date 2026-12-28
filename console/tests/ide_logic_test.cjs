@@ -1356,7 +1356,7 @@ section('editor tables');
     const SG = Editor.SHADER_FNS || [];
     SG.forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'shader row shape: ' + r[0]));
     const known = new Set(Editor.NATIVES.concat(Editor.MATH, SG).map((r) => r[0]));
-    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word', as: 'a keyword', i64: 'a type', f32: 'a type', x: 'a field of Hit and vec3', y: 'a field of vec3', z: 'a field of Hit and vec3', u: 'a field of Hit', v: 'a field of Hit' };
+    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word', ec_far_rects: 'a host C function, not a cart word', lamp_moving: 'a function of the game Cairnlight, not a console word', as: 'a keyword', i64: 'a type', f32: 'a type', x: 'a field of Hit and vec3', y: 'a field of vec3', z: 'a field of Hit and vec3', u: 'a field of Hit', v: 'a field of Hit' };
     const wordsOf = (text) => [...text.matchAll(/`([a-z_][a-z_0-9]*)\(/g)].map((m) => m[1]).concat([...text.matchAll(/`((?:[a-z][a-z_0-9]* )+[a-z][a-z_0-9]*)`/g)].map((m) => m[1].split(' ')).flat());   // `word(` and the bare lists of section 2 (`sin cos ...`)
     const missingOf = (text) => [...new Set(wordsOf(text))].filter((n) => !known.has(n) && !(n in guideNotWords));
     const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '20-gpu-shaders.md'), 'utf8');

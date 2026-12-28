@@ -8,16 +8,18 @@ and tree-walking lowering, plus explicitly deferred IR/regalloc design.
 ```
 Literals:   INT_LIT (e.g. 42 — no integer width suffix; the lexer REJECTS
             `42u`/`42i64`-style suffixes with "integer literal width suffixes
-            are unsupported; use an explicit `as` cast"), FLOAT_LIT (e.g. 1.0,
-            1.0f — the `f` suffix forces f32), STRING_LIT ("..."),
+            are unsupported; use an explicit `as` cast"), CHAR_LIT ('A' — u8
+            by default, escapes `\n \t \r \\ \' \" \0 \xNN`), FLOAT_LIT (e.g.
+            1.0, 1.0f — the `f` suffix forces f32), STRING_LIT ("..."),
             RAW_STRING_LIT (r"""...""" — triple-quoted raw string, no escape
-            processing, may span lines), BOOL_LIT (true/false)
+            processing, may span lines), FSTRING_LIT (f"..."), BOOL_LIT (true/false)
 Identifiers: IDENT
 Keywords:   fn struct global enum if else while do for switch case
-            default break continue return as auto defer const
+            default break continue return as defer const namespace
             link true false bool i8 i16 i32 i64 u8 u16 u32 u64
-            f32 f64 void sizeof offsetof in match
-            constexpr static_assert priv
+            f32 f64 void sizeof offsetof in match try catch throw yield
+            new delete null constexpr static_assert priv
+            *(Note: `auto` declarations were removed — use `let x = expr;`.)*
             (v1.0: `enum` + `link`/`switch`/`case`/`default`/`do`/`defer`/
             `const`/`sizeof`/`offsetof`/`in`/`match` were all added as the frontend
             grew past the v0.1 spec this list was written against; see the
@@ -40,18 +42,15 @@ Punctuation: ( ) { } [ ] , ; : -> . .. :: =>
             (`::` is the v0.5 cross-module selector `mod::fn` AND the v1.0
             enum-variant access `E::A`; the one-token lookahead split is in
             Section 2. `=>` is the Tier 1 match-arm separator.)
-Operators:  + - * / % = == != < <= > >= && || ! & | ^ ~ << >> += -=
-            *= /= %=  (v1.0: prefix `&` in `parse_unary` is
-            function-handle-take `&fn_name`, distinct from the bitwise-AND
-            `&` binary operator in `parse_band`; see Section 2.)
+Operators:  + - * / % = == != < <= > >= && || ! & | ^ ~ << >> ++ -- ?
+            += -= *= /= %= &= |= ^= <<= >>=  (v1.0: prefix `&` in `parse_unary`
+            is function-handle-take `&fn_name`, distinct from bitwise-AND `&`.)
 Annotation: @ (starts an annotation, followed by IDENT and optional
             parenthesized literal-list, TYPE_SYSTEM.md Section 10)
 ```
-- No `class`, `goto`, `do`-while-top-level, `typedef`/`using`, `template`,
-  `namespace`, `#include`/preprocessor - none exist in v1 grammar (matches
-  ../planning/DESIGN.md non-goals). (`switch`/`case`/`default`/`do` shipped v0.2–v0.5;
-  `enum` shipped v1.0 — the original v0.1 spec's "no enum/switch" note is
-  superseded, see ../planning/DESIGN.md non-goals.)
+- No `class`, `goto`, `typedef`/`using`, `template`, or `#include`/preprocessor
+  (`namespace`, `switch`/`case`/`default`/`do`, `enum`, `try`/`catch`/`throw`,
+  `yield`, `new`/`delete`/`null` are all shipped in the grammar).
 - Comments: `//` line and `/* */` block, stripped by the lexer,
   never reach the parser (no doc-comment/attribute-comment special
   handling in v1).

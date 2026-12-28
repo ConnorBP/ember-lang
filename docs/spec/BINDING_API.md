@@ -12,9 +12,13 @@ Calling-convention mapping and boundary error responsibilities are normative.
 > the current implementation. v1.0 ships the **working binding API**:
 > `src/binding_builder.hpp`'s `BindingBuilder` + the existing
 > `NativeSig`/`OpOverload` map that `sema()` already consumes, used by
-> the ten standard extensions in `extensions/` (vec/quat/mat/string/array/
-> math/sync/lifecycle/map/io — `sync` + `lifecycle` were added in the v1.0 batch +
-> its follow-on; `map` + `io` added 2026-07-11). The spec text below is
+> the **15 addon extensions + 2 pass extensions** in `extensions/` (`vec`, `quat`,
+> `mat`, `string`, `array`, `math`, `map`, `sync`, `thread`, `coroutine`,
+> `lifecycle`, `io`, `call_raw`, `audio`, `gc`, plus pass libs `opt` and `obf`).
+> Note: `ext_io::register_natives(m, console_free)` leaves `print`/`println`/
+> `print_i64`/`print_f64` ungated when `console_free = true` (used by `ember_cli`).
+> Call-ABI mapping also ships for Linux x86-64 SysV (`src/sysv_x64_classify.cpp`)
+> and AAPCS64 (`src/aapcs64_classify.cpp`). Typed enums `enum E : T` are shipped.
 > the target design those extensions move toward; it is preserved
 > unchanged. The call-ABI mapping in Section 4 **IS implemented and
 > proven** in the v0.3 `binding_abi_test` suite (script→native

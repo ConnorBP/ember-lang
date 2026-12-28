@@ -383,7 +383,11 @@ fn fi_claim(i: i64) {                          // the crate at a tower's foot, o
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
     fi_gift_fill(ft_k[i], ft_g[i] != 0, ft_mx[i] == 0 && ft_mz[i] == 0);
     for (let mut s: i64 = 0; s < 4; s += 1) {
-        if (fi_gn[s] > 0) { let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]); if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); } }
+        if (fi_gn[s] > 0) {          // (what the satchel does not take is a heap; with all eight heaps of the game lying somewhere already, it goes into a bundle: no gift is lost)
+            let left: i64 = inv_add_n(fi_gi[s], fi_gn[s]);
+            if (left > 0 && item_free() >= 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+            else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }
+        }
     }
     fi_es[e] = fi_es[e] | 16;
     thing_put(40, fi_crate_x(i), fi_crate_y(i), fi_crate_z(i), 0, 0, 0, 0);

@@ -20,7 +20,7 @@ make_bin() { # make_bin <file>
   cat > "$1" <<'STUB'
 #!/bin/bash
 case "$1" in --help) [ "${STUB_NOEXEC:-0}" = 1 ] && case "$0" in "${STUB_EXEC_AT:-/dev/shm}"/emberpocket-bin.*) ;; *) exit 126 ;; esac; echo "stub help"; [ "${STUB_GATE:-0}" = 1 ] && echo "  --display-gate FIFO"; exit 0 ;; esac
-{ echo "args: $*"; echo "maplen: ${#SDL_GAMECONTROLLERCONFIG}"; echo "pid: $$"; } >> "${STUB_OUT:-/dev/null}"
+{ echo "args: $*"; echo "maplen: ${#SDL_GAMECONTROLLERCONFIG}"; echo "pid: $$"; echo "env: dz=${EMBER_POCKET_STICK_DEADZONE-unset} rate=${EMBER_POCKET_AUDIO_RATE-unset} log=${EMBER_POCKET_PAD_LOG-unset}"; } >> "${STUB_OUT:-/dev/null}"
 [ -n "${STUB_OUT:-}" ] && printf '%s\n' "$SDL_GAMECONTROLLERCONFIG" > "$STUB_OUT.map"
 # --display-gate FIFO: like the program, wait for a byte (at most STUB_GATE_WAIT seconds), unless STUB_GATE_DEAF=1 (never reads the pipe)
 echo "game-start" >> "${STUB_ORDER:-/dev/null}"
@@ -235,6 +235,20 @@ new_env oneconf ark; make_fwdb "$T/fwdb.txt" 1000
 printf 'EMBER_POCKET_DISPLAY=glow\n' > "$GD/ember.conf"
 run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
 check "the look is named: --display glow and no --border" 'grep "^args:" $T/out.log | grep -q -- "--display glow" && ! grep "^args:" $T/out.log | grep -q -e "--border"'
+
+echo "== 9c. ember.conf is read, never run: commands and expansions in it do nothing, unknown names change nothing, known names count =="
+new_env hostile ark; make_fwdb "$T/fwdb.txt" 1000
+printf '%s\n' "touch '$T/pwned1'" "\$(touch '$T/pwned2')" "EMBER_POCKET_DISPLAY=\$(touch '$T/pwned3')" 'EMBER_POCKET_STATUS=off;touch "'"$T"'/pwned4"' "PATH=/nonexistent" "FOO=bar" 'EMBER_POCKET_BORDER=full # a comment' > "$GD/ember.conf"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "no command in ember.conf ran" '! ls $T/pwned* >/dev/null 2>&1'
+check "a known name with a plain value still counts" 'grep "^args:" $T/out.log | grep -q -- "--border full"'
+check "a value is text, not shell (the look is refused as the letters it is)" 'LOGF | grep -q -F -- "ignoring EMBER_POCKET_DISPLAY='"'"'\$(touch"'
+
+new_env conf2 ark; make_fwdb "$T/fwdb.txt" 1000
+printf '%s\n' 'EMBER_POCKET_BORDER="full"   # my border' 'export EMBER_POCKET_STICK_DEADZONE=8000' 'EMBER_POCKET_AUDIO_RATE=$(id)' "EMBER_POCKET_PAD_LOG = '1'" > "$GD/ember.conf"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a value in quotes followed by a comment counts without its quotes" 'grep "^args:" $T/out.log | grep -q -- "--border full"'
+check "the stick deadzone and the pad log reach the program; a value that is not a short word or number does not" 'grep -q "^env: dz=8000 rate=unset log=1$" $T/out.log'
 
 echo "== 10. the probe runs on the EmuELEC layout and gives a verdict =="
 new_env probe emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 1000

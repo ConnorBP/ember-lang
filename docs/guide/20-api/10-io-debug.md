@@ -1,22 +1,16 @@
 # I/O and Debug
 
-> **STALENESS NOTICE (2026-07-11):** this page documents `print_i64`,
-> `print_f32`, and `print_str`. **Only `print_i64` is in the standard `io`
-> extension.** The actual `io` extension (`extensions/io/ext_io.cpp`) ships:
-> `print(s: string)`, `println(s: string)`, `print_i64(n: i64)`,
-> `print_f64(n: f64)`, `read_line() -> string`, `file_read_bytes(path) ->
-> array<u8>`, `file_write_bytes(path, buf) -> i64`, `file_exists(path) -> i64`,
-> `path_exists(p) -> i64`, `path_basename(p) -> string`, `path_dirname(p) ->
-> string` — **all `PERM_FFI`-gated** (the CLI grants the bit via `--ffi` /
-> `--allow-io`). `print_f32` and `print_str` are **host-specific** natives (registered by a particular embedding host; per
-> `extensions/AUDIT.md`), not the standard extension. The examples below use
-> that host's naming and are not accurate against the standalone `ember` CLI;
-> see `extensions/README.md` + `docs/ROADMAP.md` (Family B) for the real
-> surface. A full rewrite of this page is tracked as a follow-up.
+> **NOTE:** `extensions/io/ext_io.cpp` ships console (`print`, `println`,
+> `print_i64`, `print_f64`, `read_line`), file/path (`file_read_bytes`,
+> `file_write_bytes`, `file_exists`, `path_exists`, `path_basename`,
+> `path_dirname`), directory (`dir_open`, `dir_next`, `dir_close`, `dir_create`,
+> `dir_exists`), and process (`exec`, `exec_read_bytes`, `spawn`,
+> `spawn_detach`, `proc_status`, `proc_wait`) natives. In `ember_cli`, `io` is
+> registered with `console_free=true`, so `print*` need no `--ffi`; everything
+> else requires `PERM_FFI` (`--ffi` / `--allow-io`). `print_f32` and `print_str`
+> below are **host-specific** natives.
 
-These are the native functions Ember scripts use to get information out to the host: raw value printing. They are the first natives most scripts touch, since they are the only way to observe what a running script is doing without a debugger attached.
-
-All functions on this page return `void`. They are one-way: value in, text out. None of them read anything back into the script.
+These are the native functions Ember scripts use to get information out to the host. Printing natives return `void`; `read_line`, file, directory, and process natives return values or handles.
 
 A host may expose additional printing natives on top of these (for example a string-handle printer or a prefixed log helper); see your host's documentation for those.
 
@@ -24,17 +18,19 @@ A host may expose additional printing natives on top of these (for example a str
 
 | Function | Signature | Purpose |
 |---|---|---|
-| `print` | `print(s: string) -> void` | Print a string handle (io extension, `PERM_FFI`-gated) |
-| `println` | `println(s: string) -> void` | Print a string handle + newline (io extension, `PERM_FFI`-gated) |
-| `print_i64` | `print_i64(v: i64) -> void` | Print a 64-bit integer (io extension, `PERM_FFI`-gated) |
-| `print_f64` | `print_f64(v: f64) -> void` | Print a 64-bit float (io extension, `PERM_FFI`-gated) |
-| `read_line` | `read_line() -> string` | Read a line from stdin into a string handle (io extension, `PERM_FFI`-gated) |
-| `file_read_bytes` | `file_read_bytes(path: string) -> array<u8>` | Read a file into a byte array handle (io extension, `PERM_FFI`-gated) |
-| `file_write_bytes` | `file_write_bytes(path: string, buf: array<u8>) -> i64` | Write a byte array to a file (io extension, `PERM_FFI`-gated) |
-| `file_exists` | `file_exists(path: string) -> i64` | 1 if the file exists, 0 otherwise (io extension, `PERM_FFI`-gated) |
-| `path_exists` | `path_exists(p: string) -> i64` | 1 if the path exists, 0 otherwise (io extension, `PERM_FFI`-gated) |
-| `path_basename` | `path_basename(p: string) -> string` | The basename of a path (io extension, `PERM_FFI`-gated) |
-| `path_dirname` | `path_dirname(p: string) -> string` | The dirname of a path (io extension, `PERM_FFI`-gated) |
+| `print` | `print(s: string) -> void` | Print a string handle (ungated when `console_free=true`) |
+| `println` | `println(s: string) -> void` | Print a string handle + newline (ungated when `console_free=true`) |
+| `print_i64` | `print_i64(v: i64) -> void` | Print a 64-bit integer (ungated when `console_free=true`) |
+| `print_f64` | `print_f64(v: f64) -> void` | Print a 64-bit float (ungated when `console_free=true`) |
+| `read_line` | `read_line() -> string` | Read a line from stdin (`PERM_FFI`) |
+| `file_read_bytes` | `file_read_bytes(path: string) -> i64` | Read a file into a byte array handle (`PERM_FFI`) |
+| `file_write_bytes` | `file_write_bytes(path: string, buf: i64) -> i64` | Write a byte array handle to a file (`PERM_FFI`) |
+| `file_exists` | `file_exists(path: string) -> i64` | 1 if file exists, 0 otherwise (`PERM_FFI`) |
+| `path_exists` | `path_exists(p: string) -> i64` | 1 if path exists, 0 otherwise (`PERM_FFI`) |
+| `path_basename` | `path_basename(p: string) -> string` | Basename of a path (`PERM_FFI`) |
+| `path_dirname` | `path_dirname(p: string) -> string` | Dirname of a path (`PERM_FFI`) |
+| `dir_*` | `dir_open`/`dir_next`/`dir_close`/`dir_create`/`dir_exists` | Directory iteration & creation (`PERM_FFI`) |
+| `exec`/`spawn`/`proc_*` | `exec`, `exec_read_bytes`, `spawn`, `spawn_detach`, `proc_status`, `proc_wait` | Subprocess execution (`PERM_FFI`) |
 
 > The `print_f32` and `print_str` entries in the original version of this page
 > are **host-specific** natives, not the standard `io` extension — they are not
@@ -52,8 +48,8 @@ This is the function you reach for first when debugging a script: cheap, unambig
 
 ```ember
 fn main() -> i64 {
-    let total: i64 = 0;
-    for (let i: i64 = 1; i <= 5; i += 1) {
+    let mut total: i64 = 0;
+    for (let mut i: i64 = 1; i <= 5; i += 1) {
         total += i;
     }
     print_i64(total);  // 15

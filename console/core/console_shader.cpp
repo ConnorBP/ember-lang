@@ -261,10 +261,16 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     }
     prep.active = true;
     prep.turns = g_force_turns;
-    shader_set_fillers(fillers.empty() ? nullptr : &fillers);
+    struct FillersScope {   // the prepass reads `fillers` through a pointer: it must not outlive this call, whatever the prepass throws
+        explicit FillersScope(const std::map<std::string, std::pair<int, bool>>* f) { shader_set_fillers(f); }
+        ~FillersScope() { shader_set_fillers(nullptr); }
+    };
     LtMark lt;
-    const bool prepass_ok = shader_language_prepass(prog, src, errs);
-    shader_set_fillers(nullptr);
+    bool prepass_ok;
+    {
+        FillersScope scope(fillers.empty() ? nullptr : &fillers);
+        prepass_ok = shader_language_prepass(prog, src, errs);
+    }
     if (!prepass_ok) return true;
     lt.to(LtPhase::ShPrepass);
 
@@ -515,6 +521,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             t.for_endless = true;
             t.twin = -1;
             if (!shader_to_glsl(prog, *fd, gb, layouts, t.g)) {
+                if (t.g.needs_turns && !prep.turns) { g_retry_turns = true; errs.push_back({0, 0, "(prepared again with the turn counter)"}); return false; }   // as for the main build above
                 for (const ShaderDiag& d : t.g.errs) errs.push_back(d);
                 if (t.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do in an endless world"});
                 continue;

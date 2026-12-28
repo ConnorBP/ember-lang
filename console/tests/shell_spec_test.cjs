@@ -115,6 +115,8 @@ test('d-pad: deadzone, left, diagonal', () => {
   eq(bitsAt(cx, cy - Math.round(0.3 * half)), 4, 'up');
   eq(bitsAt(cx, cy + Math.round(0.3 * half)), 8, 'down');
   eq(bitsAt(cx - Math.round(0.2 * half), cy), 0, '0.2 half is still the deadzone');
+  eq(bitsAt(cx + Math.round(0.3 * half), cy - Math.round(0.7 * half)), 4, 'a thumb on the Up arm, a little to the right, is Up only');
+  eq(bitsAt(cx + Math.round(0.5 * half), cy - Math.round(0.7 * half)), 4 | 2, 'well to the right it is Up+Right');
   eq(bitsAt(x0 + 20, y0 + 20), 1 | 4, 'the corner is Left+Up');
   eq(bitsAt(x1 - 20, y1 - 20), 2 | 8, 'the opposite corner is Right+Down');
 });

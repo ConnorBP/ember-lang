@@ -194,7 +194,7 @@ async function mkPages(cfg) {
       const cb = await S.raw('GET', '/api/v1/auth/callback?code=' + code + '&state=' + encodeURIComponent(st), { cookie: cookieStr(setCookiesOf(l.headers)) }, origin);
       const cookie = cookieStr(setCookiesOf(cb.headers));
       const me = await (await S.raw('GET', '/api/v1/auth/me', { cookie }, origin)).json();
-      return { cookie, csrf: me.csrf_token, user: me.user, status: cb.status };
+      return { cookie, csrf: me.csrf_token, user: me.user, status: cb.status, text: await cb.clone().text() };
     },
     setAi(fn) { env.__AI_FETCH = fn; },
     async useProviderExchange(fetchFn) { delete env.__OAUTH_EXCHANGE; env.__FETCH = fetchFn; },
@@ -275,7 +275,7 @@ async function mkNode(cfg) {
       const cb = await httpReq('GET', '/api/v1/auth/callback?code=' + code + '&state=' + encodeURIComponent(st), null, { cookie: cookieStr(l.headers['set-cookie'] || []) });
       const cookie = cookieStr(cb.headers['set-cookie'] || []);
       const me = await httpReq('GET', '/api/v1/auth/me', null, { cookie });
-      return { cookie, csrf: me.json && me.json.csrf_token, user: me.json && me.json.user, status: cb.status };
+      return { cookie, csrf: me.json && me.json.csrf_token, user: me.json && me.json.user, status: cb.status, text: cb.text };
     },
     async useProviderExchange(fetchFn) { cur.oauthExchange = undefined; cur.fetchFn = fetchFn; await stop(); await start(); },
     async reconfigure(extra) {
@@ -426,6 +426,13 @@ async function scSlowPattern(S) {
   const hard = r.json && r.json.cart && r.json.cart.ai_review && r.json.cart.ai_review.pre_gate ? r.json.cart.ai_review.pre_gate.hard_flags : [];
   check(r.status === 201 && r.json.cart.status === 'pending' && hard.includes('oversized_for_ai'), t + 'a very long source of one repeated token is held for a person (' + r.status + ')');
   tick();
+  // the strobe heuristic is a regular expression: on a long source of unmatched cls( calls it must not take time with the square of the length
+  const bigCls = '// @cart.version: 1.0.0\n@entry\nfn boot() -> i64 { return 1; }\n' + 'cls(1 '.repeat(160000);
+  const t0 = Date.now();
+  const rc = await publish(S, alice, 'long_cls', 100, { source: bigCls });
+  const took = Date.now() - t0;
+  check(rc.status === 201 || rc.status === 400, t + 'a long source of cls( calls is answered (' + rc.status + ')');
+  check(took < 4000, t + 'a long source of cls( calls is looked at in time (' + took + ' ms)');
   const spam = await publish(S, alice, 'spam_one', 100, { source: SRC.replace('cls(1);', 'lb_submit(5);') });
   const sf = spam.json.cart.ai_review.pre_gate.hard_flags;
   check(sf.includes('lb_spam') && spam.json.cart.status === 'pending', t + 'an unconditional lb_submit in @on_tick is still caught');
@@ -637,6 +644,36 @@ async function scCaps(S) {
   check(over.status === 503, t + 'the fourth community cart finds the Market full (' + over.status + ')');
   check((await publish(S, adm, 'cap_admin', 100, { author: 'Root' })).status === 201, t + 'an admin can still publish');
   check((await publish(S, us[0], 'cap_0', 101)).status === 200, t + 'an update of an existing cart is not refused');
+}
+
+async function scSlugNames(S) {
+  const t = S.name + ': ';
+  S.ai.fn = cleanAi();
+  const adm = await S.login('admin');
+  const alice = await S.login('alice');
+  check((await publish(S, alice, 'real_cart', 100)).status === 201, t + 'a cart to count');
+  const total = async () => (await S.call('GET', '/api/v1/admin/stats', { cookie: adm.cookie })).json.stats.total_installs;
+  const tel = (slug) => S.call('POST', '/api/v1/telemetry/install', { body: { slug } });
+  const t0 = await total();
+  for (const bad of ['constructor', 'prototype', '__proto__', 'tostring', 'hasownproperty']) {
+    const r = await tel(bad);
+    if (bad === 'constructor' || bad === 'prototype') check(r.status === 400, t + 'the name "' + bad + '" is no slug (' + r.status + ')');
+  }
+  check((await S.call('GET', '/api/v1/carts/constructor/cart.ember')).status === 400, t + 'a download of "constructor" is refused as a bad slug');
+  check((await tel('ghostcart')).status === 200 && (await total()) === t0, t + 'a name that is no cart in the Market is not counted');
+  for (let i = 0; i < 5; i++) await tel('made_up_' + i);
+  check((await total()) === t0, t + 'made-up names do not grow the counters');
+  const ok = await tel('real_cart');
+  check(ok.status === 200 && (await total()) === t0 + 1, t + 'a real cart is counted');
+}
+
+async function scOAuthError(S) {
+  const t = S.name + ': ';
+  await S.useProviderExchange(async () => { throw new Error('secret-detail https://idp.test/token?client_secret=abc123'); });
+  const cb = await S.login('c1');
+  const text = cb.text || '';
+  check(cb.status === 502, t + 'a failed exchange is a 502 (' + cb.status + ')');
+  check(!/secret-detail|client_secret|idp\.test/.test(text), t + 'the answer does not repeat what the provider or the network said: ' + text.slice(0, 80));
 }
 
 async function scAuthorCap(S) {
@@ -1055,6 +1092,8 @@ async function main() {
     ['admin rights', () => mkBoth({ queue: false }, scAdminRights)],
     ['dev sign-in', scDevAuth],
     ['caps', () => mkBoth({ queue: false, maxCarts: 3 }, scCaps)],
+    ['slug names and the install counter', () => mkBoth({ queue: false }, scSlugNames)],
+    ['oauth failure text', () => mkBoth({ queue: false }, scOAuthError)],
     ['author cap', () => mkBoth({ queue: false }, scAuthorCap)],
     ['review quota', () => mkBoth({ queue: true, aiKey: true }, scAiQuota)],
     ['review quota, all', () => mkBoth({ queue: true, aiKey: true, aiDailyAll: 3 }, scAiQuotaAll)],

@@ -1,0 +1,302 @@
+// WILDFIRE KARTS - everything that stands on the road and beside it: karts, scenery, boards, lanterns, barrels, fires, briars, balls, the gantry.
+//
+// A thing is a box on the screen: as wide and high as the perspective of view.ember says for its distance, its foot on the row of its distance.
+// The pictures are stretched into that box (spr_fit); each kind has two to four masters, small to large, drawn as the same thing, and changes
+// from one to the next where both have nearly the same size on the screen. Sizes are given in pixels beside the player (row ROW_ME).
+// A thing is drawn until it has left the picture or passed the camera. What stands between the camera and the player and would hide the kart
+// (beside the road, or a fire one drives through) is drawn as a chessboard, so the kart and the road ahead can always be seen.
+
+const Z_NEAR: i64 = 40 * 256;              // nearer than that a thing is past the camera
+const Z_FAR: i64 = 5250 * 256;
+
+const SEAT: i64[4] = [0, 2, 4, 5];           // how far the seat of each large pose stands right of the sprite's middle
+const DRV_BODY: i64[8] = [15, 12, 13, 14, 10, 7, 11, 1];
+const DRV_TRIM: i64[8] = [7, 10, 12, 12, 1, 14, 7, 13];
+const DRV_HEAD: i64[8] = [11, 7, 13, 14, 11, 7, 11, 6];
+
+// ---- the box of a thing, and the design it is drawn after: dw x dh points, stretched over the box
+global g_bx: i64 = 0;
+global g_by: i64 = 0;
+global g_bw: i64 = 0;
+global g_bh: i64 = 0;
+global g_dw: i64 = 1;
+global g_dh: i64 = 1;
+global g_veil: i64 = 0;                    // 8: the pictures of this thing are drawn as a chessboard, one can see through them
+global g_me_x: i64 = 80;                   // the screen column of the player's kart
+
+// the box w x h with its middle at x (1/256 pixel) and its last row at y; false when nothing of it is on the screen
+fn stand(x: i64, y: i64, w: i64, h: i64, dw: i64, dh: i64) -> bool {
+    g_bw = w < 1 ? 1 : w; g_bh = h < 1 ? 1 : h; g_dw = dw; g_dh = dh;
+    g_bx = (x - g_bw * 128 + 128) >> 8; g_by = y + 1 - g_bh;
+    g_veil = (y > HZ + ROW_ME && g_by < HZ + ROW_ME - 16 && g_bx < g_me_x + 14 && g_bx + g_bw > g_me_x - 14) ? 8 : 0;
+    return g_bx < 160 && g_bx + g_bw > 0 && g_by < 144 && y >= 0;
+}
+fn at_x(a: i64) -> i64 { return g_bx + (2 * a * g_bw + g_dw * 1025) / (2 * g_dw) - 512; }
+fn at_y(a: i64) -> i64 { return g_by + (2 * a * g_bh + g_dh * 1025) / (2 * g_dh) - 512; }
+// a picture over the points a..b across and c..d down of the design; a rectangle in the pen's colour over them, at least one pixel each way
+fn pic(id: i64, a: i64, c: i64, b: i64, d: i64, flip: i64) {
+    let x: i64 = at_x(a);
+    let y: i64 = at_y(c);
+    spr_fit(id, x, y, at_x(b) - x, at_y(d) - y, flip | g_veil);
+}
+fn block(a: i64, c: i64, b: i64, d: i64) {
+    let x1: i64 = at_x(b);
+    let y1: i64 = at_y(d);
+    let mut x0: i64 = at_x(a);
+    let mut y0: i64 = at_y(c);
+    if (x0 >= x1) { x0 = x1 - 1; }
+    if (y0 >= y1) { y0 = y1 - 1; }
+    rect(x0, y0, x1 - x0, y1 - y0);
+}
+
+// ---- karts
+fn kart_paint(d: i64, wheel: i64) {
+    let e: i64 = wheel & 1;
+    pal(11, DRV_BODY[d]); pal(12, DRV_TRIM[d]); pal(2, e == 0 ? 6 : 1); pal(3, e == 0 ? 1 : 6);
+}
+// driver d with his foot at x (1/256 pixel) on row y, as large as at `row` (1/256 row): 28 pixels wide beside the player.
+// pose 0 straight, 1 steer, 2 drift, 3 side on; flip 1 mirrors it to the right
+fn draw_kart(d: i64, x: i64, y: i64, row: i64, pose: i64, flip: i64, wheel: i64) {
+    let sg: i64 = flip == 0 ? 1 : 0 - 1;
+    let w: i64 = size(28, row);
+    let h: i64 = size(29, row);
+    if (w >= (pose >= 2 ? 17 : 24)) {                            // drifting and side on there is only the large picture
+        if (!stand(x, y, w, h, 28, 29)) { return; }
+        g_veil = 0;                                              // a kart is solid, also right behind the player
+        color(1); block(1, 27, 27, 29);
+        let o: i64 = 1 + sg * SEAT[pose];
+        pic(S_H_L + d, o, 0, o + 26, 18, 0);
+        kart_paint(d, wheel);
+        if (pose >= 2) { pic(pose == 2 ? S_K_L_DRIFT : S_K_L_SIDE, 0 - 2, pose == 2 ? 13 : 15, 30, 29, flip); }
+        else { pic(pose == 0 ? S_K_L : S_K_L_TURN, 0, 14, 28, 29, flip); }
+        palreset();
+    } else if (w >= 17) {
+        if (!stand(x, y, w, h, 20, 21)) { return; }
+        color(1); block(1, 19, 19, 21);
+        let o: i64 = 1 + (pose == 0 ? 0 : sg);
+        pic(S_H_M + d, o, 0, o + 18, 13, 0);
+        kart_paint(d, wheel);
+        pic(pose == 0 ? S_K_M : S_K_M_TURN, 0, 10, 20, 21, flip);
+        palreset();
+    } else if (w >= 12) {
+        if (!stand(x, y, w, h, 14, 15)) { return; }
+        pic(S_H_S + d, 1, 0, 13, 9, 0);
+        kart_paint(d, wheel);
+        pic(S_K_S, 0, 7, 14, 15, 0);
+        palreset();
+    } else if (w >= 6) {
+        if (stand(x, y, w, h, 10, 11)) { pic(S_KX + d, 0, 0, 10, 11, 0); }
+    } else {
+        if (!stand(x, y, w, h, 5, 5)) { return; }
+        color(0); block(0, 3, 5, 5);                             // far away: wheels, kart, driver
+        color(DRV_BODY[d]); block(1, 2, 4, 4);
+        color(DRV_HEAD[d]); block(1, 0, 4, 2);
+    }
+}
+
+// ---- the roadside. For every track its two kinds: the size beside the player, then the widths of the small, middle and near master
+const SC_DIM: i64[40] = [
+    72, 60, 10, 18, 30,   64, 80, 8, 14, 24,
+    29, 60, 6, 10, 14,    56, 40, 10, 16, 28,
+    58, 80, 8, 14, 22,    40, 62, 6, 12, 18,
+    64, 80, 7, 14, 24,    58, 63, 8, 14, 24
+];
+// the large master is four pictures, upper left, upper right, lower left, lower right
+const S_BIG: i64[8] = [49, 50, 51, 52, 53, 54, 55, 39];
+fn draw_scenery(k: i64, x: i64, y: i64, row: i64) {
+    let i: i64 = g_trk * 10 + k * 5;
+    let w: i64 = size(SC_DIM[i], row);
+    if (!stand(x, y, w, size(SC_DIM[i + 1], row), 2, 2)) { return; }
+    let base: i64 = S_SC_A + k * 3;
+    if (w * 3 >= SC_DIM[i + 4] * 4) { for (let mut q: i64 = 0; q < 4; q += 1) { pic(S_BIG[k * 4 + q], q & 1, q >> 1, (q & 1) + 1, (q >> 1) + 1, 0); } }
+    else { pic(w >= SC_DIM[i + 4] ? base : (w >= SC_DIM[i + 3] ? base + 1 : base + 2), 0, 0, 2, 2, 0); }
+}
+
+// ---- a corner board: a plate with one, two or three chevrons to the left (right 1: to the right), 26 x 15 points. The HUD shows the same
+const SIGN_FACE: i64[4] = [7, 12, 10, 14];
+const SIGN_EDGE: i64[4] = [6, 7, 7, 7];
+const SIGN_INK: i64[4] = [0, 0, 0, 7];
+fn plate_of(k: i64, right: i64) {
+    let x: i64 = g_bx;
+    let y: i64 = g_by;
+    let w: i64 = g_bw;
+    let h: i64 = at_y(15) - y;
+    let c: i64 = w >= 20 ? 1 : 0;                                // the corners are cut
+    if (g_veil != 0) {                                           // in front of the player: the frame only
+        color(SIGN_EDGE[k]); rectb(x, y, w, h); rectb(x + 1, y + 1, w - 2, h - 2);
+        return;
+    }
+    color(0); rect(x + c * 2, y, w - c * 4, h); rect(x + c, y + c, w - c * 2, h - c * 2); rect(x, y + c * 2, w, h - c * 4);
+    let mut e: i64 = 1;
+    if (w >= 16) {
+        color(SIGN_EDGE[k]); rect(x + 1 + c, y + 1, w - 2 - c * 2, h - 2); rect(x + 1, y + 1 + c, w - 2, h - 2 - c * 2);
+        e = 1 + (w + 13) / 39;
+    }
+    if (w < 5) { e = 0; }
+    color(SIGN_FACE[k]); rect(x + e, y + e, w - e * 2, h - e * 2);
+    if (w < 6) { return; }
+    pal(7, SIGN_INK[k]);
+    let n: i64 = k == 3 ? 2 : k + 1;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let a: i64 = CHEV_AT[k * 3 + i];
+        let back: i64 = (k == 3 && i == 1) ? 1 : 0;
+        pic(S_CHEV, right == 0 ? a : 19 - a, 3, right == 0 ? a + 7 : 26 - a, 12, right ^ back);
+    }
+    pal(7, 7);
+}
+// the plate alone at its own size, 26 x 15, its corner at (x, y): the HUD's next corner and the page that explains the boards
+fn draw_plate(k: i64, x: i64, y: i64, right: i64) { g_bx = x; g_by = y; g_bw = 26; g_bh = 21; g_dw = 26; g_dh = 21; g_veil = 0; plate_of(k, right); }
+const CHEV_AT: i64[12] = [9, 0, 0, 6, 13, 0, 3, 9, 15, 5, 14, 0];
+fn draw_sign(k: i64, right: i64, x: i64, y: i64, row: i64) {
+    if (!stand(x, y, size(48, row), size(39, row), 26, 21)) { return; }
+    color(0); block(4, 14, 6, 21); block(20, 14, 22, 21);
+    plate_of(k, right);
+}
+
+// ---- things on the road
+fn draw_lantern(x: i64, y: i64, row: i64, lane: i64) {
+    if (!stand(x, y, size(24, row), size(33, row), 14, 19)) { return; }
+    color(1); block(2, 18, 12, 19);
+    let up: i64 = (sin32(g_t / 3 + lane / 80) * g_bh) / 1100;       // it floats, each to its own time
+    g_by += up;
+    pic(g_bw >= 13 ? S_BOX_L : S_BOX_S, 0, 0, 14, 16, 0);
+}
+fn draw_fire(st: i64, x: i64, y: i64, row: i64) {
+    if (st == 2) {
+        if (stand(x, y, size(28, row), size(56, row), 16, 32)) { pic(g_bw >= 13 ? S_DANGER : S_DANGER + 1, 0, 0, 16, 32, (g_t / 4) & 1); }
+        return;
+    }
+    // a vent in the road: dark, a wisp of smoke; or glowing with sparks for the 45 ticks before it burns
+    if (!stand(x, y, size(28, row), size(28, row), 28, 28)) { return; }
+    color(0); block(0, 25, 28, 28);
+    if (st == 0) {
+        color(8); block(7, 26, 21, 27);
+        if (row >= 14 * 256) { color(6); block(13 + sin32(g_t / 4) / 50, 18 - g_t % 14, 15 + sin32(g_t / 4) / 50, 20 - g_t % 14); }
+        return;
+    }
+    color((g_t & 4) == 0 ? 12 : 10); block(3, 24, 25, 27);
+    for (let mut i: i64 = 0; i < 4; i += 1) { let r: i64 = (g_t * 2 + i * 9) % 22; block(6 + i * 5, 22 - r, 7 + i * 5, 24 - r); }
+}
+// the gantry over the start line: two red posts outside the kerbs and a chequered beam high over the road, 178 x 114 points beside the player
+fn draw_gantry(x: i64, y: i64, row: i64) {
+    if (!stand(x, y, size(178, row), size(114, row), 178, 114)) { return; }
+    let post: i64 = 1 + size(6, row);
+    let beam: i64 = at_y(15) - g_by;
+    let x1: i64 = g_bx + g_bw;
+    color(0); rect(g_bx, g_by, post, g_bh); rect(x1 - post, g_by, post, g_bh);
+    let line: i64 = post > 2 ? 1 : 0;
+    color(10); rect(g_bx + line, g_by, post - line * 2, g_bh); rect(x1 - post + line, g_by, post - line * 2, g_bh);
+    color(0); rect(g_bx, g_by, g_bw, beam);
+    let edge: i64 = beam >= 6 ? 1 : 0;
+    let high: i64 = (beam - edge * 2 + 1) / 2;
+    let low: i64 = beam - edge * 2 - high;
+    color(7);
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let a: i64 = g_bx + edge + ((g_bw - edge * 2) * i) / 16;
+        let b: i64 = g_bx + edge + ((g_bw - edge * 2) * (i + 1)) / 16;
+        if ((i & 1) == 0) { rect(a, g_by + edge, b - a, high); } else { rect(a, g_by + edge + high, b - a, low); }
+    }
+}
+
+// ---- everything that stands, drawn far to near. add() what you have, then draw_things()
+const V_KART: i64 = 0;
+const V_SCENE: i64 = 1;
+const V_LAMP: i64 = 2;
+const V_BOARD: i64 = 3;
+const V_BRIAR: i64 = 4;
+const V_BALL: i64 = 5;
+const V_BARREL: i64 = 6;
+const V_FIRE: i64 = 7;
+const V_GANTRY: i64 = 8;
+struct Vis { z: i64; kind: i64; a: i64; b: i64; lane: i64; }
+global g_vis: Vis[96];
+global g_vo: i64[96];          // their numbers, the farthest first
+global g_nvis: i64 = 0;
+
+// z = 1/256 units ahead of the camera; a, b = what the kind needs (kart: its number and pose + 4 * flip; board: kind and right; fire: 0 quiet 1 glowing 2 burning)
+fn add(kind: i64, a: i64, b: i64, z: i64, lane: i64) {
+    let n: i64 = g_nvis;
+    if (z < Z_NEAR || z > Z_FAR || n >= 96) { return; }
+    g_vis[n].z = z; g_vis[n].kind = kind; g_vis[n].a = a; g_vis[n].b = b; g_vis[n].lane = lane;
+    let mut j: i64 = n;
+    while (j > 0 && g_vis[g_vo[j - 1]].z < z) { g_vo[j] = g_vo[j - 1]; j -= 1; }
+    g_vo[j] = n;
+    g_nvis += 1;
+}
+fn draw_things(wheel: i64) {
+    for (let mut i: i64 = 0; i < g_nvis; i += 1) {
+        let v: i64 = g_vo[i];
+        let row: i64 = row_at(g_vis[v].z);
+        let y: i64 = HZ + ((row + 128) >> 8);
+        let x: i64 = px_at(g_vis[v].z, g_vis[v].lane);
+        let k: i64 = g_vis[v].kind;
+        let a: i64 = g_vis[v].a;
+        let b: i64 = g_vis[v].b;
+        if (k == V_SCENE) { draw_scenery(a, x, y, row); }
+        else if (k == V_KART) { draw_kart(a, x, y, row, b & 3, b >> 2, wheel); }
+        else if (k == V_LAMP) { draw_lantern(x, y, row, g_vis[v].lane); }
+        else if (k == V_BOARD) { draw_sign(a, b, x, y, row); }
+        else if (k == V_FIRE) { draw_fire(a, x, y, row); }
+        else if (k == V_GANTRY) { draw_gantry(x, y, row); }
+        else if (k == V_BRIAR) { if (stand(x, y, size(18, row), size(18, row), 1, 1)) { pic(g_bw >= 12 ? S_I_BRIAR : S_BRIAR_S, 0, 0, 1, 1, 0); } }
+        else if (k == V_BALL) { if (stand(x, y, size(18, row), size(19, row), 12, 13)) { color(1); block(1, 12, 11, 13); pic(g_bw >= 12 ? S_I_BALL : S_BALL_S, 0, 0, 12, 12, (g_t / 3) & 3); } }
+        else if (stand(x, y, size(30, row), size(21, row), 20, 14)) { color(1); block(1, 13, 19, 14); pic(g_bw >= 17 ? S_DANGER : S_DANGER + 1, 0, 0, 20, 14, (g_t / 5) & 1); }
+    }
+}
+
+// ---- the world round the camera: scenery every 260 units on both sides, boards, lanterns and things out of the tables
+fn rel(from: i64, to: i64) -> i64 { let d: i64 = wrap(to - from, g_len); return d > g_len / 2 ? d - g_len : d; }
+fn rel_fine(from: i64, to: i64) -> i64 { let d: i64 = wrap(to - from, g_len * ZF); return d > g_len * ZF / 2 ? d - g_len * ZF : d; }
+fn barrel_x(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 300; return q < 150 ? 12 * q - 900 : 900 - 12 * (q - 150); }
+fn fire_state(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 180; return q < 90 ? 0 : (q < 135 ? 1 : 2); }
+
+// the scenery that would stand right in front of a corner board is left out, so every board can be read: worked out once for a track
+global g_bare: i64[208];
+fn bare_boards(t: i64) {
+    let len: i64 = TRK_N[t] * SEG;
+    for (let mut n: i64 = 0; n < len / 260; n += 1) {
+        for (let mut side: i64 = 0; side < 2; side += 1) {               // 0 the left side, 1 the right
+            g_bare[n * 2 + side] = 0;
+            for (let mut i: i64 = 0; i < NBOARD; i += 1) {
+                let o: i64 = t * 32 + i * 4;
+                if (TRK_BOARD[o] < 0 || TRK_BOARD[o + 3] == side) { continue; }
+                let d: i64 = wrap(TRK_BOARD[o] * SEG - 500 - (n * 260 - side * 120) + 60, len);
+                if (d > 0 && d < 360) { g_bare[n * 2 + side] = 1; }
+            }
+        }
+    }
+}
+
+fn draw_world(cam_z: i64, cam_x: i64, look: i64) {
+    let t: i64 = g_trk;
+    draw_sky(t);
+    draw_road(t, cam_z, cam_x, look);
+    g_nvis = 0;
+    // every fifth thing is the rarer one: a cottage, reeds, a bell, basalt. From the farthest on, so add() has little to sort
+    let many: i64 = g_len / 260;
+    let rare: i64 = t == 0 ? 0 : 1;
+    let mut n0: i64 = cam_z / (260 * ZF);
+    if (n0 >= many) { n0 = many - 1; }                          // the bit of the lap after the last one
+    for (let mut i: i64 = 21; i >= 1; i -= 1) {
+        let n: i64 = (n0 + i) % many;
+        let z: i64 = rel_fine(cam_z, n * 260 * ZF);
+        if (g_bare[n * 2] == 0) { add(V_SCENE, n % 5 == 0 ? rare : 1 - rare, 0, z, 0 - 1560 - (n * 7 % 4) * 190); }
+        if (g_bare[n * 2 + 1] == 0) { add(V_SCENE, n % 5 == 3 ? rare : 1 - rare, 0, z - 120 * ZF, 1560 + (n * 5 % 4) * 190); }
+    }
+    for (let mut i: i64 = 0; i < NTHING; i += 1) {
+        let o: i64 = t * 45 + i * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        let z: i64 = rel_fine(cam_z, (TRK_THING[o + 1] * SEG + 100) * ZF);
+        let zu: i64 = z >> 8;
+        if (kind == TH_PAD) { draw_patch(kind, zu - 120, zu + 120, TRK_THING[o + 2] - 220, TRK_THING[o + 2] + 220); }
+        else if (kind == TH_ICE) { draw_patch(kind, zu - 100, zu - 100 + (TRK_THING[o + 3] + 1 - TRK_THING[o + 1]) * SEG, TRK_THING[o + 2], TRK_THING[o + 4]); }
+        else if (kind == TH_BARREL) { add(V_BARREL, 0, 0, z, barrel_x(g_race_t, TRK_THING[o + 3])); }
+        else { add(V_FIRE, fire_state(g_race_t, TRK_THING[o + 3]), 0, z, TRK_THING[o + 2]); }
+    }
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) {              // a board stands 500 units before its corner, on the outside of it
+        let o: i64 = t * 32 + i * 4;
+        if (TRK_BOARD[o] >= 0) { add(V_BOARD, TRK_BOARD[o + 2], TRK_BOARD[o + 3], rel_fine(cam_z, (TRK_BOARD[o] * SEG - 500) * ZF), TRK_BOARD[o + 3] == 1 ? 0 - 1330 : 1330); }
+    }
+    add(V_GANTRY, 0, 0, rel_fine(cam_z, 40 * ZF), 0);
+}

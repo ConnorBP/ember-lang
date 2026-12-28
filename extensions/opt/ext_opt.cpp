@@ -1625,6 +1625,36 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
     return changed ? EmberPreserved::none() : EmberPreserved::all();
 }
 
+// A map whose changes are written to a journal: a scope is left by undoing what was done in it (rollback), not by keeping a whole copy of the map for every
+// block of the dominator chain (the copies made the pass's memory grow with the square of the length of the chain).
+template <class K, class V, class H = std::hash<K>>
+class GvnUndoMap {
+public:
+    using Map = std::unordered_map<K, V, H>;
+    using iterator = typename Map::iterator;
+    iterator find(const K& k) { return m_.find(k); }
+    iterator begin() { return m_.begin(); }
+    iterator end() { return m_.end(); }
+    size_t mark() const { return log_.size(); }
+    void put(const K& k, const V& v) {
+        auto it = m_.find(k);
+        if (it == m_.end()) { log_.push_back({k, false, V{}}); m_.emplace(k, v); }
+        else { log_.push_back({k, true, it->second}); it->second = v; }
+    }
+    iterator erase(iterator it) { log_.push_back({it->first, true, it->second}); return m_.erase(it); }
+    void rollback(size_t mark) {
+        while (log_.size() > mark) {
+            Rec& r = log_.back();
+            if (r.had) m_[r.k] = r.old; else m_.erase(r.k);
+            log_.pop_back();
+        }
+    }
+private:
+    struct Rec { K k; bool had; V old; };
+    Map m_;
+    std::vector<Rec> log_;
+};
+
 // ═══════════════════════════════════════════════════════════════════════════
 // GVNPass: global value numbering — CSE extended across blocks via dominance
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1690,6 +1720,10 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
     bool changed = false;
     const size_t num_blocks = f.blocks.size();
     if (num_blocks == 0) return EmberPreserved::all();
+    // The dominator relation and the reach table below are one byte for each pair of blocks: a function of more than this many blocks is left as it
+    // is (the pass only loses merges; two such tables of 10,000 blocks are 200 MB).
+    constexpr size_t kGvnMaxBlocks = 10000;
+    if (num_blocks > kGvnMaxBlocks) return EmberPreserved::all();
 
     // Build a block-id → index map (block ids may not be sequential).
     std::unordered_map<uint32_t, size_t> id_to_idx;
@@ -1802,6 +1836,7 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
     const auto read_slots = compute_read_slots(f);
 
     // ─── Value-numbering state ───
+    // (the scoped tables are UndoMaps: see above the function)
     // The expression key mirrors CSE's GVNKey: op + value-numbered operands
     // (lhs/rhs) + every metadata field that affects the computed value
     // (width, signedness, cmp predicate, is_f32, frame/global addrs, len,
@@ -1856,9 +1891,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // (a VReg used before any dominating definition) gets one stable number
     // everywhere, and it is never scoped out. next_number is a global counter
     // (uniqueness is all that is required; spent numbers are not reused).
-    std::unordered_map<VReg, uint64_t> vreg_number;
-    std::unordered_map<GVNKey, Available, GVNKeyHash> expressions;
-    std::unordered_map<uint64_t, VReg> representative;
+    GvnUndoMap<VReg, uint64_t> vreg_number;
+    GvnUndoMap<GVNKey, Available, GVNKeyHash> expressions;
+    GvnUndoMap<uint64_t, VReg> representative;
     std::unordered_map<VReg, uint64_t> livein_number;
     uint64_t next_number = 1;
 
@@ -1870,7 +1905,7 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         if (lf != livein_number.end()) return lf->second;
         const uint64_t number = next_number++;
         livein_number[v] = number;
-        representative[number] = v;
+        representative.put(number, v);
         return number;
     };
 
@@ -2110,15 +2145,15 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
 
     // Process one block's instructions against the inherited (dominator-scoped)
     // expression table, then recurse into dominator-tree children.
-    std::function<void(size_t)> process = [&](size_t bi) {
+    // One block of the dominator-tree walk (an explicit stack below, not recursion: a chain of thousands of blocks must not use the thread's stack).
+    struct GvnFrame { size_t bi; size_t next_child; size_t mark_vn, mark_ex, mark_rep; };
+    auto enter = [&](size_t bi) -> GvnFrame {
         auto& blk = f.blocks[bi];
 
         // Checkpoint the scoped state so this block's additions (and its
         // subtree's) are removed when the scope exits — siblings see the
         // pre-block state, so availability == domination.
-        auto saved_vreg_number = vreg_number;
-        auto saved_expressions = expressions;
-        auto saved_representative = representative;
+        const GvnFrame frame{bi, 0, vreg_number.mark(), expressions.mark(), representative.mark()};
 
         // A join or loop header (more than one reachable predecessor) can be
         // entered along a path that leaves the dominator chain: a store in a
@@ -2141,8 +2176,8 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             }
             for (VReg v : multi_def) {
                 const uint64_t fresh = next_number++;
-                vreg_number[v] = fresh;
-                representative[fresh] = v;
+                vreg_number.put(v, fresh);
+                representative.put(fresh, v);
             }
         }
 
@@ -2178,8 +2213,8 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             if (!is_gvn_expr_op(in.op, in.src1) || in.dst == 0) {
                 if (in.dst != 0) {
                     const uint64_t fresh = next_number++;
-                    vreg_number[in.dst] = fresh;
-                    representative[fresh] = in.dst;
+                    vreg_number.put(in.dst, fresh);
+                    representative.put(fresh, in.dst);
                 }
                 ++i;
                 continue;
@@ -2188,9 +2223,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             // Moves carry the source's value number and need no expression key.
             if (in.op == ThinOp::Move && in.src1 != 0) {
                 const uint64_t number = number_of(in.src1);
-                vreg_number[in.dst] = number;
+                vreg_number.put(in.dst, number);
                 auto rep = representative.find(number);
-                if (rep == representative.end()) representative[number] = in.dst;
+                if (rep == representative.end()) representative.put(number, in.dst);
                 ++i;
                 continue;
             }
@@ -2240,9 +2275,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             auto found = expressions.find(key);
             if (found == expressions.end()) {
                 const uint64_t number = next_number++;
-                expressions.emplace(key, Available{number, in.dst, bi});
-                vreg_number[in.dst] = number;
-                representative[number] = in.dst;
+                expressions.put(key, Available{number, in.dst, bi});
+                vreg_number.put(in.dst, number);
+                representative.put(number, in.dst);
                 ++i;
                 continue;
             }
@@ -2258,9 +2293,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             // reader — that could remove an observable restoring write.
             if (erasing_removes_observable_home(in)) {
                 const uint64_t number = next_number++;
-                vreg_number[old_dst] = number;
-                representative[number] = old_dst;
-                expressions[key] = {number, old_dst, bi};
+                vreg_number.put(old_dst, number);
+                representative.put(number, old_dst);
+                expressions.put(key, Available{number, old_dst, bi});
                 ++i;
                 continue;
             }
@@ -2279,9 +2314,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             }
             if (representative_redefined) {
                 const uint64_t number = next_number++;
-                vreg_number[old_dst] = number;
-                representative[number] = old_dst;
-                expressions[key] = {number, old_dst, bi};
+                vreg_number.put(old_dst, number);
+                representative.put(number, old_dst);
+                expressions.put(key, Available{number, old_dst, bi});
                 ++i;
                 continue;
             }
@@ -2294,9 +2329,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             // and can never be renamed either.
             if (pair_words.count(old_dst) || used_in_other_blocks(bi, old_dst)) {
                 const uint64_t number = next_number++;
-                vreg_number[old_dst] = number;
-                representative[number] = old_dst;
-                expressions[key] = {number, old_dst, bi};
+                vreg_number.put(old_dst, number);
+                representative.put(number, old_dst);
+                expressions.put(key, Available{number, old_dst, bi});
                 ++i;
                 continue;
             }
@@ -2320,9 +2355,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
                         (blk.term.cond == old_dst || blk.term.ret == old_dst),
                     gvn_homes)) {
                 const uint64_t number = next_number++;
-                vreg_number[old_dst] = number;
-                representative[number] = old_dst;
-                expressions[key] = {number, old_dst, bi};
+                vreg_number.put(old_dst, number);
+                representative.put(number, old_dst);
+                expressions.put(key, Available{number, old_dst, bi});
                 ++i;
                 continue;
             }
@@ -2336,25 +2371,31 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             if (!old_dst_redefined && !representative_redefined &&
                 blk.term.ret == old_dst)
                 blk.term.ret = new_dst;
-            vreg_number[old_dst] = found->second.value_number;
+            vreg_number.put(old_dst, found->second.value_number);
             blk.instrs.erase(blk.instrs.begin() + static_cast<ptrdiff_t>(i));
             changed = true;
             // Do not advance i: the next instruction shifted into position i.
         }
 
-        // Recurse into dominator-tree children (they inherit this block's
-        // scoped table — exactly the dominator's expressions).
-        for (uint32_t child : dom_children[bi])
-            process(child);
-
-        // Restore the scoped state: remove this block's (and its subtree's)
-        // expressions so siblings do not see non-dominating availability.
-        vreg_number = std::move(saved_vreg_number);
-        expressions = std::move(saved_expressions);
-        representative = std::move(saved_representative);
+        return frame;
     };
 
-    process(0);
+    // The dominator-tree children inherit a block's scoped tables (exactly the dominators' expressions); on the way out of a block its changes are
+    // undone, so siblings do not see non-dominating availability.
+    std::vector<GvnFrame> walk;
+    walk.push_back(enter(0));
+    while (!walk.empty()) {
+        const size_t top = walk.size() - 1;
+        if (walk[top].next_child < dom_children[walk[top].bi].size()) {
+            const uint32_t child = dom_children[walk[top].bi][walk[top].next_child++];
+            walk.push_back(enter(child));
+        } else {
+            vreg_number.rollback(walk[top].mark_vn);
+            expressions.rollback(walk[top].mark_ex);
+            representative.rollback(walk[top].mark_rep);
+            walk.pop_back();
+        }
+    }
 
     return changed ? EmberPreserved::none() : EmberPreserved::all();
 }

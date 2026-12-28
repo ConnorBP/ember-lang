@@ -31,7 +31,9 @@ function loadMakePadInput() {
   if (a < 0 || b < a || APP.indexOf(BEGIN, a + 1) >= 0 || APP.indexOf(END, b + 1) >= 0) {
     throw new Error('app.js lacks exactly one pair of virtual pad input marker lines');
   }
-  const src = APP.slice(a, b + END.length) + '\nmakePadInput;\n';
+  const f = APP.indexOf('  function foldDirs('), g = APP.indexOf('  function makeStickInput(');   // the folding of a stick, which the D-pad shares
+  if (f < 0 || g < f) throw new Error('app.js lacks foldDirs before makeStickInput');
+  const src = APP.slice(f, APP.indexOf('\n  }\n', f) + 5) + APP.slice(a, b + END.length) + '\n({ makePadInput, foldDirs });\n';
   const ctx = vm.createContext({ Map });
   return vm.runInContext(src, ctx, { filename: 'app.js (virtual pad input)' });
 }
@@ -75,7 +77,7 @@ function makeTarget(opts) {
 }
 
 function createHarness(opts) {
-  const makePadInput = loadMakePadInput();
+  const { makePadInput, foldDirs } = loadMakePadInput();
   const win = makeTarget({ id: 'window' });
   const shell = makeTarget({ id: 'shell' });
   const dpad = makeTarget({
@@ -91,7 +93,7 @@ function createHarness(opts) {
   let latched = 0;
   let updates = 0;
   const pad = makePadInput({
-    win, doc, shell, dpad, padBtns: [btnA, btnB],
+    win, doc, shell, dpad, padBtns: [btnA, btnB], fold: foldDirs,
     onLatch(bits) { latched |= bits; },
     onUpdate() { updates++; }
   });
@@ -131,6 +133,24 @@ const PT_CENTER = { clientX: 60, clientY: 450 };
   h.dpad.dispatch('pointerup', { pointerId: 1, pointerType: 'touch' });
   h.btnA.dispatch('pointerup', { pointerId: 2, pointerType: 'touch' });
   check(h.pad.ptrBits() === 0 && h.pad.size() === 0, 'normal pointerup clears all pointers');
+}
+
+// 1b. A finger a little beside the arm means the arm; a diagonal needs a finger well between two arms, and then does not flicker
+{
+  const h = createHarness();
+  const at = (dx, dy) => ({ pointerId: 1, pointerType: 'touch', buttons: 1, clientX: 60 + dx * 50, clientY: 450 + dy * 50 });
+  h.dpad.dispatch('pointerdown', at(0.32, -0.62));
+  check(h.pad.ptrBits() === 4, 'a finger on the UP arm, a little to the right, is UP alone (' + h.pad.ptrBits() + ')');
+  check(h.getLatched() === 4, 'and latches UP alone');
+  h.win.dispatch('pointermove', at(0.36, -0.62));
+  check(h.pad.ptrBits() === 4, 'a small slide of the finger is still UP alone');
+  h.win.dispatch('pointermove', at(0.45, -0.6));
+  check(h.pad.ptrBits() === (4 | 2), 'between the two arms it is UP and RIGHT');
+  h.clearLatched();
+  for (const dx of [0.36, 0.33, 0.37, 0.31]) h.win.dispatch('pointermove', at(dx, -0.62));
+  check(h.pad.ptrBits() === (4 | 2) && h.getLatched() === 0, 'a finger that trembles at the edge of the diagonal does not press again');
+  h.win.dispatch('pointermove', at(0.21, -0.62));
+  check(h.pad.ptrBits() === 4, 'and back on the arm it is UP alone');
 }
 
 // 2. Failed setPointerCapture + thumb dragged off left/bottom edge and released on window
