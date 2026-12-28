@@ -38,7 +38,7 @@ global g_big_prev: i64 = 0;
 global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
 
 fn song_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
-fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
+fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); art_big(t); }
 
 fn open_mode(m: i64) {
     g_mode = m; g_show = 0;
