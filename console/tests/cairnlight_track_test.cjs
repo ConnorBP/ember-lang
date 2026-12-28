@@ -597,6 +597,18 @@ async function againScene(src) {
   }
   out.fuzz = [lost, off, rolled]; out.lives2 = (await tk(s2, 0)).mode; return out;
 }
+// what the rider's own view of the cart costs: units a tick with it and without it (the same ride of a cart with three wagons on the flat)
+async function viewCost(src) {
+  const cost = async (cart) => {
+    const R = await field(cart), s = R.s, Y1 = PY + 1, X0 = R.x0 + 30, Z0 = R.z0 + 6;
+    await E(s, 433, 0); for (let i = 0; i < 60; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
+    const id = (await E(s, 405, X0 + 6, Y1, Z0, 1))[0]; await E(s, 407, id, 6, 3); await tele(s, X0 + 6, Y1, Z0 - 2, 90, -10); await E(s, 436, 16384, -2000); await run(s, 2, 0); await tk(s, bit(BTN.X)); await run(s, 80, 0, 0, -127, 0, 0);
+    if (!(await ride435(s)).on) return -1;
+    let sum = 0; for (let i = 0; i < 120; i++) { await tk(s, 0, 0, -127, 0, 0); sum += s.units; } return Math.round(sum / 120);
+  };
+  const a = await cost(src), b = await cost(mutate(src, 'if (ct_on) { ct_train(ct_id, true);', 'if (ct_on) { '));
+  return { with: a, without: b };
+}
 // what a player could lose, and what a rule must not do
 async function keepScene(src) {
   const R = await field(src), s = R.s, out = { ok: R.ok }, Y1 = PY + 1;
@@ -943,6 +955,12 @@ async function realScenes(src = CART) {
     check(r.goes, 'and it goes on');
     check(r.lives === 2, 'words of a cart that no game wrote do not stop the game (mode ' + r.lives + ')');
     check(r.fuzz[0] === 0 && r.fuzz[2] > 50 && r.lives2 === 2, 'the line torn up and mended under the cart one rides: it is never lost (' + r.fuzz + ')');
+  }
+  if (want('cost')) {
+    section('what the ride costs a tick');
+    const r = await viewCost(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.with > 0 && r.without > 0 && r.with - r.without < 30000 && r.with - r.without > 2000, 'the tub and the hands before one cost ' + (r.with - r.without) + ' units a tick (all of the tub and the wagons behind it were 47,000: 4 ms a tick on the handheld)');
   }
   if (want('keep')) {
     section('what must not be lost');

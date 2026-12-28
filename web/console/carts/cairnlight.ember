@@ -13436,16 +13436,22 @@ fn ct_load() {
     bm_rows(CT_MODEL, CT_TUB[..], 14, 0, 0);
 }
 
-
-fn ct_front(lit: bool, ridden: bool, pot: bool) {
+fn ct_lamp(lit: bool) {
     let m: i64 = FW_MODEL;
     vox_model(m, 0 - 1, 0 - 1, 0);
     bm(m, 0 - 3, 7, 11, 3, 8, 15, CT_IR, false); bm(m, 0 - 2, 8, 12, 2, 13, 15, lit ? 2 + B_RUSH : CT_WH, lit); bm(m, 0 - 3, 13, 11, 3, 14, 16, CT_IR, false);
-    if (!ridden) { return; }
+}
+
+
+const CT_AHEAD: i64[35] = [ -9, 12, 9, 9, 14, 12, CT_IR,   -9, 12, -7, -6, 14, 9, CT_IR,   6, 12, -7, 9, 14, 9, CT_IR,   -7, 9, -4, -6, 12, 9, CT_WD,   6, 9, -4, 7, 12, 9, CT_WD ];
+fn ct_front(part: bool, pot: bool) {
+    let m: i64 = FW_MODEL;
+    vox_model(m, 0 - 1, 0 - 1, 0);
+    if (part) { bm(m, 0 - 6, g_sprint == 2 ? 5 : 8, 9, 6, 13, 10, CT_WD, false); bm_rows(m, CT_AHEAD[..], 5, 0, 0); }
     let g: i64 = ct_brake ? 1 : 0;
     bm(m, 0 - 7, 14 - g, 8, 0 - 4, 16 - g, 13, BT_T_LIGHT, false); bm(m, 4, 14 - g, 8, 7, 16 - g, 13, BT_T_LIGHT, false);
     bm(m, 0 - 8, 13 - g, 6, 0 - 4, 16 - g, 8, CT_IR, false); bm(m, 4, 13 - g, 6, 8, 16 - g, 8, CT_IR, false);
-    bm(m, 0 - 8, 11 - g, 1, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 11 - g, 1, 8, 15 - g, 6, CT_RED, false);
+    bm(m, 0 - 8, 12 - g, 3, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 12 - g, 3, 8, 15 - g, 6, CT_RED, false);
     if (pot) { bm(m, 0 - 3, 7, 4, 3, 11, 8, CT_WH, false); bm(m, 0 - 2, 11, 5, 2, 12, 7, FW_T_RED, true); bm(m, 0 - 1, 12, 5, 1, 13 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
 }
 fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
@@ -14041,11 +14047,18 @@ fn ct_train(id: i64, mine: bool) {
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
     let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
-    ct_one(ct_ox, ct_oy, ct_oz, turn, light);
-    let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
-    if (night || dx * dx + dz * dz < 100) {
-        ct_front(night && (mine || id == ct_ids[0]), mine, mine && lf_busy());
-        ct_drawn += vox_body(FW_MODEL, turn, max(light, mine ? 60 : 0));
+    if (mine) {
+
+        let ahead: bool = abs(ct_turn(g_yaw16 - ct_yaw)) < 7400;
+        let part: bool = ahead && g_pitch16 - (ct_tilt * 2) / 5 > 0 - 1400;
+        if (!part) { ct_one(ct_ox, ct_oy, ct_oz, turn, light); }
+        ct_front(part, lf_busy());
+        vox_at(ct_ox, ct_oy, ct_oz); ct_drawn += vox_body(FW_MODEL, turn, light);
+        if (ahead) { return; }
+    } else {
+        ct_one(ct_ox, ct_oy, ct_oz, turn, light);
+        let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
+        if (night || dx * dx + dz * dz < 100) { ct_lamp(night && id == ct_ids[0]); ct_drawn += vox_body(FW_MODEL, turn, light); }
     }
     for (let mut w: i64 = 1; w <= ct_nwag(c); w += 1) {
         if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
