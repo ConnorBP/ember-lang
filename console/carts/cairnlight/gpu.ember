@@ -427,13 +427,14 @@ fn land(x: f32, y: f32) -> i64 {
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
-    let run: i64 = h.id == B_RUN || h.id == B_SRUN ? vox_run(h) : 0;          // how high it stands in the cell (1 to 8 eighths) | the way it runs << 4
+    let slag: bool = h.land == 0 && (h.id == B_SRUN || (FLOW_ON != 0 && h.id == B_SLAG));      // (a source of slag looks like the slag that runs from it)
+    let run: i64 = h.id == B_RUN || slag ? vox_run(h) : 0;          // how high it stands in the cell (1 to 8 eighths) | the way it runs << 4
     let mut s: f32 = 0.0;
-    if (run > 0 && (run > 15 || side != 0 || h.id == B_SRUN) && !plain) {      // (one call: the chip writes the noise out wherever it is called)
-        let speed: f32 = (h.id == B_SRUN ? 0.35 : 2.6) * (side != 0 ? 1.8 : 1.0);
+    if (run > 0 && (run > 15 || side != 0 || slag) && !plain) {      // (one call: the chip writes the noise out wherever it is called)
+        let speed: f32 = (slag ? 0.35 : 2.6) * (side != 0 ? 1.8 : 1.0);
         s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
     }
-    if (h.id == B_SRUN && h.land == 0) {
+    if (slag) {
         // running slag: a dark crust that breaks into bright cracks, all of it going the way it runs; on a fall it goes down
         col = s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER));
         b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
