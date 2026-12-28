@@ -522,7 +522,7 @@ A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, s
 | Number | Look |
 |---|---|
 | 32 | the look "glows by texel": a cart's own shader reads it (`vox_kind(h) & 128`) and shows the texels of its glowing colours at full strength, the rest lit like any block (veins in stone, lit windows, slag under a crust); `vox_draw` without a graphics chip shows the whole block at full light |
-| 33 | clear glass: the sky's light, lamps and the sun go through it, and a shader sees what lies behind (`vox_behind` in the shader guide); `vox_draw` draws it as a block with holes |
+| 33 | clear glass: light, lamps and the sun go through it, and a shader sees what lies behind (`vox_behind` in the shader guide); `vox_draw` draws it as a block with holes |
 | 34 | ice: light goes through as for 33; a shader's look ends at its face |
 | 36 to 39 | the picture on the top face slides toward side 0 to 3, one texel in 12 ticks, wrapping round the block; with `vox_skin` it moves the same way at every distance |
 | 40 to 43 | the same, and the glowing texels as for 32: molten stuff. `vox_skin` treats it as loose stuff (it has no lines to keep), so it flows at every distance |
