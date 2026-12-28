@@ -1,0 +1,753 @@
+// console_vox_flow.cpp - see console_vox_flow.hpp. Whole numbers only; the plain model it must agree with is in docs/planning/plan_FLOW.md and in vox_flow_test.
+//
+// A wave (every `period` ticks a liquid): the cells of the list are looked at (sorted, each once), all of them against the state before the wave, at most kFlowTickLooks a tick; then the hollows
+// of the wet ones are measured; then the hollows that fill or sink take a step. Every write goes on the list again with its neighbours, so a list that is empty means a state that rests.
+#include "console_vox_flow.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "console_vox_gpu.hpp"
+#include "console_vox_internal.hpp"
+
+namespace ember::console::vox {
+
+extern uint8_t g_map[];
+extern uint32_t g_map_stamp[];
+
+namespace {
+
+enum Role : uint8_t { kWall, kFree, kWash, kRun, kSrc, kUnknown };
+constexpr int kFull = 64, kLook = 4, kNone = 99;
+constexpr size_t kListMost = 8192, kJobsMost = 24;
+constexpr int kDX[6] = {1, -1, 0, 0, 0, 0}, kDZ[6] = {0, 0, 1, -1, 0, 0}, kDY[6] = {0, 0, 0, 0, -1, 1};
+
+struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells; uint32_t asker = 0; };
+struct Kind {
+    bool on = false;
+    int src = 0, run = 0, cost = 8, chan = 1, period = 12, fill = 512, meets = 0, makes = 0;
+    std::vector<uint32_t> next, cur, wetlist;   // wetlist: the cells of this wave whose hollows are to be measured
+    size_t at = 0, wat = 0;
+    int stage = 0;
+    std::unordered_map<uint32_t, Job> jobs;
+};
+Kind K[kFlowKinds];
+uint8_t g_role[kFlowKinds][256];
+bool g_any = false, g_self = false;          // g_self: the writes are the flow's own
+int64_t g_now = 0;
+uint8_t g_has[256];                          // the piece (16 x 16 columns) may hold running liquid
+uint8_t g_scan[256];                         // its cells have to be looked through (the list was full)
+std::unordered_map<uint32_t, uint8_t> g_h;   // the height shown of cells whose hollow rises or sinks
+std::vector<uint32_t> g_cols;                // columns whose rows of the map have to be made again
+struct Ev { int64_t place; uint8_t was; };
+std::vector<Ev> g_ev;
+size_t g_ev_at = 0;
+int g_was = 0;
+FlowStat g_st;
+
+inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+inline uint32_t pk(int x, int y, int z) { return uint32_t(y) << 16 | uint32_t(x) << 8 | uint32_t(z); }   // (sorted: the lowest first)
+inline int X(uint32_t p) { return int((p >> 8) & 255); }
+inline int Y(uint32_t p) { return int(p >> 16); }
+inline int Z(uint32_t p) { return int(p & 255); }
+inline int64_t at(uint32_t p) { const State& S = mut(); return (int64_t(X(p)) * S.sz + Z(p)) * S.sy + Y(p); }
+inline int slot16(int x, int z) { return (x >> 4) << 4 | (z >> 4); }
+
+void make_roles() {
+    const State& S = mut();
+    for (int k = 0; k < kFlowKinds; ++k)
+        for (int id = 0; id < 256; ++id) {
+            if (id >= 128) { g_role[k][id] = kFree; continue; }
+            uint8_t r = kWall;
+            if (id != 0 && S.blk[id].set && flags_cross(S.blk[id].flags)) r = kWash;   // a plant is washed away
+            if (K[k].on && id != 0 && id == K[k].run) r = kRun;
+            if (K[k].on && id != 0 && id == K[k].src) r = kSrc;
+            g_role[k][id] = r;
+        }
+}
+// the neighbour over side d: true and *q; false: *q is 0 for a wall, 1 for land that is not here
+inline bool step(uint32_t p, int d, uint32_t* q) {
+    const State& S = mut();
+    int x = X(p) + kDX[d], y = Y(p) + kDY[d], z = Z(p) + kDZ[d];
+    *q = 0;
+    if (y < 0 || y >= S.sy) return false;
+    if (S.endless) {
+        if (d < 4) {
+            const int nb = g_win_nbr[slot16(X(p), Z(p))];
+            const bool cross = d == 0 ? (X(p) & 15) == 15 : d == 1 ? (X(p) & 15) == 0 : d == 2 ? (Z(p) & 15) == 15 : (Z(p) & 15) == 0;
+            if (cross && !(nb & (1 << d))) { *q = 1; return false; }
+            x &= 255; z &= 255;
+        }
+    } else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return false;
+    *q = pk(x, y, z);
+    return true;
+}
+inline int role(int k, uint32_t p) { return g_role[k][mut().cells[at(p)]]; }
+inline int nrole(int k, uint32_t p, int d, uint32_t* q) { if (!step(p, d, q)) return *q == 1 ? kUnknown : kWall; return role(k, *q); }
+inline int val(uint32_t p) { return mut().xl[at(p)] & 127; }
+inline bool pool(uint32_t p) { return (mut().xl[at(p)] & 128) != 0; }
+inline bool isfree(int r) { return r == kFree || r == kWash || r == kRun; }
+
+// may the liquid in p (role r) go sideways?
+bool rests(int k, uint32_t p, int r) {
+    uint32_t b;
+    const int rb = nrole(k, p, 4, &b);
+    return rb == kWall || (rb == kRun && pool(b)) || (r == kSrc && rb == kSrc);
+}
+int cost(int k, uint32_t p) {
+    int n = 0;
+    uint32_t q;
+    for (int d = 0; d < 4; ++d) n += nrole(k, p, d, &q) != kWall;
+    return n <= 2 && K[k].chan ? K[k].chan : K[k].cost;
+}
+// the sides the liquid in n goes to (a mask): toward the nearest places where it can fall within kLook steps, all of them up to the nearest that is not full; to every free side where there is none
+int ways(int k, uint32_t n) {
+    ++g_st.ways;
+    static uint32_t seen_at[16][16];
+    static uint8_t seen[16][16];
+    static uint32_t gen = 0;
+    ++gen;
+    struct Q { uint32_t p; uint8_t m; };
+    Q ring[2][64];
+    int cnt = 0, free = 0, a[4] = {kNone, kNone, kNone, kNone}, u = kNone;
+    auto mark = [&](uint32_t p) -> uint8_t& { uint32_t& g = seen_at[X(p) & 15][Z(p) & 15]; uint8_t& s = seen[X(p) & 15][Z(p) & 15]; if (g != gen) { g = gen; s = 0; } return s; };
+    mark(n) = 15;
+    for (int d = 0; d < 4; ++d) {
+        uint32_t q;
+        if (!isfree(nrole(k, n, d, &q))) continue;
+        free |= 1 << d;
+        mark(q) |= uint8_t(1 << d);
+        ring[0][cnt++] = Q{q, uint8_t(1 << d)};
+    }
+    for (int s = 1; s <= kLook && cnt > 0; ++s) {
+        Q* r = ring[(s - 1) & 1];
+        Q* w = ring[s & 1];
+        int nw = 0;
+        for (int i = 0; i < cnt; ++i) {
+            uint32_t b;
+            const int rb = nrole(k, r[i].p, 4, &b);
+            if (rb != kWall && rb != kUnknown) {
+                for (int d = 0; d < 4; ++d) if ((r[i].m >> d & 1) && a[d] > s) a[d] = s;
+                if (!(rb == kRun && pool(b))) { u = std::min(u, s); continue; }
+            }
+            for (int e = 0; e < 4; ++e) {
+                uint32_t q;
+                if (!isfree(nrole(k, r[i].p, e, &q))) continue;
+                uint8_t& m = mark(q);
+                const uint8_t add = uint8_t(r[i].m & ~m);
+                if (!add) continue;
+                m |= add;
+                int j = 0;
+                while (j < nw && w[j].p != q) ++j;
+                if (j < nw) w[j].m |= add; else if (nw < 64) w[nw++] = Q{q, add};
+            }
+        }
+        if (u != kNone) break;
+        cnt = nw;
+    }
+    if (u == kNone) return free;
+    int m = 0;
+    for (int d = 0; d < 4; ++d) if (a[d] <= u) m |= 1 << d;
+    return m;
+}
+struct WayMemo { uint32_t p = ~0u; int64_t wave = -1; int m = 0; };
+WayMemo g_memo[kFlowKinds][256];
+int64_t g_epoch = 0;   // raised whenever a block or a full hollow may have changed
+int ways_memo(int k, uint32_t n) {
+    WayMemo& w = g_memo[k][(n * 2654435761u) >> 24];
+    if (w.p != n || w.wave != g_epoch) { w.p = n; w.wave = g_epoch; w.m = ways(k, n); }
+    return w.m;
+}
+// what runs into the cell; *unk: a side of it is land that is not here
+int flow_value(int k, uint32_t p, bool* unk) {
+    uint32_t q;
+    const int up = nrole(k, p, 5, &q);
+    *unk = false;
+    if (up == kSrc || (up == kRun && val(q) > 0)) return kFull;
+    int best = 0;
+    const int c = cost(k, p);
+    for (int d = 0; d < 4; ++d) {
+        const int r = nrole(k, p, d, &q);
+        if (r == kUnknown) *unk = true;
+        const int v = r == kSrc ? kFull : r == kRun ? val(q) : 0;
+        if (v - c <= best || !rests(k, q, r)) continue;
+        if (ways_memo(k, q) >> (d ^ 1) & 1) best = v - c;
+    }
+    return best;
+}
+
+// ---- lists ----
+void look(int k, uint32_t p) {   // a free cell matters only when something wet is beside or over it
+    Kind& L = K[k];
+    const int r = role(k, p);
+    if (!isfree(r)) return;
+    if (r != kRun) {
+        bool wet = false;
+        uint32_t q;
+        for (int d = 0; d < 6 && !wet; ++d) { if (d == 4) continue; const int rn = nrole(k, p, d, &q); wet = rn == kSrc || rn == kRun; }
+        if (!wet) return;
+    }
+    if (L.next.size() >= kListMost) {
+        std::sort(L.next.begin(), L.next.end());
+        L.next.erase(std::unique(L.next.begin(), L.next.end()), L.next.end());
+        if (L.next.size() >= kListMost * 3 / 4) { g_scan[slot16(X(p), Z(p))] = 1; ++g_st.dropped; return; }   // full: the piece is looked through when there is room (nothing is lost)
+    }
+    L.next.push_back(p);
+}
+void around(int k, uint32_t p) {
+    look(k, p);
+    uint32_t q;
+    for (int d = 0; d < 6; ++d) if (step(p, d, &q)) look(k, q);
+}
+// cells within R steps on the layer of p: what gives there may give another way now
+void ring(int k, uint32_t p, int R) {
+    std::vector<uint32_t> r{p}, n;
+    std::unordered_set<uint32_t> seen{p};
+    for (int s = 0; s <= R && !r.empty(); ++s) {
+        n.clear();
+        for (const uint32_t c : r) {
+            look(k, c);
+            for (int d = 0; d < 4; ++d) { uint32_t q; const int rq = nrole(k, c, d, &q); if (rq != kWall && rq != kUnknown && seen.insert(q).second) n.push_back(q); }
+        }
+        r.swap(n);
+    }
+}
+// running liquid whose hollow may reach the places in `from`: everything that could come to them, sideways and up
+void upstream(int k, std::vector<uint32_t> q) {
+    if (!K[k].fill) return;
+    std::unordered_set<uint32_t> seen(q.begin(), q.end());
+    const size_t most = size_t(K[k].fill) + 64 + q.size();
+    for (size_t h = 0; h < q.size() && h < most; ++h) {
+        const uint32_t c = q[h];
+        if (role(k, c) == kRun) look(k, c);
+        for (int d = 0; d < 6; ++d) { if (d == 4) continue; uint32_t e; if (isfree(nrole(k, c, d, &e)) && seen.insert(e).second) q.push_back(e); }
+    }
+}
+bool running_near(int x, int z) {
+    if (!mut().endless) {
+        for (int a = std::max(0, (x >> 4) - 2); a <= std::min(15, (x >> 4) + 2); ++a) for (int b = std::max(0, (z >> 4) - 2); b <= std::min(15, (z >> 4) + 2); ++b) if (g_has[a << 4 | b]) return true;
+        return false;
+    }
+    for (int a = -2; a <= 2; ++a) for (int b = -2; b <= 2; ++b) if (g_has[(((x >> 4) + a) & 15) << 4 | (((z >> 4) + b) & 15)]) return true;
+    return false;
+}
+
+void col_dirty(uint32_t p) {
+    const int x = X(p), z = Z(p);
+    g_cols.push_back(uint32_t(x << 8 | z));
+    uint32_t q;
+    for (int d = 0; d < 4; ++d) if (step(p, d, &q)) g_cols.push_back(uint32_t(X(q) << 8 | Z(q)));
+}
+void event(uint32_t p, int was) {
+    if (g_ev.size() - g_ev_at >= 256) ++g_ev_at;
+    int64_t place = int64_t(X(p)) | int64_t(Y(p)) << 8 | int64_t(Z(p)) << 16;
+    if (mut().endless) { int64_t cx, cz; if (!win_piece_at(slot16(X(p), Z(p)), &cx, &cz)) return; place = wide_place(cx * 16 + (X(p) & 15), Y(p), cz * 16 + (Z(p) & 15)); }
+    if (g_ev_at > 512) { g_ev.erase(g_ev.begin(), g_ev.begin() + long(g_ev_at)); g_ev_at = 0; }
+    g_ev.push_back(Ev{place, uint8_t(was)});
+}
+
+// ---- writes ----
+struct Wr { uint32_t p; uint8_t id; };   // id 0: dry again
+std::vector<Wr> g_wr;
+std::vector<ManyCell> g_mc;
+// writes the cells of g_wr raw, repairs the light of all of them at once
+void apply() {
+    if (g_wr.empty()) return;
+    State& S = mut();
+    g_mc.clear();
+    g_self = true;
+    for (const Wr& w : g_wr) {
+        const int64_t i = at(w.p);
+        const int x = X(w.p), y = Y(w.p), z = Z(w.p), cur = S.cells[i];
+        const bool was_open = S.xl_on && !(cur & 0x80) && cur != 0 && S.blk[cur].open;
+        g_mc.push_back(ManyCell{uint8_t(x), uint8_t(y), uint8_t(z), was_open ? uint8_t(S.xl[i] | 0x80) : uint8_t(cur)});
+        const bool flows = w.id == 0 || flow_run_id(w.id);
+        if (was_open) S.xl[i] = 0;
+        S.cells[i] = w.id == 0 ? uint8_t(0x80) : w.id;
+        if (w.id == 0) S.xl[i] = 0;
+        touch_ptr(&S.cells[i]);
+        if (S.endless) win_flow_note(x, y, z, w.id == 0 ? 3 : !flows ? 2 : is_air(cur) ? 1 : flow_run_id(cur) ? 0 : 2);
+        else note_change(x, y, z);
+        const int64_t col = int64_t(x) * S.sz + z;
+        const int h = S.top[col];
+        if (w.id != 0 && !flows) { if (y + 1 > h) S.top[col] = uint8_t(y + 1); }
+        else if (y + 1 == h) { int64_t sc = 0; S.top[col] = uint8_t(rescan_col(col, y, &sc)); }
+        light_recover(col);
+        col_dirty(w.p);
+        if (flows && w.id) g_has[slot16(x, z)] = 1;
+        ++g_st.wrote;
+    }
+    const int64_t t0 = now_ns();
+    int64_t u = 0;
+    light_change_many(g_mc, &u);
+    g_st.light_ns += now_ns() - t0;
+    g_self = false;
+    g_wr.clear();
+}
+void set_val(uint32_t p, int v, bool full) {
+    State& S = mut();
+    const uint8_t b = uint8_t(v | (full ? 128 : 0));
+    uint8_t& x = S.xl[at(p)];
+    if (x == b) return;
+    x = b;
+    ++g_st.levels;
+    col_dirty(p);
+    if (S.endless) win_flow_note(X(p), Y(p), Z(p), 0); else note_change(X(p), Y(p), Z(p));
+}
+
+// ---- hollows ----
+struct Basin { std::vector<uint32_t> c; };
+struct Hash {   // a small set of cells
+    std::vector<uint32_t> k; std::vector<uint32_t> g; uint32_t gen = 0; size_t n = 0;
+    void clear() { if (k.empty()) { k.assign(4096, 0); g.assign(4096, 0); } ++gen; n = 0; }
+    bool put(uint32_t v) { size_t h = (v * 2654435761u) >> 20; while (g[h] == gen) { if (k[h] == v) return false; h = (h + 1) & 4095; } g[h] = gen; k[h] = v; ++n; return true; }
+    bool has(uint32_t v) const { if (k.empty()) return false; size_t h = (v * 2654435761u) >> 20; while (g[h] == gen) { if (k[h] == v) return true; h = (h + 1) & 4095; } return false; }
+};
+Hash g_seen, g_open;   // g_open: cells known to have a way out, in this wave
+// every cell the liquid in p could come to, sideways and down; false: more than `fill`, or land that is not here (*unk)
+bool basin(int k, uint32_t p, std::vector<uint32_t>& out, bool* unk) {
+    out.clear();
+    *unk = false;
+    if (g_open.has(p)) return false;
+    g_seen.clear();
+    g_seen.put(p);
+    out.push_back(p);
+    const size_t most = size_t(K[k].fill);
+    for (size_t h = 0; h < out.size(); ++h) {
+        const uint32_t c = out[h];
+        ++g_st.basin;
+        for (int d = 0; d < 5; ++d) {
+            uint32_t e;
+            const int r = nrole(k, c, d, &e);
+            if (r == kUnknown) { *unk = true; return false; }
+            if (!isfree(r)) continue;
+            if (g_open.has(e)) { if (g_open.n < 3000) g_open.put(p); return false; }
+            if (g_seen.put(e)) out.push_back(e);
+        }
+        if (out.size() > most) { if (g_open.n < 3000) g_open.put(p); return false; }
+    }
+    return true;
+}
+void layer(int k, uint32_t p, std::vector<uint32_t>& out) {   // (inside a basin, so it ends)
+    g_seen.clear();
+    g_seen.put(p);
+    out.assign(1, p);
+    for (size_t h = 0; h < out.size() && out.size() < 2048; ++h)
+        for (int d = 0; d < 4; ++d) { uint32_t e; if (isfree(nrole(k, out[h], d, &e)) && g_seen.put(e)) out.push_back(e); }
+}
+void full_changed(int k, const std::vector<uint32_t>& cells) {   // a hollow became full or stopped being it: what runs over it may go other ways
+    ++g_epoch;
+    for (const uint32_t c : cells) around(k, c);
+    for (const uint32_t c : cells) { uint32_t u; if (step(c, 5, &u)) { look(k, u); for (int d = 0; d < 4; ++d) { uint32_t q; if (step(u, d, &q)) look(k, q); } } }
+    uint32_t u;   // running liquid within reach of the hollow's rim on the layer over it
+    std::vector<uint32_t> r, n; std::unordered_set<uint32_t> seen;
+    for (const uint32_t c : cells) if (step(c, 5, &u) && isfree(role(k, u)) && seen.insert(u).second) r.push_back(u);
+    for (int s = 0; s <= kLook + 1 && !r.empty(); ++s) { n.clear(); for (const uint32_t c : r) { look(k, c); for (int d = 0; d < 4; ++d) { uint32_t q; if (isfree(nrole(k, c, d, &q)) && seen.insert(q).second) n.push_back(q); } } r.swap(n); }
+}
+int amount_of(uint32_t p) {
+    const auto it = g_h.find(p);
+    const int v = val(p), own = pool(p) || v == kFull ? 8 : (v + 7) >> 3;
+    return it == g_h.end() ? own : std::max<int>(own, it->second);
+}
+void sink(int k, const std::vector<uint32_t>& cells) {
+    std::vector<uint32_t> was;
+    for (const uint32_t c : cells) if (role(k, c) == kRun && pool(c)) { set_val(c, val(c), false); was.push_back(c); }
+    if (was.empty()) return;
+    if (K[k].jobs.size() < kJobsMost) { uint32_t key = was[0]; for (const uint32_t c : was) { key = std::min(key, c); g_h[c] = 7; } Job& J = K[k].jobs[key]; for (const uint32_t c : J.cells) if (!J.down) g_h.erase(c); J.down = true; J.h = 7; J.cells = was; J.asker = was[0]; }
+    full_changed(k, was);
+}
+
+// ---- a wave ----
+void looks(int k, size_t n) {
+    Kind& L = K[k];
+    struct N { uint32_t p; int v; bool unk; };
+    static std::vector<N> nv;
+    nv.clear();
+    const size_t end = std::min(L.cur.size(), L.at + n);
+    for (; L.at < end; ++L.at) {
+        const uint32_t p = L.cur[L.at];
+        if (!isfree(role(k, p))) continue;
+        bool unk;
+        const int v = flow_value(k, p, &unk);
+        nv.push_back(N{p, v, unk});
+        ++g_st.looks;
+    }
+    const State& S = mut();
+    static std::vector<uint32_t> ch;
+    ch.clear();
+    const int o = k ^ 1;
+    for (const N& e : nv) {
+        const int64_t i = at(e.p);
+        const int id = S.cells[i];
+        const bool run = g_role[k][id] == kRun;
+        int v = e.v;
+        if (run && e.unk && v < val(e.p)) v = val(e.p);   // land beside it is not here: it does not run dry before one can see why
+        if (run && v == val(e.p)) { if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); ch.push_back(e.p); } else if (v || pool(e.p)) L.wetlist.push_back(e.p); continue; }
+        if (!run && v == 0) continue;
+        if (v > 0 && L.meets) {   // the other liquid beside it: a block
+            uint32_t q; bool hit = false;
+            for (int d = 0; d < 6 && !hit; ++d) { const int r = nrole(o, e.p, d, &q); hit = r == kSrc || r == kRun; }
+            if (hit) { g_wr.push_back(Wr{e.p, uint8_t(L.makes)}); event(e.p, L.run); ch.push_back(e.p); continue; }
+        }
+        if (!run) { if (g_role[k][id] == kWash) event(e.p, id); g_wr.push_back(Wr{e.p, uint8_t(L.run)}); ++g_st.wet; }
+        ch.push_back(e.p);
+        if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); continue; }
+        set_val(e.p, v, run && pool(e.p));
+        L.wetlist.push_back(e.p);
+        if (!run && K[o].on && K[o].meets) {   // the other one is what sets
+            uint32_t q;
+            for (int d = 0; d < 6; ++d) { const int r = nrole(o, e.p, d, &q); if (r == kSrc || r == kRun) { g_wr.push_back(Wr{q, uint8_t(K[o].makes)}); event(q, r == kSrc ? K[o].src : K[o].run); ch.push_back(q); ++g_epoch; } }
+        }
+    }
+    bool solid = false;
+    for (const Wr& w : g_wr) solid = solid || (w.id && !flow_run_id(w.id));
+    apply();
+    if (solid) ++g_epoch;
+    for (const uint32_t c : ch) { around(k, c); if (solid && K[o].on) around(o, c); }
+    if (solid) for (int j = 0; j < kFlowKinds; ++j) if (K[j].on) { for (const uint32_t c : ch) { ring(j, c, kLook + 1); uint32_t u; if (step(c, 5, &u)) ring(j, u, kLook + 1); } upstream(j, ch); }
+}
+// the hollows of the wet cells of this wave; false: not done, the next tick goes on
+bool hollows(int k) {
+    Kind& L = K[k];
+    static std::vector<uint32_t> B, R;
+    if (L.wat == 0) { std::sort(L.wetlist.begin(), L.wetlist.end()); L.wetlist.erase(std::unique(L.wetlist.begin(), L.wetlist.end()), L.wetlist.end()); }
+    g_open.clear();
+    std::unordered_set<uint32_t> done, held;
+    std::vector<std::vector<uint32_t>> dry;
+    std::unordered_map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>> up;
+    const int64_t b0 = g_st.basin;
+    bool all = true;
+    for (; L.wat < L.wetlist.size(); ++L.wat) {
+        if (g_st.basin - b0 > kFlowTickBasin) { all = false; break; }
+        const uint32_t p = L.wetlist[L.wat];
+        if (done.count(p) || role(k, p) != kRun || !(val(p) > 0 || pool(p))) continue;
+        bool unk;
+        if (!basin(k, p, B, &unk)) { if (pool(p) && !unk) dry.push_back({p}); continue; }
+        layer(k, p, R);
+        bool fed = false;
+        for (const uint32_t c : R) {
+            done.insert(c);
+            const bool run = role(k, c) == kRun;
+            uint32_t u;
+            if (run && val(c) > 0) fed = true;
+            else if (step(c, 5, &u) && role(k, u) == kRun && pool(u)) fed = true;
+        }
+        if (!fed) { dry.push_back(R); continue; }
+        int low = 999;
+        for (const uint32_t c : B) { held.insert(c); if (!(role(k, c) == kRun && pool(c))) low = std::min(low, Y(c)); }
+        if (low == 999) continue;
+        std::unordered_set<uint32_t> got;
+        const std::vector<uint32_t> base = B;
+        for (const uint32_t c : base) {
+            if (Y(c) != low || got.count(c) || (role(k, c) == kRun && pool(c))) continue;
+            layer(k, c, R);
+            uint32_t key = R[0];
+            for (const uint32_t e : R) { got.insert(e); key = std::min(key, e); }
+            if (!up.count(key)) up[key] = {R, p};
+        }
+    }
+    for (const auto& r : dry) if (!held.count(r[0])) sink(k, r);
+    for (auto& e : up) {
+        const std::vector<uint32_t>& C = e.second.first;
+        const auto f = L.jobs.find(e.first);
+        if (f != L.jobs.end() && !f->second.down) { f->second.asker = e.second.second; continue; }
+        if (f != L.jobs.end()) { for (const uint32_t c : f->second.cells) g_h.erase(c); L.jobs.erase(f); }
+        Job J;
+        J.cells = C; J.asker = e.second.second; J.h = 8;
+        for (const uint32_t c : C) J.h = std::min(J.h, role(k, c) == kRun ? amount_of(c) : 0);
+        if (L.jobs.size() >= kJobsMost) J.h = 8;
+        for (const uint32_t c : C) if (role(k, c) != kRun) { if (role(k, c) == kWash) event(c, mut().cells[at(c)]); g_wr.push_back(Wr{c, uint8_t(L.run)}); }
+        apply();
+        for (const uint32_t c : C) g_h[c] = uint8_t(std::max(1, J.h));
+        L.jobs[e.first] = std::move(J);
+    }
+    if (all) { L.wetlist.clear(); L.wat = 0; }
+    return all;
+}
+void run_jobs(int k) {
+    Kind& L = K[k];
+    std::vector<uint32_t> ended;
+    std::vector<uint32_t> keys;
+    for (const auto& e : L.jobs) keys.push_back(e.first);
+    std::sort(keys.begin(), keys.end());
+    for (const uint32_t key : keys) {
+        Job& J = L.jobs[key];
+        const int64_t n = int64_t(J.cells.size());
+        const int h0 = J.h;
+        if (J.down) --J.h; else { J.acc += 32; if (J.acc >= n) { J.h = std::min<int64_t>(8, J.h + std::max<int64_t>(1, J.acc / n)); J.acc %= n; } }
+        if (J.h != h0) for (const uint32_t c : J.cells) col_dirty(c);
+        if (!J.down && J.h < 8) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(std::max(1, J.h)); look(k, J.asker); continue; }
+        if (J.down && J.h > 0) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(J.h); continue; }
+        ended.push_back(key);
+    }
+    for (const uint32_t key : ended) {
+        Job J = std::move(L.jobs[key]);
+        L.jobs.erase(key);
+        for (const uint32_t c : J.cells) g_h.erase(c);
+        if (J.down) { for (const uint32_t c : J.cells) if (role(k, c) == kRun) look(k, c); continue; }
+        for (const uint32_t c : J.cells) if (role(k, c) == kRun) set_val(c, val(c), true);
+        full_changed(k, J.cells);
+        look(k, J.asker);
+    }
+}
+// a piece is looked through: the list was full, or it has just come in
+void scan_piece(int slot) {
+    const State& S = mut();
+    const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16;
+    for (int x = x0; x < std::min(x0 + 16, S.sx); ++x)
+        for (int z = z0; z < std::min(z0 + 16, S.sz); ++z)
+            for (int y = 0; y < S.sy; ++y) {
+                const int c = S.cells[(int64_t(x) * S.sz + z) * S.sy + y];
+                if (c & 0x80) continue;
+                for (int k = 0; k < kFlowKinds; ++k) if (K[k].on && (g_role[k][c] == kRun || g_role[k][c] == kSrc)) around(k, pk(x, y, z));
+            }
+}
+
+int dir_of(uint32_t p) {
+    const int k = K[0].on && role(0, p) == kRun ? 0 : 1, own = val(p);
+    if (own == 0 || g_h.count(p)) return 0;
+    int v[4];
+    for (int d = 0; d < 4; ++d) { uint32_t q; const int r = nrole(k, p, d, &q); v[d] = r == kSrc ? kFull : r == kRun && val(q) > 0 ? val(q) : own; }
+    const int sx = v[1] > v[0] ? 1 : v[1] < v[0] ? -1 : 0, sz = v[3] > v[2] ? 1 : v[3] < v[2] ? -1 : 0;
+    static const uint8_t oct[3][3] = {{6, 7, 8}, {5, 0, 1}, {4, 3, 2}};   // [sx + 1][sz + 1]
+    return oct[sx + 1][sz + 1];
+}
+void make_col(int x, int z) {
+    const State& S = mut();
+    uint32_t e[2] = {0, 0};
+    int n = 0;
+    const uint8_t* c = S.cells + (int64_t(x) * S.sz + z) * S.sy;
+    for (int y = S.sy - 1; y >= 0 && n < 2; --y) {
+        if ((c[y] & 0x80) || !flow_run_id(c[y])) continue;
+        const uint32_t p = pk(x, y, z);
+        const bool h = g_h.count(p) != 0;
+        if (!h && (val(p) == kFull || pool(p))) continue;   // it falls, or the hollow is full: a whole block, nothing to say
+        e[n++] = 0x8000u | uint32_t(y) | uint32_t(std::max(1, amount_of(p)) - 1) << 6 | uint32_t(dir_of(p)) << 9;
+    }
+    uint8_t* t = &g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4];
+    const uint8_t b[4] = {uint8_t(e[0]), uint8_t(e[0] >> 8), uint8_t(e[1]), uint8_t(e[1] >> 8)};
+    if (std::memcmp(t, b, 4) != 0) { std::memcpy(t, b, 4); g_map_stamp[kFlowRow0 + x] = g_stamp; }
+}
+void make_cols() {
+    std::sort(g_cols.begin(), g_cols.end());
+    g_cols.erase(std::unique(g_cols.begin(), g_cols.end()), g_cols.end());
+    for (const uint32_t c : g_cols) make_col(int(c >> 8), int(c & 255));
+    g_cols.clear();
+}
+}  // namespace
+
+bool flow_on() { return g_any; }
+bool flow_run_id(int id) { return g_any && id != 0 && ((K[0].on && id == K[0].run) || (K[1].on && id == K[1].run)); }
+bool flow_live() { if (g_any) for (const uint8_t h : g_has) if (h) return true; return false; }
+FlowStat& flow_stat() { return g_st; }
+void flow_new_world() {
+    for (Kind& k : K) { k.next.clear(); k.cur.clear(); k.wetlist.clear(); k.at = k.wat = 0; k.stage = 0; k.jobs.clear(); }
+    std::memset(g_has, 0, sizeof g_has);
+    std::memset(g_scan, 0, sizeof g_scan);
+    g_h.clear(); g_cols.clear(); g_ev.clear(); g_ev_at = 0;
+    ++g_epoch;
+}
+void flow_reset() { for (Kind& k : K) k = Kind(); g_any = false; g_now = 0; g_st = FlowStat(); flow_new_world(); }
+bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
+    State& S = mut();
+    const int reach = int(how & 15), ticks = int((how >> 4) & 255), fill = int((how >> 12) & 2047), chan = int((how >> 24) & 15);
+    if (src < 1 || src >= kBlocks || run < 1 || run >= kBlocks || src == run || reach < 1 || reach > 7 || ticks < 4 || fill > kFlowBasinMost) return false;
+    if (!(S.blk[src].flags & kFlagLiquid) || !(S.blk[run].flags & kFlagLiquid) || !S.cells) return false;
+    int k = -1;
+    for (int i = 0; i < kFlowKinds; ++i) if (K[i].on && K[i].src == src) k = i;
+    for (int i = 0; i < kFlowKinds && k < 0; ++i) if (!K[i].on) k = i;
+    if (k < 0) return false;
+    Kind& L = K[k];
+    L.on = true; L.src = int(src); L.run = int(run); L.cost = 64 / (reach + 1); L.chan = chan; L.period = ticks; L.fill = fill;
+    L.meets = int(meets & 127); L.makes = int((meets >> 8) & 127);
+    if (L.makes == 0) L.meets = 0;
+    g_any = true;
+    S.xl_on = true;      // the texture has the light plane, and xl holds the running cells' state
+    S.boxes_on = true;   // the second walk draws them
+    make_roles();
+    look_changed();
+    return true;
+}
+
+void flow_wrote(int x, int y, int z) {
+    if (!g_any || g_self || land_mode()) return;
+    const uint32_t p = pk(x, y, z);
+    State& S = mut();
+    make_roles();
+    const int id = S.cells[at(p)];
+    if (!flow_run_id(id & 0x80 ? 0 : id) && !(!(id & 0x80) && S.blk[id].open)) S.xl[at(p)] = 0;
+    g_h.erase(p);
+    ++g_epoch;
+    const bool near_run = running_near(x, z);
+    if (near_run) col_dirty(p);
+    for (int k = 0; k < kFlowKinds; ++k) {
+        if (!K[k].on) continue;
+        around(k, p);
+        if (!near_run) continue;
+        ring(k, p, kLook + 1);
+        uint32_t u;
+        if (step(p, 5, &u)) ring(k, u, kLook + 1);
+        std::vector<uint32_t> seeds{p};
+        for (int d = 0; d < 6; ++d) if (d != 4 && step(p, d, &u) && isfree(role(k, u))) seeds.push_back(u);
+        upstream(k, seeds);
+        if (K[k].meets && (role(k, p) == kSrc || role(k, p) == kRun)) {   // slag put beside water: the wave's look is for running cells only, so a source sets here
+            const int o = k ^ 1;
+            bool hit = false;
+            for (int d = 0; d < 6 && !hit; ++d) { const int r = nrole(o, p, d, &u); hit = r == kSrc || r == kRun; }
+            if (hit) { g_wr.push_back(Wr{p, uint8_t(K[k].makes)}); event(p, S.cells[at(p)]); apply(); around(o, p); }
+        }
+    }
+}
+void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
+    if (!g_any || g_self || land_mode()) return;
+    State& S = mut();
+    make_roles();
+    ++g_epoch;
+    std::vector<uint32_t> seeds;
+    const int R = kLook + 1;
+    const bool E = S.endless;
+    const int64_t vol = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    if (vol > 32768) { for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) g_scan[(x & 15) << 4 | (z & 15)] = 1; return; }
+    for (int x = x0 - R; x <= x1 + R; ++x)
+        for (int z = z0 - R; z <= z1 + R; ++z) {
+            if (!E && (x < 0 || z < 0 || x >= S.sx || z >= S.sz)) continue;
+            const int px = x & 255, pz = z & 255;
+            if (E && !win_resident_slot(slot16(px, pz))) continue;
+            for (int y = std::max(0, y0 - 1); y <= std::min(S.sy - 1, y1 + 1); ++y) {
+                const uint32_t p = pk(px, y, pz);
+                const bool in = x >= x0 && x <= x1 && z >= z0 && z <= z1 && y >= y0 && y <= y1;
+                if (in) { const int id = S.cells[at(p)]; if ((id & 0x80) || (!flow_run_id(id) && !S.blk[id].open)) S.xl[at(p)] = 0; g_h.erase(p); if (id & 0x80) seeds.push_back(p); }
+                for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) look(k, p);
+            }
+            if (g_has[slot16(px, pz)]) g_cols.push_back(uint32_t(px << 8 | pz));
+        }
+    for (int k = 0; k < kFlowKinds; ++k) if (K[k].on && running_near(x0 & 255, z0 & 255)) upstream(k, seeds);
+}
+void flow_piece_out(int slot) {
+    if (!g_any) return;
+    auto in = [&](uint32_t p) { return slot16(X(p), Z(p)) == slot; };
+    for (Kind& L : K) {
+        if (!L.on) continue;
+        L.next.erase(std::remove_if(L.next.begin(), L.next.end(), in), L.next.end());
+        if (L.at < L.cur.size()) { L.cur.erase(L.cur.begin(), L.cur.begin() + long(L.at)); L.cur.erase(std::remove_if(L.cur.begin(), L.cur.end(), in), L.cur.end()); } else L.cur.clear();
+        L.at = 0;
+        L.wetlist.erase(std::remove_if(L.wetlist.begin(), L.wetlist.end(), in), L.wetlist.end());
+        L.wat = 0;
+        for (auto it = L.jobs.begin(); it != L.jobs.end();) {   // a hollow that reaches into the piece: it is measured again when the piece is back
+            bool touch = false;
+            for (const uint32_t c : it->second.cells) touch = touch || in(c);
+            if (!touch) { ++it; continue; }
+            for (const uint32_t c : it->second.cells) { g_h.erase(c); if (!in(c)) { look(int(&L - K), c); col_dirty(c); } }
+            it = L.jobs.erase(it);
+        }
+    }
+    if (g_has[slot]) { const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16; for (int x = x0; x < x0 + 16; ++x) { std::memset(&g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z0)) * 4], 0, 64); g_map_stamp[kFlowRow0 + x] = g_stamp; } }
+    g_has[slot] = g_scan[slot] = 0;
+    ++g_epoch;
+}
+void flow_piece_in(int slot) {
+    if (!g_any) return;
+    State& S = mut();
+    make_roles();
+    ++g_epoch;
+    const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16;
+    std::vector<uint32_t> cells;
+    if (win_edited_cells(slot, &cells))   // what the player changed there (x | z << 8 | y << 16 of the physical columns)
+        for (const uint32_t e : cells) {
+            const uint32_t p = pk(int(e & 255), int(e >> 16), int((e >> 8) & 255));
+            const int id = S.cells[at(p)];
+            if (flow_run_id(id & 0x80 ? 0 : id)) { g_has[slot] = 1; g_cols.push_back(uint32_t(X(p) << 8 | Z(p))); }
+            for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) around(k, p);
+        }
+    for (int d = 0; d < 4; ++d)   // over its borders: running liquid on either side, or a changed free cell beside a source
+        for (int i = 0; i < 16; ++i) {
+            const int x = d == 0 ? x0 + 15 : d == 1 ? x0 : x0 + i, z = d == 2 ? z0 + 15 : d == 3 ? z0 : z0 + i;
+            uint32_t q;
+            if (!step(pk(x, 0, z), d, &q)) { if (q == 1) break; continue; }
+            for (int y = 0; y < S.sy; ++y) {
+                const uint32_t a = pk(x, y, z), b = pk(X(q), y, Z(q));
+                const int ia = S.cells[at(a)], ib = S.cells[at(b)];
+                for (int k = 0; k < kFlowKinds; ++k) {
+                    if (!K[k].on) continue;
+                    const int ra = g_role[k][ia], rb = g_role[k][ib];
+                    if (ra == kRun || rb == kRun) { look(k, a); look(k, b); }
+                    else if (ra == kSrc && isfree(rb) && win_cell_edited(X(b), y, Z(b))) look(k, b);
+                    else if (rb == kSrc && isfree(ra) && win_cell_edited(X(a), y, Z(a))) look(k, a);
+                }
+            }
+        }
+}
+void flow_draw_all() {
+    if (!g_any) return;
+    const State& S = mut();
+    std::memset(&g_map[size_t(kFlowRow0) * kMapW * 4], 0, size_t(kMapW) * 256 * 4);
+    for (int x = 0; x < S.sx; ++x) for (int z = 0; z < S.sz; ++z) if (g_has[slot16(x, z)]) g_cols.push_back(uint32_t(x << 8 | z));
+}
+
+int64_t flow_tick() {
+    if (!g_any || !mut().cells) return 0;
+    if (!lit()) return 1;   // (the world is being lit from nothing: the running waits)
+    const int64_t t0 = now_ns(), b0 = g_st.basin, w0 = g_st.ways, l0 = g_st.looks, r0 = g_st.wrote;
+    ++g_now;
+    bool work = false;
+    int room = kFlowTickLooks;
+    for (int k = 0; k < kFlowKinds; ++k) {
+        Kind& L = K[k];
+        if (!L.on) continue;
+        if (L.stage == 0 && g_now % L.period == 0) {
+            if (L.next.size() < kListMost / 4) for (int s = 0; s < 256; ++s) if (g_scan[s]) { g_scan[s] = 0; if (!mut().endless || win_slot_whole(s)) scan_piece(s); break; }
+            if (!L.next.empty() || !L.jobs.empty()) {
+                L.cur.swap(L.next);
+                L.next.clear();
+                std::sort(L.cur.begin(), L.cur.end());
+                L.cur.erase(std::unique(L.cur.begin(), L.cur.end()), L.cur.end());
+                L.at = 0; L.wat = 0; L.stage = 1;
+                g_st.list = std::max<int64_t>(g_st.list, int64_t(L.cur.size()));
+                ++g_st.waves;
+                make_roles();
+            }
+        }
+        if (L.stage == 0) continue;
+        work = true;
+        if (L.stage == 1) { const size_t a = L.at; looks(k, size_t(std::max(room, 16))); room -= int(L.at - a); if (L.at >= L.cur.size()) { L.cur.clear(); L.at = 0; L.stage = L.fill ? 2 : 0; if (!L.fill) L.wetlist.clear(); else if (room < kFlowTickLooks / 2) continue; } }
+        if (L.stage == 2 && hollows(k)) { run_jobs(k); L.stage = 0; }
+    }
+    make_cols();
+    if (work) {
+        const int64_t dt = now_ns() - t0;
+        g_st.ns += dt; ++g_st.ticks;
+        g_st.worst_ns = std::max(g_st.worst_ns, dt);
+    }
+    return 1 + (g_st.looks - l0) * 8 + (g_st.ways - w0) * 60 + (g_st.basin - b0) * 6 + (g_st.wrote - r0) * 40;
+}
+
+int flow_level_phys(int px, int y, int pz) {
+    const State& S = mut();
+    if (!S.cells || y < 0 || y >= S.sy) return 0;
+    const uint32_t p = pk(px, y, pz);
+    const int id = S.cells[at(p)];
+    if ((id & 0x80) || id == 0) return 0;
+    if (flow_run_id(id)) return amount_of(p) | (val(p) == kFull ? 16 : 0) | dir_of(p) << 8;
+    return (S.blk[id].flags & kFlagLiquid) ? 8 | 32 : 0;
+}
+int flow_level(int64_t x, int64_t y, int64_t z) {
+    const State& S = mut();
+    int px = int(x), pz = int(z);
+    if (!S.cells || y < 0 || y >= S.sy) return 0;
+    if (S.endless) { if (!win_locate(x, z, &px, &pz)) return 0; }
+    else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 0;
+    return flow_level_phys(px, int(y), pz);
+}
+int64_t flow_next() {
+    if (g_ev_at >= g_ev.size()) { g_ev.clear(); g_ev_at = 0; g_was = 0; return -1; }
+    const Ev e = g_ev[g_ev_at++];
+    g_was = e.was;
+    return e.place;
+}
+int flow_was() { return g_was; }
+
+}  // namespace ember::console::vox

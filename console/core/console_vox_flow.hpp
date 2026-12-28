@@ -1,0 +1,44 @@
+// console_vox_flow.hpp - liquids that run (docs/planning/plan_FLOW.md; a rough version: nothing runs until a cart calls vox_flow).
+//
+// A liquid is two block numbers of the cart: the SOURCE (the still water of the land, a bucket poured out: only the cart and the land rule write it) and the RUNNING one, which
+// only the console writes. What runs is worked out from the sources and the solid blocks alone; whatever way it came about, the state it settles in is the same one:
+//   value       64 where water stands or runs over a free cell (it falls); else the best of what the four neighbours give, less `cost` (64 / (reach + 1)) on open ground and `chan` in a
+//               channel (a cell with at most two sides that are not solid)
+//   who gives   a source or running water that rests: on a solid block, on a full hollow, a source also on a source. It gives toward the nearest places within four steps where it can fall
+//               (all of them up to the nearest that is not full), and to every free side where there is none
+//   hollows     a layer that has running water in it and whose basin (every cell its water could come to, sideways and down) holds at most `fill` cells is full; it fills from the lowest layer up
+// The state of a running cell is one byte, State::xl (the cell is shut to the light, so the byte is free): bits 0..6 the value, bit 7 full.
+#pragma once
+#include <cstdint>
+
+namespace ember::console::vox {
+
+constexpr int kFlowKinds = 2;
+constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map of heights that say how high running liquid stands (row 320 + x, texel z: two surfaces of 16 bits)
+constexpr int kFlowBasinMost = 1024;    // `fill` at most
+constexpr int kFlowTickLooks = 256;     // cells one tick looks at
+constexpr int kFlowTickBasin = 4096;    // cells one tick visits to measure basins
+
+bool flow_on();                         // some liquid runs in this cart
+bool flow_run_id(int id);               // the block is a running liquid
+bool flow_live();                       // running liquid is somewhere in the window
+void flow_reset();                      // another cart
+void flow_new_world();                  // another world: the lists are forgotten, the liquids stay
+// vox_flow: src runs as run. how: bits 0..3 the blocks it reaches on flat ground (1..7), bits 4..11 the ticks a block takes (4..255), bits 12..22 the largest hollow it fills (0..1,024 cells),
+// bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground). meets: a source it does not bear | the block both make << 8 (0: none)
+bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets);
+void flow_wrote(int x, int y, int z);   // a cell (of the physical columns) was written by the cart: look at what is round it
+void flow_box(int x0, int y0, int z0, int x1, int y1, int z1);   // the same for many cells at once
+void flow_piece_in(int slot);           // an endless world: the piece is here with its cells and the player's changes
+void flow_piece_out(int slot);          // it is about to leave
+int64_t flow_tick();                    // one tick of the running; returns its units
+// what stands at a place: 0 none, else the height in eighths (1..8) | 16 it falls | 32 a source | the way it runs << 8 (0 none, 1..8: +z, +z+x, +x, +x-z, -z, -z-x, -x, -x+z)
+int flow_level(int64_t x, int64_t y, int64_t z);
+int flow_level_phys(int px, int y, int pz);
+int64_t flow_next();                    // the next place where running liquid washed something away or two liquids made a block (-1: none); flow_was() what stood there
+int flow_was();
+void flow_draw_all();                   // the map's rows again (heights_reset)
+struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0; };
+FlowStat& flow_stat();
+
+}  // namespace ember::console::vox

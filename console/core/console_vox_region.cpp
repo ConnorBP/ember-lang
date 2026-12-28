@@ -45,6 +45,7 @@ typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the regi
 struct PieceRec {
     std::vector<uint8_t> runs;
     uint32_t ncells = 0;
+    bool flows = false;     // some of its changes are running liquid (format 3)
     uint16_t farmask = 0;
     uint8_t far[32] = {};   // per set bit of farmask: h, block
 };
@@ -161,14 +162,14 @@ void pack_runs(const Edits& e, std::vector<uint8_t>& out) {
     flush();
 }
 // Checks the runs: ascending, inside the piece, blocks 0..127. Counts the cells.
-bool check_runs(const uint8_t* p, size_t n, uint32_t* ncells) {
+bool check_runs(const uint8_t* p, size_t n, uint32_t* ncells, bool flows = false) {
     size_t at = 0;
     int64_t cur = 0, cnt = 0;
     while (at < n) {
         uint64_t gap = 0, blk = 0, run = 0;
         if (!get_var(p, n, &at, &gap) || !get_var(p, n, &at, &blk) || !get_var(p, n, &at, &run)) return false;
         if (g_knob[2]) { cur += int64_t(gap); cnt += int64_t(run); continue; }   // (the control: no checks)
-        if (blk >= uint64_t(kBlocks) || run == 0 || gap > uint64_t(kLocalCells) || run > uint64_t(kLocalCells)) return false;
+        if (blk >= uint64_t(flows ? 65536 : kBlocks) || run == 0 || gap > uint64_t(kLocalCells) || run > uint64_t(kLocalCells)) return false;
         cur += int64_t(gap);
         if (cur + int64_t(run) > kLocalCells) return false;
         cur += int64_t(run);
@@ -185,9 +186,11 @@ void unpack_runs(const std::vector<uint8_t>& r, Edits* out) {
         uint64_t gap = 0, blk = 0, run = 0;
         if (!get_var(r.data(), r.size(), &at, &gap) || !get_var(r.data(), r.size(), &at, &blk) || !get_var(r.data(), r.size(), &at, &run)) break;
         cur += int64_t(gap);
-        for (uint64_t k = 0; k < run && cur < kLocalCells; ++k, ++cur) out->emplace_back(uint16_t(cur), uint8_t(blk & 127));
+        for (uint64_t k = 0; k < run && cur < kLocalCells; ++k, ++cur) out->emplace_back(uint16_t(cur), uint16_t(blk));
     }
 }
+
+bool has_flows(const Edits& e) { for (const auto& c : e) if (c.second >= 128) return true; return false; }
 
 // ---- the far cells of a piece in the window: the highest block of each 4 x 4 columns (a plant is not the horizon), for the cells that hold a change
 void far_summary(int slot, const Edits& e, PieceRec* r) {
@@ -229,8 +232,12 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
 bool has_things(const ThingMap& t) { for (const auto& p : t) if (!p.second.empty()) return true; return false; }
 void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0) {
     out->clear();
-    const bool two = things && has_things(*things);
-    out->push_back('E'); out->push_back('R'); out->push_back(two ? 2 : 1);
+    bool flows = false;
+    for (const auto& p : pieces) flows = flows || p.second.flows;
+    const bool two = flows || (things && has_things(*things));
+    static const ThingMap kNoThings;
+    if (!things) things = &kNoThings;
+    out->push_back('E'); out->push_back('R'); out->push_back(flows ? 3 : two ? 2 : 1);
     put_u64(*out, uint64_t(world));
     put_u32(*out, uint32_t(int32_t(rx)));
     put_u32(*out, uint32_t(int32_t(rz)));
@@ -271,7 +278,7 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
 }
 // Checks everything before anything is kept; with `out` the pieces are returned.
 bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr) {
-    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || (p[2] != 1 && p[2] != 2)) return false;
+    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] < 1 || p[2] > 3) return false;
     if (int64_t(rd_u64(p + 3)) != world || int64_t(int32_t(rd_u32(p + 11))) != rx || int64_t(int32_t(rd_u32(p + 15))) != rz) return false;
     size_t at = 19;
     uint64_t np = 0;
@@ -285,7 +292,8 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         last = int(idx);
         if (!get_var(p, n, &at, &len) || len == 0 || len > n - at) return false;
         PieceRec rec;
-        if (!check_runs(p + at, size_t(len), &rec.ncells) || rec.ncells == 0) return false;
+        if (!check_runs(p + at, size_t(len), &rec.ncells, p[2] == 3) || rec.ncells == 0) return false;
+        rec.flows = p[2] == 3;
         if (out) rec.runs.assign(p + at, p + at + len);
         at += size_t(len);
         if (!get_var(p, n, &at, &mask) || mask > 0xFFFF) return false;
@@ -305,7 +313,7 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
     // format 2: the things
     uint64_t clock = 0, nt = 0;
     if (!get_var(p, n, &at, &clock) || clock > uint64_t(kClockMax)) return false;
-    if (!get_var(p, n, &at, &nt) || nt == 0 || nt > 1024) return false;
+    if (!get_var(p, n, &at, &nt) || (nt == 0 && p[2] != 3) || nt > 1024) return false;
     int lt = -1;
     int64_t total = 0;
     for (uint64_t k = 0; k < nt; ++k) {
@@ -367,6 +375,7 @@ void gather(const Key& k, Reg& r, std::map<int, PieceRec>* all) {
         PieceRec rec;
         pack_runs(e, rec.runs);
         rec.ncells = uint32_t(e.size());
+        rec.flows = has_flows(e);
         far_summary(s, e, &rec);
         (*all)[idx_of_piece(cx, cz)] = std::move(rec);
     }
@@ -450,6 +459,7 @@ void step_slice(const Key& k, Reg& r) {
             PieceRec rec;
             pack_runs(e, rec.runs);
             rec.ncells = uint32_t(e.size());
+            rec.flows = has_flows(e);
             far_summary(s, e, &rec);
             work += int64_t(e.size());
             sl.all[idx] = std::move(rec);
@@ -667,6 +677,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     PieceRec rec;
     pack_runs(e, rec.runs);
     rec.ncells = uint32_t(e.size());
+    rec.flows = has_flows(e);
     if (slot >= 0) far_summary(slot, e, &rec);
     count_in(rec);
     r.pieces[idx_of_piece(cx, cz)] = std::move(rec);

@@ -20,7 +20,7 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
-constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of heights: 256 texels of 4 bytes a row, 320 rows (heights_sync)
+constexpr int kMapW = 256, kMapH = 576, kMapRow = kMapW * 4;   // the map of heights: 256 texels of 4 bytes a row, 320 rows (heights_sync), and 256 rows of running liquid (console_vox_flow.hpp kFlowRow0; only sent when some runs)
 
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
@@ -89,6 +89,7 @@ void shade_limit_ready(uint32_t gen);   // (console_shader.cpp) every call of an
 void set_frame(const int* ints);          // the ints the walks, light reads and cell reads of a shader's pixels use (null: the live ones); the call being worked out sets them
 void window_home(int64_t* hx, int64_t* hz);
 int64_t column_top(int64_t x, int64_t z);   // the y of the highest block of the column (x, z) as the shader counts places, -1 for none or beside a bounded world (vox_top)
+int run_bits(int64_t x, int64_t y, int64_t z);   // vox_run: running liquid in the cell, its height in eighths | its way << 4 (the GLSL e_vrun)
 int column_over(int64_t x, int64_t z);      // the map of heights' byte b of the column (x, z) as the shader counts places: the y of the block over its largest free run, 255 none (vox_sunlit; outside a world with edges the nearest column of the map)
 int64_t home_low(int which);                // the low 32 bits of home's x (0) or z (1) as a signed whole number; 0 in a bounded world (vox_home)
 void camera(float* out);

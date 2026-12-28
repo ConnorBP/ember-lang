@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_flow.hpp"
 #include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 
@@ -20,6 +21,7 @@ uint32_t g_stamp = 1;
 bool g_world_moved = true;
 bool g_heights_dirty = true;
 static uint32_t g_look_ver = 1;
+extern uint8_t g_map[kMapW * kMapH * 4];   // the map of heights (below)
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
@@ -115,6 +117,16 @@ int64_t column_top(int64_t x, int64_t z) {
     const uint8_t* m = heights_data();
     return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
 }
+int run_bits(int64_t x, int64_t y, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return 8;
+    if (S.endless) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 8;
+    const uint8_t* t = &g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4];
+    int a = t[0] | t[1] << 8;
+    if ((a & 32831) != (32768 | int(y))) { a = t[2] | t[3] << 8; if ((a & 32831) != (32768 | int(y))) return 8; }
+    return (((a >> 6) & 7) + 1) | ((a >> 9) & 15) << 4;
+}
 int column_over(int64_t x, int64_t z) {
     const State& S = state();
     if (!S.cells) return 255;
@@ -156,9 +168,9 @@ int cell_id(int64_t x, int64_t y, int64_t z) {
 
 // ------------------------------------------------------------------ the map of heights (plan_GPU_SHADERS 7.3 A)
 // 256 x 320 texels of 4 bytes (r g b a). Texel (z, x) is column (x, z); texel (gz, 256 + gx) is the group of 4 x 4 columns. See heights_sync().
-namespace {
 uint8_t g_map[kMapW * kMapH * 4];
 uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texel of the row (in the stamps of g_row_stamp)
+namespace {
 uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
 int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
@@ -189,7 +201,8 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[4]) {
 
 void heights_reset() {
     sun_reset();
-    for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    for (int i = 0; i < kMapW * kFlowRow0; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    flow_draw_all();
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
@@ -234,7 +247,7 @@ void heights_sync() {
             sun_column(x, z, S.cells + col * sy, sy);
             if (S.boxes_on) {
                 int k = 0;
-                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags);
+                for (const uint8_t* c = S.cells + col * sy, *e = c + sy; c < e; ++c) k += !(*c & 0x80) && *c != 0 && (((S.blk[*c].flags & (kFlagMask ^ 255)) != 0 && flags_boxes(S.blk[*c].flags)) || flow_run_id(*c));
                 uint8_t& n = g_boxed[size_t(x) * kMapW + z];
                 g_boxed_sum += k - n;
                 n = uint8_t(k);
@@ -319,7 +332,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) || flow_run_id(id) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -445,6 +458,7 @@ struct WalkCtx {
     const uint8_t* vh;   // u_vh: 4 bytes a texel
     bool endless = false;   // the window: places are counted from home, a column is (x + ofx) & 255, a group of 4 x 4 is ((x + ofx) >> 2) & 63; no walls
     int ofx = 0, ofz = 0, ready = 0, ebx = 0, ebz = 0;
+    bool dry = false;   // the eye is in the cell of running liquid, over its surface
     // (test knob 6 leaves one wrap out, so a test can show that it notices: 1 the columns, 2 the groups of 4 x 4, 4 the cells the light and vox[] read)
     inline int colx(int x) const { return endless ? (g_vox_knob[6] & 1 ? x : (x + ofx) & 255) : x; }
     inline int colz(int z) const { return endless ? (g_vox_knob[6] & 1 ? z : (z + ofz) & 255) : z; }
@@ -470,9 +484,19 @@ inline bool cross_far_clear(int ti, int row, int col) {
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
 }
 
+// how high running liquid stands in the cell y of a column, in eighths of a block (8: whole, also where the row says nothing: it falls, or its hollow is full)
+inline int run_height(const uint8_t* t, int y) {
+    const int a = t[0] | t[1] << 8, b = t[2] | t[3] << 8;
+    if ((a & 0x803F) == (0x8000 | y)) return ((a >> 6) & 7) + 1;
+    if ((b & 0x803F) == (0x8000 | y)) return ((b >> 6) & 7) + 1;
+    return 8;
+}
+
 // a block of boxes: the nearest box the ray enters (the GLSL's e_vox_box, operation for operation). A face at the border of the cell is a face like a cube's, one inside it says so (bit 16 of h.id).
 bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
-    const Shape& sh = shape_of(C.S.blk[id].flags);
+    Shape low;   // running liquid: a box as high as the map's rows say
+    if ((kind & 1) != 0) { low.n = 1; low.box[0] = ShapeBox{{0, 0, 0}, {16, uint8_t(run_height(C.texh(kFlowRow0 + C.colx(cx), C.colz(cz)), cy) * 2), 16}}; }
+    const Shape& sh = (kind & 1) != 0 ? low : shape_of(C.S.blk[id].flags);
     const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz}; const int c[3] = {cx, cy, cz};
     float o[3], v[3]; bool q[3];
     for (int a = 0; a < 3; ++a) { o[a] = (f[a] - float(c[a])) * 16.0f; q[a] = d[a] >= 0.0f; v[a] = 0.0625f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] ? 1.0f : -1.0f)); }
@@ -491,7 +515,12 @@ bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float 
             const int ti = tex_of(id, side);
             if (ti < 160 && C.S.tex[ti][int(y * 8.0f) * 8 + int(u * 8.0f)] == 255) continue;
         }
-        h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8) | (at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = y;
+        int sd = side;
+        if ((kind & 1) != 0 && (side == 1 || side == 2)) {   // a step between two heights of the same water is its surface, not a wall
+            const int nx = side == 1 ? cx + (q[0] ? -1 : 1) : cx, nz = side == 2 ? cz + (q[2] ? -1 : 1) : cz;
+            if ((block_flags(cell_id(nx, cy, nz)) & 1) != 0) sd = 0;
+        }
+        h.cx = cx; h.cy = cy; h.cz = cz; h.side = sd; h.id = id | (kind << 8) | ((kind & 1) == 0 && at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = sd == side ? y : std::min(std::max(rz, 0.0f), 0.999f);
         m = p; got = true;
     }
     return got;
@@ -547,7 +576,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const bool up = dy >= 0.0f;
     float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
     if (C.endless) far = std::min(far, C.square_exit(fx, fz, qx, qz, ix, iz));
-    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    const bool wet = !C.dry && (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
     int gx = ifl(fx + dx * t0) >> 2, gz = ifl(fz + dz * t0) >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
     if (!C.endless && (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz)) return;
@@ -614,12 +643,13 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
 
 // vox_see and the shapes. The walk takes a shaped cell as a cube (the first pass on the chip); this tests its boxes and goes on where the ray passes them (the second pass, e_vox_seek): one flat
 // loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
-void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
+void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
     const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
     float q[3], v[3]; int c[3], st[3];
     for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
     const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
-    if ((k0 & kKindBoxes) != 0) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
+    C.dry = (k0 & (kKindBoxes | 1)) == (kKindBoxes | 1) && (fy - float(c[1])) * 8.0f >= float(run_height(C.texh(kFlowRow0 + C.colx(c[0]), C.colz(c[2])), c[1]));   // the eye is over running liquid in its own cell
+    if ((k0 & kKindBoxes) != 0 && ((k0 & 1) == 0 || C.dry)) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
         h = VH();
         if (box_cell(C, i0, k0, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
     }
@@ -630,7 +660,7 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
     h.id = 0; h.t = reach;
     float far = reach;
     if (C.endless) far = std::min(far, C.square_exit(fx, fz, q[0], q[2], v[0], v[2]));
-    const bool wet = (k0 & 1) != 0;
+    const bool wet = (k0 & 1) != 0 && !C.dry;
     for (int i = 0; i < 224; ++i) {
         ++g_turns;
         const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], id = cell_at(C.S, C.padded, j);
@@ -911,6 +941,7 @@ void camera(float* c) {
     if (S.boxes_on) {   // the eye stands in the cell of a shape made of boxes (an open door): the one cell a walk does not try, so vox_see's second pass walks alone, from the eye
         const int64_t w = world_cell(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8));
         c[23] = w > 0 && w < 128 && flags_boxes(S.blk[w].flags) ? 1.0f : 0.0f;
+        if (w > 0 && w < 128 && flow_run_id(int(w))) c[23] = (ey & 255) >= (flow_level(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8)) & 15) * 32 ? 1.0f : 0.0f;   // over running liquid in its own cell
     }
 }
 
@@ -989,7 +1020,7 @@ Planner P;
 // read (a walk ends when it leaves the groups of the world), so a small world does not owe them to a copy.
 bool map_row_used(int r) {
     const int gnx = (state().sx + 3) >> 2;
-    return r < gnx * 4 || (r >= 256 && r < 256 + gnx);
+    return r < gnx * 4 || (r >= 256 && r < 256 + gnx) || (r >= kFlowRow0 && r < kFlowRow0 + state().sx && flow_on());
 }
 
 bool behind(int c) {

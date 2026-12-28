@@ -8,7 +8,7 @@
 namespace ember::console::body {
 
 constexpr int kMax = 48;
-constexpr int kStepsUp = 1, kCareful = 2, kFloats = 4, kNoWeight = 8, kCurtain = 16;
+constexpr int kStepsUp = 1, kCareful = 2, kFloats = 4, kNoWeight = 8, kCurtain = 16, kCarried = 32;   // kCarried: running liquid pushes it
 // the bits body_step returns
 constexpr int kOnGround = 1, kHitX = 2, kHitZ = 4, kHitHead = 8, kWet = 16, kEyesWet = 32, kSteppedUp = 64;   // fallen quarter blocks << 8
 

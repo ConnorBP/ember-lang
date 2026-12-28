@@ -19,6 +19,7 @@
 #include "console_vox_internal.hpp"
 #include "console_vox_body.hpp"
 #include "console_vox_region.hpp"
+#include "console_vox_flow.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -200,6 +201,7 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
             light_recover(col);
         }
     if (changed > 0 && !small && small_mode != kMany) light_restart();
+    if (changed > 0 && !small && flow_on()) flow_box(x0, y0, z0, x1, y1, z1);
     *units = 1 + columns + (visited >> 4) + (scanned >> 3) + extra;
     return changed;
 }
@@ -311,6 +313,7 @@ void reset() {
     reg_attach(false);
     reg_cold_start();
     path_reset();
+    flow_reset();
     g = State();
     unwant_skin();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
@@ -373,6 +376,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     path_reset();
     light_new_world();
     pack_reset();
+    flow_new_world();
     touch_all();
     *units = 1 + (n >> 6);
     return n;
@@ -433,6 +437,7 @@ int64_t write_cell_phys(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* un
         g.top[col] = uint8_t(rescan(col, int(y) - 1, &scanned));
         *units += scanned >> 3;
     }
+    if (flow_on()) flow_wrote(int(x), int(y), int(z));
     return oldid;
 }
 

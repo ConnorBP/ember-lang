@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_vox_flow.hpp"
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_region.hpp"
@@ -1299,6 +1300,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     shade_end_tick();  // a cart that reads before() has this picture kept for the next tick
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
     far_tick(*R.mod);    // the far map of an endless block world (the horizon)
+    vox::flow_tick();    // the liquids that run (nothing until a cart calls vox_flow)
     return 0;
 }
 

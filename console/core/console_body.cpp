@@ -4,6 +4,7 @@
 // and top are walls.
 #include "console_body.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_flow.hpp"
 
 namespace ember::console::body {
 
@@ -14,6 +15,7 @@ namespace vx = ember::console::vox;
 constexpr int64_t kGrav = 64;          // 1/4,096 block a tick, each tick: a jump of 816 rises 1.27 blocks
 constexpr int64_t kFallMax = 2032;     // the fastest fall, 0.5 block a tick
 constexpr int64_t kWaterGrav = 16, kWaterFall = 224;
+constexpr int64_t kPush = 110;         // running liquid carries a body 1.6 blocks a second
 
 struct Body {
     bool used = false;
@@ -39,7 +41,15 @@ bool solid(int64_t x, int64_t y, int64_t z) {
     const int v = S.cells[(x * S.sz + z) * S.sy + y];
     return !vx::is_air(v) && !(S.blk[v].flags & vx::kFlagLiquid);
 }
-bool liquid_at(int64_t x, int64_t y, int64_t z) {
+bool liquid_cell(int64_t x, int64_t y, int64_t z);
+// is the place (1/4,096 block) in liquid? Running liquid by its height
+bool liquid_at(int64_t x, int64_t yv, int64_t z) {
+    const int64_t y = cell_of(yv);
+    if (!liquid_cell(x, y, z)) return false;
+    if (!vx::flow_on()) return true;
+    return ((yv - y * 4096) >> 9) < (vx::flow_level(x, y, z) & 15);
+}
+bool liquid_cell(int64_t x, int64_t y, int64_t z) {
     const vx::State& S = vx::state();
     if (S.endless) {
         const int64_t w = vx::world_cell(x, y, z);
@@ -155,7 +165,7 @@ bool size(int64_t i, int64_t w, int64_t h, int64_t flags) {
     b.used = true;
     b.hw = w * 8;
     b.hh = h * 16;
-    b.flags = int(flags & 31);
+    b.flags = int(flags & 63);
     return true;
 }
 
@@ -173,8 +183,8 @@ int64_t step(int64_t i) {
     int bits = 0;
     const bool was_ground = b.ground;
     const int64_t eye = b.y + (b.hh * 113) / 128;
-    const bool wet = liquid_at(cell_of(b.x), cell_of(b.y + 640), cell_of(b.z));
-    const bool eyes = liquid_at(cell_of(b.x), cell_of(eye), cell_of(b.z));
+    const bool wet = liquid_at(cell_of(b.x), b.y + 640, cell_of(b.z));
+    const bool eyes = liquid_at(cell_of(b.x), eye, cell_of(b.z));
     // weight
     if (!(b.flags & kNoWeight)) {
         if (wet) {
@@ -187,6 +197,14 @@ int64_t step(int64_t i) {
         }
     }
     const bool careful = (b.flags & kCareful) != 0 && was_ground;
+    const int64_t own_x = b.vx, own_z = b.vz;
+    if ((b.flags & kCarried) && vx::flow_on()) {   // running liquid at the feet pushes the way it runs
+        const int lv = vx::flow_level(cell_of(b.x), cell_of(b.y + 256), cell_of(b.z)), way = (lv >> 8) & 15;
+        if (way != 0) {
+            static const int8_t dx[9] = {0, 0, 5, 7, 5, 0, -5, -7, -5}, dz[9] = {0, 7, 5, 0, -5, -7, -5, 0, 5};
+            b.vx += dx[way] * kPush / 7; b.vz += dz[way] * kPush / 7;
+        }
+    }
     // x
     if (b.vx != 0) {
         const int64_t nx = b.x + b.vx;
@@ -209,6 +227,7 @@ int64_t step(int64_t i) {
             b.z = nz;
         }
     }
+    if (b.flags & kCarried) { if (b.vx != 0) b.vx = own_x; if (b.vz != 0) b.vz = own_z; }   // (the push is the water's, not the body's)
     // y
     b.ground = false;
     if (b.vy != 0) {
@@ -223,9 +242,9 @@ int64_t step(int64_t i) {
         if (each_box(under, under, [&](const int64_t*, const int64_t* h) { return h[1] == b.y; })) b.ground = true;
     }
     if (b.ground) bits |= kOnGround;
-    const bool wet2 = liquid_at(cell_of(b.x), cell_of(b.y + 640), cell_of(b.z));
+    const bool wet2 = liquid_at(cell_of(b.x), b.y + 640, cell_of(b.z));
     if (wet2) bits |= kWet;
-    if (liquid_at(cell_of(b.x), cell_of(b.y + (b.hh * 113) / 128), cell_of(b.z))) bits |= kEyesWet;
+    if (liquid_at(cell_of(b.x), b.y + (b.hh * 113) / 128, cell_of(b.z))) bits |= kEyesWet;
     // falling: the height since the highest point of the flight, on the tick the body lands
     if (b.ground) {
         if (!was_ground && !wet2) {

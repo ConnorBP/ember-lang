@@ -76,7 +76,7 @@ constexpr int kSkyRange = 96;               // the same for the sky at the darke
 constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
 
 // Which native misused its arguments first (one log line each, reset with the device).
-enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMCount };
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMFlow, kMCount };
 
 struct Block {
     uint8_t side = kNoTex, top = kNoTex;
