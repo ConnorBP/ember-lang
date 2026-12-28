@@ -1712,7 +1712,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 - [x] Core and language: H1, M1 to M5, the launchers' settings file (H12) and the small points of these parts; H2 was not confirmed. Also: a depth limit for shader expressions while a game loads, the folder of saved shader programs, the memory of value numbering in very large functions.
 - [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
-- [ ] Sound and music: H3 to H9, M6 to M13.
+- [x] Sound and music: H3 to H9, M6 to M13. (repaired 2026-12-28, each with a test that fails without it; no shipped tune changes, 28 games compared bit for bit)
 - [ ] M20 (edge cases of the native program and the ahead-of-time filters), the rest of M21 (the arm64 job without the console, traps of helper scripts).
 - [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
 - [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
@@ -1736,3 +1736,10 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
   - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
 - [ ] Glass (its frame must use the same rule for built blocks, `e_vox_built`) and wave two (the moving picture of lamps and water inside `e_vox_skin`) have to be joined by hand; the generated text for `land` has 57,818 of 65,536 bytes, so wave two's shorter `#line` form has to come with them.
+
+## Left After the Music Repairs (2026-12-28)
+
+- [ ] With reverb, glue or ducking on, the cut that protects a late processor lifts only in a pause of the tune: let the filters fade back in under music that never pauses.
+- [ ] The console sends kick counter 0 while a section has no ducking; send the counter always, then the scheduler and the page need no workaround, and the first kick after it ducks with a muted drum lane too.
+- [ ] A new game on the page does not reset the reverb and the glue; the last room rings out in real time (native starts fresh).
+- [ ] Cost of a block on the handheld for a tune with the whole mix.

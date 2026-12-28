@@ -165,6 +165,9 @@ wave1_music_wasm_and_fast() {
   # audio_filters_test: the lane routing of audio.js for the music filters against a fake AudioContext with an AudioWorklet (plan_MUSIC_FILTERS 3)
   node "$ROOT/console/tests/audio_filters_test.cjs" "$ROOT" > "$LOGDIR/audio_filters.log" 2>&1 || { show_log 40 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test failed"; sub_rc=1; }
   grep -q '^audio_filters_test: PASS$' "$LOGDIR/audio_filters.log" || { show_log 20 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test printed no PASS line"; sub_rc=1; }
+  # the reverb and the glue of the music mix: the worklets alone, then audio.js with them (ducking by real kicks only, a node that fails is left out)
+  node "$ROOT/console/tests/filter_mix_worklet_test.cjs" "$ROOT" > "$LOGDIR/filter_mix_worklet.log" 2>&1 || { show_log 40 "$LOGDIR/filter_mix_worklet.log"; echo "::error::filter_mix_worklet_test failed"; sub_rc=1; }
+  node "$ROOT/console/tests/audio_mix_fix_test.cjs" "$ROOT" > "$LOGDIR/audio_mix_fix.log" 2>&1 || { show_log 40 "$LOGDIR/audio_mix_fix.log"; echo "::error::audio_mix_fix_test failed"; sub_rc=1; }
   # music_ui_test: the Music panel against a fake DOM, and the hook block cut from app.js (plan_MUSIC_KIT 2.7, 5.1); elapsed seconds are printed, never gated
   t_mui=$SECONDS
   node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { show_log 40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; sub_rc=1; }
