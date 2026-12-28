@@ -365,6 +365,56 @@ function readFixture() {
   return { bin: new Uint8Array(bin), hash: Number(/hash (-?\d+)/.exec(txt)[1]), size: Number(/bytes (\d+)/.exec(txt)[1]) };
 }
 
+
+// the same for a region of rule 2 (format 4, the land number): the cart with @land(2) and a tower in region 1 must write the bytes of console/tests/fixtures/region_land2.bin, and the module
+// loading that file gives the native world; the blob of a save waits for the regions (one moment): console/core/console_vox_region.cpp
+function rule2Source(src) {
+  let c = src;
+  const sub = (a, b) => { const at = c.indexOf(a); if (at < 0) throw new Error('rule 2 cart: ' + a); c = c.slice(0, at) + b + c.slice(at + a.length); };
+  sub('fn rule_body(x0: i64, z0: i64) {', 'fn rule_body(x0: i64, z0: i64, top: i64) {');
+  sub('vox_box(at(x, 0, z), at(x, 18, z), 1, -1);', 'vox_box(at(x, 0, z), at(x, top - 1, z), 1, -1);');
+  sub('vox_set(x, 19, z, 2);', 'vox_set(x, top, z, 2);');
+  sub('@land\nfn make(x0: i64, z0: i64) { rule_body(x0, z0); }', '@land(2)\nfn make(x0: i64, z0: i64, rule: i64) { let mut top: i64 = 19; if (rule >= 2) { top = 29; } rule_body(x0, z0, top); }');
+  sub('@far\nfn look(x: i64, z: i64) -> i64 { return far(20, 2); }', '@far(2)\nfn look(x: i64, z: i64, rule: i64) -> i64 { if (rule >= 2) { return far(30, 2); } return far(20, 2); }');
+  return c;
+}
+async function sameLand2(M, src) {
+  const bin = new Uint8Array(fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_land2.bin')));
+  const txt = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_land2.txt'), 'utf8');
+  const want = Number(/hash (-?\d+)/.exec(txt)[1]);
+  const r2 = rule2Source(src);
+  const P = { tx: 600, tz: 20, px: 620, pz: 36 };
+  const be = new MemBackend();
+  const s = new Session(M, be, 'l:');
+  check(s.start(r2) >= 0, 'land 2: the cart with @land(2) loads in the module');
+  s.cam(610, 30);
+  check((await s.settle()) >= 0, 'land 2: the view is ready');
+  s.cmd(1, P.tx, 20, P.tz, P.tx + 2, 44, P.tz + 2, 7); await s.tick();
+  s.cmd(1, P.tx + 1, 22, P.tz + 1, P.tx + 1, 44, P.tz + 1, 0); await s.tick();
+  s.cmd(1, P.px, 8, P.pz, P.px + 7, 19, P.pz + 7, 0); await s.tick();
+  await s.settle();
+  check(await s.flush(), 'land 2: the changes are stored');
+  const rec = [...be.m.entries()].filter(([k]) => /:777:1:0:[ab]$/.test(k));
+  check(rec.length >= 1, 'land 2: a record of region 1 0 of world 777');
+  const mine = rec.length ? rec.sort((a, b) => b[1].counter - a[1].counter)[0][1].bytes : new Uint8Array(0);
+  check(mine.length === bin.length && mine.every((b, i) => b === bin[i]) && mine[2] === 4, 'land 2: the module writes byte for byte the format 4 region the native core wrote (' + mine.length + ' of ' + bin.length + ' bytes)');
+  const be2 = new MemBackend([['l2:reg:777:1:0:a', { world: '777', rx: 1, rz: 0, counter: 1, crc: crc32(bin), bytes: bin }]]);
+  const s2 = new Session(M, be2, 'l2:');
+  s2.start(r2); s2.cam(610, 30); await s2.settle(); await s2.tick(30);
+  check(s2.hash() === want, 'land 2: the module loading the native format 4 file gives the native world hash ' + want + ' (got ' + s2.hash() + ')');
+  // one moment: the blob of a save waits for the regions
+  const be3 = new MemBackend();
+  const s3 = new Session(M, be3, 'l3:');
+  s3.start(src); s3.cam(100, 100); await s3.settle();
+  s3.cmd(1, 100, 20, 100, 102, 44, 102, 7); await s3.tick();
+  s3.cmd(11, 77); await s3.tick();
+  const held = !M._ec_blob_pending(3) && s3.getSlot(33) === 1;
+  let waited = 0;
+  while (!M._ec_blob_pending(3) && waited < 400) { await s3.tick(); waited++; }
+  check(held && M._ec_blob_pending(3) && [...be3.m.keys()].some((k) => /:777:0:0:/.test(k)), 'one moment: the module holds the blob until the changed region is stored (' + waited + ' ticks)');
+  console.log('LAND2 region ' + mine.length + ' bytes, pinned hash ' + want);
+}
+
 async function sameWorld(M, src) {
   const fx = readFixture();
   const P = { tx: 20, tz: 21, px: 40, pz: 36 };
@@ -540,6 +590,7 @@ async function cuts(M, src) {
   await worldsModule(M);
   await farmWeb(M);
   await sameWorld(M, src);
+  await sameLand2(M, src);
   await sameThings(M, src);
   await cuts(M, src);
   {

@@ -219,9 +219,16 @@
     }
     function closeOthers() { if (env.closeOthers) env.closeOthers(); }
     button.addEventListener('click', function () { if (pop.hidden) open(); else close(true); });
-    document.addEventListener('pointerdown', function (ev) { if (!pop.hidden && !ev.target.closest('.tb-share') && !ev.target.closest('.ep-modal')) close(false); });
+    // over the page the menu closes as a press outside begins; in the phone's More sheet it stands between the other controls and closes with the click:
+    // closed before, it took the pressed button away from under the finger
+    function inFlow() { return getComputedStyle(pop).position === 'static'; }
+    ['pointerdown', 'click'].forEach(function (n) {
+      document.addEventListener(n, function (ev) {
+        if (!pop.hidden && !ev.target.closest('.tb-share') && !ev.target.closest('.ep-modal') && ev.isTrusted && inFlow() === (n === 'click')) close(false);
+      }, true);
+    });
     document.addEventListener('focusin', function (e) {
-      if (!pop.hidden && !e.target.closest('.tb-share, .ep-modal') && e.target.getAttribute('aria-hidden') !== 'true') close(false);
+      if (!pop.hidden && !inFlow() && !e.target.closest('.tb-share, .ep-modal') && e.target.getAttribute('aria-hidden') !== 'true') close(false);
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden && !document.querySelector('.ep-modal')) close(true); });
 

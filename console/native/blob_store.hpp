@@ -180,8 +180,9 @@ public:
     // The program pauses or goes to the background: the changes of an endless block world are written now (the screen waits, the game does not end).
     void save_now() {
         poll();
-        hurry();
         regions.flush();
+        poll();   // (a save that waited for the regions of its moment may go now; no tick comes that would ask for it)
+        hurry();
     }
     RegionHost regions;
 
@@ -226,6 +227,9 @@ public:
         ec_set_leaving(1);
         for (int i = 0; i < 30; ++i) {
             tick();
+            bool saved = false;
+            for (int s = 0; s < kBlobSlots; ++s) saved = ec_blob_pending(s) || saved;
+            if (saved) regions.flush();   // (what the cart changed in the world in the ticks of leaving is stored before the save that speaks of it)
             poll();
             wait_idle(200);
             drain_done();

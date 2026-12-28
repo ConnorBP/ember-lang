@@ -219,6 +219,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used);   // co
 extern int64_t g_light_prof_ns[8];   // light_piece_add: 0 resetting the columns, 1 the sky's seeds, 2 the sky's spread, 3 the lamps' seeds and borders, 4 the lamps' spread, 5 cells visited
 void prof_reset();
 bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the piece it makes
+int64_t land_rule_now();                      // ... and the rule number it is made with (its region's: console_vox_region.hpp), 1 when none runs
 int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
 // How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.
 int64_t ready_radius(int64_t* units);

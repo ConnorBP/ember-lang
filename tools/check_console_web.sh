@@ -187,6 +187,9 @@ wave1_music_wasm_and_fast() {
   # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
   node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
   grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
+  # one_version_test: a page older than the game it fetched asks once for its own page and reloads at most once (same build, other build, twice, storage refused, no network, slow, changed text, Market cart, embed); node only
+  node "$ROOT/console/tests/one_version_test.cjs" "$ROOT" > "$LOGDIR/one_version.log" 2>&1 || { show_log 40 "$LOGDIR/one_version.log"; echo "::error::one_version_test failed"; sub_rc=1; }
+  grep -q '^one_version_test: PASS' "$LOGDIR/one_version.log" || { show_log 20 "$LOGDIR/one_version.log"; echo "::error::one_version_test printed no PASS line"; sub_rc=1; }
   # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
   node "$ROOT/console/tests/palette_test.cjs" "$ROOT" > "$LOGDIR/palette_test.log" 2>&1 || { show_log 40 "$LOGDIR/palette_test.log"; echo "::error::palette_test failed"; sub_rc=1; }
   grep -q '^palette_test: PASS$' "$LOGDIR/palette_test.log" || { show_log 20 "$LOGDIR/palette_test.log"; echo "::error::palette_test printed no PASS line"; sub_rc=1; }
@@ -732,7 +735,7 @@ wave2_cairnlight_awake() {
 
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|market_words_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"

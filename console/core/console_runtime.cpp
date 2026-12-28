@@ -96,6 +96,7 @@ struct Module {
     std::string src;                      // the source this module was compiled from (reset-record lookup)
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
+    int land_newest = 1;      // the newest land rule (@land(2)); 1 without a number
     int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
     int far_slot = -1;        // the generated driver of the @far function
     int wake_slot = -1;       // the generated driver of the @wake function
@@ -403,6 +404,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
     lt.to(LtPhase::LandPrep);
+    m->land_newest = lprep.newest;
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
@@ -1092,6 +1094,7 @@ int start_module(bool cold) {
     R.last_setup_units = 0;
     g_land_worst = 0;
     g_far_warned = false;
+    vox::reg_set_newest(m.land_newest);
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;

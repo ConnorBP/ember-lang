@@ -14,6 +14,10 @@ namespace ember::console::blob {
 constexpr int kSlots = 4;
 constexpr int kMaxBytes = 131072;
 
+// One moment for the save (console_vox_region.cpp): while an endless world is in play, a blob_save makes the changed regions of the world safe first; the blob is handed to the host
+// (pending) only when they are, and until then blob_info says 1 (writing). The world's core installs the two functions when a host takes the regions: `ask` gives the number of the moment
+// a save made now waits for (0: none), `done` the number of the newest moment that is over.
+void set_moment_hooks(uint64_t (*ask)(), uint64_t (*done)());
 void reset();                                            // a cart is loaded: all slots empty, nothing pending
 // cart side
 int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units);

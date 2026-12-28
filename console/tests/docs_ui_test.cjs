@@ -185,6 +185,8 @@ section('insert placement');
   eq(put(cart, 0, 'cls(c)', 'cls').split('\n').slice(-4, -2), ['    circ(x, 2, 3);', '    cls(c);'], 'outside every function a statement joins the end of the @on_tick body');
   eq(put('@on_tick fn tick() {}\n', 0, 'cls(c)', 'cls'), NOT_IN_BODY, 'an empty @on_tick body takes it');
   eq(put('struct P { x: i64 }\n', 0, 'cls(c)', 'cls'), 'put the caret inside a function to insert code', 'no @on_tick and no function: a refusal that names the fix');
+  for (const lead of ['@land(2)\n', '@land(2)   // the newest rule\n', '@wake\n', '@land(2)\n// made anew at every return\n'])
+    eq(put(cart, word, lead + 'fn helper() {}', 'example'), 'move the caret outside every function to insert a declaration', 'an example that begins with ' + JSON.stringify(lead) + ' is a declaration');
   eq(put(cart, word, 'fn helper() {}', 'example'), 'move the caret outside every function to insert a declaration', 'a declaration inside a function is refused');
   eq(put(cart, 3, 'fn helper() {\n    cls(1);\n}', 'example').split('\n').slice(0, 6), ['global x: i64 = 1;', '', 'fn helper() {', '    cls(1);', '}', ''], 'a declaration goes below the caret line, after a blank line');
   eq(put(cart, word, 'if (x) {\n    cls(1);\n}', 'example').split('\n').slice(3, 7), ['    cls(1); // night', '    if (x) {', '        cls(1);', '    }'], 'an example is re-indented to the caret line');

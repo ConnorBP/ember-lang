@@ -4059,3 +4059,7 @@ Open points: `TODO.md`, "Water and Slag That Run".
 - **For every shader game:** the walk of the next picture is handed to the chip early, and the driver gets no notes.
 
 Open points: `TODO.md`, "Glass and Ice One Sees Through".
+
+## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
+
+- The land of an endless world can grow with later versions without moving the ground under a player's house: each region keeps the rule it was built under. Next in Cairnlight: caves with signs, doors that ask for light, small places.

@@ -13,16 +13,29 @@ struct Slot {
     std::vector<uint8_t> bytes;
     int len = 0, state = 0, stored_counter = 0, last_counter = 0;
     bool pending = false;
+    // One moment for the save: `need` is the moment the newest save waits for (0 none). While it waits, the save before it stays in `old`, so the host can still take that one when its
+    // moment is done: a cart that saves faster than the store answers does not put its save off for ever.
+    uint64_t need = 0, old_need = 0;
+    std::vector<uint8_t> old;
+    int old_len = 0, old_counter = 0;
+    bool old_on = false, give_old = false;   // `old` holds a save; the one pending() has just offered is that one
 };
 Slot g_s[kSlots];
+uint64_t (*g_moment_ask)() = nullptr;
+uint64_t (*g_moment_done)() = nullptr;
 bool g_used = false, g_leaving = false;
 int64_t g_caps = 0;
 
+bool safe_now(uint64_t need) { return need == 0 || !g_moment_done || g_moment_done() >= need; }
+void forget(Slot& s) { s.pending = s.old_on = s.give_old = false; s.need = s.old_need = 0; }
+
 }  // namespace
+
+void set_moment_hooks(uint64_t (*ask)(), uint64_t (*done)()) { g_moment_ask = ask; g_moment_done = done; }
 
 void reset() {
     for (Slot& s : g_s) {
-        s.len = 0; s.state = 0; s.stored_counter = 0; s.last_counter = 0; s.pending = false;
+        s.len = 0; s.state = 0; s.stored_counter = 0; s.last_counter = 0; forget(s);
     }
     g_used = false;
     g_leaving = false;
@@ -33,6 +46,14 @@ int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units)
     const int64_t slot = arg & 15, len = arg >> 4;
     if (slot >= kSlots || arg < 0 || len < 0 || len > kMaxBytes || len > data_len || (len > 0 && !data)) return 0;
     Slot& s = g_s[slot];
+    const uint64_t need = g_moment_ask ? g_moment_ask() : 0;   // (the changed regions of an endless world are written now; the bytes go to the host when they are safe)
+    if (need == 0) s.old_on = false;
+    else if (s.pending && need > s.need && (!s.old_on || safe_now(s.need))) {
+        s.bytes.swap(s.old);
+        s.old_len = s.len; s.old_counter = s.last_counter; s.old_need = s.need; s.old_on = true;
+    }
+    s.give_old = false;
+    s.need = need;
     if (s.bytes.size() < size_t(kMaxBytes)) s.bytes.resize(size_t(kMaxBytes));
     if (len > 0) std::memcpy(s.bytes.data(), data, size_t(len));
     s.len = int(len);
@@ -80,14 +101,31 @@ void provide(int slot, int len, int state, int counter) {
     s.len = (len < 0 || len > kMaxBytes) ? 0 : len;
     s.state = (state == 2 && s.len > 0) ? 2 : (state == 4 ? 4 : 0);
     s.stored_counter = s.last_counter = counter < 0 ? 0 : counter;
-    s.pending = false;
+    forget(s);
 }
 
-bool pending(int slot) { return slot >= 0 && slot < kSlots && g_s[slot].pending; }
-const uint8_t* data(int slot) { return (slot >= 0 && slot < kSlots && !g_s[slot].bytes.empty()) ? g_s[slot].bytes.data() : nullptr; }
-int length(int slot) { return (slot >= 0 && slot < kSlots) ? g_s[slot].len : 0; }
-int counter(int slot) { return (slot >= 0 && slot < kSlots) ? g_s[slot].last_counter : 0; }
-void taken(int slot) { if (slot >= 0 && slot < kSlots) g_s[slot].pending = false; }
+bool pending(int slot) {   // chooses the save that data(), length(), counter() and taken() speak of: the newest whose moment is done
+    if (slot < 0 || slot >= kSlots) return false;
+    Slot& s = g_s[slot];
+    s.give_old = false;
+    if (!s.pending) return false;
+    if (safe_now(s.need)) return true;
+    s.give_old = s.old_on && safe_now(s.old_need);
+    return s.give_old;
+}
+const uint8_t* data(int slot) {
+    if (slot < 0 || slot >= kSlots) return nullptr;
+    const std::vector<uint8_t>& b = g_s[slot].give_old ? g_s[slot].old : g_s[slot].bytes;
+    return b.empty() ? nullptr : b.data();
+}
+int length(int slot) { return (slot >= 0 && slot < kSlots) ? (g_s[slot].give_old ? g_s[slot].old_len : g_s[slot].len) : 0; }
+int counter(int slot) { return (slot >= 0 && slot < kSlots) ? (g_s[slot].give_old ? g_s[slot].old_counter : g_s[slot].last_counter) : 0; }
+void taken(int slot) {
+    if (slot < 0 || slot >= kSlots) return;
+    Slot& s = g_s[slot];
+    if (!s.give_old) s.pending = false;
+    s.old_on = s.give_old = false;
+}
 
 void done(int slot, int counter, bool ok) {
     if (slot < 0 || slot >= kSlots) return;

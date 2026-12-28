@@ -23,6 +23,7 @@ void far_free();                          // the world goes
 void far_set_active(bool on);             // the cart has an @far function (the runtime sets it at load, endless worlds only)
 bool far_active();
 bool far_active_xz(int64_t* x, int64_t* z);   // the author's rule is running: the block it is asked for
+int64_t far_rule_now();                       // ... and the rule number of the region of its cell
 // The tick's work: the pieces that are whole give their cells, then the rings, nearest first, coarse first, until `budget` units are spent (a call of the rule may pass it).
 // Returns the units spent. Resumable: the cursor is kept.
 int64_t far_step(int64_t budget, FarRule rule, void* ctx);

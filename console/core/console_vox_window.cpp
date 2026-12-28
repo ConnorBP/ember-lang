@@ -36,7 +36,7 @@ struct Win {
     std::vector<uint8_t> touched[256];                                    // a bit for each cell of the piece that the cart wrote while the piece was here
     std::vector<uint8_t> flowed[256];                                     // of these, the cells only running liquid changed (the land rule's own air): dry again they are no change any more
     bool active = false;                                                  // a land rule runs
-    int64_t lcx = 0, lcz = 0;
+    int64_t lcx = 0, lcz = 0, lrule = 1;
     int lslot = 0;
     int64_t stray = 0;                                                    // cells the rule tried to write outside its piece
     int64_t est[4] = {110000, 60000, 13000, 140000};                      // land_step: what the next stage of each kind will cost, a running mean of the last ones
@@ -295,6 +295,7 @@ bool land_active(int64_t* x0, int64_t* z0) {
     *z0 = W.lcz * 16;
     return true;
 }
+int64_t land_rule_now() { return W.active ? W.lrule : 1; }
 int64_t land_get(int64_t x, int64_t y, int64_t z) {
     if (fl_shr(x, 4) != W.lcx || fl_shr(z, 4) != W.lcz || y < 0) return -1;
     if (y >= mut().sy) return 0;
@@ -395,6 +396,7 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
         W.lcx = bcx;
         W.lcz = bcz;
         W.lslot = s;
+        W.lrule = reg_rule_of_piece(bcx, bcz);
         W.stray = 0;
         const int64_t tr0 = now_ns();
         if (rule) ok = rule(ctx, bcx * 16, bcz * 16, &lu);
@@ -496,7 +498,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
         case 1: {
             int64_t lu = 0;
             bool ok = true;
-            W.active = true; W.lcx = J.cx; W.lcz = J.cz; W.lslot = s; W.stray = 0;
+            W.active = true; W.lcx = J.cx; W.lcz = J.cz; W.lslot = s; W.lrule = reg_rule_of_piece(J.cx, J.cz); W.stray = 0;
             const int64_t tr0 = now_ns();
             if (rule) ok = rule(ctx, J.cx * 16, J.cz * 16, &lu);
             W.active = false;
