@@ -1002,7 +1002,9 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
 static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const NativeArgVal* args, size_t nargs) {
     NativeCallResult r = call_native_typed(fn_ptr, sig, args, nargs);
     if (r.kind != NativeCallResult::K::Unsupported) return r;
-    if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs) {
+    // the general call returns one machine word or one float: a slice, a lambda, an array or a struct is not one (it would be read as a whole number)
+    const bool ret_is_aggregate = sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len != 0 || !sig.ret.struct_name.empty();
+    if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs && !ret_is_aggregate) {
         GenArg ga[kGenericNativeMaxArgs];
         for (size_t i = 0; i < nargs; ++i) {
             switch (args[i].kind) {
@@ -2003,11 +2005,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                             ++wi;
                         }
                     }
-                    // depth-leave (mirrors emit_arm64's emit_depth_leave after a native call)
-                    if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
-                        ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // depth-leave AFTER the native (as the JIT emitters do): a script called back from the native runs one level deeper
+                    if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
+                        ic.ectx->call_depth--;
                     // GA-SAFE-03: an extension store refused an allocation (quota
                     // or bad_alloc) and raised a pending trap: deliver it now,
                     // regardless of emit_budget_checks (JIT code compiled with
@@ -2339,7 +2341,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (!ic.ectx || !ic.ctx.emit_depth_checks) break;
                 int32_t depth = ic.ectx->call_depth;
                 int32_t maxd = ic.ectx->max_call_depth;
-                if (depth < 0 || depth >= maxd - 1) {
+                if (depth < 0 || int64_t(depth) >= int64_t(maxd) - 1) {   // (64 bit: maxd - 1 wraps at INT32_MIN)
                     EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow,
                         "stack overflow: call depth exceeded");
                 }

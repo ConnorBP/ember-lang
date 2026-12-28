@@ -91,7 +91,7 @@ int main(int, char**) {
   {   // control: the harness sees a crash
     fflush(stdout);
     const pid_t pid = fork();
-    if (pid == 0) { raise(SIGSEGV); _exit(0); }
+    if (pid == 0) { signal(SIGSEGV, SIG_DFL); raise(SIGSEGV); _exit(0); }   // (the default action: a sanitizer would take the signal otherwise)
     int st = 0; waitpid(pid, &st, 0);
     const bool seen = WIFSIGNALED(st);
     std::printf("control, a child that crashes on purpose: %s\n", seen ? "seen" : "NOT SEEN");

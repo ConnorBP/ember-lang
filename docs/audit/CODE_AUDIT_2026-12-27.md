@@ -258,24 +258,24 @@ No source files were modified during this audit. All findings are verified direc
 ## LOW Findings (Summary)
 
 ### Compiler, ThinIR, Interpreter & JIT (`src/`, `console/core/`)
-- `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters.
+- `src/thin_interp.cpp:1974-1978`: `call_depth` is decremented *before* `call_native` instead of after (via RAII guard), allowing re-entrant native callbacks an extra depth level relative to both JIT emitters. (repaired 2026-12-27: the depth is left after the native, as in the JIT emitters; no separate test)
 - `src/thin_interp.cpp:176-200, 456-458`: `InterpArena::alloc_zero` wraps near `SIZE_MAX - 15`, discards its computed alignment `pad`, and does not cap `frame_size` against `THIN_MAX_FRAME_BYTES`. (repaired 2026-12-27: a huge request throws bad_alloc, the chunk start is aligned by its pad, a frame over the limit traps; no separate test for the wrap)
-- `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow.
+- `src/thin_vec.hpp:79, 106-119`: `PtrVec::assign` zeroes `head()->n` before `grow(n)` (breaks strong exception guarantee on OOM); `grow` skips placement-new for `Head`; `insert` does not guard `n + k` overflow. (repaired 2026-12-27: assign builds the new block before it lets go of the old one, insert checks n + k; no separate test)
 - `src/thin_lower.cpp:6902-6919`: `longest_call_chain` uses unguarded C++ recursion via `std::function` (convert to iterative DFS or add `DepthGuard`). (repaired 2026-12-27: iterative; test shader_depth, 200,000 functions in a line on a 256 KB stack)
-- `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing.
-- `src/thin_interp.cpp:2309-2310`, `src/thin_emit.cpp:502`, `src/thin_emit_arm64.cpp:1378`: `max_call_depth - 1` overflows/wraps when `max_call_depth == INT32_MIN`.
-- `src/jit_memory.cpp:68-77`: `check_memory_for_code` wrap on `code_size > SIZE_MAX - 4095` and racy `unchecked.store(0)`.
-- `src/lexer.cpp:148`: `r.toks.reserve(src.size() / 3 + 16)` eagerly reserves ~18.7× input bytes (56 B tokens) even for comment/whitespace-heavy inputs.
-- `src/engine.cpp:205-208, 248-251`: `AbsFixup::addend` is not bounds-checked against `fn.rodata.size()`.
+- `src/thin_interp.cpp:973-992`: `call_native` fallback to `native_call_generic` classifies unsupported aggregate/slice/lambda returns as `GenRetK::Int` instead of refusing. (repaired 2026-12-27: an aggregate return is refused instead of read as a whole number; no separate test)
+- `src/thin_interp.cpp:2309-2310`, `src/thin_emit.cpp:502`, `src/thin_emit_arm64.cpp:1378`: `max_call_depth - 1` overflows/wraps when `max_call_depth == INT32_MIN`. (repaired 2026-12-27: the interpreter compares in 64 bits (test interp_side_table); the two emitters compute in 64 bits already)
+- `src/jit_memory.cpp:68-77`: `check_memory_for_code` wrap on `code_size > SIZE_MAX - 4095` and racy `unchecked.store(0)`. (repaired 2026-12-27: an absurd size is checked at once instead of wrapping the counter; the store(0) race is left)
+- `src/lexer.cpp:148`: `r.toks.reserve(src.size() / 3 + 16)` eagerly reserves ~18.7× input bytes (56 B tokens) even for comment/whitespace-heavy inputs. (repaired 2026-12-27: the up-front reserve is capped at 1 Mi tokens)
+- `src/engine.cpp:205-208, 248-251`: `AbsFixup::addend` is not bounds-checked against `fn.rodata.size()`. (repaired 2026-12-27: a fixup whose addend is past the rodata is skipped)
 
 ### Console Core (`console/core/`)
 - `console/core/console_device.cpp:89-127, 189-192` & `console_runtime.cpp:1293-1296`: `device_reset()` does not zero `fltab`/`mixtab` (stale values persist after reset/cold-load trap or `music_stop()`+trap).
 - `console/core/console_music.inc:1260, 1422-1426`: A `section`'s `reverb` line overwrites inherited `send` levels from the main tune because `alt_seen_send[cur_sec_idx]` starts all `false`.
-- `console/core/console_market.cpp:271-272`: `meta_signature_good()` silently treats any non-`"plus"` `shell` string as `"pocket"` instead of rejecting unknown values.
+- `console/core/console_market.cpp:271-272`: `meta_signature_good()` silently treats any non-`"plus"` `shell` string as `"pocket"` instead of rejecting unknown values. (repaired 2026-12-27: an unknown shell is refused; covered by the market tests, no separate test)
 - `console/core/console_music.inc:1101, 1476` & `ember_console.hpp:209`: Stale error strings omit newer keywords (`pad`, `reverb`, `send`, `glue`, `duck`, etc.); `ec_audio_mix()` comment says `(all 0 when none)` while `mixtab[0] == -1` when glue/duck runs without reverb.
-- `console/core/console_runtime.cpp:255-261`: `std::atoi` on `EMBER_LOAD_THREADS` (prefer `std::strtol` with range check).
-- `console/core/console_blob.cpp:40`: Signed `int` increment `last_counter + 1`.
-- `console/core/console_shader.cpp:517`: Endless-world shader twin build does not set `g_retry_turns = true` on `t.g.needs_turns && !prep.turns` (unlike line 460).
+- `console/core/console_runtime.cpp:255-261`: `std::atoi` on `EMBER_LOAD_THREADS` (prefer `std::strtol` with range check). (repaired 2026-12-27: strtol with a whole-string check)
+- `console/core/console_blob.cpp:40`: Signed `int` increment `last_counter + 1`. (repaired 2026-12-27: the counter stops at its largest number)
+- `console/core/console_shader.cpp:517`: Endless-world shader twin build does not set `g_retry_turns = true` on `t.g.needs_turns && !prep.turns` (unlike line 460). (repaired 2026-12-27: the endless twin asks for the turn counter pass as the main build does)
 
 ### Native Host, Audio & AOT (`console/native/`, `examples/filter_plugin/aot/`)
 - `console/native/pocket_audio.hpp:807-812`: `rev_idle_` only resets when `any_rev_send` is true (not when tail peak rises above `1e-5f`), risking premature tail cutoff.
@@ -288,8 +288,8 @@ No source files were modified during this audit. All findings are verified direc
 - `console/native/pocket_host.cpp:618-632`: `hot_swap_cart()` (`--watch`) does not re-arm `jit_guard` with the new SHA-256 key, lacks null check on `ec_diag_ptr()`, and skips `choose_backend()`.
 - `console/native/pocket_sdl.cpp:1169-1172`: `pk_cached` pointer+length shortcut can false-hit on same-length `--watch` swap if the allocator reuses the buffer.
 - `console/native/pocket_sdl.cpp`: Minor edge cases at `:1790-1793` (`saw_touch` set before direct-touch check), `:1092-1093` (`recover_gl` ignores `finish()` return & `lay_w > 0`), `:1484` (`hide_message` unpauses audio while backgrounded), `:257` (`EMBER_POCKET_FILTER_QUALITY=""` -> 0), `:272-275` (`AudioWarm` `strtol` unvalidated), `:209-214` (ALSA retry uses `requested` vs `first.freq`), `:1124` (`nops >= 0`), `:1341-1343` (`stamp_flat` `kMsgW - 1`), `:2334-2336` (`ec_palette_rgba()` null check).
-- `console/native/market_client.hpp:373-381, 583-591`: Curl overflow path breaks and calls blocking `waitpid()` without `kill(pid, SIGKILL)`.
-- `console/native/pocket_jit_guard.cpp:344-346`: Silent path truncation at `>= 1024` bytes; missing `atomic_signal_fence` before `g_armed = 1`.
+- `console/native/market_client.hpp:373-381, 583-591`: Curl overflow path breaks and calls blocking `waitpid()` without `kill(pid, SIGKILL)`. (repaired 2026-12-27: the child is killed when the output overflows; no separate test)
+- `console/native/pocket_jit_guard.cpp:344-346`: Silent path truncation at `>= 1024` bytes; missing `atomic_signal_fence` before `g_armed = 1`. (repaired 2026-12-27: a path or key that does not fit disarms the guard instead of being cut; the signal fence is left)
 - `examples/filter_plugin/aot/ember_aot.cpp:395, 409` & `aot_instance.cpp:51`: Missing `o.good()` check, unescaped `p.name`/`p.units` strings, unguarded `memcpy` if `globals_size == 0`.
 - `console/native/pocket_settings.hpp:198-212`, `pocket_host.cpp:790-791, 1196, 1241`, `region_store.hpp:305`: Missing parent-dir `fsync`/unlink on write error; `std::atoi` on CLI flags; missing null/empty guards.
 

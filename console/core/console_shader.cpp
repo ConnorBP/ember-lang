@@ -521,6 +521,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             t.for_endless = true;
             t.twin = -1;
             if (!shader_to_glsl(prog, *fd, gb, layouts, t.g)) {
+                if (t.g.needs_turns && !prep.turns) { g_retry_turns = true; errs.push_back({0, 0, "(prepared again with the turn counter)"}); return false; }   // as for the main build above
                 for (const ShaderDiag& d : t.g.errs) errs.push_back(d);
                 if (t.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do in an endless world"});
                 continue;

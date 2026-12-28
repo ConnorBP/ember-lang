@@ -156,6 +156,21 @@ int main() {
         ok(tr, "a table that cannot be allocated ends the run in a trap");
         ok(interp_arena_in_use_for_test() == 0, "and the frame taken before it is given back (in use: " + std::to_string(interp_arena_in_use_for_test()) + " bytes)");
     }
+    // a depth limit of INT32_MIN: `limit - 1` wrapped to the largest number and nothing ever trapped
+    {
+        ThinFunction h = make_fn(1, 5, 7);
+        ThinInstr dc; dc.op = ThinOp::DepthCheck;
+        h.blocks[0].instrs.insert(h.blocks[0].instrs.begin(), dc);
+        CodeGenCtx cx; cx.emit_budget_checks = false; cx.emit_depth_checks = true;
+        InterpDispatch d; context_t ec;
+        ec.call_depth = 0; ec.max_call_depth = INT32_MIN;
+        bool trp = false;
+        interpret_thin_i64_safe(h, d, cx, &ec, nullptr, 0, &trp);
+        ok(trp, "a call depth limit of INT32_MIN traps at the depth check");
+        ec.call_depth = 0; ec.max_call_depth = 1000;
+        trp = false;
+        ok(interpret_thin_i64_safe(h, d, cx, &ec, nullptr, 0, &trp) == 12 && !trp, "control: a limit of 1000 lets the function run");
+    }
     std::printf("interp_side_table: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

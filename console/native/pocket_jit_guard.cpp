@@ -341,6 +341,7 @@ void JitGuard::arm(const std::string& key, int level) {
     // The handler's buffers first, then the flag, then the marker file: a crash while writing the marker is still recorded.
     if (!usable_) { armed_ = false; g_armed = 0; return; }
     const std::string cp = crashed_path();
+    if (cp.size() >= sizeof g_crash_path || key.size() >= sizeof g_crash_key) { armed_ = false; g_armed = 0; return; }   // (a cut path would write the marker somewhere else)
     std::snprintf(g_crash_path, sizeof g_crash_path, "%s", cp.c_str());
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
     g_armed = 1;

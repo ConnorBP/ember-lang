@@ -67,6 +67,7 @@ inline size_t round_up_to_page(size_t n) {
 // code mapped (and on the first allocation), not once per function (a cart of 500 functions did 500 reads at load).
 static void check_memory_for_code(size_t code_size) {
     static std::atomic<size_t> unchecked{SIZE_MAX / 2};
+    if (code_size > (size_t(1) << 40)) { EMBER_LT(MemCheck); safety::check_memory_limit(); return; }   // (no real function: and the sum below must not wrap)
     const size_t mapped = (code_size + 4095) & ~size_t(4095);   // every mapping is whole pages at least
     const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
     if (u >= (size_t(1) << 20)) {
