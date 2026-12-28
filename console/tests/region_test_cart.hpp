@@ -49,6 +49,7 @@ fn command() {
     if (op == 5) { save(31, thing_set(load(4), load(5), load(6))); }
     if (op == 9) { vox_world(load(4)); vox_endless(seed); }
     if (op == 10) { save(31, vox_world_erase(load(4))); }
+    if (op == 12) { vox_set(load(5), load(6), load(7), 7); bsv[0] = (load(4) & 255) as u8; save(31, blob_save(bsv[..], 3 + 16 * 8)); }
     if (op == 11) { for (let mut i: i64 = 0; i < 8; i += 1) { bsv[i] = ((load(4) >> (i * 8)) & 255) as u8; } save(31, blob_save(bsv[..], 3 + 16 * 8)); }
 }
 @on_tick

@@ -174,6 +174,48 @@ Seen look(const fs::path& base, int max_expected) {
   }
   return s;
 }
+
+// the game is being closed (the host's leave(): the cart saves once more while leaving() is 1): a change made in those ticks must not hold the blob back, or the last save never reaches the file.
+// Control: the gate held while leaving (knob 12): the host sees no pending blob, is idle after its second tick and leaves without the bytes.
+bool leaving_ok(bool hold) {
+  char t[] = "/tmp/vox_region_leave.XXXXXX";
+  const char* d0 = mkdtemp(t);
+  if (!d0) return false;
+  const std::string dir = d0;
+  bool good = false;
+  {
+    vox::reg_test_knob(0, 0);
+    vox::reg_test_knob(12, hold ? 1 : 0);
+    ls::BlobHost host;
+    host.min_gap_ms = 0;
+    ls::SaveTarget target;
+    target.cart_id = "world";
+    target.script_path = (fs::path(dir) / "world.ember").string();
+    g_src_override.clear();
+    if (load_cart()) {
+      for (int i = 0; i < 64; ++i) S()[i] = 0;
+      host.bind(target);
+      auto tick = [&] { ec_tick(0); host.poll(); host.regions.wait_idle(8000); host.regions.drain_done(); host.wait_idle(8000); host.drain_done(); };
+      cam(100, 100);
+      for (int i = 0; i < 4000; ++i) { tick(); if (ec_vox_info(9) >= 100) break; }
+      cmd(11, 5); tick();                          // the cart has saved a blob: the host will wait for blobs when it leaves
+      for (int i = 0; i < 20; ++i) tick();
+      cmd(2, 100, 40, 100, 7); tick();             // a change that is not flushed yet
+      int n = 0;
+      host.leave([&] { if (n++ == 0) cmd(12, 77, 101, 40, 100); ec_tick(0); });   // the cart's last save, with another change, in the first tick of leaving
+      const ls::BlobRead b = ls::blob_read_best(fs::path(dir) / "world.epsav", 3);
+      good = b.state == 2 && b.data.size() >= 1 && b.data[0] == 77;
+      host.unbind();
+    }
+    vox::reg_test_knob(12, 0);
+  }
+  for (const char* n : {"world.epsav.b3a", "world.epsav.b3b"}) { std::error_code ec; fs::remove(fs::path(dir) / n, ec); }
+  std::vector<fs::path> v;
+  { std::error_code ec; for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) v.push_back(it->path()); }
+  for (const fs::path& f : v) { std::error_code ec; fs::remove(f, ec); }
+  { std::error_code ec; fs::remove(dir, ec); }
+  return good;
+}
 }  // namespace
 
 int main(int, char**) {
@@ -271,6 +313,8 @@ int main(int, char**) {
     else later_bad = bad;
   }
   (void)by_hook; (void)by_time;
+  ok(leaving_ok(false), "the game is closed while the cart saves once more with another change: the blob is not held for the regions, and the file holds the last save");
+  ok(!leaving_ok(true), "control: a blob held for the regions while the game is being closed never reaches the file (caught by the same check)");
   ok(total_bad == 0, "200 kills at random moments of a run of saves: the region always holds the last acknowledged step or the one being saved, with exactly its blocks, and the satchel (a blob) never says more was built than the regions hold, and is at most one save behind");
   ok(by_hook + by_time >= 200 && total_mid >= 60, "at least 60 of the 200 kills came while a save was being made (inside or around the store's write)");
   ok(started_ok, "every child program started and did its work (at least a third of the runs of each pass printed their first line, and none stopped in another way): a catch can never be a program that failed to run");

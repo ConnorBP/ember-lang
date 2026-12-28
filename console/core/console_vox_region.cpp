@@ -105,7 +105,7 @@ int g_over_said = 0;   // the number of a region that was greater than the newes
 int64_t g_tick_work = 0;   // changes read from the window in this tick, by every slice
 bool g_moment = false;   // a blob_save is waiting for the regions that had changes when it was called
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
-int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
+int g_knob[16] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
 std::string g_msg;
 bool g_msg_ready = false;
@@ -560,7 +560,7 @@ void decode_one() {
 
 // ---- one moment for the save: a blob_save makes the regions that have changes safe before the blob goes to the host
 void moment_begin() {
-    if (!g_att || g_knob[11]) return;   // (knob 11, tests only: the control, the blob does not wait for the regions)
+    if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken; knob 12, tests only: the control that holds it)   // (knob 11, tests only: the control, the blob does not wait for the regions)
     const State& S = state();
     if (!S.cells || !S.endless) return;
     for (auto& e : g_regs) {
@@ -575,6 +575,7 @@ void moment_begin() {
 // true while a region of the moment is not safe yet. A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
 bool moment_waiting() {
     if (!g_moment) return false;
+    if (blob::leaving() && !g_knob[12]) return false;
     bool open = false;
     for (auto& e : g_regs) {
         Reg& r = e.second;
@@ -975,11 +976,12 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
+        g_moment = false;
         regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
         g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
-    if (which > 0 && which < 12) g_knob[which] = value;
+    if (which > 0 && which < 16) g_knob[which] = value;
 }
 bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
 bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {

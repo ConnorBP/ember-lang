@@ -818,6 +818,38 @@ bool seam_water(bool change, int64_t* wet, int64_t* source_cells) {
   g_src_override.clear();
   return west_air;
 }
+
+// the forms of the land annotation: what loads and what is refused (and says why)
+bool land_forms_ok(std::string* why) {
+  bool good = true;
+  auto no = [&](const std::string& m) { good = false; if (why && why->empty()) *why = m; };
+  auto load_text = [&](const std::string& body, std::string* diag) {
+    const std::string src = "global seed: i64 = 1;\n@on_tick\nfn tick() { }\n@entry\nfn boot() { vox_endless(seed); }\n" + body;
+    char* sb = ec_src_buffer(int(src.size()));
+    std::memcpy(sb, src.data(), src.size());
+    const bool ok_load = ec_load(int(src.size()), 1) >= 0;
+    if (diag) *diag = std::string(ec_diag_ptr(), size_t(ec_diag_len()));
+    return ok_load;
+  };
+  std::string d;
+  const std::string two = "@land\nfn make(x0: i64, z0: i64) { }\n", far2 = "@far\nfn look(x: i64, z: i64) -> i64 { return far(1, 1); }\n";
+  const std::string t3 = "fn make(x0: i64, z0: i64, rule: i64) { }\n", f3 = "fn look(x: i64, z: i64, rule: i64) -> i64 { return far(1, 1); }\n";
+  auto nl = [](const std::string& x) { return x; };
+  if (!load_text(nl(two + far2), &d)) no("the old forms (two parameters, no number) are refused: " + d);
+  if (!load_text(nl("@land\n" + t3 + "@far\n" + f3), &d)) no("a plain @land with the rule parameter is refused: " + d);
+  if (!load_text(nl("@land(1)\n" + t3), &d)) no("@land(1) with the rule parameter is refused: " + d);
+  if (!load_text(nl("@land(2)\n" + t3 + "@far(2)\n" + f3), &d)) no("@land(2) with @far(2), both with the rule, is refused: " + d);
+  if (!load_text(nl("@far(2)\n" + f3), &d)) no("@far(2) alone with the rule is refused: " + d);
+  if (load_text(nl(std::string("@land(2)\n") + "fn make(x0: i64, z0: i64) { }\n"), &d) || d.find("last parameter") == std::string::npos) no("@land(2) with two parameters is taken or does not say the rule is the last parameter: " + d);
+  if (load_text(nl("@land(0)\n" + t3), &d) || d.find("1 to 9999") == std::string::npos) no("@land(0) is taken or the message does not name the range: " + d);
+  if (load_text(nl("@land(10000)\n" + t3), &d)) no("@land(10000) is taken");
+  if (load_text(nl("@land(1, 2)\n" + t3), &d)) no("@land(1, 2) is taken");
+  if (load_text(nl("@land(2)\n" + t3 + "@far(3)\n" + f3), &d) || d.find("different newest rules") == std::string::npos) no("@land(2) with @far(3) is taken or the message does not say they differ: " + d);
+  if (load_text(nl("@land(2)\n" + t3 + far2), &d) || d.find("different newest rules") == std::string::npos) no("@land(2) with a plain two parameter @far is taken: " + d);
+  if (load_text(nl(std::string("@land\n") + "fn make(x0: i64, z0: i64, rule: i64, more: i64) { }\n"), &d)) no("a land function with four parameters is taken");
+  g_src_override.clear();
+  return good;
+}
 // a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
 bool full_store_ok(bool truncating) {
   vox::reg_test_knob(0, 0);
@@ -1346,6 +1378,11 @@ int main(int argc, char** argv) {
     const bool a0 = seam_water(false, &wet0, &src0), a1 = seam_water(true, &wet1, &src1);
     ok(a0 && a1 && src0 > 100 && wet0 == 0, "running water at the seam of rule 1 and rule 2: a pond of the land beside the open air of the other rule does not run when the pieces meet (" + std::to_string(src0) + " source cells, " + std::to_string(wet0) + " running)");
     control("seam water: a change of the player beside the pond does set it running (so the quiet above is not a world where nothing can run)", wet1 > 0);
+  }
+  {
+    std::string why;
+    const bool lf = land_forms_ok(&why);
+    ok(lf, "the forms of the land annotation: the old ones load, the new ones with the rule load, a number above 1 without the rule parameter, a number out of range, and @land and @far naming different numbers are refused with a message (" + why + ")");
   }
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
