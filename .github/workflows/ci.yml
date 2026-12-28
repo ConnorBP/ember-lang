@@ -974,6 +974,8 @@ jobs:
         run: python3 -I tools/ci/check_ci_coverage.py --build-dir cov_default --console-build-dir cov_console
       - name: Check that the check can fail
         run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
+      - name: The release version label is a plain name
+        run: bash tools/ci/test_resolve_version.sh
       - name: A plain build says that the console tests need the option
         run: bash tools/ci/test_console_hint.sh "$RUNNER_TEMP"
       # tools/page_check/*: a file there that no job runs (and that is not on tools/ci/page_check_exceptions.txt with a reason) goes stale unseen
