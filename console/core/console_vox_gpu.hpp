@@ -16,7 +16,7 @@ constexpr int kLookW = 256, kLookH = 560;   // rows 0..159 a texture's 64 pixels
 constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
 constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)
 constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
-constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
+constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block), and shape 40 + q (what glows and flows is molten stuff, no thing with lines)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame = 0);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
 // The rule for frame or hole of a built thing's picture at every distance, for a walk that must know what it hits: skin_wide says how wide a texel is, built_texel gives the texel, 255 for a hole (GLSL: e_vox_wide,
 // e_vox_built). x, y, z may be the window's place (home is a multiple of 16). The look table has the sheets only after want_skin().

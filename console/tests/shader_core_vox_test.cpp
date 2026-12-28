@@ -1138,7 +1138,7 @@ int check_loose(const uint8_t* look, int shift, int* sheets, int* off) {
 }
 
 // the pick, written plainly from the rules (the console's vox::skin is the engine's version): sizes by the width of a texel in pixels, a number of the block's place, loose blocks and plants by one texel for a spot
-int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, bool swap_uv) {
+int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, bool swap_uv, int size_of = -1) {   // size_of: the sixteenth that jitters the size, when it is another place's
   const vox::State& S = vox::state();
   const bool wall = side == 1 || side == 2, plant = side == vox::kSideCross;
   const int tex = side == 0 ? S.blk[id].top : S.blk[id].side;
@@ -1146,8 +1146,9 @@ int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float
   const int axis = side == 1 ? 0 : (side == 2 ? 2 : 1);
   const float c = std::max(a[axis], 0.0001f);
   const int ua = side == 1 ? 2 : 0, va = wall ? 1 : 2;
-  const bool loose = plant || S.blk[id].flags >> vox::kFlagShapeShift == 2, holes = (S.blk[id].flags & 4) != 0;
-  const float jitter = 0.8f + 0.025f * float((x * 7 ^ y * 5 ^ z * 13) & 15);
+  const int shape = S.blk[id].flags >> vox::kFlagShapeShift;   // 2 loose, 40 to 43 what glows and flows (a liquid has no look)
+  const bool loose = plant || shape == 2 || (shape >= 40 && shape < 44 && !(S.blk[id].flags & 1)), holes = (S.blk[id].flags & 4) != 0;
+  const float jitter = 0.8f + 0.025f * float(size_of >= 0 ? size_of : (x * 7 ^ y * 5 ^ z * 13) & 15);
   const float k = far * 16.0f / focal * calm * jitter / c;
   auto level = [&](float w) { float q = std::max(w, c) * k; if (loose && q > 1.0f) q = q * 2.0f - 1.0f; int l = 0; while (l < 24 && q >= float(1 << l)) ++l; return l; };
   int lu = level(a[ua]), lv = level(a[va]);
@@ -1264,6 +1265,37 @@ void look_tests() {
     ok(far_ctl > 100, "looks control: a slide that wraps inside the block is seen by the comparison (" + std::to_string(far_ctl) + " differ)");
     for (int k = 0; k < 4; ++k) ok(seen[k] > 50 && went[k] * 10 > seen[k] * 4, "looks: size " + std::to_string(k) + " of a sliding picture does not stand still (" + std::to_string(went[k]) + " of " + std::to_string(seen[k]) + " places change within 17 steps)");
     ok(seen[4] > 50 && went[4] == 0, "looks: the block that is one colour stays calm (" + std::to_string(went[4]) + " of " + std::to_string(seen[4]) + ")");
+  }
+  // what glows and flows (40 + q) is loose stuff: the pattern of loose ground moved as one piece, block and texel, near and far, so it is never one still colour. Control: the texel moved, but not the block
+  {
+    const int molten = 40, sandy = 44;   // blocks 40 to 43 shapes 40 + q, 44 the same picture as loose ground that does not flow
+    for (int q = 0; q < 4; ++q) vox::set_block(molten + q, 0, 0, ((vox::kShapeBoth + q) << 8) | (5 << vox::kFlagEmitShift), &u);
+    vox::set_block(sandy, 0, 0, 512, &u);
+    const uint8_t* now = ec_vox_look();
+    ok((vox::block_flags(molten) & vox::kKindLoose) != 0 && (vox::block_flags(sandy) & vox::kKindLoose) != 0 && (vox::block_flags(glow + 1) & vox::kKindLoose) == 0 && (vox::block_flags(glow) & vox::kKindLoose) == 0,
+       "looks: loose are shape 2 and 40 + q, not 32 and 36 + q");
+    int bad = 0, ctl = 0, all = 0; long went[6] = {}, seen[6] = {};
+    const float dirs[2][3] = {{0.0f, -1.0f, 0.0f}, {0.5f, -0.5f, 0.707f}}, fars[6] = {1.0f, 8.0f, 18.0f, 40.0f, 90.0f, 200.0f};
+    for (const auto& dv : dirs) for (int fi = 0; fi < 6; ++fi) for (int q = 0; q < 4; ++q)
+      for (int bx = -3; bx < 40; bx += 7) for (int bz = -5; bz < 40; bz += 9) for (int t = 0; t < 64; t += 11) {
+        int first = -1; bool moves = false;
+        for (int sl = 0; sl < 260; sl += 13) {
+          int pu = bx * 8 + (t & 7), pv = bz * 8 + (t >> 3);
+          (q & 1 ? pu : pv) -= q < 2 ? sl : -sl;
+          const int size_of = (bx * 7 ^ 4 * 5 ^ bz * 13) & 15;
+          const int got = vox::skin(molten + q, 0, bx, 4, bz, (float(t & 7) + 0.5f) / 8.0f, (float(t >> 3) + 0.5f) / 8.0f, fars[fi], dv, 150.0f, 1.3f, sl * 12 + 5);
+          const float mu = (float(pu & 7) + 0.5f) / 8.0f, mv = (float(pv & 7) + 0.5f) / 8.0f;
+          bad += got != plain_skin(now, sandy, 0, pu >> 3, 4, pv >> 3, mu, mv, fars[fi], dv, 150.0f, 1.3f, false, size_of);
+          ctl += got != plain_skin(now, sandy, 0, bx, 4, bz, mu, mv, fars[fi], dv, 150.0f, 1.3f, false, size_of);
+          ++all;
+          if (first < 0) first = got & 15;
+          moves = moves || (got & 15) != first;
+        }
+        ++seen[fi]; went[fi] += moves;
+      }
+    ok(bad == 0, "looks: molten stuff flows as one piece at every distance (" + std::to_string(bad) + " of " + std::to_string(all) + " wrong)");
+    ok(ctl > all / 8, "looks control: the texel moved without its block is seen by the comparison (" + std::to_string(ctl) + " differ)");
+    for (int fi = 0; fi < 6; ++fi) ok(went[fi] * 2 > seen[fi], "looks: at " + std::to_string(int(fars[fi])) + " blocks molten stuff does not stand still (" + std::to_string(went[fi]) + " of " + std::to_string(seen[fi]) + " places change colour)");
   }
   // only the top slides
   int side_bad = 0;

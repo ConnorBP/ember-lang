@@ -319,7 +319,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 || (flags_slide(f) && flags_glowtex(f)) ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0) | (flags_glowtex(f) ? kKindGlowTex : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -539,10 +539,15 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
-    // (built things have no patches, 128 is the middle: a tower whose rows of blocks differ in light is a tower of stripes; the sum wraps as the chip's does)
-    const int patch = (loose ? patches()[wall ? ((y * 5) & 127) * 128 + ((int(uint32_t(x) + uint32_t(z)) >> 1) & 127) : (z & 127) * 128 + (x & 127)] : 128) << 8;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every kSlideTicks frames: the PLACE it is read at moves (block and texel), so at every
+        const int q = flags_slide_side(state().blk[id].flags), sl = q < 2 ? frame / kSlideTicks : -(frame / kSlideTicks);   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
+        int& at = (q & 1) != 0 ? uu : vv; int& block = (q & 1) != 0 ? x : z;
+        const int p = at - sl; at = p & 7; block = int(uint32_t(block) + uint32_t(p >> 3));
+    }
+    // (built things have no patches, 128 is the middle: a tower whose rows of blocks differ in light is a tower of stripes; the sum wraps as the chip's does)
+    const int patch = (loose ? patches()[wall ? ((y * 5) & 127) * 128 + ((int(uint32_t(x) + uint32_t(z)) >> 1) & 127) : (z & 127) * 128 + (x & 127)] : 128) << 8;
     if (loose) {
         int lu = skin_size(std::max(ku, ku * 2.0f - 1.0f)), lv = skin_size(std::max(kv, kv * 2.0f - 1.0f));   // (the spots of loose stuff are larger the farther they are, up to twice)
         const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, cross || (kind & 4) != 0 ? 2 : 3);
@@ -559,10 +564,6 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
         uu = cross ? (uu & ~mu) | (su & mu) : ((uu & ~mu) + su) & 7;   // (a plant stands where it stands: any texel of the spot, but never of the other side)
         vv = cross || wall ? (vv & ~mv) | (sv & mv) : ((vv & ~mv) + sv) & 7;
         return patch | loose_skins()[size_t(ti) * 256 + size_t(sheet) * 64 + size_t(vv * 8 + uu)];
-    }
-    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every kSlideTicks frames: the place it is read at moves, over two blocks (the largest cells are as wide), so it moves evenly at every distance
-        const int sl = (frame / kSlideTicks) & 15, sq = flags_slide_side(state().blk[id].flags);
-        ((sq & 1) != 0 ? uu : vv) += sq < 2 ? -sl : sl;
     }
     const int b = built_texel(ti, side == 1 ? z : x, wall ? -y : z, uu, vv, ku, kv);
     return patch | (b == 255 ? state().texmain[ti] | 64 : b);   // (a hole that the walk did not go through: the main colour, darker)

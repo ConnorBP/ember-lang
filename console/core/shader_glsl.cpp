@@ -114,6 +114,11 @@ int e_vox_skin(int pk, int x, int z, int cm) {
   if (ti >= 160) return 134;
   vec2 k = e_vox_wide(side, e_vdir, e_vfar, cm, ivec3(x, y, z));
   ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  int fx = side == 0 ? e_vlook(173, id) : 0;
+  if ((fx & 1) != 0) {
+    int sl = int(u_view.z) / 12; if ((fx & 4) != 0) sl = -sl;
+    if ((fx & 2) != 0) { sl = q.x - sl; q.x = sl & 7; x += sl >> 3; } else { sl = q.y - sl; q.y = sl & 7; z += sl >> 3; }
+  }
   bool wall = side == 1 || side == 2, plant = side == 4;
   if (plant || (kind & 32) != 0) {
     int t = wall ? (x + z) >> 1 & 127 | (y * 5 & 127) << 7 : x & 127 | (z & 127) << 7;
@@ -131,8 +136,6 @@ int e_vox_skin(int pk, int x, int z, int cm) {
     q = ivec2(q.x + (plant ? o.x : s.x), q.y + (plant || wall ? o.y : s.y)) & 7;
     return t | e_vlook(336 + ti, n * 64 + q.y * 8 + q.x);
   }
-  int fx = side == 0 ? e_vlook(173, id) : 0;
-  if ((fx & 1) != 0) { int sl = int(u_view.z) / 12 & 15; if ((fx & 4) != 0) sl = -sl; q -= (fx & 2) != 0 ? ivec2(sl, 0) : ivec2(0, sl); }
   int b = e_vox_built(ti, side, ivec3(x, y, z), q, k);
   return 32768 | (b == 255 ? e_vlook(160, ti) | 64 : b);
 }
