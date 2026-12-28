@@ -898,7 +898,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "land") v = hitcase ? asint("__vox_hi(6)") : "0 as " + ty;
             else if (f.name == "farx") v = hitcase ? asint("__vox_hi(7)") : "0 as " + ty;
             else if (f.name == "panes") v = asint("((__vox_hi(8) >> 10) & 3)");   // glass and ice (a walk of vox_see: console_vox_gpu.hpp WalkHit): how many clear blocks the ray went through, and the first one's pane word
-            else if (f.name == "pane") v = asint("(__vox_hi(8) & 2097151)");
+            else if (f.name == "pane") v = asint("(__vox_hi(8) & 1073741823)");
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";

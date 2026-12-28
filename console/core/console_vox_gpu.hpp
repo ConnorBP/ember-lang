@@ -31,7 +31,8 @@ struct WalkHit {
     int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
     // glass and ice (plan_LONG_LAND 5.7): when the ray went through a clear block, `pane` says how (the word the chip's second pass writes: the first block's id in bits 0..6, its side 7..9, how many blocks were
-    // entered 10..11, the first face's texel 12..17, the signs of the direction at the end 18..20), `at` where the hit is (it no longer follows from the look) and `dir` the direction there. 0: none
+    // entered 10..11, the first face's texel 12..17, the signs of the direction at the end 18..20, an outer edge 21, the texel's colour 22..25, exact while 26, the top row of a pane 27, the block's place
+    // along the diagonal 28..29: see_clear_glsl), `at` where the hit is (it no longer follows from the look) and `dir` the direction there. 0: none
     unsigned pane = 0;
     float at[3] = {0, 0, 0}, dir[3] = {0, 0, 0};
 };

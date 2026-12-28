@@ -643,6 +643,17 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
 // loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
 struct Pane { unsigned word = 0; float f[3] = {0, 0, 0}, d[3] = {0, 0, 0}, T = 0; };   // what the last seek did to the ray: the pane (see WalkHit), where the ray ended and the way before that
 Pane g_pane;
+// the lines of a pane at every distance: the GLSL's e_pane_line, operation for operation (the one rule; see there)
+inline void pane_line(float kx, float ky, float pxx, float pxy, bool grid, int ln[2]) {
+    ln[0] = ln[1] = 0;
+    if (std::max(pxx, pxy) <= 0.125f) return;
+    const float k[2] = {kx, ky}, px[2] = {pxx, pxy};
+    for (int a = 0; a < 2; ++a) {
+        const float g = grid ? (px[a] <= 0.3334f ? 1.0f : (px[a] <= 0.6667f ? 2.0f : 4.0f)) : 1.0f;
+        const float m = k[a] - g * std::floor(k[a] / g), hw = std::max(px[a] * 0.5f, 0.125f);
+        ln[a] = m < hw ? -1 : (m >= g - hw ? 1 : 0);
+    }
+}
 inline float ior_of(int id) { return (state().blk[id].flags >> kFlagShapeShift & 63) == kShapeClearIce ? 1.31f : 1.5f; }   // (the GLSL's e_ior: look row bit 32)
 // The second pass's twin, with the bend (see_clear_glsl: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
 void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
@@ -674,11 +685,24 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
             const int kind = block_flags(id);
             const bool clr = (kind & kKindClear) == kKindClear && !wet;
             if (gin != 0 ? id != gin : clr) {   // a clear block is entered, or the one the ray is in is left
-                if (gin == 0 && (kind & 4) != 0 && t + T < 9.0f * std::fabs(s == 1 ? d[0] : (s == 2 ? d[2] : d[1]))) {   // the frame of a pane: its own texels
-                    const float rx = f[0] + d[0] * t - float(c[0]), ry = f[1] + d[1] * t - float(c[1]), rz = f[2] + d[2] * t - float(c[2]);
+                float lk[2] = {0, 0}, px[2] = {0, 0}; int lc[2] = {0, 0}, tq = 255;
+                if (gin == 0) {   // the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
+                    const float r[3] = {f[0] + d[0] * t - float(c[0]), f[1] + d[1] * t - float(c[1]), f[2] + d[2] * t - float(c[2])};
                     const int ti = tex_of(id, s == 0 ? 0 : 1);
-                    const float tu = std::min(std::max(s == 1 ? rz : rx, 0.0f), 0.999f), tv = std::min(std::max((s == 1 || s == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
-                    if (ti < 160 && C.S.tex[ti][int(tv * 8.0f) * 8 + int(tu * 8.0f)] != 255) { h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T; end(); return; }
+                    const int a0 = s == 1 ? 2 : 0, a1 = (s == 1 || s == 2) ? 1 : 2, an = s == 1 ? 0 : (s == 2 ? 2 : 1);
+                    lk[0] = std::min(std::max(r[a0], 0.0f), 0.999f); lk[1] = std::min(std::max(r[a1], 0.0f), 0.999f); lc[0] = c[a0]; lc[1] = c[a1];
+                    const float dn = std::fabs(d[an]), da0 = std::fabs(d[a0]), da1 = std::fabs(d[a1]), pk = (t + T) * (2.0f / float(C.S.focal));
+                    px[0] = pk * std::sqrt(dn * dn + da0 * da0) / std::max(dn, 0.001f); px[1] = pk * std::sqrt(dn * dn + da1 * da1) / std::max(dn, 0.001f);
+                    int ln[2]; pane_line(float(lc[0]) + lk[0], float(lc[1]) + lk[1], px[0], px[1], true, ln);
+                    int tx = int(lk[0] * 8.0f), ty = int(lk[1] * 8.0f);
+                    if (ln[0] != 0) tx = ln[0] < 0 ? 0 : 7;
+                    if (ln[1] != 0) ty = ln[1] < 0 ? 0 : 7;
+                    if (ti < 160) tq = C.S.tex[ti][((s == 1 || s == 2) ? 7 - ty : ty) * 8 + tx];
+                    if ((kind & 4) != 0 && tq != 255 && (std::max(px[0], px[1]) <= 0.125f || ln[0] != 0 || ln[1] != 0)) {   // the frame: hit as a block
+                        h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T;
+                        h.u = std::min(std::max(s == 1 ? r[2] : r[0], 0.0f), 0.999f); h.v = std::min(std::max((s == 1 || s == 2) ? 0.999f - r[1] : r[2], 0.0f), 0.999f);
+                        end(); return;
+                    }
                 }
                 const float ax[3] = {s == 1 ? 1.0f : 0.0f, (s == 1 || s == 2) ? 0.0f : 1.0f, s == 2 ? 1.0f : 0.0f};
                 for (int a = 0; a < 3; ++a) f[a] += d[a] * t;
@@ -688,10 +712,15 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
                 const float r = 1.0f - (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
                 auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
                 if (gin == 0) {
-                    if (g_pane.word == 0) {
-                        const float kx = f[0] - float(c[0]), ky = f[1] - float(c[1]), kz = f[2] - float(c[2]);
-                        const float u0 = std::min(std::max(s == 1 ? kz : kx, 0.0f), 0.999f), u1 = std::min(std::max(s == 1 ? ky : (s == 2 ? ky : kz), 0.0f), 0.999f);
-                        g_pane.word = unsigned(id) | unsigned(s) << 7 | unsigned(int(u0 * 8.0f)) << 12 | unsigned(int(u1 * 8.0f)) << 15;
+                    if (g_pane.word == 0) {   // the first pane's word
+                        const int t8x = int(lk[0] * 8.0f), t8y = int(lk[1] * 8.0f);
+                        int en[2]; pane_line(float(lc[0]) + lk[0], float(lc[1]) + lk[1], px[0], px[1], false, en);
+                        const bool nr = std::max(px[0], px[1]) <= 0.125f; bool edge = false;
+                        if (nr) { en[0] = t8x == 0 ? -1 : (t8x == 7 ? 1 : 0); en[1] = t8y == 0 ? -1 : (t8y == 7 ? 1 : 0); }
+                        if (en[0] != 0) { int n[3] = {c[0], c[1], c[2]}; if (s == 1) n[2] += en[0]; else n[0] += en[0]; edge = cell_id(n[0], n[1], n[2]) != id; }   // an outer edge: the block beside it is another
+                        if (en[1] != 0 && !edge) { int n[3] = {c[0], c[1], c[2]}; if (s == 1 || s == 2) n[1] += en[1]; else n[2] += en[1]; edge = cell_id(n[0], n[1], n[2]) != id; }
+                        const bool top = (s == 1 || s == 2) && cell_id(c[0], c[1] + 1, c[2]) != id;
+                        g_pane.word = unsigned(id) | unsigned(s) << 7 | unsigned(t8x) << 12 | unsigned(t8y) << 15 | unsigned(edge) << 21 | unsigned(tq == 255 ? 0 : tq & 15) << 22 | unsigned(nr) << 26 | unsigned(top) << 27 | unsigned((lc[0] + lc[1]) & 3) << 28;
                     }
                     if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
                     const float sr = std::sqrt(r);
