@@ -454,19 +454,34 @@
       let r;
       try { r = indexedDB.open(BLOB_DB, 1); } catch (e) { resolve(null); return; }
       r.onupgradeneeded = function () { r.result.createObjectStore('b'); };
-      r.onsuccess = function () { blobDb = r.result; resolve(blobDb); };
+      r.onsuccess = function () {
+        const db = r.result;
+        // The browser may close the connection (another tab upgrades the store, the storage is cleared or evicted): every later transaction on it throws. Forget it, so that the next use opens a new one.
+        db.onversionchange = function () { try { db.close(); } catch (e) { /* ignore */ } if (blobDb === db) blobDb = null; };
+        db.onclose = function () { if (blobDb === db) blobDb = null; };
+        blobDb = db; resolve(db);
+      };
       r.onerror = function () { resolve(null); };
       r.onblocked = function () { resolve(null); };
     });
   }
   function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
-  function blobGet(db, key) {
+  // A transaction that throws because the connection is gone (InvalidStateError): forget the connection; the caller opens a new one and tries once more.
+  function blobLost(db, e) {
+    if (!e || e.name !== 'InvalidStateError') return false;
+    if (blobDb === db) blobDb = null;
+    return true;
+  }
+  function blobGet(db, key, again) {
     return new Promise(function (resolve) {
       try {
         const r = db.transaction('b', 'readonly').objectStore('b').get(key);
         r.onsuccess = function () { resolve({ ok: true, v: r.result }); };
         r.onerror = function () { resolve({ ok: false }); };
-      } catch (e) { resolve({ ok: false }); }
+      } catch (e) {
+        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { resolve(d ? blobGet(d, key, true) : { ok: false }); }); return; }
+        resolve({ ok: false });
+      }
     });
   }
   function blobGood(rec) {   // a record that checks out: counter, crc and bytes agree
@@ -479,15 +494,20 @@
     const base = blobKeyBase(id) + slot;
     const ra = await blobGet(db, base + 'a'), rb = await blobGet(db, base + 'b');
     const a = ra.ok ? blobGood(ra.v) : null, b = rb.ok ? blobGood(rb.v) : null;
-    const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null) || !ra.ok || !rb.ok;
+    // damaged: a record is there and none checks out. failed: a read did not work (the store may be fine): that is no verdict on the save.
+    const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null);
+    const failed = !ra.ok || !rb.ok;
     const best = a && (!b || a.counter >= b.counter) ? a : b;
-    return { best: best, a: a, b: b, damaged: !best && any };
+    return { best: best, a: a, b: b, damaged: !best && any && !failed, failed: failed };
   }
+  // A new console instance (after a crash) knows nothing of the writes the old one had on their way: their answers must not reach it.
+  function blobInvalidate() { blobGen++; blobWait = false; }
   // At a cart load: hold the ticks until the cart's stored worlds are in the core.
   function blobBind(id) {
     const gen = ++blobGen;
     blobWait = true;
     blobDamaged = [false, false, false, false];
+    blobUnread = [true, true, true, true];   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
     blobId = id;
     blobKnown = [null, null, null, null];
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
@@ -495,12 +515,23 @@
     if (!go) { blobWait = false; return; }
     blobOpen().then(async function (db) {
       await Promise.all(before);
+      if (db && blobDb !== db) db = await blobOpen();
       if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
+      let gaveUp = false;
       for (let s = 0; s < 4 && gen === blobGen; s++) {
         let len = 0, state = 0, counter = 0;
         if (db) {
-          const r = await blobReadSlot(db, id, s);
-          if (gen === blobGen) blobKnown[s] = blobCopies(r);
+          let r = await blobReadSlot(db, id, s);
+          // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
+          for (let t = 0; t < BLOB_RETRY.length && r.failed && !r.best && !gaveUp && gen === blobGen; t++) {
+            if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
+            if (blobDb === db) { try { db.close(); } catch (e) { /* ignore */ } blobDb = null; }
+            db = await blobOpen();
+            if (!db) break;
+            r = await blobReadSlot(db, id, s);
+          }
+          if (r.failed && !r.best) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
+          if (gen === blobGen) { blobKnown[s] = blobCopies(r); blobUnread[s] = !db || (!!r.failed && !r.best); }
           if (r.best) {
             const p = M._ec_blob_buffer(s);
             if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
@@ -519,7 +550,9 @@
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
   let blobKnown = [null, null, null, null];      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
   let blobAtOnce = [null, null, null, null];     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
-  function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged }; }
+  function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged, failed: !!r.failed }; }
+  let blobUnread = [true, true, true, true];     // slots of the loaded cart that were never read from the store: writes to them are refused (NOT SAVED), not guessed
+  const BLOB_RETRY = [0, 300];              // after a failed read at the cart load: again at once on a fresh connection, then after these waits (ms)
   function blobLater() {   // a paused cart runs no ticks: look again when the gap is over
     if (blobTimer) return;
     blobTimer = setTimeout(function () { blobTimer = 0; safe(function () { blobPoll(false); }); }, 1100);
@@ -551,6 +584,7 @@
   async function blobStore(id, slot, counter, bytes) {
     const db = await blobOpen();
     if (!db) return false;
+    if (id === blobId && blobUnread[slot]) return false;   // the stored copies of this slot were never read: a write could take the place of a save that is there
     const known = blobCopies(await blobReadSlot(db, id, slot));
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
@@ -559,12 +593,13 @@
   // The save of a page that goes away: with the copies known from the start of the cart and the writes since. null when that is not known (then the slower way).
   function blobStoreNow(id, slot, counter, bytes) {
     const known = blobKnown[slot];
-    if (!blobDb || !known || id !== blobId) return null;
+    if (!blobDb || !known || id !== blobId || known.failed || blobUnread[slot]) return null;
     blobAtOnce[slot] = { id: id, counter: counter };
     return blobPut(blobDb, id, slot, counter, bytes, known);
   }
-  function blobPut(db, id, slot, counter, bytes, known) {
+  function blobPut(db, id, slot, counter, bytes, known, again) {
     if (known.damaged && bytes.length > 0) return Promise.resolve(false);   // never over a damaged world
+    if (known.failed) return Promise.resolve(false);                          // a copy could not be read: which of the two is the older is not known
     const base = blobKeyBase(id) + slot;
     let put;
     if (known.damaged) put = ['a', 'b'];               // an explicit delete of a damaged slot
@@ -582,7 +617,10 @@
           resolve(true);
         };
         tx.onerror = tx.onabort = function () { resolve(false); };
-      } catch (e) { resolve(false); }
+      } catch (e) {
+        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { resolve(d ? blobPut(d, id, slot, counter, bytes, known, true) : false); }); return; }
+        resolve(false);
+      }
     });
   }
   // ---- the regions of an endless block world (console/core/console_vox_region.hpp; region_store.js has the records and the conversation with the core) -----------------
@@ -601,7 +639,7 @@
             tx.objectStore('b').put(value, key);
             tx.oncomplete = function () { resolve(0); };
             tx.onerror = tx.onabort = function () { const n = tx.error && tx.error.name; resolve(n === 'QuotaExceededError' ? 2 : 1); };
-          } catch (e) { resolve(e && e.name === 'QuotaExceededError' ? 2 : 1); }
+          } catch (e) { blobLost(db, e); resolve(e && e.name === 'QuotaExceededError' ? 2 : 1); }
         });
       },
       keys: async function (prefix) {
@@ -2130,6 +2168,7 @@
     };
     const fresh = async function () {
       M = await factory();
+      blobInvalidate();
       palBuild = -1; palReset = -1;
       renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       writeSaves(cartId);

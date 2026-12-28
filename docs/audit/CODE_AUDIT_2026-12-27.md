@@ -121,7 +121,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `console/core/console_music.inc:598` resets `m.kick_trig = 0` on tune stop, incrementing to `1` on the next kick. When `scheduleMix([-1, ..., 0, ...], t)` turns mix off (`audio.js:464`), `lastKickTrig` is not reset to `0`, and `EmberGlue.process()` bypasses before clearing `bg_st[4]` when `duckAmt <= 0`. If the prior tune stopped at a matching counter (e.g. `1`), the next tune's first kick is ignored.
 - **Fix:** When `mix[11] <= 0`, reset `lastKickTrig = 0` and schedule `kickTrig` to `0` in `audio.js`; reset `this.lastKick = 0` / pass `p[9] = 0` (or clear `bg_st[4]`) in `EmberGlue.process()`.
 
-### H10. IndexedDB connection loss permanently deadlocks blob saves & misclassifies read errors as `damaged`
+### H10. IndexedDB connection loss permanently deadlocks blob saves & misclassifies read errors as `damaged` (repaired 2026-12-27: connection dropped on close/versionchange and reopened once on InvalidStateError, a failed read is retried and never reported as damaged, an unread slot is not written (NOT SAVED); console/tests/blob_idb_test.cjs)
 - **Where:** `web/console/app.js:450-461, 478-485`
 - **Mechanism:** `blobOpen()` sets `blobDb = r.result` with no `onversionchange` or `onclose` listener. After browser connection close or tab `versionchange`, every `db.transaction()` throws `InvalidStateError` until page reload. Meanwhile, `blobReadSlot()` sets `any = ... || !ra.ok || !rb.ok` and returns `damaged: !best && any`, causing `blobBind()` (line 507) to mark healthy slots as core state `4` (`damaged`).
 - **Fix:** Attach `db.onversionchange = () => { db.close(); blobDb = null; }` and `db.onclose = () => { blobDb = null; }`; distinguish `failed = !ra.ok || !rb.ok` from `damaged` (matching `web/console/region_store.js:90-101`).
@@ -212,7 +212,7 @@ No source files were modified during this audit. All findings are verified direc
   - If `ensureFilters()` throws mid-setup in `audio.js:116-143`, already-created mix nodes are nulled without `disconnect()`.
 - **Fix:** Split blocks at param transitions like `EmberLane.process()` (or mark static params `k-rate` and split on `kickTrig`); disconnect partial nodes in the `catch` block.
 
-### M14. Crash `reboot()` does not re-bind blob saves or bump `blobGen`
+### M14. Crash `reboot()` does not re-bind blob saves or bump `blobGen` (repaired 2026-12-27: the reboot makes the old instance's pending writes stale; console/tests/blob_idb_test.cjs. Note: the reboot already re-bound through the cold load when the game compiled)
 - **Where:** `web/console/app.js:2124-2156, 536-543`
 - **Mechanism:** `reboot()` creates a fresh WASM instance without calling `blobBind(cartId)`. Pre-crash in-flight writes still match `gen === blobGen` and invoke `M._ec_blob_done(...)` on the new instance, and blob-backed carts lose their loaded worlds.
 - **Fix:** Call `blobBind(cartId)` (or increment `blobGen` and re-bind) during `reboot()`.
@@ -222,7 +222,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `isValidSlug('constructor')` and `isValidSlug('prototype')` return `true`. On plain objects (`stats.cart_installs`, `mod.deleted`, `mod.overrides`, `stats.cart_stars`), `constructor` resolves to `Object` (making `mod.deleted['constructor']` truthy and string-concatenating `"function Object() { [native code] }1"`). `/api/v1/telemetry/install` also accepts arbitrary valid-format slugs not in the catalog, growing the single `stats:v1` KV JSON indefinitely.
 - **Fix:** Use `Object.prototype.hasOwnProperty.call(...)` (or `Object.create(null)`), block prototype property names in `isValidSlug`, and validate `body.slug` against the catalog in `/api/v1/telemetry/install`.
 
-### M16. `RegionStore.write()` can overwrite the same A/B slot under concurrency
+### M16. `RegionStore.write()` can overwrite the same A/B slot under concurrency (repaired 2026-12-27: copy and counter are reserved before the put is awaited and given back if it fails; console/tests/region_store_test.cjs)
 - **Where:** `web/console/region_store.js:107-129, 99`
 - **Mechanism:** `k[target] = counter` runs only *after* `await this.b.put(...)`. Concurrent writes (including the fire-and-forget `rescued` write at line 99) pick the same `target` and `counter`, defeating A/B double-buffering.
 - **Fix:** Reserve `target` and `counter` synchronously before `await this.b.put(...)` and serialize per-key writes.
