@@ -331,11 +331,85 @@ async function worldsSection() {
   return { host };
 }
 
+
+// ================================================================ grow: a world keeps its land until GROW (a test rule 2 in a scratch copy of the game)
+const ready = () => M._ec_vox_info(9);
+async function hopTo(s, x, z) {
+  let n = 0;
+  for (; n < 4000; n++) { s.cmd(120, x, 58, z, 0, 0); await tk(s, 0); s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); if (n > 4 && ready() >= 64) break; }
+  return n;
+}
+const marker = async (s, x, z) => { s.cmd(305, (x >> 4) << 4, 63, (z >> 4) << 4); return (await tk(s, 0)).extra[0]; };   // the cell a piece made with rule 2 holds a block in
+async function growSection(src2, name, ctl) {
+  const host = new Host();
+  let s = await boot(host, src2);
+  await toTitle(s);
+  await playWorld(s);                                  // HOME: version 1, though the game's newest is 2
+  let c = await cur(s);
+  const R = {};
+  R.homeVer = c.ver;
+  await touch(s, 0);                                   // a change near home: the region is built in under rule 1
+  const nearX = c.bx, nearZ = c.bz;
+  R.nearOld = await marker(s, nearX, nearZ);
+  await hopTo(s, 3000, 3000);
+  R.farOld = await marker(s, 3000, 3000);              // land nobody has changed, a world of rule 1: no rule 2 in it
+  await hopTo(s, nearX, nearZ);
+  await leaveToTitle(s);
+  // a world made now gets the newest, an older one can be chosen
+  await openList(s);
+  await newWorld(s, { name: 'NEWEST', seed: 'FIVE' });
+  c = await cur(s); R.newVer = c.ver;
+  await hopTo(s, 3000, 3000);
+  R.farNew = await marker(s, 3000, 3000);
+  await leaveToTitle(s);
+  await openList(s);
+  await newWorld(s, { name: 'OLDEST', seed: 'SIX', land: 1 });
+  c = await cur(s); R.oldVer = c.ver;
+  await hopTo(s, 3000, 3000);
+  R.farOldChosen = await marker(s, 3000, 3000);
+  await leaveToTitle(s);
+  // GROW on HOME (row 0): RENAME is the second choice, GROW the third
+  await listChoose(s, 0, 2);
+  let u = await ui(s);
+  R.growAsks = u.ui;
+  await press(s, BTN.A, 4); await run(s, 6, 0);
+  R.homeVerAfter = (await worlds(s)).w[0].ver;
+  await press(s, BTN.B, 3); await run(s, 3, 0);
+  await listPlay(s, 0);
+  c = await cur(s); R.verPlaying = c.ver;
+  R.nearGrown = await marker(s, nearX, nearZ);         // the region that was built in keeps rule 1
+  s.cmd(305, nearX + 0, 40, nearZ + 3);
+  R.builtStays = (await tk(s, 0)).extra[0];
+  await hopTo(s, 3000, 3000);
+  R.farGrown = await marker(s, 3000, 3000);            // land nobody changed takes rule 2
+  await leaveToTitle(s);
+  // GROW of the world on the title (the loaded one) makes it again under the newer rule: the old world 'OLDEST' (row 2)
+  host.drv.unbind();
+  return R;
+}
+async function growSections() {
+  section('grow');
+  const src2 = withRule2(CART);
+  const R = await growSection(src2);
+  check(R.homeVer === 1, 'the world of today is land 1 even when the game knows land 2');
+  check(R.nearOld === 0 && R.farOld === 0, 'a world of land 1 has no rule 2 in land nobody has changed (' + R.nearOld + ' ' + R.farOld + ')');
+  check(R.newVer === 2 && R.farNew === K.B_SLATE, 'a new world gets the newest land: land 2, and rule 2 in its far land (' + R.newVer + ' ' + R.farNew + ')');
+  check(R.oldVer === 1 && R.farOldChosen === 0, 'an older land can be chosen for a new world: land 1, no rule 2 in it');
+  check(R.growAsks === 4, 'GROW asks once (' + R.growAsks + ')');
+  check(R.homeVerAfter === 2 && R.verPlaying === 2, 'after GROW the world is land 2');
+  check(R.farGrown === K.B_SLATE, 'after GROW land nobody has changed takes rule 2');
+  check(R.nearGrown === 0 && R.builtStays === K.B_SLATE, 'what was built stays: the changed region keeps rule 1 and its block (' + R.nearGrown + ' ' + R.builtStays + ')');
+  // the control: a game that does not hold a world at its land (vox_land left out) shows rule 2 in the old world
+  const Rc = await growSection(mutate(src2, '        vox_land(wd_world_ver());', '        vox_land(0);'));
+  control(Rc.farOld === K.B_SLATE, 'a game that gives every world the newest land');
+}
+
 // ================================================================ main
 async function main() {
   M = await require(MODULE)();
   if (want('seeds')) await seedsSection();
   if (want('worlds')) await worldsSection();
+  if (want('grow')) await growSections();
   console.log('cairnlight_worlds_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }
