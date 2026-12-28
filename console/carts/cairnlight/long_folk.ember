@@ -111,7 +111,7 @@ fn fw_bx(i: i64) -> i64 { return body_get(FW_BODY + i, 0); }
 fn fw_by(i: i64) -> i64 { return body_get(FW_BODY + i, 1); }
 fn fw_bz(i: i64) -> i64 { return body_get(FW_BODY + i, 2); }
 fn fw_d2p(i: i64) -> i64 { let dx: i64 = fw_bx(i) - g_px; let dz: i64 = fw_bz(i) - g_pz; return dx * dx + dz * dz; }
-fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER; }
+fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z)); }
 fn fw_trade(j: i64) -> i64 { return ll_trade(fw_vx, fw_vz, fw_hk[j]); }
 fn fw_wspot(i: i64, mx: i64, mz: i64) { body_set(FW_BODY + i, mx * 256 + 128, fw_vy * 256, mz * 256 + 128); }
 fn fw_seat_x(i: i64) -> i64 {

@@ -197,7 +197,7 @@ global fi_hw: i64 = 0;           // 1: your hearth was lit (or slept by) after t
 global fi_outf: i64 = 0;         // 1 after a pot went out by itself, until you have a flame again
 global fi_pt_x: i64[4]; global fi_pt_y: i64[4]; global fi_pt_z: i64[4]; global fi_pt_t: i64[4]; global fi_pt_n: i64 = 0;
 fn lf_busy() -> bool { return fi_ps == FP_HAND; }
-fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; k += 1) { let v: i64 = vox_get(x, y + k, z); if (v > 0 && v != B_WATER) { return true; } } return false; }
+fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; k += 1) { let v: i64 = vox_get(x, y + k, z); if (v > 0 && !is_water(v)) { return true; } } return false; }
 fn fi_pot_out(why: i64) {
     g_pot = 0; fi_ps = FP_EMPTY; fi_outf = 1; fi_gdirty = 1; fi_say(FM_OUT); sfx_hiss(); save_soon();
 }
@@ -225,7 +225,7 @@ fn fi_pot_near() -> bool {
         let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
         for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
             let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
-            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && !is_water(under) && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
                 // a pot is as solid as a block: where the body reaches into its cell one steps back first, and only onto ground of one's own (at an edge, held by that very block, the pot goes elsewhere)
                 let hits: bool = cell_hits_body(x + sdx(s), y + d, z + sdz(s));
                 if (!hits || fi_footing(x, y, z)) {

@@ -71,7 +71,7 @@ FlowStat g_st;
 // The rule is a function of blocks and sources alone, so only the time a flood takes can change, never what it comes to. What a tick used is returned to the runtime, which takes the part over
 // kFlowFreeUnits from the cart's next tick: a cart that makes the running dear pays for it.
 inline int64_t cap() { return g_flow_knob[6] ? int64_t(1) << 60 : kFlowTickUnits; }   // (knob 6: no budget)
-constexpr int64_t kUnitLook = 1500, kUnitWay = 400, kUnitBasin = 600, kUnitWrite = 1500, kUnitLamp = 100000, kUnitNote = 250, kUnitCell = 20, kUnitCol = 1000, kUnitScanCol = 200;
+constexpr int64_t kUnitLook = 1500, kUnitWay = 400, kUnitBasin = 600, kUnitWrite = 1500, kUnitLamp = 100000, kUnitNote = 250, kUnitCell = 32, kUnitCol = 1000, kUnitScanCol = 200;
 int64_t g_extra = 0;                         // units of this tick that no counter of FlowStat holds (notes, boxes, pieces looked through, lamps, columns)
 int64_t g_b0 = 0, g_w0 = 0, g_l0 = 0, g_r0 = 0;   // the counters at the beginning of this tick
 inline int64_t tick_work() { return (g_st.looks - g_l0) * kUnitLook + (g_st.ways - g_w0) * kUnitWay + (g_st.basin - g_b0) * kUnitBasin + (g_st.wrote - g_r0) * kUnitWrite + g_extra; }

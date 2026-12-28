@@ -7,9 +7,9 @@ fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
     for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
         for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
             let c: i64 = vox_get(x + dx, y, z + dz);
-            if (c != B_WATER) {
+            if (!is_water(c)) {
                 let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);      // air over ground, or ground with air over it (level with the water, or one step up)
-                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
+                if (c == 0 ? (o > 0 && !is_water(o)) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
             }
         }
     }
@@ -23,7 +23,7 @@ fn fi_pot_wet() -> bool {
 
 // A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
 // (never more than a third of a block, so it works on a causeway one block wide, too)
-fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }      // the column one stands in holds one by itself
+fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && !is_water(u); }      // the column one stands in holds one by itself
 fn fi_step_clear(cx: i64, cz: i64) {
     let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
     if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }

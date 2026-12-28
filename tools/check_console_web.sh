@@ -695,6 +695,9 @@ wave2_cairnlight_awake() {
   # a keg lit, its hole, what is kept, chains, sand and ash that pour, the blaze
   node "$ROOT/console/tests/cairnlight_kegs_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_kegs.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_kegs.log"; echo "::error::cairnlight_kegs_test failed"; sub_rc=1; }
   grep -q '^cairnlight_kegs_test: PASS' "$LOGDIR/cairnlight_kegs.log" || { show_log 20 "$LOGDIR/cairnlight_kegs.log"; echo "::error::cairnlight_kegs_test printed no PASS line"; sub_rc=1; }
+  # water and slag that run: the bucket, the spring, the cellar that dries when its leak is shut, slag and clinker, the save
+  node "$ROOT/console/tests/cairnlight_flow_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_flow_test: PASS' "$LOGDIR/cairnlight_flow.log" || { show_log 20 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test printed no PASS line"; sub_rc=1; }
   # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
   node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
   grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }

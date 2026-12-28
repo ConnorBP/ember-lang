@@ -145,7 +145,7 @@ fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
                 for (let mut k: i64 = 0; k <= 10; k += 1) {
                     let a: i64 = vox_get(x + dx, y + k, z + dz);
                     let b: i64 = vox_get(x + dx, y + k - 1, z + dz);
-                    if (a == B_AIR && b > 0 && b != B_WATER && y + k >= 1) { return cell(x + dx, y + k, z + dz); }
+                    if (a == B_AIR && b > 0 && !is_water(b) && y + k >= 1) { return cell(x + dx, y + k, z + dz); }
                 }
             }
         }

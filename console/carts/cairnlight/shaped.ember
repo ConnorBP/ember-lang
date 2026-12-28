@@ -135,7 +135,7 @@ fn var_num(a: u8[]) -> i64 {
     while (sh < 56) { let b: i64 = a[g_vi] as i64; g_vi += 1; v = v | ((b & 127) << sh); if (b < 128) { return v; } sh += 7; }
     return v;
 }
-fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && v != B_WATER && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
+fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && !is_water(v) && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
 fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
     if (id == B_DOOR || id == B_SHUTTER) {
         // the halves of one door are one thing: the half over or under one that has its side already takes that side. Else across the wall it stands in: the axis with more blocks beside it

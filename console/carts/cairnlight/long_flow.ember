@@ -1,21 +1,34 @@
-// THE LONG LAND, package ll-flow (a rough version, off: FLOW_ON is 0): water and slag that run (docs/planning/plan_FLOW.md). The console does the running (vox_flow); this file says which
+// THE LONG LAND, package ll-flow (FLOW_ON 1: on in the Long Land only, the three old worlds keep their still water): water and slag that run (docs/planning/plan_FLOW.md). The console does the running (vox_flow); this file says which
 // blocks they are and what the game does with them. Hangs in the game through long_hooks.ember.
-const FLOW_ON: i64 = 0;
+const FLOW_ON: i64 = 1;
 const B_RUN: i64 = 125;        // running water; only the console writes it
 const B_SRUN: i64 = 126;       // running slag
 
 // how: blocks on flat ground | ticks a block << 4 | the largest hollow it fills << 12 | how much a block of channel thins it, of 64 << 24 | the largest pond of the land that runs out << 28 | tell every
 // place it comes to << 40. meets: the other source | what both make << 8
 fn fl_how(blocks: i64, ticks: i64, hollow: i64, channel: i64, pond: i64) -> i64 { return blocks | (ticks << 4) | (hollow << 12) | (channel << 24) | (pond << 28) | (1 << 40); }
-fn fl_start() {                // once a world, before its first piece is made
+fn fl_load() {                 // once, at boot, before any world: the looks of the two running blocks (a liquid block that is made while a world is there makes the console read every column again)
     if (FLOW_ON == 0) { return; }
     vox_block(B_RUN, T_WATER, T_WATER, 1);
     vox_block(B_SRUN, T_LL + 3, T_LL + 3, 1 + 2 + 12 * 16);
+}
+fn fl_start() {                // once a world, before its first piece is made
+    if (FLOW_ON == 0 || g_world != 3) { return; }
     vox_flow(B_WATER, B_RUN, fl_how(7, 12, 512, 1, 1200), 0);
     vox_flow(B_SLAG, B_SRUN, fl_how(3, 48, 0, 2, 0), B_WATER | (B_CLINKER << 8));
 }
 fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
 fn is_slag(id: i64) -> bool { return id == B_SLAG || id == B_SRUN; }
+// the current at a cell: a small push (units of 1/256 block a tick) toward the lower of the four levels round it; 0 in still water
+global fl_cx: i64 = 0; global fl_cz: i64 = 0;
+fn fl_current(x: i64, y: i64, z: i64) {
+    fl_cx = 0; fl_cz = 0;
+    if (FLOW_ON == 0 || g_world != 3 || vox_get(x, y, z) != B_RUN) { return; }
+    let l: i64 = vox_level(x, y, z) & 15;
+    let e: i64 = vox_level(x + 1, y, z) & 15; let w: i64 = vox_level(x - 1, y, z) & 15; let n: i64 = vox_level(x, y, z + 1) & 15; let s: i64 = vox_level(x, y, z - 1) & 15;
+    let ex: i64 = (e == 0 ? l - 1 : e) - (w == 0 ? l - 1 : w); let ez: i64 = (n == 0 ? l - 1 : n) - (s == 0 ? l - 1 : s);
+    fl_cx = clamp(0 - ex * 12, 0 - 36, 36); fl_cz = clamp(0 - ez * 12, 0 - 36, 36);
+}
 fn fl_carry() -> i64 { return FLOW_ON != 0 && g_world == 3 ? 32 : 0; }          // the bit of body_size: running water carries this body
 // what a cell beside water becomes when its block goes: the console lets the water in where it runs; in the old worlds the cell is water at once
 fn fl_hole(x: i64, y: i64, z: i64) -> i64 { return (FLOW_ON == 0 || g_world != 3) && water_beside(x, y, z) ? B_WATER : B_AIR; }
@@ -35,8 +48,26 @@ fn fl_burns(x: i64, y: i64, z: i64) {
     for (let mut d: i64 = 0; d < 6; d += 1) { blaze_start(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]); }
     lk_neighbours(x, y, z);
 }
+global fl_hear_t: i64 = 0;
+// the ear: running water within ten blocks babbles (a brook; louder the more of it, and a drop higher up makes the fall), slag within ten blocks crackles, nearer and faster. One look at 130 cells in 12 ticks.
+fn fl_hear() {
+    let px: i64 = g_px >> 8; let py: i64 = g_py >> 8; let pz: i64 = g_pz >> 8;
+    let mut wet: i64 = 0; let mut fall: i64 = 0; let mut slag: i64 = 1000;
+    for (let mut dx: i64 = 0 - 9; dx <= 9; dx += 2) {
+        for (let mut dz: i64 = 0 - 9; dz <= 9; dz += 2) {
+            for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) {
+                let v: i64 = vox_get(px + dx, py + dy, pz + dz);
+                if (v == B_RUN) { wet += 1; if (vox_get(px + dx, py + dy - 1, pz + dz) == B_RUN && vox_get(px + dx, py + dy + 1, pz + dz) == B_RUN) { fall += 1; } }
+                else if (v == B_SRUN) { slag = min(slag, dx * dx + dz * dz); }
+            }
+        }
+    }
+    if (wet > 0) { voice(4, 2 + min(wet / 8, 3)); tone(500 + wet * 6 - fall * 4, 350 + fall * 30, 60 + min(wet, 40)); }
+    if (slag < 1000) { voice(3, 6); tone(90 + (100 - min(slag, 100)) * 2, 60, 80); }
+}
 fn fl_tick() {
     if (FLOW_ON == 0) { return; }
+    fl_hear_t += 1; if (fl_hear_t >= 12) { fl_hear_t = 0; fl_hear(); }
     for (let mut n: i64 = 0; n < 12; n += 1) {      // where the two have come to, what they washed away, what slag set to: twelve a tick
         let c: i64 = flow_next();
         if (c == 0 - 1) { break; }
@@ -52,6 +83,18 @@ fn fl_tick() {
 }
 // the bucket (the rough version keeps what it holds here; in earnest the satchel has a thing for each): empty it takes from water or a source of slag, full it pours a source out
 global fl_bucket: i64 = 0;
+const FL_TAG: i64 = 0x574f4c46;      // "FLOW": the section of the save (one word: what the bucket holds, 0 when empty)
+fn fl_save(a: u8[], at: i64) -> i64 { put32(a, at, FL_TAG); put32(a, at + 1, 1); put32(a, at + 2, fl_bucket == B_WATER || fl_bucket == B_SLAG ? fl_bucket : 0); return at + 3; }
+fn fl_load_save(a: u8[], at: i64, end: i64) {
+    fl_bucket = 0;
+    let mut p: i64 = at;
+    while (p + 2 <= end) {
+        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
+        if (len < 0 || p + 2 + len > end) { return; }
+        if (tag == FL_TAG && len >= 1) { let w: i64 = get32(a, p + 2); if (w == B_WATER || w == B_SLAG) { fl_bucket = w; } }
+        p += 2 + len;
+    }
+}
 fn fl_aimed() -> i64 {         // the first water or slag along the look within four blocks, before the block one points at
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell();

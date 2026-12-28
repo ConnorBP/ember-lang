@@ -405,7 +405,7 @@ fn sow_at(x: i64, z: i64) {
 // the dark places: cave floors out of the sky's light
 fn sow_cave(x: i64, z: i64) {
     for (let mut y: i64 = GROUND; y <= GROUND + 6; y += 1) {
-        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z))) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (hash2(x * 17 + z, y) % 9) == 0) { vox_set(x, y, z, B_CELLARCAP); }
             return;
