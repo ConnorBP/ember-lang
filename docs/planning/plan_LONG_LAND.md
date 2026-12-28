@@ -341,6 +341,8 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 
 ### 5.1b Water and slag that flow (wave 3, first; the owner's wish of 2026-12-27)
 
+(Built on 2026-12-28, package `ll-flow`: the rule, its numbers and what changed against the lines below are in `plan_FLOW.md`.)
+
 The owner: "queue up water physics ... so that it can spread around both the water and the lava dynamically." An earlier version of this plan had left it out. One mechanism in the console for every liquid, used by water and by slag (5.2 is built on it):
 
 - **What one sees.** Dig a bank, and the river runs into the hole, down the slope, over the edge as a fall, and round what one builds. It spreads up to seven blocks from where it comes on flat ground (slag three, and four times as slowly), thinner with every block; down it always goes first. Take the source away, and it runs dry again. Two sources beside each other make a third (so a well of 2 x 2 never ends); the rivers and lakes of the land are sources.
