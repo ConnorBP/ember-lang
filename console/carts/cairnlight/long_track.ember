@@ -22,7 +22,7 @@ global tk_have: bool = false;
 global tk_dy1: i64 = 0; global tk_dy2: i64 = 0;       // the heights of the last two steps: one block in three at most
 global tk_lay_t: i64 = 0;
 global tk_hx: i64[16]; global tk_hy: i64[16]; global tk_hz: i64[16]; global tk_hid: i64[16]; global tk_hn: i64 = 0;      // the pieces laid last, with the block each replaced (B takes them back)
-global tk_hc: i64[16]; global tk_hb: i64[16];       // the two blocks cut over it (8 bits each), and the boards put under it
+global tk_hc: i64[16]; global tk_hb: i64[16]; global tk_hd: i64[16];       // the blocks cut over it (8 bits each: two over the piece, one more on the lower side of a step), the boards put under it, its direction (+ 4: a step up)
 global tk_span: i64 = 0; global tk_set: i64 = 0;       // pieces of the bridge now being laid; what the last USE on a piece made of it
 global tk_laid: i64 = 0;                // pieces laid in this game session (the trial, the tests)
 global tk_qx: i64[96]; global tk_qy: i64[96]; global tk_qz: i64[96];
@@ -288,17 +288,17 @@ fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
     }
     return TK_GAP;
 }
-fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, boards: i64) {
+fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, cut3: i64, boards: i64) {
     if (tk_hn == 16) {
-        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; }
+        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; }
         tk_hn = 15;
     }
-    tk_hx[tk_hn] = x; tk_hy[tk_hn] = y; tk_hz[tk_hn] = z; tk_hid[tk_hn] = old; tk_hc[tk_hn] = max(cut1, 0) | (max(cut2, 0) << 8); tk_hb[tk_hn] = boards; tk_hn += 1;
+    tk_hx[tk_hn] = x; tk_hy[tk_hn] = y; tk_hz[tk_hn] = z; tk_hid[tk_hn] = old; tk_hc[tk_hn] = max(cut1, 0) | (max(cut2, 0) << 8) | (max(cut3, 0) << 16); tk_hb[tk_hn] = boards; tk_hn += 1;
 }
 // What the piece beyond (ex, ey, ez) in direction d would be; `ok`: the last two pieces were level, so this one may be a step up or down (one block in three). Changes nothing: laying and the line that
 // shows ahead ask the same question. 0: it can be laid at (tp_x, tp_y, tp_z), else the number of the line that says why not, TK_MSG_QUIET when nothing is to be said (a piece stands there, no land yet)
 const TK_MSG_QUIET: i64 = 99;
-global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0;
+global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0; global tp_c3: i64 = 0;
 fn tk_open(v: i64) -> bool { return v == 0 || v == B_WATER || v == B_REEDS; }
 fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
@@ -320,14 +320,20 @@ fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     tp_here = vox_get(nx, yn, nz); tp_c1 = vox_get(nx, yn + 1, nz); tp_c2 = vox_get(nx, yn + 2, nz);
     if (tp_here < 0 || tp_c1 < 0 || tp_c2 < 0) { return TK_MSG_QUIET; }
     if (!(tk_open(tp_here) || tk_soft(tp_here)) || !(tk_open(tp_c1) || tk_soft(tp_c1)) || !(tk_open(tp_c2) || tk_soft(tp_c2))) { return TK_MSG_BLOCKED; }
+    // a step needs a third block of room on its lower side, or nobody can walk up it in a cutting of two (one stood before the first step of one's own tunnel)
+    tp_c3 = yn == py ? 0 : (yn > py ? vox_get(ex, py + 3, ez) : vox_get(nx, yn + 3, nz));
+    if (tp_c3 < 0) { return TK_MSG_QUIET; }
+    if (!(tk_open(tp_c3) || tk_soft(tp_c3))) { return TK_MSG_BLOCKED; }
     if (tp_bridge) { tp_bridge = tk_open(vox_get(nx, yn - 1, nz)); }
     return 0;
 }
-// a trestle under the board of a bridge: a column of boards down to the ground (or the bed of the water), for every fourth piece, while the satchel holds plenty. How many boards it took
+// what is taken away over a piece: ground and leaves, and reeds (one does not walk through them, and they stood on the line)
+fn tk_cuts(v: i64) -> i64 { return tk_soft(v) || v == B_REEDS ? v : 0; }
+// a trestle under the board of a bridge: a column of boards down to the ground (or the bed of the water), for every sixth piece, while the satchel holds plenty (thirty boards are never touched: they are for the way). How many boards it took
 fn tk_post(x: i64, y0: i64, z: i64) -> i64 {
     let mut n: i64 = 0;
     while (n < 9 && tk_open(vox_get(x, y0 - n, z))) { n += 1; }
-    if (n == 0 || n > 8 || vox_get(x, y0 - n, z) < 0 || inv_count(B_BOARDS) < n + 8) { return 0; }
+    if (n == 0 || n > 8 || vox_get(x, y0 - n, z) < 0 || inv_count(B_BOARDS) < n + 30) { return 0; }
     for (let mut k: i64 = 0; k < n; k += 1) { vox_set(x, y0 - k, z, B_BOARDS); }
     inv_take(B_BOARDS, n);
     return n;
@@ -344,13 +350,16 @@ fn tk_lay_one(d: i64) -> bool {
         if (inv_count(B_BOARDS) < 1) { tk_say(TK_MSG_BOARDS); return false; }
         inv_take(B_BOARDS, 1); vox_set(nx, yn - 1, nz, B_BOARDS); boards = 1;
         tk_span += 1;
-        if ((tk_span & 3) == 2) { boards += tk_post(nx, yn - 2, nz); }
+        if (tk_span % 6 == 3) { boards += tk_post(nx, yn - 2, nz); }
     } else { tk_span = 0; }
     if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); boards = 0 - 1; }       // (-1: the block of earth that filled a dip)
-    let c1: i64 = tk_soft(tp_c1) ? tp_c1 : 0; let c2: i64 = tk_soft(tp_c2) ? tp_c2 : 0;
+    let c1: i64 = tk_cuts(tp_c1); let c2: i64 = tk_cuts(tp_c2);
     if (c1 > 0) { vox_set(nx, yn + 1, nz, 0); }      // the cut
     if (c2 > 0) { vox_set(nx, yn + 2, nz, 0); }
-    tk_remember(nx, yn, nz, tp_here, c1, c2, boards);
+    let c3: i64 = tk_cuts(tp_c3);
+    if (c3 > 0) { if (yn > py) { vox_set(tk_ex, py + 3, tk_ez, 0); } else { vox_set(nx, yn + 3, nz, 0); } }
+    tk_remember(nx, yn, nz, tp_here, c1, c2, c3, boards); tk_hd[tk_hn - 1] = d + (yn > py ? 4 : 0);
+    for (let mut k: i64 = 3; k < 7; k += 1) { if (vox_get(nx, yn + k, nz) == B_REEDS) { vox_set(nx, yn + k, nz, 0); } }       // (the rest of a tall reed does not hang in the air)
     vox_set(nx, yn, nz, B_TRACK);
     inv_take(B_TRACK, 1);
     tk_dy2 = tk_dy1; tk_dy1 = yn - py;
@@ -394,7 +403,7 @@ global tg_d: i64 = 0; global tg_why: i64 = 0;
 fn tk_way() -> i64 { return (((g_yaw16 >> 4) + 512) >> 10) & 3; }
 fn tk_ghosts() {
     if (g_mode != M_PLAY || ct_on || !tk_hand() || ll_busy()) { tg_n = 0; tg_why = 0; return; }
-    if ((g_play_t % 5) != 2 && !(tf_t == 1) && tg_d == tk_way()) { return; }
+    if (((g_play_t % 5) != 2 && !(tf_t == 1) && tg_d == tk_way()) || (g_ground == 0 && g_wet == 0)) { return; }
     tk_begin();
     let d: i64 = tk_way(); tg_d = d; tg_n = 0; tg_why = 0;
     let mut x: i64 = tk_ex; let mut y: i64 = tk_ey; let mut z: i64 = tk_ez; let mut d1: i64 = tk_dy1; let mut d2: i64 = tk_dy2;
@@ -446,6 +455,7 @@ fn tk_begin() {
 fn tk_lay_tick() {
     if (tk_lay_t > 0) { tk_lay_t -= 1; }
     if (g_mode != M_PLAY || ct_on || g_blind || ll_busy() || !tk_hand() || !tk_use_held()) { return; }       // (with the ember pot in both hands nothing is laid)
+    if (g_ground == 0 && g_wet == 0) { return; }          // (nor in the air: who fell off a cliff with the button held hung a line of track over it)
     tk_begin();
     if (tk_lay_t > 0) { return; }
     if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }       // walk (or push to: against a wall one still is told why it stops)
@@ -462,9 +472,10 @@ fn tk_take_back() {
     if (!tk_is(vox_get(x, y, z))) { tk_hn -= 1; return; }
     if (!inv_room(B_TRACK) || thing_near(x, z, 0, CT_KIND) > 0) { return; }       // (no room for it in the satchel, or a cart stands on it)
     vox_set(x, y, z, tk_hid[i]);
-    let c1: i64 = tk_hc[i] & 255; let c2: i64 = tk_hc[i] >> 8;
+    let c1: i64 = tk_hc[i] & 255; let c2: i64 = (tk_hc[i] >> 8) & 255; let c3: i64 = tk_hc[i] >> 16;
     if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }
     if (c2 > 0 && tk_clear(x, y + 2, z)) { vox_set(x, y + 2, z, c2); }
+    if (c3 > 0) { let d: i64 = tk_hd[i] & 3; let up: bool = tk_hd[i] > 3; let cx: i64 = up ? x - TK_DX[d] : x; let cz: i64 = up ? z - TK_DZ[d] : z; let cy: i64 = up ? y + 2 : y + 3; if (tk_clear(cx, cy, cz)) { vox_set(cx, cy, cz, c3); } }
     for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, tk_hid[i] == B_WATER || vox_get(x + 1, y - k, z) == B_WATER || vox_get(x, y - k, z + 1) == B_WATER ? B_WATER : 0); } }
     if (tk_hb[i] < 0 && vox_get(x, y - 1, z) == B_LOAM) { vox_set(x, y - 1, z, 0); }
     inv_add(B_TRACK);

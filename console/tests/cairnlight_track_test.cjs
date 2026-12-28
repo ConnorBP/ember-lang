@@ -37,7 +37,7 @@ const OPS = `
     if (op == 400) { let x400: i64 = load(51); let z400: i64 = load(52); let n400: i64 = load(53); let y400: i64 = load(54);
         for (let mut i: i64 = 0; i < n400; i += 1) { vox_set(x400 + i, y400, z400, B_STONE); for (let mut k: i64 = 1; k < 10; k += 1) { vox_set(x400 + i, y400 + k, z400, 0); } } tracen(vox_get(x400, y400, z400)); tracen(vox_get(x400, y400 + 1, z400)); }
     if (op == 302) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(LL_SEA); }
-    if (op == 420) { tracen(tk_have ? 1 : 0); tracen(tk_ex); tracen(tk_ey); tracen(tk_ez); tracen(tk_laid); tracen(tk_msg_t > 0 ? tk_msg : 0); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_yaw16); tracen(inv_count(B_TRACK)); tracen(inv_count(B_BOARDS)); tracen(vox_ready()); tracen(g_vx); tracen(g_vz); tracen(g_mode); tracen(ct_on ? 1 : 0); tracen(g_hit_dummy); }
+    if (op == 420) { tracen(tk_have ? 1 : 0); tracen(tk_ex); tracen(tk_ey); tracen(tk_ez); tracen(tk_laid); tracen(tk_msg_t > 0 ? tk_msg : 0); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_yaw16); tracen(inv_count(B_TRACK)); tracen(inv_count(B_BOARDS)); tracen(vox_ready()); tracen(g_vx); tracen(g_vz); tracen(g_mode); tracen(ct_on ? 1 : 0); tracen(tg_why != 0 && tg_n <= 6 ? tg_why : 0); }
     if (op == 421) { tracen(march_x(load(51), load(52))); tracen(march_z(load(51), load(52))); }
     if (op == 414) { let n: i64 = thing_near(load(51), load(52), 200, CT_KIND); tracen(n); for (let mut i: i64 = 0; i < n && i < 6; i += 1) { let id: i64 = thing_nth(i); tracen(id); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(thing_get(id, 4)); tracen(thing_get(id, 5)); tracen(thing_get(id, 6)); tracen(thing_get(id, 7)); } }
     if (op == 415) { let x0: i64 = load(51); let z0: i64 = load(52); let y0: i64 = load(53); let a: i64 = load(54); let n: i64 = load(55);      // a staircase line of n pieces from (x0, z0) at height y0 going +x +z in turn (a = 0), or a straight along +x (a = 1)
@@ -755,7 +755,7 @@ async function trial(dirx, dirz, tag) {
   s.cmd(421, dirx, dirz); const tg = (await tk(s, 0)).extra;
   await run(s, 3, 0, 0, 0, 90, 0);
   await cmd(s, 88); await cmd(s, 33);
-  await give(s, 0, K.B_TRACK, 400); await give(s, 1, K.B_BOARDS, 60); await cmd(s, 6, 0);
+  await E(s, 433, 0); await give(s, 0, K.B_TRACK, 400); await give(s, 1, K.B_BOARDS, 60); await cmd(s, 6, 0);
   // from the fire of home toward the fire of the next march: a start 8 blocks from the tower, looking at the target
   const sx = h[0] + 8, sz = h[1] + 8, gx = tg[0], gz = tg[1];
   const bearing = Math.atan2(gx - sx, gz - sz);                 // 0 = +z, as the cart's yaw
@@ -763,17 +763,18 @@ async function trial(dirx, dirz, tag) {
   for (let i = 0; i < 40; i++) await tele(s, sx, 40, sz, (bearing * 180) / Math.PI, 0);
   await settle(s);
   const hist = [];
-  const st = async (mask, lx, ly, rx, ry) => { s.cmd(420); const r = await tk(s, mask, lx, ly, rx, ry); const e = r.extra; return { have: e[0], ex: e[1], ey: e[2], ez: e[3], laid: e[4], msg: e[5], px: e[6], py: e[7], pz: e[8], yaw: e[9], track: e[10], boards: e[11], ready: e[12], mode: e[15] }; };
+  const st = async (mask, lx, ly, rx, ry) => { s.cmd(420); const r = await tk(s, mask, lx, ly, rx, ry); const e = r.extra; return { have: e[0], ex: e[1], ey: e[2], ez: e[3], laid: e[4], msg: e[5], px: e[6], py: e[7], pz: e[8], yaw: e[9], track: e[10], boards: e[11], ready: e[12], mode: e[15], ahead: e[17] }; };
   let o = await st(0, 0, 0, 0, 0);
   const t0p = { x: o.px / 256, z: o.pz / 256 };
   const R = { ticks: 0, decisions: 0, steep: 0, boards: 0, blocked: 0, laid0: o.laid, detour: 0, minready: 999, log: [] };
-  let lastDecT = 0; let returning = false; let lastDecision = null, side = 0, grow = 0; let off = 0, offLeft = 0, pause = 0, lastLaid = o.laid, lastLaidT = 0, thumb = 0, thumbT = 0, seenMsg = 0;
+  let lastDecT = 0; let stuckN = 0, outLeft = 0; let returning = false; let lastDecision = null, side = 0, grow = 0; let off = 0, offLeft = 0, pause = 0, lastLaid = o.laid, lastLaidT = 0, thumb = 0, thumbT = 0, seenMsg = 0;
   const startBoards = o.boards;
   for (let t = 0; t < 36000; t++) {
     hist.push(o); if (hist.length > 40) hist.shift();
     const seen = hist[Math.max(0, hist.length - 13)];          // what he saw 13 ticks ago (a fifth of a second)
     const dx = gx - seen.px / 256, dz = gz - seen.pz / 256;
     if (Math.hypot(dx, dz) < 12) { R.arrived = true; break; }
+    if (!o.msg && o.ahead) o.msg = o.ahead;          // the line that shows ahead ends within six blocks: he sees that, too
     // a message on the screen: he stops, looks, decides after 18 ticks: round it (a quarter turn left or right) for 30 to 60 blocks
     if (o.msg && (o.msg !== seenMsg || t - lastDecT > 90) && pause === 0 && offLeft === 0) {
       lastDecT = t;
@@ -800,11 +801,16 @@ async function trial(dirx, dirz, tag) {
     // stuck against a step of the line or the ground for half a second: he jumps (A), as a player does
     const back = hist[Math.max(0, hist.length - 30)];
     const stuckNow = hist.length >= 30 && Math.hypot(o.px - back.px, o.pz - back.pz) < 40 && ly !== 0;
-    let m = bit(BTN.X); if (stuckNow) { m |= bit(BTN.A); R.jumps = (R.jumps || 0) + 1; }
+    let m = bit(BTN.X); if (stuckNow) { if (t % 40 < 20) m |= bit(BTN.A); R.jumps = (R.jumps || 0) + 1; stuckN++; } else if (stuckN > 0 && t % 4 === 0) stuckN--;
+    // stuck for three seconds (the end of a tunnel he dug, a thicket of reeds): he lets go, turns round and walks out, then tries it to a side
+    if (stuckN > 180) { stuckN = 0; outLeft = 150; returning = false; R.turned = (R.turned || 0) + 1; side = rnd() < 0.5 ? 1 : -1; off = Math.PI + side * 0.4; offLeft = 150; }
+    if (outLeft > 0) { outLeft--; m &= ~bit(BTN.X); if (outLeft === 0) { off = side * (Math.PI / 3); offLeft = 420; } }
     if (t % 20 === 7) { s.cmd(21, 600, 0); await tk(s, m, 0, ly, rx, 0); } else o = await st(m, 0, ly, rx, 0);       // (the warmth is kept: this is a trial of the track, not of the night)
     R.ticks = t + 1;
+    if (process.env.TRACK_TRACE && t < +process.env.TRACK_TRACE) console.log(t, 'end', o.ex, o.ey, o.ez, 'laid', o.laid, 'msg', o.msg, 'at', (o.px / 256).toFixed(1), (o.py / 256).toFixed(1), (o.pz / 256).toFixed(1), 'yaw', o.yaw);
     if (process.env.TRACK_DUMP && t === +process.env.TRACK_DUMP) {
       const px = Math.floor(o.px / 256), pz = Math.floor(o.pz / 256), py = Math.floor(o.py / 256);
+      for (const [qx, qz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const c = []; for (let y = py - 1; y <= py + 4; y++) c.push(await getBlock(s, px + qx, y, pz + qz)); console.log('  cells at', qx, qz, 'from the floor up', c.join(' ')); }
       console.log('DUMP player', px, py, pz, 'end', o.ex, o.ey, o.ez, 'msg', o.msg, 'yaw', o.yaw);
       for (let z = pz + 6; z >= pz - 6; z--) { let row = ('z' + z + ' ').padStart(6); for (let x = px - 8; x <= px + 8; x++) { let top = -1, id = 0; for (let y = py + 5; y >= py - 6; y--) { const v = await getBlock(s, x, y, z); if (v > 0 && v !== 5) { top = y; id = v; break; } } row += (top < 0 ? ' ..' : ' ' + (top - py + 10) + (id >= 116 && id <= 124 ? 'T' : (id === 5 ? 'w' : '.'))); } console.log(row); }
     }
