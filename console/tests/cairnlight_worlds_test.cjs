@@ -53,6 +53,52 @@ fn wt_ops(op: i64) {
     if (op == 304) { tracen(g_ll_seed); tracen(wd_world_ver()); tracen(wd_world_id()); tracen(wd_world_slot()); tracen(vox_ready()); tracen(g_have_save); tracen(g_px >> 8); tracen(g_pz >> 8); }
     if (op == 305) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 306) { tracen(wd_ver(load(51))); }
+    if (op == 307) { let mut h: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 16; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 16; z += 1) { for (let mut y: i64 = 20; y < 68; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0x3fffffff; } } } tracen(h); }
+    if (op == 308) { wt_init(); }
+    if (op == 309) { wt_walk(); }
+    if (op == 311) { wt_text(0); g_wd_ntl = load(51); for (let mut k: i64 = 0; k < 12; k += 1) { g_wd_nt[k] = g_wd_fb[k]; } g_wd_ns = wd_word_number(g_wd_fb[0..load(51)]); tracen(g_wd_ns); }
+}
+global g_wt_q: i64[4096];
+global g_wt_y: i64[4096];
+global g_wt_s: u8[4096];
+global g_wt_a: i64 = 0;
+global g_wt_b: i64 = 0;
+global g_wt_x0: i64 = 0;
+global g_wt_z0: i64 = 0;
+global g_wt_tx: i64 = 0;
+global g_wt_tz: i64 = 0;
+global g_wt_found: i64 = 0;
+fn wt_stand(x: i64, z: i64, yh: i64) -> i64 {          // the cell to stand in on the column near the height yh, or 0: air, air above it, dry ground that is not leaves under it
+    for (let mut y: i64 = yh + 2; y >= yh - 2; y -= 1) {
+        let a: i64 = vox_get(x, y, z); let b: i64 = vox_get(x, y + 1, z); let g: i64 = vox_get(x, y - 1, z);
+        if (a == 0 && b == 0 && g > 0 && !is_water(g) && g != B_LEAF && g != B_RLEAF && g != B_WOOD) { return y; }
+    }
+    return 0;
+}
+fn wt_init() {
+    for (let mut i: i64 = 0; i < 4096; i += 1) { g_wt_s[i] = 0; }
+    let bx: i64 = g_px >> 8; let by: i64 = g_py >> 8; let bz: i64 = g_pz >> 8;
+    fire_bowl(0, 0);
+    g_wt_tx = g_fb_x; g_wt_tz = g_fb_z - 3;
+    g_wt_x0 = bx - 32; g_wt_z0 = bz - 32; g_wt_a = 0; g_wt_b = 1; g_wt_found = 0;
+    g_wt_q[0] = 32 * 64 + 32; g_wt_s[32 * 64 + 32] = 1; g_wt_y[32 * 64 + 32] = by;
+    tracen(wt_stand(bx, bz, by) == by ? 1 : 0); tracen(g_wt_tx); tracen(g_wt_tz); tracen(bx); tracen(by); tracen(bz);
+}
+fn wt_walk() {                                           // up to 120 cells a tick: the cells one can walk to from where one stands (a step up or down of one, no water, no leaves)
+    let mut n: i64 = 0;
+    while (g_wt_a < g_wt_b && n < 120) {
+        let c: i64 = g_wt_q[g_wt_a]; g_wt_a += 1; n += 1;
+        let cx: i64 = c / 64; let cz: i64 = c % 64; let y: i64 = g_wt_y[c];
+        if (abs(g_wt_x0 + cx - g_wt_tx) <= 2 && abs(g_wt_z0 + cz - g_wt_tz) <= 2) { g_wt_found = 1; }
+        for (let mut d: i64 = 0; d < 4; d += 1) {
+            let nx: i64 = cx + (d == 0 ? 1 : (d == 1 ? 0 - 1 : 0)); let nz: i64 = cz + (d == 2 ? 1 : (d == 3 ? 0 - 1 : 0));
+            if (nx < 0 || nz < 0 || nx >= 64 || nz >= 64 || g_wt_s[nx * 64 + nz] != 0) { continue; }
+            let ny: i64 = wt_stand(g_wt_x0 + nx, g_wt_z0 + nz, y);
+            if (ny == 0 || ny > y + 1 || ny < y - 3) { continue; }
+            g_wt_s[nx * 64 + nz] = 1; g_wt_y[nx * 64 + nz] = ny; g_wt_q[g_wt_b] = nx * 64 + nz; g_wt_b += 1;
+        }
+    }
+    tracen(g_wt_a < g_wt_b ? 0 : 1); tracen(g_wt_found); tracen(g_wt_b);
 }
 `;
 // the picture behind the title and the list (the turning world) is the dearest thing a tick of those screens does on the interpreter; the test has no use for it
@@ -109,7 +155,13 @@ const cmd = async (s, ...a) => { s.cmd(...a); return tk(s, 0); };
 let LOOP = 0;
 const guard = () => { if (++LOOP > 3000) throw new Error('a loop of the test does not end'); };
 const dbg = (...a) => { if (process.env.WORLDS_DEBUG) console.log('  . ' + a.join(' ')); };
-const press = async (s, b, hold) => { guard(); await tk(s, bit(b)); return run(s, hold || 3, 0); };
+let DIRMAP = 'pad';                              // pad: buttons 0 to 3; dpad: the physical D-pad alone (14 to 17)
+const press = async (s, b, hold) => {
+  guard();
+  if (b < 4 && DIRMAP === 'dpad') await tk(s, bit(b + 14));
+  else await tk(s, bit(b));
+  return run(s, hold || 3, 0);
+};
 async function untilMode(s, mode, max) { let st = await tk(s, 0), n = 0; while (st.mode !== mode && n < (max || 4000)) { st = await tk(s, 0); n++; } s.loadTicks = n; return st; }
 async function flush(s) {
   const d = s.host.drv; if (!d) return true;
@@ -129,6 +181,7 @@ async function worlds(s) {                       // the list as the game holds i
 }
 const ui = async (s) => { s.cmd(303); const e = (await tk(s, 0)).extra; return { ui: e[0], row: e[1], nr: e[2], ns: e[3], ntl: e[4], nv: e[5], fl: e[6], room: e[7] === 1, dirty: e[8] }; };
 const cur = async (s) => { s.cmd(304); const e = (await tk(s, 0)).extra; return { seed: e[0], ver: e[1], id: e[2], slot: e[3], ready: e[4], have: e[5], bx: e[6], bz: e[7] }; };
+const typed = async (s, t) => { for (let k = 0; k < 12; k++) s.setSlot(52 + k, k < t.length ? t.charCodeAt(k) : 0); s.cmd(311, t.length); return (await tk(s, 0)).extra[0]; };
 const wordNumber = async (s, t) => { for (let k = 0; k < 12; k++) s.setSlot(52 + k, k < t.length ? t.charCodeAt(k) : 0); s.cmd(302, t.length); const e = (await tk(s, 0)).extra; return e[0]; };
 const blockOf = (host, slot) => { const b = host.bs.best(slot); return b ? Buffer.from(b.bytes) : null; };
 async function clearField(s) { const u = await ui(s); for (let i = 0; i < u.fl; i++) await press(s, BTN.B, 2); }      // B deletes the last letter (on an empty field it leaves the field)
@@ -603,6 +656,135 @@ async function oldProgram() {
   host.drv.unbind();
 }
 
+
+// ================================================================ keys: the buttons 0 to 3 (pad, left stick and keyboard as the host maps them; the touch screen's on-screen pad) and the physical D-pad alone (14 to 17) reach every screen
+async function oneFlow(how) {
+  DIRMAP = how;
+  const host = new Host(); let s = await boot(host); await toTitle(s);
+  await playWorld(s); await touch(s, 0); await leaveToTitle(s);
+  const r = {};
+  await openList(s);                                   // the title opens the list with a direction
+  r.list = (await tk(s, 0)).mode;
+  await newWorld(s, { name: 'KEY', seed: 'ab' });
+  const c = await cur(s); r.id = c.id; r.seed = c.seed;
+  await touch(s, 0); await leaveToTitle(s);
+  await listChoose(s, 1, 1); await clearField(s); await typeText(s, 'X'); await press(s, BTN.START, 4); await run(s, 6, 0);
+  r.name = (await worlds(s)).w[1].name;
+  await press(s, BTN.B, 3); await run(s, 3, 0);
+  await listChoose(s, 1, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 100); await run(s, 10, 0);
+  r.left = (await worlds(s)).n;
+  host.drv.unbind(); DIRMAP = 'pad';
+  return r;
+}
+async function keysSection() {
+  section('keys');
+  const want = await wordNumber(await boot(new Host()), 'ab');
+  for (const how of ['pad', 'dpad']) {          // the left stick and the keyboard reach the cart as buttons 0 to 3 (the host maps them), so the pad flow is theirs too
+    const r = await oneFlow(how);
+    check(r.list === 9 && r.id === 4001 && r.seed === want && r.name === 'X' && r.left === 1, how + ': title to the list, a new world with a typed seed, a rename, an erase asked twice (' + JSON.stringify(r) + ')');
+  }
+  // the control: a title that does not open the list with a D-pad alone
+  const c = await (async () => { DIRMAP = 'dpad'; const h = new Host(); const s = await boot(h, mutate(CART, 'btnp(16) || btnp(17)))', 'false))')); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s);
+    await press(s, BTN.DOWN, 3); const m = (await tk(s, 0)).mode; DIRMAP = 'pad'; h.drv.unbind(); return m; })();
+  control(c !== 9, 'a title that ignores the D-pad alone');
+}
+
+
+// ================================================================ starts: 20 seeds pinned as land (block hashes), and 200 typed seeds each with a way from the first step to the first fire
+const SEEDS20 = ['0', '1', '42', '7', '1000', '999999999', '1000000000', '2147483648', 'LANTERN', 'MOSS', 'A', 'ZZZZZZZZZZZZ', 'EMBER', 'QUILL', 'DUSK1', '12AB', 'a1', 'LONG LAND', 'ABC', '0007'];
+const SEEDPINS = path.join(__dirname, 'cairnlight_world_seed_pins.json');
+async function startOf(src, text, land) {            // a new world from the list with a seed text; the page's START
+  const host = new Host(); const s = await boot(host, src); await toTitle(s);
+  await openList(s); await press(s, BTN.DOWN, 3); await press(s, BTN.A, 4); await run(s, 6, 0);
+  const n = await typed(s, text);
+  const u = await ui(s); if (u.ui !== 2 || u.nr !== 3) throw new Error('the page of the new world: ' + JSON.stringify(u));
+  await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await run(s, 20, 0);
+  return { s, host, n };
+}
+async function hashAt(s, x, z) { s.cmd(307, x, z); return (await tk(s, 0)).extra[0]; }
+async function startsSection() {
+  section('starts');
+  const update = process.argv.includes('--update-pins');
+  const pins = fs.existsSync(SEEDPINS) && !update ? JSON.parse(fs.readFileSync(SEEDPINS, 'utf8')) : {};
+  const got = {}; let bad = [];
+  for (const t of SEEDS20) {
+    const { s, host, n } = await startOf(CART, t);
+    const c = await cur(s);
+    if (c.seed !== n || c.ver !== 1) bad.push(t + ' seed ' + c.seed + ' vs ' + n);
+    const x0 = (c.bx >> 4) << 4, z0 = (c.bz >> 4) << 4;
+    const h1 = await hashAt(s, x0, z0);
+    await hopTo(s, 900, 400); const h2 = await hashAt(s, 896, 400);
+    got[t] = [n, h1, h2];
+    if (!update && JSON.stringify(pins[t]) !== JSON.stringify(got[t])) bad.push(t + ' ' + JSON.stringify(got[t]) + ' != ' + JSON.stringify(pins[t]));
+    host.drv.unbind();
+  }
+  if (update) { fs.writeFileSync(SEEDPINS, JSON.stringify(got) + '\n'); console.log('wrote ' + SEEDPINS); }
+  check(bad.length === 0, '20 typed seeds: the number of each, and the blocks at the start and at (900, 400) hash as pinned in cairnlight_world_seed_pins.json (' + bad.slice(0, 2).join('; ') + ')');
+  const vals = Object.values(got).map((v) => v[1]); check(new Set(vals).size === vals.length, 'the 20 seeds are 20 different lands at the start');
+  // 200 seeds: the start is dry firm ground with room to stand, and a walk of cells leads from it to the tower's door where the first fire is lit
+  const texts = ['0', '1', '1073741823', '1073741824', 'A', 'Z', '9', 'ZZZZZZZZZZZZ', '999999999'];
+  for (let i = 0; texts.length < (QUICK ? 24 : 200); i++) texts.push(i % 3 === 0 ? String(i * 5347 + 11) : ['ELM', 'OAK', 'FEN', 'MOSS', 'LAKE', 'SAND', 'ROCK', 'DUSK', 'DAWN', 'TIDE'][i % 10] + String(i));
+  const sweep = async (src, list) => {
+    const fails = []; let walked = 0;
+    for (const t of list) {
+      const { s, host } = await startOf(src, t);
+      s.cmd(308); const e = (await tk(s, 0)).extra;
+      const stands = e[0] === 1;
+      let done = 0, found = 0;
+      for (let k = 0; k < 400 && !done; k++) { s.cmd(309); const r = (await tk(s, 0)).extra; done = r[0]; found = r[1]; }
+      if (!stands || !found) fails.push(t + ' (' + (stands ? 'no way' : 'bad ground') + ')'); else walked++;
+      host.drv.unbind();
+    }
+    return { fails, walked };
+  };
+  const r = await sweep(CART, texts);
+  check(r.fails.length === 0, texts.length + ' typed seeds (0, 1, the largest, one letter among them): the first step stands on dry ground with room, and a way of steps leads to the first fire (' + r.walked + ' ok; ' + r.fails.slice(0, 5).join(', ') + ')');
+  const c = await sweep(mutate(CART, '    g_px = bx * 256 + 128; g_py = by * 256; g_pz = bz * 256 + 128;\n    // the look', '    g_px = (bx + 45) * 256 + 128; g_py = by * 256; g_pz = bz * 256 + 128;\n    // the look'), texts.slice(0, 10));
+  control(c.fails.length > 0, 'a start that is put 45 blocks off its place (' + c.fails.length + ' of 10 seeds fail)');
+}
+
+
+// ================================================================ noroom: twelve worlds (HOME and eleven), then the list says so before anything is made
+async function quickNew(s, text) {
+  await openList(s);
+  const w = await worlds(s); const u0 = await ui(s);
+  for (let r = u0.row; r < w.n; r++) await press(s, BTN.DOWN, 3);
+  await press(s, BTN.A, 4); await run(s, 6, 0);
+  await typed(s, text);
+  await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await run(s, 20, 0);
+  await touch(s, 0); await leaveToTitle(s);
+}
+async function noroomSection() {
+  section('noroom');
+  const host = new Host(); let s = await boot(host); await toTitle(s);
+  for (let i = 1; i <= 11; i++) await quickNew(s, 'W' + i);
+  let w = await worlds(s);
+  check(w.n === 12 && new Set(w.w.map((x) => x.slot)).size === 12, 'twelve worlds fit: HOME and eleven, each in a slot of its own (' + w.w.map((x) => x.slot).join(',') + ')');
+  const blocks = []; for (let i = 3; i < 16; i++) { const b = blockOf(host, i); blocks.push(b ? b.toString('base64') : null); }
+  await openList(s);
+  let u = await ui(s);
+  check(u.room === false, 'with twelve worlds the list knows there is no room, before anything is made');
+  for (let r = u.row; r < w.n; r++) await press(s, BTN.DOWN, 3);
+  await press(s, BTN.A, 4); await run(s, 6, 0);
+  u = await ui(s); w = await worlds(s);
+  check(u.ui === 0 && w.n === 12, 'A on NEW WORLD makes nothing (the page does not open, still twelve)');
+  const same = blocks.every((b, i) => { const c = blockOf(host, i + 3); return (c ? c.toString('base64') : null) === b; });
+  check(same, 'and no slot was written');
+  // the control: a list that does not know it is full
+  const s2 = await boot(new Host(), mutate(CART, 'wd_count() < WD_MAX && wd_free_slot() >= 0 && ', ''));
+  await toTitle(s2);
+  for (let i = 1; i <= 11; i++) await quickNew(s2, 'W' + i);
+  await openList(s2);
+  control((await ui(s2)).room === true, 'a rule that forgets the limit of worlds');
+  host.drv.unbind(); s2.host.drv.unbind();
+  // an erase gives the room back
+  s = await boot(host); await toTitle(s);
+  await listChoose(s, 5, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 100); await run(s, 10, 0); await flush(s); await run(s, 40, 0);
+  u = await ui(s);
+  check(u.room === true && (await worlds(s)).n === 11, 'an erase gives the room back (eleven worlds, room again)');
+  host.drv.unbind();
+}
+
 // ================================================================ main
 async function main() {
   M = await require(MODULE)();
@@ -610,9 +792,12 @@ async function main() {
   if (mk > 0) { await makeOld(path.resolve(process.argv[mk + 1])); return; }
   if (want('seeds')) await seedsSection();
   if (want('worlds')) await worldsSection();
+  if (want('keys')) await keysSection();
+  if (want('noroom')) await noroomSection();
   if (want('grow')) await growSections();
   if (want('kills')) await killsSection();
   if (want('old')) await oldSection();
+  if (want('starts')) await startsSection();
   console.log('cairnlight_worlds_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }
