@@ -3,8 +3,8 @@
 // THE LONG LAND, wave two, joined: how the boat, the kegs, the villages and the lamps play TOGETHER, and what a world of wave one looks like in it (each package has a test of its own).
 //   old     a world saved by the game of wave one (console/tests/cairnlight_long_save_w1.json: its block and its regions) comes back with everything in it, plays on, is saved and read again
 //   wood    the Emberwood's bowl: why, a question, then the fire AND the leaves; a leaf cut in between is counted anew
-//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, nor the made things of a
-//           house with more kinds than there are heaps, ash falls, columns that pour are saved
+//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, nor a made thing that stood
+//           once in a house with more kinds than there are heaps, a blaze that no list holds burns out, ash falls, columns that pour are saved
 //   sands   the rule's own buried tower: two kegs put down, lit and run from with the buttons open its stairwell, and its bowl takes the flame
 //   press   one press of USE has one answer: a bowl or a Wick under the crosshair goes before the boat beside you, a keg takes the pot's flame instead of the pot being put down
 //   words   one who walks away from what the goal line names is told to turn round
@@ -205,6 +205,14 @@ async function land() {
   const a = []; const ash = async () => { let n = 0, hang = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b, x + dx, yy, z + dz)) === K.B_ASH) { n++; if ((await get(b, x + dx, yy - 1, z + dz)) === 0) hang++; } return [n, hang]; };
   check(q0[0] > 0, 'ash over a hole pours as sand does: ' + q0[0] + ' columns wait');
   await b.idle(900); a.push(...(await ash())); check(a[1] === 0 && a[0] > 0, 'and none hangs in the air when it has settled (' + a + ')');
+  // a blaze that is in the land and in no list (the land's file was newer than the save when the program ended): it is found again and burns out, and so do the leaves beside it
+  const orphan = async (g, v) => {
+    const ox = v[0] + 5, oy = v[1] + 4, oz = v[2] - 24 + 3; await g.cmd(500, ox, oy, oz, K.B_BLAZE); await g.cmd(500, ox + 1, oy, oz, K.B_LEAF); const n0 = (await g.cmd(545))[2];
+    let t = 0; while (t < 4000 && (await get(g, ox, oy, oz)) === K.B_BLAZE) { await g.idle(100); t += 100; }
+    return { n0, t, left: await get(g, ox, oy, oz), list: (await g.cmd(545))[2] };
+  };
+  const or = await orphan(b, v);
+  check(or.n0 === 0 && or.left === 0 && or.t <= 2300, 'a blaze that no list holds is found within 34 seconds and burns out (' + JSON.stringify(or) + ')');
   // the program ends in the middle of it: the columns that still pour are in the save, and go on
   const X = x - 16;
   await fill(b, X - 5, y - 5, z - 5, X + 5, y - 1, z + 5, K.B_BRICKS); await fill(b, X - 2, y - 1, z - 2, X + 2, y - 1, z + 2, K.B_TURF); await fill(b, X - 2, y + 1, z - 2, X + 2, y + 6, z + 2, K.B_ASH); await fill(b, X - 2, y, z - 2, X + 2, y, z + 2, K.B_TURF);
@@ -225,12 +233,14 @@ async function land() {
     await g.cmd(500, hx + 4, y - 3, z + 4, K.B_LAMP_OUT); await g.cmd(500, hx + 4, y - 3, z + 3, K.B_KEG); const l0 = (await g.cmd(556, K.B_LAMP))[0]; await g.cmd(543, hx + 4, y - 3, z + 3); await g.idle(3);
     return { stood: i, got: n1 - n0, heaps, lamp: (await g.cmd(556, K.B_LAMP))[0] - l0 };
   };
+  const oc = await wake(mutate(CART, '    lk_orphans();\n', '')); const oc1 = await orphan(oc.b, oc.v);
+  control(oc1.left === K.B_BLAZE, 'without the look round the player such a blaze burns for ever (' + JSON.stringify(oc1) + ')');
   const hw = await wake(); const hs = await house(hw.b, x + 16);
   check(hs.stood > 16 && hs.got === made.length && hs.heaps === 8, 'a keg in a house of ' + hs.stood + ' blocks and fourteen kinds: each of the ' + made.length + ' made things lies there afterwards (' + JSON.stringify(hs) + ')');
   check(hs.lamp === 1, 'a lamp in the next hole, while all eight heaps of the first lie there, is not lost either');
-  const hc = await wake(mutate(CART, 'for (let mut r: i64 = 0; r < 40; r += 1) {', 'for (let mut r: i64 = 0; r < 8; r += 1) {')); const hc1 = await house(hc.b, x + 16);
+  const hc = await wake(mutate(CART, '    lk_rest(x, y, z);\n', '')); const hc1 = await house(hc.b, x + 16);
   control(hc1.got < made.length, 'only the eight most frequent kinds as heaps: ' + (made.length - hc1.got) + ' made things are gone');
-  const hd = await wake(mutate(CART, 'else { g_stat_found += n; lk_put_bundle(lk_la[best], inv_add_n(lk_la[best], n), x, y, z); }', 'else { drop_out(lk_la[best], n, x, y, z); }')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
+  const hd = await wake(mutate(CART, 'lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z);', 'drop_out(lk_la[i], n, x, y, z);')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
   control(hd1.got < made.length || hd1.lamp < 1, 'with a full satchel and no bundle for what gets no heap, made things are gone (' + JSON.stringify(hd1) + ')');
 }
 
