@@ -48,7 +48,7 @@ static int child(const std::string& src, size_t stack) {
   pthread_join(t, nullptr);
   if (j.fillers_left) return 11;
   if (j.rc < 0 && j.diag.find("internal") != std::string::npos) return 10;
-  if (j.rc < 0 && j.diag.empty()) return 10;
+  if (j.rc < 0 && j.diag.find("too deep") == std::string::npos) return 10;   // the plain words of the depth refusal
   return 0;
 }
 static std::string chain_cart(int n) {   // q0 calls q1 calls q2 ... : a call graph that is a chain n long
