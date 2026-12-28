@@ -1,0 +1,51 @@
+// THE LONG LAND: glass and ice one sees through (docs/planning/plan_LONG_LAND.md 5.7), three helpers of the shader of the land (gpu.ember). The console finds the panes a look goes through and what lies behind them
+// (vox_behind, shapes 33 and 34 of vox_block); here is what the panes do to the colour.
+
+// what a pane of glass does to the colour of what lies behind it (v: the pixel as deep() made it): 0.85 of the light for the first pane and a step toward the cooler hue, less for the second and third;
+// at a low angle (more than 70 degrees from the face's normal) the pane shows the sky (Schlick: 4 % straight on, all at the grazing angle). So that nobody walks into a big pane: light streaks lie
+// on it, diagonals four blocks long (they keep their width far off), and its top row mirrors a little more of the sky toward its upper edge.
+// n and w are the hit's `panes` and `pane` (the whole Hit handed to a function costs every pixel a copy: 0.6 ms a picture on the handheld); d is the look's direction at the pane; sc and slv are the sky's hue and level that land has worked out for this pixel already (the horizon's for land, the look's own for the sky):
+// a second sky for the mirrored direction cost every pixel of every picture 0.8 ms on the handheld, also with no glass in view.
+fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
+    if (w == 0) { return v; }
+    let n: i64 = (w >> 10) & 3;
+    let s: i64 = (w >> 7) & 7;
+    let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
+    let k2: f32 = k * k;
+    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k;
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));   // (in hundredths of the hue's own light: six reads of the tables a pixel cost a greenhouse 1.5 ms)
+    let cool: f32 = b * (gl_tone[2080 + c] as i64) as f32 * 0.01;
+    if (cool <= 100.0) { b = cool; c = gl_hue[c] as i64 & 15; }   // one step cooler, where that hue can be as light
+    if (fr > 0.5) { c = sc; }
+    b = mix(b, slv, min(fr, 1.0));
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    if ((dg >= 9 && dg <= 11) || (w & 134217728) != 0) {   // light that lies on the pane itself: a streak, the top row. Lighter than the sky behind it
+        let to: f32 = (gl_tone[2048 + c] as i64) as f32;
+        let on: f32 = (dg >= 9 && dg <= 11 ? 0.2 : 0.0) + ((w & 134217728) != 0 ? 0.035 * tv as f32 : 0.0);
+        b = b + on * (slv * 0.9 * (gl_tone[2048 + sc] as i64) as f32 + 1000.0) / to;
+        if (b > 100.0) { c = gl_tone[2064 + c] as i64; b = b * to / (gl_tone[2048 + c] as i64) as f32; }
+    }
+    return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
+}
+// the same for the rare ends of land (a glint, an outline, water at a low angle): only the light that is lost. (Each call of glass_tint is a copy of it in the chip's program.)
+fn glass_dim(v: i64, w: i64) -> i64 { return w == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - ((w >> 10) & 3) * 4)) >> 5) << 8); }
+// ice: the look ends at its face. It is milky: v, the sky in the look's own direction (clouds, stars, the horizon), shines through the milk, and the milk is as light as the light a block deep in it
+// (sk the sky's, lp the lamps': a lamp in a cave of ice makes its walls glow outside). Its outer edges and top row are light, and near by the light texels of its picture are cracks.
+fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    let glow: f32 = lp * (1.0 - 0.85 * gl_day * sk);   // by day a lamp hardly shows through
+    let milk: f32 = 14.0 + 255.0 * (sk * (0.1 + 0.52 * gl_day) + glow * 1.0);
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + c] as i64) as f32;
+    if ((w & 2097152) != 0) { b = milk * 1.4 + 12.0; c = b > 150.0 ? C_FROST : C_MIST; }                                        // an outer edge
+    else if ((w & 67108864) != 0 && ((w >> 22) & 15) == C_TIDE) { b = mix(b, milk, 0.6) * 0.8; c = C_TIDE; }                     // a crack
+    else {
+        b = mix(b, milk * (dg >= 9 && dg <= 11 ? 1.25 : 1.0) + ((w & 134217728) != 0 ? 4.0 * tv as f32 : 0.0), 0.45);           // the milk, a streak, the lighter top row
+        if (b > (gl_tone[2048 + c] as i64) as f32 * 1.15) { c = gl_tone[2064 + c] as i64; }
+    }
+    if (glow > 0.12) { c = gl_tone[1536 + min(glow * 12.0, 6.0) as i64 * 16 + (b > 110.0 ? C_FROST : C_MIST)] as i64; }   // a lamp's warmth
+    return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
+}

@@ -4047,7 +4047,7 @@ Open points: `TODO.md`, "The Long Land, Wave Two".
 - **The idea that carries it:** only springs and solid blocks are real, and what runs is a function of them alone. No order of work, no edge of the made land, no restart in the middle can change what a flood comes to, only when. That is why it could be proven against a plain model, and why a tick may stop at any point.
 - **What the review taught.** A budget has to cover every stage: the looks kept to it, the layers of sixty-four hollows did not, and one tick took seconds. A test that compares two pictures must also ask for what they should show: chip and processor agreed for a day on water that was drawn too high. And a game's own words have to be tried with the buttons: the bucket said X, and X opened the satchel.
 - **For every block game:** `vox_flow` and its four companions, `vox_run` in a shader, a bit of `body_size` that lets running liquid carry a body.
-- **Next in wave three:** glass, then what the slag is good for, then orders. `land` stands at 57,830 bytes; the limit is 62,000.
+- **Next in wave three:** glass, then what the slag is good for, then orders. `land` stands at 57,896 bytes; the limit is 62,000.
 
 Open points: `TODO.md`, "Water and Slag That Run".
 

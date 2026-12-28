@@ -8892,7 +8892,79 @@ fn far_spark(h: Hit) -> bool {
     let b: f32 = abs(h.at.z - floor(h.at.z * 0.25) * 4.0 - 2.0);
     return (h.side == 1 ? b : (h.side == 2 ? a : max(a, b))) < r && h.y as f32 + 1.0 - h.at.y < 2.0 * r;
 }
+
+
+
+
+
+fn ml_light(at: vec3, n: vec3) -> f32 {
+    let mut s: f32 = 0.0;
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        if (k >= gl_ln) { break; }
+        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
+        let px: f32 = floor(v.x * 0.000244140625);
+        let py: f32 = floor(v.y * 0.0001220703125);
+        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
+        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
+        let d: f32 = length(dv);
+        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
+    }
+    return s;
+}
 // --- end import: long_light.ember ---
+// --- begin import: long_glass.ember ---
+
+
+
+
+
+
+
+
+fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
+    if (w == 0) { return v; }
+    let n: i64 = (w >> 10) & 3;
+    let s: i64 = (w >> 7) & 7;
+    let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
+    let k2: f32 = k * k;
+    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k;
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));
+    let cool: f32 = b * (gl_tone[2080 + c] as i64) as f32 * 0.01;
+    if (cool <= 100.0) { b = cool; c = gl_hue[c] as i64 & 15; }
+    if (fr > 0.5) { c = sc; }
+    b = mix(b, slv, min(fr, 1.0));
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    if ((dg >= 9 && dg <= 11) || (w & 134217728) != 0) {
+        let to: f32 = (gl_tone[2048 + c] as i64) as f32;
+        let on: f32 = (dg >= 9 && dg <= 11 ? 0.2 : 0.0) + ((w & 134217728) != 0 ? 0.035 * tv as f32 : 0.0);
+        b = b + on * (slv * 0.9 * (gl_tone[2048 + sc] as i64) as f32 + 1000.0) / to;
+        if (b > 100.0) { c = gl_tone[2064 + c] as i64; b = b * to / (gl_tone[2048 + c] as i64) as f32; }
+    }
+    return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
+}
+
+fn glass_dim(v: i64, w: i64) -> i64 { return w == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - ((w >> 10) & 3) * 4)) >> 5) << 8); }
+
+
+fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    let glow: f32 = lp * (1.0 - 0.85 * gl_day * sk);
+    let milk: f32 = 14.0 + 255.0 * (sk * (0.1 + 0.52 * gl_day) + glow * 1.0);
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + c] as i64) as f32;
+    if ((w & 2097152) != 0) { b = milk * 1.4 + 12.0; c = b > 150.0 ? C_FROST : C_MIST; }
+    else if ((w & 67108864) != 0 && ((w >> 22) & 15) == C_TIDE) { b = mix(b, milk, 0.6) * 0.8; c = C_TIDE; }
+    else {
+        b = mix(b, milk * (dg >= 9 && dg <= 11 ? 1.25 : 1.0) + ((w & 134217728) != 0 ? 4.0 * tv as f32 : 0.0), 0.45);
+        if (b > (gl_tone[2048 + c] as i64) as f32 * 1.15) { c = gl_tone[2064 + c] as i64; }
+    }
+    if (glow > 0.12) { c = gl_tone[1536 + min(glow * 12.0, 6.0) as i64 * 16 + (b > 110.0 ? C_FROST : C_MIST)] as i64; }
+    return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
+}
+// --- end import: long_glass.ember ---
 
 
 struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; panes: i64; pane: i64; }
@@ -9246,78 +9318,6 @@ fn ground_colour(id: i64) -> i64 {
     if (id == B_SLAG) { return C_AMBER; }
     return C_FOG;
 }
-
-
-
-fn ml_light(at: vec3, n: vec3) -> f32 {
-    let mut s: f32 = 0.0;
-    for (let mut k: i64 = 0; k < 8; k += 1) {
-        if (k >= gl_ln) { break; }
-        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
-        let px: f32 = floor(v.x * 0.000244140625);
-        let py: f32 = floor(v.y * 0.0001220703125);
-        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
-        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
-        let d: f32 = length(dv);
-        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
-    }
-    return s;
-}
-
-
-
-
-
-fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
-    if (w == 0) { return v; }
-    let n: i64 = (w >> 10) & 3;
-    let s: i64 = (w >> 7) & 7;
-    let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
-    let k2: f32 = k * k;
-    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k;
-    let mut c: i64 = v & 15;
-    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));
-    let cool: f32 = b * (gl_tone[2080 + c] as i64) as f32 * 0.01;
-    if (cool <= 100.0) { b = cool; c = gl_hue[c] as i64 & 15; }
-    if (fr > 0.5) { c = sc; }
-    b = mix(b, slv, min(fr, 1.0));
-    let tv: i64 = (w >> 15) & 7;
-    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
-    if ((dg >= 9 && dg <= 11) || (w & 134217728) != 0) {
-        let to: f32 = (gl_tone[2048 + c] as i64) as f32;
-        let on: f32 = (dg >= 9 && dg <= 11 ? 0.2 : 0.0) + ((w & 134217728) != 0 ? 0.035 * tv as f32 : 0.0);
-        b = b + on * (slv * 0.9 * (gl_tone[2048 + sc] as i64) as f32 + 1000.0) / to;
-        if (b > 100.0) { c = gl_tone[2064 + c] as i64; b = b * to / (gl_tone[2048 + c] as i64) as f32; }
-    }
-    return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
-}
-
-fn glass_dim(v: i64, w: i64) -> i64 { return w == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - ((w >> 10) & 3) * 4)) >> 5) << 8); }
-
-
-fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
-    let tv: i64 = (w >> 15) & 7;
-    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
-    let glow: f32 = lp * (1.0 - 0.85 * gl_day * sk);
-    let milk: f32 = 14.0 + 255.0 * (sk * (0.1 + 0.52 * gl_day) + glow * 1.0);
-    let mut c: i64 = v & 15;
-    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + c] as i64) as f32;
-    if ((w & 2097152) != 0) { b = milk * 1.4 + 12.0; c = b > 150.0 ? C_FROST : C_MIST; }
-    else if ((w & 67108864) != 0 && ((w >> 22) & 15) == C_TIDE) { b = mix(b, milk, 0.6) * 0.8; c = C_TIDE; }
-    else {
-        b = mix(b, milk * (dg >= 9 && dg <= 11 ? 1.25 : 1.0) + ((w & 134217728) != 0 ? 4.0 * tv as f32 : 0.0), 0.45);
-        if (b > (gl_tone[2048 + c] as i64) as f32 * 1.15) { c = gl_tone[2064 + c] as i64; }
-    }
-    if (glow > 0.12) { c = gl_tone[1536 + min(glow * 12.0, 6.0) as i64 * 16 + (b > 110.0 ? C_FROST : C_MIST)] as i64; }
-    return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
-}
-
-fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
-    let an: f32 = (w - 1) as f32 * 0.785398;
-    let a: f32 = x * sin(an) + z * cos(an);
-    let c: f32 = x * cos(an) - z * sin(an);
-    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
-}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -9380,9 +9380,7 @@ fn land(x: f32, y: f32) -> i64 {
         s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
     }
     if (slag) {
-
-        col = s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER));
-        b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
+        col = gl_slag(s); b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
 
@@ -12908,6 +12906,17 @@ fn fl_use_bucket() -> bool {
     let t: i64 = place_target(); if (is_none(t)) { return false; }
     vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); g_lab_t = 120; return true;
 }
+
+
+
+fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
+    let an: f32 = (w - 1) as f32 * 0.785398;
+    let a: f32 = x * sin(an) + z * cos(an);
+    let c: f32 = x * cos(an) - z * sin(an);
+    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
+}
+
+fn gl_slag(s: f32) -> i64 { return s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER)); }
 // --- end import: long_flow.ember ---
 
 fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); }
