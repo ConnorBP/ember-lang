@@ -1824,3 +1824,13 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
 - [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+
+## Many Worlds in Cairnlight, Each With Its Version (the owner's wish of 2026-12-28)
+
+"We should add multiworld support at some point so that we can create a new world with the new generators. The existing ones should be version coded as well."
+
+- [ ] A menu of worlds in the Long Land: make a new one (name, seed, newest land), open, rename, erase (asked twice); each shows its name, the land's version, the day and when it was last played.
+- [ ] Every world has its own save (place, satchel, fires, goals), beside its own regions; the world that exists today becomes the first one, with nothing lost, and is version 1.
+- [ ] A world keeps the version of the land it was made with, everywhere, until its player says GROW: then regions nobody has changed take the newest land (`@land(n)` already keeps every changed region as it is). A new world gets the newest.
+- [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
+- [ ] The same menu for the three old worlds later: they have one save each.
