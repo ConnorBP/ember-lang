@@ -53,8 +53,8 @@ prism_break x64 e78b2830f6c226ac fns=125 bytes=654538 hash=547a8b8013bc1000
 prism_break arm64 e78b2830f6c226ac fns=125 bytes=620979 hash=d7d5b9050d2cfebc
 room_404 x64 8c401f6049c2f286 fns=124 bytes=1218335 hash=aefce032fe3f5697
 room_404 arm64 8c401f6049c2f286 fns=124 bytes=1242118 hash=93f8412a5891801a
-wildfire_karts x64 32a6933c53d7829a fns=197 bytes=1294863 hash=31917bd7a927bf5b
-wildfire_karts arm64 32a6933c53d7829a fns=197 bytes=1226579 hash=6c991e4e8e433ea1
+wildfire_karts x64 7a3e7c9b7c9026fd fns=216 bytes=1357766 hash=341459d1cc185ded
+wildfire_karts arm64 7a3e7c9b7c9026fd fns=216 bytes=1284887 hash=5b76b5c9db3c1142
 ember_brawl x64 b0e0956eec68a4f8 fns=236 bytes=1957223 hash=f26d579509652484
 ember_brawl arm64 b0e0956eec68a4f8 fns=236 bytes=2008752 hash=fd18bbe32d160e44
 launcher x64 11070e419e67e4d4 fns=44 bytes=309502 hash=92ec28630dc61456
