@@ -406,7 +406,7 @@ fn ct_ride() -> bool {
     if (!free) { let d: i64 = ((ct_oh * 16 - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
     g_px = ct_ox; g_pz = ct_oz; g_py = ct_oy + 40; ct_px = g_px; ct_pz = g_pz;
     let v: i64 = thing_get(id, 5);
-    g_vx = (v * isin(ct_oh)) >> 22; g_vz = (v * icos(ct_oh)) >> 22; g_vy = 0; g_wet = 0; g_ground = 1; g_fall = 0;
+    g_vx = (v * isin(ct_oh)) >> 22; g_vz = (v * icos(ct_oh)) >> 22; g_vy = 0; g_ground = 1; g_wet = 0; g_fall = 0;
     g_lag = 0 - 60 + ((isin((g_play_t * 53) & 4095) * (v >> 9)) >> 14);       // the rails shake it a little, more the faster
     g_blind = true;
     return true;
