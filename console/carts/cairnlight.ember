@@ -13222,6 +13222,9 @@ global g_wd_t: i64 = 0;
 global g_wd_hold: i64[24];
 global g_wd_armed: i64 = 0;
 global g_wd_note: i64 = 0;
+global g_wd_er: i64 = 0;
+global g_wd_er_slot: i64 = 0;
+global g_wd_er_id: i64 = 0;
 global g_wd_wait: i64 = 0;
 
 fn wd_get(i: i64, f: i64) -> i64 { return get32(g_wd_img[..], 16 + i * 16 + f); }
@@ -13324,7 +13327,7 @@ fn wd_free_slot() -> i64 {
     return 0 - 1;
 }
 
-fn wd_room() -> bool { return g_wd_state == 1 && wd_count() < WD_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
+fn wd_room() -> bool { return g_wd_state == 1 && g_wd_er == 0 && wd_count() < WD_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
 
 fn wd_rank(i: i64) -> i64 {
     let mut r: i64 = 1;
@@ -13514,14 +13517,28 @@ fn wd_play(i: i64) {
     g_wd_cur = i;
     wd_load_world(1, 0);
 }
+
+
+fn wd_er_step() {
+    if (g_wd_er == 0) { return; }
+    if (g_wd_er == 1) {
+        let st: i64 = blob_info(WD_DIR_SLOT, 0);
+        if (st == 1) { return; }
+        if (st == 3 || st == 4 || g_wd_dirty != 0) { g_wd_er = 0; return; }
+        blob_save(g_wd_img[..], g_wd_er_slot);
+        g_wd_er = 2; return;
+    }
+    if (blob_info(g_wd_er_slot, 0) == 1) { return; }
+    vox_world_erase(g_wd_er_id);
+    g_wd_er = 0;
+}
 fn wd_do_erase(i: i64) {
     let id: i64 = wd_id(i); let sl: i64 = wd_slot(i);
     let was: bool = i == g_wd_cur;
     if (i == 0) { wd_reset_home(); save(12, 0); save(LL_KEPT, 0); }
     else { wd_remove(i); if (g_wd_cur > i) { g_wd_cur -= 1; } else if (was) { g_wd_cur = 0; } }
     wd_write();
-    blob_save(g_wd_img[..], sl);
-    vox_world_erase(id);
+    g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;
     g_wd_row = min_i64(g_wd_row, wd_count());
     if (was) { wd_load_world(0, i == 0 ? 1 : 0); }
 }
@@ -13572,8 +13589,8 @@ fn wd_draw_list() {
         if (wd_seed(g_wd_row) >= 0) { text("NUMBER "); num(wd_seed(g_wd_row)); text("  LAND "); num(wd_ver(g_wd_row)); }
         else { text("LAND "); num(wd_ver(g_wd_row)); }
     } else {
-        color(C_TEXT); cursor(8, 107); text(wd_room() ? "A LAND FROM A SEED OF YOUR OWN" : "NO ROOM FOR ANOTHER WORLD");
-        color(C_DIM); cursor(8, 116); text(wd_room() ? "OR A RANDOM ONE" : "ERASE ONE FIRST");
+        color(C_TEXT); cursor(8, 107); text(wd_room() ? "A LAND FROM A SEED OF YOUR OWN" : (g_wd_er != 0 ? "ONE MOMENT" : "NO ROOM FOR ANOTHER WORLD"));
+        color(C_DIM); cursor(8, 116); text(wd_room() ? "OR A RANDOM ONE" : (g_wd_er != 0 ? "AN ERASE IS FINISHING" : "ERASE ONE FIRST"));
     }
     color(C_DIM); cursor(8, 128); text(kb() ? "Z CHOOSE  X BACK" : "A CHOOSE  B BACK");
 }
@@ -13780,7 +13797,7 @@ fn wd_tick() {
         if (g_wd_armed != 0 && btn(4)) { g_wd_bar += 1; } else { g_wd_bar = 0; }
         color(C_FLAME); rect(18, 84, (g_wd_bar * 124) / 90, 3); color(C_LINE); rectb(17, 83, 126, 5);
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
-        if (g_wd_bar >= 90) { wd_do_erase(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; g_wd_bar = 0; }
+        if (g_wd_bar >= 90 && g_wd_er == 0) { wd_do_erase(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; g_wd_bar = 0; }
         return;
     }
 }
@@ -15374,6 +15391,7 @@ fn static_view() {
 fn tick() {
     g_mt += 1;
     sv_poll();
+    wd_er_step();
 
     if (leaving() != 0) {
         if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
