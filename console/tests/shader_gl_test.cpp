@@ -1411,7 +1411,7 @@ void cairnlight_see_test(ShaderGl& sg) {
   bool found = false;
   // Whichever of the two the cart has (it is chosen by measurements on the handheld), the test makes the other from a copy: the walk pass is proven on
   // the real shader and the real world either way.
-  const std::string see_line = "let h: Hit = vox_see(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, eye, d, gl_reach);";
+  const std::string see_line = "let h: Hit = vox_behind(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), gl_reach);";   // (the cart looks through glass with vox_behind; the walk has no panes: the test compares the pass with the shader's own walk where there is no glass)
   const bool has_see = src.find(see_line) != std::string::npos;
   const std::string see_src = has_see ? src : repl(src, walk_line, see_line, &found);
   const std::string walk_src = has_see ? repl(src, see_line, walk_line, &found) : src;
