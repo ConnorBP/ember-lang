@@ -44,7 +44,7 @@ fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 
     let fy: i64 = ll_ground(ex, ez);
     if (fy < LL_SEA + 4 || fy > 46 || ll_o_v != 0) { lq_why[2] += 1; return 0 - 1; }
     lq_land = ll_o_b;
-    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 2 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { lq_why[7] += 1; return 0 - 1; }          // the mouth opens on level ground
+    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 1 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { lq_why[7] += 1; return 0 - 1; }          // the mouth opens on level ground
     // the hall's roof must be two blocks thick: where the ground is not high enough the way goes down a step a block (a cutting) until it is
     let gmin: i64 = min(min(min(q_g(12, 4), q_g(12, 0 - 4)), min(q_g(20, 4), q_g(20, 0 - 4))), min(q_g(16, 0), min(q_g(16, 4), q_g(16, 0 - 4))));
     let drop: i64 = max(0, fy + 6 - gmin);
@@ -61,6 +61,7 @@ fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64
     let fy: i64 = ll_ground(ex, ez);
     if (fy < LL_SEA + 9 || fy > 46 || ll_o_v != 0) { return 0 - 1; }
     lq_land = ll_o_b;
+    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 1 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { return 0 - 1; }          // level ground in front: one walks up to the stair
     if (abs(q_g(4, 0) - fy) > 2 || abs(q_g(7, 0) - fy) > 2 || abs(q_g(4, 2) - fy) > 3 || abs(q_g(4, 0 - 2) - fy) > 3) { return 0 - 1; }
     for (let mut k: i64 = 0; k < 6; k += 1) {          // the roof over the corridor and the room: at least as high as the entrance
         let u: i64 = 9 + k * 3;
@@ -109,7 +110,9 @@ fn lq_make(s: i64, lx: i64, lz: i64) {
     ll_plot(lx * 64, lz * 64);
     if (ll_l_k >= 0) { return; }          // rule 1 has a place in this lot
     let r: i64 = lq_hash(lx, lz, 1) % 100;
-    if (r < 24) { lq_cave(s, lx, lz); } else { lq_place(s, lx, lz); }
+    let sm: bool = ll_mod(hash(g_ll_seed * 7919 + fdiv(lx * 64 + 32, 320) * 3 + 1, fdiv(lz * 64 + 32, 320) * 5 + 2), 3) == 0;          // a march of keeper's stairs: more of its lots try for one
+    if (r < 24 || (sm && r < 60)) { lq_cave(s, lx, lz); }
+    if (lq_k[s] < 0) { lq_place(s, lx, lz); }          // (a lot where no cave fits holds a small place)
 }
 fn lq_site(lx: i64, lz: i64) -> i64 {          // the slot that holds the site of the lot
     let s: i64 = (lx + lz * 3) & 3;

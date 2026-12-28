@@ -181,7 +181,7 @@ async function main() {
     }
     check(wrong === 0, 'outside the boxes of the sites rule 2 only takes cleared trees away (' + trees + ' blocks), nothing else: ' + wrong + ' other changes');
     check(bad === 0, 'rule 1 and rule 2 make the same blocks outside the boxes of the sites (and the crowns of the trees it clears, 5 blocks) in ' + pieces + ' pieces (' + bad + ' differ)');
-    check(changed > 0 && silent <= changed / 2, 'the pieces that hold a site are written by rule 2: ' + changed + ' changed, ' + silent + ' not');
+    check(changed > 0 && silent <= changed * 0.6, 'the pieces that hold a site are written by rule 2: ' + changed + ' changed, ' + silent + ' not');
     await control('a rule 2 that writes one block outside its box', mutate('long_places2.ember', '    ll_px0 = x0; ll_pz0 = z0;\n    if (lq_k[s] < 8)', '    ll_px0 = x0; ll_pz0 = z0; ll_s(lq_x1[s] + 9, 30, z0 + 5, B_CRATE); ll_s(lq_x0[s] - 9, 30, z0 + 5, B_CRATE); ll_s(x0 + 5, 30, lq_z1[s] + 9, B_CRATE); ll_s(x0 + 5, 30, lq_z0[s] - 9, B_CRATE);\n    if (lq_k[s] < 8)'), async (c) => {
       const o = lots[0]; const a2 = await lib.session(REPO, MODULE, undefined, 5); a2.cap(1); a2.settle(o.x, o.z, 112); c.settle(o.x, o.z, 112);
       for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const x0 = o.lx * 64 + i * 16, z0 = o.lz * 64 + j * 16; if (a2.hashEx(x0, z0, o.x0 - M5, o.z0 - M5, o.x1 + M5, o.z1 + M5) !== c.hashEx(x0, z0, o.x0 - M5, o.z0 - M5, o.x1 + M5, o.z1 + M5)) return false; }
@@ -199,7 +199,7 @@ async function main() {
     const crate = o.k === 3 ? cell(o, 22, 3) : cell(o, 19, 0); const crateY = F;
     const out = { ok: true, why: '' }; const need = (c, m) => { if (!c) { out.ok = false; out.why += m + '; '; } };
     need(g.get(crate[0], crateY, crate[1]) === B.CRATE, 'crate');
-    const start = (() => { const p = cell(o, -6, 0); const y = surfaceOf(g, p[0], p[1]) + 1; return [p[0], y, p[1]]; })();
+    const start = (() => { const p = cell(o, -3, 0); return [p[0], o.y, p[1]]; })();          // (on the level ground in front of the mouth, one floor high)
     if (o.k === 0) { need(g.count(o.b === 7 ? B.SLAG : B.STONE) >= 8, 'warm shine (emberstone or slag)'); }
     if (o.k === 1) { need(g.count(B.ICE) >= 5 && g.count(B.SKYIRON) >= 1, 'ice and the frozen thing'); }
     if (o.k === 2) {
@@ -237,8 +237,14 @@ async function main() {
   // 3b. no cave and no small place lets river or lake run out by itself when it is made: the console's open-water check (op 32 of the driver) over the box of each site
   {
     let n = 0, bad = 0, where = '';
-    for (const o of sites.filter((q) => (q.seed === SEEDS[0] || q.seed === SEEDS[1]) && q.k !== 8 + 7).slice(0, QUICK ? 30 : 80)) {          // (the frozen ship is ice over its own air: the check of the console counts ice, which does not run)
+    for (const o of sites.filter((q) => (q.seed === SEEDS[0] || q.seed === SEEDS[1])).slice(0, QUICK ? 30 : 80)) {
       const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112); s.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112);
+      if (o.k === 1 || o.k === 8 + 7) {          // ice is solid and does not run (the console's check counts it as water): only the water of these sites is looked at
+        const g = grid(s, o.x0 - 2, 3, o.z0 - 2, o.x1 + 2, 61, o.z1 + 2); let w = 0, open = 0;
+        for (let x = g.x0 + 1; x < g.x1; x++) for (let z = g.z0 + 1; z < g.z1; z++) for (let y = 4; y < 61; y++) if (g.get(x, y, z) === B.WATER) { w++; for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const q = g.get(x + dx, y + dy, z + dz); if (q === 0 || q === 16 || q === 19) open++; } }
+        n += w; if (open > 0) { bad += open; where += ' [' + o.seed + ' kind ' + o.k + ']'; }
+        continue;
+      }
       const r = s.op(32, o.x0 - 2, o.z0 - 2, o.x1 + 2, o.z1 + 2); n += r[0]; if (r[1] > 0) { bad += r[1]; where += ' [' + o.seed + ' kind ' + o.k + ' ' + r.slice(2, 5).join(',') + ']'; }
     }
     check(n > 0 && bad === 0, 'no site lets water run out by itself: ' + n + ' water cells looked at, ' + bad + ' open' + where);

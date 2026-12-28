@@ -217,11 +217,11 @@ fn kp_draw() {
             let k: i64 = 466944 / max(fi_f, 256);
             away(fi_f);
             if (kp_k[i] == LQ_MIST) {
-                let w: i64 = max(3, (k * 28) >> 5); let h: i64 = max(2, w / 3);
-                color(C_MIST); rect(fi_sx - w / 2 + wob - 3, fi_sy - h, w, h); color(C_FROST); rect(fi_sx - w / 3 + wob - 3, fi_sy - h - h / 2, max(2, w / 2), max(1, h / 2));
+                let w: i64 = max(2, (k * 2) >> 5); let h: i64 = max(1, w / 4);          // (k is 16 times the pixels of a block: a puff is one block and a half wide)
+                color(C_MIST); rect(fi_sx - w / 2 + wob * 2 - 7, fi_sy - h, w, h); color(C_FROST); rect(fi_sx - w / 4 + wob * 2 - 7, fi_sy - h - max(1, h / 2), max(2, w / 2), max(1, h / 2));
             } else {
                 let fall: i64 = ((frame() >> 1) + j * 7 + i * 3) % 24;          // a drop falls from the roof for half a second in a while
-                if (fall < 8) { let h: i64 = (k * fall * 3) >> 6; color(C_MIST); rect(fi_sx - j * 2, fi_sy + h, 1, max(2, (k * 2) >> 5)); }
+                if (fall < 8) { let h: i64 = ((k >> 4) * fall) >> 2; color(C_MIST); rect(fi_sx - j * 2, fi_sy + h, 1, max(2, k >> 5)); }
             }
             away(0 - 1);
         }

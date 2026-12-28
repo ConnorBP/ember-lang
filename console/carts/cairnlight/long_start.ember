@@ -3,7 +3,7 @@
 // the caches, the lands as the old game knew them.
 const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
 const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
-const LL_LAND_NO: i64 = 1;              // the land number in the save: which rule the changes were made against (a file without one means 1)
+const LL_LAND_NO: i64 = 2;              // the land number in the save: which rule the changes were made against (a file without one means 1)
 const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44;
 const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
