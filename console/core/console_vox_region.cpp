@@ -11,6 +11,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 
 #include "console_blob.hpp"
@@ -29,6 +30,7 @@ constexpr int kLoadMargin = 576;                    // regions this many blocks 
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
 constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save (all the regions of a tick together: a blob_save waits for several)
 constexpr int kMaxLoads = 2;
+constexpr int64_t kMomentGap = 60;                 // ticks between the beginnings of two moments (blob_save): a cart that saves in every tick wears the card at this pace, not at its own
 constexpr int64_t kClockMax = (int64_t(1) << 48) - 1;   // the largest clock a region file may hold (148,000 years of ticks: only a file made by hand comes near it)
 
 // a thing (console_vox_things.inc). Awake: x, y, z are the block's world place. Asleep (kept in a region): x and z are inside the piece (0..15), y 0..127, id 0.
@@ -99,11 +101,16 @@ Job g_cur;
 std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
-int64_t g_orphans_open = 0, g_erases_open = 0;
+int64_t g_erases_open = 0;
+std::set<int64_t> g_gone;   // the numbers of the writes of a world that has gone (queued at its end, or on their way then) that are not answered yet
 int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
-int g_over_said = 0;   // the number of a region that was greater than the newest and has been said
+int g_over_said = 0;   // the greatest number above the newest that the log has named (two such numbers seen in turns are not a line a tick)
 int64_t g_tick_work = 0;   // changes read from the window in this tick, by every slice
-bool g_moment = false;   // a blob_save is waiting for the regions that had changes when it was called
+// the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
+uint64_t g_mom_no = 0, g_mom_done = 0;
+bool g_mom_next = false;                            // a blob_save waits for the moment after g_mom_no
+int64_t g_mom_at = -(int64_t(1) << 40);             // the tick it began
+int64_t g_mom_upto = 0;                             // it also waits for the writes in g_gone up to this number
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
 int g_knob[16] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
@@ -414,7 +421,7 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
     j.rz = k.rz;
     j.counter = ++g_counter;
     j.bytes = std::move(bytes);
-    if (orphan) ++g_orphans_open;
+    if (orphan) g_gone.insert(j.counter);
     else { r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
     g_out.push_back(std::move(j));
     ++g_stats.writes;
@@ -559,41 +566,79 @@ void decode_one() {
 }
 
 // ---- one moment for the save: a blob_save makes the regions that have changes safe before the blob goes to the host
-void moment_begin() {
-    if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken; knob 12, tests only: the control that holds it)   // (knob 11, tests only: the control, the blob does not wait for the regions)
-    const State& S = state();
-    if (!S.cells || !S.endless) return;
+// A blob_save asks for a moment and gets its number (moment_ask); its bytes may go when that moment is done (moment_done). A moment waits for the regions that had changes when it
+// began and for the writes of a world that has gone (a cart that saves and opens another world). One runs at a time and begins at least kMomentGap ticks after the one before it: a
+// save that comes meanwhile, with newer changes, waits for the next one (the older bytes still go when theirs is done: console_blob.cpp), so a cart that saves in every tick neither
+// waits for ever nor has its regions written in every tick.
+bool moment_runs() { return g_mom_no > g_mom_done; }
+// A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
+bool moment_holds(const Reg& r) { return r.state == 2 && !r.damaged && (r.dirty || r.wr_busy) && !(r.fail != 0 && !r.wr_busy); }
+bool moment_play() { const State& S = state(); return S.cells && S.endless; }
+void moment_open() {
+    ++g_mom_no;
+    g_mom_next = false;
+    g_mom_at = g_tick;
+    g_mom_upto = g_gone.empty() ? 0 : *g_gone.rbegin();
     for (auto& e : g_regs) {
         Reg& r = e.second;
-        if (r.state != 2 || r.damaged || !(r.dirty || r.wr_busy)) continue;
-        r.mom = true;
+        r.mom = moment_holds(r);
+        if (!r.mom) continue;
         r.mom_gen = r.gen;
         if (r.sl.on && r.sl.gen < r.gen) r.sl = Slice();   // a save in slices that began before this moment reads older changes: it is begun again at the next tick
-        g_moment = true;
     }
 }
-// true while a region of the moment is not safe yet. A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
-bool moment_waiting() {
-    if (!g_moment) return false;
-    if (blob::leaving() && !g_knob[12]) return false;
-    bool open = false;
-    for (auto& e : g_regs) {
-        Reg& r = e.second;
-        if (!r.mom) continue;
-        if (r.acked_gen >= r.mom_gen || r.damaged) continue;
-        if (r.fail != 0 && !r.wr_busy) continue;
-        open = true;
+// Ends the moment that runs when all it waits for is safe, and begins the next one when it is asked for and it is time.
+void moment_look() {
+    for (int again = 0; again < 2; ++again) {
+        if (moment_runs()) {
+            if (!g_gone.empty() && *g_gone.begin() <= g_mom_upto) return;
+            for (const auto& e : g_regs) if (e.second.mom && e.second.acked_gen < e.second.mom_gen && moment_holds(e.second)) return;
+            g_mom_done = g_mom_no;
+        }
+        if (!g_mom_next) return;
+        bool any = false;
+        for (const auto& e : g_regs) any = any || moment_holds(e.second);
+        if (any && moment_play() && g_tick - g_mom_at < kMomentGap) return;
+        moment_open();
     }
-    if (!open) { g_moment = false; for (auto& e : g_regs) e.second.mom = false; }
-    return open;
+}
+uint64_t moment_ask() {
+    if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return 0;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken. Tests only: knob 11 the blob does not wait, knob 12 it is held while leaving, too)
+    moment_look();
+    bool any = !g_gone.empty(), covered = moment_runs() && (g_gone.empty() || *g_gone.rbegin() <= g_mom_upto);
+    for (const auto& e : g_regs) {
+        const Reg& r = e.second;
+        if (!moment_holds(r)) continue;
+        any = true;
+        covered = covered && r.mom && r.mom_gen >= r.gen;
+    }
+    if (!any) return 0;
+    if (covered) return g_mom_no;
+    g_mom_next = true;
+    const uint64_t next = g_mom_no + 1;
+    moment_look();
+    return next;
+}
+uint64_t moment_done() {
+    if (blob::leaving() && !g_knob[12]) return UINT64_MAX;
+    moment_look();
+    return g_mom_done;
 }
 void moment_step() {
-    if (!g_moment || !moment_waiting()) return;
+    moment_look();
+    if (!moment_runs()) return;
     for (auto& e : g_regs) {
         Reg& r = e.second;
         if (!r.mom || r.state != 2 || r.damaged || r.wr_busy || r.sl.on || r.acked_gen >= r.mom_gen || r.fail != 0) continue;
         begin_slice(e.first, r);
     }
+}
+void moment_reset() {   // nothing waits any more (another cart, another host): a number that was given out is done
+    ++g_mom_no;
+    g_mom_done = g_mom_no;
+    g_mom_next = false;
+    g_mom_at = -(int64_t(1) << 40);
+    g_mom_upto = 0;
 }
 
 }  // namespace
@@ -604,11 +649,13 @@ void moment_step() {
 
 // ------------------------------------------------------------------ the core's side
 void reg_attach(bool on) {
-    blob::set_moment_hooks(on ? &moment_begin : nullptr, on ? &moment_waiting : nullptr);
+    blob::set_moment_hooks(on ? &moment_ask : nullptr, on ? &moment_done : nullptr);
+    moment_reset();
     if (on) {
         // anything left from before is not this cart's
         g_out.clear();
-        g_orphans_open = g_erases_open = 0;
+        g_gone.clear();
+        g_erases_open = 0;
         g_cur = Job();
         g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0;
         regs_clear();
@@ -642,8 +689,11 @@ void reg_open_world(int64_t seed) {
 void reg_close_world() {
     things_sleep_all();   // the things that are awake go to sleep in their regions, so they are in the bytes of the save
     if (g_att) {
-        for (auto& e : g_regs)
+        for (auto& e : g_regs) {
+            if (e.second.wr_busy) g_gone.insert(e.second.counter);   // (a write that is on its way: its answer comes when the region is no longer here)
             if (e.second.state == 2 && e.second.dirty && !e.second.damaged) { save_region(e.first, e.second, true); }
+        }
+        if (moment_runs() && !g_gone.empty()) g_mom_upto = *g_gone.rbegin();   // a blob that waits for these regions waits for their last writes now
     }
     regs_clear();
     things_reset_awake();
@@ -656,7 +706,7 @@ int64_t reg_erase_world(int64_t id) {
     }
     // writes still waiting for this world are dropped; the ones the host has begun are overtaken by the erase (the host does its jobs in order)
     for (auto it = g_out.begin(); it != g_out.end();) {
-        if (it->kind == kRegWrite && it->world == id) { if (g_orphans_open > 0) --g_orphans_open; it = g_out.erase(it); }
+        if (it->kind == kRegWrite && it->world == id) { g_gone.erase(it->counter); it = g_out.erase(it); }
         else ++it;
     }
     Job j;
@@ -688,7 +738,7 @@ int64_t reg_erase_world(int64_t id) {
 int64_t reg_saved() {
     int64_t v = 0;
     if (g_att) {
-        if (g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
+        if (!g_gone.empty() || g_erases_open > 0) v |= kSavedOpen;
         for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) v |= kSavedOpen;
         for (const auto& e : g_regs) {
             const Reg& r = e.second;
@@ -714,7 +764,7 @@ static int rule_of_key(const Key& k) {
     const auto it = g_regs.find(k);
     int l = (it != g_regs.end() && it->second.land > 0) ? it->second.land : g_newest;
     if (l > g_newest) {
-        if (g_over_said != l) { g_over_said = l; say("land: a region of the world was built under land rule " + std::to_string(l) + ", newer than this game's newest (" + std::to_string(g_newest) + "); rule " + std::to_string(g_newest) + " is used for it"); }
+        if (g_over_said < l) { g_over_said = l; say("land: a region of the world was built under land rule " + std::to_string(l) + ", newer than this game's newest (" + std::to_string(g_newest) + "); rule " + std::to_string(g_newest) + " is used for it"); }
         l = g_newest;
     }
     return l;
@@ -798,7 +848,7 @@ void reg_flush() {
 }
 bool reg_busy() {
     if (!g_att) return false;
-    if (g_orphans_open > 0 || g_erases_open > 0) return true;
+    if (!g_gone.empty() || g_erases_open > 0) return true;
     for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) return true;
     for (const auto& e : g_regs)
         if (e.second.dirty || e.second.wr_busy) return true;
@@ -855,7 +905,7 @@ void reg_tick() {
             const int64_t t1 = now_ns();
             step_slice(e.first, e.second);
             g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
-            if (!g_moment || g_tick_work >= kSliceEdits) break;   // (one region a tick, but every region a blob_save waits for, within the same budget of reading)
+            if (!moment_runs() || g_tick_work >= kSliceEdits) break;   // (one region a tick, but every region a blob_save waits for, within the same budget of reading)
         }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
@@ -905,8 +955,8 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
     if (status == 1 && g_wl_state == 2 && !std::binary_search(g_wl.begin(), g_wl.end(), world) && g_wl.size() < size_t(kWorldsMax)) g_wl.insert(std::lower_bound(g_wl.begin(), g_wl.end(), world), world);
     const auto fr = g_regs.find(Key{rx, rz});
     if (world != g_world || fr == g_regs.end() || fr->second.counter != counter) {
-        // a write of a world that has gone (or an older one): the orphans are counted down by their number
-        if (g_orphans_open > 0) --g_orphans_open;
+        // a write of a world that has gone (or an older one)
+        g_gone.erase(counter);
         if (status != 1) { g_lost = true; say("saving: the last changes could not be stored"); }
         return;
     }
@@ -976,9 +1026,10 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
-        g_moment = false;
+        moment_reset();
+        g_gone.clear();
         regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
-        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
+        g_nedits = g_bytes = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
     if (which > 0 && which < 16) g_knob[which] = value;

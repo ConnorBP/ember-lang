@@ -22,6 +22,7 @@
 #include <vector>
 #include <unistd.h>
 
+#include "../native/blob_store.hpp"
 #include "../native/region_store.hpp"
 #include "region_test_cart.hpp"
 #include "console_vox.hpp"
@@ -776,6 +777,115 @@ bool moment_ok(std::string* why) {
   return good;
 }
 
+// a cart that saves in every tick while the player builds in every tick, with a store that takes `delay` ticks: blobs must go on reaching the host (each with its regions first), and
+// the regions must not be written at the cart's pace (the card wears by the console's pace, at most a write a second)
+struct EveryTick { int taken = 0, region_writes = 0, ahead = 0, last_n = 0, longest_wait = 0; };
+int region_count_7(const std::vector<uint8_t>& f) {   // how many blocks 7 the file of region (0, 0) holds
+  std::vector<std::pair<int, vox::Edits>> pcs;
+  if (!vox::reg_parse_for_test(f.data(), f.size(), kSeed, 0, 0, &pcs)) return -1;
+  int n = 0;
+  for (const auto& p : pcs) for (const auto& e : p.second) n += e.second == 7 ? 1 : 0;
+  return n;
+}
+EveryTick every_tick_run(int delay, int ticks) {
+  EveryTick r;
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  h.delay = delay;
+  g_src_override.clear();
+  if (!start(h, 100, 100)) return r;
+  const auto key = std::make_tuple(kSeed, int64_t(0), int64_t(0));
+  const int w0 = h.writes;
+  int since = 0;
+  for (int n = 1; n <= ticks; ++n) {
+    cmd(12, n, 60 + (n % 60), 30 + (n / 3600), 60 + (n / 60) % 60);   // one block more, and the save that says so
+    tick(h);
+    ++since;
+    if (ec_blob_pending(3)) {
+      const uint8_t* d = ec_blob_data(3);
+      const int m = ec_blob_len(3) >= 8 ? int(d[0]) : -1, ctr = ec_blob_counter(3);
+      ec_blob_taken(3);
+      int full = r.last_n;                                             // (the blob holds the low byte of the number: the first number at or after the last one with that byte)
+      while ((full & 255) != m && full <= n) ++full;
+      const int in_file = h.mem.count(key) ? region_count_7(h.mem[key]) : 0;
+      if (full > in_file) ++r.ahead;
+      r.last_n = full;
+      ++r.taken;
+      r.longest_wait = std::max(r.longest_wait, since);
+      since = 0;
+      ec_blob_done(3, ctr, 1);
+    }
+  }
+  r.longest_wait = std::max(r.longest_wait, since);
+  r.region_writes = h.writes - w0;
+  return r;
+}
+// a save and in the next tick another world (the cart goes back to its list of worlds): the blob still waits for the regions of the world that was left. `same_tick`: the world closes before the slices have begun
+bool closed_world_ok(int delay, std::string* why) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  h.delay = delay;
+  g_src_override.clear();
+  if (!start(h, 100, 100)) { *why = "start"; return false; }
+  cmd(12, 9, 100, 40, 100); tick(h);
+  cmd(9, 4711); tick(h);
+  int waited = 0;
+  for (; waited < 600 && !ec_blob_pending(3); ++waited) tick(h);
+  const bool there = h.mem.count(std::make_tuple(kSeed, int64_t(0), int64_t(0))) != 0 && region_count_7(h.mem[std::make_tuple(kSeed, int64_t(0), int64_t(0))]) == 1;
+  if (!ec_blob_pending(3)) { *why = "the blob never goes"; return false; }
+  if (!there) { *why = "the blob went after " + std::to_string(waited) + " ticks, before the region of the world that was left"; return false; }
+  return true;
+}
+// the player opens the pause screen (or the program goes to the background) in the tick of a save: no tick comes any more, and the blob is stored all the same (native/blob_store.hpp save_now)
+bool pause_stores_blob() {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  ls::BlobHost host;
+  host.min_gap_ms = 0;
+  ls::SaveTarget target;
+  target.cart_id = "world";
+  target.script_path = (fs::path(d.path) / "world.ember").string();
+  g_src_override.clear();
+  g_seq = 0;
+  if (!load_cart()) return false;
+  for (int i = 0; i < 64; ++i) S()[i] = 0;
+  host.bind(target);
+  cam(100, 100);
+  for (int i = 0; i < 4000 && ec_vox_info(9) < 100; ++i) { ec_tick(0); host.poll(); host.regions.wait_idle(8000); host.regions.drain_done(); }
+  cmd(12, 77, 100, 40, 100); ec_tick(0);
+  host.poll();
+  host.save_now();
+  host.wait_idle(8000);
+  const ls::BlobRead b = ls::blob_read_best(fs::path(d.path) / "world.epsav", 3);
+  const ls::RegionRead r = ls::region_read_best(fs::path(d.path) / "world.epsav", kSeed, 0, 0);
+  const bool good = b.state == 2 && b.data.size() >= 1 && b.data[0] == 77 && r.state == 2;
+  host.unbind();
+  return good;
+}
+// regions of two numbers above the cart's newest, seen in turns: the log names each once, not one a tick
+int newer_rules_said() {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  g_src_override.clear();
+  for (int k = 0; k < 3; ++k) {
+    std::vector<std::pair<int, vox::Edits>> pcs;
+    vox::Edits e; e.emplace_back(uint16_t((5 * 16 + 5) * 64 + 40), 7);
+    pcs.emplace_back(5, e);
+    std::vector<uint8_t> f;
+    vox::reg_encode_for_test(kSeed, k, 0, pcs, &f, 9 - 2 * k);
+    h.mem[std::make_tuple(kSeed, int64_t(k), int64_t(0))] = f;
+  }
+  if (!start(h, 512, 100)) return -1;
+  for (int i = 0; i < 1500; ++i) { cam(512 + ((i / 20) % 2) * 600, 100); tick(h); }
+  int n = 0;
+  const std::string lg = log_text();
+  for (size_t at = lg.find("newer than this game's newest"); at != std::string::npos; at = lg.find("newer than this game's newest", at + 1)) ++n;
+  return n;
+}
+
 // running water at the seam of two rules: a pond of rule 2 (x 512 to 539, a source of the land at y 29) lies beside the open air of rule 1 (the ground there ends at 19): the land's own water beside the land's own air
 // does not run when the pieces of the two rules meet; a change of the player beside it does (so the test could see a flood)
 std::string cart_rule2_water() {
@@ -1372,6 +1482,23 @@ int main(int argc, char** argv) {
     ok(mok, "one moment for the save: blob_save makes the changed regions safe first (in the same tick, in slices), the blob goes to the host only then and blob_info says 1 until then; no change in the world, no wait; a full store does not hold the blob (" + why + ")");
     const Moment c = moment_run(1, 0, true);
     control("one moment: a blob that does not wait for the regions goes to the host at once, with the regions unwritten", c.released && c.waited == 0 && !c.regions_safe_at_release);
+  }
+  for (int delay : {1, 5, 40}) {
+    const EveryTick e = every_tick_run(delay, 900);
+    std::printf("EVERY TICK, a store that takes %d ticks: %d blobs taken in 900 ticks (last %d), %d ahead of their region, longest wait %d ticks, %d region writes\n", delay, e.taken, e.last_n, e.ahead, e.longest_wait, e.region_writes);
+    ok(e.taken >= 8 && e.longest_wait <= 200 && e.last_n >= 700, "a cart that saves in every tick while the player builds in every tick: its blobs go on reaching the host (" + std::to_string(e.taken) + " in 900 ticks, longest wait " + std::to_string(e.longest_wait) + ")");
+    ok(e.taken > 0 && e.ahead == 0, "none of these blobs says more was built than the region file holds (" + std::to_string(e.ahead) + " do)");
+    ok(e.region_writes <= 17, "and the regions are written at the console's pace, not the cart's: at most one write a second (" + std::to_string(e.region_writes) + " in 15 seconds)");
+  }
+  for (int delay : {0, 30}) {
+    std::string why;
+    const bool cw = closed_world_ok(delay, &why);
+    ok(cw, "a save, and another world in the next tick: the blob still waits for the regions of the world that was left (" + why + ")");
+  }
+  ok(pause_stores_blob(), "the pause screen opened in the tick of a save (no tick comes any more): the region and the blob are both stored");
+  {
+    const int n = newer_rules_said();
+    ok(n >= 1 && n <= 3, "three regions of numbers above the cart's newest, seen in turns: the log names them at most once each (" + std::to_string(n) + " lines)");
   }
   {
     int64_t wet0 = -1, src0 = 0, wet1 = -1, src1 = 0;
