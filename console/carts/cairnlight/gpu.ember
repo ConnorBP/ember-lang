@@ -378,7 +378,7 @@ fn land(x: f32, y: f32) -> i64 {
     let dep: f32 = vox_depth(h);
     let mut hs: Hit = h;
     if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
-    let skin: i64 = vox_skin(hs, 1.2);       // the block's own picture, at every distance
+    let skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
     let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
