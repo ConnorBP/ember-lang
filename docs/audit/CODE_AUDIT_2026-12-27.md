@@ -121,12 +121,12 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** `console/core/console_music.inc:598` resets `m.kick_trig = 0` on tune stop, incrementing to `1` on the next kick. When `scheduleMix([-1, ..., 0, ...], t)` turns mix off (`audio.js:464`), `lastKickTrig` is not reset to `0`, and `EmberGlue.process()` bypasses before clearing `bg_st[4]` when `duckAmt <= 0`. If the prior tune stopped at a matching counter (e.g. `1`), the next tune's first kick is ignored.
 - **Fix:** When `mix[11] <= 0`, reset `lastKickTrig = 0` and schedule `kickTrig` to `0` in `audio.js`; reset `this.lastKick = 0` / pass `p[9] = 0` (or clear `bg_st[4]`) in `EmberGlue.process()`.
 
-### H10. IndexedDB connection loss permanently deadlocks blob saves & misclassifies read errors as `damaged`
+### H10. IndexedDB connection loss permanently deadlocks blob saves & misclassifies read errors as `damaged` (repaired 2026-12-27: connection dropped on close/versionchange and reopened once on InvalidStateError, a failed read is retried and never reported as damaged, a slot with a copy that could not be read is read again at the first save and written only when the store holds what the game was given (nothing, or the world it loaded), else the save is refused and the game shows NOT SAVED; the region store's key list and erase retry once on a new connection; console/tests/blob_idb_test.cjs)
 - **Where:** `web/console/app.js:450-461, 478-485`
 - **Mechanism:** `blobOpen()` sets `blobDb = r.result` with no `onversionchange` or `onclose` listener. After browser connection close or tab `versionchange`, every `db.transaction()` throws `InvalidStateError` until page reload. Meanwhile, `blobReadSlot()` sets `any = ... || !ra.ok || !rb.ok` and returns `damaged: !best && any`, causing `blobBind()` (line 507) to mark healthy slots as core state `4` (`damaged`).
 - **Fix:** Attach `db.onversionchange = () => { db.close(); blobDb = null; }` and `db.onclose = () => { blobDb = null; }`; distinguish `failed = !ra.ok || !rb.ok` from `damaged` (matching `web/console/region_store.js:90-101`).
 
-### H11. Direct shell interpolation of `workflow_dispatch` inputs in `release.yml`
+### H11. Direct shell interpolation of `workflow_dispatch` inputs in `release.yml` (repaired 2026-12-27: inputs go through env; the version label is resolved and checked by tools/ci/resolve_version.sh, the market URL checked in the step, the handheld job uses the resolved label; tools/ci/test_resolve_version.sh, run in the ci-coverage job. No other workflow has the pattern.)
 - **Where:** `.github/workflows/release.yml:47, 123, 167, 198, 243` (also note `:290` uses `${GITHUB_REF_NAME}` instead of `inputs.version`)
 - **Mechanism:** `echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"` and `--market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}"` interpolate inputs directly into shell scripts (`fuzz-nightly.yml:45-48, 84-87` already uses safe `env:` indirection).
 - **Fix:** Pass `inputs.version` and `inputs.market_url` via `env:`, double-quote them, validate `version` against `^[A-Za-z0-9._-]+$`, and use the resolved version at line 290.
@@ -136,7 +136,7 @@ No source files were modified during this audit. All findings are verified direc
 - **Mechanism:** Both scripts only strip `\r` and a UTF-8 BOM before executing `eval "$CONF_CLEAN"` / `. "$GAMEDIR/ember.conf"` / `eval "$CONF"`, allowing arbitrary shell execution from a user-editable config file on devices where launchers may run privileged.
 - **Fix:** Parse `KEY=VALUE` line-by-line against an explicit allowlist of supported `EMBER_*` variables instead of `eval` or `.`.
 
-### H13. Unpinned, unverified `pluginval` binary downloads executed in CI
+### H13. Unpinned, unverified `pluginval` binary downloads executed in CI (repaired 2026-12-27: pluginval pinned to v1.0.4 (what "latest" was) with the SHA-256 checked before it is unpacked; tools/ci/check_action_pins.py now also refuses "releases/latest" downloads and event inputs inside run: text, with a self-test. The other downloads (emsdk, Debian packages, handheld runtime) were already pinned or checked.)
 - **Where:** `.github/workflows/filter-plugin.yml:110` (Windows) and `:225` (macOS)
 - **Mechanism:** Downloads `https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_{Windows,macOS}.zip` and executes immediately with no version pin and no SHA-256 check (`continue-on-error: true` does not prevent compromised assets from executing on runners).
 - **Fix:** Pin an exact release tag URL and verify its SHA-256 checksum before unzipping/executing.
@@ -212,32 +212,32 @@ No source files were modified during this audit. All findings are verified direc
   - If `ensureFilters()` throws mid-setup in `audio.js:116-143`, already-created mix nodes are nulled without `disconnect()`.
 - **Fix:** Split blocks at param transitions like `EmberLane.process()` (or mark static params `k-rate` and split on `kickTrig`); disconnect partial nodes in the `catch` block.
 
-### M14. Crash `reboot()` does not re-bind blob saves or bump `blobGen`
+### M14. Crash `reboot()` does not re-bind blob saves or bump `blobGen` (repaired 2026-12-27: the reboot makes the old instance's pending writes stale; console/tests/blob_idb_test.cjs. Note: the reboot already re-bound through the cold load when the game compiled)
 - **Where:** `web/console/app.js:2124-2156, 536-543`
 - **Mechanism:** `reboot()` creates a fresh WASM instance without calling `blobBind(cartId)`. Pre-crash in-flight writes still match `gen === blobGen` and invoke `M._ec_blob_done(...)` on the new instance, and blob-backed carts lose their loaded worlds.
 - **Fix:** Call `blobBind(cartId)` (or increment `blobGen` and re-bind) during `reboot()`.
 
-### M15. `Object.prototype` keys pass `isValidSlug`, plus unbounded slug growth in `/api/v1/telemetry/install`
+### M15. `Object.prototype` keys pass `isValidSlug`, plus unbounded slug growth in `/api/v1/telemetry/install` (repaired 2026-12-27: isValidSlug refuses names that every object already has, the install counter counts only carts that exist, on both servers; market_robust_test section "slug names and the install counter")
 - **Where:** `functions/api/v1/[[route]].js:759-761, 1063, 1194, 1335, 2016, 2642-2646`
 - **Mechanism:** `isValidSlug('constructor')` and `isValidSlug('prototype')` return `true`. On plain objects (`stats.cart_installs`, `mod.deleted`, `mod.overrides`, `stats.cart_stars`), `constructor` resolves to `Object` (making `mod.deleted['constructor']` truthy and string-concatenating `"function Object() { [native code] }1"`). `/api/v1/telemetry/install` also accepts arbitrary valid-format slugs not in the catalog, growing the single `stats:v1` KV JSON indefinitely.
 - **Fix:** Use `Object.prototype.hasOwnProperty.call(...)` (or `Object.create(null)`), block prototype property names in `isValidSlug`, and validate `body.slug` against the catalog in `/api/v1/telemetry/install`.
 
-### M16. `RegionStore.write()` can overwrite the same A/B slot under concurrency
+### M16. `RegionStore.write()` can overwrite the same A/B slot under concurrency (repaired 2026-12-27: copy and counter are reserved before the put is awaited and given back if it fails; console/tests/region_store_test.cjs)
 - **Where:** `web/console/region_store.js:107-129, 99`
 - **Mechanism:** `k[target] = counter` runs only *after* `await this.b.put(...)`. Concurrent writes (including the fire-and-forget `rescued` write at line 99) pick the same `target` and `counter`, defeating A/B double-buffering.
 - **Fix:** Reserve `target` and `counter` synchronously before `await this.b.put(...)` and serialize per-key writes.
 
-### M17. `EC_EXPORTS` omits `ec_sun_ms` (and mangled doc comment)
+### M17. `EC_EXPORTS` omits `ec_sun_ms` (and mangled doc comment) (repaired 2026-12-27: _ec_sun_ms exported, the two comments apart again; tools/ci/check_ec_exports.py compares EC_API with EC_EXPORTS in the ci-coverage job, with a self-test. It also found ec_aim_glsl and ec_see_glsl_aimed, native-host trials, now on tools/ci/ec_exports_exceptions.txt with a reason. Line numbers differ from the audit: it was written before the sun map moved.)
 - **Where:** `CMakeLists.txt:4072-4073`, `console/core/ember_console.hpp:349-350`, `console/core/console_shader.cpp:1667`
 - **Mechanism:** Of all `EC_API` symbols, `ec_sun_ms` is missing from `EC_EXPORTS` (currently exported on web only incidentally via `EMSCRIPTEN_KEEPALIVE`). Commit `4b69320b` also spliced `ec_sun_resend`'s doc comment onto line 350.
 - **Fix:** Add `,_ec_sun_ms` to `EC_EXPORTS`, add a CI check comparing `EC_API` vs `EC_EXPORTS`, and restore line 349's comment.
 
-### M18. Path traversal risk before `rm -rf` / `mkdir -p` in release packagers
+### M18. Path traversal risk before `rm -rf` / `mkdir -p` in release packagers (repaired 2026-12-27: version, os and arch are checked against plain-name rules at the top of all three scripts, before anything is made or removed; tools/ci/test_package_paths.sh, run in the ci-coverage job. Shown before: the old packager with a version of x/../.. parts made its folders outside its stage folder.)
 - **Where:** `tools/package_release.sh:44-48`, `scripts/package_release.sh:12,41`, `scripts/prepare_release.sh:136-137`
 - **Mechanism:** `VERSION` (and `TARGET_OS`/`TARGET_ARCH` in `tools/package_release.sh`) are concatenated into paths passed to `rm -rf` / `mkdir -p` without rejecting `/` or `..`.
 - **Fix:** Validate against strict character allowlists before constructing paths.
 
-### M19. Sanitizer & fuzzer builds inherit `-O3 -DNDEBUG` from `CMAKE_BUILD_TYPE=Release`
+### M19. Sanitizer & fuzzer builds inherit `-O3 -DNDEBUG` from `CMAKE_BUILD_TYPE=Release` (repaired 2026-12-27: the sanitizer builds of ci.yml and filter-plugin.yml empty CMAKE_CXX_FLAGS_RELEASE, the fuzzer builds add -UNDEBUG; RelWithDebInfo as the audit suggests would still define NDEBUG. tools/ci/check_action_pins.py refuses a build with its own CMAKE_CXX_FLAGS that keeps the Release flags, with a self-test. What it finds new: nothing found by a run, only one assert() is in the product code (codegen.cpp invalid-cast) and the arm64 emitter dump block (#ifndef NDEBUG); the repaired builds were not run here, the CI run is the proof.)
 - **Where:** `.github/workflows/filter-plugin.yml:363-366` and `CMakeLists.txt:37-38, 184-186`
 - **Mechanism:** `filter-plugin.yml:364` passes `-DCMAKE_BUILD_TYPE=Release` with `-DCMAKE_CXX_FLAGS="... -g -O1"`; CMake appends `CMAKE_CXX_FLAGS_RELEASE` (`-O3 -DNDEBUG`) *afterward*, disabling `assert()` under ASan/UBSan/TSan. Similarly `CMakeLists.txt:37-38` defaults to `Release` for `-DENABLE_FUZZERS=ON` (`ci.yml:737-740`).
 - **Fix:** Use `RelWithDebInfo` or explicit `-UNDEBUG` (avoid `Release` for sanitizer/fuzzer builds).
@@ -247,7 +247,7 @@ No source files were modified during this audit. All findings are verified direc
 - **`console/native/pocket_sdl.cpp:1693-1695`:** `SDL_WINDOWEVENT_FOCUS_LOST` clears `input.key_bits` but does not clear the 8 keyboard analog-axis flags (`k_lx_neg`..`k_ry_pos`), leaving sticks stuck at `±127` across focus loss.
 - **`examples/filter_plugin/aot/ember_aot.cpp:241` & `aot_instance.cpp:76-77`:** `ember_aot` compiles with `inline_samples = true`, which bypasses `ScopedContextGuard` for inlined `audio_load_sample`/`audio_store_sample` (safe today because only the 6 built-in scripts are AOT-compiled; document clearly and add an opt-out if ever used on untrusted scripts).
 
-### M21. Additional CI / Repo Hygiene Items
+### M21. Additional CI / Repo Hygiene Items (repaired 2026-12-27 in part: pages.yml has a 90 minute limit and skips the docs insert fuzz that ci.yml runs on its own; linux-console ctest has --timeout 600; the two committed save files are untracked and *.epsav is ignored; the local user paths in MAINTENANCE_LOG.md are now %TEMP%. Not confirmed: the four tests missing from the linux-console list (load_threads, load_workers, load_speed_parts, oldglibc_pins_host) run in the x86-64 job, which runs the whole ctest set of a console build, so they are in CI (tools/ci/check_ci_coverage.py finds them covered; its three remaining reports, for vst3 and live-site tests, come from the folder used here having VST3 switched on). Left: linux-arm64-qemu without the console options (tracked in TODO, costs build time on seven machines); docs/abi_evidence/sizes.exe is cited by docs/HOST_STRUCT_ABI_RESEARCH.md as the evidence of its measurements, so it stays.)
 - **`.github/workflows/pages.yml:32`:** Runs `tools/check_console_web.sh .` with no `timeout-minutes` (defaults to 360 min) and without `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` / `CONSOLE_WEB_PART`.
 - **`.github/workflows/ci.yml:880-885, 1055-1061`:** `linux-arm64-qemu` omits `-DEMBER_BUILD_LINUX_CONSOLE=ON` / `-DEMBER_BUILD_POCKET_NATIVE=ON` (already tracked in `TODO.md:1688`, commit `8d323993`). `linux-console` (`ci.yml:1061`) uses an explicit `-R` regex that omits `load_threads`, `load_workers`, `load_speed_parts`, and `oldglibc_pins_host`.
 - **Committed artifacts:** `console/carts/ember_pinball.epsav` (276 B runtime save file; add `*.epsav` to `.gitignore`) and `docs/abi_evidence/sizes.exe` (verify whether intentional evidence; `.gitignore:9` only ignores `demo/**/*.exe`).
@@ -293,7 +293,7 @@ No source files were modified during this audit. All findings are verified direc
 - `examples/filter_plugin/aot/ember_aot.cpp:395, 409` & `aot_instance.cpp:51`: Missing `o.good()` check, unescaped `p.name`/`p.units` strings, unguarded `memcpy` if `globals_size == 0`.
 - `console/native/pocket_settings.hpp:198-212`, `pocket_host.cpp:790-791, 1196, 1241`, `region_store.hpp:305`: Missing parent-dir `fsync`/unlink on write error; `std::atoi` on CLI flags; missing null/empty guards.
 
-### Web Console, Plus Shell & API (`web/console/`, `functions/`)
+### Web Console, Plus Shell & API (`web/console/`, `functions/`) (repaired 2026-12-27: the strobe heuristic is bounded in length and time; the OAuth 502 no longer repeats provider text; plus_shell clear() tells the page that the sticks are back (plus_shell_test, market_robust_test). Not repaired: audio.js and filter_worklet.js items (another team); the touchIds item (pointer ids and touch identifiers cannot be matched); the iOS tap, the session revoke limit and the KV read-modify-write races (larger changes).)
 - `web/console/audio.js:106-107`: `URL.revokeObjectURL(url)` skipped if `addModule()` rejects (move to `.finally()`).
 - `web/console/filter_worklet.js:132, 222, 308`: Missing `ember_max_frames` (512) chunking guard (safe under fixed 128-sample WebAudio 1.0 quanta).
 - `web/console/filter_worklet.js:211-213`: Redundant `if (!act && zero && ...)` line shadowed by line 213.
@@ -305,7 +305,7 @@ No source files were modified during this audit. All findings are verified direc
 - `functions/api/v1/[[route]].js:1748`: OAuth callback echoes raw `e.message` on 502.
 - `functions/api/v1/[[route]].js:2087-2091, 2722-2736`: KV read-modify-write races on `index:slugs` and `stats:v1`.
 
-### CI, Scripts & Tooling (`.github/`, `tools/`, `scripts/`)
+### CI, Scripts & Tooling (`.github/`, `tools/`, `scripts/`) (repaired 2026-12-27 in part: apt retries and timeouts in release.yml and filter-plugin.yml, sha256sum -- *, a strict comparator in bundle_carts.cjs, the unquoted list in build_console_web.sh. Left open: tools/build_filter_modules.sh (it belongs to the audio work), cleanup traps and the other helper scripts (they delete folders with rm -rf, which cannot be tried here), the INT/TERM traps in check_console_web.sh, the macOS step label, paths: entries, lighter Windows/macOS smoke tests, the duplicate packagers.)
 - Temp dirs without cleanup `trap` (and `exec` bypassing trap + unquoted `$CHECK` in `tools/build_filter_modules.sh:14, 21`); also `tools/make_oldglibc_sysroot.sh`, `package_ans13.sh`, `package_arkos.sh`, `stage_handheld.sh`, `check_no_fma.sh`, `test_console_inputs_hash.sh`, and several helper test scripts.
 - `tools/check_console_web.sh:12, 36, 52, 649-658`: Trap only `EXIT` (not `INT`/`TERM`), `web/console/fonts.css` omitted from ASCII check, double-quoted `loadScript`/`loadStyle` missed, `deploy_quick_tests` checks exit code only.
 - `tools/build_console_web.sh:55`: Unquoted `$UNTRACKED` in `printf`.

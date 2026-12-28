@@ -205,6 +205,9 @@ wave1_music_wasm_and_fast() {
   # blob_pacer_test: when the page may start a write of a big save (a gap between starts, one waiting write per slot, a forced take on leaving); node only
   node "$ROOT/console/tests/blob_pacer_test.cjs" "$ROOT" > "$LOGDIR/blob_pacer.log" 2>&1 || { show_log 40 "$LOGDIR/blob_pacer.log"; echo "::error::blob_pacer_test failed"; sub_rc=1; }
   grep -q '^blob_pacer_test: PASS$' "$LOGDIR/blob_pacer.log" || { show_log 20 "$LOGDIR/blob_pacer.log"; echo "::error::blob_pacer_test printed no PASS line"; sub_rc=1; }
+  # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
+  node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
+  grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }

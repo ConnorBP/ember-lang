@@ -52,7 +52,7 @@ echo "stamped $STAMP_KEY $STAMP_HASH"
 UNTRACKED="$(cd "$ROOT" && git ls-files -o --exclude-standard -- src extensions thirdparty/ed25519 thirdparty/musl_libm console/core console/kern console/carts console/embed_carts.cmake CMakeLists.txt tools/console_inputs_hash.sh tools/build_console_web.sh)"
 if [ -n "$UNTRACKED" ]; then
   echo "WARNING: untracked build inputs are part of this stamp; git add them before committing:" >&2
-  printf '  %s\n' $UNTRACKED >&2
+  printf '%s\n' "$UNTRACKED" | sed 's/^/  /' >&2
 fi
 echo "serve: python3 -m http.server 8765 -d \"$ROOT/web/console\""
 rc=0
