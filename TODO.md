@@ -1835,6 +1835,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] The new sounds judged by measure: the wind was a hiss at 5,900 Hz, the brake a whistle, laying louder than a door. `cairnlight_track_test` holds them where they are.
 - [x] `cairnlight_track_test` runs in the web gate; before, no gate ran it. The game's track files keep the limit of 600 lines.
 - [ ] No person has ridden it yet, and no person has listened to it: the feel of the pole, how loud the joints are.
+- [ ] The game starts 0.18 seconds later on the handheld (1.54 to 1.72 s): its text grew by an eighth, 130 functions. The next package of the Long Land has to win that back first.
 - [ ] The speed limit stays at 7 blocks a second until the horizon is made faster (`ll-fast`; one number, `CT_VMAX`).
 - [ ] Wagons are drawn, they are no things: another cart runs through them and stops only at the cart in front.
 - [ ] A train cannot start up a hill, and one that stands in a flooded dip has to be uncoupled or the water let out.
