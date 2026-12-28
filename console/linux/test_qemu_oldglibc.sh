@@ -102,9 +102,9 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 
 # marker, and the NEXT start renames launcher.ember (and launcher/main.ember) to *.bad as a "bad override" and falls back to the
 # embedded launcher. Pointing a test at the checkout therefore renamed tracked files once. Never point a test run at the checkout.
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
-# Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
+# Frame hashes (fb_fnv after 55 ticks; CAIRNLIGHT after 20, see below) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=80282476 [homefire]=8450cd5a [sunward]=92ad14e4 [tidewatch]=39def171 [updraft]=160bc352
+declare -A PIN_FNV=([cairnlight]=3fd8cc63 [glasskey_hall]=80282476 [homefire]=8450cd5a [sunward]=92ad14e4 [tidewatch]=39def171 [updraft]=160bc352
                     [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=442d5ddd [ember_pinball]=e122175c [spire_flight]=33c09fcc [steamworks]=7973bb84)
 # The launcher shows the carts in the order of their file names, four to a row. The buttons that reach one are computed from that order, so
 # a new cart does not shift them (ROOM 404 did, unseen: the wrong games were pinned), and every run must end in the cart it names.
@@ -121,7 +121,11 @@ WHERE="aarch64/glibc2.28"; [ "$HOST" = 1 ] && WHERE="this machine's build"
 stale=""
 for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmlings cinder_run lantern_wall ember_pinball spire_flight steamworks; do
     inp="$(launch_input "$cart")"
-    arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
+    # CAIRNLIGHT is pinned after 20 ticks, not 55: its first screen says MAKING THE LAND, and how far the bar is at a later tick depends on how fast
+    # the store answers (the same build gave two pictures at tick 55, about half the runs each). At tick 20 the cart has run three ticks and no land
+    # can have been asked for yet: the bar is empty on every machine.
+    ticks=55; [ "$cart" = cairnlight ] && ticks=20
+    arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
     arm_fnv="$(echo "$arm" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     [ -n "$arm_fnv" ] || { echo "FAIL: no fb_fnv for $cart" >&2; echo "$arm" >&2; exit 1; }
     echo "$arm" | grep -q "DONE cart=$cart " || { echo "FAIL: the launcher did not start $cart" >&2; echo "$arm" >&2; exit 1; }
@@ -132,7 +136,7 @@ for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmling
         exit 1
     fi
     if [ -n "$HOST_BIN" ]; then
-        host="$("$HOST_BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/host_$cart" --seed 42 --ticks 55 --input "$inp")"
+        host="$("$HOST_BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/host_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
         host_fnv="$(echo "$host" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         [ "$host_fnv" = "$arm_fnv" ] || { echo "FAIL: $cart host=$host_fnv aarch64=$arm_fnv" >&2; exit 1; }
         echo "  [parity ok] launcher -> $cart: x64 host=$host_fnv == aarch64/glibc2.28=$arm_fnv"

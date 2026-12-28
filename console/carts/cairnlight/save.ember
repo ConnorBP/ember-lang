@@ -34,11 +34,15 @@ fn get32(a: u8[], i: i64) -> i64 {
 fn put_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { put32(a, at + i, v[i]); } }
 fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { v[i] = get32(a, at + i); } }
 
+// a place in 1/256 block: whole in versions 1 to 3; in the Long Land (version 4) the header holds the block and the part of it is a section (long_start.ember), because a place in 1/256
+// block is more than 31 bits beyond 8.4 million blocks
+fn pos_out(v: i64) -> i64 { if (g_world == 3) { return v >> 8; } return v; }
+fn pos_in(v: i64) -> i64 { if (g_world == 3) { return v << 8; } return v; }
 fn write_header(a: u8[]) {
     put32(a, 0, SAVE_MAGIC);
-    put32(a, 1, 3);
+    put32(a, 1, g_world == 3 ? 4 : 3);
     put32(a, 2, g_time);
-    put32(a, 3, g_px); put32(a, 4, g_py); put32(a, 5, g_pz);
+    put32(a, 3, pos_out(g_px)); put32(a, 4, g_py); put32(a, 5, pos_out(g_pz));
     put32(a, 6, g_yaw16); put32(a, 7, g_pitch16);
     put32(a, 8, g_sel); put32(a, 9, g_done); put32(a, 10, g_lit);
     put32(a, 11, g_loam_taken); put32(a, 12, g_stone_taken);
@@ -47,11 +51,11 @@ fn write_header(a: u8[]) {
     put32(a, 18, g_play_t); put32(a, 19, g_jumps); put32(a, 20, g_dist_walked); put32(a, 21, g_fl_n);
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { put32(a, 22 + 2 * i, g_inv_id[i]); put32(a, 23 + 2 * i, g_inv_n[i]); }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        put32(a, 70 + 5 * i, g_it_id[i]); put32(a, 71 + 5 * i, g_it_x[i]); put32(a, 72 + 5 * i, g_it_y[i]); put32(a, 73 + 5 * i, g_it_z[i]); put32(a, 74 + 5 * i, g_it_n[i]);
+        put32(a, 70 + 5 * i, g_it_id[i]); put32(a, 71 + 5 * i, pos_out(g_it_x[i])); put32(a, 72 + 5 * i, g_it_y[i]); put32(a, 73 + 5 * i, pos_out(g_it_z[i])); put32(a, 74 + 5 * i, g_it_n[i]);
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         put32(a, 110 + 4 * f, g_fl_id[f]);
-        put32(a, 111 + 4 * f, body_get(8 + f, 0)); put32(a, 112 + 4 * f, body_get(8 + f, 1)); put32(a, 113 + 4 * f, body_get(8 + f, 2));
+        put32(a, 111 + 4 * f, pos_out(body_get(8 + f, 0))); put32(a, 112 + 4 * f, body_get(8 + f, 1)); put32(a, 113 + 4 * f, pos_out(body_get(8 + f, 2)));
     }
     put32(a, 142, g_warm); put32(a, 143, g_bank); put32(a, 144, g_wet_until); put32(a, 145, g_breath); put32(a, 146, g_diff);
     put32(a, 147, g_home); put32(a, 148, g_home_x); put32(a, 149, g_home_y); put32(a, 150, g_home_z);
@@ -106,12 +110,18 @@ fn write_header(a: u8[]) {
     put32(a, EXT0, g_world); put32(a, EXT0 + 1, g_cairns); put32(a, EXT0 + 2, g_last); put32(a, EXT0 + 3, g_last_day); put32(a, EXT0 + 4, g_flame);
     put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
     put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
+    put32(a, EXT0 + 13, g_ll_seed); put32(a, EXT0 + 14, LL_LAND_NO); put32(a, EXT0 + 15, g_ll_wn);      // the Long Land: its seed, its land number (the rule the changes were made against) and how many were begun
+    put32(a, EXT0 + 16, g_world == 3 ? g_hint_seen >> 32 : 0);      // the hints from the 33rd on (the Long Land's saves; word 162 holds 32 bits)
     for (let mut i: i64 = 0; i < NCROP; i += 1) {
         put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
     }
 }
 
 fn save_soon() { g_save_req = 1; }
+// The store holds this world and cannot read it (both copies fail their check), or refused the last save: it writes nothing over a damaged world, so nothing would ever be saved again.
+// The way out is the player's: HOLD B at the title begins a new world, and that takes the damaged one out of the store (a save of length 0, the one write the store lets through)
+fn save_bad() -> bool { let st: i64 = blob_info(g_world, 0); return st == 3 || st == 4; }
+fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], g_world); } }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
@@ -119,6 +129,16 @@ fn save_world() {
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
+    if (g_world == 3) {      // the Long Land: the console keeps the blocks (regions); the game's block is the header and the sections
+        g_sv_t = 0;
+        write_header(a);
+        let end: i64 = ll_save_all(a, HDR_WORDS);
+        if (end > 32768 || blob_save(a, 3 + 16 * (end * 4)) == 0) { g_sv_state = 3; return; }
+        g_ll_end = end;
+        g_sv_state = 1;
+        g_sv_n += 1;
+        return;
+    }
     for (let mut k: i64 = 0; k < 40; k += 1) {
         r = vox_pack(a, HDR_BYTES);
         if (r != PACK_BUSY) { break; }
@@ -157,6 +177,12 @@ fn try_load() -> i64 {
         if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
         turn_old(a, V1_BYTES);
+    } else if (ver == 4 && g_world == 3 && n >= HDR_BYTES) {
+        let l: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = get32(a, i); }
+        if (l[EXT0 - 1] != EXT_MAGIC || l[EXT0] != 3) { return 0; }
+        g_ll_seed = l[EXT0 + 13]; g_ll_wn = l[EXT0 + 15];
+        g_ll_end = n / 4;
     } else if ((ver == 2 || ver == 3) && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
@@ -177,17 +203,21 @@ fn snapshot_run() {
     write_header(a);
     let l2: i64[] = g_ld[..];
     for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l2[i] = get32(a, i); }
+    if (g_world == 3) { g_ll_end = ll_save_all(a, HDR_WORDS); }      // (the sections as they are now, too: the save before may have been refused while another was being written)
     g_ld_ver = 2;
     g_ld_ok = 1;
 }
 
+// How many entries of `size` words the header holds from word p on: a count is a word of the file like any other, and a damaged one must never lead past the packed part (words 200 to EXT0 - 2) or
+// over more entries than there can be
+fn ld_count(n: i64, p: i64, size: i64, most: i64) -> i64 { return clamp_i64(n, 0, min_i64(most, max_i64(EXT0 - 1 - p, 0) / size)); }
 // the saved run, put on the player and the satchel (after reset_run)
 fn apply_save() {
     if (g_ld_ok == 0) { return; }
     let ld: i64[] = g_ld[..];
     g_ld_ok = 0;
     g_time = ld[2];
-    g_px = ld[3]; g_py = ld[4]; g_pz = ld[5];
+    g_px = pos_in(ld[3]); g_py = ld[4]; g_pz = pos_in(ld[5]);
     g_yaw16 = ld[6]; g_pitch16 = ld[7];
     g_sel = clamp_i64(ld[8], 0, HOTBAR - 1);
     g_done = ld[9]; g_lit = ld[10];
@@ -215,46 +245,51 @@ fn apply_save() {
     }
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = ld[22 + 2 * i]; g_inv_n[i] = ld[23 + 2 * i]; }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        g_it_id[i] = ld[70 + 5 * i]; g_it_x[i] = ld[71 + 5 * i]; g_it_y[i] = ld[72 + 5 * i]; g_it_z[i] = ld[73 + 5 * i]; g_it_n[i] = ld[74 + 5 * i];
+        g_it_id[i] = ld[70 + 5 * i]; g_it_x[i] = pos_in(ld[71 + 5 * i]); g_it_y[i] = ld[72 + 5 * i]; g_it_z[i] = pos_in(ld[73 + 5 * i]); g_it_n[i] = ld[74 + 5 * i];
         g_it_t[i] = 0;
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         g_fl_id[f] = ld[110 + 4 * f];
-        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, ld[111 + 4 * f], ld[112 + 4 * f], ld[113 + 4 * f]); }
+        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, pos_in(ld[111 + 4 * f]), ld[112 + 4 * f], pos_in(ld[113 + 4 * f])); }
     }
     g_warm = ld[142]; g_bank = ld[143]; g_wet_until = ld[144]; g_breath = ld[145]; g_diff = ld[146];
     g_home = ld[147]; g_home_x = ld[148]; g_home_y = ld[149]; g_home_z = ld[150];
     g_deaths = ld[151]; g_wood_taken = ld[152]; g_logs = ld[153];
     for (let mut q: i64 = 0; q < 4; q += 1) { g_tool[q] = ld[154 + q]; g_edge[q] = ld[158 + q]; }
-    g_hint_seen = ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
+    g_hint_seen = g_world == 3 ? (ld[162] & 0xFFFFFFFF) | ((ld[EXT0 + 16] & 0xFF) << 32) : ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
     g_toll_stuffed = ld[165]; g_ms_fed = ld[166]; g_ms_day = ld[167]; g_ms_tame = ld[168]; g_toll_gone = ld[169]; g_slag_gone = ld[170];
     g_rim_day = ld[172]; g_rim_used = ld[173]; g_stat_made = ld[174]; g_stat_found = ld[175]; g_stat_used = ld[176];
     g_kills = ld[177]; g_blows = ld[178]; g_sleep_to = ld[179];
     let mut p: i64 = 200;
-    for (let mut k: i64 = 0; k < ld[180]; k += 1) {
+    let n_f: i64 = ld_count(ld[180], p, 9, NF);
+    for (let mut k: i64 = 0; k < n_f; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, NF - 1);
         g_f_k[i] = ld[p + 1]; g_f_x[i] = ld[p + 2]; g_f_y[i] = ld[p + 3]; g_f_z[i] = ld[p + 4];
         g_f_t[i] = ld[p + 5]; g_f_a[i] = ld[p + 6]; g_f_b[i] = ld[p + 7]; g_f_c[i] = ld[p + 8];
         p += 9;
     }
-    for (let mut k: i64 = 0; k < ld[181]; k += 1) {
+    let n_cr: i64 = ld_count(ld[181], p, 36, NCR);
+    for (let mut k: i64 = 0; k < n_cr; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, NCR - 1);
         g_cr_on[i] = 1; g_cr_x[i] = ld[p + 1]; g_cr_y[i] = ld[p + 2]; g_cr_z[i] = ld[p + 3];
         for (let mut q: i64 = 0; q < 16; q += 1) { g_cr_id[i * 16 + q] = ld[p + 4 + 2 * q]; g_cr_n[i * 16 + q] = ld[p + 5 + 2 * q]; }
         p += 36;
     }
-    for (let mut k: i64 = 0; k < ld[182]; k += 1) {
+    let n_bd: i64 = ld_count(ld[182], p, 100, NBD);
+    for (let mut k: i64 = 0; k < n_bd; k += 1) {
         let b: i64 = clamp_i64(ld[p], 0, NBD - 1);
         g_bd_on[b] = 1; g_bd_x[b] = ld[p + 1]; g_bd_y[b] = ld[p + 2]; g_bd_z[b] = ld[p + 3];
         for (let mut q: i64 = 0; q < 48; q += 1) { g_bd_id[b * 48 + q] = ld[p + 4 + 2 * q]; g_bd_n[b * 48 + q] = ld[p + 5 + 2 * q]; }
         p += 100;
     }
-    for (let mut k: i64 = 0; k < ld[183]; k += 1) {
+    let n_dr: i64 = ld_count(ld[183], p, 4, 16);
+    for (let mut k: i64 = 0; k < n_dr; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 15);
         open_old(ld[p + 1], ld[p + 2], ld[p + 3]);   // (an open door of an old save; nothing writes this list any more)
         p += 4;
     }
-    for (let mut k: i64 = 0; k < ld[184]; k += 1) {
+    let n_gh: i64 = ld_count(ld[184], p, 4, 8);
+    for (let mut k: i64 = 0; k < n_gh; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 7);
         g_gh_on[i] = 1; g_gh_x[i] = ld[p + 1]; g_gh_y[i] = ld[p + 2]; g_gh_z[i] = ld[p + 3];
         p += 4;
@@ -270,6 +305,7 @@ fn apply_save() {
     if (g_lit != 0) { g_cairns = g_cairns | 1; }
     g_wnext = g_time + 60;
     g_lag = 0;
+    if (g_world == 3) { ll_load_all(g_sv[..], HDR_WORDS, g_ll_end); }      // the parts of the places in 1/256 block, and the sections of the systems
     player_place();
 }
 
@@ -281,7 +317,8 @@ fn save_world_pick() { save(8, g_world + 1); }
 // choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
 // setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
 const VIEW_DEFAULT: i64 = 1;
-fn view_blocks(v: i64) -> i64 { return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says and gl_reach_of draws
+fn set_view() -> i64 { return g_world == 3 ? g_set_far : g_set_view; }          // the setting of the world one is in
+fn view_blocks(v: i64) -> i64 { if (g_world == 3) { return v == 0 ? 160 : (v == 1 ? 320 : 480); } return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says (the Long Land: 160, 320, 480) and gl_reach_of draws
 fn view_code(v: i64) -> i64 { return v == 0 ? 140 : (v == 1 ? 180 : 212); }      // what the save holds: never change these three
 fn view_from_save(code: i64) -> i64 {
     if (code >= 100) { return code <= 140 ? 0 : (code <= 180 ? 1 : 2); }
@@ -290,7 +327,7 @@ fn view_from_save(code: i64) -> i64 {
     return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
-    if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    if (load(8) >= 1 && load(8) <= 4) { g_world = load(8) - 1; } else { g_ll_first = 1; }
     g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
@@ -299,13 +336,14 @@ fn load_settings() {
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
     g_set_view = view_from_save(load(7));
+    g_set_far = (load(13) >= 1 && load(13) <= 3) ? load(13) - 1 : 2;
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
     g_set_hand = load(10) == 1 ? 0 : 1;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, view_code(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, view_code(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1); save(13, g_set_far + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -316,7 +354,7 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
     if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
     if (row == 6) {
-        num(view_blocks(g_set_view));
+        num(view_blocks(set_view()));
         return text(" BLOCKS");
     }
     if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
@@ -356,7 +394,7 @@ fn settings_tick() {
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
-        else if (g_set_row == 6) { g_set_view = (g_set_view + d + 3) % 3; }
+        else if (g_set_row == 6) { if (g_world == 3) { g_set_far = (g_set_far + d + 3) % 3; } else { g_set_view = (g_set_view + d + 3) % 3; } }
         else if (g_set_row == 7) { g_set_light = 1 - g_set_light; }
         else { g_set_hand = 1 - g_set_hand; }
         store_settings();

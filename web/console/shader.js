@@ -459,7 +459,7 @@
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
     }
-    function clearPrograms() { seeBox = -1; seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
+    function clearPrograms() { seeBox = [-1, -1, -1]; seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
     function resolve(plane, chan, dst, away) {
       gl.useProgram(pResolve);
       bind(0, tFb); gl.uniform1i(uR.fb, 0);
@@ -576,7 +576,7 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
+    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeBox = [-1, -1, -1], seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0, seeBoxDraws = 0;
     let snapUploads = 0;
     function sameBytes(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
@@ -594,8 +594,9 @@
       seeDraws++;
       if (!boxes || !c.seeAlone) { if (!seeDraw(sp, c)) return false; }
       if (boxes) {
-        if (seeBox < 0) { seeBox = addProgram('see_boxes', c.seeBoxes, [], [], []); if (seeBox < 0) return false; }
-        if (!seeDraw(seeBox, c)) return false;
+        const bk = c.seeFar ? 2 : (c.seeEndless ? 1 : 0);   // the second pass has a text for a bounded world, an endless one and one with a far map
+        if (seeBox[bk] < 0) { seeBox[bk] = addProgram('see_boxes' + bk, c.seeBoxes, [], [], []); if (seeBox[bk] < 0) return false; }
+        if (!seeDraw(seeBox[bk], c)) return false;
         seeBoxDraws++;
       }
       return true;
@@ -954,9 +955,9 @@
       if (seeF && !state.seeGlslF) state.seeGlslF = M.UTF8ToString(M._ec_see_glsl_far());
       // the shapes made of boxes: the second pass's text for a bounded world, drawn while a cell with such a shape may be in view (1; 2: the eye is in the cell of one: the first pass is not drawn)
       let seeB = null, seeA = false;
-      if (sr && sk === 0 && M._ec_vox_boxes && M._ec_see_glsl_boxes) {
+      if (sr && M._ec_vox_boxes && M._ec_see_glsl_boxes) {   // (an older module has the text for a bounded world only: the others are empty there)
         const bx = M._ec_vox_boxes();
-        if (bx) { if (!state.seeGlslB) state.seeGlslB = M.UTF8ToString(M._ec_see_glsl_boxes(0)); if (state.seeGlslB) { seeB = state.seeGlslB; seeA = bx === 2; } }
+        if (bx) { if (!state.seeGlslB) state.seeGlslB = {}; if (state.seeGlslB[sk] === undefined) state.seeGlslB[sk] = M.UTF8ToString(M._ec_see_glsl_boxes(sk)); if (state.seeGlslB[sk]) { seeB = state.seeGlslB[sk]; seeA = bx === 2; } }
       }
       const ve = M._ec_shade_vend ? M._ec_shade_vend(ci) : 0;
       const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(ci) : 0;

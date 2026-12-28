@@ -65,19 +65,19 @@ fn swing(x: i64, y0: i64, z: i64) -> bool {
     for (let mut y: i64 = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
     return true;
 }
-// the open door or shutter you look through, before the block you point at (within four blocks): its cell, or -1
+// the open door or shutter you look through, before the block you point at (within four blocks): its cell, or NONE
 fn swing_aimed() -> i64 {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
     let stop: i64 = aimed_cell();
     for (let mut d: i64 = 0; d < 64; d += 1) {
         let x: i64 = cx(g_px + ((fx * d) >> 10)); let y: i64 = cx(eye_y() + ((fy * d) >> 10)); let z: i64 = cx(g_pz + ((fz * d) >> 10));
-        if (x < 0 || y < 0 || z < 0 || x >= g_wx || y >= g_wy || z >= g_wz) { return 0 - 1; }
+        if (!in_land(x, z) || y < 0 || y >= g_wy) { return NONE; }
         let v: i64 = vox_get(x, y, z);
         if (is_open(v)) { return cell(x, y, z); }
-        if (stop >= 0 && cell(x, y, z) == stop) { return 0 - 1; }
+        if (!is_none(stop) && cell(x, y, z) == stop) { return NONE; }
     }
-    return 0 - 1;
+    return NONE;
 }
 
 // how high on the pointed face the crosshair lies, 0 to 255 up from the floor of the cell (for a face that looks sideways)
@@ -85,13 +85,13 @@ fn aim_height(c: i64, f: i64) -> i64 {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let along: i64 = (f < 2 ? isin(yaw) : icos(yaw)) * icos(pit) / 16384;
     if (along == 0) { return 0; }
-    let at: i64 = f < 2 ? ((c & 255) + f) * 256 - g_px : (((c >> 16) & 255) + f - 4) * 256 - g_pz;
-    return clamp_i64(eye_y() + isin(pit) * at / along - ((c >> 8) & 255) * 256, 0, 255);
+    let at: i64 = f < 2 ? (px_of(c) + f) * 256 - g_px : ((pz_of(c)) + f - 4) * 256 - g_pz;
+    return clamp_i64(eye_y() + isin(pit) * at / along - (py_of(c)) * 256, 0, 255);
 }
 // the block id a thing becomes when it is put at (x, y, z), by the way you look and the face you point at
 fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
     let q: i64 = look_q();
-    let f: i64 = g_hit >> 24;
+    let f: i64 = g_face;
     if (id == B_STAIRS) { return facing_id(id, q); }                    // they rise the way you look
     if (id == B_DOOR || id == B_SHUTTER) {
         for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let v: i64 = vox_get(x, y + d, z); if (kin(v) == id) { return v; } }   // on or under one of its kind: as that one
@@ -106,21 +106,21 @@ fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
         return kin(up) == B_LADDER ? up : facing_id(id, q);
     }
     if (id == B_HALF || id == B_SLAB) {
-        let high: bool = f == 2 || (f != 3 && aim_height(g_hit & 0xffffff, f) >= 128);
+        let high: bool = f == 2 || (f != 3 && aim_height(hit_cell(), f) >= 128);
         if (id == B_HALF) { return high ? B_HALF_HIGH : B_HALF; }
         return high ? B_SLAB_HIGH : B_SLAB;
     }
     return id;
 }
-// a half block put to its other half makes the whole one again: the cell where that happens, or -1
+// a half block put to its other half makes the whole one again: the cell where that happens, or NONE
 fn merge_cell(id: i64) -> i64 {
-    if (g_hit < 0 || (id != B_HALF && id != B_SLAB)) { return 0 - 1; }
-    let c: i64 = g_hit & 0xffffff; let f: i64 = g_hit >> 24;
-    let v: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (is_none(g_hit) || (id != B_HALF && id != B_SLAB)) { return NONE; }
+    let c: i64 = hit_cell(); let f: i64 = g_face;
+    let v: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
     if (kin(v) == id && ((v == id && f == 3) || (v != id && f == 2))) { return c; }
-    let nx: i64 = (c & 255) + face_dx(f); let ny: i64 = ((c >> 8) & 255) + face_dy(f); let nz: i64 = ((c >> 16) & 255) + face_dz(f);
+    let nx: i64 = px_of(c) + face_dx(f); let ny: i64 = (py_of(c)) + face_dy(f); let nz: i64 = (pz_of(c)) + face_dz(f);
     if (kin(vox_get(nx, ny, nz)) == id) { return cell(nx, ny, nz); }
-    return 0 - 1;
+    return NONE;
 }
 
 // is a block a wall against wind and cold? (an open door and a ladder are not)

@@ -150,26 +150,27 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     let r: i64 = rmin + rnd(rmax - rmin + 1);
     let x: i64 = cx(g_px) + (icos(a) * r) / 16384;
     let z: i64 = cx(g_pz) + (isin(a) * r) / 16384;
-    if (x < 2 || z < 2 || x > g_wx - 3 || z > g_wz - 3) { return 0 - 1; }
+    if (!in_land(x - 2, z - 2) || !in_land(x + 2, z + 2)) { return NONE; }
     let y: i64 = top_cell(x, z, g_wy - 3);
-    if (y < 2 || y > g_wy - 4) { return 0 - 1; }
+    if (y < 2 || y > g_wy - 4) { return NONE; }
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return 0 - 1; }
+    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
     return cell(x, y + 1, z);
 }
 fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
 // the other lit cairns keep the cold ones off their ground too
 fn near_lit_cairn(x: i64, z: i64) -> bool { for (let mut k: i64 = 1; k < 4; k += 1) { if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 24 && abs_i64(z - CAIRN_Z[k]) <= 24) { return true; } } return false; }
 fn c_spawn_cell(k: i64, c: i64) -> i64 {
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     g_sp_n += 1;
     // rules every spawn is checked against: out of sight (further than the view), and never in light, near a lit hearth or the lit cairn, for the cold ones
     if (hostile_kind(k) && (hearth_near(x, y, z, 12) || near_cairn(x, z))) { g_sp_bad += 1; }
     return c_add(k, x * 256 + 128, y * 256, z * 256 + 128);
 }
-fn gale_now() -> bool { return g_gale != 0; }
+fn gale_now() -> bool { return g_gale != 0 && (g_world != 3 || (day_index() >= 1 && g_time % DAY_LEN >= 14400 && g_time % DAY_LEN < 19200)); }     // (the Long Land's Teeth have a gale all day: its Drifts come in the afternoon, never on the first day)
 // the weather: a gale on some days in the afternoon, a minute of warning
 fn weather_tick() {
+    if (g_world == 3) { return; }             // the Long Land: the land is the weather (long_fires.ember fi_weather)
     let d: i64 = day_index();
     let t: i64 = g_time % DAY_LEN;
     let gale_day: bool = d >= 1 && (hash2(d, 5) % 3) == 0;
@@ -190,10 +191,10 @@ fn spawn_tick() {
         let quota: i64 = min_i64(15, 5 + 2 * d);
         if (c_count_kind(K_RIMER) < at_once && g_rim_used < quota) {
             let c: i64 = spawn_spot(20, 40);
-            if (c >= 0) {
-                let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+            if (!is_none(c)) {
+                let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
                 let l: i64 = vox_light(x, y, z);
-                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z) && (g_world != 3 || ll_fire_dist(x, z) > 48)) {
                     c_spawn_cell(K_RIMER, c);
                     g_rim_used += 1;
                 }
@@ -202,7 +203,7 @@ fn spawn_tick() {
         // a Gutterwing from the second night, when something burns that it can put out
         if (d >= 1 && c_count_kind(K_WING) < 2 && lights_to_snuff() > 0) {
             let c2: i64 = spawn_spot(20, 40);
-            if (c2 >= 0) { c_spawn_cell(K_WING, c2 - 0); }
+            if (!is_none(c2)) { c_spawn_cell(K_WING, c2); }
         }
     }
     if (!quiet && hc < 8) {
@@ -210,17 +211,17 @@ fn spawn_tick() {
         let l0: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
         if (l0 >= 0 && ((l0 >> 4) & 7) <= 1 && c_count_kind(K_GNAWL) < 3 && (rnd(3) == 0)) {
             let c3: i64 = spawn_cave_spot();
-            if (c3 >= 0) { c_spawn_cell(K_GNAWL, c3); hint_show(H_GNAWL); }
+            if (!is_none(c3)) { c_spawn_cell(K_GNAWL, c3); hint_show(H_GNAWL); }
         }
         if (gale_now() && c_count_kind(K_DRIFT) < 3) {
             let c4: i64 = spawn_spot(14, 26);
-            if (c4 >= 0) {
-                let l4: i64 = vox_light((c4 & 255), ((c4 >> 8) & 255), ((c4 >> 16) & 255));
+            if (!is_none(c4)) {
+                let l4: i64 = vox_light(px_of(c4), (py_of(c4)), (pz_of(c4)));
                 if (l4 >= 0 && ((l4 >> 4) & 7) >= 6) { c_spawn_cell(K_DRIFT, c4); hint_show(H_GALE); }
             }
         }
         // the slaglings of the glowing hall, when you are near it
-        if (g_time >= g_slag_gone && c_count_kind(K_SLAG) < 2 && abs_i64(cx(g_px) - GX) < 30 && abs_i64(cx(g_pz) - GZ) < 30) {
+        if (g_world != 3 && g_time >= g_slag_gone && c_count_kind(K_SLAG) < 2 && abs_i64(cx(g_px) - GX) < 30 && abs_i64(cx(g_pz) - GZ) < 30) {
             c_spawn_cell(K_SLAG, cell(GX - 1 + 3 * c_count_kind(K_SLAG), GROUND, GZ - 2 + 4 * c_count_kind(K_SLAG)));
         }
     }
@@ -229,17 +230,17 @@ fn spawn_tick() {
 fn spawn_cave_spot() -> i64 {
     let a: i64 = rnd(4096);
     let r: i64 = 14 + rnd(17);
-    let x: i64 = clamp_i64(cx(g_px) + (icos(a) * r) / 16384, 2, g_wx - 3);
-    let z: i64 = clamp_i64(cx(g_pz) + (isin(a) * r) / 16384, 2, g_wz - 3);
+    let x: i64 = land_x(cx(g_px) + (icos(a) * r) / 16384);
+    let z: i64 = land_z(cx(g_pz) + (isin(a) * r) / 16384);
     let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
     for (let mut y: i64 = y0; y > 5; y -= 1) {
         if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (l & 15) < 4 && !hearth_near(x, y, z, 12)) { return cell(x, y, z); }
-            return 0 - 1;
+            return NONE;
         }
     }
-    return 0 - 1;
+    return NONE;
 }
 fn lights_to_snuff() -> i64 {
     let mut n: i64 = 0;
@@ -256,16 +257,17 @@ fn spawn_peaceful() {
     let day: bool = night_level() < 4;
     if (day && c_count_kind(K_TUFT) < 5) {
         let c: i64 = spawn_spot(18, 38);
-        if (c >= 0 && vox_get(c & 255, ((c >> 8) & 255) - 1, (c >> 16) & 255) == B_TURF && (c >> 16) > 52) { c_spawn_cell(K_TUFT, c); }
+        if (!is_none(c) && vox_get(px_of(c), py_of(c) - 1, pz_of(c)) == B_TURF && (g_world == 3 || pz_of(c) > 52)) { c_spawn_cell(K_TUFT, c); }
     }
     if (day && c_count_kind(K_STILT) < 2) {
         let c2: i64 = spawn_spot(14, 40);
-        if (c2 >= 0) {
-            let x: i64 = c2 & 255; let y: i64 = (c2 >> 8) & 255; let z: i64 = (c2 >> 16) & 255;
+        if (!is_none(c2)) {
+            let x: i64 = px_of(c2); let y: i64 = py_of(c2); let z: i64 = pz_of(c2);
             if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) { c_spawn_cell(K_STILT, c2); hint_show(H_STILT); }
         }
     }
     // the Mossback of the knoll, once you are within reach of it (a tamed one comes with you)
+    if (g_world == 3) { return; }             // the knoll and the standing stones are places of the islands: nothing of theirs lives at those numbers in the Long Land
     if (c_count_kind(K_MOSS) == 0) {
         if (g_ms_tame != 0) { c_add(K_MOSS, g_px + 400, g_py, g_pz + 400); }
         else if (abs_i64(cx(g_px) - KNOLL_X) < 40 && abs_i64(cx(g_pz) - KNOLL_Z) < 40) {
@@ -307,8 +309,9 @@ fn c_goal(i: i64) {
     let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
     g_goal_x = g_px; g_goal_z = g_pz;
     if (g_field_n > 0 && abs_i64(x - cx(g_px)) <= 24 && abs_i64(z - cx(g_pz)) <= 24) {
-        let nx: i64 = vox_toward(x, y, z);
-        if (nx >= 0) { g_goal_x = (nx & 255) * 256 + 128; g_goal_z = ((nx >> 16) & 255) * 256 + 128; }
+        let mut nx: i64 = vox_toward(x, y, z);
+        if (nx == 0 - 1) { nx = NONE; }
+        if (!is_none(nx)) { g_goal_x = px_of(nx) * 256 + 128; g_goal_z = (pz_of(nx)) * 256 + 128; }
     }
 }
 fn field_tick() {

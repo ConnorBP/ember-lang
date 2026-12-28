@@ -1,12 +1,13 @@
 // ShaderGl: see shader_gl.hpp.
 #include "shader_gl.hpp"
+#include "plane_words.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 
-namespace { constexpr unsigned kRG32UI = 0x823C, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; constexpr unsigned kRG8UI = 0x8238; constexpr int kFarW = 256, kFarRows = 288; }
+namespace { constexpr unsigned kRG32UI = 0x823C, kRGBA32UI = 0x8D70, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; constexpr unsigned kRG8UI = 0x8238; constexpr int kFarW = 256, kFarRows = 288; }
 namespace ember::display {
 
 using namespace gl;
@@ -17,11 +18,19 @@ const char kVS[] =
     "in vec2 a_pos;\n"
     "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
 
+// The planes a frame sends (the core's picture, its light plane, and for the sprites that wait on a shader's distance the two away planes) go up as ONE texture of
+// whole numbers, four pixels to a texel: this chip's driver takes its time by the texel, not by the byte (160 x 144 x 1 byte 0.26 ms, x 4 bytes 0.57, the same 92 KB as
+// 40 x 144 texels of 16 bytes 0.29; measured on the handheld), and three or four uploads a picture were 1.1 ms. A pixel's word (plane_words):
+//   bits 0..7   the picture and the call a sprite waits on: v < 144: colour v & 15, call (v >> 4) - 1 when v >= 16; v >= 144: call v - 144's pixel
+//   bits 8..15  the light plane, bits 16..31 the sprite's distance (the away planes)
+#define EMBER_PLANES_GLSL "uint e_word(ivec2 c) { return texelFetch(u_planes, ivec2(c.x >> 2, c.y), 0)[c.x & 3]; }\n"
+
 // Merges the cart's picture with what the shaders drew. A framebuffer value of 16 + j means "call j's pixel here".
 const char kResolveFS[] =
     "#version 300 es\n"
     "precision highp float;\nprecision highp int;\n"
-    "uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
+    "uniform highp usampler2D u_planes;\n" EMBER_PLANES_GLSL
+    "uniform sampler2D u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
     "uniform int u_plane, u_chan, u_away;\n"
     "uniform vec4 u_under[8];\n"   // per call: the colour and the light beneath it where its shader left the pixel (red 16) and no fix-up pass ran
     "out vec4 o;\n"
@@ -39,21 +48,18 @@ const char kResolveFS[] =
     "}\n"
     "void main() {\n"
     "  ivec2 c = ivec2(gl_FragCoord.xy);\n"
-    "  int f = int(texelFetch(u_fb, c, 0).r * 255.0 + 0.5);\n"
+    "  uint w = e_word(c);\n"
+    "  int f = int(w & 255u), h = 0;\n"
+    "  if (f >= 144) f -= 128; else { h = f >> 4; f &= 15; }\n"
     "  float idx = 0.0, lvl = 255.0;\n"
-    "  if (f < 16 && u_away != 0) {\n"   // a sprite over a shader's land: it shows where it is nearer than the land (deep())
-    "    int h = int(texelFetch(u_hu, c, 0).r * 255.0 + 0.5);\n"
-    "    if (h >= 16) {\n"
-    "      vec4 e = fetch_e(h - 16, c);\n"
-    "      vec4 z = texelFetch(u_dz, c, 0);\n"
-    "      int sd = int(e.b * 255.0 + 0.5) + 256 * int(e.a * 255.0 + 0.5);\n"
-    "      int sp = int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5);\n"
-    "      if (sp >= sd) f = h;\n"
-    "    }\n"
+    "  if (h != 0 && u_away != 0) {\n"   // a sprite over a shader's land: it shows where it is nearer than the land (deep())
+    "    vec4 e = fetch_e(h - 1, c);\n"
+    "    int sd = int(e.b * 255.0 + 0.5) + 256 * int(e.a * 255.0 + 0.5);\n"
+    "    if (int(w >> 16) >= sd) f = h + 15;\n"
     "  }\n"
     "  if (f < 16) {\n"
     "    idx = float(f);\n"
-    "    if (u_plane != 0) lvl = floor(texelFetch(u_lp, c, 0).r * 255.0 + 0.5);\n"
+    "    if (u_plane != 0) lvl = float((w >> 8) & 255u);\n"
     "  } else {\n"
     "    vec4 e = fetch_e(f - 16, c);\n"
     "    idx = floor(e.r * 255.0 + 0.5);\n"
@@ -76,6 +82,25 @@ const char kFixupFS[] =
     "  vec4 p = texelFetch(u_p, c, 0), s = texelFetch(u_s, c, 0);\n"
     "  o = p.r * 255.0 > 15.5 ? vec4(s.r, s.g, 1.0, 1.0) : p;\n"
     "}\n";
+// The fused main of a generated shader (console/core/shader_glsl.cpp) reads the four planes as four textures, which is how the web page sends them. Here its reads
+// become reads of the one texture above. The word is read again at each place and not kept: a number that lives through the whole of a big shader costs registers.
+// False when a read is not found as it is known here: the program then is not fused, which is the same picture in more passes (a test counts the fused pictures).
+bool fused_reads_planes(std::string& glsl) {
+  static const struct { const char* from; const char* to; } kReads[] = {
+      {"uniform sampler2D u_fb, u_lp, u_hu, u_dz;", "uniform highp usampler2D u_planes; " EMBER_PLANES_GLSL},
+      {"fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5);",
+       "fb = int(e_word(p) & 255u); if (fb >= 144) fb -= 128; else { hu = u_away != 0 && fb >= 16 ? (fb >> 4) + 15 : 0; fb &= 15; }"},
+      {"vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false;", "if (int(e_word(p) >> 16) >= d16) over = false;"},
+      {"lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5);", "lvl = float((e_word(p) >> 8) & 255u);"}};
+  std::string out = glsl;
+  for (const auto& r : kReads) {
+    const size_t at = out.find(r.from);
+    if (at == std::string::npos || out.find(r.from, at + 1) != std::string::npos) return false;
+    out.replace(at, std::strlen(r.from), r.to);
+  }
+  glsl = std::move(out);
+  return true;
+}
 }  // namespace
 
 bool ShaderGl::compile(unsigned type, const std::string& src, unsigned& out, std::string& err) {
@@ -235,12 +260,9 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
     return false;
   }
   auto U = [&](unsigned p, const char* n) { return (int)g_.GetUniformLocation(p, n); };
-  resolve_.u_fb = U(resolve_.id, "u_fb");
-  resolve_.u_lp = U(resolve_.id, "u_lp");
+  resolve_.u_planes = U(resolve_.id, "u_planes");
   resolve_.u_plane = U(resolve_.id, "u_plane");
   resolve_.u_chan = U(resolve_.id, "u_chan");
-  resolve_.u_hu = U(resolve_.id, "u_hu");
-  resolve_.u_dz = U(resolve_.id, "u_dz");
   resolve_.u_away = U(resolve_.id, "u_away");
   for (int i = 0; i < kMaxCalls; ++i) resolve_.u_under[i] = U(resolve_.id, ("u_under[" + std::to_string(i) + "]").c_str());
   flat_under_ = std::getenv("EMBER_NO_FLAT_UNDER") == nullptr;
@@ -251,13 +273,12 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   g_.BindBuffer(ARRAY_BUFFER, quad_);
   const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
   g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)sizeof quad, quad, STATIC_DRAW);
-  t_fb_ = make_tex(kW, kH, LUMINANCE, nullptr);
-  t_lp_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  for (PlaneTex& t : planes_) t = PlaneTex();
+  planes_at_ = 0;
+  plane_words_.clear();
   t_sfb_ = make_tex(kW, kH, kLumAlpha, nullptr);   // r the game's colour at the call, a its light
   t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);       // the game's colour at the call when it has no light plane
   snap_sent_ = false;
-  t_hu_ = make_tex(kW, kH, LUMINANCE, nullptr);
-  t_dz_ = make_tex(kW, kH, kLumAlpha, nullptr);
   bool ok = true;
   for (Target& t : e_) ok = make_target(t) && ok;
   ok = make_target(p_tmp_) && ok;
@@ -553,7 +574,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear(); see_box_ = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; see_key_valid_ = false;
+  by_hash_.clear(); see_box_[0] = see_box_[1] = see_box_[2] = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; for (int k = 0; k < 3; ++k) aimc_prog_[k] = aimed_prog_[k] = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -570,6 +591,7 @@ void ShaderGl::free_all() {
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned& t : sun_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   if (blank_sun_) { g_.DeleteTextures(1, &blank_sun_); blank_sun_ = 0; }
+  for (AimT& h : aimc_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = AimT(); }
   aim_have_ = false;
   see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
@@ -584,7 +606,8 @@ void ShaderGl::free_all() {
   if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
   if (f_cells_.tex) { g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0; }
   fuse_failed_ = false; pend_valid_ = false; snap_sent_ = false;
-  for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_, &t_hu_, &t_dz_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (unsigned* t : {&t_sfb_, &t_slp_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (PlaneTex& t : planes_) { if (t.tex) g_.DeleteTextures(1, &t.tex); t = PlaneTex(); }
   if (quad_) { g_.DeleteBuffers(1, &quad_); quad_ = 0; }
   if (resolve_.id) g_.DeleteProgram(resolve_.id);
   if (fixup_.id) g_.DeleteProgram(fixup_.id);
@@ -605,7 +628,9 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   auto it = by_hash_.find(hash);
   if (it != by_hash_.end()) return it->second;
   Prog p;
-  if (!link(glsl, p.id, err, true)) return -1;
+  std::string planes_text;   // (only a shader of the picture has the fused main)
+  const bool planes = glsl.find("uniform int u_fuse") != std::string::npos && fused_reads_planes(planes_text = glsl);
+  if (!link(planes ? planes_text : glsl, p.id, err, true)) return -1;
   auto U = [&](const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
   p.u_view = U("u_view");
   p.u_pal0 = U("u_pal0");
@@ -615,9 +640,9 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   p.u_vox = U("u_vox");
-  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.snap_ok = glsl.find("texelFetch(u_snap") != std::string::npos;   // (the read itself, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`)
+  p.u_fuse = U("u_fuse"); p.planes_ok = planes; p.u_snap = U("u_snap"); p.snap_ok = glsl.find("texelFetch(u_snap") != std::string::npos;   // (the read itself, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`)
   p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
-  p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
+  p.u_planes = U("u_planes"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
   p.u_last = U("u_last");
   p.u_grid[0] = U("u_grid0"); p.u_grid[1] = U("u_grid1"); p.u_grid[2] = U("u_grid2"); p.u_grid[3] = U("u_grid3");
@@ -638,10 +663,8 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
 void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away) {
   (void)n_valid;
   g_.UseProgram(resolve_.id);
-  bind(0, fb == nullptr ? t_fb_ : t_fb_);
-  g_.Uniform1i(resolve_.u_fb, 0);
-  bind(1, t_lp_);
-  g_.Uniform1i(resolve_.u_lp, 1);
+  bind(0, planes_[planes_at_].tex);
+  g_.Uniform1i(resolve_.u_planes, 0);
   for (int i = 0; i < kMaxCalls; ++i) {
     bind(2 + i, e_[slot_of_[i]].tex);   // (call i's picture: its own slot while a before() call is kept, else slot i)
     g_.Uniform1i(resolve_.u_e[i], 2 + i);
@@ -651,13 +674,47 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   g_.Uniform1i(resolve_.u_chan, chan);
   const bool use_away = away && away_hu_ && away_dz_;
   g_.Uniform1i(resolve_.u_away, use_away ? 1 : 0);
-  bind(10, t_hu_);
-  g_.Uniform1i(resolve_.u_hu, 10);
-  bind(11, t_dz_);
-  g_.Uniform1i(resolve_.u_dz, 11);
   into(dst, 0, 0, kW, kH);
   g_.draw(TRIANGLE_STRIP, 0, 4);
   (void)lp;
+}
+
+// The planes of a picture into one texture (plane_words: a pixel's word). Three copies in turn, so that none is written while the chip still draws from it;
+// a copy is sent only the rows that changed since it was last written, and a picture whose planes are those of the picture before sends nothing.
+void ShaderGl::send_planes(const uint8_t* fb, const uint8_t* lp, const uint8_t* hu, const uint16_t* dz) {
+  const bool fresh = plane_words_.empty();
+  if (fresh) plane_words_.assign(size_t(kW) * kH, 0);
+  bool any = fresh || !planes_[planes_at_].tex;
+  for (int y = 0; y < kH; ++y) {
+    const size_t at = size_t(y) * kW;
+    if (!plane_words(fb + at, lp ? lp + at : nullptr, hu ? hu + at : nullptr, dz ? dz + at : nullptr, kW, plane_words_.data() + at)) continue;
+    any = true;
+    for (PlaneTex& t : planes_) t.owed[y] = true;
+  }
+  if (!any) return;
+  planes_at_ = (planes_at_ + 1) % 3;
+  PlaneTex& t = planes_[planes_at_];
+  if (!t.tex) {
+    g_.ActiveTexture(TEXTURE0);
+    g_.GenTextures(1, &t.tex);
+    g_.BindTexture(TEXTURE_2D, t.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.tex_image(TEXTURE_2D, 0, (GLint)kRGBA32UI, kW / 4, kH, 0, kRGBAInteger, kUnsignedInt, plane_words_.data());
+    std::fill(t.owed, t.owed + kH, false);
+    return;
+  }
+  bind(0, t.tex);
+  for (int y = 0; y < kH;) {
+    if (!t.owed[y]) { ++y; continue; }
+    int last = y;
+    for (int y1 = y + 1; y1 < kH && y1 - last <= 32; ++y1) if (t.owed[y1]) last = y1;   // (a call costs as much as 32 rows)
+    g_.tex_sub(TEXTURE_2D, 0, 0, y, kW / 4, last - y + 1, kRGBAInteger, kUnsignedInt, plane_words_.data() + size_t(y) * kW);
+    std::fill(t.owed + y, t.owed + last + 1, false);
+    y = last + 1;
+  }
 }
 
 // The program, its uniforms and the textures of the world, the arrays and the camera for one call (the arrays are uploaded before).
@@ -773,10 +830,33 @@ void ShaderGl::pace_poll() {
 }
 
 // vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
-bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
-  if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
-  int& sp = c.see_far ? see_prog_f_ : (c.see_endless ? see_prog_e_ : see_prog_);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
-  if (sp < 0) { sp = add_program(c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
+// A trial: the coarse start of the walk, 20 x 18 pixels of R32UI, three in turn as the walk's own targets
+bool ShaderGl::aim_pass(const CallDesc& c, int kind, std::string& err) {
+  if (aimc_prog_[kind] < 0) { aimc_prog_[kind] = add_program(0xA1A1A1A1A1A1A0ull + unsigned(kind), aim_text_(kind), {}, {}, err, {}); if (aimc_prog_[kind] < 0) return false; }
+  aimc_at_ = (aimc_at_ + 1) % 3; AimT& h = aimc_[aimc_at_];
+  if (!h.tex) {
+    g_.GenTextures(1, &h.tex); bind(7, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.tex_image(TEXTURE_2D, 0, 0x8236, 20, 18, 0, kRedInteger, 0x1405, nullptr);
+    g_.GenFramebuffers(1, &h.fbo); g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for the coarse start"; return false; }
+  }
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  bind(7, 0);
+  set_call_state(progs_[size_t(aimc_prog_[kind])], d);
+  g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, 20, 18);
+  const unsigned none[4] = {0, 0, 0, 0};
+  if (g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+  return true;
+}
+
+bool ShaderGl::see_pass(const CallDesc& c0, std::string& err) {
+  if (!see_ok_ || !c0.see || !*c0.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
+  CallDesc c = c0; const int kind = c.see_far ? 2 : c.see_endless ? 1 : 0; const bool aimed = aim_text_ && aimed_text_ && c.vcam;
+  if (aimed) { c.see = aimed_text_(kind); if (!*c.see) { err = "the walk with a coarse start has no text"; return false; } }
+  int& sp = aimed ? aimed_prog_[kind] : c.see_far ? see_prog_f_ : (c.see_endless ? see_prog_e_ : see_prog_);   // (an endless world's walk pass is a text of its own, and so is one with a far map)
+  if (sp < 0) { sp = add_program(aimed ? 0xA1A1A1A1A1A1B0ull + unsigned(kind) : c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
   const int see_prog = sp;
   SeeKey k;
   k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog * 4 + (c.see_boxes && *c.see_boxes ? 1 + c.see_alone : 0); k.reach = c.see_reach; k.gen = see_gen_;
@@ -791,16 +871,18 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   see_key_valid_ = true;
   ++see_draws_;
   const bool boxes = c.see_boxes && *c.see_boxes;
+  if (aimed && (!boxes || !c.see_alone) && !aim_pass(c, kind, err)) return false;
   if (!boxes || !c.see_alone)
-    if (!see_draw(see_prog, c, err)) return false;
+    if (!see_draw(see_prog, c, aimed, err)) return false;
   if (boxes) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target (or alone, with the eye in the cell of one)
-    if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
-    if (!see_draw(see_box_, c, err)) return false;
+    int& sb = see_box_[kind];   // (a text of its own for a bounded world, an endless one and one with a far map: a game may go from one to the other in one run)
+    if (sb < 0) { sb = add_program(0x5EE5EE5EE5EE5F1ull + unsigned(kind), c.see_boxes, {}, {}, err, {}); if (sb < 0) return false; }
+    if (!see_draw(sb, c, false, err)) return false;
   }
   return true;
 }
 // one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
-bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
+bool ShaderGl::see_draw(int prog, const CallDesc& c, bool aimed, std::string& err) {
   const unsigned first = hit_[hit_at_].tex;
   hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
   if (!h.tex) {
@@ -811,10 +893,11 @@ bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
   const Prog& pr = progs_[size_t(prog)];
-  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0; if (aimed) d.aim = nullptr;
   bind(5, 0);
   set_call_state(pr, d);
   if (pr.u_hit >= 0) { bind(5, first); g_.Uniform1i(pr.u_hit, 5); }
+  if (aimed && pr.u_aim >= 0) { bind(7, aimc_[aimc_at_].tex); g_.Uniform1i(pr.u_aim, 7); }
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
   g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};
@@ -865,7 +948,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   }
   // (a call with a picture beneath it fuses, too: the fused main reads the game's pixel from the snapshot where the shader returns a negative number)
   if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
-      progs_[size_t(calls[0].prog)].u_fuse >= 0 && (!calls[0].snap_fb || progs_[size_t(calls[0].prog)].snap_ok) && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && progs_[size_t(calls[0].prog)].planes_ok && (!calls[0].snap_fb || progs_[size_t(calls[0].prog)].snap_ok) && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
@@ -873,20 +956,9 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     const Prog& pr = progs_[size_t(c.prog)];
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
       if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
-    bind(0, t_fb_);
-    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
     pend_plane_ = plane && lp;
-    if (pend_plane_) {
-      bind(1, t_lp_);
-      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
-    }
     pend_away_ = away_hu_ && away_dz_;
-    if (pend_away_) {
-      bind(2, t_hu_);
-      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
-      bind(3, t_dz_);
-      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
-    }
+    send_planes(fb, pend_plane_ ? lp : nullptr, pend_away_ ? away_hu_ : nullptr, pend_away_ ? away_dz_ : nullptr);
     pend_snap_ = c.snap_fb != nullptr;
     if (pend_snap_) {
       // The picture as it was at the call. With a light plane: colour and light in one texture, one upload. Without one: the colour alone (a LUMINANCE texture
@@ -944,12 +1016,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     }
     if (leaves) {
       // the picture as it was at this call: the snapshot, with the earlier calls' pixels in it merged in
-      bind(0, t_fb_);
-      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_fb);
-      if (c.plane && c.snap_lp) {
-        bind(1, t_lp_);
-        g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_lp);
-      }
+      send_planes(c.snap_fb, c.plane ? c.snap_lp : nullptr, nullptr, nullptr);
       resolve(c.snap_fb, c.snap_lp, c.plane && c.snap_lp, j, 2, s_);
     }
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
@@ -976,17 +1043,9 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     }
   }
   // the final merge, once for the colour and once for the light
-  bind(0, t_fb_);
-  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
-  if (plane && lp) {
-    bind(1, t_lp_);
-    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
-  }
-  if (away_hu_ && away_dz_) {
-    bind(10, t_hu_);
-    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
-    bind(11, t_dz_);
-    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+  {
+    const bool away = away_hu_ && away_dz_;
+    send_planes(fb, plane ? lp : nullptr, away ? away_hu_ : nullptr, away ? away_dz_ : nullptr);
   }
   resolve(fb, lp, plane && lp, n_calls, 0, o_idx_, true);
   resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_, true);
@@ -1118,9 +1177,7 @@ void ShaderGl::keep_plain(const uint8_t* fb, const uint8_t* lp, bool plane) {
   g_.EnableVertexAttribArray(0);
   g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
   g_.ClearColor(0, 0, 0, 1);
-  bind(0, t_fb_);
-  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
-  if (plane && lp) { bind(1, t_lp_); g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp); }
+  send_planes(fb, plane ? lp : nullptr, nullptr, nullptr);
   for (int j = 0; j < kMaxCalls; ++j) slot_of_[j] = j;
   resolve(fb, lp, plane && lp, 0, 2, last_, false);
   g_.bind_fbo(FRAMEBUFFER, 0);
@@ -1172,10 +1229,7 @@ unsigned ShaderGl::draw_fused(unsigned lut_tex, double level) {
   g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
   g_.ClearColor(0, 0, 0, 1);
   set_call_state(pr, c);
-  bind(0, t_fb_);  g_.Uniform1i(pr.u_fb, 0);
-  bind(1, t_lp_);  if (pr.u_lp >= 0) g_.Uniform1i(pr.u_lp, 1);
-  bind(2, t_hu_);  if (pr.u_hu >= 0) g_.Uniform1i(pr.u_hu, 2);
-  bind(3, t_dz_);  if (pr.u_dz >= 0) g_.Uniform1i(pr.u_dz, 3);
+  bind(0, planes_[planes_at_].tex);  if (pr.u_planes >= 0) g_.Uniform1i(pr.u_planes, 0);
   bind(4, lut_tex); if (pr.u_lut >= 0) g_.Uniform1i(pr.u_lut, 4);
   g_.Uniform1i(pr.u_fuse, 1);
   if (pend_snap_) {   // (unit 10: the one nothing else of a fused pass uses; set after set_call_state, which may bind others there)

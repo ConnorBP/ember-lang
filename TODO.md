@@ -976,8 +976,8 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 - [x] The walk, the sun walk and the light read wrap in the shader too, so an endless world can be drawn on the graphics chip. (done, checked 2026-12-26: Ticked line 993 describes it (feat/endless-gpu); walk wraps in console_vox_gpu.cpp and shader_glsl.cpp; web_shader_endless_page and shader_gl_test compare chip and processor.)
 - [x] The far map and `@far`: a horizon at 480 blocks. Then the user plays it. (done, checked 2026-12-26: #126: console/core/console_vox_far.cpp, console/tests/vox_far_test.cpp, web_shader_far_page, console/examples/endless.ember. Only the owner's own play remains.)
 - [x] Changes of an endless world in files by region; creatures, crates and crops sleep with their land. (double, checked 2026-12-26: Of lines 1022 (files by region, done in #129, vox_region_test) and 1025 (sleeping things: docs/planning/design_SLEEPING_THINGS.md, to be built after the owner reads it).) (2026-12-26: things sleep with their land in the core (thing_put/get/set/del/near/nth, region format 2, native and web round trip proven, review repairs in); @wake still to come, so the box stays half done.) (2026-12-26: the note 'the box stays half done' can go - '@wake is in (review/sleeping-things-wake), the box is whole.'.)
-- [ ] THE LONG LAND, a third world in Cairnlight beside the two islands: cairns in a chain, always one next goal in sight.
-- [ ] Not proven: 60 frames with horizon, creatures and water together; the browser with the far map.
+- [x] THE LONG LAND, a third world in Cairnlight beside the two islands: cairns in a chain, always one next goal in sight. (Done 2026-12-27: wave one is in the game: the first way from the home tower to a second fire is played by test on five seeds, with sticks and with the D-pad; the rule of the land is frozen as number 1 with 600 pinned pieces.)
+- [ ] Not proven: 60 frames with horizon, creatures and water together; the browser with the far map. (2026-12-27: 60 pictures a second with horizon 480, creatures, fires and lamps hold on the handheld since the display works beside the tick; the browser with the far map is not proven.)
 
 ### Native message screens: open points (feat/handheld-messages, 2026-12-24)
 - [x] A game that does not start at all (a trap in `@entry`, a load error) now gets a "DID NOT START" screen over the launcher (done on `feat/handheld-messages`, `back_to_launcher`); a game started with `--cart` that does not load still ends the program with exit code 2 and a line on stderr (a command line case, not a player's).
@@ -1648,7 +1648,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 
 The owner's words: "Do that next [an endless world for Cairnlight], and look into modern voxel world optimization techniques for both storage and rendering, and then look into more to do, decorative generation like villages and cool stuff, biomes, caves, more dynamic blocks, tnt, lava, maybe conveyer belts, more advanced dynamic lighting and raymarching, cached and cumulative lighting calculation, glass refraction, and maybe other fun stuff. Oh vehicles like boats too and rail carts."
 
-- [ ] An endless world as a third world of Cairnlight, with the horizon of the far map (about 480 blocks); the two worlds of today stay.
+- [x] An endless world as a third world of Cairnlight, with the horizon of the far map (about 480 blocks); the two worlds of today stay. (Done 2026-12-27: in the game with wave one of the Long Land; the islands load and save as before.)
 - [ ] A study of modern ways to store and to draw block worlds, each idea weighed for the handheld's chip and the web, and the ones that pay tried and measured.
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
@@ -1687,3 +1687,20 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The helper threads have no alternate signal stack: an overflow there leaves no crash record.
   - [ ] The CI job `linux-arm64-qemu` is built without the console: console tests reach arm64 only on macOS and in `hostile-programs` (a `catch` that jumped to a wrong place was seen only there). Build the console in it, or give it `load_threads`, `load_speed_parts` and `console_headless_jit`.
   - [ ] The switch for shared number types (speed only) is seen by no test.
+
+## The Long Land, Wave One (2026-12-27)
+
+- [x] The endless world of Cairnlight: eight lands with towers of their own, rivers, roads, bridges, villages, caves; the ember pot, fires that answer with smoke, a goal line that is never empty; saved wherever one goes (plan: `docs/planning/plan_LONG_LAND.md`).
+- [x] The display works beside the tick (`docs/planning/plan_DISPLAY.md`, section 18): 4 to 5 ms less a picture in heavy scenes on the handheld.
+  - [ ] A damaged save of the Long Land: the only way out begins a new world, although what was built is still whole in the regions. Offer to keep the land and begin the run again.
+  - [x] The first picture came about 0.8 s later than before the wave (925 functions instead of 610): the faster start wins it back and more.
+  - [ ] The cart's text is 640 KB of 1,024 (418 before): the bundler should leave comments out before wave three.
+  - [ ] Wading keeps the ember only where dry ground is within two blocks: play it at real rivers.
+  - [ ] Pictures: "L2: MEND THE STEP" lies partly behind the hand, "TOO HARD" over the ghost block, a count of 10 and more is cut by the frame of the chosen slot, the erase question names A and B on the keyboard layout; a night walker comes within seconds when the first start is at night.
+  - [ ] One who walks the wrong way is not told to turn round (the goal line points home, nothing says it).
+  - [ ] D-pad: SELECT pressed while UP is held opens the ledger on release; the bot could not mend the Rime's bridge with the D-pad.
+  - [ ] The mouths of caves are 1 to 16 a march (mean 7); a piece in the web module takes about 4.3 ms on a busy desk computer; the dearest land step on the handheld is 4 ms, once in 6,000.
+  - [ ] The coarse start of the rays is missing on the web page and shows no gain in walking tours on the handheld.
+  - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
+  - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
+- [ ] Waves two to six: boat, kegs, village folk, moving lamps (built, being joined); slag, orders, glass; track and carts; belts, cords, weather; the long nights.

@@ -1,0 +1,126 @@
+// THE LONG LAND: roads and their bridges (plan_LONG_LAND.md, 4.2, and the brief of ll-land, point 3). A bridge is whole, or has ONE gap of 5 to 9 blocks (a third of them have one); by hand: home's north bridge
+// has a gap of 6 blocks, home's south bridge one of 8, home's east bridge is whole. A bridge is a run of water along a road; where the gap lies in it follows from the run alone, so the
+// pieces on both sides of the water agree whatever order they are made in. A waystone stands beside the road every 12 blocks (ll_road1).
+global g_rd_x: i64 = 0; global g_rd_z: i64 = 0;
+// the middle of the road that leaves the fire of march (ax, az) to the next fire east (k 0) or south (k 1), t blocks along the straight line between them; returns the length of that line
+fn road_at(ax: i64, az: i64, k: i64, t: i64) -> i64 {
+    let x1: i64 = march_x(ax, az); let z1: i64 = march_z(ax, az);
+    let dx: i64 = march_x(ax + 1 - k, az + k) - x1; let dz: i64 = march_z(ax + 1 - k, az + k) - z1;
+    let l: i64 = ll_isq(dx * dx + dz * dz);
+    let wob: i64 = ll_hills(41, 5, t + (ax * 997 + az * 131 + k * 57) * 64, 7, 28) - 14;
+    let l0: i64 = (wob * min(min(t, l - t), 40)) / 40;
+    g_rd_x = x1 + (dx * t + dz * l0) / l; g_rd_z = z1 + (dz * t - dx * l0) / l;
+    return l;
+}
+// a road is drawn into the piece before its columns are made: for each distance along it that the piece reaches, the middle and the column on each side (and a waystone 2 to the right on every 12th)
+global ll_rd: i64[256];       // per column: 0, or road (1 east, 2 south) or waystone (8) | edge << 12 | distance along it << 16
+global ll_ws: i64[8]; global ll_wn: i64 = 0;          // the columns of the piece's waystones
+fn ll_road_row(x0: i64, z0: i64, e: i64, t: i64, l0: i64, way: bool) {          // the road's columns at t blocks along it: half a block at a step, so that there is no hole in a road that runs askew
+    let l2: i64 = ll_e_l[e] * 2; let dx: i64 = ll_e_dx[e]; let dz: i64 = ll_e_dz[e]; let ax: i64 = ll_e_x[e] - x0; let az: i64 = ll_e_z[e] - z0; let code: i64 = (e << 12) | (t << 16);
+    for (let mut s: i64 = 0 - 2; s <= (way ? 4 : 2); s += 1) {
+        let x: i64 = ax + (dx * t * 2 + dz * (l0 * 2 + s)) / l2; let z: i64 = az + (dz * t * 2 - dx * (l0 * 2 + s)) / l2;
+        if (((x | z) & ~15) == 0) {
+            if (s < 3) { ll_rd[x * 16 + z] = code | (ll_e_k[e] + 1); }
+            else if (s == 4 && ll_rd[x * 16 + z] == 0) { ll_rd[x * 16 + z] = code | 8; ll_ws[ll_wn & 7] = x * 16 + z; ll_wn += 1; }
+        }
+    }
+}
+fn ll_rasterize(x0: i64, z0: i64) {
+    for (let mut i: i64 = 0; i < 256; i += 1) { ll_rd[i] = 0; }
+    ll_wn = 0;
+    for (let mut e: i64 = 0; e < ll_e_n; e += 1) {
+        let l: i64 = ll_e_l[e]; let dx: i64 = ll_e_dx[e]; let dz: i64 = ll_e_dz[e]; let ax: i64 = ll_e_x[e] - x0 - 8; let az: i64 = ll_e_z[e] - z0 - 8; let tb: i64 = ll_e_tb[e];
+        for (let mut t: i64 = max(tb, 0); t < tb + 28 && t <= l; t += 1) {
+            let l0: i64 = (ll_e_w[e * 28 + t - tb] * min(min(t, l - t), 40)) / 40;
+            if (max(abs(ax + (dx * t + dz * l0) / l), abs(az + (dz * t - dx * l0) / l)) < 13) { ll_road_row(x0, z0, e, t, l0, t % 12 == 0 && t > 8 && t < l - 8); }
+        }
+    }
+}
+// A road is graded: one walks it with both hands full, so it never rises or falls more than one block at a step. Its height hangs on the way along it alone: the ground under its middle every 8 blocks, each of these
+// places lowered until none of the four before and behind it is more than 8 deeper for every 8 blocks between them, and a straight line from place to place (a cut, a dam, a ramp). On the flat land round a fire and
+// at a bridge it lies on the ground. ll_rh: the height for the piece's 28 blocks of each of its roads
+global ll_nk: i64[64]; global ll_nv: i64[64]; global ll_ns: i64 = 1 << 40; global ll_ng: i64[14]; global ll_nl: i64[14]; global ll_rh: i64[168];
+fn ll_node_new(e: i64, t: i64) {          // (road_at, from what is known of the road)
+    let l: i64 = ll_e_l[e]; let l0: i64 = ((((hills(41 + g_ll_seed * 977, 5, t + ll_e_s[e] * 64, 7) * 28) >> 16) - 14) * min(min(t, l - t), 40)) / 40;
+    g_rd_x = ll_e_x[e] + (ll_e_dx[e] * t + ll_e_dz[e] * l0) / l; g_rd_z = ll_e_z[e] + (ll_e_dz[e] * t - ll_e_dx[e] * l0) / l;
+}
+fn ll_node(e: i64, n: i64) -> i64 {          // the ground at 8 n blocks along road e, over the water (the last 64 places are remembered)
+    let key: i64 = (((ll_e_ax[e] << 16) + ll_e_az[e]) * 2 + ll_e_k[e]) * 64 + n + 1; let i: i64 = (n + ll_e_k[e] * 32) & 63;
+    if (ll_nk[i] != key) { ll_node_new(e, n * 8); ll_nv[i] = max(ll_ground(g_rd_x, g_rd_z), LL_SEA + 2); ll_nk[i] = key; }
+    return ll_nv[i];
+}
+fn ll_least_node(i: i64) -> i64 { let mut m: i64 = ll_ng[i]; for (let mut d: i64 = 1; d < 5; d += 1) { m = min(m, min(ll_ng[i - d], ll_ng[i + d]) + 8 * d); } return m; }
+fn ll_grade(e: i64) {
+    let n0: i64 = (ll_e_tb[e] >> 3) - 4; let last: i64 = ll_e_l[e] >> 3;
+    for (let mut i: i64 = 0; i < 14; i += 1) { ll_ng[i] = ll_node(e, clamp(n0 + i, 0, last)); }
+    for (let mut i: i64 = 4; i < 10; i += 1) { ll_nl[i] = ll_least_node(i); }
+    for (let mut j: i64 = 0; j < 28; j += 1) { let t: i64 = ll_e_tb[e] + j; let i: i64 = (t >> 3) - n0; let f: i64 = t & 7; ll_rh[e * 28 + j] = i < 9 ? (ll_nl[i] * (8 - f) + ll_nl[i + 1] * f + 4) >> 3 : ll_nl[9]; }
+}
+fn ll_grades(x0: i64, z0: i64) {
+    if (ll_ns != g_ll_seed) { ll_ns = g_ll_seed; for (let mut i: i64 = 0; i < 64; i += 1) { ll_nk[i] = 0; } }
+    for (let mut e: i64 = 0; e < ll_e_n; e += 1) { ll_grade(e); }
+    ll_gather(x0, z0);          // (the cache is the piece's again)
+}
+fn ll_road_col(i: i64, rv: i64) {
+    let v: i64 = ll_g[i]; let h: i64 = v & 255; let e: i64 = (rv >> 12) & 15; let t: i64 = rv >> 16; let r: i64 = min(t, ll_e_l[e] - t); let j: i64 = t - ll_e_tb[e];
+    let q: i64 = ll_t_e[(v >> 25) & 15] == 0 ? 8 : 16;
+    if (r < q || h <= LL_SEA || ((v >> 23) & 1) != 0 || j < 0 || j > 27) { return; }
+    let g: i64 = r < q + 2 ? clamp(ll_rh[e * 28 + j], h - 1, h + 1) : ll_rh[e * 28 + j];
+    ll_g[i] = v - h + g; ll_hmin = min(ll_hmin, g);
+}
+fn ll_road_cols() { for (let mut i: i64 = 0; i < 256; i += 1) { if (ll_rd[i] != 0) { ll_road_col(i, ll_rd[i]); } } }
+fn ll_on_road(x: i64, z: i64) -> bool {          // is the column, up to a block outside the piece, one of a road, or may it be?
+    for (let mut e: i64 = 0; e < ll_e_n; e += 1) {
+        let l: i64 = ll_e_l[e]; let ex: i64 = x - ll_e_x[e]; let ez: i64 = z - ll_e_z[e]; let t: i64 = (ex * ll_e_dx[e] + ez * ll_e_dz[e]) / l; let lat: i64 = (ex * ll_e_dz[e] - ez * ll_e_dx[e]) / l;
+        let j: i64 = clamp(t - ll_e_tb[e], 0, 27);
+        if (abs(lat - (ll_e_w[e * 28 + j] * clamp(min(t, l - t), 0, 40)) / 40) < 5) { return true; }
+    }
+    return false;
+}
+global ll_bs_s: i64 = 1 << 40; global ll_bs_key: i64 = 0; global ll_bs_g0: i64 = 0; global ll_bs_g1: i64 = 0;
+// where the road of edge i crosses the border between its two fires (the river): the place along it where the warped distances to the fires are equal, the one nearest the middle
+fn ll_cross(i: i64) -> i64 {
+    let ax: i64 = ll_e_ax[i]; let az: i64 = ll_e_az[i]; let k: i64 = ll_e_k[i]; let l: i64 = ll_e_l[i];
+    let x1: i64 = march_x(ax, az); let z1: i64 = march_z(ax, az); let x2: i64 = march_x(ax + 1 - k, az + k); let z2: i64 = march_z(ax + 1 - k, az + k);
+    let mut best: i64 = l / 2; let mut bd: i64 = 1 << 30; let mut last: i64 = 0;
+    for (let mut t: i64 = max(l / 2 - 56, 1); t <= min(l / 2 + 56, l - 1); t += 4) {
+        road_at(ax, az, k, t);
+        let wa: i64 = ll_warp(g_rd_x, g_rd_z);
+        let wx: i64 = g_rd_x + ll_hills(21, 5, g_rd_x, g_rd_z, wa) - wa / 2; let wz: i64 = g_rd_z + ll_hills(22, 5, g_rd_x, g_rd_z, wa) - wa / 2;
+        let s: i64 = ((wx - x1) * (wx - x1) + (wz - z1) * (wz - z1)) < ((wx - x2) * (wx - x2) + (wz - z2) * (wz - z2)) ? 1 : 0;
+        if (t > max(l / 2 - 56, 1) && s != last && abs(t - l / 2) < bd) { bd = abs(t - l / 2); best = t; }
+        last = s;
+    }
+    return best;
+}
+fn ll_wet_at(ax: i64, az: i64, k: i64, t: i64) -> bool { road_at(ax, az, k, t); return ll_ground(g_rd_x, g_rd_z) <= LL_SEA; }
+fn ll_wet_end(ax: i64, az: i64, k: i64, t0: i64, dir: i64) -> i64 {          // the last wet place of the road from t0 on in a direction: steps of 4, then of 1
+    let mut s: i64 = t0;
+    for (let mut n: i64 = 0; n < 8 && ll_wet_at(ax, az, k, s + 4 * dir); n += 1) { s += 4 * dir; }
+    for (let mut n: i64 = 0; n < 3 && ll_wet_at(ax, az, k, s + dir); n += 1) { s += dir; }
+    return s;
+}
+fn ll_gap(i: i64) {       // the gap of the bridge of edge i: ll_bs_g0 up to but not with ll_bs_g1, along the road, in the middle of the water at the place where the road crosses the border
+    let key: i64 = ll_e_s[i]; let ax: i64 = ll_e_ax[i]; let az: i64 = ll_e_az[i]; let k: i64 = ll_e_k[i];
+    ll_bs_s = g_ll_seed; ll_bs_key = key; ll_bs_g0 = 0 - 1; ll_bs_g1 = 0 - 1;
+    let hh: i64 = hash(g_ll_seed * 7919 + key, 77);
+    let mut g: i64 = hh % 3 == 0 ? 5 + (hh >> 4) % 5 : 0;
+    let hand: bool = ax == 0 && (az == 0 || (az == 0 - 1 && k == 1));          // home's three bridges
+    if (ax == 0 && az == 0 - 1 && k == 1) { g = 6; } else if (ax == 0 && az == 0 && k == 1) { g = 8; } else if (ax == 0 && az == 0 && k == 0) { g = 0; }
+    if (g == 0) { return; }
+    let tc: i64 = ll_cross(i);
+    let mut lo: i64 = tc; let mut hi: i64 = tc;
+    lo = ll_wet_end(ax, az, k, tc, 0 - 1); hi = ll_wet_end(ax, az, k, tc, 1);
+    ll_q_px = 1 << 40; ll_gather(ll_px0, ll_pz0);          // the scan went over other pieces: the cache is the piece's again
+    let w: i64 = hi - lo + 1;
+    if (w < g + 2) { if (!hand || w < 5) { return; } g = w - 2; }
+    road_at(ax, az, k, tc);          // the road's own count of the length at a column is a block off the line's (the column is rounded): the gap is placed in the road's count
+    let bias: i64 = ((g_rd_x - ll_e_x[i]) * ll_e_dx[i] + (g_rd_z - ll_e_z[i]) * ll_e_dz[i]) / ll_e_l[i] - tc;
+    ll_bs_g0 = (lo + hi - g + 1) / 2 + bias; ll_bs_g1 = ll_bs_g0 + g;
+}
+fn ll_bridge(x: i64, z: i64, h: i64, i: i64, t: i64) {          // a water column of a road (edge i, t along it): its deck, unless it lies in the gap of the bridge
+    if (ll_bs_s != g_ll_seed || ll_bs_key != ll_e_s[i]) { ll_gap(i); }
+    if (t >= ll_bs_g0 && t < ll_bs_g1) { return; }
+    vox_set(x, LL_SEA + 2, z, B_BOARDS);
+    if (((x + z) & 3) == 0) { vox_box(at(x, h, z), at(x, LL_SEA + 1, z), B_WOOD, -1); }
+}

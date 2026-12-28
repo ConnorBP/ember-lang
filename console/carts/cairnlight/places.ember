@@ -55,3 +55,16 @@ const KNOLL_X: i64 = 89;
 const KNOLL_Z: i64 = 59;
 const JETTY_X: i64 = 73;
 const JETTY_Z: i64 = 82;
+
+// ---- the edge of the land (the Long Land has none) ----
+// Is the column (x, z) one the game may read and write now? A bounded world: inside it. The Long Land: inside the square round you that the console has made (vox_ready),
+// never less than 32 blocks while it waits for a thing to wake. Everything that looks for a spot, a target or a creature's place asks this and not g_wx.
+const LL_NEAR: i64 = 32;
+fn ready_r() -> i64 { return max_i64(vox_ready(), LL_NEAR) - 2; }
+fn in_land(x: i64, z: i64) -> bool {
+    if (g_world == 3) { let r: i64 = ready_r(); return abs_i64(x - cx(g_px)) <= r && abs_i64(z - cx(g_pz)) <= r; }
+    return x >= 0 && x < g_wx && z >= 0 && z < g_wz;
+}
+// a column near you, kept inside the world (a bounded world's edge; the Long Land has none: the value is kept)
+fn land_x(x: i64) -> i64 { if (g_world == 3) { return x; } return clamp_i64(x, 2, g_wx - 3); }
+fn land_z(z: i64) -> i64 { if (g_world == 3) { return z; } return clamp_i64(z, 2, g_wz - 3); }

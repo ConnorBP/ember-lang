@@ -90,8 +90,8 @@ fn hand_light_target() -> i64 {
 // the tool the dig uses, if one is in the belt
 fn hand_tool_now() -> i64 {
     if (g_swing_t > 12 && g_tool[3] > 0) { return 3; }
-    if (g_hd_sw > 0 && g_mcell >= 0) {
-        let k: i64 = tool_for(g_mcell < 0 ? 0 : mine_cell_id(g_mcell));
+    if (g_hd_sw > 0 && !is_none(g_mcell)) {
+        let k: i64 = tool_for(mine_cell_id(g_mcell));
         if (k < 4 && g_tool[k] > 0) { return k; }
         let k2: i64 = tool_for(g_mkind);
         if (k2 < 4 && g_tool[k2] > 0) { return k2; }
@@ -223,6 +223,7 @@ fn hd_pal(tier: i64, glow: bool) {
 }
 fn draw_hand() {
     if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
+    if (g_world == 3 && ll_busy()) { ll_draw_hands(); return; }
     // the light this frame: from the eased level, in steps of the dark ramp
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
     let hx: i64 = g_hd_ox; let hy: i64 = g_hd_oy;
@@ -252,7 +253,7 @@ fn draw_hand() {
         let keep: i64 = g_hd_st;
         g_hd_st = (glow || g_hd_lp != 0) ? 0 : max_i64(g_hd_st - 1, 0);
         let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
-        if (id < I_FIRST) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
+        if (!is_thing(id)) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
         else {
             color(C_VOID); rect(ix - 1, iy, 18, 16); rect(ix, iy - 1, 16, 18);
             hd_flat(id, ix, iy);
@@ -297,7 +298,7 @@ fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
 }
 const LAB_OFF: i64 = 400;        // where the label is measured: this far left of the screen, so nothing of the measuring is ever seen
 fn draw_label() {
-    if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
+    if (g_mode != M_PLAY || g_blind || g_msg_t > 0 || (g_world == 3 && ll_busy())) { return; }
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }

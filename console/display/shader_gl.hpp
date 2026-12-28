@@ -108,6 +108,7 @@ class ShaderGl {
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
+  void set_chip_aim(const char* (*aim)(int), const char* (*aimed)(int)) { aim_text_ = aim; aimed_text_ = aimed; see_key_valid_ = false; }   // ec_aim_glsl, ec_see_glsl_aimed (null: off)
   long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
   void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
   void set_see_clear(bool on) { see_clear_ = on; }   // measuring: the walk pass clears its target before the draw (default on)
@@ -194,7 +195,8 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
-    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_planes = -1, u_lut = -1;   // the fused main (-1: not there)
+    bool planes_ok = false;   // its reads of the planes were found and read the one texture (send_planes)
     bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_snap (the driver may drop the uniform when the shader can never return a negative number)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
@@ -216,7 +218,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    int u_planes = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
@@ -232,7 +234,7 @@ class ShaderGl {
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_box_ = -1, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
+  int hit_at_ = 0, see_box_[3] = {-1, -1, -1}, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
   bool see_ok_ = false;
@@ -246,7 +248,11 @@ class ShaderGl {
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
-  bool see_draw(int prog, const CallDesc& c, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, bool aimed, std::string& err);
+  // the coarse start made by the chip in a pass of its own before the first walk pass (see aim_glsl); off until set_chip_aim
+  const char* (*aim_text_)(int) = nullptr; const char* (*aimed_text_)(int) = nullptr;
+  struct AimT { unsigned tex = 0, fbo = 0; } aimc_[3]; int aimc_at_ = 0, aimc_prog_[3] = {-1, -1, -1}, aimed_prog_[3] = {-1, -1, -1};
+  bool aim_pass(const CallDesc& c, int kind, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;
@@ -265,7 +271,12 @@ class ShaderGl {
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;
-  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0, t_hu_ = 0, t_dz_ = 0;
+  unsigned t_sfb_ = 0, t_slp_ = 0;
+  struct PlaneTex { unsigned tex = 0; bool owed[kH] = {}; };   // the picture's planes in one texture: 40 x 144 texels RGBA32UI, a word a pixel; the rows that changed since this copy was written
+  PlaneTex planes_[3];
+  int planes_at_ = 0;
+  std::vector<uint32_t> plane_words_;   // the words sent last (all three copies, but for the rows they are owed)
+  void send_planes(const uint8_t* fb, const uint8_t* lp, const uint8_t* hu, const uint16_t* dz);
   const uint8_t* away_hu_ = nullptr;
   const uint16_t* away_dz_ = nullptr;
   Fixed resolve_, fixup_;

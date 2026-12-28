@@ -2036,7 +2036,7 @@ std::string see_glsl() {
 // goes on. In the hit it writes bit 30 says that the face lies inside its cell. Not with the nested loops of the first walk (1 ms dearer in a village): one flat loop, cell by cell, and by the
 // column or the group of 4 x 4 where the map of heights says that the ray is free. With the eye in a shaped cell (an open door, a ladder: u_vcam[23]) it does the whole walk from the eye and the
 // first pass is not drawn. u_vlook rows 167 .. 172: the boxes (a constant table in this text was 0.4 ms dearer). The C++ twins: box_cell and seek (console_vox_gpu.cpp).
-const char kSeeBoxGlsl[] = R"GLSL(bool e_vox_box(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
+const char kSeeBoxBoxGlsl[] = R"GLSL(bool e_vox_box(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
   vec3 o = (f - vec3(c)) * 16.0, q = step(0.0, d), v = 0.0625 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
   bool got = false;
   for (int k = 167; k < 173; k += 3) {
@@ -2057,7 +2057,8 @@ const char kSeeBoxGlsl[] = R"GLSL(bool e_vox_box(int id, int kind, ivec3 c, vec3
   }
   return got;
 }
-// from the cell h.c, entered at h.t over side h.side
+)GLSL";
+const char kSeeBoxSeekGlsl[] = R"GLSL(// from the cell h.c, entered at h.t over side h.side
 void e_vox_seek(vec3 f, vec3 d, float reach, inout VHit h) {
   vec3 q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
   ivec3 c = ivec3(floor(f)), st = ivec3(q) * 2 - 1;
@@ -2094,7 +2095,7 @@ std::string see_boxes_glsl() {
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     std::string v; v += kVoxGlsl;
     if (!pass_walk(v) || !pass_marks(v)) return std::string();
-    g += v; g += kSeeBoxGlsl;
+    g += v; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekGlsl;
     g += "uniform float u_reach;\nuniform highp usampler2D u_hit;\nvoid main() {\n"
          "  bool alone = u_vcam[23] > 0.5; uvec2 w = uvec2(0u);\n"
          "  if (!alone) { w = texelFetch(u_hit, ivec2(gl_FragCoord.xy), 0).rg; if ((w.x >> 30) != 1u) { o_hit = w; return; } }\n"
@@ -2121,7 +2122,7 @@ std::string see_glsl_endless() {
                "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
          "  vec3 e_g = abs(e_from) + abs(e_dir); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || e_from.y < 0.0) return;\n"
          "  VHit h; e_vox_go(e_from, e_dir, u_reach, h); if (h.id == 0) return;\n"
-         "  o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27, floatBitsToUint(h.t));\n}\n";
+         "  o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27 | uint(h.id & 16384) << 16, floatBitsToUint(h.t));\n}\n";   // (bit 30: a shaped cell, the second pass tests its boxes)
     return g;
 }
 
@@ -2185,6 +2186,81 @@ bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hsid
 }
 )GLSL";
 
+// The same second pass for an endless world (and one with a far map): the places are the window's (u_ve), a cell is read where its piece lies in the texture (e_vox_tx), the walk ends at the
+// square of the ready cells, and where the boxes let the ray through and it finds nothing before the near view's end, it goes on over the far map exactly as the first pass does. The C++ twin
+// is the `endless` branch of seek and see_far (console_vox_gpu.cpp). A far hit carries bit 31, so a hit with the top bits 01 is a near shaped cell and every other one is copied.
+const char kSeeBoxSeekEndlessGlsl[] = R"GLSL(// from the cell h.c, entered at h.t over side h.side (the window's cells; the walk ends at the square of the ready cells)
+void e_vox_seek(vec3 f, vec3 d, float reach, inout VHit h) {
+  vec3 q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
+  ivec3 c = ivec3(floor(f)), st = ivec3(q) * 2 - 1;
+  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+  c = h.c; float t = h.t; int s = h.side;
+  h.id = 0; h.t = reach;
+  float far = min(reach, e_vox_sq(f, q.xz, v.xz));
+  ivec2 w = ivec2(u_ve[0], u_ve[1]), ge = w >> 2;
+  for (int i = 0; i < 224; i++) {
+    ivec2 pp = (c.xz + w) & 255, base = e_vox_tx(pp.x, pp.y);
+    int id = int(texelFetch(u_vox, ivec2(base.x + c.y, base.y), 0).r);
+    if (id != 0 && id < 128) {
+      int kind = e_vlook(163, id);
+      if ((kind & 64) != 0 ? e_vox_box(id, kind, c, f, d, reach, h) : e_vox_try(base, c, t, s, f, d, wet, h)) return;
+    }
+    vec3 e = (vec3(c) + q - f) * v;
+    float tn = min(e.x, e.z), y0 = f.y + d.y * t, y1 = f.y + d.y * tn;
+    uvec4 m = texelFetch(u_vh, pp.yx, 0);
+    if (min(y0, y1) >= float(wet ? m.a : m.r) || (min(y0, y1) >= float(m.g) && max(y0, y1) <= float(m.b))) {   // the way through the column is free: is the group's?
+      ivec2 g = c.xz >> 2; vec2 eg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * v.xz; float tg = min(eg.x, eg.y);
+      ivec2 gp = (g + ge) & 63;
+      m = texelFetch(u_vh, ivec2(gp.y, 256 + gp.x), 0); y1 = f.y + d.y * tg;
+      if (min(y0, y1) >= float(wet ? m.a : m.r) || (min(y0, y1) >= float(m.g) && max(y0, y1) <= float(m.b))) {
+        ivec2 p = clamp(ivec2(floor(f.xz + d.xz * tg)), g << 2, (g << 2) + 3); t = tg;
+        if (eg.x < eg.y) { c.x = (g.x << 2) + (st.x > 0 ? 4 : -1); c.z = p.y; s = 1; } else { c.z = (g.y << 2) + (st.z > 0 ? 4 : -1); c.x = p.x; s = 2; }
+      } else { t = tn; if (e.x < e.z) { c.x += st.x; s = 1; } else { c.z += st.z; s = 2; } }
+      c.y = int(floor(f.y + d.y * t));
+    } else if (e.y < tn) { t = e.y; c.y += st.y; s = q.y > 0.0 ? 3 : 0; }
+    else { t = tn; if (e.x < e.z) { c.x += st.x; s = 1; } else { c.z += st.z; s = 2; } }
+    if (t > far || c.y < 0 || (c.y >= 64 && d.y >= 0.0)) return;
+    c.y = min(c.y, 63);
+  }
+}
+)GLSL";
+std::string see_boxes_glsl_endless(bool with_far) {
+    std::string g; g += kPrelude;
+    auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
+    cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
+    std::string v; v += endless_vox_glsl();
+    if (v.empty() || !pass_walk(v) || !pass_marks(v)) return std::string();
+    g += v; g += kSeeBoxBoxGlsl; g += kSeeBoxSeekEndlessGlsl;
+    if (with_far) g += kFarWalkGlsl;
+    g += "uniform float u_reach;\nuniform highp usampler2D u_hit;\nvoid main() {\n"
+         "  bool alone = u_vcam[23] > 0.5; uvec2 w = uvec2(0u);\n"
+         "  if (!alone) { w = texelFetch(u_hit, ivec2(gl_FragCoord.xy), 0).rg; if ((w.x >> 30) != 1u) { o_hit = w; return; } }\n"
+         "  o_hit = uvec2(0xffffffffu, 0u);\n"
+         "  float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y, e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
+         "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
+         "  vec3 e_g = abs(e_from) + abs(e_dir); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || e_from.y < 0.0) return;\n"
+         "  VHit h; h.id = 0; h.u = 0.0; h.v = 0.0;\n"
+         "  if (alone) { h.c = ivec3(floor(e_from)); h.side = 0; h.t = 0.0; }\n"
+         "  else { h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int((w.x >> 27) & 7u); h.t = uintBitsToFloat(w.y); }\n";
+    if (with_far)
+        g += "  bool far_on = (u_ve[7] & 255) != 0; float rn = far_on ? min(u_reach, float((u_ve[7] >> 8) & 255) - 12.0 * e_dither(e_x, e_y)) : u_reach;\n"
+             "  e_vox_seek(e_from, e_dir, rn, h);\n";
+    else
+        g += "  e_vox_seek(e_from, e_dir, u_reach, h);\n";
+    g += "  if (h.id != 0) { o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27 | uint(h.id >> 16) << 30, floatBitsToUint(h.t)); return; }\n";
+    if (with_far)
+        g += "  if (!far_on) return;\n"
+             "  float qx = e_dir.x >= 0.0 ? 1.0 : 0.0, qz = e_dir.z >= 0.0 ? 1.0 : 0.0;\n"
+             "  float ix = 1.0 / (max(abs(e_dir.x), 0.000001) * (qx * 2.0 - 1.0)), iz = 1.0 / (max(abs(e_dir.z), 0.000001) * (qz * 2.0 - 1.0));\n"
+             "  float t0 = max(min(rn, e_vox_sq(e_from, vec2(qx, qz), vec2(ix, iz))), 0.0);\n"
+             "  float ht; int hside, hid, hy; ivec2 hc;\n"
+             "  if (!e_far_walk(e_from, e_dir, t0, u_reach, ht, hside, hid, hy, hc)) return;\n"
+             "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
+             "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), floatBitsToUint(ht));\n";
+    g += "}\n";
+    return g;
+}
+
 std::string see_glsl_far() {
     std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
@@ -2200,7 +2276,7 @@ std::string see_glsl_far() {
          "  vec3 e_g = abs(e_from) + abs(e_dir); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || e_from.y < 0.0) return;\n"
          "  bool far_on = (u_ve[7] & 255) != 0; float rn = far_on ? min(u_reach, float((u_ve[7] >> 8) & 255) - 12.0 * e_dither(e_x, e_y)) : u_reach;\n"
          "  VHit h; e_vox_go(e_from, e_dir, rn, h);\n"
-         "  if (h.id != 0) { o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27, floatBitsToUint(h.t)); return; }\n"
+         "  if (h.id != 0) { o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27 | uint(h.id & 16384) << 16, floatBitsToUint(h.t)); return; }\n"
          "  if (!far_on) return;\n"
          "  float qx = e_dir.x >= 0.0 ? 1.0 : 0.0, qz = e_dir.z >= 0.0 ? 1.0 : 0.0;\n"
          "  float ix = 1.0 / (max(abs(e_dir.x), 0.000001) * (qx * 2.0 - 1.0)), iz = 1.0 / (max(abs(e_dir.z), 0.000001) * (qz * 2.0 - 1.0));\n"
@@ -2210,6 +2286,71 @@ std::string see_glsl_far() {
          "  ivec2 dc = hc - ivec2(u_ve[5] >> 2, u_ve[6] >> 2) + 128; if (dc.x < 0 || dc.y < 0 || dc.x > 255 || dc.y > 255) return;\n"
          "  o_hit = uvec2(0x80000000u | uint(hside) << 29 | uint(hid) << 22 | uint(hy) << 16 | uint(dc.y) << 8 | uint(dc.x), floatBitsToUint(ht));\n}\n";
     return g;
+}
+
+// The coarse start of the walk, made by the chip (a trial, off by default: ShaderGl::set_chip_aim). A pass of 20 x 18 pixels says for each square of 8 x 8 pixels how far (as a view depth) all its
+// rays are surely free, from the same map of heights the walk reads: bits of a float in R32UI, -1 for sky. The rule is vox::aim's with the levels of 1 and 4 columns; an endless world ends it at the ready cells.
+// With the eye in liquid a column ends at its highest block that is not one (the map's fourth byte), as in the walk. kind: 0 bounded, 1 endless, 2 endless with a far map.
+std::string aim_glsl(int kind) {
+    std::string g = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp usampler2D;\n";
+    if (kind) g += "#define ENDLESS\n";
+    g += R"GLSL(uniform usampler2D u_vh, u_vox, u_vlook; uniform float u_vcam[24]; uniform int u_vdx, u_vdy, u_vdz, u_vdt; uniform int u_ve[8];
+layout(location = 0) out highp uint o_aim;
+bool wet;
+uvec3 tops(uvec4 q) { return wet ? uvec3(q.a, q.a, 255u) : q.rgb; }
+#ifdef ENDLESS
+#define E_LOOK(S, ROW) { ivec2 g0 = ivec2(floor(eye.xz + min(s * lo.xz, e * lo.xz) - 0.001)) >> S, g1 = ivec2(floor(eye.xz + max(s * hi.xz, e * hi.xz) + 0.001)) >> S, w0 = ivec2(u_ve[0], u_ve[1]) >> S; int mk = 255 >> S; for (int x = g0.x; x <= g1.x; x++) for (int z = g0.y; z <= g1.y; z++) { uvec3 q = tops(texelFetch(u_vh, ivec2((z + w0.y) & mk, ROW + ((x + w0.x) & mk)), 0)); m = uvec3(max(m.rg, q.rg), min(m.b, q.b)); } }
+#else
+#define E_LOOK(S, ROW) { ivec2 g0 = max(ivec2(floor(eye.xz + min(s * lo.xz, e * lo.xz) - 0.001)), 0) >> S, g1 = min(ivec2(floor(eye.xz + max(s * hi.xz, e * hi.xz) + 0.001)), ivec2(u_vdx, u_vdz) - 1) >> S; for (int x = g0.x; x <= g1.x; x++) for (int z = g0.y; z <= g1.y; z++) { uvec3 q = tops(texelFetch(u_vh, ivec2(z, ROW + x), 0)); m = uvec3(max(m.rg, q.rg), min(m.b, q.b)); } }
+#endif
+void main() {
+  vec2 n = floor(gl_FragCoord.xy); float z = 2.0 / u_vcam[12], h = 3.55 * z, a = (n.x * 8.0 + 4.0 - 80.0) * z, b = (68.0 - n.y * 8.0) * z;
+  vec3 eye = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), R = vec3(u_vcam[6], u_vcam[7], u_vcam[8]), U = vec3(u_vcam[9], u_vcam[10], u_vcam[11]);
+  vec3 D = vec3(u_vcam[3], u_vcam[4], u_vcam[5]) + R * a + U * b, w = (abs(R) + abs(U)) * h + 1.0e-6, lo = D - w, hi = D + w;
+  o_aim = 0u; if (!(abs(eye.x) + abs(eye.y) + abs(eye.z) < 1.0e6)) return;
+  ivec3 c = ivec3(floor(eye)); int id = 0;
+#ifdef ENDLESS
+  if (c.y >= 0 && c.y < 64) { ivec2 p = (c.xz + ivec2(u_ve[0], u_ve[1])) & 255; id = int(texelFetch(u_vox, ivec2(((p.y & 31) << 6) + c.y, ((p.x & 240) << 3) | ((p.y >> 5) << 4) | (p.x & 15)), 0).r); }
+  float top = 64.0, edge = float(u_ve[4] - 1);
+#else
+  if (c.x >= 0 && c.z >= 0 && c.x < u_vdx && c.z < u_vdz && c.y >= 0 && c.y < u_vdy) { int i = (c.x * u_vdz + c.z) * u_vdy + c.y; id = int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r); }
+  float top = float(u_vdt);
+#endif
+  wet = id > 0 && id < 128 && (texelFetch(u_vlook, ivec2(id, 163), 0).r & 1u) != 0u;
+  vec2 mm = max(abs(lo.xz), abs(hi.xz)); float most = max(mm.x, mm.y), inv = 1.0 / most, s = 0.0; int lv = 1;
+  for (int it = 0; it < 120; it++) {
+    if (lo.y > 0.0 && eye.y + s * lo.y >= top) { s = -1.0; break; }
+    float e = s + (lv == 1 ? 4.0 : 1.0) * inv;
+#ifdef ENDLESS
+    if (e * most > edge) break;             // the edge of the ready cells: from there on the window holds other land
+#else
+    if (s > 400.0) { s = -1.0; break; }
+#endif
+    uvec3 m = uvec3(0u, 0u, 255u);
+    if (lv == 0) E_LOOK(0, 0) else E_LOOK(2, 256)
+    float l = eye.y + min(s * lo.y, e * lo.y) - 0.001, t = eye.y + max(s * hi.y, e * hi.y) + 0.001; vec3 f = vec3(m);
+    if (l >= f.r || (l >= f.g && t <= f.b)) { s = e; if (lv == 0 && it % 3 == 2) lv = 1; } else if (lv > 0) lv = 0; else break;
+  }
+  o_aim = floatBitsToUint(s);
+}
+)GLSL";
+    return g;
+}
+
+// The walk pass that starts at aim_glsl's table (u_aim is a whole number texture here). An empty text: a piece was not found.
+std::string see_glsl_aimed(int kind) {
+    std::string v = kind == 2 ? see_glsl_far() : kind == 1 ? see_glsl_endless() : see_glsl();
+    auto sub = [&](const std::string& a, const std::string& b) { const size_t i = v.find(a); if (i == std::string::npos) { v.clear(); return false; } v.replace(i, a.size(), b); return true; };
+    if (kind == 0) { sub("uniform highp sampler2D u_aim;", "uniform highp usampler2D u_aim;") && sub("float s = texelFetch(u_aim, i, 0).r;", "float s = uintBitsToFloat(texelFetch(u_aim, i, 0).r);"); return v; }
+    sub("void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {",
+        "uniform highp usampler2D u_aim;\nfloat e_vt0 = 0.0;\nfloat e_vox_start(float x, float y) {\n  ivec2 i = ivec2(floor(vec2(x, y))) >> 3; e_vt0 = 0.0;\n"
+        "  if (i.x < 0 || i.y < 0 || i.x >= 20 || i.y >= 18) return 0.0;\n"
+        "  vec2 a = vec2(x - 79.5, 71.5 - y) * (2.0 / u_vcam[12]); float s = uintBitsToFloat(texelFetch(u_aim, i, 0).r);\n  if (s <= 0.0) return s;\n"
+        "  e_vt0 = s * 0.999 * sqrt(1.0 + a.x * a.x + a.y * a.y); return e_vt0;\n}\nvoid e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {") &&
+    sub("  ivec2 g = c.xz >> 2, ge = ivec2(u_ve[0], u_ve[1]) >> 2;\n", "  float t = e_vt0; bool e_far0 = t > 0.0; e_vt0 = 0.0;\n  ivec2 g = ivec2(floor(f.xz + d.xz * t)) >> 2, ge = ivec2(u_ve[0], u_ve[1]) >> 2;\n") &&
+    sub("dg = 4.0 * abs(inv.xz);\n  float t = 0.0;\n", "dg = 4.0 * abs(inv.xz);\n") && sub("          if (s < 0) y = c.y;", "          if (s < 0 && !e_far0) y = c.y;") &&
+    sub("  VHit h; e_vox_go(e_from, e_dir, ", "  if (e_vox_start(e_x, e_y) < 0.0) return;\n  VHit h; e_vox_go(e_from, e_dir, ");
+    return v;
 }
 
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {

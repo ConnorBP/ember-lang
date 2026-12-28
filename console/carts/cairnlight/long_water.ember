@@ -1,0 +1,76 @@
+// THE LONG LAND: water lies IN the land (frozen with the rule). No cell of water, and no ice of a lake, has a free cell beside or under it: one sees its surface, never a blue wall. Rivers and ponds fill every column up
+// to y = 16: a cave keeps a wall to them (ll_bank). The water in the caves has one level, y = 8 (ll_cave_at; the Cinderlands' caves begin over it). The pools round the towers lie in flat land (ll_t_e). A pool on a
+// Kettle's terrace has land of its own height on all four sides, the rest of its place is a rim of salt crust. Where a drift or a small place is cut into one, it gets its wall back (ll_dry).
+// What lies outside the piece is known by the rule only, square by square of 4 x 4, and it is not known whether the neighbour put its ground between the corners of a square: what is said here holds for both.
+fn ll_least4(b: i64, x: i64, z: i64) -> i64 { return b == LL_FEN ? min(min(ll_h_fen(x, z), ll_h_fen(x + 4, z)), min(ll_h_fen(x, z + 4), ll_h_fen(x + 4, z + 4))) : 99; }
+global ll_ow_k: i64 = 0 - 1; global ll_ow_s: i64 = 0; global ll_ow_q: i64 = 0; global ll_ow_v: i64 = 0;
+fn ll_low_square(x: i64, z: i64) -> i64 {
+    if (ll_plain != 0) { return ll_least4(ll_t_b[ll_q[0]], x, z); }
+    let mut v: i64 = 99;
+    for (let mut k: i64 = 0; k < ll_q_n; k += 1) { v = min(v, ll_least4(ll_t_b[ll_q[k]], x, z)); }          // (blended with the Fens a ground is wet only where theirs is)
+    if (ll_q_n > 1) { ll_w_at(x + 2, z + 2); if (ll_w_bd < 20) { v = 10; } }                                  // a river, or the place of one
+    return v;
+}
+fn ll_out_low(x: i64, z: i64) -> i64 {          // the lowest that the ground of a column beside the piece can be; over LL_SEA: it is dry
+    let k: i64 = ((x >> 2) << 30) + (z >> 2);
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;          // (the answer hangs on the piece that asks, too: which marches it knows of)
+    if (k != ll_ow_k || q != ll_ow_q || ll_ow_s != g_ll_seed) { ll_ow_k = k; ll_ow_q = q; ll_ow_s = g_ll_seed; ll_ow_v = ll_low_square((x >> 2) << 2, (z >> 2) << 2); }
+    return ll_ow_v;
+}
+global ll_ok_k: i64 = 0 - 1; global ll_ok_s: i64 = 0; global ll_ok_q: i64 = 0; global ll_ok_v: i64 = 0;
+fn ll_flat_far(x: i64, z: i64) -> i64 { let a: i64 = ll_h_kettle(x, z); return a == ll_h_kettle(x + 4, z) && a == ll_h_kettle(x, z + 4) && a == ll_h_kettle(x + 4, z + 4) ? a : 0; }
+global ll_ok_sure: bool = true;          // the whole square is at that height; false: each column has to be asked
+fn ll_flat_near(x: i64, z: i64) -> i64 {          // near a fire, a village or a border: only a Kettle's own land, out of reach of the border
+    let mut i: i64 = ll_q[0];
+    if (ll_q_n > 1) { ll_w_at(x + 2, z + 2); if (ll_w_bd < 38) { return 0; } i = ll_w_i1; }
+    if (ll_t_b[i] != LL_KETTLE) { return 0; }
+    let dx: i64 = x + 2 - ll_t_x[i]; let dz: i64 = z + 2 - ll_t_z[i];
+    if (dx * dx + dz * dz > 44 * 44 && (ll_t_vy[i] == 0 || max(abs(x + 2 - ll_t_vx[i]), abs(z + 2 - ll_t_vz[i])) > 37)) { return ll_flat_far(x, z); }          // out of reach of the knoll and the flat
+    ll_ok_sure = false;
+    let a: i64 = ll_ground_near(x, z);
+    return a == ll_ground_near(x + 4, z) && a == ll_ground_near(x, z + 4) && a == ll_ground_near(x + 4, z + 4) ? a : 0;
+}
+fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of 4 x 4 of a Kettle whose corners are all on one terrace, else 0
+    ll_ok_sure = true;
+    return ll_plain != 0 ? ll_flat_far(x, z) : ll_flat_near(x, z);
+}
+fn ll_out_flat(x: i64, z: i64, h: i64) -> bool {
+    let k: i64 = ((x >> 2) << 30) + (z >> 2);
+    let q: i64 = ll_q_px * 1000003 + ll_q_pz;
+    if (k != ll_ok_k || q != ll_ok_q || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_q = q; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
+    return ll_ok_v == h && (ll_ok_sure || ll_ground_near(x, z) == h) && (ll_e_n == 0 || !ll_on_road(x, z));
+}
+// would a cave in this column, up to y1, open a river or a pond beside it?
+global ll_bk: i64 = 0;          // can that be at all in this piece: 0 no, 1 only from outside, 2 yes? Only the Fens have ponds of their own, a river runs along a border, and beside high ground there is none
+fn ll_bank_in(xi: i64, zi: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[max(xi - 1, 0) * 16 + zi] & 255, ll_g[min(xi + 1, 15) * 16 + zi] & 255), min(ll_g[xi * 16 + max(zi - 1, 0)] & 255, ll_g[xi * 16 + min(zi + 1, 15)] & 255)); return g <= LL_SEA && g <= y1; }
+fn ll_bank(x: i64, z: i64, xi: i64, zi: i64, y1: i64) -> bool {
+    let y: i64 = min(y1, LL_SEA);
+    if (xi == 0 && ll_out_low(x - 1, z) <= y) { return true; } if (xi == 15 && ll_out_low(x + 1, z) <= y) { return true; }
+    if (zi == 0 && ll_out_low(x, z - 1) <= y) { return true; } if (zi == 15 && ll_out_low(x, z + 1) <= y) { return true; }
+    return ll_bk == 2 && ll_bank_in(xi, zi, y1);
+}
+// has the column (i in ll_g) land of its own height h on all four sides?
+fn ll_level_in(xi: i64, zi: i64, h: i64) -> bool { return (((ll_g[max(xi - 1, 0) * 16 + zi] ^ h) | (ll_g[min(xi + 1, 15) * 16 + zi] ^ h) | (ll_g[xi * 16 + max(zi - 1, 0)] ^ h) | (ll_g[xi * 16 + min(zi + 1, 15)] ^ h)) & 255) == 0; }
+fn ll_level_out(x: i64, z: i64, xi: i64, zi: i64, h: i64) -> bool {
+    if (xi == 0 && !ll_out_flat(x - 1, z, h)) { return false; } if (xi == 15 && !ll_out_flat(x + 1, z, h)) { return false; }
+    if (zi == 0 && !ll_out_flat(x, z - 1, h)) { return false; } if (zi == 15 && !ll_out_flat(x, z + 1, h)) { return false; }
+    return true;
+}
+fn ll_kpool(x: i64, z: i64) -> bool { return hills(33 + g_ll_seed * 977, 4, x & ~1, z & ~1) < 29000; }          // the places of the Kettles' pools, in squares of 2 x 2 (the far map too)
+global ll_kp: i64[64];
+fn ll_pool_col(x0: i64, z0: i64, i: i64, h: i64) {
+    let xi: i64 = i >> 4; let zi: i64 = i & 15;
+    vox_set(x0 + xi, h - 1, z0 + zi, ll_level_in(xi, zi, h) && ll_level_out(x0 + xi, z0 + zi, xi, zi, h) ? B_WATER : B_CRUST);
+}
+fn ll_kettle_pools(x0: i64, z0: i64) {
+    for (let mut c: i64 = 0; c < 64; c += 1) { ll_kp[c] = ll_kpool(x0 + (c >> 3) * 2, z0 + (c & 7) * 2) ? 1 : 0; }
+    for (let mut i: i64 = 0; i < 256; i += 1) {
+        let v: i64 = ll_g[i];
+        if ((v & 0x100f00) == (LL_KETTLE << 8) && ll_kp[(i >> 5) * 8 + ((i & 15) >> 1)] != 0 && (v & 255) % 3 == 0 && (v & 255) > LL_SEA + 1) { ll_pool_col(x0, z0, i, v & 255); }
+    }
+}
+// round what was cut into the land: water in the box becomes the land's stone, so it has a wall again (cut to the piece)
+fn ll_dry(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {
+    let x0: i64 = max(ax, ll_px0); let x1: i64 = min(bx, ll_px0 + 15); let z0: i64 = max(az, ll_pz0); let z1: i64 = min(bz, ll_pz0 + 15);
+    if (x0 <= x1 && z0 <= z1) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, B_WATER); }
+}

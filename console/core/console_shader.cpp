@@ -1156,7 +1156,7 @@ void n_shade(int64_t rect, int64_t idx) {
         };
         // the calls that still show once this one is drawn are the pictures the chip works out (the others are dropped at the end of the tick)
         std::vector<char> live(g_calls.size() + 1, 0);
-        {
+        if (!g_calls.empty()) {   // (the first call of a picture has none before it to look for)
             std::vector<uint8_t> tmp(d.fb, d.fb + kFbBytes);
             for (int y = c.y0; y < c.y1; ++y) std::memset(tmp.data() + y * kScreenW + c.x0, uint8_t(kHoleBase + int(g_calls.size())), size_t(c.x1 - c.x0));
             scan::mark_live(tmp.data(), g_calls.size(), live.data());
@@ -1558,9 +1558,14 @@ EC_API int ec_shader_see_info(int k) {
 EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
 EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
-EC_API const char* ec_see_glsl_boxes(int kind) { static const std::string t = see_boxes_glsl(); return kind == 0 ? t.c_str() : ""; }
+EC_API const char* ec_see_glsl_boxes(int kind) {
+    static const std::string t[3] = {see_boxes_glsl(), see_boxes_glsl_endless(false), see_boxes_glsl_endless(true)};
+    return kind < 0 || kind > 2 ? "" : t[kind].c_str();
+}
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
+EC_API const char* ec_aim_glsl(int kind) { static const std::string t[3] = {aim_glsl(0), aim_glsl(1), aim_glsl(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
+EC_API const char* ec_see_glsl_aimed(int kind) { static const std::string t[3] = {see_glsl_aimed(0), see_glsl_aimed(1), see_glsl_aimed(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";

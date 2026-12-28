@@ -77,6 +77,14 @@ enum : GLenum {
   SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
   ALREADY_SIGNALED = 0x911A,
   CONDITION_SATISFIED = 0x911C,
+  SYNC_FLUSH_COMMANDS_BIT = 0x00000001,
+  COMPUTE_SHADER = 0x91B9,
+  SHADER_STORAGE_BUFFER = 0x90D2,
+  DYNAMIC_COPY = 0x88EA,
+  TEXTURE_FETCH_BARRIER_BIT = 0x00000008,
+  WRITE_ONLY = 0x88B9,
+  RGBA8 = 0x8058,
+  MAX_COMPUTE_WORK_GROUP_INVOCATIONS = 0x90EB,
 };
 
 // Every entry point is listed once, here: the struct members, load() and Gles2::complete() are all generated from this list.
@@ -140,10 +148,19 @@ enum : GLenum {
   X(DeleteSync, void, (GLsync))                                                                                                 \
   X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                       \
   X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
-  X(Uniform1iv, void, (GLint, GLsizei, const GLint*))
+  X(Uniform1iv, void, (GLint, GLsizei, const GLint*))                                                                          \
+  X(Uniform4iv, void, (GLint, GLsizei, const GLint*))
+
+// The compute entry points of ES 3.1 (the halo in one dispatch, display_gl.cpp). Optional as well; the C names stand apart because one of the short names is a macro on Windows.
+#define EMBER_GLES31_FUNCS(X)                                                                                                   \
+  X(Dispatch, "glDispatchCompute", void, (GLuint, GLuint, GLuint))                                                              \
+  X(MemBarrier, "glMemoryBarrier", void, (GLbitfield))                                                                          \
+  X(BindImage, "glBindImageTexture", void, (GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum))                           \
+  X(TexStorage, "glTexStorage2D", void, (GLenum, GLsizei, GLenum, GLsizei, GLsizei))                                            \
+  X(BindBase, "glBindBufferBase", void, (GLenum, GLuint, GLuint))
 
 // What a picture costs, counted at the four calls that decide it (a plain struct of integers: reading it costs nothing in a release run).
-// draws: glDrawArrays; switches: glBindFramebuffer to a target other than the one bound; uploads, bytes: pixels sent with glTexImage2D / glTexSubImage2D.
+// draws: glDrawArrays and the compute dispatches; switches: glBindFramebuffer to a target other than the one bound; uploads, bytes: pixels sent with glTexImage2D / glTexSubImage2D.
 struct GlCounts {
   long long draws = 0, switches = 0, uploads = 0, bytes = 0;
 };
@@ -159,6 +176,9 @@ struct Gles2 {
 #define EMBER_GLES2_OPT_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_MEMBER)
 #undef EMBER_GLES2_OPT_MEMBER
+#define EMBER_GLES31_MEMBER(name, cname, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
+  EMBER_GLES31_FUNCS(EMBER_GLES31_MEMBER)
+#undef EMBER_GLES31_MEMBER
   // the counted twins of the four calls (the code under display/ uses these)
   void draw(GLenum mode, GLint first, GLsizei n) const { ++g_counts.draws; DrawArrays(mode, first, n); }
   void bind_fbo(GLenum target, GLuint fbo) const { if (fbo != g_bound_fbo) { ++g_counts.switches; g_bound_fbo = fbo; } BindFramebuffer(target, fbo); }
@@ -175,6 +195,8 @@ struct Gles2 {
     if (d) { ++g_counts.uploads; g_counts.bytes += (long long)w * h * pixel_bytes(fmt, type); }
     TexImage2D(t, lv, ifmt, w, h, b, fmt, type, d);
   }
+  void dispatch(GLuint x, GLuint y, GLuint z) const { ++g_counts.draws; Dispatch(x, y, z); }
+  bool can_compute() const { return Dispatch && MemBarrier && BindImage && TexStorage && BindBase; }   // (the entry points; whether the context has compute shaders its version says)
   bool can_clear_uint() const { return ClearBufferuiv != nullptr; }
   bool can_fence() const { return FenceSync && ClientWaitSync && DeleteSync; }
   bool can_save_programs() const { return GetProgramBinary && ProgramBinary && ProgramParameteri; }
@@ -195,6 +217,9 @@ struct Gles2 {
 #define EMBER_GLES2_OPT_LOAD(name, ret, args) name = reinterpret_cast<ret(EMBER_GLAPI*) args>(get("gl" #name, user));
     EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_LOAD)
 #undef EMBER_GLES2_OPT_LOAD
+#define EMBER_GLES31_LOAD(name, cname, ret, args) name = reinterpret_cast<ret(EMBER_GLAPI*) args>(get(cname, user));
+    EMBER_GLES31_FUNCS(EMBER_GLES31_LOAD)
+#undef EMBER_GLES31_LOAD
     return missing.empty();
   }
 

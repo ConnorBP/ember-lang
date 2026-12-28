@@ -93,7 +93,8 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
   }
   // water: the eye under the sea
   {
-    const a = await open(1, { x: 245.5, y: 11.2, z: 128.5, yaw: 270, pitch: 30 });
+    // (x 236.5: a crest of the swell is overhead there at this frame, see cairnlight_wet_view_test.cjs; between the crests the ceiling is the water's blue, the sky's own colour number)
+    const a = await open(1, { x: 236.5, y: 11.2, z: 128.5, yaw: 270, pitch: 30 });
     settle(a.s, 40);
     const f = fb(a.M);
     const px = (x, y) => f[y * 160 + x];
@@ -103,7 +104,7 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     check(px(6, 104) !== C_TIDE && px(6, 104) === C_NIGHT, 'water: the inside of the first ring is the dark backing, not the same blue (index ' + px(6, 104) + ')');
     let tide = 0; for (let x = 0; x < 160; x++) for (let y = 0; y < 60; y++) if (px(x, y) === C_TIDE) tide++;
     // the view under water is the water's blue (TIDE, in places) and is not the open sky's picture: the same look from just above the sea differs in a sixth or more of the pixels of the top rows
-    const above = await open(1, { x: 245.5, y: 14.6, z: 128.5, yaw: 270, pitch: 30 });
+    const above = await open(1, { x: 236.5, y: 14.6, z: 128.5, yaw: 270, pitch: 30 });
     settle(above.s, 40);
     const fa = fb(above.M);
     let differ = 0; for (let x = 0; x < 160; x++) for (let y = 12; y < 60; y++) if (px(x, y) !== fa[y * 160 + x]) differ++;

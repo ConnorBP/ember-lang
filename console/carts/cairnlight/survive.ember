@@ -46,7 +46,7 @@ fn warmth_rate() -> i64 {
     if (g_wet == 2) { g_where = 3; return night ? 0 - 8 : 0 - 4; }
     let mut r: i64 = 0;
     g_where = 0;
-    let near_fire: bool = hearth_near(x, y, z, 4) || cairn_warm_near(x, z);
+    let near_fire: bool = hearth_near(x, y, z, 4) || cairn_warm_near(x, z) || (g_world == 3 && ll_fire_dist(x, z) <= 8);      // (a watch fire warms whoever sits at its tower)
     let roof: bool = roof_over(x, y + 1, z);
     let lamp: i64 = vox_light(x, y + 1, z);
     if (near_fire) { g_where = 4; r = 12; }
@@ -55,6 +55,7 @@ fn warmth_rate() -> i64 {
         if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
         else { g_where = roof ? 1 : 0; r = 0 - 2; }
     }
+    if (g_world == 3 && r < 0 && night) { r = ll_fire_dist(x, z) <= 160 ? r / 2 : (r * 3) / 2; }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside
     if (g_time < g_wet_until && g_wet == 0) { r -= 1; }
     return r;
 }
@@ -177,7 +178,7 @@ fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; l
 fn bundle_drop_all() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     if (inv_total() == 0) { return; }
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     // an existing bundle within three blocks takes more; else a new one
     let mut b: i64 = 0 - 1;
     for (let mut k: i64 = 0; k < NBD; k += 1) {
@@ -202,7 +203,7 @@ fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
         // never buried: a block or water that comes over it lifts it to the nearest free cell
         if ((g_time & 31) == 0) {
             let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
-            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = c & 255; g_bd_y[b] = (c >> 8) & 255; g_bd_z[b] = (c >> 16) & 255; }
+            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); }
         }
         let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
         let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
@@ -258,11 +259,14 @@ fn respawn() {
     g_breath = 600;
     g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_sprint = 0;
-    if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
+    if (g_world == 3) { ll_wake_stand(); }      // before the last tower that was lit, or by the hearth when that is newer (long_first.ember)
+    else if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
     else { g_px = SPAWN_X * 256 + 128; g_py = GROUND * 256; g_pz = SPAWN_Z * 256 + 128; }
     // the nearest free standing place at that spot
-    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    g_px = (c & 255) * 256 + 128; g_py = ((c >> 8) & 255) * 256; g_pz = ((c >> 16) & 255) * 256 + 128;
+    if (g_world != 3) {
+        let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+        g_px = px_of(c) * 256 + 128; g_py = (py_of(c)) * 256; g_pz = (pz_of(c)) * 256 + 128;
+    }
     player_place();
     g_lag = 0;
     g_mode = M_PLAY;
@@ -284,7 +288,7 @@ fn try_sleep(x: i64, y: i64, z: i64) {
     g_mode = M_SLEEP;
     g_mt = 0;
     g_slept = 1;
-    g_home = 1; g_home_x = hearth_x_near(x, y, z); g_home_y = y; g_home_z = hearth_z_near(x, y, z);
+    g_home = 1; g_home_x = hearth_x_near(x, y, z); g_home_y = y; g_home_z = hearth_z_near(x, y, z); fi_hw = 1;
     sfx_tick();
 }
 fn hearth_x_near(x: i64, y: i64, z: i64) -> i64 {

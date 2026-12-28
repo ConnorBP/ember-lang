@@ -46,7 +46,7 @@
         if (rc < 0 && M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()).indexOf("'vox_light'") >= 0) { say('INFO ' + name + ': this tree\'s Cairnlight still calls the old vox_light (the game part\'s cart is not merged yet): skipped'); return null; }
         if (rc < 0) { say('FAIL load ' + name + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())); return null; }
         const st = host ? EPS.newState() : null;
-        for (let t = 0; t < 900; t++) {
+        for (let t = 0; t < 1500; t++) {                    // (the game shows the Long Land first and lays the island after it: the walk begins near tick 750 and takes 300, the host's run a little later)
           M._ec_tick(0);
           if (host) {                                       // the cart sees gpu() == 2 until the world is on the GPU: the host must keep sending it, as a page does
             const calls = EPS.frame(M, pipe, st), fp = M._ec_framebuffer();

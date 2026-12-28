@@ -274,7 +274,14 @@ static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t 
     x1 = std::min<int64_t>(x1, kScreenW);
     y1 = std::min<int64_t>(y1, kScreenH);
     if (x1 <= x0 || y1 <= y0) return;
-    if (g_dev.away_used) {
+    if (g_dev.away_used && g_dev.away < 0 && !g_dev.zm) {   // something was drawn with a distance this tick, this rectangle lies over everything: whole rows, and nothing waits there on a shader any more
+        for (int64_t y = y0; y < y1; ++y) {
+            const size_t at = size_t(y * kScreenW + x0), n = size_t(x1 - x0);
+            std::memset(g_dev.fb + at, v, n);
+            std::memset(g_dev.hu + at, 0, n);
+            if (g_dev.disp[2]) std::memset(g_dev.lp + at, g_dev.dl, n);
+        }
+    } else if (g_dev.away_used) {
         const bool lit = g_dev.disp[2] != 0;
         for (int y = int(y0); y < int(y1); ++y)
             for (int x = int(x0); x < int(x1); ++x)
@@ -362,7 +369,8 @@ namespace {
 // ---- drawing ----
 void n_cls(int64_t c) {
     Work w;
-    if (g_dev.away_used) {
+    if (g_dev.away_used && g_dev.away < 0) std::memset(g_dev.hu, 0, sizeof g_dev.hu);   // over everything: the plain way below
+    else if (g_dev.away_used) {
         for (int i = 0; i < kFbBytes; ++i) {
             if (away_skip(i, g_dev.fb[i])) continue;
             g_dev.fb[i] = g_dev.palmap[c & 15];
@@ -610,11 +618,14 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
     const int j_hi = int(std::min<int64_t>(s.h, floor_div(kScreenH - dy + k - 1, k)));
     const int i_lo = int(std::max<int64_t>(0, floor_div(-k - dx, k) + 1));
     const int i_hi = int(std::min<int64_t>(s.w, floor_div(kScreenW - dx + k - 1, k)));
-    if (!zmp && !g_dev.zm && !g_dev.away_used) {
+    if (!zmp && !g_dev.zm && (!g_dev.away_used || g_dev.away < 0)) {
         // Plain drawing, no depth and no pixel that waits on a shader: whole rows at a time (console/kern/kern.hpp, plan_ARM_SPEED.md P2). The result is the
         // one the pixel loop below gives, and so is the charge: each pixel that is not clear and lands on the screen counts one, the rows return that number.
         const bool rev = (flags & 1) != 0;
         uint8_t* const lpb = g_dev.disp[2] ? g_dev.lp : nullptr;
+        // (after a draw with a distance: the pixels of this sprite, which has none, wait on no shader any more: the same rows once more over that plane, every colour 0)
+        static const uint8_t kNothing[16] = {};
+        uint8_t* const hub = g_dev.away_used ? g_dev.hu : nullptr;
         for (int j = j_lo; j < j_hi; ++j) {
             const uint8_t* const row = s.px + ((flags & 2) ? s.h - 1 - j : j) * kMaxSpriteDim;
             if (!dbl) {
@@ -622,6 +633,7 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
                 if (n <= 0) continue;
                 const size_t at = size_t((dy + j) * kScreenW + dx + i_lo);   // in range: the loops' bounds keep every pixel on the screen
                 g_px += kern::spr_row(g_dev.fb + at, lpb ? lpb + at : nullptr, row + (rev ? s.w - 1 - i_lo : i_lo), n, rev, g_dev.palmap, g_dev.dl);
+                if (hub) kern::spr_row(hub + at, nullptr, row + (rev ? s.w - 1 - i_lo : i_lo), n, rev, kNothing, 0);
                 continue;
             }
             // doubled: the cells that lie whole on the screen, a..b-1, go by rows; a cell cut by an edge of the screen takes the pixel way, which clips and charges it
@@ -638,6 +650,7 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
                     const uint8_t* const src = row + (rev ? s.w - 1 - a : a);
                     const int cells = kern::spr_row2(g_dev.fb + at, lpb ? lpb + at : nullptr, src, b - a, rev, g_dev.palmap, g_dev.dl);
                     kern::spr_row2(g_dev.fb + at + kScreenW, lpb ? lpb + at + kScreenW : nullptr, src, b - a, rev, g_dev.palmap, g_dev.dl);
+                    if (hub) { kern::spr_row2(hub + at, nullptr, src, b - a, rev, kNothing, 0); kern::spr_row2(hub + at + kScreenW, nullptr, src, b - a, rev, kNothing, 0); }
                     g_px += 4 * int64_t(cells);
                     i = b - 1;
                     continue;

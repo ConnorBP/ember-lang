@@ -1598,6 +1598,65 @@ int main(int argc, char** argv) {
     std::printf("grids hostile block: %d ms\n", int(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count()));
   }
 
+  // ---- away(): what is drawn over everything (a HUD's rectangles, sprites, a cls) after a draw with a distance goes by whole rows. The three planes (colours, what waits on a
+  //      shader, light) must be the ones the pixel way gives: the same draws made with pset, which takes the pixel way ----
+  {
+    std::string art;
+    for (int j = 0; j < 6; ++j) { for (int i = 0; i < 9; ++i) art += (i + j) % 3 == 0 ? '.' : "0123456789abcdef"[7 + (i * 2 + j) % 5]; if (j < 5) art += "\\n"; }
+    const std::string head =
+        "global made: i64 = 0;\n"
+        "@shader fn land(x: f32, y: f32) -> i64 { return 3 + (((x * 0.125) as i64 + (y * 0.125) as i64) & 3); }\n"
+        "fn art(i: i64, j: i64) -> i64 { if ((i + j) % 3 == 0) { return 0 - 1; } return 7 + (i * 2 + j) % 5; }\n"
+        "fn prect(x: i64, y: i64, w: i64, h: i64, c: i64) { for (let mut j: i64 = 0; j < h; j += 1) { for (let mut i: i64 = 0; i < w; i += 1) { pset(x + i, y + j, c); } } }\n"
+        "fn pspr(x: i64, y: i64, f: i64) {\n"
+        "    let k: i64 = (f & 4) != 0 ? 2 : 1;\n"
+        "    for (let mut j: i64 = 0; j < 6; j += 1) { for (let mut i: i64 = 0; i < 9; i += 1) {\n"
+        "        let c: i64 = art((f & 1) != 0 ? 8 - i : i, (f & 2) != 0 ? 5 - j : j);\n"
+        "        if (c >= 0) { for (let mut a: i64 = 0; a < k; a += 1) { for (let mut b: i64 = 0; b < k; b += 1) { pset(x + i * k + a, y + j * k + b, c); } } }\n"
+        "    } }\n"
+        "}\n"
+        "fn first() {\n"
+        "    if (made == 0) { made = 1; sprite(\"" + art + "\", 3); }\n"
+        "    cls(1); shade(land);\n"
+        "    away(60); color(12); rect(10, 10, 50, 30);\n"
+        "    away(20); spr(3, 30, 20, 0); spr(3, 90, 110, 4);\n"
+        "    away(0 - 1);\n"
+        "}\n"
+        "fn last() { away(35); color(13); rect(30, 100, 80, 30); away(0 - 1); }\n";
+    const char* draws[4] = {
+        // whole rows
+        "light(40); color(5); rect(0, 120, 160, 24); color(9); rect(40, 5, 30, 60); rect(0 - 5, 0 - 5, 20, 20); rect(150, 130, 40, 40);\n"
+        "    light(70); spr(3, 44, 12, 0); spr(3, 100, 100, 1); spr(3, 0 - 3, 140, 2); spr(3, 156, 0 - 2, 3); spr(3, 70, 70, 4); spr(3, 0 - 5, 60, 5); spr(3, 150, 139, 6);",
+        // the same, pixel by pixel
+        "light(40); prect(0, 120, 160, 24, 5); prect(40, 5, 30, 60, 9); prect(0 - 5, 0 - 5, 20, 20, 9); prect(150, 130, 40, 40, 9);\n"
+        "    light(70); pspr(44, 12, 0); pspr(100, 100, 1); pspr(0 - 3, 140, 2); pspr(156, 0 - 2, 3); pspr(70, 70, 4); pspr(0 - 5, 60, 5); pspr(150, 139, 6);",
+        "light(30); cls(2); color(7); rect(3, 3, 5, 5);",
+        "light(30); prect(0, 0, 160, 144, 2); prect(3, 3, 5, 5, 7);",
+    };
+    std::vector<uint8_t> planes[4];
+    bool loaded = true;
+    for (int v = 0; v < 4; ++v) {
+      const std::string src = head + "@on_tick fn tick() {\n    first();\n    " + draws[v] + "\n    last();\n}\n";
+      if (load(src) < 0) { loaded = false; std::fprintf(stderr, "away rows: load failed: %s\n", diag().c_str()); break; }
+      ec_shade_host(1);        // the host draws the shader: the planes are read as the game left them
+      ec_tick(0); ec_tick(0);
+      planes[v].assign(ec_framebuffer(), ec_framebuffer() + 23040);
+      planes[v].insert(planes[v].end(), ec_away_hu(), ec_away_hu() + 23040);
+      planes[v].insert(planes[v].end(), ec_light_plane(), ec_light_plane() + 23040);
+      ec_shade_host(0);
+    }
+    ok(loaded, "away rows: the four carts load");
+    if (loaded) {
+      auto differ = [&](int a, int b) { int n = 0; for (size_t i = 0; i < planes[a].size(); ++i) n += planes[a][i] != planes[b][i]; return n; };
+      int waits = 0, over = 0;
+      for (int i = 0; i < 23040; ++i) { waits += planes[0][23040 + i] >= 16; over += planes[0][i] == 5 || planes[0][i] == 9; }
+      ok(waits > 300 && over > 3000, "away rows: the picture holds draws with a distance that wait on the shader and a HUD over them (" + std::to_string(waits) + ", " + std::to_string(over) + " pixels)");
+      ok(differ(0, 1) == 0, "away rows: rectangles and sprites over everything leave the three planes as the pixel way does (" + std::to_string(differ(0, 1)) + " bytes differ)");
+      ok(differ(2, 3) == 0, "away rows: a cls after a draw with a distance leaves the three planes as the pixel way does (" + std::to_string(differ(2, 3)) + " bytes differ)");
+      ok(differ(0, 2) > 1000, "away rows: (the two pictures are not the same one)");
+    }
+  }
+
   {   // J6, last in the file (a stopped game makes the loads after it slow)
     // a helper that the game calls as well: in a pixel a read outside the array is 0, in the game it stops the game as in a cart without a shader
     const std::string helper = "global cells: u8[16];\nglobal far: i64 = 3;\nfn look(i: i64) -> i64 { return cells[i] as i64; }\n"

@@ -72,6 +72,43 @@ inline bool in_field(int64_t x, int y, int64_t z) {
 }
 const int kDx[4] = {1, -1, 0, 0}, kDz[4] = {0, 0, 1, -1};
 
+// The columns of the field as bits, worked out when the search first comes to one: bit i is the cell y = ybase - 1 + i. The search asks about a place some forty times (the four ways to it, five
+// heights each, up to five cells a height), so a question has to be a bit of a word and not a look into the window. free_cell() and standable() above are what the bits say.
+struct Col { uint64_t fr, st; };
+std::vector<Col> g_cols;
+std::vector<uint8_t> g_col_on;
+uint8_t g_kind[128];       // of a block: 1 one can be in its cell (a leaf), 2 it holds up a body on top, 4 it holds up a body inside its own cell
+const Col& column_bits(int64_t x, int64_t z) {
+    const size_t i = size_t((x - F.x0) * F.w + (z - F.z0));
+    Col& C = g_cols[i];
+    if (g_col_on[i]) return C;
+    g_col_on[i] = 1;
+    C = {0, 0};
+    const State& S = mut();
+    int64_t px = x, pz = z;
+    if (S.endless) { int a, b; if (!win_locate(x, z, &a, &b)) return C; px = a; pz = b; }
+    else if (x < 0 || x >= S.sx || z < 0 || z >= S.sz) return C;
+    const uint8_t* c = S.cells + (px * S.sz + pz) * S.sy;
+    const int lo = F.ybase - 1;
+    uint64_t fr = 0, fl = 0, hf = 0, lt = 0;
+    for (int k = 0; k < 64; ++k) {
+        const int y = lo + k;
+        if (y < 0) continue;
+        const uint64_t bit = uint64_t(1) << k;
+        if (y >= S.sy) { fr |= bit; continue; }          // over the world: air
+        const int v = c[y];
+        if (v & 0x80) { fr |= bit; if (F.wall && ((v >> 3) & 15) >= F.wall) lt |= bit; continue; }
+        const int q = g_kind[v];
+        if (q & 1) fr |= bit;
+        if (q & 2) fl |= bit;
+        if (q & 4) hf |= bit;
+    }
+    C.fr = fr;
+    C.st = ((fr & (fl << 1)) | (hf & (fr >> 2))) & (fr >> 1) & ~lt & ~(lt >> 1);
+    if (lo < 1) C.st &= ~uint64_t(0) << (1 - lo);         // a body stands at y 1 or higher
+    return C;
+}
+
 }  // namespace
 
 void path_reset() {
@@ -114,6 +151,13 @@ int64_t path(int64_t cell, int64_t r, int64_t* units) {
     q.reserve(4096);
     F.dist[size_t(node(tx, sy0, tz))] = 0;
     q.push_back(uint32_t(tx - F.x0) | uint32_t(sy0 - F.ybase) << 8 | uint32_t(tz - F.z0) << 16);
+    g_cols.resize(size_t(F.w) * size_t(F.w));
+    g_col_on.assign(size_t(F.w) * size_t(F.w), 0);
+    for (int v = 0; v < 128; ++v) {
+        const int s = shape_no(v);
+        g_kind[v] = uint8_t((leaf(v) ? 1 : 0) | (!liquid_id(v) && !leaf(v) && s != kShapeSlabLow ? 2 : 0) | (s == kShapeSlabLow || (s >= kShapeStairs && s < kShapeStairs + 4) ? 4 : 0));
+    }
+    const int lo = F.ybase - 1;
     int64_t probes = 0;
     for (size_t h = 0; h < q.size(); ++h) {
         const int64_t ux = F.x0 + int64_t(q[h] & 255), uz = F.z0 + int64_t((q[h] >> 16) & 255);
@@ -123,12 +167,19 @@ int64_t path(int64_t cell, int64_t r, int64_t* units) {
         for (int k = 0; k < 4; ++k) {
             const int64_t vx = ux + kDx[k], vz = uz + kDz[k];
             if (vx < F.x0 || vx >= F.x0 + F.w || vz < F.z0 || vz >= F.z0 + F.w) continue;
+            const Col& Cv = column_bits(vx, vz);
+            const uint64_t ufree = column_bits(ux, uz).fr;
             for (int vy = uy - 1; vy <= uy + 3; ++vy) {
                 if (vy < F.ybase || vy >= F.ybase + kYSpan) continue;
                 ++probes;
                 uint8_t& dv = F.dist[size_t(node(vx, vy, vz))];
                 if (dv != 255) continue;
-                if (!standable(vx, vy, vz, wall) || !can_walk(vx, vy, vz, ux, uy, uz)) continue;
+                if (((Cv.st >> (vy - lo)) & 1) == 0) continue;                                       // standable(vx, vy, vz, wall)
+                if (vy == uy - 1) { if (((Cv.fr >> (vy + 2 - lo)) & 1) == 0) continue; }             // can_walk(v to u): one up needs the cell over the head
+                else if (vy > uy) {                                                                  // one to three down: the way down is free
+                    const uint64_t need = ((uint64_t(1) << (vy - uy)) - 1) << (uy + 2 - lo);
+                    if ((ufree & need) != need) continue;
+                }
                 dv = uint8_t(d + 1);
                 q.push_back(uint32_t(vx - F.x0) | uint32_t(vy - F.ybase) << 8 | uint32_t(vz - F.z0) << 16);
             }

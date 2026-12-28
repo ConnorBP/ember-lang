@@ -30,9 +30,17 @@
 namespace ember::display {
 
 // The halo on the processor is opt-in (EMBER_HALO=cpu) until the look gate of plan_ARM_SPEED.md step 2 has the user's yes on the picture pairs;
-// anything else (unset, "gpu", any other word) keeps the GPU passes.
+// anything else (unset, "gpu", "compute", any other word) keeps it on the GPU: in passes, or in one dispatch where the host asks for that (set_halo_compute).
 inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
 inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
+// Where a host takes the halo in one compute dispatch (set_halo_compute) without being asked: only on the chip and driver it was measured and looked at on, a
+// Mali-G31 with the r13p0 driver. Another Mali (an older or newer driver, another core, the free driver that also names the chip) keeps the passes until its pictures
+// and its start were tried there: the comparison at the start sees a wrong halo for one picture, not a driver that stops in the compiler or is slower this way.
+// EMBER_HALO=compute asks for it on any chip, any other word (gpu, cpu) for none.
+inline bool halo_compute_wanted(const char* env, const std::string& renderer, const std::string& version) {
+  if (env && *env) return std::strcmp(env, "compute") == 0;
+  return renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos;
+}
 
 class DisplayGl : public Sink {
  public:
@@ -96,6 +104,18 @@ class DisplayGl : public Sink {
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
   bool halo_cpu() const { return halo_cpu_; }
+  // The halo (P1..P6, and P0 when nobody else made the cells) in one compute dispatch instead of up to seven small passes: the same picture (on the handheld up to 1.8 percent
+  // of the window's bytes differ, by 1, a few by 2 or 3 of 255; it is nearer to the reference than the passes, which take LINEAR's rounding).
+  // Off unless a host turns it on (with the context current, before or after init): every small pass costs the Mali's driver half a millisecond of the processor, elsewhere passes are
+  // cheap. A context without compute shaders (under ES 3.1), one that will not build the program, or one whose dispatch does not draw what its passes draw (compared
+  // once, on a made-up picture) keeps the passes: halo_compute_on() says which way it went.
+  void set_halo_compute(bool on);
+  bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
+  // The context has compute shaders, and the dispatch still is not used: its program was not built, a GL error, or the comparison at the start found it apart from
+  // the passes (halo_compute_apart(): by how much of 255; -1 before any comparison). A test must not take that for a context without compute shaders.
+  bool halo_compute_refused() const { return cs_state_ == -2; }
+  int halo_compute_apart() const { return cs_apart_; }
+  void test_halo_fault(bool on) { cs_fault_ = on; }   // tests only, before set_halo_compute: a wrong weight in the dispatch, which the comparison must see
   // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
   // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
   // the palette of this frame are in; it returns the texture it drew the cells into (what P0 writes: the shown colour in RGB, the glow in A), or 0 when it
@@ -124,6 +144,14 @@ class DisplayGl : public Sink {
   // sampled NEAREST or LINEAR.
   void present(unsigned target_fbo, int W, int H, int x, int y, int w, int h, bool nearest);
 
+  // Make the chip begin with everything drawn so far, the window's picture too, and return at once: called when the program has something else to do (the next tick)
+  // before it swaps. glFlush does not do that on the Mali's driver: the passes into textures begin, the window's own pass waits for the swap (measured on the
+  // handheld: 6 ms after a flush the swap still took 2.4 ms, after this 0.4). A sync object that is asked with the flush bit does. False without sync objects (ES 2.0).
+  bool begin_now();
+  // Is the chip through with what begin_now() started? Waits for it at most wait_s seconds (0: asks once and does not wait); true when it is, or when nothing
+  // was started. The caller swaps next, which waits for the chip anyway: the wait here only tells how long the chip's rest was.
+  bool begun_done(double wait_s = 0.0);
+
   // Read a rect back from fbo. x, y are GL coordinates (origin bottom-left); rgba receives w*h*4 bytes, rows flipped to
   // top-down. False on a bad size or a GL error.
   bool read_pixels(unsigned fbo, int x, int y, int w, int h, std::vector<uint8_t>& rgba);
@@ -151,6 +179,11 @@ class DisplayGl : public Sink {
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
+  bool make_halo_compute();
+  int halo_compute_off();
+  void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
+  void cells_pass(const PassPlan& pl);
+  void halo_passes(const PassPlan& pl);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -175,12 +208,22 @@ class DisplayGl : public Sink {
   std::unique_ptr<HaloCpu> hc_;   // made at the first picture of the processor's halo (about 200 KB)
   unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
   int cpu_at_ = 0;
+  bool halo_cs_ = false;     // the halo in one dispatch is wanted
+  int cs_state_ = 0;         // 0 not tried yet, 1 ready, -1 this context has no compute shaders, -2 it has, and the dispatch was refused
+  int cs_apart_ = -1;        // what the comparison at the start found
+  bool cs_fault_ = false;
+  Prog cs_p_;
+  int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
+  unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
+  int cs_at_ = 0;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
+  int glow_mask_ = 0;        // which colours have one, a bit each
   int comp_s_ = 0;
   bool comp_ok_ = false;
   PassPlan last_;            // what the last draw() drew, for present()
   bool drawn_ = false;
+  gl::GLsync begun_ = nullptr;   // begin_now's, until begun_done asks
   unsigned border_tex_ = 0;
   int border_w_ = 0, border_h_ = 0;
   bool has_border_ = false;

@@ -36,7 +36,9 @@ function stats(f) {
   return { n, light: light / cnt, colours: Object.keys(n).length };
 }
 (async () => {
-  const base = { x: 245.5, y: 11.2, z: 128.5, yaw: 270, time: 9000 };
+  // (a place where a crest of the swell is overhead at these frames: the lighter patches of the ceiling are the crests, and between them it is the water's blue and still. The place
+  // moved from x 245.5 when the waves got frequencies of whole turns in 256 blocks: under 1% in frequency, another phase at every place)
+  const base = { x: 236.5, y: 11.2, z: 128.5, yaw: 270, time: 9000 };
   const up = stats(await shot(Object.assign({}, base, { pitch: 60 })));
   const flat = stats(await shot(Object.assign({}, base, { pitch: 8 })));
   const lightPx = (up.n[C_FOG] || 0) + (up.n[C_MIST] || 0) + (up.n[C_FROST] || 0);

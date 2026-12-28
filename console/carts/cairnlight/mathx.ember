@@ -3,7 +3,18 @@
 
 const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423, 8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384];
 
-fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+// A place. Three kinds: a cell of a bounded world (x | y << 8 | z << 16, never negative; a pick adds its face in bits 24 and up), a wide place of the Long Land (always negative: x and z
+// 28 bits each, y 7 bits, see at()), and NONE. A test "c < 0" or "c >= 0" is wrong in the Long Land, where every place is below zero: use is_none().
+const NONE: i64 = 1 << 40;
+fn is_none(c: i64) -> bool { return c == NONE || c == 0 - 1; }       // (-1 is no place in any world; the console's own answer for "nothing" is turned into NONE where it is read)
+fn px_of(c: i64) -> i64 { if (c < 0) { return (c << 36) >> 36; } return c & 255; }
+fn py_of(c: i64) -> i64 { if (c < 0) { return (c >> 28) & 127; } return (c >> 8) & 255; }
+fn pz_of(c: i64) -> i64 { if (c < 0) { return (c << 1) >> 36; } return (c >> 16) & 255; }
+// at(x, y, z) of the console, as the packed cell in a bounded world (cheaper than a native call: the islands are laid with thousands of them)
+fn cell(x: i64, y: i64, z: i64) -> i64 { if (g_world == 3) { return at(x, y, z); } return x | (y << 8) | (z << 16); }
+// this tick's pick, in the cart's words: NONE for nothing; the face is read at once (vox_face is the face of the LAST pick)
+fn pick_at(reach: i64) -> i64 { let p: i64 = vox_pick(reach); g_face = vox_face(); return p == 0 - 1 ? NONE : p; }
+fn hit_cell() -> i64 { if (is_none(g_hit)) { return NONE; } return g_hit < 0 ? g_hit : (g_hit & 0xffffff); }
 
 // sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
 fn sin_quarter(f: i64) -> i64 {

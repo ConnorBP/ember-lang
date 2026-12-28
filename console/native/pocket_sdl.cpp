@@ -676,7 +676,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
             }
             { const char* fn = std::getenv("EMBER_FAR_NEAR"); if (fn && fn[0]) ec_far_set(0, std::atoi(fn)); }   // the near view of a world with a far map, in blocks (measuring)
-            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0); }   // the processor's aim table: off unless measured better
+            // The coarse start of vox_see's walk: by default the chip's own pass of 20 x 18 pixels (one table, never two). EMBER_VOX_AIM=0 turns it off, =1 asks for the processor's table instead
+            // (the web page's way) and leaves the chip's pass out.
+            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0);
+              if (!(aim && (aim[0] == '0' || aim[0] == '1'))) glp.sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed); else glp.sg.set_chip_aim(nullptr, nullptr); }
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
             if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
@@ -988,7 +991,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
-    // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
+    // for the GPU in the swap, one after the other. With this on, the GPU is told to begin (DisplayGl::begin_now; a plain flush leaves the window's pass for the swap), the next tick runs on this
     // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
     // showed under 98.8 percent of the panel's own rate (pocket_overlap.hpp; it goes off again after ten good seconds with room to spare, at most twice a minute). The price: the buttons are read one tick earlier relative to what the picture shows.
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
@@ -996,6 +999,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     const double pc_hz = SDL_GetPerformanceFrequency() > 0 ? double(SDL_GetPerformanceFrequency()) : 1000000.0;
     double turn_wait_s = 0.0;       // the time of this turn spent waiting (the buffer swap, the sleep for the next tick): what is left of the turn is its work
     double turn_top_s = 0.0;        // when this turn began
+    uint64_t begun_at = 0;          // when the chip was told to begin (overlap)
+    double turn_chip_s = 0.0;       // the chip's rest behind the draw calls that this turn hid beside the tick (OverlapSwitch::chip_rest_s): without the overlap the turn would be longer by it
     bool panel_logged = false;      // the panel's rate is printed once, when a quiet stretch of swaps has measured it
     { SDL_DisplayMode dm; if (win && SDL_GetWindowDisplayMode(win, &dm) == 0 && dm.refresh_rate > 0) overlap.set_named_hz(double(dm.refresh_rate)); }   // the rate the system names; the swaps measure the real one
     void (*gl_flush)() = nullptr;
@@ -1028,7 +1033,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             gl_counts_before = n;
         }
         if (swap && overlap.on()) {
-            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
+            begun_at = SDL_GetPerformanceCounter();
+            if (glp.dg.begin_now()) { overlap_pending = true; return; }
+            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));   // (a context without sync objects)
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
         if (swap) {
@@ -1116,6 +1123,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     struct DrawTrace { double tick = 0, tick_max = 0, frame_max = 0, vox_max = 0, render_max = 0; int ticks = 0; double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
     auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
     // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
+    bool vox_sent = false;   // done already for the picture that comes next (world_early)
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
         const double tv0 = draw_trace ? tnow() : 0.0;
@@ -1133,6 +1141,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
         for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }
         if (draw_trace) dtr.vox += tnow() - tv0;
+    };
+    // The same, straight after the tick, while the chip still draws the picture before (the tick beside the chip, `overlap`): the chip can only begin the next picture when the world is
+    // sent, and on the handheld the plan and the uploads are 2.5 ms of a picture that is made while walking. Only uploads into copies nothing draws from; the passes come after the swap.
+    auto world_early = [&]() {
+        if (!use_gl || gl_dead || mscreen.active() || shade_off || !shade_active || !glp.sg.ready() || ec_shade_count() <= 0) return;
+        for (int k = 0, ns = ec_shader_count(); k < ns; ++k)
+            if ((ec_shader_info(k, 1) & 16) != 0) { vox_gpu_frame(); vox_sent = true; return; }
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
@@ -1286,7 +1301,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const bool plane = d && d[2];
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
-        if (uses_vox) vox_gpu_frame();
+        if (uses_vox && !vox_sent) vox_gpu_frame();
+        vox_sent = false;
         for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].sun = ec_shade_sun(i); calls[size_t(i)].sun_buf = ec_shade_info(i, 17); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); calls[size_t(i)].see_boxes = bx ? ec_see_glsl_boxes(sk) : nullptr; calls[size_t(i)].see_alone = bx == 2; } } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
@@ -1850,7 +1866,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // The loop time the ladder sees: taken at the top of the iteration (rAF's timestamp).
         const double t_top_ms = double(SDL_GetPerformanceCounter()) * 1000.0 / freq;
         turn_top_s = t_top_ms / 1000.0;
-        turn_wait_s = 0.0;
+        turn_wait_s = turn_chip_s = 0.0;
         msink.drew = false;
         border_changed = false;
         relaid = false;
@@ -2140,9 +2156,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (borrowed) accum -= tick_sec;   // paid back below: the swap's wait (or a sleep) brings the clock level again
         double swap_ms = 0.0;
+        vox_sent = false;
+        if (overlap_pending && steps > 0) world_early();
         if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
+            // The chip's rest: waited for here (the swap would wait for it anyway), so that it is known how long it was. Asked without a wait, a light game whose tick is
+            // shorter than the chip's few milliseconds never looked as if it had room, and the overlap, once on, stayed on with its tick of input delay (measured on the handheld).
+            const bool chip_done = glp.dg.begun_done(ember::pocket::OverlapSwitch::kChipWaitSeconds);
+            turn_chip_s = ember::pocket::OverlapSwitch::chip_rest_s(chip_done, double(SDL_GetPerformanceCounter() - begun_at) / freq);
             SDL_GL_SwapWindow(win);
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
@@ -2293,7 +2315,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 std::printf("DISPLAY panel named_hz=%.1f measured_hz=%.2f\n", overlap.named_hz(), overlap.panel_hz());
                 std::fflush(stdout);
             }
-            if (overlap.turn(steps, now_s, std::max(0.0, now_s - turn_top_s - turn_wait_s)) && !opt.quiet) {
+            if (overlap.turn(steps, now_s, std::max(0.0, now_s - turn_top_s - turn_wait_s) + turn_chip_s) && !opt.quiet) {
                 std::printf("DISPLAY overlap=%s panel_hz=%.2f\n", overlap.on() ? "on" : "off", overlap.panel_hz());
                 std::fflush(stdout);
             }

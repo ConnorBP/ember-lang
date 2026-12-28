@@ -1,0 +1,164 @@
+// THE LONG LAND: the new blocks. An id that has once been saved in a region file never changes its meaning, so all of them are given out here at once (plan_LONG_LAND.md, section 4.5).
+// Each is brought into the game by the package that gives it something to do; until then its number only stays free.
+const B_RLEAF: i64 = 98;      // the Emberwood's leaves
+const B_ASH: i64 = 99;        // ground of the Cinderlands; falls like sand
+const B_CLINKER: i64 = 100;   // black rock; what slag sets into
+const B_SLAG: i64 = 101;      // glowing, burns who stands on it
+const B_CRUST: i64 = 102;     // white salt crust: the Kettles' steps, the Teeth's tips
+const B_ROAD: i64 = 103;      // trodden stone: one walks a sixth faster on it
+const B_ROOF: i64 = 104;
+const B_THATCH: i64 = 105;
+const B_PLASTER: i64 = 106;
+const B_WIN_DARK: i64 = 107;
+const B_WIN_LIT: i64 = 108;
+const B_POT: i64 = 109;       // the ember pot, set down
+const B_KEG: i64 = 110;       // wave 2
+const B_BLAZE: i64 = 111;     // burning leaves or reeds, wave 2
+const B_BOARD: i64 = 112;     // the village's orders, wave 3
+const B_BELL: i64 = 113;      // wave 2 (the village), wave 5 (pulled)
+const B_SHINE: i64 = 114;     // shine moss, wave 4
+const B_LDOOR: i64 = 115;     // the light door's stone, wave 4
+const B_TRACK: i64 = 116;     // 116 and 117 straight, 118 to 121 bends, 122 and 123 points, 124 stop: wave 4
+// 125 to 127 stay free. Wave 4 moves the things of the satchel (48 to 66) to 128 to 146; then 48 to 66 are free for wave 5:
+// 48 to 51 belt (four ways), 52 spout, 53 and 54 cord (still, pulled), 55 and 56 plate, 57 and 58 pull, 59 lift, 60 dusk eye; 61 to 66 free
+const T_LL: i64 = 122;        // the pictures of the new blocks: 122 to 159, then 69 to 92
+
+fn ll_tex(art: u8[], n: i64) { vox_tex(art, T_LL + n); }
+fn ll_load_pictures() {
+    ll_tex(r"""
+        99899988
+        98999a99
+        9999998.
+        89989999
+        9.999989
+        99a99999
+        99998999
+        8999.998
+    """, 0);
+    ll_tex(r"""
+        11111211
+        12111111
+        11118111
+        11111111
+        11211111
+        11111121
+        81111111
+        11112111
+    """, 1);
+    ll_tex(r"""
+        22212222
+        22112232
+        21112222
+        22222211
+        23222112
+        22221122
+        22212222
+        12222232
+    """, 2);
+    ll_tex(r"""
+        aaacaaaa
+        aaccaaa9
+        acca99aa
+        aaa999aa
+        9aaaaaac
+        99aaaacc
+        aaaaaaca
+        aacaa9aa
+    """, 3);
+    ll_tex(r"""
+        77777677
+        77677777
+        77777777
+        7d777777
+        77777767
+        77777777
+        77767777
+        777777d7
+    """, 4);
+    ll_tex(r"""
+        d5ddd5dd
+        5ddd5ddd
+        ddb5dddb
+        5dddd5dd
+        ddd5ddd5
+        d5ddbddd
+        ddd5dd5d
+        b5dddddd
+    """, 5);
+    ll_tex(r"""
+        99989998
+        99989998
+        88888888
+        98999899
+        98999899
+        88888888
+        99989998
+        88888888
+    """, 6);
+    ll_tex(r"""
+        ddbddbdd
+        dbddbddb
+        bddbddbd
+        ddbddbdd
+        bbbbbbbb
+        dbddbddb
+        ddbddbdd
+        bbbbbbbb
+    """, 7);
+    ll_tex(r"""
+        66666666
+        66676666
+        66666666
+        66666566
+        66666666
+        67666666
+        66666666
+        bbbbbbbb
+    """, 8);
+    ll_tex(r"""
+        bbbbbbbb
+        b11b112b
+        b12b121b
+        b11b211b
+        bbbbbbbb
+        b11b112b
+        b21b111b
+        bbbbbbbb
+    """, 9);
+    ll_tex(r"""
+        bbbbbbbb
+        bccbcccb
+        bcdbccdb
+        bccbdccb
+        bbbbbbbb
+        bccbccdb
+        bdcbcccb
+        bbbbbbbb
+    """, 10);
+    ll_tex(r"""
+        ........
+        ..acca..
+        .3cddc3.
+        .333333.
+        .325533.
+        .333333.
+        ..3333..
+        ..2222..
+    """, 11);
+}
+// the look: side and top picture, flags (4 holes, 2 glowing, 16 x n the light it gives, 256 a cross)
+fn ll_load_blocks() {
+    ll_load_pictures();
+    vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4);
+    vox_block(B_ASH, T_LL + 1, T_LL + 1, 512);
+    vox_block(B_CLINKER, T_LL + 2, T_LL + 2, 512);
+    vox_block(B_SLAG, T_LL + 3, T_LL + 3, 2 + 12 * 16);
+    vox_block(B_CRUST, T_LL + 4, T_LL + 4, 512);
+    vox_block(B_ROAD, T_LL + 5, T_LL + 5, 512);
+    vox_block(B_ROOF, T_LL + 6, T_LL + 6, 0);
+    vox_block(B_THATCH, T_LL + 7, T_LL + 7, 0);
+    vox_block(B_PLASTER, T_LL + 8, T_LL + 8, 0);
+    vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
+    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, 2 + 9 * 16);
+    vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
+}

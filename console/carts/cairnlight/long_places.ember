@@ -1,0 +1,139 @@
+// THE LONG LAND: the small places (plan_LONG_LAND.md, 4.7) and the three huts on the first ways from home. Hung in the rule by ll_places(x0, z0) at the end of ll_land.
+// A place stands in a lot of 64 x 64 blocks (a piece lies wholly in one lot), at most 10 blocks round its middle, so it never leaves its lot. Nothing here writes outside the piece: ll_b and ll_s clip.
+// The four places of rule 1: 0 a hut with a crate, 1 a ring of standing stones with a crate in its middle, 2 a star crater with sky-iron, 3 a watch post.
+// A crate that the rule sets holds nothing by itself: the game fills it when it is first opened, from a hash of its place.
+global ll_px0: i64 = 0; global ll_pz0: i64 = 0;          // the piece being made
+fn ll_b(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {       // vox_box, cut to the piece
+    let x0: i64 = max(ax, ll_px0); let x1: i64 = min(bx, ll_px0 + 15); let z0: i64 = max(az, ll_pz0); let z1: i64 = min(bz, ll_pz0 + 15);
+    if (x0 <= x1 && z0 <= z1 && ay <= by) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, -1); }
+}
+fn ll_s(x: i64, y: i64, z: i64, id: i64) { if (x >= ll_px0 && x < ll_px0 + 16 && z >= ll_pz0 && z < ll_pz0 + 16) { vox_set(x, y, z, id); } }
+
+fn ll_air(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {          // ... where nothing stands
+    let x0: i64 = max(ax, ll_px0); let x1: i64 = min(bx, ll_px0 + 15); let z0: i64 = max(az, ll_pz0); let z1: i64 = min(bz, ll_pz0 + 15);
+    if (x0 <= x1 && z0 <= z1 && ay <= by) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, 0); }
+}
+
+// a hut of 5 x 5 with its floor at hy (the first free cell over the ground at its middle), the door in its -z wall, two dark windows, a crate in the middle
+fn ll_hut(cx: i64, hy: i64, cz: i64, bd: i64) {
+    ll_b(cx - 2, hy - 4, cz - 2, cx + 2, hy - 1, cz + 2, B_LOAM);              // a foot, whatever the ground does under it
+    ll_b(cx - 2, hy, cz - 2, cx + 2, hy + 6, cz + 2, 0);                         // and room, whatever stood there
+    ll_b(cx - 2, hy, cz - 2, cx + 2, hy + 2, cz + 2, bd);
+    ll_b(cx - 1, hy, cz - 1, cx + 1, hy + 2, cz + 1, 0);
+    ll_b(cx, hy, cz - 2, cx, hy + 1, cz - 2, 0);                                 // the door
+    ll_s(cx - 2, hy + 1, cz, B_WIN_DARK); ll_s(cx + 2, hy + 1, cz, B_WIN_DARK);
+    ll_b(cx - 2, hy + 3, cz - 2, cx + 2, hy + 3, cz + 2, B_ROOF);
+    ll_s(cx, hy, cz, B_CRATE);
+    for (let mut j: i64 = 0; j < 5; j += 1) {          // the way to the door, one block up or down at a step whatever the slope is: cut into it, or heaped up
+        ll_b(cx - 1, hy + j, cz - 3 - j, cx + 1, hy + 6, cz - 3 - j, 0); ll_air(cx - 1, hy - 4, cz - 3 - j, cx + 1, hy - 1 - j, cz - 3 - j, B_LOAM);
+    }
+    ll_b(cx - 1, hy - 1, cz - 3, cx + 1, hy - 1, cz - 3, B_ROAD);
+}
+fn ll_ring(cx: i64, hy: i64, cz: i64) {       // eight standing stones round a crate, on a floor of loam
+    ll_b(cx - 4, hy - 4, cz - 4, cx + 4, hy - 1, cz + 4, B_LOAM); ll_b(cx - 4, hy, cz - 4, cx + 4, hy + 6, cz + 4, 0);
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        let sx: i64 = cx + (k == 0 || k == 1 || k == 7 ? 4 : (k == 3 || k == 4 || k == 5 ? 0 - 4 : 0));
+        let sz: i64 = cz + (k == 1 || k == 2 || k == 3 ? 4 : (k == 5 || k == 6 || k == 7 ? 0 - 4 : 0));
+        ll_b(sx, hy, sz, sx, hy + 2 + (k & 1), sz, B_SLATE);
+    }
+    ll_s(cx, hy, cz, B_CRATE);
+}
+fn ll_crater(cx: i64, hy: i64, cz: i64) {     // a bowl 7 blocks wide and 3 deep, sky-iron in its floor
+    ll_b(cx - 6, hy, cz - 6, cx + 6, hy + 6, cz + 6, 0);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 6; dz <= 6; dz += 1) {
+        let d: i64 = dx * dx + dz * dz; let dep: i64 = d <= 4 ? 3 : (d <= 16 ? 2 : (d <= 36 ? 1 : 0));
+        if (dep > 0) { ll_b(cx + dx, hy - dep, cz + dz, cx + dx, hy - 1, cz + dz, 0); }
+        else if (d <= 41) { ll_s(cx + dx, hy, cz + dz, B_SLATE); ll_air(cx + dx, hy - 4, cz + dz, cx + dx, hy - 1, cz + dz, B_SLATE); }
+    } }
+    ll_b(cx - 1, hy - 3, cz, cx, hy - 3, cz, B_SKYIRON); ll_s(cx, hy - 3, cz + 1, B_SKYIRON);
+}
+fn ll_watch(cx: i64, hy: i64, cz: i64) {      // four posts, a platform six blocks up, a stair of boards on the east side (one block a step)
+    ll_b(cx - 1, hy - 3, cz - 1, cx + 1, hy - 1, cz + 1, B_LOAM); ll_b(cx - 1, hy, cz - 1, cx + 8, hy + 12, cz + 1, 0);
+    ll_b(cx - 1, hy, cz - 1, cx - 1, hy + 5, cz - 1, B_WOOD); ll_b(cx + 1, hy, cz - 1, cx + 1, hy + 5, cz - 1, B_WOOD);
+    ll_b(cx - 1, hy, cz + 1, cx - 1, hy + 5, cz + 1, B_WOOD); ll_b(cx + 1, hy, cz + 1, cx + 1, hy + 5, cz + 1, B_WOOD);
+    ll_b(cx - 1, hy + 6, cz - 1, cx + 1, hy + 6, cz + 1, B_BOARDS);
+    ll_b(cx + 2, hy - 3, cz, cx + 7, hy - 1, cz, B_LOAM);
+    for (let mut j: i64 = 0; j < 6; j += 1) { ll_b(cx + 7 - j, hy + max(j - 1, 0), cz, cx + 7 - j, hy + j, cz, B_BOARDS); }
+    ll_s(cx, hy + 7, cz, B_RUSH);
+}
+
+// ---- the lot ----
+global ll_l_lx: i64 = 1 << 40; global ll_l_lz: i64 = 0; global ll_l_s: i64 = 0; global ll_l_k: i64 = 0 - 1; global ll_l_x: i64 = 0; global ll_l_z: i64 = 0; global ll_l_y: i64 = 0;   // the place of the lot last asked: kind (-1: none), middle
+fn ll_lot_h(lx: i64, lz: i64) -> i64 { return hash(g_ll_seed * 7919 + lx * 31 + 5, lz * 17 + 11); }
+fn ll_lot_kind(h: i64) -> i64 { return ((h >> 4) & 1) == 0 ? 0 - 1 : (h >> 5) & 3; }      // the kind a lot would hold by itself, -1: none
+fn ll_lot_beaten(lx: i64, lz: i64, h: i64, k: i64) -> bool {      // a neighbour of the same kind with a bigger number wins: never the kind of one of the eight neighbours
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let nx: i64 = lx + i % 3 - 1; let nz: i64 = lz + i / 3 - 1;
+        if (i != 4) { let nh: i64 = ll_lot_h(nx, nz); if (ll_lot_kind(nh) == k && ((nh >> 12) > (h >> 12) || ((nh >> 12) == (h >> 12) && nx * 4096 + nz > lx * 4096 + lz))) { return true; } }
+    }
+    return false;
+}
+fn ll_lot_bad_ground(cx: i64, cz: i64, k: i64) -> bool {     // wet, steep or a road, a village or a fire near the middle: no place there (this moves the piece's cache: call it after the columns)
+    let m: i64 = k == 3 ? 8 : 6;
+    let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
+    for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
+    if (lo <= LL_SEA + 2 || hi > 50 || hi - lo > 5 || ll_o_v != 0) { return true; }          // (a place stands 14 high at most: under the roof of the world)
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        if (ll_t_vy[i] != 0 && max(abs(cx - ll_t_vx[i]), abs(cz - ll_t_vz[i])) < 40) { return true; }
+        if (max(abs(cx - ll_t_x[i]), abs(cz - ll_t_z[i])) < 24) { return true; }
+    }
+    ll_edges(cx, cz, 26);
+    return ll_e_n > 0;
+}
+fn ll_plot(x0: i64, z0: i64) {      // finds the place of the lot of this piece (ll_l_k, ll_l_x, ll_l_z, ll_l_y)
+    let lx: i64 = fdiv(x0, 64); let lz: i64 = fdiv(z0, 64);
+    if (lx == ll_l_lx && lz == ll_l_lz && ll_l_s == g_ll_seed) { return; }
+    ll_l_lx = lx; ll_l_lz = lz; ll_l_s = g_ll_seed; ll_l_k = 0 - 1;
+    let h: i64 = ll_lot_h(lx, lz); let k: i64 = ll_lot_kind(h);
+    if (k < 0 || ll_lot_beaten(lx, lz, h, k)) { return; }
+    ll_l_x = lx * 64 + 24 + ((h >> 8) & 15); ll_l_z = lz * 64 + 24 + ((h >> 12) & 15);
+    if (ll_lot_bad_ground(ll_l_x, ll_l_z, k)) { return; }
+    ll_l_y = ll_ground(ll_l_x, ll_l_z); ll_l_k = k;
+}
+fn ll_place_draw(k: i64, cx: i64, hy: i64, cz: i64) {
+    if (k == 0) { ll_hut(cx, hy, cz, B_BOARDS); } else if (k == 1) { ll_ring(cx, hy, cz); } else if (k == 2) { ll_crater(cx, hy, cz); } else { ll_watch(cx, hy, cz); }
+    ll_dry(cx - 7, hy - 3, cz - 7, cx + 9, hy + 12, cz + 7, B_CRUST);
+}
+// the huts of home: the first one on the way west (i 0), north (1) and south (2): some 110 blocks from home's fire along the straight line to the next fire, 22 blocks beside it (the road wanders at most 14 and is 3 wide).
+// A hut stands dry, on home's own land (before the river of its way) and off the village's flat: the first of eight places that is (110, 96, 82 and 68 blocks along, right of the way and left of it).
+global ll_hh_s: i64 = 1 << 40; global ll_hh_x: i64[3]; global ll_hh_z: i64[3]; global ll_hh_y: i64[3];
+fn ll_hh_ok(x: i64, z: i64) -> bool {      // the middle and the four corners of the hut: home's land, not the flat of the village, over the water, no more than 4 between them
+    let mut lo: i64 = 99; let mut hi: i64 = 0;
+    for (let mut j: i64 = 0; j < 5; j += 1) {
+        let g: i64 = ll_ground(x + (j == 0 ? 0 : (j < 3 ? 3 : 0 - 3)), z + (j == 0 ? 0 : ((j & 1) == 1 ? 3 : 0 - 3)));
+        if (ll_t_ax[ll_o_i] != 0 || ll_t_az[ll_o_i] != 0 || ll_o_v != 0 || g <= LL_SEA + 1) { return false; }
+        lo = min(lo, g); hi = max(hi, g);
+    }
+    return hi - lo <= 4;
+}
+fn ll_hh_find(i: i64, hx: i64, hz: i64, dx: i64, dz: i64, l: i64) {
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let t: i64 = 110 - (c >> 1) * 14; let s: i64 = (c & 1) == 0 ? 22 : 0 - 22;
+        ll_hh_x[i] = hx + (dx * t) / l - (dz * s) / l; ll_hh_z[i] = hz + (dz * t) / l + (dx * s) / l;
+        if (ll_hh_ok(ll_hh_x[i], ll_hh_z[i])) { return; }
+    }
+    ll_hh_x[i] = hx + (dx * 40) / l - (dz * 22) / l; ll_hh_z[i] = hz + (dz * 40) / l + (dx * 22) / l;          // (never met in 2,000 seeds: beside the road, 40 blocks from home's fire)
+}
+fn ll_hh_make() {
+    if (ll_hh_s == g_ll_seed) { return; }
+    ll_hh_s = g_ll_seed;
+    let hx: i64 = march_x(0, 0); let hz: i64 = march_z(0, 0);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let nx: i64 = march_x(i == 0 ? 0 - 1 : 0, i == 0 ? 0 : (i == 1 ? 0 - 1 : 1)); let nz: i64 = march_z(i == 0 ? 0 - 1 : 0, i == 0 ? 0 : (i == 1 ? 0 - 1 : 1));
+        let dx: i64 = nx - hx; let dz: i64 = nz - hz;
+        ll_hh_find(i, hx, hz, dx, dz, ll_isq(dx * dx + dz * dz));
+        ll_hh_y[i] = ll_ground(ll_hh_x[i], ll_hh_z[i]);
+    }
+}
+fn home_hut(i: i64) { ll_hh_make(); g_hh_x = ll_hh_x[i]; g_hh_y = ll_hh_y[i]; g_hh_z = ll_hh_z[i]; }
+// which places reach into the piece is known before its columns are made (to find one asks the ground elsewhere): then no tree grows where a place will stand
+fn ll_places_find(x0: i64, z0: i64) { if (abs(x0) < 400 && abs(z0) < 500) { ll_hh_make(); } ll_plot(x0, z0); }
+fn ll_cleared_home(x: i64, z: i64) -> bool { let mut c: bool = false; for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(x - ll_hh_x[i]) < 6 && abs(z - ll_hh_z[i] + 2) < 8) { c = true; } } return c; }
+fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)); }
+fn ll_places(x0: i64, z0: i64) {
+    ll_px0 = x0; ll_pz0 = z0;
+    if (abs(x0) < 400 && abs(z0) < 500) {
+        for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(ll_hh_x[i] - x0 - 8) < 11 && abs(ll_hh_z[i] - z0 - 8) < 16) { ll_hut(ll_hh_x[i], ll_hh_y[i], ll_hh_z[i], B_BOARDS); } }
+    }
+    if (ll_l_k >= 0 && abs(ll_l_x - x0 - 8) < 18 && abs(ll_l_z - z0 - 8) < 18) { ll_place_draw(ll_l_k, ll_l_x, ll_l_y, ll_l_z); }
+}

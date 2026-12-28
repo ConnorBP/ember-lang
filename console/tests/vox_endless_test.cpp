@@ -28,6 +28,7 @@
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
+#include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 #include "region_test_cart.hpp"
 
@@ -516,6 +517,93 @@ Probe probe(bool wide, int64_t ex, int64_t ez, int64_t aim) {
     P.body[4] = body::get(1, 7);
   }
   return P;
+}
+
+// The walk field of the creatures (vox_path, console_vox_path.cpp) reads its columns as bits. Here it is held against a plain search that asks the world cell by cell, as the rule is written in the
+// guide: two free cells over a floor, up one, down three, lit cells as walls, half blocks and stairs one stands inside, open leaves one walks through. Every place of the field must have the
+// next step that the plain search's distances allow, and the number of places must be the same. `broken`: the plain search goes up two blocks (the control).
+struct Plain {
+  int64_t x0, z0; int w, yb, wall; std::vector<uint8_t> d; int64_t n = 0;
+  static int cell(int64_t x, int64_t y, int64_t z) { return int(vox::world_cell(x, y, z)); }
+  static int shape(int v) { return v > 0 && v < 128 && vox::flags_boxes(vox::state().blk[v].flags) ? (vox::state().blk[v].flags >> vox::kFlagShapeShift) & 63 : 0; }
+  static bool leaf(int v) { const int s = shape(v); return s >= vox::kShapeLeaf && s < vox::kShapeLeaf + 4; }
+  static bool liquid(int v) { return v >= 0 && v < 128 && (vox::state().blk[v].flags & vox::kFlagLiquid) != 0; }
+  static bool free_(int64_t x, int64_t y, int64_t z) { if (y < 0 || cell(x, 0, z) < 0) return false; if (y >= vox::state().sy) return true; const int v = cell(x, y, z); return (v & 128) || leaf(v); }
+  static bool half(int64_t x, int64_t y, int64_t z) { const int v = cell(x, y, z), s = v >= 0 ? shape(v) : 0; return s == vox::kShapeSlabLow || (s >= vox::kShapeStairs && s < vox::kShapeStairs + 4); }
+  static bool floor_(int64_t x, int64_t y, int64_t z) { const int v = cell(x, y, z); return v >= 0 && !(v & 128) && !liquid(v) && !leaf(v) && shape(v) != vox::kShapeSlabLow; }
+  static bool lit(int64_t x, int64_t y, int64_t z, int wall) { if (!wall || y >= vox::state().sy) return false; const int v = cell(x, y, z); return v >= 0 && (v & 128) && ((v >> 3) & 15) >= wall; }
+  static bool stand(int64_t x, int64_t y, int64_t z, int wall) { return y >= 1 && ((free_(x, y, z) && floor_(x, y - 1, z)) || (half(x, y, z) && free_(x, y + 2, z))) && free_(x, y + 1, z) && !lit(x, y, z, wall) && !lit(x, y + 1, z, wall); }
+  static bool walk(int64_t vx, int64_t vy, int64_t vz, int64_t ux, int64_t uy, int64_t uz, int up) {
+    if (uy == vy) return true;
+    if (uy > vy) { for (int64_t y = vy + 2; y <= uy + 1; ++y) if (uy - vy > up || !free_(vx, y, vz)) return false; return true; }
+    for (int64_t y = uy + 2; y <= vy + 1; ++y) if (!free_(ux, y, uz)) return false;
+    return vy - uy <= 3;
+  }
+  size_t at(int64_t x, int64_t y, int64_t z) const { return size_t(((x - x0) * w + (z - z0)) * 48 + (y - yb)); }
+  bool in(int64_t x, int64_t y, int64_t z) const { return x >= x0 && x < x0 + w && z >= z0 && z < z0 + w && y >= yb && y < yb + 48; }
+  Plain(int64_t tx, int64_t ty, int64_t tz, int r, int wall_, int up) : x0(tx - r), z0(tz - r), w(2 * r + 1), yb(0), wall(wall_) {
+    int k = 0; while (k <= 3 && !stand(tx, ty, tz, 0)) { --ty; ++k; }
+    if (k > 3) return;
+    yb = int(std::max<int64_t>(ty - 24, 0)); d.assign(size_t(w) * w * 48, 255);
+    std::vector<std::array<int64_t, 3>> q{{tx, ty, tz}}; d[at(tx, ty, tz)] = 0;
+    for (size_t h = 0; h < q.size(); ++h) {
+      const auto u = q[h]; const int dd = d[at(u[0], u[1], u[2])]; if (dd >= 254) continue;
+      for (const auto& s : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+        for (int64_t vy = u[1] - up; vy <= u[1] + 3; ++vy) {
+          const int64_t vx = u[0] + s[0], vz = u[2] + s[1];
+          if (!in(vx, vy, vz) || d[at(vx, vy, vz)] != 255 || !stand(vx, vy, vz, wall) || !walk(vx, vy, vz, u[0], u[1], u[2], up)) continue;
+          d[at(vx, vy, vz)] = uint8_t(dd + 1); q.push_back({vx, vy, vz});
+        }
+    }
+    n = int64_t(q.size());
+  }
+};
+// how many places of the field answer otherwise than the plain search allows (-1: another number of places)
+int64_t path_differs(int64_t cx, int64_t cy, int64_t cz, int r, int wall, int up) {
+  int64_t u; const Plain P(cx, cy, cz, r, wall, up);
+  if (vox::path(vox::wide_place(cx, cy, cz), r | (wall << 8), &u) != P.n) return -1;
+  int64_t bad = 0;
+  if (P.n > 0) for (int64_t x = P.x0; x < P.x0 + P.w; ++x) for (int64_t z = P.z0; z < P.z0 + P.w; ++z) for (int64_t y = P.yb; y < P.yb + 48; ++y) {
+    const int64_t t = vox::toward(x, y, z, &u); const int dd = P.d[P.at(x, y, z)];
+    if (dd == 255 || dd == 0) { bad += t != -1; continue; }
+    int64_t nx, ny, nz; if (t == -1 || !vox::wide_decode(t, &nx, &ny, &nz)) { ++bad; continue; }
+    bad += !P.in(nx, ny, nz) || P.d[P.at(nx, ny, nz)] >= dd || std::abs(nx - x) + std::abs(nz - z) != 1;
+  }
+  return bad;
+}
+void walk_field_tests() {
+  Land L; const int64_t bx = -90000, bz = 41000;
+  new_window(5, bx, bz); pump(L);
+  int64_t u; bool b = false;
+  for (int k = 0; k < 17; ++k) vox::set_block(40 + k, 0, 0, (vox::kShapeSlabLow + k) << vox::kFlagShapeShift, &u);        // half blocks, stairs, doors, open leaves, a post
+  for (int k = 0; k < 900; ++k) {       // the land strewn with all of them, holes, walls, lamps and water
+    const int64_t x = bx + rnd(80) - 40, z = bz + rnd(80) - 40; int64_t y = 60; while (y > 1 && vox::get(x, y - 1, z) <= 0) --y;
+    const int what = int(rnd(30)); vox::set(x, y + rnd(3) - 1, z, what < 17 ? 40 + what : what < 20 ? B_STONE : what < 22 ? B_LAMP : what < 24 ? B_WATER : what < 26 ? B_PLANT : 0, &u, &b);
+  }
+  for (int k = 0; k < 200 && !vox::lit(); ++k) vox::relight(&u);
+  int64_t bad = 0, places = 0, ctl = 0; int runs = 0;
+  for (int k = 0; k < 60; ++k) {
+    const int64_t x = bx + rnd(50) - 25, z = bz + rnd(50) - 25; int64_t y = 60; while (y > 1 && vox::get(x, y - 1, z) <= 0) --y;
+    const int r = 6 + int(rnd(19)), wall = k % 3 == 0 ? 3 + int(rnd(9)) : 0;
+    const int64_t e = path_differs(x, y, z, r, wall, 1); bad += e != 0; ++runs; places += Plain(x, y, z, r, wall, 1).n;
+    if (k < 12) ctl += path_differs(x, y, z, r, wall, 2) != 0;
+  }
+  // at the top and the bottom of the world, where a height has no cell under or over it
+  for (const int64_t y : {int64_t(1), int64_t(2), int64_t(62), int64_t(63)}) { for (int dx = -9; dx <= 9; ++dx) for (int dz = -9; dz <= 9; ++dz) { vox::set(bx + dx, y - 1, bz + dz, B_STONE, &u, &b); for (int64_t q = y; q < std::min<int64_t>(y + 3, 64); ++q) vox::set(bx + dx, q, bz + dz, 0, &u, &b); } bad += path_differs(bx, y, bz, 7, 0, 1) != 0; ++runs; }
+  ok(bad == 0 && places > 20000, "the walk field equals a plain search in " + std::to_string(runs) + " fields with every shape, water, lamps and light walls (" + std::to_string(places) + " places, " + std::to_string(bad) + " fields differ)");
+  control("a plain search that climbs two blocks", ctl > 0);
+}
+
+// The sun map of an endless world: a block changed near the eye is swept within 8 ticks as in a bounded world, land that changes far away (the pieces that come in as one walks) at the pace of a
+// moving light, 16 ticks: at a run every sweep was an urgent one. Both are swept.
+void sun_pace_tests() {
+  Land L; const int64_t bx = 3000, bz = -7000; new_window(5, bx, bz); pump(L);
+  int64_t u; bool b = false; const float d[3] = {0.6f, 0.5f, 0.3f};
+  auto sweep = [&]() { int n = 0; while (n < 60) { vox::sun_want(d[0], d[1], d[2]); ++n; if (vox::sun_state(4)) break; } return n; };
+  sweep(); const bool first = vox::sun_state(4) == 1;
+  auto change = [&](int64_t dx, int64_t dz, int* slices) { vox::set(bx + dx, 55, bz + dz, B_STONE, &u, &b); vox::sun_want(d[0], d[1], d[2]); *slices = vox::sun_state(2); const bool seen = vox::sun_state(4) == 0; return seen ? 1 + sweep() : 0; };
+  int sn = 0, sf = 0, sw = 0; const int near = change(20, -31, &sn), far = change(90, 12, &sf), wrap = change(-100, -100, &sw);
+  ok(first && sn == 8 && near >= 1 && near <= 9 && sf == 16 && far >= 9 && far <= 17 && sw == 16 && wrap <= 17, "the sun map: a block near the eye is swept in 8 ticks (" + std::to_string(near) + "), one far away in 16 (" + std::to_string(far) + ", " + std::to_string(wrap) + ")");
 }
 
 void picture_tests() {
@@ -2356,6 +2444,8 @@ int main(int argc, char** argv) {
   ok(one_rect_ok(false), "a piece that comes into the window stamps exactly the rows of its 16 stripes (one rectangle) and no other row");
   control("step 5 a sender that marks the whole world for one piece", !one_rect_ok(true));
   picture_tests();
+  walk_field_tests();
+  sun_pace_tests();
   land_tests();
   step_tests();
   hostile_land_tests();
