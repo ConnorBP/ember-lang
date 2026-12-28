@@ -15,6 +15,7 @@ namespace region_cart {
 inline const char* const kCart = R"EMB(
 global seed: i64 = 777;
 global last: i64 = 0;
+global bsv: u8[64];
 fn rule_body(x0: i64, z0: i64) {
     for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
         for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
@@ -48,6 +49,7 @@ fn command() {
     if (op == 5) { save(31, thing_set(load(4), load(5), load(6))); }
     if (op == 9) { vox_world(load(4)); vox_endless(seed); }
     if (op == 10) { save(31, vox_world_erase(load(4))); }
+    if (op == 11) { for (let mut i: i64 = 0; i < 8; i += 1) { bsv[i] = ((load(4) >> (i * 8)) & 255) as u8; } save(31, blob_save(bsv[..], 3 + 16 * 8)); }
 }
 @on_tick
 fn tick() {
@@ -55,6 +57,7 @@ fn tick() {
     vox_cam(load(1) * 256 + 128, 40 * 256, load(2) * 256 + 128);
     vox_look(0, 0, 24, 0);
     save(30, vox_saved());
+    save(33, blob_info(3, 0));
 }
 @entry
 fn boot() {

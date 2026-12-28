@@ -13,6 +13,7 @@
 #include <map>
 #include <string>
 
+#include "console_blob.hpp"
 #include "console_vox_internal.hpp"
 
 namespace ember::console::vox {
@@ -65,6 +66,8 @@ struct Reg {
     uint64_t gen = 0, sent_gen = 0;
     int64_t counter = 0, retry_at = 0;
     int fail = 0;   // the last failed write's status (0 none, else the host's)
+    uint64_t acked_gen = 0, mom_gen = 0;   // the newest generation that is safe (written and answered, or what the store holds); the generation a blob_save moment needs safe
+    bool mom = false;   // a blob_save is waiting for this region
     int land = 0;   // the land rule the region was built in under: 0 not yet (nothing changed in it: it takes the newest), 1 a file of format 1 to 3 or a rule 1 world, else the number a format 4 file holds
     std::map<int, PieceRec> pieces;
     ThingMap things;          // the things asleep in pieces that are not in the window
@@ -99,6 +102,7 @@ int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
 int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
 int g_over_said = 0;   // the number of a region that was greater than the newest and has been said
+bool g_moment = false;   // a blob_save is waiting for the regions that had changes when it was called
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
 int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
@@ -422,13 +426,14 @@ void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const Thing
     encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : g_newest);
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
+    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
         say("saving: a region of the world has more changes than can be kept (" + std::to_string(bytes.size()) + " bytes); its newest changes are not saved");
         if (r.gen == gen) r.dirty = false;
         r.sent_gen = gen;
+        r.acked_gen = std::max(r.acked_gen, gen);   // (it cannot be stored: the blob does not wait for it for ever; vox_saved says kSavedLost)
         return;
     }
     r.too_big = false;
@@ -551,6 +556,43 @@ void decode_one() {
     }
 }
 
+// ---- one moment for the save: a blob_save makes the regions that have changes safe before the blob goes to the host
+void moment_begin() {
+    if (!g_att || g_knob[11]) return;   // (knob 11, tests only: the control, the blob does not wait for the regions)
+    const State& S = state();
+    if (!S.cells || !S.endless) return;
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        if (r.state != 2 || r.damaged || !(r.dirty || r.wr_busy)) continue;
+        r.mom = true;
+        r.mom_gen = r.gen;
+        if (r.sl.on && r.sl.gen < r.gen) r.sl = Slice();   // a save in slices that began before this moment reads older changes: it is begun again at the next tick
+        g_moment = true;
+    }
+}
+// true while a region of the moment is not safe yet. A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
+bool moment_waiting() {
+    if (!g_moment) return false;
+    bool open = false;
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        if (!r.mom) continue;
+        if (r.acked_gen >= r.mom_gen || r.damaged) continue;
+        if (r.fail != 0 && !r.wr_busy) continue;
+        open = true;
+    }
+    if (!open) { g_moment = false; for (auto& e : g_regs) e.second.mom = false; }
+    return open;
+}
+void moment_step() {
+    if (!g_moment || !moment_waiting()) return;
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        if (!r.mom || r.state != 2 || r.damaged || r.wr_busy || r.sl.on || r.acked_gen >= r.mom_gen || r.fail != 0) continue;
+        begin_slice(e.first, r);
+    }
+}
+
 }  // namespace
 
 #define EC_THINGS_PART 2
@@ -559,6 +601,7 @@ void decode_one() {
 
 // ------------------------------------------------------------------ the core's side
 void reg_attach(bool on) {
+    blob::set_moment_hooks(on ? &moment_begin : nullptr, on ? &moment_waiting : nullptr);
     if (on) {
         // anything left from before is not this cart's
         g_out.clear();
@@ -802,12 +845,13 @@ void reg_tick() {
         }
     }
     // the saves
+    moment_step();
     for (auto& e : g_regs)
         if (e.second.sl.on) {
             const int64_t t1 = now_ns();
             step_slice(e.first, e.second);
             g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
-            break;
+            if (!g_moment) break;   // (one region a tick, but every region a blob_save waits for)
         }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
@@ -867,6 +911,7 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
     r.wr_busy = false;
     if (status == 1) {
         r.fail = 0;
+        r.acked_gen = std::max(r.acked_gen, r.sent_gen);
         r.last.swap(r.sent);
         r.sent.clear();
         r.on_disk = true;

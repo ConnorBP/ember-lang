@@ -141,7 +141,7 @@ int settle(Host& h, int want = 100, int max = 4000) {
 // begin a session: load the cart, bind the host, wait for the view at the given block
 bool start(Host& h, int64_t bx, int64_t bz, int want = 100) {
   g_seq = 0;
-  if (!load_cart()) return false;
+  if (!load_cart()) { std::fprintf(stderr, "cart did not load: %s\n", std::string(ec_diag_ptr(), size_t(ec_diag_len())).c_str()); return false; }
   for (int i = 0; i < 64; ++i) S()[i] = 0;   // (the saves outlive a load: the last run's command must not run again)
   if (h.use_files) h.files.bind(h.base);
   else ec_reg_attach(1);
@@ -735,6 +735,46 @@ bool format4_ok() {
   }
   return all;
 }
+
+// ------------------------------------------------------------------ one moment for the save
+// blob_save while an endless world is in play: the blob goes to the host only when the changed regions are safe, and blob_info says 1 (writing) until then
+struct Moment { bool held = false, regions_safe_at_release = false, released = false, state_one = false, state_two = false; int waited = 0; int64_t saved_bits = 0; };
+Moment moment_run(int knob11, int fail_status, bool with_changes) {
+  Moment m;
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(11, knob11);
+  Host h;
+  h.bind_mem();
+  h.delay = 5;
+  g_src_override.clear();
+  if (!start(h, 100, 100)) return m;
+  if (with_changes) build(h, Plan{100, 100, 116, 116});
+  h.fail_status = fail_status;
+  cmd(11, 77); tick(h);
+  m.held = !ec_blob_pending(3);
+  m.state_one = S()[33] == 1;
+  for (; m.waited < 400 && !ec_blob_pending(3); ++m.waited) tick(h);
+  m.released = ec_blob_pending(3) != 0;
+  m.regions_safe_at_release = !with_changes || (h.mem.count(std::make_tuple(kSeed, int64_t(0), int64_t(0))) != 0 && !ec_reg_busy());
+  m.saved_bits = ec_reg_saved();
+  if (m.released) { ec_blob_taken(3); ec_blob_done(3, ec_blob_counter(3), 1); tick(h); m.state_two = S()[33] == 2; }
+  vox::reg_test_knob(11, 0);
+  return m;
+}
+bool moment_ok(std::string* why) {
+  bool good = true;
+  auto no = [&](const std::string& s) { good = false; if (why && why->empty()) *why = s; };
+  const Moment a = moment_run(0, 0, true);
+  if (!a.held || !a.state_one) no("the blob is handed to the host at once while the regions are not written");
+  if (!a.released || !a.regions_safe_at_release) no("the blob went before the regions were safe, or never");
+  if (!a.state_two) no("blob_info does not say stored after the host is done");
+  if (a.waited > 100) no("the moment waited " + std::to_string(a.waited) + " ticks (the regions are written in the same tick, in slices)");
+  const Moment n = moment_run(0, 0, false);
+  if (!n.released || n.waited != 0 || !n.state_two) no("a save with no change in the world waited for regions");
+  const Moment f = moment_run(0, 2, true);   // the store is full: the regions cannot be stored
+  if (!f.released || (f.saved_bits & vox::kSavedFull) == 0) no("a store that is full holds the blob for ever, or vox_saved does not say it");
+  return good;
+}
 // a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
 bool full_store_ok(bool truncating) {
   vox::reg_test_knob(0, 0);
@@ -1182,6 +1222,13 @@ int main(int argc, char** argv) {
     const bool lnok = land_numbers_ok(false, &why);
     ok(lnok, "a world of the first rule with a tower, the program given a second rule: the tower keeps its ground, a region never touched has the new hills, both after a save and a load, and the far map agrees; a number above the newest uses the newest and the log says so once (" + why + ")");
     control("land numbers: the numbers of the regions not read (the tower's region takes the new rule)", !land_numbers_ok(true, nullptr));
+  }
+  {
+    std::string why;
+    const bool mok = moment_ok(&why);
+    ok(mok, "one moment for the save: blob_save makes the changed regions safe first (in the same tick, in slices), the blob goes to the host only then and blob_info says 1 until then; no change in the world, no wait; a full store does not hold the blob (" + why + ")");
+    const Moment c = moment_run(1, 0, true);
+    control("one moment: a blob that does not wait for the regions goes to the host at once, with the regions unwritten", c.released && c.waited == 0 && !c.regions_safe_at_release);
   }
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");

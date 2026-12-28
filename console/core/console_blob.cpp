@@ -15,10 +15,14 @@ struct Slot {
     bool pending = false;
 };
 Slot g_s[kSlots];
+void (*g_moment_begin)() = nullptr;
+bool (*g_moment_waiting)() = nullptr;
 bool g_used = false, g_leaving = false;
 int64_t g_caps = 0;
 
 }  // namespace
+
+void set_moment_hooks(void (*begin)(), bool (*waiting)()) { g_moment_begin = begin; g_moment_waiting = waiting; }
 
 void reset() {
     for (Slot& s : g_s) {
@@ -40,6 +44,7 @@ int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units)
     s.pending = true;
     if (s.last_counter < INT32_MAX) s.last_counter = s.last_counter + 1;   // (no signed overflow: the counter stops at its largest number)
     g_used = true;
+    if (g_moment_begin) g_moment_begin();   // (the regions of this moment are written now; the bytes go to the host when they are safe)
     *units += len >> 3;
     return s.last_counter;
 }
@@ -83,7 +88,7 @@ void provide(int slot, int len, int state, int counter) {
     s.pending = false;
 }
 
-bool pending(int slot) { return slot >= 0 && slot < kSlots && g_s[slot].pending; }
+bool pending(int slot) { return slot >= 0 && slot < kSlots && g_s[slot].pending && !(g_moment_waiting && g_moment_waiting()); }
 const uint8_t* data(int slot) { return (slot >= 0 && slot < kSlots && !g_s[slot].bytes.empty()) ? g_s[slot].bytes.data() : nullptr; }
 int length(int slot) { return (slot >= 0 && slot < kSlots) ? g_s[slot].len : 0; }
 int counter(int slot) { return (slot >= 0 && slot < kSlots) ? g_s[slot].last_counter : 0; }
