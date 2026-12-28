@@ -155,10 +155,12 @@ class ShaderGl {
   void pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim = ShaderPace::Limits());
   void pace_stop();                  // a clean end of the cart: the marker goes
   void pace_frame_end();             // after render() (before the swap): the fence
-  void pace_poll();                  // after the swap, and at the start of render(): reads a fence that is done
+  void pace_poll();                  // before and after the swap, before any upload and at the start of render(): reads a fence that is done
+  void pace_leave();                 // the host does something of its own now (a tick, a load, a pause, sleep) until the next pace_poll(): that time is not the chip's
   bool pace_active() const { return pace_on_; }
   const ShaderPace& pace() const { return pace_; }
   ShaderGuard& guard() { return guard_; }
+  void test_judge_all(bool on) { judge_all_ = on; }
   const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
@@ -266,6 +268,11 @@ class ShaderGl {
   double fence_t_ = 0, render_t0_ = 0;
   unsigned long long fence_n_ = 0;
   int pace_skipped_ = 0;
+  int links_ = 0, pace_links_ = 0;   // how many programs were built or loaded, and how many of them at the end of the picture before
+  double pace_left_ = 0, pace_away_ms_ = 0;   // when the host turned to something else (0: it has not), and how long it was away since the chip was last seen at work
+  bool judge_all_ = false;           // (tests: the fault again, builds and the host's own time counted)
+  bool pace_void();
+  void pace_look(bool send);
   ProgramCache cache_;
   std::string driver_id_;
   std::string want_cache_dir_;

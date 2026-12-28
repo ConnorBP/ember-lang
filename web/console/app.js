@@ -2617,6 +2617,7 @@
     if (!M) { requestAnimationFrame(frame); return; }
     acc += Math.min(now - last, 250); last = now;
     const t0 = performance.now();
+    if (renderer.hostTurn) renderer.hostTurn();
     let steps = 0;
     while (acc >= TICK_MS && steps < 4) {
       if (canTick()) {
@@ -2661,6 +2662,7 @@
         const tt = performance.now();
         if (renderer.hostBeforeTick) safe(function () { renderer.hostBeforeTick(M); });   // before(): the picture before lives on the chip, the core must not work it out
         const rc = safe(function () { return tickCore(b, sf.axes); });
+        if (renderer.hostBusy) renderer.hostBusy(performance.now() - tt);   // a slow tick is not a slow picture
         // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that another follows before the frame is drawn is drawn now
         if (rc === 0 && steps < 3 && acc >= 2 * TICK_MS && renderer.shadeTick && !crashed) safe(function () { renderer.shadeTick(M, display()); });
         safe(function () { blobPoll(false); });

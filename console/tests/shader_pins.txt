@@ -85,6 +85,7 @@ console/tests/shaders_vox/endless_view.ember 1 31971 47e49c8004eff115
 console/tests/shaders_vox/far_view.ember 0 32598 ac92fa5caea11552
 console/tests/shaders_vox/far_view.ember 1 33781 260eb085cb31eb55
 console/tests/shaders_vox/hostile.ember 0 23924 d1680333cffcf7bb
+console/tests/shaders_vox/late_shape.ember 0 23133 c4ffedb01a39a08c
 console/tests/shaders_vox/looktable.ember 0 23133 c9e6f3ed9ac085b9
 console/tests/shaders_vox/plants.ember 0 25348 eb07a3a26b2f6ddb
 console/tests/shaders_vox/shapes_view.ember 0 23134 68c7e3caf9bfc336

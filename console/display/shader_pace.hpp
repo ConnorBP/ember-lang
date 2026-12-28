@@ -5,6 +5,10 @@
 //   good    60 pictures under 40 ms: marker away, the record is kept (the host stores it)
 //   slow    6 in a row over 40 ms: pixels 1 x 2, then 2 x 2, then every other picture; one step back up after 5 s with room
 //   bad     one picture over 1 s: 2 x 2 at once; a second time: off for this run
+// Room: a step back to finer pixels doubles the work of a picture, so it needs pictures under half of 40 ms. The step from "every other picture" to every picture
+// changes nothing about one picture (it is timed whole either way), so 5 s without a slow one are enough: a chip that draws a picture in 30 ms must not stay at half
+// the pictures for the rest of the run. A step up that does not hold for as long as it was waited for doubles the wait for the next (up to 8 times), so nothing flaps.
+// What the host does itself is not the chip's time and must not come in here: ShaderGl takes builds, ticks, loads and pauses off (pace_void, pace_leave).
 //   locked  the marker was still there at the next start (the machine stopped): off for that one run the first time, the second time (or after two
 //           lost contexts) off until the key changes
 // "off" means gpu() answers 0 and the cart draws its CPU version.
@@ -48,8 +52,9 @@ class ShaderPace {
     last_ms_ = ms;
     max_ms_ = std::max(max_ms_, ms);
     const bool slow = ms > lim_.slow_ms, bad = ms > lim_.bad_ms;
-    // `since_` is the last moment that was not roomy: a step down, or a picture over half the limit. A step up needs recover_ms after it.
-    if (ms > lim_.slow_ms * 0.5) since_ = now_ms;
+    // `since_` is the last moment that was not roomy: a step down, or a picture over the room. A step up needs recover_ms after it.
+    const double room = level_ >= 3 ? lim_.slow_ms : lim_.slow_ms * 0.5;
+    if (ms > room) since_ = now_ms;
     if (bad) {
       if (bad_seen_) { off_ = true; return; }
       bad_seen_ = true;
@@ -61,7 +66,10 @@ class ShaderPace {
     if (slow) {
       if (++run_ >= lim_.slow_run) {
         run_ = 0;
-        if (level_ < lim_.max_level) level_ = lim_.coarse ? level_ + 1 : lim_.max_level;
+        if (level_ < lim_.max_level) {
+          level_ = lim_.coarse ? level_ + 1 : lim_.max_level;
+          wait_ = up_at_ >= 0 && now_ms - up_at_ < lim_.recover_ms * wait_ ? std::min(wait_ * 2, 8) : 1;
+        }
         if (state_ != kBad) state_ = kSlow;
         good_run_ = 0;
       }
@@ -71,10 +79,10 @@ class ShaderPace {
     if (state_ == kNew && level_ == 0) {
       if (++good_run_ >= lim_.good_pictures) { state_ = kGood; made_good_ = true; ever_good_ = true; }
     }
-    if (level_ > 0 && now_ms - since_ >= lim_.recover_ms) {
+    if (level_ > 0 && now_ms - since_ >= lim_.recover_ms * wait_) {
       level_ = lim_.coarse ? level_ - 1 : 0;
-      since_ = now_ms;
-      if (level_ == 0 && state_ == kSlow) state_ = ever_good_ ? kGood : kNew;
+      since_ = up_at_ = now_ms;
+      if (level_ == 0 && (state_ == kSlow || state_ == kBad)) { state_ = ever_good_ ? kGood : kNew; good_run_ = 0; }   // (after a bad one, too: a second bad one still turns the cart off)
     }
   }
   // A lost context. The second one locks the cart's shaders for this key.
@@ -99,8 +107,8 @@ class ShaderPace {
  private:
   Limits lim_;
   State state_ = kNew;
-  int level_ = 0, run_ = 0, good_run_ = 0, pictures_ = 0, lost_ = 0;
-  double since_ = 0, last_ms_ = 0, max_ms_ = 0;
+  int level_ = 0, run_ = 0, good_run_ = 0, pictures_ = 0, lost_ = 0, wait_ = 1;   // wait_: how many times recover_ms the next step up needs
+  double since_ = 0, up_at_ = -1, last_ms_ = 0, max_ms_ = 0;
   bool ever_good_ = false, bad_seen_ = false, off_ = false, made_good_ = false, skip_flip_ = false;
 };
 
