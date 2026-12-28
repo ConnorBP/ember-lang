@@ -57,6 +57,8 @@ const OPS = `
     if (op == 428) { tracen(ck_intro_done); tracen(fw_hn); tracen(fw_mx); tracen(fw_mz); tracen(fw_work_x[0]); tracen(fw_work_z[0]); tracen(fw_on); let mut hi: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } } tracen(ft_x[hi]); tracen(ft_z[hi]); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(vox_ready()); }
     if (op == 429) { let x: i64 = load(51); let z: i64 = load(52); let dx0: i64 = load(53); let mut c: i64 = 0; let mut b: i64 = 0; for (let mut dx: i64 = dx0; dx < dx0 + 6; dx += 1) { for (let mut dz: i64 = 0 - 30; dz <= 30; dz += 1) { for (let mut dy: i64 = 0 - 12; dy <= 12; dy += 1) { let v: i64 = vox_get(x + dx, g_py / 256 + dy, z + dz); if (v == TK_STOP) { b += 1; } if (v >= B_TRACK && v < TK_STOP) { c += 1; } } } } tracen(c); tracen(b); tracen(thing_near(x, z, 40, CT_KIND)); }
     if (op == 430) { let x: i64 = load(51); let z: i64 = load(52); let n: i64 = load(53); let y: i64 = load(54); let id: i64 = load(55); for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x + i, y, z, id); } }
+    if (op == 431) { let i: i64 = c_add(load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); tracen(i); }
+    if (op == 432) { let i: i64 = load(51); tracen(c_k[i]); tracen(c_hp[i]); tracen(c_x(i)); tracen(c_z(i)); tracen(c_hp0(c_k[i])); tracen(c_y(i)); tracen(c_flash[i]); }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -550,6 +552,22 @@ async function viewsScene(src) {
   return out;
 }
 
+// a creature on the line: shoved below 4 blocks a second, hurt above
+async function creatureScene(src, speed) {
+  const R = await field(src), s = R.s, Y1 = PY + 1;
+  const X0 = R.x0 + 62, Z0 = R.z0 + 8;
+  for (let i = 0; i < 40; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
+  const id = (await E(s, 405, X0 + 6, Y1, Z0, 1))[0];
+  const c = (await E(s, 431, K.K_TUFT, X0 + 7, Y1, Z0))[0];
+  const before = await E(s, 432, c);
+  await E(s, 407, id, 5, speed);
+  let moved = 0;
+  for (let t = 0; t < 120; t++) { s.cmd(407, id, 5, speed); await tk(s, 0); }
+  const after = await E(s, 432, c);
+  const st = await E(s, 406, id);
+  return { c, before, after, cart: [st[1], st[3], st[5]], x0: X0, z0: Z0 };
+}
+
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
 async function trial(dirx, dirz, tag) {
@@ -710,6 +728,13 @@ async function realScenes() {
   if (want('views') && SHOTS) {
     section('pictures');
     console.log('  ' + (await viewsScene(CART)).join(' '));
+  }
+  if (want('creature')) {
+    section('creatures on the line');
+    const a = await creatureScene(CART, 2500), b = await creatureScene(CART, 6500);
+    console.log('  ' + JSON.stringify([a, b]));
+    check(a.after[0] !== 0 && a.after[1] === a.before[1], 'a slow cart (2.3 blocks a second) shoves a creature aside and does not hurt it (hp ' + a.before[1] + ' to ' + a.after[1] + ')');
+    check(b.after[0] === 0 || b.after[1] < b.before[1], 'a fast cart (6 blocks a second) hurts it (hp ' + b.before[1] + ' to ' + (b.after[0] === 0 ? 'gone' : b.after[1]) + ')');
   }
   if (want('station')) {
     section('the station and its bell');

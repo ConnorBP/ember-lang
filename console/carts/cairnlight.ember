@@ -2947,7 +2947,7 @@ const NITEM: i64 = 8;
 
 
 fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
-fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_TRACK && id != B_CART && id != B_WAGON; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_TRACK && id != B_CART; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 
@@ -3241,9 +3241,9 @@ fn tools_dull() -> bool {
 
 
 
-const NREC: i64 = 40;
+const NREC: i64 = 39;
 const RC: i64 = 9;
-const REC: i64[360] = [
+const REC: i64[351] = [
     B_BOARDS, 3, 0,   B_WOOD, 1, 0, 0, 0, 0,
     I_KINDLING, 2, 0,   B_LEAF, 3, 0, 0, 0, 0,
     B_RUSH, 3, 0,   B_REEDS, 2, I_RESIN, 1, 0, 0,
@@ -3282,15 +3282,14 @@ const REC: i64[360] = [
     B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0,
     B_KEG, 1, 1,   B_BOARDS, 3, I_RESIN, 2, B_STONE, 1,
     B_TRACK, 16, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
-    B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0,
-    B_WAGON, 1, 1,   I_BRONZE, 2, B_BOARDS, 3, 0, 0
+    B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 
-fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == B_WAGON) || g_world == 3; }
+fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART) || g_world == 3; }
 
 const NGRP: i64 = 5;
-const REC_GRP: i64[40] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1, 0, 0, 0];
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
@@ -10943,11 +10942,11 @@ fn ll_square(x: i64, z: i64, i: i64) -> bool { let ax: i64 = abs(x - ll_t_vx[i])
 
 
 const LT_FIRST: i64 = 98;
-const LT_LAST: i64 = 126;
+const LT_LAST: i64 = 127;
 
 fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
 
-fn lt_tex(id: i64) -> i64 { if (id == B_CART || id == B_WAGON) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
+fn lt_tex(id: i64) -> i64 { if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= TK_STOP; }
 fn lt_hard(id: i64) -> i64 {
     if (id == B_RLEAF) { return 12; }
@@ -10964,7 +10963,7 @@ fn lt_hard(id: i64) -> i64 {
     if (id == B_BELL) { return 60; }
     if (id == B_SHINE) { return 8; }
     if (lt_is_track(id)) { return 30; }
-    if (id == B_CART || id == B_WAGON) { return 60; }
+    if (id == B_CART) { return 60; }
     return 0;
 }
 fn lt_tool(id: i64) -> i64 {
@@ -11000,7 +10999,6 @@ fn lt_name(id: i64) -> i64 {
     if (id == B_LDOOR) { return text("LIGHT DOOR"); }
     if (lt_is_track(id)) { return text("TRACK"); }
     if (id == B_CART) { return text("CART"); }
-    if (id == B_WAGON) { return text("WAGON"); }
     return text("");
 }
 // --- end import: long_table.ember ---
@@ -12686,8 +12684,7 @@ fn lw_new() { fw_deactivate(); fw_tb = 0 - 1; fw_tn = 25; fw_gd = 0 - 1; fw_gw =
 
 const TK_B01: i64 = 118; const TK_B12: i64 = 119; const TK_B23: i64 = 120; const TK_B30: i64 = 121;
 const TK_P0: i64 = 122; const TK_P1: i64 = 123; const TK_STOP: i64 = 124;
-const B_CART: i64 = 125;
-const B_WAGON: i64 = 126;
+const B_CART: i64 = 127;
 const TK_NONE: i64 = 9;
 const TK_MASK: i64[6] = [5, 10, 3, 6, 12, 9];
 const TK_DX: i64[4] = [0, 1, 0, -1];
@@ -12815,94 +12812,94 @@ fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z)
 
 fn tk_load() {
     ll_tex(r"""
-        55755755
-        55755755
-        5b7bb7b5
-        55755755
-        55755755
-        5b7bb7b5
-        55755755
-        55755755
+        77555577
+        77555577
+        77bbbb77
+        77555577
+        77555577
+        77bbbb77
+        77555577
+        77555577
     """, 20);
     ll_tex(r"""
-        55555555
-        55b55b55
+        77777777
         77777777
         55b55b55
         55b55b55
-        77777777
         55b55b55
-        55555555
+        55b55b55
+        77777777
+        77777777
     """, 21);
     ll_tex(r"""
-        55555555
-        55555555
         55555777
-        5555775b
-        55577b5b
-        5577bb77
-        55755775
-        557bb755
+        55577777
+        55777755
+        5777555b
+        5775bb5b
+        7775bb55
+        77555557
+        775bb577
     """, 22);
     ll_tex(r"""
-        557bb755
-        55755775
-        5577bb77
-        55577b5b
-        5555775b
+        775bb577
+        77555557
+        7775bb55
+        5775bb5b
+        5777555b
+        55777755
+        55577777
         55555777
-        55555555
-        55555555
     """, 23);
     ll_tex(r"""
-        557bb755
-        57755755
-        77bb7755
-        b5b77555
-        b5775555
+        775bb577
+        75555577
+        55bb5777
+        b5bb5775
+        b5557775
+        55777755
+        77777555
         77755555
-        55555555
-        55555555
     """, 24);
     ll_tex(r"""
-        55555555
-        55555555
         77755555
-        b5775555
-        b5b77555
-        77bb7755
-        57755755
-        557bb755
+        77777555
+        55777755
+        b5557775
+        b5bb5775
+        55bb5777
+        75555577
+        775bb577
     """, 25);
     ll_tex(r"""
-        55755755
-        55b55755
-        777777b7
-        55bee755
-        55bee755
         77777777
-        55b55b55
-        55755755
+        77777777
+        77bbbb77
+        77beeb77
+        77beeb77
+        77bbbb77
+        77777777
+        77777777
     """, 26);
     ll_tex(r"""
-        55755755
-        55b55755
-        777777b7
-        55bcc755
-        55bcc755
         77777777
-        55b55b55
-        55755755
+        77777777
+        77bbbb77
+        77bccb77
+        77bccb77
+        77bbbb77
+        77777777
+        77777777
     """, 27);
     ll_tex(r"""
-        55755755
-        55b55755
-        77aaaab7
-        55a99a55
-        55a99a55
+        77777777
+        77777777
         77aaaa77
-        55b55b55
-        55755755
+        77a99a77
+        77a99a77
+        77aaaa77
+        77777777
+        77777777
     """, 28);
     ll_tex(r"""
         55b55b55
@@ -12936,7 +12933,6 @@ fn tk_load() {
     """, 31);
     for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 512); }
     vox_block(B_CART, T_LL + 30, T_LL + 30, 512);
-    vox_block(B_WAGON, T_LL + 30, T_LL + 30, 512);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; }
 
@@ -12949,7 +12945,7 @@ fn tk_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_TRACK; 
 fn tk_use_held() -> bool { return bt(8) || (g_stk == 0 && bt(5)); }
 fn tk_soft(v: i64) -> bool {
     return v == B_TURF || v == B_LOAM || v == B_SLATE || v == B_SAND || v == B_LEAF || v == B_STONE || v == B_MUD || v == B_SNOW || v == B_ICE || v == B_WOOD
-        || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_TINSTONE || v == B_COPPERSTONE || v == B_ASHROOT;
+        || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_ASHROOT;
 }
 fn tk_ground(v: i64) -> bool { return v > 0 && v != B_WATER && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 
@@ -13092,7 +13088,7 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (ct_on) { return false; }
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }
     if (!tk_is(id)) { return false; }
-    if (g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) { return false; }
+    if (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }
 
@@ -13461,6 +13457,25 @@ fn ct_reseat(id: i64) {
 }
 
 
+fn ct_creatures(id: i64) {
+    let v: i64 = thing_get(id, 5);
+    if (v < 300) { return; }
+    let a: i64 = thing_get(id, 4);
+    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0 || c_flash[i] > 0) { continue; }
+        let dx: i64 = c_x(i) - ct_ox; let dz: i64 = c_z(i) - ct_oz;
+        if (dx * dx + dz * dz > 210 * 210 || abs(c_y(i) - ct_oy) > 400) { continue; }
+        let d: i64 = max_i64(1, isqrt(dx * dx + dz * dz));
+        c_kx[i] = (dx * 300) / d; c_kz[i] = (dz * 300) / d;
+        if (v > CT_BLOW) {
+            c_hp[i] -= 2; c_flash[i] = 8; sfx_hurt();
+            if (c_hp[i] <= 0) { c_kill(i, true); }
+        }
+    }
+}
+
+
 fn ct_clacks(v: i64) {
     ct_clack += 1;
     if (v > 1800 && (ct_clack & 1) == 0) { voice(4, 2 + v / 4000); tone(90 + v / 60, 60 + v / 90, 22); }
@@ -13637,17 +13652,16 @@ fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     let b: i64 = ct_reach();
     if (b > 0) { ct_board(b); sfx_place(); return true; }
 
-    if (tk_is(id) && g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) {
-        if (g_inv_id[g_sel] == B_CART) {
+    if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
+        let n: i64 = thing_near(x, z, 0, CT_KIND);
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let o: i64 = thing_nth(i);
+            let c: i64 = thing_get(o, 6);
+            if (thing_get(o, 2) == y && ct_nwag(c) < 3) { thing_set(o, 6, c + 1); inv_take(B_CART, 1); sfx_make(); return true; }
+        }
+        if (n == 0) {
             let t: i64 = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
             if (t > 0) { inv_take(B_CART, 1); sfx_make(); return true; }
-        } else {
-            let n: i64 = thing_near(x, z, 3, CT_KIND);
-            for (let mut i: i64 = 0; i < n; i += 1) {
-                let o: i64 = thing_nth(i);
-                let c: i64 = thing_get(o, 6);
-                if (ct_nwag(c) < 3 && thing_get(o, 2) >= y - 3 && thing_get(o, 2) <= y + 3) { thing_set(o, 6, c + 1); inv_take(B_WAGON, 1); sfx_make(); return true; }
-            }
         }
         return false;
     }
@@ -13686,6 +13700,7 @@ fn ct_tick() {
     ct_oldn = m;
     for (let mut i: i64 = 0; i < m; i += 1) {
         let id: i64 = ct_ids[i];
+        if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }
         if (ct_on && id == ct_id) { continue; }
         if (thing_get(id, 0) != CT_KIND) { continue; }
 
@@ -13750,7 +13765,7 @@ fn ct_hud() {
     let key: i64 = bo_keych();
     if (ct_on) {
         g_ll_said = g_play_t;
-        if (ct_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: POLE  S: BRAKE  LOOK: POINTS  X: GET OUT" : (g_stk != 0 ? "UP: POLE  DOWN: BRAKE  LOOK AT A POINT  B: OUT" : "UP: POLE  DOWN: BRAKE  LEFT RIGHT: LOOK  B: OUT")); }
+        if (ct_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: POLE  S: BRAKE  X: OUT" : (g_stk != 0 ? "UP: POLE  DOWN: BRAKE  B: OUT" : "UP: POLE  DOWN: BRAKE  B: OUT")); bo_line(88, C_DIM, g_stk != 0 || kb() ? "LOOK AT A POINT TO THROW IT" : "LEFT RIGHT: LOOK AT A POINT"); }
         return;
     }
     if (fw_aim() >= 0) { return; }
