@@ -139,8 +139,13 @@ fn tick() {
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 14) { dr_roadt(load(51), load(52), load(53), load(54), load(55)); }
-    if (op == 40) { let s: i64 = lq_site(load(51), load(52)); ll_q_px = 1 << 40; tracen(lq_k[s]); tracen(lq_x[s]); tracen(lq_y[s]); tracen(lq_z[s]); tracen(lq_dx[s]); tracen(lq_dz[s]); tracen(lq_b[s]); tracen(lq_h[s]); tracen(lq_a[s]); tracen(lq_c[s]); tracen(lq_e[s]); }
+    if (op == 40) { let s: i64 = lq_site(load(51), load(52)); ll_q_px = 1 << 40; tracen(lq_k[s]); tracen(lq_x[s]); tracen(lq_y[s]); tracen(lq_z[s]); tracen(lq_dx[s]); tracen(lq_dz[s]); tracen(lq_b[s]); tracen(lq_h[s]); tracen(lq_a[s]); tracen(lq_c[s]); tracen(lq_e[s]); tracen(lq_x0[s]); tracen(lq_z0[s]); tracen(lq_x1[s]); tracen(lq_z1[s]); }
     if (op == 41) { for (let mut i: i64 = 0; i < 16; i += 1) { tracen(lq_why[i]); lq_why[i] = 0; } }
+    if (op == 42) { for (let mut x: i64 = load(51); x <= load(54); x += 1) { for (let mut z: i64 = load(53); z <= load(56); z += 1) { for (let mut y: i64 = load(52); y <= load(55); y += 1) { tracen(vox_get(x, y, z)); } } } }
+    if (op == 43) { let x0: i64 = load(51); let z0: i64 = load(52); let mut h: i64 = 7;
+        for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { if (x < load(53) || x > load(55) || z < load(54) || z > load(56)) { for (let mut y: i64 = 0; y < 64; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } } }
+        tracen(h); }
+    if (op == 44) { tracen(vox_light(load(51), load(52), load(53))); }
     if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
 }
 @shader
@@ -189,7 +194,15 @@ async function session(repo, modPath, mut, seed) {
   };
   s.seed = (v) => s.op(9, 0, v);
   s.cap = (v) => s.op(9, 6, v);          // the newest rule the cart makes: 1 gives the land of rule 1 for every piece
-  s.site = (lx, lz) => { const r = s.op(40, lx, lz); return { k: r[0], x: r[1], y: r[2], z: r[3], dx: r[4], dz: r[5], b: r[6], h: r[7], a: r[8], c: r[9], e: r[10] }; };
+  s.site = (lx, lz) => { const r = s.op(40, lx, lz); return { k: r[0], x: r[1], y: r[2], z: r[3], dx: r[4], dz: r[5], b: r[6], h: r[7], a: r[8], c: r[9], e: r[10], x0: r[11], z0: r[12], x1: r[13], z1: r[14] }; };
+  s.box = (x0, y0, z0, x1, y1, z1) => {          // the blocks of a box, x then z then y (one number each); the log holds about 4000 numbers, so it is read in slices
+    const ny = y1 - y0 + 1, nz = z1 - z0 + 1, out = [];
+    const px = nz * ny <= 3500 ? Math.floor(3500 / (nz * ny)) : 1, pz = nz * ny <= 3500 ? nz : Math.max(1, Math.floor(3500 / ny));
+    for (let x = x0; x <= x1; x += px) for (let z = z0; z <= z1; z += pz) out.push(...s.op(42, x, y0, z, Math.min(x1, x + px - 1), y1, Math.min(z1, z + pz - 1)));
+    return out;
+  };
+  s.hashEx = (x0, z0, bx0, bz0, bx1, bz1) => s.op(43, x0, z0, bx0, bz0, bx1, bz1)[0];          // the hash of a piece without the columns of a box
+  s.light = (x, y, z) => s.op(44, x, y, z)[0];
   // the camera to (x, z) and ticks until the land round it is made (vox_ready 64 or more); returns the ticks it took
   s.settle = (x, z, want) => {
     let n = 0;

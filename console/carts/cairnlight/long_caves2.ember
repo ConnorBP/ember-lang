@@ -167,6 +167,7 @@ fn lq_sign_mist(f0: i64, d: i64, f: i64) {
 fn lq_sign_drip(f0: i64, d: i64, f: i64) {
     for (let mut u: i64 = 2; u <= 8; u += 2) { q_set(u, 1, lq_lvl(f0, d, u) + 2, B_CRUST); q_set(u + 1, 0 - 1, lq_lvl(f0, d, u + 1) + 2, B_CRUST); }
     for (let mut u: i64 = 2; u <= 9; u += 1) { if (u % 3 != 0) { q_set(u, u % 2 == 0 ? 0 - 1 : 1, lq_lvl(f0, d, u) - 1, B_MUD); } }
+    q_box(11, 17, 0 - 4, 4, f - 4, f - 1, B_SLATE);          // a basin of stone (what lies under the hall may be air)
     q_box(12, 16, 0 - 3, 3, f - 3, f - 1, B_WATER);          // a lake, level with the floor: the far shore lies in the dark
     q_set(19, 0, f, B_CRATE);
 }

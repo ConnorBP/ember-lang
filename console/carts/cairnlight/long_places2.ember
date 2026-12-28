@@ -23,17 +23,22 @@ fn lq_bad_ground(cx: i64, cz: i64) -> bool {          // wet, steep, a village, 
     if (ll_o_v != 0) { lq_why[10] += 1; return true; }
     for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
     if (lo <= LL_SEA + 2 || hi > 50) { lq_why[9] += 1; return true; }
-    if (hi - lo > 5) { lq_why[11] += 1; return true; }
+    if (hi - lo > 7) { lq_why[11] += 1; return true; }
     if (!lq_far_from_all(cx, cz, 24, 40)) { lq_why[12] += 1; return true; }
-    if (!lq_no_road(cx, cz)) { lq_why[13] += 1; return true; }
+    ll_edges(cx, cz, 10); if (ll_e_n != 0) { lq_why[13] += 1; return true; }
     return false;
 }
 fn lq_place(s: i64, lx: i64, lz: i64) {
     let k: i64 = lq_pkind(lx, lz);
     if (k < 0 || lq_pbeaten(lx, lz, k)) { lq_why[8] += 1; return; }
     let h: i64 = lq_hash(lx, lz, 5);
-    let cx: i64 = lx * 64 + 24 + (h & 15); let cz: i64 = lz * 64 + 24 + ((h >> 4) & 15);
-    if (lq_bad_ground(cx, cz)) { return; }
+    let mut cx: i64 = 0; let mut cz: i64 = 0; let mut ok: bool = false;
+    for (let mut c: i64 = 0; c < 6 && !ok; c += 1) {          // six tries at the place: the ground of a lot is seldom flat everywhere
+        let hc: i64 = c == 0 ? h : lq_hash(lx, lz, 20 + c);
+        cx = lx * 64 + 20 + (hc & 31); cz = lz * 64 + 20 + ((hc >> 5) & 31);
+        ok = !lq_bad_ground(cx, cz);
+    }
+    if (!ok) { return; }
     let hy: i64 = ll_ground(cx, cz); let b: i64 = ll_o_b;
     if (k == 5 && hy < LL_SEA + 10) { return; }
     lq_k[s] = 8 + k; lq_x[s] = cx; lq_y[s] = hy; lq_z[s] = cz; lq_b[s] = b; lq_h[s] = h;
@@ -47,7 +52,7 @@ fn lq_place(s: i64, lx: i64, lz: i64) {
 
 // ---- drawing a place ----
 global p_cx: i64 = 0; global p_hy: i64 = 0; global p_cz: i64 = 0; global p_w: i64 = 0;
-fn pl_room(r: i64, up: i64) { ll_b(p_cx - r, p_hy - 4, p_cz - r, p_cx + r, p_hy - 1, p_cz + r, B_LOAM); ll_b(p_cx - r, p_hy, p_cz - r, p_cx + r, p_hy + up, p_cz + r, 0); }
+fn pl_room(r: i64, up: i64) { ll_b(p_cx - r, p_hy - 6, p_cz - r, p_cx + r, p_hy - 1, p_cz + r, B_LOAM); ll_b(p_cx - r, p_hy, p_cz - r, p_cx + r, p_hy + up, p_cz + r, 0); }
 fn pl_track() {          // a bed of roadstone, sleepers, two lines of slate for rails, a post at the end, a crate behind it
     pl_room(7, 6);
     ll_b(p_cx - 7, p_hy - 1, p_cz - 1, p_cx + 7, p_hy - 1, p_cz + 1, B_ROAD);

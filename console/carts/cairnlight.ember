@@ -9825,6 +9825,26 @@ fn ll_load_pictures() {
         ..3333..
         ..2222..
     """, 11);
+    ll_tex(r"""
+        ........
+        .e..e.e.
+        .e.ce.e.
+        ee.ee.ee
+        e4eeeee4
+        4e4ece4e
+        e4e4e4ee
+        44e44e44
+    """, 34);
+    ll_tex(r"""
+        33353333
+        35333533
+        33ccc333
+        3cc5cc53
+        3c5.5c33
+        3cc5cc53
+        33ccc333
+        53333353
+    """, 35);
 }
 
 fn ll_load_blocks() {
@@ -9841,6 +9861,8 @@ fn ll_load_blocks() {
     vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
     vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, BF_GLOWTEX + 9 * 16);
     vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
+    vox_block(B_SHINE, T_LL + 34, T_LL + 34, 256 + 4 * 16);
+    vox_block(B_LDOOR, T_LL + 35, T_LL + 35, 512);
 }
 // --- end import: long_blocks.ember ---
 // --- begin import: long_land.ember ---
@@ -10023,7 +10045,7 @@ fn home_hut(i: i64) { ll_hh_make(); g_hh_x = ll_hh_x[i]; g_hh_y = ll_hh_y[i]; g_
 
 fn ll_places_find(x0: i64, z0: i64) { if (abs(x0) < 400 && abs(z0) < 500) { ll_hh_make(); } ll_plot(x0, z0); }
 fn ll_cleared_home(x: i64, z: i64) -> bool { let mut c: bool = false; for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(x - ll_hh_x[i]) < 6 && abs(z - ll_hh_z[i] + 2) < 8) { c = true; } } return c; }
-fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)); }
+fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)) || (g_ll_rule >= 2 && lq_clear(x, z)); }
 fn ll_places(x0: i64, z0: i64) {
     ll_px0 = x0; ll_pz0 = z0;
     if (abs(x0) < 400 && abs(z0) < 500) {
@@ -10460,9 +10482,10 @@ fn ll_prepare(x0: i64, z0: i64) {
     if (ll_coarse != 0) { ll_cols_coarse(x0, z0); } else { ll_cols_near(x0, z0); }
     if (ll_e_n > 0) { ll_road_cols(); }
 }
-@land
-fn ll_land(x0: i64, z0: i64) {
+fn ll_make(x0: i64, z0: i64, rule: i64) {
+    g_ll_rule = rule;
     ll_places_find(x0, z0);
+    if (rule >= 2) { lq_find(x0, z0); }
     ll_prepare(x0, z0);
     ll_fill(x0, z0);
     ll_land_extras(x0, z0);
@@ -10475,7 +10498,11 @@ fn ll_land(x0: i64, z0: i64) {
     ll_scatter(x0, z0);
     if (fd < 33) { ll_stands(x0, z0); }
     ll_places(x0, z0);
+    if (rule >= 2) { ll_rule2(x0, z0); }
 }
+global g_ll_cap: i64 = 2;
+@land(2)
+fn ll_land(x0: i64, z0: i64, rule: i64) { ll_make(x0, z0, min(rule, g_ll_cap)); }
 // --- end import: long_fill.ember ---
 // --- begin import: long_water.ember ---
 
@@ -10660,6 +10687,389 @@ fn ll_scatter(x0: i64, z0: i64) {
     }
 }
 // --- end import: long_caves.ember ---
+// --- begin import: long_caves2.ember ---
+
+
+
+
+
+
+
+const LQ_SHINE: i64 = 0; const LQ_MIST: i64 = 1; const LQ_DRIP: i64 = 2; const LQ_STEP: i64 = 3; const LQ_GNAW: i64 = 4;
+global g_ll_rule: i64 = 1; global lq_land: i64 = 0; global lq_why: i64[16];
+global lq_ok: i64[4]; global lq_lx: i64[4]; global lq_lz: i64[4]; global lq_sd: i64[4];
+global lq_k: i64[4];
+global lq_x: i64[4]; global lq_y: i64[4]; global lq_z: i64[4];
+global lq_dx: i64[4]; global lq_dz: i64[4];
+global lq_h: i64[4]; global lq_b: i64[4];
+global lq_x0: i64[4]; global lq_z0: i64[4]; global lq_x1: i64[4]; global lq_z1: i64[4];
+global lq_a: i64[4]; global lq_c: i64[4]; global lq_e: i64[4];
+
+fn lq_hash(lx: i64, lz: i64, salt: i64) -> i64 { return hash(g_ll_seed * 7919 + lx * 41 + salt * 7, lz * 59 + 3 + salt); }
+
+global q_ex: i64 = 0; global q_ez: i64 = 0; global q_dx: i64 = 1; global q_dz: i64 = 0;
+fn q_x(u: i64, v: i64) -> i64 { return q_ex + q_dx * u + q_dz * v; }
+fn q_z(u: i64, v: i64) -> i64 { return q_ez + q_dz * u + q_dx * v; }
+fn q_box(u0: i64, u1: i64, v0: i64, v1: i64, y0: i64, y1: i64, id: i64) {
+    let xa: i64 = q_x(u0, v0); let xb: i64 = q_x(u1, v1); let za: i64 = q_z(u0, v0); let zb: i64 = q_z(u1, v1);
+    ll_b(min(xa, xb), y0, min(za, zb), max(xa, xb), y1, max(za, zb), id);
+}
+fn q_set(u: i64, v: i64, y: i64, id: i64) { ll_s(q_x(u, v), y, q_z(u, v), id); }
+fn q_g(u: i64, v: i64) -> i64 { return ll_ground(q_x(u, v), q_z(u, v)); }
+
+
+fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        if (max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i])) < rf) { return false; }
+        if (ll_t_vy[i] != 0 && max(abs(x - ll_t_vx[i]), abs(z - ll_t_vz[i])) < rv) { return false; }
+    }
+    return true;
+}
+fn lq_no_road(x: i64, z: i64) -> bool { ll_edges(x, z, 12); return ll_e_n == 0; }
+
+fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {
+    q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
+    let ax: i64 = q_x(22, 5) - lo_x; let az: i64 = q_z(22, 5) - lo_z; let bx: i64 = q_x(22, 0 - 5) - lo_x; let bz: i64 = q_z(22, 0 - 5) - lo_z;
+    if (min(min(ax, bx), min(az, bz)) < 4 || max(max(ax, bx), max(az, bz)) > 59 || min(ex - lo_x, ez - lo_z) < 4 || max(ex - lo_x, ez - lo_z) > 59) { lq_why[1] += 1; return 0 - 1; }
+    let fy: i64 = ll_ground(ex, ez);
+    if (fy < LL_SEA + 4 || fy > 46 || ll_o_v != 0) { lq_why[2] += 1; return 0 - 1; }
+    lq_land = ll_o_b;
+    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 2 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { lq_why[7] += 1; return 0 - 1; }
+
+    let gmin: i64 = min(min(min(q_g(12, 4), q_g(12, 0 - 4)), min(q_g(20, 4), q_g(20, 0 - 4))), min(q_g(16, 0), min(q_g(16, 4), q_g(16, 0 - 4))));
+    let drop: i64 = max(0, fy + 6 - gmin);
+    if (drop > 8 || fy - drop < LL_SEA + 2) { lq_why[3] += 1; return 0 - 1; }
+    if (q_g(6, 0) < fy - min(drop, 5) + 4 || q_g(9, 0) < fy - min(drop, 8) + 4 || q_g(11, 0) < fy - drop + 4 || q_g(8, 1) < fy - min(drop, 7) + 4 || q_g(8, 0 - 1) < fy - min(drop, 7) + 4) { lq_why[4] += 1; return 0 - 1; }
+    if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { lq_why[5] += 1; return 0 - 1; }
+    if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { lq_why[6] += 1; return 0 - 1; }
+    return fy + drop * 256;
+}
+fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {
+    q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
+    let ax: i64 = q_x(24, 4) - lo_x; let az: i64 = q_z(24, 4) - lo_z; let bx: i64 = q_x(24, 0 - 4) - lo_x; let bz: i64 = q_z(24, 0 - 4) - lo_z;
+    if (min(min(ax, bx), min(az, bz)) < 4 || max(max(ax, bx), max(az, bz)) > 59 || min(ex - lo_x, ez - lo_z) < 4 || max(ex - lo_x, ez - lo_z) > 59) { return 0 - 1; }
+    let fy: i64 = ll_ground(ex, ez);
+    if (fy < LL_SEA + 9 || fy > 46 || ll_o_v != 0) { return 0 - 1; }
+    lq_land = ll_o_b;
+    if (abs(q_g(4, 0) - fy) > 2 || abs(q_g(7, 0) - fy) > 2 || abs(q_g(4, 2) - fy) > 3 || abs(q_g(4, 0 - 2) - fy) > 3) { return 0 - 1; }
+    for (let mut k: i64 = 0; k < 6; k += 1) {
+        let u: i64 = 9 + k * 3;
+        if (q_g(u, 0) < fy || q_g(u, 3) < fy - 1 || q_g(u, 0 - 3) < fy - 1) { return 0 - 1; }
+    }
+    if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
+    if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    return fy;
+}
+fn lq_dir(c: i64) { q_dx = c == 0 ? 1 : (c == 1 ? 0 - 1 : 0); q_dz = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); }
+
+const LQ_SIGNS: i64[32] = [15, 30, 75, 100,   15, 30, 70, 100,   10, 20, 90, 100,   30, 45, 60, 100,   10, 80, 90, 100,   30, 30, 40, 100,   25, 45, 85, 100,   75, 75, 75, 100];
+fn lq_sign(b: i64, r: i64) -> i64 {
+    let o: i64 = b * 4;
+    if (r < LQ_SIGNS[o]) { return LQ_SHINE; }
+    if (r < LQ_SIGNS[o + 1]) { return LQ_MIST; }
+    if (r < LQ_SIGNS[o + 2]) { return LQ_DRIP; }
+    return LQ_GNAW;
+}
+fn lq_set_box(s: i64, x0: i64, z0: i64, x1: i64, z1: i64) { lq_x0[s] = min(x0, x1); lq_z0[s] = min(z0, z1); lq_x1[s] = max(x0, x1); lq_z1[s] = max(z0, z1); }
+fn lq_cave_found(s: i64, lx: i64, lz: i64, ex: i64, ez: i64, fy: i64, k: i64) {
+    lq_k[s] = k; lq_x[s] = ex; lq_y[s] = fy; lq_z[s] = ez; lq_dx[s] = q_dx; lq_dz[s] = q_dz;
+    let wx: i64 = q_x(k == LQ_STEP ? 24 : 21, 6); let wz: i64 = q_z(k == LQ_STEP ? 24 : 21, 6); let vx: i64 = q_x(0 - 3, 0 - 6); let vz: i64 = q_z(0 - 3, 0 - 6);
+    lq_set_box(s, wx, wz, vx, vz);
+}
+fn lq_cave(s: i64, lx: i64, lz: i64) {
+    let lo_x: i64 = lx * 64; let lo_z: i64 = lz * 64;
+    let hs: i64 = lq_hash(lx, lz, 2);
+    let mxl: i64 = fdiv(lo_x + 32, 320); let mzl: i64 = fdiv(lo_z + 32, 320);
+    let stair: bool = ll_mod(hash(g_ll_seed * 7919 + mxl * 3 + 1, mzl * 5 + 2), 3) == 0 && (hs & 3) != 0;
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
+        let ex: i64 = lo_x + 6 + (hc & 31) + ((hc >> 11) & 15); let ez: i64 = lo_z + 6 + ((hc >> 5) & 31) + ((hc >> 12) & 15); lq_dir((hc >> 4) & 3);
+        let dx: i64 = q_dx; let dz: i64 = q_dz;
+        let fy: i64 = stair ? lq_stair_try(ex, ez, dx, dz, lo_x, lo_z) : lq_cave_try(ex, ez, dx, dz, lo_x, lo_z);
+        if (fy >= 0) {
+            let b: i64 = lq_land;
+            lq_b[s] = b; lq_h[s] = hs; lq_a[s] = fy >> 8;
+            lq_cave_found(s, lx, lz, ex, ez, fy & 255, stair ? LQ_STEP : lq_sign(b, (hs >> 2) % 100));
+            return;
+        }
+    }
+}
+fn lq_make(s: i64, lx: i64, lz: i64) {
+    lq_ok[s] = 1; lq_lx[s] = lx; lq_lz[s] = lz; lq_sd[s] = g_ll_seed; lq_k[s] = 0 - 1; lq_a[s] = 0; lq_c[s] = 0; lq_e[s] = 0; lq_dx[s] = 0; lq_dz[s] = 0;
+    ll_plot(lx * 64, lz * 64);
+    if (ll_l_k >= 0) { return; }
+    let r: i64 = lq_hash(lx, lz, 1) % 100;
+    if (r < 24) { lq_cave(s, lx, lz); } else { lq_place(s, lx, lz); }
+}
+fn lq_site(lx: i64, lz: i64) -> i64 {
+    let s: i64 = (lx + lz * 3) & 3;
+    if (lq_ok[s] == 1 && lq_lx[s] == lx && lq_lz[s] == lz && lq_sd[s] == g_ll_seed) { return s; }
+    lq_make(s, lx, lz);
+    return s;
+}
+fn lq_find(x0: i64, z0: i64) { lq_site(fdiv(x0, 64), fdiv(z0, 64)); }
+fn lq_clear(x: i64, z: i64) -> bool {
+    let s: i64 = lq_site(fdiv(x, 64), fdiv(z, 64));
+    return lq_k[s] >= 0 && x >= lq_x0[s] - 1 && x <= lq_x1[s] + 1 && z >= lq_z0[s] - 1 && z <= lq_z1[s] + 1;
+}
+
+
+const LQ_WALL: i64[8] = [B_SLATEBRICK, B_SLATEBRICK, B_MUD, B_SLATEBRICK, B_SLATEBRICK, B_CRUST, B_PLASTER, B_CLINKER];
+fn lq_lvl(f0: i64, drop: i64, u: i64) -> i64 { return f0 - clamp(u - 1, 0, drop); }
+fn lq_moss(f0: i64, drop: i64, u0: i64, u1: i64) {
+    for (let mut u: i64 = u0; u <= u1; u += 1) {
+        let q: i64 = hash(g_ll_seed * 7919 + q_x(u, 0) * 3 + 1, q_z(u, 0) + 5); let y: i64 = lq_lvl(f0, drop, u);
+        if ((q & 3) == 0) { q_set(u, (q & 4) == 0 ? 1 : 0 - 1, y, B_SHINE); }
+        if (((q >> 3) & 7) == 0) { q_set(u, (q & 4) == 0 ? 0 - 1 : 1, y, B_SHINE); }
+    }
+}
+fn lq_way(f0: i64, drop: i64, b: i64) {
+    let w: i64 = LQ_WALL[b];
+    for (let mut u: i64 = 0; u <= 11; u += 1) {
+        let l: i64 = lq_lvl(f0, drop, u);
+        q_box(u, u, 0 - 1, 1, l, u <= 4 ? f0 + 3 : l + 2, 0);
+        if (u >= 2) { q_box(u, u, 0 - 1, 1, l - 1, l - 1, B_SLATE); }
+        if (u <= 4) { let top: i64 = u >= 3 ? f0 + 3 : f0 + 1; q_box(u, u, 0 - 2, 0 - 2, l, top, w); q_box(u, u, 2, 2, l, top, w); }
+        if (u == 3 || u == 4) { q_box(u, u, 0 - 2, 2, f0 + 4, f0 + 4, w); }
+    }
+}
+fn lq_hall(fy: i64) {
+    q_box(12, 20, 0 - 4, 4, fy, fy + 3, 0); q_box(12, 20, 0 - 4, 4, fy - 1, fy - 1, B_SLATE);
+    q_box(12, 12, 0 - 4, 0 - 4, fy, fy + 3, B_SLATE); q_box(12, 12, 4, 4, fy, fy + 3, B_SLATE); q_box(20, 20, 0 - 4, 0 - 4, fy, fy + 3, B_SLATE); q_box(20, 20, 4, 4, fy, fy + 3, B_SLATE);
+}
+
+fn lq_sign_shine(f0: i64, d: i64, f: i64, b: i64) {
+    for (let mut i: i64 = 0; i < 9; i += 1) { q_set(1 + i, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i) + 1 + (i % 3 == 0 ? 1 : 0), B_STONE); q_set(1 + i, i % 2 == 0 ? 0 - 2 : 2, lq_lvl(f0, d, 1 + i) + (i % 3 == 1 ? 2 : 0), B_STONE); }
+    q_set(3, 0 - 2, f0 + 2, B_STONE); q_set(3, 2, f0 + 2, B_STONE); q_set(4, 0 - 2, f0 + 3, B_STONE); q_set(4, 2, f0 + 3, B_STONE);
+    q_set(5, 0 - 2, lq_lvl(f0, d, 5) + 2, B_COPPERSTONE); q_set(6, 2, lq_lvl(f0, d, 6) + 1, B_TINSTONE);
+    if (b == LL_CINDER) { q_box(14, 18, 0 - 2, 2, f - 3, f - 1, B_SLAG); }
+    else { for (let mut i: i64 = 0; i < 8; i += 1) { q_set(13 + i, i % 2 == 0 ? 5 : 0 - 5, f + 1 + (i % 3 == 0 ? 1 : 0), B_STONE); } }
+    q_set(19, 0, f, B_CRATE);
+}
+fn lq_sign_mist(f0: i64, d: i64, f: i64) {
+    for (let mut u: i64 = 0; u <= 4; u += 1) { let l: i64 = lq_lvl(f0, d, u); q_box(u, u, 0 - 1, 1, l - 1, l - 1, B_SNOW); }
+    for (let mut i: i64 = 0; i < 5; i += 1) { q_set(1 + i * 2, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i * 2) + (i & 1), B_ICE); }
+    q_box(17, 19, 5, 5, f, f + 2, B_ICE); q_set(18, 5, f + 1, B_SKYIRON);
+    q_box(13, 19, 0 - 4, 4, f - 1, f - 1, B_SNOW);
+    q_box(14, 14, 0 - 5, 0 - 5, f, f + 1, B_ICE); q_box(16, 16, 0 - 5, 0 - 5, f + 1, f + 2, B_ICE);
+    q_set(19, 0, f, B_CRATE);
+}
+fn lq_sign_drip(f0: i64, d: i64, f: i64) {
+    for (let mut u: i64 = 2; u <= 8; u += 2) { q_set(u, 1, lq_lvl(f0, d, u) + 2, B_CRUST); q_set(u + 1, 0 - 1, lq_lvl(f0, d, u + 1) + 2, B_CRUST); }
+    for (let mut u: i64 = 2; u <= 9; u += 1) { if (u % 3 != 0) { q_set(u, u % 2 == 0 ? 0 - 1 : 1, lq_lvl(f0, d, u) - 1, B_MUD); } }
+    q_box(12, 16, 0 - 3, 3, f - 3, f - 1, B_WATER);
+    q_set(19, 0, f, B_CRATE);
+}
+fn lq_sign_gnaw(f0: i64, d: i64, f: i64) {
+    for (let mut u: i64 = 1; u <= 9; u += 1) {
+        let q: i64 = hash(g_ll_seed * 7919 + q_x(u, 0), q_z(u, 0) + 77); let l: i64 = lq_lvl(f0, d, u);
+        if ((q & 3) != 0) { q_set(u, 2, l + (q >> 2 & 1), 0); }
+        if (((q >> 3) & 3) != 0) { q_set(u, 0 - 2, l + (q >> 5 & 1), 0); }
+    }
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let q: i64 = hash(g_ll_seed * 7919 + q_x(12 + i, 0) * 5, q_z(12 + i, 0) + 191);
+        q_set(12 + i, (q & 1) == 0 ? 5 : 0 - 5, f + (q >> 1 & 1), 0); q_set(12 + i, (q & 2) == 0 ? 0 - 5 : 5, f + (q >> 3 & 1), 0);
+    }
+    q_set(19, 0, f, B_CRATE); q_set(17, 3, f, B_BOARDS);
+}
+fn lq_draw_stair(s: i64) {
+    let fy: i64 = lq_y[s]; let f: i64 = fy - 7; let w: i64 = B_SLATEBRICK;
+    for (let mut j: i64 = 0; j < 8; j += 1) {
+        q_box(j, j, 0 - 1, 1, fy - j, fy + 7, 0); q_box(j, j, 0 - 1, 1, fy - j - 1, fy - j - 1, w);
+        q_box(j, j, 0 - 2, 0 - 2, fy - j - 1, fy + 1, w); q_box(j, j, 2, 2, fy - j - 1, fy + 1, w);
+    }
+    q_box(3, 3, 0 - 2, 2, fy + 3, fy + 3, w); q_box(3, 3, 0 - 2, 0 - 2, fy + 2, fy + 3, w); q_box(3, 3, 2, 2, fy + 2, fy + 3, w);
+    q_box(8, 16, 0 - 2, 2, f - 1, f + 3, w); q_box(8, 15, 0 - 1, 1, f, f + 2, 0);
+    lq_moss(f, 0, 9, 14);
+    q_box(17, 24, 0 - 4, 4, f - 1, f + 4, w); q_box(17, 23, 0 - 3, 3, f, f + 3, 0);
+    q_box(16, 16, 0, 0, f, f + 1, B_LDOOR);
+    q_set(23, 0, f, w); q_set(23, 0, f + 1, B_SIGN); q_set(22, 3, f, B_CRATE); q_set(23, 0 - 3, f, B_SHINE); q_set(17, 3, f, B_SHINE);
+}
+fn lq_draw_cave(s: i64) {
+    q_ex = lq_x[s]; q_ez = lq_z[s]; q_dx = lq_dx[s]; q_dz = lq_dz[s];
+    let f0: i64 = lq_y[s]; let k: i64 = lq_k[s]; let b: i64 = lq_b[s]; let d: i64 = lq_a[s]; let f: i64 = f0 - d;
+    if (k == LQ_STEP) { lq_draw_stair(s); return; }
+    lq_way(f0, d, b);
+    lq_hall(f);
+    lq_moss(f0, d, 5, 11);
+    if (k == LQ_SHINE) { lq_sign_shine(f0, d, f, b); } else if (k == LQ_MIST) { lq_sign_mist(f0, d, f); } else if (k == LQ_DRIP) { lq_sign_drip(f0, d, f); } else { lq_sign_gnaw(f0, d, f); }
+}
+// --- end import: long_caves2.ember ---
+// --- begin import: long_places2.ember ---
+
+
+
+
+
+const LQ_COT: i64[12] = [0, 0, 0, 909, 525, 244, 0, 0 - 244, 0 - 525, 0 - 909, 0, 0];
+const LQ_TOWER_H: i64 = 10;
+fn lq_pkind(nx: i64, nz: i64) -> i64 { let r: i64 = lq_hash(nx, nz, 1) % 100; return r >= 24 ? lq_hash(nx, nz, 3) % 12 : 0 - 1; }
+fn lq_pbeaten(lx: i64, lz: i64, k: i64) -> bool {
+    let h: i64 = lq_hash(lx, lz, 4);
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let nx: i64 = lx + i % 3 - 1; let nz: i64 = lz + i / 3 - 1;
+        if (i != 4 && lq_pkind(nx, nz) == k) { let nh: i64 = lq_hash(nx, nz, 4); if (nh > h || (nh == h && nx * 4096 + nz > lx * 4096 + lz)) { return true; } }
+    }
+    return false;
+}
+fn lq_tower_hour(h: i64) -> i64 { let t: i64 = 3 + (h >> 4) % 6; return t >= 6 ? t + 1 : t; }
+fn lq_tip_x(cx: i64, hour: i64) -> i64 { return cx - (LQ_TOWER_H * LQ_COT[hour]) / 1000; }
+fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] * 42) / 100000; }
+fn lq_bad_ground(cx: i64, cz: i64) -> bool {
+    let m: i64 = 8;
+    let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
+    if (ll_o_v != 0) { lq_why[10] += 1; return true; }
+    for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
+    if (lo <= LL_SEA + 2 || hi > 50) { lq_why[9] += 1; return true; }
+    if (hi - lo > 5) { lq_why[11] += 1; return true; }
+    if (!lq_far_from_all(cx, cz, 24, 40)) { lq_why[12] += 1; return true; }
+    if (!lq_no_road(cx, cz)) { lq_why[13] += 1; return true; }
+    return false;
+}
+fn lq_place(s: i64, lx: i64, lz: i64) {
+    let k: i64 = lq_pkind(lx, lz);
+    if (k < 0 || lq_pbeaten(lx, lz, k)) { lq_why[8] += 1; return; }
+    let h: i64 = lq_hash(lx, lz, 5);
+    let cx: i64 = lx * 64 + 24 + (h & 15); let cz: i64 = lz * 64 + 24 + ((h >> 4) & 15);
+    if (lq_bad_ground(cx, cz)) { return; }
+    let hy: i64 = ll_ground(cx, cz); let b: i64 = ll_o_b;
+    if (k == 5 && hy < LL_SEA + 10) { return; }
+    lq_k[s] = 8 + k; lq_x[s] = cx; lq_y[s] = hy; lq_z[s] = cz; lq_b[s] = b; lq_h[s] = h;
+    lq_set_box(s, cx - 11, cz - 11, cx + 11, cz + 11);
+    if (k == 4) {
+        let hour: i64 = lq_tower_hour(h >> 3); lq_e[s] = hour;
+        let tx: i64 = lq_tip_x(cx, hour); let tz: i64 = lq_tip_z(cz, hour);
+        lq_a[s] = tx; lq_c[s] = tz; lq_h[s] = ll_ground(tx, tz);
+    }
+}
+
+
+global p_cx: i64 = 0; global p_hy: i64 = 0; global p_cz: i64 = 0; global p_w: i64 = 0;
+fn pl_room(r: i64, up: i64) { ll_b(p_cx - r, p_hy - 4, p_cz - r, p_cx + r, p_hy - 1, p_cz + r, B_LOAM); ll_b(p_cx - r, p_hy, p_cz - r, p_cx + r, p_hy + up, p_cz + r, 0); }
+fn pl_track() {
+    pl_room(7, 6);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 1, p_cx + 7, p_hy - 1, p_cz + 1, B_ROAD);
+    for (let mut i: i64 = 0 - 6; i <= 3; i += 1) { if (i % 2 == 0) { ll_b(p_cx + i, p_hy - 1, p_cz - 1, p_cx + i, p_hy - 1, p_cz + 1, B_BOARDS); } }
+    ll_b(p_cx - 6, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz - 1, B_SLATE); ll_b(p_cx - 6, p_hy, p_cz + 1, p_cx + 3, p_hy, p_cz + 1, B_SLATE);
+    ll_b(p_cx + 4, p_hy, p_cz - 1, p_cx + 4, p_hy + 1, p_cz + 1, B_WOOD); ll_s(p_cx + 6, p_hy, p_cz, B_CRATE);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 3, p_cx - 7, p_hy - 1, p_cz + 3, B_ROAD);
+}
+fn pl_bridge() {
+    pl_room(8, 8);
+    ll_b(p_cx - 3, p_hy - 7, p_cz - 8, p_cx + 3, p_hy - 1, p_cz + 8, 0);
+    ll_b(p_cx - 3, p_hy - 8, p_cz - 8, p_cx + 3, p_hy - 8, p_cz + 8, B_SLATE);
+    ll_b(p_cx - 4, p_hy - 8, p_cz - 1, p_cx - 3, p_hy - 2, p_cz + 1, p_w);
+    ll_b(p_cx - 4, p_hy - 1, p_cz - 1, p_cx - 2, p_hy - 1, p_cz + 1, B_BOARDS); ll_b(p_cx + 3, p_hy - 1, p_cz - 1, p_cx + 5, p_hy - 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx - 7, p_hy - 1, p_cz - 1, p_cx - 5, p_hy - 1, p_cz + 1, B_ROAD);
+    ll_s(p_cx - 2, p_hy, p_cz, B_CRATE); ll_s(p_cx + 5, p_hy, p_cz + 1, B_WAYSTONE);
+}
+fn pl_boat() {
+    pl_room(6, 5);
+    ll_b(p_cx - 4, p_hy - 2, p_cz - 2, p_cx + 4, p_hy - 1, p_cz + 2, 0);
+    ll_b(p_cx - 4, p_hy - 3, p_cz - 2, p_cx + 4, p_hy - 3, p_cz + 2, B_KEEL);
+    ll_b(p_cx - 4, p_hy - 2, p_cz - 2, p_cx + 4, p_hy, p_cz - 2, B_BOARDS); ll_b(p_cx - 4, p_hy - 2, p_cz + 2, p_cx + 4, p_hy, p_cz + 2, B_BOARDS);
+    ll_b(p_cx + 4, p_hy - 2, p_cz - 1, p_cx + 4, p_hy + 1, p_cz + 1, B_BOARDS); ll_b(p_cx - 4, p_hy - 2, p_cz - 1, p_cx - 4, p_hy - 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx - 5, p_hy - 1, p_cz + 3, p_w); ll_b(p_cx + 1, p_hy - 2, p_cz, p_cx + 1, p_hy + 3, p_cz, B_WOOD);
+    ll_s(p_cx - 2, p_hy - 2, p_cz, B_CRATE);
+}
+fn pl_charcoal() {
+    pl_room(6, 7);
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz; let h: i64 = d <= 2 ? 4 : (d <= 6 ? 3 : (d <= 12 ? 2 : (d <= 20 ? 1 : 0)));
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, d <= 6 ? B_CLINKER : B_ASH); }
+    } }
+    ll_s(p_cx, p_hy, p_cz, B_STONE); ll_s(p_cx + 1, p_hy, p_cz, B_STONE); ll_s(p_cx, p_hy + 1, p_cz, B_STONE); ll_s(p_cx, p_hy, p_cz + 1, B_STONE);
+    ll_s(p_cx, p_hy + 4, p_cz, 0); ll_s(p_cx + 5, p_hy, p_cz, B_WOOD); ll_s(p_cx - 5, p_hy, p_cz + 1, B_WOOD);
+}
+fn pl_tower(s: i64) {
+    pl_room(4, 12);
+    ll_b(p_cx - 1, p_hy, p_cz - 1, p_cx + 1, p_hy + LQ_TOWER_H - 1, p_cz + 1, p_w);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx + 2, p_hy, p_cz + 2, p_w);
+    let n: i64 = lq_e[s];
+    for (let mut i: i64 = 0; i < n; i += 1) { ll_s(p_cx - 1 + i % 3, p_hy + 2 + i / 3, p_cz - 1, 0); }
+    ll_s(p_cx, p_hy + LQ_TOWER_H, p_cz, B_STONE);
+    let tx: i64 = lq_a[s]; let tz: i64 = lq_c[s]; let ty: i64 = lq_h[s] - 2;
+    ll_s(tx, ty, tz, B_CRATE);
+}
+fn pl_well() {
+    pl_room(6, 5);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx + 2, p_hy + 1, p_cz + 2, p_w); ll_b(p_cx - 1, p_hy, p_cz - 1, p_cx + 1, p_hy + 1, p_cz + 1, 0);
+    ll_b(p_cx - 2, p_hy, p_cz - 2, p_cx - 2, p_hy, p_cz - 2, 0); ll_b(p_cx - 2, p_hy, p_cz, p_cx - 2, p_hy, p_cz, 0);
+    ll_b(p_cx - 1, p_hy - 9, p_cz - 1, p_cx + 1, p_hy - 1, p_cz + 1, 0);
+    ll_b(p_cx - 3, p_hy - 8, p_cz - 7, p_cx + 3, p_hy - 8, p_cz - 2, B_SLATE);
+    ll_b(p_cx - 3, p_hy - 7, p_cz - 7, p_cx + 3, p_hy - 4, p_cz - 2, 0);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let rx: i64 = i < 3 ? 0 - 1 : (i < 5 ? i - 3 : (i == 5 ? 1 : (i == 6 ? 1 : 0)));
+        let rz: i64 = i < 3 ? i - 1 : (i < 5 ? 1 : (i == 5 ? 0 : (i == 6 ? 0 - 1 : 0 - 1)));
+        ll_b(p_cx + rx, p_hy - 9, p_cz + rz, p_cx + rx, p_hy - 1 - i, p_cz + rz, B_SLATEBRICK);
+    }
+    ll_b(p_cx, p_hy - 9, p_cz, p_cx, p_hy - 8, p_cz, B_WATER);
+    ll_s(p_cx - 3, p_hy - 7, p_cz - 4, B_STONE); ll_s(p_cx + 3, p_hy - 6, p_cz - 5, B_STONE); ll_s(p_cx - 2, p_hy - 7, p_cz - 6, B_CRATE); ll_s(p_cx + 2, p_hy - 7, p_cz - 6, B_TINSTONE);
+}
+fn pl_sluice() {
+    pl_room(8, 6);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 6; dz <= 6; dz += 1) {
+        let d: i64 = dx * dx + dz * dz;
+        if (d <= 36) { ll_b(p_cx + dx, p_hy - 2 - (d <= 16 ? 1 : 0), p_cz + dz, p_cx + dx, p_hy - 1, p_cz + dz, 0); ll_s(p_cx + dx, p_hy - 3 - (d <= 16 ? 1 : 0), p_cz + dz, B_MUD); }
+    } }
+    ll_b(p_cx + 7, p_hy - 3, p_cz - 3, p_cx + 7, p_hy + 1, p_cz + 3, p_w); ll_s(p_cx + 7, p_hy - 2, p_cz, B_SLUICE);
+    ll_s(p_cx - 1, p_hy - 4, p_cz + 1, B_CRATE); ll_s(p_cx - 5, p_hy - 2, p_cz - 3, B_REEDS);
+}
+fn pl_ship() {
+    pl_room(7, 8);
+    ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx + 5, p_hy - 1, p_cz + 3, B_SNOW);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx * 3 + dz * dz * 5; let h: i64 = d <= 12 ? 5 : (d <= 40 ? 4 : (d <= 80 ? 3 : (d <= 120 ? 2 : (d <= 150 ? 1 : 0))));
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_ICE); }
+    } }
+    ll_b(p_cx - 3, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz + 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz - 1, p_cx + 3, p_hy + 1, p_cz - 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz + 1, p_cx + 3, p_hy + 1, p_cz + 1, B_BOARDS);
+    ll_b(p_cx, p_hy + 1, p_cz, p_cx, p_hy + 3, p_cz, B_WOOD); ll_s(p_cx + 2, p_hy + 1, p_cz, B_CRATE); ll_s(p_cx - 2, p_hy + 1, p_cz, B_SKYIRON);
+}
+fn pl_pan() {
+    pl_room(7, 3);
+    ll_b(p_cx - 6, p_hy - 1, p_cz - 5, p_cx + 6, p_hy - 1, p_cz + 5, B_CRUST);
+    ll_b(p_cx - 6, p_hy, p_cz - 5, p_cx + 6, p_hy, p_cz - 5, B_CRUST); ll_b(p_cx - 6, p_hy, p_cz + 5, p_cx + 6, p_hy, p_cz + 5, B_CRUST);
+    ll_b(p_cx - 6, p_hy, p_cz - 5, p_cx - 6, p_hy, p_cz + 5, B_CRUST); ll_b(p_cx + 6, p_hy, p_cz - 5, p_cx + 6, p_hy, p_cz + 5, B_CRUST);
+    ll_s(p_cx, p_hy - 2, p_cz, B_CRATE); ll_s(p_cx, p_hy, p_cz, B_PLASTER); ll_s(p_cx, p_hy, p_cz - 5, 0);
+}
+fn pl_grave() {
+    pl_room(5, 5);
+    ll_b(p_cx - 2, p_hy, p_cz - 1, p_cx + 2, p_hy, p_cz + 1, B_LOAM); ll_b(p_cx - 1, p_hy + 1, p_cz, p_cx + 1, p_hy + 1, p_cz, B_LOAM);
+    ll_b(p_cx + 3, p_hy, p_cz - 1, p_cx + 3, p_hy + 2, p_cz + 1, p_w);
+    ll_s(p_cx + 2, p_hy, p_cz, B_SIGN);
+    ll_b(p_cx - 4, p_hy, p_cz - 3, p_cx - 4, p_hy + 1, p_cz - 3, B_WOOD);
+}
+fn pl_nest() {
+    pl_room(6, 4);
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz;
+        if (d <= 16) { ll_s(p_cx + dx, p_hy - 1, p_cz + dz, d <= 9 ? B_MUD : B_BOARDS); }
+        if (d >= 10 && d <= 16) { ll_s(p_cx + dx, p_hy, p_cz + dz, d >= 13 ? B_BOARDS : B_REEDS); }
+    } }
+    ll_s(p_cx - 1, p_hy, p_cz, B_PLASTER); ll_s(p_cx + 1, p_hy, p_cz + 1, B_PLASTER); ll_s(p_cx, p_hy, p_cz - 1, B_PLASTER); ll_s(p_cx + 1, p_hy, p_cz - 2, B_CRATE);
+}
+fn pl_arch() {
+    pl_room(6, 11);
+    for (let mut dx: i64 = 0 - 5; dx <= 5; dx += 1) { for (let mut dy: i64 = 0; dy <= 9; dy += 1) {
+        let d: i64 = dx * dx + (dy - 4) * (dy - 4);
+        let ring: bool = dy >= 4 && d >= 13 && d <= 25;
+        if (ring || (dy < 4 && (dx == 0 - 4 || dx == 4 || dx == 0 - 5 || dx == 5))) { ll_b(p_cx + dx, p_hy + dy, p_cz - 1, p_cx + dx, p_hy + dy, p_cz, p_w); }
+    } }
+}
+fn lq_draw_place(s: i64) {
+    p_cx = lq_x[s]; p_hy = lq_y[s]; p_cz = lq_z[s]; p_w = LQ_WALL[lq_b[s]];
+    let k: i64 = lq_k[s] - 8;
+    if (k == 0) { pl_track(); } else if (k == 1) { pl_bridge(); } else if (k == 2) { pl_boat(); } else if (k == 3) { pl_charcoal(); } else if (k == 4) { pl_tower(s); } else if (k == 5) { pl_well(); }
+    else if (k == 6) { pl_sluice(); } else if (k == 7) { pl_ship(); } else if (k == 8) { pl_pan(); } else if (k == 9) { pl_grave(); } else if (k == 10) { pl_nest(); } else { pl_arch(); }
+}
+
+fn ll_rule2(x0: i64, z0: i64) {
+    let s: i64 = lq_site(fdiv(x0, 64), fdiv(z0, 64));
+    if (lq_k[s] < 0 || x0 + 15 < lq_x0[s] || x0 > lq_x1[s] || z0 + 15 < lq_z0[s] || z0 > lq_z1[s]) { return; }
+    ll_px0 = x0; ll_pz0 = z0;
+    if (lq_k[s] < 8) { lq_draw_cave(s); } else { lq_draw_place(s); }
+}
+// --- end import: long_places2.ember ---
 // --- begin import: long_far.ember ---
 
 
@@ -10713,8 +11123,8 @@ fn ll_far_pool(x: i64, z: i64, h: i64) -> bool {
 }
 
 
-@far
-fn ll_far(x: i64, z: i64) -> i64 {
+@far(2)
+fn ll_far(x: i64, z: i64, rule: i64) -> i64 {
     let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
     if (h <= LL_SEA) {
         if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }
@@ -12920,14 +13330,209 @@ fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
 
 fn gl_slag(s: f32) -> i64 { return s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER)); }
 // --- end import: long_flow.ember ---
+// --- begin import: long_keeper.ember ---
 
-fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); }
-fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); }
-fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); }
-fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ll_ghosts_draw(); }
-fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); }
-fn ll_busy() -> bool { return lf_busy() || bo_busy(); }
-fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z); }
+
+
+
+
+
+
+const K_DOOR: i64 = 41; const K_PAGE: i64 = 42;
+const KP_T: i64 = 8;
+global kp_cx: i64 = 1 << 40; global kp_cz: i64 = 0; global kp_s: i64 = 0; global kp_i: i64 = 9;
+global kp_k: i64[9]; global kp_x: i64[9]; global kp_y: i64[9]; global kp_z: i64[9]; global kp_dx: i64[9]; global kp_dz: i64[9]; global kp_h: i64[9]; global kp_a: i64[9];
+global kp_page: i64 = 0 - 1; global kp_pt: i64 = 0; global kp_t: i64 = 0; global kp_open: i64 = 0;
+fn kp_load() { }
+fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; }
+fn kp_tick_lots() {
+    let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
+    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; }
+    if (kp_i >= 9 || vox_ready() < 48) { return; }
+    let i: i64 = kp_i; kp_i += 1;
+    let s: i64 = lq_site(lx + i % 3 - 1, lz + i / 3 - 1);
+    kp_k[i] = lq_k[s]; kp_x[i] = lq_x[s]; kp_y[i] = lq_y[s]; kp_z[i] = lq_z[s]; kp_dx[i] = lq_dx[s]; kp_dz[i] = lq_dz[s]; kp_h[i] = lq_h[s]; kp_a[i] = lq_a[s];
+}
+
+fn kp_u(i: i64, u: i64, v: i64) -> i64 { return kp_x[i] + kp_dx[i] * u + kp_dz[i] * v; }
+fn kp_w(i: i64, u: i64, v: i64) -> i64 { return kp_z[i] + kp_dz[i] * u + kp_dx[i] * v; }
+fn kp_door_light(i: i64, f: i64) -> i64 {
+    let mut best: i64 = 0;
+    for (let mut c: i64 = 0; c < 8; c += 1) {
+        let u: i64 = c < 5 ? 15 : (c < 7 ? 14 : 17); let v: i64 = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); let y: i64 = f + (c == 0 ? 0 : (c == 4 ? 2 : 1));
+        let l: i64 = vox_light(kp_u(i, u, v), y, kp_w(i, u, v));
+        if (l < 0) { continue; }
+        best = max(best, max(l & 15, ((l >> 4) & 7) >= 5 && night_level() < 3 ? 12 : 0));
+    }
+    return best;
+}
+fn kp_moving_lamp(i: i64, f: i64) -> bool {
+    if (lm_cstamp < frame() - 1) { return false; }
+    let dx: i64 = kp_u(i, 15, 0) * 256 + 128; let dz: i64 = kp_w(i, 15, 0) * 256 + 128;
+    for (let mut c: i64 = 0; c < lm_cn; c += 1) {
+        let ex: i64 = (lm_cx[c] - dx) >> 8; let ez: i64 = (lm_cz[c] - dz) >> 8; let ey: i64 = (lm_cy[c] >> 8) - f;
+        let d: i64 = ll_isq(ex * ex + ez * ez + ey * ey);
+        if (lm_cs[c] >= 8 && d < lm_cr[c] && lm_cs[c] * (lm_cr[c] - d) / lm_cr[c] >= KP_T) { return true; }
+    }
+    return false;
+}
+fn kp_door(i: i64) {
+    let f: i64 = kp_y[i] - 7; let x: i64 = kp_u(i, 16, 0); let z: i64 = kp_w(i, 16, 0);
+    if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
+    if (vox_get(kp_u(i, 16, 1), f, kp_w(i, 16, 1)) != B_SLATEBRICK) { return; }
+    let now: i64 = vox_get(x, f, z);
+    if (now != B_LDOOR && now != 0) { return; }
+    if (thing_near(x, z, 0, K_DOOR) == 0) { thing_put(K_DOOR, x, f, z, now == 0 ? 1 : 0, 0, 0, 0); }
+    let lit: bool = kp_door_light(i, f) >= KP_T || kp_moving_lamp(i, f);
+    if (lit && now == B_LDOOR) { vox_set(x, f, z, 0); vox_set(x, f + 1, z, 0); kp_open += 1; sfx_pickup(); }
+    else if (!lit && now == 0 && !cell_hits_body(x, f, z) && !cell_hits_body(x, f + 1, z)) { vox_set(x, f, z, B_LDOOR); vox_set(x, f + 1, z, B_LDOOR); }
+}
+fn kp_tick() {
+    kp_t += 1;
+    kp_tick_lots();
+    if (kp_pt > 0) { kp_pt -= 1; }
+    if ((kp_t & 7) != 3 || kp_i < 9) { return; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } }
+}
+
+fn kp_room_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == LQ_STEP && x == kp_u(i, 23, 0) && z == kp_w(i, 23, 0) && y == kp_y[i] - 6; }
+fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i]; }
+fn kp_page_at(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z) || kp_grave_sign(i, x, y, z)) { return (kp_h[i] >> 2) % 24; } }
+    return 0 - 1;
+}
+fn kp_in_room(x: i64, y: i64, z: i64) -> bool { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z)) { return true; } } return false; }
+fn kp_part(x: i64, y: i64, z: i64) {
+    if (thing_near(x, z, 0, K_PAGE) > 0) { return; }
+    if (thing_put(K_PAGE, x, y, z, 0, 0, 0, 0) == 0) { return; }
+    ll_give(I_SKYIRON, 1); ll_give(I_BRONZE, 3); sfx_pickup(); save_soon();
+}
+fn kp_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (id != B_SIGN || kp_pt > 0) { return false; }
+    let p: i64 = kp_page_at(x, y, z);
+    if (p < 0) { return false; }
+    kp_page = p; kp_pt = 30;
+    if (kp_in_room(x, y, z)) { kp_part(x, y, z); }
+    return true;
+}
+fn kp_line(p: i64, l: i64) -> i64 {
+    if (p == 0 && l == 0) { return text("THE FIRST FIRE WAS LIT BY"); }
+    if (p == 0 && l == 1) { return text("ONE HAND AND PASSED ALONG."); }
+    if (p == 0 && l == 2) { return text("EACH KEEPER LIT THE NEXT"); }
+    if (p == 0 && l == 3) { return text("AND WENT DOWN THE STAIR."); }
+    if (p == 1 && l == 0) { return text("A KEEPER NEVER SLEPT ABOVE"); }
+    if (p == 1 && l == 1) { return text("GROUND. THE STAIR IS COOL"); }
+    if (p == 1 && l == 2) { return text("AND DRY. THE DOOR OPENS TO"); }
+    if (p == 1 && l == 3) { return text("LIGHT, AND ONLY TO LIGHT."); }
+    if (p == 2 && l == 0) { return text("WE KEPT THE DOOR SHUT IN"); }
+    if (p == 2 && l == 1) { return text("THE DARK SO NO COLD WIND"); }
+    if (p == 2 && l == 2) { return text("REACHED THE LAMP WITHIN."); }
+    if (p == 2 && l == 3) { return text("IT WAS THOUGHT WISE."); }
+    if (p == 3 && l == 0) { return text("THE FIRES BURNED NINE"); }
+    if (p == 3 && l == 1) { return text("HUNDRED WINTERS. NOBODY"); }
+    if (p == 3 && l == 2) { return text("COUNTED. THEN ONE MORNING"); }
+    if (p == 3 && l == 3) { return text("THE FAR SMOKE STOPPED."); }
+    if (p == 4 && l == 0) { return text("THE NEAREST KEEPER WALKED"); }
+    if (p == 4 && l == 1) { return text("THREE DAYS TO ASK. HIS"); }
+    if (p == 4 && l == 2) { return text("FIRE WAS COLD AND HIS DOOR"); }
+    if (p == 4 && l == 3) { return text("SHUT. HE KNOCKED."); }
+    if (p == 5 && l == 0) { return text("A DOOR THAT OPENS TO LIGHT"); }
+    if (p == 5 && l == 1) { return text("NEEDS A LIGHT FROM"); }
+    if (p == 5 && l == 2) { return text("OUTSIDE. THE KEEPER INSIDE"); }
+    if (p == 5 && l == 3) { return text("HAD NO HAND TO CARRY ONE."); }
+    if (p == 6 && l == 0) { return text("ONE BY ONE THE FIRES WENT"); }
+    if (p == 6 && l == 1) { return text("OUT, EACH KEEPER WAITING"); }
+    if (p == 6 && l == 2) { return text("FOR THE SMOKE OF THE NEXT"); }
+    if (p == 6 && l == 3) { return text("BEFORE ADDING WOOD."); }
+    if (p == 7 && l == 0) { return text("THIS WAS OUR MISTAKE. EACH"); }
+    if (p == 7 && l == 1) { return text("LIT HIS FIRE ONLY WHEN THE"); }
+    if (p == 7 && l == 2) { return text("ONE BEFORE BURNED. THE"); }
+    if (p == 7 && l == 3) { return text("FIRST HAD NO ONE BEFORE."); }
+    if (p == 8 && l == 0) { return text("I WRITE THIS BY A LAMP I"); }
+    if (p == 8 && l == 1) { return text("DARE NOT SPEND. IF YOU"); }
+    if (p == 8 && l == 2) { return text("READ IT, YOU BROUGHT LIGHT"); }
+    if (p == 8 && l == 3) { return text("TO THIS DOOR. THANK YOU."); }
+    if (p == 9 && l == 0) { return text("THE PART IN THIS ROOM FITS"); }
+    if (p == 9 && l == 1) { return text("A MACHINE OF THE OLD LINE."); }
+    if (p == 9 && l == 2) { return text("TAKE IT. A KEEPER'S ROOM"); }
+    if (p == 9 && l == 3) { return text("IS MEANT TO BE EMPTIED."); }
+    if (p == 10 && l == 0) { return text("THE COLD CAME FROM THE"); }
+    if (p == 10 && l == 1) { return text("NORTH ONE WINTER. THE ICE"); }
+    if (p == 10 && l == 2) { return text("CAME DOWN TO THE FENS. THE"); }
+    if (p == 10 && l == 3) { return text("LOWEST FIRES WENT FIRST."); }
+    if (p == 11 && l == 0) { return text("WE COULD HAVE LIT THEM ALL"); }
+    if (p == 11 && l == 1) { return text("AGAIN. WE ARGUED WHO"); }
+    if (p == 11 && l == 2) { return text("SHOULD WALK FIRST, AND THE"); }
+    if (p == 11 && l == 3) { return text("ARGUING TOOK TILL SPRING."); }
+    if (p == 12 && l == 0) { return text("A GREAT CAIRN HOLDS A RING"); }
+    if (p == 12 && l == 1) { return text("OF FOUR. NO ONE KEEPER CAN"); }
+    if (p == 12 && l == 2) { return text("CLOSE IT. THE ORDER IS"); }
+    if (p == 12 && l == 3) { return text("WRITTEN IN THE ASH."); }
+    if (p == 13 && l == 0) { return text("DO NOT CURSE THE KEEPERS."); }
+    if (p == 13 && l == 1) { return text("A FIRE IS EASY TO LIGHT"); }
+    if (p == 13 && l == 2) { return text("AND HARD TO TRUST. THEY"); }
+    if (p == 13 && l == 3) { return text("WERE TIRED. THEY WERE FEW."); }
+    if (p == 14 && l == 0) { return text("A SHADOW TOWER TELLS THE"); }
+    if (p == 14 && l == 1) { return text("HOUR. AT THAT HOUR THE TIP"); }
+    if (p == 14 && l == 2) { return text("OF ITS SHADOW POINTS TO"); }
+    if (p == 14 && l == 3) { return text("WHAT WE HID."); }
+    if (p == 15 && l == 0) { return text("WE HID SKY IRON UNDER THE"); }
+    if (p == 15 && l == 1) { return text("SHADOWS. IT FALLS FROM THE"); }
+    if (p == 15 && l == 2) { return text("SKY IN WINTER AND IT NEVER"); }
+    if (p == 15 && l == 3) { return text("RUSTS."); }
+    if (p == 16 && l == 0) { return text("WHOEVER LIGHTS THE FIRES"); }
+    if (p == 16 && l == 1) { return text("AGAIN WILL FIND THE ROADS"); }
+    if (p == 16 && l == 2) { return text("STILL WALKABLE. WE KEPT"); }
+    if (p == 16 && l == 3) { return text("THE ROADS, LOST THE FIRES."); }
+    if (p == 17 && l == 0) { return text("THE WICKS ARE NOT SPIRITS."); }
+    if (p == 17 && l == 1) { return text("THEY ARE THE SMALL FOLK"); }
+    if (p == 17 && l == 2) { return text("WHO KEPT THE VILLAGE"); }
+    if (p == 17 && l == 3) { return text("LAMPS. THEY WAIT."); }
+    if (p == 18 && l == 0) { return text("THEY WAKE WHEN A FIRE"); }
+    if (p == 18 && l == 1) { return text("BURNS NEAR THEM. THEY ARE"); }
+    if (p == 18 && l == 2) { return text("SHY OF COLD AND OF LOUD"); }
+    if (p == 18 && l == 3) { return text("THINGS. BE GENTLE."); }
+    if (p == 19 && l == 0) { return text("A KEEPER'S LAST DUTY IS TO"); }
+    if (p == 19 && l == 1) { return text("LEAVE THE DOOR EASY FOR"); }
+    if (p == 19 && l == 2) { return text("THE NEXT. THIS DOOR OPENS"); }
+    if (p == 19 && l == 3) { return text("TO ANY LIGHT. WE MEANT IT."); }
+    if (p == 20 && l == 0) { return text("BRING A LAMP. DIG A SHAFT"); }
+    if (p == 20 && l == 1) { return text("TO THE NOON SUN IF YOU"); }
+    if (p == 20 && l == 2) { return text("HAVE NONE. SLAG WILL DO."); }
+    if (p == 20 && l == 3) { return text("BURNING REEDS WILL DO."); }
+    if (p == 21 && l == 0) { return text("A BOAT'S LANTERN WILL DO."); }
+    if (p == 21 && l == 1) { return text("IT WAS OUR OLDEST JEST"); }
+    if (p == 21 && l == 2) { return text("ABOUT THE DOOR: IT OPENS"); }
+    if (p == 21 && l == 3) { return text("TO A LANTERN ON WATER."); }
+    if (p == 22 && l == 0) { return text("WHEN THE LAST FIRE BURNS"); }
+    if (p == 22 && l == 1) { return text("THERE WILL BE NO NEED FOR"); }
+    if (p == 22 && l == 2) { return text("PAGES. UNTIL THEN WE WRITE"); }
+    if (p == 22 && l == 3) { return text("THEM AND LEAVE THEM."); }
+    if (p == 23 && l == 0) { return text("THE FIRES WENT OUT BECAUSE"); }
+    if (p == 23 && l == 1) { return text("EACH WAITED FOR THE OTHER."); }
+    if (p == 23 && l == 2) { return text("LIGHT ONE. THEY WILL"); }
+    if (p == 23 && l == 3) { return text("ANSWER. THEY ALWAYS DID."); }
+    return text("");
+}
+fn kp_hud() {
+    if (kp_page < 0) { return; }
+    for (let mut b: i64 = 0; b < 14; b += 1) { if (kp_pt < 20 && btnp(b)) { kp_page = 0 - 1; return; } }
+    panel(8, 30, 144, 62);
+    color(C_SAND); cursor(14, 35); text("PAGE "); num(kp_page + 1); text(" OF 24");
+    color(C_TEXT);
+    for (let mut l: i64 = 0; l < 4; l += 1) { cursor(14, 47 + l * 9); kp_line(kp_page, l); }
+}
+fn kp_busy() -> bool { return kp_page >= 0; }
+fn kp_draw() { }
+// --- end import: long_keeper.ember ---
+
+fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); kp_load(); }
+fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); kp_new(); }
+fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); kp_tick(); }
+fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); kp_draw(); ll_ghosts_draw(); }
+fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); kp_hud(); }
+fn ll_busy() -> bool { return lf_busy() || bo_busy() || kp_busy(); }
+fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z); }
 fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); }
 fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); }
 fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); }
