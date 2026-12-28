@@ -110,18 +110,19 @@ rests(n):  down(n) is a wall, or is full; a source also on a source          # e
 
 ways(n):                                                   # a mask of sides
     for each free side d: walk outward over free cells of the layer, up to 4 steps (the side itself is step 1)
-        a cell whose down is not a wall is a drop: a[d] = the nearest one, u[d] = the nearest one that is not full. One does not walk on over a drop that is not full
-    r = min(u)
-    r is none:  every free side                            # no way down: it spreads
-    else:       every side with a[d] <= r                  # all the drops up to the nearest that is not full
+        a cell whose down is a source, or is free and lies in no hollow, is a drop: a[d] = the nearest one
+    no drop:  every free side                              # no way down: it spreads (over a hollow, too: it falls in, and when the hollow is full it goes on over it)
+    else:     every side with the smallest a[d]            # where it can fall soonest
 
 basin(c) = every free cell reached from c by steps sideways and down
-c is full   if  basin(c) has at most `hollow` cells and
-                (some cell of c's layer in that basin has value > 0, or a full cell stands over the layer)
+hollow:    a basin of at most `hollow` cells that fits into 32 x 32 blocks. It leads nowhere
+c is full  if  its basin is a hollow and
+               (some cell of c's layer in that basin has value > 0, or a full cell stands over the layer)
 ```
 
-**Why there is one settled state, whatever happened before.** `basin`, `cost` and the drops hang on walls and sources alone. A value comes from above or from a larger value beside it, so nothing feeds itself. Fullness only adds
-ways (a full drop stays in the mask, farther ones join), so it never takes water away from what filled it. Two forms of the rule that look simpler failed exactly here, see section 10.
+**Why there is one settled state, whatever happened before.** `basin`, `cost` and `ways` hang on blocks and sources alone. A value comes from above or from a larger value beside it, so nothing feeds itself. What is full changes only
+one thing: water over it rests instead of falling in, and spreads; and the first water that comes over a hollow comes there without its help. Three forms of the rule that look as good failed exactly here (section 10): each
+time the test found, after hundreds or thousands of states, water that held itself up.
 
 **A wave**, every `ticks` ticks a liquid (both on one clock: 48 is four times 12, so slag's writes fall on water's):
 
@@ -135,18 +136,18 @@ ways (a full drop stays in the mask, farther ones join), so it never takes water
 2. for the wet cells of the list, the lowest first: measure the basin. Closed and wet: the lowest layer of it that is not full rises. Full but not fed any more, or open: it sinks
    A deep part of a hollow that is filling, where nothing runs yet, is held and asked again; a layer that rises and that nothing asks for any more sinks from where it is
 3. a layer that rises gains 32 eighths of a cell a wave, shared by its cells; at eight eighths it is full. One that sinks loses an eighth a wave (both only looks: the rule sees "full" or "not")
-4. fullness changed: what runs over it and within five blocks of its rim is looked at
+4. fullness changed: its cells and their neighbours, and what stands over them, go on the list
 ```
 
-**What puts cells on the list from outside.** The cart's writes are noted and looked at once, at the beginning of the next tick (a keg is up to eight calls of `vox_ball`): the changed cells and their neighbours, everything free
-within five blocks on the same layer and the one over it (a new hole turns water that is four blocks away), **what the change closes**: from the free cells beside it the basins are measured, and what runs in them is looked at,
-and **what the change opens far above**: a hollow that grows at its foot past its limit sinks at its top, so one goes up from the change through everything that is full and looks once a layer.
-A piece that comes in: its changed cells, over its four borders running cells and changed cells beside a source, and what runs within four blocks of them on the other side (it may see a way down now). The land's own water beside the land's own air is never set going by this; only a change beside it does.
+**What puts cells on the list from outside.** The cart's writes are noted and looked at once, at the beginning of the next tick (a keg is up to eight calls of `vox_ball`): the changed cells and their neighbours at once. And because a
+block can matter far from where it is (a hole four blocks away turns a brook, a dam closes a hollow, a tunnel at its foot opens it), **all that runs in the pieces within three of the change is looked at again**, up to six
+pieces a wave. That is exact, not a guess: a hollow is at most 32 blocks wide and a way four long, so nothing farther than 48 blocks can change. A piece that comes in counts as such a change, too; besides, its changed cells and,
+over its borders, changed cells beside a source are looked at. The land's own water beside the land's own air is never set going by this; only a change beside it does.
 
 **Ties.** Values have none (a maximum). Cells are taken in the order y, x, z of the window; a layer's jobs by their lowest cell; both liquids want the same free cell: the first one defined is served first in a tick and has it.
 Everything is whole numbers. Two machines with the same input do the same in the same tick, as long as their pieces arrive in the same tick; where the store is slower they differ for a moment and settle the same.
 
-**When the list is full** (8,192 cells): the cell is left out and its piece is marked; a marked piece is looked through, column by column, whenever the list has room. The test runs with a list of 200.
+**When the list is full** (8,192 cells): the cell is left out and its piece is marked; a marked piece is looked through, column by column, whenever the list has room. It must hold what one column can put on it several times over (448 cells); the test runs with a list of 200 in small worlds.
 **The edge of the made land:** running water waits there; a hollow that reaches it is not closed. When the land has come, the borders are looked at.
 **A piece goes to sleep** when it leaves the window (128 blocks). Nothing else needs to sleep: a settled flood costs nothing.
 
@@ -160,9 +161,9 @@ Everything is whole numbers. Two machines with the same input do the same in the
 | rows for the chip, and for bodies and `vox_draw` through `flow_level` | `g_map` rows 320 to 575 (`kFlowRow0`) | 256 KB, three times on the chip |
 | "only the flow changed it" | `Win::flowed`, a bit a cell | 2 KB a piece that has running cells |
 | lists, jobs, leaks | `Kind` | under 100 KB |
-| which cells are known to have a way out | `g_open`, until a block changes | 128 KB a liquid |
+| which cells are known to have a way out, or to lie in a hollow; the ways of 1,024 cells | `g_open`, `g_shut`, `g_memo`, until a block changes | 280 KB a liquid |
 
-Files: `console_vox_flow.{hpp,cpp}` (about 900 lines); `console_vox_window.cpp` (`win_flow_note`, edits with states); `console_vox_region.cpp` (format 3); `console_vox_gpu.cpp` (rows, `water_cell`, the eye); `shader_glsl.cpp`
+Files: `console_vox_flow.{hpp,cpp}` (about 950 lines); `console_vox_window.cpp` (`win_flow_note`, edits with states); `console_vox_region.cpp` (format 3); `console_vox_gpu.cpp` (rows, `water_cell`, the eye); `shader_glsl.cpp`
 (`e_vox_water`, `vox_run`); `console_body.cpp` (wet by height, the push); `console_vox.cpp` (the writers tell it; `vox_draw`); `console_device.cpp` (the words). Both hosts: the texture is 576 rows high instead of 320, nothing else.
 
 ---
@@ -260,11 +261,12 @@ a third of them in the middle of a flood. After every settling each cell equal: 
 | far-off changes: a hole four steps from a source; a dam where no water has come; a hollow that grows at its foot | |
 | ponds: 300 cells run out in 2,276 ticks, a river gives for ever, a pond nobody touched is not written | |
 
-**Controls** (`--knob N`): a list of 200 cells must not be noticed, and is not. What runs round a change not looked at again: noticed. Nor what the change closes or opens far away: noticed. Nor the borders of a piece that comes in: noticed.
+**Controls** (`--knob N`): a list of 200 cells must not be noticed, and is not. What runs near a change not looked at again: noticed. What was known of the hollows kept over a change: noticed. A piece that comes in changes nothing
+beside it: noticed.
 Land that is not here taken for a wall: noticed. The state not stored: not noticed, by design (it comes back from the sources).
 
-**What the test found late**, each once in 600 to 6,000 states, so it must stay long and take other seeds every night: a full hollow under a filling one that nobody asked again; a rising layer that lost its feed; water four blocks
-from the border that did not see the way down in land that had just come; a hollow that grew past its limit at its foot while its top stayed full. All four were a look that was missing, never the rule.
+**What the test found late**, each once in 600 to 6,000 states, so it must stay long and take other seeds every night: a full hollow under a filling one that nobody asked again; a rising layer that lost its feed; land that came
+in beside running water; a hollow that grew past its limit at its foot while its top stayed full; and a rule with two settled states. Eight seeds of 40 worlds a part have passed since, 2,650 states each.
 
 **To build:** `shader_core_vox_test` and `shader_gl_test`: 200 random cameras over a brook, a fall, a rising hollow, the eye in its own shallow cell, chip against processor; `vox_flow_test` for two liquids at once (the outcome
 hangs on time there, so: no slag beside water anywhere, no source of water lost, each clinker told once); a cart in node that floods for an hour; `cairnlight_flow_test`: bucket, pot, blaze, crops, the cellar dry again, a save in the
@@ -290,24 +292,25 @@ middle of a flood; region files of format 3 in the fuzz; the web host's picture.
 | What | Why not |
 |---|---|
 | A hollow is closed when its floor holds, and a full layer under it counts as floor | two settled states: a wide layer over a deep hole far from the inlet holds itself up once it has been full. Found by the test after 5,600 states. Now only blocks and sources close a hollow |
-| A full drop is ground like any other | water turns from the hole it has just filled to the next one, the first runs dry, and so on for ever |
+| The nearest place to fall that is not full yet | water turns from the hole it has just filled to the next one, the first runs dry, and so on for ever |
+| All places to fall up to the nearest that is not full | two states again: the full hole opens a second way, over which water comes round and holds it full (after 6,900 states). Now only blocks and sources say where water goes |
 | Water counts as fed only while it touches a source | the deep part of a wide basin never fills |
 | Levels 8 to 1 only | a ditch would end after seven blocks; the finer count (64) costs nothing |
 | Two sources make a third | doubles sources; a flooded cellar would stay flooded; and beside an inner corner of a river an open floor fills without end |
 | The still water of a hollow becomes sources when it is full | the same |
 | Slag and water through one list | the periods differ; each has its own, on one clock |
 | Water open to the light | every arrival would change the light behind it less, but its byte would then be the light's and the state would need a plane of its own; and still water is closed |
-| Going back along the ways water could have come (sideways and up) to find what a dam closes | on an open plain it looks at the sky; now the basins beside the dam are measured |
+| Working out what exactly a change can reach (rings round it, hollows beside it, full layers over it) | right in the end, but three rules of its own, each with a hole the test found; looking at all that runs near by is one rule and not dearer |
 
 ## 11. Traps
 
 1. **What a column's row says is for one y.** A row that is behind shows whole blocks for a picture or two; never holes.
 2. `heights_reset` clears the rows, too: `flow_draw_all` puts the columns on the list again. A fresh texture holds 0, 0, 255, 0, and that must mean "nothing".
 3. Water over a drop gives nothing sideways. A source that hangs in the air falls; it does not spread.
-4. A change of the rule for one cell (`cost`, `rests`) needs the same change in the test's model, and in the ring that is looked at (four steps and one).
+4. A change of the rule for one cell (`cost`, `rests`) needs the same change in the test's model. If a change can matter farther than 48 blocks then, `mark_near` must reach farther.
 5. Nothing may hang on the order of a hash table: what is written and told goes through sorted lists (`std::map` in `hollows`), else the browser and the handheld tell the cart different things.
 6. The land's own unsettled liquid (the rings of slag at the Cinderlands' towers) stays still only until something changes beside it. A piece that is looked through must not set it going: ask `win_cell_edited`.
-7. `g_ground` must be raised by everything that writes a block: the known ways out are kept from wave to wave.
+7. `g_ground` must be raised by everything that writes a block: what is known of hollows and ways is kept from wave to wave.
 8. The binary a test runs with and the carts it runs must be of one age: a cart with a new word does not load in an older program, and says only `rc=-1`.
 
 ---

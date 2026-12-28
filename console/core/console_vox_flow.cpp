@@ -371,6 +371,7 @@ void mark_near(int x, int z) {
         if (g_has[px << 4 | pz]) mark_piece(px << 4 | pz);
     }
 }
+void mark_round(int x0, int z0, int x1, int z1) { for (int x = x0; x <= x1 + 15; x += 16) for (int z = z0; z <= z1 + 15; z += 16) mark_near(std::min(x, x1) & 255, std::min(z, z1) & 255); }
 int amount_of(uint32_t p) {
     const auto it = g_h.find(p);
     const int v = val(p), own = pool(p) || v == kFull ? 8 : (v + 7) >> 3;
@@ -726,7 +727,7 @@ void flow_wrote(int x, int y, int z) {
     bool wet = running_near(x, z);
     if (wet) col_dirty(p);
     for (int k = 0; k < kFlowKinds && !wet; ++k) { if (!K[k].on) continue; wet = role(k, p) == kSrc; uint32_t q; for (int d = 0; d < 6 && !wet; ++d) wet = nrole(k, p, d, &q) == kSrc; }
-    if (wet && (g_notes.empty() || g_notes.back() != p)) { if (g_notes.size() < size_t(kFlowTickNotes)) g_notes.push_back(p); else mark_piece(slot16(x, z)); }
+    if (wet && (g_notes.empty() || g_notes.back() != p)) { if (g_notes.size() < size_t(kFlowTickNotes)) g_notes.push_back(p); else { mark_piece(slot16(x, z)); mark_near(x, z); } }
 }
 void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
     if (!g_any || g_self || land_mode()) return;
@@ -735,7 +736,7 @@ void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
     ++g_epoch;
     g_ground = true;
     const int64_t vol = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-    if (vol > 32768) { for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
+    if (vol > 32768) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
     for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = std::max(0, y0); y <= std::min(S.sy - 1, y1); ++y) {
         const uint32_t p = pk(x, y, z);
         const int id = S.cells[at(p)];
@@ -747,7 +748,7 @@ void flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
             b.x0 = std::min(b.x0, x0); b.x1 = std::max(b.x1, x1); b.y0 = std::min(b.y0, y0); b.y1 = std::max(b.y1, y1); b.z0 = std::min(b.z0, z0); b.z1 = std::max(b.z1, z1);
             return;
         }
-    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
+    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return; }
     g_boxes.push_back(Bx{x0, y0, z0, x1, y1, z1});
 }
 namespace {
@@ -766,7 +767,7 @@ void look_box(const Bx& b) {
             }
             if (g_has[slot16(px, pz)]) g_cols.push_back(uint32_t(px << 8 | pz));
         }
-    mark_near(((b.x0 + b.x1) >> 1) & 255, ((b.z0 + b.z1) >> 1) & 255);
+    mark_round(b.x0, b.z0, b.x1, b.z1);
 }
 void look_notes() {   // at once: the cells beside what was changed; in the next waves: all that runs near it
     if (g_notes.empty() && g_boxes.empty()) return;
