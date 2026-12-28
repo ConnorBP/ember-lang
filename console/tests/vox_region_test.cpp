@@ -681,6 +681,57 @@ bool land_numbers_ok(bool control, std::string* why) {
   vox::reg_test_knob(10, 0);
   return good;
 }
+
+// a world is held at its rule (vox_land): the program knows rule 2, a world made with rule 1 keeps rule 1 in land nobody has changed (near, and the far map), also after a save and a load;
+// a first change is stored as rule 1; when the cart lets the world grow, untouched regions take rule 2 and the changed one keeps rule 1; a number above the newest is the newest
+bool land_cap_ok(bool control, std::string* why) {
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(13, control ? 1 : 0);   // the control: the world's rule is not held (every untouched region takes the newest)
+  bool good = true;
+  auto no = [&](const std::string& m) { good = false; if (why && why->empty()) *why = m; };
+  Host h;
+  h.bind_mem();
+  g_src_override = cart_rule2();
+  const int64_t W = 41;
+  if (!start(h, 100, 100)) { no("the start: " + log_text()); g_src_override.clear(); return false; }
+  cmd(13, 1, W); tick(h, 4);                       // world 41 held at rule 1
+  settle_at(h, 480, 0);
+  if (ground_of(520, 100) != 1 || ground_of(600, -30) != 1) no("a world held at rule 1 shows rule 2 in land nobody has changed");
+  settle_at(h, 200, 0);
+  for (int t = 0; t < 6000 && vox::far_ok_exact() < 100; ++t) tick(h);
+  int fh = 0, fi = 0;
+  far_cell(520 >> 2, 8 >> 2, &fh, &fi);
+  if (fh != 20 || fi != 2) no("the far map of a world held at rule 1 is not rule 1 (height " + std::to_string(fh) + ")");
+  settle_at(h, 480, 0);
+  cmd(2, 520, 40, 5, 7); tick(h, 3);               // the player builds in the region of x 512 to 1023
+  stop(h);
+  const auto key = std::make_tuple(W, int64_t(1), int64_t(0));
+  if (!h.mem.count(key)) { no("no file for the built region"); g_src_override.clear(); return false; }
+  { int l = 0; const auto& f = h.mem[key];
+    if (!vox::reg_land_of_bytes_for_test(f.data(), f.size(), W, 1, 0, &l) || l != 1) no("a first change in a world held at rule 1 is not stored as rule 1 (it says " + std::to_string(l) + ")"); }
+  // the same world again (a restart): still rule 1 everywhere
+  if (!start(h, 100, 100)) { no("the second start"); g_src_override.clear(); return false; }
+  cmd(13, 1, W); tick(h, 4); settle_at(h, 480, 0);
+  if (ground_of(540, 100) != 1) no("after a restart the region that was built in is not rule 1");
+  settle_at(h, 1100, 0);
+  if (ground_of(1100, 0) != 1) no("after a restart the world is not held at rule 1 in land nobody has changed");
+  // GROW: rule 2 for land nobody has changed; what was built keeps rule 1
+  cmd(13, 2, W); tick(h, 4); settle_at(h, 1100, 0);
+  if (ground_of(1100, 0) != 2) no("after growing, a region nobody changed has not rule 2");
+  settle_at(h, 480, 0);
+  if (ground_of(540, 100) != 1) no("after growing, the region that was built in lost its rule 1");
+  if (vox::get(520, 40, 5) != 7) no("after growing, the block the player built is gone");
+  // a number above the newest is the newest
+  cmd(13, 7, 42); tick(h, 4); settle_at(h, 1100, 0);
+  if (ground_of(1100, 0) != 2) no("a world held above the newest rule is not at the newest");
+  // another world asked without the call is not held (the setting is for one world)
+  cmd(9, 43); tick(h, 4); settle_at(h, 1100, 0);
+  if (ground_of(1100, 0) != 2) no("a world made after one that was held is held too");
+  stop(h);
+  g_src_override.clear();
+  vox::reg_test_knob(13, 0);
+  return good;
+}
 // format 4 in the codec: the bytes, every cut, a number out of range, an older reader (it refuses the file: it reads formats up to 3 only)
 bool format4_ok() {
   vox::reg_test_knob(0, 0);
@@ -1541,6 +1592,12 @@ int main(int argc, char** argv) {
     const bool lnok = land_numbers_ok(false, &why);
     ok(lnok, "a world of the first rule with a tower, the program given a second rule: the tower keeps its ground, a region never touched has the new hills, both after a save and a load, and the far map agrees; a number above the newest uses the newest and the log says so once (" + why + ")");
     control("land numbers: the numbers of the regions not read (the tower's region takes the new rule)", !land_numbers_ok(true, nullptr));
+  }
+  {
+    std::string why;
+    const bool cok = land_cap_ok(false, &why);
+    ok(cok, "a world held at rule 1 (vox_land) keeps rule 1 in land nobody has changed, near and far, across a restart; a first change is stored as rule 1; growing gives untouched regions rule 2 and leaves the built one; above the newest is the newest: " + why);
+    control("land cap: the world's rule not held (untouched regions take the newest)", !land_cap_ok(true, nullptr));
   }
   {
     std::string why;

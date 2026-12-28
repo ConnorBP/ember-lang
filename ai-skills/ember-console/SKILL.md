@@ -1,6 +1,6 @@
 ---
 name: ember-console
-description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 158 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
+description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 159 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
 ---
 
 # Ember Pocket Game Console & Engine Skill (Runtime `1.3.0`)
@@ -117,7 +117,7 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 
 ---
 
-## 3. Complete Console Native Reference (158 natives + `ext_math`)
+## 3. Complete Console Native Reference (159 natives + `ext_math`)
 
 ### Screen, Drawing & Palettes
 ```ember
@@ -322,6 +322,7 @@ vox_flow(source, running, how, meets) -> i64   // source: the still block you wr
 //        | largest pond of the land that runs dry << 28 | 1 << 40: flow_next tells every place it comes to
 //   meets: the other liquid's source | the still block both make << 8 (0: none)
 vox_level(x, y, z) -> i64           // 0 nothing, else height 1..8 | 16 falls | 32 a source | way it runs << 8 (1..8: +z, +z+x, +x, ...)
+vox_land(n) -> i64                 // before vox_endless: this world uses land rule n (at most @land's newest) for land nobody changed; 0 the newest
 vox_dip(x, y, z) -> i64             // a bucket: the source's block or 0; takes a lone source, running water without loss
 flow_next() -> i64; flow_was() -> i64   // next place washed away, set or (bit 40) come to, -1 none; what stood there
 // All that runs is worked out from sources and solid blocks: same blocks, same water. Never write the running block yourself.
