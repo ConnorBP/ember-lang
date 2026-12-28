@@ -339,7 +339,7 @@ EC_API int ec_far_info(int which);                      // the far map (console_
 EC_API const uint8_t* ec_far_data(void);                // 256 x 288 RGBA8UI texels (r height, g block, b sun, a lamp; rows 256.. the largest height of each 8 x 8 cells, r only): the texture u_far, after a plan
 EC_API int ec_far_rects(int seen);                       // the thin rectangles that changed since the stamp `seen`: how many (0 none, -1 send the whole map); upload them, then remember ec_far_info(1)
 EC_API const int* ec_far_rect_data(void);                // x, y, width, height (texels) of each, four ints apiece (a row of the map is 256 texels of 4 bytes)
-EC_API int ec_far_rows(int seen, int which);            // the rows that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); upload them, then remember ec_far_info(1)
+EC_API int ec_far_rows(int seen, int which);            // for a page of before the rectangles only: the rows that changed since the stamp `seen`, which 0 the first, 1 how many (0: none). Asking it turns ec_far_data and ec_far_info(4) to that page's two bytes a cell, until ec_far_rects is asked
 EC_API void ec_far_set(int which, int value);           // 0 the near view in blocks (8 to 127), 1 tests only: a control that breaks the walk on purpose
 EC_API int ec_shader_see_info(int k);                   // vox_see of shader k: 0 not used, 1 used (the walk goes as far as the aim), else 2 + the uniform that holds its reach
 EC_API void ec_shader_see(int on);                      // before a cart loads: 0 = the host cannot draw the walk pass into an RG32UI target; vox_see then walks inside the shader (1 is the default)

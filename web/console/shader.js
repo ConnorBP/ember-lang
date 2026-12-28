@@ -317,7 +317,7 @@
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
     const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0], sunTex = [null, null, null], SUN_W = 512, SUN_ROWS = 256, SUN_ZERO = new Float32Array(9);   // the sun map (vox_sunlit): three R32UI textures of 512 x 256, a row of the map a row
-    let sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
+    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
     function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -364,23 +364,24 @@
         }
       }
       if (v.far) {   // the far map: one texture, only the rows that changed since the stamp the pipeline holds (farSeen); a new texture takes them all
+        const two = v.far.cell === 2, fmt = two ? gl.RG_INTEGER : gl.RGBA_INTEGER;   // (two bytes a cell: an older module, see EPS.farAsk)
         gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
         if (!farTex) {
           farTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, farTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, FAR_W, FAR_ROWS, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
+          gl.texImage2D(gl.TEXTURE_2D, 0, two ? gl.RG8UI : gl.RGBA8UI, FAR_W, FAR_ROWS, 0, fmt, gl.UNSIGNED_BYTE, v.far.data); farCell = v.far.cell;
           farSeen = v.far.stamp; seeGen++;
         } else if (v.far.stamp !== farSeen) {
           gl.bindTexture(gl.TEXTURE_2D, farTex);
           if (v.far.n < 0) {   // the whole map (a stamp the core cannot answer, or more rectangles than it lists)
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FAR_W, FAR_ROWS, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
-            voxCalls++; voxBytes += FAR_W * FAR_ROWS * 4;
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FAR_W, FAR_ROWS, fmt, gl.UNSIGNED_BYTE, v.far.data);
+            voxCalls++; voxBytes += FAR_W * FAR_ROWS * v.far.cell;
           } else if (v.far.n > 0) {   // thin rectangles: a row, a column one texel wide, runs of single texels (the rows of the map are FAR_W texels apart)
             gl.pixelStorei(gl.UNPACK_ROW_LENGTH, FAR_W);
             for (let i = 0; i < v.far.n; i++) {
               const x = v.far.rects[i * 4], y = v.far.rects[i * 4 + 1], w = v.far.rects[i * 4 + 2], h = v.far.rects[i * 4 + 3];
               if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > FAR_W || y + h > FAR_ROWS) continue;
-              gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data.subarray((y * FAR_W + x) * 4, ((y + h - 1) * FAR_W + x + w) * 4));
-              voxCalls++; voxBytes += w * h * 4;
+              gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, fmt, gl.UNSIGNED_BYTE, v.far.data.subarray((y * FAR_W + x) * v.far.cell, ((y + h - 1) * FAR_W + x + w) * v.far.cell));
+              voxCalls++; voxBytes += w * h * v.far.cell;
             }
             gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
           }
@@ -936,7 +937,7 @@
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
-             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 4, new Uint8Array(FAR_W * FAR_ROWS * 4)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
+             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, farCell, new Uint8Array(FAR_W * FAR_ROWS * farCell)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
              seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, aimDraws: aimDraws, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
@@ -1019,11 +1020,7 @@
           for (let b = 0; b < 3; b++) { const n = M._ec_sun_rows(b, 1); if (n > 0) sun.bufs[b] = { first: M._ec_sun_rows(b, 0), rows: n, data: new Uint32Array(M.HEAPU8.buffer, M._ec_sun_data(b), 256 * 512) }; }
           state.vox.sun = sun;
         }
-        if (M._ec_far_info && M._ec_far_info(0)) {   // the far map: its texels, the stamp and the rows that changed since the stamp the pipeline holds
-          const seen = pipe.farSeen ? pipe.farSeen() : 0, fp = M._ec_far_data(), nb = M._ec_far_info(4);
-          state.vox.far = { data: M.HEAPU8.subarray(fp, fp + nb), stamp: M._ec_far_info(1), n: M._ec_far_rects(seen), rects: null };
-          if (state.vox.far.n > 0) { const rp = M._ec_far_rect_data(); state.vox.far.rects = new Int32Array(M.HEAP32.buffer.slice(rp, rp + state.vox.far.n * 16)); }
-        }
+        if (M._ec_far_info && M._ec_far_info(0)) state.vox.far = EPS.farAsk(M, pipe.farSeen ? pipe.farSeen() : 0);
       }
       calls.push({
         see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, seeBoxes: seeB, seeAlone: seeA, aimText: aimT, seeAimed: aimS, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
@@ -1041,6 +1038,22 @@
     const hp = M._ec_away_hu ? M._ec_away_hu() : 0, dp = M._ec_away_dist ? M._ec_away_dist() : 0;
     if (hp && dp) state.away = { hu: M.HEAPU8.subarray(hp, hp + W * H), dz: M.HEAPU8.subarray(dp, dp + W * H * 2) };
     return calls;
+  };
+  // The far map: its texels, how many bytes a cell has, the stamp and what changed since the stamp `seen` (the one the pipeline holds): n thin rectangles, or -1 for all of it. A browser may still hold a console
+  // module of before this file: its map has two bytes a cell and it names whole rows. The land is then drawn as that module drew it (no far lamps, no shade behind hills), and the console of the browser says it once.
+  let farOldSaid = false;
+  EPS.farAsk = function (M, seen) {
+    const fp = M._ec_far_data(), nb = M._ec_far_info(4), cell = nb === FAR_W * FAR_ROWS * 2 ? 2 : 4;
+    const far = { data: M.HEAPU8.subarray(fp, fp + nb), cell: cell, stamp: M._ec_far_info(1), n: 0, rects: null };
+    if (typeof M._ec_far_rects === 'function') {
+      far.n = M._ec_far_rects(seen);
+      if (far.n > 0) { const rp = M._ec_far_rect_data(); far.rects = new Int32Array(M.HEAP32.buffer.slice(rp, rp + far.n * 16)); }
+    } else {
+      const rows = M._ec_far_rows(seen, 1);
+      if (rows > 0) { far.n = 1; far.rects = new Int32Array([0, M._ec_far_rows(seen, 0), FAR_W, rows]); }
+      if (!farOldSaid) { farOldSaid = true; console.warn('Ember Pocket: the browser holds an older console module beside this page: far land is drawn without its lamps and hill shade. Load the page again without the cache to get both of one version.'); }
+    }
+    return far;
   };
   EPS.newState = function () { return { prog: [], hash: [], error: '' }; };
 })();

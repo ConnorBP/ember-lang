@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// shader_notice_test.cjs [REPO]: what web/console/shader.js says about the guard (EPS.Pace.notice, EPS.notices): one plain text for each cause, and none for a good run.
+// shader_notice_test.cjs [REPO]: what web/console/shader.js says about the guard (EPS.Pace.notice, EPS.notices): one plain text for each cause, and none for a good run; and what it takes from a console
+// module of another version (EPS.farAsk).
 // The page shows them (tools/page_check/guard_check.mjs forces each cause in a browser).
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -41,6 +42,25 @@ check(new Set(Object.values(N)).size === 4, 'the four texts are different');
   check(d.show === true && d.log === true, 'another game is told afresh');
   g.carryOn('cart2', '');
   check(g.look('cart2', 'slow').show === true, 'CARRY ON without a cause silences nothing');
+}
+{ // the far map from a module of this version and from an older one that a browser still holds (two bytes a cell, whole rows, no ec_far_rects): the page does without, and the browser's console is told once
+  const W = 256, ROWS = 288, said = [];
+  ctx.console = { log() {}, error() {}, warn: (m) => said.push(String(m)) };
+  ctx.Int32Array = Int32Array; ctx.Uint8Array = Uint8Array;
+  const mod = (cell, rects) => { const heap = new ArrayBuffer(4096 + W * ROWS * 4); const M = { HEAPU8: new Uint8Array(heap), HEAP32: new Int32Array(heap), _ec_far_data: () => 4096, _ec_far_info: (w) => (w === 1 ? 77 : W * ROWS * cell) };
+    if (rects) { M._ec_far_rects = (seen) => (seen === 77 ? 0 : (seen === 5 ? -1 : 2)); M._ec_far_rect_data = () => { M.HEAP32.set([3, 4, 1, 256, 0, 9, 256, 1], 16); return 64; }; }
+    else M._ec_far_rows = (seen, which) => (seen === 77 ? 0 : (which === 0 ? 12 : 5));
+    return M; };
+  check(typeof EPS.farAsk === 'function', 'shader.js gives EPS.farAsk');
+  const now = mod(4, true), old = mod(2, false);
+  let f = EPS.farAsk(now, 60);
+  check(f.cell === 4 && f.data.length === W * ROWS * 4 && f.stamp === 77 && f.n === 2 && Array.from(f.rects).join() === '3,4,1,256,0,9,256,1', 'this version: four bytes a cell and the rectangles');
+  check(EPS.farAsk(now, 5).n === -1 && EPS.farAsk(now, 77).n === 0, 'this version: the whole map for a stamp too old, nothing for the present one');
+  check(said.length === 0, 'this version: nothing is said');
+  f = EPS.farAsk(old, 60);
+  check(f.cell === 2 && f.data.length === W * ROWS * 2 && f.n === 1 && Array.from(f.rects).join() === '0,12,256,5', 'an older module: two bytes a cell and its rows as one rectangle');
+  check(EPS.farAsk(old, 77).n === 0, 'an older module: nothing for the present stamp');
+  check(said.length === 1 && /older console module/.test(said[0]) && /^[\x20-\x7e]*$/.test(said[0]), 'an older module: the browser\'s console is told once, in plain words');
 }
 console.log(checks + ' checks, ' + fails + ' failed');
 console.log('shader_notice_test: ' + (fails ? 'FAIL' : 'PASS'));

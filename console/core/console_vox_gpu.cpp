@@ -1412,32 +1412,45 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
 // ------------------------------------------------------------------ the far map for a host (console_vox_far.hpp)
 // 0 a far map is kept (an endless world whose cart has an @far function), 1 its stamp (raised when a texel changes), 2 the cells all valid round the eye (-1 none),
 // 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RGBA8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
+// A page of before the rectangles may stand in a browser's store beside this module. It takes two bytes a cell (height, block) and asks ec_far_rows, which no other host does: from its first question on it
+// gets the map in that form, all of it once, and draws the far land as it did. ec_far_rects ends that.
+static bool g_far_two = false;
+static uint32_t g_far_two_from = 0;   // the stamp at that question: what the page holds up to there was read in the wrong form
 EC_API int ec_far_info(int which) {
     switch (which) {
     case 0: return vox::far_active() && vox::state().endless ? 1 : 0;
     case 1: return int(vox::far_stamp());
     case 2: return vox::far_ok_cells();
     case 3: return vox::far_ok_exact();
-    case 4: return vox::kFarBytes;
+    case 4: return g_far_two ? vox::kFarBytes / 2 : vox::kFarBytes;
     case 5: return vox::g_far_near;
     case 6: return int(vox::far_worst_ns_take() / 1000);
     default: return 0;
     }
 }
-EC_API const uint8_t* ec_far_data(void) { return vox::far_data(); }
+EC_API const uint8_t* ec_far_data(void) {
+    if (!g_far_two) return vox::far_data();
+    static uint8_t two[vox::kFarBytes / 2];
+    const uint8_t* d = vox::far_data();
+    for (int i = 0; i < vox::kFarBytes / 4; ++i) { two[i * 2] = d[i * 4]; two[i * 2 + 1] = d[i * 4 + 1]; }
+    return two;
+}
 // the rectangles of the texture that changed since the stamp `seen` (console_vox_far.hpp far_rects): ec_far_rects(seen) says how many (0 none, -1 the whole map), then
 // ec_far_rect_data() their x, y, width and height, four ints each
-// the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none)
 static vox::FarRect g_rects[256];
 static int g_rect_ints[256 * 4];
 static int g_nrects = 0;
 EC_API int ec_far_rects(int seen) {
+    g_far_two = false;
     g_nrects = vox::far_rects(uint32_t(seen), g_rects, 256);
     for (int i = 0; i < g_nrects; ++i) { g_rect_ints[i * 4] = g_rects[i].x; g_rect_ints[i * 4 + 1] = g_rects[i].y; g_rect_ints[i * 4 + 2] = g_rects[i].w; g_rect_ints[i * 4 + 3] = g_rects[i].h; }
     return g_nrects;
 }
 EC_API const int* ec_far_rect_data(void) { return g_rect_ints; }   // x, y, w, h of each rectangle ec_far_rects counted
+// the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); for a page of before the rectangles (g_far_two)
 EC_API int ec_far_rows(int seen, int which) {
+    if (!g_far_two) { g_far_two = true; g_far_two_from = vox::far_stamp(); }
+    if (uint32_t(seen) <= g_far_two_from) return which == 0 ? 0 : vox::kFarRows;
     int first = 0;
     const int n = vox::far_dirty_rows(uint32_t(seen), &first);
     return which == 0 ? first : n;
