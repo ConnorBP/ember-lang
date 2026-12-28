@@ -230,12 +230,37 @@
       for (var i = 0; i < o.length; i++) { if (find(o[i].text)) { st.where = o[i].path; return; } }
     }
 
+    function makeRow(i) {
+      var li = el('li', 'pl-row', list), r = { li: li, shown: '' };
+      el('span', 'pl-i', li, String(i));
+      r.pick = el('input', 'pl-pick', li); r.pick.type = 'color';
+      r.hx = el('input', 'pl-hex', li); r.hx.type = 'text'; r.hx.maxLength = 7; r.hx.spellcheck = false;
+      var tag = el('span', 'pl-tag', li);
+      r.name = el('span', 'pl-name', tag);
+      r.glow = el('span', 'pl-glow', tag); r.glow.title = 'a light: the screen glows round it';
+      // a colour is written when it is finished: the picker's change (closing it), Enter or leaving the hex field. Never on each input.
+      r.pick.addEventListener('change', function () { commit(i, r.pick.value, r.hx); });
+      r.hx.addEventListener('change', function () { commit(i, r.hx.value, r.hx); });
+      r.hx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); commit(i, r.hx.value, r.hx); } });
+      return r;
+    }
+    function fillRow(r, i, tok, ro) {
+      var hex = tok.hex.toLowerCase(), called = 'Colour ' + i + (tok.name ? ' ' + tok.name : '');
+      r.pick.value = cssOf(tok); r.pick.disabled = ro; r.pick.setAttribute('aria-label', called + ' picker');
+      if (!(doc.activeElement === r.hx && r.hx.value !== r.shown && hex === r.shown)) r.hx.value = hex;     // digits being typed stay while other text changes
+      r.shown = hex;
+      r.hx.disabled = ro; r.hx.setAttribute('aria-label', called + ' hex digits');
+      r.name.textContent = tok.name || 'colour ' + i;
+      r.glow.hidden = !(tok.glow >= 0); r.glow.textContent = tok.glow >= 0 ? 'glow ' + tok.glow : '';
+    }
+
     function render() {
       locate();
-      list.textContent = ''; warns.textContent = ''; st.rows = [];
+      warns.textContent = '';
       addBtn.hidden = true; other.hidden = true; resetBtn.hidden = true;
       var ro = host.readOnly && host.readOnly();
       if (!st.found) {
+        list.textContent = ''; st.rows = [];
         if (st.where) {
           head.textContent = 'The palette is in ' + st.where + '. Open that file to change its colours.';
           other.hidden = false; other.textContent = 'Open ' + st.where;
@@ -246,22 +271,11 @@
         return;
       }
       head.textContent = (ro ? 'Read only. ' : '') + 'Pick a colour or type six hex digits; the game shows it at once. Each change is one Undo step.';
-      st.found.tokens.forEach(function (tok, i) {
-        var li = el('li', 'pl-row', list);
-        el('span', 'pl-i', li, String(i));
-        var pick = el('input', 'pl-pick', li); pick.type = 'color'; pick.value = cssOf(tok); pick.disabled = !!ro;
-        pick.setAttribute('aria-label', 'Colour ' + i + (tok.name ? ' ' + tok.name : '') + ' picker');
-        var hx = el('input', 'pl-hex', li); hx.type = 'text'; hx.value = tok.hex.toLowerCase(); hx.maxLength = 7; hx.spellcheck = false; hx.disabled = !!ro;
-        hx.setAttribute('aria-label', 'Colour ' + i + (tok.name ? ' ' + tok.name : '') + ' hex digits');
-        var tag = el('span', 'pl-tag', li);
-        el('span', 'pl-name', tag, tok.name || 'colour ' + i);
-        if (tok.glow >= 0) el('span', 'pl-glow', tag, 'glow ' + tok.glow).title = 'a light: the screen glows round it';
-        // a colour is written when it is finished: the picker's change (closing it), Enter or leaving the hex field. Never on each input.
-        pick.addEventListener('change', function () { commit(i, pick.value, hx); });
-        hx.addEventListener('change', function () { commit(i, hx.value, hx); });
-        hx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); commit(i, hx.value, hx); } });
-        st.rows.push({ pick: pick, hx: hx });
-      });
+      // The rows stay while the panel shows a palette: they are filled again, never made anew. A typed colour is written when its field is left, and the
+      // field is left by the press on the next control: rows made anew at that moment took that control away between the press and its release.
+      while (st.rows.length > st.found.tokens.length) st.rows.pop().li.remove();
+      while (st.rows.length < st.found.tokens.length) st.rows.push(makeRow(st.rows.length));
+      st.found.tokens.forEach(function (tok, i) { fillRow(st.rows[i], i, tok, !!ro); });
       showWarnings();
     }
 
@@ -282,7 +296,8 @@
       if (!e) { hexField.value = h; return; }
       st.writing = true;
       try { ext.apply(e.from, e.to, e.text, e.from + e.text.length, e.from + e.text.length, 'palette'); } finally { st.writing = false; }
-      render();
+      var offered = !resetBtn.hidden;                 // the press that left the field may be the one on Reset: it stays (checkLive judges it below)
+      render(); resetBtn.hidden = !offered;
       head.textContent = 'Colour ' + i + ' is ' + h + '. Undo takes it back.';
       checkLive(i, h);
     }
