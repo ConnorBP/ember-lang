@@ -27,7 +27,7 @@ constexpr int64_t kMaxPackedBytes = 24 * 1024 * 1024;   // with a host: the pack
 constexpr int kRetryTicks = 300;                    // a write that failed is tried again after this many ticks
 constexpr int kLoadMargin = 576;                    // regions this many blocks round the camera are loaded (the far map reaches 512)
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
-constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
+constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save (all the regions of a tick together: a blob_save waits for several)
 constexpr int kMaxLoads = 2;
 constexpr int64_t kClockMax = (int64_t(1) << 48) - 1;   // the largest clock a region file may hold (148,000 years of ticks: only a file made by hand comes near it)
 
@@ -102,6 +102,7 @@ int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
 int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
 int g_over_said = 0;   // the number of a region that was greater than the newest and has been said
+int64_t g_tick_work = 0;   // changes read from the window in this tick, by every slice
 bool g_moment = false;   // a blob_save is waiting for the regions that had changes when it was called
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
 int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
@@ -472,7 +473,7 @@ void begin_slice(const Key& k, Reg& r) {
 void step_slice(const Key& k, Reg& r) {
     Slice& sl = r.sl;
     int64_t work = 0;
-    while (sl.next < sl.todo.size() && work < kSliceEdits) {
+    while (sl.next < sl.todo.size() && work < kSliceEdits && g_tick_work < kSliceEdits) {
         const int s = sl.todo[sl.next].first;
         const int64_t cx = sl.todo[sl.next].second.first, cz = sl.todo[sl.next].second.second;
         ++sl.next;
@@ -487,10 +488,11 @@ void step_slice(const Key& k, Reg& r) {
             rec.flows = has_flows(e);
             far_summary(s, e, &rec);
             work += int64_t(e.size());
+            g_tick_work += int64_t(e.size());
             sl.all[idx] = std::move(rec);
         } else {
             const auto q = r.pieces.find(idx);
-            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
+            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); g_tick_work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
             else sl.all.erase(idx);
         }
     }
@@ -846,12 +848,13 @@ void reg_tick() {
     }
     // the saves
     moment_step();
+    g_tick_work = 0;
     for (auto& e : g_regs)
         if (e.second.sl.on) {
             const int64_t t1 = now_ns();
             step_slice(e.first, e.second);
             g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
-            if (!g_moment) break;   // (one region a tick, but every region a blob_save waits for)
+            if (!g_moment || g_tick_work >= kSliceEdits) break;   // (one region a tick, but every region a blob_save waits for, within the same budget of reading)
         }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go

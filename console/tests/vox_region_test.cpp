@@ -1040,6 +1040,30 @@ void timing(int64_t edits_box) {
 }
 
 // the periodic save of a very full region: read in slices, so no tick of the save is long (worst whole tick over the ticks of the save, and how many ticks it takes)
+
+// a blob_save with a region full of changes (and two more): the regions are read in slices of the same budget as a periodic save: how many ticks it takes, and the worst tick (the limit on the handheld is 6 ms)
+double moment_cost(int64_t n, int* ticks_out) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  g_src_override.clear();
+  if (!start(h, 100, 100)) return -1;
+  for (int64_t y = 20; y < 20 + std::min<int64_t>(n, 40); y += 1) { cmd(1, 100, y, 100, 100 + n - 1, y, 100 + n - 1, 1 + int(y % 5) + 1); tick(h, 2); }
+  cmd(2, 300, 40, 100, 7); tick(h, 2);   // another region too
+  cmd(11, 5); ec_tick(0); h.poll();
+  double worst = 0;
+  int t = 0;
+  for (; t < 600 && !ec_blob_pending(3); ++t) {
+    const double a = now_ms();
+    ec_tick(0);
+    const double b = now_ms();
+    h.poll();
+    worst = std::max(worst, b - a);
+  }
+  *ticks_out = t;
+  std::printf("MOMENT %lld cells changed: the blob was handed over after %d ticks; worst tick %.3f ms\n", (long long)(n * n * std::min<int64_t>(n, 40)), t, worst);
+  return worst;
+}
 void slice_cost(int64_t n) {
   vox::reg_test_knob(0, 0);
   Host h;
@@ -1295,7 +1319,7 @@ int main(int argc, char** argv) {
   std::printf("region test\n");
   if (!measure.empty()) return measure_example(measure, measure_min) ? 0 : 1;
   if (!example.empty()) return example_cost(example) ? 0 : 1;
-  if (bench) { timing(8); timing(24); timing(64); slice_cost(24); slice_cost(64); return 0; }   // only the costs (the handheld)
+  if (bench) { timing(8); timing(24); timing(64); slice_cost(24); slice_cost(64); { int tk = 0; moment_cost(64, &tk); moment_cost(40, &tk); } return 0; }   // only the costs (the handheld)
   if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
   if (!repo.empty()) fixture_test(repo, false);
   // ---- a stranger's file
@@ -1405,6 +1429,11 @@ int main(int argc, char** argv) {
     ok(worst < 2 * 1024 * 1024 && walls < worst && f1 == 12, "100 hours of building (360,000 blocks) cost under 2 MB even when no two blocks touch, and much less for walls");
   }
   // ---- the cost of a save and a load
+  {
+    int tk = 0;
+    const double w = moment_cost(64, &tk);
+    ok(w >= 0 && tk < 400 && w < 6.0, "a blob_save with 160,000 changed cells in a region: the blob is handed over within 400 ticks and no tick of this machine took 6 ms (the handheld's limit; it is slower, so the number is printed above: MOMENT)");
+  }
   timing(8);
   timing(24);
   timing(64);
