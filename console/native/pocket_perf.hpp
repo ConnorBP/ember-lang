@@ -2,9 +2,10 @@
 // (docs/planning/plan_CONSOLE_JIT.md section 7 and D7). SDL-free and header-only so the formats and the clamp are unit tested.
 //
 //   PERF t=<s> ticks=N tick_ms=mean/max slow=N units=mean/max steps_frame=mean/max draw_ms=mean/max present_ms=mean/max
-//        frames=N backlog_ms=N backend=jit-x64|jit-arm64|interp show_ms=mean/max vox_ms=mean/max      (once per wall second)
+//        frames=N backlog_ms=N backend=jit-x64|jit-arm64|interp show_ms=mean/max vox_ms=mean/max skipped=N      (once per wall second)
 //   show_ms is the cost of showing the picture apart from the tick (shell compose + present, per frame); vox_ms is the time the
-//   cart spent inside vox_draw per tick (it is part of tick_ms).
+//   cart spent inside vox_draw per tick (it is part of tick_ms). skipped counts the frames that showed the picture before again, because the shaders'
+//   run time limit had slowed the cart to every other picture (shader_pace.hpp): `frames` counts them, too, so a second with skipped > 0 is not a fast one.
 //   PERF_SUMMARY t=<s> ticks=N tick_ms_p50 tick_ms_p99 tick_ms_p999 tick_ms_max slow=N backend=...   (every 60 s and at exit)
 //
 // "slow" counts ticks over 16.7 ms (a 60 Hz frame). tick_ms is the wall time of ec_tick alone.
@@ -42,7 +43,7 @@ inline std::string backend_line_name(int ec_stat_16, int level) {
 
 struct PerfStats {
     // ---- per-second counters ----
-    int ticks = 0, slow = 0, frames = 0, steps_max = 0, units_max = 0;
+    int ticks = 0, slow = 0, frames = 0, steps_max = 0, units_max = 0, skipped = 0;
     // The picture, apart from the tick: show_ms = the shell's compose + present per frame; vox_ms = the block world's draw inside ticks.
     double show_sum = 0, show_max = 0, vox_sum = 0, vox_max = 0;
     double tick_sum = 0, tick_max = 0, draw_sum = 0, draw_max = 0, present_sum = 0, present_max = 0;
@@ -78,12 +79,12 @@ struct PerfStats {
         char buf[640];
         std::snprintf(buf, sizeof buf,
                       "PERF t=%d ticks=%d tick_ms=%.2f/%.2f slow=%d units=%d/%d steps_frame=%.2f/%d draw_ms=%.2f/%.2f "
-                      "present_ms=%.1f/%.1f frames=%d backlog_ms=%d backend=%s show_ms=%.2f/%.2f vox_ms=%.2f/%.2f",
+                      "present_ms=%.1f/%.1f frames=%d backlog_ms=%d backend=%s show_ms=%.2f/%.2f vox_ms=%.2f/%.2f skipped=%d",
                       t_sec, ticks, ticks > 0 ? tick_sum / tn : 0.0, tick_max, slow,
                       ticks > 0 ? int(units_sum / ticks) : 0, units_max, frames > 0 ? double(steps_sum) / fn : 0.0, steps_max,
                       frames > 0 ? draw_sum / fn : 0.0, draw_max, frames > 0 ? present_sum / fn : 0.0, present_max, frames,
-                      int(backlog_ms), backend, frames > 0 ? show_sum / fn : 0.0, show_max, ticks > 0 ? vox_sum / tn : 0.0, vox_max);
-        ticks = slow = frames = steps_max = units_max = 0;
+                      int(backlog_ms), backend, frames > 0 ? show_sum / fn : 0.0, show_max, ticks > 0 ? vox_sum / tn : 0.0, vox_max, skipped);
+        ticks = slow = frames = steps_max = units_max = skipped = 0;
         tick_sum = tick_max = draw_sum = draw_max = present_sum = present_max = 0;
         show_sum = show_max = vox_sum = vox_max = 0;
         units_sum = steps_sum = 0;

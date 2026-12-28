@@ -28,6 +28,10 @@
     ck(drawn === 5, 'every other picture is drawn');
     for (let i = 0; i < 400; i++) p.picture(5, t += 16.7);
     ck(p.level() === 0, '5 s with room: back to full');
+    p.start(false, false); p.picture(1200, 100); t = 200; for (let i = 0; i < 230; i++) p.picture(30, t += 33);
+    ck(p.level() === 0 && p.state() === 1, 'pictures of 30 ms are not slow: after 5 s every picture is drawn again, and 60 good ones clear the bad one');
+    p.start(true, false); t = 0; let ups = 0, lv = 0; for (let i = 0; i < 3000; i++) { p.picture(lv === 3 ? 38 : 42, t += 42); if (lv === 3 && p.level() === 0) ups++; lv = p.level(); }
+    ck(ups >= 2 && ups <= 6, 'a step up that does not hold waits longer for the next one (' + ups + ' in two minutes)');
     p.start(false, false); p.picture(1200, 100); ck(p.state() === 3 && !p.off(), 'one picture over 1 s: bad');
     p.picture(1500, 2000); ck(p.off(), 'a second one: off');
     const c = EPS.Pace({ badMs: 1e12, slowMs: 1e12 }); c.start(false, false); c.picture(5000, 1); c.picture(5000, 2);
@@ -82,6 +86,42 @@
     const honest = await run('../../console/tests/shaders/plasma.ember', 70, 3);
     say('honest plasma (3 ms a picture): ' + JSON.stringify(honest.last));
     ck(honest.last && honest.last.level === 0 && honest.last.state === 1 && honest.off === 0, 'an honest shader is not slowed and becomes good');
+    {   // time that is not the chip's: every case has pictures of 3 ms, so none is left out and the shaders stay on; the control is not told, as it was
+      const src = await (await fetch('../../console/tests/shaders_vox/late_shape.ember')).text();
+      const GP = WebGL2RenderingContext.prototype, link = GP.linkProgram; let salt = 0;
+      const quick = async function (what, linkMs, between) {   // between(f): what the page does after picture f, before the next look
+        const b = new TextEncoder().encode(src.replace('64.0)', (64 + ++salt) + '.0)')), q = M._ec_src_buffer(b.length); M.HEAPU8.set(b, q);   // (another number in the shader: another cart)
+        ck(M._ec_load(b.length, 1) >= 0, 'late_shape.ember loads');
+        R.forgive('cart');
+        let builds = 0, lvl = 0, offF = 0;
+        GP.linkProgram = function (p) { builds++; fake += linkMs; return link.call(this, p); };
+        for (let f = 0; f < 60; f++) {
+          M._ec_tick(0);
+          R.draw(fbv(), dp(), M);
+          const pi = R.shadeInfo().pace; if (pi) { lvl = Math.max(lvl, pi.level); if (pi.off) offF++; }
+          if (between) between(f);
+          fake += 3; R.frame(fake, true); fake += 14;
+        }
+        GP.linkProgram = link;
+        say(what + ': ' + builds + ' programs, pace level ' + lvl + ', frames on the CPU version ' + offF);
+        return { builds: builds, lvl: lvl, off: offF };
+      };
+      let c = await quick('a driver that takes 1.5 s for a program', 1500, null);
+      ck(c.builds >= 2 && c.lvl === 0 && c.off === 0, 'the time a driver takes to build a program slows no cart and turns none off');
+      const slowTick = function (f) { if (f === 8 || f === 40) { fake += 1500; R.hostBusy(1500); } };
+      c = await quick('two ticks of 1.5 s', 0, slowTick);
+      ck(c.lvl === 0 && c.off === 0, 'a slow tick is not a slow picture');
+      c = await quick('the page hidden for 60 s, twice', 0, function (f) { if (f === 8 || f === 40) { fake += 60000; R.forgive('visible'); } });
+      ck(c.lvl === 0 && c.off === 0, 'a page that was hidden slows no cart');
+      EPS.paceJudgeAll = true;
+      c = await quick('control, the driver', 1500, null);
+      ck(c.lvl === 3, 'control: with builds counted pictures are left out');
+      c = await quick('control, the ticks', 0, slowTick);
+      ck(c.lvl === 3 && c.off > 0, 'control: with slow ticks counted pictures are left out, and the second one turns the shaders off');
+      EPS.paceJudgeAll = false;
+      c = await quick('the next cart', 0, null);
+      ck(c.lvl === 0 && c.off === 0, 'a cart that is opened after one whose shaders were turned off is drawn by the chip');
+    }
     const hv = await run('../../console/tests/shaders_hostile/many_passes.ember', 36, 90);
     say('hostile many_passes (90 ms a picture): ' + JSON.stringify(hv.last) + ' frames on the CPU version ' + hv.off);
     ck(hv.last && hv.last.level === 3, 'a hostile shader is slowed to every other picture');
