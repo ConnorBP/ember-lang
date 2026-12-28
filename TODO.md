@@ -1653,6 +1653,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
+- [ ] **Water and lava that flow** (the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
 - [ ] Things to ride: boats, carts on rails.
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)

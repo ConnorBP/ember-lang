@@ -4016,3 +4016,7 @@ Open points: `TODO.md`, "Games Start Faster".
 - **Kept:** both islands and the Builder with their saves.
 
 The next waves and what was dropped, each with its reason: `docs/planning/plan_LONG_LAND.md`. Open points: `TODO.md`, "The Long Land, Wave One".
+
+## Water and Lava That Flow (queued on 2026-12-27)
+
+First package of the Long Land's third wave (`ll-flow`): liquids spread with levels, fall, run dry and make new sources; water and slag share the mechanism. What it is for, the rules it must keep and how it is proven: `docs/planning/plan_LONG_LAND.md`, section 5.1b. It replaces the decision of the first plan to leave flowing water out.
