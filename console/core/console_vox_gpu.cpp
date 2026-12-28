@@ -360,6 +360,7 @@ int line_cells(int at, int size) {
     int held[4] = {}, n = 0;
     for (int i = 0; i < 8; ++i) if (at >> i & 1) ++held[((i + 4 / size) & 7) * size / 8];
     for (int c = 0; c < size; ++c) n += held[c] > 0;
+    if (size == 2 && n == 2) return 0;   // courses: both halves of the block hold a joint, and one of them as a line would make a wall of stripes a block high. They melt into the wall's light
     n = std::min(n, size / 2);
     int best = 0, bestv = -1;
     for (int m = 1; m < 1 << size; ++m) {
@@ -417,6 +418,7 @@ const uint8_t* skins() {
                     const bool is_line = rc >> y & 1 && line >= 0;
                     if (!is_line && row < 0) for (int yy = 0; yy < 8; ++yy) if (!(rows >> yy & 1) && (row < 0 || course[yy] > course[row])) row = yy;
                     const int jt = is_line || row < 0 || (w == 2 && course[row] < 6) ? 0 : joints[row], jc = line_cells(jt, w);   // (in size 2 only a frame's uprights are left, not the short joints between two courses)
+                    const bool melt_rows = h == 2 && rc == 0 && rows != 0, melt_cols = w == 2 && jc == 0 && jt != 0;   // lines too many to show: they are in the cell's light, not in its colour
                     for (int x = 0; x < w; ++x) {
                         int c = field; float want = 0.0f;
                         if (is_line) { c = same[line]; want = mean + (float(lum[c]) - mean) * soft(bits_of(rows), bits_of(rc), h); }
@@ -424,15 +426,18 @@ const uint8_t* skins() {
                             for (int k = 0; k < cw; ++k) { const int xx = (x * cw - ox + k) & 7; if (jt >> xx & 1) c = f[row * 8 + xx]; }
                             want = mean + (float(lum[c]) - mean) * soft(bits_of(jt), bits_of(jc), w);
                         } else {
-                            int v[17] = {}, sum = 0, m = 0, best = -1;
+                            int v[17] = {}, sum = 0, m = 0, best = -1, msum = 0, mm = 0;
                             for (int k = 0; k < ch; ++k) for (int q = 0; q < cw; ++q) {
                                 const int yy = (y * ch - oy + k) & 7, xx = (x * cw - ox + q) & 7, a = f[yy * 8 + xx];
-                                if ((h > 1 && rows >> yy & 1) || (w > 1 && joints[yy] >> xx & 1)) continue;   // (a line that is not shown here; in the last size all texels are counted together)
+                                if ((h > 1 && rows >> yy & 1) || (w > 1 && joints[yy] >> xx & 1)) {   // (a line that is not shown here; in the last size all texels are counted together)
+                                    if ((melt_rows && (rows >> yy & 1)) || (melt_cols && (jt >> xx & 1))) { msum += lum[a]; ++mm; }
+                                    continue;
+                                }
                                 ++v[a]; sum += lum[a]; ++m;
                             }
                             for (int a = 0; a < 17; ++a) if (v[a] && (best < 0 || v[a] > v[best] || (v[a] == v[best] && (n[a] < n[best]) == (m == cw * ch)))) best = a;   // (beside a line half a cell speaks for the whole: a speck does not win it)
                             if (best >= 0) c = best;
-                            const float cell = m > 0 ? float(sum) / float(m) : float(lum[c]);
+                            const float cell = m + mm > 0 ? float(sum + msum) / float(m + mm) : float(lum[c]);
                             want = w * h == 64 ? float(lum[c]) : float(lum[c]) + (cell - float(lum[c])) * 0.6f;
                         }
                         g_skin[t][(16 - 2 * h + y) * 16 + 16 - 2 * w + x] = uint8_t(c == kClear ? 255 : skin_byte(c, w * h == 64 ? 1.0f : want / float(lum[c])));
@@ -446,7 +451,7 @@ const uint8_t* skins() {
 }
 // the texel of a built thing's picture at place `bu`, `bv` (the block's, along u and v), 255 where it is a hole: the walk's rule for the frame of a pane and vox_skin's picture are this one. ku, kv: how many of
 // the least width a texel has (skin_wide). Size 8 below 1, size 4 to 3 (some six pixels a block), size 2 to 5.7, then size 2 over two blocks (every second joint) to 11, then the mean.
-inline int skin_size(float k) { uint32_t b; std::memcpy(&b, &k, 4); return std::max(int(b >> 23) - 126, 0); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two
+inline int skin_size(float k) { int32_t b; std::memcpy(&b, &k, 4); return std::max((b >> 23) - 126, 0); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two; 0 for a negative one, as the GLSL's shift of a signed word gives
 void skin_wide(int side, const float* d, float far, float focal, float calm, int x, int y, int z, float* ku, float* kv) {   // (the GLSL's e_vox_wide)
     const bool cross = side == kSideCross;   // a cross has no face to be seen at an angle
     const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
@@ -497,7 +502,7 @@ const uint8_t* loose_skins() {
             for (int c = 0; c < 16; ++c) if (n[c] && c != S.texmain[t] && float(lum[c]) >= mean && (second < 0 || n[c] > n[second])) second = c;
             for (int q = 0; q < 4; ++q) for (int i = 0; i < 64; ++i) {
                 static const float grain[2][4] = {{0.9375f, 1.0f, 0.9375f, 1.0f}, {0.875f, 0.9375f, 1.0f, 1.125f}};
-                static const int dapple[4] = {0, 3, 5, 7};   // of 32 texels
+                static const int dapple[4] = {0, 2, 3, 3};   // of 32 texels
                 int c = f[i];
                 float light = mean + (float(lum[c]) - mean) * kLooseCalm[q];
                 if (n[c] <= 6 && (q == 3 || (q == 2 && float(lum[c]) < mean * 0.6f))) c = S.texmain[t];   // farther away a rare speck is only a darker spot of the main colour, then the light ones too
@@ -534,7 +539,8 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
-    const int patch = patches()[wall ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127)] << 8;
+    // (built things have no patches, 128 is the middle: a tower whose rows of blocks differ in light is a tower of stripes; the sum wraps as the chip's does)
+    const int patch = (loose ? patches()[wall ? ((y * 5) & 127) * 128 + ((int(uint32_t(x) + uint32_t(z)) >> 1) & 127) : (z & 127) * 128 + (x & 127)] : 128) << 8;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
     if (loose) {

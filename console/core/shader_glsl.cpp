@@ -107,9 +107,9 @@ int e_vox_skin(int pk, int x, int z, int cm) {
   vec2 k = e_vox_wide(side, e_vdir, e_vfar, cm, ivec3(x, y, z));
   ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
   bool wall = side == 1 || side == 2, plant = side == 4;
-  int t = wall ? (x + z) >> 1 & 127 | (y * 5 & 127) << 7 : x & 127 | (z & 127) << 7;
-  t = e_vlook(496 + (t >> 8), t & 255) << 8;
   if (plant || (kind & 32) != 0) {
+    int t = wall ? (x + z) >> 1 & 127 | (y * 5 & 127) << 7 : x & 127 | (z & 127) << 7;
+    t = e_vlook(496 + (t >> 8), t & 255) << 8;
     ivec2 l = max((floatBitsToInt(max(k, k * 2.0 - 1.0)) >> 23) - 126, 0);
     int lo = min(l.x, l.y), hi = min(max(l.x, l.y), 8), n = min((lo + min(hi, 1) * 2) >> 1, plant || (kind & 4) != 0 ? 2 : 3);
     l = min(max(min(l, 8) - ivec2(greaterThan(l, ivec2(lo + 1))), hi - 3) + (n >> 1 & n), plant ? 2 : 8);
@@ -124,7 +124,7 @@ int e_vox_skin(int pk, int x, int z, int cm) {
     return t | e_vlook(336 + ti, n * 64 + q.y * 8 + q.x);
   }
   int b = e_vox_built(ti, side, ivec3(x, y, z), q, k);
-  return t | (b == 255 ? e_vlook(160, ti) | 64 : b);
+  return 32768 | (b == 255 ? e_vlook(160, ti) | 64 : b);
 }
 )GLSL";
 // vox_sunlit: the sun map (console_vox_sun.cpp sunlit is the C++ twin: keep every expression equal). u_sun: row = the row of blocks counted towards the light, texel = line id modulo 512; bits 20.. the

@@ -808,6 +808,25 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
     }
+    // a calm of zero or less: the chip's sizes come from a shift of a signed word (0 for a negative number), the processor's must be the same. Control: calm 1.2 is another picture.
+    {
+      std::vector<uint8_t> usual;
+      for (const char* calm : {"1.2", "0.0", "0.0 - 1.3", "0.0 - 4000000.0"}) {
+        long hits = 0, diff = 0, other = 0;
+        for (int mode = 1; mode <= 2; ++mode) {
+          const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+          ec_vox_gpu_reset();
+          std::vector<uint8_t> Gp = picture(sg, 1, m, 46, err), Cp = picture(sg, 0, m, 46, err);
+          if (Gp.size() != 23040 || Cp.size() != 23040) { ok(false, std::string("skin: drawn both ways, calm ") + calm + " (" + err + ")"); continue; }
+          if (mode == 1 && usual.empty()) usual = Cp;
+          for (size_t i = 0; i < 23040; ++i) { hits += Gp[i] != 0 || Cp[i] != 0; diff += Gp[i] != Cp[i]; if (mode == 1) other += Cp[i] != usual[i]; }
+        }
+        std::printf("SKIN calm %s: %ld of %ld differ from the processor, %ld from calm 1.2\n", calm, diff, hits, other);
+        if (std::string(calm) == "1.2") continue;
+        ok(hits > 8000 && diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's at a calm of ") + calm + " (" + std::to_string(diff) + " of " + std::to_string(hits) + ")");
+        ok(other > 800, std::string("skin control: calm ") + calm + " is another picture than calm 1.2 (" + std::to_string(other) + " differ)");
+      }
+    }
     // the processor's two ways to run the shader (the native JIT, and the interpreter the web module uses) draw the same picture (a native of more than four ints would trap in the interpreter)
     {
       const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");

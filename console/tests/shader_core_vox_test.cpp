@@ -5,6 +5,8 @@
 //   - the map of heights after every kind of change equals one made from nothing, and what the planner sends to three copies makes the
 //     same map and the same cells in each (a copy is "ready" only then); controls: one writer that does not stamp, one wrong byte
 // Prints "shader_core_vox_test: PASS" on success.
+#include <set>
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1015,10 +1017,10 @@ void cross_tests() {
 // ---- vox_skin: the smaller pictures of a texture and the pick of one of them ----
 // The sheet of a built thing (a 15 x 15 patch in rows of 16: size s starts at 16 - 2 s, along u and along v) is checked against rules written here once more: size 8 is the texture itself (255 a hole); in size 4
 // and 2 a cell covers the texels from half a cell before it; a row of one colour that is not the picture's own is a line and fills a whole row of cells, as many as hold one but at most half of them;
-// a frame (all four edges of one colour) is the first row and the first column of size 4 and nothing else; no cell has a colour the texture has not. `shift` reads the cells one row down (the control).
+// in size 2 lines that both halves of the block hold (courses) are not shown at all: they are in the light of the cells; a frame (all four edges of one colour) is the first row and the first column of size 4 and nothing else; no cell has a colour the texture has not. `shift` reads the cells one row down (the control).
 double lum_of(int c) { const uint8_t* p = ec_palette_rgba(); return 77.0 * p[c * 4] + 150.0 * p[c * 4 + 1] + 29.0 * p[c * 4 + 2] + 256.0; }
 double skin_gain(int n) { return double((8 + (n & 7)) << (n >> 3)) / 16.0; }
-struct Sheets { int pictures = 0, lines = 0, frames = 0, off = 0; };   // pictures looked at, those with a line, sizes 4 x 4 of a framed texture, pictures more than 20 % off in brightness (none at a light limit)
+struct Sheets { int pictures = 0, lines = 0, frames = 0, off = 0, melted = 0, hard = 0; };   // hard: rows of line cells whose light is not lowered toward the picture's mean by as much as the cells are wider than the lines   // pictures looked at, those with a line, sizes 4 x 4 of a framed texture, pictures more than 20 % off in brightness (none at a light limit)
 int check_sheets(const uint8_t* look, int shift, Sheets* seen) {
   int bad = 0;
   *seen = Sheets();
@@ -1065,7 +1067,20 @@ int check_sheets(const uint8_t* look, int shift, Sheets* seen) {
           for (int x = 0; x < w; ++x) { const int b = cell(w, h, x, y); bool one = false; for (int k = 0; k < 8 / h; ++k) { const int yy = (y * 8 / h - 4 / h + k + 8) & 7; one = one || (is_line(yy) && b != 255 && (b & 15) == uni[yy]); } whole = whole && one; }
           full += whole;
         }
-        if (hold > 0) { ++seen->lines; if (full < std::min(hold, h / 2)) wrong = true; }
+        if (h == 2 && hold == 2) { ++seen->melted; if (full > 0) wrong = true; }   // courses: no row of cells is a line
+        else if (hold > 0) { ++seen->lines; if (full < std::min(hold, h / 2)) wrong = true; }
+        if (full > 0 && !(h == 2 && hold == 2)) {   // the light of a line cell: the mean plus the line's difference times (0.1 + 0.9 x lines' width / cells' width), eight tenths of it in size 2
+          int nlines = 0;
+          for (int y = 0; y < 8; ++y) nlines += is_line(y);
+          const double soft = (0.1 + 0.9 * std::min(double(nlines * h) / double(full * 8), 1.0)) * (h == 2 ? 0.8 : 1.0);
+          for (int y = 0; y < h; ++y) {
+            const int b = cell(w, h, 0, y); int line = -1;
+            for (int k = 0; k < 8 / h; ++k) { const int yy = (y * 8 / h - 4 / h + k + 8) & 7; if (is_line(yy) && b != 255 && (b & 15) == uni[yy]) line = uni[yy]; }
+            if (line < 0 || shift) continue;
+            const double want = (mean + (lum_of(line) - mean) * soft) / lum_of(line), g = skin_gain(b >> 4);
+            if (std::fabs(g - want) > 0.09 * want && want < 1.8 && want > 0.55) ++seen->hard;
+          }
+        }
       }
       if (frame && w == 4 && h == 4) {
         ++seen->frames;
@@ -1115,7 +1130,7 @@ int check_loose(const uint8_t* look, int shift, int* sheets, int* off) {
         limit = limit || g >= 1.8 || g <= 0.55;
         got += lum_of(c) * g / 64.0;
       }
-      if (seconds > n[home] / 2 || (q == 0 && seconds > 0)) ++bad;
+      if (seconds > 6 || (q == 0 && seconds > 0)) ++bad;   // (at most 3 of 32 texels take the second colour: more is camouflage)
       if (std::fabs(got - mean) > 0.08 * mean && !limit) ++*off;
     }
   }
@@ -1138,7 +1153,7 @@ int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float
   int lu = level(a[ua]), lv = level(a[va]);
   int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
   if (swap_uv) { std::swap(uu, vv); std::swap(lu, lv); }
-  const int patch = look[size_t(496) * 256 + size_t(wall ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127))] << 8;
+  const int patch = (loose ? look[size_t(496) * 256 + size_t(wall ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127))] : 128) << 8;   // (built things have none: the middle)
   if (!loose) {
     // a cell is 1, 2, 4 texels wide, then a block of a pair, then everything; it begins half a cell before the block's (or the pair's) edge
     auto pick = [&](float w, long texel, int* size) {
@@ -1232,6 +1247,8 @@ void skin_tests(const std::string& repo) {
       std::printf("  vox_skin: Cairnlight's %d small pictures, %d wrong, %d with a line, %d of a framed texture in size 4, %d more than 20 %% off in brightness\n", sn.pictures, bad, sn.lines, sn.frames, sn.off);
       ok(sn.pictures > 1000 && bad == 0 && sn.lines > 100 && sn.frames >= 4, "vox_skin sheets: all of Cairnlight's textures keep their lines and frames");
       ok(sn.off < sn.pictures / 20, "vox_skin sheets: Cairnlight's pictures keep their brightness");
+      ok(sn.hard <= 8 && sn.melted > 20, "vox_skin sheets: Cairnlight's lines are as soft as their cells are wide (the plain rule here does not know every tie: 8 rows may differ), courses melt in size 2 (" + std::to_string(sn.hard) + " rows too hard, " + std::to_string(sn.melted) + " pictures melted)");
+      for (int k = 0; k < ec_shader_count(); ++k) std::printf("  Cairnlight shader %d: %d bytes of GLSL, %d steps\n", k, ec_shader_glsl_len(k), ec_shader_info(k, 5));
       ok(check_sheets(look, 1, &sn) > 50, "vox_skin sheets control: Cairnlight's cells read one row down are seen");
       // a wall of glass, looked at from 2 to 45 blocks: along a line through the middle of the panes every joint of two blocks shows, and the clear part never goes (its frame is one texel of eight)
       {
@@ -1263,6 +1280,39 @@ void skin_tests(const std::string& repo) {
         ok(missing == 0, "vox_skin glass: every joint of a wall of glass shows from 2 to 34 blocks (" + std::to_string(missing) + " of " + std::to_string(rounds) + " missing)");
         ok(thick == 0, "vox_skin glass: the frame is an eighth to six tenths of the wall at every distance (" + std::to_string(thick) + " distances outside)");
       }
+      // a tower of cairnstone (two courses a block) far away is a wall of one colour, not stripes a block high; its rows of blocks do not differ in light either (built things have no patches).
+      // Control: near by its courses show.
+      {
+        const vox::State& S = vox::state();
+        int cairn = 0;
+        for (int id = 1; id < 128 && !cairn; ++id) {
+          if (!S.blk[id].set || S.blk[id].flags != 0 || S.blk[id].side >= 160) continue;
+          const uint8_t* a = S.tex[S.blk[id].side];
+          bool r3 = true, r7 = true, r1 = true;
+          for (int k = 0; k < 8; ++k) { r3 = r3 && a[24 + k] == a[24]; r7 = r7 && a[56 + k] == a[56]; r1 = r1 && a[8 + k] == a[8]; }
+          if (r3 && r7 && !r1 && a[24] == a[56] && a[24] != a[8]) cairn = id;
+        }
+        ok(cairn > 0, "vox_skin tower: a block with two courses is found by its picture");
+        const float ahead[3] = {0.0f, 0.0f, 1.0f};
+        auto wall = [&](float far, int* colours, double* ratio, int* patches) {
+          const float px = far / 150.0f; std::set<int> c, p; double lo = 9.0, hi = 0.0;
+          for (int bx = 10; bx < 14; ++bx) for (float at = 4.0f; at < 18.0f; at += px) {
+            const int yb = int(at), s = vox::skin(cairn, 2, bx, yb, 7, 0.45f, 1.0f - (at - float(yb)), far, ahead, 150.0f, 1.3f);
+            c.insert(s & 15); p.insert(s >> 8); lo = std::min(lo, skin_gain((s >> 4) & 15)); hi = std::max(hi, skin_gain((s >> 4) & 15));
+          }
+          *colours = int(c.size()); *ratio = hi / lo; *patches = int(p.size());
+        };
+        int striped = 0, patched = 0, n = 0, colours, patches; double ratio;
+        for (float far = 45.0f; far <= 170.0f; far += 2.5f) { wall(far, &colours, &ratio, &patches); striped += colours != 1 || ratio > 1.15; patched += patches != 1; ++n; }
+        ok(striped == 0, "vox_skin tower: from 45 to 170 blocks a wall of coursed stone has one colour and one light (" + std::to_string(striped) + " of " + std::to_string(n) + " distances striped)");
+        ok(patched == 0, "vox_skin tower: a built wall has no patches of light (" + std::to_string(patched) + " distances with more than one)");
+        wall(6.0f, &colours, &ratio, &patches);
+        ok(colours >= 2, "vox_skin tower control: at 6 blocks the courses show");
+        const float down[3] = {0.0f, -1.0f, 0.0f};
+        std::set<int> turf;
+        for (int bx = 0; bx < 64; bx += 4) for (int bz = 0; bz < 64; bz += 4) turf.insert(vox::skin(1, 0, bx, 20, bz, 0.3f, 0.3f, 30.0f, down, 150.0f, 1.3f) >> 8);
+        ok(turf.size() > 8, "vox_skin tower control: loose ground has its patches (" + std::to_string(turf.size()) + " values)");
+      }
       int sheets, off;
       const int loose = check_loose(look, 0, &sheets, &off);
       ok(loose == 0 && sheets > 300, "vox_skin loose sheets: Cairnlight's follow the rules (" + std::to_string(loose) + " wrong in " + std::to_string(sheets) + " sheets)");
@@ -1287,6 +1337,58 @@ void skin_tests(const std::string& repo) {
       }
       ok(diff == 0, "vox_skin: the engine's pick equals the plain version on 20,000 random hits (" + std::to_string(diff) + " differ)");
       ok(diff_swapped > total / 40, "vox_skin control: u and v swapped in the plain version are seen (" + std::to_string(diff_swapped) + " differ)");
+      // a calm of zero or less, or a hit behind the eye, is the picture itself (the chip's shift of a signed word gives size 0 there: the processor must agree)
+      {
+        long differ = 0, same_as_far = 0;
+        for (int i = 0; i < 4000; ++i) {
+          const int id = ids[size_t(rnd(int(ids.size())))], side = vox::flags_cross(S.blk[id].flags) ? vox::kSideCross : rnd(4);
+          float d[3] = {float(rnd(2001)) / 1000.0f - 1.0f, float(rnd(2001)) / 1000.0f - 1.0f, 0.3f};
+          const int px = rnd(400) - 100, py = rnd(40), pz = rnd(400) - 100;
+          const float u = float(rnd(4096)) / 4096.0f, v = float(rnd(4096)) / 4096.0f, far = 20.0f + float(rnd(8000)) / 100.0f;
+          const int zero = vox::skin(id, side, px, py, pz, u, v, far, d, 150.0f, 0.0f);
+          differ += vox::skin(id, side, px, py, pz, u, v, far, d, 150.0f, -1.3f) != zero;
+          differ += vox::skin(id, side, px, py, pz, u, v, -far, d, 150.0f, 1.3f) != zero;
+          differ += vox::skin(id, side, px, py, pz, u, v, -far, d, 150.0f, 0.0f) != zero;   // (minus nought)
+          same_as_far += vox::skin(id, side, px, py, pz, u, v, far, d, 150.0f, 1.3f) == zero;
+        }
+        ok(differ == 0, "vox_skin: a calm of zero or less and a hit behind the eye give the picture itself (" + std::to_string(differ) + " differ)");
+        ok(same_as_far < 3000, "vox_skin control: far away the pick is another");
+      }
+      // wild numbers (a cart's own Hit, a cart's own calm): every answer is a patch and a skin byte, nothing is read outside a table
+      {
+        const float wild[] = {0.0f, -0.0f, 1.0f, -1.0f, 1e-30f, 1e30f, -1e30f, 3.4e38f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 0.5f, 7.999f, 2147483648.0f};
+        const int places[] = {0, 1, -1, 15, 16, 65535, -65536, 2147483647, -2147483647 - 1, 1000003, -77777};
+        auto w = [&]() { return wild[rnd(int(sizeof wild / sizeof wild[0]))]; };
+        auto pl = [&]() { return places[rnd(int(sizeof places / sizeof places[0]))]; };
+        long outside = 0;
+        for (int i = 0; i < 300000; ++i) {
+          const float d[3] = {w(), w(), w()};
+          const int s = vox::skin(rnd(128), rnd(8), pl(), rnd(4) ? rnd(65536) : 65535, pl(), w(), w(), w(), d, w(), w());
+          outside += s < 0 || s > 65535;
+        }
+        ok(outside == 0, "vox_skin: 300,000 hits of wild numbers (NaN, infinite, huge places, ids and sides of every value) all give a patch and a byte");
+      }
+      // a cart that changes a picture in every tick: the sheets of all 160 textures are made again each time
+      {
+        uint8_t art[64];
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int r = 0; r < 50; ++r) { for (int i = 0; i < 64; ++i) art[i] = uint8_t(1 + rnd(9)); vox::set_texture(158, art); (void)ec_vox_look(); }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50.0;
+        std::printf("  vox_skin: the look table after a changed texture is made in %.3f ms\n", ms);
+        ok(ms < 8.0, "vox_skin: the look table of a cart that changes a picture is made in under 8 ms");
+        // and both sides follow: the processor's pick from its own sheets equals the plain pick from the table the chip gets, for a built and a loose block with the new picture
+        int64_t units = 0;
+        vox::set_block(121, 158, 158, 0, &units); vox::set_block(122, 158, 158, 512, &units);
+        const uint8_t* now = ec_vox_look();
+        long differ = 0;
+        for (int i = 0; i < 4000; ++i) {
+          float d[3] = {float(rnd(2001)) / 1000.0f - 1.0f, float(rnd(2001)) / 1000.0f - 1.0f, 0.4f};
+          const int id = 121 + rnd(2), side = rnd(4), px = rnd(400) - 100, py = rnd(40), pz = rnd(400) - 100;
+          const float u = float(rnd(4096)) / 4096.0f, v = float(rnd(4096)) / 4096.0f, far = 1.0f + float(rnd(8000)) / 100.0f;
+          differ += vox::skin(id, side, px, py, pz, u, v, far, d, 150.0f, 1.3f) != plain_skin(now, id, side, px, py, pz, u, v, far, d, 150.0f, 1.3f, false);
+        }
+        ok(differ == 0, "vox_skin: after a picture and its blocks were made anew, the processor's sheets and the chip's table agree (" + std::to_string(differ) + " of 4,000 differ)");
+      }
       // far away a field has the shares of the picture's colours, and no direction in which neighbours look alike (specks in a row would point at the horizon). The picture here has a colour for each row.
       {
         uint8_t rows[64];
