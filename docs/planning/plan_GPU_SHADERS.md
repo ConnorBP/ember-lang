@@ -1161,6 +1161,13 @@ How it is now (`console_vox_gpu.cpp` `skins`, `loose_skins`, `patches`, `built_t
 
 Measured. Share of pixels on flat ground that stand out of their neighbourhood, before and now: 5 to 10 blocks 13.3 and 22.7 %, 10 to 20 1.7 and 29.3 %, 20 to 40 0.8 and 29.5 %, 40 to 80 5.4 and 29.7 %. Shimmer (a walk of a tenth of a block and a third of a degree a tick, share of the land's pixels that change visibly while they show the same block, mean of seven walks): 8.95 and 10.57 %; pixels that blink A, B, A: 2.55 and 2.66 %. Two walks where almost nothing was drawn before rise by more than a fifth: from above over the meadow 1.6 to 3.3 %, a village 5.5 to 8.1 %.
 
+After the review (2026-12-28), from pictures at other places, hours and heights.
+- A cairn tower was a zebra from 40 blocks on: its picture has two courses a block, so both cells of size 2 held a joint and one of them was drawn as a line, a stripe a block high, in another hue at dusk; the tower's dark band was lost among them. Lines that both halves of a block hold are not drawn in size 2 now, they are in the cells' light. A frame (one cell of two holds it) stays, so a pane is still known at 34 blocks. Beyond 110 blocks the same tower was striped by the patches, which differ from one row of blocks to the next on a wall: built things have no patches (128).
+- From a tower straight down the meadow was camouflage, and the Fens were busy: far away 5 and 7 of 32 texels of the main colour took the second colour. Now 2 and 3.
+- A calm below 0, or a hit behind the eye, gave another size on the processor than on the chip (the sign landed in the exponent): both give the picture itself now.
+
+Measured after it: flat ground that stands out, 21.9, 22.2, 21.5 and 17.4 % in the four bands; shimmer 10.38 %, blink 2.65 %; from above 2.9 %, the village 7.7 %. What is left of the rise is walls at 12 to 20 blocks, which have a picture now and move with it; nothing was found that blinks on and off.
+
 ## 8. What the first version leaves out
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.
