@@ -270,8 +270,8 @@ Land that is not here taken for a wall: noticed. The state not stored: not notic
 
 **What the test found late**, each once in 600 to 20,000 states, so it must stay long and take other seeds every night. Five were a look that was missing: a full hollow under a filling one that nobody asked again; a rising
 layer that lost its feed; land that came in beside running water; a hollow that grew past its limit at its foot while its top stayed full; two layers that waited for the same lower one, of which only one was asked again.
-Twice it was the rule itself, with two settled states (section 10). Twelve
-seeds of 40 worlds a part have passed since, about 2,600 states each, seven of them never used while building.
+Twice it was the rule itself, with two settled states (section 10). Eighteen
+seeds of 40 worlds a part have passed since, 47,019 states in all, twelve of the seeds never used while building.
 
 **To build:** `shader_core_vox_test` and `shader_gl_test`: 200 random cameras over a brook, a fall, a rising hollow, the eye in its own shallow cell, chip against processor; `vox_flow_test` for two liquids at once (the outcome
 hangs on time there, so: no slag beside water anywhere, no source of water lost, each clinker told once); a cart in node that floods for an hour; `cairnlight_flow_test`: bucket, pot, blaze, crops, the cellar dry again, a save in the
