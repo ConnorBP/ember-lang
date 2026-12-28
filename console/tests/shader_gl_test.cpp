@@ -145,7 +145,7 @@ int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_f
 void far_fill(ShaderGl& sg, ShaderGl::VoxFrame& vf) {
   if (!ec_far_info(0)) return;
   vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1));
-  vf.far_first = ec_far_rows(int(sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(sg.far_seen()), 1);
+  vf.far_n = ec_far_rects(int(sg.far_seen())); vf.far_rects = ec_far_rect_data();
 }
 
 // The sun map's rows to the chip, as a host does after the world's plan. Controls: g_sun_skip sends no rows at all; g_sun_old gives every call the numbers of the picture before with the new texture.
@@ -772,10 +772,10 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
   // Equal on every ray but the few where the GPU's u or v (fused multiply-add) lands on the other side of a texel's border: at most 0.3 % of the hits may differ.
   {
     const std::string src = rd("skin_view.ember");
-    const char* what[5] = {"block", "colour", "light bits", "light", "side"};
+    const char* what[6] = {"block", "colour", "light bits", "light", "side", "look"};
     for (const char* calm : {"0.25", "1.2", "3.0"}) {
-      std::vector<uint8_t> G[5], C[5];
-      for (int mode = 0; mode < 5; ++mode) {
+      std::vector<uint8_t> G[6], C[6];
+      for (int mode = 0; mode < 6; ++mode) {
         const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
         ec_vox_gpu_reset();
         G[mode] = picture(sg, 1, m, 46, err);
@@ -788,7 +788,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       for (size_t i = 0; i < 23040; ++i) {
         if (G[0][i] == 0 && C[0][i] == 0) continue;
         ++hits;
-        const bool same = G[0][i] == C[0][i] && G[4][i] == C[4][i] && G[1][i] == C[1][i] && G[2][i] == C[2][i] && G[3][i] == C[3][i];
+        const bool same = G[0][i] == C[0][i] && G[4][i] == C[4][i] && G[1][i] == C[1][i] && G[2][i] == C[2][i] && G[3][i] == C[3][i] && G[5][i] == C[5][i];
         diff += !same;
         lights.insert(G[2][i] & 15);
       }
@@ -797,6 +797,18 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's on all but 0.3 % of the hits (calm ") + calm + ", " + std::to_string(diff) + " of " + std::to_string(hits) + ")");
       ok(lights.size() >= 3, std::string("skin: the light bits vary (calm ") + calm + ")");
       if (std::string(calm) == "1.2") write_ppm(outdir, "skin_colour.gpu", G[1]);
+    }
+    // the sliding pictures (the blocks 5 to 8 and 10 of skin_view.ember) move with the frame: at ticks 46, 58 and 70 the chip draws the processor's colours, and the pictures
+    // of the three ticks differ from each other (control: a look that did not slide would give three equal pictures)
+    {
+      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
+      std::vector<uint8_t> G[3], C[3]; long off = 0, moved = 0;
+      const int ticks[3] = {46, 58, 70};
+      for (int k = 0; k < 3; ++k) { ec_vox_gpu_reset(); G[k] = picture(sg, 1, m, ticks[k], err); C[k] = picture(sg, 0, m, ticks[k], err); }
+      for (size_t i = 0; i < 23040; ++i) { for (int k = 0; k < 3; ++k) off += G[k].size() == 23040 && C[k].size() == 23040 && G[k][i] != C[k][i]; moved += G[0][i] != G[1][i] || G[1][i] != G[2][i]; }
+      std::printf("SLIDE chip against processor at three ticks: %ld pixels differ; %ld pixels move between the ticks\n", off, moved);
+      ok(off * 1000 <= 3 * 23040 * 3, "slide: the chip's sliding pictures equal the processor's at ticks 46, 58 and 70 (" + std::to_string(off) + " px differ)");
+      ok(moved > 200, "slide control: the pictures move with the clock (" + std::to_string(moved) + " px change between the ticks)");
     }
     // control: the processor at another calm than the chip is seen by the comparison
     {
@@ -1419,7 +1431,7 @@ void cairnlight_see_test(ShaderGl& sg) {
 // Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
 // whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
 // world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
-struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; };
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; bool flamps = false; bool fshade = false; bool flat_far = false; };
 void cairnlight_views_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -1440,6 +1452,11 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"under_dusk", 1, 92.5, 78.5, -1, -2, 180, 30, 26500, false, false},
     {"under_night", 1, 92.5, 78.5, -1, -2, 180, 30, 31000, false, false},
     {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
+    {"far_lamps", 3, 60.5, 68.5, -1, 0, 0, 3, 31000, false, false, false, false, true},   // lamps 30 to 38 blocks round the eye with the near view cut to 24 blocks: they are sparks of the far map's fourth byte
+    {"far_shade_east", 3, 60.5, 68.5, -1, 30, 90, -20, 24000, false, false, false, false, false, true},   // dusk: walls of slate 10 high, 30 blocks east and west, seen from 16 blocks up with the near view cut to 24: the land behind them is in their shade
+    {"far_shade_west", 3, 60.5, 68.5, -1, 30, 270, -20, 24000, false, false, false, false, false, true},
+    {"moving_lamps", 3, 60.5, 68.5, -1, 0, 0, 4, 31000, false, false, false, true},   // eight lamps that move (lamp_moving), at night
+    {"moving_lamps_dusk", 3, 75.5, 76.5, -1, 0, 75, -3, 26500, false, false, false, true},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");
   const int views[3] = {64, 128, 160};
@@ -1451,13 +1468,19 @@ void cairnlight_views_test(ShaderGl& sg) {
     const std::string gw = "global g_world: i64 = ";          // the scene's own world from the first tick, whatever world a first start shows
     const size_t at = t.find(gw);
     if (at != std::string::npos) t[at + gw.size()] = char('0' + sc.world);
+    if (sc.flat_far) t = repl(t, "seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h);", "seen = h.land == 1 ? 1.0 : vox_sunlit(h);", &f1);   // (the control: far land is always in the sun)
     *good = f1 && f2 && f3 && at != std::string::npos;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
+    if (sc.flamps) d += "fn bv_fl() {\n for (let mut k: i64 = 0; k < 96; k += 1) {\n  let a: i64 = (k * 4096) / 96;\n  let r: i64 = 30 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 68 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
+    if (sc.fshade) d += "fn bv_fsh() {\n for (let mut z: i64 = 30; z < 110; z += 1) {\n  for (let mut s: i64 = 0; s < 2; s += 1) {\n   let x: i64 = s == 0 ? 30 : 90;\n   let t: i64 = top_cell(x, z, 63) + 1;\n   for (let mut y: i64 = t; y < t + 10 && y < 62; y += 1) { vox_set(x, y, z, B_SLATE); }\n  }\n }\n}\n";
+    if (sc.mlamps) d += "fn bv_ml() {\n for (let mut k: i64 = 0; k < 8; k += 1) {\n  let a: i64 = k * 512 + bv_t * 6;\n  let r: i64 = (3 + k % 2) * 256;\n  lamp_moving(g_px + (isin(a) * r) / 16384, g_py + 128 + k * 40, g_pz + (icos(a) * r) / 16384, 9, 8 + k);\n }\n}\n";
     if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
-    d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
+    d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n " + std::string(sc.mlamps ? "if (g_mode == M_PLAY) { bv_ml(); }\n " : "") + "cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
     if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
+    if (sc.flamps) d += "  if (bv_play == 60) { bv_fl(); }\n";
+    if (sc.fshade) d += "  if (bv_play == 60) { bv_fsh(); }\n";
     if (sc.raft) d += "  if (bv_play == 2) { bv_raft(); }\n";
     if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
     const int px = int(std::floor(sc.x)), pz = int(std::floor(sc.z));
@@ -1473,6 +1496,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (!good) { err = "the cart's lines to change were not found"; return out; }
     ec_shade_host(0);
     if (!load_src(t, 0)) { err = "load"; return out; }
+    ec_far_set(0, sc.flamps || sc.fshade ? 24 : 96);   // (the far lamps: the near view ends at 24 blocks, so that the lamps 30 blocks off are cells of the far map)
     for (int k = 0; k < ticks - 1; ++k) ec_tick(0);
     if (how == 1) ec_shade_host(1);
     ec_tick(0);
@@ -1481,6 +1505,13 @@ void cairnlight_views_test(ShaderGl& sg) {
       std::vector<int> prog_of;
       Compared r;
       if (draw_gpu(sg, prog_of, r, err, nullptr)) out = r.gpu_idx;
+      if (sc.flamps || sc.fshade || std::getenv("CL_FAR_EQ")) {   // (the chip's far texture is the core's)
+        std::vector<uint8_t> cf; int n = 0, first = -1;
+        if (sg.read_far(cf) && cf.size() == size_t(vox::kFarBytes)) for (size_t i = 0; i < cf.size(); ++i) if (cf[i] != vox::far_data()[i]) { ++n; if (first < 0) first = int(i); }
+        int lit = 0, mapped = 0; for (size_t i = 0; i < size_t(256) * 256; ++i) { mapped += vox::far_data()[i * 4] != 0; lit += vox::far_data()[i * 4 + 3] >= 128; }
+        ok(n == 0, std::string("cairnlight view ") + sc.name + ": the chip's far map is the core's after this and the scenes before (" + std::to_string(n) + " bytes differ)");
+        std::printf("CL_FAR_EQ %s: %d bytes differ (first %d); %d cells with a height, %d with a lamp byte\n", sc.name, n, first, mapped, lit);
+      }
     }
     ec_shade_host(0);
     return out;
@@ -1502,6 +1533,27 @@ void cairnlight_views_test(ShaderGl& sg) {
       std::printf("CAIRNLIGHT_VIEW %-12s view %3d: chip vs processor %d px differ (%d at an edge-free place), %d colours of 16\n", sc.name, views[vi], d.total, d.interior, colours);
       ok(colours >= 4, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the picture is a world, not a loading screen");
       ok(d.total * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the chip's picture is the processor's (<= 0.5%)");
+      if (sc.flamps && vi == 2) {   // the control: the same view without the lamps far away is another picture (sparks on the horizon)
+        ClScene off = sc; off.flamps = false;
+        const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), chip0 = one(off, vi, 1, err);
+        const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
+        std::printf("CAIRNLIGHT_VIEW %-12s the far lamps change %d px on the processor, %d on the chip\n", sc.name, a, b);
+        ok(a > 100 && b > 100, std::string("cairnlight view ") + sc.name + ": the lamps of the far map are seen (" + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      }
+      if (sc.fshade && vi == 2) {   // the control: the same view with the far land always in the sun is another picture
+        ClScene off = sc; off.flat_far = true;
+        const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), chip0 = one(off, vi, 1, err);
+        const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
+        std::printf("CAIRNLIGHT_VIEW %-12s the far shade changes %d px on the processor, %d on the chip\n", sc.name, a, b);
+        ok(a >= 5 && b >= 5, std::string("cairnlight view ") + sc.name + ": the far land is in shade behind the walls (a control: the far land always in the sun is another picture; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      }
+      if (sc.mlamps && vi == 2) {   // the control: the same view without the eight lamps is another picture (the lamps are seen, by the chip as by the processor)
+        ClScene off = sc; off.mlamps = false;
+        const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), chip0 = one(off, vi, 1, err);
+        const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
+        std::printf("CAIRNLIGHT_VIEW %-12s eight lamps change %d px on the processor, %d on the chip\n", sc.name, a, b);
+        ok(a > 100 && b > 100, std::string("cairnlight view ") + sc.name + ": the eight lamps that move are seen (a control: the comparison above can fail; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      }
     }
     if (std::string(sc.name).compare(0, 6, "under_") == 0 && cpu_by[1].size() == 23040) unders.emplace_back(sc.name, cpu_by[1]);
     // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 160 is not the one at 64, on the chip and on the processor, and the chip at 160 is
@@ -1742,8 +1794,8 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
   }
   // controls: the map read one cell off, and the wrap left out (the chip's text edited; the processor's picture is the true one)
   const std::pair<std::string, std::string> edits[2] = {
-    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg", "texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0).rg"},
-    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg", "texelFetch(u_far, ivec2(w & 255, clamp(u - (((u_ve[0] + ((u_ve[7] >> 16) & 3) * 256 + 1024 + u_ve[5]) >> 2) & -256), 0, 255)), 0).rg"}};
+    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0)", "texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0)"},
+    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0)", "texelFetch(u_far, ivec2(w & 255, clamp(u - (((u_ve[0] + ((u_ve[7] >> 16) & 3) * 256 + 1024 + u_ve[5]) >> 2) & -256), 0, 255)), 0)"}};
   for (int k = 0; k < 2; ++k) {
     int caught = 0, tried = 0;
     for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
@@ -1953,13 +2005,13 @@ void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir,
       const uint8_t* D = vox::far_data();
       const int64_t ex = (X0 + p.dx) >> 2, ez = (Z0 + p.dz) >> 2;   // the eye's cell (the cart stands there)
       { std::FILE* fb = std::fopen((dir + "/map_" + p.name + ".bin").c_str(), "wb");   // raw: 256 x 256 cells (x, then z) of (1 + height, block), then the eye's cell (x, z) as two int64
-        if (fb) { std::fwrite(D, 1, size_t(256) * 256 * 2, fb); const int64_t e2[2] = {ex, ez}; std::fwrite(e2, sizeof e2, 1, fb); std::fclose(fb); } }
+        if (fb) { std::fwrite(D, 1, size_t(256) * 256 * 4, fb); const int64_t e2[2] = {ex, ez}; std::fwrite(e2, sizeof e2, 1, fb); std::fclose(fb); } }
       std::FILE* f = std::fopen((dir + "/map_" + p.name + ".ppm").c_str(), "wb");
       if (f) {
         std::fprintf(f, "P6\n256 256\n255\n");
         for (int row = 0; row < 256; ++row) for (int col = 0; col < 256; ++col) {
           const int cx = int((ex - 128 + col) & 255), cz = int((ez - 128 + row) & 255);
-          const int h = D[(size_t(cx) * 256 + size_t(cz)) * 2] - 1, id = D[(size_t(cx) * 256 + size_t(cz)) * 2 + 1];
+          const int h = D[(size_t(cx) * 256 + size_t(cz)) * 4] - 1, id = D[(size_t(cx) * 256 + size_t(cz)) * 4 + 1];
           int r = 128, gg = 128, b = 128;
           switch (id) { case 4: r = 40; gg = 90; b = 170; break; case 5: r = 220; gg = 200; b = 140; break; case 3: r = 60; gg = 150; b = 110; break; case 6: r = 245; gg = 245; b = 250; break;
                         case 1: r = 140; gg = 130; b = 120; break; case 7: r = 20; gg = 80; b = 90; break; case 11: r = 255; gg = 40; b = 40; break; default: break; }
@@ -1973,7 +2025,7 @@ void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir,
       const uint8_t* D = vox::far_data();
       int64_t cx_eye = 0, cz_eye = 0; { int64_t hx, hz; vox::window_home(&hx, &hz); cx_eye = (hx + ec_vox_info(9 - 9) * 0) >> 2; cz_eye = hz >> 2; }
       std::printf("  towers from home:");
-      for (int sx = 0; sx < 256; ++sx) for (int sz = 0; sz < 256; ++sz) if (D[(size_t(sx) * 256 + size_t(sz)) * 2 + 1] == 11 && D[(size_t(sx) * 256 + size_t(sz)) * 2] > 40) {
+      for (int sx = 0; sx < 256; ++sx) for (int sz = 0; sz < 256; ++sz) if (D[(size_t(sx) * 256 + size_t(sz)) * 4 + 1] == 11 && D[(size_t(sx) * 256 + size_t(sz)) * 4] > 40) {
         int64_t ex = ((int64_t(sx) - (cx_eye & 255) + 128) & 255) - 128, ez = ((int64_t(sz) - (cz_eye & 255) + 128) & 255) - 128;
         std::printf(" (%lld,%lld)", (long long)ex * 4, (long long)ez * 4);
       }

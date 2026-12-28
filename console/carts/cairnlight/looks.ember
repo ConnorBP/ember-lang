@@ -24,6 +24,10 @@ const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leav
 const C_TIDE: i64 = 15;
 // block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
 const BF_CROSS: i64 = 256;
+// ... and the looks that are cubes (shape numbers 32 and from 36): only the texels of glowing colours (AMBER, EMBER, FLAME) at full strength; the top picture slides toward side q by the clock (+ q * 256); both
+const BF_GLOWTEX: i64 = 8192;
+const BF_SLIDE: i64 = 9216;
+const BF_SLIDE_GLOW: i64 = 10240;
 // ... and the shapes made of boxes (vox_block flags bits 8..13). + q * 256: the side q as the look turns, 0 +z, 1 +x, 2 -z, 3 -x
 const BF_SLAB_LOW: i64 = 1024;
 const BF_SLAB_HIGH: i64 = 1280;
@@ -319,7 +323,7 @@ fn load_blocks() {
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
-    vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
+    vox_block(B_STONE, T_STONE, T_STONE, BF_GLOWTEX + 12 * 16);   // an emberstone gives light: set one anywhere as a lamp; only its amber veins are at full strength, the stone between is lit like any rock
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
     vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
     vox_block(B_KEEL, T_KEEL, T_KEEL, 512);

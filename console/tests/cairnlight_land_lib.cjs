@@ -147,7 +147,7 @@ fn dr_view(x: f32, y: f32) -> i64 { return 1; }
 function loadFiles(repo, mut) {
   const dir = path.join(repo, 'console', 'carts', 'cairnlight');
   const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
-  const consts = rd('looks.ember').split('\n').filter((l) => /^const B_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n'
+  const consts = rd('looks.ember').split('\n').filter((l) => /^const BF?_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n'
     + 'global g_world: i64 = 3; global g_face: i64 = 0; global g_hit: i64 = 0;\n';          // (what mathx.ember asks of the game's state.ember)
   const files = { 'consts.ember': consts, 'driver.ember': DRIVER + '\n', 'mathx.ember': rd('mathx.ember') };
   for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|fill|water|towers|caves|village|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);

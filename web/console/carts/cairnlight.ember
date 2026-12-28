@@ -292,6 +292,10 @@ const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leav
 const C_TIDE: i64 = 15;
 // block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
 const BF_CROSS: i64 = 256;
+// ... and the looks that are cubes (shape numbers 32 and from 36): only the texels of glowing colours (AMBER, EMBER, FLAME) at full strength; the top picture slides toward side q by the clock (+ q * 256); both
+const BF_GLOWTEX: i64 = 8192;
+const BF_SLIDE: i64 = 9216;
+const BF_SLIDE_GLOW: i64 = 10240;
 // ... and the shapes made of boxes (vox_block flags bits 8..13). + q * 256: the side q as the look turns, 0 +z, 1 +x, 2 -z, 3 -x
 const BF_SLAB_LOW: i64 = 1024;
 const BF_SLAB_HIGH: i64 = 1280;
@@ -587,7 +591,7 @@ fn load_blocks() {
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
-    vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
+    vox_block(B_STONE, T_STONE, T_STONE, BF_GLOWTEX + 12 * 16);   // an emberstone gives light: set one anywhere as a lamp; only its amber veins are at full strength, the stone between is lit like any rock
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
     vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
     vox_block(B_KEEL, T_KEEL, T_KEEL, 512);
@@ -8745,6 +8749,151 @@ fn title_logo_draw(x: i64, y: i64, t: i64) {
 // The rules of the console's block shaders (docs/guide/40-console/20-gpu-shaders.md 4b): every land pixel returns deep(), fog included; vox_depth() and not h.far is the depth;
 // vox_paint() comes before the next walk(); a missed ray returns -1 so the sky shader's pixel stays.
 
+// --- begin import: long_light.ember ---
+// THE LONG LAND: lamps that move (plan_LONG_LAND.md 5.8, package ll-glow). Whoever has a light that moves (the lantern in the hand, a boat's lamp, the flash of a keg, a lit window that
+// flickers) calls  lamp_moving(x, y, z, reach, strength)  each tick it is on: x, y, z the true place in 1/256 block, reach in blocks (the light dies out at that distance), strength 1 to 15
+// (the level it gives at its own place). The cart keeps up to 24 such calls a tick. When the picture is drawn (gl_tick_setup, once a frame) the best 8 are chosen and handed to `land` and `sea`
+// as globals (gl_l0 to gl_l7, a vec2 a lamp: see gpu.ember ml_light): a lamp in the pixel costs time only while one is shown (gl_ln is 0 otherwise and nothing is read).
+//   - the best: strength over distance from the eye. A lamp that is already shown has a bonus of 40 %, so none flickers in and out where two are about equally good.
+//   - a lamp is the same lamp from tick to tick when it is within 3 blocks of where it was (a boat moves a tenth of a block a tick).
+//   - a lamp that drops out (not called any more, or beaten) fades over 8 ticks; one that comes back fades in again at twice that speed.
+//   - the lantern in the hand is the first of them in the Long Land, and sways a little. In the three old worlds nobody calls lamp_moving and the lantern stays as it was (gpu.ember `carried`).
+// Where a lamp lies is handed over counted from the window's corner (vox_home): the shaders work in the window's own places, which jump 16 blocks, and a true place does not fit a float.
+
+const LM_CAND: i64 = 24;        // calls kept a tick
+const LM_KEEP: i64 = 12;        // lamps held (shown or fading out)
+const LM_SHOW: i64 = 8;         // lamps handed to the shaders
+const LM_FADE: i64 = 8;         // ticks a lamp takes to fade out
+const LM_MATCH2: i64 = 589824;  // the same lamp: within 3 blocks (768 of 1/256), squared
+const LM_BONUS: i64 = 14;       // a lamp already shown counts 14 / 10 of its score (the control of the test leaves it out: 10)
+
+global lm_cx: i64[24]; global lm_cy: i64[24]; global lm_cz: i64[24]; global lm_cr: i64[24]; global lm_cs: i64[24];   // the calls of this tick
+global lm_cn: i64 = 0;
+global lm_cstamp: i64 = 0 - 1;                                                                                    // the tick they were made in
+global lm_sx: i64[12]; global lm_sy: i64[12]; global lm_sz: i64[12]; global lm_sr: i64[12]; global lm_ss: i64[12]; global lm_sf: i64[12];   // the lamps held, sf = LM_FADE: lit, less: fading out
+global lm_sn: i64 = 0;
+global lm_done: i64 = 0 - 1;                                                                                      // the tick the choice was made in
+global lm_bonus: i64 = LM_BONUS;
+global lm_pair: i64[12]; global lm_cand: i64[24];   // working space of lm_choose
+// what the shaders read (gl_tick_setup fills them): the place counted from the window's corner, in blocks; reach in blocks, the light at the place (0 to about 1) a lamp gives
+global gl_ln: i64 = 0;
+global gl_l0: vec2; global gl_l1: vec2; global gl_l2: vec2; global gl_l3: vec2; global gl_l4: vec2; global gl_l5: vec2; global gl_l6: vec2; global gl_l7: vec2;
+
+// a lamp on, this tick (the stamp is the tick: the first call of a tick empties the list, so the order of the packages does not matter)
+fn lm_add(now: i64, x: i64, y: i64, z: i64, reach: i64, strength: i64) {
+    if (reach <= 0 || strength <= 0) { return; }
+    if (lm_cstamp != now) { lm_cstamp = now; lm_cn = 0; }
+    if (lm_cn >= LM_CAND) { return; }
+    lm_cx[lm_cn] = x; lm_cy[lm_cn] = y; lm_cz[lm_cn] = z; lm_cr[lm_cn] = min(reach, 24); lm_cs[lm_cn] = min(strength, 15);
+    lm_cn += 1;
+}
+fn lamp_moving(x: i64, y: i64, z: i64, reach: i64, strength: i64) { lm_add(frame(), x, y, z, reach, strength); }
+
+// strength over distance from the eye (distances in 1/256 block; two blocks are added so that a lamp at the eye does not count for ever)
+fn lm_score(x: i64, y: i64, z: i64, s: i64, ex: i64, ey: i64, ez: i64) -> i64 {
+    let dx: i64 = x - ex; let dy: i64 = y - ey; let dz: i64 = z - ez;
+    return s * 1048576 / (isqrt(dx * dx + dy * dy + dz * dz) + 512);
+}
+
+// the choice for the tick `now`, the eye at ex, ey, ez; true places
+fn lm_choose(now: i64, ex: i64, ey: i64, ez: i64) {
+    if (lm_done == now) { return; }
+    lm_done = now;
+    let n: i64 = lm_cstamp == now ? lm_cn : 0;
+    if (n == 0 && lm_sn == 0) { return; }
+    // 1. the lamps held follow the nearest call within 3 blocks
+    let mut taken: i64 = 0;
+    for (let mut k: i64 = 0; k < lm_sn; k += 1) {
+        lm_pair[k] = 0 - 1;
+        let mut bd: i64 = LM_MATCH2;
+        for (let mut j: i64 = 0; j < n; j += 1) {
+            if ((taken & (1 << j)) == 0) {
+                let dx: i64 = lm_cx[j] - lm_sx[k]; let dy: i64 = lm_cy[j] - lm_sy[k]; let dz: i64 = lm_cz[j] - lm_sz[k];
+                let d2: i64 = dx * dx + dy * dy + dz * dz;
+                if (d2 < bd) { bd = d2; lm_pair[k] = j; }
+            }
+        }
+        if (lm_pair[k] >= 0) { taken |= 1 << lm_pair[k]; }
+    }
+    // 2. the best calls: the score of a call that follows a lamp that is lit counts more
+    for (let mut j: i64 = 0; j < n; j += 1) {
+        let mut sc: i64 = lm_score(lm_cx[j], lm_cy[j], lm_cz[j], lm_cs[j], ex, ey, ez);
+        for (let mut k: i64 = 0; k < lm_sn; k += 1) { if (lm_pair[k] == j && lm_sf[k] == LM_FADE) { sc = sc * lm_bonus / 10; } }
+        lm_cand[j] = sc;
+    }
+    let mut chosen: i64 = 0;
+    for (let mut r: i64 = 0; r < LM_SHOW; r += 1) {
+        let mut bj: i64 = 0 - 1; let mut bs: i64 = 0;
+        for (let mut j: i64 = 0; j < n; j += 1) { if ((chosen & (1 << j)) == 0 && lm_cand[j] > bs) { bs = lm_cand[j]; bj = j; } }
+        if (bj >= 0) { chosen |= 1 << bj; }
+    }
+    // 3. the lamps held: chosen ones go on (or come back), the others fade
+    for (let mut k: i64 = 0; k < lm_sn; k += 1) {
+        let j: i64 = lm_pair[k];
+        if (j >= 0) { lm_sx[k] = lm_cx[j]; lm_sy[k] = lm_cy[j]; lm_sz[k] = lm_cz[j]; lm_sr[k] = lm_cr[j]; lm_ss[k] = lm_cs[j]; }
+        if (j >= 0 && (chosen & (1 << j)) != 0) { lm_sf[k] = min(lm_sf[k] + 2, LM_FADE); } else { lm_sf[k] -= 1; }
+    }
+    let mut m: i64 = 0;
+    for (let mut k: i64 = 0; k < lm_sn; k += 1) {
+        if (lm_sf[k] > 0) {
+            lm_sx[m] = lm_sx[k]; lm_sy[m] = lm_sy[k]; lm_sz[m] = lm_sz[k]; lm_sr[m] = lm_sr[k]; lm_ss[m] = lm_ss[k]; lm_sf[m] = lm_sf[k];
+            m += 1;
+        }
+    }
+    lm_sn = m;
+    // 4. new lamps: the chosen calls that follow none
+    for (let mut j: i64 = 0; j < n; j += 1) {
+        if ((chosen & (1 << j)) != 0 && (taken & (1 << j)) == 0 && lm_sn < LM_KEEP) {
+            lm_sx[lm_sn] = lm_cx[j]; lm_sy[lm_sn] = lm_cy[j]; lm_sz[lm_sn] = lm_cz[j]; lm_sr[lm_sn] = lm_cr[j]; lm_ss[lm_sn] = lm_cs[j]; lm_sf[lm_sn] = LM_FADE;
+            lm_sn += 1;
+        }
+    }
+}
+
+// the 8 brightest of the lamps held, as the shaders' globals (hx, hz: the window's corner, vox_home)
+fn lm_hand(hx: i64, hz: i64) {
+    gl_ln = 0;
+    let mut used: i64 = 0;
+    for (let mut r: i64 = 0; r < LM_SHOW && r < lm_sn; r += 1) {
+        let mut bk: i64 = 0 - 1; let mut bb: i64 = 0;
+        for (let mut k: i64 = 0; k < lm_sn; k += 1) { if ((used & (1 << k)) == 0 && lm_ss[k] * lm_sf[k] > bb) { bb = lm_ss[k] * lm_sf[k]; bk = k; } }
+        if (bk < 0) { return; }
+        used |= 1 << bk;
+        // sixteenths of a block in the window: x and z 0 to 4095, y 0 to 1023 (a lamp outside the window or above it is not shown)
+        let x16: i64 = (lm_sx[bk] - hx * 256) >> 4; let z16: i64 = (lm_sz[bk] - hz * 256) >> 4; let y16: i64 = lm_sy[bk] >> 4;
+        if (x16 < 0 || x16 > 4095 || z16 < 0 || z16 > 4095 || y16 < 0 || y16 > 1023) { continue; }
+        let p: f32 = (x16 * 4096 + z16) as f32;
+        let q: f32 = (((y16 * 32 + lm_sr[bk]) * 256) + lm_ss[bk] * 2 * lm_sf[bk]) as f32;   // light: strength 15 at full is 240 of 256 (0.94, as a lamp block's 0.95); fading lamps dim in proportion
+        if (gl_ln == 0) { gl_l0 = vec2(p, q); } else if (gl_ln == 1) { gl_l1 = vec2(p, q); } else if (gl_ln == 2) { gl_l2 = vec2(p, q); } else if (gl_ln == 3) { gl_l3 = vec2(p, q); }
+        else if (gl_ln == 4) { gl_l4 = vec2(p, q); } else if (gl_ln == 5) { gl_l5 = vec2(p, q); } else if (gl_ln == 6) { gl_l6 = vec2(p, q); } else { gl_l7 = vec2(p, q); }
+        gl_ln += 1;
+    }
+}
+
+// the lantern in the hand: a little forward, to the side and below the eye, and it sways. Its reach is the light you carry (gl_lantern), its strength grows with the night.
+fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
+    let a: f32 = yaw16 as f32 * 0.0000958738;          // 65536 to a turn
+    let sw: f32 = sin(now as f32 * 0.09) * 12.0;
+    let fw: f32 = 80.0 + sw * 0.5;
+    let sd: f32 = 70.0 + sin(now as f32 * 0.13 + 1.0) * 8.0;
+    let x: i64 = ex + (sin(a) * fw + cos(a) * sd) as i64;
+    let z: i64 = ez + (cos(a) * fw - sin(a) * sd) as i64;
+    let y: i64 = ey - 70 + (sw * 0.6) as i64;
+    lm_add(now, x, y, z, (gl_lantern + 0.5) as i64, 2 + (night * 5.0 + 0.5) as i64);
+}
+
+// once a frame, from gl_tick_setup (the eye is true, in 1/256 block): the lantern, the choice and the globals
+fn lm_frame(ex: i64, ey: i64, ez: i64) {
+    let now: i64 = frame();
+    if (lm_done == now) { return; }
+    if (g_world == 3) { lm_lantern(now, ex, ey, ez, g_yaw16, 1.0 - gl_day); }
+    lm_choose(now, ex, ey, ez);
+    lm_hand(vox_home(0), vox_home(1));
+}
+// --- end import: long_light.ember ---
+// the walk's hit as this cart reads it: the default Hit and `farx`, for a cell of the far map its sun byte (bits 0..7) and a lamp bit (bit 8)
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; }
+
 // the tick tells the shaders (globals are read when `shade` is called)
 global gl_on: i64 = 0;              // this tick draws the world with the shaders
 global gl_force: i64 = 0;           // tests: draw by the shaders even where the console has no graphics chip (the CPU works the pixels out)
@@ -8862,6 +9011,7 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
     gl_hue_fill();
     gl_tone_fill();
+    lm_frame(ex, ey, ez);   // the lamps that move (long_light.ember): the choice of this frame
     gl_reach = gl_reach_now();
     gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
@@ -9091,6 +9241,30 @@ fn ground_colour(id: i64) -> i64 {
     if (id == B_SLAG) { return C_AMBER; }
     return C_FOG;   // (ash and the rest)
 }
+// the lamps that move (long_light.ember). Each is two numbers (uniforms are text, and text is short): gl_lK.x = x * 4096 + z, the place in the window in sixteenths of a block; gl_lK.y = (y * 32 + reach) * 256
+// + the light it gives at its own place (0 to 255 of 1), y in sixteenths, reach in blocks. A soft fall (the square of the nearness) and a little of 'faces the lamp' (0.75 to 1). Light goes through walls
+// (the short ones may); the colour is the warm of every lamp's light. One loop and a choice by number: eight copies of the body would be 3,000 bytes
+fn ml_light(at: vec3, n: vec3) -> f32 {
+    let mut s: f32 = 0.0;
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        if (k >= gl_ln) { break; }
+        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
+        let px: f32 = floor(v.x * 0.000244140625);
+        let py: f32 = floor(v.y * 0.0001220703125);
+        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
+        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
+        let d: f32 = length(dv);
+        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
+    }
+    return s;
+}
+// far land in the light: the far map's sun byte holds, for each way the light can come from along its fixed azimuth, how steeply the land rises toward it (sixteenths); the light's own
+// height over its direction on the ground (never lower than the sun map's floor) says if it clears that (a soft edge of one step)
+fn far_seen(fx: i64) -> f32 {
+    let hl: f32 = sqrt(gl_beam.x * gl_beam.x + gl_beam.z * gl_beam.z) + 0.0001;
+    let b: i64 = fx & 255;
+    return clamp(max(gl_beam.y / hl, 0.37) * 16.0 + 0.5 - ((gl_beam.x >= 0.0 ? b >> 4 : b & 15) as f32), 0.0, 1.0);   // (not lower than the sun map's lowest height, 0.4 along x: the near shadows and these agree at the seam)
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -9134,7 +9308,10 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
     // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
-    if ((kind & 2) != 0) {
+    // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
+    let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5;
+    if (farlamp) { col = C_AMBER; }
+    if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = (gl_tone[2048 + col] as i64) as f32;
         fogf = fogf * (0.2 + 0.8 * gl_day);
@@ -9149,13 +9326,15 @@ fn land(x: f32, y: f32) -> i64 {
             let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (((h.x + hx) * 3 + (h.z + hz) * 5) & 1023) as f32 * 1.7) + 0.02 * sin(t * 13.1 + ((h.y * 7 + h.x + hx) & 1023) as f32);
             lamp = (lp * lp * 0.45 + lp * 0.55 * lp * lp) * 0.95 * flick * (0.78 + 0.22 * ao);
         }
-        // the lantern you carry
-        let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
+        // the lamps that move: up to eight, each a soft fall of its own and a little of 'faces the lamp' (none are shown while nobody calls lamp_moving: the branch costs nothing)
+        if (gl_ln > 0) { lamp += ml_light(h.at, n); }
+        // the lantern you carry (in the Long Land it is the first of the lamps that move)
+        let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
         let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
         // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
         let mut seen: f32 = 0.0;
         let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = vox_sunlit(h); }   // water never uses it
+        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }   // water never uses it; far land has its own map (the far map's third byte)
         let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
         // and a little fill in the day's shade (a shaded face is never black)
         let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
@@ -9349,13 +9528,15 @@ fn sea(x: f32, y: f32) -> i64 {
         let facing: f32 = clamp(dot(h.out, gl_beam) * 1.7, 0.0, 1.0);
         let seen: f32 = facing > 0.02 ? vox_sunlit(h) : 0.0;
         let lp: f32 = lt.y;
-        let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
+        let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
+        let ml: f32 = gl_ln > 0 ? ml_light(h.at, h.out) : 0.0;   // the lamps that move (long_light.ember)
         // the net of light on what the sun reaches, softer with depth and distance
         let net: f32 = sea_net(h.at.x + ox + gl_shx * below, h.at.z + oz + gl_shz * below, t);
         let nk: f32 = gl_rays * clamp(1.0 - h.far * 0.07, 0.0, 1.0);
         let sun: f32 = facing * seen * gl_beams * (1.0 + nk * (smoothstep(0.35, 0.85, net) * 1.3 - 0.35));
-        let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day);
-        if ((vox_kind(h) & 2) != 0) { b = 1.0; }
+        let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day) + ml;
+        let kd: i64 = vox_kind(h);
+        if ((kd & 2) != 0 || ((kd & 128) != 0 && (c == C_AMBER || c == C_EMBER || c == C_FLAME))) { b = 1.0; }   // a light, or the glowing texels of a look (veins, lit windows, slag)
         b = min(b, 1.0) * vox_skin_light(skin);
         f = clamp(0.06 + 0.015 * below + h.far * 0.072, 0.0, 1.0);
         l = b * (gl_tone[2048 + c] as i64) as f32;
@@ -9575,14 +9756,14 @@ fn ll_load_blocks() {
     vox_block(B_RLEAF, T_LL + 0, T_LL + 0, 4);
     vox_block(B_ASH, T_LL + 1, T_LL + 1, 512);
     vox_block(B_CLINKER, T_LL + 2, T_LL + 2, 512);
-    vox_block(B_SLAG, T_LL + 3, T_LL + 3, 2 + 12 * 16);
+    vox_block(B_SLAG, T_LL + 3, T_LL + 3, BF_SLIDE_GLOW + 12 * 16);   // its glowing texels at full strength, the picture on top flowing toward +z
     vox_block(B_CRUST, T_LL + 4, T_LL + 4, 512);
     vox_block(B_ROAD, T_LL + 5, T_LL + 5, 512);
     vox_block(B_ROOF, T_LL + 6, T_LL + 6, 0);
     vox_block(B_THATCH, T_LL + 7, T_LL + 7, 0);
     vox_block(B_PLASTER, T_LL + 8, T_LL + 8, 0);
     vox_block(B_WIN_DARK, T_LL + 9, T_LL + 9, 0);
-    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, 2 + 9 * 16);
+    vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, BF_GLOWTEX + 9 * 16);   // the panes are at full strength, the frame is lit like the wall
     vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
 }
 // --- end import: long_blocks.ember ---

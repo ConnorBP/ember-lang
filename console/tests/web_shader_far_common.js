@@ -59,7 +59,7 @@ const PAGE = window.EPAGE;
     };
     const state = EPS.newState();
     // the calls of this tick; a control edits the far pass's own text, in every picture of the run (the program is made once and kept)
-    const framesCalls = () => { const cl = EPS.frame(M, edit ? pipeEdit : pipe, state); if (editSee) for (const c of cl) if (c.see) { ok(c.see.indexOf(editSee[0]) >= 0, 'the text to change is in the far pass'); c.see = c.see.replace(editSee[0], editSee[1]); } if (noBoxes) for (const c of cl) c.seeBoxes = null; return cl; };
+    const framesCalls = () => { const cl = EPS.frame(M, edit ? pipeEdit : pipe, state); if (editSee) for (const c of cl) if (c.see) { ok(c.see.indexOf(editSee[0]) >= 0, 'the text to change is in the far pass'); c.see = c.see.replace(editSee[0], editSee[1]); if (c.seeAimed) { ok(c.seeAimed.indexOf(editSee[0]) >= 0, 'the text to change is in the aimed far pass'); c.seeAimed = c.seeAimed.replace(editSee[0], editSee[1]); } } if (noBoxes) for (const c of cl) c.seeBoxes = null; return cl; };
     let edit = null, editSee = null, noBoxes = false;
     const pipeEdit = { seeOk: true, addProgram: (h, g, n, k, a) => ((edit && g.indexOf(edit[0]) >= 0) ? (pipeEdit.used = true, pipe.addProgram(h + 'e', g.replace(edit[0], edit[1]), n, k, a)) : pipe.addProgram(h, g, n, k, a)) };
     Object.defineProperty(pipeEdit, 'addProgram', { value: pipeEdit.addProgram });
@@ -135,7 +135,7 @@ const PAGE = window.EPAGE;
     say('FAR_WEB ' + n + ' pictures, ' + bad + ' differ from the processor');
     ok(bad === 0, 'the chip draws the processor\'s picture with the far map, and holds the core\'s far map (' + bad + ' of ' + n + ' differ)');
     // 2. the control: the map read one cell off in the chip's text
-    const E1 = ['texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg', 'texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0).rg'];
+    const E1 = ['texelFetch(u_far, ivec2(w & 255, u & 255), 0);', 'texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0);'];
     let caught = 0;
     for (const yaw of [0, 1024, 2048, 3072]) {
       const p = pose({ dx: 1024 * 5 - 3, dz: 1024 * 3 - 3, px: 3, pz: 3, yaw: yaw });

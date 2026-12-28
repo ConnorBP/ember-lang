@@ -61,6 +61,7 @@ fn boot() {
     vox_block(1, 0, 0, 0);
     vox_block(2, 0, 0, 0);
     vox_block(7, 0, 0, 0);
+    vox_block(9, 0, 0, 16 * 12);   // a lamp
     vox_sky(6, 7, 0, 0);
     vox_endless(seed);
 }

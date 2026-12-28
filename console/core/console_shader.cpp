@@ -710,10 +710,10 @@ int64_t n_vox_seefar(float x, float y, float reach) {
     g_vt0 = 0.0f;
     return g_vhit.id;
 }
-// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map)
+// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map), 7 farx (its sun byte and lamp bit)
 int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
-    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind | h.inner << 8)))));   // (5: bit 8 a face inside its cell, for vox_see)
+    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : (i == 7 ? h.farx : h.kind | h.inner << 8))))));   // (5: bit 8 a face inside its cell, for vox_see)
 }
 float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
@@ -731,7 +731,7 @@ int64_t n_vox_paint(int64_t id, int64_t side) {
 }
 // four whole numbers: the interpreters (ThinIR, the web module's) call natives of at most four ints; `pk` is the block id, the side << 8 and y << 16, calm in thousandths
 int64_t n_vox_skin(int64_t pk, int64_t x, int64_t z, int64_t calm_milli) {
-    return vox::skin(int(pk & 127), int((pk >> 8) & 7), int(x), int((pk >> 16) & 0xFFFF), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), float(calm_milli) * 0.001f);
+    return vox::skin(int(pk & 127), int((pk >> 8) & 7), int(x), int((pk >> 16) & 0xFFFF), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), float(calm_milli) * 0.001f, int(n_frame()));
 }
 float g_sun_n[3] = {0.0f, 1.0f, 0.0f};   // the face's normal, set by __vox_sunn before the point comes (a native takes three numbers at most)
 float n_vox_sunn(float nx, float ny, float nz) { g_sun_n[0] = nx; g_sun_n[1] = ny; g_sun_n[2] = nz; return 0.0f; }

@@ -13,7 +13,15 @@ extern State g_vox_state;
 inline State& mut() { return g_vox_state; }   // the one State (inline: the light's inner loops use it a dozen times a cell)
 inline bool is_air(int v) { return (v & 0x80) != 0; }
 inline bool open_id(int id) { return id > 0 && id < kBlocks && mut().blk[id].open; }   // a plant or a shape of boxes: light goes through its cell
+// The light a column gives to the far map: the strongest emitter within four blocks under its top (the highest block that is not thin) and the top itself. What lies deeper (veins in a hill, buried
+// lava) is not a lamp for the horizon. ytop: the y of the top block, -1 for an empty column.
+inline int column_emit_top(const uint8_t* c, int ytop);
 inline int emit_of(int id) { const Block& b = mut().blk[id]; return b.open ? 0 : (b.flags >> kFlagEmitShift) & 15; }   // a plant and a shape give no light
+inline int column_emit_top(const uint8_t* c, int ytop) {
+    int em = 0;
+    for (int y = ytop; y >= 0 && y >= ytop - 4; --y) { const int v = c[y]; if (v != 0 && !(v & 0x80)) em = em > emit_of(v) ? em : emit_of(v); }
+    return em;
+}
 // The byte that says what light is in a cell: an air cell's own byte, a cross or shaped cell's xl byte (always with bit 7: it is air to the light), a block's own byte.
 inline int cell_lb(int64_t i) {
     const State& S = mut();

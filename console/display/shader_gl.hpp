@@ -91,13 +91,14 @@ class ShaderGl {
     int look_ver = 0;
     int look_h = 176;                 // rows of the look table (ec_vox_info(12); 176 for a core that does not say)
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
-    // the far map of an endless world (ec_far_*): its texels (256 x 288 RG8UI, ec_far_data), the stamp (ec_far_info(1)) and the rows that changed since far_seen() (ec_far_rows); null: none
+    // the far map of an endless world (ec_far_*): its texels (256 x 288 RGBA8UI, ec_far_data), the stamp (ec_far_info(1)) and the rectangles that changed since far_seen() (ec_far_rects: far_n of them, -1 the whole map, ec_far_rect_data); null: none
     const uint8_t* far_data = nullptr;
     uint32_t far_stamp = 0;
-    int far_first = 0, far_rows = 0;
+    const int* far_rects = nullptr;   // x, y, w, h of each
+    int far_n = -1;
   };
-  uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rows with it)
-  bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 2 bytes
+  uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rects with it)
+  bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 4 bytes
   void vox_frame(const VoxFrame& f);
   // The sun map (console_vox_sun.hpp): rows of buffer buf (kSunRows x kSunW R32UI texels) the chip does not have; sun_has() is false until the first upload and after a lost context (then ask the core for every row: ec_sun_resend)
   static constexpr int kSunRows = 256, kSunW = 512;

@@ -34,6 +34,15 @@ constexpr int kShapeStairs = 8;    // + q: the lower half and, on the side q the
 constexpr int kShapePanel = 12;    // + q: a thin upright panel on the side q (a closed door): to the sun a whole block
 constexpr int kShapeLeaf = 16;     // + q: the same panel, but the sun goes through its cell (an open door, a ladder)
 constexpr int kShapePost = 20;     // an upright post in the middle: the sun goes past it
+// Shape numbers from 21 on are cubes (no boxes), and some of them are LOOKS (plan_LONG_LAND 5.8): 32 only the texels of glowing colours are at full strength (the others are lit like
+// any block; the cell's light is the emit bits'), 36 + q the picture on top slides by the clock toward the side q (0 +z, 1 +x, 2 -z, 3 -x), 40 + q both. 33 is kept for clear glass.
+// Walks, bodies, paths and light see a plain cube; the shaders' look table (row kLookFx) and vox_kind (bit 128) know the look; vox_draw (no chip) lights a glowing look as the glow it was.
+constexpr int kShapeGlowTex = 32, kShapeSlide = 36, kShapeBoth = 40;
+inline int flags_look(int flags) { return (flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63; }
+inline bool flags_glowtex(int flags) { const int s = flags_look(flags); return s == kShapeGlowTex || (s >= kShapeBoth && s < kShapeBoth + 4); }
+inline bool flags_slide(int flags) { const int s = flags_look(flags); return s >= kShapeSlide && s < kShapeBoth + 4; }
+inline int flags_slide_side(int flags) { return flags_look(flags) & 3; }
+inline bool flags_glows(int flags) { return (flags & kFlagGlow) != 0 || flags_glowtex(flags); }
 struct ShapeBox { uint8_t lo[3], hi[3]; };   // x, y, z in sixteenths, hi one past the end
 struct Shape {
     uint8_t n = 0;          // boxes, 0: not a shape of boxes (a cube, a cross)
