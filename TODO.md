@@ -1805,3 +1805,22 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Ice behind a pane is drawn as a solid block in its old picture.
 - [ ] A pane first met behind a stair or a torch has no lighter top row and no bend.
 - [ ] Glass of one block only: no thin panes, no coloured glass, no light bent on the floor.
+
+## A Page Older Than the Game It Fetches (2026-12-28)
+
+- [x] A shipped game (in `carts/index.json`, text unchanged, not a Market cart, not the visitor's own, not an example) that does not compile in a page with the `ember-build` meta makes the page ask once for its own address (cache `no-store`; with a service worker in charge a fresh query is added, as the worker holds the page under its plain address). Same build, no network, no answer in 3 s, an answer that is no page: nothing happens. Another build: the page reloads once, to the same game, after the draft, the view, the saves and the regions are written; a mark in `sessionStorage` holds the pair of builds. Storage refused, or something that cannot be made safe: no reload, a line with a button (`web/console/one_version.js`, `leaveSafe` in `app.js`).
+- [x] `console/tests/one_version_test.cjs` (in `tools/check_console_web.sh`, the deploy quick tests and `CMakeLists.txt` as `console_one_version`): each rule has a control that fails without it.
+- [x] Seen in Chromium with two staged sites (an older module that does not know `spr_fit`, then the current one), with and without the service worker: the page reloaded once to `?cart=wildfire_karts` and the game ran; with the same build on the server, the error stayed and nothing was asked twice.
+- [ ] The service worker is not asked to update before the reload: it needs none (a navigation is network first), and the new worker takes over when the app is next opened. A worker made before this change would answer the page's question from its cache without the fresh query; the query is what gets round it.
+- [ ] Only the boot of a game that fails to compile asks. A game that fails at run time, or whose text cannot be fetched, does not.
+- [ ] `tools/check_console_web.sh` was not run here (it is run by CI); only the node test and the browser check were.
+
+## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
+
+- [x] Every region of an endless world remembers the number of the land's rule it was built under (`@land(2)`, `@far(2)`, region format 4 only where the number is not 1); regions nobody changed take the newest land. Files of formats 1 to 3 stay byte for byte.
+- [x] A save waits for the regions of its moment: never a satchel newer than its world. 200 kills of the program while building and 200 while digging lose at most the last save.
+- [x] Repaired on the way: a game that saves in every tick never got one stored; a reset, the pause screen, another world or closing the game could lose the last moments; a much-built region cost up to 53 ms in one tick on the handheld when it was saved, 3 to 6 ms now.
+  - [ ] After a power cut a placed block can be there twice or a dug one be missing, one save at most: the hosts would have to hand back the older copy of a region.
+  - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
+  - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
+- [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
