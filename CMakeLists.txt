@@ -3677,6 +3677,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
         add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
         target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        target_link_libraries(pocket_audio_test PRIVATE Threads::Threads)   # the M9 test holds the scheduler's lock from a second thread
         # The sound code is part of the "no fused operation" rule (plan_ARM_SPEED.md rule 3): GCC's GNU-mode default fuses a*b+c on AArch64.
         target_compile_options(pocket_audio_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)

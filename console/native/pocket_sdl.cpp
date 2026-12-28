@@ -309,12 +309,12 @@ struct AudioSynth {
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
         if (dev == 0 || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
-        const int trips = sched->filter_trips();
-        if (trips != logged_trips) {
-            logged_trips = trips;
+        const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
+        if (ti.trips != logged_trips) {
+            logged_trips = ti.trips;
             std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
-                         100.0 * sched->filter_load(), sched->last_trip_seconds(),
-                         sched->filters_sticky() ? "until the next cart" : "for 6 s, then the filters get one more try");
+                         100.0 * ti.load, ti.last_trip_s,
+                         ti.sticky ? "until the next cart" : "for 6 s, then the filters get one more try");
         }
     }
 

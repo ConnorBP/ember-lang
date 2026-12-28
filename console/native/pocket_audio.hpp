@@ -186,6 +186,17 @@ public:
     bool filters_sticky() { std::lock_guard<std::mutex> lk(mtx_); return cut_ && retried_; }   // the retry is spent: dry until clear_voices()
     double last_trip_seconds() { std::lock_guard<std::mutex> lk(mtx_); return double(cut_pos_) / double(sr_); }
     static constexpr double kRearmSeconds = 6.0;
+    static constexpr int64_t kLockSpinNs = 200000;   // the longest the audio callback tries for the lock (M9)
+    int64_t lock_misses() const { return lock_misses_.load(std::memory_order_relaxed); }   // blocks skipped because the main thread held the lock
+    std::mutex& mutex_for_test() { return mtx_; }
+    // One snapshot of the safety cut's figures under a single lock hold (the main thread reads them after every tick; several short
+    // holds in a row would give the audio callback several chances to find the lock taken).
+    struct TripInfo { int trips = 0; double load = 0.0, last_trip_s = 0.0; bool sticky = false; };
+    TripInfo trip_info() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        TripInfo t; t.trips = trips_; t.load = load_ewma_; t.last_trip_s = double(cut_pos_) / double(sr_); t.sticky = cut_ && retried_;
+        return t;
+    }
     double filter_load() { std::lock_guard<std::mutex> lk(mtx_); return load_ewma_; }   // filter time over audio time, smoothed
     int64_t filter_ns_total() { std::lock_guard<std::mutex> lk(mtx_); return filter_ns_; }
 
@@ -342,10 +353,28 @@ public:
     }
 
     // Audio thread (SDL callback), or a test. Always advances the clock, also when muted.
+    // M9: the callback never waits for the main thread. The lock is held by the main thread for a few microseconds (a tick's
+    // records, a mix row); it is tried for at most kLockSpinNs, and when the main thread still holds it (it was descheduled while
+    // holding it) the block is silence with the old state kept (no voice, effect or envelope moves), the samples are added to the
+    // clock by the next block that gets the lock, and lock_misses() counts it. No allocation, no wait that can be long.
     void render(float* out, int nsamples) {
         if (!out || nsamples <= 0) return;
         std::memset(out, 0, size_t(nsamples) * sizeof(float));
-        std::lock_guard<std::mutex> lk(mtx_);
+        std::unique_lock<std::mutex> lk(mtx_, std::try_to_lock);
+        if (!lk.owns_lock()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            do {
+                if (lk.try_lock()) break;
+                for (int k = 0; k < 32; ++k) cpu_relax();
+            } while (std::chrono::steady_clock::now() - t0 < std::chrono::nanoseconds(kLockSpinNs));
+            if (!lk.owns_lock()) {
+                missed_samples_.fetch_add(nsamples, std::memory_order_relaxed);
+                lock_misses_.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+        }
+        const int64_t missed = missed_samples_.exchange(0, std::memory_order_relaxed);
+        if (missed > 0) pos_ += missed;   // the clock ran on while the blocks were skipped: notes due in it start at this block's first sample
         if (muted.load(std::memory_order_relaxed)) {
             // muted: every note that sounds or waits is gone, not frozen until the unmute (once; the clock still runs)
             if (!mute_dropped_) drop_sound_locked();
@@ -979,6 +1008,15 @@ private:
     uint64_t seq_ = 0;
     int tie_ = -1;                   // the held lead voice a SLIDE continues, and its born stamp
     uint64_t tie_born_ = 0;
+    static void cpu_relax() {
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+        asm volatile("yield" ::: "memory");
+#endif
+    }
+    std::atomic<int64_t> missed_samples_{0};
+    std::atomic<int64_t> lock_misses_{0};
     int64_t pos_ = 0;                // samples rendered (the audio clock)
     bool anchored_ = false;
     bool anchor_first_ = false;      // the current anchor is the first since clear_voices / a deferral

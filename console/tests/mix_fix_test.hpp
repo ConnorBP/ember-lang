@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <chrono>
+#include <thread>
+#include <atomic>
 
 namespace mixfix {
 
@@ -249,6 +252,30 @@ inline int run_mix_fix_tests(int sr) {
         s.queue(n2.data(), 1, 0, 3, 0, nullptr, nullptr);
         render(s, 512, a);
         check(h.rev_calls > 0, "mute: the mix that came while muted was thrown away", h.rev_calls);
+    }
+    // M9: the audio callback never waits for the main thread: a thread that holds the lock for 300 ms (the main thread descheduled in the
+    // middle of a queue()) costs one silent block, not 300 ms; the old state is kept and the clock catches up
+    {
+        AudioScheduler s(sr); s.set_master_stage(false); s.even = false;
+        std::vector<int32_t> n; rec(n, 0, 0, 220, 1500, 15);
+        s.queue(n.data(), 1, 0, 1, 0, nullptr);
+        std::vector<float> a; render(s, 512, a);
+        const double before = double(std::fabs(a[300]));
+        std::atomic<bool> held{false};
+        std::thread t([&] { std::lock_guard<std::mutex> lk(s.mutex_for_test()); held = true; std::this_thread::sleep_for(std::chrono::milliseconds(300)); });
+        while (!held) std::this_thread::yield();
+        std::vector<float> b(512, 1.0f);
+        const auto t0 = std::chrono::steady_clock::now();
+        s.render(b.data(), 512);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        double loud = 0; for (float v : b) loud = std::max(loud, double(std::fabs(v)));
+        t.join();
+        check(ms < 50.0, "M9: the audio callback waited for the lock", ms, 50.0);
+        check(loud == 0.0 && s.lock_misses() == 1, "M9: the skipped block is not silence or not counted", loud, double(s.lock_misses()));
+        std::vector<float> c; render(s, 512, c);
+        check(s.position() == 1536, "M9: the clock did not run on over the skipped block", double(s.position()), 1536);
+        double loud2 = 0; for (float v : c) loud2 = std::max(loud2, double(std::fabs(v)));
+        check(loud2 > 0.0 && before >= 0.0, "M9: the note that sounded before the skipped block is gone", loud2);
     }
     return fails;
 }
