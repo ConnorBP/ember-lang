@@ -28,9 +28,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -55,13 +55,7 @@ function info(msg) { console.log('     ' + msg); }
 const pct = (a, p) => { const s = a.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
 // the shell's process outlives g.close() for a moment (or for good): stop whatever still holds OUR debugging port, so the next
 // launch cannot attach to a stale browser (a page left in another viewport) and no shell is leaked
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
 
 async function runModule(tag, hash, first) {
@@ -85,7 +79,9 @@ async function runModule(tag, hash, first) {
     return p;
   };
   const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await flush(); await sleep(60); };
-  const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
+  // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
+  const pressEl = makePress(g, { touch: () => false });
+  const clickSel = async (sel) => { await pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel); await flush(); };
   const keyDown = async (key, code, vk, modifiers) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: modifiers || 0 };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await flush(); await sleep(80);
@@ -170,7 +166,7 @@ async function runModule(tag, hash, first) {
     const chip2 = await ev("document.getElementById('statusChip').textContent"), st2 = await evj('EP.App.state');
     const hot1 = await hotCount();
     check(chip2 === 'LIVE' && st2.errCount === 0 && !st2.trapped && hot1 > hot0, T('hot swap: the cart recompiled after the stroke (' + hot0 + ' -> ' + hot1 + ' hot-swapped log lines) and is ' + chip2 + ' (' + st2.errCount + ' errors)'));
-    for (let k = 0; k < 3; k++) { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }   // a click that undid nothing is given again
+    await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
     check((await text()) === before, T('one Undo of the panel restores the exact cart text'));
     check(await ev('EP.App.editor().ext.ta.value === EP.App.editor().getValue()'), T('the editor text and its model agree after the undo'));
 
@@ -341,8 +337,8 @@ async function runModule(tag, hash, first) {
       check(await ev(`(function () { const g = EP.SpriteUI._state().g, c = EP.Sprite.get(g, 0, 0); for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== c) return false; return true; })()`) && (await text()) !== t1, T('tools: Clear makes every pixel the same'));
       await key('g'); await pickCol(5); await stroke([[2, 2]]);
       check(await ev(`(function () { const g = EP.SpriteUI._state().g; for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== 5) return false; return true; })()`), T('tools: Fill floods the cleared sprite with one click'));
-      for (let k = 0; k < 6 && (await text()) !== t1; k++) { await panelUndo(); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t1)}`, 1500); }   // an Undo click that took nothing is given again; it stops when the text is back
-      check((await text()) === t1, T('tools: two panel Undos take back the fill and the clear'));
+      await panelUndo(); const one = await text(); if (one !== t1) await panelUndo();
+      check((await text()) === t1 && one !== t1, T('tools: two panel Undos take back the fill and the clear' + (one === t1 ? ' (ONE took back both)' : '')));
       await key('x'); await stroke([[0, 0]]);
       check((await gv(0, 0)) === clr, T('tools: Erase makes the pixel transparent'));
       await panelUndo(); check((await text()) === t1, T('tools: ...as one undo step'));
@@ -588,7 +584,7 @@ async function runModule(tag, hash, first) {
           await ev("(function () { const ed = EP.App.editor(); ed.ext.apply(0, 0, '// x\\n', 5, 5, 'edit'); ed.ext.flush(); })()"); await sleep(150);
           check((await ev('EP.SpriteUI._state().els.undoBtn.disabled')) === true, T(name + ': panel Undo is disabled once the top step is not one of its own'));
         }
-        await panelUndo();
+        if (!(await ev('EP.SpriteUI._state().els.undoBtn.disabled'))) await panelUndo();
         await restore(lorig);
       }
       await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'homefire'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");

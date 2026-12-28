@@ -264,7 +264,7 @@
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
-      if (rc === 0 && (flags & 1)) { blobBind(cartId); regionBind(cartId); }   // a cold load clears the console's big-save slots: hand them over again
+      if (rc === 0 && (flags & 1)) { blobBind(cartId, text); regionBind(cartId); }   // a cold load clears the console's big-save slots: hand them over again
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
   }
@@ -447,23 +447,68 @@
     for (let i = 0; i < u8.length; i++) c = t[(c ^ u8[i]) & 255] ^ (c >>> 8);
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
-  function blobOpen() {
-    if (blobDb) return Promise.resolve(blobDb);
+  // Every question to the store has a limit: a store that never answers (another tab holds it, a browser fault) must not hold the game. The time is counted in pieces of a tenth of a
+  // second, because a page that is busy (a big game being compiled) holds the answers back as well as the clock.
+  const STORE_LIMIT = 3000;
+  let storeAnswers = 0;                           // counts what the store has answered
+  // fn after ms in which the page could have heard an answer; the result stops it. alive: every answer begins the time anew, up to three times ms in all: a slow store is not a silent one.
+  function storeTimer(ms, fn, alive) {
+    let left = ms, all = 3 * ms, seen = storeAnswers, t = 0;
+    const step = function () {
+      left -= 100; all -= 100;
+      if (alive && seen !== storeAnswers) { seen = storeAnswers; left = ms; }
+      if (left <= 0 || all <= 0) fn(); else t = setTimeout(step, 100);
+    };
+    t = setTimeout(step, 100);
+    return function () { clearTimeout(t); };
+  }
+  let storeSilent = false;                        // the last question was not answered in time, and nothing was answered since
+  // ask(answer) puts the question; the promise gets the answer, or `none` when the limit passes (and onLimit is called). An answer after that still says: the store is back.
+  function storeAsk(ask, none, onLimit) {
     return new Promise(function (resolve) {
-      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      let over = false;
+      const stop = storeTimer(STORE_LIMIT, function () { over = true; storeSilent = true; resolve(none); if (onLimit) onLimit(); });
+      ask(function (v) {
+        storeSilent = false; storeAnswers++;
+        if (over) { storeBack(); return; }
+        over = true; stop(); resolve(v);
+      });
+    });
+  }
+  let openAsked = null;                           // those who wait for the open that is on its way
+  function openNow() {
+    if (blobDb) return Promise.resolve(blobDb);
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    return storeAsk(function (answer) {
+      if (openAsked && !storeSilent) { openAsked.push(answer); return; }   // (after a silence a new one is tried beside it)
+      const all = openAsked = [answer];
+      const end = function (db) { if (openAsked === all) openAsked = null; all.forEach(function (f) { f(db); }); };
       let r;
-      try { r = indexedDB.open(BLOB_DB, 1); } catch (e) { resolve(null); return; }
+      try { r = indexedDB.open(BLOB_DB, 1); } catch (e) { end(null); return; }
       r.onupgradeneeded = function () { r.result.createObjectStore('b'); };
       r.onsuccess = function () {
         const db = r.result;
+        if (blobDb) { try { db.close(); } catch (e) { /* ignore */ } end(blobDb); return; }   // (a second open that was tried after a silence)
         // The browser may close the connection (another tab upgrades the store, the storage is cleared or evicted): every later transaction on it throws. Forget it, so that the next use opens a new one.
         db.onversionchange = function () { try { db.close(); } catch (e) { /* ignore */ } if (blobDb === db) blobDb = null; };
         db.onclose = function () { if (blobDb === db) blobDb = null; };
-        blobDb = db; resolve(db);
+        blobDb = db; end(db);
       };
-      r.onerror = function () { resolve(null); };
-      r.onblocked = function () { resolve(null); };
-    });
+      r.onerror = function () { end(null); };
+      // (blocked by another tab: the answer comes when that tab lets go, or the limit passes)
+    }, null);
+  }
+  // The connection, or null. After a silence one small question goes first, the same one for all who ask, so that no big writes pile up in a store that does not answer.
+  let storeTry = null;
+  async function blobOpen() {
+    const db = await openNow();
+    if (!db || !storeSilent) return db;
+    if (!storeTry) {
+      storeTry = storeAsk(function (answer) {
+        try { const r = db.transaction('b', 'readonly').objectStore('b').get('?'); r.onsuccess = r.onerror = function () { answer(true); }; } catch (e) { blobLost(db, e); answer(false); }
+      }, false).then(function (ok) { storeTry = null; return ok; });
+    }
+    return (await storeTry) ? blobDb : null;
   }
   function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
   // A transaction that throws because the connection is gone (InvalidStateError): forget the connection; the caller opens a new one and tries once more.
@@ -473,16 +518,17 @@
     return true;
   }
   function blobGet(db, key, again) {
-    return new Promise(function (resolve) {
+    if (storeSilent) return Promise.resolve({ ok: false });   // the question before this one was not answered: no second wait
+    return storeAsk(function (answer) {
       try {
         const r = db.transaction('b', 'readonly').objectStore('b').get(key);
-        r.onsuccess = function () { resolve({ ok: true, v: r.result }); };
-        r.onerror = function () { resolve({ ok: false }); };
+        r.onsuccess = function () { answer({ ok: true, v: r.result }); };
+        r.onerror = function () { answer({ ok: false }); };
       } catch (e) {
-        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { resolve(d ? blobGet(d, key, true) : { ok: false }); }); return; }
-        resolve({ ok: false });
+        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { return d ? blobGet(d, key, true) : { ok: false }; }).then(answer); return; }
+        answer({ ok: false });
       }
-    });
+    }, { ok: false });
   }
   function blobGood(rec) {   // a record that checks out: counter, crc and bytes agree
     if (!rec || !(rec.bytes instanceof Uint8Array || rec.bytes instanceof ArrayBuffer)) return null;
@@ -501,47 +547,172 @@
     return { best: best, a: a, b: b, damaged: !best && any && !failed, failed: failed };
   }
   // A new console instance (after a crash) knows nothing of the writes the old one had on their way: their answers must not reach it.
-  function blobInvalidate() { blobGen++; blobWait = false; }
+  function blobInvalidate() { blobGen++; blobWait = false; storeLine(null); }
+
+  // ---- a store that does not answer at the start of a game --------------------------------------------------------------------------------------------------------
+  // The game starts after STORE_LIMIT without its saves and the player is told so in one line. While they are not read (storeState 'late'), and after that until the player has decided
+  // ('offer'), nothing is written: a save is answered NOT KEPT at once, a region of an endless world is neither written nor erased (region_store.js asks unread()). The store is looked at
+  // again every few seconds, and when a question that was given up is answered after all. Nothing there for this game: saving goes on as if nothing had been. Something there: the running
+  // game is not changed under the player's hands; the line offers to load it (the game starts again) or to keep the game that runs (its saves go over the old ones).
+  let storeState = 'ok', storeSeen = null, storeUsed = true, storeToldWrite = false, storeToldNone = false, storeNextLook = 0, storeLookMs = 0, storeLooking = false;
+  let blobLift = [0, 0, 0, 0];                    // what is added to the core's save numbers: the game that was kept counts from 1 again, and the store keeps the higher number
+  const STORE_WORDS = /\b(?:blob_(?:save|load|info)|vox_endless)\b/;   // a game without these words has nothing in this store: it does not wait for it, and its player hears nothing of it
+  const STORE_TEXT = {
+    late: 'Your saves cannot be read right now. The game runs without them and leaves them as they are.',
+    offer: 'Your saves can be read again. Load them (the game starts again), or keep this game and save over them?',
+    write: 'This save did not get through. The next one tries again.',
+    none: 'This browser keeps no saves for this page (a private window?).'
+  };
+  // one line over the page, never in it (nothing moves when it comes): what: a key of STORE_TEXT, or null to take it away
+  let storeLineOff = 0;
+  function storeLine(what) {
+    clearTimeout(storeLineOff); storeLineOff = 0;
+    if (typeof document === 'undefined') return;
+    let b = document.getElementById('storeLine');
+    if (!what) { if (b) b.hidden = true; return; }
+    if (!b) { b = document.createElement('div'); b.id = 'storeLine'; b.className = 'newer-build store-line'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+    b.textContent = ''; b.dataset.what = what;
+    const t = document.createElement('span'); t.textContent = STORE_TEXT[what]; b.appendChild(t);
+    (what === 'offer' ? [['Load my saves', storeLoad], ['Replace my old saves', storeKeep]] : [['OK', function () { storeLine(null); }]]).forEach(function (x) {
+      const k = document.createElement('button'); k.type = 'button'; k.textContent = x[0]; k.addEventListener('click', x[1]); b.appendChild(k);
+    });
+    b.hidden = false;
+    if (what === 'write' || what === 'none') storeLineOff = setTimeout(function () { storeLine(null); }, 10000);
+    addLog(STORE_TEXT[what], 'warn');
+  }
+  function storeWriteLimit() { if (!storeToldWrite && storeState === 'ok') { storeToldWrite = true; storeLine('write'); } }
+  // the game runs without what could not be read
+  function storeWithout(gen) {
+    if (gen !== blobGen || storeState !== 'ok') return;
+    if (typeof indexedDB === 'undefined') {        // there is no store at all: nothing can be lost, nothing will come
+      if (storeUsed && !storeToldNone) { storeToldNone = true; storeLine('none'); }
+      return;
+    }
+    storeState = 'late'; storeLookMs = 5000;
+    if (storeUsed) storeLine('late');
+    storeLater(gen, storeLookMs);
+  }
+  function storeLater(gen, ms) { clearTimeout(storeNextLook); storeNextLook = setTimeout(function () { storeLook(gen); }, ms); }
+  function storeBack() { if (storeState === 'late' && !storeLooking) storeLater(blobGen, 0); }
+  async function storeLook(gen) {
+    if (gen !== blobGen || storeState !== 'late' || storeLooking) return;
+    storeLooking = true;
+    let got = null, land = null;
+    try {
+      got = await blobReadAll(blobId, gen, false);
+      if (got && regionDriver) land = await regionAny(blobKeyBase(blobId) + 'reg:'); else land = false;
+    } catch (e) { got = null; }
+    storeLooking = false;
+    if (gen !== blobGen || storeState !== 'late') return;
+    if (!got || land === null || got.some(slotUnread)) {
+      if (blobDb && !storeSilent) { try { blobDb.close(); } catch (e) { /* ignore */ } blobDb = null; }   // (it answers and fails: the next look takes a fresh connection)
+      storeLookMs = Math.min(storeLookMs * 1.5, 30000); storeLater(gen, storeLookMs);
+      return;
+    }
+    const held = function (r) { return r.best && r.best.bytes.length > 0 ? r.best.counter : -1; };
+    storeSeen = got;
+    if (land || got.some(function (r, s) { return r.damaged || (held(r) >= 0 && held(r) !== blobGiven[s]); })) {
+      storeState = 'offer'; storeUsed = true;
+      storeLine('offer');
+    } else storeTake();
+  }
+  // from now on the running game is saved: the numbers of its saves go on above what the store holds
+  function storeTake() {
+    for (let s = 0; s < 4; s++) {
+      const r = storeSeen[s];
+      blobKnown[s] = blobCopies(r); blobUnread[s] = false;
+      blobLift[s] = r.best && r.best.counter !== blobGiven[s] ? r.best.counter : 0;
+    }
+    storeSeen = null; storeState = 'ok';
+    storeLine(null);
+    if (regionDriver && regionDriver.taken) regionDriver.taken();
+  }
+  function storeKeep() { if (storeState === 'offer') { storeTake(); say2('This game is kept. Its next save goes over the old one.'); } }
+  function storeLoad() {                           // the build that runs, started again with what the store holds
+    const built = seam.lastGood;
+    if (storeState !== 'offer' || !built || !M || crashed) return;
+    storeLine(null);
+    if (M._ec_saves_dirty() && savesFresh()) safe(function () { persistSaves(); });
+    if (safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); }) === ABORT) return;
+    const r = safe(function () { return seam.loadBuilt(built, EP.CartFiles.ENTRY, function (text) { return sendSource(text, 1); }); });
+    if (r === ABORT || !r) return;
+    afterCall();
+    hideTrap();
+    idle = stat(4) === 2;
+    if (r.rc === -2 && stat(12) !== 0) showTrap();
+    powerCycle();
+    setStatus(['started again with your saves ' + MID + ' build #' + stat(10)]);
+    refreshChip();
+  }
+  function slotUnread(r) { return !r.asked || (r.failed && !r.best); }
+  // The four slots of a cart: an array of blobReadSlot's results (asked: false when there was no connection), or null when another cart was loaded meanwhile.
+  async function blobReadAll(id, gen, again) {
+    const got = [];
+    let db = await blobOpen(), gaveUp = false;
+    for (let s = 0; s < 4; s++) {
+      if (gen !== blobGen) return null;
+      if (!db) { got.push({ best: null, a: null, b: null, damaged: false, failed: true, asked: false }); continue; }
+      let r = await blobReadSlot(db, id, s);
+      // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
+      for (let t = 0; again && t < BLOB_RETRY.length && r.failed && !gaveUp && gen === blobGen; t++) {   // (also when one copy was read: the other may be the newer world)
+        if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
+        if (blobDb === db) { try { db.close(); } catch (e) { /* ignore */ } blobDb = null; }
+        db = await blobOpen();
+        if (!db) break;
+        r = await blobReadSlot(db, id, s);
+      }
+      if (r.failed) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
+      r.asked = true;
+      got.push(r);
+    }
+    return gen === blobGen ? got : null;
+  }
   // At a cart load: hold the ticks until the cart's stored worlds are in the core.
-  function blobBind(id) {
+  function blobBind(id, text) {
     const gen = ++blobGen;
-    blobWait = true;
+    clearTimeout(storeNextLook);
+    storeLine(null);
+    storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeLooking = false;
+    storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
+    blobWait = storeUsed;
     blobDamaged = [false, false, false, false];
     blobUnread = [true, true, true, true];   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
     blobGiven = [-1, -1, -1, -1];
+    blobLift = [0, 0, 0, 0];
     blobId = id;
     blobKnown = [null, null, null, null];
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
     if (!go) { blobWait = false; return; }
-    blobOpen().then(async function (db) {
-      await Promise.all(before);
-      if (db && blobDb !== db) db = await blobOpen();
+    let over = false;
+    const without = function () {            // the limit has passed: the cart is told "none" and starts
+      over = true;
+      if (gen !== blobGen) return;
+      for (let s = 0; s < 4; s++) M._ec_blob_provide(s, 0, 0, 0);
+      blobWait = false;
+      storeWithout(gen);
+    };
+    const stop = storeTimer(STORE_LIMIT, without, true);
+    Promise.all(before).then(function () {
       if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
-      let gaveUp = false;
-      for (let s = 0; s < 4 && gen === blobGen; s++) {
+      return blobReadAll(id, gen, true);
+    }).then(function (got) {
+      stop();
+      if (over) { storeBack(); return; }      // an answer after the limit: the store is looked at afresh
+      if (!got || gen !== blobGen) return;
+      for (let s = 0; s < 4; s++) {
+        const r = got[s];
         let len = 0, state = 0, counter = 0;
-        if (db) {
-          let r = await blobReadSlot(db, id, s);
-          // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
-          for (let t = 0; t < BLOB_RETRY.length && r.failed && !gaveUp && gen === blobGen; t++) {   // (also when one copy was read: the other may be the newer world)
-            if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
-            if (blobDb === db) { try { db.close(); } catch (e) { /* ignore */ } blobDb = null; }
-            db = await blobOpen();
-            if (!db) break;
-            r = await blobReadSlot(db, id, s);
-          }
-          if (r.failed) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
-          if (gen === blobGen) { blobKnown[s] = blobCopies(r); blobUnread[s] = !db || !!r.failed; blobGiven[s] = r.best ? r.best.counter : -1; }
-          if (r.best) {
-            const p = M._ec_blob_buffer(s);
-            if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
-          } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
-        }
-        if (gen === blobGen) M._ec_blob_provide(s, len, state, counter);
+        if (r.asked) { blobKnown[s] = blobCopies(r); blobUnread[s] = !!r.failed; blobGiven[s] = r.best ? r.best.counter : -1; }
+        if (r.best) {
+          const p = M._ec_blob_buffer(s);
+          if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
+        } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
+        M._ec_blob_provide(s, len, state, counter);
       }
-      if (gen === blobGen) blobWait = false;
-    }).catch(function () { if (gen === blobGen) blobWait = false; });
+      blobWait = false;
+      if (got.some(slotUnread)) storeWithout(gen);
+    }).catch(function () { stop(); if (!over) without(); });
   }
   // After each tick: take what the cart saved and store it.
   // One waiting write per slot (a newer save replaces the bytes the core still holds), a gap between starts of one slot, and the writes of a slot in order.
@@ -564,6 +735,12 @@
     const now = Date.now();
     for (let s = 0; s < 4; s++) {
       if (!M._ec_blob_pending(s)) continue;
+      if (storeState !== 'ok') {                    // nothing goes over saves that were not read, or that the player has not decided about: NOT KEPT, at once
+        const c = M._ec_blob_counter(s) >>> 0;
+        M._ec_blob_taken(s); M._ec_blob_done(s, c, 0);
+        if (!storeUsed) { storeUsed = true; storeLine(storeState); }   // (a word that came in with a hot swap)
+        continue;
+      }
       if (blobPace && !blobPace.mayStart(s, now, force)) { blobLater(); continue; }   // stays pending in the core; a newer save of the cart replaces it
       const n = M._ec_blob_len(s), counter = M._ec_blob_counter(s) >>> 0, p = M._ec_blob_data(s);
       const bytes = n > 0 ? M.HEAPU8.slice(p, p + n) : new Uint8Array(0);
@@ -576,9 +753,10 @@
         if (blobPace) blobPace.finished(s);
         if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
       };
-      const run = function () { return blobStore(id, s, counter, bytes); };
+      const kept = counter + blobLift[s];
+      const run = function () { return blobStore(id, s, kept, bytes); };
       // A page that goes away has no time to read first or to wait for the write before: its last save goes to the store in this very call.
-      const w = (force && blobStoreNow(id, s, counter, bytes)) || (blobTail[s] || Promise.resolve()).then(run, run);
+      const w = (force && blobStoreNow(id, s, kept, bytes)) || (blobTail[s] || Promise.resolve()).then(run, run);
       blobTail[s] = Promise.all([blobTail[s], w.then(function () {}, function () {})]);
       w.then(fin, function () { fin(false); });
     }
@@ -621,7 +799,7 @@
     let put;
     if (known.damaged) put = ['a', 'b'];               // an explicit delete of a damaged slot
     else put = [known.a < 0 ? 'a' : (known.b < 0 ? 'b' : (known.a < known.b ? 'a' : 'b'))];
-    return new Promise(function (resolve) {
+    return storeAsk(function (answer) {
       try {
         const tx = db.transaction('b', 'readwrite');
         const os = tx.objectStore('b');
@@ -630,76 +808,90 @@
         tx.oncomplete = function () {
           const k = { a: known.a, b: known.b, damaged: false };
           put.forEach(function (c) { k[c] = counter; });
-          if (id === blobId) blobKnown[slot] = k;
-          resolve(true);
+          if (id === blobId) { blobKnown[slot] = k; blobGiven[slot] = counter; }   // (what is there now is the running game's own)
+          answer(true);
         };
-        tx.onerror = tx.onabort = function () { resolve(false); };
+        tx.onerror = tx.onabort = function () { answer(false); };
       } catch (e) {
-        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { resolve(d ? blobPut(d, id, slot, counter, bytes, known, true) : false); }); return; }
-        resolve(false);
+        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { return d ? blobPut(d, id, slot, counter, bytes, known, true) : false; }).then(answer); return; }
+        answer(false);
       }
-    });
+    }, false, storeWriteLimit);
   }
   // ---- the regions of an endless block world (console/core/console_vox_region.hpp; region_store.js has the records and the conversation with the core) -----------------
   // The same IndexedDB as the big saves, keys "reg:<world>:<rx>:<rz>:a|b" under the cart's own prefix. A region is loaded before the window needs it (the core waits), written when
   // it changed (at most every 30 seconds) and when the page is hidden or closing. A module built before the regions (no _ec_reg_pull) simply has no store: the changes stay in memory.
-  let regionDriver = null, regionNoDb = false, regionToldNoDb = false;
+  let regionDriver = null, regionToldNoDb = false;
   let regionKeysAgain = null, regionDelAgain = null;   // (one retry on a new connection when the old one was closed by the browser)
   function regionBackend() {
     const be = {
-      get: async function (key) { const db = await blobOpen(); if (!db) { regionNoDb = true; return { ok: true, v: undefined }; } return blobGet(db, key); },
+      get: async function (key) { const db = await blobOpen(); if (!db) return { ok: typeof indexedDB === 'undefined', v: undefined }; return blobGet(db, key); },   // (no connection is no answer; a browser without a store has nothing)
       put: async function (key, value) {
         const db = await blobOpen();
-        if (!db) { regionNoDb = true; return 1; }
-        return new Promise(function (resolve) {
+        if (!db) return 1;
+        return storeAsk(function (answer) {
           try {
             const tx = db.transaction('b', 'readwrite');
             tx.objectStore('b').put(value, key);
-            tx.oncomplete = function () { resolve(0); };
-            tx.onerror = tx.onabort = function () { const n = tx.error && tx.error.name; resolve(n === 'QuotaExceededError' ? 2 : 1); };
-          } catch (e) { blobLost(db, e); resolve(e && e.name === 'QuotaExceededError' ? 2 : 1); }
-        });
+            tx.oncomplete = function () { answer(0); };
+            tx.onerror = tx.onabort = function () { const n = tx.error && tx.error.name; answer(n === 'QuotaExceededError' ? 2 : 1); };
+          } catch (e) { blobLost(db, e); answer(e && e.name === 'QuotaExceededError' ? 2 : 1); }
+        }, 1, storeWriteLimit);
       },
       keys: async function (prefix, again) {
         const db = await blobOpen();
         if (!db) return [];
-        return new Promise(function (resolve) {
+        return storeAsk(function (answer) {
           try {
             const r = db.transaction('b', 'readonly').objectStore('b').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
-            r.onsuccess = function () { resolve(r.result || []); };
-            r.onerror = function () { resolve([]); };
-          } catch (e) { resolve(!again && blobLost(db, e) ? regionKeysAgain(prefix) : []); }
-        });
+            r.onsuccess = function () { answer(r.result || []); };
+            r.onerror = function () { answer([]); };
+          } catch (e) { if (!again && blobLost(db, e)) regionKeysAgain(prefix).then(answer); else answer([]); }
+        }, []);
       },
       del: async function (key, again) {
         const db = await blobOpen();
         if (!db) return false;
-        return new Promise(function (resolve) {
+        return storeAsk(function (answer) {
           try {
             const tx = db.transaction('b', 'readwrite');
             tx.objectStore('b').delete(key);
-            tx.oncomplete = function () { resolve(true); };
-            tx.onerror = tx.onabort = function () { resolve(false); };
-          } catch (e) { resolve(!again && blobLost(db, e) ? regionDelAgain(key) : false); }
-        });
+            tx.oncomplete = function () { answer(true); };
+            tx.onerror = tx.onabort = function () { answer(false); };
+          } catch (e) { if (!again && blobLost(db, e)) regionDelAgain(key).then(answer); else answer(false); }
+        }, false);
       }
     };
     regionKeysAgain = function (prefix) { return be.keys(prefix, true); };
     regionDelAgain = function (key) { return be.del(key, true); };
     return be;
   }
+  // is there a region of this cart in the store: true, false, or null when it does not answer
+  async function regionAny(prefix) {
+    const db = await blobOpen();
+    if (!db) return null;
+    return storeAsk(function (answer) {
+      try {
+        const r = db.transaction('b', 'readonly').objectStore('b').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'), 1);
+        r.onsuccess = function () { answer((r.result || []).length > 0); };
+        r.onerror = function () { answer(null); };
+      } catch (e) { blobLost(db, e); answer(null); }
+    }, null);
+  }
   function regionBind(id) {
     if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)
     const RS = window.EmberRegionStore;
-    regionNoDb = false; regionToldNoDb = false;
+    regionToldNoDb = false;
+    const gen = blobGen;
     if (regionDriver) regionDriver.release();
     regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), (function () { try { return window.localStorage; } catch (e) { return null; } })()), {
       locks: (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null,
       lockPrefix: blobKeyBase(id) + 'lock:',
-      unavailable: function () { return regionNoDb; },
+      unavailable: function () { return typeof indexedDB === 'undefined'; },
+      unread: function () { return storeState !== 'ok'; },
+      onUnread: function () { storeWithout(gen); },
       onNoStore: function () { if (!regionToldNoDb) { regionToldNoDb = true; say2('This browser keeps no data for this page (a private window?): what you build in the world will not be stored.', 'warn'); } }
     });
-    blobOpen().then(function (db) { if (!db) regionNoDb = true; });
     regionDriver.bind();
   }
   function regionPoll() { if (regionDriver) regionDriver.poll(); }
@@ -715,6 +907,13 @@
       blobPoll(true);
       if (flag) M._ec_set_leaving(0);
     });
+  }
+  // The build that runs, started again in the core. The core forgets the big saves and the regions with it, as at a cold load: they are handed over before and given again after.
+  function coreReset() {
+    handOver();
+    const rr = M._ec_reset(), good = seam.lastGood;
+    blobBind(cartId, good ? good.text : undefined); regionBind(cartId);
+    return rr;
   }
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
@@ -863,7 +1062,7 @@
     noteSavesLoaded();                               // before any call that runs afterCall (its guard reads the stamp)
     if (!loaded) return no;                          // nothing installed: the next cold load reads them
     if (safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); }) === ABORT) return no;
-    const rr = safe(function () { return M._ec_reset(); });
+    const rr = safe(coreReset);
     if (rr === ABORT) return no;
     const log = safe(function () { const n = M._ec_log_len(); return n > 0 ? M.UTF8ToString(M._ec_log_ptr(), n) : ''; });
     afterCall();                                     // logs and clears those lines as usual
@@ -1895,7 +2094,7 @@
       handleLoad(r, mode);
       const seedOk = safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); });
       if (seedOk === ABORT) return;
-      const rr = safe(function () { return M._ec_reset(); });
+      const rr = safe(coreReset);
       if (rr === ABORT) return;
       afterCall();
       hideTrap();

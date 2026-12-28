@@ -10,6 +10,19 @@ const HS = process.env.HS;
 // Every browser this process started is ended by its process number when the process ends, however it ends (normal exit, an exception,
 // Ctrl-C or a TERM): a check that fails or is stopped must not leave a browser running.
 const started = new Set();
+const byPort = new Map();   // the debugging port -> the browser this process started on it last
+export function adoptBrowser(port, p) { byPort.set(port, p); }   // a browser a check started with a spawn of its own
+// ends the browser this process started on that port, by its process number, and waits until it is gone (never by a name or a command line: other work runs the same program)
+export async function endBrowser(port) {
+  const p = byPort.get(port); if (!p) return;
+  byPort.delete(port);
+  const gone = () => p.exitCode !== null || p.signalCode !== null;
+  for (const [sig, ms] of [['SIGTERM', 5000], ['SIGKILL', 5000]]) {
+    if (gone()) return;
+    try { process.kill(p.pid, sig); } catch (e) { return; }
+    for (let t = 0; t < ms && !gone(); t += 50) await new Promise((r) => setTimeout(r, 50));
+  }
+}
 function endBrowsers() { for (const pid of started) { try { process.kill(pid, 'SIGKILL'); } catch (e) { /* already gone */ } } started.clear(); }
 process.on('exit', endBrowsers);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { endBrowsers(); process.exit(128); });
@@ -45,7 +58,7 @@ export async function launch(dir, port, extra = []) {
   fs.mkdirSync(path.dirname(dir), { recursive: true }); dir = fs.mkdtempSync(dir + '-');
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  started.add(p.pid); p.on('exit', () => started.delete(p.pid));
+  started.add(p.pid); byPort.set(port, p); p.on('exit', () => started.delete(p.pid));
   let said = ''; p.stderr.on('data', (d) => { said = (said + d).slice(-2000); });   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser (its last words are kept for the error below)
   let ver = null;
   // a minute: the first start of four browsers at once on a fresh machine takes longer than the ten seconds this waited before

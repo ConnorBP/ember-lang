@@ -37,9 +37,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const GAMES = process.argv.includes('--games');                       // the games mode (MK 5.5): the shipped games with their music, in the real page
 const root = path.resolve(process.argv.slice(2).filter((a) => !a.startsWith('--'))[0] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -66,13 +66,7 @@ function info(msg) { console.log('     ' + msg); }
 function warn(msg) { console.log('     WARNING: ' + msg); }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
 // the shell outlives g.close() for a moment (or for good): stop whatever still holds OUR debugging port
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 // frozen in plan_MUSIC_KIT 2.10: the eventsFnv of each preset with seed 1 and rolls 0.0.0.0.0
 const PRESET_EVENTS = ['2fb99783', 'f36837b9', '9dc441b0', '4dd4b3a7', 'e6f4880c', 'ddf862d6'];
@@ -132,10 +126,9 @@ async function runModule(tag, hash, first, q) {
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
   const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
-  const rect = (sel) => evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  const mouse = (type, x, y, extra) => g.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' }, extra || {}));
-  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60); };
-  const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
+  // one press, on a thing that lies still, and proved to have arrived (press.mjs); a press that is lost fails the check and is never given again
+  const pressEl = makePress(g, { touch: () => false });
+  const clickSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
   const keyDown = async (key, code, vk, modifiers) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: modifiers || 0 };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(80);
@@ -151,13 +144,8 @@ async function runModule(tag, hash, first, q) {
   const mkBtn = (label) => `Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === ${JSON.stringify(label)}; })[0]`;
   const mkField = (label) => `(function () { const l = Array.prototype.filter.call(document.querySelectorAll('#musicBody label'), function (x) { return x.firstChild && x.firstChild.textContent === ${JSON.stringify(label)}; })[0]; return l && l.children[1]; })()`;
   const mkClick = async (label) => {
-    await ev(`(function () { const b = ${mkBtn(label)}; if (b) b.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30);
-    const at = () => evj(`(function () { const b = ${mkBtn(label)}; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-    let r = await at();
-    for (let k = 0; k < 30 && !r; k++) { await sleep(500); r = await at(); }   // the panel's body is made a moment after it opens, longer on a busy machine
-    for (let k = 0; k < 8 && r; k++) { await sleep(60); const r2 = await at(); const still = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (still) break; }   // a button that is still moving (a scroll, a panel drawn again on a busy machine) is not clicked yet
-    if (!r) throw new Error('no panel button ' + label + ' (buttons: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent; }).join('|')")) + ')');
-    await click(r.cx, r.cy);
+    try { await pressEl(mkBtn(label), label + ' in the Music panel'); }
+    catch (e) { throw new Error(e.message + ' (buttons: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent; }).join('|')")).slice(0, 120) + ')'); }
   };
   const mkSet = (label, v) => ev(`(function () { const c = ${mkField(label)}; if (!c) throw new Error('no field ${label}'); c.value = ${JSON.stringify(String(v))}; c.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const mkTab = async (prefix) => {
@@ -170,11 +158,11 @@ async function runModule(tag, hash, first, q) {
   const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
   const mkOpen = async () => {
     if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await sleep(350); await sheetsStill(); } return; }
-    for (let k = 0; k < 4 && !(await ev("document.getElementById('musicPanel').open")); k++) { await clickSel('#musicPanel > summary'); await wait("document.getElementById('musicPanel').open", 2500); }   // the page may still be moving a notice when the click lands
+    if (!(await ev("document.getElementById('musicPanel').open"))) { await clickSel('#musicPanel > summary'); await wait("document.getElementById('musicPanel').open", 10000); }
   };
   const mkShut = async () => {
     if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
-    for (let k = 0; k < 4 && await ev("document.getElementById('musicPanel').open"); k++) { await clickSel('#musicPanel > summary'); await wait("!document.getElementById('musicPanel').open", 1500); }   // a click that met nothing is given again
+    if (await ev("document.getElementById('musicPanel').open")) { await clickSel('#musicPanel > summary'); await wait("!document.getElementById('musicPanel').open", 10000); }
   };
   const mounted = () => ev("!!document.querySelector('#musicBody .mk-canvas')");
   const copyText = async () => { await ev('window.__copied = null'); await mkClick('Copy'); await wait('window.__copied !== null', 3000); return ev('window.__copied'); };
@@ -182,7 +170,14 @@ async function runModule(tag, hash, first, q) {
   const flatPlays = () => evj(`(function () { const o = []; window.__plays.forEach(function (p) { for (let i = 0; i < p.a.length; i++) o.push(p.a[i]); }); return o; })()`);
   const resetRecorders = () => ev('window.__plays = []; window.__ac = []');
   const installRecorder = () => ev(`(function () { const M = EP.App.M; if (M.__wrapped) return; const oc = M._ec_audio_count; M._ec_audio_count = function () { const c = oc(); window.__ac.push([c, M._ec_audio_music ? M._ec_audio_music() : -1, M._ec_stat(1)]); if (window.__ac.length > 6000) window.__ac.splice(0, 3000); return c; }; M.__wrapped = 1; })()`);
-  const sect = async (name, fn) => { if (process.env.ONLYSECT && !new RegExp(process.env.ONLYSECT).test(name)) return; try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
+  const sect = async (name, fn) => {
+    if (process.env.ONLYSECT && !new RegExp(process.env.ONLYSECT).test(name)) return;
+    try { await fn(); } catch (e) {
+      check(false, T(name + ' threw ' + String(e && e.message).slice(0, 400)));
+      // the sections after this one start from a running console: one fault is told once, not once in each of them
+      try { if (await playing()) await mkClick('Stop'); await setPause(false); } catch (e2) { check(false, T(name + ': the console could not be started again: ' + String(e2 && e2.message).slice(0, 200))); }
+    }
+  };
   const frameHash = (n) => ev(`(function (n) { const A = EP.App, M = A.M; M._ec_set_seed(1); M._ec_reset(); const k = A.step(0, n); const p = M._ec_framebuffer(); return k + ':' + A.fnv1a(M.HEAPU8.subarray(p, p + 160 * 144)); })(${n})`);
   const setPause = async (want) => {                        // the Run/Pause toolbar button, through the page's own state
     const have = await ev('EP.App.state.paused');
@@ -281,7 +276,6 @@ async function runModule(tag, hash, first, q) {
       check((await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: the console is running (' + await chip() + ') before Play'));
       await resetRecorders();
       await mkClick('Play');
-      if (!(await wait('EP.App.state.paused === true', 5000)) && !(await playing())) { console.log('INFO ' + T('audition: the first click on Play met nothing (the panel was still being drawn), clicked again')); await mkClick('Play'); }
       check(await wait('EP.App.state.paused === true', 10000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop' + ' [panel says: ' + (await ev("(document.querySelector('#musicBody .mk-result') || {}).textContent")) + '; popups: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('dialog[open], .ep-modal, .dx-toast:not([hidden])'), function (e) { return e.className; }).join()")) + ']'));
       const t0 = Date.now();
       await wait('window.__plays.length >= 30', 15000);
@@ -306,7 +300,7 @@ async function runModule(tag, hash, first, q) {
       // Run during an audition ends it and leaves the console running
       await mkClick('Play');
       await wait('EP.App.state.paused === true && window.__plays.length > 0', 5000);
-      for (let k = 0; k < 3; k++) { await clickSel('#btnRun'); if (await wait('EP.App.state.paused === false', 4000)) break; }   // a click that met nothing is given again (it would pause again if it had taken)
+      await clickSel('#btnRun'); await wait('EP.App.state.paused === false', 10000);
       await sleep(250);
       const n2 = await plays(); await sleep(400);
       check(!(await playing()) && (await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: Run during an audition ends it and leaves the console running (chip ' + await chip() + ')'));
@@ -393,8 +387,7 @@ async function runModule(tag, hash, first, q) {
       await mkTab('Text & Cart');
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this cart" lists the inserted block (' + JSON.stringify(items) + ')'));
-      await ev("document.querySelector('#musicBody .mk-open').scrollIntoView({ block: 'center' })");
-      const orb = await rect('#musicBody .mk-open'); await click(orb.cx, orb.cy);
+      await clickSel('#musicBody .mk-open');
       await sleep(200);
       const opened = await lanes();
       const parsed = await evj(`(function () { const src = EP.App.editor().getValue(), b = EP.Music.findBlocks(src)[0], p = EP.Music.parse(src.slice(b.start, b.end)).tune; return [p.lead, p.bass, p.arp, p.drums.replace(/0/g, '.'), p.chords]; })()`);
@@ -408,15 +401,15 @@ async function runModule(tag, hash, first, q) {
       await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update
       const hot0 = await hotCount(), before = await text();
       await ev(`(function () { const s = document.querySelector('#musicBody select[aria-label="Chord of bar 2"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      for (let k = 0; k < 3; k++) { await mkClick('Update in code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(before)}`, 4000)) break; }   // a click that met nothing is given again
+      await mkClick('Update in code'); await wait(`EP.App.editor().getValue() !== ${JSON.stringify(before)}`, 10000);
       await sleep(300);
       const after = await text();
       const blk = await evj(`(function () { const f = EP.Music.findBlocks; return { b: f(${JSON.stringify(before)})[0], a: f(${JSON.stringify(after)})[0] }; })()`);
       const outside = after.slice(0, blk.a.start) === before.slice(0, blk.b.start) && after.slice(blk.a.end) === before.slice(blk.b.end);
       check(after !== before && outside, T('round trip: Update changed only the block (a chord of bar 2) and nothing before or after it'));
-      for (let k = 0; k < 3; k++) { await clickSel('#btnUndo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }
+      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
       check((await text()) === before, T('round trip: one Undo undoes the Update'));
-      for (let k = 0; k < 3; k++) { await clickSel('#btnRedo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 4000)) break; }
+      await clickSel('#btnRedo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 10000);
       check(await waitHot(hot0), T('round trip: the update hot-swapped'));
       // a row made too short in the panel: flagged, the tune is not changed; made too short in the code: warning, the game runs on
       await ev(`(function () { const i = document.querySelector('#musicBody .mk-lane-in'); i.value = i.value.slice(0, 20); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -663,8 +656,7 @@ async function runModule(tag, hash, first, q) {
       await sleep(200);
       const linkTxt = await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent === 'Restore stuck draft'; })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); return b.textContent; })()`);
       check(linkTxt === 'Restore stuck draft', T('cart switch: the Log offers "Restore stuck draft"'));
-      const lr = await evj(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent === 'Restore stuck draft'; })[0], r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-      await click(lr.cx, lr.cy);
+      await pressEl(`Array.prototype.filter.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent === 'Restore stuck draft'; })[0]`, 'Restore stuck draft in the Log');
       await wait('EP.App.state.cartId === "homefire"', 30000);
       await sleep(400);
       const af = await evj('({ paused: EP.App.state.paused, chip: document.getElementById("statusChip").textContent, playing: !!Array.prototype.filter.call(document.querySelectorAll("#musicBody button"), function (b) { return b.textContent === "Stop"; })[0] })');
@@ -683,7 +675,7 @@ async function runModule(tag, hash, first, q) {
       await bootPage(); await installRecorder();             // a fresh page: the sections before leave carts and prefs of their own
       await mkOpen(); await sleep(300);
       const hot0 = await hotCount(), text00 = await text();
-      for (let k = 0; k < 3; k++) { if (!(await ev(`!!${mkBtn('Insert into code')}`))) break; await mkClick('Insert into code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text00)}`, 8000)) break; }   // a click that inserted nothing is given again
+      await mkClick('Insert into code'); await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text00)}`, 10000);
       check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps (' + (await text()).length + ' against ' + text00.length + ' bytes, ' + await chip() + ')'));
       await sleep(300);
       await resetRecorders();
@@ -774,12 +766,7 @@ async function runGames(tag, hash) {
   const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
   const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
-  const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
-  const clickSel = async (sel) => {
-    const r = await evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-    if (!r) throw new Error('no element ' + sel);
-    await mouse('mouseMoved', r.cx, r.cy); await mouse('mousePressed', r.cx, r.cy); await mouse('mouseReleased', r.cx, r.cy); await sleep(80);
-  };
+  const pressEl = makePress(g, { touch: () => false }), clickSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
   const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await sleep(300); };
   // the recorder: the split of every drain, [records, ec_audio_music(), tick units]; music records are those from the split on
   const installRecorder = () => ev(`(function () { const M = EP.App.M; if (M.__wrapped) return; const oc = M._ec_audio_count; M._ec_audio_count = function () { const c = oc(); const m = M._ec_audio_music ? M._ec_audio_music() : -1; window.__ac.push([c, m, M._ec_stat(1)]); if (m >= 0 && m < c && M._ec_stat(0) === 1) { const p = M._ec_audio_ptr() >> 2; window.__f1 = Array.prototype.slice.call(M.HEAP32.subarray(p + m * 5, p + c * 5)); } if (window.__ac.length > 6000) window.__ac.splice(0, 3000); return c; }; M.__wrapped = 1; })()`);

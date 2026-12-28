@@ -16,9 +16,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { SHAPES_IN_PAGE, clearances } from './shell_outline.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -56,13 +55,7 @@ const PAGE = '/web/console/index.html';
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
@@ -300,7 +293,7 @@ async function soundSection(first, second) {
   }).listen(parentPort, '127.0.0.1');
   const port2 = DBG + 1;
   const g2 = await launch(path.join(OUT, '.profile2'), port2, ['--autoplay-policy=user-gesture-required']);
-  const stop2 = () => { try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + port2]); } catch (e) { /* already gone */ } };
+  const stop2 = () => endBrowser(port2);
   try {
     await g2.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 740, deviceScaleFactor: 1, mobile: false });
     for (const [label, query, muted] of [['default', '', false], ['muted=1', '&muted=1', true], ['muted=0', '&muted=0', false], ['shell and muted=1', '&shell=1&muted=1', true], ['shell', '&shell=1', false], ['the code view and shell', '&view=code&shell=1', false]]) {

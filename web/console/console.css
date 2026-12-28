@@ -463,7 +463,7 @@ html:not(.ph):not(.embed) .statusbar .perf { grid-area: 2 / 1 / 3 / 4; align-sel
 .panel > summary { cursor: pointer; padding: 10px 14px; font: 800 14px var(--sans); letter-spacing: .04em; }
 .panel .count { color: var(--muted); font-weight: 400; }
 .panel-bar { padding: 0 14px 6px; }
-.log { list-style: none; margin: 0; padding: 4px 14px 12px; max-height: 240px; overflow: auto; font: 400 12px/1.5 var(--mono); }
+.log { list-style: none; margin: 0; padding: 4px 14px 12px; height: 240px; overflow: auto; font: 400 12px/1.5 var(--mono); }   /* one height from the first line on: a line more at every compile moved the panels under the open Log */
 .log li { overflow-wrap: anywhere; }
 .log li.err { color: var(--accent); }
 .log li.warn { color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
@@ -2218,3 +2218,9 @@ html.ph .gpu-try { min-height: 44px; }
 .newer-build { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; max-width: calc(100vw - 24px); display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #0b0e14; color: #ffb53d; border: 1px solid #d4401c; border-radius: 6px; font: 600 13px var(--sans); }
 .newer-build[hidden] { display: none; }
 .newer-build button { font: inherit; color: #0b0e14; background: #ffb53d; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+/* the line about saves that cannot be read (app.js storeLine): over the page, so nothing moves when it comes; on a phone at the top, away from the pad and the bar */
+.store-line { box-sizing: border-box; width: max-content; max-width: min(600px, calc(100vw - 24px)); flex-wrap: wrap; justify-content: flex-end; font: 600 13px/1.35 var(--sans); }
+.store-line span { flex: 1 1 220px; }
+html.ph .store-line { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
+@media (orientation: landscape) { html.ph .store-line { max-width: 47vw; } }   /* no wider than the picture: the shoulder buttons stand beside it */
+@media (pointer: coarse) { .store-line button { min-height: 44px; padding: 4px 14px; } }

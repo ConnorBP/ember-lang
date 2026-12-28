@@ -14,11 +14,11 @@ if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client be
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -43,13 +43,7 @@ const load = () => os.loadavg()[0].toFixed(1);
 const cartText = (n) => fs.readFileSync(path.join(root, 'console', 'carts', n + '.ember'), 'utf8');
 const HELLO = cartText('hello'), LAST = cartText('last_ember'), HOME = cartText('homefire');
 
-async function stopShell(port) {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + port]); } catch (e) { /* nothing left */ }
-    try { await fetch('http://127.0.0.1:' + port + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = (port) => endBrowser(port);
 
 const A = await launch(path.join(OUT, '.profile'), DBG);
 const B = await launch(path.join(OUT, '.profile2'), DBG2);
@@ -57,15 +51,11 @@ const mk = (g) => {
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
   const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
-  const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
-  // on a page that is a phone (coarse pointer) the click is a finger: a mouse press on a touch-emulated page was lost now and then in Chrome 159
-  let tapN = 500;
-  const click = async (x, y) => {
-    if (await ev("matchMedia('(pointer: coarse)').matches")) { await g.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: ++tapN }] }); await g.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(150); return; }
-    await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(100);
-  };
   const rectOf = (expr) => evj(`(function () { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  const clickEl = async (expr, what) => { let c = await rectOf(expr); for (let t = 0; !c && t < 3000; t += 100) { await sleep(100); c = await rectOf(expr); } if (!c) throw new Error('no ' + (what || expr)); await click(c.cx, c.cy); };
+  // one press on a thing that is shown and lies still, a finger on a phone page, proved to have arrived (press.mjs). It is never given again: 2026-12 a press went
+  // to a sheet that was still sliding, hit another button there, and three more went to a sheet that was closed by then
+  const pressEl = makePress(g);
+  const clickEl = async (expr, what) => { await pressEl(expr, what); await sleep(100); };
   const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)} && b.getClientRects().length > 0; })[0]`;
   const clickText = (sel, text) => clickEl(byText(sel, text), sel + ' ' + text);
   const insert = async (t) => { await g.send('Input.insertText', { text: t }); await sleep(60); };
@@ -76,7 +66,7 @@ const mk = (g) => {
   const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
   const lsDump = () => evj(`(function () { const o = {}; Object.keys(localStorage).sort().forEach(function (k) { o[k] = localStorage.getItem(k); }); return o; })()`);
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
-  return { g, ev, evj, wait, click, rectOf, clickEl, clickText, insert, key, shot, lsDump, errs, byText };
+  return { g, ev, evj, wait, rectOf, clickEl, clickText, insert, key, shot, lsDump, errs, byText };
 };
 const a = mk(A), b = mk(B);
 const A_send = A.send;
@@ -412,10 +402,7 @@ async function once() {
       const st = await b.evj("({ cart: EP.App.state.cartId, status: document.getElementById('statusText').textContent, marker: localStorage.getItem(" + JSON.stringify(NS + 'compiling') + ") !== null, links: Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (x) { return x.textContent; }) })");
       check(st.cart !== '#link' && /hung the console/.test(st.status) && st.marker && st.links.join() === 'Run it anyway,Close preview', 'hung: round ' + (round + 1) + ': the notice shows, nothing was compiled, the marker stays (' + st.links.join() + ')');
     }
-    for (let k = 0; k < 4; k++) {   // a click that met nothing is given again (the link is gone once it took)
-      await b.clickText('#statusText button.link', 'Run it anyway').catch(() => {});
-      if (await b.wait("EP.App.state.cartId === '#link'", 20000)) break;
-    }
+    await b.clickText('#statusText button.link', 'Run it anyway');
     check(await b.wait("EP.App.state.cartId === '#link' && EP.App.state.loaded", 90000), 'hung: Run it anyway opens the preview');
     check(await b.wait(`localStorage.getItem(${JSON.stringify(NS + 'compiling')}) === null`, 20000), 'hung: and the marker is cleared once it compiled');
   });
@@ -747,7 +734,7 @@ async function once() {
     await stage(a, 'last_ember', { 'main.ember': LAST + '\n// edited\n' }); await go(a, BASE); await ready(a);
     await a.ev("EP.App.phone.open('menu')"); await sleep(600);
     check(await a.ev("(function () { const r = document.getElementById('btnShare').getBoundingClientRect(); return r.width > 40 && r.height > 30; })()"), 'phone: Share is a button of the More sheet (Cart actions)');
-    for (let k = 0; k < 4; k++) { if (!(await a.ev("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()"))) await a.clickEl("document.getElementById('btnShare')"); if (await a.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 10000)) break; }   // never a second click while the menu may only be late: it would close it
+    if (await a.ev("document.getElementById('sharePop').hidden")) await a.clickEl("document.getElementById('btnShare')"); await a.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 15000);
     await sleep(400);
     await a.ev("document.getElementById('sharePop').scrollIntoView({ block: 'start' })"); await sleep(300);
     await a.shot('final_share_phone_menu');
@@ -785,7 +772,7 @@ async function once() {
     await b.ev('EP.App.phone.closeAll()'); await b.wait('EP.App.phone.stack().length === 0', 3000);
     await b.ev("EP.App.phone.open('code')"); await sleep(600);
     check(await b.ev("(function () { const e = document.getElementById('previewBar'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the Code sheet carries the preview banner');
-    for (let k = 0; k < 4; k++) { await b.clickText('#previewBar button', 'Save as my cart'); if (await b.wait("document.querySelector('.ep-modal-input')", 5000)) break; }
+    await b.clickText('#previewBar button', 'Save as my cart');
     await fill(b, 'Phone copy'); await sleep(200);
     await b.shot('final_save_as_phone');
     await b.clickText('.ep-modal button', 'Save');
@@ -798,10 +785,10 @@ async function once() {
     const topmost = (p) => p.ev("(function () { const bs = document.querySelectorAll('.ep-modal button'); const first = Array.prototype.filter.call(bs, function (x) { return !x.disabled; })[0]; if (!first) return false; const r = first.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && !!hit.closest('.ep-modal'); })()");
     const moreAction = async (p, label) => {
       await unwind(p); await p.ev("EP.App.phone.open('menu')"); await sleep(500);
-      for (let k = 0; k < 4; k++) { if (!(await p.ev("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()"))) await p.clickEl("document.getElementById('btnShare')"); if (await p.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 10000)) break; }   // never a second click while the menu may only be late: it would close it
+      if (await p.ev("document.getElementById('sharePop').hidden")) await p.clickEl("document.getElementById('btnShare')"); await p.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 15000);
       await sleep(300);
       if (!selectHeight) selectHeight = await p.ev("(function () { const o = document.querySelector('.share-opts select'); return o ? o.getBoundingClientRect().height : 0; })()");
-      for (let k = 0; k < 4; k++) { await p.clickText('#sharePop button', label); if (await p.wait("document.querySelector('.ep-modal')", 5000)) break; }   // a click that met nothing is given again
+      await p.clickText('#sharePop button', label); await p.wait("document.querySelector('.ep-modal')", 10000);
       await sleep(300);
     };
     let selectHeight = 0;
@@ -844,17 +831,9 @@ async function once() {
     await unwind(a);
     await fresh(b, BASE + LINK);
     await b.ev("EP.App.phone.open('menu')"); await sleep(600);
-    // a click that met nothing (the sheet was still moving) is given again; each miss is written down for the check's text: was the sheet open, and what lay under the finger (2026-12-27: four misses in a row on GitHub, no cause seen)
-    const misses = [];
-    for (let k = 0; k < 4; k++) {
-      const under = `(function () { const e = ${b.byText('#previewBarMore button', 'Save as my cart')}; if (!e) return 'no button'; const r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return 'button at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' under the finger ' + (h ? h.tagName + '.' + h.className + '#' + h.id : 'nothing') + (e.disabled ? ' (disabled)' : ''); })()`;
-      const before = await b.ev(under);
-      await b.clickText('#previewBarMore button', 'Save as my cart'); if (await b.wait("document.querySelector('.ep-modal')", 5000)) break;
-      misses.push(before + '; after: ' + await b.ev(under) + ', sheets ' + await b.ev('JSON.stringify(EP.App.phone.stack())') + ', loaded ' + await b.ev('EP.App.state.loaded'));
-      if (await b.ev('EP.App.phone.stack().length === 0')) { await b.ev("EP.App.phone.open('menu')"); await sleep(600); }
-    }
+    await b.clickText('#previewBarMore button', 'Save as my cart'); await b.wait("document.querySelector('.ep-modal')", 10000);
     await sleep(300);
-    check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet' + (misses.length ? ' (missed: ' + misses.join(' | ') + ')' : ''));
+    check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet');
     check((await b.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'phone: one tap makes one dialog');
     await b.clickText('.ep-modal button', 'Cancel');
     await unwind(b);
@@ -903,7 +882,7 @@ async function once() {
     await fresh(a, BASE);
     await stage(a, 'hello', { 'main.ember': 'import "' + LONG + '";\n' + HELLO, [LONG]: 'fn long_one() {}\n' }); await go(a, BASE); await ready(a);
     check(await a.wait('EP.App.session().order.length === 2', 20000), 'round31: the project opens with its two files (' + await a.ev('EP.App.session().order.length') + ')');
-    for (let k = 0; k < 4; k++) { if (!(await a.ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) await a.clickEl("document.querySelector('#fileTabs .ft-files')"); if (await a.wait("document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000)) break; }   // a click that met nothing is given again
+    if (!(await a.ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) await a.clickEl("document.querySelector('#fileTabs .ft-files')"); await a.wait("document.querySelector('#fileTabs .ft-list:not([hidden])')", 10000);
     check(await a.wait(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`, 10000), 'round31: the list offers Duplicate for the long name (' + await a.ev("document.documentElement.className + ' | ' + Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-act'), function (b) { return b.getAttribute('aria-label').slice(0, 20); }).join(',') + ' | ' + document.getElementById('fileTabs').className") + ')');
     await a.clickEl(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`);
     await a.wait('EP.App.session().order.length === 3', 5000);
