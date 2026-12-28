@@ -21,9 +21,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -46,13 +46,7 @@ let URL0 = BASE;
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
@@ -69,13 +63,11 @@ const tap = async (x, y) => {
   await sleep(200);
 };
 let touch = false;
-const press = (x, y) => (touch ? tap(x, y) : click(x, y));
+// one press on a thing that lies still and is not covered, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
+const pressEl = makePress(g, { touch: () => touch });
 const pressSel = async (sel, nth = 0) => {
-  await ev(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'nearest' }); })()`);
-  await sleep(120);
-  const c = await centre(sel, nth);
-  if (!c) throw new Error('no element ' + sel + ' (' + (await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length + ' found, first nat ' + (document.querySelector('.dx-nat') || {}).id + ', acts ' + document.querySelectorAll('.dx-act').length + ', tab ' + (document.querySelector('.dx-tab[aria-selected=true]') || {}).id`)) + ')');
-  await press(c.cx, c.cy);
+  try { await pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : '')); }
+  catch (e) { throw new Error(e.message + ' (' + (await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length + ' found, first nat ' + (document.querySelector('.dx-nat') || {}).id + ', acts ' + document.querySelectorAll('.dx-act').length + ', tab ' + (document.querySelector('.dx-tab[aria-selected=true]') || {}).id`)) + ')'); }
 };
 const clickTimed = (sel) => ev(`(async function () { const b = document.querySelector(${JSON.stringify(sel)}); b.scrollIntoView({ block: 'center' }); await new Promise(function (r) { setTimeout(r, 150); }); const t = performance.now(); b.click(); while (document.querySelector('.dx-toast').hidden && performance.now() - t < 8000) await new Promise(function (r) { setTimeout(r, 0); }); return performance.now() - t; })()`);
 const key = async (name, code, vk, mods = 0) => {
@@ -118,14 +110,8 @@ const nPages = () => ev('EP.DOCS.pages.length');   // the guide's pages and the 
 const nKeyRows = () => ev("Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length >= 2; }).length");
 const nKeyGroups = () => ev("1 + Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length === 1; }).length");
 const HOME_PARTS = fs.readdirSync(path.join(root, 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
-// a click on the tab: the insert message (a toast over the panel) can cover the tab for a few seconds, so a click that did not select it is made again
-const showTab = async (name) => {
-  for (let k = 0; k < 6; k++) {
-    await pressSel(tabBtn(name)); await sleep(250);
-    if (await ev(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`)) return;
-    await sleep(1500);
-  }
-};
+// (the insert message can lie over the tab for a few seconds: the press waits until it is gone)
+const showTab = async (name) => { await pressSel(tabBtn(name)); await wait(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`, 10000); };
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
 const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 const text = (sel) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.textContent : null; })()`);

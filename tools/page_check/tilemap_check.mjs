@@ -7,9 +7,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -34,13 +34,7 @@ function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + m
 function info(msg) { console.log('     ' + msg); }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
 
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 async function runModule(tag, hash) {
   const g = await launch(path.join(OUT, '.profile'), DBG, EXTRA_FLAGS);
@@ -48,10 +42,9 @@ async function runModule(tag, hash) {
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
   const wait = async (expr, ms = 12000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
-  const rect = (sel) => evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  const mouse = (type, x, y, extra) => g.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' }, extra || {}));
-  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
-  const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
+  // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
+  const pressEl = makePress(g, { touch: () => false });
+  const clickSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
   const keyDown = async (key, code, vk, modifiers) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: modifiers || 0 };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base));
@@ -144,8 +137,7 @@ async function runModule(tag, hash) {
     check(swapped && chip1 === 'LIVE' && st1.errCount === 0 && !st1.trapped, T('hot-swap after tile paint succeeded (chip ' + chip1 + ', errors ' + st1.errCount + ')'));
 
     // Undo via panel Undo button
-    // the click goes where the button was a moment before: a click that undid nothing is given again (one Undo only: it stops when the text is back)
-    for (let k = 0; k < 3; k++) { await clickSel('#tilemapBody button[aria-label="Undo tilemap edit"]'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 3000)) break; }
+    await clickSel('#tilemapBody button[aria-label="Undo tilemap edit"]'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
     const afterUndo = await text();
     check(afterUndo === before, T('panel Undo restores exact zones.ember source byte-for-byte'));
 
@@ -156,8 +148,7 @@ async function runModule(tag, hash) {
     check(/^Tilemap hadal_vault, 32 by 24 tiles/.test(ariaAfter || ''), T('switching map selector loads hadal_vault (' + ariaAfter + ')'));
 
     // ---- 4. close cleanly & reopen with Alt+M ----
-    // a click goes to the place the element had a moment before: on a busy machine it may have moved, so a click that did nothing is given again
-    const clickShut = async () => { for (let k = 0; k < 3; k++) { await clickSel('#tilemapPanel > summary'); if (await wait("!document.getElementById('tilemapPanel').open", 3000)) return; } };
+    const clickShut = async () => { await clickSel('#tilemapPanel > summary'); await wait("!document.getElementById('tilemapPanel').open", 10000); };
     await clickShut();
     check(!(await ev("document.getElementById('tilemapPanel').open")), T('clicking panel summary closes #tilemapPanel cleanly'));
 
