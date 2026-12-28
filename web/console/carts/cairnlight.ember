@@ -6393,7 +6393,7 @@ fn mine_recall(c: i64, id: i64) -> i64 {
 }
 
 fn mark_cell() -> i64 {
-    if (g_world == 3 && (!ll_marks() || ct_on || tk_laying())) { return NONE; }
+    if (g_world == 3 && (!ll_marks() || ct_on || ct_aimed > 0 || tk_laying())) { return NONE; }
     if (!is_none(g_hit)) { return hit_cell(); }
     return (g_mprog > 0 && !is_none(g_mcell)) ? g_mcell : NONE;
 }
@@ -7498,6 +7498,7 @@ fn draw_prompt() {
         if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
         return;
     }
+    if (g_world == 3 && ct_aimed > 0) { return; }
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
@@ -13486,7 +13487,7 @@ fn tk_hud() {
         return;
     }
     if (ct_hand()) {
-        let c: i64 = hit_cell(); let o: i64 = ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        let c: i64 = hit_cell(); let o: i64 = ct_aimed > 0 ? ct_aimed : ct_on_piece(px_of(c), py_of(c), pz_of(c));
         g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
         return;
     }
@@ -13498,7 +13499,7 @@ fn tk_hud() {
     }
     tk_prompt_t = 0;
 
-    if (g_inv_n[g_sel] <= 0 && ct_near == 0 && !is_none(g_hit) && !ll_busy()) {
+    if (g_inv_n[g_sel] <= 0 && ct_near == 0 && ct_aimed == 0 && !is_none(g_hit) && !ll_busy()) {
         let v: i64 = aimed_id();
         if (!tk_is(v)) { return; }
         let k: i64 = bo_keych();
@@ -13515,7 +13516,7 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
     if (ll_busy()) { return false; }
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }
-    if (!tk_is(id) || g_inv_n[g_sel] > 0) { return false; }
+    if (!tk_is(id) || g_inv_n[g_sel] > 0 || ct_aimed > 0) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }
 // --- end import: long_lay.ember ---
@@ -13740,7 +13741,7 @@ fn ct_front(part: bool, pot: bool) {
     bm(m, 0 - 8, 12 - g, 3, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 12 - g, 3, 8, 15 - g, 6, CT_RED, false);
     if (pot) { bm(m, 0 - 3, 7, 4, 3, 11, 8, CT_WH, false); bm(m, 0 - 2, 11, 5, 2, 12, 7, FW_T_RED, true); bm(m, 0 - 1, 12, 5, 1, 13 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
 }
-fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
+fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_aimed = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
 
 
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
@@ -13902,7 +13903,8 @@ fn ct_nearest(r: i64) -> i64 {
     return thing_nth(0);
 }
 
-fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && !is_none(g_hit) && tk_is(aimed_id()); }
+global ct_aimed: i64 = 0;
+fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && (ct_aimed > 0 ? ct_lost() == 0 : !is_none(g_hit) && tk_is(aimed_id())); }
 
 fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
     let n: i64 = thing_near(x, z, 0, CT_KIND);
@@ -13923,9 +13925,17 @@ fn ct_reach() -> i64 {
         if (abs(ct_oy - g_py) > 600) { continue; }
         if (picky) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
         let dd: i64 = dx * dx + dz * dz;
-        if (dd < bd) { bd = dd; best = id; }
+
+        if (dd < bd && ((a >> 21) & 1) == 0 && !ct_wall(vox_get(thing_get(id, 1), thing_get(id, 2) + 2, thing_get(id, 3))) && ct_sees(ct_ox, ct_oy + 200, ct_oz)) { bd = dd; best = id; }
     }
+
+    if (best == 0 && ct_aimed > 0 && ((thing_get(ct_aimed, 4) >> 21) & 1) == 0 && thing_get(ct_aimed, 0) == CT_KIND && !ct_wall(vox_get(thing_get(ct_aimed, 1), thing_get(ct_aimed, 2) + 2, thing_get(ct_aimed, 3)))) { return ct_aimed; }
     return best;
+}
+fn ct_sees(x: i64, y: i64, z: i64) -> bool {
+    let ey: i64 = eye_y();
+    for (let mut k: i64 = 1; k < 8; k += 1) { if (is_wall(vox_get((g_px + ((x - g_px) * k) / 8) >> 8, (ey + ((y - ey) * k) / 8) >> 8, (g_pz + ((z - g_pz) * k) / 8) >> 8))) { return false; } }
+    return true;
 }
 
 
@@ -14003,7 +14013,8 @@ fn ct_step(id: i64) {
     let fl: i64 = a >> 20;
     let ridden: bool = (fl & 1) != 0; let mine: bool = ridden && ct_on && id == ct_id;
     if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !ct_thin(pv)) { ct_reseat(id); } return; }
-    if (!tk_is(pv) || !ct_free(x, y, z)) { ct_reseat(id); return; }
+    let over: i64 = vox_get(x, y + 1, z);
+    if (!tk_is(pv) || !ct_thin(over)) { ct_reseat(id); return; }
     let mut al: i64 = a & 65535; let mut eo: i64 = (a >> 16) & 3; let mut ei: i64 = (a >> 18) & 3;
     let mut back: bool = (fl & 8) != 0;
     let mass: i64 = ct_mass(c);
@@ -14012,7 +14023,7 @@ fn ct_step(id: i64) {
     if (held) { v = 0; }
     else {
 
-        let deep: bool = ct_water(x, y, z) >= CT_DEEP;
+        let deep: bool = is_water(over) && ct_water(x, y, z) >= CT_DEEP;
         let slope: i64 = deep ? 0 : ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
         v += cart_engine(id);
@@ -14058,8 +14069,9 @@ fn ct_step(id: i64) {
     if (al >= CT_LEN) { al = CT_LEN - 1; }
     if (al < 0) { al = 0; }
 
-    if (vox_get(cx, cy, cz) == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0) { al = CT_LEN / 2; v = 0; held = true; }
-    if (vox_get(cx, cy, cz) != TK_STOP) { held = false; }
+    let here: i64 = k == 0 ? pv : vox_get(cx, cy, cz);
+    if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0) { al = CT_LEN / 2; v = 0; held = true; }
+    if (here != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
     let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));
     if (na != a) { thing_set(id, 4, na); }
@@ -14074,6 +14086,11 @@ fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (bo_other_answers(id, x, y, z)) { return false; }
     let b: i64 = ct_reach();
     if (b > 0) { ct_board(b); sfx_place(); return true; }
+
+    if (ct_aimed > 0 && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && thing_get(ct_aimed, 0) == CT_KIND && ((thing_get(ct_aimed, 4) >> 21) & 1) == 0) {
+        let c: i64 = thing_get(ct_aimed, 6); if (ct_nwag(c) >= 3) { return true; }
+        thing_set(ct_aimed, 6, c + 1); inv_take(B_CART, 1); sfx_make(); save_soon(); return true;
+    }
 
     if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
         let n: i64 = thing_near(x, z, 0, CT_KIND);
@@ -14148,7 +14165,7 @@ fn ct_strike(held: bool) -> bool {
 
 fn ct_push(id: i64) {
     let a: i64 = thing_get(id, 4);
-    if (((a >> 20) & 1) != 0) { return; }
+    if (((a >> 20) & 1) != 0 || abs(thing_get(id, 1) - (g_px >> 8)) > 3 || abs(thing_get(id, 3) - (g_pz >> 8)) > 3) { return; }
     ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
     let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
     if (abs(ct_oy - g_py) > 700 || dx * dx + dz * dz > 400 * 400) { return; }
@@ -14183,7 +14200,7 @@ fn ct_tick() {
         ct_step(id);
     }
     if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b: i64 = ct_nearest(4); if (b > 0) { ct_board(b); } }
-    ct_near = ct_on ? 0 : ct_reach();
+    ct_aimed = ct_on ? 0 : ct_aim(); ct_near = ct_on ? 0 : ct_reach();
     if (ct_pt_t > 0) { ct_pt_t -= 1; }
 
     ct_dark = night_level() >= 3 || (ct_on && ct_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
@@ -14367,6 +14384,7 @@ fn ct_ride() -> bool {
         if (abs(ct_turn(g_yaw16 - ct_front_yaw(((a0 >> 23) & 1) != 0))) > 20000) { ct_turn_round(id); }
     }
     ct_step(id);
+    if (((thing_get(id, 4) >> 21) & 1) != 0) { ct_leave(); return false; }
     let a: i64 = thing_get(id, 4); let v: i64 = thing_get(id, 5); let back: bool = ((a >> 23) & 1) != 0;
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
 
@@ -14481,6 +14499,8 @@ fn ct_arrow() {
     rect(x - 1 - s * 2, y + 4, 3, 5); rect(min(x - s * 3, x + s * 2), y + 3, 6, 3);
     for (let mut i: i64 = 0; i < 4; i += 1) { rect(x + s * (6 - i), y + 4 - i, 1, 1 + 2 * i); }
 }
+
+fn ct_lost() -> i64 { return ct_aimed > 0 && ((thing_get(ct_aimed, 4) >> 21) & 1) != 0 ? ct_aimed : 0; }
 fn ct_hud() {
     if (ct_help_t > 0) { ct_help_t -= 1; }
     if (g_mode != M_PLAY) { return; }
@@ -14499,8 +14519,9 @@ fn ct_hud() {
     if (ct_full_t > 0) { ct_full_t -= 1; }
     if (g_msg_t > 0 || fw_aim() >= 0) { return; }
     let key: i64 = bo_keych();
-    if (ct_near > 0 && (ct_seen & 1) != 0 && g_set_hints != 0 && !ll_busy() && ct_aim() > 0) { ct_teach(8); }
+    if (ct_near > 0 && (ct_seen & 9) == 1 && g_set_hints != 0 && !ll_busy() && ct_aimed > 0) { ct_teach(8); }
     if (ct_full_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, "ITS LOAD MUST COME OUT FIRST"); }
+    else if (ct_near == 0 && !ll_busy() && ct_lost() > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "OFF ITS RAILS. HOLD F: TAKE IT" : (g_stk != 0 ? "OFF ITS RAILS. HOLD R2: TAKE IT" : "OFF ITS RAILS. HOLD A: TAKE IT")); }
     else if (ct_help == 8 && ct_help_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "HOLD F: TAKE IT ALONG" : (g_stk != 0 ? "HOLD R2: TAKE IT ALONG" : "HOLD A: TAKE IT ALONG")); }
     if (ct_near > 0) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
 }
