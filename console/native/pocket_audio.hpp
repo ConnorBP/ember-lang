@@ -141,7 +141,7 @@ public:
     explicit AudioScheduler(int sample_rate)
         : sr_(std::clamp(sample_rate, kMinRate, kMaxRate)), reanchor_ahead_(sr_ / 10),
           base_lead_(int(std::lround(0.012 * sr_))), max_burst_(int(int64_t(1500) * sr_ / 44100)),
-          sh_(&detail::shared_for(sr_)) { comp_.init(float(sr_)); }
+          sh_(&detail::shared_for(sr_)) { comp_.init(float(sr_)); comp_.learn_rest(); }
     int sample_rate() const { return sr_; }
     int base_lead() const { return base_lead_; }
     int max_burst() const { return max_burst_; }
@@ -234,7 +234,7 @@ public:
         last_kick_trig_ = 0;
         glue_learn_ = false;
         if (hook_) hook_->reset();      // the reverb tail, the lane filters and the glue's envelopes of the last game
-        comp_.init(float(sr_));         // the master compressor's pre-delay and gain memory
+        comp_.rest();                   // the master compressor: its pre-delay empty, its gain where silence leaves it (not init(): a first note would fade in)
         load_ewma_ = 0.0;
         anchored_ = false;
         anchor_first_ = false;
@@ -459,7 +459,7 @@ private:
         rev_ringing_ = false; rev_idle_ = 0;
         glue_ringing_ = false; glue_idle_ = 0;
         if (hook_) hook_->reset();
-        comp_.init(float(sr_));
+        comp_.rest();
     }
 
     struct Pending {
