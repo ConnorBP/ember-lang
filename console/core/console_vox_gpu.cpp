@@ -405,7 +405,7 @@ const uint8_t* skins() {
                 }
                 if (bits_of(joints[y]) > 5) joints[y] = 0;
             }
-            auto soft = [](int lines, int cells, int size) { return (0.35f + 0.65f * std::min(float(lines * size) / float(cells * 8), 1.0f)) * (size == 2 ? 0.8f : 1.0f); };
+            auto soft = [](int lines, int cells, int size) { return (0.1f + 0.9f * std::min(float(lines * size) / float(cells * 8), 1.0f)) * (size == 2 ? 0.8f : 1.0f); };
             for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) {
                 const int rc = line_cells(rows, h), ch = 8 / h, cw = 8 / w, oy = h == 8 || h == 1 ? 0 : ch / 2, ox = w == 8 || w == 1 ? 0 : cw / 2;
                 for (int y = 0; y < h; ++y) {
