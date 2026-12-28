@@ -299,6 +299,9 @@ const BF_GLOWTEX: i64 = 8192;
 const BF_SLIDE: i64 = 9216;
 const BF_SLIDE_GLOW: i64 = 10240;
 
+const BF_CLEAR: i64 = 8448;
+const BF_CLEAR_ICE: i64 = 8704;
+
 const BF_SLAB_LOW: i64 = 1024;
 const BF_SLAB_HIGH: i64 = 1280;
 const BF_STAIRS: i64 = 2048;
@@ -2433,7 +2436,7 @@ fn load_blocks_b() {
     blk(B_KILN, true, 0);
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
-    blk(B_GLASS, false, 4);
+    blk(B_GLASS, false, 4 + BF_CLEAR);
     blk(B_TINSTONE, false, 512);
     blk(B_COPPERSTONE, false, 512);
     blk(B_LAMP, false, 2 + 14 * 16);
@@ -2609,7 +2612,7 @@ fn load_textures_f() {
 fn load_blocks_c() {
     blk(B_MUD, false, 512);
     blk(B_SNOW, true, 512);
-    blk(B_ICE, false, 512);
+    blk(B_ICE, false, BF_CLEAR_ICE);
     blk(B_SKYIRON, false, 0);
     blk(B_SPROUT, false, BF_CROSS);
     blk(B_RIMEKALE, false, BF_CROSS);
@@ -8927,7 +8930,8 @@ fn far_spark(h: Hit) -> bool {
 }
 // --- end import: long_light.ember ---
 
-struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; }
+
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; panes: i64; pane: i64; }
 
 
 global gl_on: i64 = 0;
@@ -9293,11 +9297,38 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     }
     return s;
 }
+
+
+fn glass_tint(v: i64, h: Hit, d: vec3) -> i64 {
+    let n: i64 = h.panes;
+    let s: i64 = (h.pane >> 7) & 7;
+    let mut c: i64 = gl_hue[v & 15] as i64 & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + (v & 15)] as i64) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));
+    let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
+    let k2: f32 = k * k;
+    let tu: i64 = (h.pane >> 12) & 7;
+    let tv: i64 = (h.pane >> 15) & 7;
+    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k + (tu + tv == 9 || tu + tv == 10 ? 0.10 : 0.0);
+    let sd: vec3 = vec3(d.x, abs(d.y), d.z);
+    let sc: i64 = sky_hue(sd, 0.0);
+    b = mix(b, sky_lvl(sd) * 0.01 * (gl_tone[2048 + sc] as i64) as f32, fr);
+    if (fr > 0.5) { c = sc; }
+    if (b > (gl_tone[2048 + c] as i64) as f32) { c = gl_tone[2064 + c] as i64; }
+    return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
+
+
+    let h: Hit = vox_behind(x, y, gl_reach);
+    let v: i64 = land_px(x, y, h);
+    if (h.panes == 0) { return v; }
+    return glass_tint(v, h, vox_ray(x, y));
+}
+fn land_px(x: f32, y: f32, h: Hit) -> i64 {
     let eye: vec3 = vox_pos();
-    let d: vec3 = vox_ray(x, y);
+    let d: vec3 = h.id == 0 && h.panes > 0 ? h.out : vox_ray(x, y);
 
     let hx: i64 = vox_home(0);
     let hz: i64 = vox_home(1);
@@ -9306,7 +9337,6 @@ fn land(x: f32, y: f32) -> i64 {
     let ox: f32 = (hx & 4095) as f32;
     let oz: f32 = (hz & 4095) as f32;
 
-    let h: Hit = vox_see(x, y, gl_reach);
 
     let sd: vec3 = h.id == 0 ? vec3(d.x, max(d.y, 0.0), d.z) : normalize(vec3(d.x, 0.14, d.z));
     let sq: f32 = h.far < 14.0 ? 8.0 : (h.far < 28.0 ? 4.0 : 1.0);
@@ -9336,6 +9366,7 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
 
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
+    if (h.panes > 0) { fogf = max(fogf, clamp((h.far - 36.0) / 12.0, 0.0, 1.0)); }
 
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
