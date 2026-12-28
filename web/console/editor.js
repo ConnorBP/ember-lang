@@ -129,6 +129,11 @@
     ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept, 16 the cart\'s world files reached their total (new regions are not stored)'],
     ['vox_world', 'vox_world(id: i64) -> i64', 'the number the next vox_endless world is stored under (default: its seed); call it before vox_endless. Returns 1'],
     ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1'],
+    ['vox_flow', 'vox_flow(source: i64, running: i64, how: i64, meets: i64) -> i64', 'from now on the block source runs as the block running (water that goes down hills and fills hollows, slag): two liquids at most, after vox_new or vox_endless; how: blocks on flat ground 1..7 | ticks a block << 4 | largest hollow << 12 | channel << 24 | pond that runs out << 28 | bit 40 tell every arrival; meets: other source | block both make << 8. Returns 1, or 0 with a log line'],
+    ['vox_level', 'vox_level(x: i64, y: i64, z: i64) -> i64', 'what runs in the cell: 0 nothing, else the height in eighths (1..8) + 16 when it falls + 32 for a source, the way it runs << 8'],
+    ['vox_dip', 'vox_dip(x: i64, y: i64, z: i64) -> i64', 'a bucket dipped into the cell: the source\'s block, or 0. Running water is taken without loss; a still body gives one source unless two others stand beside it'],
+    ['flow_next', 'flow_next() -> i64', 'the next place (a vox_at place) where running liquid washed a plant away, made a block, or came to (bit 40 of how); -1 for none. Ask until -1'],
+    ['flow_was', 'flow_was() -> i64', 'what stood at the place flow_next just gave (0: free air)'],
     ['vox_sun', 'vox_sun(x: i64, y: i64, z: i64) -> i64', 'the direction towards the light that throws shadows, in thousandths of a unit (only the ratios count); call it once a tick: it works one slice of the sun map and returns 1 once a map is ready, 0 before. A shader reads the map with vox_sunlit(h)'],
     ['vox_world_count', 'vox_world_count() -> i64', 'how many worlds this cart has stored (for a menu of saved worlds); -1 until the store has answered (ask again next tick), 0 when nothing is stored or there is no store'],
     ['vox_world_nth', 'vox_world_nth(i: i64) -> i64', 'the number of the i-th stored world, the smallest first (0 past the end); ask vox_world_count first'],
@@ -245,6 +250,7 @@
     ['vox_eye', 'vox_eye() -> View', 'the camera of vox_cam, vox_look and vox_sky as a View'],
     ['vox_depth', 'vox_depth(h: Hit) -> f32', 'how far the hit is along the look axis (what vox_spr measures); give every land pixel a deep()'],
     ['deep', 'deep(colour: i64, brightness: i64, d: f32) -> i64', 'lit() with a distance, so sprites drawn after the shader are hidden where the land is nearer'],
+    ['vox_run', 'vox_run(h: Hit) -> i64', 'the running liquid in the hit cell: the height in eighths (1..8) | the way it runs << 4 (0 none, 1..8 in eighths of a turn from +z); 0 where nothing runs'],
     ['vox_top', 'vox_top(x: i64, z: i64) -> i64', 'the y of the highest block of the column (x, z), -1 for none or outside the world; also in tick'],
     ['vox_home', 'vox_home(i: i64) -> i64', 'in an endless world: the low 32 bits of the window corner, i 0 for x, 1 for z; the true place of a hit is h.x + vox_home(0)']
   ];

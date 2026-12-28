@@ -12,7 +12,7 @@
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
-  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
+  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_run vox_home'.split(' '));
   // the builtins of lists and maps (typed containers): written like calls, worked out by the compiler, not natives, so they are not in the NATIVES table. Like a native they are drawn wherever the name is called, so a function of the cart that has one of these names is drawn the same way (decision 2026-12: no scope tracking in the line lexer)
   var LISTW = new Set('push pop insert remove remove_swap clear reserve resize has get keys values'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@wake', '@far', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
@@ -24,7 +24,7 @@
     'runtime_version runtime_draw_version ' +
     'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank ' +
     'vox_new vox_get vox_set vox_box vox_ball vox_tex vox_block vox_cam vox_look vox_sky vox_mark vox_draw vox_pick vox_at vox_spr vox_icon ' +
-    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face vox_saved vox_world vox_world_count vox_world_nth vox_model vox_body vox_world_erase vox_sun thing_put thing_get thing_set thing_del thing_near thing_nth far').split(' '));
+    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face vox_saved vox_world vox_world_count vox_world_nth vox_model vox_body vox_flow vox_level vox_dip flow_next flow_was vox_world_erase vox_sun thing_put thing_get thing_set thing_del thing_near thing_nth far').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);

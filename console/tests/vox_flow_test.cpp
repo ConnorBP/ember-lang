@@ -419,7 +419,11 @@ void ponds() {
     box(-29, 1, -8, -12, 4, 8, 0);              // a cave
     box(-30, 4, 0, -30, 8, 0, 0);               // a shaft from the pond's edge down into it, as deep as the pond
     int64_t t = 0;
+    vox::flow_stat() = vox::FlowStat();
     for (; t < 40000 && count(WATER, -40, -31, -5, 4) > 0; ++t) tick();
+    const vox::FlowStat ps = vox::flow_stat();
+    ok(ps.worst_units <= vox::kFlowTickUnits + 1024 * 600 + 300000, "a pond that runs out: no tick of the running goes beyond its budget (" + std::to_string(ps.worst_units) + " units)");
+    std::printf("ponds: the dearest tick of the running used %lld units, %.3f ms here (mean %.3f ms, %lld ticks)\n", (long long)ps.worst_units, ps.worst_ns / 1e6, ps.ns / 1e6 / double(std::max<int64_t>(1, ps.ticks)), (long long)ps.ticks);
     esettle(8000);
     ok(count(WATER, -40, -31, -5, 4) == 0, "the pond runs out through a hole at its foot: " + std::to_string(count(WATER, -40, -31, -5, 4)) + " sources left after " + std::to_string(t) + " ticks");
     ok(count(RUN, -44, 5, -20, 20) == 0, "and all that ran is dry: " + std::to_string(count(RUN, -44, 5, -20, 20)));

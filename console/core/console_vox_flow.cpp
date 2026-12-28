@@ -41,7 +41,7 @@ struct Kind {
     std::unordered_map<uint32_t, Job> jobs;
     std::vector<std::vector<uint32_t>> dry;   // hollows(): layers to sink, layers to rise (in order: what is written, and told, is the same on every machine)
     std::map<uint32_t, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>> up;   // the layers that want to rise, and who asked
-    struct Leak { uint32_t p; int run; };   // run: the cells that have run out of the highest layer so far
+    struct Leak { uint32_t p; int run; std::vector<uint32_t> body = {}; int64_t epoch = -1; int fresh = 0; };   // run: the cells that have run out of the highest layer so far; body: the pond as measured, kept while no block changes (epoch) for `fresh` more steps, so that a pond of 1,200 cells is not measured every 30 ticks
     std::vector<Leak> leaks;       // the land's own sources that something runs away from, one a pond
     size_t lat = 0;
 };
@@ -71,7 +71,7 @@ FlowStat g_st;
 // The rule is a function of blocks and sources alone, so only the time a flood takes can change, never what it comes to. What a tick used is returned to the runtime, which takes the part over
 // kFlowFreeUnits from the cart's next tick: a cart that makes the running dear pays for it.
 inline int64_t cap() { return g_flow_knob[6] ? int64_t(1) << 60 : kFlowTickUnits; }   // (knob 6: no budget)
-constexpr int64_t kUnitLook = 1500, kUnitWay = 400, kUnitBasin = 600, kUnitWrite = 1500, kUnitLamp = 100000, kUnitNote = 250, kUnitCell = 8, kUnitCol = 1000, kUnitScanCol = 200;
+constexpr int64_t kUnitLook = 1500, kUnitWay = 400, kUnitBasin = 600, kUnitWrite = 1500, kUnitLamp = 100000, kUnitNote = 250, kUnitCell = 20, kUnitCol = 1000, kUnitScanCol = 200;
 int64_t g_extra = 0;                         // units of this tick that no counter of FlowStat holds (notes, boxes, pieces looked through, lamps, columns)
 int64_t g_b0 = 0, g_w0 = 0, g_l0 = 0, g_r0 = 0;   // the counters at the beginning of this tick
 inline int64_t tick_work() { return (g_st.looks - g_l0) * kUnitLook + (g_st.ways - g_w0) * kUnitWay + (g_st.basin - g_b0) * kUnitBasin + (g_st.wrote - g_r0) * kUnitWrite + g_extra; }
@@ -585,17 +585,26 @@ bool pond_step(int k) {   // false: this place says nothing any more, the next o
     static std::vector<uint32_t> body;
     static Hash in;
     in.clear(); in.put(p);
-    body.assign(1, p);
     int top = 0;
-    for (size_t h = 0; h < body.size(); ++h) {
-        ++g_st.basin;
-        top = std::max(top, Y(body[h]));
-        for (int d = 0; d < 6; ++d) { uint32_t q; const int r = nrole(k, body[h], d, &q); if (r == kUnknown) return forget(); if (r == kSrc && in.put(q)) body.push_back(q); }
-        if (int(body.size()) > L.pond) return forget();
+    Kind::Leak& lk = L.leaks[L.lat];
+    if (lk.epoch == g_epoch && lk.fresh > 0 && !lk.body.empty() && lk.body[0] == p) {   // as measured a few steps ago, and no block has changed since: its measure is kept (the walk over 1,200 cells costs 4 ms on the handheld)
+        --lk.fresh;
+        body = lk.body;
+        for (const uint32_t c : body) { in.put(c); top = std::max(top, Y(c)); }
+        g_extra += 40 * int64_t(body.size());
+    } else {
+        body.assign(1, p);
+        for (size_t h = 0; h < body.size(); ++h) {
+            ++g_st.basin;
+            top = std::max(top, Y(body[h]));
+            for (int d = 0; d < 6; ++d) { uint32_t q; const int r = nrole(k, body[h], d, &q); if (r == kUnknown) return forget(); if (r == kSrc && in.put(q)) body.push_back(q); }
+            if (int(body.size()) > L.pond) return forget();
+        }
+        bool gives = false;
+        for (size_t h = 0; h < body.size() && !gives; ++h) for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; if (nrole(k, body[h], d, &q) == kRun && !pool(q)) gives = d == 4 || (rests(k, body[h], kSrc) && (ways_memo(k, body[h]) >> d & 1)); }
+        if (!gives) return forget();
+        lk.body = body; lk.epoch = g_epoch; lk.fresh = 7;
     }
-    bool gives = false;
-    for (size_t h = 0; h < body.size() && !gives; ++h) for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; if (nrole(k, body[h], d, &q) == kRun && !pool(q)) gives = d == 4 || (rests(k, body[h], kSrc) && (ways_memo(k, body[h]) >> d & 1)); }
-    if (!gives) return forget();
     for (size_t i = L.leaks.size(); i-- > 0;) if (i != L.lat && in.has(L.leaks[i].p)) { L.leaks[L.lat].run += L.leaks[i].run; L.leaks.erase(L.leaks.begin() + long(i)); if (i < L.lat) --L.lat; }   // (one place a pond)
     std::vector<uint32_t> hi;
     for (const uint32_t c : body) if (Y(c) == top && !win_cell_edited(X(c), Y(c), Z(c))) hi.push_back(c);
@@ -614,7 +623,7 @@ bool pond_step(int k) {   // false: this place says nothing any more, the next o
     for (const uint32_t c : hi) around(k, c);
     return true;
 }
-void ponds(int k) { for (int n = 0; n < 6 && !pond_step(k); ++n) {} }
+void ponds(int k) { for (int n = 0; n < 6 && tick_work() < cap() / 2 && !pond_step(k); ++n) {} }   // (a step that measures a big pond is most of a tick's budget)
 // a piece is looked through: the list was full, or it has just come in
 bool scan_piece(int slot, int* from, size_t most) {   // true: all of it; else it goes on at *from when the lists have room again
     const State& S = mut();
@@ -765,13 +774,13 @@ int64_t flow_box(int x0, int y0, int z0, int x1, int y1, int z1) {
     }
     for (Bx& b : g_boxes)   // the same cells again (another kind of block of the same blast)
         if (x0 <= b.x1 && x1 >= b.x0 && z0 <= b.z1 && z1 >= b.z0 && y0 <= b.y1 && y1 >= b.y0 &&
-            int64_t(std::max(b.x1, x1) - std::min(b.x0, x0) + 1) * (std::max(b.y1, y1) - std::min(b.y0, y0) + 1) * (std::max(b.z1, z1) - std::min(b.z0, z0) + 1) <= 32768) {   // (a merged box is at most as big as one box may be)
+            int64_t(std::max(b.x1, x1) - std::min(b.x0, x0) + 1) * (std::max(b.y1, y1) - std::min(b.y0, y0) + 1) * (std::max(b.z1, z1) - std::min(b.z0, z0) + 1) <= 16384) {   // (a merged box is at most as big as a blast's: a tick looks at a box whole, so it must not be big)
             b.x0 = std::min(b.x0, x0); b.x1 = std::max(b.x1, x1); b.y0 = std::min(b.y0, y0); b.y1 = std::max(b.y1, y1); b.z0 = std::min(b.z0, z0); b.z1 = std::max(b.z1, z1);
-            return vol * kUnitCell;
+            return vol * 4;
         }
-    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return vol * kUnitCell + kUnitNote * 4; }
+    if (g_boxes.size() >= size_t(kFlowTickBoxes)) { mark_round(x0, z0, x1, z1); for (int x = x0 >> 4; x <= x1 >> 4; ++x) for (int z = z0 >> 4; z <= z1 >> 4; ++z) mark_piece((x & 15) << 4 | (z & 15)); return vol * 4 + kUnitNote * 4; }
     g_boxes.push_back(Bx{x0, y0, z0, x1, y1, z1});
-    return vol * kUnitCell * 2;   // (the cells are reset now and looked through in the tick)
+    return vol * 4;   // (the cells are reset now: 20 ns a cell; looking them through is paid in the tick)
 }
 namespace {
 void look_box(const Bx& b) {
@@ -799,10 +808,12 @@ void look_notes(bool force) {
     boxes.swap(g_boxes);
     size_t bi = 0;
     const int64_t tb = now_ns();
-    for (; bi < boxes.size() && (force || tick_work() < cap()); ++bi) {
+    for (; bi < boxes.size(); ++bi) {
         const Bx& b = boxes[bi];
+        const int64_t cost = kUnitCell * int64_t(b.x1 - b.x0 + 3) * (b.z1 - b.z0 + 3) * (b.y1 - b.y0 + 3);
+        if (!force && bi > 0 && tick_work() + cost > cap()) break;   // (one box at least a tick; the others when there is room)
         look_box(b);
-        g_extra += kUnitCell * int64_t(b.x1 - b.x0 + 3) * (b.z1 - b.z0 + 3) * (b.y1 - b.y0 + 3);
+        g_extra += cost;
     }
     g_st.box_ns += now_ns() - tb;
     g_boxes.insert(g_boxes.begin(), boxes.begin() + long(bi), boxes.end());   // (boxes that came meanwhile have merged into these, and none of them is lost)
