@@ -9117,7 +9117,7 @@ fn land(x: f32, y: f32) -> i64 {
     let dep: f32 = vox_depth(h);
     let mut hs: Hit = h;
     if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
-    let skin: i64 = vox_skin(hs, 1.2);       // the block's own picture, at every distance
+    let skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
     let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
@@ -9163,14 +9163,10 @@ fn land(x: f32, y: f32) -> i64 {
         // while the sun stands low it gives the ground little (it only grazes it), so the long shadows of the evening would fade just when they are longest: the shade is
         // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
         b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
-        let wx: f32 = h.at.x + (hx & 16383) as f32;   // (16,384 blocks are a whole number of turns of the noise's lattice)
-        let wz: f32 = h.at.z + (hz & 16383) as f32;
-        let top: bool = side == 0;
-        let big: f32 = gl_noise(top ? wx * 0.125 : (wx + wz) * 0.0625, top ? wz * 0.125 : h.at.y * 0.625);
         // the light of all together rises gently above six tenths (it never stops at a flat top: in the noon sun the corners and the texels still show)
         b = b * vox_skin_light(skin);
         if (b > 0.6) { b = 1.25 - 0.4225 / (b + 0.05); }
-        b = min(b * (0.8 + 0.34 * big), 1.0);   // meadows with lighter and darker patches, layers along the walls
+        b = min(b * (0.8 + (skin >> 8) as f32 * 0.00133), 1.0);   // meadows with lighter and darker patches, layers along the walls
         if (!wet) {
             // from here on the hue moves and the brightness stays: b is how light it is (0 to 255) until the end
             b = b * (gl_tone[2048 + col] as i64) as f32;
@@ -9346,7 +9342,7 @@ fn sea(x: f32, y: f32) -> i64 {
     let tl: f32 = d.y > 0.02 ? up / d.y : 1000.0;    // along the look to the surface
     if (h.id != 0 && h.far < tl + 0.2) {
         far = h.far; dep = vox_depth(h);
-        let skin: i64 = vox_skin(h, 1.2);
+        let skin: i64 = vox_skin(h, 1.3);
         c = skin & 15;
         let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
         let below: f32 = max(gl_surf - h.at.y, 0.0);
