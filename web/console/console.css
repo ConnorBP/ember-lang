@@ -2218,3 +2218,8 @@ html.ph .gpu-try { min-height: 44px; }
 .newer-build { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; max-width: calc(100vw - 24px); display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #0b0e14; color: #ffb53d; border: 1px solid #d4401c; border-radius: 6px; font: 600 13px var(--sans); }
 .newer-build[hidden] { display: none; }
 .newer-build button { font: inherit; color: #0b0e14; background: #ffb53d; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+/* the line about saves that cannot be read (app.js storeLine): over the page, so nothing moves when it comes; on a phone at the top, away from the pad and the bar */
+.store-line { box-sizing: border-box; width: max-content; max-width: min(600px, calc(100vw - 24px)); flex-wrap: wrap; justify-content: flex-end; font: 600 13px/1.35 var(--sans); }
+.store-line span { flex: 1 1 220px; }
+html.ph .store-line { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
+@media (pointer: coarse) { .store-line button { min-height: 44px; padding: 4px 14px; } }
