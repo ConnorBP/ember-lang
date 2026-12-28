@@ -28,7 +28,11 @@ constexpr int64_t kMaxPackedBytes = 24 * 1024 * 1024;   // with a host: the pack
 constexpr int kRetryTicks = 300;                    // a write that failed is tried again after this many ticks
 constexpr int kLoadMargin = 576;                    // regions this many blocks round the camera are loaded (the far map reaches 512)
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
-constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save (all the regions of a tick together: a blob_save waits for several)
+// the work of a save in slices in one tick, all the regions together (about 4 ms on the handheld), counted in changes read from the window. The rest is counted in the same measure:
+constexpr int64_t kSliceWork = 10000;
+constexpr int64_t kWorkPiece = 40, kWorkFarCell = 36;   // a piece of the window with changes, and each of its far cells that holds one (its 16 columns are looked at)
+constexpr int64_t kWorkKeptPiece = 5;                    // a piece that is not in the window: copied when the save begins, written when it ends
+constexpr int64_t kWorkBytes = 120;                      // this many bytes copied or written are one
 constexpr int kMaxLoads = 2;
 constexpr int64_t kMomentGap = 60;                 // ticks between the beginnings of two moments (blob_save): a cart that saves in every tick wears the card at this pace, not at its own
 constexpr int64_t kClockMax = (int64_t(1) << 48) - 1;   // the largest clock a region file may hold (148,000 years of ticks: only a file made by hand comes near it)
@@ -70,6 +74,7 @@ struct Reg {
     int fail = 0;   // the last failed write's status (0 none, else the host's)
     uint64_t acked_gen = 0, mom_gen = 0;   // the newest generation that is safe (written and answered, or what the store holds); the generation a blob_save moment needs safe
     bool mom = false;   // a blob_save is waiting for this region
+    bool due = false;   // the periodic save has asked for it: it is begun when a tick has room
     int land = 0;   // the land rule the region was built in under: 0 not yet (nothing changed in it: it takes the newest), 1 a file of format 1 to 3 or a rule 1 world, else the number a format 4 file holds
     std::map<int, PieceRec> pieces;
     ThingMap things;          // the things asleep in pieces that are not in the window
@@ -105,7 +110,7 @@ int64_t g_erases_open = 0;
 std::set<int64_t> g_gone;   // the numbers of the writes of a world that has gone (queued at its end, or on their way then) that are not answered yet
 int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
 int g_over_said = 0;   // the greatest number above the newest that the log has named (two such numbers seen in turns are not a line a tick)
-int64_t g_tick_work = 0;   // changes read from the window in this tick, by every slice
+int64_t g_tick_work = 0;   // the work of the saves in this tick (kSliceWork)
 // the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
 uint64_t g_mom_no = 0, g_mom_done = 0;
 bool g_mom_next = false;                            // a blob_save waits for the moment after g_mom_no
@@ -260,6 +265,7 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
     put_u32(*out, uint32_t(int32_t(rx)));
     put_u32(*out, uint32_t(int32_t(rz)));
     const bool with_things = things && has_things(*things);
+    { size_t est = 64; for (const auto& p : pieces) est += p.second.runs.size() + 40; if (with_things) for (const auto& t : *things) est += t.second.size() * 24 + 8; out->reserve(est + 19); }
     if (four) { put_var(*out, uint64_t(land)); out->push_back(uint8_t((flows ? 1 : 0) | (with_things ? 2 : 0))); }
     uint64_t n = 0;
     for (const auto& p : pieces) n += p.second.ncells > 0 ? 1 : 0;
@@ -460,12 +466,17 @@ void save_region(const Key& k, Reg& r, bool orphan) {
     finish_save(k, r, all, tall, gen, orphan);
 }
 
+struct WorstOf { int64_t t0; int64_t* to; explicit WorstOf(int64_t* p) : t0(now_ns()), to(p) {} ~WorstOf() { *to = std::max(*to, now_ns() - t0); } };
+int64_t work_kept(const std::map<int, PieceRec>& m) { size_t b = 0; for (const auto& p : m) b += p.second.runs.size(); return int64_t(m.size()) * kWorkKeptPiece + int64_t(b) / kWorkBytes; }
 void begin_slice(const Key& k, Reg& r) {
+    WorstOf timer(&g_stats.worst_begin_ns);
     Slice& sl = r.sl;
     sl = Slice();
     sl.on = true;
+    r.due = false;
     sl.gen = r.gen;
     sl.all = r.pieces;
+    g_tick_work += work_kept(r.pieces);
     gather_things(k, r, &sl.tall);
     for (int s = 0; s < 256; ++s) {
         int64_t cx, cz;
@@ -475,12 +486,11 @@ void begin_slice(const Key& k, Reg& r) {
     }
 }
 
-// Reads pieces of the window until about kSliceEdits changes are collected; at the end the bytes are made and queued. A piece that left the window meanwhile is in the
+// Reads pieces of the window until the tick's work is done (kSliceWork); at the end the bytes are made and queued, in a tick that has room for it. A piece that left the window meanwhile is in the
 // region's own pieces by then (reg_put); a change made after the save began keeps the region dirty (the generation), so it is written by the next save.
 void step_slice(const Key& k, Reg& r) {
     Slice& sl = r.sl;
-    int64_t work = 0;
-    while (sl.next < sl.todo.size() && work < kSliceEdits && g_tick_work < kSliceEdits) {
+    while (sl.next < sl.todo.size() && g_tick_work < kSliceWork) {
         const int s = sl.todo[sl.next].first;
         const int64_t cx = sl.todo[sl.next].second.first, cz = sl.todo[sl.next].second.second;
         ++sl.next;
@@ -494,16 +504,21 @@ void step_slice(const Key& k, Reg& r) {
             rec.ncells = uint32_t(e.size());
             rec.flows = has_flows(e);
             far_summary(s, e, &rec);
-            work += int64_t(e.size());
-            g_tick_work += int64_t(e.size());
+            int cells = 0;
+            for (int f = 0; f < 16; ++f) cells += (rec.farmask >> f) & 1;
+            g_tick_work += int64_t(e.size()) + kWorkPiece + kWorkFarCell * cells;
             sl.all[idx] = std::move(rec);
         } else {
             const auto q = r.pieces.find(idx);
-            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); g_tick_work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
+            if (q != r.pieces.end()) { g_tick_work += kWorkKeptPiece + int64_t(q->second.runs.size()) / kWorkBytes; sl.all[idx] = q->second; }
             else sl.all.erase(idx);
         }
     }
     if (sl.next < sl.todo.size()) return;
+    const int64_t end_work = work_kept(sl.all);
+    if (g_tick_work > 0 && g_tick_work + end_work > kSliceWork) return;   // the end of the save has a tick of its own
+    g_tick_work += end_work;
+    WorstOf timer(&g_stats.worst_finish_ns);
     std::map<int, PieceRec> all = std::move(sl.all);
     const uint64_t gen = sl.gen;
     const ThingMap tall = std::move(sl.tall);
@@ -520,7 +535,7 @@ void save_dirty(bool all) {
         if (!want || r.wr_busy || r.state != 2 || r.damaged) continue;   // (a region the core could not read, also one that a newer program wrote, is never written over, whatever the store says of its copies)
         if (!all && r.retry_at > g_tick) continue;
         if (all) save_region(e.first, r, false);
-        else if (!r.sl.on) begin_slice(e.first, r);   // the periodic save: read in slices, one region at a time (step_slice)
+        else if (!r.sl.on) r.due = true;   // the periodic save: read in slices (slices_begin, step_slice)
     }
     g_last_save = g_tick;
 }
@@ -624,13 +639,16 @@ uint64_t moment_done() {
     moment_look();
     return g_mom_done;
 }
-void moment_step() {
+// The saves in slices that are wanted (by the moment that runs, by the periodic save) begin, as many as the tick has room for.
+void slices_begin() {
     moment_look();
-    if (!moment_runs()) return;
+    const bool runs = moment_runs();
     for (auto& e : g_regs) {
         Reg& r = e.second;
-        if (!r.mom || r.state != 2 || r.damaged || r.wr_busy || r.sl.on || r.acked_gen >= r.mom_gen || r.fail != 0) continue;
-        begin_slice(e.first, r);
+        if (g_tick_work >= kSliceWork) return;
+        if (r.state != 2 || r.damaged || r.wr_busy || r.sl.on) continue;
+        if (r.due && !r.dirty && !g_knob[4]) r.due = false;
+        if (r.due || (runs && r.mom && r.acked_gen < r.mom_gen && r.fail == 0)) begin_slice(e.first, r);
     }
 }
 void moment_reset() {   // nothing waits any more (another cart, another host): a number that was given out is done
@@ -898,15 +916,15 @@ void reg_tick() {
         }
     }
     // the saves
-    moment_step();
     g_tick_work = 0;
-    for (auto& e : g_regs)
-        if (e.second.sl.on) {
-            const int64_t t1 = now_ns();
-            step_slice(e.first, e.second);
-            g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
-            if (!moment_runs() || g_tick_work >= kSliceEdits) break;   // (one region a tick, but every region a blob_save waits for, within the same budget of reading)
-        }
+    slices_begin();
+    for (auto& e : g_regs) {
+        if (g_tick_work >= kSliceWork) break;
+        if (!e.second.sl.on) continue;
+        const int64_t t1 = now_ns();
+        step_slice(e.first, e.second);
+        g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
+    }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {

@@ -103,7 +103,7 @@ void reg_listed(int status, int count);                    // the answer to a li
 int64_t reg_world_count();                                 // vox_world_count: the worlds stored (-1 while the host has not answered, 0 without a host)
 int64_t reg_world_nth(int64_t i);                          // vox_world_nth: the i-th world number, ascending (0 past the end or while not here)
 // for the tests
-struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0; };
+struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0, worst_begin_ns = 0, worst_finish_ns = 0; };
 RegStats reg_stats();
 void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 every loaded region is written at each save, changed or not: control; 5 the most packed bytes kept in memory (a small number: the control of the cap); 6 a piece that leaves forgets its things (the control of \"things survive leaving\"); 7 the loader does not check the things section
 bool reg_test_has(int64_t rx, int64_t rz);   // the region is in memory
