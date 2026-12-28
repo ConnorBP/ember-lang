@@ -516,7 +516,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     const View views[] = {
       {"from the south", "vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);"},
       {"from above", "vox_cam(16 * 256 + 97, 21 * 256 + 83, 14 * 256 + 61);\n    vox_look(2048, 0 - 950, 40, 0);"},
-      {"along the brook", "vox_cam(17 * 256 + 41, 9 * 256 + 83, 2 * 256 + 77);\n    vox_look(0, 0 - 300, 40, 0);"},
+      {"beside the brook", "vox_cam(19 * 256 + 41, 10 * 256 + 83, 7 * 256 + 77);\n    vox_look(3438, 0 - 330, 40, 0);"},
       {"at the first fall", "vox_cam(16 * 256 + 59, 9 * 256 + 101, 14 * 256 + 91);\n    vox_look(2048, 0 - 250, 40, 0);"},
       {"the hollow from the west", "vox_cam(3 * 256 + 37, 6 * 256 + 83, 22 * 256 + 55);\n    vox_look(1024, 0 - 350, 40, 0);"},
       {"eye in the brook", "vox_cam(16 * 256 + 117, 8 * 256 + 27, 8 * 256 + 139);\n    vox_look(0, 0 - 20, 40, 0);"},
@@ -559,6 +559,15 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       }
       std::printf("VOX_FLOW_PLACES %d places (%d with the eye in running water): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
       ok(bad == 0, "flow places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
+    }
+    // the surface is lowered in both pictures, also in the first one of a world (its map of heights is made for it): the same wet cells as whole blocks, a liquid of the same colour that stands still,
+    // draw more water. (Two pictures that both showed whole blocks were equal, too)
+    {
+      const std::string whole = repl(src, "    // flow_view_cam", "    g_t += 1;\n    if (g_t == " + std::to_string(ticks) + ") { vox_block(5, 3, 3, 1); for (let mut x: i64 = 0; x < 32; x += 1) { for (let mut z: i64 = 0; z < 32; z += 1) { for (let mut y: i64 = 1; y < 12; y += 1) { if (vox_get(x, y, z) == 4) { vox_set(x, y, z, 5); } } } } }\n    // flow_view_cam") + "\nglobal g_t: i64 = 0;\n";
+      const std::vector<uint8_t> Q = picture(sg, 1, whole, ticks, err), P = picture(sg, 0, src, ticks, err), C = picture(sg, 1, src, ticks, err);
+      const int q = count_of(Q, 12), p = count_of(P, 12), c = count_of(C, 12);
+      std::printf("VOX_FLOW_LOWERED water as whole blocks %d px, running %d px on the processor, %d px on the chip\n", q, p, c);
+      ok(Q.size() == 23040 && q - p > 300 && q - c > 300, "flow view: the running water stands lower than whole blocks on both (" + std::to_string(q) + ", " + std::to_string(p) + ", " + std::to_string(c) + " px, " + err + ")");
     }
     // a cart that never makes anything run, or that asks for running liquid in a world without a spring, draws every picture as before
     {

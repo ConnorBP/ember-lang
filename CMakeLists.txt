@@ -3995,10 +3995,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
             add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
-            # the endless worlds' pages: heavy for a software GPU, so with a limit of their own
+            # the endless worlds' pages and the one with running water: heavy for a software GPU, so with a limit of their own
             add_test(NAME web_shader_endless COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
-                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page;WEB_SHADER_PAGE_SECONDS=580")
+                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
             # The shaders with memory (the picture before, filled grids): a test of their own, the pages of web_shader fill its ten minutes
             add_test(NAME web_shader_memory COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_memory PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77

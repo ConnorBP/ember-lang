@@ -48,7 +48,7 @@ int flow_dip(int64_t x, int64_t y, int64_t z, int64_t* units);   // (*units grow
 int64_t flow_next();                    // the next place where running liquid washed something away, two liquids made a block or (bit 40) it came to (-1: none); flow_was() what stood there, 0 for free air
 int flow_was();
 void flow_unpacked();                   // a bounded world was read from a pack: its running cells know nothing yet, all of it is looked at
-void flow_draw_all();                   // the map's rows again (heights_reset)
+void flow_draw_all();                   // the map's rows again, at once (heights_reset): a picture is made right after it, and without them all that runs would stand there as whole blocks
 struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0, scan_ns = 0, box_ns = 0, units = 0, worst_units = 0; };
 FlowStat& flow_stat();
 extern int g_flow_knob[8];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of

@@ -1085,7 +1085,8 @@ void flow_unpacked() {
 void flow_draw_all() {
     if (!g_any) return;
     const State& S = mut();
-    for (int x = 0; x < S.sx; ++x) for (int z = 0; z < S.sz; ++z) if (g_has[slot16(x, z)]) col_add(uint32_t(x << 8 | z));
+    const bool now = lit();   // (the columns are read down from their cover, which the light makes)
+    for (int x = 0; x < S.sx; ++x) for (int z = 0; z < S.sz; ++z) if (g_has[slot16(x, z)]) { if (now) make_col(x, z); else col_add(uint32_t(x << 8 | z)); }
 }
 
 int64_t flow_tick() {
