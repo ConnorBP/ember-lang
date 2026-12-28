@@ -119,7 +119,7 @@ const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;      // ticks from the catch u
 global fi_jp: i64 = 0;                         // ticks left; 0: nothing leaps. (The pot is full from the first of them on: a game that is left now comes back with its flame)
 fn fi_leap() {
     if (fi_ps == FP_DOWN) { if (fi_pt_n > 0) { fi_pt_t[0] = FI_POT_MAX; } return; }      // (lit with an emberstone while the pot stands on the floor: it burns up again there)
-    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP;
+    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP; fi_by = 1;
 }
 fn fi_leap_tick() {
     if (fi_jp <= 0) { return; }

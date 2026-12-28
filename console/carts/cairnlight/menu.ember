@@ -320,7 +320,7 @@ fn draw_bag_make() {
     if (miss == 0) { text(rec(r, 2) == 3 ? "READY: THE KILN WORKS BY THE CLOCK" : "A MAKES ONE  X MAKES FIVE"); }
     else if (miss >= 2000) { text("YOU HAVE THIS OR BETTER"); }
     else if (miss >= 1000) { text("STAND BESIDE A "); station_name(miss - 1000); if (miss > 1001) { text(" THAT BURNS"); } }
-    else { text("NO "); item_name(miss); text(": "); item_source(miss); }
+    else { text("MISSING "); item_name(miss); text(": "); item_source(miss); }
     cursor(6, 119);
     if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
     else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }

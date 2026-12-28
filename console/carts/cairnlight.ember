@@ -3404,7 +3404,7 @@ fn item_source(id: i64) -> i64 {
 fn tool_wanted(id: i64) -> bool { let k: i64 = tool_for(id); return k < 4 && g_tool[k] == 0 && hardness(id) >= 80; }
 fn draw_tool_wanted(id: i64) {
     let k: i64 = tool_for(id);
-    ctext(80, C_TEXT, k == 0 ? "SLOW BY HAND: MAKE A PICK" : (k == 1 ? "SLOW BY HAND: MAKE A SPADE" : (id == B_WOOD ? "A HATCHET: QUICK, AND RESIN" : "SLOW BY HAND: MAKE A HATCHET")));
+    ctext(80, C_TEXT, k == 0 ? "SLOW BY HAND: MAKE A PICK" : (k == 1 ? "SLOW BY HAND: MAKE A SPADE" : (id == B_WOOD ? "A HATCHET IS QUICK, AND GIVES RESIN" : "SLOW BY HAND: MAKE A HATCHET")));
 }
 // --- end import: sources.ember ---
 // --- begin import: use.ember ---
@@ -5740,6 +5740,7 @@ const HINT_TICKS: i64 = 400;
 
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
+    if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
     if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
@@ -6219,7 +6220,7 @@ fn draw_bag_make() {
     if (miss == 0) { text(rec(r, 2) == 3 ? "READY: THE KILN WORKS BY THE CLOCK" : "A MAKES ONE  X MAKES FIVE"); }
     else if (miss >= 2000) { text("YOU HAVE THIS OR BETTER"); }
     else if (miss >= 1000) { text("STAND BESIDE A "); station_name(miss - 1000); if (miss > 1001) { text(" THAT BURNS"); } }
-    else { text("NO "); item_name(miss); text(": "); item_source(miss); }
+    else { text("MISSING "); item_name(miss); text(": "); item_source(miss); }
     cursor(6, 119);
     if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
     else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
@@ -12940,7 +12941,7 @@ fn fl_load_save(a: u8[], at: i64, end: i64) {
 }
 
 fn fl_bucket_name() -> i64 { return g_world == 3 && fl_bucket == B_WATER ? text("BUCKET OF WATER") : (g_world == 3 && fl_bucket == B_SLAG ? text("BUCKET OF SLAG") : text("BUCKET")); }
-fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("USE: SCOOP WATER"); }
+fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("SCOOPS WATER OR SLAG"); }
 fn fl_aimed() -> i64 {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell(); let mut runs: i64 = NONE;
@@ -13929,7 +13930,7 @@ const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;
 global fi_jp: i64 = 0;
 fn fi_leap() {
     if (fi_ps == FP_DOWN) { if (fi_pt_n > 0) { fi_pt_t[0] = FI_POT_MAX; } return; }
-    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP;
+    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP; fi_by = 1;
 }
 fn fi_leap_tick() {
     if (fi_jp <= 0) { return; }
@@ -14599,6 +14600,17 @@ fn ll_edge_target() -> i64 {
     return (is_water(a) || below == B_AIR || is_water(below)) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;
 }
 
+fn ll_water_ahead() -> bool {
+    if (g_ground == 0 || g_pitch16 > 6000) { return false; }
+    let x: i64 = g_px >> 8; let y: i64 = (g_py + 32) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
+    for (let mut d: i64 = 1; d <= 2; d += 1) {
+        let ax: i64 = x + sdx(q) * d; let az: i64 = z + sdz(q) * d;
+        if (vox_get(ax, y, az) != B_AIR) { return false; }
+        for (let mut k: i64 = 1; k < 6; k += 1) { let v: i64 = vox_get(ax, y - k, az); if (is_water(v)) { return true; } if (v != B_AIR) { break; } }
+    }
+    return false;
+}
+
 fn ll_gap_target(x: i64, y: i64, z: i64) -> i64 {
     let i: i64 = fi_ti(0, 0);
     if (i < 0 || fi_gl == 0 || x != ft_x[i] - 1 || (z != ft_z[i] && z != ft_z[i] + 1)) { return NONE; }
@@ -14625,7 +14637,13 @@ fn ll_ghost(x: i64, y: i64, z: i64) {
     let x0: i64 = x * 256 + 12; let z0: i64 = z * 256 + 12; let x1: i64 = x0 + 232; let z1: i64 = z0 + 232; let t: i64 = y * 256 + 256;
     ll_side(x0, z0, x1, z0, t); ll_side(x1, z0, x1, z1, t); ll_side(x1, z1, x0, z1, t); ll_side(x0, z1, x0, z0, t);
 }
+fn ll_bowl_ghost() {
+    let i: i64 = fi_gt;
+    if (i < 0 || ft_b[i] != 0 || fi_d2(i) > 9 || g_py >> 8 < ft_y[i] - 2 || !(fi_ps == FP_HAND || inv_count(B_STONE) > 0) || vox_get(ft_x[i], ft_y[i], ft_z[i]) != 0) { return; }
+    fi_cam(); ll_ghost(ft_x[i], ft_y[i] - 1, ft_z[i]);
+}
 fn ll_ghosts_draw() {
+    ll_bowl_ghost();
     if (fi_n == 0 && fi_gl > 0 && (fi_cs == FC_GAP || fi_cs == FC_SET || fi_cs == FC_DIG)) {
         let i: i64 = fi_ti(0, 0);
         if (i < 0 || fi_d2(i) > 9) { return; }
@@ -14682,7 +14700,7 @@ fn ll_prompt() -> bool {
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_DIM, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
+    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }
         let t: i64 = place_target();
@@ -14692,8 +14710,10 @@ fn ll_prompt() -> bool {
         return g_mine_acts < 3 && hardness(aimed_id()) == 0 && g_place_acts >= 3;
     }
     if (usable(aimed_id())) { return false; }
+    let wet: bool = g_ll_full <= 0 && fi_n > 0 && ll_water_ahead();
     if (g_ll_full > 0) { ctext(72 - 16, C_TEXT, "BOTH HANDS HOLD THE POT"); }
-    if (g_ll_full > 0 || fi_cs == FC_GAP) { ll_key2("SET THE POT DOWN"); }
+    else if (wet) { ctext(72 - 16, C_TEXT, "WATER PUTS THE FLAME OUT"); }
+    if (g_ll_full > 0 || wet || fi_cs == FC_GAP) { ll_key2("SET THE POT DOWN"); }
     return true;
 }
 fn ll_full_tick() {

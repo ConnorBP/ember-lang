@@ -27,5 +27,5 @@ fn item_source(id: i64) -> i64 {
 fn tool_wanted(id: i64) -> bool { let k: i64 = tool_for(id); return k < 4 && g_tool[k] == 0 && hardness(id) >= 80; }
 fn draw_tool_wanted(id: i64) {
     let k: i64 = tool_for(id);
-    ctext(80, C_TEXT, k == 0 ? "SLOW BY HAND: MAKE A PICK" : (k == 1 ? "SLOW BY HAND: MAKE A SPADE" : (id == B_WOOD ? "A HATCHET: QUICK, AND RESIN" : "SLOW BY HAND: MAKE A HATCHET")));
+    ctext(80, C_TEXT, k == 0 ? "SLOW BY HAND: MAKE A PICK" : (k == 1 ? "SLOW BY HAND: MAKE A SPADE" : (id == B_WOOD ? "A HATCHET IS QUICK, AND GIVES RESIN" : "SLOW BY HAND: MAKE A HATCHET")));
 }

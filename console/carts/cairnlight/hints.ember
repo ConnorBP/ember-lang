@@ -49,6 +49,7 @@ const HINT_TICKS: i64 = 400;
 // what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
+    if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
     if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }

@@ -133,9 +133,9 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 
 | Time | What happens | What the player learns or decides |
 |---|---|---|
-| 0:00 | You wake at the foot of a cold tower, a pot with a last ember in your hands; a ring round its picture runs down. `CARRY THE EMBER UP` | walk, look. Urgent, not dangerous: before the first fire burns the ring stops at its last tenth |
+| 0:00 | You wake at the foot of a cold tower, a pot with a last flame in your hands; a ring round its picture runs down. `CARRY THE FLAME UP` | walk, look. Urgent, not dangerous: before the first fire burns the ring stops at its last tenth |
 | 0:20 | The stair inside is broken: two steps are missing. Set the pot down, dig loam, place it | dig, place, set down, take up |
-| 1:20 | The bowl catches: the sound, the light, white smoke | |
+| 1:20 | The bowl catches: the sound, the light, white smoke. Two seconds later **a flame leaps from it back into the pot**: `A FLAME LEAPS BACK INTO YOUR POT / ANY FIRE THAT BURNS FILLS IT AGAIN` | where flames come from; the first walk begins with one in the hands |
 | 1:30 | **The fires answer.** One after the other four grey smokes rise, each with a note. The one in the east is double: a Great Cairn, it wants four fires round it. `THREE FIRES ANSWER. CHOOSE ONE` | **the hook of the game, before minute two** |
 | 1:50 | Look at a smoke: its land's name, its distance | the first real choice. West: the Emberwood, a dry road. North: the Rime, over a river, cold. South: the Fens, over a river, wet |
 | 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick, **and one emberstone** (set by hand in the first hut of each of the three ways) |
@@ -147,9 +147,17 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 **The pot or the stone.** A flame comes from any burning fire: in the pot it lives 9,000 ticks (150 seconds), dies in water that reaches the chest (wading one block deep keeps it where dry ground is within two blocks: a puddle, a pool's rim, a brook up to four wide; out in a river the spray takes it) and takes both hands (no digging, no placing, no blows; it can be set down and burns on).
 Or an emberstone: five minutes of cave and danger, no limit. A straight way between neighbours takes 49 to 106 seconds. So the pot is best where the way is ready, the stone where it is not, and there is a reason to mend a bridge *before* one needs it.
 
-**The table above is a first player's pace, and the pot does not last it:** filled at 1:20 it is out at 3:50, long before the second tower. That must never be a dead end. When a pot goes out the goal line says at once where flame is (`THE EMBER IS OUT. YOUR FIRE HAS MORE`, with the strip's mark for home), and on the first trip the hut's emberstone is the flame for the second fire. A player who goes straight (60 to 86 seconds) makes it with the pot. Whether the first trip should be won by the stone or by a second run with the pot is the owner's to say (section 9).
+**Where the next flame is (since 2026-12-28).** The first person who played asked, in his first ten minutes: "where do I find my second flame?" The pot was empty after the first bowl, the line named the next tower, and nothing said a word about flames until he stood at a cold bowl without one. Since then (`long_flame.ember`):
 
-**The goal line is never empty.** Its sources, in this order: the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
+- The first bowl that catches gives a flame back. Beside a burning fire (12 blocks) a pot does not burn down, in the hands or set down: it could be filled there at any moment, so looking at the smokes costs nothing, and its 150 seconds are for the way. Who goes straight (60 to 86 seconds, up to 106) makes it with that flame.
+- Whoever has no flame (the pot empty, no emberstone in the satchel) reads that before anything else, anywhere, by day and by night: `YOUR POT IS EMPTY. FETCH A FLAME / A FIRE BURNS 132 BLOCKS NORTH`, or `IN A HUT, 40 BLOCKS EAST` when a hut's crate is nearer and still full (at night only at half the way: a fire is warmth, too). A mark in the colour of flames stands over the place, a small flame on the strip, an empty pot in the corner. Near a fire: `A FIRE IS ABOVE / UP THE STAIR`, on top `FILL YOUR POT AT THE FIRE: L2`. A pot one left standing is named the same way. Huts that were emptied are remembered in the save.
+- With an emberstone the goal is `SET THE EMBERSTONE IN THE NEXT BOWL`; its first find says what it is for; USE on a cold bowl sets it, whatever the hand holds.
+- The next tower the line names is the one a player walks toward, not the nearest.
+- **One word for one thing:** a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from a player is WARMTH (it was called embers, too).
+
+`cairnlight_flame_test` plays the newcomers, reads the screen every second and asks for a true way to a flame; then its bot does what the screen says and nothing else.
+
+**The goal line is never empty.** Its sources, in this order: the next flame, for whoever has none; the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.
 
 **The four ways from home**, as the file's rule makes them [PC]. All four towers can be seen from the bowl of home's own, so the promise of 1:30 holds:
@@ -269,7 +277,7 @@ A number that is once in a region file never changes its meaning. So **all are g
 | 104, 105 | SHINGLES, THATCH | 40, 12 | hatchet, hands | itself | 1 |
 | 106 | PLASTER | 50 | pick | PLASTER | 1 |
 | 107, 108 | WINDOW, dark and lit (light 9) | 20 | hands | WINDOW | 1, 2 |
-| 109 | EMBER POT, set down (light 10) | taken with USE | | | 1 |
+| 109 | POT, set down (light 10) | taken with USE | | | 1 |
 | 110, 111 | KEG; a burning leaf or reed (light 11) | 30 | hands | KEG; nothing | 2 |
 | 112, 113 | ORDER BOARD, BELL | 40, 60 | hatchet, pick | itself | 3, 2 |
 | 114, 115 | SHINE MOSS (light 4), LIGHT DOOR | 8, cannot | hands | itself | 4 |
@@ -346,7 +354,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 The owner: "queue up water physics ... so that it can spread around both the water and the lava dynamically." An earlier version of this plan had left it out. One mechanism in the console for every liquid, used by water and by slag (5.2 is built on it):
 
 - **What one sees.** Dig a bank, and the river runs into the hole, down the slope, over the edge as a fall, and round what one builds. It spreads up to seven blocks from where it comes on flat ground (slag three, and four times as slowly), thinner with every block; down it always goes first. Take the source away, and it runs dry again. Two sources beside each other make a third (so a well of 2 x 2 never ends); the rivers and lakes of the land are sources.
-- **What one can do with it.** Channels, moats, wells, mills later (wave 5); flood a cave, drain a pool by a hole at its foot; blow the bank with a keg; lead slag to a village's forge; water on slag gives clinker, slag into water steams and sets. A bucket carries one source. Running water pushes players, creatures, dropped things and the boat, puts out the pot, blazes and small fires, and washes away reeds, crops and torches. Boards and stone hold it.
+- **What one can do with it.** Channels, moats, wells, mills later (wave 5); flood a cave, drain a pool by a hole at its foot; blow the bank with a keg; lead slag to a village's forge; water on slag gives clinker, slag into water steams and sets. A bucket carries one source, of water or of slag; it is a wooden pail (4 BOARDS and 1 RESIN at the workstone, as early as the boat). Running water pushes players, creatures, dropped things and the boat, puts out the pot, blazes and small fires, and washes away reeds, crops and torches. Boards and stone hold it.
 - **Rules it must keep.** The land's own water (rule 1) is not touched and not stored: only what flowed because of a player is a change, and what ran dry again leaves none. Nothing floods the world: the work a tick has a limit, a front rests at the edge of the made land and goes on when it is there again, a sleeping piece stands still, and a flood ends because of the seven blocks. A dug hole in the sea floor or a keg at a lake must not cost a picture.
 - **To be decided by its design, with trials:** where the level of a cell lies (free block numbers are few; a side plane, or levels as shapes of one liquid), how a sloping surface is drawn (the walk's first program must not grow: water already has its own; levels as low boxes in the second pass, or by the height in the water's colours), how light passes, how it is stored in the regions, and what the old islands do (their water stays as it is until this is proven, then flows too).
 - **Proof:** a plain model of the same rules in the test, equal after thousands of random digs, dams and buckets, in both kinds of world and over the borders of pieces and regions, after a restart too; no loss and no doubling of sources; a keg at a river bank at 60 pictures a second on the handheld with sound.
@@ -514,7 +522,7 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 | What | Where one meets it | The line |
 |---|---|---|
 | the village | after a fire caught: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
-| the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. THE EMBER STAYS DRY IN IT.` |
+| the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. A FLAME STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
 | the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |

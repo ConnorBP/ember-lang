@@ -31,7 +31,7 @@ function readable(src, every) {
   return out.replace(HEAD, HOOK.split('ZR_EVERY').join(String(every)) + HEAD + '\n    zr_begin();');
 }
 const FACTS = ['t', 'mode', 'x', 'y', 'z', 'n', 'ps', 'pot', 'stones', 'g', 'night', 'ban', 'warm', 'rv', 'yaw'];
-// lines of the log -> readings: { t, ..., fires: [{x, y, z}], huts, marks: [{x, z, row, c}], lines: [{y, s, e}] (one a row, left to right; e: where it ends), goal: [first line, second line], all: every word on the screen }
+// lines of the log -> readings: { t, ..., fires: [{x, y, z}], huts, marks: [{x, z, row, c}], lines: [{y, s, e}] (one a row, left to right; e: where it ends), goal: [first line, second line] (the Long Land's stand under its strip), all: every word on the screen }
 function parse(log) {
   const out = []; let r = null;
   for (const l of log) {
@@ -46,7 +46,7 @@ function parse(log) {
   for (const q of out) {
     const rows = new Map(); for (const i of q.items) { const e = rows.get(i.y) || []; if (!e.some((p) => p.x === i.x && p.s === i.s)) e.push(i); rows.set(i.y, e); }
     q.lines = [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([y, e]) => ({ y, s: e.sort((a, b) => a.x - b.x).map((i, k) => (k && i.x > e[k - 1].e + 2 ? '  ' : '') + i.s).join(''), e: Math.max(...e.map((i) => i.e)) }));
-    q.goal = [7, 16].map((y) => (q.lines.find((l) => l.y === y) || { s: '' }).s); q.all = q.lines.map((l) => l.s).join(' / ');
+    q.goal = (rows.has(7) ? [7, 16] : [2, 11]).map((y) => (q.lines.find((l) => l.y === y) || { s: '' }).s); q.all = q.lines.map((l) => l.s).join(' / ');
   }
   return out;
 }
