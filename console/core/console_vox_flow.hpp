@@ -17,6 +17,7 @@ constexpr int kFlowKinds = 2;
 constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map of heights that say how high running liquid stands (row 320 + x, texel z: two surfaces of 16 bits)
 constexpr int kFlowBasinMost = 1024;    // `fill` at most
 constexpr int kFlowTickLooks = 256;     // cells one tick looks at
+constexpr int kFlowTickLamps = 3;       // cells a liquid that gives light comes to or leaves in one tick
 constexpr int kFlowTickBasin = 4096;    // cells one tick visits to measure basins
 
 bool flow_on();                         // some liquid runs in this cart

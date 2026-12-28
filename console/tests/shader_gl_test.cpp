@@ -370,7 +370,7 @@ bool copy_equals_world(ShaderGl& sg, int copy) {
   // a copy is ready only when its map of heights (u_vh) is the core's too
   std::vector<uint8_t> map;
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
-  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+  return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
 }
 
 void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
@@ -1649,7 +1649,7 @@ bool endless_copy_equals(ShaderGl& sg, int copy) {
         if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
     }
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
-  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+  return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
 }
 struct EPic { std::vector<uint8_t> idx, lvl; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
 // the cart loaded and ticked until the land round the eye is all made (and, on the chip, all up and the plan empty), then drawn: how 0 the processor, 1 the chip

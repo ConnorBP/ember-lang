@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -28,7 +29,7 @@ constexpr size_t kListMost = 8192, kJobsMost = 24;
 constexpr uint8_t kNoRun[4] = {0, 0, 255, 0};   // a texel that says nothing: what a map is made with
 constexpr int kDX[6] = {1, -1, 0, 0, 0, 0}, kDZ[6] = {0, 0, 1, -1, 0, 0}, kDY[6] = {0, 0, 0, 0, -1, 1};
 
-struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells; uint32_t asker = 0; };
+struct Job { bool down = false; int h = 0; int64_t acc = 0; std::vector<uint32_t> cells; uint32_t asker = 0; int64_t wave = 0; };   // wave: the last one in which something asked for it
 struct Kind {
     bool on = false;
     int src = 0, run = 0, cost = 8, chan = 1, period = 12, fill = 512, meets = 0, makes = 0, pond = 0;
@@ -36,6 +37,7 @@ struct Kind {
     std::vector<uint32_t> next, cur, wetlist;   // wetlist: the cells of this wave whose hollows are to be measured
     size_t at = 0, wat = 0;
     int stage = 0;
+    int64_t wave = 0;
     std::unordered_map<uint32_t, Job> jobs;
     std::vector<uint32_t> leaks;   // the land's own sources that something runs away from
     size_t lat = 0;
@@ -404,12 +406,14 @@ void looks(int k, size_t n) {
     static std::vector<N> nv;
     nv.clear();
     const size_t end = std::min(L.cur.size(), L.at + n);
-    for (; L.at < end; ++L.at) {
+    int lamps = emit_of(L.run) ? kFlowTickLamps : 1 << 30;   // a liquid that gives light repairs light at every cell it comes to or leaves (about 0.6 ms on the handheld): a few a tick
+    for (; L.at < end && lamps > 0; ++L.at) {
         const uint32_t p = L.cur[L.at];
         if (!isfree(role(k, p))) continue;
         bool unk;
         const int v = flow_value(k, p, &unk);
         nv.push_back(N{p, v, unk});
+        if ((v > 0) != (role(k, p) == kRun)) --lamps;
         ++g_st.looks;
     }
     const State& S = mut();
@@ -464,7 +468,7 @@ bool hollows(int k) {
     fresh_ground();
     g_done.clear(); g_held.clear();
     std::vector<std::vector<uint32_t>> dry;
-    std::unordered_map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>> up;
+    std::map<uint32_t, std::pair<std::vector<uint32_t>, uint32_t>> up;   // (in order: what is written, and told, is the same on every machine)
     const int64_t b0 = g_st.basin;
     bool all = true;
     for (; L.wat < L.wetlist.size(); ++L.wat) {
@@ -496,14 +500,14 @@ bool hollows(int k) {
             if (!up.count(key)) up[key] = {R, p};
         }
     }
-    for (const auto& r : dry) if (!g_held.has(r[0])) sink(k, r);
+    for (const auto& r : dry) if (!g_held.has(r[0])) sink(k, r); else look(k, r[0]);   // (a deep part of a hollow that is filling, no water runs over it yet: held, and asked again until what lies over it is full)
     for (auto& e : up) {
         const std::vector<uint32_t>& C = e.second.first;
         const auto f = L.jobs.find(e.first);
-        if (f != L.jobs.end() && !f->second.down) { f->second.asker = e.second.second; continue; }
+        if (f != L.jobs.end() && !f->second.down) { f->second.asker = e.second.second; f->second.wave = L.wave; continue; }
         if (f != L.jobs.end()) { for (const uint32_t c : f->second.cells) g_h.erase(c); L.jobs.erase(f); }
         Job J;
-        J.cells = C; J.asker = e.second.second; J.h = 8;
+        J.cells = C; J.asker = e.second.second; J.wave = L.wave; J.h = 8;
         for (const uint32_t c : C) J.h = std::min(J.h, role(k, c) == kRun ? amount_of(c) : 0);
         if (L.jobs.size() >= kJobsMost) J.h = 8;
         for (const uint32_t c : C) if (role(k, c) != kRun) { if (role(k, c) == kWash) event(c, mut().cells[at(c)]); g_wr.push_back(Wr{c, uint8_t(L.run)}); }
@@ -524,6 +528,7 @@ void run_jobs(int k) {
         Job& J = L.jobs[key];
         const int64_t n = int64_t(J.cells.size());
         const int h0 = J.h;
+        if (!J.down && J.wave != L.wave) J.down = true;   // nothing feeds it any more: it sinks from where it is
         if (J.down) --J.h; else { J.acc += 32; if (J.acc >= n) { J.h = std::min<int64_t>(8, J.h + std::max<int64_t>(1, J.acc / n)); J.acc %= n; } }
         if (J.h != h0) for (const uint32_t c : J.cells) col_dirty(c);
         if (!J.down && J.h < 8) { for (const uint32_t c : J.cells) g_h[c] = uint8_t(std::max(1, J.h)); look(k, J.asker); continue; }
@@ -785,7 +790,9 @@ void look_notes() {
             if (step(p, 5, &u)) ground.push_back(u);
             for (int d = 0; d < 6; ++d) if (step(p, d, &u) && isfree(role(k, u))) { if (d < 4) ground.push_back(u); if (d != 4) seeds.push_back(u); }
         }
-        if (!running_near(X(n[0]), Z(n[0])) && !running_near(X(n.back()), Z(n.back()))) continue;
+        bool wet = false;
+        for (const uint32_t p : n) wet = wet || running_near(X(p), Z(p));
+        if (!wet) continue;
         ring(k, ground, kLook + 1);
         hollows_near(k, seeds);
     }
@@ -837,6 +844,11 @@ void flow_piece_in(int slot) {
             const int x = d == 0 ? x0 + 15 : d == 1 ? x0 : x0 + i, z = d == 2 ? z0 + 15 : d == 3 ? z0 : z0 + i;
             uint32_t q;
             if (!step(pk(x, 0, z), d, &q)) { if (q == 1) break; continue; }
+            if (g_has[slot16(X(q), Z(q))]) for (int t = 1; t <= kLook; ++t) {   // what runs within reach of the border may see a way down now that was not there
+                const int tx = (X(q) + (d == 0 ? t : d == 1 ? -t : 0)) & 255, tz = (Z(q) + (d == 2 ? t : d == 3 ? -t : 0)) & 255;
+                const uint8_t* c = S.cells + (int64_t(tx) * S.sz + tz) * S.sy;
+                for (int y = 0; y < S.sy; ++y) if (!(c[y] & 0x80) && flow_run_id(c[y])) for (int k = 0; k < kFlowKinds; ++k) if (K[k].on && g_role[k][c[y]] == kRun) around(k, pk(tx, y, tz));
+            }
             for (int y = 0; y < S.sy; ++y) {
                 const uint32_t a = pk(x, y, z), b = pk(X(q), y, Z(q));
                 const int ia = S.cells[at(a)], ib = S.cells[at(b)];
@@ -884,6 +896,7 @@ int64_t flow_tick() {
                 std::sort(L.cur.begin(), L.cur.end());
                 L.cur.erase(std::unique(L.cur.begin(), L.cur.end()), L.cur.end());
                 L.at = 0; L.wat = 0; L.stage = 1;
+                ++L.wave;
                 g_st.list = std::max<int64_t>(g_st.list, int64_t(L.cur.size()));
                 ++g_st.waves;
                 make_roles();
