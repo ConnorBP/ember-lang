@@ -135,10 +135,11 @@ fn bg_run(ctx: i64, frames: i64, wide: i64) -> void {
     }
 
     // Event-based KickTrig counter check (works with zero audio sidechain bus)
+    // (a counter that goes back to 0, its rest value, is learned but is no hit: a tune that stops or starts sets it to 0, no kick sounds)
     let trig_now: f64 = bg_tgt[9];
     if (trig_now != bg_st[4]) {
         bg_st[4] = trig_now;
-        if (bg_tgt[6] > 0.001) {
+        if (trig_now > 0.5 && bg_tgt[6] > 0.001) {
             bg_st[3] = 1.0;
         }
     }
@@ -169,7 +170,7 @@ fn bg_run(ctx: i64, frames: i64, wide: i64) -> void {
                 bg_tgt[pid] = bg_finite(audio_get_param_change_value(ctx, ci) as f64);
                 if (pid == 9 && bg_tgt[9] != bg_st[4]) {
                     bg_st[4] = bg_tgt[9];
-                    if (bg_tgt[6] > 0.001) { bg_st[3] = 1.0; }
+                    if (bg_tgt[9] > 0.5 && bg_tgt[6] > 0.001) { bg_st[3] = 1.0; }
                 }
                 need_ctrl = 1;
             }

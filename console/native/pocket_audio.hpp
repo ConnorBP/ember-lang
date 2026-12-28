@@ -73,6 +73,9 @@ struct LaneHook {
     // A new game (clear_voices) or a lifted safety cut: forget every filter state, the reverb tail and the glue's envelopes, as a
     // fresh instance would have them. Called with the scheduler's lock held, never concurrently with process(). Optional.
     virtual void reset() {}
+    // The glue alone back to a fresh instance (its envelopes and the kick counter it has seen): the tune's glue and ducking went off, so
+    // the script no longer runs and what it holds would be frozen in the middle of a release. Same rules as reset(). Optional.
+    virtual void glue_reset() {}
     virtual bool reverb_available() const { return false; }
     virtual bool glue_available() const { return false; }
     virtual bool pad_detune() const { return false; }
@@ -229,6 +232,7 @@ public:
         rev_ringing_ = false; rev_idle_ = 0;
         glue_ringing_ = false; glue_idle_ = 0;
         last_kick_trig_ = 0;
+        glue_learn_ = false;
         if (hook_) hook_->reset();      // the reverb tail, the lane filters and the glue's envelopes of the last game
         comp_.init(float(sr_));         // the master compressor's pre-delay and gain memory
         load_ewma_ = 0.0;
@@ -383,7 +387,12 @@ public:
             pos_ += nsamples;
             return;
         }
-        mute_dropped_ = false;
+        if (mute_dropped_) {
+            // the unmute: the glue was reset by the mute, and the counter went on with the tune meanwhile; the glue learns it without a duck
+            mute_dropped_ = false;
+            glue_ringing_ = false; glue_idle_ = 0;
+            glue_learn_ = true; glue_learn_trig_ = last_kick_trig_;
+        }
         call_ns_ = 0;
         const int64_t r0 = hook_ ? now_ns() : 0;
         int i = 0;
@@ -430,7 +439,7 @@ public:
                     for (int v = 0; v < kMaxVoices && !lane_voice; ++v) if (voices_[v].active && voices_[v].is_music) lane_voice = true;
                     for (int v = 0; v < kMaxPadVoices && !lane_voice; ++v) if (pad_voices_[v].active) lane_voice = true;
                 }
-                if (!lane_voice) { if (hook_) hook_->reset(); glue_prime_ = hook_ != nullptr; cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0; }
+                if (!lane_voice) { if (hook_) hook_->reset(); glue_learn_ = true; glue_learn_trig_ = last_kick_trig_; cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0; }
             }
         }
     }
@@ -468,18 +477,28 @@ private:
         std::memcpy(mix_, mix, sizeof mix_);
         const int any_send = (mix_[3] | mix_[4] | mix_[5] | mix_[6] | mix_[7]);
         rev_on_ = (mix_[0] >= 0 && mix_[2] > 0 && any_send > 0);
+        const bool was_on = glue_on_ || duck_on_;
         glue_on_ = (mix_[8] > 0 && mix_[9] > 0);
         duck_on_ = (mix_[11] > 0);
-        if (!glue_on_ && !duck_on_) { glue_ringing_ = false; glue_idle_ = 0; }
+        bool learn = false;
+        if (!glue_on_ && !duck_on_) {
+            // the glue and the ducking went off: the script stops here, in the middle of whatever release it was in. It starts fresh the
+            // next time (the sound has no glue in between, so nothing jumps), not with a duck or a gain reduction frozen from this moment.
+            if (was_on && hook_) { hook_->glue_reset(); learn = true; }
+            glue_ringing_ = false; glue_idle_ = 0;
+        }
         // The kick counter follows the console's, 0 included (a new tune starts it at 0 again), whether ducking is on or not: the glue
         // script compares it with the one it saw last, so a counter that stayed at the old tune's last value would swallow the new tune's
-        // kick that reaches it, and one that advanced while ducking was off would be a phantom hit when ducking comes on. Only a hit
-        // while ducking is on wakes the glue.
+        // kick that reaches it. A change that is a kick (a counter above 0 while ducking is on) wakes the glue and reaches the script with
+        // its next block. Any other change (the 0 of a tune that stopped or started, a counter that moved while ducking was off) is not a
+        // kick: the script is taught it without a duck before its next block (glue_learn_), also when it is not running now.
         const uint32_t kt = uint32_t(mix_[13]);
         if (kt != last_kick_trig_) {
             last_kick_trig_ = kt;
             if (duck_on_ && kt > 0) { glue_ringing_ = true; glue_idle_ = 0; }
+            else learn = true;
         }
+        if (learn) { glue_learn_ = true; glue_learn_trig_ = last_kick_trig_; }
     }
 
     // A filtered note starts: the lane is taken unless the safety cut is on, the filter is not available, or the
@@ -892,9 +911,14 @@ private:
         if (want_glue && glue_ringing_) {
             if (cut_) std::memcpy(glue_dry_, music_bus_, size_t(n) * sizeof(float));
             const int64_t t0 = now_ns();
-            // the first block after a reset in the middle of a tune only learns the kick counter (no duck depth), so the reset is not a phantom kick
-            hook_->glue_process(music_bus_, n, mix_[8], mix_[9], glue_prime_ ? 0 : mix_[11], mix_[12], last_kick_trig_);
-            glue_prime_ = false;
+            if (glue_learn_) {
+                // a counter that is no kick (see apply_mix_locked; also the one a reset in the middle of a tune left behind): one silent
+                // frame with no duck depth teaches it to the script, so the block that follows ducks only for a kick of its own
+                float z = 0.0f;
+                hook_->glue_process(&z, 1, mix_[8], mix_[9], glue_learn_trig_ == 0 ? mix_[11] : 0, mix_[12], glue_learn_trig_);
+                glue_learn_ = false;
+            }
+            hook_->glue_process(music_bus_, n, mix_[8], mix_[9], mix_[11], mix_[12], last_kick_trig_);
             const int64_t dt = now_ns() - t0;
             call_ns_ += dt;
             filter_ns_ += dt;
@@ -984,7 +1008,9 @@ private:
         return int(int64_t(sr_) * rel_ms * 5 / 1000);
     }
     uint32_t last_kick_trig_ = 0;
-    bool mute_dropped_ = false, glue_prime_ = false;
+    bool mute_dropped_ = false;
+    bool glue_learn_ = false;          // the glue script must be told glue_learn_trig_ (a counter that is no kick) before its next block
+    uint32_t glue_learn_trig_ = 0;
     float dry_[kChunk], bus_[3][kChunk], wet_[3][kChunk];
     float glue_dry_[kChunk], music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk], vx_[kChunk], sum_[kChunk];
     bool block_voices_ = true;   // false: every voice frame by frame (the old way; the test compares the two)

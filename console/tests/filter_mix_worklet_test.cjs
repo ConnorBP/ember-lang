@@ -73,6 +73,12 @@ const level = (proc, params, blocks) => { let last; for (let q = 0; q < blocks; 
   const open = mkGlue(); const a = level(open, gp({ kickTrig: 0 }), 12);
   const first = mkGlue(); const b = level(first, gp({ kickTrig: 1 }), 12);
   check('H5 the first kick of a new glue ducks', b < a * 0.7, 'open ' + a.toFixed(4) + ' first ' + b.toFixed(4));
+  // the next tune in the same game, ducking on all the time: the counter goes from 5 back to 0 and the first note is no kick
+  const next = mkGlue(); level(next, gp({ kickTrig: 5 }), 400);   // the fifth kick, long over (400 quanta, about 1 s)
+  const c = level(next, gp({ kickTrig: 0 }), 12);
+  check('a kick counter that goes back to 0 does not duck', c > a * 0.95, 'open ' + a.toFixed(4) + ' after 5 -> 0 ' + c.toFixed(4));
+  const d = level(next, gp({ kickTrig: 1 }), 12);
+  check('the first kick after the counter went back to 0 ducks', d < a * 0.7, 'open ' + a.toFixed(4) + ' kick ' + d.toFixed(4));
 }
 {
   const g = mkGlue();

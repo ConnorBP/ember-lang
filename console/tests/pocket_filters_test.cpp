@@ -351,6 +351,23 @@ int main() {
             hf.glue_process(s_again.data(), 2048, 0, 15, 14, 140, 1);
             const double again_r = rms(s_again, 512, 1536);
             CHECK(again_r < pre_r * 0.65, "after a reset the first kick of the next game ducks (pre=%g again=%g)", pre_r, again_r);
+            // a counter that goes back to 0 (a tune stopped, or the next one started) is no kick: nothing ducks; the 1 after it does
+            auto s_zero = sine;
+            hf.glue_process(s_quiet.data(), 4096, 0, 15, 14, 140, 5);
+                        for (int k = 0; k < 6; ++k) hf.glue_process(s_quiet.data(), 4096, 0, 15, 14, 140, 5);   // the fifth kick's duck has gone
+            hf.glue_process(s_zero.data(), 2048, 0, 15, 14, 140, 0);
+            const double zero_r = rms(s_zero, 512, 1536);
+            CHECK(zero_r > pre_r * 0.95, "a kick counter that goes back to 0 does not duck (pre=%g zero=%g)", pre_r, zero_r);
+            auto s_one = sine;
+            hf.glue_process(s_one.data(), 2048, 0, 15, 14, 140, 1);
+            const double one_r = rms(s_one, 512, 1536);
+            CHECK(one_r < pre_r * 0.65, "the first kick after the counter went back to 0 ducks (pre=%g one=%g)", pre_r, one_r);
+            // the glue alone can be reset (the tune's glue and ducking went off in the middle of a duck)
+            hf.glue_reset();
+            auto s_gr = sine;
+            hf.glue_process(s_gr.data(), 2048, 0, 15, 14, 140, 0);
+            const double gr_r = rms(s_gr, 512, 1536);
+            CHECK(gr_r > pre_r * 0.95, "a glue reset in the middle of a duck leaves no duck (pre=%g after=%g)", pre_r, gr_r);
             EmberLaneFilters hr; hr.init(kRate, 0, err);
             std::vector<float> imp(4096, 0.0f), o1(4096, 0.0f), o2(4096, 0.0f);
             for (int i = 0; i < 400; ++i) imp[i] = 0.5f * std::sin(0.3f * float(i));

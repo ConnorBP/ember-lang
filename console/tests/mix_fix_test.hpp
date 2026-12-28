@@ -29,7 +29,7 @@ struct Hook : ember::pocket::LaneHook {
     float rev_const = 0.0f;
     double env = 0.0, decay = 0.9996;
     uint32_t seen_trig = 0;
-    int resets = 0, lane_calls = 0, rev_calls = 0, glue_calls = 0, starts = 0;
+    int resets = 0, glue_resets = 0, lane_calls = 0, rev_calls = 0, glue_calls = 0, starts = 0;
     bool available(int, int) const override { return lanes_ok; }
     void start(int, const int32_t*, double, bool) override { ++starts; }
     void process(int, float* b, int n) override { ++lane_calls; for (int i = 0; i < n; ++i) b[i] *= 0.5f; }
@@ -38,10 +38,11 @@ struct Hook : ember::pocket::LaneHook {
     void reverb_process(const float*, float* out, int n, int, int) override { ++rev_calls; for (int i = 0; i < n; ++i) out[i] = rev_const; }
     void glue_process(float* b, int n, int, int, int duck, int, uint32_t trig) override {
         ++glue_calls;
-        if (trig != seen_trig) { seen_trig = trig; if (duck > 0) env = 1.0; }
+        if (trig != seen_trig) { seen_trig = trig; if (trig > 0 && duck > 0) env = 1.0; }   // as bus_glue.ember: a change to 0 is learned, it is no hit
         for (int i = 0; i < n; ++i) { b[i] *= float(1.0 - 0.5 * env); env *= decay; }
     }
     void reset() override { ++resets; env = 0.0; seen_trig = 0; }
+    void glue_reset() override { ++glue_resets; env = 0.0; seen_trig = 0; }
 };
 
 constexpr int kLaneBit = 1 << 22;
@@ -190,6 +191,56 @@ inline int run_mix_fix_tests(int sr) {
         mixrow(0, 1, 0, 3, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);    // the counter advances, no ducking
         mixrow(0, 1, 15, 3, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);   // ducking comes on, same counter
         check(h.env == 0.0, "H9: a counter that advanced while ducking was off ducks when it comes on", h.env);
+    }
+    // The next tune in the same game: its counter starts at 0 again and its first note is no kick. Nothing ducks (the 0 is no hit).
+    {
+        Hook h; h.decay = 0.999;
+        AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
+        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
+        int32_t m[16]; mixrow(0, 0, 15, 5, m);
+        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        std::vector<float> a;
+        for (int b = 0; b < int(1.0 * sr / 512); ++b) render(s, 512, a);                       // the first tune, its fifth kick long over
+        mixrow(0, 0, 15, 0, m); s.queue(n.data(), 1, 0, 2, 0, nullptr, m); render(s, 512, a);   // the next tune's first note, counter 0
+        check(h.env < 0.01, "tune change: the next tune's first note is ducked though no kick sounded", h.env);
+        mixrow(0, 0, 15, 1, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);
+        check(h.env > 0.5, "tune change: the next tune's first kick does not duck", h.env);
+    }
+    // A tune that ends at counter 1 with its mix going off (nothing runs the glue then), a pause, and a next tune whose first tick has
+    // a kick (counter 1 again): the kick ducks, and the duck the first tune was stopped in is not waiting for the second one.
+    {
+        Hook h; h.decay = 0.99999;
+        AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
+        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 100, 15);
+        int32_t m[16]; mixrow(0, 0, 15, 1, m);
+        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        std::vector<float> a; render(s, 512, a);
+        check(h.env > 0.5, "pause: the first tune's kick did not duck", h.env);
+        mixrow(0, 0, 0, 0, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m);                        // the tune stops: the mix goes off
+        for (int b = 0; b < int(1.0 * sr / 512); ++b) render(s, 512, a);
+        check(h.glue_resets == 1 && h.env == 0.0, "pause: the glue keeps the duck it was stopped in", h.env, h.glue_resets);
+        std::vector<int32_t> n2; rec(n2, 0, 2 << 5, 220, 2000, 15);
+        mixrow(0, 0, 15, 0, m); s.queue(n2.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);  // a note of the next tune, no kick yet
+        check(h.env == 0.0, "pause: the next tune's first note is ducked though no kick sounded", h.env);
+        h.env = 0.0;
+        mixrow(0, 0, 15, 1, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);    // its first kick: counter 1, as the old tune's last
+        check(h.env > 0.5, "pause: the next tune's first kick (counter 1 again) does not duck", h.env);
+    }
+    // The unmute in a running tune: the counter went on while muted, the glue was reset by the mute. No duck without a kick.
+    {
+        Hook h; h.decay = 0.9999;
+        AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
+        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 300, 15);
+        int32_t m[16]; mixrow(0, 0, 15, 7, m);
+        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        std::vector<float> a; render(s, 512, a);
+        s.muted.store(true); render(s, 512, a);
+        mixrow(0, 0, 15, 9, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);    // two kicks while muted
+        s.muted.store(false);
+        s.queue(n.data(), 1, 0, 3, 0, nullptr, m); render(s, 512, a);                            // the first note after the unmute, no kick
+        check(h.glue_calls > 0 && h.env == 0.0, "unmute: the first note is ducked though no kick sounded", h.env);
+        mixrow(0, 0, 15, 10, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);
+        check(h.env > 0.5, "unmute: the next kick does not duck", h.env);
     }
     // M6: a lead that cannot join its lane plays the tune's fallback sound (here a triangle, wave 2)
     {

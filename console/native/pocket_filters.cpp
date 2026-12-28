@@ -297,6 +297,11 @@ void EmberLaneFilters::reset() {
     if (I.glue.run) { I.glue.run->reset(); std::memcpy(I.glue_params, I.glue.defaults, sizeof I.glue_params); }
 }
 
+void EmberLaneFilters::glue_reset() {
+    Impl& I = *impl_;
+    if (I.glue.run) { I.glue.run->reset(); std::memcpy(I.glue_params, I.glue.defaults, sizeof I.glue_params); }
+}
+
 const float* EmberLaneFilters::params_for_test(int lane) const { return impl_->lane[lane].params; }
 
 }  // namespace ember::pocket
