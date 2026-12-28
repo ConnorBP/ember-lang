@@ -918,7 +918,7 @@ fn sfx_swing() {
     tone(700, 300, 70);
 }
 
-
+// @tune meadow begin  gen=1 mood=calm seed=11 rolls=0.0.0.0.0
 
 fn tune_meadow() {
     music(r"""tune meadow tps 11 key D mode minor_pentatonic lead triangle 5
@@ -929,9 +929,9 @@ drums  ................|......4.........|................|......4.....2...
 chords 0503
     """);
 }
+// @tune meadow end
 
-
-
+// @tune hollow begin  gen=1 mood=calm seed=12 rolls=0.0.0.0.0
 
 fn tune_hollow() {
     music(r"""tune hollow tps 14 key A mode dorian lead pulse 4
@@ -942,9 +942,9 @@ drums  ................|................|................|................
 chords 0402
     """);
 }
+// @tune hollow end
 
-
-
+// @tune dawn begin  gen=1 mood=bright seed=13 rolls=0.0.0.0.0
 
 fn tune_dawn() {
     music(r"""tune dawn tps 9 key G mode major lead triangle 7
@@ -955,9 +955,9 @@ drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
 chords 0354
     """);
 }
+// @tune dawn end
 
-
-
+// @tune night begin  gen=1 mood=tense seed=14 rolls=0.0.0.0.0
 
 fn tune_night() {
     music(r"""tune night tps 12 key E mode minor lead triangle 3
@@ -968,9 +968,9 @@ drums  ................|................|................|........1.......
 chords 0306
     """);
 }
+// @tune night end
 
-
-
+// @tune fen begin  gen=1 mood=calm seed=23 rolls=0.0.0.0.0
 
 fn tune_fen() {
     music(r"""tune fen tps 13 key A mode dorian lead triangle 5
@@ -981,9 +981,9 @@ drums  ................|................|................|......4.........
 chords 0503
     """);
 }
+// @tune fen end
 
-
-
+// @tune teeth begin  gen=1 mood=calm seed=25 rolls=0.0.0.0.0
 
 fn tune_teeth() {
     music(r"""tune teeth tps 8 key D mode lydian lead pulse 4
@@ -994,9 +994,9 @@ drums  1...4...1...4...|1...4...1...4...|1...4...1...4.2.|1.......4.......
 chords 0345
     """);
 }
+// @tune teeth end
 
-
-
+// @tune rime begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
 
 fn tune_rime() {
     music(r"""tune rime tps 14 key E mode pentatonic lead triangle 6
@@ -1007,9 +1007,9 @@ drums  ................|................|................|......4.........
 chords 0403
     """);
 }
+// @tune rime end
 
-
-
+// @tune peak begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
 
 fn tune_peak() {
     music(r"""tune peak tps 9 key C mode major lead saw 5
@@ -1020,9 +1020,9 @@ drums  1...4...5...4...|1...4...5...4...|1...4...5...4...|1...4.2.1...4.2.
 chords 0345
     """);
 }
+// @tune peak end
 
-
-
+// @tune last begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
 
 fn tune_last() {
     music(r"""tune last tps 6 key E mode phrygian lead square 6
@@ -1033,9 +1033,9 @@ drums  1.4.1.4.1.4.1.4.|1.4.1.4.1.4.1.4.|1.5.1.5.1.5.1.5.|1.4.2.4.1.2.2.2.
 chords 0136
     """);
 }
+// @tune last end
 
-
-
+// @tune sun begin  gen=1 mood=calm seed=23 rolls=0.0.0.0.0
 
 fn tune_sun() {
     music(r"""tune sun tps 10 key G mode pentatonic lead triangle 7
@@ -1046,7 +1046,7 @@ drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
 chords 0354
     """);
 }
-
+// @tune sun end
 
 
 fn music_want() -> i64 {
