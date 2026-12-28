@@ -645,102 +645,148 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
 struct Pane { unsigned word = 0; float f[3] = {0, 0, 0}, d[3] = {0, 0, 0}, T = 0; };   // what the last seek did to the ray: the pane (see WalkHit), where the ray ended and the way before that
 Pane g_pane;
 // the lines of a pane at every distance: the GLSL's e_pane_line, operation for operation (the one rule; see there)
-inline void pane_line(float kx, float ky, float pxx, float pxy, bool grid, int ln[2]) {
+inline void pane_line(float kx, float ky, float pxx, float pxy, int ln[2]) {
     ln[0] = ln[1] = 0;
     if (std::max(pxx, pxy) <= 0.125f) return;
     const float k[2] = {kx, ky}, px[2] = {pxx, pxy};
     for (int a = 0; a < 2; ++a) {
-        const float g = grid ? (px[a] <= 0.3334f ? 1.0f : (px[a] <= 0.6667f ? 2.0f : 4.0f)) : 1.0f;
+        const float g = px[a] <= 0.3334f ? 1.0f : (px[a] <= 0.6667f ? 2.0f : 4.0f);
         const float m = k[a] - g * std::floor(k[a] / g), hw = std::max(px[a] * 0.5f, 0.125f);
         ln[a] = m < hw ? -1 : (m >= g - hw ? 1 : 0);
     }
 }
-inline float ior_of(int id) { return (state().blk[id].flags >> kFlagShapeShift & 63) == kShapeClearIce ? 1.31f : 1.5f; }   // (the GLSL's e_ior: look row bit 32)
-// The second pass's twin, with the bend (see_clear_glsl: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
+// a face of a clear block: the place r (in the cell c) where the ray meets side s, the face's two axes a0 and a1 and its own, an
+struct PaneFace {
+    int a0, a1, an, lc[2], t8[2];
+    float lk[2];
+    PaneFace(int s, const int c[3], const float r[3]) : a0(s == 1 ? 2 : 0), a1((s == 1 || s == 2) ? 1 : 2), an(s == 1 ? 0 : (s == 2 ? 2 : 1)) {
+        lk[0] = std::min(std::max(r[a0], 0.0f), 0.999f); lk[1] = std::min(std::max(r[a1], 0.0f), 0.999f); lc[0] = c[a0]; lc[1] = c[a1];
+        t8[0] = int(lk[0] * 8.0f); t8[1] = int(lk[1] * 8.0f);
+    }
+};
+// the GLSL's e_pane_frame: true where the pixel is the pane's frame; w: the word's bits 12..17, 26 and 28..29
+inline bool is_ice(int id) { return (state().blk[id].flags >> kFlagShapeShift & 63) == kShapeClearIce; }   // (the GLSL's e_ice: look row 173 bit 32)
+bool pane_frame(const WalkCtx& C, const float cam[kCamValues], int id, int kind, int s, const int c[3], const float r[3], const float d[3], float tt, unsigned& w) {
+    const PaneFace p(s, c, r);
+    // (how far the place on the face moves from one pixel to the next: the screen's two steps, along the face's two axes)
+    const float* cR = cam + 6; const float* cU = cam + 9;
+    const float pk = tt * (2.0f / cam[12]) * std::fabs(d[0] * cam[3] + d[1] * cam[4] + d[2] * cam[5]) / std::max(std::fabs(d[p.an]), 0.001f);
+    const float px0 = pk * (std::fabs(cR[p.a0] * d[p.an] - d[p.a0] * cR[p.an]) + std::fabs(cU[p.a0] * d[p.an] - d[p.a0] * cU[p.an]));
+    const float px1 = pk * (std::fabs(cR[p.a1] * d[p.an] - d[p.a1] * cR[p.an]) + std::fabs(cU[p.a1] * d[p.an] - d[p.a1] * cU[p.an]));
+    const bool nr = std::max(px0, px1) <= 0.125f;
+    int ln[2]; pane_line(float(p.lc[0]) + p.lk[0], float(p.lc[1]) + p.lk[1], px0, px1, ln);
+    int tx = p.t8[0], ty = p.t8[1];
+    if (ln[0] != 0) tx = ln[0] < 0 ? 0 : 7;
+    if (ln[1] != 0) ty = ln[1] < 0 ? 0 : 7;
+    w = unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(nr) << 26 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
+    const int ti = tex_of(id, s == 0 ? 0 : 1);
+    return (kind & 4) != 0 && ti < 160 && C.S.tex[ti][((s == 1 || s == 2) ? 7 - ty : ty) * 8 + tx] != 255 && (nr || ln[0] != 0 || ln[1] != 0);
+}
+// the GLSL's e_ice_word: the pane word of ice but its count
+unsigned ice_word(const WalkCtx& C, const float cam[kCamValues], int id, int s, const int c[3], const float r[3], const float d[3], float tt) {
+    const PaneFace p(s, c, r);
+    const float px = tt * (2.0f / cam[12]) / std::max(std::fabs(d[p.an]), 0.25f), hw = std::max(px * 0.5f, 0.125f);
+    const bool nr = px <= 0.125f;
+    int tq = 0;
+    if (nr) { const int ti = tex_of(id, s == 0 ? 0 : 1); if (ti < 160) tq = C.S.tex[ti][((s == 1 || s == 2) ? 7 - p.t8[1] : p.t8[1]) * 8 + p.t8[0]] & 15; }
+    auto beside = [&](int axis, int by) { int n[3] = {c[0], c[1], c[2]}; n[axis] += by; return cell_id(n[0], n[1], n[2]) != id; };
+    const int ex = p.lk[0] < hw ? -1 : (p.lk[0] >= 1.0f - hw ? 1 : 0), ey = p.lk[1] < hw ? -1 : (p.lk[1] >= 1.0f - hw ? 1 : 0);
+    const bool edge = (ex != 0 && beside(p.a0, ex)) || (ey != 0 && beside(p.a1, ey)), top = (s == 1 || s == 2) && beside(1, 1);
+    return unsigned(id) | unsigned(s) << 7 | unsigned(p.t8[0]) << 12 | unsigned(p.t8[1]) << 15 | unsigned(edge) << 21 | unsigned(tq) << 22 | unsigned(nr) << 26 | unsigned(top) << 27 | unsigned((p.lc[0] + p.lc[1]) & 3) << 28;
+}
+// The second pass's twin (see_clear_glsl, where the rules of glass and ice stand: keep every expression equal). Without a clear block in the world it is the pass of the shapes alone.
 void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
     g_pane = Pane();
     float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
-    float q[3], v[3]; int c[3], st[3];
-    for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
-    const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
+    const int i0 = cell_id(ifl(fx), ifl(fy), ifl(fz)), k0 = block_flags(i0);
     if ((k0 & kKindBoxes) != 0) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
         h = VH();
-        if (box_cell(C, i0, k0, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
+        if (box_cell(C, i0, k0, ifl(fx), ifl(fy), ifl(fz), fx, fy, fz, dx, dy, dz, reach, h)) return;
     }
     go(C, fx, fy, fz, dx, dy, dz, reach, t0, groups, h);
     if ((h.id & (kKindBoxes << 8)) == 0) return;
-    c[0] = h.cx; c[1] = h.cy; c[2] = h.cz;
-    float t = h.t; int s = h.side;
+    int c[3] = {h.cx, h.cy, h.cz};
+    float t = h.t, T = 0.0f; int s = h.side, gin = 0;
+    const bool wet = (k0 & 1) != 0;
+    bool bent = false;
+    float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
+    auto camera_now = [&]() -> const float* { if (!have_cam) { camera(cam); have_cam = true; } return cam; };
+    auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
+    auto place = [&](float r[3]) { for (int a = 0; a < 3; ++a) r[a] = f[a] + d[a] * t - float(c[a]); };
+    auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
+    auto axis = [](int side, float ax[3]) { ax[0] = side == 1 ? 1.0f : 0.0f; ax[1] = (side == 1 || side == 2) ? 0.0f : 1.0f; ax[2] = side == 2 ? 1.0f : 0.0f; };
+    // Snell at the face of side `side`, from an index to another (nn: their quotient): the new direction, or false where the ray cannot get out
+    auto snell = [&](int side, float nn, float out[3]) {
+        float ax[3], w[3]; axis(side, ax);
+        for (int a = 0; a < 3; ++a) w[a] = d[a] * nn * (1.0f - ax[a]);
+        const float r = 1.0f - (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+        if (!(r > 0.0f)) return false;
+        const float sr = std::sqrt(r);
+        for (int a = 0; a < 3; ++a) out[a] = w[a] + ax[a] * sgn(d[a]) * sr;
+        return true;
+    };
+    auto frame_hit = [&](int id, int kind, const float r[3]) {
+        h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T;
+        h.u = std::min(std::max(s == 1 ? r[2] : r[0], 0.0f), 0.999f); h.v = std::min(std::max((s == 1 || s == 2) ? 0.999f - r[1] : r[2], 0.0f), 0.999f);
+        end();
+    };
+    {   // a clear block first (nearly always): glass, or ice
+        const int id = h.id & 127, kind = block_flags(id);
+        if ((kind & kKindClear) == kKindClear && !wet) {
+            float r[3]; place(r);
+            unsigned pw = 0;
+            if (is_ice(id)) {
+                g_pane.word = ice_word(C, camera_now(), id, s, c, r, d, t) | 1u << 10;
+                float in[3] = {d[0], d[1], d[2]}; snell(s, 1.0f / 1.31f, in);
+                T = t;
+                for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a] + d[a] * t + in[a]; g_pane.d[a] = d[a]; }
+                g_pane.T = T; h.id = 0; h.t = reach; return;
+            }
+            if (pane_frame(C, camera_now(), id, kind, s, c, r, d, t, pw)) { frame_hit(id, kind, r); return; }
+            g_pane.word = unsigned(id) | unsigned(s) << 7 | 1u << 10 | pw | unsigned((s == 1 || s == 2) && cell_id(c[0], c[1] + 1, c[2]) != id) << 27;
+            gin = id; reach = std::min(reach, t + 48.0f);
+            if (t < 10.0f) {
+                float in[3] = {d[0], d[1], d[2]}; snell(s, 1.0f / 1.5f, in);
+                for (int a = 0; a < 3; ++a) { f[a] += d[a] * t; d[a] = in[a]; }
+                T = t; reach -= t; t = 0.0f; bent = true;
+            }
+        }
+    }
+    float q[3], v[3]; int st[3];
+    auto aim = [&] { for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); st[a] = int(q[a]) * 2 - 1; } };
+    aim();
     h.id = 0; h.t = reach;
-    float T = 0.0f; int gin = 0;
     float far = reach;
     if (C.endless) far = std::min(far, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
-    const bool wet = (k0 & 1) != 0;
-    auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
-    float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
     for (int i = 0; i < 224; ++i) {
         ++g_turns;
         const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1];
         int id = cell_at(C.S, C.padded, j);
         if (id >= 128) id = 0;
-        if (gin != 0 || id != 0) {
-            const int kind = block_flags(id);
-            const bool clr = (kind & kKindClear) == kKindClear && !wet;
-            if (gin != 0 ? id != gin : clr) {   // a clear block is entered, or the one the ray is in is left
-                float lk[2] = {0, 0}, px[2] = {0, 0}; int lc[2] = {0, 0}, tq = 255;
-                if (gin == 0 && ((kind & 4) != 0 || g_pane.word == 0)) {   // (a block without a frame needs this for the first pane's word only) the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
-                    const float r[3] = {f[0] + d[0] * t - float(c[0]), f[1] + d[1] * t - float(c[1]), f[2] + d[2] * t - float(c[2])};
-                    const int ti = tex_of(id, s == 0 ? 0 : 1);
-                    const int a0 = s == 1 ? 2 : 0, a1 = (s == 1 || s == 2) ? 1 : 2, an = s == 1 ? 0 : (s == 2 ? 2 : 1);
-                    lk[0] = std::min(std::max(r[a0], 0.0f), 0.999f); lk[1] = std::min(std::max(r[a1], 0.0f), 0.999f); lc[0] = c[a0]; lc[1] = c[a1];
-                    // (how far the place on the face moves from one pixel to the next: the screen's two steps, along the face's two axes)
-                    if (!have_cam) { camera(cam); have_cam = true; }
-                    const float* cR = cam + 6; const float* cU = cam + 9;
-                    const float pk = (t + T) * (2.0f / cam[12]) * std::fabs(d[0] * cam[3] + d[1] * cam[4] + d[2] * cam[5]) / std::max(std::fabs(d[an]), 0.001f);
-                    px[0] = pk * (std::fabs(cR[a0] * d[an] - d[a0] * cR[an]) + std::fabs(cU[a0] * d[an] - d[a0] * cU[an]));
-                    px[1] = pk * (std::fabs(cR[a1] * d[an] - d[a1] * cR[an]) + std::fabs(cU[a1] * d[an] - d[a1] * cU[an]));
-                    int ln[2]; pane_line(float(lc[0]) + lk[0], float(lc[1]) + lk[1], px[0], px[1], true, ln);
-                    int tx = int(lk[0] * 8.0f), ty = int(lk[1] * 8.0f);
-                    if (ln[0] != 0) tx = ln[0] < 0 ? 0 : 7;
-                    if (ln[1] != 0) ty = ln[1] < 0 ? 0 : 7;
-                    if (ti < 160) tq = C.S.tex[ti][((s == 1 || s == 2) ? 7 - ty : ty) * 8 + tx];
-                    if ((kind & 4) != 0 && tq != 255 && (std::max(px[0], px[1]) <= 0.125f || ln[0] != 0 || ln[1] != 0)) {   // the frame: hit as a block
-                        h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.side = s; h.id = id | (kind << 8); h.t = t + T;
-                        h.u = std::min(std::max(s == 1 ? r[2] : r[0], 0.0f), 0.999f); h.v = std::min(std::max((s == 1 || s == 2) ? 0.999f - r[1] : r[2], 0.0f), 0.999f);
-                        end(); return;
-                    }
-                }
-                const float ax[3] = {s == 1 ? 1.0f : 0.0f, (s == 1 || s == 2) ? 0.0f : 1.0f, s == 2 ? 1.0f : 0.0f};
+        if (gin != 0 && id != gin && !bent) gin = 0;   // out of a block that did not bend it: straight on
+        if (gin != 0) {
+            if (id != gin) {   // the block the ray is bent in is left
+                float ax[3], out[3]; axis(s, ax);
                 for (int a = 0; a < 3; ++a) f[a] += d[a] * t;
                 T += t; reach -= t; t = 0.0f;
-                const float nn = gin != 0 ? ior_of(gin) : 1.0f / ior_of(id);
-                float w[3]; for (int a = 0; a < 3; ++a) w[a] = d[a] * nn * (1.0f - ax[a]);
-                const float r = 1.0f - (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-                auto sgn = [](float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); };
-                if (gin == 0) {
-                    if (g_pane.word == 0) {   // the first pane's word
-                        const int t8x = int(lk[0] * 8.0f), t8y = int(lk[1] * 8.0f);
-                        int en[2]; pane_line(float(lc[0]) + lk[0], float(lc[1]) + lk[1], px[0], px[1], false, en);
-                        const bool nr = std::max(px[0], px[1]) <= 0.125f; bool edge = false;
-                        if (nr) { en[0] = t8x == 0 ? -1 : (t8x == 7 ? 1 : 0); en[1] = t8y == 0 ? -1 : (t8y == 7 ? 1 : 0); }
-                        if (en[0] != 0) { int n[3] = {c[0], c[1], c[2]}; if (s == 1) n[2] += en[0]; else n[0] += en[0]; edge = cell_id(n[0], n[1], n[2]) != id; }   // an outer edge: the block beside it is another
-                        if (en[1] != 0 && !edge) { int n[3] = {c[0], c[1], c[2]}; if (s == 1 || s == 2) n[1] += en[1]; else n[2] += en[1]; edge = cell_id(n[0], n[1], n[2]) != id; }
-                        const bool top = (s == 1 || s == 2) && cell_id(c[0], c[1] + 1, c[2]) != id;
-                        g_pane.word = unsigned(id) | unsigned(s) << 7 | unsigned(t8x) << 12 | unsigned(t8y) << 15 | unsigned(edge) << 21 | unsigned(tq == 255 ? 0 : tq & 15) << 22 | unsigned(nr) << 26 | unsigned(top) << 27 | unsigned((lc[0] + lc[1]) & 3) << 28;
-                    }
-                    if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
-                    const float sr = std::sqrt(r);
-                    for (int a = 0; a < 3; ++a) d[a] = w[a] + ax[a] * sgn(d[a]) * sr;
-                    gin = id;
-                } else if (id != 0) gin = 0;
-                else if (r > 0.0f) { const float sr = std::sqrt(r); for (int a = 0; a < 3; ++a) d[a] = w[a] + ax[a] * sgn(d[a]) * sr; gin = 0; }
-                else { for (int a = 0; a < 3; ++a) { c[a] -= st[a] * int(ax[a]); d[a] -= 2.0f * d[a] * ax[a]; } }
-                for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); st[a] = int(q[a]) * 2 - 1; }
+                if (id != 0) { gin = 0; bent = false; }
+                else if (snell(s, 1.5f, out)) { for (int a = 0; a < 3; ++a) d[a] = out[a]; gin = 0; bent = false; }
+                else for (int a = 0; a < 3; ++a) { c[a] -= st[a] * int(ax[a]); d[a] -= 2.0f * d[a] * ax[a]; }
+                aim();
                 h.t = reach;
                 if (C.endless) far = std::min(reach, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
                 continue;
             }
-            if (gin == 0 && ((kind & kKindClear) == kKindBoxes ? box_cell(C, id, kind, c[0], c[1], c[2], f[0], f[1], f[2], d[0], d[1], d[2], reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, f[0], f[1], f[2], d[0], d[1], d[2], wet, h))) { h.t += T; end(); return; }
+        } else if (id != 0) {
+            const int kind = block_flags(id);
+            if ((kind & kKindClear) == kKindClear && !wet && !is_ice(id)) {   // glass, after the first pane or behind a shape: its frame, or straight through
+                float r[3]; place(r);
+                unsigned pw = 0;
+                if (pane_frame(C, camera_now(), id, kind, s, c, r, d, t + T, pw)) { frame_hit(id, kind, r); return; }
+                if (g_pane.word == 0) { g_pane.word = unsigned(id) | unsigned(s) << 7 | pw; reach = std::min(reach, t + 48.0f); h.t = reach; far = std::min(far, reach); }
+                if (((g_pane.word >> 10) & 3u) < 3u) g_pane.word += 1u << 10;
+                gin = id;
+            } else if ((kind & kKindClear) == kKindBoxes ? box_cell(C, id, kind, c[0], c[1], c[2], f[0], f[1], f[2], d[0], d[1], d[2], reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, f[0], f[1], f[2], d[0], d[1], d[2], wet, h)) { h.t += T; end(); return; }
         }
         const float ex = (float(c[0]) + q[0] - f[0]) * v[0], ey = (float(c[1]) + q[1] - f[1]) * v[1], ez = (float(c[2]) + q[2] - f[2]) * v[2];
         const float tn = std::min(ex, ez), y0 = f[1] + d[1] * t, y1 = f[1] + d[1] * tn;
@@ -1335,24 +1381,18 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
         h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;
     }
-    if (!far_on) return;
-    // (behind a pane the far map is walked from where the bent ray is: its from, direction and the way before are the second pass's)
-    const bool bent = g_pane.word != 0;
-    const float bx = bent ? g_pane.f[0] : fx, by = bent ? g_pane.f[1] : fy, bz = bent ? g_pane.f[2] : fz, ddx = bent ? g_pane.d[0] : dx, ddy = bent ? g_pane.d[1] : dy, ddz = bent ? g_pane.d[2] : dz, T = bent ? g_pane.T : 0.0f;
-    const float qx = ddx >= 0.0f ? 1.0f : 0.0f, qz = ddz >= 0.0f ? 1.0f : 0.0f;
-    const float ix = 1.0f / (std::max(std::fabs(ddx), 0.000001f) * (qx * 2.0f - 1.0f));
-    const float iz = 1.0f / (std::max(std::fabs(ddz), 0.000001f) * (qz * 2.0f - 1.0f));
-    const float t0 = std::max(std::min(rn - T, C.square_exit(bx, bz, qx, qz, ix, iz)), 0.0f);
+    if (!far_on || g_pane.word != 0) return;   // (behind a pane the look has ended long before)
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const float t0 = std::max(std::min(rn, C.square_exit(fx, fz, qx, qz, ix, iz)), 0.0f);
     FarHit fh;
-    if (!far_walk(bx, by, bz, ddx, ddy, ddz, t0, reach - T, E, &fh)) return;
+    if (!far_walk(fx, fy, fz, dx, dy, dz, t0, reach, E, &fh)) return;
     if (fh.dcx < 0 || fh.dcz < 0 || fh.dcx > 255 || fh.dcz > 255) return;   // (the pass packs the cell beside the eye's in 8 bits)
-    float place[3] = {bx + ddx * fh.t, by + ddy * fh.t, bz + ddz * fh.t};   // (behind a pane the hit's place is handed over exactly, not as the masked distance gives it)
-    fh.t += T;
     {   // the pass packs the hit's distance with the low nine bits cleared (they carry the cell's sun byte and its lamp bit): the same here
         uint32_t tb; std::memcpy(&tb, &fh.t, 4); tb &= ~511u; std::memcpy(&fh.t, &tb, 4);
     }
-    if (bent) for (int a = 0; a < 3; ++a) h->at[a] = place[a];
-    const float px = bent ? place[0] : fx + dx * fh.t, py = bent ? place[1] : fy + dy * fh.t, pz = bent ? place[2] : fz + dz * fh.t;
+    const float px = fx + dx * fh.t, py = fy + dy * fh.t, pz = fz + dz * fh.t;
     const float rx = (px - float(fh.cx * 4)) * 0.25f, rz = (pz - float(fh.cz * 4)) * 0.25f, ry = py - float(fh.y);
     h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1; h->farx = fh.sun | (fh.lamp >= 128 ? 256 : 0);
     h->u = std::min(std::max(fh.side == 1 ? rz : rx, 0.0f), 0.999f);

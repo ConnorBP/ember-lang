@@ -521,7 +521,8 @@ A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, s
 | Number | Look |
 |---|---|
 | 32 | only the texels of the glowing colours (AMBER, EMBER, FLAME) are at full strength; the rest of the picture is lit like any block (veins in stone, lit windows, slag under a crust) |
-| 33 | clear glass (kept for the glass's own look) |
+| 33 | clear glass: the sky's light, lamps and the sun go through it, and a shader sees what lies behind (`vox_behind` in the shader guide); `vox_draw` draws it as a block with holes |
+| 34 | ice: light goes through as for 33; a shader's look ends at its face |
 | 36 to 39 | the picture on the top face slides toward side 0 to 3, one texel in 12 ticks, wrapping round the block |
 | 40 to 43 | the same, and the glowing texels as for 32 |
 

@@ -1245,21 +1245,23 @@ void far_diagonal_tests() {
 }
 
 // ---- glass and ice (plan_LONG_LAND 5.7) ----
-// The processor's second pass (seek) against an exact reference in double: a ray from the air of a world of stone, glass (index 1.5) and ice (1.31) cubes goes cell by cell, is bent at each face it enters
-// or leaves a clear block through (Snell: the part along the face grows by the ratio, the part across the face is what is left of a unit direction), is thrown back where it cannot get out, and
-// ends on the first cube that is not clear. The cell, the side, the number of blocks entered and the place of the hit must be the reference's (float against double: a ray along an edge may differ, 1.5% allowed).
-struct GRef { int id = 0, x = 0, y = 0, z = 0, side = 0, panes = 0; double at[3] = {0, 0, 0}, dir[3] = {0, 0, 0}; };
+// The processor's second pass (seek) against an exact reference in double: a ray from the air of a world of stone, glass (index 1.5) and ice (1.31) cubes goes cell by cell. The first block it meets
+// that is glass, within 10 blocks, bends it at the face it enters and at the face it leaves (Snell: the part along the face grows by the ratio, the part across the face is what is left of a unit
+// direction) and throws it back where it cannot get out; farther off, and in every pane after the first, it goes straight on. It ends 48 blocks behind the first pane, at a first block of ice (one
+// block deep in it, for the light behind), and on the first cube that is not glass. The cell, the side, the number of blocks entered and the place must be the reference's (float against double: a ray
+// along an edge may differ, 1.5% allowed).
+struct GRef { bool ice = false; int id = 0, x = 0, y = 0, z = 0, side = 0, panes = 0; double at[3] = {0, 0, 0}, dir[3] = {0, 0, 0}; };
 GRef glass_ref(const double f0[3], const double d0[3], double reach, bool throw_back, bool straight_place) {
   GRef g;
   double f[3] = {f0[0], f0[1], f0[2]}, d[3] = {d0[0], d0[1], d0[2]};
   const double l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
   for (double& v : d) v /= l;
   const vox::State& S = vox::state();
-  auto isclear = [](int id) { return id == 12 || id == 13; };
-  auto ior = [](int id) { return id == 13 ? 1.31 : 1.5; };
   int c[3] = {int(std::floor(f[0])), int(std::floor(f[1])), int(std::floor(f[2]))};
   int gin = 0, side = 0, entered = 0;
+  bool bent = false;
   double total = 0.0;
+  auto hit = [&](int id, const int n[3]) { g.id = id; g.x = n[0]; g.y = n[1]; g.z = n[2]; g.side = side; g.panes = entered; for (int a = 0; a < 3; ++a) { g.at[a] = straight_place ? f0[a] + d0[a] / l * total : f[a]; g.dir[a] = d[a]; } };
   for (int it = 0; it < 400; ++it) {
     // the next face along the ray
     double tn = 1e30; int ax = -1;
@@ -1268,15 +1270,14 @@ GRef glass_ref(const double f0[3], const double d0[3], double reach, bool throw_
       const double edge = double(c[a]) + (d[a] > 0 ? 1.0 : 0.0), t = (edge - f[a]) / d[a];
       if (t < tn) { tn = t; ax = a; }
     }
-    if (ax < 0) return g;
-    if (total + tn > reach) return g;
+    if (ax < 0 || total + tn > reach) { g.panes = entered; return g; }
     for (int a = 0; a < 3; ++a) f[a] += d[a] * tn;
     total += tn;
     f[ax] = double(c[ax]) + (d[ax] > 0 ? 1.0 : 0.0);
     const int step = d[ax] > 0 ? 1 : -1;
     int n[3] = {c[0], c[1], c[2]}; n[ax] += step;
     side = ax == 0 ? 1 : (ax == 2 ? 2 : (step > 0 ? 3 : 0));
-    if (n[0] < 0 || n[2] < 0 || n[0] >= S.sx || n[2] >= S.sz || n[1] < 0 || n[1] >= S.sy) return g;
+    if (n[0] < 0 || n[2] < 0 || n[0] >= S.sx || n[2] >= S.sz || n[1] < 0 || n[1] >= S.sy) { g.panes = entered; return g; }
     const int id = vox::cell_id(n[0], n[1], n[2]);
     auto bend = [&](double nn, bool* out) {
       double w[3]; for (int a = 0; a < 3; ++a) w[a] = a == ax ? 0.0 : d[a] * nn;
@@ -1285,20 +1286,23 @@ GRef glass_ref(const double f0[3], const double d0[3], double reach, bool throw_
       *out = true;
       for (int a = 0; a < 3; ++a) d[a] = a == ax ? (d[a] > 0 ? 1.0 : -1.0) * std::sqrt(r) : w[a];
     };
+    if (id == gin || (gin != 0 && !bent)) { c[ax] = n[ax]; if (id == gin) continue; gin = 0; }   // on through the air or the block, or out of a pane that did not bend it
     if (gin == 0) {
       if (id == 0) { c[ax] = n[ax]; continue; }
-      if (!isclear(id)) { g.id = id; g.x = n[0]; g.y = n[1]; g.z = n[2]; g.side = side; g.panes = entered; for (int a = 0; a < 3; ++a) { g.at[a] = straight_place ? f0[a] + d0[a] / l * total : f[a]; g.dir[a] = d[a]; } return g; }
-      bool o; bend(1.0 / ior(id), &o); gin = id; ++entered; c[ax] = n[ax];
-    } else {
-      if (id == gin) { c[ax] = n[ax]; continue; }
-      if (id != 0 && !isclear(id)) { g.id = id; g.x = n[0]; g.y = n[1]; g.z = n[2]; g.side = side; g.panes = entered; for (int a = 0; a < 3; ++a) { g.at[a] = straight_place ? f0[a] + d0[a] / l * total : f[a]; g.dir[a] = d[a]; } return g; }
-      if (id != 0) { gin = 0; c[ax] = n[ax]; bool o; bend(1.0 / ior(id), &o); gin = id; ++entered; continue; }   // glass to ice: no bend at the face, the ice is entered as from air
-      bool out;
-      double dd[3] = {d[0], d[1], d[2]};
-      bend(ior(gin), &out);
+      if (id == 13 && entered == 0) {   // ice first: the look ends a block deep in it
+        double keep[3] = {d[0], d[1], d[2]}; bool o; bend(1.0 / 1.31, &o);
+        for (int a = 0; a < 3; ++a) { g.at[a] = f[a] + d[a]; g.dir[a] = keep[a]; }
+        g.ice = true; g.panes = 1; return g;
+      }
+      if (id != 12) { hit(id, n); return g; }
+      ++entered; gin = id; c[ax] = n[ax]; bent = false;
+      if (entered == 1) { reach = std::min(reach, total + 48.0); if (total < 10.0) { bool o; bend(1.0 / 1.5, &o); bent = true; } }
+    } else {   // out of the pane that bends
+      if (id != 0) { hit(id, n); return g; }
+      double keep[3] = {d[0], d[1], d[2]};
+      bool out; bend(1.5, &out);
       if (out) { gin = 0; c[ax] = n[ax]; }
-      else if (throw_back) { for (int a = 0; a < 3; ++a) d[a] = dd[a]; d[ax] = -d[ax]; }
-      else { for (int a = 0; a < 3; ++a) d[a] = dd[a]; gin = 0; c[ax] = n[ax]; }   // control: no throwing back: the ray leaves unbent
+      else { for (int a = 0; a < 3; ++a) d[a] = keep[a]; if (throw_back) d[ax] = -d[ax]; else { gin = 0; c[ax] = n[ax]; } }   // control: no throwing back: the ray leaves unbent
     }
   }
   return g;
@@ -1315,7 +1319,7 @@ void glass_tests() {
     vox::box(x | (y << 8) | (z << 16), (x + rnd(4)) | ((y + rnd(3)) << 8) | ((z + rnd(4)) << 16), id, -1, &U, &B);
   }
   relight_all();
-  long uv_bad = 0, looks = 0, diff = 0, nohit = 0, through = 0, thrown = 0, place_bad = 0, ctl_back = 0, ctl_place = 0, hit_both = 0;
+  long frozen = 0, ice_bad = 0, more = 0, uv_bad = 0, looks = 0, diff = 0, nohit = 0, through = 0, thrown = 0, place_bad = 0, ctl_back = 0, ctl_place = 0, hit_both = 0;
   for (int i = 0; i < 5000; ++i) {
     float fx, fy, fz;
     do { fx = rf(1.0f, 39.0f); fy = rf(4.0f, 24.0f); fz = rf(1.0f, 39.0f); } while (vox::cell_id(int(fx), int(fy), int(fz)) != 0);
@@ -1329,9 +1333,11 @@ void glass_tests() {
     vox::walk(fx, fy, fz, dx, dy, dz, 200.0f, &h, 0.0f, 48, true);
     const double fd[3] = {fx, fy, fz}, dd[3] = {dx, dy, dz};
     const GRef g = glass_ref(fd, dd, 200.0, true, false);
-    const bool same = h.id == g.id && (h.id == 0 || (h.x == g.x && h.y == g.y && h.z == g.z && h.side == g.side && int((h.pane >> 10) & 3u) == std::min(g.panes, 3)));
+    const bool same = h.id == g.id && int((h.pane >> 10) & 3u) == std::min(g.panes, 3) && (h.id == 0 || (h.x == g.x && h.y == g.y && h.z == g.z && h.side == g.side));
+    if (same && g.ice) { ++frozen; bool okp = (h.pane & 127u) == 13u; for (int a = 0; a < 3; ++a) okp = okp && std::fabs(double(h.at[a]) - g.at[a]) < 2e-3 && std::fabs(double(h.dir[a]) - g.dir[a]) < 1e-5; if (!okp) ++ice_bad; }
     if (!same) { ++diff; if (diff <= 6) std::fprintf(stderr, "glass: ray (%g %g %g) dir (%g %g %g): twin id %d cell %d %d %d side %d panes %u; reference id %d cell %d %d %d side %d panes %d\n", fx, fy, fz, dx, dy, dz, h.id, h.x, h.y, h.z, h.side, (h.pane >> 10) & 3u, g.id, g.x, g.y, g.z, g.side, g.panes); }
     if (g.id == 0) ++nohit; else if (g.panes > 0) ++through;
+    if (g.panes > 1) ++more;
     if (same && h.id != 0 && g.panes > 0) {   // u and v are the place's, in the cell (side 1: along z and up; 2: along x and up; else along x and z), as for a hit without panes
       const double qx = g.at[0] - h.x, qy = g.at[1] - h.y, qz = g.at[2] - h.z;
       const double eu = h.side == 1 ? qz : qx, ev = (h.side == 1 || h.side == 2) ? 0.999 - qy : qz;
@@ -1343,9 +1349,11 @@ void glass_tests() {
     if (g.id != 0 && g.panes > 0) { const GRef sp = glass_ref(fd, dd, 200.0, true, true); for (int a = 0; a < 3; ++a) if (std::fabs(sp.at[a] - g.at[a]) > 2e-2) { ++ctl_place; break; } }
     (void)thrown;
   }
-  std::printf("GLASS_REF %ld looks, %ld through a pane, %ld missed, %ld differ from the exact reference; place off in %ld of %ld; controls: thrown-back left out changes %ld looks, place from the look changes %ld\n", looks, through, nohit, diff, place_bad, hit_both, ctl_back, ctl_place);
+  std::printf("GLASS_REF %ld looks, %ld through a pane, %ld missed, %ld differ from the exact reference; place off in %ld of %ld; %ld end in ice (%ld wrong), %ld go through more than one pane; controls: thrown-back left out changes %ld looks, place from the look changes %ld\n", looks, through, nohit, diff, place_bad, hit_both, frozen, ice_bad, more, ctl_back, ctl_place);
+  ok(frozen > 300 && ice_bad * 1000 <= frozen * 15, "glass: a look at ice ends a block deep in it, with the look's own direction (" + std::to_string(ice_bad) + " of " + std::to_string(frozen) + " wrong)");
+  ok(more > 100, "glass: looks through more than one pane (" + std::to_string(more) + ")");
   ok(uv_bad == 0, "glass: the u and v of a hit behind a pane are the place's (" + std::to_string(uv_bad) + " wrong)");
-  ok(through > 800, "glass: a fifth of 5,000 looks went through a pane (" + std::to_string(through) + ")");
+  ok(through > 400, "glass: a tenth of 5,000 looks went through a pane and met something (" + std::to_string(through) + ")");
   ok(diff * 1000 <= looks * 15, "glass: the cell, side and panes equal the exact double reference in 5,000 looks (" + std::to_string(diff) + " differ, at most 1.5%)");
   ok(place_bad * 1000 <= hit_both * 15, "glass: the place of the hit is the reference's (" + std::to_string(place_bad) + " of " + std::to_string(hit_both) + " off by more than 0.02)");
   ok(ctl_back * 100 >= looks, "glass control: a reference without the throwing back differs (" + std::to_string(ctl_back) + " looks)");

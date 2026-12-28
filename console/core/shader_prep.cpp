@@ -903,7 +903,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";
             else if (f.name == "v") v = hitcase ? "__vox_h(6)" : "0.0";
-            else if (f.name == "at") v = hitcase ? "at" : "from";
+            else if (f.name == "at") v = hitcase ? "at" : (has_panes ? "(__vox_hi(8) != 0 ? vec3(__vox_h(7), __vox_h(8), __vox_h(9)) : from)" : "from");   // (a miss behind a pane: where the look turned last; of ice, a block deep in it)
             else if (f.name == "out") v = hitcase ? "nrm" : (has_panes ? "(__vox_hi(8) != 0 ? vec3(__vox_h(10), __vox_h(11), __vox_h(12)) : up)" : "up");   // (a miss behind a pane: the direction the ray has at its end, for the sky)
             else v = hitcase ? "nrm" : "up";
             s += std::string(first ? "" : ", ") + f.name + ": " + v;
