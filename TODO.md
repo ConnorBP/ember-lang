@@ -1830,6 +1830,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 "We should add multiworld support at some point so that we can create a new world with the new generators. The existing ones should be version coded as well."
 
 - [ ] A menu of worlds in the Long Land: make a new one (name, seed, newest land), open, rename, erase (asked twice); each shows its name, the land's version, the day and when it was last played.
+- [ ] Custom seeds ("we should be able to select custom world seeds"): a number or a word, typed or picked with a pad; every world shows its seed and its land's version, so that a friend can make the same world; the version can be chosen when a world is made.
 - [ ] Every world has its own save (place, satchel, fires, goals), beside its own regions; the world that exists today becomes the first one, with nothing lost, and is version 1.
 - [ ] A world keeps the version of the land it was made with, everywhere, until its player says GROW: then regions nobody has changed take the newest land (`@land(n)` already keeps every changed region as it is). A new world gets the newest.
 - [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
