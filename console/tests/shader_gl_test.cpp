@@ -1471,6 +1471,23 @@ void glass_tests(ShaderGl& sg, const std::string& repo, const std::string& outdi
   std::printf("GLASS_VIEWS 60 views, the second pass with clear blocks drawn in %d of them: worst %d px, %d over 40\n", glass_px, worst, bad);
   ok(glass_px >= 40, "glass: clear blocks were in view in most of the views (" + std::to_string(glass_px) + ")");
   ok(bad == 0, "glass: the chip matches the processor (<= 40 px) in 60 views, worst " + std::to_string(worst) + " px at " + worst_cam);
+  // the frame holds at every distance: the wall of glass from 12, 22 and (in a longer world) 40 blocks, straight and at a slant. The chip matches the processor, and the frame is in the picture: the same
+  // view of a glass without a frame (its picture's border not counted: no holes flag) is another picture. Before the rule of the lines (e_pane_line) the frame was gone from about nine blocks on.
+  {
+    const std::string big = repl(src, "vox_new(32, 24, 32);", "vox_new(32, 24, 64);");
+    struct Far { const char* name; int z, yaw, least; bool big; } fars[] = {{"12 blocks", 20 * 256 + 77, 2048, 500, false}, {"22 blocks", 30 * 256 + 101, 2048, 250, false}, {"22 blocks at a slant", 30 * 256 + 101, 2048 + 150, 200, false}, {"40 blocks", 48 * 256 + 53, 2048, 60, true}};
+    for (const Far& fv : fars) {
+      const std::string cam = "vox_cam(8 * 256 + 97, 6 * 256 + 83, " + std::to_string(fv.z) + ");\n    vox_look(" + std::to_string(fv.yaw) + ", 0 - 10, 40, 0);";
+      const std::string s1 = repl(fv.big ? big : src, cam0, cam), s0 = repl(s1, "vox_block(2, 1, 1, 4 + 33 * 256);", "vox_block(2, 1, 1, 33 * 256);");
+      const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err), N = picture(sg, 1, s0, 3, err);
+      if (B.size() != 23040 || C.size() != 23040 || N.size() != 23040) { ok(false, std::string("glass frame: the pictures from ") + fv.name + " were made (" + err + ")"); break; }
+      const int bc = compare_pics(B, C).total, fr = compare_pics(C, N).total;
+      if (&fv == &fars[1]) { write_ppm(outdir, "glass.far.chip", C); write_ppm(outdir, "glass.far.noframe", N); }
+      std::printf("GLASS_FRAME_VIEW from %s: chip vs processor %d px; the frame is %d px of the picture\n", fv.name, bc, fr);
+      ok(bc <= 40, std::string("glass frame from ") + fv.name + ": the chip matches the processor (" + std::to_string(bc) + " px)");
+      ok(fr >= fv.least, std::string("glass frame from ") + fv.name + ": the frame is in the picture (" + std::to_string(fr) + " px differ from a glass without one, at least " + std::to_string(fv.least) + ")");
+    }
+  }
   // no second pass without glass in view: looking away from every clear block draws none (a world with glass elsewhere costs the pass nothing)
   {
     const std::string big = repl(src, "vox_new(32, 24, 32);", "vox_new(96, 24, 96);");   // (the glass stands in the first 40 blocks; the eye is far off in the corner)

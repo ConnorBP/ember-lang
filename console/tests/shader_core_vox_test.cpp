@@ -1385,6 +1385,69 @@ void glass_tests() {
   ok(slant > 500 && slant_ok * 100 >= slant * 98, "glass: slanted through a flat window the way out has the direction of the way in (" + std::to_string(slant_ok) + " of " + std::to_string(slant) + ")");
 }
 
+// The frame of a pane must not vanish with distance (the rule e_pane_line / pane_line): a wall of framed glass looked at from 3 to 45 blocks, pixel by pixel as the screen does (160 wide, the default
+// focal length). Near, the picture's own texels are the frame. Farther off the pixel that holds a block's edge is frame as long as a block is three or more pixels wide, and the panes between stay
+// clear; beyond that the lines lie round 2 x 2 blocks. Before the rule the frame was tested only while a texel was a pixel wide: from 12 blocks on a wall of glass had no frame at all.
+// And the pane word of ice: an outer edge is marked, an edge between two blocks of ice is not; the top row; the texel's colour near by.
+void glass_frame_tests() {
+  ok(vox::new_world(48, 28, 80, &U) > 0, "a frame world");
+  block_setup();
+  uint8_t pane[64];
+  for (int i = 0; i < 64; ++i) pane[i] = (i < 8 || i >= 56 || i % 8 == 0 || i % 8 == 7) ? 6 : 255;
+  vox::set_texture(2, pane);
+  vox::set_block(14, 2, 2, vox::kFlagHoles | (33 << 8), &U);
+  vox::set_block(13, 0, 0, 34 << 8, &U);
+  vox::box(0, 47 | (3 << 8) | (79 << 16), 2, -1, &U, &B);
+  vox::box(4 | (4 << 8) | (60 << 16), 43 | (23 << 8) | (60 << 16), 14, -1, &U, &B);   // the wall of glass across z = 60
+  vox::box(0 | (4 << 8) | (66 << 16), 47 | (27 << 8) | (66 << 16), 1, -1, &U, &B);    // a wall of stone behind it
+  relight_all();
+  const float pix = 2.0f / float(vox::kFocal);
+  for (const int D : {3, 6, 12, 25, 36, 45}) {   // (the camera is the default one: it looks along +z, as these rays do)
+    const float ex = 24.37f, ey = 14.41f, ez = 60.0f - float(D);
+    long glass = 0, frame = 0, edges = 0, edge_frame = 0, bad_hit = 0;
+    for (int py = 40; py < 104; py += 3) {
+      std::vector<int> isf(160, -1); std::vector<float> wx(160, 0.0f);
+      for (int pxl = 0; pxl < 160; ++pxl) {
+        float dx = (float(pxl) + 0.5f - 80.0f) * pix, dy = (71.5f - float(py)) * pix, dz = 1.0f;
+        const float ln = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= ln; dy /= ln; dz /= ln;
+        const float t = float(D) / dz, hx = ex + dx * t, hy = ey + dy * t;
+        if (hx < 4.6f || hx > 43.4f || hy < 4.6f || hy > 23.4f) continue;   // (the wall's own rim is left out)
+        vox::WalkHit h;
+        vox::walk(ex, ey, ez, dx, dy, dz, 200.0f, &h, 0.0f, 48, true);
+        ++glass; wx[pxl] = hx;
+        const bool f = h.id == 14 && h.z == 60;
+        if (!f && !((h.id == 1 || h.id == 2) && ((h.pane >> 10) & 3u) == 1u)) { ++bad_hit; if (bad_hit <= 4) std::fprintf(stderr, "frame: odd hit at %d blocks, pixel %d %d: id %d cell %d %d %d side %d far %g pane %x\n", D, pxl, py, h.id, h.x, h.y, h.z, h.side, h.far, h.pane); }
+        isf[pxl] = f ? 1 : 0; frame += f;
+      }
+      for (int pxl = 0; pxl + 1 < 160; ++pxl) {   // a block's edge between two pixels' places: one of the two is frame
+        if (isf[pxl] < 0 || isf[pxl + 1] < 0 || std::floor(wx[pxl]) == std::floor(wx[pxl + 1])) continue;
+        ++edges; edge_frame += (isf[pxl] == 1 || isf[pxl + 1] == 1);
+      }
+    }
+    const float bpx = 1.0f / (float(D) * pix);   // how many pixels wide a block is
+    std::printf("GLASS_FRAME at %d blocks (a block is %.1f px): %ld of %ld pixels of the wall are frame; %ld of %ld edges of blocks have a frame pixel; %ld odd hits\n", D, bpx, frame, glass, edge_frame, edges, bad_hit);
+    ok(glass > 300 && bad_hit == 0, "frame at " + std::to_string(D) + " blocks: every look at the wall ends on the frame or, through one pane, on the stone or the ground behind (" + std::to_string(bad_hit) + " odd of " + std::to_string(glass) + ")");
+    if (bpx >= 3.0f) ok(edges > 20 && edge_frame == edges, "frame at " + std::to_string(D) + " blocks: every edge of a block has a line (" + std::to_string(edge_frame) + " of " + std::to_string(edges) + ")");
+    else ok(edge_frame * 10 >= edges * 3, "frame at " + std::to_string(D) + " blocks (a block under three pixels): lines lie round groups of blocks (" + std::to_string(edge_frame) + " of " + std::to_string(edges) + " edges)");
+    ok(frame * 100 >= glass * 12 && frame * 100 <= glass * 80, "frame at " + std::to_string(D) + " blocks: lines, not a closed wall and not nothing (" + std::to_string(frame) + " of " + std::to_string(glass) + " pixels)");
+  }
+  // ice: four blocks in a row, two high, at z = 50
+  vox::box(10 | (4 << 8) | (50 << 16), 13 | (5 << 8) | (50 << 16), 13, -1, &U, &B);
+  relight_all();
+  auto word = [&](float x, float y, float z) { vox::WalkHit h; vox::walk(x, y, z, 0.0f, 0.0f, 1.0f, 100.0f, &h, 0.0f, 48, true); return h.pane; };
+  for (const float z : {47.0f, 20.0f}) {
+    const std::string at = z > 40.0f ? "near" : "far off";
+    const unsigned inner = word(12.03f, 4.5f, z), outer = word(10.03f, 4.5f, z), upper = word(11.5f, 5.97f, z), lower = word(11.5f, 4.5f, z);
+    ok((inner & 127u) == 13u && ((inner >> 10) & 3u) == 1u, "ice " + at + ": the look goes through one block of ice");
+    ok((inner >> 21 & 1u) == 0u, "ice " + at + ": an edge between two blocks of ice is no outer edge");
+    ok((outer >> 21 & 1u) == 1u, "ice " + at + ": the edge beside the air is an outer edge");
+    ok((upper >> 21 & 1u) == 1u && (upper >> 27 & 1u) == 1u, "ice " + at + ": the upper edge of the top row is an outer edge of the top row");
+    ok((lower >> 21 & 1u) == 0u && (lower >> 27 & 1u) == 0u, "ice " + at + ": the middle of the lower row is neither");
+    ok(((inner >> 26) & 1u) == (z > 40.0f ? 1u : 0u), "ice " + at + ": the word says whether a texel is at least a pixel wide");
+    if (z > 40.0f) ok(((inner >> 22) & 15u) == unsigned(vox::state().tex[0][(7 - 4) * 8 + 0] & 15), "ice near: the word holds the colour of the picture's texel (" + std::to_string((inner >> 22) & 15u) + ")");
+  }
+}
+
 int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
@@ -1402,6 +1465,7 @@ int main(int argc, char** argv) {
   liquid_flip_tests();   // (last: the earlier tests draw their random numbers in the same order as before)
   far_diagonal_tests();
   glass_tests();
+  glass_frame_tests();
   if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("shader_core_vox_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

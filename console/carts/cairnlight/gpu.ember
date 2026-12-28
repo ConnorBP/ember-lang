@@ -8,7 +8,7 @@
 
 import "long_light.ember";
 // the walk's hit as this cart reads it: the default Hit and `farx`, for a cell of the far map its sun byte (bits 0..7) and a lamp bit (bit 8); `panes`: how many blocks of glass or ice the look went through (0 to 3),
-// `pane`: the first one's word (its block 0..6, side 7..9, texel 12..17; the hit's place and a miss's `out` are what lies behind it, bent)
+// `pane`: the first one's word (its block 0..6, side 7..9, texel 12..17, an outer edge 21, the texel's colour 22..25, near 26, top row 27, diagonal 28..29; the hit's place and a miss's `out` are what lies behind it, bent)
 struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; panes: i64; pane: i64; }
 
 // the tick tells the shaders (globals are read when `shade` is called)
@@ -376,20 +376,33 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     return s;
 }
 // what a pane does to the colour of what lies behind it (v: the pixel as deep() made it): 0.85 of the light for the first pane and a step toward the cooler hue, less for the second and third;
-// at a low angle (more than 70 degrees from the face's normal) the pane shows the sky (Schlick: 4 % straight on, all at the grazing angle), a thin streak lies on it as a diagonal of its texels
+// at a low angle (more than 70 degrees from the face's normal) the pane shows the sky (Schlick: 4 % straight on, all at the grazing angle). So that nobody walks into a big pane: light streaks lie
+// on it, diagonals four blocks long (they keep their width far off), and its top row mirrors a little more of the sky toward its upper edge. Ice is milky, its outer edges are light, and near by
+// the light texels of its picture are cracks: a lump of it has a shape, also before snow.
 fn glass_tint(v: i64, h: Hit, d: vec3) -> i64 {
     let n: i64 = h.panes;
-    let s: i64 = (h.pane >> 7) & 7;
+    let w: i64 = h.pane;
+    let s: i64 = (w >> 7) & 7;
+    let ice: bool = (w & 127) == B_ICE;
     let mut c: i64 = gl_hue[v & 15] as i64 & 15;
     let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + (v & 15)] as i64) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));
     let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
     let k2: f32 = k * k;
-    let tu: i64 = (h.pane >> 12) & 7;
-    let tv: i64 = (h.pane >> 15) & 7;
-    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k + (tu + tv == 9 || tu + tv == 10 ? 0.10 : 0.0);
+    let tu: i64 = (w >> 12) & 7;
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + tu + tv) & 31;
+    let mut fr: f32 = 0.04 + 0.96 * k2 * k2 * k;
+    let mut gleam: f32 = 0.0;   // light that lies on the pane itself: lighter than the sky behind it
+    if (dg >= 9 && dg <= 11) { gleam = ice ? 0.08 : 0.2; }
+    if ((w & 134217728) != 0) { gleam += 0.035 * tv as f32; }
+    let near: bool = (w & 67108864) != 0;
+    let edge: bool = (w & 2097152) != 0;
+    if (ice) { fr += 0.26 + (edge ? 0.34 : 0.0) + (near && ((w >> 22) & 15) == 15 ? 0.22 : 0.0); }
+    fr = min(fr, 1.0);
     let sd: vec3 = vec3(d.x, abs(d.y), d.z);
     let sc: i64 = sky_hue(sd, 0.0);
-    b = mix(b, sky_lvl(sd) * 0.01 * (gl_tone[2048 + sc] as i64) as f32, fr);
+    let sl: f32 = sky_lvl(sd) * 0.01 * (gl_tone[2048 + sc] as i64) as f32;
+    b = mix(b, ice ? max(sl, b) * 1.08 + 6.0 : sl, fr) + gleam * (sl * 0.9 + 10.0);
     if (fr > 0.5) { c = sc; }
     if (b > (gl_tone[2048 + c] as i64) as f32) { c = gl_tone[2064 + c] as i64; }
     return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);

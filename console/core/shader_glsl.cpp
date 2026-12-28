@@ -2327,8 +2327,11 @@ const char kClearSeekGlsl[] = R"GLSL(void e_vox_seek(vec3 f, vec3 d, float reach
         if (gin == 0) {   // the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
           vec3 r = f + d * t - vec3(c); int ti = e_vlook(s == 0 ? 162 : 161, id);
           lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999); lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz);
-          float dn = abs(s == 1 ? d.x : (s == 2 ? d.z : d.y)); vec2 da = abs(s == 1 ? d.zy : (s == 2 ? d.xy : d.xz));
-          px = (t + T) * (2.0 / u_vcam[12]) * sqrt(dn * dn + da * da) / max(dn, 0.001);
+          // (how far the place on the face moves from one pixel to the next: the screen's two steps, along the face's two axes)
+          vec3 cR = vec3(u_vcam[6], u_vcam[7], u_vcam[8]), cU = vec3(u_vcam[9], u_vcam[10], u_vcam[11]);
+          float dn = s == 1 ? d.x : (s == 2 ? d.z : d.y), Rn = s == 1 ? cR.x : (s == 2 ? cR.z : cR.y), Un = s == 1 ? cU.x : (s == 2 ? cU.z : cU.y);
+          vec2 da = s == 1 ? d.zy : (s == 2 ? d.xy : d.xz), Ra = s == 1 ? cR.zy : (s == 2 ? cR.xy : cR.xz), Ua = s == 1 ? cU.zy : (s == 2 ? cU.xy : cU.xz);
+          px = (t + T) * (2.0 / u_vcam[12]) * abs(dot(d, vec3(u_vcam[3], u_vcam[4], u_vcam[5]))) * (abs(Ra * dn - da * Rn) + abs(Ua * dn - da * Un)) / max(abs(dn), 0.001);
           ivec2 ln = e_pane_line(vec2(lc) + lk, px, true), tx = ivec2(lk * 8.0);
           if (ln.x != 0) tx.x = ln.x < 0 ? 0 : 7;
           if (ln.y != 0) tx.y = ln.y < 0 ? 0 : 7;

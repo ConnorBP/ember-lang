@@ -1,6 +1,6 @@
 // Glass and ice one sees through (plan_LONG_LAND 5.7): clear blocks bend what lies behind them. A free-standing wall of glass, a window in a wall with a room behind it (stairs, a pillar), a lump of ice,
 // a tower of glass and a lamp-lit corner, drawn by an @shader that asks `vox_behind`. The colour says the whole hit (block, face, place, how many panes), so a ray that ends in another cell
-// or behind another number of panes is another colour. The camera is the line the test replaces (glass_view_cam). console/tests/shader_gl_test.cpp compares the chip's picture with the processor's.
+// or behind another number of panes is another colour, and so is another word of the pane (its outer edge, its texel's colour, near, top row, diagonal: bits 21 to 29). The camera is the line the test replaces (glass_view_cam). console/tests/shader_gl_test.cpp compares the chip's picture with the processor's.
 global g_cpu: i64 = 0;
 
 struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; panes: i64; pane: i64; }
@@ -11,8 +11,8 @@ fn land(x: f32, y: f32) -> i64 {
     if (h.id == 0) { return lit(h.panes == 0 ? 1 : (h.out.y > 0.0 ? 10 : 11), 100); }
     let inner: i64 = (h.out.x * h.out.x + h.out.y * h.out.y + h.out.z * h.out.z) < 0.999 ? 1 : 0;
     let paint: i64 = vox_paint(h);
-    if (paint == 0) { return lit(2 + (h.side * 3 + (floor(h.far * 2.0) as i64) + (floor(h.u * 4.0) as i64) * 5 + (floor(h.v * 4.0) as i64) * 7 + h.x + h.y * 2 + h.z * 3 + inner * 6 + h.id + h.panes * 11) % 14, 100); }
-    return lit(2 + (paint * 3 + h.panes * 5 + (floor(h.at.x * 2.0) as i64) + (floor(h.at.z * 2.0) as i64) * 3 + (floor(h.at.y * 2.0) as i64) * 7) % 14, 100);
+    if (paint == 0) { return lit(2 + (h.side * 3 + (floor(h.far * 2.0) as i64) + (floor(h.u * 4.0) as i64) * 5 + (floor(h.v * 4.0) as i64) * 7 + h.x + h.y * 2 + h.z * 3 + inner * 6 + h.id + h.panes * 11 + ((h.pane >> 21) & 511) * 13) % 14, 100); }
+    return lit(2 + (paint * 3 + h.panes * 5 + ((h.pane >> 21) & 511) * 13 + (floor(h.at.x * 2.0) as i64) + (floor(h.at.z * 2.0) as i64) * 3 + (floor(h.at.y * 2.0) as i64) * 7) % 14, 100);
 }
 
 fn put(x: i64, y: i64, z: i64, id: i64) {

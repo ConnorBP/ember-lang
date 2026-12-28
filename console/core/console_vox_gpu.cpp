@@ -676,6 +676,7 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
     if (C.endless) far = std::min(far, C.square_exit(f[0], f[2], q[0], q[2], v[0], v[2]));
     const bool wet = (k0 & 1) != 0;
     auto end = [&] { for (int a = 0; a < 3; ++a) { g_pane.f[a] = f[a]; g_pane.d[a] = d[a]; } g_pane.T = T; };
+    float cam[kCamValues]; bool have_cam = false;   // the camera, asked for when the first pane is met
     for (int i = 0; i < 224; ++i) {
         ++g_turns;
         const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1];
@@ -691,8 +692,12 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
                     const int ti = tex_of(id, s == 0 ? 0 : 1);
                     const int a0 = s == 1 ? 2 : 0, a1 = (s == 1 || s == 2) ? 1 : 2, an = s == 1 ? 0 : (s == 2 ? 2 : 1);
                     lk[0] = std::min(std::max(r[a0], 0.0f), 0.999f); lk[1] = std::min(std::max(r[a1], 0.0f), 0.999f); lc[0] = c[a0]; lc[1] = c[a1];
-                    const float dn = std::fabs(d[an]), da0 = std::fabs(d[a0]), da1 = std::fabs(d[a1]), pk = (t + T) * (2.0f / float(C.S.focal));
-                    px[0] = pk * std::sqrt(dn * dn + da0 * da0) / std::max(dn, 0.001f); px[1] = pk * std::sqrt(dn * dn + da1 * da1) / std::max(dn, 0.001f);
+                    // (how far the place on the face moves from one pixel to the next: the screen's two steps, along the face's two axes)
+                    if (!have_cam) { camera(cam); have_cam = true; }
+                    const float* cR = cam + 6; const float* cU = cam + 9;
+                    const float pk = (t + T) * (2.0f / cam[12]) * std::fabs(d[0] * cam[3] + d[1] * cam[4] + d[2] * cam[5]) / std::max(std::fabs(d[an]), 0.001f);
+                    px[0] = pk * (std::fabs(cR[a0] * d[an] - d[a0] * cR[an]) + std::fabs(cU[a0] * d[an] - d[a0] * cU[an]));
+                    px[1] = pk * (std::fabs(cR[a1] * d[an] - d[a1] * cR[an]) + std::fabs(cU[a1] * d[an] - d[a1] * cU[an]));
                     int ln[2]; pane_line(float(lc[0]) + lk[0], float(lc[1]) + lk[1], px[0], px[1], true, ln);
                     int tx = int(lk[0] * 8.0f), ty = int(lk[1] * 8.0f);
                     if (ln[0] != 0) tx = ln[0] < 0 ? 0 : 7;
