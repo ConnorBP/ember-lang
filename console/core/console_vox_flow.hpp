@@ -4,9 +4,10 @@
 // only the console writes. What runs is worked out from the sources and the solid blocks alone; whatever way it came about, the state it settles in is the same one:
 //   value       64 where water stands or runs over a free cell (it falls); else the best of what the four neighbours give, less `cost` (64 / (reach + 1)) on open ground, half of it
 //               along one bank (one side of the cell is solid), `chan` in a channel (at most two sides are not solid)
-//   who gives   a source or running water that rests: on a solid block, on a full hollow, a source also on a source. It gives toward the nearest places within four steps where it can fall
-//               (all of them up to the nearest that is not full), and to every free side where there is none
-//   hollows     a layer that has running water in it and whose basin (every cell its water could come to, sideways and down) holds at most `fill` cells is full; it fills from the lowest layer up
+//   who gives   a source or running water that rests: on a solid block, on a full hollow, a source also on a source. It gives toward the nearest places within four steps where it can fall and that
+//               lead on, and to every free side where there is none
+//   hollows     every cell the water in c could come to, sideways and down, is its basin. A basin of at most `fill` cells that fits into 32 x 32 blocks is a hollow: it leads nowhere. A layer of a hollow
+//               that has running water in it is full, and all of the hollow under it; it fills from the lowest layer up
 // The state of a running cell is one byte, State::xl (the cell is shut to the light, so the byte is free): bits 0..6 the value, bit 7 full.
 #pragma once
 #include <cstdint>
@@ -16,6 +17,8 @@ namespace ember::console::vox {
 constexpr int kFlowKinds = 2;
 constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map of heights that say how high running liquid stands (row 320 + x, texel z: two surfaces of 16 bits)
 constexpr int kFlowBasinMost = 1024;    // `fill` at most
+constexpr int kHollowWide = 32;         // a hollow fits into so many blocks each way (so a change of a block matters within 48)
+constexpr int kFlowWavePieces = 6;      // pieces that are looked through in one wave
 constexpr int kFlowTickLooks = 256;     // cells one tick looks at
 constexpr int kFlowTickNotes = 512, kFlowTickBoxes = 16;   // single cells and boxes the cart writes in a tick that are looked at by themselves; more: their pieces are looked through instead
 constexpr int kFlowTickLamps = 3;       // cells a liquid that gives light comes to or leaves in one tick
@@ -45,7 +48,7 @@ int flow_was();
 void flow_draw_all();                   // the map's rows again (heights_reset)
 struct FlowStat { int64_t looks = 0, waves = 0, wrote = 0, levels = 0, basin = 0, ways = 0, worst_ns = 0, ns = 0, ticks = 0, wet = 0, list = 0, dropped = 0, light_ns = 0, look_ns = 0, hollow_ns = 0, map_ns = 0, note_ns = 0; };
 FlowStat& flow_stat();
-extern int g_flow_knob[6];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the rule on purpose: 1 what ran round a change is not looked at again, 2 nor what runs down to it,
-                                        // 3 nor the borders of a piece that comes in, 4 a cell of land that is not here counts as a wall, 5 the state of a running cell is not stored
+extern int g_flow_knob[6];              // tests only: 0 the most cells on a list (0: as ever); each of these breaks the engine on purpose: 1 what runs near a change is not looked at again, 2 what was known of
+                                        // the hollows is kept over a change, 3 nothing is looked at when a piece comes in beside it, 4 a cell of land that is not here counts as a wall, 5 the state is not stored
 
 }  // namespace ember::console::vox

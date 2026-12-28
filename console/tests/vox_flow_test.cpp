@@ -46,28 +46,49 @@ struct Model {
     bool full(int i) const { return free_(i) && f[size_t(i)]; }
     bool rests(int i) const { const int b = nb(i, 4); return wall(b) || full(b) || (src(i) && src(b)); }
     int cost(int i) const { int k = 0; for (int d = 0; d < 4; ++d) k += !wall(nb(i, d)); return !chan ? open : k <= 2 ? chan : k == 3 ? open / 2 : open; }
+    // a hollow: all that the water in c could come to, sideways and down, is at most `fill` cells in 32 x 32 blocks (empty: it is none)
+    std::vector<int> hollow(int c) const {
+        std::vector<int> q{c};
+        if (!fill) return {};
+        std::set<int> seen{c};
+        int x0 = 999, x1 = -999, z0 = 999, z1 = -999;
+        for (size_t h = 0; h < q.size(); ++h) {
+            const int col = q[h] / sy, x = col / sz, z = col % sz;
+            x0 = std::min(x0, x); x1 = std::max(x1, x); z0 = std::min(z0, z); z1 = std::max(z1, z);
+            for (int d = 0; d < 5; ++d) { const int e = nb(q[h], d); if (free_(e) && seen.insert(e).second) q.push_back(e); }
+            if (int(q.size()) > fill || x1 - x0 >= 32 || z1 - z0 >= 32) return {};
+        }
+        return q;
+    }
+    mutable std::vector<int8_t> known;
+    bool leads_on(int b) const {   // a source, or a free cell that lies in no hollow
+        if (src(b)) return true;
+        if (!free_(b)) return false;
+        int8_t& k = known[size_t(b)];
+        if (k < 0) k = hollow(b).empty() ? 1 : 0;
+        return k == 1;
+    }
     int ways(int n) const {
-        int a[4] = {99, 99, 99, 99}, u[4] = {99, 99, 99, 99}, fr = 0;
+        int a[4] = {99, 99, 99, 99}, fr = 0;
         for (int d = 0; d < 4; ++d) {
             const int s = nb(n, d);
             if (!free_(s)) continue;
             fr |= 1 << d;
             std::set<int> seen{n, s};
             std::vector<int> r{s};
-            for (int k = 1; k <= 4 && !r.empty(); ++k) {
+            for (int k = 1; k <= 4 && !r.empty() && a[d] == 99; ++k) {
                 std::vector<int> nx;
                 for (int c : r) {
-                    const int b = nb(c, 4);
-                    if (!wall(b)) { a[d] = std::min(a[d], k); if (!full(b)) { u[d] = std::min(u[d], k); continue; } }
+                    if (leads_on(nb(c, 4))) { a[d] = k; break; }
                     for (int e = 0; e < 4; ++e) { const int q = nb(c, e); if (free_(q) && seen.insert(q).second) nx.push_back(q); }
                 }
                 r = nx;
             }
         }
-        const int m = *std::min_element(u, u + 4);
+        const int m = *std::min_element(a, a + 4);
         if (m == 99) return fr;
         int o = 0;
-        for (int d = 0; d < 4; ++d) if (a[d] <= m) o |= 1 << d;
+        for (int d = 0; d < 4; ++d) if (a[d] == m) o |= 1 << d;
         return o;
     }
     int value(int c) const {
@@ -85,7 +106,8 @@ struct Model {
     }
     bool settle() {
         const int n = sx * sy * sz;
-        v.assign(size_t(n), 0); f.assign(size_t(n), 0);
+        v.assign(size_t(n), 0); f.assign(size_t(n), 0); known.assign(size_t(n), -1);
+        std::vector<std::vector<int>> hol(static_cast<size_t>(n)); std::vector<uint8_t> asked(static_cast<size_t>(n), 0);
         for (int round = 0; round < 5000; ++round) {
             bool ch = false;
             for (int i = 0; i < n; ++i) {
@@ -93,11 +115,8 @@ struct Model {
                 const int w = value(i);
                 if (w != v[size_t(i)]) { v[size_t(i)] = uint8_t(w); ch = true; }
                 if (w == 0 || !fill) continue;
-                std::vector<int> q{i};
-                std::set<int> seen{i};
-                bool shut = true;
-                for (size_t h = 0; h < q.size() && shut; ++h) { for (int d = 0; d < 5; ++d) { const int e = nb(q[h], d); if (free_(e) && seen.insert(e).second) q.push_back(e); } if (int(q.size()) > fill) shut = false; }
-                if (shut) for (int c : q) if (!f[size_t(c)]) { f[size_t(c)] = 1; ch = true; }
+                if (!asked[size_t(i)]) { asked[size_t(i)] = 1; hol[size_t(i)] = hollow(i); }
+                for (int c : hol[size_t(i)]) if (!f[size_t(c)]) { f[size_t(c)] = 1; ch = true; }
             }
             if (!ch) return true;
         }
@@ -134,7 +153,7 @@ void bounded(int runs, int reach, int fill, int chan) {
         for (int x = 0; x < sx; ++x) for (int z = 0; z < sz; ++z) { const int h = kind == 0 ? 3 + rnd(2) : kind == 1 ? 2 + (x + z) / 6 : 4; for (int y = 0; y < h; ++y) put(x, y, z, ROCK); }
         while (!vox::relight(&u)) {}
         ok(vox::flow_define(WATER, RUN, how(reach, 4, fill, chan), 0), "vox_flow takes the water");
-        Model m{sx, sy, sz, 64 / (reach + 1), chan, fill, {}, {}, {}};
+        Model m{sx, sy, sz, 64 / (reach + 1), chan, fill, {}, {}, {}, {}};
         for (int k = 0; k < 24; ++k) {
             const int e = rnd(10), x = rnd(sx), z = rnd(sz), y = rnd(sy);
             if (e < 4) { const int y1 = 1 + rnd(5), a1 = std::min(sx, x + 1 + rnd(3)), b1 = std::min(sz, z + 1 + rnd(3)); for (int a = x; a < a1; ++a) for (int b = z; b < b1; ++b) put(a, y1, b, 0); }
@@ -168,7 +187,7 @@ void bounded(int runs, int reach, int fill, int chan) {
 
 // the present state against the plain model, in a bounded world
 int unlike(int sx, int sy, int sz, int reach, int fill, int chan) {
-    Model m{sx, sy, sz, 64 / (reach + 1), chan, fill, {}, {}, {}};
+    Model m{sx, sy, sz, 64 / (reach + 1), chan, fill, {}, {}, {}, {}};
     m.t.assign(size_t(sx * sy * sz), 0);
     const uint8_t* c = vox::state().cells;
     for (size_t i = 0; i < m.t.size(); ++i) m.t[i] = (c[i] & 0x80) || c[i] == RUN ? 0 : c[i] == WATER ? 2 : 1;
@@ -265,7 +284,7 @@ int ecell(int x, int y, int z) { return int(vox::world_cell(x, y, z)); }
 int estate(int x, int y, int z) { int px, pz; if (!vox::win_locate(x, z, &px, &pz)) return -1; const vox::State& S = vox::state(); return S.xl[(int64_t(px) * S.sz + pz) * S.sy + y]; }
 bool g_edge = false;
 void compare(const std::string& what) {
-    Model m{2 * B, 24, 2 * B, 8, 1, 200, {}, {}, {}};
+    Model m{2 * B, 24, 2 * B, 8, 1, 200, {}, {}, {}, {}};
     m.t.assign(size_t(m.sx * m.sy * m.sz), 0);
     for (int x = 0; x < 2 * B; ++x) for (int z = 0; z < 2 * B; ++z) for (int y = 0; y < 24; ++y) { const int c = ecell(x - B, y, z - B); m.t[size_t(m.id(x, y, z))] = (c & 0x80) || c == RUN || c == REED ? 0 : c == WATER ? 2 : 1; }
     ok(m.settle(), "the plain model settles");
