@@ -658,6 +658,20 @@ int main() {
         CodeGenCtx pl = with_layouts(base_ctx()); pl.module_handle_records_base = 0; pl.module_dispatch_records_base = 0;
         ck(!emit_throws(mk(), pl),
            "[M4] control: no keyed dispatch and no records tables: the call is compiled with its layout check");
+        // the ARM64 emitter has the same refusal for its cross-module path (emit only: no ARM64 code is run here)
+        auto arm_throws = [&](const CodeGenCtx& c, std::string* msg) {
+            try { (void)emit_arm64(mk(), c); } catch (const std::exception& e) { if (msg) *msg = e.what(); return true; }
+            return false;
+        };
+        m4.clear();
+        ck(arm_throws(with_layouts(base_ctx()), &m4) && m4.find("layout check") != std::string::npos,
+           "[M4] arm64: cross-module handles + layout check asked for: the compile is refused");
+        m4.clear();
+        const bool arm_plain = arm_throws(pl, &m4);
+        ck(!arm_plain, ("[M4] arm64 control: no records tables: the call is compiled with its layout check (" + m4 + ")").c_str());
+        m4.clear();
+        const bool arm_nolay = arm_throws(base_ctx(), &m4);
+        ck(!arm_nolay, ("[M4] arm64 control: cross-module handles without the layout check asked for still compile (" + m4 + ")").c_str());
     }
     // ── [RH] raw home reloads (RV-arm64loader-5 x86 twin) ──
     {
