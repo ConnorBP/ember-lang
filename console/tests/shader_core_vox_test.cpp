@@ -1013,45 +1013,66 @@ void cross_tests() {
 
 
 // ---- vox_skin: the smaller pictures of a texture and the pick of one of them ----
-// The sheet of a texture (a 15 x 15 patch in rows of 16: size s starts at 16 - 2 s, along u and along v) is checked against a plain version of the rules written here:
-// size 8 is the texture itself, a smaller texel has the most frequent colour of the texels it stands for (a tie goes to the colour that is rarer in the whole picture), and
-// the pictures are as bright as the texture except where a light reached its limit. `shift` reads the texels one row down (the control: it must be seen).
+// The sheet of a built thing (a 15 x 15 patch in rows of 16: size s starts at 16 - 2 s, along u and along v) is checked against rules written here once more: size 8 is the texture itself (255 a hole); in size 4
+// and 2 a cell covers the texels from half a cell before it; a row of one colour that is not the picture's own is a line and fills a whole row of cells, as many as hold one but at most half of them;
+// a frame (all four edges of one colour) is the first row and the first column of size 4 and nothing else; no cell has a colour the texture has not. `shift` reads the cells one row down (the control).
 double lum_of(int c) { const uint8_t* p = ec_palette_rgba(); return 77.0 * p[c * 4] + 150.0 * p[c * 4 + 1] + 29.0 * p[c * 4 + 2] + 256.0; }
 double skin_gain(int n) { return double((8 + (n & 7)) << (n >> 3)) / 16.0; }
-// returns the number of sheets with a wrong colour or a size-8 texel that is not the texture; `dim` counts the pictures more than 12 % off in brightness, `dim_free` of them with a light at its limit
-int check_sheets(const uint8_t* look, int shift, int* dim, int* dim_free, int* pictures) {
+struct Sheets { int pictures = 0, lines = 0, frames = 0, off = 0; };   // pictures looked at, those with a line, sizes 4 x 4 of a framed texture, pictures more than 20 % off in brightness (none at a light limit)
+int check_sheets(const uint8_t* look, int shift, Sheets* seen) {
   int bad = 0;
-  *dim = *dim_free = *pictures = 0;
+  *seen = Sheets();
+  const vox::State& S = vox::state();
   for (int t = 0; t < 160; ++t) {
     if (!look[165 * 256 + t]) continue;
-    const vox::State& S = vox::state();
-    int f[64], n[16] = {};
-    for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; ++n[f[i]]; }
     const uint8_t* sh = look + size_t(176 + t) * 256;
+    auto tex = [&](int x, int y) { return int(S.tex[t][(y & 7) * 8 + (x & 7)]); };
+    auto cell = [&](int w, int h, int x, int y) { return int(sh[(16 - 2 * h + (y + shift) % h) * 16 + 16 - 2 * w + x]); };
+    // the picture's own colour: the most frequent outside the rows of one colour (a tie: the more frequent in the whole, then the smaller number)
+    int own[256] = {}, all[256] = {}, uni[8], field = -1;
+    for (int y = 0; y < 8; ++y) {
+      uni[y] = tex(0, y);
+      for (int x = 0; x < 8; ++x) { ++all[tex(x, y)]; if (tex(x, y) != uni[y]) uni[y] = -1; }
+      if (uni[y] < 0) for (int x = 0; x < 8; ++x) ++own[tex(x, y)];
+    }
+    for (int c = 0; c < 256; ++c) if (c < 16 || c == 255) if (field < 0 || own[c] > own[field] || (own[c] == own[field] && all[c] > all[field])) field = c;
+    auto is_line = [&](int y) { return uni[y & 7] >= 0 && uni[y & 7] != field && uni[y & 7] != 255; };
+    bool frame = true;
+    for (int k = 0; k < 8; ++k) frame = frame && tex(k, 0) == tex(0, 0) && tex(k, 7) == tex(0, 0) && tex(0, k) == tex(0, 0) && tex(7, k) == tex(0, 0);
+    frame = frame && tex(0, 0) != 255 && field != tex(0, 0) && own[tex(0, 0)] <= 12;   // (the six rows between the edges give two texels each)
+    for (int y = 1; y < 7; ++y) frame = frame && !is_line(y);
     double mean = 0;
-    for (int i = 0; i < 64; ++i) mean += lum_of(f[i]) / 64.0;
+    for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) mean += (tex(x, y) == 255 ? 0.75 * lum_of(S.texmain[t]) : lum_of(tex(x, y))) / 64.0;
     for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) {
-      double got = 0; bool at_limit = false, wrong = false;
+      ++seen->pictures;
+      bool wrong = false, limit = false;
+      double got = 0;
       for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-        const int cw = 8 / w, ch = 8 / h;
-        int v[16] = {}, top = 0;
-        for (int j = 0; j < ch; ++j) for (int i = 0; i < cw; ++i) ++v[f[(y * ch + j) * 8 + x * cw + i]];
-        for (int c = 0; c < 16; ++c) top = std::max(top, v[c]);
-        std::vector<int> cand;
-        for (int c = 0; c < 16; ++c) if (v[c] == top) cand.push_back(c);
-        int best = cand[0];
-        for (int c : cand) if (n[c] < n[best]) best = c;
-        const int yy = std::min(y + shift, h - 1);
-        const int b = sh[(16 - 2 * h + yy) * 16 + 16 - 2 * w + x];
-        if ((b & 15) != best) wrong = true;
-        if (h == 8 && w == 8 && skin_gain(b >> 4) != 1.0) wrong = true;
+        const int b = cell(w, h, x, y);
+        if (w * h == 64 && b != (tex(x, y) == 255 ? 255 : (tex(x, y) | 128))) wrong = true;
+        if (b != 255 && !all[b & 15]) wrong = true;
         const double g = skin_gain(b >> 4);
-        if (g >= 1.8 || (cand.size() > 1 && g >= 1.1)) at_limit = true;
-        got += lum_of(b & 15) * g / double(w * h);
+        limit = limit || (b != 255 && (g >= 1.8 || g <= 0.55));
+        got += (b == 255 ? 0.75 * lum_of(S.texmain[t]) : lum_of(b & 15) * g) / double(w * h);
+      }
+      if (h == 4 || h == 2) {
+        int hold = 0, full = 0;
+        for (int y = 0; y < h; ++y) {
+          int line = -1;
+          for (int k = 0; k < 8 / h; ++k) if (is_line(y * 8 / h - 4 / h + k + 8)) line = uni[(y * 8 / h - 4 / h + k + 8) & 7];
+          hold += line >= 0;
+          bool whole = true;   // a row of cells in one line colour, on a row that holds a line
+          for (int x = 0; x < w; ++x) { const int b = cell(w, h, x, y); bool one = false; for (int k = 0; k < 8 / h; ++k) { const int yy = (y * 8 / h - 4 / h + k + 8) & 7; one = one || (is_line(yy) && b != 255 && (b & 15) == uni[yy]); } whole = whole && one; }
+          full += whole;
+        }
+        if (hold > 0) { ++seen->lines; if (full < std::min(hold, h / 2)) wrong = true; }
+      }
+      if (frame && w == 4 && h == 4) {
+        ++seen->frames;
+        for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) { const int b = cell(4, 4, x, y); if ((b != 255 && (b & 15) == tex(0, 0)) != (x == 0 || y == 0)) wrong = true; }
       }
       if (wrong) ++bad;
-      ++*pictures;
-      if (std::fabs(got - mean) > 0.12 * mean) { ++*dim; if (at_limit) ++*dim_free; }
+      if (std::fabs(got - mean) > 0.2 * mean && !limit) ++seen->off;
     }
   }
   return bad;
@@ -1119,8 +1140,19 @@ int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float
   if (swap_uv) { std::swap(uu, vv); std::swap(lu, lv); }
   const int patch = look[size_t(496) * 256 + size_t(wall ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127))] << 8;
   if (!loose) {
-    lu = std::min(lu, 3); lv = std::min(lv, 3);
-    return patch | look[size_t(176 + tex) * 256 + size_t(16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu)];
+    // a cell is 1, 2, 4 texels wide, then a block of a pair, then everything; it begins half a cell before the block's (or the pair's) edge
+    auto pick = [&](float w, long texel, int* size) {
+      const float q0 = std::max(w, c) * k, q = q0 > 1.0f ? q0 * 1.5f - 0.5f : q0;
+      const long wide = q < 1.0f ? 1 : (q < 4.0f ? 2 : (q < 8.0f ? 4 : (q < 16.0f ? 8 : 16)));
+      *size = wide == 1 ? 8 : (wide == 2 ? 4 : (wide <= 8 ? 2 : 1));
+      long at = texel + wide / 2, cellno = at >= 0 ? at / wide : -((-at + wide - 1) / wide);
+      cellno %= *size; return int(cellno < 0 ? cellno + *size : cellno);
+    };
+    const int bu = side == 1 ? z : x, bv = wall ? -y : z;
+    int su, sv;
+    const int cu = pick(swap_uv ? a[va] : a[ua], long(bu) * 8 + uu, &su), cv = pick(swap_uv ? a[ua] : a[va], long(bv) * 8 + vv, &sv);
+    const int b = look[size_t(176 + tex) * 256 + size_t(16 - 2 * sv + cv) * 16 + 16 - 2 * su + cu];
+    return patch | (b == 255 ? S.texmain[tex] | 64 : b);   // (a hole the walk did not go through: the main colour at three quarters)
   }
   // the sheet: 0 the picture itself, 1 as soon as anything is made coarser, 2 from half a block, 3 from two blocks (never for what has holes)
   const int fine = std::min(lu, lv), coarse = std::min(std::max(lu, lv), 8);
@@ -1155,13 +1187,11 @@ void skin_tests(const std::string& repo) {
       vox::set_texture(t, art);
     }
     const uint8_t* look = ec_vox_look();
-    int dim, dim_free, pics;
-    const int bad = check_sheets(look, 0, &dim, &dim_free, &pics);
-    ok(bad == 0, "vox_skin sheets: size 8 is the texture and every small texel has the colour the rule gives (160 random textures, " + std::to_string(bad) + " wrong)");
-    ok(pics == 160 * 16, "vox_skin sheets: 16 pictures of each texture");
-    ok(dim == dim_free, "vox_skin sheets: a small picture more than 12 % off in brightness has a light at its limit (" + std::to_string(dim) + " off, " + std::to_string(dim_free) + " at a limit)");
-    const int bad_ctl = check_sheets(look, 1, &dim, &dim_free, &pics);
-    ok(bad_ctl > 100, "vox_skin sheets control: texels read one row down are seen (" + std::to_string(bad_ctl) + " sheets wrong)");
+    Sheets n;
+    const int bad = check_sheets(look, 0, &n);
+    ok(bad == 0 && n.pictures == 160 * 16 && n.lines > 100, "vox_skin sheets: size 8 is the texture, lines keep their rows of cells, no new colours (160 random textures, " + std::to_string(bad) + " wrong, " + std::to_string(n.lines) + " with a line)");
+    const int bad_ctl = check_sheets(look, 1, &n);
+    ok(bad_ctl > 100, "vox_skin sheets control: cells read one row down are seen (" + std::to_string(bad_ctl) + " wrong)");
     int sheets, off;
     const int loose = check_loose(look, 0, &sheets, &off);
     ok(loose == 0 && sheets == 640, "vox_skin loose sheets: every texel follows the rules (" + std::to_string(loose) + " wrong in " + std::to_string(sheets) + " sheets)");
@@ -1189,12 +1219,42 @@ void skin_tests(const std::string& repo) {
       for (int t = 0; t < 4; ++t) ec_tick(0);
       vox::want_skin();   // the cart's shade call does this once it draws; the core is asked here
       const uint8_t* look = ec_vox_look();
-      int dim, dim_free, pics;
-      const int bad = check_sheets(look, 0, &dim, &dim_free, &pics);
-      std::printf("  vox_skin: Cairnlight's %d small pictures, %d wrong, %d more than 12 %% off (%d of them at a light limit)\n", pics, bad, dim, dim_free);
-      ok(pics > 1000 && bad == 0, "vox_skin sheets: all of Cairnlight's textures follow the rules");
-      ok(dim == dim_free && dim < pics / 8, "vox_skin sheets: Cairnlight's pictures keep their brightness except at a light limit");
-      ok(check_sheets(look, 1, &dim, &dim_free, &pics) > 50, "vox_skin sheets control: Cairnlight's texels read one row down are seen");
+      Sheets sn;
+      const int bad = check_sheets(look, 0, &sn);
+      std::printf("  vox_skin: Cairnlight's %d small pictures, %d wrong, %d with a line, %d of a framed texture in size 4, %d more than 20 %% off in brightness\n", sn.pictures, bad, sn.lines, sn.frames, sn.off);
+      ok(sn.pictures > 1000 && bad == 0 && sn.lines > 100 && sn.frames >= 4, "vox_skin sheets: all of Cairnlight's textures keep their lines and frames");
+      ok(sn.off < sn.pictures / 20, "vox_skin sheets: Cairnlight's pictures keep their brightness");
+      ok(check_sheets(look, 1, &sn) > 50, "vox_skin sheets control: Cairnlight's cells read one row down are seen");
+      // a wall of glass, looked at from 2 to 45 blocks: along a line through the middle of the panes every joint of two blocks shows, and the clear part never goes (its frame is one texel of eight)
+      {
+        const vox::State& S = vox::state();
+        int glass = 0;
+        for (int id = 1; id < 128 && !glass; ++id) {
+          if (!S.blk[id].set || S.blk[id].flags != 4 || S.blk[id].side >= 160) continue;
+          const uint8_t* a = S.tex[S.blk[id].side];
+          bool edge = true; int clear = 0;
+          for (int k = 0; k < 8; ++k) edge = edge && a[k] == a[0] && a[56 + k] == a[0] && a[k * 8] == a[0] && a[k * 8 + 7] == a[0] && a[0] < 16;
+          for (int k = 0; k < 64; ++k) clear += a[k] == 255;
+          if (edge && clear > 24) glass = id;
+        }
+        ok(glass > 0, "vox_skin glass: Cairnlight's glass is found by its picture");
+        const float ahead[3] = {0.0f, 0.0f, 1.0f};
+        const int hole = S.texmain[S.blk[glass].side] | 64;
+        int missing = 0, thick = 0, rounds = 0;
+        for (float far = 2.0f; far <= 34.0f; far += 0.5f) {
+          const float px = far / 150.0f;   // a pixel's width in blocks
+          int frame = 0, dots = 0;
+          for (int b = 4; b < 24; ++b) {   // the joint between block b - 1 and b: a pixel of the frame lies within a sixth of a block of it
+            bool there = false;
+            for (int i = int((float(b) - 0.17f) / px); float(i) * px < float(b) + 0.17f; ++i) { const float at = (float(i) + 0.5f) * px; there = there || (vox::skin(glass, 2, int(at), 20, 7, at - std::floor(at), 0.45f, far, ahead, 150.0f, 1.3f) & 255) != hole; }
+            missing += !there; ++rounds;
+          }
+          for (float at = 4.0f; at < 24.0f; at += px) { frame += (vox::skin(glass, 2, int(at), 20, 7, at - std::floor(at), 0.45f, far, ahead, 150.0f, 1.3f) & 255) != hole; ++dots; }
+          thick += frame > dots * 6 / 10 || frame < dots / 8;
+        }
+        ok(missing == 0, "vox_skin glass: every joint of a wall of glass shows from 2 to 34 blocks (" + std::to_string(missing) + " of " + std::to_string(rounds) + " missing)");
+        ok(thick == 0, "vox_skin glass: the frame is an eighth to six tenths of the wall at every distance (" + std::to_string(thick) + " distances outside)");
+      }
       int sheets, off;
       const int loose = check_loose(look, 0, &sheets, &off);
       ok(loose == 0 && sheets > 300, "vox_skin loose sheets: Cairnlight's follow the rules (" + std::to_string(loose) + " wrong in " + std::to_string(sheets) + " sheets)");

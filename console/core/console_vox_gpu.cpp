@@ -424,18 +424,16 @@ const uint8_t* skins() {
                             for (int k = 0; k < cw; ++k) { const int xx = (x * cw - ox + k) & 7; if (jt >> xx & 1) c = f[row * 8 + xx]; }
                             want = mean + (float(lum[c]) - mean) * soft(bits_of(jt), bits_of(jc), w);
                         } else {
-                            int v[17] = {}, sum = 0, m = 0, best = -1; bool tie = false;
+                            int v[17] = {}, sum = 0, m = 0, best = -1;
                             for (int k = 0; k < ch; ++k) for (int q = 0; q < cw; ++q) {
                                 const int yy = (y * ch - oy + k) & 7, xx = (x * cw - ox + q) & 7, a = f[yy * 8 + xx];
                                 if ((h > 1 && rows >> yy & 1) || (w > 1 && joints[yy] >> xx & 1)) continue;   // (a line that is not shown here; in the last size all texels are counted together)
                                 ++v[a]; sum += lum[a]; ++m;
                             }
                             for (int a = 0; a < 17; ++a) if (v[a] && (best < 0 || v[a] > v[best] || (v[a] == v[best] && (n[a] < n[best]) == (m == cw * ch)))) best = a;   // (beside a line half a cell speaks for the whole: a speck does not win it)
-                            for (int a = 0; a < 17; ++a) tie = tie || (a != best && best >= 0 && v[a] == v[best]);
                             if (best >= 0) c = best;
                             const float cell = m > 0 ? float(sum) / float(m) : float(lum[c]);
                             want = w * h == 64 ? float(lum[c]) : float(lum[c]) + (cell - float(lum[c])) * 0.6f;
-                            if (tie) want = std::min(want, float(lum[c]) * 1.125f);
                         }
                         g_skin[t][(16 - 2 * h + y) * 16 + 16 - 2 * w + x] = uint8_t(c == kClear ? 255 : skin_byte(c, w * h == 64 ? 1.0f : want / float(lum[c])));
                     }
