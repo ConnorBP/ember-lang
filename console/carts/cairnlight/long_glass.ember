@@ -6,9 +6,8 @@
 // on it, diagonals four blocks long (they keep their width far off), and its top row mirrors a little more of the sky toward its upper edge.
 // n and w are the hit's `panes` and `pane` (the whole Hit handed to a function costs every pixel a copy: 0.6 ms a picture on the handheld); d is the look's direction at the pane; sc and slv are the sky's hue and level that land has worked out for this pixel already (the horizon's for land, the look's own for the sky):
 // a second sky for the mirrored direction cost every pixel of every picture 0.8 ms on the handheld, also with no glass in view.
-fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
-    if (w == 0) { return v; }
-    let n: i64 = (w >> 10) & 3;
+fn glass_tint(v: i64, n: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
+    if (n == 0) { return v; }
     let s: i64 = (w >> 7) & 7;
     let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
     let k2: f32 = k * k;
@@ -30,7 +29,7 @@ fn glass_tint(v: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
     return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
 }
 // the same for the rare ends of land (a glint, an outline, water at a low angle): only the light that is lost. (Each call of glass_tint is a copy of it in the chip's program.)
-fn glass_dim(v: i64, w: i64) -> i64 { return w == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - ((w >> 10) & 3) * 4)) >> 5) << 8); }
+fn glass_dim(v: i64, n: i64) -> i64 { return n == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - n * 4)) >> 5) << 8); }
 // ice: the look ends at its face. It is milky: v, the sky in the look's own direction (clouds, stars, the horizon), shines through the milk, and the milk is as light as the light a block deep in it
 // (sk the sky's, lp the lamps': a lamp in a cave of ice makes its walls glow outside). Its outer edges and top row are light, and near by the light texels of its picture are cracks.
 fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
