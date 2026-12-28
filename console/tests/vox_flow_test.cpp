@@ -171,6 +171,7 @@ bool river(int64_t x) { return x >= 6 && x < 15; }
 bool land(void*, int64_t x0, int64_t z0, int64_t* units) {
     int64_t u = 0; bool bad = false;
     for (int64_t x = x0; x < x0 + 16; ++x) for (int64_t z = z0; z < z0 + 16; ++z) {
+        if (x >= -40 && x < -30 && z >= -5 && z < 5) { vox::box(vox::wide_place(x, 0, z), vox::wide_place(x, 5, z), ROCK, -1, &u, &bad); vox::box(vox::wide_place(x, 6, z), vox::wide_place(x, 8, z), WATER, -1, &u, &bad); continue; }   // a pond of 300 cells
         const int h = river(x) ? 6 : river(x - 1) || river(x + 1) ? 10 : land_height(x, z);
         vox::box(vox::wide_place(x, 0, z), vox::wide_place(x, h - 1, z), ROCK, -1, &u, &bad);
         if (river(x)) vox::box(vox::wide_place(x, 6, z), vox::wide_place(x, 8, z), WATER, -1, &u, &bad);
@@ -284,6 +285,34 @@ void endless(int runs) {
     }
     std::printf("endless: %d worlds, %d settled states equal the plain model (%d of them reached the edge of the box and were not compared)\n", runs, settled, edges);
 }
+int count(int id, int x0, int x1, int z0, int z1) { int n = 0; for (int x = x0; x <= x1; ++x) for (int z = z0; z <= z1; ++z) for (int y = 0; y < 24; ++y) n += ecell(x, y, z) == id; return n; }
+void ponds() {
+    vox::reset();
+    g_store.files.clear();
+    int64_t u = 0; bool bad = false;
+    vox::endless_new(1, &u);
+    blocks();
+    vox::flow_define(WATER, RUN, how(7, 12, 200, 1) | int64_t(1000) << 28, 0);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+    esettle(500);
+    ok(count(WATER, -40, -31, -5, 4) == 300 && vox::flow_stat().wrote == 0, "a pond nobody touched stays as it is");
+    auto box = [&](int x0, int y0, int z0, int x1, int y1, int z1, int id) { vox::box(vox::wide_place(x0, y0, z0), vox::wide_place(x1, y1, z1), id, -1, &u, &bad); };
+    box(-29, 1, -8, -12, 4, 8, 0);              // a cave
+    box(-30, 4, 0, -30, 8, 0, 0);               // a shaft from the pond's edge down into it, as deep as the pond
+    int64_t t = 0;
+    for (; t < 40000 && count(WATER, -40, -31, -5, 4) > 0; ++t) tick();
+    esettle(8000);
+    ok(count(WATER, -40, -31, -5, 4) == 0, "the pond runs out through a hole at its foot: " + std::to_string(count(WATER, -40, -31, -5, 4)) + " sources left after " + std::to_string(t) + " ticks");
+    ok(count(RUN, -44, 5, -20, 20) == 0, "and all that ran is dry: " + std::to_string(count(RUN, -44, 5, -20, 20)));
+    std::printf("ponds: 300 cells run out in %lld ticks\n", (long long)t);
+    const int r0 = count(WATER, 6, 14, -20, 20);
+    box(5, 8, 0, 5, 8, 0, 0); box(-12, 4, 0, 4, 8, 0, 0);
+    for (int i = 0; i < 3000; ++i) tick();
+    ok(count(WATER, 6, 14, -20, 20) == r0, "a river gives for ever");
+    ok(count(RUN, -44, 5, -20, 20) > 5, "and runs into the cave");
+}
+
 // ---- what it costs: scenes in an endless world ----
 double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void scene(const char* name, void (*make)()) {
@@ -336,12 +365,14 @@ void bench() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench(); return 0; }
+    if (argc > 1 && std::strcmp(argv[1], "--ponds") == 0) { ponds(); return g_fails; }
     const int n = argc > 1 && argv[1][0] != '-' ? std::atoi(argv[1]) : 40;
     if (argc > 2) g_seed = uint32_t(std::atoi(argv[2]));
     bounded(n, 7, 512, 1);
     bounded(n, 7, 40, 1);
     bounded(n, 7, 0, 0);
     bounded(n / 2, 3, 0, 2);
+    ponds();
     endless(n);
     std::printf("vox_flow_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     return g_fails ? 1 : 0;

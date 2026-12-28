@@ -521,37 +521,50 @@ void run_jobs(int k) {
 }
 // Every 30 ticks one of the places where a source of the land gives: when the still body it belongs to holds at most `pond` cells it loses 4 of its highest ones. They go on standing as running
 // liquid that the others feed, so the layer sinks as a whole when its last one is gone. A river, a lake: more cells than that, or land that is not here: they give for ever.
-void ponds(int k) {
+bool pond_step(int k) {   // false: this place says nothing any more, the next one may
     Kind& L = K[k];
-    if (L.leaks.empty()) return;
+    if (L.leaks.empty()) return true;
     if (L.lat >= L.leaks.size()) L.lat = 0;
     const uint32_t p = L.leaks[L.lat];
     auto forget = [&]() { L.leaks.erase(L.leaks.begin() + long(L.lat)); };
-    if (role(k, p) != kSrc || win_cell_edited(X(p), Y(p), Z(p))) { forget(); return; }
-    bool gives = false;
-    for (int d = 0; d < 5 && !gives; ++d) { uint32_t q; gives = nrole(k, p, d, &q) == kRun && !pool(q) && (d == 4 || (rests(k, p, kSrc) && (ways_memo(k, p) >> d & 1))); }
-    if (!gives) { forget(); return; }
+    if (role(k, p) != kSrc || win_cell_edited(X(p), Y(p), Z(p))) {   // it is gone: one of its neighbours takes its place on the list
+        for (int d = 4; d >= 0; --d) { uint32_t q; if (nrole(k, p, d, &q) == kSrc && !win_cell_edited(X(q), Y(q), Z(q)) && std::find(L.leaks.begin(), L.leaks.end(), q) == L.leaks.end()) { L.leaks[L.lat] = q; return false; } }
+        forget();
+        return false;
+    }
     g_seen.clear(); g_seen.put(p);
     static std::vector<uint32_t> body;
     body.assign(1, p);
     int top = 0;
+    bool gives = false;
     for (size_t h = 0; h < body.size(); ++h) {
         ++g_st.basin;
         top = std::max(top, Y(body[h]));
-        for (int d = 0; d < 6; ++d) { uint32_t q; const int r = nrole(k, body[h], d, &q); if (r == kUnknown) { forget(); return; } if (r == kSrc && g_seen.put(q)) body.push_back(q); }
-        if (int(body.size()) > L.pond) { forget(); return; }
+        for (int d = 0; d < 6; ++d) {
+            uint32_t q;
+            const int r = nrole(k, body[h], d, &q);
+            if (r == kUnknown) { forget(); return false; }
+            if (r == kSrc && g_seen.put(q)) body.push_back(q);
+            if (!gives && d != 5 && r == kRun && !pool(q)) gives = d == 4 || (rests(k, body[h], kSrc) && (ways_memo(k, body[h]) >> d & 1));
+        }
+        if (int(body.size()) > L.pond) { forget(); return false; }
     }
+    if (!gives) { forget(); return false; }
     std::vector<uint32_t> hi;
     for (const uint32_t c : body) if (Y(c) == top && !win_cell_edited(X(c), Y(c), Z(c))) hi.push_back(c);
     std::sort(hi.begin(), hi.end());
     if (hi.size() > 4) hi.resize(4);
-    if (hi.empty()) { forget(); return; }
+    if (hi.empty()) { forget(); return false; }
     for (const uint32_t c : hi) g_wr.push_back(Wr{c, uint8_t(L.run)});
     apply();
     ++g_epoch;
     for (const uint32_t c : hi) { set_val(c, 0, true); around(k, c); }
+    // (one place a pond is enough on the list)
+    for (size_t i = L.leaks.size(); i-- > 0;) if (i != L.lat && g_seen.has(L.leaks[i])) { L.leaks.erase(L.leaks.begin() + long(i)); if (i < L.lat) --L.lat; }
     ++L.lat;
+    return true;
 }
+void ponds(int k) { for (int n = 0; n < 6 && !pond_step(k); ++n) {} }
 // a piece is looked through: the list was full, or it has just come in
 void scan_piece(int slot) {
     const State& S = mut();
