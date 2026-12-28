@@ -348,7 +348,7 @@ fn tick() {
             return;
         }
         if (g_world == 3 && g_wd_state != 0 && (btnp(2) || btnp(3) || btnp(8) || btnp(16) || btnp(17))) { wd_open(); return; }      // the list of worlds (the Long Land)
-        if ((g_have_save != 0 || save_bad()) && btn(5) && g_world != 3) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (((g_world == 3 ? (save_bad() && g_wd_cur == 0) : g_have_save != 0 || save_bad())) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }      // (the Long Land: HOLD B is only the way out of a damaged first world; another world is made in the list, and an erase is asked twice there)
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }

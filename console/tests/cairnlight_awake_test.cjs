@@ -350,7 +350,7 @@ async function broken() {
     const seed = (await block(b)).seed; await save(b); keep(host);
     host.bs.damaged[3] = true;
     b = await play(host, src, OPS, 77); const s0 = await block(b);
-    if (how === 'new') { await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.A, 4); await b.idle(8); await b.press(BTN.A, 4); await b.idle(400); }       // the list of worlds (cairnlight_worlds_test): NEW WORLD, START
+    if (how === 'new') { for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 30); await b.toTitle(); await b.idle(5); await b.press(BTN.A, 5); }
     else { await b.press(BTN.A, 4); await b.idle(4); await b.raw(bit(BTN.A)); if (how === 'killed') keep(host); else await b.idle(20); }
     if (how === 'killed') { host.bs.slots[3] = { a: null, b: null }; host.bs.damaged[3] = false; }          // the damaged block is gone, the first save of the new run was never written
     else { await b.idle(10); await stand(b, x, y + 1, z); }
@@ -365,7 +365,7 @@ async function broken() {
   check(r.blob >= 3, 'the store says the block is damaged (' + r.blob + ')');
   check(r.s1 === r.seed && r.there.join() === stands, 'A, then YES: a new run on the same land, what was built stands there (' + r.there + ')');
   check(!r.damaged && r.have === 1 && r.s2 === r.seed && r.again.join() === stands, 'the new run is saved and comes back, land and all');
-  const n = await go(CART, 'new'); check(n.s1 !== n.seed && n.there[1] !== K.B_GLASS, 'the list\'s NEW WORLD is the way to another world: another seed, nothing built');
+  const n = await go(CART, 'new'); check(n.s1 !== n.seed && n.there[1] !== K.B_GLASS, 'HOLD B is still the way to a new world: another seed, nothing built');
   const k = await go(CART, 'killed'); check(k.s2 === k.seed && k.again.join() === stands, 'the program ends before the new run was saved once: the land is still there (' + k.again + ')');
   const c = await go(mutate(CART, '(st != 0 || load(LL_KEPT) == 1)', 'st != 0').replace('(st == 0 && load(LL_KEPT) != 1)', 'st == 0'), 'killed');
   control(c.s2 !== c.seed || c.again.join() !== stands, 'without the mark that the land is kept such an end loses it');
