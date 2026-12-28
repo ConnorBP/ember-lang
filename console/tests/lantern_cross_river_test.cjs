@@ -181,6 +181,12 @@ function pushes(M, src, hands, set, n) {
     g.run(4, BTN.U); g.run(2, 0); g.run(4, BTN.R);
     s = g.run(12, 0);
     check(s.row === 8 && s.fx - x0 === 16 * FP, 'UP and then, let go, RIGHT are two hops');
+    // W A S D are a stick as well as buttons: W, then D while W is still down, then D alone
+    g.tick(0, [0, 0, 9, 100]); g.run(4, 0);
+    const x2 = g.last.fx;
+    g.run(12, BTN.U, [0, -127, 0, 0]); g.run(12, BTN.U | BTN.R, [127, -127, 0, 0]); g.run(30, BTN.R, [127, 0, 0, 0]);
+    s = g.run(10, 0);
+    check(s.row === 8 && s.fx - x2 === 16 * FP, 'W and then D are two hops, and letting W go is none (row ' + s.row + ', ' + (s.fx - x2) / FP + ' pixels)');
     g.tick(0, [0, 0, 9, 100]); g.run(4, 0);
     const x1 = g.last.fx;
     g.tick(BTN.R); g.run(5, BTN.R | BTN.U);

@@ -658,7 +658,7 @@ global g_riding: i64 = 0;
 global g_push_dir: i64 = -1;
 global g_push_t: i64 = 99;
 global g_push_away: i64 = 99;
-global g_stick_dir: i64 = -1;   // the stick's own direction of the tick before (-1 = at rest)
+global g_stick_dir: i64 = -1;   // the direction a stick (or W A S D) has counted for since it was at rest (-1 = none)
 global g_next_dir: i64 = -1;    // the one hop that waits for the landing
 global g_settle: i64 = 0;       // ticks the frog still finds his feet on the first platform
 
@@ -1473,7 +1473,7 @@ fn read_push() -> i64 {
         if (d < 0) { return -1; }
     }
     if (g_push_t >= ROLL_TICKS || away >= AWAY_TICKS) {
-        g_stick_dir = by_stick ? d : -1;
+        g_stick_dir = d;
         g_push_dir = d;
         g_push_t = 0;
         g_push_away = 0;
