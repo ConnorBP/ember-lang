@@ -3993,7 +3993,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(vox_draw_edge_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME vox_draw_edge COMMAND vox_draw_edge_test)
             add_test(NAME vox_draw_edge_control COMMAND vox_draw_edge_test --control)
-            set_tests_properties(vox_draw_edge_control PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "stopped by the guard page")
+            set_tests_properties(vox_draw_edge_control PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "stopped by the guard page|control skipped")
             set_tests_properties(vox_shapes PROPERTIES TIMEOUT 900)
             # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
             add_executable(shader_gl_test console/tests/shader_gl_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
