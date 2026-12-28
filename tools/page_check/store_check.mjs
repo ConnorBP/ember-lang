@@ -132,7 +132,7 @@ await section('keep', async () => {
   await S.setViewport(844, 390, true); await sleep(800); const c = await over(false); await S.shot('phone_offer_sideways'); await S.setViewport(390, 844, true); await sleep(500);
   check(c.in && !c.small && c.over.length === 0, 'keep: sideways it covers no button either ' + JSON.stringify(c));
   check(a.in && b.in && !a.small && !b.small && a.over.length === 0 && b.over.length === 0, 'keep: the line is on the screen, its buttons are 44 px or more, and it covers neither the picture nor a button of the console ' + JSON.stringify([a, b]));
-  await button('Keep this game');
+  await button('Replace my old saves');
   check((await line()).what === '' && (await slot(40)) === 1, 'keep: the game runs on as it was (' + (await slot(40)) + ')');
   await sleep(1300); await pressB();
   check(await slotIs(41, '=== 2') && (await slot(40)) === 2, 'keep: its next save is kept');

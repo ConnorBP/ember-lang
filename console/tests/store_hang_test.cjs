@@ -117,14 +117,14 @@ const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].
     const w = makeIdb(new Map([[KEY + '0a', rec(56, [5, 6])], [KEY + '0b', rec(57, [5, 7])]])); w.hold = (k) => k === 'open';
     const p = page(w); p.blobBind('c', 'blob_save'); await until(() => !p.state().wait); w.release(); await until(() => p.line() === 'offer');
     p.save(0, [1]); p.blobPoll(false);
-    check(p.press('Keep this game') && p.line() === '' && p.M.starts === 0, 'Keep: the line goes, the game runs on');
+    check(p.press('Replace my old saves') && p.line() === '' && p.M.starts === 0, 'Keep: the line goes, the game runs on');
     p.save(0, [2, 2]); p.blobPoll(false); await sleep(60);
     check(p.slots[0].state === 2 && stored(w, 0).bytes.join() === '2,2' && stored(w, 0).counter > 57, 'Keep: the next save is stored and is the newest (number ' + stored(w, 0).counter + ' over 57)');
     p.blobBind('c', 'blob_save'); await until(() => !p.state().wait);
     check(p.slots[0].bytes.join() === '2,2', 'Keep: the next start gives the kept game');
     const p2w = makeIdb(new Map([[KEY + '0b', rec(57, [5, 7])]])); p2w.hold = (k) => k === 'open';
     const q = page(p2w, [['blobLift[s] = r.best && r.best.counter !== blobGiven[s] ? r.best.counter : 0;', 'blobLift[s] = 0;']]);
-    q.blobBind('c', 'blob_save'); await until(() => !q.state().wait); p2w.release(); await until(() => q.line() === 'offer'); q.press('Keep this game'); q.save(0, [2, 2]); q.blobPoll(false); await sleep(60);
+    q.blobBind('c', 'blob_save'); await until(() => !q.state().wait); p2w.release(); await until(() => q.line() === 'offer'); q.press('Replace my old saves'); q.save(0, [2, 2]); q.blobPoll(false); await sleep(60);
     control(stored(p2w, 0).bytes.join() !== '2,2', 'a kept game whose numbers begin at 1 again loses against the old save');
   }
   // 4. nothing stored
@@ -215,7 +215,7 @@ const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].
       check(l.C.written[0][1] === 0 && l.C.erased[0] === 0 && w.puts === 0 && JSON.stringify([...w.data]) === was, 'land, ' + kind + ' never answers: a write and an erase are refused, the stored land is untouched');
       w.release(); check(await until(() => l.p.line() === 'offer'), 'land, ' + kind + ' answers later: the stored land is offered');
       await l.go(2, 0, [9]); await until(() => l.C.written.length === 2); check(l.C.written[1][1] === 0 && w.puts === 0, 'land: until the player decides no region is written');
-      check(l.p.press('Keep this game'), 'land: Keep'); await sleep(60);
+      check(l.p.press('Replace my old saves'), 'land: Keep'); await sleep(60);
       check(![...w.data.keys()].some((k) => /reg:7:/.test(k)), 'land: Keep erases the world the game erased meanwhile');
       await l.go(2, 0, [9]); await until(() => l.C.written.length === 3); check(l.C.written[2][1] === 1, 'land: and its regions are written');
     }

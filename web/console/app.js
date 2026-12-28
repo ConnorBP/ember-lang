@@ -573,7 +573,7 @@
     if (!b) { b = document.createElement('div'); b.id = 'storeLine'; b.className = 'newer-build store-line'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
     b.textContent = ''; b.dataset.what = what;
     const t = document.createElement('span'); t.textContent = STORE_TEXT[what]; b.appendChild(t);
-    (what === 'offer' ? [['Load my saves', storeLoad], ['Keep this game', storeKeep]] : [['OK', function () { storeLine(null); }]]).forEach(function (x) {
+    (what === 'offer' ? [['Load my saves', storeLoad], ['Replace my old saves', storeKeep]] : [['OK', function () { storeLine(null); }]]).forEach(function (x) {
       const k = document.createElement('button'); k.type = 'button'; k.textContent = x[0]; k.addEventListener('click', x[1]); b.appendChild(k);
     });
     b.hidden = false;

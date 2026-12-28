@@ -1824,3 +1824,15 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
 - [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+
+## No Press Is Lost, and No Game Waits for Its Saves for Ever (2026-12-28)
+
+- [x] The status line under the editor keeps its height whatever it says; while a game compiled it took a second row and moved every button below it by 19 pixels (10 of 40 presses lost in Chrome 159, 0 of 60 now). Menus of the phone's sheet close with the click, the palette and the file tabs are not redrawn under a finger, the open Log has one height.
+- [x] The page checks press once, on a thing that lies still, and prove that the press arrived (`tools/page_check/press.mjs`, `press_check`).
+- [x] A save store of the browser that does not answer no longer holds a game: it starts after 3 seconds without an answer, says so in one line, and nothing is written over saves that were not read (`store_hang_test`, `store_check`). When the store answers later, the player chooses.
+- [ ] About 300 fixed waits of half a second or more are left in the page checks.
+- [ ] Links in the Log scroll away under a press in games that write much.
+- [ ] The account bar is redrawn when the sign-in answers (read in the code, not tried).
+- [ ] Guide: `blob_info` 0 can also mean "not readable yet".
+- [ ] Sideways on a phone the line about the saves covers the picture's top edge.
+- [ ] `phone_check` once saw no tick for 30 seconds under load: not explained.
