@@ -584,7 +584,13 @@
   async function blobStore(id, slot, counter, bytes) {
     const db = await blobOpen();
     if (!db) return false;
-    if (id === blobId && blobUnread[slot]) return false;   // the stored copies of this slot were never read: a write could take the place of a save that is there
+    if (id === blobId && blobUnread[slot]) {
+      // the stored copies of this slot were never read (the read at the cart load failed): look again now. A store that answers and holds nothing is free to write;
+      // a save that is there (the cart was told "none") is never taken for nothing, and a store that still does not answer takes no write: NOT SAVED.
+      const r0 = await blobReadSlot(db, id, slot);
+      if (r0.failed || r0.best || r0.damaged) return false;
+      blobUnread[slot] = false;
+    }
     const known = blobCopies(await blobReadSlot(db, id, slot));
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
@@ -627,8 +633,9 @@
   // The same IndexedDB as the big saves, keys "reg:<world>:<rx>:<rz>:a|b" under the cart's own prefix. A region is loaded before the window needs it (the core waits), written when
   // it changed (at most every 30 seconds) and when the page is hidden or closing. A module built before the regions (no _ec_reg_pull) simply has no store: the changes stay in memory.
   let regionDriver = null, regionNoDb = false, regionToldNoDb = false;
+  let regionKeysAgain = null, regionDelAgain = null;   // (one retry on a new connection when the old one was closed by the browser)
   function regionBackend() {
-    return {
+    const be = {
       get: async function (key) { const db = await blobOpen(); if (!db) { regionNoDb = true; return { ok: true, v: undefined }; } return blobGet(db, key); },
       put: async function (key, value) {
         const db = await blobOpen();
@@ -642,7 +649,7 @@
           } catch (e) { blobLost(db, e); resolve(e && e.name === 'QuotaExceededError' ? 2 : 1); }
         });
       },
-      keys: async function (prefix) {
+      keys: async function (prefix, again) {
         const db = await blobOpen();
         if (!db) return [];
         return new Promise(function (resolve) {
@@ -650,10 +657,10 @@
             const r = db.transaction('b', 'readonly').objectStore('b').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
             r.onsuccess = function () { resolve(r.result || []); };
             r.onerror = function () { resolve([]); };
-          } catch (e) { resolve([]); }
+          } catch (e) { resolve(!again && blobLost(db, e) ? regionKeysAgain(prefix) : []); }
         });
       },
-      del: async function (key) {
+      del: async function (key, again) {
         const db = await blobOpen();
         if (!db) return false;
         return new Promise(function (resolve) {
@@ -662,10 +669,13 @@
             tx.objectStore('b').delete(key);
             tx.oncomplete = function () { resolve(true); };
             tx.onerror = tx.onabort = function () { resolve(false); };
-          } catch (e) { resolve(false); }
+          } catch (e) { resolve(!again && blobLost(db, e) ? regionDelAgain(key) : false); }
         });
       }
     };
+    regionKeysAgain = function (prefix) { return be.keys(prefix, true); };
+    regionDelAgain = function (key) { return be.del(key, true); };
+    return be;
   }
   function regionBind(id) {
     if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)

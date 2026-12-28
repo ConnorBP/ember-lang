@@ -34,6 +34,11 @@ function makeIdb() {
             });
             return r;
           },
+          getAllKeys(range) {
+            const r = { onsuccess: null, onerror: null, result: undefined };
+            setImmediate(function () { r.result = [...data.keys()].filter((k) => k >= range.lo && k <= range.hi); r.onsuccess && r.onsuccess(); });
+            return r;
+          },
           put(value, key) { queued.push(function () { data.set(key, value); }); return {}; },
           delete(key) { queued.push(function () { data.delete(key); }); return {}; },
         };
@@ -60,7 +65,7 @@ function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) { c
 
 function load(world) {
   const src = fs.readFileSync(APP, 'utf8');
-  const a = src.indexOf('const BLOB_DB'), b = src.indexOf('// ---- the regions of an endless block world');
+  const a = src.indexOf('const BLOB_DB'), b = src.indexOf('  function regionBind(id)');
   if (a < 0 || b < a) { console.log('FAIL app.js has no big-save layer to cut out'); process.exit(1); }
   const provided = [];
   const M = {
@@ -71,9 +76,9 @@ function load(world) {
     _ec_blob_pending(s) { return M.pend[s]; }, _ec_blob_len() { return 3; }, _ec_blob_counter() { return 7; }, _ec_blob_data() { return 100; },
     _ec_blob_taken(s) { M.pend[s] = false; },
   };
-  const sb = { indexedDB: world.indexedDB, window: {}, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, Date, setTimeout, clearTimeout, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, safe: (f) => f() };
+  const sb = { IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, indexedDB: world.indexedDB, window: {}, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, Date, setTimeout, clearTimeout, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, safe: (f) => f() };
   vm.createContext(sb);
-  const api = vm.runInContext(src.slice(a, b) + '\n({ blobBind, blobPoll, blobInvalidate: typeof blobInvalidate === \"function\" ? blobInvalidate : null, blobStore, blobOpen, blobReadSlot, blobKeyBase, state: () => ({ wait: blobWait, damaged: blobDamaged.slice() }) })', sb);
+  const api = vm.runInContext(src.slice(a, b) + '\n({ blobBind, blobPoll, blobInvalidate: typeof blobInvalidate === \"function\" ? blobInvalidate : null, blobStore, regionBackend, blobOpen, blobReadSlot, blobKeyBase, state: () => ({ wait: blobWait, damaged: blobDamaged.slice() }) })', sb);
   return { api, provided, M };
 }
 const rec = (counter, bytes) => ({ counter, crc: crc32(bytes), bytes });
@@ -119,6 +124,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const ok = await api.blobStore(id, 2, 1, Uint8Array.from([1]));
     check(ok === false, 'a slot that was never read is not written to (NOT SAVED)');
     check(world.data.get(base + '2a') === good && !world.data.has(base + '2b'), 'the stored save is untouched');
+  }
+  // 2b. a slot that could not be read at the load, and is empty when the store answers again: the first save goes through (and a stored save is never taken for none: above)
+  {
+    const world = makeIdb();
+    const { api, provided } = load(world);
+    const id = 'cartF';
+    world.failGets = 1000;
+    api.blobBind(id); await sleep(1200);
+    world.failGets = 0;
+    check((await api.blobStore(id, 0, 1, Uint8Array.from([5, 6]))) === true, 'a slot that could not be read at the load and is empty is written once the store answers');
+    check(world.data.has(api.blobKeyBase(id) + '0a'), 'its save is in the store');
+  }
+  // 2c. the region store's key list and erase on a connection the browser has closed: a new one is opened, the list is not empty by mistake
+  {
+    const world = makeIdb();
+    const { api } = load(world);
+    const be = api.regionBackend();
+    world.data.set('t:blob:w:reg:1:0:0:a', { x: 1 });
+    await be.get('t:blob:w:reg:1:0:0:a');
+    world.killAll(null);
+    const ks = await be.keys('t:blob:w:reg:');
+    check(ks.length === 1, 'the key list after a closed connection is the real list, not an empty one (' + ks.length + ')');
+    world.killAll(null);
+    check((await be.del('t:blob:w:reg:1:0:0:a')) === true && !world.data.has('t:blob:w:reg:1:0:0:a'), 'an erase after a closed connection goes through');
   }
   // 3. damaged for real
   {
