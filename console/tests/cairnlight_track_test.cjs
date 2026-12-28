@@ -191,6 +191,10 @@ const OPS = `
     if (op == 442) { hint_show(load(51)); tracen(g_hint_now); tracen(g_hint_t); }
     if (op == 443) { let id: i64 = load(51); for (let mut i: i64 = 0; i < load(52); i += 1) { ct_step(id); } }
     if (op == 445) { let id: i64 = load(51); let k: i64 = load(53); let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let a: i64 = thing_get(id, 4); let mut q: i64 = 0; for (let mut i: i64 = 0; i < load(52); i += 1) { if (k == 0) { q += vox_get(x, y, z); } if (k == 1) { q += tk_at(x, y, z, 1); } if (k == 2) { q += ct_can_go(x, y, z, (a >> 16) & 3) ? 1 : 0; } if (k == 3) { q += thing_get(id, 4); } if (k == 4) { q += thing_near(x, z, 0, CT_KIND); } if (k == 5) { q += ct_go(id, x, y, z, (a >> 16) & 3, 60000) ? 1 : 0; } if (k == 6) { q += tk_mask(x, y, z, TK_P0); } if (k == 7) { ct_step(id); } if (k == 8) { q += ct_room(x, y, z, (a >> 16) & 3, 5); } } tracen(q); }
+    if (op == 446) { // edits round the cart one rides (the line, over it, beside it), from a number
+        let h: i64 = load(51); let x: i64 = thing_get(ct_id, 1); let y: i64 = thing_get(ct_id, 2); let z: i64 = thing_get(ct_id, 3); let ex: i64 = x - 3 + (h & 7); let ez: i64 = z - 1 + ((h >> 4) & 15) % 3; let ey: i64 = y + ((h >> 8) & 1); let act: i64 = (h >> 12) % 7;
+        if (act == 0) { vox_set(ex, ey, ez, 0); } else if (act == 1) { vox_set(ex, ey, ez, B_STONE); } else if (act == 6) { tk_cycle(x + 1, y, z); } else { for (let mut i: i64 = 0 - 4; i < 9; i += 1) { vox_set(t_x0 + (h >> 16) % 34 + i, t_y0, t_z0, B_TRACK); vox_set(x + i, y + 1, z, 0); } vox_set(ex, t_y0, ez, B_TRACK); }
+        tk_settle(ex, ey, ez); tracen(ct_on ? 1 : 0); tracen(thing_get(ct_id, 0)); tracen(thing_get(ct_id, 5)); tracen((thing_get(ct_id, 4) >> 21) & 1); }
     if (op == 444) { tracen(thing_near(load(51), load(52), 200, CT_KIND)); }
     if (op == 413) { tracen(ct_throw(load(51), load(52), load(53), load(54), load(55)) ? 1 : 0); tracen(vox_get(load(51), load(52), load(53))); }
 `;
@@ -558,6 +562,35 @@ async function rideScene(src) {
   out.thrown = await rd(s, PX, Y1, PZ); await run(s, 240, 0, 0, -127, 0, 0); r = await ride435(s); out.branch = r.x > PX && r.z === PZ;
   return out;
 }
+// the game is saved and closed while one rides: started again one sits in the same cart, which stands on the line; and words of a cart that no game wrote do not stop it
+async function againScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok }, Y1 = PY + 1, X0 = R.x0 + 60, Z0 = R.z0 + 6;
+  await E(s, 433, 0);
+  for (let i = 0; i < 40; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
+  const id = (await E(s, 405, X0 + 3, Y1, Z0, 1))[0]; await E(s, 407, id, 6, 2);
+  await tele(s, X0 + 3, Y1, Z0 - 2, 90, -10); await E(s, 436, 16384, -2000); await run(s, 2, 0); await tk(s, bit(BTN.X)); await run(s, 60, 0, 0, -127, 0, 0);
+  const a = await ride435(s); out.on = a.on; out.moved = a.x - X0 - 3;
+  await cmd(s, 17); await run(s, 60, 0); await flush(s);
+  const s2 = await boot(R.host, src); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await settle(s2);
+  let b; for (let i = 0; i < 40; i++) { await run(s2, 10, 0); b = await ride435(s2); if (b.on) break; }
+  out.on2 = b.on; out.near = Math.abs(b.x - a.x) <= 4 && b.z === a.z; out.seen = b.seen; out.st = [a, b].map((q) => [q.x - X0, q.z - Z0, q.v]);
+  await run(s2, 60, 0, 0, -127, 0, 0); const c = await ride435(s2); out.goes = c.x > b.x;
+  const cid = (await E(s2, 414, X0 + 10, Z0))[1];
+  for (const w of [-1, -2147483648, 2147483647, -32, -40]) { await E(s2, 407, cid, 6, w); await run(s2, 6, 0, 0, -127, 0, 0); }
+  for (const w of [-1, 2147483647, 15 << 20, 3 << 18 | 3 << 16]) { await E(s2, 407, cid, 4, w); await run(s2, 6, 0, 0, -127, 0, 0); }
+  await E(s2, 407, cid, 5, 2147483647); await run(s2, 6, 0, 0, -127, 0, 0); await E(s2, 407, cid, 5, -2147483648); await run(s2, 6, 0, 0, -127, 0, 0);
+  out.lives = (await tk(s2, 0)).mode;
+  // the line is torn up and mended under the cart one sits in, with the stick and the buttons going: it is never lost, the game goes on
+  const ids = await E(s2, 411, X0, Y1, Z0, 0, 0); for (const i of ids) await E(s2, 422, i);
+  await E(s2, 407, cid, 1, X0 + 6); await E(s2, 407, cid, 2, Y1); await E(s2, 407, cid, 3, Z0); await E(s2, 407, cid, 4, 32768 | 1 << 16 | 3 << 18); await E(s2, 407, cid, 5, 0); await E(s2, 407, cid, 6, 2);
+  let q = 1234567, lost = 0, off = 0, rolled = 0; await E(s2, 427, cid);
+  for (let i = 0; i < (QUICK ? 300 : 1500); i++) {
+    q = (Math.imul(q, 1103515245) + 12345) >>> 0; const h = Math.imul(q, 2654435761) >>> 0;
+    const e = await E(s2, 446, h & 0x7fffffff); if (e[1] !== 11) lost++; if (!e[0]) { off++; await E(s2, 427, cid); } if (e[2] > 0) rolled++;
+    await run(s2, 1 + (q >> 5) % 4, 0, ((q >> 8) % 3 - 1) * 127, ((q >> 10) % 3 - 1) * 127, ((q >> 12) % 5 - 2) * 60, 0);
+  }
+  out.fuzz = [lost, off, rolled]; out.lives2 = (await tk(s2, 0)).mode; return out;
+}
 // what a player could lose, and what a rule must not do
 async function keepScene(src) {
   const R = await field(src), s = R.s, out = { ok: R.ok }, Y1 = PY + 1;
@@ -834,7 +867,7 @@ async function controls() {
     ['speed limit left out', mutate(CART, 'if (v > CT_VMAX) { v = CT_VMAX; }', 'if (v > CT_VMAX * 100) { v = CT_VMAX; }'), 'hills'],
     ['a climb that costs nothing', mutate(CART, 'v -= CT_G * slope;', 'v -= CT_G * min(slope, 0);'), 'hills'],
     ['a point that is not looked at', mutate(CART, 'return st == 0 ? (inn + 2) & 3 : side;', 'return (inn + 2) & 3;'), 'points'],
-    ['a point thrown by the look that lags in a bend', mutate(CART, 'ct_look_points(id, side);', 'ct_look_points(id, abs(ct_turn(g_yaw16 - ct_yaw)) > 1200 ? ct_turn(g_yaw16 - ct_yaw) : 0);'), 'ride'],
+    ['a point thrown by the look that lags in a bend', mutate(CART, 'ct_look_points(id, side);', 'ct_look_points(id, abs(ct_turn(g_yaw16 - ct_oh * 16)) > 1800 ? ct_turn(g_yaw16 - ct_oh * 16) : 0);'), 'ride'],
     ['a train that turns over when it rolls back', mutate(CART, 'v = 0 - v; back = !back; }', 'v = 0 - v; }'), 'keep'],
     ['a bell that takes the cart before it knows of room', mutate(CART, 'if (t <= 0) { tk_say(TK_MSG_NONE); return; }', 'if (t <= 0) { thing_del(o); return; }'), 'keep'],
     ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))) { return false; }', ') { return false; }'), 'keep'],
@@ -868,6 +901,15 @@ async function realScenes(src = CART) {
     check(r.hintWaits, 'a hint waits while one rides');
     check(r.backwards && r.backYaw, 'the stick back from a standstill rolls it backwards, and the look stays with its front');
     check(r.thrown === 123 && r.branch, 'the right stick to the side throws the point ahead, and the cart takes the branch (' + r.thrown + ')');
+  }
+  if (want('again')) {
+    section('saved and closed in the cart');
+    const r = await againScene(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.on === 1 && r.moved > 0 && r.on2 === 1 && r.near, 'the game closed while one rides: one sits in the cart again, where it was (' + JSON.stringify(r.st) + ')');
+    check(r.goes, 'and it goes on');
+    check(r.lives === 2, 'words of a cart that no game wrote do not stop the game (mode ' + r.lives + ')');
+    check(r.fuzz[0] === 0 && r.fuzz[2] > 50 && r.lives2 === 2, 'the line torn up and mended under the cart one rides: it is never lost (' + r.fuzz + ')');
   }
   if (want('keep')) {
     section('what must not be lost');

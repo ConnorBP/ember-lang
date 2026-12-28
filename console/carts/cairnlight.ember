@@ -13422,7 +13422,7 @@ fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_
 
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
 fn ct_nwag(c: i64) -> i64 { return c & 3; }
-fn ct_mass(c: i64) -> i64 { return 4 + 3 * (c & 3) + (c >> 2); }
+fn ct_mass(c: i64) -> i64 { return 4 + 3 * (c & 3) + clamp(c >> 2, 0, 24); }
 fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy: i64 = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
 
 fn ct_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y + 1, z); return v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER; }
@@ -14029,7 +14029,7 @@ fn ct_teach(k: i64) { if ((ct_seen & k) == 0 && ct_help_t == 0) { ct_seen = ct_s
 
 fn ct_arrow() {
     if (ct_pt == 0) { return; }
-    let y: i64 = 78 - (ct_pt_t > 18 ? 2 : 0); let x: i64 = 80;
+    let y: i64 = 99 - (ct_pt_t > 18 ? 2 : 0); let x: i64 = 80;
     color(C_PANEL); rect(x - 7, y - 2, 15, 13);
     color(ct_pt_t > 0 ? C_FROST : C_SAND);
     if (ct_pt == 2) { rect(x - 1, y + 2, 3, 7); for (let mut i: i64 = 0; i < 4; i += 1) { rect(x - i, y + i - 1, 1 + 2 * i, 1); } return; }
