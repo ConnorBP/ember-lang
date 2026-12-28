@@ -660,6 +660,16 @@ async function giveScene(src) {
   await give(s, 0, 0, 0); await tele(s, X3 + 1, PY + 1, Z3, 90, 0); await run(s, 3, 0);
   const w0 = await st420(s); await run(s, 260, 0, 0, -127, 0, 0); const w1 = await st420(s); out.walked = [(w1.px - w0.px) >> 8, (w1.py - w0.py) >> 8];
   await give(s, 0, K.B_TRACK, 60);
+  // track in the hand beside a cart: USE goes on with the line, and gets you in only when you look at the cart
+  const X4 = R.x0 + 20, Z4 = R.z0 + 18; for (let i = 0; i < 4; i++) await E(s, 401, X4 + i, PY, Z4, K.B_TRACK);
+  await E(s, 405, X4 + 2, PY, Z4, 1); await tele(s, X4 + 2, PY + 1, Z4 - 1, 90, -30); await run(s, 6, 0); await tk(s, bit(BTN.X)); await run(s, 3, 0); out.away = (await ride435(s)).on;
+  await tele(s, X4 + 2, PY + 1, Z4 - 1, 0, -30); await run(s, 6, 0); await tk(s, bit(BTN.X)); await run(s, 3, 0); out.at = (await ride435(s)).on; await tk(s, bit(BTN.B)); await run(s, 3, 0);
+  // a cart in the hand, close to a cart: USE on its piece couples a wagon, on a free piece it sets the cart down
+  await give(s, 0, K.B_CART, 3);
+  await tele(s, X4 + 2, PY + 1, Z4 - 2, 0, -36); await run(s, 4, 0); await tk(s, bit(BTN.X)); await run(s, 3, 0);
+  const wl = await E(s, 414, X4 + 2, Z4); out.wagon = (await E(s, 406, wl[1]))[6] & 3; out.in = (await ride435(s)).on;
+  await tele(s, X4, PY + 1, Z4 - 2, 0, -36); await run(s, 4, 0); await tk(s, bit(BTN.X)); await run(s, 3, 0); out.set = (await E(s, 444, X4, Z4))[0] - wl[0];
+  await give(s, 0, K.B_TRACK, 60);
   // with the pot in both hands and track in the satchel's slot USE sets the pot down
   await tele(s, X + 2, PY + 1, Z + 5, 90, -40); await E(s, 433, 1); await run(s, 2, 0);
   await tk(s, bit(BTN.X)); await run(s, 3, 0); out.pot = (await E(s, 434))[0];
@@ -955,6 +965,8 @@ async function realScenes(src = CART) {
     check(r.took[1] >= 6, 'the bridge over the cleft took boards (' + r.took[1] + ')');
     check(r.laid2 >= 9 && r.gone2 === r.laid2 && r.same, 'B gives back all that ' + r.laid2 + ' pieces took: the track, the boards of the bridge, the ground that was cut (' + r.h.map((x) => x.join(' ')).join(' | ') + ')');
     check(r.climb >= 9 && r.walked[0] >= 9 && r.walked[1] >= 2, 'a line that climbs under the ground can be walked (' + r.climb + ' pieces, ' + r.walked + ' blocks on and up)');
+    check(r.away === 0 && r.at === 1, 'track in the hand beside a cart: USE lays on, and gets you in when you look at the cart (' + r.away + ', ' + r.at + ')');
+    check(r.wagon === 1 && r.in === 0 && r.set === 1, 'a cart in the hand beside a cart: USE couples it as a wagon, on a free piece it sets it down (' + [r.wagon, r.in, r.set] + ')');
     check(r.pot === 2 || r.pot === 0, 'with the pot in both hands USE sets it down, whatever lies in the slot (' + r.pot + ')');
   }
   if (want('intro')) {

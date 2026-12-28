@@ -522,6 +522,11 @@ fn tk_hud() {
         color(C_SAND); cursor((160 - w) / 2, TK_LOW); text("TRACK LEFT "); num(n);
         return;
     }
+    if (ct_hand()) {       // the cart in the hand: where it goes
+        let c: i64 = hit_cell(); let o: i64 = ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
+        return;
+    }
     if (tk_hand() && fw_aim() < 0) {
         if (tk_prompt_t == 0) { tk_prompt_t = tk_laid < 40 ? 300 : 1; }       // (whoever has laid a line knows)
         let key: i64 = bo_keych();
@@ -536,6 +541,10 @@ fn tk_hud() {
         let k: i64 = bo_keych();
         g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
     }
+}
+fn tk_cart_line(o: i64) -> i64 {
+    if (o > 0 && ct_nwag(thing_get(o, 6)) >= 3) { return text("THREE WAGONS ARE ALL IT PULLS"); }
+    bo_key(); return text(o > 0 ? ": COUPLE IT AS A WAGON" : ": SET THE CART ON THE RAILS");
 }
 fn tk_next(k: i64, v: i64) -> i64 { if (k == 67) { text("C"); } else if (k == 88) { text("X"); } else { text("B"); } return text(v == TK_STOP ? ": PLAIN TRACK" : (v == TK_P0 ? ": THROW THE POINT" : (v == TK_P1 ? ": MAKE IT A STOP" : ": MAKE IT A POINT"))); }
 // USE on a piece of track with the hand empty: straight or bend to a point, a point to a stop, a stop to a straight

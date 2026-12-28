@@ -212,8 +212,17 @@ fn ct_nearest(r: i64) -> i64 {
     if (n <= 0) { return 0; }
     return thing_nth(0);
 }
-// the cart you can get into from where you stand (within two blocks of it), 0 for none
+// a cart in the hand and a piece of track under the crosshair: USE sets it down there, or couples it as a wagon to the cart that stands there; near a cart that goes before getting in
+fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && !is_none(g_hit) && tk_is(aimed_id()); }
+// the cart that stands on the piece (x, y, z), 0 for none
+fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
+    let n: i64 = thing_near(x, z, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
+    return 0;
+}
+// the cart you can get into from where you stand (within two blocks of it), 0 for none. With track in the hand only the one you look at: else the press that goes on with the line got you into the cart at its end
 fn ct_reach() -> i64 {
+    if (ct_hand()) { return 0; }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
     let mut best: i64 = 0; let mut bd: i64 = 2 * 256 * 2 * 256 + 1;
     for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
@@ -222,6 +231,7 @@ fn ct_reach() -> i64 {
         ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
         let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
+        if (tk_hand()) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
         let dd: i64 = dx * dx + dz * dz;
         if (dd < bd) { bd = dd; best = id; }
     }

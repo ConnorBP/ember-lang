@@ -13202,6 +13202,11 @@ fn tk_hud() {
         color(C_SAND); cursor((160 - w) / 2, TK_LOW); text("TRACK LEFT "); num(n);
         return;
     }
+    if (ct_hand()) {
+        let c: i64 = hit_cell(); let o: i64 = ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
+        return;
+    }
     if (tk_hand() && fw_aim() < 0) {
         if (tk_prompt_t == 0) { tk_prompt_t = tk_laid < 40 ? 300 : 1; }
         let key: i64 = bo_keych();
@@ -13216,6 +13221,10 @@ fn tk_hud() {
         let k: i64 = bo_keych();
         g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
     }
+}
+fn tk_cart_line(o: i64) -> i64 {
+    if (o > 0 && ct_nwag(thing_get(o, 6)) >= 3) { return text("THREE WAGONS ARE ALL IT PULLS"); }
+    bo_key(); return text(o > 0 ? ": COUPLE IT AS A WAGON" : ": SET THE CART ON THE RAILS");
 }
 fn tk_next(k: i64, v: i64) -> i64 { if (k == 67) { text("C"); } else if (k == 88) { text("X"); } else { text("B"); } return text(v == TK_STOP ? ": PLAIN TRACK" : (v == TK_P0 ? ": THROW THE POINT" : (v == TK_P1 ? ": MAKE IT A STOP" : ": MAKE IT A POINT"))); }
 
@@ -13595,7 +13604,16 @@ fn ct_nearest(r: i64) -> i64 {
     return thing_nth(0);
 }
 
+fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && !is_none(g_hit) && tk_is(aimed_id()); }
+
+fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
+    let n: i64 = thing_near(x, z, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
+    return 0;
+}
+
 fn ct_reach() -> i64 {
+    if (ct_hand()) { return 0; }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
     let mut best: i64 = 0; let mut bd: i64 = 2 * 256 * 2 * 256 + 1;
     for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
@@ -13604,6 +13622,7 @@ fn ct_reach() -> i64 {
         ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
         let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
+        if (tk_hand()) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
         let dd: i64 = dx * dx + dz * dz;
         if (dd < bd) { bd = dd; best = id; }
     }

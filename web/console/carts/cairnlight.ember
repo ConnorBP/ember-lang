@@ -13202,6 +13202,11 @@ fn tk_hud() {
         color(C_SAND); cursor((160 - w) / 2, TK_LOW); text("TRACK LEFT "); num(n);
         return;
     }
+    if (ct_hand()) {
+        let c: i64 = hit_cell(); let o: i64 = ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
+        return;
+    }
     if (tk_hand() && fw_aim() < 0) {
         if (tk_prompt_t == 0) { tk_prompt_t = tk_laid < 40 ? 300 : 1; }
         let key: i64 = bo_keych();
@@ -13216,6 +13221,10 @@ fn tk_hud() {
         let k: i64 = bo_keych();
         g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
     }
+}
+fn tk_cart_line(o: i64) -> i64 {
+    if (o > 0 && ct_nwag(thing_get(o, 6)) >= 3) { return text("THREE WAGONS ARE ALL IT PULLS"); }
+    bo_key(); return text(o > 0 ? ": COUPLE IT AS A WAGON" : ": SET THE CART ON THE RAILS");
 }
 fn tk_next(k: i64, v: i64) -> i64 { if (k == 67) { text("C"); } else if (k == 88) { text("X"); } else { text("B"); } return text(v == TK_STOP ? ": PLAIN TRACK" : (v == TK_P0 ? ": THROW THE POINT" : (v == TK_P1 ? ": MAKE IT A STOP" : ": MAKE IT A POINT"))); }
 
@@ -13244,6 +13253,18 @@ fn tk_station(x: i64, y: i64, z: i64, d: i64) {
     }
     vox_set(x + px * 3 + ax * 3, y + 1, z + pz * 3 + az * 3, B_BELL);
     tk_settle(x, y, z);
+}
+
+fn station_offer(x: i64, y: i64, z: i64, d: i64) -> bool {
+    let ax: i64 = TK_DX[d & 1]; let az: i64 = TK_DZ[d & 1];
+    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) { for (let mut k: i64 = 0; k <= 3; k += 1) {
+        if (k > 0 && abs(i) > 3) { continue; }
+        let cx: i64 = x + ax * i + az * k; let cz: i64 = z + az * i - ax * k; let v: i64 = vox_get(cx, y, cz);
+        if (!ck_wild(v) && !tk_fixed(v)) { return false; }
+        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (!(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
+    } }
+    tk_station(x, y, z, d);
+    return true;
 }
 global ck_on: bool = false; global ck_x: i64 = 0; global ck_y: i64 = 0; global ck_z: i64 = 0;
 global ck_qx: i64[1536]; global ck_qy: i64[1536]; global ck_qz: i64[1536]; global ck_qh: i64 = 0; global ck_qt: i64 = 0;
@@ -13396,7 +13417,6 @@ global ct_ride_load: i64 = 0;
 global ct_out_t: i64 = 0 - 1; global ct_blow_t: i64 = 0;
 global ct_near: i64 = 0;
 global ct_ids: i64[8]; global ct_n: i64 = 0; global ct_dark: bool = false;
-global ct_oldn: i64 = 0;
 
 global ct_ox: i64 = 0; global ct_oy: i64 = 0; global ct_oz: i64 = 0; global ct_oh: i64 = 0; global ct_op: i64 = 0;
 global ct_drawn: i64 = 0;
@@ -13434,6 +13454,17 @@ fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
 fn ct_nwag(c: i64) -> i64 { return c & 3; }
 fn ct_mass(c: i64) -> i64 { return 4 + 3 * (c & 3) + clamp(c >> 2, 0, 24); }
+
+
+fn cart_load(id: i64, weight: i64) -> bool {
+    if (thing_get(id, 0) != CT_KIND) { return false; }
+    let c: i64 = thing_get(id, 6); let w: i64 = clamp(c >> 2, 0, 24) + weight;
+    if (w < 0 || w > 4 * (1 + ct_nwag(c))) { return false; }
+    thing_set(id, 6, (c & 3) | (w << 2));
+    return true;
+}
+
+fn cart_engine(id: i64) -> i64 { return 0; }
 fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy: i64 = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
 
 fn ct_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y + 1, z); return v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER; }
@@ -13573,7 +13604,16 @@ fn ct_nearest(r: i64) -> i64 {
     return thing_nth(0);
 }
 
+fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && !is_none(g_hit) && tk_is(aimed_id()); }
+
+fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
+    let n: i64 = thing_near(x, z, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
+    return 0;
+}
+
 fn ct_reach() -> i64 {
+    if (ct_hand()) { return 0; }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
     let mut best: i64 = 0; let mut bd: i64 = 2 * 256 * 2 * 256 + 1;
     for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
@@ -13582,6 +13622,7 @@ fn ct_reach() -> i64 {
         ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
         let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
+        if (tk_hand()) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
         let dd: i64 = dx * dx + dz * dz;
         if (dd < bd) { bd = dd; best = id; }
     }
@@ -13673,6 +13714,7 @@ fn ct_step(id: i64) {
 
         let slope: i64 = ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
+        v += cart_engine(id);
         let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }
@@ -13955,7 +13997,6 @@ fn ct_tick() {
     ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
     let m: i64 = min(ct_n, CT_AWAKE);
     for (let mut i: i64 = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
-    ct_oldn = m;
     for (let mut i: i64 = 0; i < m; i += 1) {
         let id: i64 = ct_ids[i];
         if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }
