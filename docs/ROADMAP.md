@@ -4050,3 +4050,12 @@ Open points: `TODO.md`, "The Long Land, Wave Two".
 - **Next in wave three:** glass, then what the slag is good for, then orders. `land` stands at 57,896 bytes; the limit is 62,000.
 
 Open points: `TODO.md`, "Water and Slag That Run".
+
+## Glass and Ice One Sees Through (2026-12-28)
+
+- **What is new:** windows let the day in and the view out, bent near by; greenhouses; walls of glass that keep their frame at every distance; ice with a face of its own that lets a lamp glow through. How it works, what was tried and dropped, and every price: `docs/planning/plan_LONG_LAND.md`, sections 5.7 and 6.1.
+- **The lesson about numbers.** For a day this package was measured with a run time limit that left out every second picture after a compile, so ice looked like 58 pictures a second and was 25. Now each view is measured by itself, as time a picture times the chip's load, with a count of the pictures left out. Nothing that was guessed about the price held: not the reads, not the length of the text, not the number of live values. What helped was asking for less: bend only where one sees it, end the look where the material says so.
+- **For every block game:** `vox_behind`, clear shapes 33 and 34, a look table whose small pictures decide what is frame and what is hole.
+- **For every shader game:** the walk of the next picture is handed to the chip early, and the driver gets no notes.
+
+Open points: `TODO.md`, "Glass and Ice One Sees Through".

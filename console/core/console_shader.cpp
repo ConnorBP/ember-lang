@@ -721,9 +721,10 @@ int64_t n_vox_seefar(float x, float y, float reach) {
 // the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map), 7 farx (its sun byte and lamp bit)
 int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
+    if (i == 8) return h.pane;   // glass and ice: the pane word (console_vox_gpu.hpp WalkHit)
     return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : (i == 7 ? h.farx : h.kind | h.inner << 8))))));   // (5: bit 8 a face inside its cell, for vox_see)
 }
-float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
+float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : (i >= 7 && i <= 9 ? g_vhit.at[i - 7] : (i >= 10 && i <= 12 ? g_vhit.dir[i - 10] : 0.0f)))); }   // (7..9 where a hit behind a pane is, 10..12 the direction the ray has there)
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
 float n_vox_cfrom(float x, float y, float z) { g_cfrom[0] = x; g_cfrom[1] = y; g_cfrom[2] = z; return 0.0f; }
 float n_vox_cdir(float x, float y, float z) { g_cdir[0] = x; g_cdir[1] = y; g_cdir[2] = z; return 0.0f; }
@@ -1574,6 +1575,10 @@ EC_API const char* ec_see_glsl_boxes(int kind) {
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
 EC_API const char* ec_aim_glsl(int kind) { static const std::string t[3] = {aim_glsl(0), aim_glsl(1), aim_glsl(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
+EC_API const char* ec_see_glsl_clear(int kind) {
+    static const std::string t[3] = {see_clear_glsl(0), see_clear_glsl(1), see_clear_glsl(2)};
+    return t[kind < 0 || kind > 2 ? 0 : kind].c_str();
+}
 EC_API const char* ec_see_glsl_aimed(int kind) { static const std::string t[3] = {see_glsl_aimed(0), see_glsl_aimed(1), see_glsl_aimed(2)}; return t[kind < 0 || kind > 2 ? 0 : kind].c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);

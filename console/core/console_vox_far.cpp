@@ -150,7 +150,7 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id, int* lamp = nullptr) {
             for (int y = S.sy - 1; y >= 0; --y) {
                 const int v = c[y];
                 if (v == 0 || (v & 0x80)) continue;
-                if (S.blk[v].thin) continue;   // a plant, a post or an open door is not the horizon
+                if (S.blk[v].thin && !S.blk[v].clear) continue;   // a plant, a post or an open door is not the horizon
                 if (ct < 0) ct = y;
                 if (flow_run_id(v)) {   // a brook one block wide is not a cell of water four wide: what it runs over is the land, unless it covers half of the cell (below)
                     if (!ran) { ran = true; ++runs; if (y + 1 > rh) { rh = y + 1; rid = v; } }

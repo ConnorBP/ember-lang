@@ -16,6 +16,7 @@ constexpr int kLookW = 256, kLookH = 560;   // rows 0..159 a texture's 64 pixels
 constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
 constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)
 constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
+constexpr int kKindClear = 192;             // block_flags: shape 33 or 34, a clear block (glass, ice): the bits of boxes and of glowing texels together, which no other block has. The first walk takes it as a cube and marks it as a shape; the second pass bends the ray (kLookFx bit 16; bit 32: ice)
 constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block), and shape 40 + q (what glows and flows is molten stuff, no thing with lines)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, int frame = 0);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
 // The rule for frame or hole of a built thing's picture at every distance, for a walk that must know what it hits: skin_wide says how wide a texel is, built_texel gives the texel, 255 for a hole (GLSL: e_vox_wide,
@@ -34,6 +35,11 @@ struct WalkHit {
     int farx = 0;   // for a far cell: its sun byte (bits 0..7) and a lamp bit (bit 8)
     int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
+    // glass and ice (plan_LONG_LAND 5.7): when the ray went through a clear block, `pane` says how (the word the chip's second pass writes: the first block's id in bits 0..6, its side 7..9, how many blocks were
+    // entered 10..11, the first face's texel 12..17, the signs of the direction at the end 18..20, an outer edge 21, the texel's colour 22..25, exact while 26, the top row of a pane 27, the block's place
+    // along the diagonal 28..29: see_clear_glsl), `at` where the hit is (it no longer follows from the look) and `dir` the direction there. 0: none
+    unsigned pane = 0;
+    float at[3] = {0, 0, 0}, dir[3] = {0, 0, 0};
 };
 // Cell value as a block id: 0 for air, for a column outside the world and for the world's floor and sides.
 int cell_id(int64_t x, int64_t y, int64_t z);
@@ -64,7 +70,7 @@ int paint_main(int id, int side);
 constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
 constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of its own cell
 int box_cells();   // how many cells of the world hold a shape made of boxes
-bool boxes_in_view();
+bool boxes_in_view(bool clear = false);   // clear: the cells of glass and ice
 int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).

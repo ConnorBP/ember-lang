@@ -38,8 +38,12 @@ constexpr int kShapePost = 20;     // an upright post in the middle: the sun goe
 // any block; the cell's light is the emit bits'), 36 + q the picture on top slides by the clock toward the side q (0 +z, 1 +x, 2 -z, 3 -x), 40 + q both. 33 is kept for clear glass.
 // Walks, bodies, paths and light see a plain cube; the shaders' look table (row kLookFx) and vox_kind (bit 128) know the look; vox_draw (no chip) lights a glowing look as the glow it was.
 constexpr int kShapeGlowTex = 32, kShapeSlide = 36, kShapeBoth = 40;
+// 33 and 34 are CLEAR blocks (plan_LONG_LAND 5.7): glass (33, index 1.5) and ice (34, 1.31). Sky light, lamp light and the sun pass them, their own light lies in xl as for a plant; the shaders see
+// a cube (the first walk stops there, a block that already had holes keeps them for a walk that does not know the look) and bend what lies behind it in the second pass (ec_see_glsl_boxes).
+constexpr int kShapeClearGlass = 33, kShapeClearIce = 34;
 inline int flags_look(int flags) { return (flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63; }
 inline bool flags_glowtex(int flags) { const int s = flags_look(flags); return s == kShapeGlowTex || (s >= kShapeBoth && s < kShapeBoth + 4); }
+inline bool flags_clear(int flags) { const int s = flags_look(flags); return s == kShapeClearGlass || s == kShapeClearIce; }
 inline bool flags_slide(int flags) { const int s = flags_look(flags); return s >= kShapeSlide && s < kShapeBoth + 4; }
 inline int flags_slide_side(int flags) { return flags_look(flags) & 3; }
 inline bool flags_glows(int flags) { return (flags & kFlagGlow) != 0 || flags_glowtex(flags); }
@@ -53,7 +57,7 @@ struct Shape {
 extern const Shape (&kShapes)[64];
 inline const Shape& shape_of(int flags) { return kShapes[(flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63]; }   // a liquid has no shape
 inline bool flags_boxes(int flags) { return shape_of(flags).n != 0; }
-inline bool flags_open(int flags) { return flags_cross(flags) || flags_boxes(flags); }   // light goes through its cell (but for the closed sides) and lies in xl
+inline bool flags_open(int flags) { return flags_cross(flags) || flags_boxes(flags) || flags_clear(flags); }   // light goes through its cell (but for the closed sides) and lies in xl
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 // Places. vox_new worlds: x | y << 8 | z << 16, each 0..255, so a place is 0 .. 2^24 - 1 and a negative number is a misuse. vox_endless worlds
 // (the window of 256 x 256 columns, see "the endless window" below): a WIDE place, the sign bit set as the mark, then x in bits 0..27 and z
@@ -83,7 +87,8 @@ struct Block {
     uint16_t flags = 0;
     bool set = false;
     bool open = false;      // flags_open(flags)
-    bool thin = false;      // the sun goes past it: a cross, a leaf, a post
+    bool thin = false;      // the sun goes past it: a cross, a leaf, a post, glass
+    bool clear = false;     // flags_clear(flags): light goes through; the horizon and the walks see a cube
     uint8_t closed = 0;     // shape_of(flags).closed
 };
 
@@ -103,6 +108,7 @@ struct State {
     bool xl_on = false;
     bool closed_on = false;     // some block is defined with a shape that has a closed side: the light asks at every step
     bool boxes_on = false;      // some block is defined as a shape of boxes
+    bool clear_on = false;      // some block is defined as a clear block (glass, ice)
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture

@@ -1148,11 +1148,31 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // The same, straight after the tick, while the chip still draws the picture before (the tick beside the chip, `overlap`): the chip can only begin the next picture when the world is
     // sent, and on the handheld the plan and the uploads are 2.5 ms of a picture that is made while walking. Only uploads into copies nothing draws from; the passes come after the swap.
+    // what the walk of call i needs (vox_see): the camera, the sun, the texts of its passes
+    auto see_fields = [](ember::display::ShaderGl::CallDesc& c, int i) {
+        c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); c.vend = ec_shade_vend(i); c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); const char* cl = bx && ec_vox_clear() ? ec_see_glsl_clear(sk) : nullptr; if (cl && !*cl) cl = nullptr; c.see_boxes = cl ? cl : (bx ? ec_see_glsl_boxes(sk) : nullptr); c.see_clear = cl != nullptr; c.see_alone = bx == 2; } } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    };
     auto world_early = [&]() {
         if (use_gl) glp.sg.pace_poll();
         if (!use_gl || gl_dead || mscreen.active() || shade_off || !shade_active || !glp.sg.ready() || ec_shade_count() <= 0) return;
         for (int k = 0, ns = ec_shader_count(); k < ns; ++k)
-            if ((ec_shader_info(k, 1) & 16) != 0) { vox_gpu_frame(); vox_sent = true; return; }
+            if ((ec_shader_info(k, 1) & 16) != 0) {
+                vox_gpu_frame(); vox_sent = true;
+                // and the walk of the next picture, which needs nothing but the world and the camera: the chip goes on to it from the picture before without a rest (it stood idle for two of the
+                // 19 ms of a picture before a greenhouse). render() finds the walk drawn and leaves it out. One call only, and only with programs that are built.
+                static const bool ahead = [] { const char* e = std::getenv("EMBER_SEE_AHEAD"); return !(e && std::string(e) == "0"); }();   // (measuring)
+                const int s0 = ec_shade_info(0, 0);
+                if (ahead && ec_shade_count() == 1 && s0 >= 0 && size_t(s0) < shade_prog.size() && shade_prog[size_t(s0)] >= 0) {
+                    ember::display::ShaderGl::CallDesc c;
+                    c.cam_x = ec_shade_info(0, 5); c.cam_y = ec_shade_info(0, 6);
+                    see_fields(c, 0);
+                    if (c.see && glp.sg.see_ahead(c)) {
+                        static void (*flush)() = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
+                        if (flush) flush();
+                    }
+                }
+                return;
+            }
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
@@ -1309,7 +1329,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox && !vox_sent) vox_gpu_frame();
         vox_sent = false;
-        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].sun = ec_shade_sun(i); calls[size_t(i)].sun_buf = ec_shade_info(i, 17); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); calls[size_t(i)].see_boxes = bx ? ec_see_glsl_boxes(sk) : nullptr; calls[size_t(i)].see_alone = bx == 2; } } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
+        for (int i = 0; i < n; ++i) see_fields(calls[size_t(i)], i);
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;

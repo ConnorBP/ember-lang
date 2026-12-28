@@ -28,6 +28,9 @@ const BF_CROSS: i64 = 256;
 const BF_GLOWTEX: i64 = 8192;
 const BF_SLIDE: i64 = 9216;
 const BF_SLIDE_GLOW: i64 = 10240;
+// ... and the clear blocks (shapes 33 and 34): light goes through them and the picture bends what lies behind (glass, index 1.5; ice, 1.31). Glass keeps its holes (4): the frame is its own texels
+const BF_CLEAR: i64 = 8448;
+const BF_CLEAR_ICE: i64 = 8704;
 // ... and the shapes made of boxes (vox_block flags bits 8..13). + q * 256: the side q as the look turns, 0 +z, 1 +x, 2 -z, 3 -x
 const BF_SLAB_LOW: i64 = 1024;
 const BF_SLAB_HIGH: i64 = 1280;

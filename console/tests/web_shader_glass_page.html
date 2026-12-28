@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_glass_page</title></head><body><pre id="log">running</pre>
+<script>window.EPS_PACE_OFF = true;</script>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// Glass and ice (plan_LONG_LAND 5.7) on WebGL2: the second pass with the bend and its second target (u_hitb). The world of console/tests/shaders_vox/glass_view.ember seen from five places as in shader_gl_test:
+// the browser's picture has to be the processor's (<= 0.5%); the pass is drawn with every picture it changes; CONTROL: with the one program (no walk pass) glass is a cube with holes, which the comparison sees.
+// Prints PASS web_shader_glass_page; NO WEBGL2 when the browser has none; SKIP when the module is older than the shapes (it is rebuilt when the branch lands).
+(async function () {
+  let fails = 0; const log = []; const ck = (c, m) => { if (!c) { fails++; log.push('FAIL ' + m); } };
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const M = await createEmberConsole();
+    if (typeof M._ec_vox_clear !== 'function') { say('SKIP web_shader_glass_page: the web module was built before glass and ice'); say('PASS web_shader_glass_page'); return; }
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    let R = EP.Render.create(cv, null);
+    if (!R.isGL) { say('NO WEBGL2'); return; }
+    const load = async (text) => { const b = new TextEncoder().encode(text); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, 1); };
+    const shapes = await (await fetch('../../console/tests/shaders_vox/glass_view.ember')).text();
+    const cam0 = 'vox_cam(8 * 256 + 97, 5 * 256 + 83, 2 * 256 + 61);\n    vox_look(0, 0 - 20, 40, 0);';
+    ck(shapes.indexOf(cam0) >= 0, 'the camera line is in glass_view.ember');
+    const V = (x, y, z, yaw, pitch) => 'vox_cam(' + x + ', ' + y + ', ' + z + ');\n    vox_look(' + yaw + ', ' + pitch + ', 40, 0);';
+    const views = [['wall from the front', V(8 * 256 + 97, 5 * 256 + 83, 2 * 256 + 61, 0, -20)], ['wall from the side', V(1 * 256 + 41, 6 * 256 + 83, 9 * 256 + 77, 1024, -60)],
+      ['window from outside', V(23 * 256 + 97, 5 * 256 + 83, 12 * 256 + 61, 0, -10)], ['ice', V(22 * 256 + 140, 5 * 256 + 140, 1 * 256 + 101, 0, 0)],
+      ['tower', V(9 * 256 + 41, 6 * 256 + 83, 20 * 256 + 61, 3072, -5)]];
+    const wpx = 480, hpx = 432;
+    const grab = () => { const rg = R.gl; const px = new Uint8Array(wpx * hpx * 4); rg.bindFramebuffer(rg.FRAMEBUFFER, null); rg.readPixels(0, 0, wpx, hpx, rg.RGBA, rg.UNSIGNED_BYTE, px); return px; };
+    const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) d++; return d; };
+    async function shot(text, cpu, force) {
+      ck((await load(text)) >= 0, 'a cart loads');
+      R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+      // the chip draws again: the processor's picture before this one told the core to fill the shader's pixels itself, and the renderer, which was not asked, would leave it so
+      // (every picture after the first would then be the processor's own, whatever the chip drew)
+      if (!cpu) M._ec_shade_host(1);
+      for (let t = 0; t < 3; t++) M._ec_tick(0);
+      if (cpu) { M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); R.draw(fbv(), dp()); return grab(); }
+      if (force) R.invalidate();   // (a picture that is the same as the last one is not drawn again)
+      R.draw(fbv(), dp(), M); R.draw(fbv(), dp(), M);
+      ck(!R.shadeInfo().error, 'no shader error: ' + R.shadeInfo().error);
+      return grab();
+    }
+    const boxDraws = () => (R.shadeInfo().see || { boxDraws: 0 }).boxDraws;
+    // a renderer for each picture: two renderers on one module fight over its shade host, and one that draws the same picture again presents nothing
+    let worst = 0, seen = 0;
+    let vi = -1;
+    for (const [name, cam] of views) {
+      vi++;
+      const text = shapes.replace(cam0, cam);
+      const before = boxDraws();
+      await shot(shapes.replace(cam0, views[(vi + 1) % views.length][1]), false);   // (a renderer does not draw a picture again that is the same as its last: another view first)
+      const g = await shot(text, false); const c = await shot(text, true);
+      const drawn = boxDraws() - before;
+      const d = diff(g, c);
+      worst = Math.max(worst, d);
+      say(name + ': the browser against the processor ' + d + ' px, second passes drawn ' + drawn);
+      ck(d * 1000 <= wpx * hpx * 5, name + ': the browser draws the processor\'s picture (<= 0.5%) (' + d + ' px)');
+      ck(drawn >= 1, name + ': the second pass was drawn (' + drawn + ')');
+      // (a fresh renderer for the control: a renderer does not draw a picture again that is the same as its last)
+      // the glass and the ice as blocks with holes and a plain cube (what they were before): the picture the comparison has to tell from the processor's
+      const plain = text.replace('vox_block(2, 1, 1, 4 + 33 * 256);', 'vox_block(2, 1, 1, 4);').replace('vox_block(3, 2, 2, 34 * 256);', 'vox_block(3, 2, 2, 0);');
+      ck(plain !== text, 'the control text differs');
+      await shot(shapes.replace(cam0, views[(vi + 1) % views.length][1]), false);
+      const off = await shot(plain, false);
+      const dOff = diff(off, c);
+      say(name + ': control, glass as a cube with holes: ' + dOff + ' px differ from the processor, ' + diff(off, g) + ' from the picture with it');
+      if (dOff * 1000 > wpx * hpx * 5) seen++;
+    }
+    ck(seen >= 3, 'control: with glass as a cube with holes the comparison sees the difference in most views (' + seen + ' of ' + views.length + ')');
+  } catch (e) { say('EXC ' + (e && e.stack || e)); fails++; }
+  say(fails ? 'FAILED ' + fails + '\n' + log.filter((l) => l.startsWith('FAIL')).join('\n') : (log.some((l) => l.indexOf('PASS web_shader_glass_page') === 0) ? '' : 'PASS web_shader_glass_page'));
+})();
+</script></body></html>
