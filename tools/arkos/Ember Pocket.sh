@@ -46,8 +46,10 @@ EMBER_POCKET_BORDER=; EMBER_POCKET_DISPLAY=; EMBER_POCKET_STATUS=on
 # ember.conf is READ, never run: only lines NAME=value with a name from this list count, and the value is taken as plain text (a pair of quotes around
 # it is removed; nothing is expanded, no command runs). A file written on a PC (CR LF line ends, a BOM) is fine. Anything else is named in the log.
 ember_conf_names=" EMBER_POCKET_DISPLAY EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_CLOCK EMBER_POCKET_TRIAL_SECS EMBER_POCKET_GPTOKEYB EMBER_POCKET_STOP_ES EMBER_POCKET_EARLY_START EMBER_MARKET_URL "
+# Names the program reads itself (see the README): a short word or number only, handed on to it.
+ember_conf_pass=" EMBER_POCKET_PAD_LOG EMBER_POCKET_STICK_DEADZONE EMBER_POCKET_AUDIO_RATE EMBER_POCKET_AUDIO_BUFFER EMBER_POCKET_EVEN_AUDIO "
 ember_conf_read() {
-  local file="$1" line name val n=0 first=1
+  local file="$1" line name val rest pass n=0 first=1
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     line="${line%$'\r'}"
@@ -59,13 +61,24 @@ ember_conf_read() {
     name="${line%%=*}"; val="${line#*=}"
     name="${name%"${name##*[![:space:]]}"}"
     case "$name" in ""|*[!A-Z_0-9]*) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac
-    case "$ember_conf_names" in *" $name "*) ;; *) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac
+    pass=0
+    case "$ember_conf_names" in *" $name "*) ;; *)
+      case "$ember_conf_pass" in *" $name "*) pass=1 ;; *) echo "  ember.conf line $n ignored (unknown name)"; continue ;; esac ;;
+    esac
+    val="${val#"${val%%[![:space:]]*}"}"                          # blanks after the =
     case "$val" in
-      \"*\") val="${val#\"}"; val="${val%\"}" ;;
-      \'*\') val="${val#\'}"; val="${val%\'}" ;;
+      \"*\"*) rest="${val#\"}"; rest="${rest#*\"}"; rest="${rest#"${rest%%[![:space:]]*}"}"   # "text", then nothing or a comment
+              case "$rest" in ""|"#"*) val="${val#\"}"; val="${val%%\"*}" ;; esac ;;
+      \'*\'*) rest="${val#\'}"; rest="${rest#*\'}"; rest="${rest#"${rest%%[![:space:]]*}"}"
+              case "$rest" in ""|"#"*) val="${val#\'}"; val="${val%%\'*}" ;; esac ;;
       *) val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}" ;;   # an unquoted value ends at a blank and #
     esac
     case "$val" in *[[:cntrl:]]*) echo "  ember.conf line $n ignored (control characters)"; continue ;; esac
+    if [ "$pass" = 1 ]; then
+      case "$val" in ""|*[!A-Za-z0-9]*|?????????????????*) echo "  ember.conf line $n ignored ($name takes a short word or number)"; continue ;; esac
+      printf -v "$name" '%s' "$val"; export "$name"
+      continue
+    fi
     printf -v "$name" '%s' "$val"
   done < "$file"
 }
