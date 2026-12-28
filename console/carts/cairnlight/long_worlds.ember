@@ -369,11 +369,11 @@ fn wd_draw_list() {
             cursor(14, y); wd_name_text(r);
             color(C_DIM);
             cursor(66, y); text("LAND "); num(wd_ver(r));
-            cursor(96, y); if (wd_get(r, WF_DAY) > 0) { text("DAY "); num(wd_get(r, WF_DAY) - 1); } else { text("NEW"); }
+            cursor(96, y); if (wd_get(r, WF_DAY) > 0) { text("DAY "); num(wd_get(r, WF_DAY)); } else { text("NEW"); }
             cursor(126, y);
             if (wd_get(r, WF_ORD) == 0 && n == 1) { text(""); }
             else if (wd_rank(r) == 1) { color(C_GOOD); text("LAST"); }
-            else { text("#"); num(wd_rank(r)); }
+            else { num(wd_rank(r)); text(wd_rank(r) == 2 ? "ND" : (wd_rank(r) == 3 ? "RD" : "TH")); }
         } else {
             let ok: bool = wd_room();
             color(sel ? C_ACCENT : (ok ? C_GOOD : C_DIM));
@@ -407,11 +407,12 @@ fn wd_draw_acts() {
         if (a == 0) { text("PLAY"); } else if (a == 1) { text("RENAME"); } else if (a == 2) { text("GROW TO LAND "); num(LL_NEWEST); } else if (a == 3) { text("ERASE"); } else { text("BACK"); }
     }
 }
-fn wd_draw_ask(l1: u8[], l2: u8[], l3: u8[], c: i64) {
-    panel(10, 40, 140, 52);
-    color(C_SAND); cursor(16, 44); text(l1);
-    color(C_TEXT); cursor(16, 56); text(l2);
-    cursor(16, 65); text(l3);
+fn wd_draw_ask(l1: u8[], l2: u8[], l3: u8[], l4: u8[], c: i64) {
+    panel(8, 36, 144, 62);
+    color(c); cursor(14, 41); text(l1);
+    color(C_TEXT); cursor(14, 53); text(l2);
+    cursor(14, 62); text(l3);
+    cursor(14, 71); text(l4);
 }
 fn wd_draw_new() {
     wd_back();
@@ -425,7 +426,7 @@ fn wd_draw_new() {
         cursor(14, y);
         if (r == 0) { text("NAME  "); color(C_TEXT); text(g_wd_nn[0..g_wd_nnl]); }
         else if (r == 1) { text("SEED  "); color(C_TEXT); if (g_wd_ntl > 0) { text(g_wd_nt[0..g_wd_ntl]); } else { text("RANDOM"); } }
-        else if (r == 2) { text("LAND  "); color(C_TEXT); text("LAND "); num(g_wd_nv); }
+        else if (r == 2) { text("LAND  "); color(C_TEXT); num(g_wd_nv); }
         else { color(sel ? C_ACCENT : C_GOOD); text("START"); }
         if (r == 1) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }
         if (r == 2) { color(C_DIM); cursor(14, y + 8); text(LL_NEWEST > 1 ? "THE NEWEST IS LAND " : "THE ONLY LAND SO FAR"); if (LL_NEWEST > 1) { num(LL_NEWEST); } }
@@ -580,24 +581,24 @@ fn wd_tick() {
         return;
     }
     if (g_wd_ui == WU_GROW) {
-        wd_draw_ask("GROW THIS WORLD?", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND. WHAT YOU BUILT STAYS.", C_SAND);
-        ctext(80, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
+        wd_draw_ask("GROW THIS WORLD?", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND.", "WHAT YOU BUILT STAYS.", C_SAND);
+        ctext(85, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed()) { wd_do_grow(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; }
         return;
     }
     if (g_wd_ui == WU_ERASE1) {
-        wd_draw_ask("ERASE THIS WORLD?", "ALL YOU BUILT THERE IS LOST.", "THE OTHER WORLDS STAY.", C_FLAME);
-        ctext(80, C_FLAME, kb() ? "Z YES   X NO" : "A YES   B NO");
+        wd_draw_ask("ERASE THIS WORLD?", "ALL YOU BUILT THERE IS LOST.", "THE OTHER WORLDS STAY.", "", C_FLAME);
+        ctext(85, C_FLAME, kb() ? "Z YES   X NO" : "A YES   B NO");
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed()) { g_wd_ui = WU_ERASE2; g_wd_t = 0; g_wd_bar = 0; g_wd_armed = 0; }
         return;
     }
     if (g_wd_ui == WU_ERASE2) {
-        wd_draw_ask("ERASE THIS WORLD?", kb() ? "HOLD Z TO ERASE IT." : "HOLD A TO ERASE IT.", "LET GO TO KEEP IT.", C_FLAME);
+        wd_draw_ask("ERASE THIS WORLD?", kb() ? "HOLD Z TO ERASE IT." : "HOLD A TO ERASE IT.", "LET GO TO KEEP IT.", "", C_FLAME);
         if (!btn(4)) { g_wd_armed = 1; }
         if (g_wd_armed != 0 && btn(4)) { g_wd_bar += 1; } else { g_wd_bar = 0; }
-        color(C_FLAME); rect(18, 78, (g_wd_bar * 124) / 90, 3); color(C_LINE); rectb(17, 77, 126, 5);
+        color(C_FLAME); rect(18, 84, (g_wd_bar * 124) / 90, 3); color(C_LINE); rectb(17, 83, 126, 5);
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (g_wd_bar >= 90) { wd_do_erase(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; g_wd_bar = 0; }
         return;
