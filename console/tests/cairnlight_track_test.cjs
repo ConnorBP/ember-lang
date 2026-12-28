@@ -486,6 +486,36 @@ async function introScene(src) {
   for (let dx = -30; dx < 30; dx += 6) { const w = await E(s, 429, st[7], st[8], dx); out.pieces += w[0]; out.stops += w[1]; out.carts = w[2]; }
   return out;
 }
+// the land keeps up with 7 blocks a second along the diagonal (the player moves a block each way every 12 ticks)
+async function diagScene(src, ticks) {
+  const host = new Host();
+  const s = await boot(host, src);
+  await toTitle(s);
+  s.cmd(2); await tk(s, 0);
+  await cmd(s, 88); await cmd(s, 33);
+  s.cmd(302); const e0 = (await tk(s, 0)).extra;
+  let x = e0[0] + 40, z = e0[1] + 40;
+  await hop(s, x, 60, z, 45, 0, 30);
+  await run(s, 60, 0);
+  let min = 1000, sum = 0, n = 0, units = 0, umax = 0;
+  for (let t = 0; t < ticks; t++) {
+    if (t % 12 === 0) { x++; z++; await tele(s, x, 60, z, 45, 0); } else { s.cmd(21, 600, 0); await tk(s, 0); }
+    if (t > 120) { const r = ready(); min = Math.min(min, r); sum += r; n++; units += s.units; umax = Math.max(umax, s.units); }
+  }
+  return { min, avg: Math.round(sum / n), blocks: x - e0[0] - 40, units: Math.round(units / n), umax };
+}
+// what six awake carts cost a tick, against the same field with none
+async function unitsScene(src) {
+  const R = await field(src), s = R.s, Y1 = PY + 1;
+  const X0 = R.x0 + 10, Z0 = R.z0 + 10;
+  for (let i = 0; i < 130; i += 10) { for (let j = 0; j < 10; j++) { s.cmd(401, X0 + i + j, Y1, Z0, K.B_TRACK + 1); await tk(s, 0); } }
+  const meas = async (n) => { let sum = 0, mx = 0; for (let t = 0; t < n; t++) { s.cmd(21, 600, 0); await tk(s, 0); sum += s.units; mx = Math.max(mx, s.units); } return { avg: Math.round(sum / n), max: mx }; };
+  await hop(s, X0 + 60, Y1 + 2, Z0 + 3, 0, 0, 10);
+  const none = await meas(240);
+  for (let k = 0; k < 6; k++) { const id = (await E(s, 405, X0 + 20 + k * 3, Y1, Z0, 1))[0]; await E(s, 407, id, 5, 4000 + k * 600); await E(s, 407, id, 6, k % 4); }
+  const six = await meas(240);
+  return { none, six, per: Math.round((six.avg - none.avg) / 6) };
+}
 
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
@@ -631,6 +661,18 @@ async function realScenes() {
     console.log('  ' + JSON.stringify(r));
     check(r.state[0] === 1, 'the old line is built beside the first workshop (state ' + r.state[0] + ')');
     check(r.pieces >= 10 && r.stops === 1 && r.carts === 1, 'with its pieces, its stop and one cart (' + r.pieces + ' pieces, ' + r.stops + ' stop, ' + r.carts + ' cart)');
+  }
+  if (want('diag')) {
+    section('the land at 7 blocks a second on the diagonal');
+    const r = await diagScene(CART, QUICK ? 900 : 2400);
+    console.log('  ' + JSON.stringify(r));
+    check(r.min >= 48, 'vox_ready stays at 48 or more along the diagonal at 7 blocks a second (lowest ' + r.min + ', mean ' + r.avg + ', ' + r.blocks + ' blocks)');
+  }
+  if (want('units')) {
+    section('what the carts cost a tick');
+    const r = await unitsScene(CART);
+    console.log('  ' + JSON.stringify(r));
+    check(r.six.max < 1500000 && r.per < 8000, 'six awake carts, three with wagons, cost ' + r.per + ' units a cart a tick (the tick has about 2,000,000; the busiest tick ' + r.six.max + ')');
   }
   if (want('station')) {
     section('the station and its bell');
