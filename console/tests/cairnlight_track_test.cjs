@@ -56,6 +56,7 @@ const OPS = `
     if (op == 427) { ct_board(load(51)); }
     if (op == 428) { tracen(ck_intro_done); tracen(fw_hn); tracen(fw_mx); tracen(fw_mz); tracen(fw_work_x[0]); tracen(fw_work_z[0]); tracen(fw_on); let mut hi: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } } tracen(ft_x[hi]); tracen(ft_z[hi]); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(vox_ready()); }
     if (op == 429) { let x: i64 = load(51); let z: i64 = load(52); let dx0: i64 = load(53); let mut c: i64 = 0; let mut b: i64 = 0; for (let mut dx: i64 = dx0; dx < dx0 + 6; dx += 1) { for (let mut dz: i64 = 0 - 30; dz <= 30; dz += 1) { for (let mut dy: i64 = 0 - 12; dy <= 12; dy += 1) { let v: i64 = vox_get(x + dx, g_py / 256 + dy, z + dz); if (v == TK_STOP) { b += 1; } if (v >= B_TRACK && v < TK_STOP) { c += 1; } } } } tracen(c); tracen(b); tracen(thing_near(x, z, 40, CT_KIND)); }
+    if (op == 430) { let x: i64 = load(51); let z: i64 = load(52); let n: i64 = load(53); let y: i64 = load(54); let id: i64 = load(55); for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x + i, y, z, id); } }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -516,6 +517,38 @@ async function unitsScene(src) {
   const six = await meas(240);
   return { none, six, per: Math.round((six.avg - none.avg) / 6) };
 }
+// the pictures: TRACK_SHOTS=folder TRACK_ONLY=views
+const shot = (s, name) => { fs.writeFileSync(path.join(SHOTS, name + '.png'), L.png(s.fb(), s.palette(), 3)); };
+async function viewsScene(src) {
+  const R = await field(src), s = R.s, Y1 = PY + 1;
+  // turf over the field
+  for (let z = 0; z < R.D; z++) for (let i = 0; i < 150; i += 50) await E(s, 430, R.x0 + i, R.z0 + z, 50, PY, K.B_TURF);
+  const X0 = R.x0 + 8, Z0 = R.z0 + 10;
+  // a line: 60 along +x, a bend to +z for 14, a bend back to +x for 30 (an S)
+  const put = async (x, z, id) => { await E(s, 401, x, Y1, z, id || K.B_TRACK); };
+  for (let i = 0; i < 60; i++) await put(X0 + i, Z0);
+  for (let j = 1; j <= 8; j++) await put(X0 + 59, Z0 + j);
+  for (let i = 60; i < 100; i++) await put(X0 + i, Z0 + 8);
+  // a branch with a point and a stop, and a station
+  for (let j = 1; j <= 6; j++) await put(X0 + 30, Z0 - j);
+  await put(X0 + 30, Z0, 122);
+  await E(s, 423, X0 + 110, Y1, Z0 + 8, 1);
+  for (let i = 100; i < 105; i++) await put(X0 + i, Z0 + 8);
+  const c = (await E(s, 405, X0 + 20, Y1, Z0, 1))[0]; await E(s, 407, c, 6, 2);
+  const c2 = (await E(s, 405, X0 + 80, Y1, Z0 + 8, 1))[0];
+  const out = [];
+  const view = async (name, x, y, z, yaw, pitch, n) => { await hop(s, x, y, z, yaw, pitch, n || 8); await run(s, 12, 0); shot(s, name); out.push(name); };
+  // 1 from 30 blocks: rails read as two lines
+  await view('01_from_30', X0 + 5, Y1 + 1, Z0 + 1, 90, -4);
+  await view('02_from_15', X0 + 42, Y1 + 1, Z0 + 1, 90, -8);
+  await view('03_bend_above', X0 + 59, Y1 + 12, Z0 + 4, 0, -80);
+  await view('04_point_close', X0 + 27, Y1 + 1, Z0 + 1, 90, -15);
+  await view('05_straight_up', X0 + 40, Y1 + 10, Z0, 90, -85);
+  await view('06_station', X0 + 98, Y1 + 3, Z0 + 14, 60, -14);
+  await view('07_cart_outside', X0 + 18, Y1 + 1, Z0 + 4, 150, -12);
+  await view('08_wide', X0 + 2, Y1 + 14, Z0 + 20, 70, -28);
+  return out;
+}
 
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
@@ -673,6 +706,10 @@ async function realScenes() {
     const r = await unitsScene(CART);
     console.log('  ' + JSON.stringify(r));
     check(r.six.max < 1500000 && r.per < 8000, 'six awake carts, three with wagons, cost ' + r.per + ' units a cart a tick (the tick has about 2,000,000; the busiest tick ' + r.six.max + ')');
+  }
+  if (want('views') && SHOTS) {
+    section('pictures');
+    console.log('  ' + (await viewsScene(CART)).join(' '));
   }
   if (want('station')) {
     section('the station and its bell');

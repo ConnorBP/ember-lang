@@ -515,7 +515,7 @@ fn ct_hud() {
     let key: i64 = bo_keych();
     if (ct_on) {
         g_ll_said = g_play_t;
-        if (ct_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: POLE  S: BRAKE  LOOK: POINTS  X: GET OUT" : (g_stk != 0 ? "UP: POLE  DOWN: BRAKE  LOOK AT A POINT  B: OUT" : "UP: POLE  DOWN: BRAKE  LEFT RIGHT: LOOK  B: OUT")); }
+        if (ct_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: POLE  S: BRAKE  X: OUT" : (g_stk != 0 ? "UP: POLE  DOWN: BRAKE  B: OUT" : "UP: POLE  DOWN: BRAKE  B: OUT")); bo_line(88, C_DIM, g_stk != 0 || kb() ? "LOOK AT A POINT TO THROW IT" : "LEFT RIGHT: LOOK AT A POINT"); }
         return;
     }
     if (fw_aim() >= 0) { return; }

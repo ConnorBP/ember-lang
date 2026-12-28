@@ -137,94 +137,94 @@ fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z)
 // ---- the pictures ----
 fn tk_load() {
     ll_tex(r"""
-        55755755
-        55755755
-        5b7bb7b5
-        55755755
-        55755755
-        5b7bb7b5
-        55755755
-        55755755
+        77555577
+        77555577
+        77bbbb77
+        77555577
+        77555577
+        77bbbb77
+        77555577
+        77555577
     """, 20);
     ll_tex(r"""
-        55555555
-        55b55b55
+        77777777
         77777777
         55b55b55
         55b55b55
-        77777777
         55b55b55
-        55555555
+        55b55b55
+        77777777
+        77777777
     """, 21);
     ll_tex(r"""
-        55555555
-        55555555
         55555777
-        5555775b
-        55577b5b
-        5577bb77
-        55755775
-        557bb755
+        55577777
+        55777755
+        5777555b
+        5775bb5b
+        7775bb55
+        77555557
+        775bb577
     """, 22);
     ll_tex(r"""
-        557bb755
-        55755775
-        5577bb77
-        55577b5b
-        5555775b
+        775bb577
+        77555557
+        7775bb55
+        5775bb5b
+        5777555b
+        55777755
+        55577777
         55555777
-        55555555
-        55555555
     """, 23);
     ll_tex(r"""
-        557bb755
-        57755755
-        77bb7755
-        b5b77555
-        b5775555
+        775bb577
+        75555577
+        55bb5777
+        b5bb5775
+        b5557775
+        55777755
+        77777555
         77755555
-        55555555
-        55555555
     """, 24);
     ll_tex(r"""
-        55555555
-        55555555
         77755555
-        b5775555
-        b5b77555
-        77bb7755
-        57755755
-        557bb755
+        77777555
+        55777755
+        b5557775
+        b5bb5775
+        55bb5777
+        75555577
+        775bb577
     """, 25);
     ll_tex(r"""
-        55755755
-        55b55755
-        777777b7
-        55bee755
-        55bee755
         77777777
-        55b55b55
-        55755755
+        77777777
+        77bbbb77
+        77beeb77
+        77beeb77
+        77bbbb77
+        77777777
+        77777777
     """, 26);
     ll_tex(r"""
-        55755755
-        55b55755
-        777777b7
-        55bcc755
-        55bcc755
         77777777
-        55b55b55
-        55755755
+        77777777
+        77bbbb77
+        77bccb77
+        77bccb77
+        77bbbb77
+        77777777
+        77777777
     """, 27);
     ll_tex(r"""
-        55755755
-        55b55755
-        77aaaab7
-        55a99a55
-        55a99a55
+        77777777
+        77777777
         77aaaa77
-        55b55b55
-        55755755
+        77a99a77
+        77a99a77
+        77aaaa77
+        77777777
+        77777777
     """, 28);
     ll_tex(r"""
         55b55b55
@@ -271,7 +271,7 @@ fn tk_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_TRACK; 
 fn tk_use_held() -> bool { return bt(8) || (g_stk == 0 && bt(5)); }
 fn tk_soft(v: i64) -> bool {
     return v == B_TURF || v == B_LOAM || v == B_SLATE || v == B_SAND || v == B_LEAF || v == B_STONE || v == B_MUD || v == B_SNOW || v == B_ICE || v == B_WOOD
-        || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_TINSTONE || v == B_COPPERSTONE || v == B_ASHROOT;
+        || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_ASHROOT;
 }
 fn tk_ground(v: i64) -> bool { return v > 0 && v != B_WATER && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 // the top solid cell of a column near y0 (eight above to five below), TK_GAP for water or nothing, TK_UNREADY while the land is not there
