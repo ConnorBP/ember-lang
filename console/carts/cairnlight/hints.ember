@@ -58,7 +58,7 @@ fn hint_long(h: i64, line: i64) -> i64 {
     if (h == H_BOAT) { return line == 1 ? text("A BOAT. THE EMBER STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
     if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
     if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
-    if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("DIG THE BOWL FREE, OR USE KEGS"); }
+    if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
     if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
     if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
     return 0;

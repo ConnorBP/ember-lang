@@ -500,7 +500,7 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 | the village | after a fire caught: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
 | the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. THE EMBER STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
-| the buried tower | the Pale Sands | `THE PALE SANDS BURY THEIR TOWER. / DIG THE BOWL FREE, OR USE KEGS` |
+| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |
 | the lights | from any tower by night | none: a village that is awake is a handful of sparks on the horizon |
 

@@ -4,6 +4,7 @@
 //   old     a world saved by the game of wave one (console/tests/cairnlight_long_save_w1.json: its block and its regions) comes back with everything in it, plays on, is saved and read again
 //   wood    the Emberwood's bowl: why, a question, then the fire AND the leaves; a leaf cut in between is counted anew
 //   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, ash falls, columns that pour are saved
+//   sands   the rule's own buried tower: two kegs put down, lit and run from with the buttons open its stairwell, and its bowl takes the flame
 //   press   one press of USE has one answer: a bowl or a Wick under the crosshair goes before the boat beside you, a keg takes the pot's flame instead of the pot being put down
 //   words   one who walks away from what the goal line names is told to turn round
 //   broken  a damaged save: the land stays, the run begins again (and a new world still erases)
@@ -212,6 +213,25 @@ async function land() {
   const m1 = await mid(); check(w0 > 0 && m1.q3 > 0 && m1.hang === 0 && m1.n > 0, 'saved while it pours and read again: none hangs (' + JSON.stringify([w0, m1]) + ')');
 }
 
+// ---- the buried tower of the Pale Sands, as the rule makes it, and two kegs put down, lit and left with the buttons ----
+async function sands() {
+  section('the buried tower and two kegs');
+  const b = await play(new Host()); await b.press(BTN.A, 5); await b.cmd(88);
+  let m = null; for (let r = 1; r < 9 && !m; r++) for (let x = -r; x <= r && !m; x++) for (let z = -r; z <= r && !m; z++) { const h = await b.bowl(x, z); if (h.kind === K.LL_SANDS && !h.great) m = h; }
+  await b.cmd(506, 0, 0, 0); const at = async () => { await stand(b, m.x + 2, m.y, m.z, 0, 0); await b.idle(3); };
+  const well = async () => { let sand = 0, post = 0; for (let y = m.y - 3; y < m.y; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const v = await get(b, m.x + dx, y, m.z + dz); if (v === K.B_SAND) sand++; if (dx === 0 && dz === 0 && v === K.B_CAIRN) post++; } return { sand, post }; };
+  await at(); await b.cmd(33); const w0 = await well();
+  check(w0.sand >= 18 && (await get(b, m.x, m.y, m.z)) === 0, 'the stairwell is full of sand to the bowl\'s rim, the bowl is free (' + JSON.stringify(w0) + ')');
+  await b.cmd(513, 0, 0); await b.cmd(37, 0, K.B_KEG, 2); await b.select(K.B_KEG);
+  await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 1.6); await b.press(BTN.L2, 12); await at(); await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 0.5); await b.press(BTN.L2, 12);
+  const kegs = [await get(b, m.x + 1, m.y, m.z), await get(b, m.x + 1, m.y, m.z + 1)]; check(kegs.every((v) => v === K.B_KEG) && (await inv(b, K.B_KEG)) === 0, 'L2 puts two kegs down beside the bowl (' + kegs + ')');
+  await b.cmd(513, 1, 9000); await b.lookAt(m.x + 1.5, m.y + 0.5, m.z + 0.5); await b.press(BTN.L2, 2); const lit = await b.cmd(545), s = await b.state();
+  check(lit[3] === 1 && s.m === K.FM_KEG_LIT && s.ps === 1, 'L2 with the pot lights one: THE KEG HISSES, RUN');
+  let far = 0, n = 0; const T = b.ticks; await b.look(16384, 0); while (b.ticks - T < 170) { const t = await b.raw(n++ % 40 === 0 ? 1 << 18 : (n % 30 < 3 ? bit(BTN.A) : 0), 0, -127, 0, 0); far = Math.max(far, Math.abs(t.px / 256 - m.x)); } await b.idle(90); const w1 = await well(), warm = (await b.state()).warm;
+  check(far > 7 && warm > 200, 'three seconds are enough to get away (' + far.toFixed(1) + ' blocks, warmth ' + warm + ')');
+  check(w1.sand <= w0.sand / 3 && w1.post === 3, 'both go off: the stairwell is open, its post and the tower stand (' + JSON.stringify(w1) + ')');
+  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check((await fire(b, m.mx, m.mz)).es >= 8, 'and the bowl takes the flame');
+}
 // ---- one press, one answer ----
 async function press() {
   section('one press of USE, one answer');
@@ -306,7 +326,7 @@ async function hints() {
     host.saves = new Map(); for (let i = 0; i < 16; i++) host.saves.set(i, M.HEAP32[(M._ec_saves() >> 2) + i]);
     fs.writeFileSync(FIXTURE, JSON.stringify(packHost(host, W), null, 1) + '\n'); console.log('wrote ' + FIXTURE + ' (' + fs.statSync(FIXTURE).size + ' bytes)'); return;
   }
-  const S = { old: oldWorld, wood, land, press, words, broken, hints };
+  const S = { old: oldWorld, wood, land, sands, press, words, broken, hints };
   for (const n of Object.keys(S)) if (!ONLY || ONLY.includes(n)) await S[n]();
   console.log('cairnlight_awake_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'));
   process.exit(fails ? 1 : 0);
