@@ -53,10 +53,10 @@ function drive(S, w, speed, from) {
     const o = { pz, px: Math.round(260 * Math.sin(i / 37)), t, rt, what: w.what, wz: w.z, wx: w.lane, kind: w.kind, lane: w.lane, dist };
     const box = S.box(o), dy = ZK / dist;
     let mid = null;
-    if (dy >= 8 && dy < 88.5) {
+    if (dy >= 20 && dy < 88.5 && box.n > 0 && box.x0 > 0 && box.x1 < 159) {
       const fb = S.road(o), at = (r) => { const e = roadEnds(fb, HZ + r), half = Math.floor(r * 15 / 16), k = half + Math.floor(half / 8) + 1; return e[0] > 0 ? e[0] + k : (e[1] > 0 && e[1] < 159 ? e[1] + 1 - k : null); };
       const a = at(Math.floor(dy)), b = at(Math.floor(dy) + 1);
-      if (a !== null && b !== null && dy >= 20) mid = a + (b - a) * (dy - Math.floor(dy)) + w.lane * dy * 15 / 16000;
+      if (a !== null && b !== null) mid = a + (b - a) * (dy - Math.floor(dy)) + w.lane * dy * 15 / 16000;
     }
     out.push({ dy, z: dist, box, mid, col: box.n ? 0 : column(S.info, fine - CAMZ, Math.trunc(o.px * 7 / 8), dist, w.lane) });
   }
