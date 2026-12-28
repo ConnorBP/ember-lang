@@ -3996,7 +3996,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(web_shader_memory PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
                 ENVIRONMENT "WEB_SHADER_PAGES=web_shader_last_page web_shader_grid_page web_shader_grid_water_page web_shader_grid_sand_page;WEB_SHADER_PAGE_SECONDS=370")
             add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+            set_tests_properties(shader_gl PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77   # (200 s of one core on a desk computer: the scenes with far lamps, far shade and moving lamps came with the Long Land's second wave)
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
             if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the
