@@ -179,6 +179,11 @@ async function stoneSection() {
   };
   r = await dug(CART); check(r.st === 1 && r.own && r.after === 1, 'the hut\'s crate dug up gives what it holds, the emberstone too; one\'s own crate gives itself (' + JSON.stringify(r) + ')');
   r = await dug(mutate(CART, ' else if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); }', '')); control(r.st === 0, 'whoever digs the hut\'s crate loses the emberstone (' + JSON.stringify(r) + ')');
+  // the pot left standing at home: near by it is named, and at another fire, too far for the land to know it, that fire gives a new one
+  { const n = new Newcomer(CART), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(200); await b.setPot(); const p = b.pot;
+    await b.cmd(120, p.x - 30, 58, p.z, 0, 0); await b.idle(5); const y = (await b.cmd(121, p.x - 30, p.z))[2]; await b.cmd(120, p.x - 30, y + 1, p.z, 0, 0); const q = await n.now(); check(/^YOU LEFT YOUR POT BEHIND$/.test(q.goal[0]) && /^IT BURNS (29|30|31) BLOCKS EAST$/.test(q.goal[1]) && q.marks.some((k) => k.x === p.x && k.z === p.z), 'the pot left standing 30 blocks away is named and marked ("' + q.goal.join(' / ') + '")');
+    const h = await b.bowl(-1, 0); for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.foot + 12, h.z + 1, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } await b.cmd(152, -1, 0); await b.idle(500); await b.raw(0, 0, 20, 0, 0); await b.lookAt(h.x + 0.5, h.y + 0.5, h.z + 0.6); const f = await n.now(); await b.press(BTN.L2, 6); const s = await b.state();
+    check(/^FILL YOUR POT AT THE FIRE: L2$/.test(f.goal[0]) && /L2: FILL THE POT/.test(f.all) && s.ps === 1 && s.pot > 8900, 'and a fire far from it gives a new one ("' + f.goal.join(' / ') + '", ' + [s.ps, s.pot] + ')'); }
   // at the foot of a cold tower the way to its bowl is said; and a blow is answered with free hands
   { const n = new Newcomer(CART), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(200); const h = await b.bowl(-1, 0);
     for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.foot + 1, h.z - 7, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const q = await n.now();

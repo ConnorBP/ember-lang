@@ -13847,8 +13847,9 @@ fn fi_flame_calc(near: i64) {
     fi_by = near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE ? 1 : 0;
     fi_pby = fi_pt_n > 0 && fi_n > 0 && lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE ? 1 : 0;
     if (fi_n == 0 || fi_hasflame()) { return; }
-    if (fi_ps == FP_DOWN) {
-        if (fi_pt_n > 0 && fi_place(FS_POT, fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) <= FI_BESIDE * FI_BESIDE) { fi_fs = FS_NONE; }
+
+    if (fi_ps == FP_DOWN && fi_pt_n > 0 && vox_get(fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) >= 0) {
+        if (fi_place(FS_POT, fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) <= FI_BESIDE * FI_BESIDE) { fi_fs = FS_NONE; }
         return;
     }
     let mut bd: i64 = 1 << 60;
@@ -13881,11 +13882,11 @@ fn fi_next(home: i64) -> i64 {
 fn fi_flame1() -> i64 {
     if (fi_fs == FS_POT) { return text("YOU LEFT YOUR POT BEHIND"); }
     if (fi_gfill != 0) {
-        if (fi_below()) { return text("YOUR POT IS EMPTY. A FIRE IS ABOVE"); }
+        if (fi_below()) { return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. A FIRE IS ABOVE") : text("YOUR POT IS EMPTY. A FIRE IS ABOVE"); }
         text("FILL YOUR POT AT THE FIRE: "); return hint_place();
     }
-    if (night_level() >= 8) { return text("IT IS NIGHT, AND YOUR POT IS EMPTY"); }
-    return text("YOUR POT IS EMPTY. FETCH A FLAME");
+    if (night_level() >= 8) { return fi_ps == FP_DOWN ? text("IT IS NIGHT, AND YOU HAVE NO FLAME") : text("IT IS NIGHT, AND YOUR POT IS EMPTY"); }
+    return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. FETCH ONE") : text("YOUR POT IS EMPTY. FETCH A FLAME");
 }
 fn fi_flame_dir() -> i64 { return fi_dir(fi_fx - (g_px >> 8), fi_fz - (g_pz >> 8)); }
 fn fi_flame2() -> i64 {
@@ -14683,7 +14684,7 @@ fn ll_aim() -> i64 {
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
-    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY ? LP_FILL : LP_NONE; }
+    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY || fi_gfill != 0 ? LP_FILL : LP_NONE; }
     return fi_ps == FP_HAND ? LP_LIGHT : (id == B_STONE ? LP_NONE : LP_COLD);
 }
 

@@ -224,7 +224,7 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
-    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY ? LP_FILL : LP_NONE; }
+    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY || fi_gfill != 0 ? LP_FILL : LP_NONE; }
     return fi_ps == FP_HAND ? LP_LIGHT : (id == B_STONE ? LP_NONE : LP_COLD);
 }
 // is the outline of the block pointed at of any use? With both hands full only what USE answers has one

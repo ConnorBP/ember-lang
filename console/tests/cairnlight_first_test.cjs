@@ -145,7 +145,10 @@ async function way(b, R, name, flame, o) {
   const o1 = await openCrate(b, c[1], c[2], c[3]); R.crateOpen = o1; R.boards = await inv(b, K.B_BOARDS); R.roast = await inv(b, K.I_ROAST);
   say('crate ' + o1 + ' boards ' + R.boards);
   // the pot with the flame that leapt back stands at the tower's foot while earth is dug, and it stays there when the hut's emberstone is to light the second fire
-  if ((W.earth || flame === 'stone') && (await b.state()).ps === 1 && !(await b.setPot())) { R.why = 'the pot is not set down at home'; return false; }
+  if ((W.earth || flame === 'stone') && (await b.state()).ps === 1) {          // (a few steps from the crate: USE beside it opens it)
+    const r0 = await b.go((x, y, z) => z <= h.z - 7 && z >= h.z - 11 && Math.abs(x - h.x) <= 6, h.x - 3, h.z - 9);
+    if (r0 !== 'ok' || !(await b.setPot())) { R.why = 'the pot is not set down at home (' + r0 + ')'; return false; }
+  }
   if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free
     if (!(await earth(b, W.earth))) { R.why = 'no earth for the way ' + (b.why || ''); return false; }
     say('earth for the way ' + (await b.state()).blocks);
