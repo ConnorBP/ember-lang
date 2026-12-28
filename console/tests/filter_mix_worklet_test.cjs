@@ -82,6 +82,11 @@ const level = (proc, params, blocks) => { let last; for (let q = 0; q < blocks; 
   run(late, sine(128, 0), gp({ kickTrig: 7, duckAmt: arr(128, (i) => (i < 64 ? 0 : 15)) }), 128);
   let lv; for (let q = 1; q < 12; q++) lv = run(late, sine(128, q * 128), gp({ kickTrig: 7 }), 128);
   check('a counter taught with no duck depth does not duck', rms(lv, 0, 128) > a * 0.95, 'open ' + a.toFixed(4) + ' taught ' + rms(lv, 0, 128).toFixed(4));
+  // a counter that shows its 0 for two frames and comes back (the page's way to pass a kick whose counter did not move) is a hit
+  const again = mkGlue(); level(again, gp({ kickTrig: 1 }), 400);
+  run(again, sine(128, 0), gp({ kickTrig: arr(128, (i) => (i < 2 ? 0 : 1)) }), 128);
+  let lg; for (let q = 1; q < 12; q++) lg = run(again, sine(128, q * 128), gp({ kickTrig: 1 }), 128);
+  check('a kick whose counter did not move ducks (0 for two frames, then the counter)', rms(lg, 0, 128) < a * 0.7, 'open ' + a.toFixed(4) + ' kick ' + rms(lg, 0, 128).toFixed(4));
   const d = level(next, gp({ kickTrig: 1 }), 12);
   check('the first kick after the counter went back to 0 ducks', d < a * 0.7, 'open ' + a.toFixed(4) + ' kick ' + d.toFixed(4));
 }

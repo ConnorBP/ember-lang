@@ -197,6 +197,18 @@ inline int run_mix_fix_tests(int sr) {
         h.env = 0.0;
         mixrow(0, 1, 15, 3, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);   // ducking comes back, the counter is 3 again, no kick in this tick
         check(h.env == 0.0, "H9: the counter that comes back with the ducking is taken for a kick", h.env);
+        // a step from one counter above 0 to the next is a kick also when its record was not queued (the game muted the drum lane)
+        mixrow(0, 1, 15, 4, m); s.queue(nullptr, 0, 0, 5, 0, nullptr, m); render(s, 512, a);
+        check(h.env > 0.5, "H9: a counter step with a muted drum lane does not duck", h.env);
+        // a tune with one kick so far (counter 1) and the next tune, started in the very tick of its first kick: the counter is 1
+        // again and never showed its 0, but the tick holds a kick record
+        Hook h2; h2.decay = 0.999;
+        AudioScheduler s2(sr); s2.set_lane_hook(&h2); s2.even = false; s2.set_master_stage(false);
+        mixrow(0, 0, 15, 1, m); s2.queue(kk.data(), 1, 0, 1, 0, nullptr, m);
+        for (int b = 0; b < int(0.5 * sr / 512); ++b) render(s2, 512, a);
+        h2.env = 0.0;
+        s2.queue(kk.data(), 1, 0, 2, 0, nullptr, m); render(s2, 512, a);                         // the next tune's first kick: counter 1 again
+        check(h2.env > 0.5, "H9: the first kick of a tune that starts in the tick of its kick, with the old tune's counter, does not duck", h2.env);
     }
     // The next tune in the same game: its counter starts at 0 again and its first note is no kick. Nothing ducks (the 0 is no hit).
     {

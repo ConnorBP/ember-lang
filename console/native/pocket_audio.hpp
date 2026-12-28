@@ -485,7 +485,7 @@ private:
         const bool was_on = glue_on_ || duck_on_;
         glue_on_ = (mix_[8] > 0 && mix_[9] > 0);
         duck_on_ = (mix_[11] > 0);
-        bool learn = false;
+        bool learn = false, learn_zero = false;
         if (!glue_on_ && !duck_on_) {
             // the glue and the ducking went off: the script stops here, in the middle of whatever release it was in. It starts fresh the
             // next time (the sound has no glue in between, so nothing jumps), not with a duck or a gain reduction frozen from this moment.
@@ -494,17 +494,25 @@ private:
         }
         // The kick counter follows the console's, 0 included (a new tune starts it at 0 again), whether ducking is on or not: the glue
         // script compares it with the one it saw last, so a counter that stayed at the old tune's last value would swallow the new tune's
-        // kick that reaches it. A change is a kick when ducking is on and this tick queued a kick record (`kick`): it wakes the glue and
-        // reaches the script with its next block. Any other change is no kick: the 0 of a tune that stopped or started, and the counter
-        // that comes back when a section with ducking follows one without (the console sends 0 while ducking is off). The script is
-        // taught such a counter without a duck before its next block (glue_learn_), also when it is not running now.
+        // kick that reaches it. While ducking is on, a step from one counter above 0 to the next is a kick (also one whose record was
+        // not queued: a muted drum lane still ducks, as it always did). A step up from 0 is a kick only when this tick queued a kick
+        // record (`kick`): the console sends 0 while a tune is stopped and while a section has no ducking, so the counter that comes
+        // back after it is the old one, no kick, unless a kick sounds in that very tick. A change that is a kick wakes the glue and
+        // reaches the script with its next block. Any other change (the 0 itself, the counter that comes back) is taught to the
+        // script without a duck before its next block (glue_learn_), also when it is not running now.
         const uint32_t kt = uint32_t(mix_[13]);
         if (kt != last_kick_trig_) {
+            const bool hit = duck_on_ && kt > 0 && (kick || last_kick_trig_ != 0);
             last_kick_trig_ = kt;
-            if (duck_on_ && kt > 0 && kick) { glue_ringing_ = true; glue_idle_ = 0; }
+            if (hit) { glue_ringing_ = true; glue_idle_ = 0; }
             else learn = true;
+        } else if (kick && duck_on_ && kt > 0) {
+            // a kick record and the counter did not move: the next tune started in this very tick with a kick, and its counter (back
+            // at 0, then this kick) stands where the old tune's stood. The script is taught the 0 first, so the kick is a step for it.
+            learn = true; learn_zero = true;
+            glue_ringing_ = true; glue_idle_ = 0;
         }
-        if (learn) { glue_learn_ = true; glue_learn_trig_ = last_kick_trig_; }
+        if (learn) { glue_learn_ = true; glue_learn_trig_ = learn_zero ? 0 : last_kick_trig_; }
     }
 
     // A filtered note starts: the lane is taken unless the safety cut is on, the filter is not available, or the

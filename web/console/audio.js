@@ -214,11 +214,12 @@
         }
         glueNode.parameters.get('preset').setValueAtTime(mix[8], t);
         glueNode.parameters.get('mix').setValueAtTime(mix[9], t);
-        // A counter that changes in a window with no kick record is no kick of this moment: the first row of a glue that became
-        // ready in the middle of a tune, the first one after an unmute, the counter that comes back when a section with ducking follows
-        // one without (the console sends 0 while ducking is off). The glue learns it with no duck depth; the depth follows 3 ms later.
+        // A step from one counter above 0 to the next is a kick (also with a muted drum lane). A step up from 0 is a kick only when
+        // this window holds a kick record: after a 0 (a stopped tune, a section with no ducking, a glue that became ready in the middle
+        // of a tune, an unmute) the counter that comes is the old one coming back, no kick of this moment, unless a kick sounds in this
+        // very window. Such a counter the glue learns with no duck depth; the depth follows 3 ms later.
         const kt = mix[13] | 0;
-        const learn = !kick && kt !== 0 && kt !== lastKickTrig && mix[11] > 0;
+        const learn = !kick && lastKickTrig === 0 && kt !== 0 && mix[11] > 0;
         glueNode.parameters.get('duckAmt').setValueAtTime(learn ? 0 : mix[11], t);
         if (learn) glueNode.parameters.get('duckAmt').setValueAtTime(mix[11], t + 0.003);
         glueNode.parameters.get('duckRel').setValueAtTime(mix[12] >= 20 ? mix[12] : 140, t);
@@ -228,6 +229,11 @@
         if (kt !== lastKickTrig) {
           lastKickTrig = kt;
           glueNode.parameters.get('kickTrig').setValueAtTime(kt, t);
+        } else if (kick && kt !== 0 && mix[11] > 0) {
+          // a kick record and the counter did not move: the next tune started in this very window with a kick, and its counter (back
+          // at 0, then this kick) stands where the old tune's stood. The glue sees the 0 for two frames, so the kick is a step for it.
+          glueNode.parameters.get('kickTrig').setValueAtTime(0, t);
+          glueNode.parameters.get('kickTrig').setValueAtTime(kt, t + 2 / ctx.sampleRate);
         }
       } catch (e) { /* ignore */ }
     }
@@ -496,7 +502,7 @@
         if (fstate === 'idle') ensureFilters();
         if (mixReady) {
           let kick = false;                                                 // a kick record of this window (mix lane 5)
-          for (let i = 0; i + 4 < events.length && !kick; i += 5) kick = ((events[i] >> MIX_LANE_SHIFT) & 7) === 5;
+          for (let i = 0; i + 4 < events.length && !kick; i += 5) kick = (mi === Infinity || i / 5 >= mi) && ((events[i] >> MIX_LANE_SHIFT) & 7) === 5;
           scheduleMix(mix, t, kick);
         }
         mixWasActive = true;
@@ -538,7 +544,7 @@
       }
     }
 
-    function setMuted(b) { muted = !!b; applyGain(); }
+    function setMuted(b) { if (muted && !b) lastKickTrig = 0; muted = !!b; applyGain(); }   // the counter went on while muted: what comes next is no step from the last one
     function setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); applyGain(); }
     function suspend() { if (ctx) { try { const p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
     function resume() { if (ctx) { try { const p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }

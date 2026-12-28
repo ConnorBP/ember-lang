@@ -92,6 +92,16 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
     p.A.play(NOTE, 7, 0, undefined, MIX({ 13: 8 }));
     c = at(from).filter((x) => x[2] > 0).slice(-3);
     assert(taught(c, 8), 'ducking comes back: ' + JSON.stringify(at(from)));
+    // a step from one counter above 0 to the next is a kick also with no kick record (the game muted the drum lane)
+    from = glue.calls.length;
+    p.A.play(NOTE, 8, 0, undefined, MIX({ 13: 9 }));
+    c = at(from);
+    assert(hit(c, 9), 'a step with a muted drum lane: ' + JSON.stringify(c));
+    // a kick record and the counter did not move (the next tune started in this window with a kick and the old tune's counter): 0, then the counter
+    from = glue.calls.length;
+    p.A.play(KICKNOTE, 9, 0, undefined, MIX({ 13: 9 }));
+    c = at(from).filter((x) => x[0] === 'kickTrig');
+    assert(c.length === 2 && c[0][1] === 0 && c[1][1] === 9 && c[1][2] > c[0][2] && c[1][2] < c[0][2] + 0.001, 'a kick with the old counter: ' + JSON.stringify(at(from)));
     // a new glue whose very first row holds the tune's first kick: a hit (H5 on the page)
     const q = page();
     await q.A.prepareFilters();
@@ -102,6 +112,57 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
     c = g2.calls.filter((x) => x[0] === 'duckAmt' || x[0] === 'kickTrig');
     assert(c.length >= 2 && c.every((x) => x[0] !== 'duckAmt' || x[1] === 10), 'the first kick of a new glue is taught, not a hit: ' + JSON.stringify(c));
     return '';
+  });
+  // What the rule above rests on, on the real console (the web module): in a tune with ducking, every tick in which the kick counter
+  // steps holds a kick record (mix lane 5) among its music records, as long as the drum lane is not muted; a tune that starts sends 0
+  // first unless its first step has a kick.
+  await section('the console steps the kick counter in the tick that queues the kick record', async () => {
+    const M = await require(path.join(repo, 'web/console/ember_console.js'))();
+    const tune = (name, drums) => 'fn tune_' + name + '() {\n    music(r"""tune mx' + name + ' tps 5 key C mode major lead saw 7\nglue warm 12\nduck 12 160\n' +
+      'lead   4.......7.9.....|5...7...7.....7.\nbass   r.......f.......|r.......f.......\narp    3...............|3...............\ndrums  ' + drums + '\nchords 05\n    """);\n}\n';
+    const src = tune('a', '1...2...1.1.2...|1...2...1...2.1.') + tune('b', '....2...1...2...|..1.2...1...2...') +
+      '@entry\nfn boot() -> i64 {\n    tune_a();\n    return 1;\n}\n@on_tick\nfn tick() {\n    if (frame() == 300) { tune_b(); }\n    if (frame() == 610) { music_stop(); }\n' +
+      '    if (frame() == 700) { tune_a(); }\n    if (frame() == 1000) { music_lane(3, 0); }\n}\n';
+    const bytes = new TextEncoder().encode(src);
+    M.HEAPU8.set(bytes, M._ec_src_buffer(bytes.length));
+    M._ec_set_limits(2000000, 10000000, 256); M._ec_set_seed(0xC0FFEE);
+    M._ec_load(bytes.length, 0);
+    let prev = 0, steps = 0, fromZero = 0, bad = [], mutedSteps = 0, zeros = [];
+    for (let t = 1; t <= 1300; t++) {
+      M._ec_tick(0);
+      const ap = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(), mf = M._ec_audio_music(), mp = M._ec_audio_mix() >> 2;
+      let kick = false;
+      for (let i = mf; i < n; i++) if (((M.HEAP32[ap + i * 5] >> 5) & 7) === 5) kick = true;
+      const kt = M.HEAP32[mp + 13];
+      if (kt !== prev) {
+        if (kt === 0) zeros.push(t);
+        else if (t < 1000) { steps++; if (prev === 0) fromZero++; if (!kick) bad.push(t); }
+        else { mutedSteps++; if (prev === 0 || kick) bad.push(t); }
+      } else if (kick && M.HEAP32[mp + 11] > 0) bad.push(-t);
+      prev = kt;
+    }
+    assert(steps >= 20 && fromZero >= 3 && mutedSteps >= 5, 'the tunes did not run as planned: steps ' + steps + ', from 0 ' + fromZero + ', muted ' + mutedSteps);
+    assert(bad.length === 0, 'ticks where the counter and the kick record do not go together: ' + bad.join(','));
+    assert(zeros.length >= 2, 'the counter did not go back to 0 at the tune changes: ' + zeros.join(','));
+    // a tune with one kick so far, then the next tune started in the tick of its first kick: the counter is 1 again, with a kick record
+    const src2 = tune('c', '1...............|................') + tune('d', '1...2...1.1.2...|1...2...1...2.1.') +
+      '@entry\nfn boot() -> i64 {\n    tune_c();\n    return 1;\n}\n@on_tick\nfn tick() {\n    if (frame() == 100) { tune_d(); }\n}\n';
+    const b2 = new TextEncoder().encode(src2);
+    const M2 = await require(path.join(repo, 'web/console/ember_console.js'))();   // a console of its own: frame() starts at 0
+    M2.HEAPU8.set(b2, M2._ec_src_buffer(b2.length));
+    M2._ec_set_limits(2000000, 10000000, 256); M2._ec_set_seed(0xC0FFEE);
+    M2._ec_load(b2.length, 0);
+    let same = 0; prev = 0;
+    for (let t = 1; t <= 110; t++) {
+      M2._ec_tick(0);
+      const ap = M2._ec_audio_ptr() >> 2, n = M2._ec_audio_count(), mf = M2._ec_audio_music(), kt = M2.HEAP32[(M2._ec_audio_mix() >> 2) + 13];
+      let kick = false;
+      for (let i = mf; i < n; i++) if (((M2.HEAP32[ap + i * 5] >> 5) & 7) === 5) kick = true;
+      if (kick && kt === prev && kt === 1) same++;
+      prev = kt;
+    }
+    assert(same === 1, 'a tune started in the tick of its first kick: expected one kick record with the counter unmoved at 1, got ' + same);
+    return steps + ' steps with their kick record, ' + fromZero + ' of them up from 0, ' + mutedSteps + ' with the drum lane muted, back to 0 at ticks ' + zeros.join(',');
   });
   const sendId = async (mixOn) => {   // the node a plain lead note's send connects to (the reverb send)
     const p = page();
