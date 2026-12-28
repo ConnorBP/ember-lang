@@ -79,6 +79,8 @@ fn tick() {
     if (op == 9) { tracen(kp_use(load(51), load(52), load(53), load(54)) ? 1 : 0); tracen(kp_page); tracen(inv_count(I_SKYIRON)); tracen(inv_count(I_BRONZE)); kp_pt = 0; kp_page = 0 - 1; }
     if (op == 10) { kp_new(); }
     if (op == 11) { tracen(inv_add_n(load(51), load(52))); }
+    if (op == 12) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_home = 1; g_home_x = load(51); g_home_y = load(52) - 1; g_home_z = load(53); player_place(); kp_load(); }
+    if (op == 13) { tracen(g_py >> 8); tracen(g_home_y); }
 }
 `;
 let M;
@@ -341,6 +343,22 @@ async function main() {
       for (let i = 0; i < 40 && g2.cmd(3, 1)[0] < 9; i++);
       const ga = g2.cmd(9, B.SIGN, gr.x + 2, gr.y, gr.z);
       check(ga[0] === 1 && ga[1] === (gr.h >> 2) % 24 && ga[2] === 0, 'the page of a grave is read and gives no part: page ' + ga[1]);
+      const afterLoad = (txt) => {          // after a load: a player put inside stone by the new land stands on the ground again; one on the ground is left where he stands
+        const r = cell(o, 12, 0);          // the earth above the corridor
+        const g3 = game(txt, o.seed); for (let i = 0; i < 3000 && g3.cmd(2, fr[0], o.y + 1, fr[1])[0] < 64; i++);
+        const solid = (y) => { const b = g3.cmd(4, r[0], y, r[1])[0]; return b > 0 && b !== B.WATER; };
+        let inY; for (let y = o.y + 6; y > F + 4; y--) if (solid(y) && solid(y + 1)) { inY = y; break; }
+        g3.cmd(12, r[0], inY, r[1]); for (let i = 0; i < 40; i++) g3.cmd(3, 1);
+        const after = g3.cmd(13); const b0 = g3.cmd(4, r[0], after[0], r[1])[0], b1 = g3.cmd(4, r[0], after[0] + 1, r[1])[0];
+        const lifted = inY !== undefined && after[0] > inY && (b0 === 0 || FREE.has(b0)) && (b1 === 0 || FREE.has(b1));
+        const on = game(txt, o.seed); for (let i = 0; i < 3000 && on.cmd(2, fr[0], o.y + 1, fr[1])[0] < 64; i++);
+        on.cmd(12, fr[0], o.y + 1, fr[1]); for (let i = 0; i < 40; i++) on.cmd(3, 1);
+        return { lifted, kept: on.cmd(13)[0] === o.y + 1, inY, to: after[0] };
+      };
+      const al = afterLoad(text);
+      check(al.lifted && al.kept, 'after a load a player inside stone stands on the ground again (' + al.inY + ' -> ' + al.to + '), one on the ground is left where he stands: ' + al.kept);
+      const al2 = afterLoad(await buildGame(['if (kp_inside(x, y, z)) { g_py', 'if (false) { g_py']));
+      check(!al2.lifted, 'control: with no lifting a player in stone stays in it is caught');
       const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
       const lines = {}; for (const m of kp.matchAll(/if \(p == (\d+) && l == (\d)\) \{ return text\("([^"]*)"\); \}/g)) { (lines[m[1]] = lines[m[1]] || {})[m[2]] = m[3]; }
       let bad = 0; for (let p = 0; p < 24; p++) { const ls = lines[p] || {}; if (!ls[0] || Object.values(ls).some((x) => x.length > 26 || !/^[A-Z0-9 ,.:'?!-]+$/.test(x))) bad++; }
