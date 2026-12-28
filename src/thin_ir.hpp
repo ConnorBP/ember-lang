@@ -556,8 +556,12 @@ struct ThinFunction {
         InterpSideBox() = default;
         InterpSideBox(const InterpSideBox&) {}
         InterpSideBox& operator=(const InterpSideBox&) { p.reset(); hot.store(nullptr); retired.clear(); return *this; }
-        InterpSideBox(InterpSideBox&& o) noexcept : p(std::move(o.p)), hot(o.hot.load()), retired(std::move(o.retired)) {}
-        InterpSideBox& operator=(InterpSideBox&& o) noexcept { p = std::move(o.p); hot.store(o.hot.load()); retired = std::move(o.retired); return *this; }
+        // (the function moved from keeps no pointer to tables it no longer owns)
+        InterpSideBox(InterpSideBox&& o) noexcept : p(std::move(o.p)), hot(o.hot.exchange(nullptr)), retired(std::move(o.retired)) {}
+        InterpSideBox& operator=(InterpSideBox&& o) noexcept {
+            if (this != &o) { p = std::move(o.p); hot.store(o.hot.exchange(nullptr)); retired = std::move(o.retired); }
+            return *this;
+        }
     };
     // A pass that edits an interpreted function in place (the same number of blocks and instructions) calls this: the interpreter
     // then builds its tables again. (A change of the counts, of a block's last instruction or of its terminator is seen without it.)

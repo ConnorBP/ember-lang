@@ -11,6 +11,7 @@
 #include "../src/codegen.hpp"
 #include "../src/context.hpp"
 #include "../src/ast.hpp"
+#include "../src/ember_pass.hpp"
 
 #include <cstdio>
 #include <cstdint>
@@ -65,6 +66,12 @@ int64_t run(const ThinFunction& f, bool* trapped) {
     return interpret_thin_i64_safe(f, d, ctx, &ectx, nullptr, 0, trapped);
 }
 }  // namespace
+
+// (for the in-place edit test) a pass that renames a register in the middle of the first block
+struct RenamePass : EmberPassInfoMixin<RenamePass> {
+    static constexpr const char* pass_name = "rename_mid";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager&) { f.blocks[0].instrs[2].dst = 900; f.blocks[0].instrs[3].src1 = 900; return EmberPreserved::none(); }
+};
 
 int main() {
     alignas(ThinFunction) unsigned char slot[sizeof(ThinFunction)];
@@ -139,6 +146,46 @@ int main() {
         });
         for (auto& x : th) x.join();
         ok(bad[0] + bad[1] + bad[2] + bad[3] == 0, "four threads running the same new functions get right results");
+    }
+    // a pass that edits a function in place, in the middle of a block (the counts, the last instruction and the terminator stay as they were, so
+    // the fingerprint cannot see it): the pass manager tells the interpreter, and the next run builds its tables for the edited function.
+    // CONTROL: the same edit made behind the manager's back is run on the old tables and is stopped (a register outside the table).
+    {
+        auto five = [] {   // v1 = 5; v2 = 7; v3 = v1 + v2; v4 = v3 + v2; v6 = 1; return v4
+            ThinFunction f = make_fn(1, 5, 7);
+            ThinBlock& b = f.blocks[0];
+            ThinInstr add; add.op = ThinOp::Add; add.dst = 4; add.src1 = 3; add.src2 = 2; add.meta.type = &type_i64(); add.meta.width = 8;
+            b.instrs.push_back(add);
+            ThinInstr k; k.op = ThinOp::ConstInt; k.dst = 6; k.imm.i = 1; k.meta.type = &type_i64(); k.meta.width = 8;
+            b.instrs.push_back(k);
+            b.term.ret = 4;
+            return f;
+        };
+        auto rename_mid = [](ThinFunction& f) { f.blocks[0].instrs[2].dst = 900; f.blocks[0].instrs[3].src1 = 900; };
+        ThinFunction f = five();
+        tr = false;
+        ok(run(f, &tr) == 19 && !tr, "in-place edit: the function runs before the pass (5 + 7 + 7)");
+        EmberPassManager pm;
+        pm.add_pass(RenamePass{});
+        EmberAnalysisManager am;
+        pm.run(f, am);
+        tr = false;
+        ok(run(f, &tr) == 19 && !tr, "in-place edit: after a pass renamed a register in the middle of a block the run is right");
+        ThinFunction g = five();
+        tr = false;
+        run(g, &tr);
+        rename_mid(g);
+        tr = false;
+        run(g, &tr);
+        ok(tr, "in-place edit, control: the same edit without the pass manager runs on the old tables and is stopped");
+        g.invalidate_interp_side();
+        tr = false;
+        ok(run(g, &tr) == 19 && !tr, "in-place edit: invalidate_interp_side() makes it right");
+        // a function moved from keeps no table
+        ThinFunction m1 = five();
+        tr = false; run(m1, &tr);
+        ThinFunction m2 = std::move(m1);
+        ok(m1.interp_side.hot.load() == nullptr && m2.interp_side.hot.load() != nullptr, "a function moved from keeps no pointer to the tables");
     }
     // a failed allocation for the tables gives the arena back: the first array of the call is taken, the second cannot be
     {
