@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_vox_flow.hpp"
 #include "console_vox_gpu.hpp"
 #include "console_vox_internal.hpp"
@@ -705,6 +706,28 @@ void many_springs() {
     for (int i = 0; i < 20; ++i) wet += (vox::flow_level(9 + i * 12, 3, 30) & 31) == 8;
     ok(wet == 20, "twenty hollows dug at once beside twenty springs: " + std::to_string(wet) + " are full");
 }
+// the far map: a brook one block wide leaves its cell of 4 x 4 columns to the land it runs over, a flooded field is water there; narrow slag is a lamp in its cell
+void on_the_horizon() {
+    int64_t u = 0; bool bad = false;
+    vox::reset(); vox::endless_new(1, &u); blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 200, 1), 0); vox::flow_define(SLAG, SLAGRUN, how(3, 4, 0, 2), WATER | CLINK << 8);
+    vox::far_set_active(true);
+    vox::set_cam(0, 12 * 256, 0);
+    ready(60);
+    auto box = [&](int x0, int y0, int z0, int x1, int y1, int z1, int id) { vox::box(vox::wide_place(x0, y0, z0), vox::wide_place(x1, y1, z1), id, -1, &u, &bad); };
+    box(-28, 0, -32, -9, 13, -9, ROCK); box(-28, 14, -32, -9, 30, -9, 0);
+    box(-27, 13, -28, -10, 13, -28, 0); put(-27, 13, -28, WATER);          // a ditch one wide, the first columns of its cells
+    box(-24, 13, -20, -14, 13, -13, 0); put(-24, 13, -20, WATER);          // a field of 88 cells under water
+    box(-12, 13, -20, -12, 13, -14, 0); put(-12, 13, -20, SLAG);           // slag in a ditch
+    esettle(8000);
+    for (int i = 0; i < 200; ++i) { tick(); vox::far_step(50000, [](void*, int64_t, int64_t, int64_t* un, int64_t* out) { *un = 10; *out = vox::far_pack(10, ROCK); return true; }, nullptr); }
+    auto cell = [](int x, int z, int k) { return int(vox::far_data()[size_t(((x >> 2) & 255) * vox::kFarW + ((z >> 2) & 255)) * 4 + size_t(k)]); };
+    ok(ecell(-18, 13, -28) == RUN && ecell(-18, 13, -17) == RUN && ecell(-12, 13, -15) == SLAGRUN, "the horizon: water and slag run in the three places");
+    ok(cell(-18, -28, 1) == ROCK && cell(-18, -28, 0) == 14, "the horizon: a cell with a brook one wide is the land it runs through: block " + std::to_string(cell(-18, -28, 1)) + ", height " + std::to_string(cell(-18, -28, 0)));
+    ok(cell(-18, -17, 1) == RUN && cell(-18, -17, 0) == 14, "the horizon: a flooded field is water: block " + std::to_string(cell(-18, -17, 1)));
+    ok(cell(-12, -15, 1) == ROCK && cell(-12, -15, 3) >= 128, "the horizon: slag one wide is a lamp in the land's cell: block " + std::to_string(cell(-12, -15, 1)) + ", lamp " + std::to_string(cell(-12, -15, 3)));
+    vox::far_set_active(false);
+}
 // pieces full of changed cells that go out and come in, with boxes noted in the same tick: the work is the ticks', not the window's
 void heavy_pieces() {
     int64_t u = 0; bool bad = false;
@@ -803,7 +826,7 @@ void hostile_budget() {
     }
 }
 // everything beside the random worlds
-void corners() { another_world(); refused(); washed(); slag_in_the_floor(); told(); many_hollows(); kept_blocks(); packed(); big_boxes(); many_springs(); heavy_pieces(); ponds(true); }
+void corners() { another_world(); refused(); washed(); slag_in_the_floor(); told(); many_hollows(); kept_blocks(); packed(); big_boxes(); many_springs(); on_the_horizon(); heavy_pieces(); ponds(true); }
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });
