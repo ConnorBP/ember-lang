@@ -401,18 +401,17 @@ fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (bo_other_answers(id, x, y, z)) { return false; }
     let b: i64 = ct_reach();
     if (b > 0) { ct_board(b); sfx_place(); return true; }
-    // a cart or a wagon in the hand, a piece of track aimed at
-    if (tk_is(id) && g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) {
-        if (g_inv_id[g_sel] == B_CART) {
+    // a cart in the hand, a piece of track aimed at: a new cart on it, or (where a cart stands there) a wagon behind that cart
+    if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
+        let n: i64 = thing_near(x, z, 0, CT_KIND);
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let o: i64 = thing_nth(i);
+            let c: i64 = thing_get(o, 6);
+            if (thing_get(o, 2) == y && ct_nwag(c) < 3) { thing_set(o, 6, c + 1); inv_take(B_CART, 1); sfx_make(); return true; }
+        }
+        if (n == 0) {
             let t: i64 = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
             if (t > 0) { inv_take(B_CART, 1); sfx_make(); return true; }
-        } else {
-            let n: i64 = thing_near(x, z, 3, CT_KIND);
-            for (let mut i: i64 = 0; i < n; i += 1) {
-                let o: i64 = thing_nth(i);
-                let c: i64 = thing_get(o, 6);
-                if (ct_nwag(c) < 3 && thing_get(o, 2) >= y - 3 && thing_get(o, 2) <= y + 3) { thing_set(o, 6, c + 1); inv_take(B_WAGON, 1); sfx_make(); return true; }
-            }
         }
         return false;
     }

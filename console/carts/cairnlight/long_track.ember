@@ -8,8 +8,7 @@
 
 const TK_B01: i64 = 118; const TK_B12: i64 = 119; const TK_B23: i64 = 120; const TK_B30: i64 = 121;
 const TK_P0: i64 = 122; const TK_P1: i64 = 123; const TK_STOP: i64 = 124;
-const B_CART: i64 = 125;        // the cart and a wagon as things of the satchel: never a block of the world (placeable() says no); USE on a piece of track sets them down
-const B_WAGON: i64 = 126;
+const B_CART: i64 = 127;        // the cart and a wagon as things of the satchel: never a block of the world (placeable() says no); USE on a piece of track sets them down
 const TK_NONE: i64 = 9;
 const TK_MASK: i64[6] = [5, 10, 3, 6, 12, 9];       // the exits of 116 to 121, as bits of the directions
 const TK_DX: i64[4] = [0, 1, 0, -1];
@@ -258,7 +257,6 @@ fn tk_load() {
     """, 31);
     for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 512); }
     vox_block(B_CART, T_LL + 30, T_LL + 30, 512);
-    vox_block(B_WAGON, T_LL + 30, T_LL + 30, 512);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; }
 
@@ -414,7 +412,7 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (ct_on) { return false; }
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }       // the press that begins the laying: it opens no satchel (a workstone, a crate, a fire still answer)
     if (!tk_is(id)) { return false; }
-    if (g_inv_n[g_sel] > 0 && (g_inv_id[g_sel] == B_CART || g_inv_id[g_sel] == B_WAGON)) { return false; }
+    if (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) { return false; }
     tk_cycle(x, y, z); sfx_place(); return true;
 }
 

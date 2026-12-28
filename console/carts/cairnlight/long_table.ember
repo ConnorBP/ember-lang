@@ -2,11 +2,11 @@
 // the line it shows when one looks at it to use it. things.ember and hud2.ember ask these functions for any id from LT_FIRST up, so the table is one file and no old function grows a row.
 // Hardness is ticks by hand (0: cannot be dug by hand); the tools are 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands.
 const LT_FIRST: i64 = 98;
-const LT_LAST: i64 = 126;
+const LT_LAST: i64 = 127;
 
 fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
 // the picture of a new block that lies about as a heap (long_blocks.ember: the pictures stand in the order of the ids); those of later waves have none yet
-fn lt_tex(id: i64) -> i64 { if (id == B_CART || id == B_WAGON) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
+fn lt_tex(id: i64) -> i64 { if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= TK_STOP; }
 fn lt_hard(id: i64) -> i64 {
     if (id == B_RLEAF) { return 12; }
@@ -23,7 +23,7 @@ fn lt_hard(id: i64) -> i64 {
     if (id == B_BELL) { return 60; }
     if (id == B_SHINE) { return 8; }
     if (lt_is_track(id)) { return 30; }
-    if (id == B_CART || id == B_WAGON) { return 60; }
+    if (id == B_CART) { return 60; }
     return 0;           // SLAG, the pot (taken with USE) and the light door's stone cannot be dug by hand
 }
 fn lt_tool(id: i64) -> i64 {
@@ -59,6 +59,5 @@ fn lt_name(id: i64) -> i64 {
     if (id == B_LDOOR) { return text("LIGHT DOOR"); }
     if (lt_is_track(id)) { return text("TRACK"); }
     if (id == B_CART) { return text("CART"); }
-    if (id == B_WAGON) { return text("WAGON"); }
     return text("");
 }
