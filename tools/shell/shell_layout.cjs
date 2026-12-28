@@ -132,7 +132,10 @@ function targetBits(spec, L, target, x, y) {
   if (target === 'dpad') {
     const r = geometry(spec, L).dpad, pX = x * 8 + 4, pY = y * 8 + 4;
     // dx*4 < -hw with dx = pX - (x0+x1)/2 and hw = (x1-x0)/2, multiplied by 2 so that nothing is halved
-    const dx2 = 2 * pX - (r[0] + r[2]), dy2 = 2 * pY - (r[1] + r[3]), w = r[2] - r[0], h = r[3] - r[1];
+    let dx2 = 2 * pX - (r[0] + r[2]), dy2 = 2 * pY - (r[1] + r[3]);
+    const w = r[2] - r[0], h = r[3] - r[1], ax = Math.abs(dx2), ay = Math.abs(dy2);
+    if (ax * 5 <= ay * 3) dx2 = 0;           // the weaker axis counts only past three fifths of the stronger one: a thumb a little beside the arm means the arm
+    if (ay * 5 <= ax * 3) dy2 = 0;
     let bits = 0;
     if (dx2 * 4 < -w) bits |= BIT_L;
     if (dx2 * 4 > w) bits |= BIT_R;

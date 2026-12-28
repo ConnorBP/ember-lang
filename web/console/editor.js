@@ -22,6 +22,7 @@
     ['circb', 'circb(x: i64, y: i64, r: i64)', 'circle outline'],
     ['sprite', 'sprite(data: u8[], id: i64) -> i64', 'define sprite id (0..63) from hex art; 1 ok, 0 rejected'],
     ['spr', 'spr(id: i64, x: i64, y: i64, flags: i64)', 'draw a sprite; flags: 1 flip-x, 2 flip-y, 4 double size'],
+    ['spr_fit', 'spr_fit(id: i64, x: i64, y: i64, w: i64, h: i64, flags: i64)', 'draw a sprite w pixels wide and h pixels high, for things that come nearer; flags: 1 flip-x, 2 flip-y, 8 every second pixel only'],
     ['cursor', 'cursor(x: i64, y: i64)', 'move the text cursor (also the newline column)'],
     ['textscale', 'textscale(s: i64)', 'text scale 1..4'],
     ['text', 'text(s: u8[]) -> i64', 'draw text at the cursor; returns the new cursor x'],

@@ -20,7 +20,8 @@ constexpr int kCapLeftStick = 1 << 0, kCapRightStick = 1 << 1, kCapXY = 1 << 2, 
               kCapDpad = 1 << 5, kCapClicks = 1 << 6, kCapKeyboard = 1 << 7, kCapMouse = 1 << 8, kCapTouch = 1 << 9;
 
 constexpr int kStickDeadzone = 4096;        // provisional until the ANS13 measurement (plan section 11)
-constexpr int kFoldThreshold = 12000;       // the left stick sets the D-pad bits past this raw value (4.2)
+constexpr int kFoldThreshold = 12000;       // the left stick sets a D-pad bit past this raw value (4.2: 37 % of the travel) ...
+constexpr int kFoldRelease = 8800;          // ... and holds it down to this one (27 %), so the noise of a stick at the edge is one press, not several
 constexpr int kTriggerThreshold = 16384;    // an analog trigger counts as down above this (4.3)
 constexpr int kLookChordWindow = 6;         // L1 and R1 within this many ticks form the look chord (5.4)
 
@@ -48,6 +49,7 @@ inline int parse_deadzone(const char* s, int def, bool* bad) {
 
 struct PadFrame {
     int bits = 0;                 // bits 0..19
+    int fold = 0;                 // the part of bits 0..3 that the left stick made: the next tick's `held`
     int axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127
 };
 
@@ -71,16 +73,28 @@ struct RawSnap {
     int naxes = 0, nbuttons = 0;
 };
 
-inline int fold_left_stick(int rawx, int rawy) {
+// 4.2: a stick as the four directions. `held` is what this function gave on the tick before (0 at first). Two things decide a direction:
+//   its travel: past `on` it is pressed, and once pressed it stays down to `off`;
+//   its share: the weaker axis counts only past three fifths of the stronger one (31 degrees off the straight push), and once it counts it
+//   stays down to two fifths (22 degrees). So a push a little askew is one direction; a push within 14 degrees of the diagonal is the diagonal,
+//   and a thumb that goes round the stick finds each diagonal 37 degrees wide.
+// The page has the same formula (web/console/app.js foldDirs); both read console/tests/stick_vectors.json. The analog values are not touched.
+inline int fold_dirs(int x, int y, int held, int on, int off) {
+    const int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    auto pressed = [&](int a, int other, bool was) {
+        if (a <= (was ? off : on)) return false;
+        return a >= other || a * 5 > other * (was ? 2 : 3);
+    };
     int bits = 0;
-    if (rawx < -kFoldThreshold) bits |= kPadLeft;
-    if (rawx > kFoldThreshold) bits |= kPadRight;
-    if (rawy < -kFoldThreshold) bits |= kPadUp;
-    if (rawy > kFoldThreshold) bits |= kPadDown;
+    const int bx = x < 0 ? kPadLeft : kPadRight, by = y < 0 ? kPadUp : kPadDown;
+    if (pressed(ax, ay, (held & bx) != 0)) bits |= bx;
+    if (pressed(ay, ax, (held & by) != 0)) bits |= by;
     return bits;
 }
+inline int fold_left_stick(int rawx, int rawy, int held) { return fold_dirs(rawx, rawy, held, kFoldThreshold, kFoldRelease); }
 
-inline PadFrame map_controller(const ControllerSnap& c, int dz) {
+// `held`: the stick's directions of the tick before; the caller keeps them (PadFrame::fold) and gives them back.
+inline PadFrame map_controller(const ControllerSnap& c, int dz, int held = 0) {
     PadFrame f;
     auto b = [&](int i) { return c.button[i]; };
     if (b(kGcDpadLeft)) f.bits |= kPadLeft | kPadDpadLeft;
@@ -99,7 +113,8 @@ inline PadFrame map_controller(const ControllerSnap& c, int dz) {
     if (b(kGcRightShoulder)) f.bits |= kPadR1;
     if (c.axis[kGcTriggerLeft] > kTriggerThreshold) f.bits |= kPadL2;
     if (c.axis[kGcTriggerRight] > kTriggerThreshold) f.bits |= kPadR2;
-    f.bits |= fold_left_stick(c.axis[kGcLeftX], c.axis[kGcLeftY]);
+    f.fold = fold_left_stick(c.axis[kGcLeftX], c.axis[kGcLeftY], held);
+    f.bits |= f.fold;
     for (int i = 0; i < 4; ++i) f.axes[i] = axis_value(c.axis[i], dz);
     return f;
 }
@@ -114,7 +129,7 @@ inline bool name_is_ans13(const char* n) { return n && std::string(n) == "play_j
 // (BTN_THUMBL) and b12 the right (BTN_THUMBR); b10 is BTN_MODE and is not a click. EMBER_POCKET_CLICKS=l,r still moves them.
 inline int g_ans13_l3 = 11, g_ans13_r3 = 12;
 
-inline PadFrame map_raw(const RawSnap& r, int dz) {
+inline PadFrame map_raw(const RawSnap& r, int dz, int held = 0) {
     PadFrame f;
     auto b = [&](int i) { return i >= 0 && i < 32 && r.button[i]; };
     if (raw_is_ans13(r)) {
@@ -135,7 +150,8 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         if (b(g_ans13_l3)) f.bits |= kPadL3;
         if (b(g_ans13_r3)) f.bits |= kPadR3;
         const int lx = r.axis[0], ly = r.axis[3], rx = r.axis[2], ry = r.axis[1];
-        f.bits |= fold_left_stick(lx, ly);
+        f.fold = fold_left_stick(lx, ly, held);
+        f.bits |= f.fold;
         f.axes[0] = axis_value(lx, dz);
         f.axes[1] = axis_value(ly, dz);
         f.axes[2] = axis_value(rx, dz);
@@ -149,7 +165,8 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         if (b(1)) f.bits |= kPadB;
         if (b(7)) f.bits |= kPadStart;
         if (b(6)) f.bits |= kPadSelect;
-        f.bits |= fold_left_stick(r.axis[0], r.axis[1]);
+        f.fold = fold_left_stick(r.axis[0], r.axis[1], held);
+        f.bits |= f.fold;
         f.axes[0] = axis_value(r.axis[0], dz);
         f.axes[1] = axis_value(r.axis[1], dz);
     }

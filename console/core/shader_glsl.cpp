@@ -628,7 +628,7 @@ const std::map<std::string, NativeMap>& native_map_all() {
 
 bool is_draw_native(const std::string& n) {
     static const std::unordered_set<std::string> s = {
-        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "sprite", "text", "num", "cursor", "color", "pal",
+        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "spr_fit", "sprite", "text", "num", "cursor", "color", "pal",
         "palr", "tscale", "cam", "camera", "zsprite", "light", "backlight", "tile", "map", "shade", "__shade"};
     return s.count(n) != 0;
 }

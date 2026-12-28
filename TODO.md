@@ -1653,6 +1653,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
+- [ ] **Water and lava that flow** (the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
 - [ ] Things to ride: boats, carts on rails.
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
@@ -1716,3 +1717,12 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
 - [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
 - [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.
+
+## Two Games Repaired After the Owner Played Them (2026-12-27)
+
+- [x] **WILDFIRE KARTS**: things beside and on the road grew in three to six jumps, stopped growing near the camera and hopped by whole rows. One perspective in 1/256 pixel now, with large masters for near things and a new console word, `spr_fit(id, x, y, w, h, flags)`: a sprite at any size. `wildfire_karts_view_test` measures every kind of thing while it comes nearer (largest jump in one tick 17 pixels before, 0 now).
+  - [ ] Changes between two masters show when one looks closely; very near things are coarse; far rivals are smaller than before; the horizon never turns in bends.
+- [x] **LANTERN CROSS**: the road was dark as water and its wagons looked like floating logs, so a newcomer jumped onto them. Road and river are drawn anew, short lines say what to do and what happened; a lit shrine no longer drops the frog into open water; one push is one hop; the first stage is kinder. `lantern_cross_river_test`: a hand with a D-pad and rolling thumbs reached the top in 16 % of its lives before, 92 % now.
+- [x] **A stick as a D-pad, in every game**: the weaker axis counts only near the diagonal and with hysteresis, the same rule in the native program, on the page and on touch pads (`stick_steps_test`).
+  - [ ] Try the numbers with a real thumb: they come from a model.
+- [ ] A test for every game that a newcomer's first minute ends as the picture promises: what looks like something to stand on carries, what looks dangerous kills.

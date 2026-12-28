@@ -1,12 +1,28 @@
+// How the river grows: stage 1 has wide platforms, a slow stream and one group that dives (never in the first row); from stage 2 the first
+// row dives too, from stage 3 the turtles swim in pairs, from stage 5 more of them dive. The stream is faster every stage.
+fn stage_pace(stage: i64) -> i64 { return 80 + clamp_i64(stage - 1, 0, 10) * 14; }     // percent
+fn turtle_w(stage: i64) -> i64 { return stage < 3 ? 36 : 24; }
+fn row4_dive(stage: i64, i: i64) -> i64 {
+    if (stage >= 2 && i == 0) { return 0; }
+    if (stage >= 3 && i == 2) { return DIVE_CYCLE / 2; }
+    return -1;
+}
+fn row2_dive(stage: i64, i: i64) -> i64 {
+    if (i == 1) { return 10; }
+    if (stage >= 5 && i == 2) { return 10 + DIVE_CYCLE / 2; }
+    return -1;
+}
+
 fn build_stage_lanes() {
     clear(g_entities);
-    let sp_pct: i64 = 100 + clamp_i64(g_stage - 1, 0, 8) * 14;
+    let sp_pct: i64 = stage_pace(g_stage);
+    let tw: i64 = turtle_w(g_stage);
 
     // Row 1 (River top): Fast cedar logs moving RIGHT (3 logs)
     let r1_v: i64 = (150 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
-            x: (i * 68 + 6) * FP, y: row_y(1) + 1, w: 36,
+            x: (i * 78 + 6) * FP, y: row_y(1) + 1, w: 36,
             vx: r1_v, kind: K_LOG, phase: i * 17, row: 1
         });
     }
@@ -15,8 +31,8 @@ fn build_stage_lanes() {
     let r2_v: i64 = -(118 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
-            x: (i * 64 + 14) * FP, y: row_y(2) + 1, w: 24,
-            vx: r2_v, kind: K_TURTLE, phase: (i == 1) ? 10 : -1, row: 2
+            x: (i * 74 + 14) * FP, y: row_y(2) + 1, w: tw,
+            vx: r2_v, kind: K_TURTLE, phase: row2_dive(g_stage, i), row: 2
         });
     }
 
@@ -24,7 +40,7 @@ fn build_stage_lanes() {
     let r3_v: i64 = (100 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 2; i += 1) {
         g_entities.push(Marsh::Entity {
-            x: (i * 94 + 8) * FP, y: row_y(3) + 1, w: 48,
+            x: (i * 110 + 8) * FP, y: row_y(3) + 1, w: 48,
             vx: r3_v, kind: K_LOG, phase: i * 29, row: 3
         });
     }
@@ -34,17 +50,16 @@ fn build_stage_lanes() {
         vx: -90, kind: K_KOI, phase: 0, row: 3
     });
 
-    // Row 4 (River bottom): Diving lotus-turtles moving LEFT (4 pairs; 2 dive out of phase!)
+    // Row 4 (River bottom): the first platforms he meets, lotus-turtles moving LEFT (4 groups; from stage 2 some dive)
     let r4_v: i64 = -(96 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 4; i += 1) {
-        let ph: i64 = (i == 0) ? 0 : ((i == 2) ? 120 : -1);
         g_entities.push(Marsh::Entity {
-            x: (i * 48 + 4) * FP, y: row_y(4) + 1, w: 24,
-            vx: r4_v, kind: K_TURTLE, phase: ph, row: 4
+            x: (i * 56 + 4) * FP, y: row_y(4) + 1, w: tw,
+            vx: r4_v, kind: K_TURTLE, phase: row4_dive(g_stage, i), row: 4
         });
     }
 
-    // Row 6 (Road top): Fast lantern-beetle carts moving RIGHT
+    // Row 6 (Road top): Fast motor carriages moving RIGHT
     let r6_v: i64 = (210 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -53,25 +68,25 @@ fn build_stage_lanes() {
         });
     }
 
-    // Row 7 (Road): Heavy cedar ox-wagons moving LEFT
+    // Row 7 (Road): Heavy ox-wagons moving LEFT
     let r7_v: i64 = -(108 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 2; i += 1) {
         g_entities.push(Marsh::Entity {
-            x: (i * 88 + 20) * FP, y: row_y(7) + 1, w: 22,
+            x: (i * 100 + 20) * FP, y: row_y(7) + 1, w: 31,
             vx: r7_v, kind: K_WAGON, phase: i, row: 7
         });
     }
 
-    // Row 8 (Road): Brisk spirit rickshaws moving LEFT
+    // Row 8 (Road): Brisk rickshaws moving LEFT
     let r8_v: i64 = -(178 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
-            x: (i * 62 + 10) * FP, y: row_y(8) + 1, w: 14,
+            x: (i * 66 + 10) * FP, y: row_y(8) + 1, w: 19,
             vx: r8_v, kind: K_RICKSHAW, phase: i, row: 8
         });
     }
 
-    // Row 9 (Road bottom): Steady lantern-beetle carts moving RIGHT
+    // Row 9 (Road bottom): Steady motor carriages moving RIGHT
     let r9_v: i64 = (132 * sp_pct) / 100;
     for (let mut i: i64 = 0; i < 3; i += 1) {
         g_entities.push(Marsh::Entity {
@@ -81,17 +96,19 @@ fn build_stage_lanes() {
     }
 }
 
+fn dive_clock(phase: i64) -> i64 { return (g_tick_count + phase) % DIVE_CYCLE; }
+
 fn turtle_state(phase: i64) -> i64 {
-    // Returns: 0 = surface (safe), 1 = warning dip (safe), 2 = submerged (hazard)
+    // Returns: 0 = surface (safe), 1 = blinking before the dive, or coming up (safe), 2 = submerged (hazard)
     if (phase < 0) { return 0; }
-    let cyc: i64 = (g_tick_count + phase) % 240;
-    if (cyc < 145) { return 0; }
-    if (cyc < 175) { return 1; }
-    if (cyc < 215) { return 2; }
+    let cyc: i64 = dive_clock(phase);
+    if (cyc < DIVE_WARN_AT) { return 0; }
+    if (cyc >= DIVE_AT && cyc < DIVE_RISE_AT) { return 2; }
     return 1;
 }
 
 fn reset_frog() {
+    g_crossings += 1;
     g_row = 10;
     g_fx = 80 * FP;
     g_dir = Marsh::Dir::Up as i64;
@@ -103,7 +120,11 @@ fn reset_frog() {
     g_max_row = 10;
     g_riding = 0;
     g_die_t = 0;
-    clear(g_buf_dir);
+    g_settle = 0;
+    g_next_dir = -1;
+    g_push_dir = -1;             // a direction still held from the life before hops only when it is pushed anew
+    g_push_t = 99;
+    g_push_away = 99;
 }
 
 fn start_new_game() {
@@ -123,8 +144,10 @@ fn start_new_game() {
     g_sh_lit_mask = 0;
     clear(g_particles);
     clear(g_popups);
+    g_tell_t = 0;
     build_stage_lanes();
     reset_frog();
+    g_crossings = 0;
     music_pause(0);
     sync_music_state();
 }
@@ -151,23 +174,95 @@ fn advance_stage() {
 
 // ---- Gameplay updates ------------------------------------------------------
 
-fn queue_hop(dir: i64) {
-    if (g_buf_dir.len < cap(g_buf_dir)) {
-        g_buf_dir.push(dir);
-    }
+fn fresh_dir() -> i64 {
+    // buttons and keys: the direction pressed on this tick, UP before a side, and the way back last
+    if (btnp(BTN_UP)) { return Marsh::Dir::Up as i64; }
+    if (btnp(BTN_RIGHT)) { return Marsh::Dir::Right as i64; }
+    if (btnp(BTN_LEFT)) { return Marsh::Dir::Left as i64; }
+    if (btnp(BTN_DOWN)) { return Marsh::Dir::Down as i64; }
+    return -1;
 }
 
-fn buffer_inputs() {
-    if (btnp(BTN_UP)) { queue_hop(Marsh::Dir::Up as i64); }
-    if (btnp(BTN_RIGHT)) { queue_hop(Marsh::Dir::Right as i64); }
-    if (btnp(BTN_DOWN)) { queue_hop(Marsh::Dir::Down as i64); }
-    if (btnp(BTN_LEFT)) { queue_hop(Marsh::Dir::Left as i64); }
+fn dir_held(d: i64) -> bool {
+    if (d == (Marsh::Dir::Up as i64)) { return btn(BTN_UP); }
+    if (d == (Marsh::Dir::Down as i64)) { return btn(BTN_DOWN); }
+    if (d == (Marsh::Dir::Right as i64)) { return btn(BTN_RIGHT); }
+    if (d == (Marsh::Dir::Left as i64)) { return btn(BTN_LEFT); }
+    return false;
+}
+
+fn stick_way(sx: i64, sy: i64) -> i64 {
+    // a stick means the way it leans most; the way it leaned before needs a quarter less, so near the diagonal it does not change its mind
+    let was_side: bool = g_stick_dir == (Marsh::Dir::Left as i64) || g_stick_dir == (Marsh::Dir::Right as i64);
+    let ax: i64 = abs_i64(sx) * (was_side ? 5 : 4);
+    let ay: i64 = abs_i64(sy) * ((g_stick_dir >= 0 && !was_side) ? 5 : 4);
+    if (ay >= ax) { return sy < 0 ? (Marsh::Dir::Up as i64) : (Marsh::Dir::Down as i64); }
+    return sx < 0 ? (Marsh::Dir::Left as i64) : (Marsh::Dir::Right as i64);
+}
+
+fn read_push() -> i64 {
+    // One push of the thumb is one direction, and it is given once. Returns -1 when there is none.
+    g_push_t = min_i64(g_push_t + 1, 99);
+    let away: i64 = g_push_away;                 // for how long the last direction was let go before this tick
+    g_push_away = dir_held(g_push_dir) ? 0 : min_i64(g_push_away + 1, 99);
+    let held: bool = btn(BTN_UP) || btn(BTN_DOWN) || btn(BTN_LEFT) || btn(BTN_RIGHT);
+    let sx: i64 = stick(0, 0);
+    let sy: i64 = stick(0, 1);
+    let pad: bool = btn(14) || btn(15) || btn(16) || btn(17);
+    let mut d: i64 = -1;
+    if (!held) {
+        g_stick_dir = -1;
+        return -1;
+    }
+    let by_stick: bool = !pad && abs_i64(sx) != abs_i64(sy);       // equal values are keys, which count one by one
+    if (by_stick) {
+        let way: i64 = stick_way(sx, sy);
+        if (way == g_stick_dir) { return -1; }
+        d = way;
+    } else {
+        d = fresh_dir();
+        if (d < 0) { return -1; }
+    }
+    if (g_push_t >= ROLL_TICKS || away >= AWAY_TICKS) {
+        g_stick_dir = d;
+        g_push_dir = d;
+        g_push_t = 0;
+        g_push_away = 0;
+        return d;
+    }
+    if (d == (Marsh::Dir::Up as i64) && g_push_t <= TURN_TICKS && g_hop_t > 0 && g_hop_to_y == g_hop_from_y) {
+        // he has only just begun to hop to a side and now UP comes: the push was UP
+        g_fx = g_hop_from_x;
+        g_hop_t = 0;
+        g_stick_dir = d;
+        g_push_dir = d;
+        g_push_t = 0;
+        g_push_away = 0;
+        return d;
+    }
+    return -1;
+}
+
+fn take_push() {
+    let d: i64 = read_push();
+    if (d < 0 || g_settle > 0) { return; }
+    if (g_hop_t == 0) { g_next_dir = d; return; }
+    // In the air: only the last moment before the landing counts, and never on the way from the bank to the first platform.
+    let onto_water: bool = Marsh::is_river(g_row) && g_hop_from_y == row_y(5) * FP;
+    if (g_hop_t <= EARLY_TICKS && !onto_water) { g_next_dir = d; }
+}
+
+fn alcove_near(cx: i64) -> i64 {
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        if (abs_i64(cx - alcove_cx(i)) <= 13) { return i; }
+    }
+    return -1;
 }
 
 fn try_launch_hop() {
-    if (g_hop_t != 0 || g_die_t != 0 || g_buf_dir.len == 0) { return; }
-    let d: i64 = g_buf_dir[0];
-    remove(g_buf_dir, 0);
+    if (g_hop_t != 0 || g_die_t != 0 || g_next_dir < 0) { return; }
+    let d: i64 = g_next_dir;
+    g_next_dir = -1;
 
     let mut target_row: i64 = g_row;
     let mut target_fx: i64 = g_fx;
@@ -187,6 +282,18 @@ fn try_launch_hop() {
     if (target_fx < 10 * FP) { target_fx = 10 * FP; }
     if (target_fx > (SCREEN_W - 10) * FP) { target_fx = (SCREEN_W - 10) * FP; }
 
+    if (target_row == 0) {
+        // Only a dark shrine takes him in. Between two shrines is a pillar and a lit one is full: he stays on his log.
+        let idx: i64 = alcove_near(frog_cx());
+        if (idx < 0 || g_shrines[idx] != 0) {
+            g_dir = d;
+            sfx_bump();
+            if (idx >= 0) { spawn_popup(alcove_cx(idx) - 10, row_y(0) + 12, 0, 11); }
+            return;
+        }
+        target_fx = alcove_cx(idx) * FP;
+    }
+
     g_dir = d;
     g_hop_from_x = g_fx;
     g_hop_from_y = row_y(g_row) * FP;
@@ -198,13 +305,24 @@ fn try_launch_hop() {
     sfx_hop();
 }
 
+fn lose_life(why: i64) {
+    if (g_die_t != 0) { return; }
+    g_why = why;
+    if (g_told[why] < 2) {
+        g_told[why] = g_told[why] + 1;
+        g_tell_t = TELL_TICKS;
+    }
+    kill_frog(why == WHY_WATER || why == WHY_DIVE || why == WHY_EDGE);
+}
+
 fn kill_frog(splash: bool) {
     if (g_die_t != 0) { return; }
     g_die_t = DIE_TICKS;
     g_lives -= 1;
     g_shake = 8;
     g_flash = 6;
-    clear(g_buf_dir);
+    g_next_dir = -1;
+    g_wet = splash;
     let cx: i64 = frog_cx();
     let cy: i64 = row_y(g_row) + 6;
     if (splash) {
@@ -218,29 +336,8 @@ fn kill_frog(splash: bool) {
 }
 
 fn handle_shrine_landing() {
-    let cx: i64 = frog_cx();
-    let mut hit_idx: i64 = -1;
-    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-        if (abs_i64(cx - alcove_cx(i)) <= 13) {
-            hit_idx = i;
-        }
-    }
-
-    if (hit_idx < 0) {
-        // Missed the alcove between pillars -> splash into marsh bank!
-        kill_frog(true);
-        return;
-    }
-
-    if (g_shrines[hit_idx] != 0) {
-        // Already lit -> gentle bounce back to river row 1
-        g_row = 1;
-        g_fx = alcove_cx(hit_idx) * FP;
-        g_dir = Marsh::Dir::Down as i64;
-        sfx_bump();
-        spawn_popup(alcove_cx(hit_idx) - 6, row_y(0) + 12, 0, 11);
-        return;
-    }
+    // the hop only starts toward a dark shrine (try_launch_hop), so there is one here
+    let hit_idx: i64 = clamp_i64(alcove_near(frog_cx()), 0, SHRINE_COUNT - 1);
 
     // Light the shrine!
     g_shrines[hit_idx] = 1;
@@ -306,37 +403,38 @@ fn update_collisions() {
             if (ent.row == g_row && ent.kind <= K_WAGON) {
                 let ex: i64 = ent.x / FP;
                 if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
-                    kill_frog(false);
+                    lose_life(WHY_CART);
                     return;
                 }
             }
         }
     } else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
-        let mut on_platform: i64 = 0;
-        let mut ride_vx: i64 = 0;
+        let mut on: i64 = -1;
+        let mut dived: bool = false;
         for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
             let ent: Marsh::Entity = g_entities[i];
+            if (ent.row != g_row || (ent.kind != K_LOG && ent.kind != K_TURTLE)) { continue; }
             let ex: i64 = ent.x / FP;
-            if (ent.row == g_row && ent.kind == K_LOG) {
-                if (cx >= ex - 2 && cx <= ex + ent.w + 2) {
-                    on_platform = 1;
-                    ride_vx = ent.vx;
-                }
-            } else if (ent.row == g_row && ent.kind == K_TURTLE) {
-                if (cx >= ex - 2 && cx <= ex + ent.w + 2 && turtle_state(ent.phase) < 2) {
-                    on_platform = 1;
-                    ride_vx = ent.vx;
-                }
-            }
+            if (cx < ex - FROG_REACH || cx >= ex + ent.w + FROG_REACH) { continue; }
+            if (ent.kind == K_TURTLE && turtle_state(ent.phase) == 2) { dived = true; } else { on = i; }
         }
-        if (on_platform == 0) {
-            kill_frog(true);
+        if (on < 0) {
+            lose_life(dived ? WHY_DIVE : WHY_WATER);
             return;
         }
+        let ride: Marsh::Entity = g_entities[on];
         g_riding = 1;
-        g_fx += ride_vx;
+        g_fx += ride.vx;
+        // half beside the platform he pulls himself onto it, a pixel a tick
+        let left: i64 = ride.x / FP + FROG_SEAT;
+        let right: i64 = ride.x / FP + ride.w - FROG_SEAT;
+        if (frog_cx() < left) { g_fx += FP; } else if (frog_cx() >= right) { g_fx -= FP; }
+        if (ride.phase >= 0 && ride.kind == K_TURTLE) {
+            let c: i64 = dive_clock(ride.phase);
+            if (c >= DIVE_WARN_AT && c < DIVE_AT && (c - DIVE_WARN_AT) % 15 == 0) { sfx_dive_warning(); }
+        }
         if (frog_cx() < 3 || frog_cx() > SCREEN_W - 3) {
-            kill_frog(true);
+            lose_life(WHY_EDGE);
         }
     } else {
         g_riding = 0;
@@ -415,8 +513,11 @@ fn update_play() {
         return;
     }
 
-    update_entities();
+    // The picture stands still while he dies: one sees what hit him, and no log drifts over the place where he went under.
+    if (g_die_t == 0) { update_entities(); }
     update_dragonfly();
+    if (g_tell_t > 0) { g_tell_t -= 1; }
+    if (g_tell_t > 0 && g_die_t == 0 && g_row <= 6) { g_tell_t = 0; }      // the line stands on the middle bank: it goes before he gets there
 
     if (g_die_t > 0) {
         g_die_t -= 1;
@@ -447,12 +548,13 @@ fn update_play() {
         sfx_hurry_tick();
     }
     if (g_time <= 0) {
-        kill_frog(false);
+        lose_life(WHY_TIME);
         return;
     }
 
-    // Buffered hopping & tween
-    buffer_inputs();
+    // One push, one hop & tween
+    if (g_settle > 0) { g_settle -= 1; }
+    take_push();
     if (g_hop_t > 0) {
         g_hop_t -= 1;
         if (g_hop_t == 0) {
@@ -466,6 +568,7 @@ fn update_play() {
                 handle_shrine_landing();
                 return;
             } else if (Marsh::is_river(g_row)) {
+                if (g_hop_from_y == row_y(5) * FP) { g_settle = SETTLE_TICKS; }
                 trigger_ripple(frog_cx(), row_y(g_row) + 6);
                 spawn_burst(frog_cx(), row_y(g_row) + 7, 4, 11, 4, P_RIPPLE);
             }

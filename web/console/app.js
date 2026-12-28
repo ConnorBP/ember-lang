@@ -2293,7 +2293,8 @@
   // Pure: it reads the world through `env` ({ getGamepads(), keysHeld(), takeLatchedKeys(), pointerLocked(), log(msg) }),
   // which the stick_input test fakes. poll() returns { bits, axes: [lx, ly, rx, ry] } and consumes the mouse accumulator.
   const STICK_DEADZONE = 4096;       // raw units of 32767, as the native default
-  const STICK_FOLD = 12000;          // the left stick sets the D-pad bits past this raw value
+  const STICK_FOLD = 12000;          // the left stick sets a D-pad bit past this raw value (37 % of the travel) ...
+  const STICK_FOLD_OFF = 8800;       // ... and holds it down to this one (27 %): the noise of a stick at the edge is one press, not several
   const TRIGGER_RAW = 16384;         // an analog trigger is down above this (value > 0.5 also counts)
   const MOUSE_LOOK_GAIN = 4;         // stick units per CSS pixel of mouse movement
   function stickAxisValue(r, dz) {   // the pinned integer formula (4.1): -127..127, 127 exactly at full travel
@@ -2303,9 +2304,24 @@
     const v = Math.floor(((a - dz) * 127 + Math.floor((32767 - dz) / 2)) / (32767 - dz));
     return r < 0 ? -v : v;
   }
+  // A stick as the four directions (left 1, right 2, up 4, down 8), as console/native/pad_map.hpp fold_dirs does it; both read
+  // console/tests/stick_vectors.json. `was` is what this function gave on the tick before (0 at first). An axis is pressed past `on` and stays
+  // down to `off`; the weaker axis counts only past three fifths of the stronger one (31 degrees off the straight push) and stays down to two
+  // fifths (22 degrees): a push a little askew is one direction, one within 14 degrees of the diagonal is the diagonal.
+  function foldDirs(x, y, was, on, off) {
+    const ax = Math.abs(x), ay = Math.abs(y);
+    function pressed(a, other, held) {
+      if (a <= (held ? off : on)) return false;
+      return a >= other || a * 5 > other * (held ? 2 : 3);
+    }
+    const bx = x < 0 ? 1 : 2, by = y < 0 ? 4 : 8;
+    return (pressed(ax, ay, (was & bx) !== 0) ? bx : 0) | (pressed(ay, ax, (was & by) !== 0) ? by : 0);
+  }
+  const STICK_FOLD_V = stickAxisValue(STICK_FOLD, STICK_DEADZONE), STICK_FOLD_OFF_V = stickAxisValue(STICK_FOLD_OFF, STICK_DEADZONE);   // the same two for values of -127..127
   function makeStickInput(env) {
     const warned = Object.create(null);
     let mouseX = 0, mouseY = 0, mouseBits = 0;
+    let stickDirs = 0;                   // the directions the stick held on the tick before
     function clamp127(v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
     function rawOf(f) { return Math.round(Math.max(-1, Math.min(1, +f || 0)) * 32767); }
     function pickPad() {
@@ -2323,16 +2339,14 @@
     function padFrame() {
       const f = { bits: 0, axes: [0, 0, 0, 0] };
       const g = pickPad();
-      if (!g) return f;
+      if (!g) { stickDirs = 0; return f; }
       // bits 14..17 are the physical D-pad alone (the stick folds into 0..3 too), 18 and 19 the stick clicks (standard buttons 10 and 11)
       const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [10, 262144], [11, 524288], [12, 4 | 16384], [13, 8 | 32768], [14, 1 | 65536], [15, 2 | 131072]];
       for (let i = 0; i < map.length; i++) if (down(g, map[i][0])) f.bits |= map[i][1];
       const ax = g.axes || [];
       const raw = [rawOf(ax[0]), rawOf(ax[1]), rawOf(ax[2]), rawOf(ax[3])];
-      if (raw[0] < -STICK_FOLD) f.bits |= 1;
-      if (raw[0] > STICK_FOLD) f.bits |= 2;
-      if (raw[1] < -STICK_FOLD) f.bits |= 4;
-      if (raw[1] > STICK_FOLD) f.bits |= 8;
+      stickDirs = foldDirs(raw[0], raw[1], stickDirs, STICK_FOLD, STICK_FOLD_OFF);
+      f.bits |= stickDirs;
       for (let i = 0; i < 4; i++) f.axes[i] = stickAxisValue(raw[i], STICK_DEADZONE);
       return f;
     }
@@ -2377,18 +2391,13 @@
     function elContains(parent, node) {
       return !!(parent && node && (parent === node || (typeof parent.contains === 'function' && parent.contains(node))));
     }
-    function padBits(target, ev) {
+    function padBits(target, ev, was) {   // `was`: what this finger held on the D-pad before it moved
       if (target === dpad) {
         const r = target.getBoundingClientRect();
         const hw = r.width / 2, hh = r.height / 2;
         if (!(hw > 0 && hh > 0)) return 0;
         const dx = (ev.clientX - (r.left + hw)) / hw, dy = (ev.clientY - (r.top + hh)) / hh;
-        let b = 0;
-        if (dx < -0.25) b |= 1;
-        if (dx > 0.25) b |= 2;
-        if (dy < -0.25) b |= 4;
-        if (dy > 0.25) b |= 8;
-        return b;
+        return env.fold(dx, dy, was, 0.25, 0.2);      // a finger a little beside the arm means the arm, as on a stick
       }
       return 1 << (+target.dataset.bit);
     }
@@ -2430,7 +2439,7 @@
       if (!p) return;
       if (p.type !== 'touch' && ev.buttons === 0) { releaseId(ev.pointerId); return; }
       if (p.el !== dpad) return;
-      const bits = padBits(dpad, ev);
+      const bits = padBits(dpad, ev, p.bits);
       if (bits !== p.bits) { onLatch(bits & ~p.bits); p.bits = bits; onUpdate(); }
     }
     function onUp(ev) { releaseId(ev.pointerId); }
@@ -2443,7 +2452,7 @@
           try { shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
         }
         try { target.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-        const bits = padBits(target, ev);
+        const bits = padBits(target, ev, 0);
         ptrs.set(ev.pointerId, { el: target, bits: bits, type: ev.pointerType || '' });
         onLatch(bits);
         onUpdate();
@@ -2481,6 +2490,7 @@
 
   padInput = makePadInput({
     win: window, doc: document, shell: el.shell, dpad: el.dpad, padBtns: padBtns,
+    fold: foldDirs,
     onLatch: function (bits) { latched |= bits; },
     onUpdate: updateDown
   });
@@ -2598,6 +2608,7 @@
   const UNIT_RING_MAX = 300, UNIT_RING_MIN = 30;
   let unitRingBuild = -1;               // the build the ring belongs to: a new build (load, hot swap) starts it again
   let chordTicks = 0, waitChordRelease = false;
+  let plusDirs = 0;                     // the directions the Plus shell's left stick held on the tick before
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
   function canTick() { return M && !blobWait && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
@@ -2620,6 +2631,8 @@
               sf.axes[ai] = Math.abs(pv) >= Math.abs(sv) ? pv : sv;
             }
           }
+          plusDirs = ps.axes ? foldDirs(ps.axes[0] | 0, ps.axes[1] | 0, plusDirs, STICK_FOLD_V, STICK_FOLD_OFF_V) : 0;
+          sf.bits |= plusDirs;                 // the left stick on the glass gives the directions too, as a gamepad's does
         }
         const rawB = held() | latched | sf.bits;
         const chordHeld = (rawB & MENU_CHORD) === MENU_CHORD;
