@@ -54,6 +54,7 @@ const OPS = `
     if (op == 425) { tracen(ck_on ? 1 : 0); }
     if (op == 426) { for (let mut i: i64 = 0; i < 40; i += 1) { ck_tick(); } tracen(ck_on ? 1 : 0); }
     if (op == 427) { ct_board(load(51)); }
+    if (op == 449) { fi_sync(); fi_catch(fi_ti(0, 0), false); }
     if (op == 428) { tracen(ck_intro_done); tracen(fw_hn); tracen(fw_mx); tracen(fw_mz); tracen(fw_work_x[0]); tracen(fw_work_z[0]); tracen(fw_on); let mut hi: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } } tracen(ft_x[hi]); tracen(ft_z[hi]); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(vox_ready()); }
     if (op == 429) { let x: i64 = load(51); let z: i64 = load(52); let dx0: i64 = load(53); let mut c: i64 = 0; let mut b: i64 = 0; for (let mut dx: i64 = dx0; dx < dx0 + 6; dx += 1) { for (let mut dz: i64 = 0 - 30; dz <= 30; dz += 1) { for (let mut dy: i64 = 0 - 12; dy <= 12; dy += 1) { let v: i64 = vox_get(x + dx, g_py / 256 + dy, z + dz); if (v == TK_STOP) { b += 1; } if (v >= B_TRACK && v < TK_STOP) { c += 1; } } } } tracen(c); tracen(b); tracen(thing_near(x, z, 40, CT_KIND)); }
     if (op == 430) { let x: i64 = load(51); let z: i64 = load(52); let n: i64 = load(53); let y: i64 = load(54); let id: i64 = load(55); for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x + i, y, z, id); } }
@@ -904,8 +905,12 @@ async function introScene(src) {
   await cmd(s, 88); await cmd(s, 33);
   let st = await E(s, 428);
   await hop(s, st[7] + 4, PY + 1, st[8] + 4, 0, 0, 6);
+  // (north of the tower, looking south at it) before home's fire burns there is no line; then not before one's eyes: looking at its place, and turned away
+  for (let i = 0; i < 10; i++) await run(s, 30, 0);
+  const before = (await E(s, 428))[0]; await E(s, 449); await E(s, 436, 0, 0); for (let i = 0; i < 10; i++) await run(s, 30, 0);
+  const seen = (await E(s, 428))[0]; await E(s, 436, 32768, 0);
   for (let i = 0; i < 40; i++) { await run(s, 30, 0); st = await E(s, 428); if (st[0] !== 0) break; }
-  const out = { state: st, ticks: 0 };
+  const out = { state: st, before, seen, ticks: 0 };
   out.pieces = 0; out.stops = 0; out.carts = 0;
   for (let dx = -30; dx < 30; dx += 6) { const w = await E(s, 429, st[7], st[8], dx); out.pieces += w[0]; out.stops += w[1]; out.carts = w[2]; }
   return out;
@@ -1279,7 +1284,8 @@ async function realScenes(src = CART) {
     section('the old line at the first village');
     const r = await introScene(CART);
     console.log('  ' + JSON.stringify(r));
-    check(r.state[0] === 1, 'the old line is built beside the first workshop (state ' + r.state[0] + ')');
+    check(r.before === 0 && r.seen === 0, 'before home\'s fire burns there is no old line, and it is never built before one\'s eyes (' + [r.before, r.seen] + ')');
+    check(r.state[0] === 1, 'one looks the other way: the old line is built near home\'s fire (state ' + r.state[0] + ')');
     check(r.pieces >= 10 && r.stops === 1 && r.carts === 1, 'with its pieces, its stop and one cart (' + r.pieces + ' pieces, ' + r.stops + ' stop, ' + r.carts + ' cart)');
   }
   if (want('diag')) {

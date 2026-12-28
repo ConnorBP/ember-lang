@@ -282,5 +282,5 @@ fn ct_hud() {
     if (ct_full_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, "ITS LOAD MUST COME OUT FIRST"); }
     else if (ct_near == 0 && !ll_busy() && ct_lost() > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "OFF ITS RAILS. HOLD F: TAKE IT" : (g_stk != 0 ? "OFF ITS RAILS. HOLD R2: TAKE IT" : "OFF ITS RAILS. HOLD A: TAKE IT")); }
     else if (ct_help == 8 && ct_help_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "HOLD F: TAKE IT ALONG" : (g_stk != 0 ? "HOLD R2: TAKE IT ALONG" : "HOLD A: TAKE IT ALONG")); }
-    if (ct_near > 0) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
+    if (ct_near > 0 && !ll_busy()) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
 }
