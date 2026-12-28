@@ -844,7 +844,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     }
     // the cart's Hit: which fields it has decides what a hit carries
     std::vector<FieldDecl> hf;
-    bool has_out = false, land_field = false;
+    bool has_out = false, has_at = false, land_field = false;
     if (hit) {
         static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land"};
         for (const FieldDecl& f : hit->fields) {
@@ -854,6 +854,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             }
             hf.push_back(f);
             if (f.name == "out") has_out = true;
+            if (f.name == "at") has_at = true;
             if (f.name == "land") land_field = true;
         }
     } else {
@@ -861,7 +862,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             FieldDecl f; f.name = n; hf.push_back(f);
         }
         if (has_far) { FieldDecl f; f.name = "land"; hf.push_back(f); }   // (the default Hit)
-        has_out = true;
+        has_out = has_at = true;
     }
     if (has_far && hit && !land_field) {
         errs.push_back({hit->loc.line, hit->loc.col, "a cart with an @far function needs the field `land: i64` in its `Hit` (1 for a hit on the far map)"});
@@ -963,15 +964,26 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    return __vox_paint(h.id as i64, h.side as i64);\n"
              "}\n";
     if (called("vox_skin") && !have("vox_skin"))
-        t += "fn vox_skin(h: Hit, calm: f32) -> i64 {\n"
-             "    if (h.id == 0) { return 0; }\n"
+        t += std::string("fn vox_skin(h: Hit, calm: f32) -> i64 {\n")
+             +             "    if (h.id == 0) { return 0; }\n" +
+             std::string(land && has_at && has_out ?   // a cell of the far map is 4 x 4 blocks: the picture of the very block one looks at, so nothing shows where the near blocks end
+             "    let mut u: f32 = h.u; let mut v: f32 = h.v; let mut x: i64 = h.x as i64; let mut y: i64 = h.y as i64; let mut z: i64 = h.z as i64;\n"
+             "    if (h.land == 1) {\n"
+             "        let p: vec3 = h.at - h.out * 0.01;\n"
+             "        x = floor(p.x) as i64; z = floor(p.z) as i64; u = h.side == 1 ? fract(p.z) : fract(p.x);\n"
+             "        if (h.side == 1 || h.side == 2) { y = floor(p.y) as i64; v = 1.0 - fract(p.y); } else { v = fract(p.z); }\n"
+             "    }\n"
+             "    __vox_uv(u, v);\n"
+             "    __vox_far(h.far);\n"
+             "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | (y << 16), x + __vox_home(0), z + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
+             "}\n" :
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_far(h.far);\n"
              "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | ((h.y as i64) << 16), h.x as i64 + __vox_home(0), h.z as i64 + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
-             "}\n";
+             "}\n");
     if ((called("vox_skin") || called("vox_skin_light")) && !have("vox_skin_light"))   // also for a cart's own table of skin bytes (vox_skin's format)
         t += "fn vox_skin_light(s: i64) -> f32 {\n"
-             "    return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625;\n"
+             "    return ((8 + ((s >> 4) & 7)) << ((s >> 7) & 1)) as f32 * 0.0625;\n"
              "}\n";
     if (called("vox_sunlit") && !have("vox_sunlit")) t += "fn vox_sunlit(h: Hit) -> f32 { __vox_sunn(h.out.x, h.out.y, h.out.z); return __vox_sunlit(h.at.x, h.at.y, h.at.z); }\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";

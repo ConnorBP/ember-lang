@@ -39,7 +39,7 @@ fn sea(x: f32, y: f32) -> i64 {
     let tl: f32 = d.y > 0.02 ? up / d.y : 1000.0;    // along the look to the surface
     if (h.id != 0 && h.far < tl + 0.2) {
         far = h.far; dep = vox_depth(h);
-        let skin: i64 = vox_skin(h, 1.2);
+        let skin: i64 = vox_skin(h, 1.3);
         c = skin & 15;
         let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
         let below: f32 = max(gl_surf - h.at.y, 0.0);
