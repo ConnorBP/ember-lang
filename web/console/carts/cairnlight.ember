@@ -3289,17 +3289,10 @@ const REC: i64[351] = [
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 
-<<<<<<< HEAD
-fn rec_here(r: i64) -> bool { return (REC[r * RC] != B_KEG && REC[r * RC] != I_BUCKET) || g_world == 3; }
+fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET) || g_world == 3; }
 
 const NGRP: i64 = 5;
-const REC_GRP: i64[37] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1];
-=======
-fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART) || g_world == 3; }
-
-const NGRP: i64 = 5;
-const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1, 0, 0];
->>>>>>> 1b0ad39d
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
@@ -13675,10 +13668,10 @@ fn ck_tick() {
 
 
 
+
 global ck_intro_done: i64 = 0;
 fn ck_wild(v: i64) -> bool { return v == B_TURF || v == B_LOAM || v == B_SAND || v == B_SNOW || v == B_MUD || v == B_ASH; }
-fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
-    if (item_free() < 0) { return false; }
+fn ck_fits(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
     let mut y: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
@@ -13689,7 +13682,16 @@ fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         y = ys;
         if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z))) { return false; }
     }
-
+    return true;
+}
+fn ck_unseen(bx: i64, bz: i64, wx: i64, wz: i64, wy: i64) -> bool {
+    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
+    if (abs(x - wx) <= 1 && abs(z - wz) <= 1 && (g_py >> 8) < wy - 3) { return true; }
+    let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4);
+    return (bx - x) * s + (bz - z) * c < 0 && (bx + 13 - x) * s + (bz - z) * c < 0;
+}
+fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
+    if (item_free() < 0 || !ck_fits(bx, bz, dx, dz)) { return false; }
     let mut ky: i64[14]; let mut py: i64 = 0 - 1; let mut gx: i64 = bx; let mut gy: i64 = 0; let mut gz: i64 = bz;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
@@ -13704,14 +13706,16 @@ fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         if (tk_is(vox_get(x, ky[i], z))) { tk_settle(x, ky[i], z); }
     }
 
-    let cx: i64 = bx + dx * 3; let cz: i64 = bz + dz * 3; let cy: i64 = ky[3];
+    let mut c: i64 = 0;
+    for (let mut i: i64 = 9; i >= 1; i -= 1) { let j: i64 = i == 1 ? 3 : (i <= 3 ? i - 1 : i); if (j < 9 && ky[j - 1] == ky[j] && ky[j + 1] == ky[j]) { c = j; } }
+    let cx: i64 = bx + dx * c; let cz: i64 = bz + dz * c; let cy: i64 = ky[c];
     ct_put(cx, cy, cz, dx != 0 ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2));
     let slot: i64 = item_free();
     if (slot >= 0) { g_it_id[slot] = B_TRACK; g_it_n[slot] = 4; g_it_x[slot] = gx * 256 + 128; g_it_y[slot] = gy * 256 + 300; g_it_z[slot] = gz * 256 + 128 + 256 * (dx != 0 ? 1 : 0); g_it_t[slot] = 0; g_it_hold[slot] = 90; }
     return true;
 }
 fn ck_intro() {
-    if (ck_intro_done != 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
+    if (ck_intro_done != 0 || fi_n == 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
     let mut hi: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } }
     if (hi < 0) { return; }
@@ -13719,8 +13723,11 @@ fn ck_intro() {
     if (abs((g_px >> 8) - wx) > 50 || abs((g_pz >> 8) - wz) > 50) { return; }
     for (let mut k: i64 = 0; k < 12; k += 1) {
 
-        let side: i64 = (k & 1) == 0 ? 1 : 0 - 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
-        if (ck_intro_try(wx + (sgn > 0 ? 4 : 0 - 18), wz + side * off, 1, 0)) { ck_intro_done = 1; return; }
+        let side: i64 = (k & 1) == 0 ? 0 - 1 : 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
+        let bx: i64 = wx + (sgn > 0 ? 4 : 0 - 18); let bz: i64 = wz + side * off;
+        if (!ck_fits(bx, bz, 1, 0)) { continue; }
+        if (ck_unseen(bx, bz, wx, wz, ft_y[hi]) && ck_intro_try(bx, bz, 1, 0)) { ck_intro_done = 1; }
+        return;
     }
     ck_intro_done = 2;
 }
@@ -14573,7 +14580,7 @@ fn ct_hud() {
     if (ct_full_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, "ITS LOAD MUST COME OUT FIRST"); }
     else if (ct_near == 0 && !ll_busy() && ct_lost() > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "OFF ITS RAILS. HOLD F: TAKE IT" : (g_stk != 0 ? "OFF ITS RAILS. HOLD R2: TAKE IT" : "OFF ITS RAILS. HOLD A: TAKE IT")); }
     else if (ct_help == 8 && ct_help_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "HOLD F: TAKE IT ALONG" : (g_stk != 0 ? "HOLD R2: TAKE IT ALONG" : "HOLD A: TAKE IT ALONG")); }
-    if (ct_near > 0) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
+    if (ct_near > 0 && !ll_busy()) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
 }
 // --- end import: long_ride.ember ---
 
