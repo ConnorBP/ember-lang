@@ -1770,3 +1770,12 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 - [x] The first start after an update drew every second picture only: the limit took the driver's 4 to 7 seconds of building for one slow picture. It sees the chip's time alone now, natively and on the page, and comes back to every picture (`shader_pace_test`, `shader_gl_test`, `web_shader_pace_page`).
 - [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is.
+
+## A Page Older Than the Game It Fetches (2026-12-28)
+
+- [x] A shipped game (in `carts/index.json`, text unchanged, not a Market cart, not the visitor's own, not an example) that does not compile in a page with the `ember-build` meta makes the page ask once for its own address (cache `no-store`; with a service worker in charge a fresh query is added, as the worker holds the page under its plain address). Same build, no network, no answer in 3 s, an answer that is no page: nothing happens. Another build: the page reloads once, to the same game, after the draft, the view, the saves and the regions are written; a mark in `sessionStorage` holds the pair of builds. Storage refused, or something that cannot be made safe: no reload, a line with a button (`web/console/one_version.js`, `leaveSafe` in `app.js`).
+- [x] `console/tests/one_version_test.cjs` (in `tools/check_console_web.sh`, the deploy quick tests and `CMakeLists.txt` as `console_one_version`): each rule has a control that fails without it.
+- [x] Seen in Chromium with two staged sites (an older module that does not know `spr_fit`, then the current one), with and without the service worker: the page reloaded once to `?cart=wildfire_karts` and the game ran; with the same build on the server, the error stayed and nothing was asked twice.
+- [ ] The service worker is not asked to update before the reload: it needs none (a navigation is network first), and the new worker takes over when the app is next opened. A worker made before this change would answer the page's question from its cache without the fresh query; the query is what gets round it.
+- [ ] Only the boot of a game that fails to compile asks. A game that fails at run time, or whose text cannot be fetched, does not.
+- [ ] `tools/check_console_web.sh` was not run here (it is run by CI); only the node test and the browser check were.
