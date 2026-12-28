@@ -686,6 +686,22 @@ wave2_cairnlight_fires() {
   return "$sub_rc"
 }
 
+# THE LONG LAND, wave two: the boat, the kegs, and all of it joined (old worlds, one press one answer, a damaged save)
+wave2_cairnlight_awake() {
+  local sub_rc=0 t_cl=$SECONDS
+  # a boat found and built, rowed, beached, left; what it says on each pad; its lamp by night; each rule with a control
+  node "$ROOT/console/tests/cairnlight_boat_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_boat.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_boat.log"; echo "::error::cairnlight_boat_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_boat_test: PASS' "$LOGDIR/cairnlight_boat.log" || { show_log 20 "$LOGDIR/cairnlight_boat.log"; echo "::error::cairnlight_boat_test printed no PASS line"; sub_rc=1; }
+  # a keg lit, its hole, what is kept, chains, sand and ash that pour, the blaze
+  node "$ROOT/console/tests/cairnlight_kegs_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_kegs.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_kegs.log"; echo "::error::cairnlight_kegs_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_kegs_test: PASS' "$LOGDIR/cairnlight_kegs.log" || { show_log 20 "$LOGDIR/cairnlight_kegs.log"; echo "::error::cairnlight_kegs_test printed no PASS line"; sub_rc=1; }
+  # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
+  node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight boat, kegs, awake: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 deploy_quick_tests() {
   local sub_rc=0 t module
   for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test docs_ui_test; do
@@ -708,7 +724,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

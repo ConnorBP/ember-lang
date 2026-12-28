@@ -288,11 +288,11 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | What | Numbers |
 |---|---|
 | kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
-| models of `vox_model` (8) | 0 boat, 1 cart and wagon, 2 load, 3 sled, 4 lift platform, 5 kite; 6 and 7 free |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon, 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
-| sprites (64) | 0 to 48 are the game's today; 49 to 51 Wicks; 52 sparks; 53 a puff of smoke (the fallback without a chip); 58 to 60 DIGGER and birds; 54 to 57 and 61 to 63 free |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took |
-| tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE, POTS, KEGS, FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51, 56, 57 and 61 to 63 free (the Wicks are bodies of boxes) |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take: reuse (a box of a body shows only the corner of a picture) or raise the table |
+| tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 
 ### 4.6 Caves
@@ -320,7 +320,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 
 ### 4.8 The Wicks, loads and orders (waves 2 and 3)
 
-- **Wicks:** knee-high, in a hood; where a face would be there is a small flame. Cold, they sit grey. When their fire burns they wake one after the other over half a minute, windows light up, they carry a block, warm themselves at your hearth, wave to a boat. No talk trees, about 40 short lines. They can lose their light (Gutterwings), never die.
+- **Wicks:** a block and a third high, boxes with feet that walk, two arms and a hood in the colour of the land; where a face would be there is a small flame. Cold, they sit grey. When their fire burns and you come within 44 blocks they wake one after the other over half a minute, windows light up, they carry a block, warm themselves at your hearth, wave to a boat. No talk trees, about 40 short lines. They can lose their light (Gutterwings), never die.
   3 to 6 awake on bodies 40 to 47, about 900 units each when it thinks [W].
 - **Load:** a bundle of goods, one block in size, not in the satchel. In the arms you walk 2.5 blocks a second and can neither dig nor swim. That one rule makes bridges, boats and track worth something.
 - **Orders:** three on the board, you take one: what, from which land, how far. Two from lands you know, one from a land whose smoke you have only seen. Filled, you choose: **the village builds, or you take** (a machine part, an emberstone, a drawing). Nothing runs out.
@@ -334,7 +334,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 
 ### 5.1 Keg and fire (wave 2)
 
-- 1 KEG = 3 BOARDS + 2 RESIN + 1 EMBERSTONE; from wave 3 also 1 BLACK POWDER load = 8. Two lie in the first hut of every second march. Lit by flame, blaze, slag or another keg; hisses 180 ticks; at most 8 lit at once.
+- 1 KEG = 3 BOARDS + 2 RESIN + 1 EMBERSTONE; from wave 3 also 1 BLACK POWDER load = 8. Two lie in the hut on the way from home and in about one cache of three of every second march; the Emberwood's village gives two. The Emberwood's bowl may be lit with the leaves round it: the third press of USE does it, and the leaves burn. Lit by flame, blaze, slag or another keg; hisses 180 ticks; at most 8 lit at once.
 - **The hole:** radius 3 blocks (`r` = 12 quarters). With the shapes and the new blocks about 90 kinds can break, so not a call for each: the 343 cells round the keg are looked at once (which kinds are there), then one `vox_ball(place, 12, 0, over)` for each soft kind that is, usually 3 to 8 calls of under 260 units, about 12,000 units a blast [W]. Cairnstone, bricks, slate brick, clinker, keel, glazed lamps stay by themselves, and each call returns how many blocks it changed: half of that is the loot (kinds in a list of eight heaps).
   Neighbour kegs go off 6 to 18 ticks later. Within 5 blocks you lose up to 3 embers and are thrown back.
 - **Blaze:** a burning leaf or reed (id 111) looks at its six neighbours every 30 ticks and burns out after 120; at most 32 at a time. It stops at water and bare ground. Only leaves, reeds, thatch, bales and powder burn.
@@ -346,7 +346,7 @@ Each step is a lamp set: 0.24 to 0.93 ms for a crater full of them [H], so two a
 
 ### 5.3 Boat (wave 2)
 
-- 6 BOARDS + 1 RESIN; or found. A thing that sleeps with its land. The model: twelve boxes in sixteenths, a lamp at the bow (light by 5.8). `vox_model` and `vox_body` are the trial's words.
+- 6 BOARDS + 1 RESIN (home's village gives both); or found. A thing that sleeps with its land. The model: twelve boxes in sixteenths, a lamp low on the stem, under the eye of whoever sits in it (light by 5.8). `vox_model` and `vox_body` are the trial's words.
 
 ```ember
 fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) {    // a box in sixteenths of a block; t its picture; the lamp's picture glows
@@ -488,6 +488,23 @@ A section of the save is: tag, length in words, words. An unknown tag is skipped
 | A new world over an old one | the Long Land is stored under one number; `A NEW WORLD` there asks, then erases it (`vox_world_erase`) before the new seed: else yesterday's houses hang in today's hills |
 | The cart's text reaches its megabyte, or starts too slowly | see 6.5: counted by every package, decided at 900 KB |
 | One walks 100,000 blocks | nothing grows: only built regions are stored, the list of fires holds 4,096, places are whole numbers of 28 bits. The rule was tried at 130 million blocks [PC]; the game's own save was not (see 6.5: a place needs two words). The haze's spots and the waves need the true place (`vox_home`), see `ll-picture` |
+
+---
+
+### 6.7 How wave 2 is met (joined 2026-12-27)
+
+No list of tasks: each new thing lies on the way of somebody who follows smoke, and says itself in one line when it is met.
+
+| What | Where one meets it | The line |
+|---|---|---|
+| the village | after a fire caught: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
+| the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. THE EMBER STAYS DRY IN IT.` |
+| the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
+| the buried tower | the Pale Sands | `THE PALE SANDS BURY THEIR TOWER. / DIG THE BOWL FREE, OR USE KEGS` |
+| the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |
+| the lights | from any tower by night | none: a village that is awake is a handful of sparks on the horizon |
+
+USE has one answer, in this order: a creature, an open door you look through, the boat (never when a bowl, a crate, the pot, the bell, a keg or a Wick is under the crosshair), a Wick, a keg, the fires and the pot, the block.
 
 ---
 
