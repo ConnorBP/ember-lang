@@ -516,6 +516,13 @@ int dir_of(uint32_t p) {
     static const uint8_t oct[3][3] = {{6, 7, 8}, {5, 0, 1}, {4, 3, 2}};   // [sx + 1][sz + 1]
     return oct[sx + 1][sz + 1];
 }
+// how steep the surface falls the way it runs: sixteenths of a block a block (0..3), from the heights before and behind it
+int steep_of(uint32_t p) {
+    const int k = K[0].on && role(0, p) == kRun ? 0 : 1, own = amount_of(p);
+    int h[4];
+    for (int d = 0; d < 4; ++d) { uint32_t q; const int r = nrole(k, p, d, &q); h[d] = r == kSrc ? 8 : r == kRun && (val(q) > 0 || g_h.count(q)) ? amount_of(q) : own; }
+    return std::min(3, std::max(std::abs(h[0] - h[1]), std::abs(h[2] - h[3])));
+}
 void make_col(int x, int z) {
     const State& S = mut();
     uint32_t e[2] = {0, 0};
@@ -526,7 +533,8 @@ void make_col(int x, int z) {
         const uint32_t p = pk(x, y, z);
         const bool h = g_h.count(p) != 0;
         if (!h && (val(p) == kFull || pool(p))) continue;   // it falls, or the hollow is full: a whole block, nothing to say
-        e[n++] = 0x8000u | uint32_t(y) | uint32_t(std::max(1, amount_of(p)) - 1) << 6 | uint32_t(dir_of(p)) << 9;
+        const int dir = dir_of(p);
+        e[n++] = 0x8000u | uint32_t(y) | uint32_t(std::max(1, amount_of(p)) - 1) << 6 | uint32_t(dir) << 9 | uint32_t(dir ? steep_of(p) : 0) << 13;
     }
     uint8_t* t = &g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4];
     const uint8_t b[4] = {uint8_t(e[0]), uint8_t(e[0] >> 8), uint8_t(e[1]), uint8_t(e[1] >> 8)};

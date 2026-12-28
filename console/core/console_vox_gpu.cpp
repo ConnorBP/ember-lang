@@ -484,19 +484,48 @@ inline bool cross_far_clear(int ti, int row, int col) {
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
 }
 
-// how high running liquid stands in the cell y of a column, in eighths of a block (8: whole, also where the row says nothing: it falls, or its hollow is full)
-inline int run_height(const uint8_t* t, int y) {
+// what the map's rows say of running liquid in the cell y of a column (console_vox_flow.cpp make_col); 448, a whole block, where they say nothing: it falls, or its hollow is full
+inline int run_word(const uint8_t* t, int y) {
     const int a = t[0] | t[1] << 8, b = t[2] | t[3] << 8;
-    if ((a & 0x803F) == (0x8000 | y)) return ((a >> 6) & 7) + 1;
-    if ((b & 0x803F) == (0x8000 | y)) return ((b >> 6) & 7) + 1;
-    return 8;
+    return (a & 32831) == (32768 | y) ? a : (b & 32831) == (32768 | y) ? b : 448;
+}
+inline int run_height(const uint8_t* t, int y) { return ((run_word(t, y) >> 6) & 7) + 1; }
+// running liquid: a block cut off by its surface, which may lean the way it runs (the GLSL's e_vox_water, operation for operation)
+bool water_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
+    const int w = run_word(C.texh(kFlowRow0 + C.colx(cx), C.colz(cz)), cy);
+    const float y = float(((w >> 6) & 7) + 1) * 0.125f, an = float(((w >> 9) & 15) - 1) * 0.7853982f, st = float((w >> 13) & 3) * 0.0625f;
+    auto sg = [](float a) { a = std::floor(a * 2.0f + 0.5f); return a > 0.0f ? 1.0f : a < 0.0f ? -1.0f : 0.0f; };
+    const float gx = st * sg(std::sin(an)), gz = st * sg(std::cos(an));
+    const float o[3] = {fx - float(cx), fy - float(cy), fz - float(cz)}, d[3] = {dx, dy, dz};
+    float a[3], e[3]; bool q[3];
+    for (int i = 0; i < 3; ++i) { q[i] = d[i] >= 0.0f; const float v = 1.0f / (std::max(std::fabs(d[i]), 0.000001f) * (q[i] ? 1.0f : -1.0f)); a[i] = ((q[i] ? 0.0f : 1.0f) - o[i]) * v; e[i] = ((q[i] ? 1.0f : 0.0f) - o[i]) * v; }
+    const float p = std::max(a[0], std::max(a[1], a[2])), l = std::min(e[0], std::min(e[1], e[2]));
+    float n = std::max(p, 0.0f);
+    const float rx = o[0] + dx * n, ry = o[1] + dy * n, rz = o[2] + dz * n;
+    int s = 0;
+    if (p >= 0.0f && ry <= y - (gx * (rx - 0.5f) + gz * (rz - 0.5f))) {
+        s = p == a[0] ? 1 : (p == a[2] ? 2 : (q[1] ? 3 : 0));
+        if (s == 1 || s == 2) {   // a step between two heights of the same water is its surface, not a wall
+            const int nx = s == 1 ? cx + (q[0] ? -1 : 1) : cx, nz = s == 2 ? cz + (q[2] ? -1 : 1) : cz;
+            if ((block_flags(cell_id(nx, cy, nz)) & 1) != 0) s = 0;
+        }
+    } else {
+        const float u = dy + (gx * dx + gz * dz);
+        if (u >= 0.0f) return false;
+        n = (y - (gx * (o[0] - 0.5f) + gz * (o[2] - 0.5f)) - o[1]) / u;
+        if (n < std::max(p, 0.0f) || n > l) return false;
+    }
+    if (n >= m) return false;
+    const float hx = o[0] + dx * n, hy = o[1] + dy * n, hz = o[2] + dz * n;
+    h.cx = cx; h.cy = cy; h.cz = cz; h.side = s; h.id = id | (kind << 8); h.t = n;
+    h.u = std::min(std::max(s == 1 ? hz : hx, 0.0f), 0.999f); h.v = std::min(std::max(s == 1 || s == 2 ? 0.999f - hy : hz, 0.0f), 0.999f);
+    return true;
 }
 
 // a block of boxes: the nearest box the ray enters (the GLSL's e_vox_box, operation for operation). A face at the border of the cell is a face like a cube's, one inside it says so (bit 16 of h.id).
 bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, float m, VH& h) {
-    Shape low;   // running liquid: a box as high as the map's rows say
-    if ((kind & 1) != 0) { low.n = 1; low.box[0] = ShapeBox{{0, 0, 0}, {16, uint8_t(run_height(C.texh(kFlowRow0 + C.colx(cx), C.colz(cz)), cy) * 2), 16}}; }
-    const Shape& sh = (kind & 1) != 0 ? low : shape_of(C.S.blk[id].flags);
+    if ((kind & 1) != 0) return water_cell(C, id, kind, cx, cy, cz, fx, fy, fz, dx, dy, dz, m, h);
+    const Shape& sh = shape_of(C.S.blk[id].flags);
     const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz}; const int c[3] = {cx, cy, cz};
     float o[3], v[3]; bool q[3];
     for (int a = 0; a < 3; ++a) { o[a] = (f[a] - float(c[a])) * 16.0f; q[a] = d[a] >= 0.0f; v[a] = 0.0625f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] ? 1.0f : -1.0f)); }
@@ -515,12 +544,7 @@ bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float 
             const int ti = tex_of(id, side);
             if (ti < 160 && C.S.tex[ti][int(y * 8.0f) * 8 + int(u * 8.0f)] == 255) continue;
         }
-        int sd = side;
-        if ((kind & 1) != 0 && (side == 1 || side == 2)) {   // a step between two heights of the same water is its surface, not a wall
-            const int nx = side == 1 ? cx + (q[0] ? -1 : 1) : cx, nz = side == 2 ? cz + (q[2] ? -1 : 1) : cz;
-            if ((block_flags(cell_id(nx, cy, nz)) & 1) != 0) sd = 0;
-        }
-        h.cx = cx; h.cy = cy; h.cz = cz; h.side = sd; h.id = id | (kind << 8) | ((kind & 1) == 0 && at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = sd == side ? y : std::min(std::max(rz, 0.0f), 0.999f);
+        h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8) | (at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = y;
         m = p; got = true;
     }
     return got;
@@ -1184,6 +1208,15 @@ EC_API int ec_vox_info(int which) {
     case 8: return vox::gpu_ready() ? 1 : 0;
     case 11: return vox::gpu_settled() ? 1 : 0;
     case 10: return int(vox::land_step_worst_ns_take() / 1000);   // the longest land_step call since the last look, in microseconds
+    case 13: return vox::flow_on() ? 1 : 0;   // liquids run in this cart; 14 .. 21 (since the start of the cart): cells looked at, waves, blocks written, states written, cells of basins, ticks that worked, their microseconds in all, the worst (since the last look)
+    case 14: return int(vox::flow_stat().looks);
+    case 15: return int(vox::flow_stat().waves);
+    case 16: return int(vox::flow_stat().wrote);
+    case 17: return int(vox::flow_stat().levels);
+    case 18: return int(vox::flow_stat().basin);
+    case 19: return int(vox::flow_stat().ticks);
+    case 20: return int(vox::flow_stat().ns / 1000);
+    case 21: { const int64_t w = vox::flow_stat().worst_ns; vox::flow_stat().worst_ns = 0; return int(w / 1000); }
     case 9: { int64_t u = 0; return S.cells && S.endless ? int(std::min<int64_t>(vox::ready_radius(&u), 128)) : 0; }
     default: return 0;
     }

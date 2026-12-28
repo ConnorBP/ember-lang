@@ -10,6 +10,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "console_vox.hpp"
@@ -161,6 +162,127 @@ void bounded(int runs, int reach, int fill, int chan) {
     }
     std::printf("bounded, reach %d, hollows of %d, channel %d: %d worlds, %d settled states equal the plain model\n", reach, fill, chan, runs, settled);
 }
+
+// ---- an endless world ----
+constexpr int B = 44;   // the box compared with the plain model: -B .. B - 1 each way
+int land_height(int64_t x, int64_t z) { return 9 + int(((x >> 3) * 7 + (z >> 3) * 5) & 1); }
+bool river(int64_t x) { return x >= 6 && x < 15; }
+bool land(void*, int64_t x0, int64_t z0, int64_t* units) {
+    int64_t u = 0; bool bad = false;
+    for (int64_t x = x0; x < x0 + 16; ++x) for (int64_t z = z0; z < z0 + 16; ++z) {
+        const int h = river(x) ? 6 : river(x - 1) || river(x + 1) ? 10 : land_height(x, z);
+        vox::box(vox::wide_place(x, 0, z), vox::wide_place(x, h - 1, z), ROCK, -1, &u, &bad);
+        if (river(x)) vox::box(vox::wide_place(x, 6, z), vox::wide_place(x, 8, z), WATER, -1, &u, &bad);
+        else if (((x * 5 + z * 3) & 31) == 0 && !river(x - 1) && !river(x + 1)) vox::set(x, h, z, REED, &u, &bad);
+    }
+    *units = 1000;
+    return true;
+}
+struct Store { std::vector<std::pair<std::pair<int64_t, int64_t>, std::vector<uint8_t>>> files; } g_store;
+void host() {   // the host: takes the console's jobs, keeps the files
+    int64_t o[6];
+    for (int n = 0; n < 40; ++n) {
+        const int k = vox::reg_next(o);
+        if (!k) return;
+        const std::pair<int64_t, int64_t> key{o[1], o[2]};
+        if (k == vox::kRegLoad) {
+            int st = 0, len = 0;
+            for (const auto& f : g_store.files) if (f.first == key) { st = 1; len = int(f.second.size()); std::memcpy(vox::reg_buffer(), f.second.data(), f.second.size()); }
+            vox::reg_loaded(o[0], o[1], o[2], st, len);
+        } else if (k == vox::kRegWrite) {
+            std::vector<uint8_t> b(vox::reg_req_data(), vox::reg_req_data() + o[4]);
+            bool had = false;
+            for (auto& f : g_store.files) if (f.first == key) { f.second = b; had = true; }
+            if (!had) g_store.files.push_back({key, b});
+            vox::reg_written(o[0], o[1], o[2], o[3], 1);
+        } else if (k == vox::kRegErase) vox::reg_erased(o[0], 1);
+        else vox::reg_listed(0, 0);
+    }
+}
+void tick() { int made = 0; vox::reg_tick(); host(); vox::land_step(400000, land, nullptr, &made); vox::flow_tick(); }
+void ready(int r) { int64_t u = 0; for (int n = 0; n < 20000 && vox::ready_radius(&u) < r; ++n) tick(); ok(vox::ready_radius(&u) >= r, "the land is there"); }
+void open_world() {
+    int64_t u = 0;
+    vox::reg_attach(true);
+    vox::reg_set_world(77);
+    vox::endless_new(1, &u);
+    blocks();
+    ok(vox::flow_define(WATER, RUN, how(7, 4, 200, 1), 0), "vox_flow in an endless world");
+    vox::set_cam(0, 12 * 256, 0);
+    ready(100);
+}
+int esettle(int most) { int quiet = 0, n = 0; while (n < most && quiet < 60) { const int64_t l = vox::flow_stat().waves; tick(); ++n; quiet = vox::flow_stat().waves == l ? quiet + 1 : 0; } return n; }
+int ecell(int x, int y, int z) { return int(vox::world_cell(x, y, z)); }
+int estate(int x, int y, int z) { int px, pz; if (!vox::win_locate(x, z, &px, &pz)) return -1; const vox::State& S = vox::state(); return S.xl[(int64_t(px) * S.sz + pz) * S.sy + y]; }
+bool g_edge = false;
+void compare(const std::string& what) {
+    Model m{2 * B, 24, 2 * B, 8, 1, 200, {}, {}, {}};
+    m.t.assign(size_t(m.sx * m.sy * m.sz), 0);
+    for (int x = 0; x < 2 * B; ++x) for (int z = 0; z < 2 * B; ++z) for (int y = 0; y < 24; ++y) { const int c = ecell(x - B, y, z - B); m.t[size_t(m.id(x, y, z))] = (c & 0x80) || c == RUN || c == REED ? 0 : c == WATER ? 2 : 1; }
+    ok(m.settle(), "the plain model settles");
+    int bad = 0; std::string first;
+    g_edge = false;
+    for (int x = 0; x < 2 * B; ++x) for (int z = 0; z < 2 * B; ++z) for (int y = 0; y < 24; ++y) {
+        const size_t i = size_t(m.id(x, y, z));
+        if (m.t[i] != 0) continue;
+        if ((x < 2 || z < 2 || x > 2 * B - 3 || z > 2 * B - 3) && m.v[i]) g_edge = true;
+        const int c = ecell(x - B, y, z - B), st = c == RUN ? estate(x - B, y, z - B) : 0;
+        if ((st & 127) != m.v[i] || (st >> 7) != m.f[i]) { if (!bad) first = std::to_string(x - B) + " " + std::to_string(y) + " " + std::to_string(z - B) + ": model " + std::to_string(m.v[i]) + "/" + std::to_string(m.f[i]) + " engine " + std::to_string(st & 127) + "/" + std::to_string(st >> 7) + " cell " + std::to_string(c); ++bad; }
+    }
+    if (!g_edge) ok(bad == 0, what + ": " + std::to_string(bad) + " cells differ, the first at " + first);
+}
+void endless(int runs) {
+    int settled = 0, edges = 0;
+    for (int r = 0; r < runs && g_fails < 5; ++r) {
+        vox::reset();
+        g_store.files.clear();
+        open_world();
+        std::set<std::tuple<int, int, int>> mine;   // the cells the player changed
+        for (int k = 0; k < 14; ++k) {
+            const int e = rnd(12), x = rnd(3) ? 3 + rnd(14) : rnd(34) - 17, z = rnd(34) - 17, y = 6 + rnd(5);
+            auto w = [&](int a, int b, int c, int id) { const int now = ecell(a, b, c); if (id == 0 ? now == RUN || (now & 0x80) : now == id) return; put(a, b, c, id); mine.insert({a, b, c}); };
+            if (e < 5) { const int nx = 1 + rnd(4), nz = 1 + rnd(4), y1 = 6 + rnd(4); for (int a = x; a < x + nx; ++a) for (int c = z; c < z + nz; ++c) if (ecell(a, y1, c) != WATER) w(a, y1, c, 0); }
+            else if (e < 7) w(x, y, z, ROCK);
+            else if (e < 9) w(x, 10 + rnd(4), z, WATER);
+            else if (e == 9) { std::vector<std::tuple<int, int, int>> c; for (const auto& q : mine) if (ecell(std::get<0>(q), std::get<1>(q), std::get<2>(q)) == WATER) c.push_back(q); if (!c.empty()) { const auto q = c[size_t(rnd(int(c.size())))]; w(std::get<0>(q), std::get<1>(q), std::get<2>(q), 0); } }
+            else if (e == 10) {   // the player goes far away in the middle of it, and comes back
+                for (int q = rnd(40); q > 0; --q) tick();
+                vox::set_cam(3000 * 256, 12 * 256, 0); ready(60);
+                vox::set_cam((rnd(200) - 100) * 256, 12 * 256, 0); for (int q = rnd(200); q > 0; --q) tick();
+                vox::set_cam(0, 12 * 256, 0); ready(100);
+            } else {              // the console is switched off in the middle of it: what the store holds comes back
+                for (int q = rnd(40); q > 0; --q) tick();
+                vox::reg_flush();
+                for (int q = 0; q < 200 && vox::reg_busy(); ++q) { vox::reg_tick(); host(); }
+                vox::reset();
+                open_world();
+            }
+            if (rnd(3) == 0) { for (int q = rnd(30); q > 0; --q) tick(); continue; }
+            ok(esettle(60000) < 60000, "it settles");
+            ++settled;
+            compare("endless run " + std::to_string(r) + " step " + std::to_string(k) + " (" + std::to_string(e) + ")");
+            if (g_edge) ++edges;
+            ok(vox::light_check(), "endless: the light is the one of a relight");
+            // what is stored: the player's own changes, the wet cells and what was washed away; nothing else
+            int extra = 0, lost = 0;
+            for (int s = 0; s < 256; ++s) {
+                vox::Edits v; int64_t cx, cz;
+                if (!vox::win_piece_at(s, &cx, &cz) || !vox::win_collect_edits(s, &v)) continue;
+                for (const auto& c : v) {
+                    const int a = int(cx * 16) + (c.first >> 10), b = c.first & 63, d = int(cz * 16) + ((c.first >> 6) & 15);
+                    const bool reed = !river(a) && ((a * 5 + d * 3) & 31) == 0 && b == land_height(a, d) && !river(a - 1) && !river(a + 1);
+                    if (!mine.count({a, b, d}) && (c.second & 127) != RUN && !reed) ++extra;
+                }
+            }
+            for (const auto& q : mine) { int px, pz; if (vox::win_locate(std::get<0>(q), std::get<2>(q), &px, &pz) && !vox::win_cell_edited(px, std::get<1>(q), pz)) ++lost; }
+            ok(extra == 0, "cells that ran dry are no change: " + std::to_string(extra));
+            ok(lost == 0, "the player's own changes stay changes: " + std::to_string(lost));
+            if (g_fails) break;
+        }
+        vox::reg_attach(false);
+    }
+    std::printf("endless: %d worlds, %d settled states equal the plain model (%d of them reached the edge of the box and were not compared)\n", runs, settled, edges);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -170,6 +292,7 @@ int main(int argc, char** argv) {
     bounded(n, 7, 40, 1);
     bounded(n, 7, 0, 0);
     bounded(n / 2, 3, 0, 2);
+    endless(n);
     std::printf("vox_flow_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

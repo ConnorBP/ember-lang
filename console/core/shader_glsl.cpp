@@ -2059,19 +2059,27 @@ std::string see_glsl() {
 const char kSeeBoxBoxGlsl[] = R"GLSL(// running liquid (console_vox_flow.hpp): a box as high as the rows 320 .. 575 of the map of heights say (two surfaces a column, 16 bits each); whole where they say nothing
 int e_vox_run(ivec3 c) {
   uvec4 t = texelFetch(u_vh, ivec2(E_COL(c.z, 1), 320 + E_COL(c.x, 0)), 0); int a = int(t.r | t.g << 8), b = int(t.b | t.a << 8), k = 32768 | c.y;
-  return (a & 32831) == k ? ((a >> 6) & 7) + 1 : ((b & 32831) == k ? ((b >> 6) & 7) + 1 : 8);
+  return (a & 32831) == k ? a : ((b & 32831) == k ? b : 448);
 }
+// bits 6..8 its height in eighths less one, 9..12 the way it runs, 13..14 how steep it falls that way, in sixteenths of a block a block (both ways of a slant)
 bool e_vox_water(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {
-  vec3 o = f - vec3(c), q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
-  vec3 hi = vec3(1.0, float(e_vox_run(c)) * 0.125, 1.0), a = (mix(hi, vec3(0.0), q) - o) * v, e = (mix(vec3(0.0), hi, q) - o) * v;
-  float p = max(a.x, max(a.y, a.z));
-  if (p < 0.0 || p >= m || p > min(e.x, min(e.y, e.z))) return false;
-  int s = p == a.x ? 1 : (p == a.z ? 2 : (q.y > 0.0 ? 3 : 0));
-  if (s == 1 || s == 2) {   // a step between two heights of the same water is its surface, not a wall
-    ivec3 n = s == 1 ? ivec3(q.x > 0.0 ? -1 : 1, 0, 0) : ivec3(0, 0, q.z > 0.0 ? -1 : 1);
-    if ((e_vox_kind(e_vox_get(c.x + n.x, c.y, c.z + n.z)) & 1) != 0) s = 0;
+  int w = e_vox_run(c); float y = float(((w >> 6) & 7) + 1) * 0.125, an = float(((w >> 9) & 15) - 1) * 0.7853982;
+  vec2 g = float((w >> 13) & 3) * 0.0625 * sign(floor(vec2(sin(an), cos(an)) * 2.0 + 0.5));
+  vec3 o = f - vec3(c), q = step(0.0, d), v = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0)), a = (1.0 - q - o) * v, e = (q - o) * v;
+  float p = max(a.x, max(a.y, a.z)), n = max(p, 0.0), l = min(e.x, min(e.y, e.z)); vec3 r = o + d * n;
+  int s = 0;
+  if (p >= 0.0 && r.y <= y - dot(g, r.xz - 0.5)) {
+    s = p == a.x ? 1 : (p == a.z ? 2 : (q.y > 0.0 ? 3 : 0));
+    if (s == 1 || s == 2) {   // a step between two heights of the same water is its surface, not a wall
+      ivec3 k = s == 1 ? ivec3(q.x > 0.0 ? -1 : 1, 0, 0) : ivec3(0, 0, q.z > 0.0 ? -1 : 1);
+      if ((e_vox_kind(e_vox_get(c.x + k.x, c.y, c.z + k.z)) & 1) != 0) s = 0;
+    }
+  } else {
+    float u = d.y + dot(g, d.xz); if (u >= 0.0) return false;
+    n = (y - dot(g, o.xz - 0.5) - o.y) / u; if (n < max(p, 0.0) || n > l) return false;
   }
-  h.c = c; h.side = s; h.id = id | (kind << 8); h.t = p;
+  if (n >= m) return false;
+  h.c = c; h.side = s; h.id = id | (kind << 8); h.t = n;
   return true;
 }
 bool e_vox_box(int id, int kind, ivec3 c, vec3 f, vec3 d, float m, inout VHit h) {

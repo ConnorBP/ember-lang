@@ -379,7 +379,7 @@ fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
     let an: f32 = (w - 1) as f32 * 0.785398;
     let a: f32 = x * sin(an) + z * cos(an);
     let c: f32 = x * cos(an) - z * sin(an);
-    return gl_noise(c * 4.0 + 90.0, a * 0.9 - s) * 0.62 + gl_noise(c * 7.0 + 50.0, a * 2.2 - s * 1.7) * 0.38;
+    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
 }
 @shader
 fn land(x: f32, y: f32) -> i64 {
@@ -511,7 +511,7 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
                     // two waves that bend each other and drift the same way: crests up, troughs down
-                    let ripple: f32 = plain ? 0.0 : run > 15 ? gl_streak(ax, az, run >> 4, t * 2.6) * 3.4 - 1.62 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : run > 15 ? gl_streak(ax, az, run >> 4, t * 2.6) * 3.6 - 1.75 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
                     let crest: f32 = ripple * near;
                     // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
                     let dy: f32 = 0.0 - d.y;
