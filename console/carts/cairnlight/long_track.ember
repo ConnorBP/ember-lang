@@ -13,7 +13,8 @@ const TK_NONE: i64 = 9;
 const TK_MASK: i64[6] = [5, 10, 3, 6, 12, 9];       // the exits of 116 to 121, as bits of the directions
 const TK_DX: i64[4] = [0, 1, 0, -1];
 const TK_DZ: i64[4] = [1, 0, -1, 0];
-const TK_T_SIDE: i64 = 29;      // pictures T_LL + 20 to 28 the tops, 29 the sides, 30 and 31 the cart's
+const TK_T_SIDE: i64 = 20;      // pictures T_LL + 20 to 28 the tops (20 also the sides: where the line goes up a step its rails and ties go up the step too), 29 red cloth (the rider's sleeves), 30 and 31 the cart's iron and wheels
+const TK_T_RED: i64 = 29;
 const TK_MSG_STEEP: i64 = 1; const TK_MSG_BOARDS: i64 = 2; const TK_MSG_BLOCKED: i64 = 3; const TK_MSG_SET: i64 = 4; const TK_MSG_BACK: i64 = 5; const TK_MSG_CALL: i64 = 6; const TK_MSG_NONE: i64 = 7; const TK_MSG_HERE: i64 = 8;
 
 global tk_msg: i64 = 0; global tk_msg_t: i64 = 0;
@@ -134,129 +135,132 @@ fn tk_put(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z)
 fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
 
 // ---- the pictures ----
+// Two light rails one texel wide, at the texels 1 and 6, on ties two texels wide, which lie across the edge of two pieces (texels 7 and 0) and in the middle (3 and 4), over dark earth. The places are chosen by
+// what vox_skin does with a built picture far away: in its size 4 the texels 7 0, 1 2, 3 4, 5 6 fall together, so each rail and each tie keeps a cell of its own; in size 2 the two rails are the two edges.
+// A point and a stop have no way of their own in their number, so their picture is the same from all four sides: rails both ways, and in the middle nothing (set straight), a cross (thrown) or a red plate (stop).
 fn tk_load() {
     ll_tex(r"""
-        77555577
-        77555577
-        77bbbb77
-        77555577
-        77555577
-        77bbbb77
-        77555577
-        77555577
+        86bbbb61
+        86128061
+        16280268
+        16bbbb68
+        86bbbb61
+        26810862
+        16082861
+        16bbbb68
     """, 20);
     ll_tex(r"""
-        77777777
-        77777777
-        55b55b55
-        55b55b55
-        55b55b55
-        55b55b55
-        77777777
-        77777777
+        88118211
+        66666666
+        b12bb80b
+        b28bb18b
+        b80bb02b
+        b02bb88b
+        66666666
+        11881218
     """, 21);
     ll_tex(r"""
-        55555777
-        55577777
-        55777755
-        5777555b
-        5775bb5b
-        7775bb55
-        77555557
-        775bb577
+        28121218
+        81b81666
+        1bb6621b
+        2662182b
+        1621bb8b
+        1628812b
+        86181286
+        86bbbb68
     """, 22);
     ll_tex(r"""
-        775bb577
-        77555557
-        7775bb55
-        5775bb5b
-        5777555b
-        55777755
-        55577777
-        55555777
+        86bbbb68
+        86181286
+        1628812b
+        1621bb8b
+        2662182b
+        1bb6621b
+        81b81666
+        28121218
     """, 23);
     ll_tex(r"""
-        775bb577
-        75555577
-        55bb5777
-        b5bb5775
-        b5557775
-        55777755
-        77777555
-        77755555
+        86bbbb68
+        68218168
+        b2188261
+        b8bb1261
+        b2812662
+        b1266bb1
+        66618b18
+        81212182
     """, 24);
     ll_tex(r"""
-        77755555
-        77777555
-        55777755
-        b5557775
-        b5bb5775
-        55bb5777
-        75555577
-        775bb577
+        81212182
+        66618b18
+        b1266bb1
+        b2812662
+        b8bb1261
+        b2188261
+        68218168
+        86bbbb68
     """, 25);
     ll_tex(r"""
-        77777777
-        77777777
-        77bbbb77
-        77beeb77
-        77beeb77
-        77bbbb77
-        77777777
-        77777777
+        b68bb86b
+        66666666
+        86811868
+        b61bb16b
+        b61bb16b
+        86811868
+        66666666
+        b68bb86b
     """, 26);
     ll_tex(r"""
-        77777777
-        77777777
-        77bbbb77
-        77bccb77
-        77bccb77
-        77bbbb77
-        77777777
-        77777777
+        b68bb86b
+        66666666
+        86dbbd68
+        b6bddb6b
+        b6bddb6b
+        86dbbd68
+        66666666
+        b68bb86b
     """, 27);
     ll_tex(r"""
-        77777777
-        77777777
-        77aaaa77
-        77a99a77
-        77a99a77
-        77aaaa77
-        77777777
-        77777777
+        b68bb86b
+        66666666
+        86999968
+        b69dd96b
+        b69dd96b
+        86999968
+        66666666
+        b68bb86b
     """, 28);
     ll_tex(r"""
-        55b55b55
-        5b5b5b5b
-        b55b55b5
-        55555555
-        55b55b55
-        5b5b5b5b
-        b55b55b5
-        55555555
-    """, TK_T_SIDE);
+        99899989
+        99899989
+        98999899
+        99999999
+        88888888
+        99899989
+        99999899
+        99999999
+    """, TK_T_RED);
     ll_tex(r"""
-        66666676
-        65666656
         66666666
-        66656666
+        67666656
         66666666
-        76666566
+        55555555
         66666666
-        66566665
+        65666676
+        66666666
+        55555555
     """, 30);
     ll_tex(r"""
-        11111111
-        15111151
-        11155111
-        11511511
-        11511511
-        11155111
-        15111151
-        11111111
+        33533353
+        35555533
+        35222533
+        55212555
+        35222533
+        35555533
+        33533333
+        33333333
     """, 31);
-    for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 512); }
-    vox_block(B_CART, T_LL + 30, T_LL + 30, 512);
+    for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }      // flag 0, a built thing: vox_skin keeps its lines at every distance (512, loose stuff, shifts the picture from block to block: a strip of patches)
+    vox_block(B_CART, T_LL + 30, T_LL + 30, 0);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; }
 
