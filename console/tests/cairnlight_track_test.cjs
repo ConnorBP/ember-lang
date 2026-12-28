@@ -613,6 +613,15 @@ async function againScene(src) {
   }
   out.fuzz = [lost, off, rolled]; out.lives2 = (await tk(s2, 0)).mode; return out;
 }
+// what one hears of a ride at full speed on the flat and of braking: the notes the game asks for (wave, from, to, ms, volume), those of the tune left out
+async function soundScene(src) {
+  const R = await field(src), s = R.s, Y1 = PY + 1, X0 = R.x0 + 4, Z0 = R.z0 + 6; await E(s, 433, 0);
+  for (let i = 0; i < 140; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
+  const id = (await E(s, 405, X0 + 2, Y1, Z0, 1))[0]; await tele(s, X0 + 2, Y1, Z0 - 2, 90, -10); await E(s, 436, 16384, -2000); await E(s, 427, id); await run(s, 4, 0); await E(s, 407, id, 5, VMAX);
+  const hear = async (n, ly) => { const l = []; for (let i = 0; i < n; i++) { await tk(s, 0, 0, ly, 0, 0); const c = Math.min(M._ec_audio_count(), M._ec_audio_music()), q = M._ec_audio_ptr() >> 2; for (let k = 0; k < c; k++) l.push([...M.HEAP32.slice(q + k * 5, q + k * 5 + 5)]); } return l; };
+  const go = await hear(600, 0), stop = await hear(60, 127), top = (l, w) => Math.max(0, ...l.filter((q) => w < 0 || (q[0] & 7) === w).map((q) => Math.max(q[1], q[2])));
+  return { rate: go.length / 10, noise: top(go, 4), high: Math.max(top(go, -1), top(stop, -1)), loud: Math.max(...go.concat(stop).map((q) => q[4])), brake: stop.length };
+}
 // what the rider's own view of the cart costs: units a tick with it and without it (the same ride of a cart with three wagons on the flat)
 async function viewCost(src) {
   const cost = async (cart) => {
@@ -1107,14 +1116,15 @@ async function controls() {
     ['a bridge with its boards in the brook', mutate(CART, 'tp_run = u == B_RUN; tp_bridge', 'tp_run = false; tp_bridge'), 'water'],
     ['a hole of a keg that the pieces round it do not hear of', mutate(CART, '{ tk_blown(cx0, cy0, cz0); }', '{ }'), 'keg'],
     ['a blow that goes on into the track', mutate(CART, 'return ct_hit_done; }', 'return false; }'), 'take'],
+    ['a wind that hisses', mutate(CART, 'tone(250 + gust,', 'tone(1500 + gust,'), 'sound'],
     ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
   ];
   section('controls');
   for (const [name, src, sect] of sets) {
     QUIET = true; qfails = 0; const keep = ONLY; ONLY = sect;
     try {
-      const R = ['ride', 'keep', 'give', 'water', 'keg', 'take'].includes(sect) ? null : await field(src);
-      if (sect === 'pieces') await piecesScene(R); else if (['ride', 'keep', 'give', 'water', 'keg', 'take'].includes(sect)) await realScenes(src); else await scenes(R);
+      const R = ['ride', 'keep', 'give', 'water', 'keg', 'take', 'sound'].includes(sect) ? null : await field(src);
+      if (sect === 'pieces') await piecesScene(R); else if (['ride', 'keep', 'give', 'water', 'keg', 'take', 'sound'].includes(sect)) await realScenes(src); else await scenes(R);
     } catch (e) { qfails++; }
     QUIET = false; ONLY = keep;
     control(qfails > 0, name + ' (' + qfails + ' checks failed)');
@@ -1146,6 +1156,14 @@ async function realScenes(src = CART) {
     check(r.goes, 'and it goes on');
     check(r.lives === 2, 'words of a cart that no game wrote do not stop the game (mode ' + r.lives + ')');
     check(r.fuzz[0] === 0 && r.fuzz[2] > 50 && r.lives2 === 2, 'the line torn up and mended under the cart one rides: it is never lost (' + r.fuzz + ')');
+  }
+  if (want('sound')) {
+    section('what one hears of it');
+    const r = await soundScene(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.rate > 8 && r.rate <= 20, 'at full speed the cart asks for ' + r.rate + ' notes a second (a tune has about 16)');
+    check(r.noise > 0 && r.noise <= 420 && r.high <= 1100, 'none of them is shrill: the wind and the joints up to ' + r.noise + ' Hz of noise, the brake up to ' + r.high + ' Hz');
+    check(r.loud <= 6 && r.brake > 5, 'and none is louder than a door (volume ' + r.loud + ' of 15)');
   }
   if (want('cost')) {
     section('what the ride costs a tick');

@@ -24,7 +24,7 @@ fn ct_throw(x: i64, y: i64, z: i64, inn: i64, want: i64) -> bool {
     if (!tk_point(v)) { return false; }
     let m: i64 = tk_mask(x, y, z, v);
     for (let mut st: i64 = 0; st < 2; st += 1) {
-        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 7); tone(150, 260, 40); voice(4, 5); tone(500, 160, 50); } return true; }
+        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 6); tone(150, 260, 40); voice(4, 4); tone(360, 130, 50); } return true; }
     }
     return false;
 }
@@ -180,10 +180,10 @@ fn ct_ride() -> bool {
 const CT_FAST: i64 = 5461;          // 5 blocks a second: the wind begins
 // what one hears in it: the second axle, the rumble of the wheels, the wind over 5 blocks a second, the brake
 fn ct_noise(v: i64) {
-    if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 2600); tone(150 + v / 45, 80 + v / 100, 20); } }
-    if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 3600); tone(52 + v / 160, 50 + v / 170, 150); }
-    if (v > CT_FAST && g_play_t % 13 == 0) { voice(4, 1 + (v - CT_FAST) / 900); tone(1500, 900 + v / 16, 220); }
-    if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(1, 2 + v / 3000); tone(1250 + v / 16 + (g_play_t % 3) * 40, 1190 + v / 18, 85); }
+    if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 3800); tone(140 + v / 70, 80 + v / 160, 20); } }
+    if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 5000); tone(52 + v / 160, 50 + v / 170, 150); }
+    if (v > CT_FAST && g_play_t % 13 == 0) { let gust: i64 = isin(g_play_t * 23) >> 8; voice(4, v > CT_FAST + 1100 ? 2 : 1); tone(250 + gust, 250 + (isin((g_play_t + 13) * 23) >> 8), 300); }      // low and breathing, each stroke into the next: a hiss of 6 kHz for minutes tires
+    if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(2, 1 + v / 3800); tone(700 + v / 24 + (g_play_t % 3) * 24, 660 + v / 26, 95); }      // iron on iron, not a whistle
 }
 
 // ---- the picture ----

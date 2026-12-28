@@ -315,7 +315,7 @@ fn ct_clacks(v: i64, mine: bool) {
     if (mine) { ct_jolt = 3; }
     ct_clack += 1;
     if (v < 700 || (ct_clack & 1) != 0) { return; }
-    voice(4, mine ? 3 + v / 2200 : 2); tone(110 + v / 50, 60 + v / 110, 26);
+    voice(4, mine ? 3 + v / 3800 : 2); tone(110 + v / 90, 60 + v / 160, 26);
     if (mine) { ct_click_t = max(2, 30000 / v); }
 }
 fn ct_step(id: i64) {
@@ -374,7 +374,7 @@ fn ct_step(id: i64) {
         let nx: i64 = cx + TK_DX[eo]; let ny: i64 = cy + dy; let nz: i64 = cz + TK_DZ[eo];
         let ni: i64 = (eo + 2) & 3;
         let no: i64 = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni);
-        if (v > 1500 && ct_water(nx, ny, nz) >= CT_DEEP && ct_water(cx, cy, cz) < CT_DEEP) { voice(4, mine ? 6 : 3); tone(620, 180, 170); }       // a splash
+        if (v > 1500 && ct_water(nx, ny, nz) >= CT_DEEP && ct_water(cx, cy, cz) < CT_DEEP) { voice(4, mine ? 6 : 3); tone(420, 110, 190); }       // a splash
         cx = nx; cy = ny; cz = nz; ei = ni; eo = no; al -= CT_LEN;
         ct_clacks(v, mine);
     }
