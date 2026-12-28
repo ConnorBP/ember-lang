@@ -480,6 +480,21 @@ void another_world() {
     ok(u < 100, "another world: a write costs there what it costs without running liquids: " + std::to_string(u));
     ticks(200);
     ok(!vox::flow_on() && vox::get(22, 6, 20) == 0 && vox::get(20, 6, 20) == WATER, "another world: its water stands still");
+    // the same world made again under the cart's feet (a store comes, its regions are erased): the liquids stay
+    vox::reset();
+    vox::reg_attach(true);
+    vox::reg_set_world(78);
+    vox::endless_new(1, &u); blocks();
+    vox::flow_define(WATER, RUN, how(7, 4, 200, 1), 0);
+    vox::reg_erase_world(78);
+    host();
+    vox::set_cam(0, 12 * 256, 0);
+    ready(60);
+    ok(vox::flow_on(), "the same world, its store erased: its liquids are still there");
+    put(-20, 12, 0, WATER);
+    for (int i = 0; i < 200; ++i) tick();
+    ok(ecell(-21, 11, 0) == RUN || ecell(-20, 11, 0) == RUN || ecell(-21, 12, 0) == RUN, "and its water runs");
+    vox::reg_attach(false);
 }
 // definitions that would make a liquid out of itself, or give one block two parts
 void refused() {

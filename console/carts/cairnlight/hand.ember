@@ -286,10 +286,11 @@ fn lab_tail(id: i64) -> i64 {
     if (g_lab_long != 0) { return item_use(id); }
     return lab_use(id);
 }
+fn lab_name(id: i64) -> i64 { return id == I_BUCKET ? fl_bucket_name() : item_name(id); }      // (in the hand a bucket says what it holds)
 fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     cursor(x, y);
     color(c1);
-    let e: i64 = id == 0 ? text("HAND") : item_name(id);
+    let e: i64 = id == 0 ? text("HAND") : lab_name(id);
     if (bright && id != 0) {
         cursor(e + 6, y);
         color(c2);
@@ -306,7 +307,7 @@ fn draw_label() {
     // the width: the name, and while bright what the button does. Measured far off the screen's left (LAB_OFF): a label can be 140 wide, and measured from -100 its end
     // showed at the left edge beside the plate of a thing in the right slots
     cursor(0 - LAB_OFF, y);
-    let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
+    let mut e: i64 = id == 0 ? text("HAND") : lab_name(id);
     g_lab_long = 0;
     if (bright && id != 0) {
         // the short hint (it also tells the game that the button was shown), then the longer text if it says something and the whole label still fits

@@ -30,7 +30,7 @@ bool flow_run_id(int id);               // the block is a running liquid
 bool flow_live();                       // running liquid is somewhere in the window
 void flow_block_changed(int id);        // vox_block was called: whether it is a wall, a plant, a liquid
 void flow_reset();                      // another cart
-void flow_new_world();                  // another world: nothing runs there until the cart calls vox_flow again
+void flow_new_world(bool same);         // another world: nothing runs there until the cart calls vox_flow again (same: it is the world that was there, made again: its liquids stay)
 // vox_flow: src runs as run. how: bits 0..3 the blocks it reaches on flat ground (1..7), bits 4..11 the ticks a block takes (4..255), bits 12..22 the largest hollow it fills (0..1,024 cells),
 // bits 24..27 how much thinner a block of channel makes it, of 64 (0: as open ground), bits 28..39 the largest still body of the land (of cells no player changed) that runs out when something
 // runs away from it (0: none does; endless worlds only), bit 40: flow_next tells every place it comes to. meets: a source it does not bear | the block both make << 8 (0: none; a block that is no part of a liquid).

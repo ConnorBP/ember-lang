@@ -341,7 +341,7 @@ int64_t world_hash() {
 }
 
 // ------------------------------------------------------------------ world
-int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units, bool same) {
     *units = 1;
     if (land_mode()) return 0;   // a land rule makes land; it does not make worlds
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
@@ -376,14 +376,14 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     path_reset();
     light_new_world();
     pack_reset();
-    flow_new_world();
+    flow_new_world(same);
     touch_all();
     *units = 1 + (n >> 6);
     return n;
 }
 
-int64_t endless_new(int64_t seed, int64_t* units) {
-    const int64_t n = new_world(kWinCols, 64, kWinCols, units);
+int64_t endless_new(int64_t seed, int64_t* units, bool same) {
+    const int64_t n = new_world(kWinCols, 64, kWinCols, units, same);
     if (n == 0) return 0;
     g.endless = true;
     g.seed = seed;

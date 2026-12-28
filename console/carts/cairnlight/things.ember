@@ -113,7 +113,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
     if (id == I_SHARD) { return text("FOR GLASS"); }
     if (id == I_WHET) { return text("USE: SHARPENS TOOLS"); }
-    if (id == I_BUCKET) { return text("USE: SCOOP WATER"); }
+    if (id == I_BUCKET) { return fl_bucket_use(); }
     if (id == B_MUD || id == B_SNOW) { return text("BUILD, FILL"); }
     if (id == B_ICE) { return text("CRACKS UNDER A LONG STAND"); }
     if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }

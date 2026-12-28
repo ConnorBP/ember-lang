@@ -363,6 +363,7 @@ fn do_use_target() -> bool {
 // X: use what you point at; with nothing, eat the selected thing, else open the satchel
 fn use_press() {
     if (do_use_target()) { return; }
+    if (fl_use_bucket()) { return; }
     if (eat_selected()) { return; }
     open_bag(0);
 }

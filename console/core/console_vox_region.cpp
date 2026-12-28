@@ -553,7 +553,7 @@ void reg_attach(bool on) {
             const int64_t seed = S.seed;
             g_world_set = true;
             g_world_over = g_world;
-            endless_new(seed, &u);
+            endless_new(seed, &u, true);
         }
     }
     g_att = on;
@@ -610,7 +610,7 @@ int64_t reg_erase_world(int64_t id) {
         const int64_t over = g_world_over;
         g_world_set = true;
         g_world_over = id;   // (the window is made again for the same world)
-        endless_new(seed, &u);
+        endless_new(seed, &u, true);
         g_world_set = keep;
         g_world_over = over;
     }

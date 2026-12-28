@@ -805,10 +805,16 @@ void flow_block_changed(int id) {
 bool flow_run_id(int id) { return g_any && id != 0 && ((K[0].on && id == K[0].run) || (K[1].on && id == K[1].run)); }
 bool flow_live() { if (g_any) for (const uint8_t h : g_has) if (h) return true; return false; }
 FlowStat& flow_stat() { return g_st; }
-void flow_new_world() {
+void flow_new_world(bool same) {
     if (!g_used) return;            // (the console's device resets the world while the program's globals are still being made: the lists of this file may not be there yet)
-    for (Kind& k : K) k = Kind();   // (the liquids, too: they belong to the world they were made for. A cart that goes on to a world without running water does not say vox_flow there)
-    g_any = false;
+    // the liquids belong to the world they were made for: a cart that goes on to a world without running water does not say vox_flow there. The same world made again (its store was erased, a store
+    // came while it was there) keeps them: the cart knows nothing of it
+    for (Kind& k : K) {
+        Kind n;
+        if (same) { n.on = k.on; n.src = k.src; n.run = k.run; n.cost = k.cost; n.chan = k.chan; n.period = k.period; n.fill = k.fill; n.meets = k.meets; n.makes = k.makes; n.pond = k.pond; n.tell = k.tell; n.hollowed = k.hollowed; }
+        k = std::move(n);
+    }
+    g_any = K[0].on || K[1].on;
     std::memset(g_has, 0, sizeof g_has);
     std::memset(g_scan, 0, sizeof g_scan);
     std::memset(g_scan_at, 0, sizeof g_scan_at);
@@ -817,7 +823,7 @@ void flow_new_world() {
     g_ground = true;
     ++g_epoch;
 }
-void flow_reset() { g_now = 0; g_st = FlowStat(); flow_new_world(); }
+void flow_reset() { g_now = 0; g_st = FlowStat(); flow_new_world(false); }
 bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
     State& S = mut();
     const int reach = int(how & 15), ticks = int((how >> 4) & 255), fill = int((how >> 12) & 2047), chan = int((how >> 24) & 15), pond = int((how >> 28) & 4095);
