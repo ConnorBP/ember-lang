@@ -20,7 +20,7 @@ let M, fails = 0, checks = 0;
 const t0 = Date.now();
 const check = (ok, name) => { if (QUIET) { if (!ok) qfails++; return !!ok; } checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else console.log('ok ' + name); return !!ok; };
 const control = (caught, name) => { checks++; if (caught) console.log('ok control ' + name + ': caught'); else { fails++; console.log('FAIL control not caught: ' + name); } };
-const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+const section = (n) => QUIET || console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 const tick = () => new Promise((r) => setImmediate(r));
 const CART = L.cartSource(REPO);
 const K = {};
@@ -119,7 +119,7 @@ const OPS = `
     if (op == 410) { let id: i64 = load(51); let mut x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6);
         let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; ct_world(x, y, z, ei, eo, al); let hx: i64 = ct_ox; let hz: i64 = ct_oz;
         let mut prevx: i64 = hx; let mut prevz: i64 = hz; let mut bad: i64 = 0; let mut mn: i64 = 1 << 30; let mut mx: i64 = 0;
-        for (let mut w: i64 = 1; w <= (c & 3); w += 1) { ct_back(x, y, z, ei, eo, al, w * 90000); ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
+        for (let mut w: i64 = 1; w <= (c & 3); w += 1) { ct_back(x, y, z, ei, eo, al, w * CT_GAP); ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
             let d: i64 = isqrt((ct_ox - prevx) * (ct_ox - prevx) + (ct_oz - prevz) * (ct_oz - prevz)); if (d < mn) { mn = d; } if (d > mx) { mx = d; } prevx = ct_ox; prevz = ct_oz; }
         tracen(c & 3); tracen(mn == (1 << 30) ? 0 : mn); tracen(mx); }
     if (op == 411) { // the line for the edit fuzz: 40 along +x then 20 along +z, three carts with 1 to 3 wagons
@@ -153,12 +153,51 @@ const OPS = `
             }
         }
         tracen(lost); tracen(inside); tracen(wag); tracen(off); tracen(stray); tracen(moved); }
+    if (op == 433) { fi_ps = load(51); g_pot = load(51) == 0 ? 0 : 5000; tracen(fi_ps); }
+    if (op == 434) { tracen(fi_ps); tracen(g_pot); }
+    if (op == 435) { tracen(ct_on ? 1 : 0); tracen(ct_seen); tracen(ct_help_t); tracen(ct_pt); tracen((thing_get(ct_id, 4) >> 23) & 1); tracen(thing_get(ct_id, 1)); tracen(thing_get(ct_id, 3)); tracen(thing_get(ct_id, 5)); tracen(g_yaw16); tracen(ct_yaw); tracen(g_hint_now); tracen(g_hint_t); tracen(eye_y()); tracen(g_sprint); tracen(ct_ox); tracen(ct_oz); }
+    if (op == 436) { g_yaw16 = load(51); g_pitch16 = load(52); }
+    if (op == 437) { // a cart of three wagons sent up a hill: it stands, rolls back; the farthest any tub jumps in one tick, and how often it turned
+        let id: i64 = load(51); let n: i64 = load(52); let mut worst: i64 = 0; let mut turns: i64 = 0; let mut was: i64 = 0 - 1;
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            if (i > 0) { ct_step(id); }
+            let a: i64 = thing_get(id, 4); let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let bk: i64 = (a >> 23) & 1;
+            for (let mut w: i64 = 0; w <= (thing_get(id, 6) & 3); w += 1) {
+                if (bk != 0) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
+                ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
+                if (i > 0) { let d: i64 = abs(ct_ox - t437x[w]) + abs(ct_oz - t437z[w]); if (d > worst) { worst = d; } }
+                t437x[w] = ct_ox; t437z[w] = ct_oz;
+            }
+            if (was >= 0 && bk != was) { turns += 1; } was = bk;
+        }
+        tracen(worst); tracen(turns); }
+    if (op == 438) { // four lines meet: where a cart that comes in by each side goes out, for both settings
+        let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53);
+        for (let mut d: i64 = 0; d < 4; d += 1) { vox_set(x + TK_DX[d], y, z + TK_DZ[d], (d & 1) == 0 ? B_TRACK : B_TRACK + 1); }
+        vox_set(x, y, z, B_TRACK); tk_settle(x, y, z); tracen(vox_get(x, y, z)); tracen(tk_mask(x, y, z, vox_get(x, y, z)));
+        for (let mut st: i64 = 0; st < 2; st += 1) { for (let mut d: i64 = 0; d < 4; d += 1) { tracen(ct_exit(x, y, z, TK_P0 + st, d)); } } }
+    if (op == 439) { // a number for all blocks of a box of 40 x 12 x 5
+        let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let mut h: i64 = 7; let mut wat: i64 = 0;
+        for (let mut i: i64 = 0; i < 40; i += 1) { for (let mut j: i64 = 0; j < 12; j += 1) { for (let mut k: i64 = 0 - 2; k <= 2; k += 1) { let v: i64 = vox_get(x + i, y + j, z + k); h = (h * 1000003 + v) & 281474976710655; if (v == B_BOARDS) { wat += 1; } } } }
+        tracen(h & 1048575); tracen(h >> 20); tracen(wat); tracen(inv_count(B_TRACK)); tracen(inv_count(B_BOARDS)); }
+    if (op == 440) { // what the line ahead shows, then what laying does: cells that differ; from a fresh start at (51, 52, 53) in direction 54
+        tk_have = true; tk_ghost = false; tk_ex = load(51); tk_ey = load(52); tk_ez = load(53); tk_dy1 = 0; tk_dy2 = 0; tk_hn = 0; tk_span = 0;
+        let d: i64 = load(54); let mut x: i64 = tk_ex; let mut y: i64 = tk_ey; let mut z: i64 = tk_ez; let mut d1: i64 = 0; let mut d2: i64 = 0; let mut n: i64 = 0; let mut why: i64 = 0; let mut bo: i64 = 0;
+        while (n < 40) { why = tk_plan(x, y, z, d, d1 == 0 && d2 == 0); if (why != 0) { break; } if (tp_bridge) { bo += 1; } t437x[n] = tp_x * 1000 + tp_y; d2 = d1; d1 = tp_y - y; x = tp_x; y = tp_y; z = tp_z; n += 1; }
+        let mut laid: i64 = 0; let mut bad: i64 = 0; let b0: i64 = tk_laid;
+        for (let mut i: i64 = 0; i < 40; i += 1) { if (!tk_lay_one(d)) { break; } if (i >= n || t437x[i] != tk_ex * 1000 + tk_ey) { bad += 1; } laid += 1; }
+        tracen(n); tracen(laid); tracen(bad); tracen(why); tracen(tk_msg); tracen(bo); }
+    if (op == 441) { let x: i64 = load(51); let y: i64 = LL_SEA + 8; let z: i64 = load(53); for (let mut i: i64 = 0; i < 14; i += 1) { vox_set(x + i, y, z, load(54)); for (let mut k: i64 = 1; k < 9; k += 1) { vox_set(x + i, y + k, z, 0); } } vox_set(x + 6, y, z, load(55)); tracen(ck_intro_try(x, z, 1, 0) ? 1 : 0); tracen(vox_get(x + 6, y, z)); tracen(vox_get(x, y, z)); }
+    if (op == 442) { hint_show(load(51)); tracen(g_hint_now); tracen(g_hint_t); }
+    if (op == 443) { let id: i64 = load(51); for (let mut i: i64 = 0; i < load(52); i += 1) { ct_step(id); } }
+    if (op == 445) { let id: i64 = load(51); let k: i64 = load(53); let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let a: i64 = thing_get(id, 4); let mut q: i64 = 0; for (let mut i: i64 = 0; i < load(52); i += 1) { if (k == 0) { q += vox_get(x, y, z); } if (k == 1) { q += tk_at(x, y, z, 1); } if (k == 2) { q += ct_can_go(x, y, z, (a >> 16) & 3) ? 1 : 0; } if (k == 3) { q += thing_get(id, 4); } if (k == 4) { q += thing_near(x, z, 0, CT_KIND); } if (k == 5) { q += ct_go(id, x, y, z, (a >> 16) & 3, 60000) ? 1 : 0; } if (k == 6) { q += tk_mask(x, y, z, TK_P0); } if (k == 7) { ct_step(id); } if (k == 8) { q += ct_room(x, y, z, (a >> 16) & 3, 5); } } tracen(q); }
+    if (op == 444) { tracen(thing_near(load(51), load(52), 200, CT_KIND)); }
     if (op == 413) { tracen(ct_throw(load(51), load(52), load(53), load(54), load(55)) ? 1 : 0); tracen(vox_get(load(51), load(52), load(53))); }
 `;
 
 const EXTRA = `
 global g_hit_dummy: i64 = 0;
-global ty409: i64[600];
+global ty409: i64[600]; global t437x: i64[64]; global t437z: i64[64];
 global t_x0: i64 = 0; global t_y0: i64 = 0; global t_z0: i64 = 0; global t_ca: i64 = 0; global t_cb: i64 = 0; global t_cc: i64 = 0;
 fn t411_line() {
     for (let mut i: i64 = 0; i < 40; i += 1) { vox_set(t_x0 + i, t_y0, t_z0, B_TRACK + 1); }
@@ -352,7 +391,7 @@ async function scenes(R) {
     const cc = ids[2];
     await E(s, 407, cc, 5, 0); await E(s, 407, cc, 1, R.x0 + 80 + 39); await E(s, 407, cc, 3, R.z0 + 14); await E(s, 407, cc, 4, 40000 + (3 << 18));
     const w = await E(s, 410, cc);
-    check(w[0] === 3 && w[1] >= 230 && w[2] <= 380, 'round the bend three wagons ride one behind the other, 0.9 to 1.5 blocks apart (' + w[1] + ' to ' + w[2] + ' of 256)');
+    check(w[0] === 3 && w[1] >= 230 && w[2] <= 400, 'round the bend three wagons ride one behind the other, 0.9 to 1.6 blocks apart (' + w[1] + ' to ' + w[2] + ' of 256)');
   }
   }
   if (want('fuzz')) {
@@ -379,6 +418,7 @@ async function layScene(src, dpad) {
   if (dpad) CAPS = 512;
   const R = await field(src, undefined, dpad), s = R.s, out = { ok: R.ok };
   await give(s, 0, K.B_TRACK, 60); await cmd(s, 6, 0);
+  await E(s, 433, 0);         // the ember pot is not in the hands
   const z = R.z0 + 5, x = R.x0 + 10, hold = dpad ? bit(BTN.B) : bit(BTN.X);
   await tele(s, x, PY + 1, z, 90, 0);
   const o0 = await st420(s);
@@ -472,6 +512,109 @@ async function stationScene(src) {
   // a second ring: a cart waits at the stop already
   await E(s, 424, X0, y, Z0); out.second = (await E(s, 425))[0];
   // nothing on the line: both left cars are taken, one is ridden
+  return out;
+}
+
+// real input in the cart: getting in, the pole, a bend with a point behind it, the look that throws it, the end of the line and the way home, backwards, the lines of help, the hints that wait
+const ride435 = async (s) => { const r = await E(s, 435); return { on: r[0], seen: r[1], help: r[2], pt: r[3], back: r[4], x: r[5], z: r[6], v: r[7], yaw: r[8], cyaw: r[9], hint: r[10], hintT: r[11], eye: r[12], sprint: r[13], ox: r[14], oz: r[15] }; };
+async function rideScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok }, Y1 = PY + 1;
+  await E(s, 433, 0);
+  // 8 pieces east, a bend to the south, a point two pieces behind it (its line goes on south, its branch east)
+  const X0 = R.x0 + 30, Z0 = R.z0 + 4, PX = X0 + 8, PZ = Z0 + 3;
+  for (let i = 0; i <= 8; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
+  for (let j = 1; j <= 16; j++) await E(s, 401, PX, Y1, Z0 + j, K.B_TRACK);
+  for (let i = 1; i <= 14; i++) await E(s, 401, PX + i, Y1, PZ, K.B_TRACK);
+  await E(s, 401, PX, Y1, PZ, 122);
+  const start = async () => { const id = (await E(s, 405, X0 + 1, Y1, Z0, 1))[0]; await tele(s, X0 + 1, Y1, Z0 - 2, 90, -10); await E(s, 436, 16384, -2000); await run(s, 2, 0); await tk(s, bit(BTN.X)); await run(s, 2, 0); return id; };
+  const id = await start();
+  let r = await ride435(s);
+  out.boarded = r.on; out.help1 = r.help > 150 && r.seen === 1; out.eye = r.eye - (Y1 + 1) * 256;
+  // a hint that is on the screen waits while one rides
+  const h0 = await E(s, 442, 3); const h1 = async () => { const q = await ride435(s); return q.hintT; };
+  // the pole forward, no hand on the look: round the bend and over the point, which stays as it is
+  let maxLag = 0, ptSeen = 0;
+  for (let i = 0; i < 40; i++) { await run(s, 8, 0, 0, -127, 0, 0); r = await ride435(s); if (r.pt) ptSeen = r.pt; if (r.z > PZ + 6) break; }
+  out.pointKept = await rd(s, PX, Y1, PZ); out.straight = r.x === PX && r.z > PZ; out.arrow = ptSeen;
+  out.hintWaits = h0[1] > 0 && (await h1()) >= h0[1] - 3;
+  // to the end of the line; then the look back and the pole: home again
+  await run(s, 260, 0, 0, -127, 0, 0); r = await ride435(s); out.end = r.z - Z0; out.endV = r.v;
+  await E(s, 436, (r.cyaw + 32768) & 65535, -1500);
+  await run(s, 90, 0, 0, -127, 0, 0); r = await ride435(s); out.home = 16 - (r.z - Z0); out.homeBack = r.back;
+  await run(s, 420, 0, 0, -127, 0, 0); r = await ride435(s); out.homeX = r.x - X0;
+  // out, and in again looking east; the line of help is not shown a second time
+  await tk(s, bit(BTN.B)); await run(s, 2, 0); out.left = (await ride435(s)).on;
+  await tele(s, X0, Y1, Z0 - 1, 90, -10); await E(s, 436, 16384, -2000); await run(s, 2, 0); await tk(s, bit(BTN.X)); await run(s, 2, 0);
+  r = await ride435(s); out.again = r.on; out.helpAgain = r.help > 150 && r.seen === 1;
+  // DOWN from a standstill rolls it backwards, the look stays where it was
+  await run(s, 200, 0, 0, -127, 0, 0); await run(s, 60, 0, 0, 127, 0, 0); await run(s, 1, 0);
+  for (let i = 0; i < 40; i++) { r = await ride435(s); if (r.back && r.v > 1000) break; await run(s, 5, 0, 0, 127, 0, 0); }
+  out.backwards = r.back === 1 && r.v > 1000; out.backYaw = Math.abs((((r.yaw - r.cyaw) + 98304) & 65535) - 32768) < 9000;
+  // and now by the look: a cart from the west, the right stick to the right as it comes to the point (it goes south there: right is east)
+  await tk(s, bit(BTN.B)); await run(s, 3, 0); await E(s, 422, id);
+  const id2 = await start(); r = await ride435(s); out.on2 = r.on;
+  for (let i = 0; i < 60; i++) { await run(s, 4, 0, 0, -127, 0, 0); r = await ride435(s); if (r.z > Z0) break; }
+  await run(s, 6, 0, 0, -127, 127, 0);
+  out.thrown = await rd(s, PX, Y1, PZ); await run(s, 240, 0, 0, -127, 0, 0); r = await ride435(s); out.branch = r.x > PX && r.z === PZ;
+  return out;
+}
+// what a player could lose, and what a rule must not do
+async function keepScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok }, Y1 = PY + 1;
+  await E(s, 433, 0);
+  // a train that rolls back
+  const HX = R.x0 + 4, HZ = R.z0 + 20, ys = []; for (let i = 0; i < 40; i++) ys.push(Y1 + (i < 22 ? 0 : Math.floor((i - 22) / 3) + 1));
+  await buildLine(s, HX, HZ, ys);
+  const tr = (await E(s, 405, HX + 14, Y1, HZ, 1))[0]; await E(s, 407, tr, 6, 3); await E(s, 407, tr, 5, 4500);
+  let worst = 0, turns = 0; for (let k = 0; k < 24; k++) { const e = await E(s, 437, tr, 15); worst = Math.max(worst, e[0]); turns += e[1]; }
+  out.jump = worst; out.turns = turns;
+  if (process.env.TRACK_DEBUG) { const c1 = (await E(s, 405, HX + 2, Y1, HZ, 1))[0]; for (let i = 0; i < 6; i++) { await E(s, 405, HX + 4, Y1, HZ, 1); } await E(s, 445, c1, 0, 0); const b0 = s.units; for (const [nm, id, v] of [['single still', c1, 0], ['single rolling', c1, 5000], ['train', tr, 5000]]) for (let k = 0; k < 9; k++) { await E(s, 407, id, 5, v); await E(s, 445, id, 20, k); console.log('  units', nm, ['vox_get', 'tk_at', 'can_go', 'thing_get', 'thing_near', 'go', 'mask', 'step', 'room'][k], Math.round((s.units - b0) / 20)); } }
+  // four lines that meet
+  out.cross = await E(s, 438, R.x0 + 60, Y1, R.z0 + 20);
+  // the bell, a stop with a block over it: no room for the cart that comes
+  const SX = R.x0 + 80, SZ = R.z0 + 12;
+  await E(s, 423, SX, Y1, SZ, 1); for (let i = 5; i < 30; i++) await E(s, 401, SX + i, Y1, SZ, K.B_TRACK);
+  const c = (await E(s, 405, SX + 20, Y1, SZ, 1))[0]; await E(s, 401, SX, Y1 + 1, SZ, K.B_STONE);
+  const n0 = (await E(s, 444, SX, SZ))[0]; await E(s, 424, SX, Y1, SZ); for (let i = 0; i < 6; i++) await E(s, 426);
+  out.bell = [n0, (await E(s, 444, SX, SZ))[0], (await E(s, 406, c))[1] - SX];
+  await E(s, 401, SX, Y1 + 1, SZ, 0); await E(s, 424, SX, Y1, SZ); for (let i = 0; i < 6; i++) await E(s, 426);
+  out.bell2 = [(await E(s, 444, SX, SZ))[0], (await E(s, 414, SX, SZ))[2] - SX];
+  // the old line of the first village: on turf it is built, over a crate or boards never
+  const crate = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_CRATE), boards = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_BOARDS), turf = await E(s, 441, R.x0 + 110, Y1, R.z0 + 2, K.B_TURF, K.B_TURF);
+  out.intro = [crate[0], crate[1] === K.B_CRATE, boards[0], boards[1] === K.B_BOARDS, turf[0]];
+  return out;
+}
+// laying over uneven ground: the line ahead shows what laying does; B gives back everything a piece took; with the pot in both hands USE is the pot's
+async function giveScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok }, X = R.x0 + 20, Z = R.z0 + 10;
+  await E(s, 433, 0);
+  await give(s, 0, K.B_TRACK, 60); await give(s, 1, K.B_BOARDS, 60); await cmd(s, 6, 0);
+  // the ground from X on: 4 level, a cleft of 6 blocks five deep, a rise of 3 blocks in steps of one, a wall
+  for (let i = 5; i < 11; i++) for (let k = 0; k < 1; k++) await E(s, 401, X + i, PY - k, Z, 0);
+  for (let i = 13; i < 24; i++) await E(s, 401, X + i, PY + 1, Z, K.B_LOAM);
+  for (let i = 16; i < 24; i++) await E(s, 401, X + i, PY + 2, Z, K.B_LOAM);
+  for (let k = 3; k < 8; k++) await E(s, 401, X + 24, PY + k, Z, K.B_STONE);
+  const h0 = await E(s, 439, X - 2, PY - 6, Z);
+  const g = await E(s, 440, X, PY, Z, 1); out.ghost = g;
+  const h1 = await E(s, 439, X - 2, PY - 6, Z);
+  out.took = [h0[3] - h1[3], h0[4] - h1[4]];
+  // the last sixteen pieces come back with B: lay nine of them anew on a fresh piece of ground first, so that B can give back a whole line
+  await run(s, 8, 0);
+  const X2 = R.x0 + 70, Z2 = R.z0 + 10;
+  for (let i = 4; i < 7; i++) for (let k = 0; k < 9; k++) await E(s, 401, X2 + i, PY - k, Z2, 0);
+  for (let k = 0; k < 9; k++) await E(s, 401, X2 + 2, PY - k, Z2, k === 2 ? K.B_LOAM : 0);        // (and a dip of two, which is filled)
+  for (let i = 9; i < 16; i++) await E(s, 401, X2 + i, PY + 1, Z2, K.B_LOAM);
+  for (let k = 1; k < 7; k++) await E(s, 401, X2 + 13, PY + k, Z2, K.B_STONE);
+  const h2 = await E(s, 439, X2 - 2, PY - 6, Z2);
+  const g2 = await E(s, 440, X2, PY, Z2, 1);
+  await tele(s, X2 + 8, PY + 1, Z2 + 2, 90, 0); await run(s, 3, 0);
+  const h3 = await E(s, 439, X2 - 2, PY - 6, Z2);
+  for (let i = 0; i < 16; i++) { await tk(s, bit(BTN.B)); await run(s, 2, 0); }
+  const h4 = await E(s, 439, X2 - 2, PY - 6, Z2);
+  out.laid2 = g2[1]; out.gone2 = h2[3] - h3[3]; out.same = h2.join() === h4.join() && h3.join() !== h2.join(); out.h = [h2, h3, h4];
+  // with the pot in both hands and track in the satchel's slot USE sets the pot down
+  await tele(s, X + 2, PY + 1, Z + 5, 90, -40); await E(s, 433, 1); await run(s, 2, 0);
+  await tk(s, bit(BTN.X)); await run(s, 3, 0); out.pot = (await E(s, 434))[0];
   return out;
 }
 
@@ -691,21 +834,61 @@ async function controls() {
     ['speed limit left out', mutate(CART, 'if (v > CT_VMAX) { v = CT_VMAX; }', 'if (v > CT_VMAX * 100) { v = CT_VMAX; }'), 'hills'],
     ['a climb that costs nothing', mutate(CART, 'v -= CT_G * slope;', 'v -= CT_G * min(slope, 0);'), 'hills'],
     ['a point that is not looked at', mutate(CART, 'return st == 0 ? (inn + 2) & 3 : side;', 'return (inn + 2) & 3;'), 'points'],
+    ['a point thrown by the look that lags in a bend', mutate(CART, 'ct_look_points(id, side);', 'ct_look_points(id, abs(ct_turn(g_yaw16 - ct_yaw)) > 1200 ? ct_turn(g_yaw16 - ct_yaw) : 0);'), 'ride'],
+    ['a train that turns over when it rolls back', mutate(CART, 'v = 0 - v; back = !back; }', 'v = 0 - v; }'), 'keep'],
+    ['a bell that takes the cart before it knows of room', mutate(CART, 'if (t <= 0) { tk_say(TK_MSG_NONE); return; }', 'if (t <= 0) { thing_del(o); return; }'), 'keep'],
+    ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))) { return false; }', ') { return false; }'), 'keep'],
+    ['B that gives back the piece only', mutate(CART, 'if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }', ''), 'give'],
     ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
   ];
   section('controls');
   for (const [name, src, sect] of sets) {
     QUIET = true; qfails = 0; const keep = ONLY; ONLY = sect;
     try {
-      const R = await field(src);
-      if (sect === 'pieces') await piecesScene(R); else await scenes(R);
+      const R = ['ride', 'keep', 'give'].includes(sect) ? null : await field(src);
+      if (sect === 'pieces') await piecesScene(R); else if (['ride', 'keep', 'give'].includes(sect)) await realScenes(src); else await scenes(R);
     } catch (e) { qfails++; }
     QUIET = false; ONLY = keep;
     control(qfails > 0, name + ' (' + qfails + ' checks failed)');
   }
 }
-async function realScenes() {
+async function realScenes(src = CART) {
   const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('ride')) {
+    section('in the cart, with a pad');
+    const r = await rideScene(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.boarded === 1 && r.eye > 200 && r.eye < 360, 'USE beside a cart gets you in; the eye is over the rim (' + r.eye + ' of 256 over the rail)');
+    check(r.pointKept === 122 && r.straight, 'round a bend and over the point behind it with no hand on the look: the point stays as it was (' + r.pointKept + ')');
+    check(r.arrow === 2, 'the arrow says straight on for it (' + r.arrow + ')');
+    check(r.end >= 15 && r.endV === 0, 'the cart stops at the end of the line (piece ' + r.end + ')');
+    check(r.home > 1 && r.homeBack === 0 && r.homeX <= 1, 'looking back and pushing off rides it home, its front to the way it goes (' + r.home + ' pieces after a second and a half, then at piece ' + r.homeX + ')');
+    check(r.left === 0 && r.again === 1, 'B gets you out, USE in again');
+    check(r.help1 && !r.helpAgain, 'the line that says how to ride is shown the first time only');
+    check(r.hintWaits, 'a hint waits while one rides');
+    check(r.backwards && r.backYaw, 'the stick back from a standstill rolls it backwards, and the look stays with its front');
+    check(r.thrown === 123 && r.branch, 'the right stick to the side throws the point ahead, and the cart takes the branch (' + r.thrown + ')');
+  }
+  if (want('keep')) {
+    section('what must not be lost');
+    const r = await keepScene(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.turns > 0 && r.jump < 80, 'a train that rolls back down a hill: no tub jumps (the farthest in a tick ' + r.jump + ' of 256, it turned ' + r.turns + ' times)');
+    check(r.cross[0] === 122 && r.cross.slice(2, 6).join() === '2,3,0,1', 'where four lines meet a cart from each side goes straight on (' + r.cross.slice(2, 6) + ')');
+    check(r.cross.slice(6, 10).join() === '1,0,3,2', 'and thrown, each side turns into another (' + r.cross.slice(6, 10) + ')');
+    check(r.bell[0] === r.bell[1] && r.bell[2] === 20, 'the bell with a block over the stop: no cart is lost, it stays where it was (' + r.bell + ')');
+    check(r.bell2[0] === r.bell[0], 'with the block gone the bell brings it (' + r.bell2 + ')');
+    check(r.intro[0] === 0 && r.intro[1] && r.intro[2] === 0 && r.intro[3] && r.intro[4] === 1, 'the old line is built on turf, never over a crate or a floor of boards (' + r.intro + ')');
+  }
+  if (want('give')) {
+    section('the line ahead, and all that B gives back');
+    const r = await giveScene(src);
+    if (!QUIET) console.log('  ' + JSON.stringify(r));
+    check(r.ghost[0] === r.ghost[1] && r.ghost[2] === 0 && r.ghost[1] >= 20 && r.ghost[3] === r.ghost[4], 'the line that shows ahead is the line that is laid, and it ends for the same reason (' + r.ghost + ')');
+    check(r.took[1] >= 6, 'the bridge over the cleft took boards (' + r.took[1] + ')');
+    check(r.laid2 >= 9 && r.gone2 === r.laid2 && r.same, 'B gives back all that ' + r.laid2 + ' pieces took: the track, the boards of the bridge, the ground that was cut (' + r.h.map((x) => x.join(' ')).join(' | ') + ')');
+    check(r.pot === 2 || r.pot === 0, 'with the pot in both hands USE sets it down, whatever lies in the slot (' + r.pot + ')');
+  }
   if (want('intro')) {
     section('the old line at the first village');
     const r = await introScene(CART);

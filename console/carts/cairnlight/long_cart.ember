@@ -56,7 +56,7 @@ fn ct_front(lit: bool, ridden: bool, pot: bool) {
     bm(m, 0 - 7, 14 - g, 8, 0 - 4, 16 - g, 13, BT_T_LIGHT, false); bm(m, 4, 14 - g, 8, 7, 16 - g, 13, BT_T_LIGHT, false);
     bm(m, 0 - 8, 13 - g, 6, 0 - 4, 16 - g, 8, CT_IR, false); bm(m, 4, 13 - g, 6, 8, 16 - g, 8, CT_IR, false);
     bm(m, 0 - 8, 11 - g, 1, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 11 - g, 1, 8, 15 - g, 6, CT_RED, false);
-    if (pot) { bm(m, 0 - 3, 7, 3, 3, 13, 8, CT_WH, false); bm(m, 0 - 2, 13, 4, 2, 14, 7, FW_T_RED, true); bm(m, 0 - 1, 14, 5, 1, 15 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
+    if (pot) { bm(m, 0 - 3, 7, 4, 3, 11, 8, CT_WH, false); bm(m, 0 - 2, 11, 5, 2, 12, 7, FW_T_RED, true); bm(m, 0 - 1, 12, 5, 1, 13 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
 }
 fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
 
@@ -407,7 +407,7 @@ fn ct_turn(d: i64) -> i64 { return ((d + 98304) & 65535) - 32768; }      // a di
 fn ct_sit() {
     let h: i64 = (ct_yaw >> 4) & 4095; let s: i64 = isin(h); let c: i64 = icos(h); let side: i64 = ct_lean >> 4;
     g_px = ct_ox + ((c * side - s * CT_SEAT) >> 14); g_pz = ct_oz + ((0 - s * side - c * CT_SEAT) >> 14); g_py = ct_oy; ct_px = g_px; ct_pz = g_pz;
-    g_lag = CT_EYE - EYE + clamp((ct_ey >> 4) - ct_oy, 0 - 44, 44) - (ct_jolt > 0 ? (ct_jolt * thing_get(ct_id, 5)) >> 11 : 0);       // over a crest the eye floats, in a dip it sinks; a joint is a small knock
+    g_lag = CT_EYE - EYE + max(ct_tilt, 0) / 200 + clamp((ct_ey >> 4) - ct_oy, 0 - 44, 44) - (ct_jolt > 0 ? (ct_jolt * thing_get(ct_id, 5)) >> 11 : 0);       // over a crest the eye floats, in a dip it sinks; a joint is a small knock
 }
 fn ct_board(id: i64) {
     ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_still = 0; ct_calm = 90; ct_jolt = 0; ct_pt = 0;
@@ -488,7 +488,10 @@ fn ct_ride() -> bool {
     ct_pole = fwd > 25; ct_brake = fwd < 0 - 25;
     let v0: i64 = thing_get(id, 5);
     ct_still = v0 < 40 ? ct_still + 1 : 0; ct_calm = v0 < 300 ? ct_calm + 1 : 0;
-    if (ct_pole && ct_still > 0 && abs(ct_turn(g_yaw16 - ct_yaw)) > 20000) { ct_turn_round(id); }
+    if (ct_pole && ct_still > 0) {      // (against the front itself, not the eased heading, which still swings round after a turn)
+        let a0: i64 = thing_get(id, 4); ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a0 >> 18) & 3, (a0 >> 16) & 3, a0 & 65535);
+        if (abs(ct_turn(g_yaw16 - ct_front_yaw(((a0 >> 23) & 1) != 0))) > 20000) { ct_turn_round(id); }
+    }
     ct_step(id);
     let a: i64 = thing_get(id, 4); let v: i64 = thing_get(id, 5); let back: bool = ((a >> 23) & 1) != 0;
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
@@ -616,7 +619,7 @@ fn ct_wake(id: i64, kind: i64, slept: i64) {
 
 // ---- the picture ----
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
-// a cart and its wagons; mine: the one you sit in (its front follows the eased heading and leans, your hands lie on its rim)
+// a cart and its wagons; mine: the one you sit in (its front follows the eased heading and leans, your hands lie on its rim; it tips by two fifths of the slope only, else its board would hide the hill)
 fn ct_train(id: i64, mine: bool) {
     let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6);
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
@@ -625,10 +628,13 @@ fn ct_train(id: i64, mine: bool) {
     let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
-    let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 16) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
+    let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
     ct_one(ct_ox, ct_oy, ct_oz, turn, light);
-    ct_front(night && (mine || id == ct_ids[0]), mine, mine && lf_busy());
-    ct_drawn += vox_body(FW_MODEL, turn, max(light, 60));
+    let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
+    if (night || dx * dx + dz * dz < 100) {          // (by day the lamp is a few pixels: only on a cart that is near)
+        ct_front(night && (mine || id == ct_ids[0]), mine, mine && lf_busy());
+        ct_drawn += vox_body(FW_MODEL, turn, max(light, mine ? 60 : 0));
+    }
     for (let mut w: i64 = 1; w <= ct_nwag(c); w += 1) {
         if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
         ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);

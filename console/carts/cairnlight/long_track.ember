@@ -272,7 +272,7 @@ global tk_ghost: bool = false;      // the end of the line is where the first pi
 fn tk_say(m: i64) { tk_msg = m; tk_msg_t = 150; }
 fn tk_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_TRACK; }
 fn tk_use_held() -> bool { return bt(8) || (g_stk == 0 && bt(5)); }
-fn tk_laying() -> bool { return tk_hand() && tk_use_held() && tk_have; }
+fn tk_laying() -> bool { return !ll_busy() && tk_hand() && tk_use_held() && tk_have; }
 fn tk_soft(v: i64) -> bool {
     return v == B_TURF || v == B_LOAM || v == B_SLATE || v == B_SAND || v == B_LEAF || v == B_STONE || v == B_MUD || v == B_SNOW || v == B_ICE || v == B_WOOD
         || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_ASHROOT;
@@ -338,6 +338,7 @@ fn tk_lay_one(d: i64) -> bool {
     let why: i64 = tk_plan(tk_ex, tk_ey, tk_ez, d, tk_dy1 == 0 && tk_dy2 == 0);
     if (why != 0) { if (why != TK_MSG_QUIET) { tk_say(why); } return false; }
     let nx: i64 = tp_x; let yn: i64 = tp_y; let nz: i64 = tp_z;
+    if (tk_hn > 0 && (tk_hx[tk_hn - 1] != tk_ex || tk_hy[tk_hn - 1] != tk_ey || tk_hz[tk_hn - 1] != tk_ez)) { tk_hn = 0; }       // another line: what B gives back begins anew
     let mut boards: i64 = 0;
     if (tp_bridge) {
         if (inv_count(B_BOARDS) < 1) { tk_say(TK_MSG_BOARDS); return false; }
@@ -345,7 +346,7 @@ fn tk_lay_one(d: i64) -> bool {
         tk_span += 1;
         if ((tk_span & 3) == 2) { boards += tk_post(nx, yn - 2, nz); }
     } else { tk_span = 0; }
-    if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); }
+    if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); boards = 0 - 1; }       // (-1: the block of earth that filled a dip)
     let c1: i64 = tk_soft(tp_c1) ? tp_c1 : 0; let c2: i64 = tk_soft(tp_c2) ? tp_c2 : 0;
     if (c1 > 0) { vox_set(nx, yn + 1, nz, 0); }      // the cut
     if (c2 > 0) { vox_set(nx, yn + 2, nz, 0); }
@@ -433,17 +434,18 @@ fn tk_adopt() -> bool {
         if (dd < best) { best = dd; tk_ex = x; tk_ey = y; tk_ez = z; }
     } } }
     if (best == 100000) { return false; }
-    tk_have = true; tk_ghost = false; tk_dy1 = 0; tk_dy2 = 0; tk_hn = 0;
+    tk_have = true; tk_ghost = false; tk_dy1 = 0; tk_dy2 = 0;
+    if (tk_hn > 1 && tk_hx[tk_hn - 1] == tk_ex && tk_hy[tk_hn - 1] == tk_ey && tk_hz[tk_hn - 1] == tk_ez) { tk_dy1 = tk_ey - tk_hy[tk_hn - 2]; tk_dy2 = tk_hn > 2 ? tk_hy[tk_hn - 2] - tk_hy[tk_hn - 3] : 0; }       // (the line laid last goes on: its last steps count)
     return true;
 }
 // where the line goes on from: its end while you are near it, else the free end of a line near you, else the block you stand on (tk_ghost: no piece stands there)
 fn tk_begin() {
     let far: bool = !tk_have || (g_px - (tk_ex * 256 + 128)) * (g_px - (tk_ex * 256 + 128)) + (g_pz - (tk_ez * 256 + 128)) * (g_pz - (tk_ez * 256 + 128)) > 5 * 256 * 5 * 256 || abs(tk_ey - (g_py >> 8)) > 3 || !tk_is(vox_get(tk_ex, tk_ey, tk_ez));
-    if ((far || tk_ghost) && !tk_adopt()) { tk_ex = g_px >> 8; tk_ey = (g_py >> 8) - 1; tk_ez = g_pz >> 8; tk_have = true; tk_ghost = true; tk_dy1 = 0; tk_dy2 = 0; tk_hn = 0; tk_span = 0; }
+    if ((far || tk_ghost) && !tk_adopt()) { tk_ex = g_px >> 8; tk_ey = (g_py >> 8) - 1; tk_ez = g_pz >> 8; tk_have = true; tk_ghost = true; tk_dy1 = 0; tk_dy2 = 0; tk_span = 0; }
 }
 fn tk_lay_tick() {
     if (tk_lay_t > 0) { tk_lay_t -= 1; }
-    if (g_mode != M_PLAY || ct_on || g_blind || !tk_hand() || !tk_use_held()) { return; }
+    if (g_mode != M_PLAY || ct_on || g_blind || ll_busy() || !tk_hand() || !tk_use_held()) { return; }       // (with the ember pot in both hands nothing is laid)
     tk_begin();
     if (tk_lay_t > 0) { return; }
     if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }       // walk (or push to: against a wall one still is told why it stops)
@@ -456,6 +458,7 @@ fn tk_lay_tick() {
 fn tk_take_back() {
     if (g_stk == 0 || !tk_hand() || tk_hn == 0 || !bp(5)) { return; }
     let i: i64 = tk_hn - 1; let x: i64 = tk_hx[i]; let y: i64 = tk_hy[i]; let z: i64 = tk_hz[i];
+    if (abs((g_px >> 8) - x) > 8 || abs((g_pz >> 8) - z) > 8) { return; }          // (too far to reach for it)
     if (!tk_is(vox_get(x, y, z))) { tk_hn -= 1; return; }
     if (!inv_room(B_TRACK) || thing_near(x, z, 0, CT_KIND) > 0) { return; }       // (no room for it in the satchel, or a cart stands on it)
     vox_set(x, y, z, tk_hid[i]);
@@ -463,6 +466,7 @@ fn tk_take_back() {
     if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }
     if (c2 > 0 && tk_clear(x, y + 2, z)) { vox_set(x, y + 2, z, c2); }
     for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, tk_hid[i] == B_WATER || vox_get(x + 1, y - k, z) == B_WATER || vox_get(x, y - k, z + 1) == B_WATER ? B_WATER : 0); } }
+    if (tk_hb[i] < 0 && vox_get(x, y - 1, z) == B_LOAM) { vox_set(x, y - 1, z, 0); }
     inv_add(B_TRACK);
     tk_settle(x, y, z);
     tk_hn -= 1; tk_say(TK_MSG_BACK); tf_t = 99;
@@ -489,7 +493,7 @@ fn tk_why(m: i64) {
     else if (m == TK_MSG_BLOCKED) { bo_line(TK_LOW, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
 }
 fn tk_hud() {
-    if (g_mode != M_PLAY || g_msg_t > 0 || ct_on) { return; }
+    if (g_mode != M_PLAY || g_msg_t > 0 || ct_on || (ll_busy() && tk_msg_t == 0)) { return; }
     if (tk_msg_t > 0) {
         g_ll_said = g_play_t;
         if (tk_msg == TK_MSG_BACK) { bo_line(TK_LOW, C_SAND, "PIECE TAKEN BACK"); }
@@ -526,7 +530,7 @@ fn tk_next(k: i64, v: i64) -> i64 { if (k == 67) { text("C"); } else if (k == 88
 // USE on a piece of track with the hand empty: straight or bend to a point, a point to a stop, a stop to a straight
 fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
-    if (ct_on) { return false; }
+    if (ll_busy()) { return false; }          // (the press is the pot's)
     if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }       // the press that begins the laying: it opens no satchel (a workstone, a crate, a fire still answer)
     if (!tk_is(id)) { return false; }
     if (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) { return false; }
@@ -619,10 +623,13 @@ fn ck_tick() {
     }
 }
 
-// ---- the first line: an old short line beside the first village's workshop, with a cart on it, a gap near its end and four pieces lying by the gap. No word of text: the rails, the cart and the pieces say what it is ----
-// Built when the village is made ready and you are near (as the first boat is), never in the frozen rule. It is tried on the four sides of the workshop and takes the first where 14 pieces lie on level ground (a step of one block at most, no water).
+// ---- the first line: an old short line beside home's fire, with a cart on it, a gap near its end and four pieces lying by the gap. No word of text: the rails, the cart and the pieces say what it is ----
+// Built once in a world, when the land there is ready and you are near (as the first boat is), never in the frozen rule. It is tried at twelve places round the fire and takes the first where 14 pieces lie on
+// level ground of the land itself (a step of one block at most, no water). In a world that is older than the track somebody may live there: it never takes the place of a block that was put there by hand.
 global ck_intro_done: i64 = 0;
+fn ck_wild(v: i64) -> bool { return v == B_TURF || v == B_LOAM || v == B_SAND || v == B_SNOW || v == B_MUD || v == B_ASH; }
 fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
+    if (item_free() < 0) { return false; }          // (the four pieces need a place to lie)
     let mut y: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
@@ -631,7 +638,7 @@ fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         if (ys == TK_GAP) { return false; }
         if (y >= 0 && abs(ys - y) > 1) { return false; }
         y = ys;
-        if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0) { return false; }
+        if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z))) { return false; }
     }
     // it fits: lay it
     let mut ky: i64[14]; let mut py: i64 = 0 - 1; let mut gx: i64 = bx; let mut gy: i64 = 0; let mut gz: i64 = bz;
