@@ -49,17 +49,17 @@ const HINT_TICKS: i64 = 400;
 // what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
-    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: IT LIGHTS ONE COLD BOWL.") : text("NO WATER, NO WIND PUTS IT OUT"); }
+    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
     if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
     if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
     if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
-    if (h == H_BOAT) { return line == 1 ? text("A BOAT. THE EMBER STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
+    if (h == H_BOAT) { return line == 1 ? text("A BOAT. A FLAME STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
     if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
     if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
     if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
-    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
+    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("IT PUTS YOUR FLAME OUT: FIND A ROOF"); }
     if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
     return 0;
 }
@@ -67,7 +67,7 @@ fn hint_l1(h: i64) -> i64 {
     let l: i64 = hint_long(h, 1);
     if (l != 0) { return l; }
     if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
-    if (h == H_COLD) { return text("THE COLD TAKES YOUR EMBERS."); }
+    if (h == H_COLD) { return text("THE COLD TAKES YOUR WARMTH."); }
     if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
     if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
     if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }

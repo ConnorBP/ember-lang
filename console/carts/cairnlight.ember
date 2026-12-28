@@ -2973,7 +2973,7 @@ fn item_name(id: i64) -> i64 {
     if (id == B_LEAF) { return text("EMBERLEAF"); }
     if (id == B_STONE) { return text("EMBERSTONE"); }
     if (id == B_CAIRN) { return text("CAIRNSTONE"); }
-    if (id == B_FIRE) { return text("CAIRNFIRE"); }
+    if (id == B_FIRE) { return g_world == 3 ? text("FIRE") : text("CAIRNFIRE"); }
     if (id == B_BOARDS) { return text("BOARDS"); }
     if (id == B_WORKSTONE) { return text("WORKSTONE"); }
     if (id == B_HEARTH || id == B_HEARTH_LIT) { return text("HEARTH"); }
@@ -3035,7 +3035,7 @@ fn item_use(id: i64) -> i64 {
     if (id == B_SLATE) { return text("TOOLS AND WALLS"); }
     if (id == B_WOOD) { return text("BOARDS, TOOLS, FUEL"); }
     if (id == B_LEAF) { return text("KINDLING"); }
-    if (id == B_STONE) { return text("HEARTH, LAMP, FUEL"); }
+    if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
     if (id == B_SLAB) { return text("HALF A BLOCK: LOW OR HIGH"); }
     if (id == B_STAIRS) { return text("RISE THE WAY YOU LOOK"); }
@@ -3047,8 +3047,8 @@ fn item_use(id: i64) -> i64 {
     if (id == B_REEDS) { return text("RUSHLIGHTS, BEDROLL"); }
     if (id == B_BEDROLL) { return text("SKIPS THE NIGHT"); }
     if (id == B_ASHROOT) { return text("ROAST IT"); }
-    if (id == I_ROAST) { return text("EAT: BANKS 1 EMBER"); }
-    if (id == I_BROTH) { return text("EAT: BANKS 5, DRIES"); }
+    if (id == I_ROAST) { return text("EAT: WARMTH +1"); }
+    if (id == I_BROTH) { return text("EAT: WARMTH +5, DRIES"); }
     if (id == I_KINDLING) { return text("LIGHTS FIRES"); }
     if (id == I_DOWN) { return text("BEDROLL, STUFFING"); }
     if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
@@ -3062,7 +3062,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
     if (id == B_KEG) { return text("WITH THE POT: LIGHT, RUN"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
-    if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
+    if (id == I_KALE) { return text("EAT: WARMTH +1.5"); }
     return text("");
 }
 
@@ -3279,7 +3279,7 @@ const REC: i64[333] = [
     B_HALF, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
     B_SLATEBRICK, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
     B_SIGN, 1, 1,   B_BOARDS, 2, 0, 0, 0, 0,
-    I_BUCKET, 1, 1,   I_BRONZE, 3, 0, 0, 0, 0,
+    I_BUCKET, 1, 1,   B_BOARDS, 4, I_RESIN, 1, 0, 0,
     B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0,
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0,
     B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0,
@@ -3287,10 +3287,10 @@ const REC: i64[333] = [
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 
-fn rec_here(r: i64) -> bool { return REC[r * RC] != B_KEG || g_world == 3; }
+fn rec_here(r: i64) -> bool { return (REC[r * RC] != B_KEG && REC[r * RC] != I_BUCKET) || g_world == 3; }
 
 const NGRP: i64 = 5;
-const REC_GRP: i64[37] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1];
+const REC_GRP: i64[37] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
@@ -3374,6 +3374,39 @@ fn spill(id: i64, n: i64) {
     }
 }
 // --- end import: things.ember ---
+// --- begin import: sources.ember ---
+
+
+fn item_source(id: i64) -> i64 {
+    let long: bool = g_world == 3;
+    if (id == B_WOOD || id == B_LEAF) { return text("FROM ANY TREE"); }
+    if (id == B_BOARDS) { return text("BY HAND, FROM WOOD"); }
+    if (id == I_RESIN) { return text("TREES, BY HATCHET"); }
+    if (id == B_SLATE) { return text("UNDER THE EARTH"); }
+    if (id == B_STONE) { return text("IN CAVES. IT GLOWS"); }
+    if (id == I_COPPER || id == I_TIN) { return text("IN CAVES, DEEP SLATE"); }
+    if (id == I_BRONZE) { return text("KILN: COPPER, TIN"); }
+    if (id == I_SKYIRON) { return long ? text("IN STAR CRATERS") : text("DEEP UNDER THE TEETH"); }
+    if (id == B_REEDS) { return long ? text("IN THE LOW FENS") : text("BESIDE WATER"); }
+    if (id == B_ASHROOT) { return text("GROWS ON TURF"); }
+    if (id == B_CELLARCAP) { return text("GROWS IN CAVES"); }
+    if (id == I_CLAY) { return long ? text("LOW FENS, OR A STILT") : text("FROM A STILT, SHORES"); }
+    if (id == B_SAND) { return text("ON SHORES"); }
+    if (id == I_DOWN) { return text("FROM A TUFT, SLOWLY"); }
+    if (id == I_SHARD) { return text("FROM RIMERS, NIGHTS"); }
+    if (id == I_CHITIN) { return text("FROM GNAWLS, CAVES"); }
+    if (id == I_SILK) { return text("FROM GUTTERWINGS"); }
+    if (id == B_GLASS) { return text("KILN: SAND, SHARD"); }
+    if (id == B_LAMP) { return text("MADE UNDER LIGHT"); }
+    return text("MADE BY YOU");
+}
+
+fn tool_wanted(id: i64) -> bool { let k: i64 = tool_for(id); return k < 4 && g_tool[k] == 0 && hardness(id) >= 80; }
+fn draw_tool_wanted(id: i64) {
+    let k: i64 = tool_for(id);
+    ctext(80, C_TEXT, k == 0 ? "SLOW BY HAND: MAKE A PICK" : (k == 1 ? "SLOW BY HAND: MAKE A SPADE" : (id == B_WOOD ? "A HATCHET: QUICK, AND RESIN" : "SLOW BY HAND: MAKE A HATCHET")));
+}
+// --- end import: sources.ember ---
 // --- begin import: use.ember ---
 
 
@@ -3415,7 +3448,7 @@ fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
     if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
-    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE EMBER"); }
+    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE FLAME"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
     if (m == M_LIT) { return text("LIT"); }
@@ -5707,17 +5740,17 @@ const HINT_TICKS: i64 = 400;
 
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
-    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: IT LIGHTS ONE COLD BOWL.") : text("NO WATER, NO WIND PUTS IT OUT"); }
+    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
     if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
     if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
     if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
-    if (h == H_BOAT) { return line == 1 ? text("A BOAT. THE EMBER STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
+    if (h == H_BOAT) { return line == 1 ? text("A BOAT. A FLAME STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
     if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
     if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
     if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
-    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
+    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("IT PUTS YOUR FLAME OUT: FIND A ROOF"); }
     if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
     return 0;
 }
@@ -5725,7 +5758,7 @@ fn hint_l1(h: i64) -> i64 {
     let l: i64 = hint_long(h, 1);
     if (l != 0) { return l; }
     if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
-    if (h == H_COLD) { return text("THE COLD TAKES YOUR EMBERS."); }
+    if (h == H_COLD) { return text("THE COLD TAKES YOUR WARMTH."); }
     if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
     if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
     if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }
@@ -5885,6 +5918,7 @@ fn open_bag(page: i64) {
     g_bag_cur = page == 0 ? crate_rows_for(g_bag_crate) * 8 + 16 + g_sel : 0;
     g_bag_lift = 0 - 1;
     g_bag_scroll = 0;
+    g_bag_sel = btn(7) ? 2 : 0;
     stations_scan();
     build_order();
     sfx_tick();
@@ -6018,12 +6052,24 @@ fn bag_send() {
     if (!ok) { say(M_NOTHING); }
 }
 
+
+
+global g_bag_sel: i64 = 0;
+fn bag_select() -> bool {
+    let down: bool = g_stk == 0 && btn(7);
+    let let_go: bool = !down && g_bag_sel == 1;
+    g_bag_sel = down ? ((g_bag_sel == 2 || btnp(4)) ? 2 : 1) : 0;
+    return let_go;
+}
 fn bag_tick() {
 
     if (g_diff != 0) { world_tick(false); } else { static_view(); }
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
     if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }
+    else if (g_bag == 1 && (btnp(0) || btnp(16))) { bag_page_step(0 - 1); }
+    else if (g_bag == 1 && (btnp(1) || btnp(17))) { if (g_mk_grp < NGRP - 1) { bag_page_step(1); } }
+    if (bag_select()) { if (g_bag == 1) { g_bag = 0; g_bag_cur = 0; sfx_tick(); } else { bag_page_step(1); } }
 
     let up: bool = btnp(2) || btnp(14);
     let dn: bool = btnp(3) || btnp(15);
@@ -6036,8 +6082,8 @@ fn bag_tick() {
         if (rt) { g_bag_cur = (g_bag_cur + 1) % n; }
         if (up) { g_bag_cur = (g_bag_cur + n - 8) % n; }
         if (dn) { g_bag_cur = (g_bag_cur + 8) % n; }
-        if (btnp(4)) { bag_take_put(); }
-        if (btnp(8)) { bag_split(); }
+        if (btnp(8) || (g_bag_sel == 2 && btnp(4))) { bag_split(); }
+        else if (btnp(4)) { bag_take_put(); }
         if (btnp(9)) { bag_send(); }
         draw_bag_satchel();
     } else {
@@ -6060,7 +6106,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E PAGE" : "L1 R1 PAGE"));
+    cursor(88, 5); if (g_stk == 0 && !kb()) { text(g_bag == 1 ? "LEFT RIGHT: GROUP" : "SELECT: MAKE"); } else { text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E MAKE" : "L1 R1 MAKE")); }
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -6172,8 +6218,8 @@ fn draw_bag_make() {
     cursor(6, 111);
     if (miss == 0) { text(rec(r, 2) == 3 ? "READY: THE KILN WORKS BY THE CLOCK" : "A MAKES ONE  X MAKES FIVE"); }
     else if (miss >= 2000) { text("YOU HAVE THIS OR BETTER"); }
-    else if (miss >= 1000) { text("NEEDS A "); station_name(miss - 1000); text(" NEAR (LIT)"); }
-    else { text("MISSING "); item_name(miss); }
+    else if (miss >= 1000) { text("STAND BESIDE A "); station_name(miss - 1000); if (miss > 1001) { text(" THAT BURNS"); } }
+    else { text("NO "); item_name(miss); text(": "); item_source(miss); }
     cursor(6, 119);
     if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
     else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
@@ -7021,10 +7067,13 @@ fn goal_tz(step: i64) -> i64 {
     return CZ * 256 + 128;
 }
 
-fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
-fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }
+fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return i == 4 ? TUN_X0 - 1 : GX; }
+fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return i == 4 ? MZ : GZ; }
+fn in_cave() -> bool { let x: i64 = cx(g_px); let y: i64 = cx(g_py); let z: i64 = cx(g_pz); return x >= TUN_X0 - 1 && x <= HALL_X1 + 1 && z >= HALL_Z0 - 1 && z <= HALL_Z1 + 1 && y >= GROUND - 1 && y <= GROUND + 5; }
+fn cave_way() -> i64 { return fi_dir((TUN_X0 - 1) - cx(g_px), MZ - cx(g_pz)); }
 
 fn vein_pick() -> i64 {
+    if (!in_cave()) { return 4; }
     let mut best: i64 = 3;
     let mut bd: i64 = 1000000000;
     for (let mut i: i64 = 0; i < 3; i += 1) {
@@ -7240,7 +7289,11 @@ fn goal_line2(y: i64, step: i64) -> i64 {
     if (step == 4) { return text("STAND AT THE WORKSTONE AND MAKE IT"); }
     if (step == 5) { return text("HEARTH, RUSHLIGHTS OR A SEALED HOLE"); }
     if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
-    if (step == 7) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
+    if (step == 7) {
+        if (!in_cave()) { text("IT GLOWS IN A CAVE, "); num(dist2d(g_px, g_pz, vein_cx(4) * 256, vein_cz(4) * 256) / 256); text(" BLOCKS "); return cave_way(); }
+        text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine();
+    }
+    if (g_world == 1 && (step == 9 || step == 10) && inv_count(B_STONE) == 0) { text("IT WANTS AN EMBERSTONE. CAVE: "); return cave_way(); }
     if (step == 8) {
         if (g_stk == 0) { return text("BUILD UP TO THE RIM. B PLACES"); }
         text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
@@ -7502,6 +7555,7 @@ fn draw_prompt() {
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
+        if (g_mprog > 60 && c == g_mcell && tool_wanted(id)) { draw_tool_wanted(id); return; }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
             if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
@@ -11072,7 +11126,7 @@ fn lt_name(id: i64) -> i64 {
     if (id == B_THATCH) { return text("THATCH"); }
     if (id == B_PLASTER) { return text("PLASTER"); }
     if (id == B_WIN_DARK || id == B_WIN_LIT) { return text("WINDOW"); }
-    if (id == B_POT) { return text("EMBER POT"); }
+    if (id == B_POT) { return text("POT"); }
     if (id == B_KEG) { return text("KEG"); }
     if (id == B_BLAZE) { return text("BURNING LEAVES"); }
     if (id == B_BOARD) { return text("ORDER BOARD"); }
@@ -12219,7 +12273,7 @@ const FW_LINES: i64 = 40;
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
     if (n == 0) { text("I AM "); return fw_name(who); }
     if (n < 23) {
-        return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS EMBER DRY.", n);
+        return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS A FLAME DRY.", n);
     }
     if (n < 31) {
         return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: WALK UP THE DUNE|KETTLES: MIND THE HOT JET|CINDERS: BRIDGE THE SLAG", n - 23);
@@ -12227,7 +12281,7 @@ fn fw_line(n: i64, who: i64, t: i64) -> i64 {
     if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
     if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
     if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
-    return fw_row("DARK FIRES WANT A VISIT.|THE LAMP KEEPS THE SQUARE.|WALK LONG, LIGHT THE NEXT.|KEGS LIE IN SOME HUTS.|SLEEP BY A FIRE. IT HELPS.|MIND THE NIGHT, WALKER.", n - 34);
+    return fw_row("COLD BOWLS WANT A VISIT.|THE LAMP KEEPS THE SQUARE.|WALK LONG, LIGHT THE NEXT.|KEGS LIE IN SOME HUTS.|SLEEP BY A FIRE. IT HELPS.|MIND THE NIGHT, WALKER.", n - 34);
 }
 fn fw_bell_pic() {
     vox_tex(r"""
@@ -13085,7 +13139,7 @@ fn ll_cache_open(x: i64, y: i64, z: i64) {
     ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
     ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
     let hut: bool = ll_is_hut(x, z);
-    if (hut) { ll_give(B_STONE, 1); }
+    if (hut) { ll_give(B_STONE, 1); hint_found(B_STONE); fi_gdirty = 1; }
     if (lk_cache_kegs(x, z) > 0 && (hut || (h & 7) < 3)) { ll_give(B_KEG, 2); hint_found(B_KEG); }
     say(M_CACHE);
 }
@@ -13174,7 +13228,7 @@ const FI_STEP: i64 = 40;
 const FI_BANNER: i64 = 420;
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20;
 
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -13365,6 +13419,7 @@ fn fi_pot_tick() {
     let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
     if (fi_n == 0) { if (g_pot > FI_POT_FLOOR) { g_pot -= 1; } else { g_pot = FI_POT_FLOOR; } return; }
     if (fi_pot_wet() || (ll_sleet() && !fi_roofed(x, y + 1, z))) { fi_pot_out(1); return; }
+    if (fi_by != 0) { return; }
     g_pot -= 1;
     if (g_pot <= FI_POT_MAX / 10 && g_pot % 60 == 0) { sfx_hiss(); }
     if (g_pot <= 0) { fi_pot_out(0); }
@@ -13419,7 +13474,7 @@ fn fi_pots_tick() {
         if (v < 0) { i += 1; continue; }
         let mut out: bool = is_water(v); let taken: bool = v != B_POT && !is_water(v);
         if (v == B_POT && abs(x - bx) < 160 && abs(z - bz) < 160) {
-            if (!(fi_n == 0 && fi_pt_t[i] <= FI_POT_FLOOR)) { fi_pt_t[i] -= 1; }
+            if (!(fi_n == 0 && fi_pt_t[i] <= FI_POT_FLOOR) && !(i == 0 && fi_pby != 0)) { fi_pt_t[i] -= 1; }
             if (fi_pt_t[i] <= 0) { out = true; }
             if (fi_tk % 10 == 0 && (is_water(vox_get(x, y + 1, z)) || is_water(vox_get(x + 1, y, z)) || is_water(vox_get(x - 1, y, z)) || is_water(vox_get(x, y, z + 1)) || is_water(vox_get(x, y, z - 1)) || (ll_sleet() && !fi_roofed(x, y, z)))) { out = true; }
         }
@@ -13515,8 +13570,9 @@ fn fi_catch(i: i64, by_pot: bool) -> bool {
     vox_set(ft_x[i], ft_y[i], ft_z[i], B_FIRE);
     fi_crate_put(i);
     if (by_pot) { fi_ps = FP_EMPTY; g_pot = 0; }
+    if (fi_n == 1) { fi_leap(); }
     fi_outf = 0; fi_hw = 0; fi_m_t = 0; fi_flags(); fi_schedule(mx, mz); fi_gdirty = 1;
-    fi_ban_t = FI_BANNER; fi_ban_i = i; fi_ban_g = ft_g[i]; fi_ban_k = ft_k[i];
+    fi_ban_t = FI_BANNER + fi_jp; fi_ban_i = i; fi_ban_g = ft_g[i]; fi_ban_k = ft_k[i];
     fi_wider = fi_n == 2 ? 5400 : 0; fi_ring = ft_g[i] != 0 ? 10800 : 0;
     sfx_light(); music_lit(); save_soon();
     return true;
@@ -13578,7 +13634,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
         }
         if (fi_ps == FP_HAND) { if (!fi_anyway(b)) { fi_try(b, true, false); } return true; }
         if (inv_count(B_STONE) == 0) { fi_say(FM_NOFLAME); return true; }
-        return false;
+        return fi_set_stone(b);
     }
     if (fi_ps != FP_HAND || usable(id)) { return false; }
     if (ll_pot_floor()) { fi_say(FM_FLOOR); return true; }
@@ -13641,16 +13697,19 @@ fn fi_goal_calc() {
     let home: i64 = fi_pick(1);
     if (fi_n == 0) { ll_carry_calc(fi_ti(0, 0)); }
     fi_hut_calc();
-    fi_gfill = (fi_ps == FP_EMPTY && home >= 0 && fi_d2(home) < 14 * 14 && inv_count(B_STONE) == 0) ? 1 : 0;
+    fi_flame_calc(home);
+    fi_gfill = (fi_fs == FS_FIRE && fi_fd < 14) ? 1 : 0;
+    let next: i64 = fi_next(home);
     let mut g: i64 = G_FAR; let mut t: i64 = home;
-    if (fi_outf != 0 && !fi_hasflame()) { g = G_OUT; }
-    else if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
+    if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
+
+    else if (fi_fs != FS_NONE && fi_gfill == 0 && !(fi_gw >= 0 && fi_d2(fi_gw) < 48 * 48 && fi_begun(fi_gw) && fi_bg / 1000 != FM_GREAT)) { g = G_OUT; t = fi_ft; }
     else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) { g = G_NIGHT; t = fi_near_cold(70); if (t < 0) { t = home; } }
     else if (fi_gw >= 0 && fi_begun(fi_gw)) { g = G_BEGUN; t = fi_gw; }
-    else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = fi_pick(2); }
-    else if (fi_ring > 0 && fi_n > 1 && fi_pick(2) >= 0) { g = G_RING; t = fi_pick(2); }
-    else if (fi_wider > 0 && fi_n == 2 && fi_pick(2) >= 0) { g = G_WIDER; t = fi_pick(2); }
-    else if (fi_pick(2) >= 0) { g = G_NEAR; t = fi_pick(2); }
+    else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = next; }
+    else if (fi_ring > 0 && fi_n > 1 && next >= 0) { g = G_RING; t = next; }
+    else if (fi_wider > 0 && fi_n == 2 && next >= 0) { g = G_WIDER; t = next; }
+    else if (next >= 0) { g = G_NEAR; t = next; }
     else if (fi_pick(3) >= 0) { g = G_GREAT; t = fi_pick(3); }
     else if (fi_pick(4) >= 0) { g = G_NEAR; t = fi_pick(4); }
     fi_g = g; fi_gt = t;
@@ -13660,26 +13719,31 @@ fn fi_goal_calc() {
     }
     fi_away_calc(g, t);
     if (t >= 0) { g_fm_x = ft_x[t] * 256 + 128; g_fm_z = ft_z[t] * 256 + 128; } else { g_fm_x = NONE; g_fm_z = NONE; }
+    if (g == G_OUT) { g_fm_x = fi_fx * 256 + 128; g_fm_z = fi_fz * 256 + 128; }
     if (g == G_CARRY && fi_cs == FC_TAKE && fi_pt_n > 0) { g_fm_x = fi_pt_x[0] * 256 + 128; g_fm_z = fi_pt_z[0] * 256 + 128; }
     if (g == G_CARRY && fi_cs == FC_DIG) { g_fm_x = NONE; g_fm_z = NONE; }
 }
 
+const FI_HUT: i64 = 72;
 global fi_hut: i64 = 0 - 1; global fi_hut_x: i64 = 0; global fi_hut_z: i64 = 0;
 fn fi_hut_calc() {
     fi_hut = 0 - 1;
-    if (fi_n != 1) { return; }
     for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (((g_ll_huts >> i) & 1) != 0) { continue; }
         home_hut(i);
         let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8);
-        if (dx * dx + dz * dz < 72 * 72 && !ll_cache_done(g_hh_x, g_hh_y, g_hh_z)) { fi_hut = i; fi_hut_x = g_hh_x * 256 + 128; fi_hut_z = g_hh_z * 256 + 128; }
+        if (dx * dx + dz * dz >= FI_HUT * FI_HUT) { continue; }
+        let v: i64 = vox_get(g_hh_x, g_hh_y, g_hh_z);
+        if ((v >= 0 && v != B_CRATE) || ll_cache_done(g_hh_x, g_hh_y, g_hh_z)) { g_ll_huts = g_ll_huts | (1 << i); continue; }
+        if (fi_n == 1) { fi_hut = i; fi_hut_x = g_hh_x * 256 + 128; fi_hut_z = g_hh_z * 256 + 128; }
     }
 }
 fn fires_goal() -> i64 { return fi_g; }
-fn fires_marker() { if (fi_gt < 0) { g_fm_x = NONE; g_fm_z = NONE; } }
+fn fires_marker() { if (fi_gt < 0 && fi_g != G_OUT) { g_fm_x = NONE; g_fm_z = NONE; } }
 
 
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; g_ll_huts = 0; fi_hk = 1;
 }
 global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
 fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }
@@ -13701,7 +13765,7 @@ fn lf_save(a: u8[], at: i64) -> i64 {
         q += 8;
     }
     let p: i64 = at + 3 + fi_n * 2;
-    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
+    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11) | (g_ll_huts << 12) | (fi_hk << 15)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { put32(a, p + 5 + i * 4, fi_pt_x[i]); put32(a, p + 6 + i * 4, fi_pt_y[i]); put32(a, p + 7 + i * 4, fi_pt_z[i]); put32(a, p + 8 + i * 4, fi_pt_t[i]); }
     return p + 5 + fi_pt_n * 4;
 }
@@ -13710,7 +13774,7 @@ fn fi_load_end() {
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; g_ll_huts = 0; fi_hk = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -13720,7 +13784,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
             fi_read(a, (p + 3) * 4, n);
         } else if (tag == FI_TAG_POTS && len >= 3) {
             let w: i64 = get32(a, p + 2);
-            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
+            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_ll_huts = (w >> 12) & 7; fi_hk = (w >> 15) & 1; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
             let n: i64 = min(min(get32(a, p + 4), 4), (len - 3) / 4);
             fi_pt_n = max(n, 0);
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_x[i] = get32(a, p + 5 + i * 4); fi_pt_y[i] = get32(a, p + 6 + i * 4); fi_pt_z[i] = get32(a, p + 7 + i * 4); fi_pt_t[i] = get32(a, p + 8 + i * 4); }
@@ -13734,7 +13798,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
 fn lf_tick() {
     fi_tk += 1;
     fi_sync();
-    fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
+    fi_leap_tick(); fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
     if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } } }
@@ -13743,6 +13807,180 @@ fn lf_tick() {
     if (fi_ring > 0) { fi_ring -= 1; }
 }
 // --- end import: long_fires.ember ---
+// --- begin import: long_flame.ember ---
+
+
+
+
+
+
+const FS_NONE: i64 = 0; const FS_FIRE: i64 = 1; const FS_HUT: i64 = 2; const FS_POT: i64 = 3;
+const FI_BESIDE: i64 = 12;
+global fi_fs: i64 = 0; global fi_fx: i64 = 0; global fi_fy: i64 = 0; global fi_fz: i64 = 0; global fi_fd: i64 = 0;
+global fi_ft: i64 = 0 - 1;
+global fi_by: i64 = 0; global fi_pby: i64 = 0;
+global g_ll_huts: i64 = 0; global fi_hk: i64 = 1;
+global fi_lb: i64 = 0 - 1; global fi_ln_n: i64 = 0; global fi_lx3: i64 = 0; global fi_ly3: i64 = 0; global fi_lz3: i64 = 0;
+
+fn fi_list_near() -> bool {
+    if (fi_lb != fi_builds || fi_ln_n != fi_n) {
+        fi_lb = fi_builds; fi_ln_n = fi_n;
+        let mut b: i64 = 0 - 1; let mut bd: i64 = 1 << 60;
+        for (let mut i: i64 = 0; i < fi_n; i += 1) {
+            if ((fi_es[i] & 8) != 0) { let dx: i64 = fi_ex[i] - fi_cmx; let dz: i64 = fi_ez[i] - fi_cmz; let d: i64 = dx * dx + dz * dz; if (d < bd) { bd = d; b = i; } }
+        }
+        if (b < 0) { fi_lb = 0 - 1; return false; }
+        fire_bowl(fi_ex[b], fi_ez[b]); fi_lx3 = g_fb_x; fi_ly3 = g_fb_y; fi_lz3 = g_fb_z;
+    }
+    return true;
+}
+fn fi_place(s: i64, x: i64, y: i64, z: i64) -> i64 {
+    let dx: i64 = x - (g_px >> 8); let dz: i64 = z - (g_pz >> 8);
+    fi_fs = s; fi_fx = x; fi_fy = y; fi_fz = z; fi_fd = isqrt(dx * dx + dz * dz);
+    return dx * dx + dz * dz;
+}
+fn fi_flame_calc(near: i64) {
+    fi_fs = FS_NONE; fi_ft = 0 - 1;
+    fi_by = near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE ? 1 : 0;
+    fi_pby = fi_pt_n > 0 && fi_n > 0 && lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE ? 1 : 0;
+    if (fi_n == 0 || fi_hasflame()) { return; }
+    if (fi_ps == FP_DOWN) {
+        if (fi_pt_n > 0 && fi_place(FS_POT, fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) <= FI_BESIDE * FI_BESIDE) { fi_fs = FS_NONE; }
+        return;
+    }
+    let mut bd: i64 = 1 << 60;
+    if (near >= 0) { bd = fi_place(FS_FIRE, ft_x[near], ft_y[near], ft_z[near]); fi_ft = near; }
+    else if (fi_list_near()) { bd = fi_place(FS_FIRE, fi_lx3, fi_ly3, fi_lz3); }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (((g_ll_huts >> i) & 1) != 0) { continue; }
+        home_hut(i);
+        let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8); let d: i64 = dx * dx + dz * dz;
+        if ((night_level() >= 8 ? d * 4 : d) < bd && (fi_hk != 0 || d < FI_HUT * FI_HUT)) { bd = fi_place(FS_HUT, g_hh_x, g_hh_y, g_hh_z); fi_ft = 0 - 1; }
+    }
+}
+fn fi_below() -> bool { return (g_py >> 8) < fi_fy - 3; }
+
+
+
+fn fi_next(home: i64) -> i64 {
+    if (home < 0) { return fi_pick(2); }
+    let mut best: i64 = 0 - 1; let mut bs: i64 = 1 << 60;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        if (ft_a[i] == 0 || ft_g[i] != 0) { continue; }
+        let dx: i64 = ft_x[i] - ft_x[home]; let dz: i64 = ft_z[i] - ft_z[home]; let d: i64 = fi_dist(i);
+        let s: i64 = (d - isqrt(dx * dx + dz * dz)) * 8 + d;
+        if (s < bs) { bs = s; best = i; }
+    }
+    return best;
+}
+
+
+fn fi_flame1() -> i64 {
+    if (fi_fs == FS_POT) { return text("YOU LEFT YOUR POT BEHIND"); }
+    if (fi_gfill != 0) {
+        if (fi_below()) { return text("YOUR POT IS EMPTY. A FIRE IS ABOVE"); }
+        text("FILL YOUR POT AT THE FIRE: "); return hint_place();
+    }
+    if (night_level() >= 8) { return text("IT IS NIGHT, AND YOUR POT IS EMPTY"); }
+    return text("YOUR POT IS EMPTY. FETCH A FLAME");
+}
+fn fi_flame_dir() -> i64 { return fi_dir(fi_fx - (g_px >> 8), fi_fz - (g_pz >> 8)); }
+fn fi_flame2() -> i64 {
+    if (fi_gfill != 0) {
+        if (fi_below()) { text("UP THE STAIR. FILL IT ON TOP: "); return hint_place(); }
+        if (fi_g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("THEN CHOOSE ONE OF THE SMOKES"); }
+        if (fi_gt < 0) { return text("THEN FOLLOW A SMOKE"); }
+        text("THEN LIGHT THE NEXT: "); return land_name(ft_k[fi_gt]);
+    }
+    if (fi_away_t > 0) { text("YOU WALK AWAY. TURN ROUND: "); return fi_flame_dir(); }
+    if (fi_fs == FS_HUT) {
+        if (fi_fd <= 8) { text("IN THE HUT'S CRATE. OPEN IT: "); return hint_place(); }
+        text("IN A HUT, "); num(fi_fd); text(" BLOCKS "); return fi_flame_dir();
+    }
+    text(fi_fs == FS_POT ? "IT BURNS " : "A FIRE BURNS "); num(fi_fd); text(fi_fd == 1 ? " BLOCK " : " BLOCKS ");
+    return fi_flame_dir();
+}
+
+
+fn fi_up_sign(x: i64, y: i64) {
+    let k: i64 = (fi_tk >> 3) & 3;
+    for (let mut a: i64 = 0; a < 2; a += 1) {
+        let v: i64 = y - a * 5 - k;
+        color(C_TEXT_SHADOW); rect(x - 4, v + 1, 9, 4);
+        color(a == 0 ? C_FLAME : C_AMBER); for (let mut j: i64 = 0; j < 3; j += 1) { rect(x - j - 1, v + j, 1, 2); rect(x + j + 1, v + j, 1, 2); } rect(x, v, 1, 2);
+    }
+}
+fn fi_flame_mark() {
+    let x: i64 = fi_fx * 256 + 128; let z: i64 = fi_fz * 256 + 128;
+    if (fi_fs != FS_FIRE) { if (fi_fs == FS_HUT && fi_fd <= 5) { return; } marker_at(x, z, 74, C_FLAME); return; }
+    if (fi_fd > 3) { marker_at(x, z, fi_ft >= 0 ? fi_mark_y(fi_ft) : 50, C_FLAME); }
+    if (fi_gfill != 0 && fi_below()) { let sx: i64 = marker_sx_to(x, z); if (fi_fd <= 3) { fi_up_sign(80, 62); } else if (sx >= 8 && sx <= 151) { fi_up_sign(sx + (sx < 80 ? 14 : 0 - 14), 38); } }
+}
+fn fi_flame_sign() {
+    if (fi_fs == FS_NONE) { return; }
+    let x: i64 = clamp(80 + (fi_rel(fi_fx - (g_px >> 8), fi_fz - (g_pz >> 8)) * 76) / 1024, 3, 156);
+    color(C_NIGHT); rect(x - 3, 0, 7, 5);
+    color(C_FLAME); rect(x - 1, 1, 3, 4); pset(x + (((fi_tk >> 4) & 1) == 0 ? 0 : 1), 0, C_FLAME);
+    color(C_AMBER); rect(x, 2, 1, 3);
+}
+
+
+const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;
+global fi_jp: i64 = 0;
+fn fi_leap() {
+    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0) { fi_pt_t[0] = FI_POT_MAX; } return; }
+    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP;
+}
+fn fi_leap_tick() {
+    if (fi_jp <= 0) { return; }
+    fi_jp -= 1;
+    if (fi_ps != FP_HAND) { fi_jp = 0; }
+    else if (fi_jp == FI_FLY) { sfx_fire(); }
+    else if (fi_jp == 0) { voice(1, 8); tone(523, 1046, 140); tone(1046, 1568, 220); fi_mp = 0; fi_say(FM_LEAP); }
+}
+fn fi_leap_draw() {
+    if (fi_jp <= 0 || fi_jp > FI_FLY) { return; }
+    fi_cam();
+    let mut x0: i64 = 80; let mut y0: i64 = 40;
+    let i: i64 = fi_pick(1);
+    if (i >= 0 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
+    let n: i64 = FI_FLY * FI_FLY;
+    for (let mut k: i64 = 5; k >= 0; k -= 1) {
+        let t: i64 = FI_FLY - fi_jp - k * 4;
+        if (t < 0) { continue; }
+        let u: i64 = FI_FLY - t; let x: i64 = (x0 * u * u + 160 * u * t + 80 * t * t) / n; let y: i64 = (y0 * u * u - 16 * u * t + 90 * t * t) / n;
+        if (k > 0) { let r: i64 = k < 3 ? 3 : 2; color(C_VOID); rect(x - 1, y - 1, r + 2, r + 2); color(k < 3 ? C_AMBER : C_FLAME); rect(x, y, r, r); continue; }
+        fi_flame_pic(x, y, 2, true);
+    }
+}
+
+fn fi_flame_pic(x: i64, y: i64, h: i64, edge: bool) {
+    let f: i64 = (fi_tk >> 3) & 1;
+    if (edge) { color(C_VOID); rect(x - 2 * h - 1, y - 4 * h - 1, 4 * h + 3, 4 * h + 3); rect(x - h - 1, y - 6 * h - 1, 2 * h + 3, 2 * h + 2); }
+    color(C_FLAME); rect(x - 2 * h, y - 4 * h, 4 * h + 1, 4 * h + 1); rect(x - h, y - 5 * h, 2 * h + 1, h + 1); rect(x - f * (h - 1), y - 6 * h, h, h + 1);
+    color(C_AMBER); rect(x - h, y - 3 * h, 2 * h + 1, 3 * h + 1); color(C_TEXT); rect(x - h + 1, y - h, 2 * h - 1, h);
+}
+
+fn fi_corner_draw() {
+    let lit: bool = fi_ps == FP_HAND && fi_jp <= 0;
+    if (fi_ps == FP_DOWN || (!lit && fi_jp <= 0 && fi_fs == FS_NONE)) { return; }
+    color(C_PANEL); circ(147, 105, 10);
+    color(C_MIST); rect(142, 107, 11, 2); color(C_FOG); rect(143, 109, 9, 2); color(C_SLATE); rect(144, 111, 7, 1);
+    if (lit) { fi_flame_pic(147, 106, 1, false); }
+    fi_ring_draw(147, 105, 11);
+}
+
+
+
+fn fi_set_stone(b: i64) -> bool {
+    if (vox_get(ft_x[b], ft_y[b], ft_z[b]) != 0 || !inv_take(B_STONE, 1)) { return false; }
+    vox_set(ft_x[b], ft_y[b], ft_z[b], B_STONE);
+    g_n_placed += 1; g_place_acts += 1; sfx_place();
+    lf_put(B_STONE, ft_x[b], ft_y[b], ft_z[b]);
+    save_soon();
+    return true;
+}
+// --- end import: long_flame.ember ---
 // --- begin import: long_fires_hud.ember ---
 
 
@@ -13915,11 +14153,17 @@ fn fi_plume(i: i64, twin: bool) {
     away(0 - 1);
 }
 fn fi_dot(i: i64) {
-    fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]);
+    fi_proj(ft_x[i], ft_y[i] + 2, ft_z[i]);
     if (fi_f <= 64 || fi_sx < 0 || fi_sx > 159) { return; }
-    away(fi_f);
-    if (ft_b[i] != 0) { color(C_FLAME); rect(fi_sx - 1, fi_sy - 1, 3, 3); color(C_AMBER); rect(fi_sx, fi_sy, 1, 1); if (ft_g[i] != 0) { color(C_FLAME); rect(fi_sx + 3, fi_sy - 1, 3, 3); color(C_AMBER); rect(fi_sx + 4, fi_sy, 1, 1); } }
-    else if ((((fi_tk >> 5) + i) & 1) == 0) { color(C_FLAME); rect(fi_sx, fi_sy, 2, 2); if (ft_g[i] != 0) { rect(fi_sx + 4, fi_sy, 2, 2); } }
+    let g: bool = ft_g[i] != 0; let x: i64 = fi_sx; let y: i64 = fi_sy;
+    away(max(fi_f - 1536, 64));
+    if (ft_b[i] != 0) {
+        let r: i64 = clamp(116736 / fi_f, 1, 6);
+        color(C_EMBER); rect(x - r - 1, y - r, 2 * r + 3, 2 * r + 1); rect(x - r, y - r - 1, 2 * r + 1, 2 * r + 3);
+        color(C_FLAME); rect(x - r, y - r, 2 * r + 1, 2 * r + 1); color(C_AMBER); rect(x - r / 2, y - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
+        if (g) { color(C_FLAME); rect(x + 2 * r + 2, y - r, 2 * r + 1, 2 * r + 1); color(C_AMBER); rect(x + 3 * r + 2, y, 1, 1); }
+    }
+    else if ((((fi_tk >> 5) + i) & 1) == 0) { color(C_FLAME); rect(x, y, 2, 2); if (g) { rect(x + 4, y, 2, 2); } }
     away(0 - 1);
 }
 fn fi_spr(i: i64, twin: bool) {
@@ -13965,6 +14209,7 @@ fn fi_strip() {
         if ((b || a) && abs(rel) < 30) { looked = i; }
     }
     if (fi_ti(0, 0) < 0) { fi_house(clamp(80 + (fi_rel(march_x(0, 0) - (g_px >> 8), march_z(0, 0) - (g_pz >> 8)) * 76) / 1024, 2, 157), fi_burns(0, 0) ? C_FLAME : C_DIM); }
+    fi_flame_sign();
     if (fi_cmx == 1 << 40) { return; }
     if (looked >= 0 && looked == fi_look_i) { fi_look_t += 1; } else { fi_look_i = looked; fi_look_t = looked >= 0 ? 1 : 0; }
     if (fi_look_t >= 30 && fi_look_i >= 0 && fi_d2(fi_look_i) > 60 * 60 && !fi_panel_up()) {
@@ -13978,7 +14223,7 @@ fn fi_strip() {
 
 
 fn fi_msg1(m: i64, p: i64) -> i64 {
-    if (m == FM_NOFLAME) { return text("NO FLAME TO GIVE"); }
+    if (m == FM_NOFLAME) { return text("NO FLAME IN YOUR POT"); }
     if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
     if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
@@ -13990,7 +14235,8 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     if (m == FM_CRATE_HOME) { return text("BOARDS AND FOOD FOR THE WAY"); }
     if (m == FM_NOROOM) { return text("NO ROOM FOR THE POT HERE"); }
     if (m == FM_FLOOR) { return text("THE POT STANDS BELOW"); }
-    if (m == FM_OUT) { return text("THE EMBER IS OUT"); }
+    if (m == FM_OUT) { return text("THE FLAME IN YOUR POT IS OUT"); }
+    if (m == FM_LEAP) { return text("A FLAME LEAPS BACK INTO YOUR POT"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
     if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
     if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
@@ -14000,7 +14246,7 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     return text("");
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {
-    if (m == FM_NOFLAME) { return text("FILL THE POT AT A FIRE, OR SET A STONE"); }
+    if (m == FM_NOFLAME) { return text("FILL IT AT A FIRE THAT BURNS"); }
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
     if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
@@ -14012,7 +14258,8 @@ fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_CRATE_HOME) { return text("A BRIDGE MAY HAVE A GAP. COLD BITES"); }
     if (m == FM_NOROOM) { return text("STAND ON DRY FLAT GROUND"); }
     if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
-    if (m == FM_OUT) { return text("YOUR FIRE HAS MORE. FOLLOW THE MARK"); }
+    if (m == FM_OUT) { return fi_fs == FS_HUT ? text("THE HUT NEAR YOU HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
+    if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
     if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
@@ -14035,7 +14282,7 @@ fn fi_show(m: i64, p: i64) {
 global fi_rgx: i64[32]; global fi_rgy: i64[32]; global fi_rgr: i64 = 0;
 fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
     if (fi_rgr != r) { fi_rgr = r; for (let mut k: i64 = 0; k < 32; k += 1) { fi_rgx[k] = (r * isin(k * 128)) >> 14; fi_rgy[k] = (r * icos(k * 128)) >> 14; } }
-    let lit: i64 = (g_pot * 32 + FI_POT_MAX - 1) / FI_POT_MAX;
+    let lit: i64 = fi_jp > 0 || fi_ps != FP_HAND ? 0 : (g_pot * 32 + FI_POT_MAX - 1) / FI_POT_MAX;
     let last: bool = g_pot <= FI_POT_MAX / 10 && fi_n > 0;
     let blink: bool = last && ((fi_tk >> 3) & 1) == 0;
     for (let mut k: i64 = 0; k < 32; k += 1) {
@@ -14045,10 +14292,12 @@ fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
 }
 
 
-fn fi_mark_y(i: i64) -> i64 { fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]); if (fi_f <= 64) { return 50; } let top: i64 = fi_panel_up() ? 50 : 30; return fi_d2(i) < 90 * 90 ? clamp(fi_sy - 14, top, 60) : clamp(fi_sy + 7, top, 74); }
+fn fi_mark_y(i: i64) -> i64 { fi_proj(ft_x[i], ft_y[i] + 1, ft_z[i]); if (fi_f <= 64) { return 50; } let top: i64 = fi_panel_up() ? 50 : 30; return fi_d2(i) < 90 * 90 ? clamp(fi_sy - 14, top, 60) : clamp(fi_sy + (night_level() >= 8 ? 9 + clamp(116736 / fi_f, 1, 6) : 7), top, 74); }
 fn fi_marks_draw() {
     fi_cam();
-    if (fi_g == G_CHOOSE) {
+    let first: bool = fi_g == G_OUT || (fi_gfill != 0 && (fi_fd > 3 || fi_below()));
+    if (first) { fi_flame_mark(); }
+    else if (fi_g == G_CHOOSE) {
         let mut l: i64 = 44; let mut r: i64 = 44;
         for (let mut i: i64 = 0; i < 25; i += 1) {
             if (ft_a[i] == 0 || ft_g[i] != 0 || fi_pending(ft_mx[i], ft_mz[i])) { continue; }
@@ -14062,11 +14311,11 @@ fn fi_marks_draw() {
         marker_at(g_fm_x, g_fm_z, on ? clamp(fi_pjy - 12, 30, 104) : 60, C_ACCENT);
     }
     else if (fi_gt >= 0 && !is_none(g_fm_x) && fi_d2(fi_gt) > 9) { marker_at(g_fm_x, g_fm_z, fi_mark_y(fi_gt), C_ACCENT); }
-    if (fi_ps == FP_DOWN && fi_pt_n > 0 && fi_g != G_CARRY) {
+    if (fi_ps == FP_DOWN && fi_pt_n > 0 && fi_g != G_CARRY && fi_g != G_OUT) {
         let dx: i64 = fi_pt_x[0] - (g_px >> 8); let dz: i64 = fi_pt_z[0] - (g_pz >> 8);
         if (dx * dx + dz * dz > 25) { marker_at(fi_pt_x[0] * 256 + 128, fi_pt_z[0] * 256 + 128, 74, C_FLAME); }
     }
-    if (fi_hut >= 0 && abs(fi_hut_x - g_px) + abs(fi_hut_z - g_pz) > 1500) { marker_at(fi_hut_x, fi_hut_z, 74, C_SAND); }
+    if (fi_hut >= 0 && fi_fs != FS_HUT && abs(fi_hut_x - g_px) + abs(fi_hut_z - g_pz) > 1500) { marker_at(fi_hut_x, fi_hut_z, 74, C_SAND); }
 }
 
 fn fires_ledger() {
@@ -14089,13 +14338,13 @@ fn fires_ledger() {
 fn lf_hud() {
     fi_sync();
     fi_strip();
-    if (fi_ps == FP_HAND) { color(C_PANEL); circ(147, 105, 10); vox_icon(B_POT, 139, 97, 1); fi_ring_draw(147, 105, 11); }
+    fi_corner_draw(); fi_leap_draw();
     fi_marks_draw();
     ll_keys_draw();
     if (fi_m_t > 0) { fi_show(fi_m, fi_m_p); }
-    if (fi_ban_t > 0) {
+    if (fi_ban_t > 0 && fi_ban_t <= FI_BANNER) {
         let y: i64 = 86 + (fi_ban_t > FI_BANNER - 10 ? fi_ban_t - FI_BANNER + 10 : 0);
-        panel(20, y, 120, 24);
+        panel(20, y, 112, 24);
         color(fi_ban_g != 0 ? C_SAND : C_FLAME); cursor(26, y + 4);
         if (fi_ban_g != 0) { text("A GREAT CAIRN CATCHES"); } else { text("THE FIRE CATCHES"); }
         color(C_TEXT); cursor(26, y + 14); land_name(fi_ban_k); text("  FIRE "); num(fi_n);
@@ -14106,19 +14355,20 @@ fn lf_hud() {
 global fi_away_t: i64 = 0; global fi_away_d: i64 = 0; global fi_away_k: i64 = 0;
 fn fi_away_calc(g: i64, t: i64) {
     if (fi_away_t > 0) { fi_away_t -= 1; }
-    let k: i64 = (t < 0 || g == G_CHOOSE || g == G_CARRY || g == G_NIGHT || g == G_BEGUN) ? 0 : (ft_mx[t] + (1 << 24)) * (1 << 26) + ft_mz[t] + (1 << 24);
-    let d: i64 = t < 0 ? 0 : fi_dist(t);
+    let k: i64 = g == G_OUT ? 0 - 1 - fi_fs - 4 * ((fi_fx & 0xFFFFFF) * (1 << 24) + (fi_fz & 0xFFFFFF)) : (t < 0 || g == G_CHOOSE || g == G_CARRY || g == G_NIGHT || g == G_BEGUN) ? 0 : (ft_mx[t] + (1 << 24)) * (1 << 26) + ft_mz[t] + (1 << 24);
+    let d: i64 = g == G_OUT ? fi_fd : (t < 0 ? 0 : fi_dist(t));
     if (k == 0 || k != fi_away_k) { fi_away_k = k; fi_away_d = d; fi_away_t = 0; return; }
     if (d < fi_away_d) { fi_away_d = d; fi_away_t = 0; }
     else if (d > fi_away_d + 30) { fi_away_t = 30; fi_away_d = d; }
 }
 
 
+fn fi_reward() -> bool { return fi_ban_t > 0 && (fi_g == G_WIDER || fi_g == G_RING); }
 global fi_lx: i64 = 3;
 fn fires_line1(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g;
-    if (g == G_OUT) { return text("THE EMBER IS OUT. YOUR FIRE HAS MORE"); }
+    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_CARRY) { return ll_carry1(); }
     if (g == G_NIGHT) { return night_level() >= 8 ? text("IT IS NIGHT. THE COLD BITES") : text("THE NIGHT IS NEAR"); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
@@ -14126,6 +14376,7 @@ fn fires_line1(y: i64) -> i64 {
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
     if (g == G_RING) { text("A RING CLOSES. THE NEXT: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
     if (g == G_GREAT) { return text("THE GREAT CAIRN WILL TAKE A FLAME"); }
+    if (g == G_NEAR && !lf_busy() && inv_count(B_STONE) > 0) { return text("SET THE EMBERSTONE IN THE NEXT BOWL"); }
     if (g == G_NEAR) { text("LIGHT THE NEXT FIRE: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
     return text("FOLLOW THE SMOKE");
 }
@@ -14133,8 +14384,9 @@ fn fires_line2(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
-    if (fi_hut >= 0 && (g == G_CHOOSE || g == G_NEAR || g == G_OUT || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }
-    if (fi_gfill != 0 && g != G_RING && !(g == G_CHOOSE && ((fi_tk / 300) % 2 == 0 || fi_rv_n > 0))) { text("FILL YOUR POT AT THE FIRE: "); return hint_place(); }
+    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame2(); }
+    if (fi_gfill != 0) { text("FILL YOUR POT AGAIN AT THE FIRE: "); return hint_place(); }
+    if (fi_hut >= 0 && (fi_tk / 300) % 2 == 0 && (g == G_CHOOSE || g == G_NEAR || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }
     if (g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
@@ -14310,7 +14562,7 @@ fn ll_carry1() -> i64 {
     if (fi_cs == FC_TAKE) { return text("TAKE THE POT UP AGAIN"); }
     if (fi_cs == FC_TOP) { return text("THE COLD BOWL IS BESIDE YOU"); }
     if (fi_cs == FC_STONE) { return text("SET THE EMBERSTONE IN THE BOWL"); }
-    return text("CARRY THE EMBER UP");
+    return text("CARRY THE FLAME UP");
 }
 fn ll_carry2() -> i64 {
     if (fi_cs == FC_GO) {
@@ -14430,7 +14682,7 @@ fn ll_prompt() -> bool {
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
+    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_DIM, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }
         let t: i64 = place_target();
@@ -14486,6 +14738,7 @@ fn ll_draw_hands() {
     spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);
     spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
     palreset();
+    if (fi_jp > 0) { pal(C_AMBER, C_DUSK); pal(C_SAND, C_SLATE); pal(C_FLAME, C_NIGHT); spr(55, 64 + ox, 92 + oy, 0); palreset(); return; }
     spr(55, 64 + ox, 92 + oy, 0);
     let f: i64 = (g_play_t >> 3) & 3;
     pset(74 + f * 3 + ox, 88 + oy - f, C_AMBER); pset(86 - f * 2 + ox, 87 + oy - ((f + 2) & 3), C_FLAME);
@@ -14841,8 +15094,8 @@ fn dead_tick() {
     static_view();
     backlight(clamp_i64(100 - g_mt / 2, 35, 100));
     panel(10, 40, 140, 56);
-    ctext(46, C_FLAME, "YOUR EMBER GOES OUT");
-    ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW PUT IT OUT" : (g_death_why == 4 ? "THE FALL PUT IT OUT" : "THE COLD TOOK IT")));
+    ctext(46, C_FLAME, "YOUR WARMTH IS GONE");
+    ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW TOOK IT" : (g_death_why == 4 ? "THE FALL TOOK IT" : "THE COLD TOOK IT")));
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
     if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }

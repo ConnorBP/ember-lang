@@ -119,7 +119,7 @@ fn ll_carry1() -> i64 {
     if (fi_cs == FC_TAKE) { return text("TAKE THE POT UP AGAIN"); }
     if (fi_cs == FC_TOP) { return text("THE COLD BOWL IS BESIDE YOU"); }
     if (fi_cs == FC_STONE) { return text("SET THE EMBERSTONE IN THE BOWL"); }
-    return text("CARRY THE EMBER UP");
+    return text("CARRY THE FLAME UP");
 }
 fn ll_carry2() -> i64 {
     if (fi_cs == FC_GO) {                // the first steps: how one walks, until one does
@@ -239,7 +239,7 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
+    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_DIM, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }
         let t: i64 = place_target();
@@ -295,8 +295,9 @@ fn ll_draw_hands() {
     spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);          // the arms
     spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
     palreset();
+    if (fi_jp > 0) { pal(C_AMBER, C_DUSK); pal(C_SAND, C_SLATE); pal(C_FLAME, C_NIGHT); spr(55, 64 + ox, 92 + oy, 0); palreset(); return; }          // empty until the flame that leaps back has landed
     spr(55, 64 + ox, 92 + oy, 0);
-    let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the ember
+    let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the flame
     pset(74 + f * 3 + ox, 88 + oy - f, C_AMBER); pset(86 - f * 2 + ox, 87 + oy - ((f + 2) & 3), C_FLAME);
 }
 

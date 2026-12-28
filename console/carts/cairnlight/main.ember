@@ -31,6 +31,7 @@ import "looks2.ember";
 import "looks3.ember";
 import "looks4.ember";
 import "things.ember";
+import "sources.ember";
 import "use.ember";
 import "shaped.ember";
 import "survive.ember";
@@ -56,6 +57,7 @@ import "long_table.ember";
 import "long_hooks.ember";
 import "long_start.ember";
 import "long_fires.ember";
+import "long_flame.ember";
 import "long_fires_hud.ember";
 import "long_pot.ember";
 import "long_first.ember";
@@ -393,8 +395,8 @@ fn dead_tick() {
     static_view();
     backlight(clamp_i64(100 - g_mt / 2, 35, 100));
     panel(10, 40, 140, 56);
-    ctext(46, C_FLAME, "YOUR EMBER GOES OUT");
-    ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW PUT IT OUT" : (g_death_why == 4 ? "THE FALL PUT IT OUT" : "THE COLD TOOK IT")));
+    ctext(46, C_FLAME, "YOUR WARMTH IS GONE");
+    ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW TOOK IT" : (g_death_why == 4 ? "THE FALL TOOK IT" : "THE COLD TOOK IT")));
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
     if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }

@@ -49,7 +49,7 @@ fn lt_name(id: i64) -> i64 {
     if (id == B_THATCH) { return text("THATCH"); }
     if (id == B_PLASTER) { return text("PLASTER"); }
     if (id == B_WIN_DARK || id == B_WIN_LIT) { return text("WINDOW"); }
-    if (id == B_POT) { return text("EMBER POT"); }
+    if (id == B_POT) { return text("POT"); }
     if (id == B_KEG) { return text("KEG"); }
     if (id == B_BLAZE) { return text("BURNING LEAVES"); }
     if (id == B_BOARD) { return text("ORDER BOARD"); }
