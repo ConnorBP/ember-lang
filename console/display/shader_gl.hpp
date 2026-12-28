@@ -142,6 +142,8 @@ class ShaderGl {
   void set_program_cache(const std::string& dir);
   // tests: replaces the driver's three strings in the key (another driver without another machine); empty = the real ones
   void test_driver_id(const std::string& id) { driver_id_ = id; }
+  std::string driver_tag() const;                // the driver's name as the saved programs keep it
+  bool binary_format_ok(uint32_t format) const;   // a format the driver lists for its program binaries
   // The same, but before init: init then loads its own two programs from the cache too (nothing here touches GL until init).
   void preset_program_cache(const std::string& dir) { want_cache_dir_ = dir; }
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
