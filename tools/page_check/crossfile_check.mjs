@@ -155,6 +155,7 @@ const caretLine = () => ev('(function () { const e = EP.App.editor(); return e.g
 const statusLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (b) { return b.textContent; })`);
 const pickerRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('.ide-pick-opt'), function (r) { return { k: r.querySelector('.ide-opt-k').textContent, name: r.querySelector('.ide-opt-l').textContent, at: r.querySelector('.ide-opt-d').textContent }; })`);
 const popRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('#ide-pop-list .ide-opt'), function (r) { return r.querySelector('.ide-opt-l').textContent; })`);
+const popHas = (start) => wait(`Array.prototype.some.call(document.querySelectorAll('#ide-pop-list .ide-opt .ide-opt-l'), function (e) { return e.getClientRects().length && e.textContent.indexOf(${JSON.stringify(start)}) === 0; })`, 10000);   // the list is open and holds a name that starts so
 const ctrlClickAt = (off) => ev(`(function () { const e = EP.App.editor(), ta = e.textarea, r = ta.getBoundingClientRect(), c = e.ext.caretRect(${off}), lh = c.h, mac = /Mac|iPhone|iPad/.test(String(navigator.platform || navigator.userAgent || ''));
   ta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: !mac, metaKey: mac, clientX: r.left + c.x + 6, clientY: r.top + c.y + lh / 2 })); })()`);
 const keyMod = async (name, code, vk, modifiers) => {
@@ -240,7 +241,7 @@ await sect('import', async () => {
 await sect('completion', async () => {
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await sleep(500);
-  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  await keyMod(' ', 'Space', 32, 2); await popHas('clamp');
   const rows = await popRows();
   check(rows.some((r) => r.indexOf('clamp') === 0), 'completion: typing cla offers clamp from util.ember (' + rows.join(', ') + ')');
   const detail = await ev("(document.querySelector('.ide-pop-detail') || {}).textContent || ''");
@@ -251,7 +252,7 @@ await sect('completion', async () => {
   await insert(MAIN);
   await placeCaret('    cls(1);', 0);
   await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await sleep(500);
-  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  await keyMod(' ', 'Space', 32, 2); await popHas('');
   const members = await popRows();
   check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
   await key('Escape', 'Escape', 27);

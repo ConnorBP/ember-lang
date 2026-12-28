@@ -162,7 +162,7 @@ try {
     await g.nav(APP);
     check(await booted(), 'the next load boots');
     check(await ev("!!navigator.serviceWorker.controller && /\\/app\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)"), 'it is controlled by the worker');
-    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose
+    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path) && !/^\/app\/carts\/\w+\.ember\?/.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose, and so do the games the page fetches quietly 1.2 s after its start (on a slow machine that is before this line)
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
   });
