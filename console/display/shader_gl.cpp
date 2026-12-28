@@ -986,6 +986,29 @@ bool ShaderGl::see_draw(int prog, const CallDesc& c, bool aimed, std::string& er
   return true;
 }
 
+void ShaderGl::draw_state() {
+  g_.GetError();
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  for (unsigned cap : {DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST, CULL_FACE}) g_.Disable(cap);
+  g_.BindBuffer(ARRAY_BUFFER, quad_);
+  g_.EnableVertexAttribArray(0);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
+  g_.ClearColor(0, 0, 0, 1);
+}
+
+bool ShaderGl::see_ahead(const CallDesc& c) {
+  if (!ready_ || !see_ok_ || !see_skip_on_ || !c.see || !*c.see || (pace_on_ && (pace_.off() || pace_.level() > 0))) return false;
+  const int kind = c.see_far ? 2 : c.see_endless ? 1 : 0;
+  const bool aimed = aim_text_ && aimed_text_ && c.vcam, boxes = c.see_boxes && *c.see_boxes;
+  if ((aimed ? std::min(aimed_prog_[kind], aimc_prog_[kind]) : (c.see_far ? see_prog_f_ : c.see_endless ? see_prog_e_ : see_prog_)) < 0) return false;
+  if (boxes && (c.see_clear ? see_clr_[kind] : see_box_[kind]) < 0) return false;
+  draw_state();
+  std::string err;
+  if (see_pass(c, err)) return true;
+  see_key_valid_ = false;
+  return false;
+}
+
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
   ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
@@ -996,13 +1019,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     if (pace_.skip_picture()) { pend_valid_ = false; ++pace_skipped_; return true; }   // the last picture stays (o_idx_, o_lvl_)
   }
   if (n_calls > kMaxCalls) n_calls = kMaxCalls;
-  g_.GetError();
-  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  for (unsigned cap : {DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST, CULL_FACE}) g_.Disable(cap);
-  g_.BindBuffer(ARRAY_BUFFER, quad_);
-  g_.EnableVertexAttribArray(0);
-  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
-  g_.ClearColor(0, 0, 0, 1);
+  draw_state();
 
   pend_valid_ = false;
   // before(): a call that reads the picture of the tick before keeps the slot of its number while it shows, and is drawn once; the others take any slot

@@ -191,6 +191,8 @@ bool grid_gpu(ShaderGl& sg, std::vector<int>& prog_of, std::string& err) {
   return true;
 }
 
+bool g_ahead = false;   // the walk is handed over before the picture is drawn, as the program does while it waits for the picture before (ShaderGl::see_ahead)
+int g_ahead_n = 0;
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
   r.shades = n;
@@ -248,6 +250,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   }
   sg.set_away(ec_away_hu(), ec_away_dist());
   const double t0 = now_ms();
+  if (g_ahead && n == 1) g_ahead_n += sg.see_ahead(calls[0]);
   if (!sg.render(ec_framebuffer(), ec_light_plane(), disp[2] != 0, calls.data(), n, err)) return false;
   if (g_fuse_mode) { r.gpu_ms = now_ms() - t0; return true; }   // the window is drawn from here, not the read-back
   r.gpu_idx.assign(23040, 0);
@@ -1443,6 +1446,14 @@ void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
   ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
   ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
   ok(off.aim_up <= 1, "vox_see: the aim table (all 0 while the aim is off) is sent once, not with every picture (" + std::to_string(off.aim_up) + " in " + std::to_string(off.draws) + " passes)");
+  // the walk handed over before the picture (see_ahead): the same pictures and not one pass more; the first picture has no programs yet and is drawn as ever
+  g_ahead = true; g_ahead_n = 0;
+  const Run ahead = run(true);
+  g_ahead = false;
+  bool same_a = ahead.ok_ && ahead.pics.size() == 12;
+  for (size_t i = 0; same_a && i < 12; ++i) same_a = compare_pics(on.pics[i], ahead.pics[i]).total == 0;
+  std::printf("VOX_SEE_AHEAD handed over in %d of 12 pictures, %lld passes drawn (without: %lld)\n", g_ahead_n, ahead.draws, on.draws);
+  ok(same_a && g_ahead_n == 11 && ahead.draws == on.draws, "vox_see ahead: a walk handed over before its picture is drawn once and gives the same picture");
   ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
 }
 

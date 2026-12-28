@@ -109,6 +109,9 @@ class ShaderGl {
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
+  // The walk of the next picture, handed to the chip before that picture is drawn, while the one before is still on its way: render() then finds it drawn (the same key) and leaves it out. False, and
+  // nothing drawn, while a program it needs is not built.
+  bool see_ahead(const CallDesc& c);
   void set_chip_aim(const char* (*aim)(int), const char* (*aimed)(int)) { aim_text_ = aim; aimed_text_ = aimed; see_key_valid_ = false; }   // ec_aim_glsl, ec_see_glsl_aimed (null: off)
   long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
   void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
@@ -253,6 +256,7 @@ class ShaderGl {
   bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
+  void draw_state();
   bool see_pass(const CallDesc& c, std::string& err);
   bool see_draw(int prog, const CallDesc& c, bool aimed, std::string& err, bool two = false);
   // the coarse start made by the chip in a pass of its own before the first walk pass (see aim_glsl); off until set_chip_aim
