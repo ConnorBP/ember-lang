@@ -17,12 +17,14 @@ constexpr int kFlowKinds = 2;
 constexpr int kFlowRow0 = 320;          // the first of the 256 rows of the map of heights that say how high running liquid stands (row 320 + x, texel z: two surfaces of 16 bits)
 constexpr int kFlowBasinMost = 1024;    // `fill` at most
 constexpr int kFlowTickLooks = 256;     // cells one tick looks at
+constexpr int kFlowTickNotes = 512, kFlowTickBoxes = 16;   // single cells and boxes the cart writes in a tick that are looked at by themselves; more: their pieces are looked through instead
 constexpr int kFlowTickLamps = 3;       // cells a liquid that gives light comes to or leaves in one tick
-constexpr int kFlowTickBasin = 4096;    // cells one tick visits to measure basins
+constexpr int kFlowTickBasin = 1536;    // cells one tick visits to measure basins
 
 bool flow_on();                         // some liquid runs in this cart
 bool flow_run_id(int id);               // the block is a running liquid
 bool flow_live();                       // running liquid is somewhere in the window
+void flow_blocks_changed();             // vox_block was called: which block is a wall, a plant, a liquid
 void flow_reset();                      // another cart
 void flow_new_world();                  // another world: the lists are forgotten, the liquids stay
 // vox_flow: src runs as run. how: bits 0..3 the blocks it reaches on flat ground (1..7), bits 4..11 the ticks a block takes (4..255), bits 12..22 the largest hollow it fills (0..1,024 cells),

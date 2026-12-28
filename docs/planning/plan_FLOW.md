@@ -13,7 +13,8 @@ Plan of 2026-12-28 for the builders of `ll-flow` and `ll-slag` (`plan_LONG_LAND.
 
 1. **Only sources and solid blocks are real; everything that runs is worked out from them.** The state in which a flood settles is a pure function of the two. So the order of work, the edge of the made land, a full
    list, a restart in the middle: none of them can change the outcome, only when it is reached. A flood ends by itself, what is cut off runs dry and leaves nothing, and no source is ever lost or doubled.
-2. **Closed hollows fill.** A keg's crater at a bank becomes a bay, level with the river, in 3.4 seconds; a cellar fills; a moat of 300 cells takes 15 seconds. Shut the leak and it sinks away evenly, also in seconds.
+   (Two things are events and stay: slag that has set, and a small pond of the land that somebody has let out.)
+2. **Closed hollows fill.** A keg's crater at a bank becomes a bay, level with the river, in two to four seconds; a cellar fills; a moat of 300 cells takes 15 seconds. Shut the leak and it sinks away evenly, also in seconds.
    This one addition is what makes it look like water; without it a crater beside a river stays a hole with a wet floor for ever.
 3. **It costs the picture nothing while nothing runs, and holds 60 pictures a second when much does** [H]: two kegs at a river bank every six seconds: 60.6 pictures a second, no second under 59, with and without the
    running. A hill with 360 running cells in view: 60.5; the chip is busy 62 % of the time without water on that hill and 71 to 83 % with it.
@@ -50,8 +51,8 @@ Four ways, the same views (`EMBER_FLOW_DRAW` was a local switch and is not in th
 |---|---|---|
 | no water on the hill | | 61.6 %, 62.0 % (10.3 ms of 16.7) |
 | whole cubes, only the colours say that it is thin | on level ground a wall of water one block high; on a hill hardly to be told from the others | 70.5 % (11.7 ms) |
-| only half and whole blocks | the edge of a puddle is a step to the knee | as the next |
-| heights in level steps | right; small steps show near the source | as the next |
+| only half and whole blocks | the edge of a puddle is a step to the knee | not measured apart: the same pass, the same text |
+| heights in level steps | right; small steps show near the source | the same |
 | **heights that lean the way it runs** | **right, no steps** | **71.1, 79.1, 82.8 % (11.9 to 13.8 ms)** |
 
 - So where much runs the second walk costs 0.1 to 2 ms (it wanders by that much from one start of the program to the next), the colours of water instead of turf 1.4 ms, and nothing is paid when none is in view.

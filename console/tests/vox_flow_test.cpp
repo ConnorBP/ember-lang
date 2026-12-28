@@ -150,13 +150,15 @@ void bounded(int runs, int reach, int fill, int chan) {
             const uint8_t* c = vox::state().cells;
             for (size_t i = 0; i < m.t.size(); ++i) m.t[i] = (c[i] & 0x80) || c[i] == RUN ? 0 : c[i] == WATER ? 2 : 1;
             ok(m.settle(), "the plain model settles");
-            int bad = 0, first = -1;
+            int bad = 0, first = -1, thin = 0;
             for (size_t i = 0; i < m.t.size(); ++i) {
                 if (m.t[i] != 0) continue;
                 const int v = c[i] == RUN ? vox::state().xl[i] & 127 : 0, f = c[i] == RUN ? vox::state().xl[i] >> 7 : 0;
+                if (c[i] == RUN && v == 0 && f == 0) ++thin;
                 if (v != m.v[i] || f != m.f[i]) { ++bad; if (first < 0) first = int(i); }
             }
             ok(bad == 0, "run " + std::to_string(r) + " edit " + std::to_string(k) + ": " + std::to_string(bad) + " cells differ" + (first < 0 ? "" : ", the first at " + std::to_string(first / sy / sz) + " " + std::to_string(first % sy) + " " + std::to_string(first / sy % sz) + ": model " + std::to_string(m.v[size_t(first)]) + "/" + std::to_string(m.f[size_t(first)]) + " engine " + std::to_string(c[first] == RUN ? vox::state().xl[first] & 127 : -1) + "/" + std::to_string(vox::state().xl[first] >> 7)));
+            ok(thin == 0, "no cell is left that runs without water: " + std::to_string(thin));
             ok(vox::light_check(), "the light is the one of a relight");
             if (bad) break;
         }
@@ -441,6 +443,29 @@ void bench() {
         for (int k = 0; k < 24; ++k) vox::box(vox::wide_place(-60, 9, -20 + k), vox::wide_place(-20, 11 + k / 2, -20 + k), ROCK, -1, &u, &bad);
         vox::box(vox::wide_place(-60, 9, 4), vox::wide_place(-20, 26, 5), ROCK, -1, &u, &bad);
         for (int k = 0; k < 9; ++k) put(-56 + k * 4, 23, 3, WATER); });
+    // a cart that does nothing but trouble the water: many small boxes and cells beside it every tick
+    for (int kind = 0; kind < 3; ++kind) {
+        vox::reset();
+        int64_t u = 0; bool bad = false;
+        vox::endless_new(1, &u);
+        blocks();
+        vox::flow_define(WATER, RUN, how(7, 4, 1024, 1), 0);
+        vox::flow_define(SLAG, SLAGRUN, how(3, 4, 0, 2), WATER | CLINK << 8);
+        vox::set_cam(0, 12 * 256, 0);
+        ready(100);
+        vox::flow_stat() = vox::FlowStat();
+        double worst = 0, all = 0; int64_t units = 0;
+        for (int t = 0; t < 120; ++t) {
+            if (kind == 0) for (int i = 0; i < 1000; ++i) { const int x = 5 - (i % 40), z = (i * 7) % 90 - 45; vox::box(vox::wide_place(x, 7, z), vox::wide_place(x + 3, 10, z + 4), t & 1 ? 0 : ROCK, t & 1 ? ROCK : 0, &u, &bad); units += u; }
+            else if (kind == 1) for (int i = 0; i < 4000; ++i) { vox::set(5 - (i % 40), 8, (i / 40) - 50, t & 1 ? 0 : ROCK, &u, &bad); units += u; }
+            else for (int i = 0; i < 60; ++i) { vox::set(-(i % 40), 14, i * 3 - 90, (t + i) % 3 == 0 ? 0 : i & 1 ? WATER : SLAG, &u, &bad); units += u; }
+            const double a = now_ms();
+            vox::flow_tick();
+            const double d = now_ms() - a;
+            worst = std::max(worst, d); all += d;
+        }
+        std::printf("hostile %d: flow_tick mean %.2f ms worst %.2f ms, the writes cost %lld units a tick (notes %.2f ms a tick)\n", kind, all / 120, worst, (long long)units / 120, vox::flow_stat().note_ns / 1e6 / 120);
+    }
 }
 }  // namespace
 
