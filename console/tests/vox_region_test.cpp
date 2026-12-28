@@ -1182,13 +1182,47 @@ int64_t hash_after_load(const std::vector<uint8_t>& bytes, bool* tower) {
   return ec_stat(17);
 }
 std::string slurp_text(const std::string& path) { std::vector<uint8_t> v; ls::read_bounded_bytes(path, v, 1 << 20); return std::string(v.begin(), v.end()); }
+// the same for a region of rule 2 (format 4): the tower and the pit in region 1 (x 512 on) of the cart with the second rule
+const Plan kLand2Plan{600, 20, 620, 36};
+std::vector<uint8_t> land2_bytes() {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  g_src_override = cart_rule2();
+  if (!start(h, 610, 30)) { g_src_override.clear(); return {}; }
+  build(h, kLand2Plan);
+  settle(h);
+  h.flush();
+  g_src_override.clear();
+  const auto it = h.mem.find(std::make_tuple(kSeed, int64_t(1), int64_t(0)));
+  return it == h.mem.end() ? std::vector<uint8_t>() : it->second;
+}
+int64_t land2_hash(const std::vector<uint8_t>& bytes, bool* tower) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  h.mem[std::make_tuple(kSeed, int64_t(1), int64_t(0))] = bytes;
+  g_src_override = cart_rule2();
+  if (!start(h, 610, 30)) { g_src_override.clear(); return -1; }
+  tick(h, 30);
+  g_src_override.clear();
+  *tower = vox::get(kLand2Plan.tx, 30, kLand2Plan.tz) == 7 && vox::get(kLand2Plan.px + 3, 12, kLand2Plan.pz + 3) == 0 && vox::get(kLand2Plan.px + 3, 7, kLand2Plan.pz + 3) == 1 && vox::get(kLand2Plan.px + 20, 29, kLand2Plan.pz + 3) == 2;
+  return ec_stat(17);
+}
 void fixture_test(const std::string& repo, bool write) {
   const std::string dir = repo + "/console/tests/fixtures/";
   const std::vector<uint8_t> mine = fixture_bytes();
   bool tower = false;
   const int64_t hash = hash_after_load(mine, &tower);
   ok(!mine.empty() && tower, "a tower and a pit built, saved and loaded again in a fresh program are there");
+  const std::vector<uint8_t> l2 = land2_bytes();
+  bool l2tower = false;
+  const int64_t l2hash = land2_hash(l2, &l2tower);
+  ok(!l2.empty() && l2[2] == 4 && l2tower, "a tower and a pit built in a region of rule 2, saved (format 4) and loaded again in a fresh program are there, on the new hills");
   if (write) {
+    ls::atomic_write_file(dir + "region_land2.bin", l2.data(), l2.size());
+    const std::string t2 = "bytes " + std::to_string(l2.size()) + "\nhash " + std::to_string(l2hash) + "\n";
+    ls::atomic_write_file(dir + "region_land2.txt", reinterpret_cast<const uint8_t*>(t2.data()), t2.size());
     ls::atomic_write_file(dir + "region_tower.bin", mine.data(), mine.size());
     const std::string t = "bytes " + std::to_string(mine.size()) + "\nhash " + std::to_string(hash) + "\n";
     ls::atomic_write_file(dir + "region_tower.txt", reinterpret_cast<const uint8_t*>(t.data()), t.size());
@@ -1203,6 +1237,16 @@ void fixture_test(const std::string& repo, bool write) {
   char want[64];
   std::snprintf(want, sizeof want, "hash %lld", (long long)hash2);
   ok(tower2 && slurp_text(dir + "region_tower.txt").find(want) != std::string::npos, "loading the pinned file gives the pinned world (hash " + std::to_string(hash2) + "); the web module loads the same file and must give the same hash");
+  {
+    std::vector<uint8_t> pin2;
+    ls::read_bounded_bytes(dir + "region_land2.bin", pin2, 1 << 20);
+    ok(pin2 == l2, "the region of rule 2 this core writes is byte for byte the pinned file console/tests/fixtures/region_land2.bin (format 4; the web test builds it again and compares)");
+    bool t2 = false;
+    const int64_t h2 = land2_hash(pin2, &t2);
+    char want2[64];
+    std::snprintf(want2, sizeof want2, "hash %lld", (long long)h2);
+    ok(t2 && slurp_text(dir + "region_land2.txt").find(want2) != std::string::npos, "loading the pinned region of rule 2 gives the pinned world (hash " + std::to_string(h2) + ")");
+  }
   std::vector<uint8_t> bent = pinned;
   bent[bent.size() / 2] ^= 1;
   bool t3 = false;
