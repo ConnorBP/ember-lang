@@ -52,6 +52,7 @@ struct Kind {
 };
 Kind K[kFlowKinds];
 uint8_t g_role[kFlowKinds][256];
+bool g_used = false;                         // some cart has called vox_flow since the program began
 bool g_any = false, g_self = false;          // g_self: the writes are the flow's own
 int64_t g_now = 0;
 uint8_t g_has[256];                          // the piece (16 x 16 columns) may hold running liquid
@@ -123,7 +124,7 @@ inline bool step(uint32_t p, int d, uint32_t* q) {
 }
 inline int role(int k, uint32_t p) { return g_role[k][mut().cells[at(p)]]; }
 inline int nrole(int k, uint32_t p, int d, uint32_t* q) { if (!step(p, d, q)) return *q == 1 ? kUnknown : kWall; return role(k, *q); }
-inline int val(uint32_t p) { return mut().xl[at(p)] & 127; }
+inline int val(uint32_t p) { return std::min(mut().xl[at(p)] & 127, kFull); }   // (a state out of a file or a cart that plays with vox_block may be any byte: the next look puts it right)
 inline bool pool(uint32_t p) { return (mut().xl[at(p)] & 128) != 0; }
 inline bool isfree(int r) { return r == kFree || r == kWash || r == kRun; }
 
@@ -324,7 +325,7 @@ void apply(int64_t price = kUnitWrite) {
     if (g_live[0] && g_live[1]) { g_ground = true; ++g_epoch; }   // (each liquid is a wall to the other)
     const int64_t t0 = now_ns();
     int64_t u = 0;
-    light_change_many(g_mc, &u);
+    if (lit()) light_change_many(g_mc, &u); else light_restart();   // (a source put beside the other liquid while the world is being lit: it is lit from the beginning, as for any other write)
     g_st.light_ns += now_ns() - t0;
     g_self = false;
     g_wr.clear();
@@ -479,7 +480,8 @@ void looks(int k, size_t n) {
     }
     const State& S = mut();
     static std::vector<uint32_t> ch;
-    ch.clear();
+    static std::vector<N> vals;   // the states that change (here `unk` says that the cell is full)
+    ch.clear(); vals.clear();
     const int o = k ^ 1;
     for (const N& e : nv) {
         const int64_t i = at(e.p);
@@ -495,7 +497,7 @@ void looks(int k, size_t n) {
         if (!run) { if (g_role[k][id] == kWash) event(e.p, id); else if (L.tell) event(e.p, 0); g_wr.push_back(Wr{e.p, uint8_t(L.run)}); ++g_st.wet; }
         ch.push_back(e.p);
         if (v == 0 && !pool(e.p) && !g_h.count(e.p)) { g_wr.push_back(Wr{e.p, 0}); continue; }
-        set_val(e.p, v, run && pool(e.p));
+        vals.push_back(N{e.p, v, run && pool(e.p)});   // (after the writes: where a plant stands its light lies in that byte)
         L.wetlist.push_back(e.p);
         if (!run && K[o].on && K[o].meets) {   // the other one is what sets
             sets_beside(o, e.p, ch);
@@ -514,6 +516,7 @@ void looks(int k, size_t n) {
     bool solid = false;
     for (const Wr& w : g_wr) solid = solid || (w.id && !flow_run_id(w.id));
     apply();
+    for (const N& e : vals) if (role(k, e.p) == kRun) set_val(e.p, e.v, e.unk);
     if (solid) { ++g_epoch; g_ground = true; }
     for (const uint32_t c : ch) { around(k, c); if (solid && K[o].on) around(o, c); }
     if (solid) for (const uint32_t c : ch) mark_near(X(c), Z(c));
@@ -790,6 +793,12 @@ void make_cols() {
 bool flow_on() { return g_any; }
 void flow_block_changed(int id) {
     if (!g_any) return;
+    const Block& b = mut().blk[id];
+    for (Kind& L : K) if (L.on && L.run == id && (b.open || !(b.flags & kFlagLiquid))) {   // the running block is a plant, a shape or a stone now: this liquid runs no more (its cells are ordinary blocks, their light lies where their state lay)
+        for (const auto& j : L.jobs) for (const uint32_t c : j.second.cells) g_h.erase(c);
+        L = Kind();
+        g_any = K[0].on || K[1].on;
+    }
     make_role(id);
     ++g_epoch; g_ground = true;   // (a wall may be a plant now)
 }
@@ -797,6 +806,7 @@ bool flow_run_id(int id) { return g_any && id != 0 && ((K[0].on && id == K[0].ru
 bool flow_live() { if (g_any) for (const uint8_t h : g_has) if (h) return true; return false; }
 FlowStat& flow_stat() { return g_st; }
 void flow_new_world() {
+    if (!g_used) return;            // (the console's device resets the world while the program's globals are still being made: the lists of this file may not be there yet)
     for (Kind& k : K) k = Kind();   // (the liquids, too: they belong to the world they were made for. A cart that goes on to a world without running water does not say vox_flow there)
     g_any = false;
     std::memset(g_has, 0, sizeof g_has);
@@ -829,7 +839,7 @@ bool flow_define(int64_t src, int64_t run, int64_t how, int64_t meets) {
     L.on = true; L.src = int(src); L.run = int(run); L.cost = 64 / (reach + 1); L.chan = chan; L.period = ticks; L.fill = fill; L.pond = std::min(pond, 3000); L.tell = (how >> 40) & 1;
     L.meets = other; L.makes = makes;
     L.hollowed = L.hollowed || fill > 0;
-    g_any = true;
+    g_any = g_used = true;
     S.xl_on = true;      // the texture has the light plane, and xl holds the running cells' state
     S.boxes_on = true;   // the second walk draws them
     make_roles();

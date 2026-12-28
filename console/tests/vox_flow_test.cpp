@@ -166,7 +166,7 @@ void bounded(int runs, int reach, int fill, int chan, bool shapes = false) {
             else if (e < 8) put(x, y, z, WATER);
             else if (e == 8) { bool bad = false; vox::ball(x | y << 8 | z << 16, 4 + rnd(9), rnd(3) ? 0 : ROCK, -1, &u, &bad); }
             else { std::vector<int> c; for (int i = 0; i < sx * sy * sz; ++i) if (vox::state().cells[i] == WATER) c.push_back(i); if (!c.empty()) { const int i = c[size_t(rnd(int(c.size())))]; put(i / sy / sz, i % sy, i / sy % sz, 0); } }
-            if (rnd(3) == 0) { for (int q = rnd(30); q > 0; --q) vox::flow_tick(); continue; }
+            if (rnd(3) == 0) { for (int q = rnd(30); q > 0; --q) vox::flow_tick(); if (shapes) ok(vox::light_check(), "in the middle of a flood the light is the one of a relight"); continue; }
             const int n = settle(60000);
             ok(n < 60000, "it settles");
             ++settled;
@@ -546,6 +546,26 @@ void kept_blocks() {
     }
     ok(lost == 0, "blocks put into a hollow while it fills stay: " + std::to_string(lost) + " of " + std::to_string(all) + " are gone");
 }
+// water that comes to plants beside a lamp, and the light after every tick; a running block that becomes something else
+void washed() {
+    int64_t u = 0;
+    slab(48, 16, 48);
+    vox::flow_define(WATER, RUN, how(7, 4, 0, 0) | int64_t(1) << 40, 0);
+    for (int x = 14; x < 28; ++x) for (int z = 14; z < 28; ++z) put(x, 6, z, (x + z) % 3 ? REED : GLOWREED);
+    put(18, 7, 20, 9); put(23, 6, 17, 9);
+    put(20, 6, 20, WATER);
+    int wrong = 0, plants = 0;
+    for (int t = 0; t < 80; ++t) { vox::flow_tick(); wrong += !vox::light_check(); }
+    for (int64_t e; (e = vox::flow_next()) != -1;) plants += plant(vox::flow_was());
+    ok(plants > 40, "plants are washed away and told: " + std::to_string(plants));
+    ok(wrong == 0, "the light beside washed plants is right after every tick: wrong after " + std::to_string(wrong));
+    ok(vox::get(22, 6, 20) == RUN, "water stands where they stood");
+    vox::set_block(RUN, 0, 0, 256, &u);   // a plant now: nothing runs any more, and nothing is written where its light lies
+    while (!vox::relight(&u)) {}
+    put(21, 6, 20, 0);
+    for (int t = 0; t < 80; ++t) vox::flow_tick();
+    ok(!vox::flow_on() && vox::get(21, 6, 20) == 0 && vox::light_check(), "a running block that becomes a plant is one");
+}
 // two liquids at once: the outcome hangs on time, but nowhere does slag stand beside water, no source of water is lost, and each block they make is told once
 void two_liquids(int runs) {
     static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -726,7 +746,7 @@ void hostile_budget() {
     }
 }
 // everything beside the random worlds
-void corners() { another_world(); refused(); many_hollows(); kept_blocks(); packed(); big_boxes(); heavy_pieces(); ponds(true); }
+void corners() { another_world(); refused(); washed(); many_hollows(); kept_blocks(); packed(); big_boxes(); heavy_pieces(); ponds(true); }
 void bench() {
     scene("a keg at the bank", [] { eball(4, 9, 0, 12, 0, ROCK); });
     scene("the same with a lamp beside it", [] { put(1, 11, 3, 9); eball(4, 9, 0, 12, 0, ROCK); });
