@@ -33,7 +33,7 @@ No source files were modified during this audit. All findings are verified direc
 
 ## HIGH Findings
 
-### H1. Heap buffer under-read in `vox_draw` on shaped block boundary
+### H1. Heap buffer under-read in `vox_draw` on shaped block boundary (repaired 2026-12-27: the place in front of the face is checked against the world before its light is read; test vox_draw_edge, with a control. The GPU twin and the body code already check their bounds)
 - **Where:** `console/core/console_vox.cpp:1025-1033` (also `console/core/console_vox_internal.hpp:18-21`)
 - **Mechanism:** When the camera sits inside a box-shaped block (`eye_boxes == true`, `here == true` at line 886) exactly on its lower face (`ex == 0`, `ey == 0`, or `ez == 0`, permitted by `clampi(S.cx, 0, ...)` at line 804) looking inward along `+x`/`+y`/`+z`, `ray_boxes` hits the outer face at `in == 0` with `inner = false` and `face` in `{0, 2, 4}` (`sgn* == +1`). Line 1025 computes `pi` outside the world, and line 1031 dereferences `cell_lb(pi)` *before* line 1033's bounds check:
   ```cpp
@@ -48,7 +48,7 @@ No source files were modified during this audit. All findings are verified direc
   - Endless world (`Wr == true`): `widx` wraps `x`/`z` with `& 255` but does not clamp `y`, so `ey == 0, y == 0, sgny == +1` reads `y = -1` (`S.cells[-1]` at column `(0, 0)`).
 - **Fix:** Compute `fx_`, `fy_`, `fz_` first and check `0 <= fx_ < sxm && 0 <= fy_ < sym && 0 <= fz_ < szm` (and `0 <= fy_ < sym` for `Wr`) before computing `pi` or calling `cell_lb(pi)`.
 
-### H2. `ec_reset()` overwrites list/map globals without resetting `Module::lists` (`ListStore`)
+### H2. `ec_reset()` overwrites list/map globals without resetting `Module::lists` (`ListStore`) (not confirmed: the store reads an all-zero pair in the globals as a host reset, makes the list empty again and zeroes what it grows into; the old block is reused, not charged twice. console_headless section 8 now grows a list after ec_reset and reads zeroes)
 - **Where:** `console/core/console_runtime.cpp:1183-1200` (vs creation at `514-521`)
 - **Mechanism:** `runtime_reset()` copies `m.initial_image` back into `m.gb_store` (zeroing growable list/map `{ptr, len}` headers), then calls `start_module(true)` without rebuilding `m.lists`:
   ```cpp
