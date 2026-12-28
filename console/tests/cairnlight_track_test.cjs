@@ -38,7 +38,7 @@ const OPS = `
     if (op == 302) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(LL_SEA); }
     if (op == 420) { tracen(tk_have ? 1 : 0); tracen(tk_ex); tracen(tk_ey); tracen(tk_ez); tracen(tk_laid); tracen(tk_msg_t > 0 ? tk_msg : 0); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_yaw16); tracen(inv_count(B_TRACK)); tracen(inv_count(B_BOARDS)); tracen(vox_ready()); tracen(g_vx); tracen(g_vz); tracen(g_mode); tracen(ct_on ? 1 : 0); tracen(g_hit_dummy); }
     if (op == 421) { tracen(march_x(load(51), load(52))); tracen(march_z(load(51), load(52))); }
-    if (op == 414) { let n: i64 = thing_near(load(51), load(52), 200, CT_KIND); tracen(n); for (let mut i: i64 = 0; i < n && i < 6; i += 1) { let id: i64 = thing_nth(i); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(thing_get(id, 4)); tracen(thing_get(id, 5)); tracen(thing_get(id, 6)); tracen(thing_get(id, 7)); } }
+    if (op == 414) { let n: i64 = thing_near(load(51), load(52), 200, CT_KIND); tracen(n); for (let mut i: i64 = 0; i < n && i < 6; i += 1) { let id: i64 = thing_nth(i); tracen(id); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(thing_get(id, 4)); tracen(thing_get(id, 5)); tracen(thing_get(id, 6)); tracen(thing_get(id, 7)); } }
     if (op == 415) { let x0: i64 = load(51); let z0: i64 = load(52); let y0: i64 = load(53); let a: i64 = load(54); let n: i64 = load(55);      // a staircase line of n pieces from (x0, z0) at height y0 going +x +z in turn (a = 0), or a straight along +x (a = 1)
         let mut x: i64 = x0; let mut z: i64 = z0; for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x, y0, z, B_TRACK); if (a == 1 || (i & 1) == 0) { x += 1; } else { z += 1; } }
         tracen(x); tracen(z); }
@@ -47,6 +47,7 @@ const OPS = `
     if (op == 418) { let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let mut c: i64 = 0; for (let mut i: i64 = 0; i < 80; i += 1) { if (tk_is(vox_get(x + i, y, z))) { c += 1; } } tracen(c); tracen(vox_get(x, y, z)); tracen(vox_get(x + 1, y, z)); tracen(vox_get(x + 2, y, z)); }
     if (op == 419) { let x: i64 = load(51); let y: i64 = load(52); let z: i64 = load(53); let d: i64 = load(54); let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d]; let dy: i64 = tk_at(x, y, z, d); let nv: i64 = vox_get(nx, y + dy, nz);
         tracen(ct_can_go(x, y, z, d) ? 1 : 0); tracen(dy); tracen(nv); tracen(tk_mask(nx, y + dy, nz, nv)); tracen(ct_exit(nx, y + dy, nz, nv, (d + 2) & 3)); tracen(ct_free(nx, y + dy, nz) ? 1 : 0); tracen(tk_cm(nx, y + dy, nz)); }
+    if (op == 422) { thing_del(load(51)); }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -401,6 +402,41 @@ async function layScene(src, dpad) {
   }
   return out;
 }
+// a cart in the middle of a bend, the game saved and started again from the same files; and the land asleep far away
+async function restartScene(src) {
+  const R = await field(src), s = R.s, out = { ok: R.ok };
+  const X0 = R.x0 + 60, Z0 = R.z0 + 8;
+  const ids = await E(s, 411, X0, PY + 1, Z0, 0, 0);
+  const cb = ids[1];
+  await E(s, 422, ids[0]); await E(s, 422, ids[2]);
+  await E(s, 407, cb, 6, 0);
+  let st, n = 0;
+  for (; n < 60; n++) { await E(s, 408, cb, 10); st = await E(s, 406, cb); if (st[1] === X0 + 39 && st[3] === Z0) break; }
+  out.inBend = st[1] === X0 + 39 && st[3] === Z0; out.at = [st[1], st[3], st[4] >> 16 & 15];
+  const before = await E(s, 406, cb);
+  await E(s, 407, cb, 5, 4000);
+  const rb = await runCart(s, cb, 600);
+  for (const f of [1, 2, 3, 4]) await E(s, 407, cb, f, before[f]);
+  await E(s, 407, cb, 5, 0);
+  await flush(s);
+  // the twin goes on in this run; the restarted run must do the same
+  const s2 = await boot(R.host, src);
+  await toTitle(s2);
+  s2.cmd(2); await tk(s2, 0);
+  await hop(s2, X0 + 30, PY + 1, Z0 + 4, 0, 0, 30);
+  for (let i = 0; i < 6; i++) await run(s2, 20, 0);
+  const near = await E(s2, 414, X0 + 39, Z0); out.nearN = near[0];
+  const cb2 = near[1];
+  const after = await E(s2, 406, cb2);
+  out.same = near[0] >= 1 && JSON.stringify(before.slice(0, 4)) === JSON.stringify(after.slice(0, 4)) && after[5] === 0 && (after[4] >> 16) === (before[4] >> 16);
+  out.before = before.slice(0, 7); out.after = after.slice(0, 7);
+  await E(s2, 407, cb2, 4, before[4]); await E(s2, 407, cb2, 5, 4000);
+  const ra = await runCart(s2, cb2, 600);
+  out.twin = ra.x === rb.x && ra.z === rb.z && Math.abs(ra.al - rb.al) < 2000 && Math.abs(ra.dist - rb.dist) < 1500;
+  out.ends = [ra.x, ra.z, rb.x, rb.z];
+  out.on = await rd(s2, ra.x, ra.y, ra.z);
+  return out;
+}
 
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
@@ -514,6 +550,14 @@ async function main() {
 }
 async function realScenes() {
   const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('restart')) {
+    section('a restart in the middle of a bend');
+    const r = await restartScene(CART);
+    console.log('  ' + JSON.stringify(r));
+    check(r.inBend, 'a cart is in the bend piece (' + r.at + ')');
+    check(r.same, 'the game saved and started again: the cart is in the same piece with the same exits; its land slept, so it stands still');
+    check(r.twin && r.ends[0] !== 0, 'and the restarted cart goes on exactly as the one that never stopped (' + r.ends + ')');
+  }
   if (want('lay')) {
     section('laying: track in the hand, USE held, walk');
     const l = await layScene(CART, false);

@@ -237,7 +237,7 @@ fn ct_step(id: i64) {
     if (pv < 0) { return; }                         // the land is not there: it waits
     let fl: i64 = a >> 20;
     let ridden: bool = (fl & 1) != 0;
-    if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20) { ct_reseat(id); } return; }      // strayed: it looks for track now and then
+    if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !(pv == 0 || pv == B_WATER || pv == B_REEDS || pv == B_CURTAIN)) { ct_reseat(id); } return; }      // strayed: it looks for track now and then
     if (!tk_is(pv) || !ct_free(x, y, z)) { ct_reseat(id); return; }
     let mut al: i64 = a & 65535; let mut eo: i64 = (a >> 16) & 3; let mut ei: i64 = (a >> 18) & 3;
     let mass: i64 = ct_mass(c);
@@ -469,6 +469,8 @@ fn ct_tick() {
 // a cart that wakes with its land: it goes on as it was (a ridden flag nobody holds is let go in the next tick)
 fn ct_wake(id: i64, kind: i64, slept: i64) {
     if (kind != CT_KIND) { return; }
+    // nobody sits in it, its land slept: it stands still when it wakes
+    if (((thing_get(id, 4) >> 20) & 1) == 0 || ct_ride_load == 0) { thing_set(id, 5, 0); }
 }
 
 // ---- the picture ----
