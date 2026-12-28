@@ -1,0 +1,302 @@
+// THE LONG LAND, package ll-track: laying a line with the track in the hand (the pieces and their pictures are in long_track.ember), the line that shows ahead, taking back, and what is said about it.
+
+// ---- laying: a mode ----
+const TK_GAP: i64 = 0 - 1000;       // no ground within reach: a gap or water
+const TK_UNREADY: i64 = 0 - 2000;   // the land there is not made yet
+global tk_ghost: bool = false;      // the end of the line is where the first piece was to start (no piece stands there)
+fn tk_say(m: i64) { tk_msg = m; tk_msg_t = 150; }
+fn tk_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_TRACK; }
+fn tk_use_held() -> bool { return bt(8) || (g_stk == 0 && bt(5)); }
+fn tk_laying() -> bool { return !ll_busy() && tk_hand() && tk_use_held() && tk_have; }
+fn tk_soft(v: i64) -> bool {
+    return v == B_TURF || v == B_LOAM || v == B_SLATE || v == B_SAND || v == B_LEAF || v == B_STONE || v == B_MUD || v == B_SNOW || v == B_ICE || v == B_WOOD
+        || v == B_ASH || v == B_CLINKER || v == B_CRUST || v == B_ROAD || v == B_RLEAF || v == B_ASHROOT;
+}
+fn tk_ground(v: i64) -> bool { return v > 0 && !is_water(v) && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
+// the top solid cell of a column near y0 (eight above to five below), TK_GAP for water or nothing, TK_UNREADY while the land is not there
+fn tk_surface(x: i64, z: i64, y0: i64) -> i64 { return tk_scan(x, z, y0 + 8, y0 - 5); }
+fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
+    for (let mut y: i64 = hi; y >= lo; y -= 1) {
+        let v: i64 = vox_get(x, y, z);
+        if (v < 0) { return TK_UNREADY; }
+        if (is_water(v)) { return TK_GAP; }
+        if (tk_ground(v)) { return y; }
+    }
+    return TK_GAP;
+}
+fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, cut3: i64, boards: i64) {
+    if (tk_hn == 16) {
+        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; tk_hw[i] = tk_hw[i + 1]; }
+        tk_hn = 15;
+    }
+    tk_hx[tk_hn] = x; tk_hy[tk_hn] = y; tk_hz[tk_hn] = z; tk_hid[tk_hn] = old; tk_hc[tk_hn] = max(cut1, 0) | (max(cut2, 0) << 8) | (max(cut3, 0) << 16); tk_hb[tk_hn] = boards; tk_hn += 1;
+}
+// What the piece beyond (ex, ey, ez) in direction d would be; `ok`: the last two pieces were level, so this one may be a step up or down (one block in three). Changes nothing: laying and the line that
+// shows ahead ask the same question. 0: it can be laid at (tp_x, tp_y, tp_z), else the number of the line that says why not, TK_MSG_QUIET when nothing is to be said (a piece stands there, no land yet)
+const TK_MSG_QUIET: i64 = 99;
+global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_run: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0; global tp_c3: i64 = 0;
+fn tk_open(v: i64) -> bool { return v == 0 || is_water(v) || v == B_REEDS; }
+fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
+    let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
+    tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_run = false; tp_fill = false;
+    for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
+    // where there is room for a rider's head already, the ground is what lies under it: the line goes in under a roof (of glass, over a station), under trees, through a tunnel and along a cave
+    let yt: i64 = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
+    if (yt == TK_UNREADY) { return TK_MSG_QUIET; }
+    let mut yn: i64 = py;
+    if (yt == TK_GAP) {
+        tp_bridge = true;
+        if (ok && is_water(vox_get(nx, py + 1, nz))) { yn = py + 1; tp_top = yn; }       // water that has run over the ground where the line would lie: it goes up onto it, a causeway (under water no cart rolls)
+    }
+    else {
+        yn = ok ? clamp(yt, py - 1, py + 1) : py;       // it follows the ground by a step where the grade allows
+        tp_top = max(yt, yn);
+        if (yt - yn > 3) { return TK_MSG_STEEP; }       // ground more than three over the rail: a cutting of two blocks has no roof it can leave: cut, bank or bridge by hand
+        if (yt < yn - 2) { tp_bridge = true; }
+        else if (yt == yn - 2) { tp_fill = true; }
+    }
+    tp_y = yn;
+    // what the piece takes the place of, and the room over it
+    tp_here = vox_get(nx, yn, nz); tp_c1 = vox_get(nx, yn + 1, nz); tp_c2 = vox_get(nx, yn + 2, nz);
+    if (tp_here < 0 || tp_c1 < 0 || tp_c2 < 0) { return TK_MSG_QUIET; }
+    if (!(tk_open(tp_here) || tk_soft(tp_here)) || !(tk_open(tp_c1) || tk_soft(tp_c1)) || !(tk_open(tp_c2) || tk_soft(tp_c2))) { return TK_MSG_BLOCKED; }
+    // a step needs a third block of room on its lower side, or nobody can walk up it in a cutting of two (one stood before the first step of one's own tunnel)
+    tp_c3 = yn == py ? 0 : (yn > py ? vox_get(ex, py + 3, ez) : vox_get(nx, yn + 3, nz));
+    if (tp_c3 < 0) { return TK_MSG_QUIET; }
+    if (!(tk_open(tp_c3) || tk_soft(tp_c3))) { return TK_MSG_BLOCKED; }
+    // under a piece in the air lies a board. Never in water that runs: the board would dam the brook; it goes on under the rails
+    if (tp_bridge) { let u: i64 = vox_get(nx, yn - 1, nz); tp_run = u == B_RUN; tp_bridge = tk_open(u) && !tp_run; }
+    return 0;
+}
+// what is taken away over a piece: ground and leaves, and reeds (one does not walk through them, and they stood on the line)
+fn tk_cuts(v: i64) -> i64 { return tk_soft(v) || v == B_REEDS ? v : 0; }
+// a trestle under the board of a bridge: a column of boards down to the ground (or the bed of the water), for every sixth piece, while the satchel holds plenty (thirty boards are never touched: they are for the way). How many boards it took
+fn tk_post(x: i64, y0: i64, z: i64) -> i64 {
+    let mut n: i64 = 0;
+    while (n < 9 && tk_open(vox_get(x, y0 - n, z))) { n += 1; }
+    if (n == 0 || n > 8 || vox_get(x, y0 - n, z) < 0 || inv_count(B_BOARDS) < n + 30) { return 0; }
+    for (let mut k: i64 = 0; k < n; k += 1) { vox_set(x, y0 - k, z, B_BOARDS); }
+    inv_take(B_BOARDS, n);
+    return n;
+}
+// one piece of track beyond the end of the line, in direction d: false when none was laid (a message says why, or the land is not ready, or a piece stands there)
+fn tk_lay_one(d: i64) -> bool {
+    let py: i64 = tk_ey;
+    let why: i64 = tk_plan(tk_ex, tk_ey, tk_ez, d, tk_dy1 == 0 && tk_dy2 == 0);
+    if (why != 0) { if (why != TK_MSG_QUIET) { tk_say(why); } return false; }
+    let nx: i64 = tp_x; let yn: i64 = tp_y; let nz: i64 = tp_z;
+    if (tk_hn > 0 && (tk_hx[tk_hn - 1] != tk_ex || tk_hy[tk_hn - 1] != tk_ey || tk_hz[tk_hn - 1] != tk_ez)) { tk_hn = 0; }       // another line: what B gives back begins anew
+    let mut boards: i64 = 0; let mut still: i64 = 0;
+    for (let mut k: i64 = 1; k < 10 && (tp_bridge || tp_run); k += 1) { if (vox_get(nx, yn - k, nz) == B_WATER) { still = still | (1 << k); } }       // (where a board or a trestle takes the place of the land's own water: B gives that back, too)
+    if (tp_bridge) {
+        if (inv_count(B_BOARDS) < 1) { tk_say(TK_MSG_BOARDS); return false; }
+        inv_take(B_BOARDS, 1); vox_set(nx, yn - 1, nz, B_BOARDS); boards = 1;
+        tk_span += 1;
+        if (tk_span % 6 == 3) { boards += tk_post(nx, yn - 2, nz); }
+    } else if (tp_run) {
+        tk_span += 1;
+        if (tk_span % 6 == 3) { boards = tk_post(nx, yn - 1, nz); }        // (one post in three and more pieces: the water runs round it)
+    } else { tk_span = 0; }
+    if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); boards = 0 - 1; }       // (-1: the block of earth that filled a dip)
+    let c1: i64 = tk_cuts(tp_c1); let c2: i64 = tk_cuts(tp_c2);
+    if (c1 > 0) { vox_set(nx, yn + 1, nz, 0); }      // the cut
+    if (c2 > 0) { vox_set(nx, yn + 2, nz, 0); }
+    let c3: i64 = tk_cuts(tp_c3);
+    if (c3 > 0) { if (yn > py) { vox_set(tk_ex, py + 3, tk_ez, 0); } else { vox_set(nx, yn + 3, nz, 0); } }
+    tk_remember(nx, yn, nz, tp_here, c1, c2, c3, boards); tk_hd[tk_hn - 1] = d + (yn > py ? 4 : 0); tk_hw[tk_hn - 1] = still;
+    for (let mut k: i64 = 3; k < 7; k += 1) { if (vox_get(nx, yn + k, nz) == B_REEDS) { vox_set(nx, yn + k, nz, 0); } }       // (the rest of a tall reed does not hang in the air)
+    vox_set(nx, yn, nz, B_TRACK);
+    inv_take(B_TRACK, 1);
+    tk_dy2 = tk_dy1; tk_dy1 = yn - py;
+    tk_ex = nx; tk_ey = yn; tk_ez = nz; tk_ghost = false; tk_have = true; tk_laid += 1;
+    tk_settle(nx, yn, nz);
+    tk_drop(nx, yn, nz);
+    return true;
+}
+// ---- what laying looks and sounds like: the piece falls into its bed with a clink and a puff of earth, and each clink is the next note of a walk up and down five notes ----
+const TK_NOTE: i64[8] = [392, 440, 523, 587, 659, 587, 523, 440];
+global tf_t: i64 = 99; global tf_x: i64 = 0; global tf_y: i64 = 0; global tf_z: i64 = 0; global tf_n: i64 = 0;
+const TK_FALL: i64 = 5;
+fn tk_drop(x: i64, y: i64, z: i64) { tf_t = 0; tf_x = x; tf_y = y; tf_z = z; tf_n += 1; }
+fn tk_drop_tick() {
+    if (tf_t >= 20) { return; }
+    tf_t += 1;
+    if (tf_t == TK_FALL) { let n: i64 = TK_NOTE[tf_n & 7]; voice(1, 3); tone(n, n, 70); voice(4, 4); tone(150, 70, 35); }
+}
+fn tk_drop_draw() {
+    if (tf_t >= 20) { return; }
+    let x: i64 = tf_x * 256 + 128; let y: i64 = (tf_y + 1) * 256; let z: i64 = tf_z * 256 + 128;
+    if (tf_t < TK_FALL) {
+        let v: i64 = vox_get(tf_x, tf_y, tf_z);
+        if (!tk_is(v)) { return; }
+        let k: i64 = TK_FALL - tf_t; let top: i64 = T_LL + 20 + v - B_TRACK;
+        vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
+        vox_model(FW_MODEL, (0 - 8 + 128) | ((0 - 2 + 128) << 8) | ((0 - 8 + 128) << 16), (8 + 128) | ((0 + 128) << 8) | ((8 + 128) << 16), (T_LL + TK_T_SIDE) | (top << 8));
+        vox_at(x, y + k * k * 10, z); vox_body(FW_MODEL, 0, max(bt_light(tf_x, tf_y + 1, tf_z), 50));
+        return;
+    }
+    let p: i64 = tf_t - TK_FALL;                     // the puff: six clods that fly out and fall
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let h: i64 = i * 683 + (tf_n & 3) * 200; let r: i64 = 90 + p * 9;
+        vox_at(x + ((isin(h) * r) >> 14), y + p * 22 - p * p * 2, z + ((icos(h) * r) >> 14)); vox_spr(64 + T_LOAM, 34, 34, 0);
+    }
+}
+// ---- the line ahead: while the track is in the hand one sees where the next pieces would go from here, the way one looks, and where the ground stops them ----
+const TG_MAX: i64 = 9;
+global tg_n: i64 = 0; global tg_x: i64[9]; global tg_y: i64[9]; global tg_z: i64[9]; global tg_k: i64[9];        // k: 0 a piece, 1 over a board, 2 here it stops
+global tg_d: i64 = 0; global tg_why: i64 = 0;
+fn tk_way() -> i64 { return (((g_yaw16 >> 4) + 512) >> 10) & 3; }
+fn tk_ghosts() {
+    if (g_mode != M_PLAY || ct_on || !tk_hand() || ll_busy()) { tg_n = 0; tg_why = 0; return; }
+    if (((g_play_t % 5) != 2 && !(tf_t == 1) && tg_d == tk_way()) || (g_ground == 0 && g_wet == 0)) { return; }
+    tk_begin();
+    let d: i64 = tk_way(); tg_d = d; tg_n = 0; tg_why = 0;
+    let mut x: i64 = tk_ex; let mut y: i64 = tk_ey; let mut z: i64 = tk_ez; let mut d1: i64 = tk_dy1; let mut d2: i64 = tk_dy2;
+    let mut boards: i64 = inv_count(B_BOARDS); let mut left: i64 = inv_count(B_TRACK);
+    while (tg_n < TG_MAX && left > 0) {
+        let mut why: i64 = tk_plan(x, y, z, d, d1 == 0 && d2 == 0);
+        if (why == TK_MSG_QUIET) { return; }
+        if (why == 0 && tp_bridge) { if (boards < 1) { why = TK_MSG_BOARDS; } boards -= 1; }
+        tg_x[tg_n] = tp_x; tg_y[tg_n] = why != 0 ? y : tp_top; tg_z[tg_n] = tp_z; tg_k[tg_n] = why != 0 ? 2 : (tp_bridge ? 1 : 0); tg_n += 1;
+        if (why != 0) { tg_why = why; return; }
+        d2 = d1; d1 = tp_y - y; x = tp_x; y = tp_y; z = tp_z; left -= 1;
+    }
+}
+fn tk_draw() {
+    tk_drop_draw();
+    if (tg_n == 0 || g_mode != M_PLAY) { return; }
+    fi_cam();
+    let ax: i64 = TK_DX[tg_d]; let az: i64 = TK_DZ[tg_d];
+    for (let mut i: i64 = 0; i < tg_n; i += 1) {
+        let x: i64 = tg_x[i] * 256 + 128; let z: i64 = tg_z[i] * 256 + 128; let y: i64 = (tg_y[i] + 1) * 256 + 12;
+        if (tg_k[i] == 2) {          // here it stops: a cross
+            color(C_FLAME); ll_side(x - 110, z - 110, x + 110, z + 110, y); ll_side(x - 110, z + 110, x + 110, z - 110, y);
+            return;
+        }
+        color(((g_play_t >> 2) - i) % 6 == 0 ? C_FROST : (tg_k[i] == 1 ? C_AMBER : C_SAND));       // a light runs along it, away from you; over a gap, where it takes a board, it is amber
+        for (let mut s: i64 = 0 - 80; s <= 80; s += 160) { ll_side(x + az * s - ax * 96, z + ax * s - az * 96, x + az * s + ax * 96, z + ax * s + az * 96, y); }
+    }
+}
+// the end of a line near you that is free (one link at most) to go on from, nearest first; true when one was taken
+fn tk_adopt() -> bool {
+    let px: i64 = g_px >> 8; let pz: i64 = g_pz >> 8; let py: i64 = g_py >> 8;
+    let mut best: i64 = 100000;
+    for (let mut x: i64 = px - 3; x <= px + 3; x += 1) { for (let mut z: i64 = pz - 3; z <= pz + 3; z += 1) { for (let mut y: i64 = py - 2; y <= py; y += 1) {
+        let v: i64 = vox_get(x, y, z);
+        if (!tk_fixed(v) || tk_links(x, y, z, TK_MASK[v - B_TRACK]) > 1) { continue; }
+        let dd: i64 = (x - px) * (x - px) + (z - pz) * (z - pz) + (y - py) * (y - py);
+        if (dd < best) { best = dd; tk_ex = x; tk_ey = y; tk_ez = z; }
+    } } }
+    if (best == 100000) { return false; }
+    tk_have = true; tk_ghost = false; tk_dy1 = 0; tk_dy2 = 0;
+    if (tk_hn > 1 && tk_hx[tk_hn - 1] == tk_ex && tk_hy[tk_hn - 1] == tk_ey && tk_hz[tk_hn - 1] == tk_ez) { tk_dy1 = tk_ey - tk_hy[tk_hn - 2]; tk_dy2 = tk_hn > 2 ? tk_hy[tk_hn - 2] - tk_hy[tk_hn - 3] : 0; }       // (the line laid last goes on: its last steps count)
+    return true;
+}
+// where the line goes on from: its end while you are near it, else the free end of a line near you, else the block you stand on (tk_ghost: no piece stands there)
+fn tk_begin() {
+    let far: bool = !tk_have || (g_px - (tk_ex * 256 + 128)) * (g_px - (tk_ex * 256 + 128)) + (g_pz - (tk_ez * 256 + 128)) * (g_pz - (tk_ez * 256 + 128)) > 5 * 256 * 5 * 256 || abs(tk_ey - (g_py >> 8)) > 3 || !tk_is(vox_get(tk_ex, tk_ey, tk_ez));
+    if ((far || tk_ghost) && !tk_adopt()) { tk_ex = g_px >> 8; tk_ey = (g_py >> 8) - 1; tk_ez = g_pz >> 8; tk_have = true; tk_ghost = true; tk_dy1 = 0; tk_dy2 = 0; tk_span = 0; }
+}
+fn tk_lay_tick() {
+    if (tk_lay_t > 0) { tk_lay_t -= 1; }
+    if (g_mode != M_PLAY || ct_on || g_blind || ll_busy() || !tk_hand() || !tk_use_held()) { return; }       // (with the ember pot in both hands nothing is laid)
+    if (g_ground == 0 && g_wet == 0) { return; }          // (nor in the air: who fell off a cliff with the button held hung a line of track over it)
+    tk_begin();
+    if (tk_lay_t > 0) { return; }
+    if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }       // walk (or push to: against a wall one still is told why it stops)
+    let dx: i64 = g_px - (tk_ex * 256 + 128); let dz: i64 = g_pz - (tk_ez * 256 + 128);
+    if (dx * dx + dz * dz > 2 * 256 * 2 * 256 + 60000) { return; }       // the line stays about two blocks ahead of you
+    // the way: the one you look, but never back onto the piece before
+    if (tk_lay_one(tk_way())) { tk_lay_t = 2; }
+}
+// B takes the last piece laid back (on a pad with sticks; on the D-pad alone B lays: dig the piece instead), and with it all that it took: the ground it cut, the boards under it
+fn tk_take_back() {
+    if (g_stk == 0 || !tk_hand() || tk_hn == 0 || !bp(5)) { return; }
+    let i: i64 = tk_hn - 1; let x: i64 = tk_hx[i]; let y: i64 = tk_hy[i]; let z: i64 = tk_hz[i];
+    if (abs((g_px >> 8) - x) > 8 || abs((g_pz >> 8) - z) > 8) { return; }          // (too far to reach for it)
+    if (!tk_is(vox_get(x, y, z))) { tk_hn -= 1; return; }
+    if (!inv_room(B_TRACK) || thing_near(x, z, 0, CT_KIND) > 0) { return; }       // (no room for it in the satchel, or a cart stands on it)
+    vox_set(x, y, z, tk_hid[i] == B_RUN ? 0 : tk_hid[i]);       // (water that ran there runs in again by itself)
+    let c1: i64 = tk_hc[i] & 255; let c2: i64 = (tk_hc[i] >> 8) & 255; let c3: i64 = tk_hc[i] >> 16;
+    if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }
+    if (c2 > 0 && tk_clear(x, y + 2, z)) { vox_set(x, y + 2, z, c2); }
+    if (c3 > 0) { let d: i64 = tk_hd[i] & 3; let up: bool = tk_hd[i] > 3; let cx: i64 = up ? x - TK_DX[d] : x; let cz: i64 = up ? z - TK_DZ[d] : z; let cy: i64 = up ? y + 2 : y + 3; if (tk_clear(cx, cy, cz)) { vox_set(cx, cy, cz, c3); } }
+    for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, ((tk_hw[i] >> k) & 1) != 0 ? B_WATER : 0); } }
+    if (tk_hb[i] < 0 && vox_get(x, y - 1, z) == B_LOAM) { vox_set(x, y - 1, z, 0); }
+    inv_add(B_TRACK);
+    tk_settle(x, y, z);
+    tk_hn -= 1; tk_say(TK_MSG_BACK); tf_t = 99;
+    if (tk_hn > 0) { tk_ex = tk_hx[tk_hn - 1]; tk_ey = tk_hy[tk_hn - 1]; tk_ez = tk_hz[tk_hn - 1]; tk_dy1 = tk_hn > 1 ? tk_ey - tk_hy[tk_hn - 2] : 0; tk_dy2 = tk_hn > 2 ? tk_hy[tk_hn - 2] - tk_hy[tk_hn - 3] : 0; }
+    else { tk_have = false; tk_dy1 = 0; tk_dy2 = 0; }
+    sfx_pickup();
+}
+// the ground that was cut comes back only where nobody stands
+fn tk_clear(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return (v == 0 || v == B_RUN) && !(abs(g_px - (x * 256 + 128)) < 210 && abs(g_pz - (z * 256 + 128)) < 210 && g_py < (y + 1) * 256 && g_py + BH > y * 256); }
+fn tk_tick() {
+    if (tk_msg_t > 0) { tk_msg_t -= 1; }
+    if (tk_prompt_t > 0) { tk_prompt_t -= 1; }
+    tk_lay_tick();
+    tk_take_back();
+    tk_drop_tick();
+    tk_ghosts();
+}
+
+// ---- the lines on the screen ----
+const TK_LOW: i64 = 103;            // low in the picture, over the name of what one holds
+fn tk_why(m: i64) {
+    if (m == TK_MSG_STEEP) { bo_line(TK_LOW, C_SAND, "TOO STEEP: CUT, BANK OR BRIDGE"); }
+    else if (m == TK_MSG_BOARDS) { bo_line(TK_LOW, C_SAND, "NO BOARDS LEFT FOR THE BRIDGE"); }
+    else if (m == TK_MSG_BLOCKED) { bo_line(TK_LOW, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
+}
+fn tk_hud() {
+    if (g_mode != M_PLAY || g_msg_t > 0 || ct_on || (ll_busy() && tk_msg_t == 0)) { return; }
+    if (tk_msg_t > 0) {
+        g_ll_said = g_play_t;
+        if (tk_msg == TK_MSG_BACK) { bo_line(TK_LOW, C_SAND, "PIECE TAKEN BACK"); }
+        else if (tk_msg == TK_MSG_SET) { bo_line(TK_LOW, C_SAND, tk_set == TK_P0 ? "A POINT: STRAIGHT ON" : (tk_set == TK_P1 ? "A POINT: TO THE SIDE" : (tk_set == TK_STOP ? "A STOP: IT HOLDS AN EMPTY CART" : "PLAIN TRACK"))); }
+        else if (tk_msg == TK_MSG_CALL) { bo_line(TK_LOW, C_SAND, "THE BELL RINGS: A CART IS COMING"); }
+        else if (tk_msg == TK_MSG_NONE) { bo_line(TK_LOW, C_SAND, "NO EMPTY CART ON THIS LINE"); }
+        else if (tk_msg == TK_MSG_HERE) { bo_line(TK_LOW, C_SAND, "A CART WAITS HERE"); }
+        else { tk_why(tk_msg); }
+        return;
+    }
+    if (tk_hand() && (tk_use_held() || tg_why != 0)) {          // while laying: why it stops ahead, else how much is left
+        g_ll_said = g_play_t;
+        if (tg_why != 0) { tk_why(tg_why); return; }
+        let n: i64 = inv_count(B_TRACK); let w: i64 = textw("TRACK LEFT 000"); color(C_PANEL); rect((160 - w) / 2 - 3, TK_LOW - 2, w + 5, 9);
+        color(C_SAND); cursor((160 - w) / 2, TK_LOW); text("TRACK LEFT "); num(n);
+        return;
+    }
+    if (ct_hand()) {       // the cart in the hand: where it goes
+        let c: i64 = hit_cell(); let o: i64 = ct_aimed > 0 ? ct_aimed : ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
+        return;
+    }
+    if (tk_hand() && fw_aim() < 0) {
+        if (tk_prompt_t == 0) { tk_prompt_t = tk_laid < 40 ? 300 : 1; }       // (whoever has laid a line knows)
+        let key: i64 = bo_keych();
+        if (tk_prompt_t > 1) { g_ll_said = g_play_t; bo_line(TK_LOW, C_ACCENT, key == 67 ? "HOLD C AND WALK: LAY TRACK" : (key == 88 ? "HOLD X AND WALK: LAY TRACK" : "HOLD B AND WALK: LAY TRACK")); }
+        return;
+    }
+    tk_prompt_t = 0;
+    // an empty hand on a piece: what USE makes of it
+    if (g_inv_n[g_sel] <= 0 && ct_near == 0 && ct_aimed == 0 && !is_none(g_hit) && !ll_busy()) {
+        let v: i64 = aimed_id();
+        if (!tk_is(v)) { return; }
+        let k: i64 = bo_keych();
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
+    }
+}
+fn tk_cart_line(o: i64) -> i64 {
+    if (o > 0 && ct_nwag(thing_get(o, 6)) >= 3) { return text("THREE WAGONS ARE ALL IT PULLS"); }
+    bo_key(); return text(o > 0 ? ": COUPLE IT AS A WAGON" : ": SET THE CART ON THE RAILS");
+}
+fn tk_next(k: i64, v: i64) -> i64 { if (k == 67) { text("C"); } else if (k == 88) { text("X"); } else { text("B"); } return text(v == TK_STOP ? ": PLAIN TRACK" : (v == TK_P0 ? ": THROW THE POINT" : (v == TK_P1 ? ": MAKE IT A STOP" : ": MAKE IT A POINT"))); }
+// USE on a piece of track with the hand empty: straight or bend to a point, a point to a stop, a stop to a straight
+fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
+    if (ll_busy()) { return false; }          // (the press is the pot's)
+    if (tk_hand()) { return !(usable(id) || ll_answers(id, x, y, z) || fw_aim() >= 0); }       // the press that begins the laying: it opens no satchel (a workstone, a crate, a fire still answer)
+    if (!tk_is(id) || g_inv_n[g_sel] > 0 || ct_aimed > 0) { return false; }          // (with a thing in the hand the press is that thing's: a bucket scoops the water that runs over the line, a block is set down)
+    tk_cycle(x, y, z); sfx_place(); return true;
+}

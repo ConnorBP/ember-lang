@@ -284,7 +284,7 @@ A number that is once in a region file never changes its meaning. So **all are g
 | 116 to 124 | TRACK: 2 straight, 4 bends, 2 points, 1 stop | 30 | pick | TRACK | 4 |
 | 48 to 60 | BELT 4 ways, SPOUT, CORD 2, PLATE 2, PULL 2, LIFT, DUSK EYE | 30 | hatchet | itself | 5 |
 
-Free after all of it: 61 to 66 and 125 to 127. Before wave 5 may use 48 to 60, **the 19 things of the satchel move from 48..66 to 128..146** (`ll-stores`, wave 4). Two traps: `vox_icon` takes blocks up to 127 only, so it must learn to draw a picture by its number;
+Taken since: 125 RUNNING WATER and 126 RUNNING SLAG (only the console writes them), 127 the CART as a thing of the satchel (never a block of the world). Free after all of it: none under 128 but 61 to 66 (the satchel's until wave 4 moves them). Before wave 5 may use 48 to 60, **the 19 things of the satchel move from 48..66 to 128..146** (`ll-stores`, wave 4). Two traps: `vox_icon` takes blocks up to 127 only, so it must learn to draw a picture by its number;
 and every old save's satchel, crates and bundles are translated once (`id >= 48 && id <= 66: id + 80`).
 
 **Three more traps, all of wave 1.** (a) The game tells a block from a thing of the satchel by `id < I_FIRST` (48): the new blocks from 98 on would be taken for things, could not be placed and would be drawn flat in the hand. One function `is_thing(id)` (48 to 66 until wave 4) replaces every such test. (b) **A satchel number never goes into a region file as 48 to 66:** a region cannot be translated at loading as the game's block can. Before wave 4 no word of a thing holds a satchel number (goods of loads have numbers of their own, 0 to 7); from wave 4 on only the new numbers 128 to 146. (c) The list of 16 crates is full after the sixteenth crate one has opened, and the rule puts a crate at every hut and tower. **So a crate the rule placed is a cache, not one of your sixteen:** opened for the first time it gives what a hash of its place says (as heaps at your feet when the satchel is full), a thing of kind 40 remembers that it is done, and the block is an empty crate like any other from then on. Your own crates, lamps, crops and bundles stay lists until wave 4 makes them things.
@@ -296,10 +296,10 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | What | Numbers |
 |---|---|
 | kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
-| models of `vox_model` (8) | 0 boat, 1 cart and wagon, 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7) |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
 | sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51, 56, 57 and 61 to 63 free (the Wicks are bodies of boxes) |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take: reuse (a box of a body shows only the corner of a picture) or raise the table |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 
@@ -386,6 +386,18 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 - At most four bodies are drawn within 24 blocks, farther ones not at all; a dark spot lies under each.
 
 ### 5.4 Track and carts (wave 4)
+
+As built (2026-12-28, `ll-track`; the first plan is below). Files: `long_track.ember` (pieces, pictures), `long_lay.ember` (laying), `long_station.ember`, `long_cart.ember` (the cart's own life), `long_ride.ember` (the rider).
+
+- **Price:** 16 pieces from 1 BRONZE and 2 BOARDS, not 8: ore for 8 would have been a week's digging for one march. CART 3 BRONZE and 4 BOARDS. A march takes 200 to 400 pieces and 2 to 5 minutes.
+- **Laying** shows nine pieces ahead and says why it stops. It steps one block in three, cuts up to three over the rail, fills one, goes in under a roof, under trees and through a tunnel. A gap gets a board under each piece and a trestle under every sixth. Over water that has run onto the ground the line goes up a step and lies dry. In a brook no board is laid: the water runs on under the rails. B gives everything back, still water too.
+- **The cart** is thing kind 11: a = the way along, exit, entry, and the bits ridden, strayed, held, backwards, stopped by water; b = speed; c = wagons (up to 3, drawn, no things of their own) and load. 7 blocks a second until `ll-fast` (`CT_VMAX`). Saved in section `TRAK`: ridden, the old line is built, the help lines already shown.
+- **Water** over its floor (three eighths) stops it softly; it goes on by itself when that is gone; the pole gives 1.6 blocks a second in it. **Slag** is a wall to it. A **keg** takes the track, never the cart: it goes to the nearest track within three blocks, or stands on the floor of the hole.
+- **Taking it along:** the button that digs, held on it for 0.4 s: the last wagon, the next, the cart.
+- **The bell** beside a stop walks the line, 64 pieces a tick, and brings the nearest empty cart whose land is awake.
+- **The picture:** built things (flag 0), rails one texel wide on ties; where a piece is under three pixels wide the land's shader gives it the picture of iron, so far track is one light line, unbroken as long as it is a pixel high. (Bands of light and wood in between looked better at nine blocks and cost the chip 0.8 ms a picture, also with no track in view: dropped.)
+
+The first plan:
 
 - **A block with rails on its top**, laid *into* the ground: a cube, so it costs the picture nothing. It chooses its picture by its neighbours.
 - **Laying is a mode:** track in the hand, hold USE and walk; it is laid before you and digs or fills one block by itself. More than one block of height in three: `TOO STEEP: CUT, BANK OR BRIDGE`. So a line is a row of decisions: round the hill, over it, or through it with kegs. 8 pieces from 1 BRONZE and 2 BOARDS; a line across a march is 40 bronze, a third of that at the workshop of the Teeth.

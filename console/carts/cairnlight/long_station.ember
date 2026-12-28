@@ -1,0 +1,153 @@
+// THE LONG LAND, package ll-track: the station with its stop and its bell, and the old line beside home's fire (the pieces are in long_track.ember, the carts in long_cart.ember).
+
+// ---- the station: a platform of boards beside the line, a stop in it and a bell on a post. The bell brings the nearest empty cart that the line leads to ----
+// built (by a village, or the first line's end) with the stop at (x, y, z), the line running along d (0 or 2: z, 1 or 3: x): five pieces each side of the stop, a platform of boards three wide to one side, the bell on its end
+fn tk_station(x: i64, y: i64, z: i64, d: i64) {
+    let ax: i64 = TK_DX[(d & 1) == 0 ? 0 : 1]; let az: i64 = TK_DZ[(d & 1) == 0 ? 0 : 1];
+    let px: i64 = az; let pz: i64 = 0 - ax;         // across the line
+    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) {
+        let cx: i64 = x + ax * i; let cz: i64 = z + az * i;
+        vox_set(cx, y + 1, cz, 0); vox_set(cx, y + 2, cz, 0); vox_set(cx, y + 3, cz, 0);
+        vox_set(cx, y, cz, i == 0 ? TK_STOP : ((d & 1) == 0 ? B_TRACK : B_TRACK + 1));
+        for (let mut k: i64 = 1; k <= 3; k += 1) {
+            if (i >= 0 - 3 && i <= 3) { vox_set(cx + px * k, y, cz + pz * k, B_BOARDS); vox_set(cx + px * k, y + 1, cz + pz * k, 0); vox_set(cx + px * k, y + 2, cz + pz * k, 0); vox_set(cx + px * k, y + 3, cz + pz * k, 0); }
+        }
+    }
+    vox_set(x + px * 3 + ax * 3, y + 1, z + pz * 3 + az * 3, B_BELL);
+    tk_settle(x, y, z);
+}
+// For the villages' links (ll-orders): a station where there is room for it, else false and nothing is built: under the line and the platform the land's own ground at height y, over them three blocks of room
+fn station_offer(x: i64, y: i64, z: i64, d: i64) -> bool {
+    let ax: i64 = TK_DX[d & 1]; let az: i64 = TK_DZ[d & 1];
+    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) { for (let mut k: i64 = 0; k <= 3; k += 1) {
+        if (k > 0 && abs(i) > 3) { continue; }
+        let cx: i64 = x + ax * i + az * k; let cz: i64 = z + az * i - ax * k; let v: i64 = vox_get(cx, y, cz);
+        if (!ck_wild(v) && !tk_fixed(v)) { return false; }
+        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (is_water(o) || !(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
+    } }
+    tk_station(x, y, z, d);
+    return true;
+}
+global ck_on: bool = false; global ck_x: i64 = 0; global ck_y: i64 = 0; global ck_z: i64 = 0;
+global ck_qx: i64[1536]; global ck_qy: i64[1536]; global ck_qz: i64[1536]; global ck_qh: i64 = 0; global ck_qt: i64 = 0;
+global ck_seen: i64[4096];
+global ck_cand: i64[16]; global ck_nc: i64 = 0;
+fn ck_key(x: i64, y: i64, z: i64) -> i64 { return x * 4194304 + z * 64 + y + 1; }
+// is the cell new? (marks it)
+fn ck_mark(x: i64, y: i64, z: i64) -> bool {
+    let k: i64 = ck_key(x, y, z); let mut h: i64 = hash(k, 7) & 4095;
+    for (let mut n: i64 = 0; n < 4096; n += 1) {
+        if (ck_seen[h] == k) { return false; }
+        if (ck_seen[h] == 0) { ck_seen[h] = k; return true; }
+        h = (h + 1) & 4095;
+    }
+    return false;
+}
+fn ck_push(x: i64, y: i64, z: i64) { if (ck_qt < 1536 && ck_mark(x, y, z)) { ck_qx[ck_qt] = x; ck_qy[ck_qt] = y; ck_qz[ck_qt] = z; ck_qt += 1; } }
+// the bell: ring it beside a stop and the search begins (64 pieces of the line in a tick)
+fn ct_bell(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (id != B_BELL || ck_on) { return false; }
+    if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
+    let mut sx: i64 = 0; let mut sy: i64 = 0; let mut sz: i64 = 0; let mut found: bool = false; let mut bd: i64 = 1000;
+    for (let mut dx: i64 = 0 - 5; dx <= 5; dx += 1) { for (let mut dz: i64 = 0 - 5; dz <= 5; dz += 1) { for (let mut dy: i64 = 0 - 2; dy <= 1; dy += 1) {
+        if (vox_get(x + dx, y + dy, z + dz) == TK_STOP && dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; sx = x + dx; sy = y + dy; sz = z + dz; found = true; }
+    } } }
+    if (!found) { return false; }
+    return ck_start(sx, sy, sz);
+}
+// the station's bell: a small one, of the village bell's kind (fw_ring), one stroke when it is rung, two when the cart is there
+fn ck_ring(k: i64) { voice(1, 6); tone(k == 0 ? 784 : 880, k == 0 ? 778 : 874, 650); voice(1, 3); tone(k == 0 ? 1175 : 1319, k == 0 ? 1168 : 1310, 380); }
+fn ck_start(sx: i64, sy: i64, sz: i64) -> bool {
+    ck_ring(0);
+    let here: i64 = thing_near(sx, sz, 0, CT_KIND);
+    for (let mut i: i64 = 0; i < here; i += 1) { if (thing_get(thing_nth(i), 2) == sy) { tk_say(TK_MSG_HERE); return true; } }
+    ck_x = sx; ck_y = sy; ck_z = sz; ck_on = true;
+    for (let mut i: i64 = 0; i < 4096; i += 1) { ck_seen[i] = 0; }
+    ck_qh = 0; ck_qt = 0;
+    let n: i64 = thing_near(sx, sz, 640, CT_KIND); ck_nc = 0;
+    for (let mut i: i64 = 0; i < n && ck_nc < 16; i += 1) {
+        let o: i64 = thing_nth(i); let fl: i64 = thing_get(o, 4) >> 20;
+        if ((fl & 3) == 0) { ck_cand[ck_nc] = o; ck_nc += 1; }       // nobody in it, on the line (a strayed cart is on none)
+    }
+    ck_push(sx, sy, sz);
+    tk_say(TK_MSG_CALL);
+    return true;
+}
+fn ck_arrive(o: i64) {          // the new one first: when the stop has no room (a block over it, a cart that came by itself) the old one stays where it is
+    let c6: i64 = thing_get(o, 6); let c7: i64 = thing_get(o, 7);
+    let t: i64 = ct_put(ck_x, ck_y, ck_z, 0);
+    if (t <= 0) { tk_say(TK_MSG_NONE); return; }
+    thing_set(t, 6, c6); thing_set(t, 7, c7); thing_del(o); sfx_place(); ck_ring(1);
+}
+fn ck_tick() {
+    ck_intro();
+    if (!ck_on) { return; }
+    for (let mut w: i64 = 0; w < 64; w += 1) {
+        if (ck_qh >= ck_qt) { ck_on = false; tk_say(TK_MSG_NONE); return; }
+        let x: i64 = ck_qx[ck_qh]; let y: i64 = ck_qy[ck_qh]; let z: i64 = ck_qz[ck_qh]; ck_qh += 1;
+        if (!tk_is(vox_get(x, y, z))) { continue; }
+        for (let mut i: i64 = 0; i < ck_nc; i += 1) {
+            let o: i64 = ck_cand[i];
+            if (thing_get(o, 0) == CT_KIND && thing_get(o, 1) == x && thing_get(o, 2) == y && thing_get(o, 3) == z && ((thing_get(o, 4) >> 20) & 3) == 0 && !(x == ck_x && z == ck_z && y == ck_y)) { ck_on = false; ck_arrive(o); return; }
+        }
+        let m: i64 = tk_mask(x, y, z, vox_get(x, y, z));
+        for (let mut d: i64 = 0; d < 4; d += 1) {
+            if (((m >> d) & 1) == 0) { continue; }
+            let dy: i64 = tk_at(x, y, z, d);
+            if (dy != TK_NONE) { ck_push(x + TK_DX[d], y + dy, z + TK_DZ[d]); }
+        }
+    }
+}
+
+// ---- the first line: an old short line beside home's fire, with a cart on it, a gap near its end and four pieces lying by the gap. No word of text: the rails, the cart and the pieces say what it is ----
+// Built once in a world, when the land there is ready and you are near (as the first boat is), never in the frozen rule. It is tried at twelve places round the fire and takes the first where 14 pieces lie on
+// level ground of the land itself (a step of one block at most, no water). In a world that is older than the track somebody may live there: it never takes the place of a block that was put there by hand.
+global ck_intro_done: i64 = 0;
+fn ck_wild(v: i64) -> bool { return v == B_TURF || v == B_LOAM || v == B_SAND || v == B_SNOW || v == B_MUD || v == B_ASH; }
+fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
+    if (item_free() < 0) { return false; }          // (the four pieces need a place to lie)
+    let mut y: i64 = 0 - 1;
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
+        let ys: i64 = tk_surface(x, z, y < 0 ? LL_SEA + 6 : y);
+        if (ys == TK_UNREADY) { return false; }
+        if (ys == TK_GAP) { return false; }
+        if (y >= 0 && abs(ys - y) > 1) { return false; }
+        y = ys;
+        if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z))) { return false; }
+    }
+    // it fits: lay it
+    let mut ky: i64[14]; let mut py: i64 = 0 - 1; let mut gx: i64 = bx; let mut gy: i64 = 0; let mut gz: i64 = bz;
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
+        let ys: i64 = tk_surface(x, z, py < 0 ? LL_SEA + 6 : py);
+        py = ys; ky[i] = ys;
+        if (i == 10 || i == 11) { continue; }          // the gap
+        vox_set(x, ys, z, i == 0 ? TK_STOP : B_TRACK);
+        if (i == 9) { gx = x + dx; gy = ys; gz = z + dz; }
+    }
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
+        if (tk_is(vox_get(x, ky[i], z))) { tk_settle(x, ky[i], z); }
+    }
+    // the cart sits on the third piece; four pieces lie at the gap
+    let cx: i64 = bx + dx * 3; let cz: i64 = bz + dz * 3; let cy: i64 = ky[3];
+    ct_put(cx, cy, cz, dx != 0 ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2));
+    let slot: i64 = item_free();
+    if (slot >= 0) { g_it_id[slot] = B_TRACK; g_it_n[slot] = 4; g_it_x[slot] = gx * 256 + 128; g_it_y[slot] = gy * 256 + 300; g_it_z[slot] = gz * 256 + 128 + 256 * (dx != 0 ? 1 : 0); g_it_t[slot] = 0; g_it_hold[slot] = 90; }
+    return true;
+}
+fn ck_intro() {
+    if (ck_intro_done != 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
+    let mut hi: i64 = 0 - 1;
+    for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } }
+    if (hi < 0) { return; }
+    let wx: i64 = ft_x[hi]; let wz: i64 = ft_z[hi];          // home's fire (the first village's, where its workshop and houses stand round)
+    if (abs((g_px >> 8) - wx) > 50 || abs((g_pz >> 8) - wz) > 50) { return; }
+    for (let mut k: i64 = 0; k < 12; k += 1) {
+        // beside the village, 12 blocks and more off, lines running east: tried round the fire
+        let side: i64 = (k & 1) == 0 ? 1 : 0 - 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
+        if (ck_intro_try(wx + (sgn > 0 ? 4 : 0 - 18), wz + side * off, 1, 0)) { ck_intro_done = 1; return; }
+    }
+    ck_intro_done = 2;
+}

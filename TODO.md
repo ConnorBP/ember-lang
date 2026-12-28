@@ -1654,7 +1654,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
 - [x] **Water and lava that flow** (done 2026-12-28, see "Water and Slag That Run"; the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
-- [ ] Things to ride: boats (done 2026-12-28), carts on rails.
+- [x] Things to ride: boats and carts on rails (both done 2026-12-28, see "Track and Rail Carts").
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
 
@@ -1704,7 +1704,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts; belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
 
 ## The Code Audit of 2026-12-27
 
@@ -1824,6 +1824,30 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
 - [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+
+## Track and Rail Carts (2026-12-28)
+
+- [x] Track in the Long Land: laid into the ground by holding USE and walking, nine pieces shown ahead, bends, slopes, points and stops from a piece's neighbours alone, bridges with trestles, B gives everything back. 16 pieces from 1 bronze and 2 boards.
+- [x] A mine cart with a lamp and up to three wagons: downhill it gains speed, uphill it loses it, on the flat it rolls a hundred blocks; pushed from outside, poled from inside; points by the look; a stop, and a bell that calls the nearest empty cart; an old line beside home's fire that shows it all without a word.
+- [x] Together with running water, slag, kegs and glass. Repaired at the join: running water was a wall to a cart and ground to a line; the boards of a bridge dammed the brook; a cart over a keg's hole hung in the air; the pieces round the hole did not settle; a blow while one rode threw one minutes later, on getting out; USE got one into a cart through a wall; no line could be laid under a roof, under trees or through a tunnel.
+- [x] A cart is taken along again with the button that digs: the last wagon first, the cart at the end. Closing the page at 32 moments lost none and doubled none.
+- [x] Far track is one light line: it fell apart into brown dashes from nine blocks on. It costs the chip nothing one can measure.
+- [x] The new sounds judged by measure: the wind was a hiss at 5,900 Hz, the brake a whistle, laying louder than a door. `cairnlight_track_test` holds them where they are.
+- [x] `cairnlight_track_test` runs in the web gate; before, no gate ran it. The game's track files keep the limit of 600 lines.
+- [ ] No person has ridden it yet, and no person has listened to it: the feel of the pole, how loud the joints are.
+- [ ] The game starts 0.18 seconds later on the handheld (1.54 to 1.72 s): its text grew by an eighth, 130 functions. The next package of the Long Land has to win that back first.
+- [ ] The speed limit stays at 7 blocks a second until the horizon is made faster (`ll-fast`; one number, `CT_VMAX`).
+- [ ] Wagons are drawn, they are no things: another cart runs through them and stops only at the cart in front.
+- [ ] A train cannot start up a hill, and one that stands in a flooded dip has to be uncoupled or the water let out.
+- [ ] A line laid straight through a ditch one block deep is a dam in it: a culvert, or a step up by itself.
+- [ ] A line across one march can need more than 400 pieces where the hills are steep (north of home): the trial's bot ran out of track there.
+- [ ] The bell finds only carts whose land is awake.
+- [ ] Loads: `cart_load` is there, nothing in the game puts one in yet; a tub with a load the others have no room for stays on the line when it is struck. The villages' orders bring the loads, and their link by a station (`station_offer`).
+- [ ] An engine for the cart (`cart_engine`, the boiler of a Great Cairn); track at a third of the price at the workshop of the Teeth.
+- [ ] A point and a stop look the same from all four sides: their number holds no direction.
+- [ ] Looking aside or down while riding draws the whole tub: some 4 ms a tick more on the handheld for those moments.
+- [ ] The old line stands beside home's fire, not at a workshop's door.
+- [ ] Shallow water hides the rails under it: they are not seen through it as the ground is.
 
 ## Where Is My Second Flame (2026-12-28)
 

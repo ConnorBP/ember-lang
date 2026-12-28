@@ -247,7 +247,7 @@ fn ll_key3(s: u8[], y: i64) {            // the key and what it does, centred at
 }
 global g_ll_said: i64 = 0;               // the tick in which a prompt of the Long Land was drawn last (the list of keys waits for it)
 fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none belongs here
-    if (bt_on || lw_prompt()) { return true; }      // (in a boat nothing is dug or placed)
+    if (bt_on || ct_on || tk_laying() || lw_prompt()) { return true; }      // (in a boat or a cart, and while track is laid, nothing is dug or placed)
     if (g_aimc < 0 && !is_none(g_hit) && fi_n == 0 && aimed_id() == B_CAIRN && ll_aim() == LP_NONE && !ll_busy() && !ll_holds_block()) { return true; }      // (the tower's own wall: nothing to say)
     if (g_aimc >= 0) { return false; }
     let a: i64 = ll_aim();

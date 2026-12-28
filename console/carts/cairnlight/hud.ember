@@ -144,6 +144,7 @@ fn draw_hotbar() {
 }
 
 fn draw_crosshair() {
+    if (g_world == 3 && ct_on) { return; }      // (in a cart nothing is aimed at)
     color(C_TEXT_SHADOW);
     rect(78, 71, 5, 3);
     rect(79, 70, 3, 5);
@@ -205,6 +206,7 @@ fn goal_line2(y: i64, step: i64) -> i64 {
 fn draw_goal() {
     if (g_world == 2) { return; }
     if (g_world == 3) {      // the Long Land: its own goal, its own two lines (long_fires.ember)
+        if (ct_rolling()) { return; }       // (a cart rolls: the way ahead is what one looks at)
         color(C_TEXT);
         let w1: i64 = fires_line1(0 - 30);
         color(C_PANEL); rect(0, FI_STRIP, w1 + 3, 9); color(C_LINE); rect(0, FI_STRIP + 9, w1 + 3, 1);
