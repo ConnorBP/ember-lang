@@ -12,6 +12,29 @@ const MAX_STAGE_TIME: i64 = 2100;  // 35 seconds at 60 Hz
 const HURRY_TIME: i64 = 720;       // last 12 seconds -> hurry music!
 const HOP_TICKS: i64 = 6;          // crisp 100ms hop tween
 const DIE_TICKS: i64 = 42;
+
+// One push is one hop. A thumb rolls: a second direction that comes while the first is still down is the same push for this long.
+const ROLL_TICKS: i64 = 9;
+const AWAY_TICKS: i64 = 2;         // a direction let go for this long can be pushed anew
+const TURN_TICKS: i64 = 2;         // a hop to a side turns into UP when UP comes this soon after it (the thumb came down on the edge)
+const EARLY_TICKS: i64 = 4;        // a push in the air counts for the next hop only in the last ticks before the landing
+const SETTLE_TICKS: i64 = 4;       // the first platform off the bank: the second tap of a double tap does not carry him off it
+
+// The river. The frog is 12 pixels wide: he is on a platform when any part of him touches it, so where he drowns one sees water beside him.
+const FROG_REACH: i64 = 5;         // how far his middle may be beside the platform's edge
+const FROG_SEAT: i64 = 4;          // he is drawn in until his middle is this far inside
+const DIVE_CYCLE: i64 = 330;       // a diving group: up, then WARN ticks of blinking, then under, then coming up again
+const DIVE_WARN_AT: i64 = 190;
+const DIVE_AT: i64 = 265;
+const DIVE_RISE_AT: i64 = 310;
+
+// What took a life, said in one short line the first two times of each kind
+const WHY_CART: i64 = 0;
+const WHY_WATER: i64 = 1;
+const WHY_DIVE: i64 = 2;
+const WHY_EDGE: i64 = 3;
+const WHY_TIME: i64 = 4;
+const TELL_TICKS: i64 = 170;
 const CLEAR_TICKS: i64 = 108;
 const START_LIVES: i64 = 3;
 
@@ -47,22 +70,29 @@ const S_FROG_L: i64 = 4;
 const S_FROG_LH: i64 = 5;
 const S_FROG_R: i64 = 6;
 const S_FROG_RH: i64 = 7;
-const S_CART: i64 = 8;
-const S_RICKSHAW: i64 = 9;
+const S_CAR: i64 = 8;            // on the road: part6.ember draws them
+const S_OX: i64 = 9;
 const S_WAGON: i64 = 10;
 const S_LOG_L: i64 = 11;
 const S_LOG_M: i64 = 12;
 const S_LOG_R: i64 = 13;
-const S_TURTLE_UP: i64 = 14;
-const S_TURTLE_MID: i64 = 15;
-const S_TURTLE_WARN: i64 = 16;
+const S_TURTLE_A: i64 = 14;
+const S_TURTLE_LOW: i64 = 15;
+const S_TURTLE_B: i64 = 16;
 const S_KOI: i64 = 17;
 const S_DRAGONFLY: i64 = 18;
 const S_SHRINE_LIT: i64 = 19;
 const S_SHRINE_OFF: i64 = 20;
 const S_STONE_LANTERN: i64 = 21;
 const S_LIFE: i64 = 22;
-const S_FIREFLY: i64 = 23;
+const S_FIREFLY: i64 = 23;       // 24 to 38 are the title logo's
+const S_WHEEL_A: i64 = 40;
+const S_WHEEL_B: i64 = 41;
+const S_OX_LEGS_A: i64 = 42;
+const S_OX_LEGS_B: i64 = 43;
+const S_RUNNER_A: i64 = 44;
+const S_RUNNER_B: i64 = 45;
+const S_RICKSHAW: i64 = 46;
 
 constexpr fn row_y(r: i64) -> i64 {
     return 12 + r * 12;
@@ -202,6 +232,21 @@ global g_hop_to_y: i64 = 132 * FP;
 global g_max_row: i64 = 10;     // furthest row reached this life (for +10 progress)
 global g_riding: i64 = 0;
 
+// The thumb: which direction counted last, how long ago, and how long it has been let go
+global g_push_dir: i64 = -1;
+global g_push_t: i64 = 99;
+global g_push_away: i64 = 99;
+global g_stick_dir: i64 = -1;   // the stick's own direction of the tick before (-1 = at rest)
+global g_next_dir: i64 = -1;    // the one hop that waits for the landing
+global g_settle: i64 = 0;       // ticks the frog still finds his feet on the first platform
+
+// What took the last life
+global g_why: i64 = 0;
+global g_told: i64[5] = [0, 0, 0, 0, 0];
+global g_tell_t: i64 = 0;
+global g_crossings: i64 = 0;    // crossings of this run before this one: the first two on stage 1 say what each half wants
+global g_wet: bool = false;     // he went under in the river (drawn below the platforms)
+
 // Timers & juice
 global g_die_t: i64 = 0;
 global g_clear_t: i64 = 0;
@@ -225,12 +270,10 @@ global g_sh_stage_tint: f32 = 0.0;
 global g_entities: Marsh::Entity[..44];
 global g_particles: Marsh::Particle[..48];
 global g_popups: Marsh::Popup[..8];
-global g_buf_dir: i64[..4];
 global g_shrines: i64[5] = [0, 0, 0, 0, 0];
 global g_fireflies: Marsh::Firefly[..8];
 
 static_assert(cap(g_entities) == 44, "entity pool cap");
-static_assert(cap(g_buf_dir) == 4, "input buffer cap");
 static_assert(cap(g_particles) == 48, "particle pool cap");
 
 // ---- Palette (Twilight Marsh & Glowing Paper Lanterns) ---------------------
@@ -402,47 +445,4 @@ fn load_sprites_actors() {
         ......000...
         ............
     """, S_FROG_RH);
-
-    // 8: Lantern-Beetle Cart facing RIGHT (16x10)
-    sprite(r"""
-        ..00000000000...
-        .09c9ccc9c9c00..
-        0ccceeccceecf0..
-        0cdefdcdefddef0.
-        089999999999ee0.
-        08888888888880..
-        008008000080080.
-        .0a00a0..0a00a0.
-        ..0000....0000..
-        ................
-    """, S_CART);
-
-    // 9: Fast Spirit Rickshaw facing LEFT (14x10)
-    sprite(r"""
-        ..000000000...
-        .0fe9cccc9d0..
-        0feeccddcccd0.
-        0fddcdefdccd0.
-        088998999980..
-        088888888880..
-        .0a800000a80..
-        .0000...0000..
-        ..............
-        ..............
-    """, S_RICKSHAW);
-
-    // 10: Heavy Cedar Lantern Wagon facing RIGHT (22x10)
-    sprite(r"""
-        .0000000000000000000..
-        0a989a989a989a989a9d0.
-        0de89999999999999def0.
-        0ef89a9a9a9a9a9a9eff0.
-        0888888888888888889e0.
-        08999999999999999980..
-        .0a008000000000800a0..
-        .000000........00000..
-        ......................
-        ......................
-    """, S_WAGON);
 }
-

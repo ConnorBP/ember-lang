@@ -28,6 +28,8 @@ fn load_assets() {
     load_palette();
     load_sprites_actors();
     load_sprites_world();
+    load_sprites_traffic();
+    load_sprites_river();
     title_logo_load();
 }
 
@@ -129,6 +131,7 @@ fn tick() {
 
     draw_river_background();
     draw_banks_and_road();
+    draw_drowning();
     draw_entities();
     if (g_scene != (Marsh::Scene::Title as i64)) {
         draw_frog();
@@ -154,6 +157,7 @@ fn tick() {
     }
 
     camera(0, 0);
+    if (g_scene == (Marsh::Scene::Play as i64)) { draw_hint(); draw_tell(); }
     draw_hud();
 
     match (g_scene) {

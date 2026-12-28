@@ -1,0 +1,381 @@
+// ---- The road and the river, and everything that moves on them ---------------------------------------------------
+// RULE of the picture: the two halves are never mistaken for each other. The ROAD is light packed earth between two kerbs, with white marks, and
+// what is on it has wheels that turn, legs that walk and a driver: it runs him over. The RIVER is dark and moves, and what lies in it is a
+// sawn log or a swimming turtle: it carries him. The banks are grass: there nothing happens.
+
+fn load_sprites_traffic() {
+    // a motor carriage to the right: roof, windows, the driver at the front one, a lamp (16x9)
+    sprite(r"""
+        ...00000000.....
+        ..0bbbbbbbb0....
+        ..0440440a40....
+        ..04404400a0....
+        .0cccccccccc000.
+        0cc8ccc8ccccccc0
+        0cccccc8ccccccce
+        0888888888888889
+        .0000000000000..
+    """, S_CAR);
+    // a spoked wheel, two pictures that turn (5x5)
+    sprite(r"""
+        .000.
+        0b0b0
+        00e00
+        0b0b0
+        .000.
+    """, S_WHEEL_A);
+    // (5x5)
+    sprite(r"""
+        .000.
+        00b00
+        0beb0
+        00b00
+        .000.
+    """, S_WHEEL_B);
+    // the ox to the left: horns, patches, a yoke (14x8)
+    sprite(r"""
+        .f...f........
+        .ff.ff.0000000
+        ..0bb00bbb88b0
+        .0b0bbbbbb888b
+        0bbbbb9bbbbbb0
+        0aabbb9bbbb8b0
+        .0000b9b888bb0
+        ....0bbbbbbbb0
+    """, S_OX);
+    // his legs, two steps (14x3)
+    sprite(r"""
+        .0b00b..0b0b0.
+        .0b0.0b0b0.0b0
+        .00..0000..000
+    """, S_OX_LEGS_A);
+    // (14x3)
+    sprite(r"""
+        ..0bb0..0bb0..
+        ..0b0b0.0b0b0.
+        ..000000000000
+    """, S_OX_LEGS_B);
+    // the wagon he draws: a canvas on hoops (16x8)
+    sprite(r"""
+        ..000000000000..
+        .0bbbbbbbbbbbb0.
+        0bb9bbb9bbb9bbb0
+        0bb9bbb9bbb9bbb0
+        0bb9bbb9bbb9bbb0
+        0000000000000000
+        0a99a99a99a99a90
+        0888888888888880
+    """, S_WAGON);
+    // a runner with a straw hat, two steps (7x10)
+    sprite(r"""
+        ..aa...
+        .aeea..
+        aaaaaa.
+        .0aa0..
+        .04440.
+        a04440a
+        .0444..
+        .09990.
+        0a0.0a.
+        00...00
+    """, S_RUNNER_A);
+    // (7x10)
+    sprite(r"""
+        ..aa...
+        .aeea..
+        aaaaaa.
+        .0aa0..
+        .04440.
+        .a444a.
+        .0444..
+        .0990..
+        ..0a0..
+        ..000..
+    """, S_RUNNER_B);
+    // and his rickshaw (12x8)
+    sprite(r"""
+        .....00000..
+        ...00ccccc0.
+        ..0cccccccc0
+        ..0000aa0cc0
+        ....0044.0c0
+        0999044440c0
+        .000cccccc0.
+        ....0888880.
+    """, S_RICKSHAW);
+}
+
+fn load_sprites_river() {
+    // a cedar log: the back end (13x7)
+    sprite(r"""
+        ..0000000000.
+        .0aaa9aaaaa9.
+        0a999999a999.
+        0998899999889
+        099999889999.
+        0889999999988
+        .08888888888.
+    """, S_LOG_L);
+    // bark (12x7)
+    sprite(r"""
+        0000.0000000
+        aa90760aaaaa
+        9999076999a9
+        998899099988
+        899999988999
+        999889999889
+        888888888888
+    """, S_LOG_M);
+    // the sawn end with its rings (12x7)
+    sprite(r"""
+        0000000000..
+        aa9aaa00000.
+        999990aaaaa0
+        99880a99999a
+        89990a9aaa9a
+        99980a99999a
+        888880aaaaa0
+    """, S_LOG_R);
+    // a turtle to the left: head, four legs, shell; two strokes (12x9)
+    sprite(r"""
+        ...77...77..
+        ...7000077..
+        .7709a9a90..
+        70709898980.
+        7770a9a9a9a0
+        70709898980.
+        .7709a9a90..
+        ...7000077..
+        ...77...77..
+    """, S_TURTLE_A);
+    //  (12x9)
+    sprite(r"""
+        .....77..77.
+        ..770000.77.
+        .7709a9a90..
+        70709898980.
+        7770a9a9a9a0
+        70709898980.
+        .7709a9a90..
+        ..770000.77.
+        .....77..77.
+    """, S_TURTLE_B);
+    // only the shell is out: head and legs drawn in (12x9)
+    sprite(r"""
+        ............
+        ....4444....
+        ...405504...
+        ..40888804..
+        ..40898904..
+        ..40888804..
+        ...405504...
+        ....4444....
+        ............
+    """, S_TURTLE_LOW);
+}
+
+fn draw_grass_bank(y: i64) {
+    color(5);
+    rect(0, y, SCREEN_W, CELL_Y);
+    color(6);
+    for (let mut x: i64 = 3; x < SCREEN_W; x += 13) {
+        // tufts of grass, no two the same way
+        let k: i64 = (x * 7 + y) % 5;
+        rect(x + k, y + 3 + k % 3, 1, 3);
+        rect(x + k + 2, y + 4 + k % 2, 1, 2);
+        rect(x + k + 6, y + 8 - k % 2, 1, 2);
+        if (k == 1 || k == 4) { pset(x + k + 1, y + 8, 11); pset(x + k + 9, y + 3, 7); }
+    }
+    color(7);
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 4) { rect(x, y, 3, 1); }
+    color(0);
+    rect(0, y + CELL_Y - 1, SCREEN_W, 1);
+}
+
+fn draw_kerb(y: i64) {
+    color(0);
+    rect(0, y, SCREEN_W, 3);
+    light(82);
+    color(11);
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 8) { rect(x, y, 7, 2); }
+    light(-1);
+}
+
+fn draw_road() {
+    // packed earth, lighter than anything in the river
+    light(58);
+    color(10);
+    rect(0, ROAD_Y, SCREEN_W, ROAD_H);
+    for (let mut r: i64 = 6; r <= 9; r += 1) {
+        let y: i64 = row_y(r);
+        // two ruts that the wheels have cut, broken here and there
+        light(44);
+        for (let mut x: i64 = (r * 11) % 23 - 23; x < SCREEN_W; x += 23) {
+            rect(x, y + 6, 19, 1);
+            rect(x + 8, y + 10, 18, 1);
+        }
+        // pebbles
+        light(76);
+        for (let mut x: i64 = (r * 17) % 31; x < SCREEN_W; x += 31) { rect(x, y + 3, 2, 1); pset(x + 13, y + 8, 10); }
+        // white marks between the lanes
+        if (r < 9) {
+            light(88);
+            color(11);
+            for (let mut x: i64 = 2; x < SCREEN_W; x += 16) { rect(x, y + CELL_Y - 1, 9, 1); }
+            color(10);
+        }
+    }
+    light(-1);
+    draw_kerb(ROAD_Y);
+    draw_kerb(ROAD_Y + ROAD_H - 3);
+}
+
+// the light of a lamp on the road ahead: the same earth, brighter, wider the farther it is
+fn draw_lamp_light(x: i64, y: i64, way: i64) {
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        light(100 - i * 3);
+        color(10);
+        rect(x + i * way, y - 1 - i / 4, 1, 3 + i / 3);
+        light(46 - i * 3);
+        if (i < 9) { pset(x + i * way, y + (i & 1), 14); }
+    }
+}
+
+// dust that the wheels leave behind
+fn draw_dust(x: i64, y: i64, back: i64) {
+    light(84);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let k: i64 = (g_tick_count / 3 + i * 3) % 9;
+        pset(x + back * (1 + k), y - k / 3 - i % 2, 10);
+        if (k < 5) { pset(x + back * (2 + k), y - k / 3, 11); }
+    }
+}
+
+fn draw_car(px: i64, y: i64) {
+    draw_lamp_light(px + 16, y + 6, 1);
+    draw_dust(px, y + 9, -1);
+    light(100);
+    let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
+    spr(S_CAR, px, y, 0);
+    spr(w, px + 2, y + 6, 0);
+    spr(w, px + 10, y + 6, 0);
+    light(-1);
+}
+
+fn draw_ox_wagon(px: i64, y: i64) {
+    draw_dust(px + 31, y + 9, 1);
+    light(100);
+    color(9);
+    rect(px + 12, y + 6, 5, 1);                      // the shaft from the yoke to the wagon
+    let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
+    spr(S_WAGON, px + 15, y, 0);
+    spr(w, px + 17, y + 6, 0);
+    spr(w, px + 25, y + 6, 0);
+    spr(((px / 4) % 2 == 0) ? S_OX_LEGS_A : S_OX_LEGS_B, px, y + 8, 0);
+    spr(S_OX, px, y, 0);
+    light(-1);
+}
+
+fn draw_rickshaw(px: i64, y: i64) {
+    draw_dust(px + 19, y + 9, 1);
+    light(100);
+    spr(S_RICKSHAW, px + 7, y, 0);
+    spr(((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B, px + 12, y + 6, 0);
+    spr(((px / 4) % 2 == 0) ? S_RUNNER_A : S_RUNNER_B, px, y, 0);
+    light(-1);
+}
+
+// The water line of what floats: a dark edge under it, ripples that run along it, and a small bow wave where it is going.
+fn draw_ripples(px: i64, y: i64, w: i64, vx: i64) {
+    let run: i64 = (g_tick_count / 7) % 8;
+    color(1);
+    rect(px + 1, y, w - 2, 1);
+    color(4);
+    for (let mut x: i64 = 0; x < w - 2; x += 8) {
+        rect(px + 1 + (x + run) % (w - 2), y + 1, 3, 1);
+    }
+    let bow: i64 = vx > 0 ? px + w : px - 1;
+    let d: i64 = vx > 0 ? 1 : -1;
+    let wob: i64 = (g_tick_count / 9) % 2;
+    pset(bow, y - 1 - wob, 11); pset(bow + d, y - 3 + wob, 11); pset(bow, y - 5 - wob, 4); pset(bow - d, y + 1, 11);
+}
+
+fn draw_log(px: i64, y: i64, w: i64, vx: i64) {
+    draw_ripples(px, y + 9, w, vx);
+    let segs: i64 = w / 12;
+    for (let mut s: i64 = 0; s < segs; s += 1) {
+        let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
+        spr(sid, px + s * 12, y + 2, 0);
+    }
+    pset(px + 15, y + 1, 8); pset(px + 16, y, 7); pset(px + 17, y, 7);      // a twig with a leaf
+}
+
+// Turtles under water: a small dark shape deep down for each shell and a few bubbles. Nothing to stand on may be read into it.
+fn draw_dived(px: i64, py: i64, w: i64, clock: i64) {
+    for (let mut x: i64 = px; x < px + w; x += 12) {
+        color(1);
+        rect(x + 4, py + 4, 5, 3);
+        let b: i64 = ((clock + x) / 5) % 4;
+        light(80);
+        pset(x + 3 + b, py + 6 - b, 4);
+        pset(x + 8 - b, py + 7 - b, 11);
+        light(-1);
+    }
+}
+
+fn draw_turtles(px: i64, e: Marsh::Entity) {
+    let st: i64 = turtle_state(e.phase);
+    if (st == 2) { draw_dived(px, e.y, e.w, dive_clock(e.phase)); return; }
+    let mut low: bool = false;
+    let mut dy: i64 = 1;
+    if (st == 1) {
+        // the warning: they draw in head and legs and come out again, faster toward the end, a pixel deeper; coming up: still drawn in
+        let into: i64 = dive_clock(e.phase) - DIVE_WARN_AT;
+        let beat: i64 = into < 45 ? 8 : 4;
+        low = into >= DIVE_AT - DIVE_WARN_AT || (into / beat) % 2 == 0;
+        if (into > 38) { dy = 2; }
+    }
+    draw_ripples(px, e.y + 9, e.w, e.vx);
+    for (let mut x: i64 = 0; x < e.w; x += 12) {
+        let stroke: i64 = ((g_tick_count / 10) + x / 12) % 2;
+        spr(low ? S_TURTLE_LOW : (stroke == 0 ? S_TURTLE_A : S_TURTLE_B), px + x, e.y + dy, 0);
+    }
+    if (low && dive_clock(e.phase) < DIVE_AT) {
+        light(100);
+        color(11);
+        for (let mut x: i64 = 0; x < e.w; x += 12) { circb(px + x + 6, e.y + 5, 5); }
+        light(-1);
+    }
+}
+
+fn draw_entities() {
+    // Pass 1: underwater koi swim BELOW logs and lotus-turtles!
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) {
+            let px: i64 = e.x / FP;
+            if (px + e.w >= -16 && px <= SCREEN_W + 16) {
+                let sway: i64 = ((g_tick_count / 10) & 1);
+                light(34);
+                spr(S_KOI, px, e.y + sway, 0);
+                light(-1);
+            }
+        }
+    }
+
+    // Pass 2: logs, turtles and the traffic
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) { continue; }
+        let px: i64 = e.x / FP;
+        if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
+        match (e.kind) {
+            0 => { draw_car(px, e.y); },
+            1 => { draw_rickshaw(px, e.y); },
+            2 => { draw_ox_wagon(px, e.y); },
+            3 => { draw_log(px, e.y, e.w, e.vx); },
+            4 => { draw_turtles(px, e); },
+            _ => {}
+        }
+    }
+}
