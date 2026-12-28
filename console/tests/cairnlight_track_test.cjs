@@ -53,6 +53,8 @@ const OPS = `
     if (op == 425) { tracen(ck_on ? 1 : 0); }
     if (op == 426) { for (let mut i: i64 = 0; i < 40; i += 1) { ck_tick(); } tracen(ck_on ? 1 : 0); }
     if (op == 427) { ct_board(load(51)); }
+    if (op == 428) { tracen(ck_intro_done); tracen(fw_hn); tracen(fw_mx); tracen(fw_mz); tracen(fw_work_x[0]); tracen(fw_work_z[0]); tracen(fw_on); let mut hi: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } } tracen(ft_x[hi]); tracen(ft_z[hi]); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(vox_ready()); }
+    if (op == 429) { let x: i64 = load(51); let z: i64 = load(52); let dx0: i64 = load(53); let mut c: i64 = 0; let mut b: i64 = 0; for (let mut dx: i64 = dx0; dx < dx0 + 6; dx += 1) { for (let mut dz: i64 = 0 - 30; dz <= 30; dz += 1) { for (let mut dy: i64 = 0 - 12; dy <= 12; dy += 1) { let v: i64 = vox_get(x + dx, g_py / 256 + dy, z + dz); if (v == TK_STOP) { b += 1; } if (v >= B_TRACK && v < TK_STOP) { c += 1; } } } } tracen(c); tracen(b); tracen(thing_near(x, z, 40, CT_KIND)); }
     if (op == 401) { vox_set(load(51), load(52), load(53), load(54)); tk_settle(load(51), load(52), load(53)); tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 402) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 403) { let cx: i64 = load(51); let cy: i64 = load(52); let cz: i64 = load(53); let mut bad: i64 = 0; let mut first: i64 = 0 - 1; let mut got: i64 = 0; let mut want: i64 = 0;
@@ -469,6 +471,21 @@ async function stationScene(src) {
   return out;
 }
 
+async function introScene(src) {
+  const host = new Host();
+  const s = await boot(host, src);
+  await toTitle(s);
+  s.cmd(2); await tk(s, 0);
+  await cmd(s, 88); await cmd(s, 33);
+  let st = await E(s, 428);
+  await hop(s, st[7] + 4, PY + 1, st[8] + 4, 0, 0, 6);
+  for (let i = 0; i < 40; i++) { await run(s, 30, 0); st = await E(s, 428); if (st[0] !== 0) break; }
+  const out = { state: st, ticks: 0 };
+  out.pieces = 0; out.stops = 0; out.carts = 0;
+  for (let dx = -30; dx < 30; dx += 6) { const w = await E(s, 429, st[7], st[8], dx); out.pieces += w[0]; out.stops += w[1]; out.carts = w[2]; }
+  return out;
+}
+
 // THE TRIAL (not a check): a bot with a reaction time and clumsy thumbs lays a line over one march on real land with real input, and says how long it took and what it had to decide
 const rnd = (() => { let x = 12345; return () => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) / 16777216; }; })();
 async function trial(dirx, dirz, tag) {
@@ -581,6 +598,13 @@ async function main() {
 }
 async function realScenes() {
   const want = (n) => !ONLY || ONLY.split(',').includes(n);
+  if (want('intro')) {
+    section('the old line at the first village');
+    const r = await introScene(CART);
+    console.log('  ' + JSON.stringify(r));
+    check(r.state[0] === 1, 'the old line is built beside the first workshop (state ' + r.state[0] + ')');
+    check(r.pieces >= 10 && r.stops === 1 && r.carts === 1, 'with its pieces, its stop and one cart (' + r.pieces + ' pieces, ' + r.stops + ' stop, ' + r.carts + ' cart)');
+  }
   if (want('station')) {
     section('the station and its bell');
     const r = await stationScene(CART);

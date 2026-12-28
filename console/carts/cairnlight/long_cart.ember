@@ -47,7 +47,7 @@ fn ct_load() {
     ct_cart(CT_MODEL, 0 - 10, 0, 4, 0 - 8, 4, 8, CT_T_WHEEL + T_LL);
     ct_cart(CT_MODEL, 8, 0, 4, 10, 4, 8, CT_T_WHEEL + T_LL);
 }
-fn ct_new() { ct_on = false; ct_id = 0; ct_ride_load = 0; ct_hint_t = 0; ct_near = 0; ct_blow_t = 0; }
+fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_hint_t = 0; ct_near = 0; ct_blow_t = 0; }
 
 // ---- the words ----
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
@@ -524,7 +524,7 @@ fn ct_hud() {
 // ---- the save: a section of its own (a cart is a thing and is in the region; this says only that you sat in one) ----
 fn ct_save(a: u8[], at: i64) -> i64 {
     put32(a, at, CT_TAG); put32(a, at + 1, 2);
-    put32(a, at + 2, ct_on ? 1 : 0); put32(a, at + 3, 0);
+    put32(a, at + 2, (ct_on ? 1 : 0) | (ck_intro_done != 0 ? 2 : 0)); put32(a, at + 3, 0);
     return at + 4;
 }
 fn ct_load_save(a: u8[], at: i64, end: i64) {
@@ -533,7 +533,7 @@ fn ct_load_save(a: u8[], at: i64, end: i64) {
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
         if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; }
+        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; }
         p += 2 + len;
     }
 }
