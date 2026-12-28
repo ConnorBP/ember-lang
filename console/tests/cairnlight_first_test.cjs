@@ -144,10 +144,12 @@ async function way(b, R, name, flame, o) {
   const c = await b.cmd(146, 0, 0); R.crate = c;
   const o1 = await openCrate(b, c[1], c[2], c[3]); R.crateOpen = o1; R.boards = await inv(b, K.B_BOARDS); R.roast = await inv(b, K.I_ROAST);
   say('crate ' + o1 + ' boards ' + R.boards);
-  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free; then the pot is filled
+  // the pot with the flame that leapt back stands at the tower's foot while earth is dug, and it stays there when the hut's emberstone is to light the second fire
+  if ((W.earth || flame === 'stone') && (await b.state()).ps === 1 && !(await b.setPot())) { R.why = 'the pot is not set down at home'; return false; }
+  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free
     if (!(await earth(b, W.earth))) { R.why = 'no earth for the way ' + (b.why || ''); return false; }
     say('earth for the way ' + (await b.state()).blocks);
-    if (flame === 'pot') { const r0 = await toTop(b, h); if (r0 !== 'ok') { R.why = 'back to the bowl: ' + r0; return false; } await b.lookAt(h.x + 0.5, h.y + 0.5, h.z + 0.6); await b.press(BTN.L2, 3); }
+    if (flame === 'pot' && !(await b.fetchPot())) { R.why = b.why; return false; }
   }
   if (flame === 'stone') {
     const hut = await b.hut(W.hut); R.hut = hut;
@@ -200,6 +202,7 @@ async function wholeWay(b, name, flame, o) {
   check(up === 'ok' && s.cs === K.FC_TOP, what + ': at the top the line speaks of the bowl (' + up + ')');
   const n = await light(b, R.home, 'pot'); R.lit1 = b.ticks - R.t0;
   check(n === 1, what + ': the first fire burns at ' + MIN(R.lit1) + ' minutes');
+  const leapt = await b.state(); check(leapt.ps === 1 && leapt.pot === K.FI_POT_MAX, what + ': the first bowl gives a flame back into the pot');
   const fill = flame === 'pot' && name !== 'fens';
   await answers(b, R, fill);
   check(R.answers.length === 4 && R.answers.every((v, i) => Math.abs(v - R.answers[0] - 40 * i) <= 1) && R.choose.g === K.G_CHOOSE, what + ': four answers, 40 ticks apart (' + R.answers + '), then CHOOSE ONE');

@@ -114,11 +114,11 @@ fn fi_flame_sign() {                           // on the strip: a small flame th
     color(C_AMBER); rect(x, 2, 1, 3);
 }
 
-// ---- the flame that leaps back: the first bowl that catches gives one to the pot that lit it ----
+// ---- the flame that leaps back: the first bowl that catches gives one to the pot that lit it, and so does the fire before which one wakes after a death ----
 const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;      // ticks from the catch until it lands; the last 60 it flies
 global fi_jp: i64 = 0;                         // ticks left; 0: nothing leaps. (The pot is full from the first of them on: a game that is left now comes back with its flame)
 fn fi_leap() {
-    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0) { fi_pt_t[0] = FI_POT_MAX; } return; }      // (lit with an emberstone while the pot stands on the floor: it burns up again there)
+    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0 && fi_n == 1) { fi_pt_t[0] = FI_POT_MAX; } return; }      // (lit with an emberstone while the pot stands on the floor: it burns up again there)
     fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP; fi_by = 1;
 }
 fn fi_leap_tick() {
@@ -133,7 +133,7 @@ fn fi_leap_draw() {                            // from the bowl in a high arc in
     fi_cam();
     let mut x0: i64 = 80; let mut y0: i64 = 40;
     let i: i64 = fi_pick(1);
-    if (i >= 0 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
+    if (i >= 0 && fi_d2(i) < 40 * 40 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
     let n: i64 = FI_FLY * FI_FLY;
     for (let mut k: i64 = 5; k >= 0; k -= 1) {
         let t: i64 = FI_FLY - fi_jp - k * 4;

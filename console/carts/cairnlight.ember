@@ -3383,7 +3383,7 @@ fn item_source(id: i64) -> i64 {
     if (id == B_BOARDS) { return text("BY HAND, FROM WOOD"); }
     if (id == I_RESIN) { return text("TREES, BY HATCHET"); }
     if (id == B_SLATE) { return text("UNDER THE EARTH"); }
-    if (id == B_STONE) { return text("IN CAVES. IT GLOWS"); }
+    if (id == B_STONE) { return text("IN CAVES, GLOWING"); }
     if (id == I_COPPER || id == I_TIN) { return text("IN CAVES, DEEP SLATE"); }
     if (id == I_BRONZE) { return text("KILN: COPPER, TIN"); }
     if (id == I_SKYIRON) { return long ? text("IN STAR CRATERS") : text("DEEP UNDER THE TEETH"); }
@@ -3393,8 +3393,8 @@ fn item_source(id: i64) -> i64 {
     if (id == I_CLAY) { return long ? text("LOW FENS, OR A STILT") : text("FROM A STILT, SHORES"); }
     if (id == B_SAND) { return text("ON SHORES"); }
     if (id == I_DOWN) { return text("FROM A TUFT, SLOWLY"); }
-    if (id == I_SHARD) { return text("FROM RIMERS, NIGHTS"); }
-    if (id == I_CHITIN) { return text("FROM GNAWLS, CAVES"); }
+    if (id == I_SHARD) { return text("RIMERS, AT NIGHT"); }
+    if (id == I_CHITIN) { return text("FROM A GNAWL"); }
     if (id == I_SILK) { return text("FROM GUTTERWINGS"); }
     if (id == B_GLASS) { return text("KILN: SAND, SHARD"); }
     if (id == B_LAMP) { return text("MADE UNDER LIGHT"); }
@@ -5740,6 +5740,7 @@ const HINT_TICKS: i64 = 400;
 
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
+    if (h == H_HURT && lf_busy()) { if (line == 1) { return text("IT HIT YOU. HIT BACK."); } text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
     if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
     if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
@@ -13929,7 +13930,7 @@ fn fi_flame_sign() {
 const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;
 global fi_jp: i64 = 0;
 fn fi_leap() {
-    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0) { fi_pt_t[0] = FI_POT_MAX; } return; }
+    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0 && fi_n == 1) { fi_pt_t[0] = FI_POT_MAX; } return; }
     fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP; fi_by = 1;
 }
 fn fi_leap_tick() {
@@ -13944,7 +13945,7 @@ fn fi_leap_draw() {
     fi_cam();
     let mut x0: i64 = 80; let mut y0: i64 = 40;
     let i: i64 = fi_pick(1);
-    if (i >= 0 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
+    if (i >= 0 && fi_d2(i) < 40 * 40 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
     let n: i64 = FI_FLY * FI_FLY;
     for (let mut k: i64 = 5; k >= 0; k -= 1) {
         let t: i64 = FI_FLY - fi_jp - k * 4;
@@ -14394,7 +14395,11 @@ fn fires_line2(y: i64) -> i64 {
     if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
     if (g == G_NIGHT) {
         if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) { return text("LIGHT IT, OR SIT THE NIGHT OUT HERE"); }
-        text("DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
+        text(ft_b[t] == 0 ? "DIG IN, OR LIGHT THE NEXT: " : "DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
+    }
+    if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) {
+        if ((g_py >> 8) < ft_y[t] - 3) { return ft_k[t] == LL_SANDS ? text("WALK UP THE DUNE TO ITS BOWL") : text("INTO THE TOWER AND UP ITS STAIR"); }
+        if (fi_d2(t) <= 9) { text("POINT AT THE BOWL: "); return hint_place(); }
     }
     return fi_at(t);
 }
@@ -14524,6 +14529,7 @@ fn ll_wake_stand() {
     }
     fi_last_lit();
     ll_wake_before(g_fm_mx, g_fm_mz);
+    if (fi_burns(g_fm_mx, g_fm_mz)) { fi_leap(); }
 }
 
 

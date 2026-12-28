@@ -23,7 +23,7 @@ const OPS = `
     if (op == 600) { fi_ps = FP_EMPTY; g_pot = 0; fi_pt_n = 0; fi_gdirty = 1; }
     if (op == 601) { cursor(0 - 400, 0); text("MISSING "); let e601: i64 = item_name(load(51)); text(": "); tracen(item_source(load(51)) + 400); tracen(item_source(load(51)) - e601); }
     if (op == 602) { for (let mut r602: i64 = 0; r602 < NREC; r602 += 1) { if (rec_here(r602)) { for (let mut j602: i64 = 0; j602 < 3; j602 += 1) { if (rec(r602, 3 + 2 * j602) != 0) { tracen(rec(r602, 3 + 2 * j602)); } } } } }
-    if (op == 603) { tracen(fl_bucket); }
+    if (op == 606) { hint_show(H_HURT); }
 `;
 
 // ---- what the screen says ----
@@ -118,8 +118,9 @@ async function playersSection() {
   n = new Newcomer(CART); b = n.b; await n.first(); await n.walk(0, -70); await n.empty(); await b.idle(300); await n.walk(0, -160); await b.idle(200);
   o = await n.obey(); check(o.ok, 'the one whose pot is empty on the way to the Rime does what the screen says and has a flame (' + o.seen.join(' -> ') + (o.ok ? '' : ' BUT ' + o.why) + ')'); told(n, 'the one whose pot dies on the way', 8);
   // 5: he dies on the way, his pot was empty
-  n = new Newcomer(CART); b = n.b; await n.first(); await n.walk(60, -70); await n.empty(); await die(b); b.tiles.clear(); o = await n.obey();
-  check(o.ok, 'the one who dies wakes before the tower and has a flame again (' + o.seen.join(' -> ') + (o.ok ? '' : ' BUT ' + o.why) + ')'); told(n, 'the one who dies', 3);
+  n = new Newcomer(CART); b = n.b; await n.first(); await n.walk(60, -70); await n.empty(); await b.idle(300); await die(b); s = await b.state();
+  check(s.ps === 1 && s.pot > 8500, 'the one who dies wakes before the last tower, and its fire gives a flame again (' + [s.ps, s.pot] + ')'); await b.idle(300); check(says(n, /A FLAME LEAPS BACK INTO YOUR POT/).some((r) => r.t * 1 > 0 && r.y < n.R.home.y - 5), 'and the screen says so');
+  told(n, 'the one who dies', 3);
   // 6: he comes back the next day: saved with an empty pot, in the middle of the way
   n = new Newcomer(CART); b = n.b; await n.first(); await n.walk(-70, 40); await n.empty(); await n.nextDay(); await b.idle(300); s = await b.state();
   check(s.n === 1 && s.ps === 0, 'the one who comes back the next day stands where he left, the pot empty'); o = await n.obey();
@@ -167,17 +168,27 @@ async function stoneSection() {
     await b.cmd(4, 0, K.B_BOARDS, 9); await b.cmd(4, 11, K.B_STONE, 1); await b.cmd(6, 0); await b.cmd(21, 600, 300); await b.idle(20); await b.lookAt(h.x + 0.5, h.y + 0.02, h.z + 0.62); const r = await n.now(); await b.press(BTN.L2, 6); const s = await b.state();
     return { said: r.all, n: s.n, bowl: await block(b, h.x, h.y, h.z), boards: await inv(b, K.B_BOARDS), stones: await inv(b, K.B_STONE) };
   };
-  let r = await bowl(CART); check(/L2: SET THE EMBERSTONE/.test(r.said) && r.n === 2 && r.bowl === K.B_FIRE && r.boards === 9 && r.stones === 0, 'boards in the hand, the emberstone in the satchel: the picture says L2: SET THE EMBERSTONE, and L2 does it: the bowl burns (' + JSON.stringify([r.n, r.bowl, r.boards, r.stones]) + ')');
+  let r = await bowl(CART); check(/POINT AT THE BOWL: L2/.test(r.said) && /L2: SET THE EMBERSTONE/.test(r.said) && r.n === 2 && r.bowl === K.B_FIRE && r.boards === 9 && r.stones === 0, 'boards in the hand, the emberstone in the satchel: the picture says L2: SET THE EMBERSTONE, and L2 does it: the bowl burns (' + JSON.stringify([r.n, r.bowl, r.boards, r.stones]) + ')');
   r = await bowl(mutate(CART, 'return fi_set_stone(b);', 'return false;')); control(r.n === 1 && r.boards === 8, 'the button puts the boards into the bowl (' + JSON.stringify([r.n, r.bowl, r.boards]) + ')');
+  // at the foot of a cold tower the way to its bowl is said; and a blow is answered with free hands
+  { const n = new Newcomer(CART), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(200); const h = await b.bowl(-1, 0);
+    for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.foot + 1, h.z - 7, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const q = await n.now();
+    check(q.ps === 1 && /^INTO THE TOWER AND UP ITS STAIR$/.test(q.goal[1]), 'at the foot of the next tower: INTO THE TOWER AND UP ITS STAIR ("' + q.goal.join(' / ') + '")');
+    await b.cmd(606); await b.idle(420); const l = says(n, /IT HIT YOU\. HIT BACK\. \/ SET THE POT DOWN\. AIM, HOLD (R2|A)/); check(l.length > 0, 'a blow while both hands hold the pot: the hint begins with the pot'); }
   // a hut that was emptied is not named again, however far one is, and after a new start of the program neither
+  const put = async (b, x, z) => { for (let k = 0; k < 500; k++) { await b.cmd(120, x, 58, z, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const y = (await b.cmd(121, x, z))[2]; await b.cmd(120, x, y + 1, z, 0, 0); await b.idle(340); };          // (longer than TURN ROUND stands)
   const hut = async (src) => {
     const n = new Newcomer(src), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(140); await n.empty(); const h = await b.hut(1);
-    const go = async (x, z) => { for (let k = 0; k < 500; k++) { await b.cmd(120, x, 58, z, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const y = (await b.cmd(121, x, z))[2]; await b.cmd(120, x, y + 1, z, 0, 0); await b.idle(340); };          // (longer than TURN ROUND stands)
+    const go = (x, z) => put(b, x, z);
     await go(h.x, h.z - 95); const a = (await n.now()).goal[1]; await go(h.x, h.z - 4); await b.cmd(123, h.x, h.y, h.z); await b.cmd(4, 0, 0, 0); for (let i = 0; i < 24; i++) await b.cmd(4, i, 0, 0); await b.idle(20); await go(h.x, h.z - 95); const c = (await n.now()).goal[1]; await n.nextDay(); const d = (await n.now()).goal[1];
     return [a, c, d];
   };
   r = await hut(CART); check(/^IN A HUT, 9\d BLOCKS SOUTH$/.test(r[0]) && /^A FIRE BURNS/.test(r[1]) && /^A FIRE BURNS/.test(r[2]), 'a hut 95 blocks away is named while its crate is full, and when it is empty the fire, the next day as well (' + r.join(' | ') + ')');
-  r = await hut(mutate(CART, '| (g_ll_huts << 12)', '')); control(/^IN A HUT/.test(r[2]), 'the save forgets which huts are empty (' + r[2] + ')');
+  const c = await hut(mutate(CART, '| (g_ll_huts << 12)', '')); r = c; control(/^IN A HUT/.test(r[2]), 'the save forgets which huts are empty (' + r[2] + ')');
+  // a save from before these bits: it loads, and a hut is named only where the land itself says that its crate is full
+  const n = new Newcomer(mutate(CART, '| (g_ll_huts << 12) | (fi_hk << 15)', '')), b = n.b; await n.first(); const h = await b.hut(1); await put(b, h.x, h.z - 40); await n.empty(); await b.idle(20); n.src = readable(CART, EVERY); await n.nextDay(); await b.idle(100);
+  const s = await b.state(), near = (await n.now()).goal[1]; await put(b, h.x, h.z - 95); const far = (await n.now()).goal[1];
+  check(s.n === 1 && s.ps === 0 && /^IN A HUT, \d+ BLOCKS/.test(near) && /^A FIRE BURNS/.test(far), 'a save from before: loaded; a hut near by is named, one 95 blocks away is not (' + near + ' | ' + far + ')');
 }
 
 // ---- the three old worlds: the cave ----

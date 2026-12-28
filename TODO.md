@@ -1824,3 +1824,29 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
 - [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+
+## Where Is My Second Flame (2026-12-28)
+
+The first person who played Cairnlight's Long Land got stuck in his first ten minutes: "where do I find my second ember?", and five minutes later: "where do I get the bucket?"
+
+- [x] The first bowl that catches gives a flame back: it leaps into the pot, seen and heard. Beside a burning fire a pot does not burn down, so its 150 seconds are for the way.
+- [x] Whoever has no flame and no emberstone reads first where the nearest one is, anywhere, by day and by night: a burning fire or the crate of a hut, with its distance, its direction, a mark, a sign on the strip and an empty pot in the corner; near a tower that one has to go up; on top the button.
+- [x] The hut's emberstone says once what it is for (it said nothing, only about the kegs beside it), the goal then says to set it in the next bowl, and USE on a cold bowl sets it whatever the hand holds (before, the boards in the hand went into the bowl). The cold bowl has a blinking outline.
+- [x] One word for one thing: FLAME, POT, EMBERSTONE, BOWL, FIRE; what the cold takes is WARMTH, no longer embers.
+- [x] The goal names the tower one walks toward, not the nearest smoke, and at its foot the way in and up. Waking after a death, the fire gives a flame again. At a gap or a bank with the pot in both hands the picture says that water puts the flame out and how the pot is set down. At night a burning fire is seen from far: the far tower's own head hid it.
+- [x] The three older worlds: FIND AN EMBERSTONE says how far and which way the cave is and marks its mouth, not a vein behind the rock; on the wide island the next cairn's line says so again when no emberstone is left.
+- [x] The bucket is a wooden pail: 4 boards and 1 resin (it was 3 bronze: half an hour), among the tools, only where water runs. It carries water and slag.
+- [x] The make page says where a missing thing comes from (MISSING RESIN: TREES, BY HATCHET), and digging with bare hands names the tool that is quick. A pad without L1 and R1 can open the make page at all (SELECT) and turn its groups (LEFT, RIGHT).
+- [x] `cairnlight_flame_test`: newcomers who go straight, look into the hut, wander, lose the flame, die, come back the next day, or have a D-pad alone; the screen is read every second as text, and a bot does what it says and nothing else.
+
+What else stops or bores a newcomer in the first half hour (played by the bot, thirty minutes at a person's pace), the heaviest first:
+
+- [ ] The first night comes at minute seven to eight, in the middle of the second way. Farther than 160 blocks from a fire it takes 3 warmth a second (`survive.ember`, `warmth_rate`): whoever goes on is dead a minute and a half later. Whoever stays by a fire sits there for four minutes with nothing to do: only a bedroll beside a hearth skips the night (`try_sleep`). A burning tower should let one sit the night out.
+- [ ] Nothing in the Long Land leads to the first tools. The goal knows fires only (`fi_goal_calc`), the hint about the workstone waits until one carries 6 slate and 2 wood by chance (`hints.ember`, `hint_watch`): hatchet, resin, bucket and boat stay hidden. A first order of the first village could ask for a workstone.
+- [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand.
+- [ ] After the first fire four texts and three marks stand in the picture within fifteen seconds: the leap, the banner, the sleeping village, the choice (`lf_tick`, `lf_hud`). The village could wait until one has left the tower.
+- [ ] After a death everything one carried lies hundreds of blocks away, and the day is gone.
+- [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
+- [ ] A lit hearth does not fill the pot, and nothing says so (`lf_use` knows bowls only).
+- [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
+- [ ] No person has played with the new words yet.

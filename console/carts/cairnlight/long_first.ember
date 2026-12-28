@@ -80,6 +80,7 @@ fn ll_wake_stand() {                     // (respawn, survive.ember): the exact 
     }
     fi_last_lit();
     ll_wake_before(g_fm_mx, g_fm_mz);
+    if (fi_burns(g_fm_mx, g_fm_mz)) { fi_leap(); }          // (that fire gives a flame again: with what was left in the pot nobody reached the next one)
 }
 
 // ---- home's stair: steps 4 and 5 are gone (long_land.ember ll_tower). How many of the two cells are open is asked of the world, so it is right after a load, too ----

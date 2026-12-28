@@ -6,7 +6,7 @@ fn item_source(id: i64) -> i64 {
     if (id == B_BOARDS) { return text("BY HAND, FROM WOOD"); }
     if (id == I_RESIN) { return text("TREES, BY HATCHET"); }
     if (id == B_SLATE) { return text("UNDER THE EARTH"); }
-    if (id == B_STONE) { return text("IN CAVES. IT GLOWS"); }
+    if (id == B_STONE) { return text("IN CAVES, GLOWING"); }
     if (id == I_COPPER || id == I_TIN) { return text("IN CAVES, DEEP SLATE"); }
     if (id == I_BRONZE) { return text("KILN: COPPER, TIN"); }
     if (id == I_SKYIRON) { return long ? text("IN STAR CRATERS") : text("DEEP UNDER THE TEETH"); }
@@ -16,8 +16,8 @@ fn item_source(id: i64) -> i64 {
     if (id == I_CLAY) { return long ? text("LOW FENS, OR A STILT") : text("FROM A STILT, SHORES"); }
     if (id == B_SAND) { return text("ON SHORES"); }
     if (id == I_DOWN) { return text("FROM A TUFT, SLOWLY"); }
-    if (id == I_SHARD) { return text("FROM RIMERS, NIGHTS"); }
-    if (id == I_CHITIN) { return text("FROM GNAWLS, CAVES"); }
+    if (id == I_SHARD) { return text("RIMERS, AT NIGHT"); }
+    if (id == I_CHITIN) { return text("FROM A GNAWL"); }
     if (id == I_SILK) { return text("FROM GUTTERWINGS"); }
     if (id == B_GLASS) { return text("KILN: SAND, SHARD"); }
     if (id == B_LAMP) { return text("MADE UNDER LIGHT"); }

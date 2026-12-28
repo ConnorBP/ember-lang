@@ -409,7 +409,11 @@ fn fires_line2(y: i64) -> i64 {
     if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
     if (g == G_NIGHT) {
         if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) { return text("LIGHT IT, OR SIT THE NIGHT OUT HERE"); }
-        text("DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
+        text(ft_b[t] == 0 ? "DIG IN, OR LIGHT THE NEXT: " : "DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
+    }
+    if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) {          // beside its tower: how one gets to the bowl
+        if ((g_py >> 8) < ft_y[t] - 3) { return ft_k[t] == LL_SANDS ? text("WALK UP THE DUNE TO ITS BOWL") : text("INTO THE TOWER AND UP ITS STAIR"); }
+        if (fi_d2(t) <= 9) { text("POINT AT THE BOWL: "); return hint_place(); }
     }
     return fi_at(t);
 }
