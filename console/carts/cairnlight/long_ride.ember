@@ -187,6 +187,8 @@ fn ct_noise(v: i64) {
 }
 
 // ---- the picture ----
+// the light on a cart: that of its cell, and in water that of the air over it, a little less for each block (the cell of water itself is dark: a cart in a brook was a black box)
+fn ct_light(x: i64, y: i64, z: i64) -> i64 { let mut k: i64 = 0; while (k < 4 && is_water(vox_get(x, y + k, z))) { k += 1; } return max(bt_light(x, y + k, z) - k * 8, 0); }
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
 // a cart and its wagons; mine: the one you sit in (its front follows the eased heading and leans, your hands lie on its rim; it tips by two fifths of the slope only, else its board would hide the hill)
 fn ct_train(id: i64, mine: bool) {
@@ -194,7 +196,7 @@ fn ct_train(id: i64, mine: bool) {
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
     let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
     let night: bool = ct_dark;
-    let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
+    let light: i64 = max(ct_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
     let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);

@@ -509,7 +509,7 @@ fn ct_tick() {
     ct_near = ct_on ? 0 : ct_reach();
     if (ct_pt_t > 0) { ct_pt_t -= 1; }
     // by night and in a tunnel the lamp of the cart you ride lights the way before it; by night the nearest cart that stands about keeps its own lit, so that one finds it
-    ct_dark = night_level() >= 3 || (ct_on && bt_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
+    ct_dark = night_level() >= 3 || (ct_on && ct_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
     if (ct_dark && m > 0) {
         let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
         if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {

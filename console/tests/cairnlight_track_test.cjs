@@ -787,8 +787,8 @@ async function kegScene(src) {
   for (let k = 2; k <= 8; k += 2) await boxOf(s, R.x0 + 34, PY - k, R.z0, 60, 2, 24, K.B_STONE);
   const n0 = await cartsOf(s, R.x0 + 46, R.z0, 0);
   const blast = async (X, Z, kx, ky, kz) => {
-    for (let i = 0; i < 24; i++) await E(s, 401, X + i, PY, Z, K.B_TRACK);
-    for (let j = 1; j < 9; j++) await E(s, 401, X + 14, PY, Z + j, K.B_TRACK);       // (and a branch: a point beside the hole)
+    for (let i = 0; i < 14; i++) await E(s, 401, X + i, PY, Z, K.B_TRACK);
+    for (let j = 1; j < 9; j++) await E(s, 401, X + 13, PY, Z + j, K.B_TRACK);       // (a bend beside the hole: it becomes a straight)
     await tele(s, X + 2, PY + 1, Z - 2, 90, 0); const id = (await E(s, 405, X + 10, PY, Z, 1))[0]; await E(s, 407, id, 6, 2);
     await E(s, 401, X + kx, PY + ky, Z + kz, K.B_KEG); const lit = (await E(s, 452, X + kx, PY + ky, Z + kz))[0]; await warm(s, 420, 0);
     const p = await E(s, 453, X + 10, PY, Z, 7), t = await thing(s, id); return { lit, left: p[0], bad: p[1], k: t.k, wag: t.c & 3, stray: t.stray, dy: t.y - PY, x: t.x - X, over: (await E(s, 451, t.x, t.y + (t.stray ? 0 : 1), t.z))[1], below: (await E(s, 451, t.x, t.y - (t.stray ? 1 : 0), t.z))[1], n: await cartsOf(s, R.x0 + 46, R.z0, n0), id };
@@ -796,7 +796,7 @@ async function kegScene(src) {
   out.beside = await blast(R.x0 + 36, R.z0 + 6, 10, 1, 1); await E(s, 422, out.beside.id);
   out.under = await blast(R.x0 + 64, R.z0 + 6, 10, -1, 0);
   // far from any track it stands at the bottom of the hole; whoever finds it there takes it along, wagons and all
-  const X = R.x0 + 64, Z = R.z0 + 6; for (let i = 0; i < 24; i++) await E(s, 401, X + i, PY, Z, K.B_STONE); for (let j = 1; j < 9; j++) await E(s, 401, X + 14, PY, Z + j, K.B_STONE);
+  const X = R.x0 + 64, Z = R.z0 + 6; for (let i = 0; i < 24; i++) await E(s, 401, X + i, PY, Z, K.B_STONE); for (let j = 1; j < 9; j++) await E(s, 401, X + 13, PY, Z + j, K.B_STONE);
   await boxOf(s, X + 16, PY - 3, Z - 2, 5, 4, 5, 0); await E(s, 407, out.under.id, 1, X + 18); await E(s, 407, out.under.id, 2, PY); await warm(s, 60, 0);
   const t = await thing(s, out.under.id); out.fell = { stray: t.stray, dy: t.y - PY, k: t.k };
   await E(s, 455, 0); await tele(s, X + 18, PY - 3, Z - 2, 0, -20); await run(s, 6, 0); await run(s, 120, bit(BTN.R2)); out.saved = [await cartsOf(s, R.x0 + 46, R.z0, n0), await invCount(s, K.B_CART)];
@@ -817,8 +817,8 @@ async function takeScene(src) {
   const have = () => invCount(s, K.B_CART), mined = async () => (await tk(s, 0)).mined;
   await at(X + 6); out.aim = (await me454(s)).aim === id; const m0 = await mined();
   await run(s, 6, r2); await run(s, 2, 0); out.touch = [await have(), (await thing(s, id)).c & 3];          // a short touch does nothing
-  await run(s, 70, 0); let seen = []; for (let i = 0; i < 90; i++) { await tk(s, r2); if (i % 6 === 5) { s.setSlot(50, 0); const n = (await E2(s, 444, r2, X, Z))[0] - n0, h = (await E2(s, 14, r2, X, PY, Z, K.B_CART))[1]; seen.push(n * 10 + h); } }
-  out.steps = [...new Set(seen)]; out.gone = (await thing(s, id)).k; out.have = await have(); out.mined = (await mined()) - m0; out.under = await rd(s, X + 6, PY, Z);
+  await run(s, 70, 0); let seen = [], prog = 0; for (let i = 0; i < 150; i++) { prog = Math.max(prog, (await tk(s, r2)).mprog); if (i % 6 === 5) { s.setSlot(50, 0); const n = (await E2(s, 444, r2, X, Z))[0] - n0, h = (await E2(s, 14, r2, X, PY, Z, K.B_CART))[1]; seen.push(n * 10 + h); } }
+  out.steps = [...new Set(seen)]; out.prog = prog; out.gone = (await thing(s, id)).k; out.have = await have(); out.mined = (await mined()) - m0; out.under = await rd(s, X + 6, PY, Z);
   await run(s, 4, 0); await run(s, 12, r2); out.digs = (await tk(s, r2)).mprog > 0;          // let go and pressed again: the button digs as ever
   out.other = (await thing(s, other)).k;
   // three short blows do it, too; a full satchel takes none
@@ -1103,14 +1103,18 @@ async function controls() {
     ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))) { return false; }', ') { return false; }'), 'keep'],
     ['B that gives back the piece only', mutate(CART, 'if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }', ''), 'give'],
     ['a step without room for the head', mutate(CART, 'if (c3 > 0) { if (yn > py)', 'if (c3 > 999) { if (yn > py)'), 'give'],
+    ['a cart to which running water is a wall', mutate(CART, 'v == B_REEDS || v == B_CURTAIN || is_water(v); }', 'v == B_REEDS || v == B_CURTAIN || v == B_WATER; }'), 'water'],
+    ['a bridge with its boards in the brook', mutate(CART, 'tp_run = u == B_RUN; tp_bridge', 'tp_run = false; tp_bridge'), 'water'],
+    ['a hole of a keg that the pieces round it do not hear of', mutate(CART, '{ tk_blown(cx0, cy0, cz0); }', '{ }'), 'keg'],
+    ['a blow that goes on into the track', mutate(CART, 'return ct_hit_done; }', 'return false; }'), 'take'],
     ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
   ];
   section('controls');
   for (const [name, src, sect] of sets) {
     QUIET = true; qfails = 0; const keep = ONLY; ONLY = sect;
     try {
-      const R = ['ride', 'keep', 'give'].includes(sect) ? null : await field(src);
-      if (sect === 'pieces') await piecesScene(R); else if (['ride', 'keep', 'give'].includes(sect)) await realScenes(src); else await scenes(R);
+      const R = ['ride', 'keep', 'give', 'water', 'keg', 'take'].includes(sect) ? null : await field(src);
+      if (sect === 'pieces') await piecesScene(R); else if (['ride', 'keep', 'give', 'water', 'keg', 'take'].includes(sect)) await realScenes(src); else await scenes(R);
     } catch (e) { qfails++; }
     QUIET = false; ONLY = keep;
     control(qfails > 0, name + ' (' + qfails + ' checks failed)');
@@ -1216,7 +1220,7 @@ async function realScenes(src = CART) {
     if (!QUIET) console.log('  ' + JSON.stringify(r));
     check(r.aim && r.touch.join() === '0,2', 'a short touch of the button takes nothing (' + r.touch + ')');
     check(r.steps.join() === '20,21,22,13', 'the button held takes the last wagon, the next, then the cart (carts on the line and in the satchel: ' + r.steps + ')');
-    check(r.gone !== 11 && r.have === 3 && r.mined === 0 && r.under === 117, 'three things in the satchel, and the track under the cart is not dug up by the same blow (' + [r.gone, r.have, r.mined, r.under] + ')');
+    check(r.gone !== 11 && r.have === 3 && r.mined === 0 && r.prog === 0 && r.under === 117, 'three things in the satchel, and the track under the cart is not dug up by the same blow (' + [r.gone, r.have, r.mined, r.under] + ')');
     check(r.digs, 'let go and pressed again, the button digs as ever');
     check(r.other === 11, 'the cart beside it that nobody struck stays');
     check(r.full.join() === '11,0', 'a full satchel takes none and loses none (' + r.full + ')');

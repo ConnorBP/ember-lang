@@ -13206,11 +13206,13 @@ fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; 
 
 
 
+
 fn gl_rail(id: i64, u: f32, v: f32, far: f32, d: vec3, skin: i64) -> i64 {
     let c: f32 = abs(d.y);
     let w: f32 = 110.0 * c / (far * max(abs(id == B_TRACK ? d.x : d.z), c));
     if (w > 4.0 || (w > 2.6 && id > B_TRACK + 1)) { return skin; }
-    return (skin & 32512) | 32768 | (w < 2.6 || abs((id == B_TRACK ? u : v) - 0.5) > 0.22 ? 128 + C_MIST : 96 + C_TIMBER);
+    let a: f32 = (id == B_TRACK ? u : v) - 0.5;
+    return (skin & 32512) | 32768 | (w < 1.5 || id > B_TRACK + 1 || (w < 2.6 ? a > 0.0 : abs(a) > 0.22) ? 128 + C_MIST : 96 + C_TIMBER);
 }
 // --- end import: long_track.ember ---
 // --- begin import: long_lay.ember ---
@@ -14180,7 +14182,7 @@ fn ct_tick() {
     ct_near = ct_on ? 0 : ct_reach();
     if (ct_pt_t > 0) { ct_pt_t -= 1; }
 
-    ct_dark = night_level() >= 3 || (ct_on && bt_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
+    ct_dark = night_level() >= 3 || (ct_on && ct_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
     if (ct_dark && m > 0) {
         let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
         if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
@@ -14405,6 +14407,8 @@ fn ct_noise(v: i64) {
 }
 
 
+
+fn ct_light(x: i64, y: i64, z: i64) -> i64 { let mut k: i64 = 0; while (k < 4 && is_water(vox_get(x, y + k, z))) { k += 1; } return max(bt_light(x, y + k, z) - k * 8, 0); }
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
 
 fn ct_train(id: i64, mine: bool) {
@@ -14412,7 +14416,7 @@ fn ct_train(id: i64, mine: bool) {
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
     let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
     let night: bool = ct_dark;
-    let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
+    let light: i64 = max(ct_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
     let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);

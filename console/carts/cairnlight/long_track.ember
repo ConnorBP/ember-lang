@@ -271,11 +271,13 @@ fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; 
 
 // ---- for the shader of the land (gpu.ember) ----
 // The top of a piece far away. vox_skin settles the size of a picture block by block, so where two sizes meet (seven to eleven blocks from the side) one piece still showed its ties and the next one only the
-// light of a rail, and farther off some pieces were plain wood: a line of dashes. Here the line keeps its rails: `w` is how many pixels a piece has across its rails. Under two and a half the rail's light is
-// all there is room for; up to four two light bands with wood between them; above that the block's own picture. (A bend, a point and a stop: their picture, then the light)
+// light of a rail, and farther off some pieces were plain wood: a line of dashes. Here the line keeps its rails: `w` is how many pixels a piece has across its rails. Under one and a half the rail's light is
+// all there is room for; under two and a half a light band and a wooden one beside it; up to four two light bands with wood between them; above that the block's own picture. (A bend, a point and a stop: their
+// picture, then the light)
 fn gl_rail(id: i64, u: f32, v: f32, far: f32, d: vec3, skin: i64) -> i64 {
     let c: f32 = abs(d.y);
     let w: f32 = 110.0 * c / (far * max(abs(id == B_TRACK ? d.x : d.z), c));
     if (w > 4.0 || (w > 2.6 && id > B_TRACK + 1)) { return skin; }
-    return (skin & 32512) | 32768 | (w < 2.6 || abs((id == B_TRACK ? u : v) - 0.5) > 0.22 ? 128 + C_MIST : 96 + C_TIMBER);
+    let a: f32 = (id == B_TRACK ? u : v) - 0.5;
+    return (skin & 32512) | 32768 | (w < 1.5 || id > B_TRACK + 1 || (w < 2.6 ? a > 0.0 : abs(a) > 0.22) ? 128 + C_MIST : 96 + C_TIMBER);
 }
