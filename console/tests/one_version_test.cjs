@@ -28,7 +28,7 @@ function store(refuse, init) {   // a sessionStorage that may refuse everything,
 function world(over, M) {
   const w = { reloads: 0, fetches: [], lines: [], prepared: 0, timers: [] };
   const o = Object.assign({
-    build: 'aaaaaaaaaa', pageUrl: 'https://x.test/play/', controlled: false, timeoutMs: undefined,
+    build: 'aaaaaaaaaa', pageUrl: 'https://x.test/play/', timeoutMs: undefined,
     fetch: (url, init) => {
       w.fetches.push({ url, init });
       const s = w.server || { build: 'bbbbbbbbbb' };
@@ -52,7 +52,7 @@ const run = async (w) => w.guard.check();
   { const w = world(); const r = await run(w);
     check(r.action === 'reload' && w.reloads === 1 && w.prepared === 1 && w.lines.length === 0, 'another build: prepared, reloaded once, no line');
     check(w.store.m.get(REAL.MARK) === 'aaaaaaaaaa>bbbbbbbbbb', 'the mark holds the pair of builds');
-    check(w.fetches.length === 1 && w.fetches[0].url === 'https://x.test/play/' && w.fetches[0].init.cache === 'no-store', 'the page is asked for at its own address, without query, cache no-store');
+    check(w.fetches.length === 1 && w.fetches[0].url === 'https://x.test/play/?build-check=n1' && w.fetches[0].init.cache === 'no-store', 'the page is asked for once, under an address nobody has asked for, cache no-store');
     await run(w); check(w.fetches.length === 1 && w.reloads === 1, 'a second failure on the same page asks nothing more and reloads nothing');
   }
   // 1b a page that stays open: first the same build (or no answer), later the site has moved on: the next game that fails asks again
@@ -124,9 +124,9 @@ const run = async (w) => w.guard.check();
     }
   }
   // 8 a page under a service worker: another address, so the worker's cached copy is not the answer
-  { const w = world({ controlled: true }); await run(w);
-    check(/^https:\/\/x\.test\/play\/\?build-check=n1$/.test(w.fetches[0].url) && w.fetches[0].init.cache === 'no-store' && w.reloads === 1, 'under a service worker the question carries a fresh query and reaches the network');
-    const c = mutant("o.controlled ? o.pageUrl + '?build-check=' + encodeURIComponent(String(o.nonce ? o.nonce() : Date.now())) : o.pageUrl", 'o.pageUrl'); const w2 = world({ controlled: true }, c); await run(w2);
+  { const w = world(); await run(w);
+    check(/^https:\/\/x\.test\/play\/\?build-check=n1$/.test(w.fetches[0].url) && w.fetches[0].init.cache === 'no-store' && w.reloads === 1, 'a page held by a service worker, too: the question carries a fresh query and reaches the network');
+    const c = mutant("o.pageUrl + '?build-check=' + encodeURIComponent(String(o.nonce ? o.nonce() : Date.now()))", 'o.pageUrl'); const w2 = world(null, c); await run(w2);
     check(w2.fetches[0].url === 'https://x.test/play/', 'control: without the query the address is the one the worker holds a copy of');
   }
   // 9 an embed: the same flow, a line and not a dialog; a frame that is refused storage never reloads by itself

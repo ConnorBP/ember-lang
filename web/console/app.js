@@ -1768,7 +1768,6 @@
     wantedCart = c.id;
     if (!oneVersion) oneVersion = OV.create({
       build: meta.content, fetch: window.fetch.bind(window), pageUrl: location.origin + location.pathname,
-      get controlled() { return !!(navigator.serviceWorker && navigator.serviceWorker.controller); },
       storage: function () { return window.sessionStorage; }, reload: reloadToGame, prepare: leaveSafe,
       announce: newerBuildBanner, nonce: function () { return Date.now() + '-' + Math.floor(Math.random() * 1e9); },
       AbortController: window.AbortController, setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window)
