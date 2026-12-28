@@ -43,6 +43,13 @@ fn lq_pool_free(x0: i64, z0: i64, x1: i64, z1: i64) -> bool {          // the Ke
     for (let mut x: i64 = x0 & ~1; x <= x1; x += 2) { for (let mut z: i64 = z0 & ~1; z <= z1; z += 2) { if (ll_kpool(x, z)) { return false; } } }
     return true;
 }
+fn lq_way_free(fy: i64) -> bool {          // none of the ways of rule 1 (long_caves.ember) runs through the stair's heights under its footprint: a door must be the only way in
+    for (let mut u: i64 = 4; u <= 24; u += 4) { for (let mut v: i64 = 0 - 4; v <= 4; v += 4) {
+        let x: i64 = q_x(u, v); let z: i64 = q_z(u, v); let n: i64 = abs(hills(51 + g_ll_seed * 977, 5, x, z) - 32768);
+        if (n <= 5200 && ll_cave_at(x, z, n) && ll_c_y <= fy + 4 && ll_c_y + ll_c_hh >= fy - 8) { return false; }
+    } }
+    return true;
+}
 // is (ex, ez) with the way (dx, dz) a mouth: the hill rises behind it, dry, away from fires, villages and roads, inside the lot (lo: the lot's corner)
 fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {          // gives the floor at the entrance | (how far the hall lies lower) << 8, or -1
     q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
@@ -77,6 +84,7 @@ fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64
     }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    if (!lq_way_free(fy)) { return 0 - 1; }
     if (!lq_pool_free(min(ex, q_x(24, 0)) - 6, min(ez, q_z(24, 0)) - 6, max(ex, q_x(24, 0)) + 6, max(ez, q_z(24, 0)) + 6)) { return 0 - 1; }
     return fy;
 }
