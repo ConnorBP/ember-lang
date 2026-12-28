@@ -864,6 +864,33 @@ bool pause_stores_blob() {
   host.unbind();
   return good;
 }
+// the game is closed (the host's leave(): the cart gets a few more ticks with leaving() set): a block the cart changes in the tick of its last save is in the region file as well, not only in the save
+bool leaving_stores_region() {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  ls::BlobHost host;
+  host.min_gap_ms = 0;
+  ls::SaveTarget target;
+  target.cart_id = "world";
+  target.script_path = (fs::path(d.path) / "world.ember").string();
+  g_src_override.clear();
+  g_seq = 0;
+  if (!load_cart()) return false;
+  for (int i = 0; i < 64; ++i) S()[i] = 0;
+  host.bind(target);
+  cam(100, 100);
+  auto step = [&] { ec_tick(0); host.poll(); host.regions.wait_idle(8000); host.regions.drain_done(); };
+  for (int i = 0; i < 4000 && ec_vox_info(9) < 100; ++i) step();
+  cmd(11, 5); step();
+  cmd(2, 100, 40, 100, 7); step();
+  int n = 0;
+  host.leave([&] { if (n++ == 0) cmd(12, 77, 101, 40, 100); ec_tick(0); });
+  const ls::BlobRead b = ls::blob_read_best(fs::path(d.path) / "world.epsav", 3);
+  const ls::RegionRead r = ls::region_read_best(fs::path(d.path) / "world.epsav", kSeed, 0, 0);
+  const bool good = b.state == 2 && b.data.size() >= 1 && b.data[0] == 77 && r.state == 2 && region_count_7(r.data) == 2;
+  host.unbind();
+  return good;
+}
 // regions of two numbers above the cart's newest, seen in turns: the log names each once, not one a tick
 int newer_rules_said() {
   vox::reg_test_knob(0, 0);
@@ -1496,6 +1523,7 @@ int main(int argc, char** argv) {
     ok(cw, "a save, and another world in the next tick: the blob still waits for the regions of the world that was left (" + why + ")");
   }
   ok(pause_stores_blob(), "the pause screen opened in the tick of a save (no tick comes any more): the region and the blob are both stored");
+  ok(leaving_stores_region(), "the game is closed and the cart changes a block in the tick of its last save: the block is in the region file and the save beside it");
   {
     const int n = newer_rules_said();
     ok(n >= 1 && n <= 3, "three regions of numbers above the cart's newest, seen in turns: the log names them at most once each (" + std::to_string(n) + " lines)");
