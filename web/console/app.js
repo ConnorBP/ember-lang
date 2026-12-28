@@ -3142,12 +3142,17 @@
     }
     applyScreen(); savePrefs();
   });
+  // A popup over the page closes as a press outside it begins. In the phone's More sheet it stands between the other controls: closed at that moment it took the
+  // pressed button away from under the finger (a tap on Log paused the game, one on Music reset it), so there it closes with the click, which has its target.
+  const inFlow = function (pop) { return getComputedStyle(pop).position === 'static'; };
   el.screenPop.parentNode.addEventListener('focusout', function (ev) {     // keyboard focus left the picker: close it
     const to = ev.relatedTarget;
-    if (to && !ev.currentTarget.contains(to)) closeScreenPop(false);
+    if (to && !ev.currentTarget.contains(to) && !inFlow(el.screenPop)) closeScreenPop(false);
   });
-  document.addEventListener('pointerdown', function (ev) {
-    if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
+  ['pointerdown', 'click'].forEach(function (n) {
+    document.addEventListener(n, function (ev) {
+      if (!el.screenPop.hidden && !ev.target.closest('.tb-screen') && ev.isTrusted && inFlow(el.screenPop) === (n === 'click')) closeScreenPop(false);
+    }, true);
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
   function toggleMute() {

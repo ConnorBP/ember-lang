@@ -8,7 +8,7 @@ import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 
 export { sleep };
-export function start(defaultPort, defaultDbg) {
+export function start(defaultPort, defaultDbg, flags = []) {   // flags: more switches for the browser (launch in ../display/gl/cdp.mjs)
   const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
   const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
   const PORT = +(process.env.PORT || defaultPort), DBG = +(process.env.DBG || defaultDbg);
@@ -29,7 +29,7 @@ export function start(defaultPort, defaultDbg) {
   S.check = (cond, msg) => { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; };
   S.finish = (name) => { console.log(checks + ' checks, ' + fails + ' failed'); console.log(name + ': ' + (fails ? 'FAIL' : 'PASS')); try { S.g && S.g.close(); } catch (e) { /* gone */ } srv.close(); setTimeout(() => process.exit(fails ? 1 : 0), 300); };
   S.begin = async () => {
-    const g = await launch(path.join(OUT, '.profile'), DBG);
+    const g = await launch(path.join(OUT, '.profile'), DBG, flags);
     S.g = g;
     S.ev = (e) => g.ev(e);
     S.evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
