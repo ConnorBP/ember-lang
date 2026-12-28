@@ -32,7 +32,7 @@ TAIL = b"""<script>(function(){var t=setInterval(function(){var e=document.getEl
 if(/^(PASS web_shader|FAILED|NO WEBGL2)/m.test(x)){clearInterval(t);fetch('/__done',{method:'POST',body:x});}},200);})();</script>"""
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=root, **k)
-    def log_message(self, *a): pass
+    def log_message(self, *a): sys.stderr.write('%s %s\n' % (self.command, self.path)); sys.stderr.flush()   # into http.log: shown when a page does not finish
     def do_GET(self):
         path = self.translate_path(self.path)
         if not path.endswith('.html') or not os.path.isfile(path): return super().do_GET()
@@ -71,7 +71,11 @@ for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_
     while [ ! -f "$T/log.txt" ] && [ "$LEFT" -gt 0 ] && kill -0 "$CH" 2>/dev/null; do sleep 0.2; LEFT=$((LEFT - 1)); done
     kill "$CH" 2>/dev/null || true; wait "$CH" 2>/dev/null || true; CH=""
     if [ ! -f "$T/log.txt" ]; then
-        if [ "$LEFT" -gt 0 ]; then echo "FAIL: $PAGE: Chromium ended by itself"; tail -5 "$T/err.log"; else echo "FAIL: $PAGE was not finished after ${WEB_SHADER_PAGE_SECONDS:-240} seconds"; fi
+        if [ "$LEFT" -gt 0 ]; then echo "FAIL: $PAGE: Chromium ended by itself"; tail -5 "$T/err.log"; else
+            # a page that hangs and a page that is only slow look alike from here: say which files it asked for (none: the browser never started) and what the browser wrote
+            echo "FAIL: $PAGE was not finished after ${WEB_SHADER_PAGE_SECONDS:-240} seconds"
+            echo "  asked for $(grep -c GET "$T/http.log" 2>/dev/null || true) files in this run, the last:"; grep GET "$T/http.log" 2>/dev/null | tail -3; echo "  the browser's own lines:"; tail -8 "$T/err.log"
+        fi
         exit 1
     fi
     sed 's/^web_shader_page//' "$T/log.txt"; echo

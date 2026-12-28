@@ -1,8 +1,9 @@
 # ember - x86-64 codegen spec
 
 Detail doc for ../planning/DESIGN.md Section 3/Section 6. This is the "prove we can actually
-compile to native machine code" layer. Target: Windows x64 first
-(workspace is Windows-centric); SysV V1.1 port noted where it differs.
+compile to native machine code" layer. Targets: **Windows x64** (MinGW,
+tree-walker + ThinIR) and **Linux x86-64 SysV** (GCC/Clang, ThinIR-only via
+`src/sysv_x64_classify.cpp`).
 
 ## 1. Calling convention (host boundary): Win64 fastcall
 
@@ -231,11 +232,15 @@ struct RipFixup {
   reload / what if functions are compiled in different exec-memory
   chunks" problem class. One rule, no exceptions, easy to reason about.
 
-## 5. Deferred register allocation design: linear scan on SSA-lite IR
+## 5. ThinIR & linear-scan register allocation
 
-> **Not implemented in v1.0.** The shipped backend walks the AST directly and
-> stack-spills expression intermediates. Everything in this section is a future,
-> benchmark-gated design, not a description of current codegen.
+> **Status update:** The ThinIR backend (`src/thin_ir.{hpp,cpp}`, `src/thin_emit.cpp`,
+> `src/regalloc.cpp`) is **shipped** — opt-in on Win64 via `--passes`, and
+> **forced on** for Linux x86-64 SysV, macOS ARM64, and Linux ARM64. Linear-scan
+> register allocation runs on both x86-64 and ARM64 (`ARM64_REG_POOL`:
+> `x20..x24` catch-safe, `x25..x28` leaf-only), and `extensions/opt/opt_ssa.cpp`
+> ships Cytron-style SSA/phi promotion (`ssa`/`mem2reg`). The historical design
+> text below is preserved for context.
 >
 > **Implementation note (Stage A, 2026-07-10):** a thin three-address IR — a
 > deliberate subset of this SSA-lite design (three-address `dst = op src1 src2`

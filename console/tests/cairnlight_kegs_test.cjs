@@ -105,7 +105,7 @@ async function build() {
   const files = Carts.readParts(DIR);
   if (!files['main.ember'].includes('@on_tick\nfn tick() {')) throw new Error('no cart tick');
   files['main.ember'] = files['main.ember'].replace('@on_tick\nfn tick() {', 'fn cl_inner() {');
-  files['zz_driver.ember'] = DRIVER;
+  files['zz_driver.ember'] = DRIVER + L.helpers(Object.values(files).join('\n'));
   files['main.ember'] += '\nimport "zz_driver.ember";\n';
   const b = Bundle.bundle({ files, entry: 'main.ember' });
   if (b.rows.length) throw new Error(b.rows.map((r) => r.path + ':' + r.line + ': ' + r.msg).join('\n'));
@@ -235,7 +235,8 @@ function testHolds(text) {
   check(hard === HARD.length, 'cairnstone, bricks, slate brick, clinker, keel, glazed lamp, waystone and a fire hold: none breaks (' + hard + ' of ' + HARD.length + ')');
   check(get(g, AX, cy, AZ) === 0 && r.changed >= SOFT.length, 'the keg itself is gone and the call returned how many cells changed (' + r.changed + ')');
   check(r.st.kinds >= 20 && r.st.kinds <= SOFT.length, 'one call for each soft kind that is there, and only those (' + r.st.kinds + ' kinds)');
-  check(r.units < 150000, 'a blast with ' + r.st.kinds + ' kinds, a lamp among them (its light has to be taken away), costs under 150,000 units (' + r.units + ')');
+  // (170,000 since the loot of every kind is put somewhere, not only that of the eight most frequent kinds: about 9,000 units for the 22 kinds more of this hole)
+  check(r.units < 170000, 'a blast with ' + r.st.kinds + ' kinds, a lamp among them (its light has to be taken away), costs under 170,000 units (' + r.units + ')');
   // control: a keg that does not look at the kinds first would call for all 128: the cost shows what one call per kind there is would be
   control(r.st.kinds < 100, 'the blast does not call once for every one of 128 kinds');
 }

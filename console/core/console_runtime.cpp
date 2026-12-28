@@ -254,8 +254,9 @@ int g_load_threads = 0;   // 0: not set
 // its main thread brings up libraries that change the environment, and the environment must not be read beside a change. 0: not given.
 const int g_env_load_threads = [] {
     if (const char* e = std::getenv("EMBER_LOAD_THREADS")) {
-        const int v = std::atoi(e);
-        if (v >= 1) return std::min(v, kMaxLoadThreads);
+        char* end = nullptr;
+        const long v = std::strtol(e, &end, 10);   // (a plain number, in range: atoi gives nothing for garbage and is undefined past int)
+        if (end != e && *end == '\0' && v >= 1) return int(std::min<long>(v, kMaxLoadThreads));
     }
     return 0;
 }();

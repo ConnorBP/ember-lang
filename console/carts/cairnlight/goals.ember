@@ -60,13 +60,6 @@ fn goal_tz(step: i64) -> i64 {
     if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
     return CZ * 256 + 128;
 }
-fn goal_ty(step: i64) -> i64 {
-    if (g_world == 3) { return g_py + EYE; }
-    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 : (CAIRN_GY[k] + 4) * 256 + 128; }
-    if (step == 8) { return BOWL_Y * 256 + 128; }
-    return GROUND * 256 + 128;
-}
-
 // the three veins (anchor cells); index 3 is the middle of the hall
 fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
 fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }

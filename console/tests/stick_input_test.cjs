@@ -16,7 +16,7 @@ function check(cond, msg) { checks++; if (!cond) { failures++; console.log('FAIL
 const a = APP.indexOf(BEGIN), b = APP.indexOf(END);
 if (a < 0 || b < a || APP.indexOf(BEGIN, a + 1) >= 0 || APP.indexOf(END, b + 1) >= 0) throw new Error('app.js lacks exactly one pair of stick input marker lines');
 const ctx = vm.createContext({ Math, Object, Array });
-const api = vm.runInContext(APP.slice(a, b + END.length) + '\n({ makeStickInput, stickAxisValue, STICK_DEADZONE, MOUSE_LOOK_GAIN });', ctx, { filename: 'app.js (stick input)' });
+const api = vm.runInContext(APP.slice(a, b + END.length) + '\n({ makeStickInput, stickAxisValue, foldDirs, STICK_DEADZONE, STICK_FOLD, STICK_FOLD_OFF, STICK_FOLD_V, STICK_FOLD_OFF_V, MOUSE_LOOK_GAIN });', ctx, { filename: 'app.js (stick input)' });
 
 // every row of the shared vectors
 const vec = JSON.parse(fs.readFileSync(path.join(REPO, 'console', 'tests', 'stick_vectors.json'), 'utf8'));
@@ -26,6 +26,27 @@ vec.rows.forEach(function (r) {
   check(got === r.v, 'axis_value(' + r.r + ', ' + r.dz + ') = ' + got + ', want ' + r.v);
 });
 check(api.STICK_DEADZONE === 4096, 'the web deadzone is the native default 4096');
+// the left stick as the four directions: the same rows and pushes as the native pad map
+check(vec.fold.length >= 40 && vec.fold_paths.length >= 5, 'stick_vectors.json has the fold rows and paths');
+vec.fold.forEach(function (r) {
+  const got = api.foldDirs(r.x, r.y, r.was, api.STICK_FOLD, api.STICK_FOLD_OFF);
+  check(got === r.bits, 'fold(' + r.x + ', ' + r.y + ', was ' + r.was + ') = ' + got + ', want ' + r.bits);
+});
+function presses(bits) { const n = [0, 0, 0, 0]; let p = 0; bits.forEach(function (b) { for (let d = 0; d < 4; d++) if (b >> d & 1 && !(p >> d & 1)) n[d]++; p = b; }); return n; }
+const perAxis = function (x, y) { return (x < -12000 ? 1 : 0) | (x > 12000 ? 2 : 0) | (y < -12000 ? 4 : 0) | (y > 12000 ? 8 : 0); };   // the rule before: each axis for itself
+const before = {};
+vec.fold_paths.forEach(function (p) {
+  const one = pad(), si = make({ pads: [one] }).si;
+  const got = p.xy.map(function (q) { one.axes = [q[0] / 32767, q[1] / 32767, 0, 0]; return si.poll().bits & 15; });
+  check(JSON.stringify(got) === JSON.stringify(p.bits), 'the stick "' + p.name + '": the directions tick by tick');
+  check(JSON.stringify(presses(got)) === JSON.stringify(p.presses), 'the stick "' + p.name + '": the presses ' + presses(got));
+  before[p.name] = presses(p.xy.map(function (q) { return perAxis(q[0], q[1]); }));
+});
+// controls: each axis for itself, without a memory, makes two steps of an askew push and several of a slow one
+check(before['up, 25 degrees to the right'].join() === '0,1,1,0', 'control: by the rule before, a push 25 degrees askew is two directions (' + before['up, 25 degrees to the right'] + ')');
+check(before['up, slowly, 3 % of noise at the edge'][2] > 1, 'control: by the rule before, a slow push presses UP more than once (' + before['up, slowly, 3 % of noise at the edge'] + ')');
+check(api.STICK_FOLD_V === 35 && api.STICK_FOLD_OFF_V === 21, 'the two edges as stick values, for the stick on the glass');
+check(/plusDirs = ps\.axes \? foldDirs\(ps\.axes\[0\] \| 0, ps\.axes\[1\] \| 0, plusDirs, STICK_FOLD_V, STICK_FOLD_OFF_V\) : 0;\s*sf\.bits \|= plusDirs;/.test(APP), 'the Plus shell\'s left stick gives the directions too');
 
 function pad(over) {
   const buttons = [];
@@ -53,8 +74,9 @@ function make(opts) {
   const want = [0.5, -1, 0.2, 0.9].map(function (x) { return api.stickAxisValue(Math.round(x * 32767), 4096); });
   check(JSON.stringify(f.axes) === JSON.stringify(want), 'standard pad axes ' + JSON.stringify(f.axes) + ' = ' + JSON.stringify(want));
   check(f.axes[1] === -127, 'axis -1 gives -127');
-  check((f.bits & 2) !== 0 && (f.bits & 1) === 0, 'axis 0 at 0.5 sets the RIGHT bit');
-  check((f.bits & 4) !== 0, 'axis 1 at -1 sets the UP bit');
+  check((f.bits & 15) === 4, 'UP with half as much RIGHT is UP alone');
+  const h = make({ pads: [pad({ axes: [0.5, 0, 0, 0] })] }).si.poll();
+  check((h.bits & 15) === 2, 'axis 0 at 0.5 sets the RIGHT bit');
   check((f.bits & 8) === 0, 'the right stick never folds (rx 0.2, ry 0.9 set no DOWN)');
 }
 // the right stick never folds

@@ -170,8 +170,19 @@ axis_value(r, dz):           // dz = deadzone in raw units, 0..32766
 
 ### 4.2 D-pad fold
 
-Unchanged: the left stick's raw X and Y past plus or minus 12,000 set LEFT, RIGHT, UP and DOWN (pocket_sdl.cpp:265,
-276-281). The web uses the same test on its raw value. The right stick never folds.
+The left stick's raw X and Y set LEFT, RIGHT, UP and DOWN. The right stick never folds. Until 2026-12-27 each axis did so
+for itself, past plus or minus 12,000. A thumb that pushed UP 25 degrees askew then pressed UP and, a tick or two later, a
+side: two steps in every game that moves on a grid. Now two things decide, with a memory of the tick before
+(`pad_map.hpp fold_dirs`, `app.js foldDirs`, the same integers):
+
+- **Travel.** An axis is pressed past 12,000 (37%) and stays down to 8,800 (27%).
+- **Share.** The weaker axis counts only past 3/5 of the stronger one (31 degrees off the straight push) and stays down to
+  2/5 (22 degrees). A thumb that goes round the stick finds each diagonal 37 degrees wide.
+
+Pushes up to 30 degrees askew with 3% of noise gave two directions in 27% of the cases, and now in 6%; a push within 15
+degrees of the diagonal still gives the diagonal in 99%. A smaller share (1/2 and 1/3, a sector of 45 degrees) left 18%.
+The D-pad on the glass (web and native) uses the same share, and the Plus shell's left stick on the glass folds as well.
+Vectors: `fold` and `fold_paths` in `console/tests/stick_vectors.json`, read by the C++ and the web test.
 
 ### 4.3 Triggers
 

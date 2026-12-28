@@ -5490,6 +5490,10 @@ struct EmitCtx {
         emit_call_target_guard(in.call_allowlist_base);
         e.mov_reg(XReg::x10, XReg::x9);
         const bool cross_aware = (ctx.module_handle_records_base != 0);
+        // The cross-module path below resolves the target without the layout table (K1): a host that asked for the check does not get it silently skipped.
+        if (cross_aware && ctx.fn_layouts && ctx.fn_layout_base != 0 && ctx.fn_slot_count > 0 &&
+            (in.call_allowlist_base != 0 || ctx.fn_allowlist_base != 0))
+            throw std::runtime_error("emit_arm64: the call-target layout check (fn_layouts) is not available with cross-module handle dispatch");
         Label cross, after, xtrap;
         if (cross_aware) {
             cross = e.alloc_label();

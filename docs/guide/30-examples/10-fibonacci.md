@@ -9,7 +9,7 @@
 > for-each form — `for (x in slice)` shipped. See `examples/scripts/fib.ember`
 > for the real canonical recursion + dispatch-call test.
 
-This example lives at `examples/scripts/fibonacci.ember`. It is a good first non-trivial script to read end to end: it defines two versions of the same computation, cross-checks them against each other with assertions, and uses a global counter plus `defer` to prove that a piece of cleanup logic ran exactly once. Nothing here touches the host application beyond printing; the whole script runs on plain Ember control flow and arithmetic.
+This is an illustrative example (the shipped minimal script is `examples/scripts/fib.ember`). It is a good first non-trivial script to read end to end: it defines two versions of the same computation, cross-checks them against each other with assertions, and uses a global counter plus `defer` to prove that a piece of cleanup logic ran exactly once. Nothing here touches the host application beyond printing; the whole script runs on plain Ember control flow and arithmetic.
 
 ## Full Source
 

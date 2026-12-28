@@ -22,7 +22,7 @@ their pictures), `eight_lands.png` and `from_home.png` (that rule drawn by Cairn
 3. **Our storage is already the modern one for this case.** Flat cells near the player, a coarse far map, only the player's changes on the card. Trees, brick maps and palettes would save memory that is not short and
    cost reads that are dear here (section 2.6).
 4. **Two things pay at once:** a coarse start of the rays made by the chip (0.8 to 1.6 ms) and lighting only what a blast touched (0.24 ms instead of 59) [H].
-5. **24 packages in six waves**, about 175 hours of building. Wave 1 is the endless world with its first goal, from the title to the second fire. Every later wave gives something new to do.
+5. **25 packages in six waves**, about 175 hours of building. Wave 1 is the endless world with its first goal, from the title to the second fire. Every later wave gives something new to do.
 
 What decides whether it is fun is one question, and wave 1 answers it: **does a player walk to the third smoke without being told?** If not, change the gifts, not the number of places.
 
@@ -43,7 +43,7 @@ What decides whether it is fun is one question, and wave 1 answers it: **does a 
 
 **Rules that do not change:** one meter (warmth); light is a wall; nothing you own is ever deleted; gifts are new verbs, never bigger numbers; one goal line that is never empty.
 
-**Left out, and why.** Jumping between fires (it would kill boats, track and roads in one stroke; you wake at the last fire you lit). A second meter. Water that flows with levels (draining a pool as a whole gives most of the fun).
+**Left out, and why.** Jumping between fires (it would kill boats, track and roads in one stroke; you wake at the last fire you lit). A second meter.
 Trains of blocks that move. Logic with memory. Carts that work while you are away: the world sleeps, honestly. Boards that burn: nobody loses a house to a spark.
 
 ---
@@ -339,9 +339,19 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
   Neighbour kegs go off 6 to 18 ticks later. Within 5 blocks you lose up to 3 embers and are thrown back.
 - **Blaze:** a burning leaf or reed (id 111) looks at its six neighbours every 30 ticks and burns out after 120; at most 32 at a time. It stops at water and bare ground. Only leaves, reeds, thatch, bales and powder burn.
 
+### 5.1b Water and slag that flow (wave 3, first; the owner's wish of 2026-12-27)
+
+The owner: "queue up water physics ... so that it can spread around both the water and the lava dynamically." An earlier version of this plan had left it out. One mechanism in the console for every liquid, used by water and by slag (5.2 is built on it):
+
+- **What one sees.** Dig a bank, and the river runs into the hole, down the slope, over the edge as a fall, and round what one builds. It spreads up to seven blocks from where it comes on flat ground (slag three, and four times as slowly), thinner with every block; down it always goes first. Take the source away, and it runs dry again. Two sources beside each other make a third (so a well of 2 x 2 never ends); the rivers and lakes of the land are sources.
+- **What one can do with it.** Channels, moats, wells, mills later (wave 5); flood a cave, drain a pool by a hole at its foot; blow the bank with a keg; lead slag to a village's forge; water on slag gives clinker, slag into water steams and sets. A bucket carries one source. Running water pushes players, creatures, dropped things and the boat, puts out the pot, blazes and small fires, and washes away reeds, crops and torches. Boards and stone hold it.
+- **Rules it must keep.** The land's own water (rule 1) is not touched and not stored: only what flowed because of a player is a change, and what ran dry again leaves none. Nothing floods the world: the work a tick has a limit, a front rests at the edge of the made land and goes on when it is there again, a sleeping piece stands still, and a flood ends because of the seven blocks. A dug hole in the sea floor or a keg at a lake must not cost a picture.
+- **To be decided by its design, with trials:** where the level of a cell lies (free block numbers are few; a side plane, or levels as shapes of one liquid), how a sloping surface is drawn (the walk's first program must not grow: water already has its own; levels as low boxes in the second pass, or by the height in the water's colours), how light passes, how it is stored in the regions, and what the old islands do (their water stays as it is until this is proven, then flows too).
+- **Proof:** a plain model of the same rules in the test, equal after thousands of random digs, dams and buckets, in both kinds of world and over the borders of pieces and regions, after a restart too; no loss and no doubling of sources; a keg at a river bank at 60 pictures a second on the handheld with sound.
+
 ### 5.2 Slag and clinker (wave 3)
 
-A list of at most 32 fronts, two of them looked at a tick (about 1,000 units [PC]). It runs down first, then up to three blocks sideways, a step every 24 ticks. A cell that found no way is an ordinary glowing block. Water beside it, or a bucket on it: CLINKER. It lights what burns, and standing in it costs an ember a second and throws you back.
+(Built on 5.1b.) A list of at most 32 fronts, two of them looked at a tick (about 1,000 units [PC]). It runs down first, then up to three blocks sideways, a step every 24 ticks. A cell that found no way is an ordinary glowing block. Water beside it, or a bucket on it: CLINKER. It lights what burns, and standing in it costs an ember a second and throws you back.
 Each step is a lamp set: 0.24 to 0.93 ms for a crater full of them [H], so two a tick are safe. Its surface moves by the clock (the picture flag of 5.8).
 
 ### 5.3 Boat (wave 2)
@@ -396,7 +406,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 ### 5.8 Living light (wave 2) and weather (wave 5)
 
 - **No new flag bits.** The flags of `vox_block` are full, but their shape number (times 256) has 43 values (21 to 63) that mean a plain cube today. Some of them get a meaning: **32** only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust); **33** clear (5.7);
-  **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows. Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
+  **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows: molten stuff, which `vox_skin` treats as loose (slag flows at every distance, while 36 + q, the slats of a belt, stays a built thing with lines). Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
 - **Up to 8 lamps in the pixel:** place, reach, strength. The cart chooses them by strength over distance, with a bonus for those in use, so none flickers; one that drops out fades for 8 ticks. A branch on their number, so a picture without lamps pays nothing.
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
 - **Weather:** mist thickens the haze first and turns its hue only from the third of seven steps (else brown earth goes olive); the shadows of drifting clouds; light in the air (2.5), its strength by "how little sky does the eye's cell see" and by the first and last hour.
@@ -458,7 +468,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **A second limit: 20,000 steps** of the program written out in full (`kShaderSizeLimit`; both sides of every `if`, a helper once for each call). No report says where `land` stands against it. `ll-picture` reports the number first; every package that owns the picture gives steps and bytes before and after; under 2,000 steps left is told to the main session before the next wave starts.
 
-2,900 bytes are left. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
+**Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass, mist and mirror (+ 4,900) it comes to about 60,300: some 5,200 bytes are left then. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
 ### 6.5 The save
 
@@ -500,7 +510,7 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 | the village | after a fire caught: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
 | the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. THE EMBER STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
-| the buried tower | the Pale Sands | `THE PALE SANDS BURY THEIR TOWER. / DIG THE BOWL FREE, OR USE KEGS` |
+| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |
 | the lights | from any tower by night | none: a village that is awake is a handful of sparks on the horizon |
 
@@ -547,6 +557,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 2 | `ll-kegs` | light repaired where it was touched, keg, blaze | `console_vox_light`, `long_kegs` | 7 |
 | 2 | `ll-folk` | Wicks, a village that wakes | `long_folk` | 7 |
 | 2 | `ll-glow` | lamps in the pixel, glowing and sliding pictures, far shade, lamps on the horizon, the far map sent by thin rectangles | the picture | 9 |
+| 3 | `ll-flow` | water and slag that spread, fall and run dry: one mechanism in the console, the bucket, what it pushes and puts out (5.1b); first in this wave | `console_vox_flow`, the words, `long_flow` | 10 |
 | 3 | `ll-slag` | slag, clinker, bucket, the last three fires, the balance test | `long_slag`, `long_fires` | 7 |
 | 3 | `ll-orders` | loads, boards, stages 1 to 3, workshop, harbour | `long_orders`, `long_folk` | 8 |
 | 3 | `ll-glass` | clear blocks: light, bend, tint | the picture, the words | 8 |

@@ -309,12 +309,12 @@ struct AudioSynth {
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
         if (dev == 0 || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
-        const int trips = sched->filter_trips();
-        if (trips != logged_trips) {
-            logged_trips = trips;
+        const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
+        if (ti.trips != logged_trips) {
+            logged_trips = ti.trips;
             std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
-                         100.0 * sched->filter_load(), sched->last_trip_seconds(),
-                         sched->filters_sticky() ? "until the next cart" : "for 6 s, then the filters get one more try");
+                         100.0 * ti.load, ti.last_trip_s,
+                         ti.sticky ? "until the next cart" : "for 6 s, then the filters get one more try");
         }
     }
 
@@ -481,10 +481,12 @@ struct InputState {
         return r;
     }
 
-    // The attached pad only (controller or raw joystick); no keyboard.
-    PadFrame poll_pad() const {
+    // The attached pad only (controller or raw joystick); no keyboard. Once a tick: the stick's directions remember the tick before.
+    int stick_held = 0;
+    PadFrame poll_pad() {
         if (controller) {
-            PadFrame f = map_controller(read_controller(), deadzone);
+            PadFrame f = map_controller(read_controller(), deadzone, stick_held);
+            stick_held = f.fold;
             // the ANS13's firmware line maps no stick clicks, so SDL's controller view never shows them: read the raw buttons
             SDL_Joystick* j = SDL_GameControllerGetJoystick(controller);
             if (j && name_is_ans13(SDL_JoystickName(j))) {
@@ -494,8 +496,10 @@ struct InputState {
             }
             return f;
         }
-        if (joystick) return map_raw(read_raw(), deadzone);
-        return PadFrame{};
+        PadFrame f;
+        if (joystick) f = map_raw(read_raw(), deadzone, stick_held);
+        stick_held = f.fold;
+        return f;
     }
     // The keyboard's contribution: bits 0..19 and the two key sticks.
     PadFrame poll_keys() const {

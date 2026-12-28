@@ -241,7 +241,6 @@ fn marker_sx_to(tx: i64, tz: i64) -> i64 {
     if (f > 0) { return clamp_i64(80 + (114 * r) / f, 0 - 999, 999); }
     return r >= 0 ? 999 : 0 - 999;
 }
-fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step)); }
 
 // a marker: a diamond over the place when it is in view, an arrow at the edge when it is not, the distance below. my is the screen row
 fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {

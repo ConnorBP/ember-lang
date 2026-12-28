@@ -128,6 +128,25 @@ ProgramCache::Key ShaderGl::cache_key(const std::string& fs) const {
       .add(str(SHADING_LANGUAGE_VERSION)).done();
 }
 
+// What the saved file must say it was made by: the driver's name (the same words as the key, inside the checked part of the file).
+std::string ShaderGl::driver_tag() const {
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  if (!driver_id_.empty()) return driver_id_;
+  return str(VERSION) + "|" + str(RENDERER) + "|" + str(VENDOR) + "|" + str(SHADING_LANGUAGE_VERSION);
+}
+
+// A format number the driver itself lists for its program binaries (a saved file with another number is not handed to it).
+bool ShaderGl::binary_format_ok(uint32_t format) const {
+  GLint n = 0;
+  g_.GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &n);
+  if (n <= 0 || n > 64) { g_.GetError(); return false; }
+  std::vector<GLint> f((size_t)n, 0);
+  g_.GetIntegerv(PROGRAM_BINARY_FORMATS, f.data());
+  g_.GetError();
+  for (GLint v : f) if ((uint32_t)v == format) return true;
+  return false;
+}
+
 void ShaderGl::set_program_cache(const std::string& dir) {
   cache_.set_dir(g_.can_save_programs() ? dir : std::string());
   if (cache_.enabled()) {
@@ -149,7 +168,7 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool 
     key = cache_key(fs);
     uint32_t format = 0;
     std::vector<uint8_t> bin;
-    if (cache_.load(key, format, bin)) {
+    if (cache_.load(key, driver_tag(), format, bin) && binary_format_ok(format)) {
       const unsigned p = g_.CreateProgram();
       g_.GetError();
       g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
@@ -195,7 +214,7 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool 
       GLsizei got = 0;
       GLenum format = 0;
       g_.GetProgramBinary(p, len, &got, &format, bin.data());
-      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, driver_tag(), (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
     }
     g_.GetError();
   }

@@ -36,12 +36,12 @@ const SHIPPED_REFUSALS = {
   'spire_flight.ember': { call: 6220, decl: 114870 },
   'romis_castle.ember': { call: 15615, decl: 234246 },
   'wyrm_grid.ember': { call: 8010, decl: 73032, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'lantern_cross.ember': { call: 4531, decl: 71463, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'lantern_cross.ember': { call: 6202, decl: 81157, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'kiln_stack.ember': { call: 17592, decl: 82647, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'drift_rock.ember': { call: 7157, decl: 73784, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'prism_break.ember': { call: 7104, decl: 82818, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'room_404.ember': { call: 17421, decl: 158327, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'wildfire_karts.ember': { call: 6900, decl: 141638, callRefusal: ['put the caret on a line of its own inside the function', 'put the caret inside a function to insert code'] },
+  'wildfire_karts.ember': { call: 7577, decl: 172026, callRefusal: ['put the caret on a line of its own inside the function', 'put the caret inside a function to insert code'] },
   'ember_brawl.ember': { call: 7431, decl: 315987, callRefusal: 'put the caret on a line of its own inside the function' },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';

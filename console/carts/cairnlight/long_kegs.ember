@@ -129,10 +129,6 @@ fn lk_neighbours(x: i64, y: i64, z: i64) {
 }
 
 // ---- blazes ----
-fn lk_bfind(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < lk_bn; i += 1) { if (lk_bx[i] == x && lk_by[i] == y && lk_bz[i] == z) { return i; } }
-    return 0 - 1;
-}
 fn lk_wet() -> bool { return ll_sleet(); }
 // a leaf, reed, thatch or curtain at (x, y, z) catches. false: it is none of them, the list of 32 is full, or it is wet
 fn blaze_start(x: i64, y: i64, z: i64) -> bool {
@@ -171,6 +167,21 @@ fn lk_blazes_tick() {
             }
         }
         i -= 1;
+    }
+}
+// A blaze that the list does not hold would burn for ever and light every keg put beside it. There can be one: the land's file is written at its own times, so it can be newer than the
+// game's save, and leaves that caught between the two are blazes in the land and in no list when the program ended there (a page that is closed, a handheld switched off).
+// Eight cells a tick round the player are looked at (each cell within 16 blocks once in 34 seconds), and such a blaze is listed again: it burns on and out like any other
+fn lk_listed(x: i64, y: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < lk_bn; i += 1) { if (lk_bx[i] == x && lk_by[i] == y && lk_bz[i] == z) { return true; } }
+    return false;
+}
+fn lk_orphans() {
+    let bx: i64 = (g_px >> 8) - 16; let by: i64 = (g_py >> 8) - 6; let bz: i64 = (g_pz >> 8) - 16;
+    for (let mut k: i64 = 0; k < 8 && lk_bn < LK_BLZ; k += 1) {
+        let h: i64 = ((lk_tk * 8 + k) * 5003) & 16383;          // (an odd step: each of the 16,384 cells once in 2,048 ticks)
+        let x: i64 = bx + (h & 31); let z: i64 = bz + ((h >> 5) & 31); let y: i64 = by + (h >> 10);
+        if (vox_get(x, y, z) == B_BLAZE && !lk_listed(x, y, z)) { lk_bx[lk_bn] = x; lk_by[lk_bn] = y; lk_bz[lk_bn] = z; lk_ba[lk_bn] = 0; lk_bn += 1; }
     }
 }
 // the Emberwood: the leaves round a bowl burn (at most what the list of 32 holds). Returns how many caught
@@ -235,15 +246,23 @@ fn lk_loot_add(id: i64, n: i64) {
     for (let mut i: i64 = 0; i < lk_loot; i += 1) { if (lk_la[i] == id) { lk_ln[i] += n; return; } }
     if (lk_loot < 40) { lk_la[lk_loot] = id; lk_ln[lk_loot] = n; lk_loot += 1; }
 }
-// the heaps: the eight most frequent kinds, each at most a stack
+// the heaps: the most frequent kinds first, each at most a stack, for as long as the game has a free heap (it holds eight, and heaps of an earlier blast may still lie there).
+// What gets no heap goes into the satchel, and what the satchel does not take lies in a bundle at the hole: a hole with nine kinds and more (a house), or the second hole of a
+// chain, must not make the one lamp, the door or the kiln that stood there vanish
+fn lk_rest(x: i64, y: i64, z: i64) {
+    for (let mut i: i64 = 0; i < lk_loot; i += 1) {
+        if (lk_ln[i] > 0) { let n: i64 = min(lk_ln[i], STACK); g_stat_found += n; lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z); lk_ln[i] = 0; }
+    }
+}
 fn lk_heaps(x: i64, y: i64, z: i64) {
-    for (let mut r: i64 = 0; r < 8; r += 1) {
+    for (let mut r: i64 = 0; r < 8 && item_free() >= 0; r += 1) {
         let mut best: i64 = 0 - 1;
         for (let mut i: i64 = 0; i < lk_loot; i += 1) { if (lk_ln[i] > 0 && (best < 0 || lk_ln[i] > lk_ln[best])) { best = i; } }
         if (best < 0) { return; }
         drop_out(lk_la[best], min(lk_ln[best], STACK), x, y, z);
         lk_ln[best] = 0;
     }
+    lk_rest(x, y, z);
 }
 // within 5 blocks: embers lost and a throw, creatures hurt; the Rimers run
 fn lk_shock(x: i64, y: i64, z: i64) {
@@ -251,7 +270,7 @@ fn lk_shock(x: i64, y: i64, z: i64) {
     let dx: i64 = g_px - fx; let dz: i64 = g_pz - fz; let dy: i64 = g_py + 200 - (y * 256 + 128);
     let d2: i64 = dx * dx + dz * dz + dy * dy;
     if (d2 < 3584 * 3584) { g_lag = min(g_lag, 0 - 60); }          // the ground jumps under whoever stands near
-    if (d2 < 1280 * 1280) { hit_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
+    if (d2 < 1280 * 1280) { blow_player(d2 < 512 * 512 ? 3 : (d2 < 896 * 896 ? 2 : 1), fx, fz, 700); }
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0) { continue; }
         let ex: i64 = c_x(i) - fx; let ez: i64 = c_z(i) - fz; let ey: i64 = c_y(i) - y * 256;
@@ -284,7 +303,11 @@ fn lk_pour() {                          // (looks only at as many columns as fal
     let mut i: i64 = lk_qn - 1;
     while (i >= 0 && free > 0) {
         let x: i64 = lk_qx[i]; let y: i64 = lk_qy[i]; let z: i64 = lk_qz[i];
-        if (!falls(vox_get(x, y, z)) || !free_cell(x, y - 1, z)) { lk_qdrop(i); }      // the column rests, or it is gone
+        if (!falls(vox_get(x, y, z)) || !free_cell(x, y - 1, z)) {      // the column rests, or it is gone; or it hangs a little higher by now (the land's file may be some seconds newer than the list in the save)
+            let mut up: i64 = 0;
+            if (free_cell(x, y, z)) { let mut k: i64 = 1; while (k < 12 && up == 0) { let v: i64 = vox_get(x, y + k, z); if (falls(v)) { up = k; } else if (v != B_AIR) { k = 12; } k += 1; } }
+            if (up > 0) { lk_qy[i] = y + up; } else { lk_qdrop(i); }
+        }
         else {
             fall_check(x, y, z);
             if (falls(vox_get(x, y, z))) { lk_qdrop(i); }                              // (it may not fall here)
@@ -438,6 +461,7 @@ fn lk_tick() {
     while (lk_pn > 0 && lk_lit_n() < LK_KEGS) { lk_pn -= 1; lk_fuse(lk_px[lk_pn], lk_py[lk_pn], lk_pz[lk_pn], 6 + lk_hash(lk_pn, 3, 5) % 13); }
     if (lk_tk % 10 == 3) { lk_flames_tick(); }
     lk_blazes_tick();
+    lk_orphans();
     if (lk_qn > 0) { lk_pour(); }
     if (lk_echo > 0) { lk_echo -= 1; if (lk_echo == 0) { voice(1, 5); tone(120, 70, 500); } }
     if (lk_fl_t > 0) {                    // the flash: the reach grows for 3 ticks and falls for 10

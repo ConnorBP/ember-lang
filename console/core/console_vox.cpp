@@ -1031,9 +1031,11 @@ void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                     c = tc;
                     level = 100;
                 } else {
-                    if (textured && near && is_air(cell_lb(pi))) {
+                    // the place in front of the face: inside the world first (the eye in a shape on the world's lower face has it outside, and pi is no cell), only then its light
+                    // (only for a near textured face, as before: every other pixel pays nothing for it)
+                    if (textured && near) {
                         const int64_t fx_ = face < 2 && !inner ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) && !inner ? yy - sgny : yy, fz_ = face >= 4 && !inner ? zz - sgnz : zz;
-                        if ((Wr || (fx_ >= 1 && fx_ <= sxm - 2 && fz_ >= 1 && fz_ <= szm - 2)) && fy_ >= 1 && fy_ <= sym - 2) {
+                        if ((Wr || (fx_ >= 1 && fx_ <= sxm - 2 && fz_ >= 1 && fz_ <= szm - 2)) && fy_ >= 1 && fy_ <= sym - 2 && is_air(cell_lb(pi))) {
                             const int ga = int(fa), gb = int(fb);
                             const int64_t sa = face < 2 ? strideZ : strideX;
                             const int64_t sb = face < 2 ? 1 : (face < 4 ? strideZ : 1);

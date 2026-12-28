@@ -8,10 +8,10 @@ A host application may register additional, host-specific natives on top of thes
 
 Each functional category has its own page. A script rarely needs the whole surface at once, so grouping by purpose keeps each page short enough to scan while writing a script.
 
-- [I/O and Debug](10-io-debug.md): `print`, `println`, `print_i64`, `print_f64`, and `read_line` (the `io` extension's console natives), plus `file_*`/`path_*` — all `PERM_FFI`-gated
-- [Assertions](20-assertions.md): `assert_eq_*`, lightweight in-script self-checks
-- [Strings](30-strings.md): the `string` extension's `string_new`/`string_from_slice`/`string_from_i64`/`string_from_u64`/`string_from_f32`/`string_from_f64`/`string_from_bool`/`string_length`/`string_char_at`/`string_find`/`string_substr`/`string_identity`, the printf-style `fmt1`..`fmt4` (`%d` is signed-only), plus the string `+` and `==` overloads. (`str_compare`/`str_length` are **host-specific** natives, not the standard extension — see the note on that page.)
-- [Math and Vectors](40-math-vectors.md): `vec2`/`vec3`/`vec4`/`quat`/`mat4` handle types and the `math` extension's scalar helpers (`sqrt`/`sin`/`cos`/`tan` f32; `*_f64` + `floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64`/`abs_i64`). (`aim_atan2`/`clamp` are **host-specific** natives, not the standard extension.)
+- [I/O and Debug](10-io-debug.md): `print`, `println`, `print_i64`, `print_f64` (ungated in `ember_cli` via `console_free=true`), `read_line`, `file_*`, `path_*`, `dir_*`, `exec*`/`spawn*`/`proc_*` (`PERM_FFI`-gated)
+- [Assertions](20-assertions.md): built-in `assert(cond[, "msg"])`, plus host-specific `assert_eq_*`
+- [Strings](30-strings.md): 28 `ext_string` natives (`string_*`, `fmt1`..`fmt4`) plus `+` and `==` overloads (`!=` desugared). (`str_compare`/`str_length` are **host-specific**.)
+- [Math and Vectors](40-math-vectors.md): `vec2`/`vec3`/`vec4`/`quat`/`mat4` handle types and 47 `ext_math` scalar helpers (`sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32`, `*_f64`, `asin_f64`/`acos_f64`/`hypot_f64`/`lerp_f64`/`log2_f64`/`log10_f64`/`trunc_f64`, `abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64`). (`aim_atan2`/`clamp` are **host-specific**.)
 - [Arrays](50-arrays.md): `array_*` handle functions for the `array of T` handle type
 
 ## Naming Conventions
@@ -24,8 +24,8 @@ Every native function name is snake_case, matching Ember's own identifier conven
 
 ```ember
 // assert_eq_ self-check and plain snake_case in one script
-let total: i64 = 0;
-for (let i: i64 = 1; i <= 5; i += 1) {
+let mut total: i64 = 0;
+for (let mut i: i64 = 1; i <= 5; i += 1) {
     total += i;
 }
 assert_eq_i64(total, 15);

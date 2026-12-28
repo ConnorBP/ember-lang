@@ -62,7 +62,7 @@ fn tick() {
     if (op == 8) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 9) { vox_set(load(51), load(52), load(53), load(54)); }
     if (op == 10) { set_sky(); zt_view(); vox_draw(); ll_draw(); ll_hud(); tracen(fw_drawn); }
-    if (op == 11) { tracen(fw_vx); tracen(fw_vy); tracen(fw_vz); tracen(fw_kind); tracen(fw_hn); for (let mut j: i64 = 0; j < fw_hn; j += 1) { tracen(fw_hx[j]); tracen(fw_hz[j]); tracen(fw_hq[j]); tracen(fw_dcx(j)); tracen(fw_dcz(j)); } }
+    if (op == 11) { tracen(fw_vx); tracen(fw_vy); tracen(fw_vz); tracen(fw_kind); tracen(fw_hn); for (let mut j: i64 = 0; j < fw_hn; j += 1) { tracen(fw_hx[j]); tracen(fw_hz[j]); tracen(fw_hq[j]); tracen(fw_dcx[j]); tracen(fw_dcz[j]); } }
     if (op == 12) { tracen(lw_use(0, 0, 0, 0) ? 1 : 0); tracen(fw_sp_n); tracen(fw_sp_t); }
     if (op == 13) { fw_st[load(51)] = load(52); }
     if (op == 14) { tracen(c_add(K_WING, load(51), load(52), load(53))); }
@@ -96,6 +96,9 @@ fn tick() {
     if (op == 43) { fw_at = 0 - 1; g_mode = M_PLAY; fw_sp_t = 0; g_force_place = false; inv_add_n(B_BOARDS, 5); for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0 && g_inv_id[i] == B_BOARDS) { g_sel = i; } } zt_view(); g_hit = pick_at(REACH); let n0: i64 = inv_count(B_BOARDS); let ps: i64 = fi_ps; fi_ps = FP_EMPTY; tracen(place_or_use() ? 1 : 0); tracen(fw_sp_t); tracen(n0 - inv_count(B_BOARDS)); fi_ps = ps; g_mode = M_PLAY; }
     if (op == 44) { ll_load_blocks(); vox_world(LL_WORLD_ID); tracen(vox_endless(g_ll_seed)); }
     if (op == 45) { let a: u8[] = zt_buf[..]; zt_n = ll_save(a, 0); ll_load_save(a, 0, zt_n); tracen(fw_on); tracen(fw_n); }
+    if (op == 48) { let mut n: i64 = 0; let mut o: i64 = 0; for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_present(i) && fw_st[i] == W_DWELL && fw_in[i] < 0) { o += 1; if (fw_hi[i] > 0) { n += 1; } } } tracen(n); tracen(o); }
+    if (op == 49) { bt_on = load(51) != 0; bt_px = g_px; bt_pz = g_pz; bt_ys = 60; }
+    if (op == 50) { tracen(lw_use(B_BELL, fw_bell_x(), fw_vy + 2, fw_bell_z()) ? 1 : 0); }
     if (op == 47) { if (load(51) == 0) { ll_aw_n = 0; } else { fw_tell_far(); } }
     if (op == 41) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); }
 }
@@ -244,6 +247,13 @@ async function partA() {
   g2.cmd(18); g2.cmd(31);          // saved, cleared and read again
   r = g2.run(3);
   check(r.stage === 1, 'after the fire list is saved and read again the village is still awake');
+  // somebody goes by in a boat, or rings the bell: whoever is out of doors looks round and waves
+  { g2.cmd(7, 9000); g2.ready(g2.vx, g2.vy, g2.vz - 30); g2.run(1200); const wave = () => g2.cmd(48);
+    const none = wave(); g2.cmd(49, 1); g2.run(60); const boat = wave(); g2.cmd(49, 0); g2.run(200); const after = wave();
+    g2.cmd(50); g2.run(20); const bell = wave();
+    check(boat[0] >= 1 && boat[0] === boat[1], 'a boat goes by with you in it: whoever stands about out of doors waves (' + boat + ')');
+    control(none[0] === 0 && after[0] === 0, 'no boat, nobody waves (' + none + ' / ' + after + ')');
+    check(bell[0] >= 1, 'and at the bell they look round and wave (' + bell + ')'); }
   // a restart that lost the windows (no region store here) finds the stage and lights what is dark again, quickly
   g2.cmd(18); g2.cmd(19); g2.cmd(1, 7); g2.cmd(31);
   g2.ready(g2.vx, g2.vy, g2.vz - 22); g2.run(30);
@@ -292,6 +302,7 @@ async function partLines() {
   // the same by the text of the files: every string of the lines is at most 26 characters
   const art = fs.readFileSync(path.join(DIR, 'long_folk_art.ember'), 'utf8').split('\n').filter((l) => /fn fw_(line|wants)/.test(l) || /^\s+if \(n == /.test(l) || /^\s+return text\(/.test(l));
   const strs = []; for (const l of art) for (const m of l.matchAll(/text\("([^"]*)"\)/g)) strs.push(m[1]);
+  for (const m of fs.readFileSync(path.join(DIR, 'long_folk_art.ember'), 'utf8').matchAll(/fw_row\("([^"]*)"/g)) strs.push(...m[1].split('|').filter((s) => s));
   const long = strs.filter((s) => s.length > 26 && !/^: /.test(s));
   check(K.FW_LINES >= 40 && strs.length >= 36 && long.length === 0, K.FW_LINES + ' lines (' + strs.length + ' strings in the files), none over 26 characters (over: ' + long.join(' | ') + ')');
   check(strs.filter((s) => s.length > 26).length === 0, 'the land lines after "SHORT: " fit too');

@@ -7,7 +7,7 @@
  * import lines back in the plain form `import "x.ember";`). One file without imports comes out unchanged.
  * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle.
  * A cart whose entry file says `// @cart.bundle: bare` among its first lines is joined without its // comments (all but the entry's
- * leading comment block): its text counts toward the size limit without them. Every line stays, so a line number of an error is
+ * leading comment block, and the lines the editor's tools read: `// @tune ...`, `// @map ...`): its text counts toward the size limit without them. Every line stays, so a line number of an error is
  * the line of the file, and a bare text splits into bare files that join into the same text again. */
 (function () {
   'use strict';
@@ -113,6 +113,7 @@
     return false;
   }
   // the line without its // comment (and without the blanks before it); st is the scan state the line starts in and is not moved
+  var TOOL_RE = /^[ \t]*\/\/[ \t]*@(?:tune|map)\b/;   // the marks of a tune (music_kit.js) and of a tile map (ide_tilemap.js): without them the Music and Map panels would find nothing in the joined text
   function bareLine(line, st) {
     for (var k = line.indexOf('//'); k >= 0; k = line.indexOf('//', k + 1)) {
       var p = { mode: st.mode, fbrace: st.fbrace, fnested: st.fnested };
@@ -127,7 +128,7 @@
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (lead && !/^[ \t]*\/\//.test(line)) lead = false;
-      if (!lead && !(st.mode === CODE && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line)))) lines[i] = bareLine(line, st);   // (a joined text joined again keeps its markers)
+      if (!lead && !(st.mode === CODE && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line) || TOOL_RE.test(line)))) lines[i] = bareLine(line, st);   // (a joined text joined again keeps its markers)
       scanLine(line, st);
     }
     return lines.length ? lines.join('\n') + (text.charAt(text.length - 1) === '\n' ? '\n' : '') : text;

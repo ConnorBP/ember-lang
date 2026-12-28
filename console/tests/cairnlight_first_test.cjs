@@ -403,11 +403,11 @@ async function keptSection() {
   const damaged = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); const h = await b.bowl(0, 0); await b.setPot(); await b.cmd(152, 0, 0); await b.idle(30);
     const c = await b.cell(); await b.cmd(16, c.x + 2, c.y + 1, c.z, K.B_BRICKS); await b.cmd(17); await b.idle(40); await b.flush(); const seed = (await b.cmd(121, 0, 0))[1]; saves(b);
-    host.bs.damaged[3] = true; await b.boot(src, { seed: 43 }); await b.toTitle(); await b.press(BTN.A, 200); const s = await b.state();
+    host.bs.damaged[3] = true; await b.boot(src, { seed: 43 }); await b.toTitle(); await b.press(BTN.A, 4); await b.press(BTN.A, 200); const s = await b.state();          // (A, and A again: the title asks whether to begin again on this land)
     return { seed: seed === (await b.cmd(121, 0, 0))[1], bricks: (await block(b, c.x + 2, c.y + 1, c.z)) === K.B_BRICKS, n: s.n, h };
   };
   let r = await damaged(CART); check(r.seed && r.bricks && r.n === 1, 'the game\'s block is damaged: the land keeps its seed, what was built stands, and the fire that burns in the land burns in the list again (' + [r.seed, r.bricks, r.n] + ')');
-  r = await damaged(mutate(CART, 'if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }', 'g_ll_wn += 1; ll_new_seed();'));
+  r = await damaged(mutate(CART, 'let kept: bool = g_new == 0 && load(12) > 0 && (st != 0 || load(LL_KEPT) == 1);', 'let kept: bool = false; g_ll_wn += 1;'));
   control(!r.seed, 'a damaged block takes a new seed: the old regions lie on another land');
   const left = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.flush();
@@ -421,13 +421,14 @@ async function keptSection() {
     const host = new Host(), b = new Bot(M, host, K); host.bs.slots[3] = { a: { counter: 5, bytes: new Uint8Array(64), torn: true }, b: { counter: 4, bytes: new Uint8Array(64), torn: true } }; host.bs.damaged[3] = true;
     await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(17); await b.idle(40); await b.flush(); const stuck = host.bs.damaged[3] && !host.bs.best(3); saves(b);
     await b.boot(src); await b.toTitle(); for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 3); let n = 0; while (b.st.mode !== 1 && n++ < 4000) await b.idle(1); await b.idle(40);
+    if (n < 3) await b.press(BTN.B, 3);          // (no new world was laid: the title asks whether to go on with the old land, and is told no)
     await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.flush(); saves(b); const best = host.bs.best(3);
-    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return { stuck, damaged: host.bs.damaged[3], kept: best ? best.bytes.length : 0, bricks: await inv(b, K.B_BRICKS) };
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return { stuck, laid: n >= 3, damaged: host.bs.damaged[3], kept: best ? best.bytes.length : 0, bricks: await inv(b, K.B_BRICKS) };
   };
   let w = await wayOut(CART);
-  check(w.stuck && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
+  check(w.stuck && w.laid && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
   w = await wayOut(mutate(CART, '(g_have_save != 0 || save_bad()) && btn(5)', 'g_have_save != 0 && btn(5)'));
-  control(w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
+  control(!w.laid && w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
   w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
   control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
   // the same way out on the island (its world lies in slot 1): whoever has a damaged island stays there, is told, and HOLD B lays a new one that is saved
@@ -448,7 +449,7 @@ async function keptSection() {
     return { there: there && (await block(b, ...at)) === K.B_CRATE, got: b.st.found + b.st.inv };
   };
   const q = await crate(CART); check(q.there && q.got === 0, 'a kill between setting a crate and the next save: the crate stands and does not pay out as a cache (' + JSON.stringify(q) + ')');
-  const q2 = await crate(mutate(CART, "if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept", '// (kept')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
+  const q2 = await crate(mutate(CART, "if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }", '')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
 }
 
 // ---- the D-pad layout (a pad without sticks, the touch screen), and the pot in water ----

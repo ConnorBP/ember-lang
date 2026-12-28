@@ -1149,6 +1149,25 @@ How it is built.
 - Measured on the handheld (one run each, 16 views of the land, ms mean / worst): today 10.62 / 12.65 and 10.73 / 12.66; with the block pictures at every distance 11.04 / 13.11; with the new shading alone 10.94 / 12.86; both 11.27 / 13.28 and 11.14 / 13.00 (before the sun map; the plan's sun map saves about 0.85). Two hue lines taken out: 11.21 / 13.24 (no cliff in this text). Cairnlight's pin: 58,375 bytes of the 64 KB allowed.
 - Not proven: the browser (web module due), endless worlds (the loose shift uses `vox_home`; the endless test cart does not call `vox_skin`), plants beyond 9 blocks stay solid boxes.
 
+#### 7.5b The surface stays (2026-12-27)
+
+What was wrong: a small picture took the most frequent colour of its texels. Turf has four specks in 64 texels, sand four, loam five, so every vote went to the ground colour and the land was one flat colour from five to ten blocks on; a pane's frame and a wall's joints went the same way. Along flat ground nothing larger than a block was there to take over.
+
+How it is now (`console_vox_gpu.cpp` `skins`, `loose_skins`, `patches`, `built_texel`, `skin`; `shader_glsl.cpp` `kVoxSkinGlsl`; the look table has 560 rows).
+- Loose stuff is never voted on. One texel stands for a spot of 2 to 256 texels (32 blocks), the one in the spot's corner, so a spot is cut in four where it stands; the spot's block shifts the picture by a hash of its true place, so the shares of the colours are the picture's own at every distance. The hash needs its multiplication: without it neighbours along z had the same shift in 59 % of the cases and the specks stood in rows that ran to the horizon. Four sheets (rows 336 and on) with less and less difference in light; from about 45 blocks rare specks are only lighter or darker spots.
+- Plants use the same sheets, any texel of one of four quarters, a hole filled with the colour most frequent in the rows beside it.
+- Built things keep lines: a grid that lies half a cell before the block's edge, rows and frames of one colour as lines in at most half of the cells, light mixed toward the mean by the share they cover, every second joint below about four pixels a block. `e_vox_built(...) != 255` is the rule for frame or clear at every distance (a walk may ask it with the window's place).
+- Soft patches (rows 496 and on, 128 x 128 blocks) come in bits 8 to 15 of the number: a meadow's light and dark parts, a cliff's layers.
+
+Measured. Share of pixels on flat ground that stand out of their neighbourhood, before and now: 5 to 10 blocks 13.3 and 22.7 %, 10 to 20 1.7 and 29.3 %, 20 to 40 0.8 and 29.5 %, 40 to 80 5.4 and 29.7 %. Shimmer (a walk of a tenth of a block and a third of a degree a tick, share of the land's pixels that change visibly while they show the same block, mean of seven walks): 8.95 and 10.57 %; pixels that blink A, B, A: 2.55 and 2.66 %. Two walks where almost nothing was drawn before rise by more than a fifth: from above over the meadow 1.6 to 3.3 %, a village 5.5 to 8.1 %.
+
+After the review (2026-12-28), from pictures at other places, hours and heights.
+- A cairn tower was a zebra from 40 blocks on: its picture has two courses a block, so both cells of size 2 held a joint and one of them was drawn as a line, a stripe a block high, in another hue at dusk; the tower's dark band was lost among them. Lines that both halves of a block hold are not drawn in size 2 now, they are in the cells' light. A frame (one cell of two holds it) stays, so a pane is still known at 34 blocks. Beyond 110 blocks the same tower was striped by the patches, which differ from one row of blocks to the next on a wall: built things have no patches (128).
+- From a tower straight down the meadow was camouflage, and the Fens were busy: far away 5 and 7 of 32 texels of the main colour took the second colour. Now 2 and 3.
+- A calm below 0, or a hit behind the eye, gave another size on the processor than on the chip (the sign landed in the exponent): both give the picture itself now.
+
+Measured after it: flat ground that stands out, 21.9, 22.2, 21.5 and 17.4 % in the four bands; shimmer 10.38 %, blink 2.65 %; from above 2.9 %, the village 7.7 %. What is left of the rise is walls at 12 to 20 blocks, which have a picture now and move with it; nothing was found that blinks on and off.
+
 ## 8. What the first version leaves out
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.

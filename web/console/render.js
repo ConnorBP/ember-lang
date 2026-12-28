@@ -368,8 +368,8 @@
         dirty = true;
       },
       shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
-      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },
-      setChipAim: function (on) { EPS.chipAim = !!on; },   // tests: the coarse start made by the chip (default on where the module has it)   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
+      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)
+      setChipAim: function (on) { EPS.chipAim = !!on; },   // tests: the coarse start made by the chip (default on where the module has it)
       // the shaders' run time limit must not count what the page does itself: hostTurn() at the start of an animation frame, hostBusy(ms) after each tick
       hostTurn: function () { if (eps) eps.pacePoll(true); }, hostBusy: function (ms) { if (eps) eps.paceBusy(ms); },
       hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)

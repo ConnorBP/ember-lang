@@ -905,7 +905,7 @@ function textFitCheck(src) {
   ctl('an item is thrown away when the satchel is full', '                g_it_n[i] = left;\n                if (left == 0) { g_it_id[i] = 0; }', '                g_it_n[i] = 0;\n                if (true) { g_it_id[i] = 0; }', lostCheck);
   ctl('the goal line is empty at step 4', 'if (step == 4) { return text("MAKE A SLATE PICK"); }', 'if (step == 4) { return 3; }', lineCheck);
   ctl('the marker points at the cairn for the cave', '    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }', '    if (step == 7) { return CX * 256 + 128; }', markerCheck);
-  ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
+  ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND || id == B_ASH; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
   ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);
   ctl('the jump is too low', 'const JUMP_V: i64 = 848;', 'const JUMP_V: i64 = 700;', (c) => feelCheck(c).jump);
   ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);

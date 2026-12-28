@@ -36,6 +36,50 @@ static void vectors(const std::string& repo) {
     }
 }
 
+// the left stick as the four directions: the shared rows, then whole pushes tick by tick through the pad map (the tick before is remembered)
+static void fold(const std::string& repo) {
+    std::ifstream f(repo + "/console/tests/stick_vectors.json", std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    jl::Value root;
+    const std::string text = ss.str();
+    jl::Parser p(text);
+    if (!p.parse(root)) { check(false, "stick_vectors.json parses"); return; }
+    const jl::Value& rows = root.at("fold");
+    check(rows.size() >= 40, "stick_vectors.json has the fold rows");
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const jl::Value& r = rows.at(i);
+        const int x = r.at("x").i(), y = r.at("y").i(), was = r.at("was").i(), got = fold_left_stick(x, y, was);
+        check(got == r.at("bits").i(), "fold(" + std::to_string(x) + ", " + std::to_string(y) + ", was " + std::to_string(was) + ") = " +
+                                       std::to_string(got) + ", want " + std::to_string(r.at("bits").i()));
+    }
+    const jl::Value& paths = root.at("fold_paths");
+    check(paths.size() >= 5, "stick_vectors.json has the fold paths");
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const jl::Value& pa = paths.at(i);
+        const jl::Value& xy = pa.at("xy");
+        int held = 0, held_raw = 0, bad = 0, presses[4] = {0, 0, 0, 0};
+        for (size_t k = 0; k < xy.size(); ++k) {
+            ControllerSnap c;
+            c.axis[kGcLeftX] = int16_t(xy.at(k).at(size_t(0)).i());
+            c.axis[kGcLeftY] = int16_t(xy.at(k).at(size_t(1)).i());
+            const PadFrame a = map_controller(c, kStickDeadzone, held);
+            RawSnap r;
+            r.name = "play_joystick"; r.naxes = 8; r.nbuttons = 20;
+            r.axis[0] = c.axis[kGcLeftX]; r.axis[3] = c.axis[kGcLeftY];
+            const PadFrame b = map_raw(r, kStickDeadzone, held_raw);
+            const int want = pa.at("bits").at(k).i();
+            if ((a.bits & 15) != want || a.fold != want || (b.bits & 15) != want || b.fold != want) ++bad;
+            for (int d = 0; d < 4; ++d) presses[d] += ((a.bits & ~held) >> d) & 1;
+            held = a.fold;
+            held_raw = b.fold;
+        }
+        const std::string name = "\"" + pa.at("name").s + "\"";
+        check(bad == 0, "the stick " + name + ": " + std::to_string(bad) + " ticks differ from the vectors");
+        for (int d = 0; d < 4; ++d) check(presses[d] == pa.at("presses").at(size_t(d)).i(), "the stick " + name + ": presses of direction " + std::to_string(d));
+    }
+}
+
 static ControllerSnap cs() { return ControllerSnap{}; }
 
 static void controller() {
@@ -281,6 +325,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i)
         if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
     vectors(repo);
+    fold(repo);
     controller();
     rawpad();
     chord();

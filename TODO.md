@@ -1653,7 +1653,8 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Land worth walking through: biomes, caves, villages and other built places.
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
-- [ ] Things to ride: boats, carts on rails.
+- [ ] **Water and lava that flow** (the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
+- [ ] Things to ride: boats (done 2026-12-28), carts on rails.
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
 
@@ -1692,15 +1693,80 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 - [x] The endless world of Cairnlight: eight lands with towers of their own, rivers, roads, bridges, villages, caves; the ember pot, fires that answer with smoke, a goal line that is never empty; saved wherever one goes (plan: `docs/planning/plan_LONG_LAND.md`).
 - [x] The display works beside the tick (`docs/planning/plan_DISPLAY.md`, section 18): 4 to 5 ms less a picture in heavy scenes on the handheld.
-  - [ ] A damaged save of the Long Land: the only way out begins a new world, although what was built is still whole in the regions. Offer to keep the land and begin the run again.
+  - [x] A damaged save of the Long Land: the only way out began a new world, although what was built is still whole in the regions. Now it offers to keep the land and begin the run again. (wave two)
   - [x] The first picture came about 0.8 s later than before the wave (925 functions instead of 610): the faster start wins it back and more.
-  - [ ] The cart's text is 640 KB of 1,024 (418 before): the bundler should leave comments out before wave three.
+  - [x] The cart's text was 640 KB of 1,024 (418 before): the bundler leaves the comments out of a game that asks for it; 586 KB with wave two.
   - [ ] Wading keeps the ember only where dry ground is within two blocks: play it at real rivers.
-  - [ ] Pictures: "L2: MEND THE STEP" lies partly behind the hand, "TOO HARD" over the ghost block, a count of 10 and more is cut by the frame of the chosen slot, the erase question names A and B on the keyboard layout; a night walker comes within seconds when the first start is at night.
-  - [ ] One who walks the wrong way is not told to turn round (the goal line points home, nothing says it).
-  - [ ] D-pad: SELECT pressed while UP is held opens the ledger on release; the bot could not mend the Rime's bridge with the D-pad.
+  - [ ] Pictures: "L2: MEND THE STEP" lies partly behind the hand, "TOO HARD" over the ghost block, ~~a count of 10 and more is cut by the frame of the chosen slot, the erase question names A and B on the keyboard layout~~ (wave two); a night walker comes within seconds when the first start is at night.
+  - [x] One who walks the wrong way is told to turn round. (wave two)
+  - [ ] D-pad: ~~SELECT pressed while UP is held opens the ledger on release~~ (wave two); the bot could not mend the Rime's bridge with the D-pad.
   - [ ] The mouths of caves are 1 to 16 a march (mean 7); a piece in the web module takes about 4.3 ms on a busy desk computer; the dearest land step on the handheld is 4 ms, once in 6,000.
-  - [ ] The coarse start of the rays is missing on the web page and shows no gain in walking tours on the handheld.
+  - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves two to six: boat, kegs, village folk, moving lamps (built, being joined); slag, orders, glass; track and carts; belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"): flowing water and slag, orders, glass; track and carts; belts, cords, weather; the long nights.
+
+## The Code Audit of 2026-12-27
+
+`docs/audit/CODE_AUDIT_2026-12-27.md` says at each point whether it is repaired.
+
+- [x] Core and language: H1, M1 to M5, the launchers' settings file (H12) and the small points of these parts; H2 was not confirmed. Also: a depth limit for shader expressions while a game loads, the folder of saved shader programs, the memory of value numbering in very large functions.
+- [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
+- [x] Sound and music: H3 to H9, M6 to M13. (repaired 2026-12-28, each with a test that fails without it; no shipped tune changes, 28 games compared bit for bit)
+- [ ] M20 (edge cases of the native program and the ahead-of-time filters), the rest of M21 (the arm64 job without the console, traps of helper scripts).
+- [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
+- [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
+- [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.
+
+## Two Games Repaired After the Owner Played Them (2026-12-27)
+
+- [x] **WILDFIRE KARTS**: things beside and on the road grew in three to six jumps, stopped growing near the camera and hopped by whole rows. One perspective in 1/256 pixel now, with large masters for near things and a new console word, `spr_fit(id, x, y, w, h, flags)`: a sprite at any size. `wildfire_karts_view_test` measures every kind of thing while it comes nearer (largest jump in one tick 17 pixels before, 0 now).
+  - [ ] Changes between two masters show when one looks closely; very near things are coarse; far rivals are smaller than before; the horizon never turns in bends.
+- [x] **LANTERN CROSS**: the road was dark as water and its wagons looked like floating logs, so a newcomer jumped onto them. Road and river are drawn anew, short lines say what to do and what happened; a lit shrine no longer drops the frog into open water; one push is one hop; the first stage is kinder. `lantern_cross_river_test`: a hand with a D-pad and rolling thumbs reached the top in 16 % of its lives before, 92 % now.
+- [x] **A stick as a D-pad, in every game**: the weaker axis counts only near the diagonal and with hysteresis, the same rule in the native program, on the page and on touch pads (`stick_steps_test`).
+  - [ ] Try the numbers with a real thumb: they come from a model.
+- [ ] A test for every game that a newcomer's first minute ends as the picture promises: what looks like something to stand on carries, what looks dangerous kills.
+
+## Textures That Reach the Horizon in Cairnlight (2026-12-28)
+
+- [x] Blocks lost their picture beyond about ten blocks: the smaller pictures took the most frequent colour, so every speck, joint and frame lost the vote (1.7 % of the pixels of flat ground still stood out at 10 to 20 blocks, 0.8 % at 20 to 40; about 29 % now). `vox_skin` keeps the shares of colours in loose blocks, frames and joints in built ones, the shape of plants; soft patches carry the far meadow; the far map shows the true blocks.
+- [x] Review: far towers are no zebras (courses of stone melt into the wall's light at the small size), built blocks get no patches, the meadow seen from a tower is calmer, chip and processor agree for a negative calm and hits behind the eye.
+  - [ ] Boards of houses at 45 to 60 blocks are flat again: the price of the calm towers.
+  - [ ] The Fens are still busy; plants far away are boxes; roofs are a little darker.
+  - [ ] Shimmer while walking rose from 8.95 to 10.38 % of the pixels (walls at 12 to 20 blocks have a picture now): the owner judges it.
+  - [ ] Speed on the web page is not measured; a NaN as calm is not tested on a chip; a cart without `vox_skin` carries about 57 KB more table.
+- [x] Joined with wave two of the Long Land: the picture that slides is part of `vox_skin`'s rule, the generated text for `land` has 55,355 of 65,536 bytes (57,818 before the `#line` lines went).
+- [ ] Glass has to be joined by hand: its frame must use the same rule for built blocks, `e_vox_built`.
+
+## Left After the Music Repairs (2026-12-28)
+
+- [ ] With reverb, glue or ducking on, the cut that protects a late processor lifts only in a pause of the tune: let the filters fade back in under music that never pauses.
+- [ ] The console sends kick counter 0 while a section has no ducking; send the counter always, then the scheduler and the page need no workaround, and the first kick after it ducks with a muted drum lane too.
+- [ ] A new game on the page does not reset the reverb and the glue; the last room rings out in real time (native starts fresh).
+- [ ] Cost of a block on the handheld for a tune with the whole mix.
+
+## The Long Land, Wave Two (2026-12-28)
+
+- [x] Boat, kegs, village folk and moving lamps are joined into one game (`docs/planning/plan_LONG_LAND.md`, 5 and 6.7): a boat found or built of six boards and a resin, rowed with a lamp on its stem; kegs that open the ground, chain, and light leaves and thatch; a village that wakes when its fire burns, with folk who walk, work, speak, keep a night watch, ring the bell and give one gift; up to eight lamps in the light of every pixel; lit villages as sparks on the horizon at night.
+- [x] Two words for every game: `vox_model` and `vox_body`, bodies made of boxes. Looks by shape number for `vox_block`: 32 glows by texel, 36 to 39 slide, 40 to 43 both.
+- [x] Joined with the textures at a distance: `vox_skin` has one rule. A sliding top moves as one piece at every size, on the chip and on the processor; what glows and flows (40 to 43, slag) is loose stuff and keeps its specks to the horizon: it was one still red from 14 blocks on. `land` has 55,355 of 65,536 bytes and at most 2,659 of 20,000 steps; the text has no `#line` lines (`EMBER_GLSL_LINES` brings them back).
+- [x] A page and a console module of two versions (a browser may hold one of them back) draw the far land together, both ways round, and the browser's console is told once.
+- [x] The page's test draws a village of the Long Land at night (`web_shader_cairn_page`).
+- [x] Found while joining, both older than this wave: on the page an endless world could wait for ever at MAKING THE LAND when the module's memory grew at the wrong moment, and a new world could show the houses of the old one.
+- [x] Review: what a keg digs out of a house is never lost, a fire in leaves burns out also after a quit at the wrong moment, one's own keg does not show the hint to hit back, a gift is never lost with full hands.
+- [ ] No person has played the first two hours in one go; a bot did, in two ways and in scenes. With the D-pad alone the bot did not reach the Fens' fire (building into the pool at the tower).
+- [ ] The start on the handheld takes about 0.2 s longer than wave one (1.50 s to the first picture against 1.30; about one start in four takes 0.08 s more, every step of the front end alike, in older builds too: look at which core the loading thread gets): wave three has no room there before something is cut.
+- [ ] Folk: a block set on a Wick's seat, or the ground dug from under it, takes that Wick away at the next load until the place is mended, and nothing tells the player. Wicks do not use stairs and think every tick.
+- [ ] Kegs: two lamps or two doors in one hole give one, a crate gives none of two; a keg under the boat leaves a hole of air in the water; a blast costs 2 to 4 ms on the handheld, the plan asked for 1.
+- [ ] Waking turns any wall block at a gable's window place into a lit window, also one the player set there.
+- [ ] Pictures: the bell shows the mining hint, and the distance mark lies over it; the words A VILLAGE SLEEPS IN THE COLD cover the top third while a keg hisses in front; the oars do not move; glowing red turns ochre in the haze from about 50 blocks on; a lit hearth shows no red from 12 blocks on.
+- [ ] The Pale Sands' buried tower: its bowl is free, so kegs open the stair only. The question of that land belongs to wave three.
+- [ ] A build of before this wave refuses regions saved by this one (the lamp of a far cell is stored).
+- [ ] Block pictures: 40 numbers are free for the 44 still planned.
+- [ ] Cairnlight has no row in the docs fuzz test; no sanitizer has run over `vox_model` and `vox_body` with hostile numbers.
+- [ ] The lamp light after the night tone is compared nowhere on the page (`cairnlight_lamps_test` holds it in node). The notice "graphics too slow" on a machine without a graphics chip was not compared with wave one.
+
+## The Shaders' Run Time Limit Saw the Wrong Seconds (2026-12-28)
+
+- [x] The first start after an update drew every second picture only: the limit took the driver's 4 to 7 seconds of building for one slow picture. It sees the chip's time alone now, natively and on the page, and comes back to every picture (`shader_pace_test`, `shader_gl_test`, `web_shader_pace_page`).
+- [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is.

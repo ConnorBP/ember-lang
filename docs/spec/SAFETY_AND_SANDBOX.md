@@ -27,6 +27,10 @@ the `.em` loader or the CLI policy flags; see
   not itself corrupt memory). Ember cannot and does not verify native
   function *bodies* - same trust boundary as AngelScript/the surveyed native-JIT language
   bindings.
+  *(Note: Ember also ships an AOT WebAssembly emitter, `ember emit-wasm`, via
+  `src/thin_emit_wasm.cpp`, and `ember_cli` passes `console_free = true` to
+  `ext_io::register_natives` so `print`/`println`/`print_i64`/`print_f64` run
+  without `--ffi` while file/path/dir/process/`read_line` remain `PERM_FFI`-gated.)*
 - **`.em` bundles are a DISTINCT, STRONGER attack surface than script source (F2,
   docs/spec/SPEC_AUDIT_2026-07-10.md F2).** A `.em` module is raw x86-64 native
   code (em_file.hpp `EmFunctionRecord::code`; codegen.cpp finalize `out.bytes =

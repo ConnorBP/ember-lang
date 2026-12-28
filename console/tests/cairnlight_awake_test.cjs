@@ -3,8 +3,11 @@
 // THE LONG LAND, wave two, joined: how the boat, the kegs, the villages and the lamps play TOGETHER, and what a world of wave one looks like in it (each package has a test of its own).
 //   old     a world saved by the game of wave one (console/tests/cairnlight_long_save_w1.json: its block and its regions) comes back with everything in it, plays on, is saved and read again
 //   wood    the Emberwood's bowl: why, a question, then the fire AND the leaves; a leaf cut in between is counted anew
-//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, ash falls, columns that pour are saved
+//   land    what is kept with a fire (its crate's place, its gift) survives the waking of its village; the bell stays in a blast, one workstone is never lost, nor a made thing that stood
+//           once in a house with more kinds than there are heaps, a blaze that no list holds burns out, ash falls, columns that pour are saved
+//   sands   the rule's own buried tower: two kegs put down, lit and run from with the buttons open its stairwell, and its bowl takes the flame
 //   press   one press of USE has one answer: a bowl or a Wick under the crosshair goes before the boat beside you, a keg takes the pot's flame instead of the pot being put down
+//   words   one who walks away from what the goal line names is told to turn round
 //   broken  a damaged save: the land stays, the run begins again (and a new world still erases)
 //   hints   the hints from the 38th on are kept
 // Each rule has a control: the same game with the rule broken must fail. ASCII only; prints "cairnlight_awake_test: PASS".
@@ -52,6 +55,10 @@ const OPS = OPS_OLD + `
     if (op == 542) { tracen(bt_put(load(51), load(52), load(53), 0)); }
     if (op == 543) { tracen(keg_blast(load(51), load(52), load(53))); }
     if (op == 544) { let mut n544: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n544 += g_it_n[i]; } } tracen(n544 + inv_count(load(51))); }
+    if (op == 558) { for (let mut i: i64 = 0; i < 24; i += 1) { g_inv_id[i] = 1 + i; g_inv_n[i] = STACK; } for (let mut i: i64 = 0; i < load(51); i += 1) { g_it_id[i] = 40 + i; g_it_n[i] = 1; g_it_x[i] = g_px + 4096 + i * 512; g_it_y[i] = g_py; g_it_z[i] = g_pz + 4096; g_it_t[i] = 0; } }
+    if (op == 559) { ll_give(load(51), load(52)); }
+    if (op == 553) { fi_sync(); fi_claim(fi_ti(load(51), load(52))); for (let mut s553: i64 = 0; s553 < 4; s553 += 1) { tracen(fi_gi[s553]); tracen(fi_gn[s553]); } }
+    if (op == 557) { tracen((g_hint_seen >> H_HURT) & 1); tracen(g_blows); tracen(g_hint_now); }
     if (op == 545) { tracen(lk_qn); tracen(falls_busy()); tracen(lk_bn); tracen(lk_lit_n()); }
     if (op == 546) { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true); fw_at = 0 - 1; g_aimc = 0 - 1; tracen(fw_aim()); tracen(aimed_id()); tracen(ll_aim()); }
     if (op == 547) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); fw_st[load(51)] = W_DWELL; fw_tm[load(51)] = 60000; fw_in[load(51)] = 0 - 1; fw_gw = 9; }
@@ -60,12 +67,13 @@ const OPS = OPS_OLD + `
     if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS); }
     if (op == 551) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 552) { tracen(lk_cache_kegs(load(51), load(53))); tracen(ll_is_hut(load(51), load(53)) ? 1 : 0); }
-    if (op == 553) { tracen(fi_wait_n()); }
+    if (op == 554) { g_dist_walked = 600; }
+    if (op == 555) { tracen(fi_away_t); tracen(fi_away_d); }
+    if (op == 556) { let id: i64 = load(51); let mut n: i64 = inv_count(id); for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == id) { n += g_it_n[i]; } } for (let mut k: i64 = 0; k < NBD * 48; k += 1) { if (g_bd_on[k / 48] != 0 && g_bd_id[k] == id) { n += g_bd_n[k]; } } tracen(n); let mut h556: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_n[i] > 0 && g_it_id[i] != 0) { h556 += 1; } } tracen(h556); }
 `;
-const EXTRA_FN = '\nfn fi_wait_n() -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] != 0 && fi_gift_waits(i)) { n += 1; } } return n; }\n';
 async function play(host, src, ops, seed) {          // seed: the machine's own chance (another start of the program has another one)
   const b = new Bot(M, host, K);
-  await b.boot((src || CART) + EXTRA_FN, { ops: ops || OPS, seed });
+  await b.boot(src || CART, { ops: ops || OPS, seed });
   await b.toTitle(); await b.idle(5);
   return b;
 }
@@ -178,16 +186,14 @@ async function wood() {
 // ---- what lies in the land ----
 async function land() {
   section('fires, villages, kegs and ash');
-  const wake = async (src) => {
-    const b = await play(new Host(), src); await b.press(BTN.A, 5);
+  const wake = async (src, host) => {
+    const b = await play(host || new Host(), src); await b.press(BTN.A, 5);
     const h = await b.bowl(0, 0); await stand(b, h.x + 9, h.foot + 8, h.z - 9); await b.cmd(506, 0, 0, 1); await b.idle(30);
     const f0 = await fire(b, 0, 0), v = await b.cmd(551, 0, 0); await stand(b, v[0], v[1] + 1, v[2] - 24); await b.idle(1600);
     return { b, v, f0, f1: await fire(b, 0, 0), h };
   };
-  const { b, v, f0, f1 } = await wake();
+  const host = new Host(), { b, v, f0, f1 } = await wake(undefined, host);
   check((f0.es >> 5) !== 0 && (f1.es >> 5) === (f0.es >> 5) && (f1.es & 7) === 1, 'the village wakes and the tower\'s crate keeps its place in the fire\'s entry (' + f0.es + ' -> ' + f1.es + ')');
-  const c = await wake(mutate(CART, 'fi_es[e] = (fi_es[e] & ~7) | s;', 'fi_es[e] = (fi_es[e] & 24) | s;'));
-  control((c.f1.es >> 5) === 0, 'a waking that writes the whole entry forgets the crate');
   // a keg in the square: the bell stays, the lamp's post goes, a Wick loses its flame and nobody dies
   const w = await b.cmd(540), bx = w[8], bz = w[9];
   check((await get(b, bx, v[1] + 2, bz)) === K.B_BELL, 'the bell hangs in the square');
@@ -203,8 +209,89 @@ async function land() {
   const a = []; const ash = async () => { let n = 0, hang = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b, x + dx, yy, z + dz)) === K.B_ASH) { n++; if ((await get(b, x + dx, yy - 1, z + dz)) === 0) hang++; } return [n, hang]; };
   check(q0[0] > 0, 'ash over a hole pours as sand does: ' + q0[0] + ' columns wait');
   await b.idle(900); a.push(...(await ash())); check(a[1] === 0 && a[0] > 0, 'and none hangs in the air when it has settled (' + a + ')');
+  // a blaze that is in the land and in no list (the land's file was newer than the save when the program ended): it is found again and burns out, and so do the leaves beside it
+  const orphan = async (g, v) => {
+    const ox = v[0] + 5, oy = v[1] + 4, oz = v[2] - 24 + 3; await g.cmd(500, ox, oy, oz, K.B_BLAZE); await g.cmd(500, ox + 1, oy, oz, K.B_LEAF); const n0 = (await g.cmd(545))[2];
+    let t = 0; while (t < 4000 && (await get(g, ox, oy, oz)) === K.B_BLAZE) { await g.idle(100); t += 100; }
+    return { n0, t, left: await get(g, ox, oy, oz), list: (await g.cmd(545))[2] };
+  };
+  const or = await orphan(b, v);
+  check(or.n0 === 0 && or.left === 0 && or.t <= 2300, 'a blaze that no list holds is found within 34 seconds and burns out (' + JSON.stringify(or) + ')');
+  // the program ends in the middle of it: the columns that still pour are in the save, and go on
+  const X = x - 16;
+  await fill(b, X - 5, y - 5, z - 5, X + 5, y - 1, z + 5, K.B_BRICKS); await fill(b, X - 2, y - 1, z - 2, X + 2, y - 1, z + 2, K.B_TURF); await fill(b, X - 2, y + 1, z - 2, X + 2, y + 6, z + 2, K.B_ASH); await fill(b, X - 2, y, z - 2, X + 2, y, z + 2, K.B_TURF);
+  await b.cmd(500, X, y, z, K.B_KEG); await b.cmd(543, X, y, z); const w0 = (await b.cmd(545))[0]; await save(b);
+  const mid = async (src) => { const b3 = await play(host, src); await b3.press(BTN.A, 5); const q3 = (await b3.cmd(545))[0]; await stand(b3, X, y + 8, z - 8); await b3.idle(900); let hang = 0, n = 0; for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let yy = y - 5; yy <= y + 7; yy++) if ((await get(b3, X + dx, yy, z + dz)) === K.B_ASH) { n++; const u = await get(b3, X + dx, yy - 1, z + dz); if (u === 0) hang++; } return { q3, hang, n }; };
+  const m1 = await mid(); check(w0 > 0 && m1.q3 > 0 && m1.hang === 0 && m1.n > 0, 'saved while it pours and read again: none hangs (' + JSON.stringify([w0, m1]) + ')');
+  // (the module holds one game at a time: every control loads another one, so the controls of this section come after all its checks, and each begins a world of its own)
+  const c = await wake(mutate(CART, 'fi_es[e] = (fi_es[e] & ~7) | s;', 'fi_es[e] = (fi_es[e] & 24) | s;'));
+  control((c.f1.es >> 5) === 0, 'a waking that writes the whole entry forgets the crate');
+  // a hole in a house: more kinds than the game has heaps (eight). Each thing that was made and stood there once lies there afterwards, as a heap, in the satchel or in a bundle
+  const made = [[K.B_LAMP_OUT, K.B_LAMP], [K.B_DOOR, K.B_DOOR], [K.B_LADDER, K.B_LADDER], [K.B_SIGN, K.B_SIGN], [K.B_SHUTTER, K.B_SHUTTER], [K.B_KILN, K.B_KILN], [K.B_STAIRS, K.B_STAIRS], [K.B_BEDROLL, K.B_BEDROLL], [K.B_HEARTH, K.B_HEARTH], [K.B_WORKSTONE, K.B_WORKSTONE]];
+  const house = async (g, hx) => {
+    const all = async () => { let n = 0; for (const m of made) n += (await g.cmd(556, m[1]))[0]; return n; };
+    await fill(g, hx - 5, y - 5, z - 5, hx + 5, y - 4, z + 5, K.B_BRICKS); let i = 0;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if ((dx || dz) && Math.abs(dx) + Math.abs(dz) <= 3) { await g.cmd(500, hx + dx, y - 3, z + dz, i < made.length ? made[i][0] : [K.B_BOARDS, K.B_GLASS, K.B_TURF, K.B_STONE][i & 3]); i++; }
+    const n0 = await all(); await g.cmd(500, hx, y - 3, z, K.B_KEG); await g.cmd(543, hx, y - 3, z); await g.idle(3); const n1 = await all(), heaps = (await g.cmd(556, 0))[1];
+    // and the next hole of a chain, while the heaps of the first still lie there
+    await g.cmd(500, hx + 4, y - 3, z + 4, K.B_LAMP_OUT); await g.cmd(500, hx + 4, y - 3, z + 3, K.B_KEG); const l0 = (await g.cmd(556, K.B_LAMP))[0]; await g.cmd(543, hx + 4, y - 3, z + 3); await g.idle(3);
+    return { stood: i, got: n1 - n0, heaps, lamp: (await g.cmd(556, K.B_LAMP))[0] - l0 };
+  };
+  // a keg that goes off three blocks from the player is a blow, but nothing to hit back at: the hint for a creature's blow is neither shown nor used up
+  const near = async (g) => {
+    const st = await g.state(), kx = (st.px >> 8) + 3, ky = st.py >> 8, kz = st.pz >> 8, h0 = await g.cmd(557); await g.cmd(500, kx, ky, kz, K.B_KEG); await g.cmd(543, kx, ky, kz); await g.idle(3);
+    return { h0, h1: await g.cmd(557) };
+  };
+  const nw = await wake(), nr = await near(nw.b);
+  check(nr.h0[0] === 0 && nr.h1[1] === nr.h0[1] + 1 && nr.h1[0] === 0 && nr.h1[2] !== 4, 'a keg too near is a blow, and the hint to hit back stays for a creature (' + JSON.stringify(nr) + ')');
+  const nc = await wake(mutate(CART, '{ blow_player(d2 < 512 * 512', '{ hit_player(d2 < 512 * 512')), nq = await near(nc.b);
+  control(nq.h1[0] === 1, 'a keg that calls the creature\'s blow uses the hint up (' + JSON.stringify(nq) + ')');
+  // a gift (a village's, a cache's) to one whose satchel is full while all eight heaps of the game lie somewhere: it lies in a bundle at the feet, not nowhere
+  const gift = async (g, heaps) => { await g.cmd(558, heaps); await g.cmd(559, K.B_KEG, 2); await g.cmd(559, K.I_RESIN, 1); await g.idle(3); return [(await g.cmd(556, K.B_KEG))[0], (await g.cmd(556, K.I_RESIN))[0]]; };
+  const g0 = await gift((await wake()).b, 0), g8 = await gift((await wake()).b, 8);
+  check(g0[0] === 2 && g0[1] === 1 && g8[0] === 2 && g8[1] === 1, 'two kegs and resin given to a full satchel are there afterwards, with no heap lying and with all eight (' + JSON.stringify([g0, g8]) + ')');
+  // the crate at a tower's foot, the same way: each thing of it is there afterwards (the satchel holds 50 each of the things 1 to 24, the heaps one each of 40 to 47)
+  const crate = async (g) => {
+    await g.cmd(558, 8); const c = await g.cmd(553, 0, 0), miss = [];
+    for (let s = 0; s < 4; s++) { const id = c[s * 2], n = c[s * 2 + 1]; if (n > 0) { const have = (await g.cmd(556, id))[0] - (id >= 1 && id <= 24 ? 50 : 0) - (id >= 40 && id <= 47 ? 1 : 0); if (have !== n) miss.push([id, n, have]); } }
+    return { kinds: c.filter((v, k) => (k & 1) && v > 0).length, miss };
+  };
+  const cr = await crate((await wake()).b);
+  check(cr.kinds >= 2 && cr.miss.length === 0, 'the crate at the home tower opened with a full satchel and eight heaps lying: nothing of it is missing (' + JSON.stringify(cr) + ')');
+  const cc = await crate((await wake(mutate(CART, 'else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }'))).b);
+  control(cc.miss.length > 0, 'with heaps alone things of the crate are gone (' + JSON.stringify(cc) + ')');
+  const gc = await gift((await wake(mutate(CART, 'else { lk_put_bundle(id, left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else { spill(id, left); }'))).b, 8);
+  control(gc[0] === 0 && gc[1] === 0, 'with the heaps alone the gift is gone (' + JSON.stringify(gc) + ')');
+  const oc = await wake(mutate(CART, '    lk_orphans();\n', '')); const oc1 = await orphan(oc.b, oc.v);
+  control(oc1.left === K.B_BLAZE, 'without the look round the player such a blaze burns for ever (' + JSON.stringify(oc1) + ')');
+  const hw = await wake(); const hs = await house(hw.b, x + 16);
+  check(hs.stood > 16 && hs.got === made.length && hs.heaps === 8, 'a keg in a house of ' + hs.stood + ' blocks and fourteen kinds: each of the ' + made.length + ' made things lies there afterwards (' + JSON.stringify(hs) + ')');
+  check(hs.lamp === 1, 'a lamp in the next hole, while all eight heaps of the first lie there, is not lost either');
+  const hc = await wake(mutate(CART, '    lk_rest(x, y, z);\n', '')); const hc1 = await house(hc.b, x + 16);
+  control(hc1.got < made.length, 'only the eight most frequent kinds as heaps: ' + (made.length - hc1.got) + ' made things are gone');
+  const hd = await wake(mutate(CART, 'lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z);', 'drop_out(lk_la[i], n, x, y, z);')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
+  control(hd1.got < made.length || hd1.lamp < 1, 'with a full satchel and no bundle for what gets no heap, made things are gone (' + JSON.stringify(hd1) + ')');
 }
 
+// ---- the buried tower of the Pale Sands, as the rule makes it, and two kegs put down, lit and left with the buttons ----
+async function sands() {
+  section('the buried tower and two kegs');
+  const b = await play(new Host()); await b.press(BTN.A, 5); await b.cmd(88);
+  let m = null; for (let r = 1; r < 9 && !m; r++) for (let x = -r; x <= r && !m; x++) for (let z = -r; z <= r && !m; z++) { const h = await b.bowl(x, z); if (h.kind === K.LL_SANDS && !h.great) m = h; }
+  await b.cmd(506, 0, 0, 0); const at = async () => { await stand(b, m.x + 2, m.y, m.z, 0, 0); await b.idle(3); };
+  const well = async () => { let sand = 0, post = 0; for (let y = m.y - 3; y < m.y; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const v = await get(b, m.x + dx, y, m.z + dz); if (v === K.B_SAND) sand++; if (dx === 0 && dz === 0 && v === K.B_CAIRN) post++; } return { sand, post }; };
+  await at(); await b.cmd(33); const w0 = await well();
+  check(w0.sand >= 18 && (await get(b, m.x, m.y, m.z)) === 0, 'the stairwell is full of sand to the bowl\'s rim, the bowl is free (' + JSON.stringify(w0) + ')');
+  await b.cmd(513, 0, 0); await b.cmd(37, 0, K.B_KEG, 2); await b.select(K.B_KEG);
+  await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 1.6); await b.press(BTN.L2, 12); await at(); await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 0.5); await b.press(BTN.L2, 12);
+  const kegs = [await get(b, m.x + 1, m.y, m.z), await get(b, m.x + 1, m.y, m.z + 1)]; check(kegs.every((v) => v === K.B_KEG) && (await inv(b, K.B_KEG)) === 0, 'L2 puts two kegs down beside the bowl (' + kegs + ')');
+  await b.cmd(513, 1, 9000); await b.lookAt(m.x + 1.5, m.y + 0.5, m.z + 0.5); await b.press(BTN.L2, 2); const lit = await b.cmd(545), s = await b.state();
+  check(lit[3] === 1 && s.m === K.FM_KEG_LIT && s.ps === 1, 'L2 with the pot lights one: THE KEG HISSES, RUN');
+  let far = 0, n = 0; const T = b.ticks; await b.look(16384, 0); while (b.ticks - T < 170) { const t = await b.raw(n++ % 40 === 0 ? 1 << 18 : (n % 30 < 3 ? bit(BTN.A) : 0), 0, -127, 0, 0); far = Math.max(far, Math.abs(t.px / 256 - m.x)); } await b.idle(90); const w1 = await well(), warm = (await b.state()).warm;
+  check(far > 7 && warm > 200, 'three seconds are enough to get away (' + far.toFixed(1) + ' blocks, warmth ' + warm + ')');
+  check(w1.sand <= w0.sand / 3 && w1.post === 3, 'both go off: the stairwell is open, its post and the tower stand (' + JSON.stringify(w1) + ')');
+  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check((await fire(b, m.mx, m.mz)).es >= 8, 'and the bowl takes the flame');
+}
 // ---- one press, one answer ----
 async function press() {
   section('one press of USE, one answer');
@@ -240,6 +327,19 @@ async function press() {
   control((await b2.b.cmd(545))[3] === 0 || (await fire(b2.b, 0, 0)).ps !== K.FP_HAND, 'the pot asked before the keg is put down beside it');
 }
 
+// ---- one who walks the wrong way is told ----
+async function words() {
+  section('turned round');
+  const b = await play(new Host()); await b.press(BTN.A, 5); const h = await b.bowl(0, 0);
+  const lines = async () => (await b.cmd(145)).slice(0, 2);
+  await b.cmd(554); const near = await lines(); await stand(b, h.x, 50, h.z - 70); const far = await lines();
+  check(far[1] !== near[1], 'seventy blocks from the first tower, the ember still in the hands: the second line says TURN ROUND (' + near + ' -> ' + far + ')');
+  await stand(b, h.x, h.y + 1, h.z + 2); await b.cmd(506, 0, 0, 1); await b.idle(400); const d = await b.bowl(0, 1);
+  const go = async (z, n) => { for (let i = 0; i < n; i++) { await b.cmd(120, d.x, 58, z, 0, 0); await b.cmd(19); await b.cmd(21, 600, 0); } return (await b.cmd(555))[0]; };
+  const a0 = await go(d.z - 100, 20), a1 = await go(d.z - 125, 14), a2 = await go(d.z - 145, 14);
+  check(a0 === 0 && a1 === 0 && a2 > 0, 'a hundred blocks before the fire the line names, then 45 back: YOU WALK AWAY (' + [a0, a1, a2] + ')');
+  const a3 = await go(d.z - 90, 40); control(a3 === 0, 'nearer again: nothing is said');
+}
 // ---- a damaged save, and the hints ----
 async function broken() {
   section('a damaged save: the land stays');
@@ -286,7 +386,7 @@ async function hints() {
     host.saves = new Map(); for (let i = 0; i < 16; i++) host.saves.set(i, M.HEAP32[(M._ec_saves() >> 2) + i]);
     fs.writeFileSync(FIXTURE, JSON.stringify(packHost(host, W), null, 1) + '\n'); console.log('wrote ' + FIXTURE + ' (' + fs.statSync(FIXTURE).size + ' bytes)'); return;
   }
-  const S = { old: oldWorld, wood, land, press, broken, hints };
+  const S = { old: oldWorld, wood, land, sands, press, words, broken, hints };
   for (const n of Object.keys(S)) if (!ONLY || ONLY.includes(n)) await S[n]();
   console.log('cairnlight_awake_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'));
   process.exit(fails ? 1 : 0);

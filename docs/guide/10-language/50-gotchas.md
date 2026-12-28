@@ -29,14 +29,16 @@ There is no way to take the address of a local, a field, or an array element. If
 > out-of-range index (including a negative signed index, which appears as a
 > huge unsigned value under the unsigned compare) traps via
 > `TrapReason::BoundsCheck` — a recoverable non-local unwind to the host, not
-> undefined behavior. A compile-time-constant index into a fixed array of
-> known size is checked at **compile time** instead (zero runtime cost). See
-> `docs/spec/CODEGEN_SPEC.md` §9 + `docs/spec/SAFETY_AND_SANDBOX.md` §5.
+> undefined behavior. A compile-time-constant literal index into a fixed array
+> of known size is checked at **compile time** instead (variable and named
+> `const` indices check at runtime). See `docs/spec/CODEGEN_SPEC.md` §9 +
+> `docs/spec/SAFETY_AND_SANDBOX.md` §5.
 
 ```ember
 let mut buf: i64[4];
 buf[0] = 1; buf[1] = 2; buf[2] = 3; buf[3] = 4;
-let bad: i64 = buf[10]; // traps at runtime with TrapReason::BoundsCheck (no UB)
+let idx: i64 = 10;
+let bad: i64 = buf[idx]; // traps at runtime with TrapReason::BoundsCheck (literal buf[10] is a compile error)
 ```
 
 An index can be any integer type, signed or unsigned, sema only requires it to be *some* integer type. There is no requirement to use an unsigned type for indexing, that is a convention some example scripts follow, not a rule the compiler enforces.
@@ -110,7 +112,7 @@ Operator overloads for handle and struct types are registered host-side through 
 > **WARNING:** Do not expect operator resolution to change based on runtime values. `a + b` is bound to one specific host function at compile time, chosen purely from the compile-time types of `a` and `b`. If no matching overload is registered for that exact type pair, it is a compile error, not a fallback to some default behavior.
 
 ```ember
-let result: string = "score: " + score_to_string(points);
+let result: string = "score: " + string_from_i64(points);
 ```
 
 The `+` above is resolved at compile time to whichever overload was registered for `(string, string)`. If you pass a type pair that was never registered, for example adding a `vec3` to a `quat` when no such overload exists, the compiler rejects it before the script ever runs.

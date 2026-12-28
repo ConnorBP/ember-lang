@@ -64,7 +64,7 @@ case "$PART" in ''|1/5|2/5|3/5|4/5|5/5) ;; *) echo "::error::CONSOLE_WEB_PART: e
 wave_part() {
   case "$1" in
     wave1_*) echo 1/5 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
     wave2_cart_*|wave3_glasskey_hall) echo 3/5 ;;
     wave2_cairnlight_*|wave3_vox_wall) echo 4/5 ;;
     wave3_romis_castle|wave4_romis_sweeps) echo 5/5 ;;
@@ -165,6 +165,9 @@ wave1_music_wasm_and_fast() {
   # audio_filters_test: the lane routing of audio.js for the music filters against a fake AudioContext with an AudioWorklet (plan_MUSIC_FILTERS 3)
   node "$ROOT/console/tests/audio_filters_test.cjs" "$ROOT" > "$LOGDIR/audio_filters.log" 2>&1 || { show_log 40 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test failed"; sub_rc=1; }
   grep -q '^audio_filters_test: PASS$' "$LOGDIR/audio_filters.log" || { show_log 20 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test printed no PASS line"; sub_rc=1; }
+  # the reverb and the glue of the music mix: the worklets alone, then audio.js with them (ducking by real kicks only, a node that fails is left out)
+  node "$ROOT/console/tests/filter_mix_worklet_test.cjs" "$ROOT" > "$LOGDIR/filter_mix_worklet.log" 2>&1 || { show_log 40 "$LOGDIR/filter_mix_worklet.log"; echo "::error::filter_mix_worklet_test failed"; sub_rc=1; }
+  node "$ROOT/console/tests/audio_mix_fix_test.cjs" "$ROOT" > "$LOGDIR/audio_mix_fix.log" 2>&1 || { show_log 40 "$LOGDIR/audio_mix_fix.log"; echo "::error::audio_mix_fix_test failed"; sub_rc=1; }
   # music_ui_test: the Music panel against a fake DOM, and the hook block cut from app.js (plan_MUSIC_KIT 2.7, 5.1); elapsed seconds are printed, never gated
   t_mui=$SECONDS
   node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { show_log 40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; sub_rc=1; }
@@ -205,6 +208,9 @@ wave1_music_wasm_and_fast() {
   # blob_pacer_test: when the page may start a write of a big save (a gap between starts, one waiting write per slot, a forced take on leaving); node only
   node "$ROOT/console/tests/blob_pacer_test.cjs" "$ROOT" > "$LOGDIR/blob_pacer.log" 2>&1 || { show_log 40 "$LOGDIR/blob_pacer.log"; echo "::error::blob_pacer_test failed"; sub_rc=1; }
   grep -q '^blob_pacer_test: PASS$' "$LOGDIR/blob_pacer.log" || { show_log 20 "$LOGDIR/blob_pacer.log"; echo "::error::blob_pacer_test printed no PASS line"; sub_rc=1; }
+  # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
+  node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
+  grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
@@ -382,12 +388,28 @@ wave2_wildfire_karts() {
   return "$sub_rc"
 }
 
+wave2_wildfire_karts_view() {
+  local sub_rc=0 t_wv=$SECONDS
+  # wildfire_karts_view_test: the camera drives toward one thing of every kind and measures it on the screen: size, foot, place and presence follow one
+  # perspective at every tick (four controls, each an old rule put back, must fail)
+  node "$ROOT/console/tests/wildfire_karts_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/wildfire_karts_view.log" 2>&1 || { show_log 40 "$LOGDIR/wildfire_karts_view.log"; echo "::error::wildfire_karts_view_test failed"; sub_rc=1; }
+  grep -q '^wildfire_karts_view_test: PASS' "$LOGDIR/wildfire_karts_view.log" || { show_log 20 "$LOGDIR/wildfire_karts_view.log"; echo "::error::wildfire_karts_view_test printed no PASS line"; sub_rc=1; }
+  echo "== wildfire_karts_view_test: $((SECONDS - t_wv)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_showcase_carts() {
   local sub_rc=0 t_sc=$SECONDS id
   # the five showcase carts (wyrm_grid, lantern_cross, kiln_stack, drift_rock, prism_break): each test plays its game as a player does
   # (start, play, lose, retry, pause and the music, the saved bests across a restart, damaged saves, buttons-only and sticks-only controls,
   # a long random-input run on the real limits); about a minute for all five
   for id in wyrm_grid lantern_cross kiln_stack drift_rock prism_break; do
+    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { show_log 40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
+    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
+  done
+  # LANTERN CROSS played by a person's hands (a sloppy stick, a rolling thumb, a finger on glass, 100 to 250 ms of reaction), the road and the river
+  # told apart, landing on every platform; and the same stick in other games of steps and in the launcher
+  for id in lantern_cross_river stick_steps; do
     node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { show_log 40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
     grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
   done
@@ -719,7 +741,7 @@ if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
 fi
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_wildfire_karts_view wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side

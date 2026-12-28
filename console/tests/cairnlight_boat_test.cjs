@@ -129,12 +129,12 @@ async function listBoats(s2, x, z) {
   return out.concat(rows.sort());
 }
 
-const markSeen = async (s) => {      // the mark: five pixels in row 5 over three in row 6, in the sand colour, where the cart says it drew it (1 when it is there, else 0)
+const markSeen = async (s) => {      // the mark: five pixels in row 3 over three in row 4, in the sand colour, where the cart says it drew it (1 when it is there, else 0)
   s.cmd(300, 8); const e = (await tk(s, 0)).extra, x = e[25];
   if (x < 2 || x > 157) return 0;
   const fb = s.fb();
-  for (let k = -2; k <= 2; k++) if (fb[5 * 160 + x + k] !== K.C_SAND) return 0;
-  for (let k = -1; k <= 1; k++) if (fb[6 * 160 + x + k] !== K.C_SAND) return 0;
+  for (let k = -2; k <= 2; k++) if (fb[3 * 160 + x + k] !== K.C_SAND) return 0;
+  for (let k = -1; k <= 1; k++) if (fb[4 * 160 + x + k] !== K.C_SAND) return 0;
   return 1;
 };
 async function hopFar(s, x, z) {
@@ -703,7 +703,7 @@ async function controls() {
   control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along x leaves the water: ' + JSON.stringify(c.rr));
   c = await rideScene(mut('if (!bt_okp(px0, lz, ys) || !bt_okp(px0 - 140, lz, ys) || !bt_okp(px0 + 140, lz, ys)) { vz = 0; blocked = true; }', 'if (false) { vz = 0; blocked = true; }'));
   control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along z leaves the water: ' + JSON.stringify(c.rr));
-  c = await rideScene(mut('bt_mark_x = x; color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);', ''));
+  c = await rideScene(mut('bt_mark_x = x; color(C_SAND); rect(x - 2, 3, 5, 1); rect(x - 1, 4, 3, 1); rect(x, 1, 1, 2);', ''));
   control(c.mark < 1, 'no mark on the strip: nothing is seen far away');
   c = await rideScene(mut('    bo_found();\n', ''));
   control(c.made !== 1, 'no boat is found at the river when the call is left out');

@@ -363,7 +363,7 @@ fn fi_away_calc(g: i64, t: i64) {              // (asked every ten ticks, with t
     let k: i64 = (t < 0 || g == G_CHOOSE || g == G_CARRY || g == G_NIGHT || g == G_BEGUN) ? 0 : (ft_mx[t] + (1 << 24)) * (1 << 26) + ft_mz[t] + (1 << 24);
     let d: i64 = t < 0 ? 0 : fi_dist(t);
     if (k == 0 || k != fi_away_k) { fi_away_k = k; fi_away_d = d; fi_away_t = 0; return; }
-    if (d < fi_away_d) { fi_away_d = d; }
+    if (d < fi_away_d) { fi_away_d = d; fi_away_t = 0; }          // (he has turned round)
     else if (d > fi_away_d + 30) { fi_away_t = 30; fi_away_d = d; }
 }
 

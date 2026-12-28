@@ -12,12 +12,12 @@
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
-  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_behind vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
+  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_behind vox_paint vox_skin vox_skin_light vox_kind vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
   // the builtins of lists and maps (typed containers): written like calls, worked out by the compiler, not natives, so they are not in the NATIVES table. Like a native they are drawn wherever the name is called, so a function of the cart that has one of these names is drawn the same way (decision 2026-12: no scope tracking in the line lexer)
   var LISTW = new Set('push pop insert remove remove_swap clear reserve resize has get keys values'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@wake', '@far', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
-  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
+  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr spr_fit cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
     'music_lane music_filter music_tempo music_transpose music_vary music_section music_queue music_cue ' +

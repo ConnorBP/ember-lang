@@ -196,6 +196,24 @@ public:
         zero_run_ = 0;
         skipped_ = 0;
     }
+    // What silence brings the compressor to. After init() it does not stand there: it takes about 16,000 samples (a third of a second) until the
+    // gain has settled, and what sounds in that time fades in. Run once where the scheduler is made, never on the audio thread.
+    void learn_rest() {
+        Compressor c;
+        c.init(sr_);
+        for (int i = 0; i < (1 << 19) && !c.idle_; ++i) c.process(0.0f);
+        rest_ = c.last_div_;
+        has_rest_ = c.idle_;
+    }
+    // A new game: nothing of the last sound is left, and the gain stands as after a long silence, so the first note is not faded in. The phase of
+    // the divisions (frame_) goes on: what comes next is bit for bit what it is after real silence. Without learn_rest() the same as init().
+    void rest() {
+        if (!has_rest_) { init(sr_); return; }
+        std::fill(std::begin(delay_), std::end(delay_), 0.0f);
+        detector_average_ = rest_.avg; compressor_gain_ = rest_.gain; envelope_rate_ = rest_.env_rate;
+        scaled_desired_gain_ = rest_.desired; max_attack_diff_db_ = rest_.max_diff;
+        last_div_ = State{}; have_last_ = false; idle_ = false; zero_run_ = 0;
+    }
     // state is live: copying a Compressor copies its delay line; reset by init()
     float makeup() const { return post_gain_; }
     unsigned predelay() const { return predelay_; }
@@ -322,6 +340,8 @@ private:
     uint64_t frame_ = 0;
     struct State { float avg, gain, env_rate, desired, max_diff; };   // the five floats that carry between divisions
     State last_div_{};
+    State rest_{};           // learn_rest(): the fixed point of silence
+    bool has_rest_ = false;
     bool have_last_ = false, idle_ = false;
     int zero_run_ = 0;       // consecutive inputs that were bitwise +0.0f (saturates at 1 << 30)
     int64_t skipped_ = 0;    // samples skipped (test hook)
