@@ -410,7 +410,7 @@ function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   }
 
   // Strobe advisory heuristic: rapid frame-modulo cls() inside @on_tick
-  if (/\bcls\s*\([^)]*(%|&)\s*[0-9]+[^)]*\)/.test(sanitized.channelACode)) {
+  if (sanitized.channelACode.length <= MAX_AI_SOURCE_BYTES && /\bcls\s*\([^)]{0,200}(%|&)\s*[0-9]+[^)]{0,200}\)/.test(sanitized.channelACode)) {
     advisoryFlags.push('strobe_risk');
     notes.push('Possible frame-alternating cls() color pattern detected.');
   }

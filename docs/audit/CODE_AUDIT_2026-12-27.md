@@ -293,7 +293,7 @@ No source files were modified during this audit. All findings are verified direc
 - `examples/filter_plugin/aot/ember_aot.cpp:395, 409` & `aot_instance.cpp:51`: Missing `o.good()` check, unescaped `p.name`/`p.units` strings, unguarded `memcpy` if `globals_size == 0`.
 - `console/native/pocket_settings.hpp:198-212`, `pocket_host.cpp:790-791, 1196, 1241`, `region_store.hpp:305`: Missing parent-dir `fsync`/unlink on write error; `std::atoi` on CLI flags; missing null/empty guards.
 
-### Web Console, Plus Shell & API (`web/console/`, `functions/`)
+### Web Console, Plus Shell & API (`web/console/`, `functions/`) (repaired 2026-12-27: the strobe regex is bounded in length and runs only on sources up to the review cap (a 960 KB source of unmatched cls( calls took 70 s on the Pages Function, market_robust_test); the OAuth 502 no longer repeats the provider or network text, on both servers; plus_shell clear() tells the page that the sticks are back (plus_shell_test). Not repaired: audio.js and filter_worklet.js items (another team); touchIds: browser pointer ids and touch identifiers cannot be matched, so a lost pointerup in a multi-touch is not decidable there; the iOS tap, session revoke beyond 20 and the KV read-modify-write races are larger changes left open.)
 - `web/console/audio.js:106-107`: `URL.revokeObjectURL(url)` skipped if `addModule()` rejects (move to `.finally()`).
 - `web/console/filter_worklet.js:132, 222, 308`: Missing `ember_max_frames` (512) chunking guard (safe under fixed 128-sample WebAudio 1.0 quanta).
 - `web/console/filter_worklet.js:211-213`: Redundant `if (!act && zero && ...)` line shadowed by line 213.
@@ -305,7 +305,7 @@ No source files were modified during this audit. All findings are verified direc
 - `functions/api/v1/[[route]].js:1748`: OAuth callback echoes raw `e.message` on 502.
 - `functions/api/v1/[[route]].js:2087-2091, 2722-2736`: KV read-modify-write races on `index:slugs` and `stats:v1`.
 
-### CI, Scripts & Tooling (`.github/`, `tools/`, `scripts/`)
+### CI, Scripts & Tooling (`.github/`, `tools/`, `scripts/`) (repaired 2026-12-27 in part: apt retries and timeouts in release.yml and filter-plugin.yml, sha256sum -- *, a strict comparator in bundle_carts.cjs, the unquoted lists in build_console_web.sh and build_filter_modules.sh. Left open: cleanup traps and the other helper scripts (they delete folders with rm -rf, which cannot be tried here), the INT/TERM traps in check_console_web.sh, the macOS step label, paths: entries, lighter Windows/macOS smoke tests, the duplicate packagers.)
 - Temp dirs without cleanup `trap` (and `exec` bypassing trap + unquoted `$CHECK` in `tools/build_filter_modules.sh:14, 21`); also `tools/make_oldglibc_sysroot.sh`, `package_ans13.sh`, `package_arkos.sh`, `stage_handheld.sh`, `check_no_fma.sh`, `test_console_inputs_hash.sh`, and several helper test scripts.
 - `tools/check_console_web.sh:12, 36, 52, 649-658`: Trap only `EXIT` (not `INT`/`TERM`), `web/console/fonts.css` omitted from ASCII check, double-quoted `loadScript`/`loadStyle` missed, `deploy_quick_tests` checks exit code only.
 - `tools/build_console_web.sh:55`: Unquoted `$UNTRACKED` in `printf`.

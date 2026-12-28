@@ -18,4 +18,4 @@ done
 for f in reverb_room bus_glue; do
   "$CLI" emit-wasm "$ROOT/examples/filters/${f}.ember" "$TMP/$f.wasm" --profile audio > "$TMP/$f.log" 2>&1 || { cat "$TMP/$f.log"; echo "build_filter_modules: emit-wasm failed for $f" >&2; exit 1; }
 done
-exec node "$ROOT/tools/build_filter_modules.cjs" "$TMP" "$ROOT/web/console/filter_modules.js" $CHECK
+exec node "$ROOT/tools/build_filter_modules.cjs" "$TMP" "$ROOT/web/console/filter_modules.js" ${CHECK:+"$CHECK"}

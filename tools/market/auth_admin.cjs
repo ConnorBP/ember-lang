@@ -744,7 +744,7 @@ function createAuthAdmin(opts) {
     try {
       profile = await exchangeOAuthProfile(tx, code, callbackUri);
     } catch (e) {
-      return { ok: false, status: 502, error: e && e.message ? e.message : 'OAuth exchange failed' };
+      return { ok: false, status: 502, error: 'OAuth exchange failed' };   // (what the provider or the network said stays out of the answer)
     }
     if (!profile || !profile.sub) {
       return { ok: false, status: 502, error: 'identity provider returned incomplete profile' };

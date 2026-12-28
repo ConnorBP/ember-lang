@@ -287,7 +287,7 @@ jobs:
         with:
           submodules: recursive
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build libgtk-3-dev libgtkmm-3.0-dev
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libx11-dev xvfb ninja-build libgtk-3-dev libgtkmm-3.0-dev
       - name: Configure and build
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
@@ -361,7 +361,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libx11-dev xvfb ninja-build
       - name: Configure and build
         run: |
           if [ "${{ matrix.san }}" = "thread" ]; then F="-fsanitize=thread -g -O1"; else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"; fi

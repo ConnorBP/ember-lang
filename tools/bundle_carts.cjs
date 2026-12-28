@@ -21,13 +21,13 @@ function cartDirs(repo) {
     if (!fs.existsSync(carts)) continue;
     fs.readdirSync(carts, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== 'shaders').forEach((e) => out.push({ id: e.name, dir: path.join(carts, e.name), sub }));
   }
-  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+  return out.sort((a, b) => (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
 }
 
 // the files of one cart directory as { name: text }; throws a message when the directory is not a cart
 function readParts(dir) {
   const files = {};
-  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)))) {
     if (e.isFile() && e.name === 'icon.bmp') continue;
     if (!e.isFile() || !Bundle.validName(e.name)) throw new Error(e.name + ': a cart file is a flat file named in lowercase letters, digits, _ and - followed by .ember');
     if (e.name.length > Bundle.MAX_NAME_CHARS) throw new Error(e.name + ': a cart file name is at most ' + Bundle.MAX_NAME_CHARS + ' characters');

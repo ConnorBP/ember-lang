@@ -276,6 +276,24 @@ test('create() manages shell state, brand labels, multi-touch sticks, and button
   assert.ok(btnEvents.length > 0);
 });
 
+test('a window that loses focus lets go of the sticks and tells the page', () => {
+  const shellEl = makeEl('shell');
+  const stickL = makeEl('stickL', { left: 0, top: 0, width: 100, height: 100 });
+  const stickR = makeEl('stickR', { left: 200, top: 0, width: 100, height: 100 });
+  const win = makeEl('win');
+  const doc = { getElementById: (id) => (id === 'shell' ? shellEl : null) };
+  const sticks = [];
+  const ctrl = PlusShell.create({ document: doc, window: win, shellEl, stickLEl: stickL, stickREl: stickR, onStickChange: (i, v) => sticks.push(i) });
+  ctrl.setShell('plus');
+  stickL.dispatch('pointerdown', { pointerId: 1, clientX: 50, clientY: 50 });
+  stickL.dispatch('pointermove', { pointerId: 1, clientX: 150, clientY: 50 });
+  assert.deepStrictEqual(ctrl.poll().axes, [127, 0, 0, 0]);
+  const before = sticks.length;
+  win.dispatch('blur', {});
+  assert.deepStrictEqual(ctrl.poll().axes, [0, 0, 0, 0]);
+  assert.ok(sticks.length > before && sticks[sticks.length - 1] === -1, 'onStickChange(-1) after the blur: ' + sticks.join(','));
+});
+
 // ---- the sideways layout, the upright wings, the pad caps, the release on rotation ----
 const rectOverlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
 const ROUND = new Set(['stickL', 'stickR', 'btnA', 'btnB', 'btnX', 'btnY']);

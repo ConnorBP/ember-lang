@@ -412,7 +412,9 @@
 
     function clear() {
       const hadBtns = btnPtrs.size > 0;
+      const hadStick = activeStickPtr[0] !== null || activeStickPtr[1] !== null;
       btnPtrs.clear();
+      touchIds.clear();
       plusBits = 0;
       activeStickPtr[0] = null;
       activeStickPtr[1] = null;
@@ -420,6 +422,7 @@
       resetStickVisual(1);
       renderButtonActive();
       if (hadBtns && onButtonChange) onButtonChange(0, -1, false);
+      if (hadStick && onStickChange) onStickChange(-1, null);   // the page is told that the sticks are back in the middle
     }
 
     function setShell(mode, silent) {

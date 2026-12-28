@@ -319,7 +319,7 @@ function runDeterministicPreGate(meta, sanitized) {
   if (sanitized.natives.includes('lb_submit') && sanitized.stats.stripped_bytes <= MAX_AI_SOURCE_BYTES && findUnconditionalTickSubmit(sanitized.channelACode)) {
     hardFlags.push('lb_spam'); notes.push('Unconditional lb_submit() inside @on_tick.');
   }
-  if (/\bcls\s*\([^)]*(%|&)\s*[0-9]+[^)]*\)/.test(sanitized.channelACode)) {
+  if (sanitized.channelACode.length <= MAX_AI_SOURCE_BYTES && /\bcls\s*\([^)]{0,200}(%|&)\s*[0-9]+[^)]{0,200}\)/.test(sanitized.channelACode)) {
     advisoryFlags.push('strobe_risk'); notes.push('Possible frame-alternating cls() pattern.');
   }
   return { passed: hardFlags.length === 0, hard_flags: hardFlags, advisory_flags: advisoryFlags, notes };
@@ -1746,7 +1746,7 @@ async function handleAuthCallback(request, env, url) {
   try {
     profile = await exchangeOAuthProfile(env, tx, code, callbackUri);
   } catch (e) {
-    return jsonResp(502, { ok: false, error: e && e.message ? e.message : 'OAuth exchange failed' }, request, env);
+    return jsonResp(502, { ok: false, error: 'OAuth exchange failed' }, request, env);   // (what the provider or the network said stays out of the answer)
   }
   if (!profile || !profile.sub) {
     return jsonResp(502, { ok: false, error: 'identity provider returned incomplete profile' }, request, env);
