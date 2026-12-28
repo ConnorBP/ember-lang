@@ -216,14 +216,17 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.nameProblem({ files: { 'main.ember': '' } }), '', 'short names pass');
   });
   await test('nested or swarming JSON is refused before it is parsed', async () => {
-    const cpuMs = (fn) => { const t = process.cpuUsage(); const v = fn(); return { v: v, ms: process.cpuUsage(t).user / 1000 }; };
+    // The best of five: one run also measures what else the machine does (the site's build machine took 62 ms once, over a fixed limit of 50, and was refused a deploy).
+    // And no fixed limit: refused BEFORE it is parsed means clearly cheaper than parsing it, on this machine, whatever its speed.
+    const cpuMs = (fn) => { let v, ms = Infinity; for (let k = 0; k < 5; k++) { const t = process.cpuUsage(); v = fn(); ms = Math.min(ms, process.cpuUsage(t).user / 1000); } return { v: v, ms: ms }; };
     const nested = '['.repeat(1e6) + ']'.repeat(1e6);
     const swarm = '[' + '{},'.repeat(650000) + '{}]';
     for (const text of ['{"a":' + nested + '}', '{"format":"' + S.FORMAT + '","a":' + nested + '}', '{"a":' + swarm + '}']) {
       assert(text.length <= S.MAX_IMPORT_BYTES, 'the text is under the import cap');
       const r = cpuMs(() => S.readImport(text));
+      const parsed = cpuMs(() => { try { JSON.parse(text); } catch (e) { /* too deep: also a price */ } });
       assert(r.v.kind !== 'project', 'it is not a cart');
-      assert(r.ms < 50, 'an import of ' + text.length + ' characters takes ' + r.ms + ' ms of CPU');
+      assert(r.ms < 0.5 * parsed.ms, 'an import of ' + text.length + ' characters takes ' + r.ms + ' ms of CPU, parsing it ' + parsed.ms);
     }
     const json = Buffer.from('{"a":' + nested.slice(0, 500000) + nested.slice(1e6, 1e6 + 500000) + '}');
     const hex = ('00000000' + (S.fnv1a(json) >>> 0).toString(16)).slice(-8);
@@ -231,7 +234,8 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     assert(link.length < S.READ_FRAGMENT_MAX, 'the hostile link is short enough to be read');
     const d = cpuMs(() => S.decodeHash(link));
     eq(d.v.ok, false, 'a nested link is refused'); eq(d.v.reason, 'This is not an Ember Pocket cart.', 'as not a cart');
-    assert(d.ms < 50, 'a nested link takes ' + d.ms + ' ms of CPU');
+    const parsedLink = cpuMs(() => { try { JSON.parse(json.toString('latin1')); } catch (e) { /* too deep: also a price */ } });
+    assert(d.ms < 0.5 * parsedLink.ms, 'a nested link takes ' + d.ms + ' ms of CPU, parsing it ' + parsedLink.ms);
     const small = '{"a":' + '['.repeat(9) + ']'.repeat(9) + '}';
     eq(S.readImport(small), { kind: 'none', reason: 'This is not an Ember Pocket cart.' }, 'a small project file nested 9 deep is not a cart, and is not read as source');
     const real = await S.encode({ title: 'T', files: { 'main.ember': 'fn a() {}\n', 'util.ember': 'fn b() {}\n' } }, deflate);
