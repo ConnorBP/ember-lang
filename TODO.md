@@ -1831,7 +1831,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] A mine cart with a lamp and up to three wagons: downhill it gains speed, uphill it loses it, on the flat it rolls a hundred blocks; pushed from outside, poled from inside; points by the look; a stop, and a bell that calls the nearest empty cart; an old line beside home's fire that shows it all without a word.
 - [x] Together with running water, slag, kegs and glass. Repaired at the join: running water was a wall to a cart and ground to a line; the boards of a bridge dammed the brook; a cart over a keg's hole hung in the air; the pieces round the hole did not settle; a blow while one rode threw one minutes later, on getting out; USE got one into a cart through a wall; no line could be laid under a roof, under trees or through a tunnel.
 - [x] A cart is taken along again with the button that digs: the last wagon first, the cart at the end. Closing the page at 32 moments lost none and doubled none.
-- [x] Far track keeps its rails (`gl_rail`): it fell apart into brown dashes from nine blocks on.
+- [x] Far track is one light line: it fell apart into brown dashes from nine blocks on. It costs the chip nothing one can measure.
 - [x] The new sounds judged by measure: the wind was a hiss at 5,900 Hz, the brake a whistle, laying louder than a door. `cairnlight_track_test` holds them where they are.
 - [x] `cairnlight_track_test` runs in the web gate; before, no gate ran it. The game's track files keep the limit of 600 lines.
 - [ ] No person has ridden it yet, and no person has listened to it: the feel of the pole, how loud the joints are.

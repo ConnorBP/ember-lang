@@ -387,7 +387,7 @@ As built (2026-12-28, `ll-track`; the first plan is below). Files: `long_track.e
 - **Water** over its floor (three eighths) stops it softly; it goes on by itself when that is gone; the pole gives 1.6 blocks a second in it. **Slag** is a wall to it. A **keg** takes the track, never the cart: it goes to the nearest track within three blocks, or stands on the floor of the hole.
 - **Taking it along:** the button that digs, held on it for 0.4 s: the last wagon, the next, the cart.
 - **The bell** beside a stop walks the line, 64 pieces a tick, and brings the nearest empty cart whose land is awake.
-- **The picture:** built things (flag 0), rails one texel wide on ties; far away the land's shader keeps the rails (`gl_rail`): two light lines, then one light and one wooden, then one light one, unbroken as long as the line is a pixel high.
+- **The picture:** built things (flag 0), rails one texel wide on ties; where a piece is under three pixels wide the land's shader gives it the picture of iron, so far track is one light line, unbroken as long as it is a pixel high. (Bands of light and wood in between looked better at nine blocks and cost the chip 0.8 ms a picture, also with no track in view: dropped.)
 
 The first plan:
 

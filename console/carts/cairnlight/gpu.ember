@@ -396,8 +396,8 @@ fn land(x: f32, y: f32) -> i64 {
     let dep: f32 = vox_depth(h);
     let mut hs: Hit = h;
     if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
-    let mut skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
-    if (h.id >= B_TRACK && h.id <= TK_STOP && h.side == 0 && h.far > 5.0) { skin = gl_rail(h.id as i64, h.u, h.v, h.far, d, skin); }      // (a line of track keeps its rails)
+    if (h.id >= B_TRACK && h.id <= TK_STOP && h.side == 0 && h.far * abs(h.id == B_TRACK ? d.x : d.z) > 42.0 * abs(d.y)) { hs.id = B_CART; }      // far track is a line of light, not dashes of wood: where a piece is under three pixels wide across its rails it has the cart's iron for a picture (one compare: a rule with bands of wood cost the chip 0.8 ms a picture)
+    let skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
     let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads

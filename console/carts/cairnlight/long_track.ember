@@ -141,7 +141,7 @@ fn tk_blown(x: i64, y: i64, z: i64) {
 
 // ---- the pictures ----
 // Two light rails one texel wide, at the texels 1 and 6, on ties two texels wide, which lie across the edge of two pieces (texels 7 and 0) and in the middle (3 and 4), over dark earth. The places are chosen by
-// what vox_skin does with a built picture far away: in its size 4 the texels 7 0, 1 2, 3 4, 5 6 fall together, so each rail and each tie keeps a cell of its own; in size 2 the two rails are the two edges.
+// what vox_skin does with a built picture far away: in its size 4 the texels 7 0, 1 2, 3 4, 5 6 fall together, so each rail and each tie keeps a cell of its own; in size 2 the two rails are the two edges. Smaller still, `land` (gpu.ember) shows the light of the rails alone.
 // A point and a stop have no way of their own in their number, so their picture is the same from all four sides: rails both ways, and in the middle nothing (set straight), a cross (thrown) or a red plate (stop).
 fn tk_load() {
     ll_tex(r"""
@@ -268,16 +268,3 @@ fn tk_load() {
     vox_block(B_CART, T_LL + 30, T_LL + 30, 0);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; tk_span = 0; tf_t = 99; tg_n = 0; tg_why = 0; }
-
-// ---- for the shader of the land (gpu.ember) ----
-// The top of a piece far away. vox_skin settles the size of a picture block by block, so where two sizes meet (seven to eleven blocks from the side) one piece still showed its ties and the next one only the
-// light of a rail, and farther off some pieces were plain wood: a line of dashes. Here the line keeps its rails: `w` is how many pixels a piece has across its rails. Under one and a half the rail's light is
-// all there is room for; under two and a half a light band and a wooden one beside it; up to four two light bands with wood between them; above that the block's own picture. (A bend, a point and a stop: their
-// picture, then the light)
-fn gl_rail(id: i64, u: f32, v: f32, far: f32, d: vec3, skin: i64) -> i64 {
-    let c: f32 = abs(d.y);
-    let w: f32 = 110.0 * c / (far * max(abs(id == B_TRACK ? d.x : d.z), c));
-    if (w > 4.0 || (w > 2.6 && id > B_TRACK + 1)) { return skin; }
-    let a: f32 = (id == B_TRACK ? u : v) - 0.5;
-    return (skin & 32512) | 32768 | (w < 1.5 || id > B_TRACK + 1 || (w < 2.6 ? a > 0.0 : abs(a) > 0.22) ? 128 + C_MIST : 96 + C_TIMBER);
-}
