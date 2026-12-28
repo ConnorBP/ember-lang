@@ -541,6 +541,7 @@ async function rideScene(src) {
   for (let i = 0; i < 40; i++) { await run(s, 8, 0, 0, -127, 0, 0); r = await ride435(s); if (r.pt) ptSeen = r.pt; if (r.z > PZ + 6) break; }
   out.pointKept = await rd(s, PX, Y1, PZ); out.straight = r.x === PX && r.z > PZ; out.arrow = ptSeen;
   out.hintWaits = h0[1] > 0 && (await h1()) >= h0[1] - 3;
+  await tk(s, bit(BTN.X), 0, -127, 0, 0); const us = await run(s, 3, 0, 0, -127, 0, 0); out.useKeeps = us.mode === 2 && (await ride435(s)).on === 1;
   // to the end of the line; then the look back and the pole: home again
   await run(s, 260, 0, 0, -127, 0, 0); r = await ride435(s); out.end = r.z - Z0; out.endV = r.v;
   await E(s, 436, (r.cyaw + 32768) & 65535, -1500);
@@ -645,6 +646,14 @@ async function giveScene(src) {
   for (let i = 0; i < 16; i++) { await tk(s, bit(BTN.B)); await run(s, 2, 0); }
   const h4 = await E(s, 439, X2 - 2, PY - 6, Z2);
   out.laid2 = g2[1]; out.gone2 = h2[3] - h3[3]; out.same = h2.join() === h4.join() && h3.join() !== h2.join(); out.h = [h2, h3, h4];
+  // a line that climbs under the ground: one walks up it (a step in a cutting of two blocks was a wall for whoever stood before it)
+  const X3 = R.x0 + 100, Z3 = R.z0 + 14;
+  for (let i = 3; i < 16; i++) for (let k = 1; k <= 4 + Math.floor((i - 3) / 3); k++) for (let dz = -1; dz <= 1; dz++) await E(s, 401, X3 + i, PY + k, Z3 + dz, K.B_LOAM);
+  await give(s, 0, K.B_TRACK, 60);
+  const g3 = await E(s, 440, X3, PY, Z3, 1); out.climb = g3[1];
+  await give(s, 0, 0, 0); await tele(s, X3 + 1, PY + 1, Z3, 90, 0); await run(s, 3, 0);
+  const w0 = await st420(s); await run(s, 260, 0, 0, -127, 0, 0); const w1 = await st420(s); out.walked = [(w1.px - w0.px) >> 8, (w1.py - w0.py) >> 8];
+  await give(s, 0, K.B_TRACK, 60);
   // with the pot in both hands and track in the satchel's slot USE sets the pot down
   await tele(s, X + 2, PY + 1, Z + 5, 90, -40); await E(s, 433, 1); await run(s, 2, 0);
   await tk(s, bit(BTN.X)); await run(s, 3, 0); out.pot = (await E(s, 434))[0];
@@ -878,6 +887,7 @@ async function controls() {
     ['a bell that takes the cart before it knows of room', mutate(CART, 'if (t <= 0) { tk_say(TK_MSG_NONE); return; }', 'if (t <= 0) { thing_del(o); return; }'), 'keep'],
     ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))) { return false; }', ') { return false; }'), 'keep'],
     ['B that gives back the piece only', mutate(CART, 'if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }', ''), 'give'],
+    ['a step without room for the head', mutate(CART, 'if (c3 > 0) { if (yn > py)', 'if (c3 > 999) { if (yn > py)'), 'give'],
     ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
   ];
   section('controls');
@@ -905,6 +915,7 @@ async function realScenes(src = CART) {
     check(r.left === 0 && r.again === 1, 'B gets you out, USE in again');
     check(r.help1 && !r.helpAgain, 'the line that says how to ride is shown the first time only');
     check(r.hintWaits, 'a hint waits while one rides');
+    check(r.useKeeps, 'USE while one rides opens nothing and lets nobody out');
     check(r.backwards && r.backYaw, 'the stick back from a standstill rolls it backwards, and the look stays with its front');
     check(r.thrown === 123 && r.branch, 'the right stick to the side throws the point ahead, and the cart takes the branch (' + r.thrown + ')');
   }
@@ -935,6 +946,7 @@ async function realScenes(src = CART) {
     check(r.ghost[0] === r.ghost[1] && r.ghost[2] === 0 && r.ghost[1] >= 20 && r.ghost[3] === r.ghost[4], 'the line that shows ahead is the line that is laid, and it ends for the same reason (' + r.ghost + ')');
     check(r.took[1] >= 6, 'the bridge over the cleft took boards (' + r.took[1] + ')');
     check(r.laid2 >= 9 && r.gone2 === r.laid2 && r.same, 'B gives back all that ' + r.laid2 + ' pieces took: the track, the boards of the bridge, the ground that was cut (' + r.h.map((x) => x.join(' ')).join(' | ') + ')');
+    check(r.climb >= 9 && r.walked[0] >= 9 && r.walked[1] >= 2, 'a line that climbs under the ground can be walked (' + r.climb + ' pieces, ' + r.walked + ' blocks on and up)');
     check(r.pot === 2 || r.pot === 0, 'with the pot in both hands USE sets it down, whatever lies in the slot (' + r.pot + ')');
   }
   if (want('intro')) {

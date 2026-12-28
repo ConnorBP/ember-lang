@@ -500,7 +500,7 @@ fn tk_tick() {
 const TK_LOW: i64 = 103;            // low in the picture, over the name of what one holds
 fn tk_why(m: i64) {
     if (m == TK_MSG_STEEP) { bo_line(TK_LOW, C_SAND, "TOO STEEP: CUT, BANK OR BRIDGE"); }
-    else if (m == TK_MSG_BOARDS) { bo_line(TK_LOW, C_SAND, "A BRIDGE NEEDS A BOARD UNDER EACH PIECE"); }
+    else if (m == TK_MSG_BOARDS) { bo_line(TK_LOW, C_SAND, "NO BOARDS LEFT FOR THE BRIDGE"); }
     else if (m == TK_MSG_BLOCKED) { bo_line(TK_LOW, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
 }
 fn tk_hud() {

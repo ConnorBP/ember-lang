@@ -13180,7 +13180,7 @@ fn tk_tick() {
 const TK_LOW: i64 = 103;
 fn tk_why(m: i64) {
     if (m == TK_MSG_STEEP) { bo_line(TK_LOW, C_SAND, "TOO STEEP: CUT, BANK OR BRIDGE"); }
-    else if (m == TK_MSG_BOARDS) { bo_line(TK_LOW, C_SAND, "A BRIDGE NEEDS A BOARD UNDER EACH PIECE"); }
+    else if (m == TK_MSG_BOARDS) { bo_line(TK_LOW, C_SAND, "NO BOARDS LEFT FOR THE BRIDGE"); }
     else if (m == TK_MSG_BLOCKED) { bo_line(TK_LOW, C_SAND, "SOMETHING HARD STANDS IN THE WAY"); }
 }
 fn tk_hud() {
@@ -13395,7 +13395,7 @@ global ct_pole: bool = false; global ct_brake: bool = false;
 global ct_ride_load: i64 = 0;
 global ct_out_t: i64 = 0 - 1; global ct_blow_t: i64 = 0;
 global ct_near: i64 = 0;
-global ct_ids: i64[8]; global ct_n: i64 = 0;
+global ct_ids: i64[8]; global ct_n: i64 = 0; global ct_dark: bool = false;
 global ct_oldn: i64 = 0;
 
 global ct_ox: i64 = 0; global ct_oy: i64 = 0; global ct_oz: i64 = 0; global ct_oh: i64 = 0; global ct_op: i64 = 0;
@@ -13970,7 +13970,8 @@ fn ct_tick() {
     ct_near = ct_on ? 0 : ct_reach();
     if (ct_pt_t > 0) { ct_pt_t -= 1; }
 
-    if (night_level() >= 3 && m > 0) {
+    ct_dark = night_level() >= 3 || (ct_on && bt_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
+    if (ct_dark && m > 0) {
         let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
         if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
             ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
@@ -13994,7 +13995,7 @@ fn ct_train(id: i64, mine: bool) {
     let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6);
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
     let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
-    let night: bool = night_level() >= 3;
+    let night: bool = ct_dark;
     let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
@@ -14091,7 +14092,7 @@ fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); tk_tick(); ct_tick();
 fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ct_draw(); tk_draw(); ll_ghosts_draw(); }
 fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); }
 fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy(); }
-fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }
+fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }
 fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); }
 fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); }
 fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); ct_wake(id, kind, slept); }
