@@ -13232,8 +13232,9 @@ fn tk_soft(v: i64) -> bool {
 }
 fn tk_ground(v: i64) -> bool { return v > 0 && !is_water(v) && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 
-fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
-    for (let mut y: i64 = y0 + 8; y >= y0 - 5; y -= 1) {
+fn tk_surface(x: i64, z: i64, y0: i64) -> i64 { return tk_scan(x, z, y0 + 8, y0 - 5); }
+fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
+    for (let mut y: i64 = hi; y >= lo; y -= 1) {
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
         if (is_water(v)) { return TK_GAP; }
@@ -13257,7 +13258,8 @@ fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
     tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_run = false; tp_fill = false;
     for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
-    let yt: i64 = tk_surface(nx, nz, py);
+
+    let yt: i64 = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
     if (yt == TK_UNREADY) { return TK_MSG_QUIET; }
     let mut yn: i64 = py;
     if (yt == TK_GAP) {
@@ -14137,7 +14139,7 @@ fn ct_strike(held: bool) -> bool {
     let id: i64 = ct_aim();
     if (id <= 0) { return ct_hit_done; }
     if (id != ct_hit_id) { ct_hit_id = id; ct_hit_n = 0; }
-    ct_hit_n += press ? 8 : 1; ct_hit_t = 60;
+    ct_hit_n += press ? 8 : 1; ct_hit_t = 60; if (g_swing_t <= 0) { g_swing_t = 20; }
     if (press || (ct_hit_n & 7) == 1) { voice(0, 5); tone(190 + ct_hit_n * 6, 140, 30); }
     if (ct_hit_n >= CT_STRIKE) { ct_hit_n = 0; ct_hit_done = true; ct_take(id); }
     return true;
@@ -14431,7 +14433,8 @@ fn ct_train(id: i64, mine: bool) {
         vox_at(ct_ox, ct_oy, ct_oz); ct_drawn += vox_body(FW_MODEL, turn, light);
         if (ahead) { return; }
     } else {
-        ct_one(ct_ox, ct_oy, ct_oz, turn, light);
+        let hit: i64 = id == ct_hit_id && ct_hit_n > 0 && ct_hit_t > 54 ? (ct_hit_n & 2) * 8 - 8 : 0;
+        ct_one(ct_ox + hit, ct_oy, ct_oz + hit, turn, light);
         let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
         if (night || dx * dx + dz * dz < 100) { ct_lamp(night && id == ct_ids[0]); ct_drawn += vox_body(FW_MODEL, turn, light); }
     }

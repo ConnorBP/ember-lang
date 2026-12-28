@@ -209,7 +209,8 @@ fn ct_train(id: i64, mine: bool) {
         vox_at(ct_ox, ct_oy, ct_oz); ct_drawn += vox_body(FW_MODEL, turn, light);
         if (ahead) { return; }
     } else {
-        ct_one(ct_ox, ct_oy, ct_oz, turn, light);
+        let hit: i64 = id == ct_hit_id && ct_hit_n > 0 && ct_hit_t > 54 ? (ct_hit_n & 2) * 8 - 8 : 0;      // (under the blows it shakes)
+        ct_one(ct_ox + hit, ct_oy, ct_oz + hit, turn, light);
         let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
         if (night || dx * dx + dz * dz < 100) { ct_lamp(night && id == ct_ids[0]); ct_drawn += vox_body(FW_MODEL, turn, light); }          // (by day the lamp is a few pixels: only on a cart that is near)
     }

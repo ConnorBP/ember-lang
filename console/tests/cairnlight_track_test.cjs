@@ -662,6 +662,7 @@ async function keepScene(src) {
   return out;
 }
 // laying over uneven ground: the line ahead shows what laying does; B gives back everything a piece took; with the pot in both hands USE is the pot's
+const rowOver = async (s, x, z) => { let h = ''; for (let i = 0; i < 22; i++) for (let k = 1; k < 5; k++) h += (await rd(s, x + i, PY + k, z)) + ' '; return h; };
 async function giveScene(src) {
   const R = await field(src), s = R.s, out = { ok: R.ok }, X = R.x0 + 20, Z = R.z0 + 10;
   await E(s, 433, 0);
@@ -692,8 +693,9 @@ async function giveScene(src) {
   // a line that climbs under the ground: one walks up it (a step in a cutting of two blocks was a wall for whoever stood before it)
   const X3 = R.x0 + 100, Z3 = R.z0 + 14;
   for (let i = 3; i < 16; i++) for (let k = 1; k <= 4 + Math.floor((i - 3) / 3); k++) for (let dz = -1; dz <= 1; dz++) await E(s, 401, X3 + i, PY + k, Z3 + dz, K.B_LOAM);
+  for (let k = 1; k < 12; k++) await E(s, 401, X3 + 22, PY + k, Z3, K.B_STONE);
   await give(s, 0, K.B_TRACK, 60);
-  const g3 = await E(s, 440, X3, PY, Z3, 1); out.climb = g3[1];
+  const g3 = await E(s, 440, X3, PY, Z3, 1); out.climb = g3[1]; out.climbTo = [await rowPieces(s, X3, PY, Z3), await E(s, 420)].map((q) => JSON.stringify(q)).join(' ');
   await give(s, 0, 0, 0); await tele(s, X3 + 1, PY + 1, Z3, 90, 0); await run(s, 3, 0);
   const w0 = await st420(s); await run(s, 260, 0, 0, -127, 0, 0); const w1 = await st420(s); out.walked = [(w1.px - w0.px) >> 8, (w1.py - w0.py) >> 8];
   await give(s, 0, K.B_TRACK, 60);
@@ -707,6 +709,13 @@ async function giveScene(src) {
   const wl = await E(s, 414, X4 + 2, Z4); out.wagon = (await E(s, 406, wl[1]))[6] & 3; out.in = (await ride435(s)).on;
   await tele(s, X4, PY + 1, Z4 - 2, 0, -36); await run(s, 4, 0); await tk(s, bit(BTN.X)); await run(s, 3, 0); out.set = (await E(s, 444, X4, Z4))[0] - wl[0];
   await give(s, 0, K.B_TRACK, 60);
+  // under a roof of glass between walls of glass, and through a hill in a tunnel two blocks high: the line goes in and nothing is cut
+  const X5 = R.x0 + 60, Z5 = R.z0 + 20; await tele(s, X5 - 3, PY + 1, Z5, 90, 0);
+  for (const dz of [-1, 1]) for (let i = 2; i < 10; i++) for (let k = 1; k < 4; k++) await E(s, 401, X5 + i, PY + k, Z5 + dz, K.B_GLASS);
+  for (let i = 2; i < 10; i++) await E(s, 401, X5 + i, PY + 4, Z5, K.B_GLASS);
+  for (let i = 12; i < 20; i++) for (let k = 3; k < 8; k++) await E(s, 401, X5 + i, PY + k, Z5, K.B_LOAM);
+  for (let k = 1; k < 7; k++) await E(s, 401, X5 + 24, PY + k, Z5, K.B_STONE);
+  await give(s, 0, K.B_TRACK, 60); const ha = await rowOver(s, X5, Z5); const g5 = await E(s, 440, X5, PY, Z5, 1); out.roof = [g5[1], g5[2], ha === await rowOver(s, X5, Z5)];
   // with the pot in both hands and track in the satchel's slot USE sets the pot down
   await tele(s, X + 2, PY + 1, Z + 5, 90, -40); await E(s, 433, 1); await run(s, 2, 0);
   await tk(s, bit(BTN.X)); await run(s, 3, 0); out.pot = (await E(s, 434))[0];
@@ -1116,6 +1125,7 @@ async function controls() {
     ['a bridge with its boards in the brook', mutate(CART, 'tp_run = u == B_RUN; tp_bridge', 'tp_run = false; tp_bridge'), 'water'],
     ['a hole of a keg that the pieces round it do not hear of', mutate(CART, '{ tk_blown(cx0, cy0, cz0); }', '{ }'), 'keg'],
     ['a blow that goes on into the track', mutate(CART, 'return ct_hit_done; }', 'return false; }'), 'take'],
+    ['a roof that is taken for the ground', mutate(CART, 'tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py)', 'tk_surface(nx, nz, py)'), 'give'],
     ['a wind that hisses', mutate(CART, 'tone(250 + gust,', 'tone(1500 + gust,'), 'sound'],
     ['a stop that does not hold', mutate(CART, 'if (held) { v = 0; }', 'if (held) { v = v; }'), 'stop'],
   ];
@@ -1194,6 +1204,7 @@ async function realScenes(src = CART) {
     check(r.climb >= 9 && r.walked[0] >= 9 && r.walked[1] >= 2, 'a line that climbs under the ground can be walked (' + r.climb + ' pieces, ' + r.walked + ' blocks on and up)');
     check(r.away === 0 && r.at === 1, 'track in the hand beside a cart: USE lays on, and gets you in when you look at the cart (' + r.away + ', ' + r.at + ')');
     check(r.wagon === 1 && r.in === 0 && r.set === 1, 'a cart in the hand beside a cart: USE couples it as a wagon, on a free piece it sets it down (' + [r.wagon, r.in, r.set] + ')');
+    check(r.roof[0] === 23 && r.roof[1] === 0 && r.roof[2], 'under a roof of glass and through a tunnel two blocks high the line goes in, and nothing over it is cut (' + r.roof + ')');
     check(r.pot === 2 || r.pot === 0, 'with the pot in both hands USE sets it down, whatever lies in the slot (' + r.pot + ')');
   }
   if (want('water')) {

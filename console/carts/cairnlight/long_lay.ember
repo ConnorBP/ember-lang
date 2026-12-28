@@ -14,8 +14,9 @@ fn tk_soft(v: i64) -> bool {
 }
 fn tk_ground(v: i64) -> bool { return v > 0 && !is_water(v) && v != B_REEDS && v != B_CURTAIN && !tk_is(v); }
 // the top solid cell of a column near y0 (eight above to five below), TK_GAP for water or nothing, TK_UNREADY while the land is not there
-fn tk_surface(x: i64, z: i64, y0: i64) -> i64 {
-    for (let mut y: i64 = y0 + 8; y >= y0 - 5; y -= 1) {
+fn tk_surface(x: i64, z: i64, y0: i64) -> i64 { return tk_scan(x, z, y0 + 8, y0 - 5); }
+fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
+    for (let mut y: i64 = hi; y >= lo; y -= 1) {
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
         if (is_water(v)) { return TK_GAP; }
@@ -39,7 +40,8 @@ fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
     tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_run = false; tp_fill = false;
     for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
-    let yt: i64 = tk_surface(nx, nz, py);
+    // where there is room for a rider's head already, the ground is what lies under it: the line goes in under a roof (of glass, over a station), under trees, through a tunnel and along a cave
+    let yt: i64 = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
     if (yt == TK_UNREADY) { return TK_MSG_QUIET; }
     let mut yn: i64 = py;
     if (yt == TK_GAP) {

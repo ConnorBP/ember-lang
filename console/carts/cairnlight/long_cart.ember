@@ -462,7 +462,7 @@ fn ct_strike(held: bool) -> bool {
     let id: i64 = ct_aim();
     if (id <= 0) { return ct_hit_done; }          // (the cart is in the satchel and the button still down: the track under it is not dug up by the same blow)
     if (id != ct_hit_id) { ct_hit_id = id; ct_hit_n = 0; }
-    ct_hit_n += press ? 8 : 1; ct_hit_t = 60;
+    ct_hit_n += press ? 8 : 1; ct_hit_t = 60; if (g_swing_t <= 0) { g_swing_t = 20; }          // (the hand swings)
     if (press || (ct_hit_n & 7) == 1) { voice(0, 5); tone(190 + ct_hit_n * 6, 140, 30); }
     if (ct_hit_n >= CT_STRIKE) { ct_hit_n = 0; ct_hit_done = true; ct_take(id); }
     return true;
