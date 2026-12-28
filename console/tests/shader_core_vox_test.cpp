@@ -1175,6 +1175,14 @@ int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float
 }
 
 void skin_tests(const std::string& repo) {
+  // a cart whose own Hit has the field `land` but neither `at` nor `out` may call vox_skin (the far map's true blocks need both; without them it takes the cell's own place)
+  {
+    const std::string cart = "struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; land: i64; }\n"
+                             "@shader\nfn view(x: f32, y: f32) -> i64 { let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 40.0); let s: i64 = vox_skin(h, 1.2); return lit(s & 15, (vox_skin_light(s) * 50.0) as i64); }\n"
+                             "@entry\nfn boot() -> i64 { return 1; }\n"
+                             "@on_tick\nfn tick() { if (frame() == 0) { vox_new(16, 16, 16); vox_block(1, 0, 0, 512); vox_set(8, 1, 8, 1); } vox_cam(8 * 256, 3 * 256, 2 * 256); vox_look(0, 0, 20, 0); vox_view(); shade(view); }\n";
+    ok(load_src(cart), "vox_skin: a cart whose own Hit has land, but no at and no out, compiles");
+  }
   // 200 random textures (with holes) and the sheets
   {
     vox::reset();

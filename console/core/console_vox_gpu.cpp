@@ -447,6 +447,13 @@ const uint8_t* skins() {
 // the texel of a built thing's picture at place `bu`, `bv` (the block's, along u and v), 255 where it is a hole: the walk's rule for the frame of a pane and vox_skin's picture are this one. ku, kv: how many of
 // the least width a texel has (skin_wide). Size 8 below 1, size 4 to 3 (some six pixels a block), size 2 to 5.7, then size 2 over two blocks (every second joint) to 11, then the mean.
 inline int skin_size(float k) { uint32_t b; std::memcpy(&b, &k, 4); return std::max(int(b >> 23) - 126, 0); }   // 0 below 1, 1 from 1, 2 from 2, 3 from 4 ..: the number's own power of two
+void skin_wide(int side, const float* d, float far, float focal, float calm, int x, int y, int z, float* ku, float* kv) {   // (the GLSL's e_vox_wide)
+    const bool cross = side == kSideCross;   // a cross has no face to be seen at an angle
+    const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
+    const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
+    const float k = far * 16.0f / focal * calm * (0.8f + float(int((uint32_t(x) * 7u ^ uint32_t(y) * 5u ^ uint32_t(z) * 13u) & 15u)) * 0.025f) / c;
+    *ku = std::max(wu, c) * k; *kv = std::max(wv, c) * k;
+}
 int built_texel(int ti, int bu, int bv, int uu, int vv, float ku, float kv) {
     auto cell = [](int block, int q, float k, int* size) {
         int l = skin_size(std::max(k, k * 1.5f - 0.5f)); l = std::min(l - (l > 1), 4);
@@ -526,18 +533,14 @@ const uint8_t* patches() {
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
     const int ti = tex_of(id, side), kind = block_flags(id);
     if (ti >= kTextures) return 6 | 128;
-    const bool cross = side == kSideCross;   // a cross has no face to be seen at an angle
-    const float ax = cross ? 1.0f : std::fabs(d[0]), ay = cross ? 1.0f : std::fabs(d[1]), az = cross ? 1.0f : std::fabs(d[2]);
-    const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
-    const bool wall = side == 1 || side == 2;
+    const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
     const int patch = patches()[wall ? ((y * 5) & 127) * 128 + (((x + z) >> 1) & 127) : (z & 127) * 128 + (x & 127)] << 8;
-    const bool loose = cross || (kind & kKindLoose) != 0;
-    const float k = far * 16.0f / focal * calm * (0.8f + float(int((uint32_t(x) * 7u ^ uint32_t(y) * 5u ^ uint32_t(z) * 13u) & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
+    float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
     if (loose) {
         int lu = skin_size(std::max(ku, ku * 2.0f - 1.0f)), lv = skin_size(std::max(kv, kv * 2.0f - 1.0f));   // (the spots of loose stuff are larger the farther they are, up to twice)
         const int lo = std::min(lu, lv), hi = std::min(std::max(lu, lv), 8), sheet = std::min((lo + (hi > 0 ? 2 : 0)) >> 1, cross || (kind & 4) != 0 ? 2 : 3);
-        // a spot is at most twice as long as it is wide on the ground: long ones would all point at the horizon
+        // a spot is at most four times as long as it is wide on the ground (seen flat it would be sixteen times and more, and every one would point at the horizon)
         lu = std::max(std::min(lu, 8) - (lu > lo + 1), hi - 3); lv = std::max(std::min(lv, 8) - (lv > lo + 1), hi - 3);
         if (sheet == 3) { lu = std::min(lu + 1, 8); lv = std::min(lv + 1, 8); }
         if (cross) lu = lv = std::min(lu, 2);   // (a plant keeps its four quarters: leaves above, root below)

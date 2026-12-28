@@ -15,6 +15,10 @@ constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (co
 constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
 constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
+// The rule for frame or hole of a built thing's picture at every distance, for a walk that must know what it hits: skin_wide says how wide a texel is, built_texel gives the texel, 255 for a hole (GLSL: e_vox_wide,
+// e_vox_built). x, y, z may be the window's place (home is a multiple of 16). The look table has the sheets only after want_skin().
+void skin_wide(int side, const float* d, float far, float focal, float calm, int x, int y, int z, float* ku, float* kv);
+int built_texel(int ti, int bu, int bv, int uu, int vv, float ku, float kv);   // bu, bv: the block's place along u and v (v runs down a wall: -y); uu, vv the texel 0..7
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
