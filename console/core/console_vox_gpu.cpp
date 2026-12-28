@@ -166,6 +166,7 @@ uint8_t g_boxed[kMapW * kMapW];   // how many cells of each column hold a shape 
 int g_boxed_sum = 0;
 uint8_t g_cleared[kMapW * kMapW];   // the same for clear blocks (glass, ice), while S.clear_on
 int g_cleared_sum = 0;
+int g_cleared_piece[(kMapW / 16) * (kMapW / 16)];   // ... and their sums over the pieces of 16 x 16 columns: the in-view test is asked in every picture and must not read 65,536 columns for it
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
 // one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
@@ -198,6 +199,7 @@ void heights_reset() {
     g_boxed_sum = 0;
     std::memset(g_cleared, 0, sizeof g_cleared);
     g_cleared_sum = 0;
+    std::memset(g_cleared_piece, 0, sizeof g_cleared_piece);
     g_hs_cells = nullptr;
     g_top = 0;
     g_heights_dirty = true;
@@ -244,6 +246,7 @@ void heights_sync() {
                 }
                 uint8_t& n = g_boxed[size_t(x) * kMapW + z], &nc = g_cleared[size_t(x) * kMapW + z];
                 g_boxed_sum += k - n; g_cleared_sum += kc - nc;
+                g_cleared_piece[(x >> 4) * (kMapW / 16) + (z >> 4)] += kc - nc;
                 n = uint8_t(k); nc = uint8_t(kc);
             }
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
@@ -303,10 +306,7 @@ bool boxes_in_view(bool clear) {
         const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
         for (int px = 0; px < kMapW; px += 16)
             for (int pz = 0; pz < kMapW; pz += 16) {
-                int n = 0;
-                for (int x = px; x < px + 16 && !n; ++x)
-                    for (int zz = pz; zz < pz + 16 && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
-                if (!n) continue;
+                if (!g_cleared_piece[(px >> 4) * (kMapW / 16) + (pz >> 4)]) continue;
                 float rx = float(((px - E[0]) & 255) + 8) - c[0], rz = float(((pz - E[1]) & 255) + 8) - c[2];
                 rx -= 256.0f * std::floor((rx + 128.0f) * (1.0f / 256.0f)); rz -= 256.0f * std::floor((rz + 128.0f) * (1.0f / 256.0f));
                 const float r[3] = {rx, float(S.sy) * 0.5f - c[1], rz}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
@@ -318,9 +318,10 @@ bool boxes_in_view(bool clear) {
     const float z = 2.0f / c[12], ax = 80.0f * z, ay = 72.0f * z, nx = std::sqrt(1.0f + ax * ax), ny = std::sqrt(1.0f + ay * ay);
     for (int px = 0; px < S.sx; px += 16)
         for (int pz = 0; pz < S.sz; pz += 16) {
-            int n = 0;
-            for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
-                for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
+            int n = clear ? g_cleared_piece[(px >> 4) * (kMapW / 16) + (pz >> 4)] : 0;
+            if (!clear)
+                for (int x = px; x < std::min(px + 16, S.sx) && !n; ++x)
+                    for (int zz = pz; zz < std::min(pz + 16, S.sz) && !n; ++zz) n += cnt[size_t(x) * kMapW + zz];
             if (!n) continue;
             const float r[3] = {float(px) + 8.0f - c[0], float(S.sy) * 0.5f - c[1], float(pz) + 8.0f - c[2]}, ball = std::sqrt(128.0f + float(S.sy) * float(S.sy) * 0.25f);
             const float f = r[0] * c[3] + r[1] * c[4] + r[2] * c[5], a = r[0] * c[6] + r[1] * c[7] + r[2] * c[8], b = r[0] * c[9] + r[1] * c[10] + r[2] * c[11];
