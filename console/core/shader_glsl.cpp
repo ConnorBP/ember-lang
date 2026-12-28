@@ -2299,6 +2299,7 @@ std::string see_boxes_glsl_endless(bool with_far) {
 const char kClearIorGlsl[] = R"GLSL(uint e_pane = 0u; vec3 e_pf = vec3(0.0), e_pd = vec3(0.0); float e_pT = 0.0;   // the pane; where the ray ended (from, direction, the way before from)
 float e_ior(int id) { return (e_vlook(173, id) & 32) != 0 ? 1.31 : 1.5; }
 void e_end(vec3 f, vec3 d, float T) { e_pf = f; e_pd = d; e_pT = T; }
+ivec3 e_fc = ivec3(0); vec3 e_fr = vec3(0.0), e_fd = vec3(0.0); float e_ft = 0.0;   // the first pane: its cell, the place in it where the ray met its face, the direction there and the way so far
 // THE LINES OF A PANE AT EVERY DISTANCE: this one function is the rule (a better rule for small pictures replaces it here and in the twin, `pane_line`). k: the place on the pane's face in blocks along
 // its two axes; px: how wide a pixel is there along each, in blocks. While a texel is at least a pixel wide (px <= 1/8) the pane's own picture says what is frame, and this gives 0. Farther off a line lies
 // along the edge of every block: the pixel that holds the edge, and never thinner than the picture's border texel. When a block is under three pixels wide the lines lie round 2 x 2 blocks, then round
@@ -2308,6 +2309,28 @@ ivec2 e_pane_line(vec2 k, vec2 px, bool grid) {
   vec2 g = grid ? vec2(px.x <= 0.3334 ? 1.0 : (px.x <= 0.6667 ? 2.0 : 4.0), px.y <= 0.3334 ? 1.0 : (px.y <= 0.6667 ? 2.0 : 4.0)) : vec2(1.0);
   vec2 m = k - g * floor(k / g), hw = max(px * 0.5, vec2(0.125));
   return ivec2(m.x < hw.x ? -1 : (m.x >= g.x - hw.x ? 1 : 0), m.y < hw.y ? -1 : (m.y >= g.y - hw.y ? 1 : 0));
+}
+// how far the place on a face (side s) moves from one pixel to the next, along the face's two axes: the screen's two steps, for a ray of direction d that has gone tt
+vec2 e_pane_px(int s, vec3 d, float tt) {
+  vec3 cR = vec3(u_vcam[6], u_vcam[7], u_vcam[8]), cU = vec3(u_vcam[9], u_vcam[10], u_vcam[11]);
+  float dn = s == 1 ? d.x : (s == 2 ? d.z : d.y), Rn = s == 1 ? cR.x : (s == 2 ? cR.z : cR.y), Un = s == 1 ? cU.x : (s == 2 ? cU.z : cU.y);
+  vec2 da = s == 1 ? d.zy : (s == 2 ? d.xy : d.xz), Ra = s == 1 ? cR.zy : (s == 2 ? cR.xy : cR.xz), Ua = s == 1 ? cU.zy : (s == 2 ? cU.xy : cU.xz);
+  return tt * (2.0 / u_vcam[12]) * abs(dot(d, vec3(u_vcam[3], u_vcam[4], u_vcam[5]))) * (abs(Ra * dn - da * Rn) + abs(Ua * dn - da * Un)) / max(abs(dn), 0.001);
+}
+// the rest of the first pane's word (bits 12..17 and 21..29), once a pixel after the walk: inside the walk's loop this cost the handheld a third of its pictures in a cave of ice
+uint e_pane_rest() {
+  int id = int(e_pane & 127u), s = int((e_pane >> 7) & 7u); ivec3 c = e_fc;
+  vec2 lk = clamp(s == 1 ? e_fr.zy : (s == 2 ? e_fr.xy : e_fr.xz), 0.0, 0.999), px = e_pane_px(s, e_fd, e_ft); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz);
+  ivec2 ln = e_pane_line(vec2(lc) + lk, px, true), t8 = ivec2(lk * 8.0), tx = t8, en = e_pane_line(vec2(lc) + lk, px, false); bool nr = max(px.x, px.y) <= 0.125, edge = false;
+  if (ln.x != 0) tx.x = ln.x < 0 ? 0 : 7;
+  if (ln.y != 0) tx.y = ln.y < 0 ? 0 : 7;
+  int ti = e_vlook(s == 0 ? 162 : 161, id), tq = 255;
+  if (ti < 160) tq = e_vlook(ti, ((s == 1 || s == 2) ? 7 - tx.y : tx.y) * 8 + tx.x);
+  if (nr) en = ivec2(t8.x == 0 ? -1 : (t8.x == 7 ? 1 : 0), t8.y == 0 ? -1 : (t8.y == 7 ? 1 : 0));
+  if (en.x != 0) { ivec3 n = c; if (s == 1) n.z += en.x; else n.x += en.x; edge = e_vox_get(n.x, n.y, n.z) != id; }   // an outer edge: the block beside it is another
+  if (en.y != 0 && !edge) { ivec3 n = c; if (s == 1 || s == 2) n.y += en.y; else n.z += en.y; edge = e_vox_get(n.x, n.y, n.z) != id; }
+  bool top = (s == 1 || s == 2) && e_vox_get(c.x, c.y + 1, c.z) != id;
+  return uint(t8.x) << 12 | uint(t8.y) << 15 | uint(edge) << 21 | uint(tq == 255 ? 0 : tq & 15) << 22 | uint(nr) << 26 | uint(top) << 27 | uint((lc.x + lc.y) & 3) << 28;
 }
 )GLSL";
 // from the cell h.c, entered at h.t over side h.side. Tags: @FAR@ what the world adds before the loop (an endless world: the square of the ready cells), @CELL@ the cell's id and @TRY@ what the
@@ -2323,33 +2346,19 @@ const char kClearSeekGlsl[] = R"GLSL(void e_vox_seek(vec3 f, vec3 d, float reach
     if (gin != 0 || id != 0) {
       int kind = e_vlook(163, id); bool clr = (kind & 192) == 192 && !wet;
       if (gin != 0 ? id != gin : clr) {   // a clear block is entered, or the one the ray is in is left
-        vec2 lk = vec2(0.0), px = vec2(0.0); ivec2 lc = ivec2(0); int tq = 255;
-        if (gin == 0) {   // the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
+        if (gin == 0 && (kind & 4) != 0) {   // a pane with a frame: where the ray meets its face (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
           vec3 r = f + d * t - vec3(c); int ti = e_vlook(s == 0 ? 162 : 161, id);
-          lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999); lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz);
-          // (how far the place on the face moves from one pixel to the next: the screen's two steps, along the face's two axes)
-          vec3 cR = vec3(u_vcam[6], u_vcam[7], u_vcam[8]), cU = vec3(u_vcam[9], u_vcam[10], u_vcam[11]);
-          float dn = s == 1 ? d.x : (s == 2 ? d.z : d.y), Rn = s == 1 ? cR.x : (s == 2 ? cR.z : cR.y), Un = s == 1 ? cU.x : (s == 2 ? cU.z : cU.y);
-          vec2 da = s == 1 ? d.zy : (s == 2 ? d.xy : d.xz), Ra = s == 1 ? cR.zy : (s == 2 ? cR.xy : cR.xz), Ua = s == 1 ? cU.zy : (s == 2 ? cU.xy : cU.xz);
-          px = (t + T) * (2.0 / u_vcam[12]) * abs(dot(d, vec3(u_vcam[3], u_vcam[4], u_vcam[5]))) * (abs(Ra * dn - da * Rn) + abs(Ua * dn - da * Un)) / max(abs(dn), 0.001);
+          vec2 lk = clamp(s == 1 ? r.zy : (s == 2 ? r.xy : r.xz), 0.0, 0.999), px = e_pane_px(s, d, t + T); ivec2 lc = s == 1 ? c.zy : (s == 2 ? c.xy : c.xz);
           ivec2 ln = e_pane_line(vec2(lc) + lk, px, true), tx = ivec2(lk * 8.0);
           if (ln.x != 0) tx.x = ln.x < 0 ? 0 : 7;
           if (ln.y != 0) tx.y = ln.y < 0 ? 0 : 7;
-          if (ti < 160) tq = e_vlook(ti, ((s == 1 || s == 2) ? 7 - tx.y : tx.y) * 8 + tx.x);
-          if ((kind & 4) != 0 && tq != 255 && (max(px.x, px.y) <= 0.125 || ln != ivec2(0))) { h.c = c; h.side = s; h.id = id | (kind << 8); h.t = t + T; e_end(f, d, T); return; }   // the frame: hit as a block
+          if (ti < 160 && e_vlook(ti, ((s == 1 || s == 2) ? 7 - tx.y : tx.y) * 8 + tx.x) != 255 && (max(px.x, px.y) <= 0.125 || ln != ivec2(0))) { h.c = c; h.side = s; h.id = id | (kind << 8); h.t = t + T; e_end(f, d, T); return; }   // the frame: hit as a block
         }
         vec3 ax = s == 1 ? vec3(1.0, 0.0, 0.0) : (s == 2 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0));
         f += d * t; T += t; reach -= t; t = 0.0;
         vec3 w = d * (gin != 0 ? e_ior(gin) : 1.0 / e_ior(id)) * (1.0 - ax); float r = 1.0 - dot(w, w);
         if (gin == 0) {
-          if (e_pane == 0u) {   // the first pane's word
-            ivec2 t8 = ivec2(lk * 8.0), en = e_pane_line(vec2(lc) + lk, px, false); bool nr = max(px.x, px.y) <= 0.125, edge = false;
-            if (nr) en = ivec2(t8.x == 0 ? -1 : (t8.x == 7 ? 1 : 0), t8.y == 0 ? -1 : (t8.y == 7 ? 1 : 0));
-            if (en.x != 0) { ivec3 n = c; if (s == 1) n.z += en.x; else n.x += en.x; edge = e_vox_get(n.x, n.y, n.z) != id; }   // an outer edge: the block beside it is another
-            if (en.y != 0 && !edge) { ivec3 n = c; if (s == 1 || s == 2) n.y += en.y; else n.z += en.y; edge = e_vox_get(n.x, n.y, n.z) != id; }
-            bool top = (s == 1 || s == 2) && e_vox_get(c.x, c.y + 1, c.z) != id;
-            e_pane = uint(id) | uint(s) << 7 | uint(t8.x) << 12 | uint(t8.y) << 15 | uint(edge) << 21 | uint(tq == 255 ? 0 : tq & 15) << 22 | uint(nr) << 26 | uint(top) << 27 | uint((lc.x + lc.y) & 3) << 28;
-          }
+          if (e_pane == 0u) { e_pane = uint(id) | uint(s) << 7; e_fc = c; e_fr = f - vec3(c); e_fd = d; e_ft = T; }   // the first pane: the rest of its word is worked out once, after the walk (e_pane_rest)
           if (((e_pane >> 10) & 3u) < 3u) e_pane += 1u << 10;
           d = w + ax * sign(d) * sqrt(r); gin = id;
         } else if (id != 0) gin = 0;
@@ -2406,7 +2415,7 @@ const char kClearMainHead[] = "uniform float u_reach;\nuniform highp usampler2D 
          "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n";
 // what is written when the ray is done (hit h, or none): the pane and the place, and the hit
 const char kClearWrite[] =
-         "  if (e_pane != 0u) o_hitb = uvec4(e_pane | uint(e_pd.x < 0.0) << 18 | uint(e_pd.y < 0.0) << 19 | uint(e_pd.z < 0.0) << 20, floatBitsToUint(e_pf + e_pd * (h.id != 0 ? h.t - e_pT : 0.0)));\n"
+         "  if (e_pane != 0u) o_hitb = uvec4(e_pane | e_pane_rest() | uint(e_pd.x < 0.0) << 18 | uint(e_pd.y < 0.0) << 19 | uint(e_pd.z < 0.0) << 20, floatBitsToUint(e_pf + e_pd * (h.id != 0 ? h.t - e_pT : 0.0)));\n"
          "  if (h.id != 0) { o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27 | uint(h.id >> 16) << 30, floatBitsToUint(h.t)); return; }\n";
 }  // namespace
 

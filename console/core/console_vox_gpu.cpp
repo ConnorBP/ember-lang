@@ -688,7 +688,7 @@ void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, fl
             const bool clr = (kind & kKindClear) == kKindClear && !wet;
             if (gin != 0 ? id != gin : clr) {   // a clear block is entered, or the one the ray is in is left
                 float lk[2] = {0, 0}, px[2] = {0, 0}; int lc[2] = {0, 0}, tq = 255;
-                if (gin == 0) {   // the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
+                if (gin == 0 && ((kind & 4) != 0 || g_pane.word == 0)) {   // (a block without a frame needs this for the first pane's word only) the face of a pane: where the ray meets it (lk, in the cell lc along the face's two axes), how wide a pixel is there, and the picture's texel (on a line far off: the border texel beside it)
                     const float r[3] = {f[0] + d[0] * t - float(c[0]), f[1] + d[1] * t - float(c[1]), f[2] + d[2] * t - float(c[2])};
                     const int ti = tex_of(id, s == 0 ? 0 : 1);
                     const int a0 = s == 1 ? 2 : 0, a1 = (s == 1 || s == 2) ? 1 : 2, an = s == 1 ? 0 : (s == 2 ? 2 : 1);
