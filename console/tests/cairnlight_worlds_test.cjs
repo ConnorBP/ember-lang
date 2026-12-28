@@ -25,7 +25,7 @@ let M, fails = 0, checks = 0;
 const t0 = Date.now();
 const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else if (process.env.VERBOSE) console.log('ok ' + name); return !!ok; };
 const control = (caught, name) => { checks++; if (caught) console.log('ok control ' + name + ': caught'); else { fails++; console.log('FAIL control not caught: ' + name); } };
-const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+const section = (n) => { LOOP = 0; console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'); };
 const want = (n) => ONLY.length === 0 || ONLY.includes(n);
 const tick = () => new Promise((r) => setImmediate(r));
 const CART = L.cartSource(REPO);
@@ -517,7 +517,7 @@ async function killsRun(src, N, quiet) {
   const first = await worlds(s); prev = { ids: first.w.map((x) => x.id), blk: {} };
   for (let n = 1; n <= N; n++) {
     const kind = (n < 6 ? 0 : R() % 4);
-    kinds[kind]++;
+    kinds[kind]++; LOOP = 0;
     host.salt = R() % 97;
     const budget = 1 + (R() % 700);
     KILL_IN = kind === 2 ? null : budget;
@@ -694,6 +694,7 @@ async function keysSection() {
 const SEEDS20 = ['0', '1', '42', '7', '1000', '999999999', '1000000000', '2147483648', 'LANTERN', 'MOSS', 'A', 'ZZZZZZZZZZZZ', 'EMBER', 'QUILL', 'DUSK1', '12AB', 'a1', 'LONG LAND', 'ABC', '0007'];
 const SEEDPINS = path.join(__dirname, 'cairnlight_world_seed_pins.json');
 async function startOf(src, text, land) {            // a new world from the list with a seed text; the page's START
+  LOOP = 0;
   const host = new Host(); const s = await boot(host, src); await toTitle(s);
   await openList(s); await press(s, BTN.DOWN, 3); await press(s, BTN.A, 4); await run(s, 6, 0);
   const n = await typed(s, text);
@@ -739,7 +740,7 @@ async function startsSection() {
   };
   const r = await sweep(CART, texts);
   check(r.fails.length === 0, texts.length + ' typed seeds (0, 1, the largest, one letter among them): the first step stands on dry ground with room, and a way of steps leads to the first fire (' + r.walked + ' ok; ' + r.fails.slice(0, 5).join(', ') + ')');
-  const c = await sweep(mutate(CART, '    g_px = bx * 256 + 128; g_py = by * 256; g_pz = bz * 256 + 128;\n    // the look', '    g_px = (bx + 45) * 256 + 128; g_py = by * 256; g_pz = bz * 256 + 128;\n    // the look'), texts.slice(0, 10));
+  const c = await sweep(mutate(CART, 'g_px = bx * 256 + 128; g_py = by * 256;', 'g_px = (bx + 45) * 256 + 128; g_py = by * 256;'), texts.slice(0, 10));
   control(c.fails.length > 0, 'a start that is put 45 blocks off its place (' + c.fails.length + ' of 10 seeds fail)');
 }
 
