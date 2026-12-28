@@ -21,7 +21,7 @@
     return !!g && g.listed === true && !g.user && !g.market && !g.preview && !g.example && !g.changed;
   }
   // o = { build: this page's ember-build ('' where the page has none), fetch(url, init) -> Promise<Response>, pageUrl: the page's own address
-  //   without query or hash, controlled: a service worker answers for this page, storage() -> Storage (may throw), reload(), prepare() -> true
+  //   without query or hash, storage() -> Storage (may throw), reload(), prepare() -> true
   //   when everything unsaved is safe, announce({ text, button, click }), timeoutMs (3000), setTimeout, clearTimeout, nonce(), AbortController }
   function create(o) {
     const setT = o.setTimeout || setTimeout, clearT = o.clearTimeout || clearTimeout, limit = o.timeoutMs || 3000;
@@ -32,8 +32,8 @@
         const end = function (v) { if (done) return; done = true; clearT(timer); resolve(v); };
         try { ctl = o.AbortController ? new o.AbortController() : null; } catch (e) { ctl = null; }
         timer = setT(function () { try { if (ctl) ctl.abort(); } catch (e) { /* ignore */ } end(''); }, limit);
-        // a page held by a service worker would be answered from the worker's cache: another address (the worker keeps the page under its own only)
-        const url = o.controlled ? o.pageUrl + '?build-check=' + encodeURIComponent(String(o.nonce ? o.nonce() : Date.now())) : o.pageUrl;
+        // always under an address nobody has asked for: a worker that holds the page for playing without a network keeps it under its own address only
+        const url = o.pageUrl + '?build-check=' + encodeURIComponent(String(o.nonce ? o.nonce() : Date.now()));
         const init = { cache: 'no-store' };
         if (ctl) init.signal = ctl.signal;
         let p;
