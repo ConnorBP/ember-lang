@@ -723,6 +723,9 @@ wave2_cairnlight_awake() {
   # water and slag that run: the bucket, the spring, the cellar that dries when its leak is shut, slag and clinker, the save
   node "$ROOT/console/tests/cairnlight_flow_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_test: PASS' "$LOGDIR/cairnlight_flow.log" || { show_log 20 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test printed no PASS line"; sub_rc=1; }
+  # rule 2 of the land (caves with signs, keeper's stairs with the light door and pages, twelve small places) and what the game does with them
+  node "$ROOT/console/tests/cairnlight_places_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_places.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_places.log"; echo "::error::cairnlight_places_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_places_test: PASS' "$LOGDIR/cairnlight_places.log" || { show_log 20 "$LOGDIR/cairnlight_places.log"; echo "::error::cairnlight_places_test printed no PASS line"; sub_rc=1; }
   # the same as a player meets it, with buttons: X and the bucket, holes and a flooded house, slag that is heard, a boat that drifts, the save, the towers whose pool or slag was let out
   node "$ROOT/console/tests/cairnlight_flow_play_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow_play.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_play_test: PASS' "$LOGDIR/cairnlight_flow_play.log" || { show_log 20 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test printed no PASS line"; sub_rc=1; }
