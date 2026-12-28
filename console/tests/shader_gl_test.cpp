@@ -503,6 +503,80 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(compare_pics(first_voxdraw, Q).total * 1000 > 23040 * 2, "shapes view control: stairs drawn as cubes are seen by the comparison");
     }
   }
+  // ---- 1c. running water (docs/planning/plan_FLOW.md 8): a spring on a terrace, two falls and a hollow that fills; the chip's second pass draws the lowered, leaning surface from the rows 320 up of
+  //      the map of heights, the processor's walk from the same rows: the same pictures from seven named views and from many places (FLOW_PLACES, 40 when it is not set), a third of them with
+  //      the eye inside a cell of running water. A world where nothing runs is the same picture whether or not the cart asked for running liquid ----
+  {
+    const std::string src = rd("flow_view.ember");
+    const std::string cam0 = "vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);";
+    const std::string arm = "    vox_flow(3, 4, 7 | (12 << 4) | (512 << 12) | (1 << 24), 0);", spring = "    put(16, 8, 7, 3);";
+    ok(src.find(cam0) != std::string::npos && src.find(arm) != std::string::npos && src.find(spring) != std::string::npos, "flow view: the fixture's camera, arm and spring lines are there");
+    const int ticks = 500;
+    struct View { const char* name; const char* cam; };
+    const View views[] = {
+      {"from the south", "vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);"},
+      {"from above", "vox_cam(16 * 256 + 97, 21 * 256 + 83, 14 * 256 + 61);\n    vox_look(2048, 0 - 950, 40, 0);"},
+      {"along the brook", "vox_cam(17 * 256 + 41, 9 * 256 + 83, 2 * 256 + 77);\n    vox_look(0, 0 - 300, 40, 0);"},
+      {"at the first fall", "vox_cam(16 * 256 + 59, 9 * 256 + 101, 14 * 256 + 91);\n    vox_look(2048, 0 - 250, 40, 0);"},
+      {"the hollow from the west", "vox_cam(3 * 256 + 37, 6 * 256 + 83, 22 * 256 + 55);\n    vox_look(1024, 0 - 350, 40, 0);"},
+      {"eye in the brook", "vox_cam(16 * 256 + 117, 8 * 256 + 27, 8 * 256 + 139);\n    vox_look(0, 0 - 20, 40, 0);"},
+      {"eye in the hollow", "vox_cam(15 * 256 + 101, 3 * 256 + 77, 22 * 256 + 111);\n    vox_look(512, 0 - 60, 40, 0);"},
+    };
+    auto sky1 = [](std::vector<uint8_t> v) { for (uint8_t& c : v) if (c == 2) c = 1; return v; };
+    (void)sky1;
+    std::vector<uint8_t> chip_first;
+    for (const View& v : views) {
+      const std::string s1 = repl(src, cam0, v.cam);
+      const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+      ok(B.size() == 23040 && C.size() == 23040, std::string("flow view ") + v.name + ": the two pictures were made (" + err + ")");
+      write_ppm(outdir, std::string("vox_flow.") + v.name + ".cpu_shader", B); write_ppm(outdir, std::string("vox_flow.") + v.name + ".gpu_shader", C);
+      const Diff bc = compare_pics(B, C);
+      const int wet = count_of(C, 12);
+      const Diff vs_dry = compare_pics(C, picture(sg, 1, repl(repl(src, arm, ""), cam0, v.cam), ticks, err));   // (the same view of a world that never ran)
+      std::printf("VOX_FLOW %s: cpu vs gpu shader %d px (%d inside a face), %d px of water, %d px differ from the world that never ran\n", v.name, bc.total, bc.interior, wet, vs_dry.total);
+      ok(bc.total * 1000 <= 23040 * 5, std::string("flow view ") + v.name + ": the chip matches the processor (<= 0.5%) " + std::to_string(bc.total));
+      ok(vs_dry.total * 1000 > 23040 * 5, std::string("flow view ") + v.name + ": the picture shows the running water (" + std::to_string(vs_dry.total) + " px differ from the world that never ran)");
+      if (chip_first.empty()) chip_first = C;
+    }
+    {
+      const char* pe = std::getenv("FLOW_PLACES");
+      const int places = pe ? std::atoi(pe) : 40;
+      static const int in_water[][3] = {{16, 8, 8}, {16, 8, 9}, {15, 8, 7}, {16, 6, 11}, {16, 6, 13}, {15, 3, 22}, {16, 3, 23}, {13, 3, 21}, {16, 4, 17}, {16, 4, 19}, {14, 4, 20}};
+      uint32_t r = 0xF10A7u;
+      auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
+      int worst = 0, bad = 0, eye_in = 0; std::string worst_cam;
+      for (int i = 0; i < places; ++i) {
+        int x, y, z;
+        if (i % 3 == 0) { const int* c = in_water[rnd(int(sizeof in_water / sizeof in_water[0]))]; x = c[0] * 256 + 3 + 2 * rnd(125); y = c[1] * 256 + 3 + 2 * rnd(60); z = c[2] * 256 + 3 + 2 * rnd(125); ++eye_in; }
+        else { x = 256 + 1 + 2 * rnd(30 * 128 - 1); y = 4 * 256 + 3 + 2 * rnd(14 * 128); z = 256 + 1 + 2 * rnd(30 * 128 - 1); }
+        const std::string cam = "vox_cam(" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) + ");\n    vox_look(" + std::to_string(rnd(4096)) + ", " + std::to_string(rnd(900) - 700) + ", 40, 0);";
+        const std::string s1 = repl(src, cam0, cam);
+        const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+        if (B.size() != 23040 || C.size() != 23040) { ok(false, "flow places: the pictures of place " + std::to_string(i) + " were made (" + err + ")"); break; }
+        const Diff bc = compare_pics(B, C);
+        if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
+        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_FLOW_PLACE %d: chip vs processor %d px (%d inside a face): %s\n", i, bc.total, bc.interior, cam.c_str()); }
+      }
+      std::printf("VOX_FLOW_PLACES %d places (%d with the eye in running water): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
+      ok(bad == 0, "flow places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
+    }
+    // a cart that never makes anything run, or that asks for running liquid in a world without a spring, draws every picture as before
+    {
+      const std::string off = repl(src, arm, "");
+      const std::string dry = repl(src, spring, "");
+      const std::string unarmed_dry = repl(off, spring, "");
+      for (int how = 0; how < 2; ++how) {
+        const std::vector<uint8_t> P = picture(sg, how, unarmed_dry, ticks, err), Q = picture(sg, how, dry, ticks, err);
+        ok(P.size() == 23040 && Q.size() == 23040 && compare_pics(P, Q).total == 0, std::string("flow view: a cart that asks for running liquid but has no spring draws the same picture on the ") + (how ? "chip" : "processor") + " as one that never asked");
+      }
+      // controls: with the spring the picture has the water in it; and the chip's rows of heights made wrong (a running cell with no state: the spring in a world that was never armed, so
+      // the rows are empty but the cells are there) are seen: the water is drawn as a whole block of its colour then, not lowered
+      const std::vector<uint8_t> W = picture(sg, 1, src, ticks, err), N = picture(sg, 1, off, ticks, err);
+      const Diff d = compare_pics(W, N);
+      std::printf("VOX_FLOW_CONTROL with the water against a world that never ran: %d px differ\n", d.total);
+      ok(d.total * 1000 > 23040 * 20, "flow view control: running water is seen by the comparison (" + std::to_string(d.total) + " px)");
+    }
+  }
   // ---- 2. sprites in front of and behind a hill ----
   {
     const std::string src = rd("sprites.ember");
