@@ -53,10 +53,10 @@ struct Far {
 Far* g_far = nullptr;
 uint32_t g_next_stamp = 1;   // the first stamp of the next map (it runs on across far_free)
 int g_far_knob = 0;
-int64_t g_rule_x = 0, g_rule_z = 0;
+int64_t g_rule_x = 0, g_rule_z = 0, g_rule_n = 1;
 bool g_rule_on = false;   // the author's @far function runs: its block (what __far_x and __far_z answer)
 bool call_rule(FarRule rule, void* ctx, int64_t x, int64_t z, int64_t* u, int64_t* out) {
-    g_rule_x = x; g_rule_z = z; g_rule_on = true;
+    g_rule_x = x; g_rule_z = z; g_rule_on = true; g_rule_n = reg_rule_of_cell(x >> 2, z >> 2);
     const bool ok = rule(ctx, x, z, u, out);
     g_rule_on = false;
     return ok;
@@ -248,6 +248,7 @@ bool far_active_xz(int64_t* x, int64_t* z) {
     *x = g_rule_x; *z = g_rule_z;
     return true;
 }
+int64_t far_rule_now() { return g_rule_on ? g_rule_n : 1; }
 void far_free() {
     if (g_far) g_next_stamp = g_far->stamp + 2;   // the next map's stamps run on above these: no host's old stamp can look like a recent one of the new map
     delete g_far;

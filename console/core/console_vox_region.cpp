@@ -65,6 +65,7 @@ struct Reg {
     uint64_t gen = 0, sent_gen = 0;
     int64_t counter = 0, retry_at = 0;
     int fail = 0;   // the last failed write's status (0 none, else the host's)
+    int land = 0;   // the land rule the region was built in under: 0 not yet (nothing changed in it: it takes the newest), 1 a file of format 1 to 3 or a rule 1 world, else the number a format 4 file holds
     std::map<int, PieceRec> pieces;
     ThingMap things;          // the things asleep in pieces that are not in the window
     int64_t nsleep = 0;       // how many
@@ -96,6 +97,8 @@ std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
+int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
+int g_over_said = 0;   // the number of a region that was greater than the newest and has been said
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
 int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
@@ -230,17 +233,22 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
 
 // ---- the payload
 bool has_things(const ThingMap& t) { for (const auto& p : t) if (!p.second.empty()) return true; return false; }
-void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0) {
+// `land`: the rule the region was built in under; a region with a rule other than 1 is written as format 4 (the bytes of format 3 after a number of the land and a flag byte), every
+// other region exactly as before.
+void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0, int land = 1) {
     out->clear();
     bool flows = false;
     for (const auto& p : pieces) flows = flows || p.second.flows;
+    const bool four = land > 1;
     const bool two = flows || (things && has_things(*things));
     static const ThingMap kNoThings;
     if (!things) things = &kNoThings;
-    out->push_back('E'); out->push_back('R'); out->push_back(flows ? 3 : two ? 2 : 1);
+    out->push_back('E'); out->push_back('R'); out->push_back(four ? 4 : flows ? 3 : two ? 2 : 1);
     put_u64(*out, uint64_t(world));
     put_u32(*out, uint32_t(int32_t(rx)));
     put_u32(*out, uint32_t(int32_t(rz)));
+    const bool with_things = things && has_things(*things);
+    if (four) { put_var(*out, uint64_t(land)); out->push_back(uint8_t((flows ? 1 : 0) | (with_things ? 2 : 0))); }
     uint64_t n = 0;
     for (const auto& p : pieces) n += p.second.ncells > 0 ? 1 : 0;
     put_var(*out, n);
@@ -256,7 +264,7 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
         for (int f = 0; f < 16; ++f)
             if (p.second.farmask & (1u << f)) { out->push_back(p.second.far[k * 2]); out->push_back(p.second.far[k * 2 + 1]); ++k; }
     }
-    if (!two) return;
+    if (four ? !with_things : !two) return;
     put_var(*out, uint64_t(clock));
     uint64_t nt = 0;
     for (const auto& p : *things) nt += p.second.empty() ? 0 : 1;
@@ -277,10 +285,22 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
     }
 }
 // Checks everything before anything is kept; with `out` the pieces are returned.
-bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr) {
-    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] < 1 || p[2] > 3) return false;
+bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr, int* land_out = nullptr) {
+    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] < 1 || p[2] > 4) return false;
     if (int64_t(rd_u64(p + 3)) != world || int64_t(int32_t(rd_u32(p + 11))) != rx || int64_t(int32_t(rd_u32(p + 15))) != rz) return false;
     size_t at = 19;
+    int land = 1;
+    bool flows_all = p[2] == 3, things_part = p[2] >= 2;
+    if (p[2] == 4) {   // format 4: the rule the region was built in under (2 or more: a region of rule 1 is never written so), and what the rest holds
+        uint64_t l = 0;
+        if (!get_var(p, n, &at, &l) || l < 2 || l > 9999 || at >= n) return false;
+        const uint8_t fl = p[at++];
+        if (fl > 3) return false;
+        land = int(l);
+        flows_all = (fl & 1) != 0;
+        things_part = (fl & 2) != 0;
+    }
+    if (land_out) *land_out = land;
     uint64_t np = 0;
     if (!get_var(p, n, &at, &np) || np > 1024) return false;
     int last = -1;
@@ -292,8 +312,8 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         last = int(idx);
         if (!get_var(p, n, &at, &len) || len == 0 || len > n - at) return false;
         PieceRec rec;
-        if (!check_runs(p + at, size_t(len), &rec.ncells, p[2] == 3) || rec.ncells == 0) return false;
-        rec.flows = p[2] == 3;
+        if (!check_runs(p + at, size_t(len), &rec.ncells, flows_all) || rec.ncells == 0) return false;
+        rec.flows = flows_all;
         if (out) rec.runs.assign(p + at, p + at + len);
         at += size_t(len);
         if (!get_var(p, n, &at, &mask) || mask > 0xFFFF) return false;
@@ -309,7 +329,7 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         }
         if (out) out->emplace(int(idx), std::move(rec));
     }
-    if (p[2] == 1) return at == n;
+    if (!things_part) return at == n;
     // format 2: the things
     uint64_t clock = 0, nt = 0;
     if (!get_var(p, n, &at, &clock) || clock > uint64_t(kClockMax)) return false;
@@ -399,7 +419,7 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
 // `orphan`: the world is going away, nothing will report back to the region.
 void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, bool orphan) {
     std::vector<uint8_t> bytes;
-    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock);
+    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : g_newest);
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
     if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
@@ -505,11 +525,12 @@ void decode_one() {
         std::map<int, PieceRec> pieces;
         ThingMap things;
         int64_t wclock = 0;
-        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces, &things, &wclock);
+        int fland = 1;
+        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces, &things, &wclock, &fland);
         if (!ok) {
             ++g_stats.rejected;
             r.damaged = true;
-            if (r.raw.size() >= 3 && r.raw[0] == 'E' && r.raw[1] == 'R' && r.raw[2] > 3) say("saving: a region of the world was written by a newer program (format " + std::to_string(int(r.raw[2])) + "); the land there is made new and the region is left as it is");
+            if (r.raw.size() >= 3 && r.raw[0] == 'E' && r.raw[1] == 'R' && r.raw[2] > 4) say("saving: a region of the world was written by a newer program (format " + std::to_string(int(r.raw[2])) + "); the land there is made new and the region is left as it is");
             else say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
             r.raw.clear();
         } else {
@@ -518,6 +539,7 @@ void decode_one() {
             for (auto& t : things)   // piece by piece, as the blocks: a piece that went to sleep in this region before it was loaded again (a jump of the camera) is newer than the file
                 if (!r.things.count(t.first)) { r.nsleep += int64_t(t.second.size()); g_sleep_total += int64_t(t.second.size()); r.things.emplace(t.first, std::move(t.second)); }
             clock_raise(wclock);
+            r.land = fland;   // (a file of format 1 to 3 holds no number: rule 1, whatever the cart's newest is now)
             r.on_disk = true;
             r.last.swap(r.raw);
             r.raw.clear();
@@ -569,6 +591,7 @@ void reg_open_world(int64_t seed) {
     g_clock = 0;
     g_nedits = g_bytes = 0;
     g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
+    g_over_said = 0;
 }
 void reg_close_world() {
     things_sleep_all();   // the things that are awake go to sleep in their regions, so they are in the bytes of the save
@@ -638,10 +661,26 @@ bool reg_piece_ok(int64_t cx, int64_t cz) {
     return it != g_regs.end() && it->second.state == 2;
 }
 bool reg_cell_ok(int64_t fx, int64_t fz) { return reg_piece_ok(fx >> 2, fz >> 2); }
+void reg_set_newest(int n) { g_newest = n < 1 ? 1 : n > 9999 ? 9999 : n; }
+int reg_newest() { return g_newest; }
+static int rule_of_key(const Key& k) {
+    if (g_knob[10]) return g_newest;   // (tests only: the control that does not read the numbers of the regions)
+    const auto it = g_regs.find(k);
+    int l = (it != g_regs.end() && it->second.land > 0) ? it->second.land : g_newest;
+    if (l > g_newest) {
+        if (g_over_said != l) { g_over_said = l; say("land: a region of the world was built under land rule " + std::to_string(l) + ", newer than this game's newest (" + std::to_string(g_newest) + "); rule " + std::to_string(g_newest) + " is used for it"); }
+        l = g_newest;
+    }
+    return l;
+}
+int reg_rule_of_piece(int64_t cx, int64_t cz) { return rule_of_key(key_of_piece(cx, cz)); }
+int reg_rule_of_cell(int64_t fx, int64_t fz) { return rule_of_key(key_of_piece(fx >> 2, fz >> 2)); }
+int reg_land_of_region(int64_t rx, int64_t rz) { const auto it = g_regs.find(Key{rx, rz}); return it == g_regs.end() ? 0 : it->second.land; }
 void reg_note(int64_t cx, int64_t cz) {
     if (!g_att) return;
     const auto it = g_regs.find(key_of_piece(cx, cz));
     if (it == g_regs.end()) return;
+    if (it->second.land == 0) it->second.land = g_newest;   // the first change in the region: it is built in under the rule its land was made with
     it->second.dirty = true;
     ++it->second.gen;
 }
@@ -937,7 +976,7 @@ void reg_encode_things_for_test(int64_t world, int64_t rx, int64_t rz, const std
     encode(world, rx, rz, m, out, &tm, clock);
 }
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz) { return parse(p, n, world, rx, rz, nullptr); }
-void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out) {
+void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out, int land) {
     std::map<int, PieceRec> m;
     for (const auto& p : pieces) {
         PieceRec rec;
@@ -946,7 +985,8 @@ void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vecto
         rec.flows = has_flows(p.second);
         m[p.first] = std::move(rec);
     }
-    encode(world, rx, rz, m, out);
+    encode(world, rx, rz, m, out, nullptr, 0, land);
 }
+bool reg_land_of_bytes_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, int* land) { return parse(p, n, world, rx, rz, nullptr, nullptr, nullptr, land); }
 
 }  // namespace ember::console::vox

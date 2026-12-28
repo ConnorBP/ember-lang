@@ -533,7 +533,7 @@ bool flow_format_ok() {
   auto bad = [&](const std::vector<uint8_t>& f) { if (vox::reg_validate(f.data(), f.size(), W, RX, RZ)) all = false; };
   { auto f = good; f[2] = 1; bad(f); }   // an older form of it: a running cell is no block there
   { auto f = good; f[2] = 2; bad(f); }
-  { auto f = good; f[2] = 4; bad(f); }   // a newer one
+  { auto f = good; f[2] = 5; bad(f); }   // a newer one (4 is the land number's format)
   { auto f = good; f[2] = 255; bad(f); }
   { auto f = good; f.push_back(0); bad(f); }
   for (size_t n = 0; n + 1 < good.size(); ++n) { auto f = good; f.resize(n); bad(f); }   // every cut short
@@ -565,7 +565,7 @@ bool newer_format_left_alone() {
   pcs.emplace_back(5, e);
   std::vector<uint8_t> payload;
   vox::reg_encode_for_test(kSeed, 0, 0, pcs, &payload);
-  payload[2] = 4;
+  payload[2] = 5;   // (format 4 is the land rule's: the next is a newer program's)
   for (char c : {'a', 'b'}) {
     std::vector<uint8_t> file;
     ls::region_encode(kSeed, 0, 0, c == 'a' ? 9 : 8, payload.data(), payload.size(), file);
@@ -583,6 +583,157 @@ bool newer_format_left_alone() {
   stop(h2);
   bool same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a && slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b')) == before_b;
   return told && same;
+}
+
+// ------------------------------------------------------------------ the land number of a region (format 4)
+// the test cart with a rule 2: the ground is 10 blocks higher (stone to 28, earth at 29, the far map 30); `rule` is the rule the piece or cell is made with
+std::string cart_rule2() {
+  std::string c = kCart;
+  auto sub = [&](const std::string& a, const std::string& b) { const size_t at = c.find(a); if (at != std::string::npos) c.replace(at, a.size(), b); };
+  sub("fn rule_body(x0: i64, z0: i64) {", "fn rule_body(x0: i64, z0: i64, top: i64) {");
+  sub("vox_box(at(x, 0, z), at(x, 18, z), 1, -1);", "vox_box(at(x, 0, z), at(x, top - 1, z), 1, -1);");
+  sub("vox_set(x, 19, z, 2);", "vox_set(x, top, z, 2);");
+  sub("@land\nfn make(x0: i64, z0: i64) { rule_body(x0, z0); }", "@land(2)\nfn make(x0: i64, z0: i64, rule: i64) { let mut top: i64 = 19; if (rule >= 2) { top = 29; } rule_body(x0, z0, top); }");
+  sub("@far\nfn look(x: i64, z: i64) -> i64 { return far(20, 2); }", "@far(2)\nfn look(x: i64, z: i64, rule: i64) -> i64 { if (rule >= 2) { return far(30, 2); } return far(20, 2); }");
+  return c;
+}
+// the land at a column: 1 = the ground of rule 1 (earth at 19), 2 = of rule 2 (earth at 29), 0 = neither
+int ground_of(int64_t x, int64_t z) {
+  if (vox::get(x, 19, z) == 2 && vox::get(x, 20, z) == 0) return 1;
+  if (vox::get(x, 29, z) == 2 && vox::get(x, 30, z) == 0 && vox::get(x, 25, z) == 1) return 2;
+  return 0;
+}
+void settle_at(Host& h, int64_t bx, int64_t bz) { cam(bx, bz); settle(h, 100); for (int i = 0; i < 40; ++i) tick(h); }
+// a world of the first rule with a tower: the program has a second rule; the tower region keeps its ground, a region never touched has the new hills; both after a save and a load; the far map agrees
+bool land_numbers_ok(bool control, std::string* why) {
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(10, control ? 1 : 0);   // the control: the numbers of the regions are not read (every region takes the newest rule)
+  bool good = true;
+  auto no = [&](const std::string& m) { good = false; if (why && why->empty()) *why = m; };
+  Host h;
+  h.bind_mem();
+  const Plan p{100, 100, 116, 116};
+  g_src_override.clear();
+  if (!start(h, 100, 100)) { no("the first start"); return false; }
+  build(h, p);
+  stop(h);
+  const auto key0 = std::make_tuple(kSeed, int64_t(0), int64_t(0)), key1 = std::make_tuple(kSeed, int64_t(1), int64_t(0));
+  if (!h.mem.count(key0)) { no("no file for the tower"); return false; }
+  const std::vector<uint8_t> f0 = h.mem[key0];
+  int land = 0;
+  if (f0[2] > 3 || !vox::reg_land_of_bytes_for_test(f0.data(), f0.size(), kSeed, 0, 0, &land) || land != 1) no("the file of a program without numbers is not rule 1 as format 1 to 3");
+  // the program with the second rule
+  g_src_override = cart_rule2();
+  h.pend.clear();
+  if (!start(h, 480, 0)) { no("the second start (a cart with @land(2))"); if (why) *why += " " + log_text(); g_src_override.clear(); return false; }
+  settle_at(h, 480, 0);
+  if (ground_of(500, 5) != 1 || ground_of(511, 100) != 1) no("the region of the tower (x 500) is not made with rule 1");
+  if (ground_of(512, 5) != 2 || ground_of(520, 100) != 2 || ground_of(600, -30) != 2) no("the region never touched (x 512 on) has not the hills of rule 2");
+  // the far map: from 200 blocks west both regions are in it
+  settle_at(h, 200, 0);
+  for (int t = 0; t < 6000 && vox::far_ok_exact() < 100; ++t) tick(h);
+  int fh = 0, fi = 0;
+  far_cell(520 >> 2, 8 >> 2, &fh, &fi);
+  if (fh != 30 || fi != 2) no("the far map of the new region (x 520) does not use rule 2 (height " + std::to_string(fh) + ")");
+  far_cell(400 >> 2, 8 >> 2, &fh, &fi);
+  if (fh != 20 || fi != 2) no("the far map of the old region (x 400) does not use rule 1 (height " + std::to_string(fh) + ")");
+  // back at the tower: every block as before, the ground round it is rule 1
+  settle_at(h, 100, 100);
+  { int64_t bad_n = check_blocks(p, nullptr);
+    if (bad_n != 0) {
+      int64_t shown = 0;
+      std::string ex;
+      for (int64_t x = 94; x < 130 && shown < 3; ++x) for (int64_t z = 94; z < 130 && shown < 3; ++z) for (int64_t y = 0; y < 50 && shown < 3; ++y) if (vox::get(x, y, z) != expect_at(p, x, y, z)) { ex += " (" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ": " + std::to_string(vox::get(x, y, z)) + " not " + std::to_string(expect_at(p, x, y, z)) + ")"; ++shown; }
+      no("the tower and its ground are not as built (rule 1 under it): " + std::to_string(bad_n) + " wrong" + ex);
+    } }
+  // the player builds in the new region: it gets rule 2 as its number
+  settle_at(h, 480, 0);
+  cmd(2, 520, 40, 5, 7); tick(h, 3);
+  cmd(2, 530, 29, 5, 7); tick(h, 3);
+  stop(h);
+  if (!h.mem.count(key1)) { no("no file for the new region"); g_src_override.clear(); return false; }
+  const std::vector<uint8_t> f1 = h.mem[key1];
+  int land1 = 0;
+  if (f1[2] != 4 || !vox::reg_land_of_bytes_for_test(f1.data(), f1.size(), kSeed, 1, 0, &land1) || land1 != 2) no("the region built in under rule 2 is not a format 4 file with the number 2");
+  if (h.mem[key0] != f0) no("the region of the tower was written again, or differently, though nothing in it changed");
+  // saved and loaded: the same
+  if (!start(h, 480, 0)) { no("the third start: " + log_text()); g_src_override.clear(); return false; }
+  settle_at(h, 480, 0);
+  if (vox::get(520, 40, 5) != 7 || ground_of(540, 100) != 2 || ground_of(512, 5) != 0 + (vox::get(512, 29, 5) == 2 ? 2 : 0)) no("after a save and a load the new region lost its block or its rule");
+  if (ground_of(500, 5) != 1) no("after a save and a load the tower's region is not rule 1");
+  // a program that knows only the first rule meets the number 2: it uses its newest and says so once
+  g_src_override.clear();
+  ec_log_clear();
+  if (!start(h, 480, 0)) { no("the fourth start: " + log_text()); return false; }
+  settle_at(h, 480, 0);
+  if (ground_of(540, 100) != 1) no("a region numbered above the newest rule is not made with the newest");
+  const std::string lg = log_text();
+  const size_t at1 = lg.find("newer than this game's newest");
+  if (at1 == std::string::npos || lg.find("newer than this game's newest", at1 + 1) != std::string::npos) no("the log does not say once that a region's rule is newer than the game's newest");
+  cmd(2, 531, 29, 5, 7); tick(h, 3);
+  stop(h);
+  {
+    const std::vector<uint8_t> f1b = h.mem[key1];
+    int l = 0;
+    if (f1b[2] != 4 || !vox::reg_land_of_bytes_for_test(f1b.data(), f1b.size(), kSeed, 1, 0, &l) || l != 2) no("a program that does not know the rule changed the number of the region");
+  }
+  vox::reg_test_knob(10, 0);
+  return good;
+}
+// format 4 in the codec: the bytes, every cut, a number out of range, an older reader (it refuses the file: it reads formats up to 3 only)
+bool format4_ok() {
+  vox::reg_test_knob(0, 0);
+  const int64_t W = 777, RX = 3, RZ = -2;
+  std::vector<std::pair<int, vox::Edits>> pcs;
+  vox::Edits e;
+  for (int y = 20; y < 30; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 125 | (y - 20) << 7 | 1u << 15);
+  for (int y = 30; y < 33; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 7);
+  pcs.emplace_back(5, e);
+  std::vector<uint8_t> f1, f2, f3;
+  vox::reg_encode_for_test(W, RX, RZ, pcs, &f1, 1);
+  vox::reg_encode_for_test(W, RX, RZ, pcs, &f2, 2);
+  vox::reg_encode_for_test(W, RX, RZ, pcs, &f3, 300);
+  bool all = true;
+  auto chk = [&](bool c, const char* m) { if (!c) { all = false; std::fprintf(stderr, "format4: %s\n", m); } };
+  chk(f1[2] == 3 , "f1 is 3");
+  chk(f2[2] == 4 && f3[2] == 4, "format byte");
+  int l = 0;
+  chk(vox::reg_land_of_bytes_for_test(f2.data(), f2.size(), W, RX, RZ, &l) && l == 2, "land 2");
+  chk(vox::reg_land_of_bytes_for_test(f3.data(), f3.size(), W, RX, RZ, &l) && l == 300, "land 300");
+  chk(vox::reg_land_of_bytes_for_test(f1.data(), f1.size(), W, RX, RZ, &l) && l == 1, "land 1");
+  // a region of rule 1 is written as it always was: the bytes of format 3 after the header
+  chk(f2.size() == f1.size() && std::equal(f1.begin() + 3, f1.begin() + 19, f2.begin() + 3) && std::equal(f1.begin() + 19, f1.end() - 2, f2.begin() + 21), "same body (format 4 leaves out the empty things section: its clock and its count)");
+  // what the program of today (format 3) does with the file: its check is "format 1 to 3": it refuses 4 (it reads it as a newer program's and leaves the file alone)
+  auto old_reader_takes = [](const std::vector<uint8_t>& f) { return f.size() >= 3 && f[0] == 'E' && f[1] == 'R' && f[2] >= 1 && f[2] <= 3; };
+  chk(old_reader_takes(f1) && !old_reader_takes(f2), "old reader");
+  int bn = 0;
+  auto bad = [&](const std::vector<uint8_t>& f) { ++bn; if (vox::reg_validate(f.data(), f.size(), W, RX, RZ)) { all = false; std::fprintf(stderr, "format4: bad #%d taken (size %zu)\n", bn, f.size()); } };
+  for (size_t n = 0; n + 1 < f2.size(); ++n) { auto f = f2; f.resize(n); bad(f); }
+  { auto f = f2; f.push_back(0); bad(f); }
+  { auto f = f2; f[19] = 1; bad(f); }       // the number 1 is never written as format 4
+  { auto f = f2; f[19] = 0; bad(f); }
+  { auto f = f2; f[20] = 4; bad(f); }       // a flag that does not exist
+  { auto f = f2; f[20] = 2; bad(f); }       // the things section is said to follow and does not
+  { auto f = f2; f[20] = 0; bad(f); }       // running liquid in a file that says it has none
+  { auto f = f2; f[2] = 3; bad(f); }
+  { auto f = f2; f[2] = 5; bad(f); }
+  chk(vox::reg_validate(f2.data(), f2.size(), W, RX, RZ), "good taken");
+  for (int i = 0; i < 30000; ++i) {
+    auto f = f2;
+    const int k = 1 + rnd(3);
+    for (int j = 0; j < k; ++j) f[size_t(rnd(int(f.size())))] = uint8_t(rnd(256));
+    if (rnd(4) == 0) f.resize(size_t(rnd(int(f.size()))));
+    (void)vox::reg_validate(f.data(), f.size(), W, RX, RZ);
+  }
+  // things in a region of rule 2
+  {
+    std::vector<vox::StoredThing> th(1);
+    th[0].piece = 5; th[0].kind = 3; th[0].x = 1; th[0].y = 20; th[0].z = 2; th[0].w[0] = 9; th[0].ago = 4;
+    std::vector<uint8_t> f;
+    vox::reg_encode_things_for_test(W, RX, RZ, pcs, th, 100, &f);   // (rule 1: format 3)
+    chk(f[2] == 2, "things only: format 2 as before");
+  }
+  return all;
 }
 // a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
 bool full_store_ok(bool truncating) {
@@ -1025,6 +1176,13 @@ int main(int argc, char** argv) {
   control("hostile file: the loader without its checks takes a file with a block that does not exist and a run past the piece", !hostile_ok(true));
   ok(flow_format_ok(), "region format 3 (running liquid): a good file is taken, every other form of it and every cut is refused, formats 1 and 2 are still taken, 30,000 damaged files do nothing");
   ok(newer_format_left_alone(), "a region file of a newer format than the program knows is refused, the log says it is a newer program's and not damaged, and the files are never written over");
+  ok(format4_ok(), "region format 4 (the land rule of a region): a good file is taken, a region of rule 1 is written as it was, every cut and every wrong flag is refused, 30,000 damaged files do nothing, the program of today refuses it");
+  {
+    std::string why;
+    const bool lnok = land_numbers_ok(false, &why);
+    ok(lnok, "a world of the first rule with a tower, the program given a second rule: the tower keeps its ground, a region never touched has the new hills, both after a save and a load, and the far map agrees; a number above the newest uses the newest and the log says so once (" + why + ")");
+    control("land numbers: the numbers of the regions not read (the tower's region takes the new rule)", !land_numbers_ok(true, nullptr));
+  }
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
 

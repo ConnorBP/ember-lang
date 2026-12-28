@@ -68,8 +68,9 @@ fn boot() {
 )EMB";
 constexpr int64_t kSeed = 777;
 
+inline std::string g_src_override;   // a test that runs another cart than kCart sets this (empty: kCart)
 inline bool load_cart() {
-  const std::string src = kCart;
+  const std::string src = g_src_override.empty() ? std::string(kCart) : g_src_override;
   ec_log_clear();
   ec_set_backend(std::getenv("REGION_BACKEND") ? std::atoi(std::getenv("REGION_BACKEND")) : 1);   // (1: the interpreter, 0: the compiler; the costs are printed with either)
   char* sb = ec_src_buffer(int(src.size()));
