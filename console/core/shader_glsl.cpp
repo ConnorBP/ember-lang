@@ -63,6 +63,20 @@ const char kPrelude[] =
     "}\n";
 
 
+// The notes in the texts above are for who reads this file. The driver gets none: they took 4,500 of the 60,600 bytes of the block game's land, and a program's bytes are limited (kShaderTextLimit).
+void drop_comments(std::string& g) {
+    std::string out;
+    out.reserve(g.size());
+    for (size_t i = 0; i < g.size();) {
+        const size_t e = std::min(g.find('\n', i), g.size()), c = std::min(g.find("//", i), e);
+        size_t n = c;
+        if (c < e) while (n > i && g[n - 1] == ' ') --n;
+        if (n > i || c == e) { out.append(g, i, n - i); if (e < g.size()) out += '\n'; }   // (a line of notes alone goes whole)
+        i = e + 1;
+    }
+    g = std::move(out);
+}
+
 // Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.
 // layers(n, noise(x, y, z)) takes four floats in the C++ twin's native (the JIT passes 3 at most): one function for each n
 std::string noise_layers3_glsl() {
@@ -750,6 +764,7 @@ public:
             g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
             g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
             g += "}\n";
+            drop_comments(g);
             if (int64_t(g.size()) > kShaderTextLimit) {
                 refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) + ". Use fewer helpers, or fewer places that call them");
                 return false;
@@ -789,6 +804,7 @@ public:
         g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
+        drop_comments(g);
         if (int64_t(g.size()) > kShaderTextLimit) {
             refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
                                  ". Use fewer helpers, or fewer places that call them");
