@@ -13655,7 +13655,7 @@ fn lf_put(id: i64, x: i64, y: i64, z: i64) {
 fn lf_dug(id: i64, x: i64, y: i64, z: i64) {
     if (id != B_CRATE) { return; }
     let t: i64 = fi_gift_at(x, y, z);
-    if (t >= 0) { fi_claim(t); }
+    if (t >= 0) { fi_claim(t); } else if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); }
 }
 fn lf_wake(id: i64, kind: i64, slept: i64) { }
 
@@ -13745,7 +13745,7 @@ fn fires_marker() { if (fi_gt < 0 && fi_g != G_OUT) { g_fm_x = NONE; g_fm_z = NO
 
 
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; g_ll_huts = 0; fi_hk = 1;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 1;
 }
 global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
 fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }
@@ -13776,7 +13776,7 @@ fn fi_load_end() {
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; g_ll_huts = 0; fi_hk = 0;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -13803,7 +13803,8 @@ fn lf_tick() {
     fi_leap_tick(); fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
-    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } } }
+    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
+    if (fi_vil != 0 && fi_by == 0 && fi_m_t <= 0) { fi_vil = 0; let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } }
     if (fi_m_t > 0) { fi_m_t -= 1; }
     if (fi_wider > 0) { fi_wider -= 1; }
     if (fi_ring > 0) { fi_ring -= 1; }
@@ -13928,6 +13929,7 @@ fn fi_flame_sign() {
 
 
 const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;
+global fi_vil: i64 = 0;
 global fi_jp: i64 = 0;
 fn fi_leap() {
     if (fi_ps == FP_DOWN) { if (fi_pt_n > 0 && fi_n == 1) { fi_pt_t[0] = FI_POT_MAX; } return; }
@@ -13975,7 +13977,9 @@ fn fi_corner_draw() {
 
 
 fn fi_set_stone(b: i64) -> bool {
-    if (vox_get(ft_x[b], ft_y[b], ft_z[b]) != 0 || !inv_take(B_STONE, 1)) { return false; }
+    let v: i64 = vox_get(ft_x[b], ft_y[b], ft_z[b]);
+    if (v == B_STONE || (v != 0 && mine_need(v) == 0) || !inv_take(B_STONE, 1)) { return false; }
+    if (v != 0) { ll_give(drop_of(v), 1); }
     vox_set(ft_x[b], ft_y[b], ft_z[b], B_STONE);
     g_n_placed += 1; g_place_acts += 1; sfx_place();
     lf_put(B_STONE, ft_x[b], ft_y[b], ft_z[b]);
@@ -14260,7 +14264,7 @@ fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_CRATE_HOME) { return text("A BRIDGE MAY HAVE A GAP. COLD BITES"); }
     if (m == FM_NOROOM) { return text("STAND ON DRY FLAT GROUND"); }
     if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
-    if (m == FM_OUT) { return fi_fs == FS_HUT ? text("THE HUT NEAR YOU HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
+    if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }

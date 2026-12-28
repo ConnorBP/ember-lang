@@ -116,6 +116,7 @@ fn fi_flame_sign() {                           // on the strip: a small flame th
 
 // ---- the flame that leaps back: the first bowl that catches gives one to the pot that lit it, and so does the fire before which one wakes after a death ----
 const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;      // ticks from the catch until it lands; the last 60 it flies
+global fi_vil: i64 = 0;                        // 1: the news of the village of the fire lit last waits until one leaves its tower
 global fi_jp: i64 = 0;                         // ticks left; 0: nothing leaps. (The pot is full from the first of them on: a game that is left now comes back with its flame)
 fn fi_leap() {
     if (fi_ps == FP_DOWN) { if (fi_pt_n > 0 && fi_n == 1) { fi_pt_t[0] = FI_POT_MAX; } return; }      // (lit with an emberstone while the pot stands on the floor: it burns up again there)
@@ -161,9 +162,11 @@ fn fi_corner_draw() {
 }
 
 // ---- an emberstone and a cold bowl ----
-// USE on a cold bowl with an emberstone in the satchel sets it there, whatever the hand holds (a newcomer pressed the button and put his boards into the bowl). false: something lies in the bowl
+// USE on a cold bowl with an emberstone in the satchel sets it there, whatever the hand holds (a newcomer pressed the button and put his boards into the bowl). What somebody has put there before goes back into the satchel
 fn fi_set_stone(b: i64) -> bool {
-    if (vox_get(ft_x[b], ft_y[b], ft_z[b]) != 0 || !inv_take(B_STONE, 1)) { return false; }
+    let v: i64 = vox_get(ft_x[b], ft_y[b], ft_z[b]);
+    if (v == B_STONE || (v != 0 && mine_need(v) == 0) || !inv_take(B_STONE, 1)) { return false; }
+    if (v != 0) { ll_give(drop_of(v), 1); }
     vox_set(ft_x[b], ft_y[b], ft_z[b], B_STONE);
     g_n_placed += 1; g_place_acts += 1; sfx_place();
     lf_put(B_STONE, ft_x[b], ft_y[b], ft_z[b]);

@@ -170,6 +170,15 @@ async function stoneSection() {
   };
   let r = await bowl(CART); check(/POINT AT THE BOWL: L2/.test(r.said) && /L2: SET THE EMBERSTONE/.test(r.said) && r.n === 2 && r.bowl === K.B_FIRE && r.boards === 9 && r.stones === 0, 'boards in the hand, the emberstone in the satchel: the picture says L2: SET THE EMBERSTONE, and L2 does it: the bowl burns (' + JSON.stringify([r.n, r.bowl, r.boards, r.stones]) + ')');
   r = await bowl(mutate(CART, 'return fi_set_stone(b);', 'return false;')); control(r.n === 1 && r.boards === 8, 'the button puts the boards into the bowl (' + JSON.stringify([r.n, r.bowl, r.boards]) + ')');
+  // the hut's crate dug up instead of opened: the emberstone is not lost. A crate of one's own that is dug gives itself and no more
+  const dug = async (src) => {
+    const n = new Newcomer(src), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(140); await n.empty(); const h = await b.hut(1);
+    for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.y, h.z - 2, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } await b.idle(20); await b.dig(h.x, h.y, h.z, 400); await b.idle(60); const st = await inv(b, K.B_STONE);
+    for (let i = 0; i < 24; i++) await b.cmd(4, i, 0, 0); await b.cmd(4, 0, K.B_CRATE, 1); await b.cmd(6, 0); await b.lookAt(h.x + 0.5, h.y + 0.02, h.z + 0.5); await b.press(BTN.L2, 12); const own = (await block(b, h.x, h.y, h.z)) === K.B_CRATE; await b.dig(h.x, h.y, h.z, 400); await b.idle(60);
+    return { st, own, after: b.st.inv };
+  };
+  r = await dug(CART); check(r.st === 1 && r.own && r.after === 1, 'the hut\'s crate dug up gives what it holds, the emberstone too; one\'s own crate gives itself (' + JSON.stringify(r) + ')');
+  r = await dug(mutate(CART, ' else if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); }', '')); control(r.st === 0, 'whoever digs the hut\'s crate loses the emberstone (' + JSON.stringify(r) + ')');
   // at the foot of a cold tower the way to its bowl is said; and a blow is answered with free hands
   { const n = new Newcomer(CART), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(200); const h = await b.bowl(-1, 0);
     for (let k = 0; k < 500; k++) { await b.cmd(120, h.x, h.foot + 1, h.z - 7, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; } const q = await n.now();

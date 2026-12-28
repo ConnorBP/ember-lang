@@ -437,10 +437,10 @@ fn lf_put(id: i64, x: i64, y: i64, z: i64) {
     let b: i64 = fi_bowl_at(x, y, z);
     if (b >= 0 && y == ft_y[b] && ft_b[b] == 0) { fi_try(b, false, false); }
 }
-fn lf_dug(id: i64, x: i64, y: i64, z: i64) {      // a crate that is dug while its gift waits gives the gift first
+fn lf_dug(id: i64, x: i64, y: i64, z: i64) {      // a crate that is dug while its gift waits gives the gift first, and so does the cache of a hut (whoever dug it lost the emberstone; a crate of one's own is marked: lf_put)
     if (id != B_CRATE) { return; }
     let t: i64 = fi_gift_at(x, y, z);
-    if (t >= 0) { fi_claim(t); }
+    if (t >= 0) { fi_claim(t); } else if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); }
 }
 fn lf_wake(id: i64, kind: i64, slept: i64) { }
 // an emberstone that waits in a bowl catches the moment its rule holds
@@ -530,7 +530,7 @@ fn fires_marker() { if (fi_gt < 0 && fi_g != G_OUT) { g_fm_x = NONE; g_fm_z = NO
 
 // ---- the start, the save, the way home ----
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; g_ll_huts = 0; fi_hk = 1;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 1;
 }
 global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
 fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }      // the march of the fire lit last, or home's before any
@@ -561,7 +561,7 @@ fn fi_load_end() {                             // a save that says "no fire burn
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; g_ll_huts = 0; fi_hk = 0;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -588,7 +588,8 @@ fn lf_tick() {
     fi_leap_tick(); fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
-    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } } }      // the fire burns: its village is the next thing to see
+    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
+    if (fi_vil != 0 && fi_by == 0 && fi_m_t <= 0) { fi_vil = 0; let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } }      // the fire burns: its village is the next thing to see, once one leaves the tower (on top one looks at the smokes)
     if (fi_m_t > 0) { fi_m_t -= 1; }
     if (fi_wider > 0) { fi_wider -= 1; }
     if (fi_ring > 0) { fi_ring -= 1; }

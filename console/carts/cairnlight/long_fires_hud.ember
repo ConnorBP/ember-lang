@@ -274,7 +274,7 @@ fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_CRATE_HOME) { return text("A BRIDGE MAY HAVE A GAP. COLD BITES"); }
     if (m == FM_NOROOM) { return text("STAND ON DRY FLAT GROUND"); }
     if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
-    if (m == FM_OUT) { return fi_fs == FS_HUT ? text("THE HUT NEAR YOU HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
+    if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
