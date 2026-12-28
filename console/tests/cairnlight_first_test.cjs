@@ -430,7 +430,7 @@ async function keptSection() {
   check(w.stuck && w.laid && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
   w = await wayOut(mutate(CART, '(save_bad() && g_wd_cur == 0)', '(g_have_save != 0 && g_wd_cur == 0)'));
   control(!w.laid && w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
-  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
+  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? sl + 16 * 8 : sl)', 'blob_save(g_sv[..], sl + 16 * 8)'));
   control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
   // the same way out on the island (its world lies in slot 1): whoever has a damaged island stays there, is told, and HOLD B lays a new one that is saved
   const isle = async (src) => {
