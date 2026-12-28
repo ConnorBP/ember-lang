@@ -1,6 +1,6 @@
-console/carts/cairnlight.ember 0 54528 8b9be3a6e6da95da
+console/carts/cairnlight.ember 0 54528 e20065103dccd345
 console/carts/cairnlight.ember 1 38667 f1d9afb7e6313682
-console/carts/cairnlight.ember 2 55916 347b0d8b3df550c8
+console/carts/cairnlight.ember 2 55916 36f7797243da639b
 console/carts/cairnlight.ember 3 40035 1abe9311fbba3081
 console/carts/drift_rock.ember 0 7111 675a91863ef9e613
 console/carts/kiln_stack.ember 0 5337 0522fab23e0ccdc4
@@ -84,6 +84,7 @@ console/tests/shaders_vox/endless_view.ember 0 31000 ce16475a14437050
 console/tests/shaders_vox/endless_view.ember 1 31493 9ea89b86ffa68f48
 console/tests/shaders_vox/far_view.ember 0 32073 d191f072895ff608
 console/tests/shaders_vox/far_view.ember 1 33332 ca06461c056cede2
+console/tests/shaders_vox/flow_view.ember 0 23008 38c5970d7fc5e79c
 console/tests/shaders_vox/hostile.ember 0 23643 edf63d84a50a8647
 console/tests/shaders_vox/looktable.ember 0 22935 a61a5eef47632fdd
 console/tests/shaders_vox/plants.ember 0 24739 15d7f6e9ef9dbb59
