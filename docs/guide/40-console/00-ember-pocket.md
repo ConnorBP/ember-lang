@@ -896,7 +896,8 @@ switched the shell on.
 
 **Rules for carts that read the sticks.**
 
-1. The left stick also drives the D-pad bits (past about 37% of travel), and on a keyboard W A S D and the arrow keys
+1. The left stick also drives the D-pad bits (pressed past about 37% of travel, let go below 27%; a push up to about 30
+   degrees askew is one direction, nearer to the diagonal it is two), and on a keyboard W A S D and the arrow keys
    drive both the D-pad and a stick. A stick-aware cart therefore treats the D-pad as movement only while both sticks
    read 0 on that tick. Otherwise one push counts twice.
 2. Keep every action reachable with buttons 0..7. Treat 8..13 and the sticks as shortcuts.

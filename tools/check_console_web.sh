@@ -404,6 +404,12 @@ wave2_showcase_carts() {
     node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { show_log 40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
     grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
   done
+  # LANTERN CROSS played by a person's hands (a sloppy stick, a rolling thumb, a finger on glass, 100 to 250 ms of reaction), the road and the river
+  # told apart, landing on every platform; and the same stick in other games of steps and in the launcher
+  for id in lantern_cross_river stick_steps; do
+    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { show_log 40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
+    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
+  done
   echo "== showcase cart tests: $((SECONDS - t_sc)) s (time is information only)"
   return "$sub_rc"
 }
