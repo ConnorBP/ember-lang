@@ -70,7 +70,10 @@ int64_t land_fill(const int64_t lo[3], const int64_t hi[3], int id, int over, bo
 // a cell was written by the cart (physical column): kept for the piece it is in
 void win_note(int px, int y, int pz);
 void win_free();
-bool win_collect_edits(int slot, std::vector<std::pair<uint16_t, uint8_t>>* v);   // the cells the cart wrote in the piece in a slot, with what they hold (false when none)
+void win_flow_note(int px, int y, int pz, int mode);   // running liquid wrote a cell (console_vox_flow.cpp)
+bool win_cell_edited(int px, int y, int pz);
+bool win_edited_cells(int slot, std::vector<uint32_t>* out);   // the changed cells of a piece: physical x | z << 8 | y << 16
+bool win_collect_edits(int slot, std::vector<std::pair<uint16_t, uint16_t>>* v);   // the cells the cart wrote in the piece in a slot, with what they hold (false when none)
 
 // ---- light (console_vox_light.cpp) ----
 void light_new_world();                        // everything is sky, the world needs a relight

@@ -27,7 +27,7 @@ fn ll_seen_v(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
 }
 fn ll_stand_y(x: i64, z: i64, fy: i64) -> i64 {          // the cell to stand in on the column, or 0: dry firm ground, two free cells, not far over or under the tower's foot
     let y: i64 = top_cell(x, z, min(fy + 14, 62)) + 1; let g: i64 = vox_get(x, y - 1, z);
-    if (g <= 0 || g == B_WATER || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
+    if (g <= 0 || is_water(g) || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
     return y;
 }
 const LW_D: i64[7] = [24, 21, 27, 18, 30, 15, 12];
@@ -96,7 +96,7 @@ fn ll_pot_floor() -> bool {
     for (let mut k: i64 = 1; k >= 0 - 1; k -= 1) { if (vox_get(ft_x[i] - 1, h, ft_z[i] + k) == 0 && vox_get(ft_x[i] - 1, h - 1, ft_z[i] + k) > 0 && !cell_hits_body(ft_x[i] - 1, h, ft_z[i] + k)) { return fi_pot_set(ft_x[i] - 1, h, ft_z[i] + k); } }
     return false;
 }
-fn ll_open(v: i64) -> i64 { return (v > 0 && v != B_WATER && v != B_POT) ? 0 : 1; }
+fn ll_open(v: i64) -> i64 { return (v > 0 && !is_water(v) && v != B_POT) ? 0 : 1; }
 fn ll_blocks() -> i64 {                  // blocks in the satchel that make a step
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { let id: i64 = g_inv_id[i]; if (g_inv_n[i] > 0 && placeable(id) && !falls(id) && hardness(id) >= 20) { n += g_inv_n[i]; } }
@@ -149,11 +149,11 @@ fn ll_edge_target() -> i64 {
     let x: i64 = g_px >> 8; let y: i64 = (g_py + 32) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
     if (y < 2 || vox_get(x, y, z) != 0) { return NONE; }
     let u: i64 = vox_get(x, y - 1, z);
-    if (u == B_AIR || u == B_WATER) { return cell(x, y - 1, z); }          // you lean out over the edge already
+    if (u == B_AIR || is_water(u)) { return cell(x, y - 1, z); }          // you lean out over the edge already
     let a: i64 = vox_get(x + sdx(q), y - 1, z + sdz(q));
-    if ((a != B_AIR && a != B_WATER) || vox_get(x + sdx(q), y, z + sdz(q)) != B_AIR) { return NONE; }
+    if ((a != B_AIR && !is_water(a)) || vox_get(x + sdx(q), y, z + sdz(q)) != B_AIR) { return NONE; }
     let below: i64 = vox_get(x + sdx(q), y - 2, z + sdz(q));
-    return (a == B_WATER || below == B_AIR || below == B_WATER) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;       // (one step down is no edge)
+    return (is_water(a) || below == B_AIR || is_water(below)) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;       // (one step down is no edge)
 }
 // In home's tower: whatever height of the wall behind a gap one points at, the block goes where the step was (a block set too high would close the stair). NONE: the cell has nothing to do with the gaps
 fn ll_gap_target(x: i64, y: i64, z: i64) -> i64 {

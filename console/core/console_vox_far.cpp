@@ -20,6 +20,7 @@
 #include <cstring>
 #include <vector>
 
+#include "console_vox_flow.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
 
@@ -52,10 +53,10 @@ struct Far {
 Far* g_far = nullptr;
 uint32_t g_next_stamp = 1;   // the first stamp of the next map (it runs on across far_free)
 int g_far_knob = 0;
-int64_t g_rule_x = 0, g_rule_z = 0;
+int64_t g_rule_x = 0, g_rule_z = 0, g_rule_n = 1;
 bool g_rule_on = false;   // the author's @far function runs: its block (what __far_x and __far_z answer)
 bool call_rule(FarRule rule, void* ctx, int64_t x, int64_t z, int64_t* u, int64_t* out) {
-    g_rule_x = x; g_rule_z = z; g_rule_on = true;
+    g_rule_x = x; g_rule_z = z; g_rule_on = true; g_rule_n = reg_rule_of_cell(x >> 2, z >> 2);
     const bool ok = rule(ctx, x, z, u, out);
     g_rule_on = false;
     return ok;
@@ -140,24 +141,30 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id, int* lamp = nullptr) {
     // the cell's first block is (cx * 4, cz * 4): its four columns are in the same piece (a piece is 16 blocks, a cell 4, both aligned)
     if (!win_locate(cx * 4, cz * 4, &px, &pz)) return false;
     if (!win_slot_whole(win_slot(px, pz))) return false;
-    int bh = 0, bid = 0, em = 0;
+    int bh = 0, bid = 0, em = 0, runs = 0, rh = 0, rid = 0;   // rh, rid: the highest running liquid; runs: the columns it stands on
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 4; ++k) {
             const uint8_t* c = S.cells + (int64_t(px + i) * 256 + (pz + k)) * 64;
             int ct = -1;
+            bool ran = false;
             for (int y = S.sy - 1; y >= 0; --y) {
                 const int v = c[y];
                 if (v == 0 || (v & 0x80)) continue;
-                if (S.blk[v].thin) continue;   // a plant, a post or an open door is not the horizon
-                ct = y;
+                if (S.blk[v].thin && !S.blk[v].clear) continue;   // a plant, a post or an open door is not the horizon
+                if (ct < 0) ct = y;
+                if (flow_run_id(v)) {   // a brook one block wide is not a cell of water four wide: what it runs over is the land, unless it covers half of the cell (below)
+                    if (!ran) { ran = true; ++runs; if (y + 1 > rh) { rh = y + 1; rid = v; } }
+                    continue;
+                }
                 if (y + 1 > bh) { bh = y + 1; bid = v; }
                 break;
             }
             if (lamp && ct >= 0) em = std::max(em, column_emit_top(c, ct));   // a light block at the top of the four columns: a lamp stands here
         }
+    if (runs >= 8 && rh > bh) { bh = rh; bid = rid; }
     *h = bh;
     *id = bid;
-    if (lamp) *lamp = em * 16;
+    if (lamp) *lamp = em * 16;   // (slag is a lamp also where it is narrow: by night it is a spark on the horizon)
     return true;
 }
 
@@ -241,6 +248,7 @@ bool far_active_xz(int64_t* x, int64_t* z) {
     *x = g_rule_x; *z = g_rule_z;
     return true;
 }
+int64_t far_rule_now() { return g_rule_on ? g_rule_n : 1; }
 void far_free() {
     if (g_far) g_next_stamp = g_far->stamp + 2;   // the next map's stamps run on above these: no host's old stamp can look like a recent one of the new map
     delete g_far;

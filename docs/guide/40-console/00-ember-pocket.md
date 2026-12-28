@@ -522,7 +522,8 @@ A side q counts the way the look turns: 0 is +z, 1 is +x, 2 is -z and 3 is -x, s
 | Number | Look |
 |---|---|
 | 32 | the look "glows by texel": a cart's own shader reads it (`vox_kind(h) & 128`) and shows the texels of its glowing colours at full strength, the rest lit like any block (veins in stone, lit windows, slag under a crust); `vox_draw` without a graphics chip shows the whole block at full light |
-| 33 | clear glass (kept for the glass's own look) |
+| 33 | clear glass: light, lamps and the sun go through it, and a shader sees what lies behind (`vox_behind` in the shader guide); `vox_draw` draws it as a block with holes |
+| 34 | ice: light goes through as for 33; a shader's look ends at its face |
 | 36 to 39 | the picture on the top face slides toward side 0 to 3, one texel in 12 ticks, wrapping round the block; with `vox_skin` it moves the same way at every distance |
 | 40 to 43 | the same, and the glowing texels as for 32: molten stuff. `vox_skin` treats it as loose stuff (it has no lines to keep), so it flows at every distance |
 
@@ -604,7 +605,7 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | Signature | What it does |
 |---|---|
 | `body_set(i: i64, x: i64, y: i64, z: i64)` | put body `i` (0..47) at a place in 1/256 block, `y` its feet, `x` and `z` its middle; at rest |
-| `body_size(i: i64, w: i64, h: i64, flags: i64)` | its width and height in 1/256 block (1 to 1,024 and 1 to 2,048); flags 1 steps up one block, 2 careful (never walks off an edge it stands on), 4 floats (rises to the surface), 8 no weight, 16 curtain (walks through leaves) |
+| `body_size(i: i64, w: i64, h: i64, flags: i64)` | its width and height in 1/256 block (1 to 1,024 and 1 to 2,048); flags 1 steps up one block, 2 careful (never walks off an edge it stands on), 4 floats (rises to the surface), 8 no weight, 16 curtain (walks through leaves), 32 running liquid carries it along (`vox_flow`) |
 | `body_vel(i: i64, vx: i64, vy: i64, vz: i64)` | its speed in 1/4,096 block a tick (clamped to 4,095) |
 | `body_step(i: i64) -> i64` | one tick: weight (64 a tick, at most 2,032; in water 16 and 224), then x, z and y one axis at a time against the cells; it never ends inside a block or outside the world. Returns bits: 1 on ground, 2 hit x, 4 hit z, 8 hit head, 16 feet in water, 32 eyes in water, 64 stepped up, and from bit 8 the quarter blocks fallen when it landed (0 landing in water). A jump speed of 848 rises 1.27 blocks. Charges 24 |
 | `body_get(i: i64, what: i64) -> i64` | 0..2 place (1/256), 3..5 speed, 6 the block underfoot, 7 on ground |
@@ -617,7 +618,7 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_unpack(src: u8[], at: i64) -> i64` | read what `vox_pack` wrote; everything is checked first, so a bad buffer changes nothing and returns -1; returns the end |
 | `vox_path(cell: i64, r: i64) -> i64` | build a walk field toward a cell: breadth first over places a body can stand, up 1 and down 3, out to `r` (1..24) blocks; bits 8..11 of `r` make cells lit above that lamp light count as walls (creatures that shun light). Returns the places reached. Charges nodes * 4 + probes |
 | `vox_toward(x: i64, y: i64, z: i64) -> i64` | the next cell (`x \| y << 8 \| z << 16`) to step to from a cell, or -1 |
-| `blob_save(data: u8[], arg: i64) -> i64` | hand bytes to the host to keep: `arg` is the slot (0..3) plus 16 times the length (at most 131,072). Returns the save number, 0 if refused. Charges one per 8 bytes |
+| `blob_save(data: u8[], arg: i64) -> i64` | hand bytes to the host to keep: `arg` is the slot (0..3) plus 16 times the length (at most 131,072). Returns the save number, 0 if refused. In an endless world the changed regions are made safe first (see "A save is one moment"). Charges one per 8 bytes |
 | `blob_load(dst: u8[], slot: i64) -> i64` | the stored bytes: the length, 0 for none, minus the length if `dst` is too small |
 | `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
 | `pad_caps() -> i64` | what the player holds, from the first frame: bit 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 a D-pad of its own, 6 stick clicks, 7 keyboard, 8 mouse, 9 touch |
@@ -642,6 +643,85 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `thing_near(x: i64, z: i64, r: i64, kind: i64) -> i64` | lists the awake things of `kind` (0 for any) within `r` blocks of `(x, z)`, nearest first and then by id (every machine makes the same list; at most 1,024); returns how many. Read the list with `thing_nth` |
 | `thing_nth(i: i64) -> i64` | the id of the `i`-th thing of the last `thing_near` (0 past the end) |
 
+#### Water and slag that run
+
+A cart can let a liquid run: water that leaves a spring, goes down a hill, fills a hollow at its foot and stops; slag that crawls. Five words, all of them in the world of the blocks above. A cart that never calls `vox_flow` pays nothing for them and draws every picture exactly as before.
+
+| Signature | What it does |
+|---|---|
+| `vox_flow(source: i64, running: i64, how: i64, meets: i64) -> i64` | from now on the block `source` (a still liquid: the cart writes it, and so does the land) runs as the block `running` (which only the console writes). Call it once for each liquid (two at most), after `vox_new` or `vox_endless` and before the first piece of land is made, and give both blocks the liquid flag 1 in `vox_block` (the source may be a solid block too: slag is one you stand on). It holds for this world: after the next `vox_new` or `vox_endless` nothing runs until you call it again. Returns 1, or 0 with one log line when it is refused. `how`: bits 0 to 3 the blocks it reaches over flat ground (1 to 7), bits 4 to 11 the ticks a block takes (4 to 255), bits 12 to 22 the largest hollow it fills (0 to 1,024 cells), bits 24 to 27 how much thinner a block of channel makes it, of 64 (0: not at all), bits 28 to 39 the largest still pond of the land that runs out when something runs away from it (0: none; endless worlds only), bit 40: `flow_next` tells every place it comes to. `meets`: the other liquid's source in bits 0 to 6 (it sets where they touch) and the block that makes in bits 8 to 14 (0: none), a still block that is no part of a liquid |
+| `vox_level(x: i64, y: i64, z: i64) -> i64` | what stands in the cell: 0 nothing, else the height in eighths of a block (1 to 8) plus 16 when it falls plus 32 when it is a source, and the way it runs (1 to 8, in eighths of a turn from +z) in bits 8 and up |
+| `vox_dip(x: i64, y: i64, z: i64) -> i64` | a bucket is dipped into the cell: the source's block, or 0 for nothing. Running water is taken without loss. Of a still body it takes one source, but not when two others stand beside or under it (two sources make a third). The cell is written for you |
+| `flow_next() -> i64` | the next place (a `vox_at` place) where running liquid washed a plant away, where two liquids made a block, or, with bit 40 of `how`, where it came to (each cell of a hollow that fills, too); -1 when there is none. Ask until -1: up to 4,096 places wait |
+| `flow_was() -> i64` | what stood there before, for the place `flow_next` just gave (0: free air) |
+
+**What it does.** Only sources and solid blocks are real; everything that runs is worked out from them, so the same blocks always come to the same picture, whatever happened before, a flood ends by itself, and what is cut off runs dry. Water goes down first, then sideways to the nearest place where it can fall within four blocks, and it goes a block less far for each block over open ground. A hollow of at most the size you gave in `how` that the water cannot leave fills up evenly, a layer at a time, and sinks again when it is cut off. A plant in its way is washed away (you are told by `flow_next`). Do not write the running block yourself: a running cell without a source is dry a moment later. A cart's writes are looked at when the tick ends, a blast of a hundred calls at once.
+
+**Cost.** The running has a budget of its own in every tick, counted in the units of a cart's tick (about 1.1 ms on the handheld, and one basin that has begun, at most); what it does not get done waits for the next tick and only makes a flood slower, never different. A write beside liquid costs up to 800 units more and a box of cells about 4 units a cell; `vox_dip` costs 200 units and, in still water, 110 for each cell it has to look through for the source (at most 1,024); what the running used in a tick beyond 100,000 units is taken from the budget of the next tick of the cart (at most a tenth of it), and the `COST` line of `console_run` counts it in. A liquid that gives light (slag) repairs the light at every cell it comes to or leaves, 0.5 ms each on the handheld, so at most two cells a tick change: slag crawls.
+
+**Bad arguments never trap.** `vox_flow` returns 0 and writes one log line when there is no world yet, when a block is not 1 to 127 or both are the same, when `running` has no liquid flag, when it reaches 0 or over 7 blocks, takes under 4 ticks a block, fills a hollow of over 1,024 cells, when it would be a third liquid, when `running` is a plant, when one block would have two parts (the running block of one liquid is the source of the other), when what two liquids make is itself a source or runs, or when a liquid that runs already would get another running block. What ran before goes on. The same call again changes nothing, so it does no harm in `@on_tick`; other numbers for the same two blocks count from then on. `vox_level`, `vox_dip`, `flow_next` and `flow_was` read: outside the world, in a world where nothing runs, or where nothing stands they give 0 (-1 for `flow_next`); `vox_dip` only writes a source it takes.
+
+A spring on a hill, with a hollow at its foot (the world is built in `@entry`, `vox_level` shows what runs):
+
+```ember
+// A spring on a hill: water that runs down the steps, fills the hollow at the foot, and stops.
+const STONE: i64 = 1;
+const SPRING: i64 = 2;   // still water: a source. Only you write it
+const RUN: i64 = 3;      // running water: only the console writes it
+global tm: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    vox_new(48, 32, 48);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 0);
+    vox_tex(r"""
+        cccccccc
+        c1cccc1c
+        cccccccc
+        cccc1ccc
+        cccccccc
+        c1cccccc
+        cccccc1c
+        cccccccc
+    """, 1);
+    vox_block(STONE, 0, 0, 0);
+    vox_block(SPRING, 1, 1, 1);          // flag 1: a liquid
+    vox_block(RUN, 1, 1, 1);
+    // blocks on flat ground | ticks a block << 4 | largest hollow it fills << 12 | a channel's cost << 24
+    vox_flow(SPRING, RUN, 7 | (12 << 4) | (512 << 12) | (1 << 24), 0);
+    vox_box(0, 47 | (3 << 8) | (47 << 16), STONE, 0 - 1);                         // the ground, four blocks thick
+    for (let mut s: i64 = 0; s < 8; s += 1) {                                     // a hill that steps down towards the viewer
+        vox_box((4 + s) << 8, 47 | ((4 + s) << 8) | ((20 - s * 2) << 16), STONE, 0 - 1);
+    }
+    vox_box(20 | (3 << 8) | (23 << 16), 28 | (3 << 8) | (28 << 16), 0, 0 - 1);     // a hollow dug at the foot
+    vox_set(24, 12, 2, SPRING);                                                    // the spring, at the top
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    tm += 1;
+    vox_cam(24 * 256, 14 * 256, 46 * 256);
+    vox_look(2048, 0 - 250, 24, 0);
+    vox_sky(6, 7, 0, 6 * 256);
+    vox_draw();
+    if (tm % 100 == 0) {             // how many cells of the hollow hold water now
+        let mut n: i64 = 0;
+        for (let mut x: i64 = 20; x <= 28; x += 1) { for (let mut z: i64 = 23; z <= 28; z += 1) { if (vox_level(x, 3, z) > 0) { n += 1; } } }
+        tracen(n);
+    }
+}
+```
+
 #### Endless worlds
 
 `vox_endless(seed)` takes the place of `vox_new` (in `@entry`, or later from the cart's own loading as Cairnlight's title does; not in `@on_reload`). The world has no edge: x and z run over 134 million blocks each way (28 bits) and y is 0 to 63. The console keeps a window of 256 x 256 columns around the camera (the same 4 MB as any world) and never moves a block when you walk; a column is kept at `x & 255`, `z & 255`. The window is cut in pieces of 16 x 16 columns, and the land of a piece comes from your own function:
@@ -658,7 +738,7 @@ fn land(x0: i64, z0: i64) {          // the piece whose lowest corner is (x0, z0
 }
 ```
 
-The function has exactly two `i64` parameters and no result, and one cart has at most one. While it runs, `vox_set`, `vox_box` and `vox_ball` write only inside its piece (what falls outside is dropped, and the log says so once per piece), `vox_get` outside it returns -1, and nothing else of the game is touched: it must make the same piece whenever it is asked (use `x`, `z` and a seed, never `frame()` or what the player did), because a piece that leaves the window is made again when it returns, and pieces are made in any order. What the player changed in a piece is kept (in memory, up to 262,144 changed cells) and put back when the piece returns.
+The function has two `i64` parameters (three when the land has a number, see "Changing the land") and no result, and one cart has at most one. While it runs, `vox_set`, `vox_box` and `vox_ball` write only inside its piece (what falls outside is dropped, and the log says so once per piece), `vox_get` outside it returns -1, and nothing else of the game is touched: it must make the same piece whenever it is asked (use `x`, `z` and a seed, never `frame()` or what the player did), because a piece that leaves the window is made again when it returns, and pieces are made in any order. What the player changed in a piece is kept (in memory, up to 262,144 changed cells) and put back when the piece returns.
 
 The console calls it for the nearest missing piece first, and makes a piece in stages that can stop and go on in the next tick: the old piece leaves its slot (its light is taken away in slices), the rule runs (it is the one stage that cannot be cut: at most a tenth of a tick on the handheld for the example), the cells and heights, and the piece's light in slices of its own. A tick spends about 150,000 units on this (`kLandTickBudget`, about a millisecond on the handheld) (what a stage did not use, or went over, is carried to the next tick; always one stage runs if a piece is missing), so a piece that arrives never makes a tick long, and a piece is ready (`vox_ready`) only when its light is made. Pieces are forgotten one at a time, as their slots are needed. A piece should cost under 1,000,000 units; a slower one is named in the log with its cost, and a rule that cannot finish in 3,000,000 units leaves an empty piece and a log line. At 12 blocks a second the console keeps at least 96 blocks around the camera made; `vox_ready()` says how many are, so a cart can wait for the first 64 before it lets the player walk.
 
@@ -688,13 +768,45 @@ Places in an endless world are wide places made with `at(x, y, z)` (a number bel
 
 A cart that calls `vox_endless` has to do nothing to keep the player's work: every block the cart writes with `vox_set`, `vox_box` and `vox_ball` outside the land rule is remembered, across sessions and at any distance from home. Land only looked at is made again from the seed and costs nothing.
 
-- The changes are kept by region of 512 x 512 blocks (32 x 32 pieces), each region a file of its own in two copies with a check sum (the web keeps the same bytes in the browser). Only a region that changed is written, at most every 30 seconds (1,800 ticks) and when the game stops, pauses or goes to the background. A kill in the middle of a save loses at most that save.
+- The changes are kept by region of 512 x 512 blocks (32 x 32 pieces), each region a file of its own in two copies with a check sum (the web keeps the same bytes in the browser). Only a region that changed is written, at most every 30 seconds (1,800 ticks), when the cart calls `blob_save` (at most once a second, see "A save is one moment"), and when the game stops, pauses or goes to the background. A kill in the middle of a save loses at most that save.
 - A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece never shows without the changes. A dug hole counts as much as a built block, also in the far map.
 - `vox_saved()` says when it is all safe (0) or what is wrong: bit 2 when the store (card or browser) is full or refuses a write (what was saved before is not touched, the changes stay in memory and are tried again), bit 4 for a region that is damaged (both copies; it is never overwritten), bit 8 when too many changes are held in memory to keep them all, bit 16 when the cart's world files have reached their total (see below).
 - Several worlds: a world is stored under its seed, or the number given to `vox_world(id)` before `vox_endless(seed)`. The cart can list what is stored with `vox_world_count()` and `vox_world_nth(i)` (a menu of saved worlds, each with a button to erase it with `vox_world_erase(id)`); to start over, `vox_world_erase(id)`.
 - In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
 - A total for all of a cart's world files: 64 MiB on the card or in the browser's store (both copies of every region of every world; the same number on every host; each region is at most 2 MiB). When it is reached nothing already stored is lost or touched, a region that is not stored yet is not stored (and a stored one may not grow past the total), the changes stay in memory, `vox_saved()` has bit 16 (alone: bit 2 is for a store that refuses), and the log says it once (`saving: the world files of this cart reached their total limit ...`). The writes are tried again later, so erasing a world with `vox_world_erase(id)` makes room.
 - Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing. Half an hour of a tower every 2 seconds and a pit every 5 in the endless example stores about 0.1 MB, (the figure is for one copy; the total counts two), so the total leaves room for some two hundred hours of that.
+
+- **A save is one moment, as far as the host lets it be.** When the cart calls `blob_save` while an endless world is in play, the console starts writing every region that has changes in the same tick (in slices, so no tick is long) and hands the blob to the host only when those regions are safe; `blob_info(slot, 0)` says 1 (writing) until then and until the host is done, 2 after. The regions go first, then the blob, so a battery that dies in between leaves the older blob beside regions that are newer by at most that one save. That half-save can be seen in two ways: a block the player *placed* is in the world and its item is still in the older blob's satchel (it is doubled), a block the player *dug* is gone from the world and the item is not yet in the older blob (it is lost). Both are one save at most, never more.
+  - The regions are written for a `blob_save` at most once a second. A cart that saves more often loses nothing: each save that is let through is the newest whose regions are safe, the last one always comes through, and `blob_info` says 1 while a newer one waits.
+  - A `blob_save` followed by another world (`vox_endless`, `vox_new`) waits for the regions of the world that was left, too.
+  - A write that fails (the store is full) does not hold the blob for ever: the blob goes and `vox_saved()` says what is wrong.
+  - While the game is being closed (`leaving()` is 1) the blob is never held; what the cart changes in the world in those ticks is written before it.
+  - A cart with no endless world, or a `blob_save` with nothing changed in the world, waits for nothing.
+
+##### Changing the land without breaking worlds
+
+A land rule that is changed after players have built under it lifts their houses into the air or buries them. Give the land a number and say which rule made each region:
+
+```ember
+@land(2)                                              // 2 is the newest rule this cart knows
+fn land(x0: i64, z0: i64, rule: i64) {                // rule: the one this piece is to be made with
+    let top: i64 = rule == 1 ? 19 : 29;               // rule 1 was flat at 19; rule 2 has hills
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            vox_box(at(x, 0, z), at(x, top - 1, z), 1, -1);
+            vox_set(x, top, z, 2);
+        }
+    }
+}
+@far(2)
+fn look(x: i64, z: i64, rule: i64) -> i64 { return far(rule == 1 ? 20 : 30, 2); }   // the horizon uses the same rule as the land
+```
+
+- The number after `@land` (1 to 9999) is the newest rule. The third parameter is the rule the piece is made with, and the cart must keep making old pieces the way it did: rule 1's text stays in the function as it was. `@land` with two parameters stays valid and means rule 1; a number above 1 needs the third parameter, and `@far` must name the same number.
+- A region gets its number when the player first changes a block in it or puts a thing in it: the newest rule at that moment. A region that was never changed has none and takes the newest each time; a region of a world made before numbers existed (region files of formats 1 to 3) is rule 1. So a tower built under rule 1 stands on the ground it was built on, and a region nobody touched shows the new hills. The number is stored with the region's changes (region format 4, two bytes); a region of rule 1 is stored exactly as before, byte for byte, and a program that knows only formats up to 3 treats a format 4 file as a newer program's: the land there is made new and the file is never written over.
+- A number greater than the cart's newest (the player went back to an older version of the game): the newest is used for that region and the log says so once.
+- The far map asks with the number of the cell's region and waits for the region to load, like the land, so the horizon and the land under your feet agree.
+- Where regions of two rules meet there is a seam at x or z a multiple of 512. A seam is a cliff unless the rule softens it: written as the rule 2 of the example, a piece within 64 blocks of a region border can mix its height with rule 1's height (`h = h1 + (h2 - h1) * w`, `w` a smooth step from 0 at the border to 1 at 64 blocks in). In a test land with a 16 block difference the biggest step between two neighbouring columns across the seam is 20 blocks as a cliff and 2 with the mix. The mix cannot know whether the neighbour region is of rule 1 (the console gives the piece its own rule only), so it also dips at borders with other rule 2 regions. Water and slag of the land stay still beside the air of the other rule until the player changes something beside them.
 
 ##### Things that stay
 

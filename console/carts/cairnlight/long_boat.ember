@@ -102,7 +102,7 @@ fn bo_load() {
 fn bt_air(v: i64) -> bool { return v == 0 || v == B_REEDS; }
 // the column (cx, cz) holds a boat: three blocks of water under the cell of air ys, and room over it
 fn bt_ok(cx: i64, cz: i64, ys: i64) -> bool {
-    if (vox_get(cx, ys - 1, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER || vox_get(cx, ys - 3, cz) != B_WATER) { return false; }
+    if (!is_water(vox_get(cx, ys - 1, cz)) || !is_water(vox_get(cx, ys - 2, cz)) || !is_water(vox_get(cx, ys - 3, cz))) { return false; }
     return bt_air(vox_get(cx, ys, cz)) && bt_air(vox_get(cx, ys + 1, cz));
 }
 fn bt_okp(x: i64, z: i64, ys: i64) -> bool { return bt_ok(x >> 8, z >> 8, ys); }
@@ -113,7 +113,7 @@ fn bt_open(x: i64, z: i64, ys: i64) -> bool {       // open water: the four plac
 fn bt_surface(x: i64, y: i64, z: i64) -> i64 {
     let mut s: i64 = y;
     let mut k: i64 = 0;
-    while (vox_get(x, s, z) == B_WATER && k < 12) { s += 1; k += 1; }
+    while (is_water(vox_get(x, s, z)) && k < 12) { s += 1; k += 1; }
     if (k == 0 || k >= 12) { return 0; }
     return s;
 }
@@ -199,6 +199,7 @@ fn bo_move(fwd: i64, steer: i64) {
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
+    fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;      // (running water carries the boat down the stream)
     if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
     // three blocks of water at the leading edge, or it beaches
     let mut blocked: bool = false;
@@ -253,7 +254,7 @@ fn bo_ride() -> bool {
 fn bt_wet_way(x: i64, z: i64, ys: i64, a: i64, d: i64) -> bool {
     for (let mut i: i64 = 1; i <= d; i += 1) {
         let cx: i64 = (x + ((isin(a) * i) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * i) >> 6)) >> 8;
-        if (vox_get(cx, ys - 1, cz) != B_WATER || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
+        if (!is_water(vox_get(cx, ys - 1, cz)) || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
     }
     return true;
 }
@@ -270,7 +271,7 @@ fn bo_leave() {
             for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
                 let y: i64 = ys + dy;
                 let below: i64 = vox_get(cx, y - 1, cz);
-                if (below > 0 && below != B_WATER && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
+                if (below > 0 && !is_water(below) && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
                     g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = y * 256; done = true;
                 }
             }
@@ -304,7 +305,7 @@ fn bo_aim() -> bool {
     for (let mut i: i64 = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
         let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
-        if (v == B_WATER) {
+        if (is_water(v)) {
             let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
             let cx: i64 = x >> 8; let cz: i64 = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
@@ -388,7 +389,7 @@ fn bo_draw() {
         if (bt_on && id == bt_id) { continue; }
         let x: i64 = bt_x(id); let z: i64 = bt_z(id); let y: i64 = thing_get(id, 2) * 256;
         if (thing_get(id, 0) != BT_KIND) { continue; }
-        let land: bool = vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8) != B_WATER;
+        let land: bool = !is_water(vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8));
         bo_one(x, y, z, thing_get(id, 4) & 4095, bt_light(x >> 8, thing_get(id, 2), z >> 8), id & 7, land);
         shown += 1;
     }

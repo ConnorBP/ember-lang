@@ -5,6 +5,7 @@
 //   1. a connection the browser has closed (a versionchange of another tab, an eviction, a close without an event) is never used again: the next save opens a new one
 //   2. a read that failed is not a verdict on the save: it is tried again, and when it keeps failing the slot is not "damaged"; it is not written to (NOT SAVED) either
 //   3. a save that is damaged for real (both copies bad) is still told so and never written over
+//   5. a save that waits for the regions of an endless world is not lost when the cart is unloaded or the page goes away
 // Every rule has a control: the layer without the repair (the optional second argument, an older app.js) must fail it. Node only.
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -243,6 +244,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const world2 = makeIdb(); const c2 = load(world2);
     c2.api.blobBind(id); await sleep(60); c2.M.pend[0] = true; c2.api.blobPoll(true); await sleep(80);
     check(c2.M.dones.length === 1 && c2.M.dones[0][2] === 1, 'control: without a reboot the write is reported');
+  }
+  // 5. a save that still waits for the regions of an endless world (the core says "not pending" until they are safe: console_vox_region.cpp moment_ask) when the cart is unloaded by a cold
+  //    load, or when the page goes away: it is taken all the same, the regions first; what the cart changes in the world in the ticks of leaving goes to the store before its last save
+  {
+    const app = fs.readFileSync(APP, 'utf8');
+    const from = app.indexOf('  function regionPoll()'), to = app.indexOf('  // What the player has in hand (pad_caps)');
+    const send = app.indexOf('function sendSource(text, flags)');
+    const cold = /if \(flags & 1\) (.*?)\/\//.exec(app.slice(send, send + 900));
+    check(from > 0 && to > from && cold !== null, 'app.js has the hand-over of a cart that is unloaded');
+    const run = async function (code) {
+      const world = makeIdb(), { api, M } = load(world), id = 'cartF', base = api.blobKeyBase(id), order = [];
+      api.blobBind(id); await sleep(60);
+      let leaving = 0, dirty = true, ticks = 0;
+      M.pend[3] = true;                                                       // blob_save was called; its regions are not safe yet
+      M._ec_blob_pending = (s) => M.pend[s] && leaving !== 0;
+      M._ec_blob_taken = (s) => { M.pend[s] = false; order.push('blob' + (dirty ? ' before its region' : '')); };
+      M._ec_set_leaving = (on) => { leaving = on; };
+      M._ec_blob_used = () => 1;
+      const sb = { M, crashed: false, safe: (f) => f(), blobPoll: api.blobPoll, regionDriver: { flush: () => { order.push('regions'); dirty = false; }, poll() {} },
+        tickCore: () => { if (ticks++ === 0) { dirty = true; M.pend[3] = true; } } };       // (the first tick of leaving: the cart changes a block and saves)
+      vm.createContext(sb);
+      vm.runInContext(app.slice(from, to) + '\n' + code, sb);
+      await sleep(80);
+      return { stored: !!(world.data.get(base + '3a') || world.data.get(base + '3b')), order: order.join(', '), leaving };
+    };
+    const c = cold === null ? { stored: false, order: 'none', leaving: 0 } : await run('(function (flags) { if (flags & 1) ' + cold[1] + '})(1)');
+    check(c.stored && c.order === 'regions, blob' && c.leaving === 0, 'a cold load while a save waits for its regions: both are handed to the store, the regions first (' + JSON.stringify(c) + ')');
+    const l = await run('blobLeave()');
+    check(l.stored && l.order === 'regions, regions, blob' && l.leaving === 0, 'the page goes away: a block changed in the ticks of leaving is stored before the save that speaks of it (' + JSON.stringify(l) + ')');
   }
   {
     const app = fs.readFileSync(APP, 'utf8');

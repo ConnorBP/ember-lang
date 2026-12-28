@@ -38,8 +38,12 @@ constexpr int kShapePost = 20;     // an upright post in the middle: the sun goe
 // any block; the cell's light is the emit bits'), 36 + q the picture on top slides by the clock toward the side q (0 +z, 1 +x, 2 -z, 3 -x), 40 + q both. 33 is kept for clear glass.
 // Walks, bodies, paths and light see a plain cube; the shaders' look table (row kLookFx) and vox_kind (bit 128) know the look; vox_draw (no chip) lights a glowing look as the glow it was.
 constexpr int kShapeGlowTex = 32, kShapeSlide = 36, kShapeBoth = 40;
+// 33 and 34 are CLEAR blocks (plan_LONG_LAND 5.7): glass (33, index 1.5) and ice (34, 1.31). Sky light, lamp light and the sun pass them, their own light lies in xl as for a plant; the shaders see
+// a cube (the first walk stops there, a block that already had holes keeps them for a walk that does not know the look) and bend what lies behind it in the second pass (ec_see_glsl_boxes).
+constexpr int kShapeClearGlass = 33, kShapeClearIce = 34;
 inline int flags_look(int flags) { return (flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63; }
 inline bool flags_glowtex(int flags) { const int s = flags_look(flags); return s == kShapeGlowTex || (s >= kShapeBoth && s < kShapeBoth + 4); }
+inline bool flags_clear(int flags) { const int s = flags_look(flags); return s == kShapeClearGlass || s == kShapeClearIce; }
 inline bool flags_slide(int flags) { const int s = flags_look(flags); return s >= kShapeSlide && s < kShapeBoth + 4; }
 inline int flags_slide_side(int flags) { return flags_look(flags) & 3; }
 inline bool flags_glows(int flags) { return (flags & kFlagGlow) != 0 || flags_glowtex(flags); }
@@ -53,7 +57,7 @@ struct Shape {
 extern const Shape (&kShapes)[64];
 inline const Shape& shape_of(int flags) { return kShapes[(flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63]; }   // a liquid has no shape
 inline bool flags_boxes(int flags) { return shape_of(flags).n != 0; }
-inline bool flags_open(int flags) { return flags_cross(flags) || flags_boxes(flags); }   // light goes through its cell (but for the closed sides) and lies in xl
+inline bool flags_open(int flags) { return flags_cross(flags) || flags_boxes(flags) || flags_clear(flags); }   // light goes through its cell (but for the closed sides) and lies in xl
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 // Places. vox_new worlds: x | y << 8 | z << 16, each 0..255, so a place is 0 .. 2^24 - 1 and a negative number is a misuse. vox_endless worlds
 // (the window of 256 x 256 columns, see "the endless window" below): a WIDE place, the sign bit set as the mark, then x in bits 0..27 and z
@@ -76,14 +80,15 @@ constexpr int kSkyRange = 96;               // the same for the sky at the darke
 constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
 
 // Which native misused its arguments first (one log line each, reset with the device).
-enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMCount };
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMFlow, kMCount };
 
 struct Block {
     uint8_t side = kNoTex, top = kNoTex;
     uint16_t flags = 0;
     bool set = false;
     bool open = false;      // flags_open(flags)
-    bool thin = false;      // the sun goes past it: a cross, a leaf, a post
+    bool thin = false;      // the sun goes past it: a cross, a leaf, a post, glass
+    bool clear = false;     // flags_clear(flags): light goes through; the horizon and the walks see a cube
     uint8_t closed = 0;     // shape_of(flags).closed
 };
 
@@ -103,6 +108,7 @@ struct State {
     bool xl_on = false;
     bool closed_on = false;     // some block is defined with a shape that has a closed side: the light asks at every step
     bool boxes_on = false;      // some block is defined as a shape of boxes
+    bool clear_on = false;      // some block is defined as a clear block (glass, ice)
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
@@ -150,7 +156,7 @@ bool take_misuse(Misuse m);   // true the first time native m reports misuse sin
 
 // ---- world ----
 // Returns the cell count, or 0 when the size is refused (and the old world stays).
-int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units);
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units, bool same = false);
 int64_t get(int64_t x, int64_t y, int64_t z);                    // block; 0 above the world; -1 beside or below it
 int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad);   // old block, or -1 if nothing was written
 int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad);
@@ -189,7 +195,7 @@ int64_t toward(int64_t x, int64_t y, int64_t z, int64_t* units);
 // vox_endless(seed): a world without edges. Returns the cell count (always 256 x 64 x 256), 0 if memory is short. The camera chooses the 16 x 16
 // pieces that are wanted (the piece of the eye and 8 each way west and north, 7 east and south); a piece is made when it is the nearest missing
 // one, by the land rule, and forgotten when it leaves; the player's changes to it are kept (in memory) and put back when it returns.
-int64_t endless_new(int64_t seed, int64_t* units);
+int64_t endless_new(int64_t seed, int64_t* units, bool same = false);   // same: the world that is there is made again (its store was erased): what the cart said of it holds
 // The land rule: called for a piece whose first column is (x0, z0); it writes with vox_set, vox_box, vox_ball inside that piece only. Returns
 // false when the rule failed (the piece stays empty). *units is what it cost.
 typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
@@ -213,6 +219,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used);   // co
 extern int64_t g_light_prof_ns[8];   // light_piece_add: 0 resetting the columns, 1 the sky's seeds, 2 the sky's spread, 3 the lamps' seeds and borders, 4 the lamps' spread, 5 cells visited
 void prof_reset();
 bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the piece it makes
+int64_t land_rule_now();                      // ... and the rule number it is made with (its region's: console_vox_region.hpp), 1 when none runs
 int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
 // How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.
 int64_t ready_radius(int64_t* units);

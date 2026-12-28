@@ -142,7 +142,7 @@
   }
 
   // ---- where an insert goes ------------------------------------------------------------------------------------
-  var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
+  var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+(?:\([^)\n]*\))?\s+(?:\/\/[^\n]*\n\s*)*)*(?:fn|struct|enum|global|const)\b/;   // annotations with or without (n), and a comment behind them
   function maskCode(code) {                // comments and strings blanked, every offset and line break kept
     var sc = scanOf(code);
     if (sc.mask == null) {

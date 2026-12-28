@@ -1,6 +1,6 @@
 ---
 name: ember-console
-description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 153 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes and physics, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
+description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 158 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
 ---
 
 # Ember Pocket Game Console & Engine Skill (Runtime `1.3.0`)
@@ -99,7 +99,7 @@ fn tick() {
 
 ## 2. Console-Specific Ember Rules & Gotchas
 
-The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 153 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
+The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 158 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
 
 - **No `string` handle type, no f-strings, no string `+`:** string literals are `u8[]` passed straight to natives (`text("HP "); num(hp);`).
 - **No `mut` on parameters:** write `fn f(x: i64)` (parameters are assignable without `mut`).
@@ -110,14 +110,14 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 - **Method-call sugar works only on natives & built-in container ops** (`k.abs_i64()`, `xs.push(v)`), not on user-defined free functions.
 - **No mutable global slices:** store fixed arrays `u8[N]`, bounded lists `T[..N]`, growable lists `T[..]`, or `map[K]V`.
 - **No `vec2`/`vec3`/`quat`/`mat4` handles outside `@shader`:** `@shader` functions get their own built-in `vec2` and `vec3` value types.
-- **Overridable natives:** natives added after runtime `1.2.0` (IDs `90..153`, e.g. `stick`, `palette*`, `vox_*`, `spr_fit`, `thing_*`, `gpu`, `away`) are automatically dropped if your cart defines a function of the same name.
+- **Overridable natives:** natives added after runtime `1.2.0` (IDs `90..158`, e.g. `stick`, `palette*`, `vox_*`, `spr_fit`, `thing_*`, `flow_*`, `gpu`, `away`) are automatically dropped if your cart defines a function of the same name.
 - **Hot-swap preservation:** editing a cart live keeps all `global` values; `@on_reload` lets you re-register sprites or react to changes.
 - **Plain ASCII only** in cart source/text.
 - **Multi-file carts:** place `main.ember` + flat part files (`^[a-z0-9_-]+\.ember$`, max 64 chars) in `console/carts/<id>/`, imported via exact `import "part.ember";` lines.
 
 ---
 
-## 3. Complete Console Native Reference (153 natives + `ext_math`)
+## 3. Complete Console Native Reference (158 natives + `ext_math`)
 
 ### Screen, Drawing & Palettes
 ```ember
@@ -312,9 +312,19 @@ vox_body(m, turn, light) -> i64     // draws model m where vox_at says; turn = y
 // Physics bodies (up to 48) & pathing
 body_set(i, x, y, z); body_size(i, w, h, flags); body_vel(i, vx, vy, vz);
 body_step(i) -> i64;  body_get(i, what) -> i64;
-// body flags: 1 steps-up, 2 careful, 4 floats, 8 no-weight, 16 curtain
+// body flags: 1 steps-up, 2 careful, 4 floats, 8 no-weight, 16 curtain, 32 carried by running liquid
 // step return bits: 1 ground, 2 hitX, 4 hitZ, 8 hitHead, 16 wet, 32 eyesWet, 64 steppedUp, >>8 fallen quarter-blocks
 vox_path(cell, r) -> i64; vox_toward(x, y, z) -> i64;
+
+// Running liquids (two at most; for this world only: say it again after vox_new / vox_endless, before the first land)
+vox_flow(source, running, how, meets) -> i64   // source: the still block you write; running: a block (flag 1) only the console writes
+//   how: reach 1..7 | ticks a block 4..255 << 4 | largest hollow that fills 0..1024 << 12 | channel cost of 64 << 24
+//        | largest pond of the land that runs dry << 28 | 1 << 40: flow_next tells every place it comes to
+//   meets: the other liquid's source | the still block both make << 8 (0: none)
+vox_level(x, y, z) -> i64           // 0 nothing, else height 1..8 | 16 falls | 32 a source | way it runs << 8 (1..8: +z, +z+x, +x, ...)
+vox_dip(x, y, z) -> i64             // a bucket: the source's block or 0; takes a lone source, running water without loss
+flow_next() -> i64; flow_was() -> i64   // next place washed away, set or (bit 40) come to, -1 none; what stood there
+// All that runs is worked out from sources and solid blocks: same blocks, same water. Never write the running block yourself.
 
 // Endless worlds & persistent things
 vox_ready() -> i64; vox_saved() -> i64; vox_world(id) -> i64; vox_world_erase(id) -> i64;
@@ -325,7 +335,7 @@ thing_near(x, z, r, kind) -> i64; thing_nth(i) -> i64;
 ```
 
 ### Voxel Shader Builtins (auto-injected when `@shader` uses `vox`)
-`Hit` (adds `land: i64` when `@far` is defined; a `Hit` of your own may have `farx: i64`: sun and lamp of a far cell), `View`, `vox[x,y,z]`, `walk(vox, from, dir, reach)` / `vox_walk`, `vox_see(x, y, reach)`, `vox_paint(h)`, `vox_skin(h, calm)`, `vox_skin_light(s)`, `vox_sunlit(h)`, `vox_kind(h)`, `vox_depth(h)`, `vox_glow(h)`, `vox_glow_sky(h)`, `vox_glow_lamp(h)`, `vox_clear(p, d, reach)`, `vox_light3(h, soft1, soft2)`, `vox_pos()`, `vox_dist()`, `vox_ray(x, y)`, `vox_eye()`, `vox_top(x, z)`, `vox_home(i)`.
+`Hit` (adds `land: i64` when `@far` is defined; a `Hit` of your own may have `farx: i64`: sun and lamp of a far cell), `View`, `vox[x,y,z]`, `walk(vox, from, dir, reach)` / `vox_walk`, `vox_see(x, y, reach)`, `vox_paint(h)`, `vox_skin(h, calm)`, `vox_skin_light(s)`, `vox_sunlit(h)`, `vox_kind(h)`, `vox_depth(h)`, `vox_glow(h)`, `vox_glow_sky(h)`, `vox_glow_lamp(h)`, `vox_clear(p, d, reach)`, `vox_light3(h, soft1, soft2)`, `vox_pos()`, `vox_dist()`, `vox_ray(x, y)`, `vox_eye()`, `vox_top(x, z)`, `vox_run(h)` (running liquid at a hit: height 1..8 | way << 4), `vox_home(i)`.
 
 ---
 

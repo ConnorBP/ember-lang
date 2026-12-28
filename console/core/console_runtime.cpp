@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_vox_flow.hpp"
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_region.hpp"
@@ -95,6 +96,7 @@ struct Module {
     std::string src;                      // the source this module was compiled from (reset-record lookup)
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
+    int land_newest = 1;      // the newest land rule (@land(2)); 1 without a number
     int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
     int far_slot = -1;        // the generated driver of the @far function
     int wake_slot = -1;       // the generated driver of the @wake function
@@ -402,6 +404,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
     lt.to(LtPhase::LandPrep);
+    m->land_newest = lprep.newest;
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
@@ -903,7 +906,7 @@ struct Runtime {
     int64_t tick_budget = kDefaultTickBudget;
     int64_t setup_budget = kDefaultSetupBudget;
     int depth = kDefaultMaxDepth;
-    int64_t last_tick_units = 0, max_tick_units = 0, last_setup_units = 0;
+    int64_t last_tick_units = 0, max_tick_units = 0, last_setup_units = 0, flow_debt = 0;
     int last_rc = 0, kept = 0, added = 0, reset_n = 0, build_id = 0;
     bool entry_failed = false;
 };
@@ -1087,9 +1090,11 @@ int start_module(bool cold) {
     shade_install(m.shaders.list.empty() ? nullptr : &m.shaders, m.gb_store.empty() ? nullptr : m.gb_store.data(), &shader_driver_runner);
     R.max_tick_units = 0;
     R.last_tick_units = 0;
+    R.flow_debt = 0;
     R.last_setup_units = 0;
     g_land_worst = 0;
     g_far_warned = false;
+    vox::reg_set_newest(m.land_newest);
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
@@ -1288,7 +1293,10 @@ int runtime_tick(int buttons, const int axes[4]) {
 #if defined(EMBER_CONSOLE_HAS_WASM)
     ++R.mod->ticks_run;
 #endif
-    CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget, "@on_tick");
+    // the running liquids' work of the tick before, beyond what is free, is taken from this tick's budget (at most a tenth of it): a cart that makes it dear pays for it
+    const int64_t pay = std::min<int64_t>(R.flow_debt, R.tick_budget / 10);
+    R.flow_debt = 0;
+    CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget - pay, "@on_tick");
     R.last_tick_units = o.used;
     R.max_tick_units = std::max(R.max_tick_units, o.used);
     if (o.trapped) {
@@ -1300,6 +1308,10 @@ int runtime_tick(int buttons, const int axes[4]) {
     shade_end_tick();  // a cart that reads before() has this picture kept for the next tick
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
     far_tick(*R.mod);    // the far map of an endless block world (the horizon)
+    const int64_t fu = vox::flow_tick();    // the liquids that run (nothing until a cart calls vox_flow): its units are shown with the tick's, and what is over the free part is paid in the next one
+    R.flow_debt = fu > vox::kFlowFreeUnits ? fu - vox::kFlowFreeUnits : 0;
+    R.last_tick_units += fu > 1 ? fu : 0;
+    R.max_tick_units = std::max(R.max_tick_units, R.last_tick_units);
     return 0;
 }
 

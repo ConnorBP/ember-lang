@@ -299,6 +299,9 @@ const BF_GLOWTEX: i64 = 8192;
 const BF_SLIDE: i64 = 9216;
 const BF_SLIDE_GLOW: i64 = 10240;
 
+const BF_CLEAR: i64 = 8448;
+const BF_CLEAR_ICE: i64 = 8704;
+
 const BF_SLAB_LOW: i64 = 1024;
 const BF_SLAB_HIGH: i64 = 1280;
 const BF_STAIRS: i64 = 2048;
@@ -1971,7 +1974,7 @@ fn player_tick() {
             vy = jump_held ? 420 : (bt(5) ? 0 - 420 : 0);
         }
     }
-    body_size(PB, 2 * HW, BH, flags);
+    body_size(PB, 2 * HW, BH, flags | fl_carry());
     body_vel(PB, vx, vy, vz);
     curtains_open();
     let py0: i64 = g_py;
@@ -2433,7 +2436,7 @@ fn load_blocks_b() {
     blk(B_KILN, true, 0);
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
-    blk(B_GLASS, false, 4);
+    blk(B_GLASS, false, 4 + BF_CLEAR);
     blk(B_TINSTONE, false, 512);
     blk(B_COPPERSTONE, false, 512);
     blk(B_LAMP, false, 2 + 14 * 16);
@@ -2609,7 +2612,7 @@ fn load_textures_f() {
 fn load_blocks_c() {
     blk(B_MUD, false, 512);
     blk(B_SNOW, true, 512);
-    blk(B_ICE, false, 512);
+    blk(B_ICE, false, BF_CLEAR_ICE);
     blk(B_SKYIRON, false, 0);
     blk(B_SPROUT, false, BF_CROSS);
     blk(B_RIMEKALE, false, BF_CROSS);
@@ -3051,7 +3054,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
     if (id == I_SHARD) { return text("FOR GLASS"); }
     if (id == I_WHET) { return text("USE: SHARPENS TOOLS"); }
-    if (id == I_BUCKET) { return text("USE: SCOOP WATER"); }
+    if (id == I_BUCKET) { return fl_bucket_use(); }
     if (id == B_MUD || id == B_SNOW) { return text("BUILD, FILL"); }
     if (id == B_ICE) { return text("CRACKS UNDER A LONG STAND"); }
     if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }
@@ -3739,12 +3742,14 @@ fn do_use_target() -> bool {
 
 fn use_press() {
     if (do_use_target()) { return; }
+    if (fl_use_bucket()) { return; }
     if (eat_selected()) { return; }
     open_bag(0);
 }
 
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
+    if (fl_use_bucket()) { return true; }
     if (g_world == 1 && sow_selected()) { return true; }
     return place_block();
 }
@@ -3780,7 +3785,7 @@ fn sow_at(x: i64, z: i64) {
 
 fn sow_cave(x: i64, z: i64) {
     for (let mut y: i64 = GROUND; y <= GROUND + 6; y += 1) {
-        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z))) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (hash2(x * 17 + z, y) % 9) == 0) { vox_set(x, y, z, B_CELLARCAP); }
             return;
@@ -3986,7 +3991,7 @@ fn merge_cell(id: i64) -> i64 {
 }
 
 
-fn is_wall(v: i64) -> bool { return v > 0 && v != B_WATER && !is_open(v) && kin(v) != B_LADDER; }
+fn is_wall(v: i64) -> bool { return v > 0 && !is_water(v) && !is_open(v) && kin(v) != B_LADDER; }
 
 
 
@@ -3997,7 +4002,7 @@ fn var_num(a: u8[]) -> i64 {
     while (sh < 56) { let b: i64 = a[g_vi] as i64; g_vi += 1; v = v | ((b & 127) << sh); if (b < 128) { return v; } sh += 7; }
     return v;
 }
-fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && v != B_WATER && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
+fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && !is_water(v) && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
 fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
     if (id == B_DOOR || id == B_SHUTTER) {
 
@@ -4209,7 +4214,7 @@ fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
                 for (let mut k: i64 = 0; k <= 10; k += 1) {
                     let a: i64 = vox_get(x + dx, y + k, z + dz);
                     let b: i64 = vox_get(x + dx, y + k - 1, z + dz);
-                    if (a == B_AIR && b > 0 && b != B_WATER && y + k >= 1) { return cell(x + dx, y + k, z + dz); }
+                    if (a == B_AIR && b > 0 && !is_water(b) && y + k >= 1) { return cell(x + dx, y + k, z + dz); }
                 }
             }
         }
@@ -4563,7 +4568,7 @@ fn last_spawn() {
     let z: i64 = cairn_bz(4) + (isin(a) * r) / 16384;
     let y: i64 = top_cell(x, z, g_wy - 3);
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return; }
+    if (below <= 0 || is_water(below) || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return; }
     let l: i64 = vox_light(x, y + 1, z);
     if (l < 0 || (l & 15) >= LIGHT_SHY) { return; }
     c_add(K_RIMER, x * 256 + 128, (y + 1) * 256, z * 256 + 128);
@@ -5012,7 +5017,7 @@ fn c_add(k: i64, x: i64, y: i64, z: i64) -> i64 {
         if (c_k[i] == 0) {
             c_k[i] = k; c_hp[i] = c_hp0(k); c_st[i] = 0; c_t[i] = 0; c_a[i] = 0; c_b[i] = 0; c_age[i] = 0; c_flash[i] = 0; c_kx[i] = 0; c_kz[i] = 0; c_wind[i] = 0;
             c_hx[i] = x; c_hz[i] = z;
-            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1);
+            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1 | fl_carry());
             body_set(24 + i, x, y, z);
             return i;
         }
@@ -5049,7 +5054,7 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     let y: i64 = top_cell(x, z, g_wy - 3);
     if (y < 2 || y > g_wy - 4) { return NONE; }
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
+    if (below <= 0 || is_water(below) || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
     return cell(x, y + 1, z);
 }
 fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
@@ -5129,7 +5134,7 @@ fn spawn_cave_spot() -> i64 {
     let z: i64 = land_z(cx(g_pz) + (isin(a) * r) / 16384);
     let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
     for (let mut y: i64 = y0; y > 5; y -= 1) {
-        if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z))) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (l & 15) < 4 && !hearth_near(x, y, z, 12)) { return cell(x, y, z); }
             return NONE;
@@ -5307,7 +5312,7 @@ fn think_drift(i: i64) {
 fn think_slag(i: i64) {
 
     let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
-    if (vox_get(x, y, z) == B_WATER || vox_get(x, y - 1, z) == B_WATER) { c_kill(i, false); drop_out(B_STONE, 1, x, y, z); sfx_hiss(); return; }
+    if (is_water(vox_get(x, y, z)) || is_water(vox_get(x, y - 1, z))) { c_kill(i, false); drop_out(B_STONE, 1, x, y, z); sfx_hiss(); return; }
     if (d2p(i) > 14 * 256 * 14 * 256 && c_st[i] == 0) { body_vel(24 + i, 0, body_get(24 + i, 4), 0); c_step(i); return; }
     hint_show(H_SLAG);
     c_bite(i);
@@ -5334,7 +5339,7 @@ fn sees(i: i64) -> bool {
     let ex: i64 = g_px; let ey: i64 = g_py + EYE; let ez: i64 = g_pz;
     for (let mut s: i64 = 1; s < 6; s += 1) {
         let v: i64 = vox_get(cx(sx + (ex - sx) * s / 6), cx(sy + (ey - sy) * s / 6), cx(sz + (ez - sz) * s / 6));
-        if (v > 0 && v != B_WATER && v != B_LEAF && v != B_GLASS) { return false; }
+        if (v > 0 && !is_water(v) && v != B_LEAF && v != B_GLASS) { return false; }
     }
     return true;
 }
@@ -6197,7 +6202,7 @@ fn items_tick() {
         if (g_it_id[i] != 0) {
             let bi: i64 = 16 + i;
             if (g_it_t[i] == 0) {
-                body_size(bi, 100, 100, 0);
+                body_size(bi, 100, 100, fl_carry());
                 body_set(bi, g_it_x[i], g_it_y[i], g_it_z[i]);
                 body_vel(bi, (rnd(9) - 4) * 24, 520, (rnd(9) - 4) * 24);
             }
@@ -6211,7 +6216,7 @@ fn items_tick() {
                 body_size(bi, 100, 100, 8);
                 body_vel(bi, pull(ex), pull(ey), pull(ez));
             } else {
-                body_size(bi, 100, 100, 0);
+                body_size(bi, 100, 100, fl_carry());
             }
             if (g_it_hold[i] == 0 && g_it_t[i] >= 400 && d2 < 1536 * 1536 && inv_room(g_it_id[i])) {
                 body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
@@ -6258,7 +6263,7 @@ fn drop_out(id: i64, n: i64, x: i64, y: i64, z: i64) {
 fn falls(id: i64) -> bool { return id == B_SAND || id == B_ASH; }
 fn free_cell(x: i64, y: i64, z: i64) -> bool {
     let v: i64 = vox_get(x, y, z);
-    return v == B_AIR || v == B_WATER;
+    return v == B_AIR || is_water(v);
 }
 fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
@@ -6268,7 +6273,7 @@ fn fall_check(x: i64, y: i64, z: i64) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
             g_fl_t[f] = 0;
-            vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+            vox_set(x, y, z, fl_hole(x, y, z));
             body_size(8 + f, 230, 230, 0);
             body_set(8 + f, x * 256 + 128, y * 256, z * 256 + 128);
             return;
@@ -6344,7 +6349,7 @@ fn break_block(c: i64) {
     }
     let d: i64 = drop_of(id);
     on_broken(id, x, y, z);
-    vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+    vox_set(x, y, z, fl_hole(x, y, z));
     g_n_mined += 1;
     g_mine_acts += 1;
     if (g_world == 3) { ll_dug(id, x, y, z); }
@@ -6473,7 +6478,7 @@ fn place_target() -> i64 {
     let nz: i64 = (pz_of(c)) + face_dz(f);
     if (!in_land(nx, nz) || ny < 1 || ny > g_wy - 5) { return NONE; }
     let there: i64 = vox_get(nx, ny, nz);
-    if (there != B_AIR && there != B_WATER) { return NONE; }
+    if (there != B_AIR && !is_water(there)) { return NONE; }
     if (there == B_WATER && g_world == 3 && ny < cx(g_py) - 1) { let e: i64 = ll_edge_target(); if (!is_none(e)) { return e; } }
     if (g_world == 3 && fi_n == 0) { let s: i64 = ll_gap_target(nx, ny, nz); if (!is_none(s)) { return s; } }
     if (cell_hits_body(nx, ny, nz)) { return NONE; }
@@ -6514,7 +6519,7 @@ fn take_back() -> bool {
     if (kin(id) != g_lp_id || !drop_room(kin(id))) { return false; }
     if (id == B_CRATE && crate_used_at(g_lp_x, g_lp_y, g_lp_z) > 0) { return false; }
     on_broken(id, g_lp_x, g_lp_y, g_lp_z);
-    vox_set(g_lp_x, g_lp_y, g_lp_z, water_beside(g_lp_x, g_lp_y, g_lp_z) ? B_WATER : B_AIR);
+    vox_set(g_lp_x, g_lp_y, g_lp_z, fl_hole(g_lp_x, g_lp_y, g_lp_z));
     if (inv_add_n(kin(id), 1) > 0) { spill(kin(id), 1); }
     g_stat_used -= 1;
     g_lp_id = 0;
@@ -7505,7 +7510,7 @@ fn draw_prompt() {
             if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
         }
-        if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3 && !(g_world == 3 && ll_holds_block() && !is_none(place_target()))) { otext(62, 80, C_DIM, "TOO HARD"); return; }
+        if (hardness(id) == 0 && !is_water(id) && id != B_AIR && g_mine_acts < 3 && !(g_world == 3 && ll_holds_block() && !is_none(place_target()))) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && !is_none(place_target()) && placeable(g_inv_id[g_sel])) {
         if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
@@ -8046,10 +8051,11 @@ fn lab_tail(id: i64) -> i64 {
     if (g_lab_long != 0) { return item_use(id); }
     return lab_use(id);
 }
+fn lab_name(id: i64) -> i64 { return id == I_BUCKET ? fl_bucket_name() : item_name(id); }
 fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     cursor(x, y);
     color(c1);
-    let e: i64 = id == 0 ? text("HAND") : item_name(id);
+    let e: i64 = id == 0 ? text("HAND") : lab_name(id);
     if (bright && id != 0) {
         cursor(e + 6, y);
         color(c2);
@@ -8066,7 +8072,7 @@ fn draw_label() {
 
 
     cursor(0 - LAB_OFF, y);
-    let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
+    let mut e: i64 = id == 0 ? text("HAND") : lab_name(id);
     g_lab_long = 0;
     if (bright && id != 0) {
 
@@ -8890,9 +8896,81 @@ fn far_spark(h: Hit) -> bool {
     let b: f32 = abs(h.at.z - floor(h.at.z * 0.25) * 4.0 - 2.0);
     return (h.side == 1 ? b : (h.side == 2 ? a : max(a, b))) < r && h.y as f32 + 1.0 - h.at.y < 2.0 * r;
 }
-// --- end import: long_light.ember ---
 
-struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; }
+
+
+
+
+fn ml_light(at: vec3, n: vec3) -> f32 {
+    let mut s: f32 = 0.0;
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        if (k >= gl_ln) { break; }
+        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
+        let px: f32 = floor(v.x * 0.000244140625);
+        let py: f32 = floor(v.y * 0.0001220703125);
+        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
+        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
+        let d: f32 = length(dv);
+        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
+    }
+    return s;
+}
+// --- end import: long_light.ember ---
+// --- begin import: long_glass.ember ---
+
+
+
+
+
+
+
+
+fn glass_tint(v: i64, n: i64, w: i64, d: vec3, sc: i64, slv: f32) -> i64 {
+    if (n == 0) { return v; }
+    let s: i64 = (w >> 7) & 7;
+    let k: f32 = 1.0 - abs(s == 1 ? d.x : (s == 2 ? d.z : d.y));
+    let k2: f32 = k * k;
+    let fr: f32 = 0.04 + 0.96 * k2 * k2 * k;
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * (n == 1 ? 0.85 : (n == 2 ? 0.72 : 0.61));
+    let cool: f32 = b * (gl_tone[2080 + c] as i64) as f32 * 0.01;
+    if (cool <= 100.0) { b = cool; c = gl_hue[c] as i64 & 15; }
+    if (fr > 0.5) { c = sc; }
+    b = mix(b, slv, min(fr, 1.0));
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    if ((dg >= 9 && dg <= 11) || (w & 134217728) != 0) {
+        let to: f32 = (gl_tone[2048 + c] as i64) as f32;
+        let on: f32 = (dg >= 9 && dg <= 11 ? 0.2 : 0.0) + ((w & 134217728) != 0 ? 0.035 * tv as f32 : 0.0);
+        b = b + on * (slv * 0.9 * (gl_tone[2048 + sc] as i64) as f32 + 1000.0) / to;
+        if (b > 100.0) { c = gl_tone[2064 + c] as i64; b = b * to / (gl_tone[2048 + c] as i64) as f32; }
+    }
+    return v - (v & 32527) + c + ((clamp(b, 6.0, 100.0) as i64 + 1) << 8);
+}
+
+fn glass_dim(v: i64, n: i64) -> i64 { return n == 0 ? v : v - (v & 32512) + (((((v >> 8) & 127) * (31 - n * 4)) >> 5) << 8); }
+
+
+fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
+    let tv: i64 = (w >> 15) & 7;
+    let dg: i64 = (((w >> 28) & 3) * 8 + ((w >> 12) & 7) + tv) & 31;
+    let glow: f32 = lp * (1.0 - 0.85 * gl_day * sk);
+    let milk: f32 = 14.0 + 255.0 * (sk * (0.1 + 0.52 * gl_day) + glow * 1.0);
+    let mut c: i64 = v & 15;
+    let mut b: f32 = (((v >> 8) & 127) - 1) as f32 * 0.01 * (gl_tone[2048 + c] as i64) as f32;
+    if ((w & 2097152) != 0) { b = milk * 1.4 + 12.0; c = b > 150.0 ? C_FROST : C_MIST; }
+    else if ((w & 67108864) != 0 && ((w >> 22) & 15) == C_TIDE) { b = mix(b, milk, 0.6) * 0.8; c = C_TIDE; }
+    else {
+        b = mix(b, milk * (dg >= 9 && dg <= 11 ? 1.25 : 1.0) + ((w & 134217728) != 0 ? 4.0 * tv as f32 : 0.0), 0.45);
+        if (b > (gl_tone[2048 + c] as i64) as f32 * 1.15) { c = gl_tone[2064 + c] as i64; }
+    }
+    if (glow > 0.12) { c = gl_tone[1536 + min(glow * 12.0, 6.0) as i64 * 16 + (b > 110.0 ? C_FROST : C_MIST)] as i64; }
+    return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f32, 6.0, 100.0) as i64 + 1) << 8);
+}
+// --- end import: long_glass.ember ---
+
+
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; panes: i64; pane: i64; }
 
 
 global gl_on: i64 = 0;
@@ -9017,8 +9095,8 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_wet = g_wet >= 2 ? 1 : 0;
     if (gl_wet != 0) {
         let wx: i64 = ex >> 8; let wz: i64 = ez >> 8; let mut wy: i64 = ey >> 8;
-        for (let mut k: i64 = 0; k < 40 && vox_get(wx, wy, wz) == B_WATER; k += 1) { wy += 1; }
-        gl_surf = wy as f32;
+        for (let mut k: i64 = 0; k < 40 && is_water(vox_get(wx, wy, wz)); k += 1) { wy += 1; }
+        gl_surf = FLOW_ON == 0 || wy == (ey >> 8) ? wy as f32 : (wy - 1) as f32 + (vox_level(wx, wy - 1, wz) & 15) as f32 * 0.125f;
 
         let hs: f32 = sqrt(gl_sun.x * gl_sun.x + gl_sun.z * gl_sun.z) * 0.75f;
         let dn: f32 = sqrt(1.0f - hs * hs);
@@ -9191,14 +9269,15 @@ const GL_TONE: i64[112] = [
 const GL_LUM: i64[16] = [14, 27, 41, 65, 69, 118, 176, 228, 45, 62, 104, 95, 190, 210, 140, 136];
 
 const GL_UP: i64[16] = [2, 3, 3, 5, 14, 6, 7, 7, 11, 9, 12, 13, 12, 7, 13, 6];
-global gl_tone: u8[2080];
+global gl_tone: u8[2096];
 fn gl_tone_fill() {
     if (gl_tone[2048] != 0) { return; }
     for (let mut i: i64 = 0; i < 112; i += 1) {
         let at: i64 = GL_TONE_ROW[i / 16] * 128 + (i % 16) * 8;
         for (let mut k: i64 = 0; k < 8; k += 1) { gl_tone[at + k] = ((GL_TONE[i] >> (k * 4)) & 15) as u8; }
     }
-    for (let mut c: i64 = 0; c < 16; c += 1) { gl_tone[2048 + c] = GL_LUM[c] as u8; gl_tone[2064 + c] = GL_UP[c] as u8; }
+    gl_hue_fill();
+    for (let mut c: i64 = 0; c < 16; c += 1) { gl_tone[2048 + c] = GL_LUM[c] as u8; gl_tone[2064 + c] = GL_UP[c] as u8; gl_tone[2080 + c] = min(GL_LUM[c] * 100 / max(GL_LUM[gl_hue[c] as i64 & 15], 1), 255) as u8; }
 }
 
 
@@ -9206,7 +9285,7 @@ fn gl_plant(id: i64) -> bool { return id == B_POT || id == B_REEDS || id == B_SP
 
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
+    if (id == 0 || id == B_WATER || id == B_RUN || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
 
@@ -9229,7 +9308,7 @@ fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
 }
-fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && !gl_plant(id); }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_RUN && !gl_plant(id); }
 
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -9242,28 +9321,15 @@ fn ground_colour(id: i64) -> i64 {
     if (id == B_SLAG) { return C_AMBER; }
     return C_FOG;
 }
-
-
-
-fn ml_light(at: vec3, n: vec3) -> f32 {
-    let mut s: f32 = 0.0;
-    for (let mut k: i64 = 0; k < 8; k += 1) {
-        if (k >= gl_ln) { break; }
-        let v: vec2 = k == 0 ? gl_l0 : (k == 1 ? gl_l1 : (k == 2 ? gl_l2 : (k == 3 ? gl_l3 : (k == 4 ? gl_l4 : (k == 5 ? gl_l5 : (k == 6 ? gl_l6 : gl_l7))))));
-        let px: f32 = floor(v.x * 0.000244140625);
-        let py: f32 = floor(v.y * 0.0001220703125);
-        let rc: f32 = floor((v.y - py * 8192.0) * 0.00390625);
-        let dv: vec3 = vec3(px * 0.0625, py * 0.0625, (v.x - px * 4096.0) * 0.0625) - at;
-        let d: f32 = length(dv);
-        if (d < rc) { s += (v.y - py * 8192.0 - rc * 256.0) * 0.00390625 * (1.0 - d / rc) * (1.0 - d / rc) * (0.75 + 0.25 * max(dot(n, dv) / (d + 0.05), 0.0)); }
-    }
-    return s;
-}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
+
+
+    let h: Hit = vox_behind(x, y, gl_reach);
     let eye: vec3 = vox_pos();
-    let d: vec3 = vox_ray(x, y);
+    let d0: vec3 = vox_ray(x, y);
+    let d: vec3 = h.id == 0 && h.panes > 0 ? h.out : d0;
 
     let hx: i64 = vox_home(0);
     let hz: i64 = vox_home(1);
@@ -9272,14 +9338,20 @@ fn land(x: f32, y: f32) -> i64 {
     let ox: f32 = (hx & 4095) as f32;
     let oz: f32 = (hz & 4095) as f32;
 
-    let h: Hit = vox_see(x, y, gl_reach);
 
     let sd: vec3 = h.id == 0 ? vec3(d.x, max(d.y, 0.0), d.z) : normalize(vec3(d.x, 0.14, d.z));
     let sq: f32 = h.far < 14.0 ? 8.0 : (h.far < 28.0 ? 4.0 : 1.0);
     let spot: f32 = gl_spot(floor(h.at.x * sq) as i64 + hx * (sq as i64), floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64 + hz * (sq as i64));
     let fc: i64 = sky_hue(sd, h.id == 0 ? 0.0 : spot - 0.5);
     let fb: f32 = sky_lvl(sd);
-    if (h.id == 0) { return sky_px(d, fc, fb); }
+    if (h.id == 0) {
+        if (h.panes > 0 && (h.pane & 127) == B_ICE) {
+            let mut g: Hit = h;
+            g.x = floor(h.at.x) as i64; g.y = floor(h.at.y) as i64; g.z = floor(h.at.z) as i64; g.side = 4;
+            return ice_px(sky_px(d, fc, fb), h.pane, vox_glow_sky(g), vox_glow_lamp(g));
+        }
+        return glass_tint(sky_px(d, fc, fb), h.panes, h.pane, d0, fc, fb);
+    }
 
     let dep: f32 = vox_depth(h);
     let mut hs: Hit = h;
@@ -9302,10 +9374,21 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
 
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
+    if (h.panes > 0) { fogf = max(fogf, clamp((h.far - 36.0) / 12.0, 0.0, 1.0)); }
 
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     if (farlamp) { col = C_AMBER; }
-    if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
+    let slag: bool = h.land == 0 && (h.id == B_SRUN || (FLOW_ON != 0 && h.id == B_SLAG));
+    let run: i64 = h.id == B_RUN || slag ? vox_run(h) : 0;
+    let mut s: f32 = 0.0;
+    if (run > 0 && (run > 15 || side != 0 || slag) && !plain) {
+        let speed: f32 = (slag ? 0.35 : 2.6) * (side != 0 ? 1.8 : 1.0);
+        s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - h.at.y, side == 0 && run > 15 ? run >> 4 : 1, run > 15 || side != 0 ? t * speed : 0.0);
+    }
+    if (slag) {
+        col = gl_slag(s); b = (gl_tone[2048 + col] as i64) as f32 * (s > 0.37 ? 1.0 : 0.8);
+        fogf = fogf * (0.2 + 0.8 * gl_day);
+    } else if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
 
         b = (gl_tone[2048 + col] as i64) as f32;
         fogf = fogf * (0.2 + 0.8 * gl_day);
@@ -9369,6 +9452,7 @@ fn land(x: f32, y: f32) -> i64 {
                 let mut e: f32 = 9.0;
                 if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
                 if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                if (run > 0) { e = e * 2.0; }
                 if (e > 0.5 && h.land == 0 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
@@ -9382,7 +9466,7 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
 
-                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : run > 15 ? s * 3.6 - 1.75 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
                     let crest: f32 = ripple * near;
 
                     let dy: f32 = 0.0 - d.y;
@@ -9391,7 +9475,7 @@ fn land(x: f32, y: f32) -> i64 {
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
 
                     let mut fl: i64 = 320;
-                    if (plain) { if (e < 0.5) { fl = 64; } } else if (h.land == 0) { fl = water_floor(h.at, h.y, sx, sz); }
+                    if (plain) { if (e < 0.5) { fl = 64; } } else if (h.land == 0) { fl = water_floor(h.at, h.y, sx, sz); if (run > 0 && (run & 15) < 6 && fl > 127) { fl -= 64; } }
                     let m: i64 = fl / 64;
 
                     col = C_TIDE;
@@ -9409,7 +9493,7 @@ fn land(x: f32, y: f32) -> i64 {
                         }
                     }
 
-                    if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && dth > 0.5 && m >= 3) { col = C_MIST; b = bw * 0.9; } }
+                    if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && (run > 15 || (dth > 0.5 && m >= 3))) { col = C_MIST; b = bw * (run > 15 ? 1.1 : 0.9); } }
                     else { b = b + crest * 0.05; }
 
                     if (gl_sunk > 0.05 && ripple > 0.3) {
@@ -9426,23 +9510,23 @@ fn land(x: f32, y: f32) -> i64 {
                     if (lamp > 0.2 && gl_day < 0.7 && ripple > 0.5 && dth > 0.55) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
 
                     let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-                    if (low * low > dth + 0.45) { return deep(fc, (fb * 0.7) as i64, dep); }
+                    if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.panes); }
                 }
             } else {
 
                 let ax: f32 = h.at.x + ox;
                 let az: f32 = h.at.z + oz;
-                let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 + t * 1.7 + sin(az * 1.104466 + t * 0.6)) * sin(az * 2.896156 - t * 1.3 + sin(ax * 0.908117 - t * 0.5));
+                let ripple: f32 = plain ? 0.0 : run > 0 ? s * 3.4 - 1.45 : sin(ax * 2.307107 + t * 1.7 + sin(az * 1.104466 + t * 0.6)) * sin(az * 2.896156 - t * 1.3 + sin(ax * 0.908117 - t * 0.5));
                 col = ripple > 0.62 ? C_MIST : C_TIDE;
                 b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
                 let nx: f32 = ripple * 0.05;
                 if (gl_sunk > 0.05 && side == 0) {
                     let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
                     let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
-                    if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+                    if (sp > 0.9935 && ripple > 0.1) { return glass_dim(deep(C_FROST, 100, dep), h.panes); }
                 }
                 let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-                if (low * low > dth + 0.45) { return deep(fc, (fb * 0.7) as i64, dep); }
+                if (low * low > dth + 0.45) { return glass_dim(deep(fc, (fb * 0.7) as i64, dep), h.panes); }
             }
         }
         if (wet) { b = b * (gl_tone[2048 + col] as i64) as f32; }
@@ -9451,12 +9535,12 @@ fn land(x: f32, y: f32) -> i64 {
     if (h.x + hx == gl_mx && h.y == gl_my && h.z + hz == gl_mz) {
         if (cross) {
 
-            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return deep(C_OUTLINE, 100, dep); }
-        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return glass_dim(deep(C_OUTLINE, 100, dep), h.panes); }
+        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return glass_dim(deep(C_OUTLINE, 100, dep), h.panes); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
             let ty: i64 = min((h.v * 8.0) as i64, 7);
-            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return deep(C_VOID, 100, dep); }
+            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return glass_dim(deep(C_VOID, 100, dep), h.panes); }
         }
     }
 
@@ -9469,7 +9553,7 @@ fn land(x: f32, y: f32) -> i64 {
     }
 
     if (b > (gl_tone[2048 + col] as i64) as f32) { col = gl_tone[2064 + col] as i64; }
-    return deep(col, clamp(b * 100.0 / (gl_tone[2048 + col] as i64) as f32, 6.0, 100.0) as i64, dep);
+    return glass_tint(deep(col, clamp(b * 100.0 / (gl_tone[2048 + col] as i64) as f32, 6.0, 100.0) as i64, dep), h.panes, h.pane, d0, fc, fb);
 }
 // --- end import: gpu.ember ---
 // --- begin import: gpu_sea.ember ---
@@ -9546,6 +9630,7 @@ fn sea(x: f32, y: f32) -> i64 {
         let sp: f32 = smoothstep(0.965, 1.0, dot(d, gl_wsun) + 0.012 * w);
         l = (0.28 + 0.72 * gl_day) * clamp(1.05 - 0.07 * up, 0.4, 1.0) * (60.0 + 74.0 * s + 12.0 * w * fade + 14.0 * max(w - 1.0, 0.0) * s + 90.0 * sp * gl_rays);
         far = tl;
+        if (h.id != 0) { dep = vox_depth(h); }
         f = clamp(tl * 0.055, 0.0, 1.0) * (1.0 - sp);
     }
 
@@ -11116,7 +11201,7 @@ fn bo_load() {
 fn bt_air(v: i64) -> bool { return v == 0 || v == B_REEDS; }
 
 fn bt_ok(cx: i64, cz: i64, ys: i64) -> bool {
-    if (vox_get(cx, ys - 1, cz) != B_WATER || vox_get(cx, ys - 2, cz) != B_WATER || vox_get(cx, ys - 3, cz) != B_WATER) { return false; }
+    if (!is_water(vox_get(cx, ys - 1, cz)) || !is_water(vox_get(cx, ys - 2, cz)) || !is_water(vox_get(cx, ys - 3, cz))) { return false; }
     return bt_air(vox_get(cx, ys, cz)) && bt_air(vox_get(cx, ys + 1, cz));
 }
 fn bt_okp(x: i64, z: i64, ys: i64) -> bool { return bt_ok(x >> 8, z >> 8, ys); }
@@ -11127,7 +11212,7 @@ fn bt_open(x: i64, z: i64, ys: i64) -> bool {
 fn bt_surface(x: i64, y: i64, z: i64) -> i64 {
     let mut s: i64 = y;
     let mut k: i64 = 0;
-    while (vox_get(x, s, z) == B_WATER && k < 12) { s += 1; k += 1; }
+    while (is_water(vox_get(x, s, z)) && k < 12) { s += 1; k += 1; }
     if (k == 0 || k >= 12) { return 0; }
     return s;
 }
@@ -11213,6 +11298,7 @@ fn bo_move(fwd: i64, steer: i64) {
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
+    fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;
     if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }
 
     let mut blocked: bool = false;
@@ -11267,7 +11353,7 @@ fn bo_ride() -> bool {
 fn bt_wet_way(x: i64, z: i64, ys: i64, a: i64, d: i64) -> bool {
     for (let mut i: i64 = 1; i <= d; i += 1) {
         let cx: i64 = (x + ((isin(a) * i) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * i) >> 6)) >> 8;
-        if (vox_get(cx, ys - 1, cz) != B_WATER || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
+        if (!is_water(vox_get(cx, ys - 1, cz)) || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
     }
     return true;
 }
@@ -11284,7 +11370,7 @@ fn bo_leave() {
             for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
                 let y: i64 = ys + dy;
                 let below: i64 = vox_get(cx, y - 1, cz);
-                if (below > 0 && below != B_WATER && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
+                if (below > 0 && !is_water(below) && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
                     g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = y * 256; done = true;
                 }
             }
@@ -11318,7 +11404,7 @@ fn bo_aim() -> bool {
     for (let mut i: i64 = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
         let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
-        if (v == B_WATER) {
+        if (is_water(v)) {
             let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
             let cx: i64 = x >> 8; let cz: i64 = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
@@ -11402,7 +11488,7 @@ fn bo_draw() {
         if (bt_on && id == bt_id) { continue; }
         let x: i64 = bt_x(id); let z: i64 = bt_z(id); let y: i64 = thing_get(id, 2) * 256;
         if (thing_get(id, 0) != BT_KIND) { continue; }
-        let land: bool = vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8) != B_WATER;
+        let land: bool = !is_water(vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8));
         bo_one(x, y, z, thing_get(id, 4) & 4095, bt_light(x >> 8, thing_get(id, 2), z >> 8), id & 7, land);
         shown += 1;
     }
@@ -11574,11 +11660,11 @@ fn lk_load() {
 
 fn lk_flammable(v: i64) -> bool { return v == B_RLEAF || v == B_LEAF || v == B_REEDS || v == B_CURTAIN || v == B_THATCH; }
 fn lk_hard(k: i64) -> bool {
-    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || k == B_WATER || k == B_POT || k == B_SLAG || k == B_BELL || k == B_BOARD;
+    return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || is_water(k) || k == B_POT || is_slag(k) || k == B_BELL || k == B_BOARD;
 }
 fn lk_soft(k: i64) -> bool { return k > 0 && k < 128 && !lk_hard(k) && hardness(k) > 0; }
-fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && v != B_WATER && v != B_KEG && v != B_POT; }
-fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || v == B_SLAG || v == B_POT || v == B_RUSH; }
+fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && v != B_KEG && v != B_POT; }
+fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || is_slag(v) || v == B_POT || v == B_RUSH; }
 fn lk_hash(x: i64, y: i64, z: i64) -> i64 { return hash(x * 31 + y, z * 17 + lk_tk) & 0xFFFF; }
 
 fn lk_say(m: i64) { fi_mp = 0; fi_say(m); fi_m_t = 150; }
@@ -11628,7 +11714,7 @@ fn lk_blaze_look(i: i64) {
     for (let mut d: i64 = 0; d < 6; d += 1) {
         let nx: i64 = x + LK_DX[d]; let ny: i64 = y + LK_DY[d]; let nz: i64 = z + LK_DZ[d];
         let v: i64 = vox_get(nx, ny, nz);
-        if (v == B_WATER) { lk_burnt(i); return; }
+        if (is_water(v)) { lk_burnt(i); return; }
         if (v == B_KEG) { keg_light(nx, ny, nz); }
     }
     for (let mut d: i64 = 0; d < 6; d += 1) {
@@ -12271,7 +12357,7 @@ fn fw_bx(i: i64) -> i64 { return body_get(FW_BODY + i, 0); }
 fn fw_by(i: i64) -> i64 { return body_get(FW_BODY + i, 1); }
 fn fw_bz(i: i64) -> i64 { return body_get(FW_BODY + i, 2); }
 fn fw_d2p(i: i64) -> i64 { let dx: i64 = fw_bx(i) - g_px; let dz: i64 = fw_bz(i) - g_pz; return dx * dx + dz * dz; }
-fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER; }
+fn fw_free(x: i64, y: i64, z: i64) -> bool { return vox_get(x, y, z) == 0 && vox_get(x, y + 1, z) == 0 && vox_get(x, y - 1, z) > 0 && !is_water(vox_get(x, y - 1, z)); }
 fn fw_trade(j: i64) -> i64 { return ll_trade(fw_vx, fw_vz, fw_hk[j]); }
 fn fw_wspot(i: i64, mx: i64, mz: i64) { body_set(FW_BODY + i, mx * 256 + 128, fw_vy * 256, mz * 256 + 128); }
 fn fw_seat_x(i: i64) -> i64 {
@@ -12289,7 +12375,7 @@ fn fw_spawn() {
  if (fw_n >= want) { return; }
  let i: i64 = fw_n; let sx: i64 = fw_seat_x(i); let sz: i64 = fw_seat_z(i);
  if (!fw_free(sx, fw_vy, sz)) { if (vox_get(sx, fw_vy, sz) < 0) { return; } fw_n += 1; fw_st[i] = 9; return; }
- body_size(FW_BODY + i, 130, 330, 1);
+ body_size(FW_BODY + i, 130, 330, 1 | fl_carry());
  fw_wspot(i, sx, sz); body_vel(FW_BODY + i, 0, 0, 0);
  fw_st[i] = W_COLD; fw_nm[i] = fw_name_h(fw_vx, fw_vz, i); fw_ho[i] = fw_hn > 0 ? i % fw_hn : 0 - 1; fw_in[i] = 0 - 1; fw_tm[i] = 0; fw_cr[i] = 0; fw_kd[i] = 0;
  fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;
@@ -12677,6 +12763,171 @@ fn fw_sp_gn_draw() { num(fw_sp_gn); text(" "); item_name(fw_sp_g); }
 fn lw_load() { fw_dress(LL_MEADOW); fw_grey_pic(); fw_bell_pic(); }
 fn lw_new() { fw_deactivate(); fw_tb = 0 - 1; fw_tn = 25; fw_gd = 0 - 1; fw_gw = 0 - 1; fw_sp_t = 0; }
 // --- end import: long_folk.ember ---
+// --- begin import: long_flow.ember ---
+
+
+const FLOW_ON: i64 = 1;
+const B_RUN: i64 = 125;
+const B_SRUN: i64 = 126;
+
+
+
+fn fl_how(blocks: i64, ticks: i64, hollow: i64, channel: i64, pond: i64) -> i64 { return blocks | (ticks << 4) | (hollow << 12) | (channel << 24) | (pond << 28) | (1 << 40); }
+fn fl_load() {
+    if (FLOW_ON == 0) { return; }
+    vox_block(B_RUN, T_WATER, T_WATER, 1);
+    vox_block(B_SRUN, T_LL + 3, T_LL + 3, 1 + 2 + 12 * 16);
+}
+fn fl_start() {
+    if (FLOW_ON == 0 || g_world != 3) { return; }
+    vox_flow(B_WATER, B_RUN, fl_how(7, 12, 512, 1, 1200), 0);
+    vox_flow(B_SLAG, B_SRUN, fl_how(3, 48, 0, 2, 0), B_WATER | (B_CLINKER << 8));
+}
+fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
+fn is_slag(id: i64) -> bool { return id == B_SLAG || id == B_SRUN; }
+
+
+global fl_cx: i64 = 0; global fl_cz: i64 = 0;
+const FL_DRIFT: i64 = 80;
+fn fl_current(x: i64, y: i64, z: i64) {
+    fl_cx = 0; fl_cz = 0;
+    if (FLOW_ON == 0 || g_world != 3 || vox_get(x, y, z) != B_RUN) { return; }
+    let w: i64 = vox_level(x, y, z) >> 8;
+    if (w == 0) { return; }
+    let v: i64 = (w & 1) == 1 ? FL_DRIFT : (FL_DRIFT * 181) >> 8;
+    if (w >= 2 && w <= 4) { fl_cx = v; } else if (w >= 6) { fl_cx = 0 - v; }
+    if (w <= 2 || w == 8) { fl_cz = v; } else if (w >= 4 && w <= 6) { fl_cz = 0 - v; }
+}
+fn fl_carry() -> i64 { return FLOW_ON != 0 && g_world == 3 ? 32 : 0; }
+
+fn fl_hole(x: i64, y: i64, z: i64) -> i64 { return (FLOW_ON == 0 || g_world != 3) && water_beside(x, y, z) ? B_WATER : B_AIR; }
+
+global fl_washed: i64 = 0; global fl_clinker: i64 = 0; global fl_quench: i64 = 0; global fl_st: i64[4]; global fl_sx: i64[4]; global fl_sy: i64[4]; global fl_sz: i64[4]; global fl_sn: i64 = 0; global fl_burn_t: i64 = 0;
+
+fn fl_wets(x: i64, y: i64, z: i64) {
+    for (let mut d: i64 = 0; d < 6; d += 1) {
+        let nx: i64 = x + LK_DX[d]; let ny: i64 = y + LK_DY[d]; let nz: i64 = z + LK_DZ[d];
+        let v: i64 = vox_get(nx, ny, nz);
+        if (v == B_RUSH) { let i: i64 = f_find(nx, ny, nz); if (i >= 0) { f_del(i); } vox_set(nx, ny, nz, B_RUSH_OUT); fl_quench += 1; sfx_hiss(); }
+        else if (v == B_HEARTH_LIT) { let i: i64 = f_find(nx, ny, nz); if (i >= 0) { f_del(i); } vox_set(nx, ny, nz, B_HEARTH); fl_quench += 1; sfx_hiss(); }
+    }
+}
+
+const FL_STEAM: i64 = 90;
+fn fl_draw() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (fl_st[i] <= 0) { continue; }
+        fl_st[i] -= 1;
+        let a: i64 = FL_STEAM - fl_st[i]; let x: i64 = fl_sx[i] * 256 + 128; let y: i64 = fl_sy[i] * 256 + 256; let z: i64 = fl_sz[i] * 256 + 128;
+        for (let mut k: i64 = 0; k < 3; k += 1) { let b: i64 = a - k * 14; if (b > 0 && (b < 50 || ((a + k) & 1) != 0)) { let w: i64 = 130 + b * 3; vox_at(x + isin(k * 1365 + i * 700) / 160, y + b * 6, z + icos(k * 1365 + i * 700) / 160); vox_spr(k == 1 ? 53 : 54, w, w * 3 / 2, k & 1); } }
+    }
+}
+
+fn fl_burns(x: i64, y: i64, z: i64) {
+    for (let mut d: i64 = 0; d < 6; d += 1) { blaze_start(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]); }
+    lk_neighbours(x, y, z);
+}
+
+
+
+global fl_hear_t: i64 = 0; global fl_hear_n: i64 = 0; global fl_crk_t: i64 = 0;
+global fl_wx: i64 = 0; global fl_wy: i64 = 0; global fl_wz: i64 = 0; global fl_wd: i64 = 0;
+global fl_gx: i64 = 0; global fl_gy: i64 = 0; global fl_gz: i64 = 0; global fl_gd: i64 = 0;
+fn fl_d2(x: i64, y: i64, z: i64) -> i64 { let a: i64 = x - (g_px >> 8); let b: i64 = y - (g_py >> 8); let c: i64 = z - (g_pz >> 8); return a * a + b * b + c * c + 1; }
+fn fl_crackle(x: i64, y: i64, z: i64) {
+    let d: i64 = fl_d2(x, y, z); if (d > 200) { return; }
+    if (fl_gd == 0 || d < fl_gd) { fl_gx = x; fl_gy = y; fl_gz = z; fl_gd = d; }
+    if (fl_crk_t > 0) { return; }
+    fl_crk_t = 12; voice(3, 5 + (200 - d) / 33); tone(170 - d / 2, 50, 90);
+}
+fn fl_hear() {
+    if (fl_wd != 0) { fl_wd = vox_get(fl_wx, fl_wy, fl_wz) == B_RUN ? fl_d2(fl_wx, fl_wy, fl_wz) : 0; if (fl_wd > 145) { fl_wd = 0; } }
+    if (fl_gd != 0) { fl_gd = vox_get(fl_gx, fl_gy, fl_gz) == B_SRUN ? fl_d2(fl_gx, fl_gy, fl_gz) : 0; if (fl_gd > 200) { fl_gd = 0; } }
+    let k: i64 = fl_hear_n; fl_hear_n = (k + 1) % 36;
+    let px: i64 = (g_px >> 8) + k % 3 - 1; let pz: i64 = (g_pz >> 8) + (k / 3) % 3 - 1; let h: i64 = k / 9; let py: i64 = (g_py >> 8) + (h == 0 ? 0 - 1 : (h == 1 ? 1 : (h == 2 ? 3 : 0 - 3)));
+    for (let mut dx: i64 = 0 - 9; dx <= 9; dx += 3) {
+        for (let mut dz: i64 = 0 - 9; dz <= 9; dz += 3) {
+            for (let mut y: i64 = py; y <= py + 1; y += 1) {
+                let v: i64 = vox_get(px + dx, y, pz + dz);
+                if (v == B_RUN) { let d: i64 = fl_d2(px + dx, y, pz + dz); if (fl_wd == 0 || d < fl_wd) { fl_wx = px + dx; fl_wy = y; fl_wz = pz + dz; fl_wd = d; } }
+                else if (v == B_SRUN) { let d: i64 = fl_d2(px + dx, y, pz + dz); if (fl_gd == 0 || d < fl_gd) { fl_gx = px + dx; fl_gy = y; fl_gz = pz + dz; fl_gd = d; } }
+            }
+        }
+    }
+    if (fl_wd != 0) {
+        let fall: i64 = vox_get(fl_wx, fl_wy + 1, fl_wz) == B_RUN || (vox_level(fl_wx, fl_wy, fl_wz) & 16) != 0 ? 1 : 0;
+        voice(4, 2 + (145 - fl_wd) / 48 + fall); tone(560 - fall * 180 + (g_time % 5) * 14, 380 - fall * 60, 90);
+    }
+    if (fl_gd != 0) { voice(3, 3 + (200 - fl_gd) / 50); tone(110 + (200 - fl_gd) / 4, 60, 80); }
+}
+fn fl_tick() {
+    if (FLOW_ON == 0 || g_world != 3) { return; }
+    if (fl_crk_t > 0) { fl_crk_t -= 1; }
+    fl_hear_t += 1; if (fl_hear_t >= 24) { fl_hear_t = 0; fl_hear(); }
+    for (let mut n: i64 = 0; n < 40; n += 1) {
+        let c: i64 = flow_next();
+        if (c == 0 - 1) { break; }
+        let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let now: i64 = vox_get(x, y, z);
+        if (now == B_CLINKER) { fl_clinker += 1; let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
+        else if (now == B_SRUN) { fl_burns(x, y, z); fl_crackle(x, y, z); }
+        else if (now == B_RUN) { fl_wets(x, y, z); }
+        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } }
+    }
+    let fx: i64 = g_px >> 8; let fz: i64 = g_pz >> 8;
+    if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; let still: bool = g_vx == 0 && g_vz == 0; hit_player(1, still ? fx * 256 + 128 : g_px + g_vx, still ? fz * 256 + 128 : g_pz + g_vz, 300); } }
+    if (fl_burn_t > 0) { fl_burn_t -= 1; }
+}
+
+global fl_bucket: i64 = 0;
+fn fl_new() { fl_bucket = 0; fl_wd = 0; fl_gd = 0; }
+const FL_TAG: i64 = 0x574f4c46;
+fn fl_save(a: u8[], at: i64) -> i64 { put32(a, at, FL_TAG); put32(a, at + 1, 1); put32(a, at + 2, fl_bucket == B_WATER || fl_bucket == B_SLAG ? fl_bucket : 0); return at + 3; }
+fn fl_load_save(a: u8[], at: i64, end: i64) {
+    fl_bucket = 0;
+    let mut p: i64 = at;
+    while (p + 2 <= end) {
+        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
+        if (len < 0 || p + 2 + len > end) { return; }
+        if (tag == FL_TAG && len >= 1) { let w: i64 = get32(a, p + 2); if (w == B_WATER || w == B_SLAG) { fl_bucket = w; } }
+        p += 2 + len;
+    }
+}
+
+fn fl_bucket_name() -> i64 { return g_world == 3 && fl_bucket == B_WATER ? text("BUCKET OF WATER") : (g_world == 3 && fl_bucket == B_SLAG ? text("BUCKET OF SLAG") : text("BUCKET")); }
+fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("USE: SCOOP WATER"); }
+fn fl_aimed() -> i64 {
+    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
+    let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell(); let mut runs: i64 = NONE;
+    for (let mut d: i64 = 0; d < 34; d += 1) {
+        let x: i64 = g_px + ((dx * d) >> 9); let y: i64 = eye_y() + ((dy * d) >> 9); let z: i64 = g_pz + ((dz * d) >> 9);
+        let l: i64 = vox_level(x >> 8, y >> 8, z >> 8);
+        if ((l & 15) > 0 && (y & 255) < (l & 15) * 32) { if ((l & 32) != 0) { return cell(x >> 8, y >> 8, z >> 8); } if (is_none(runs)) { runs = cell(x >> 8, y >> 8, z >> 8); } }
+        if (!is_none(stop) && cell(x >> 8, y >> 8, z >> 8) == stop) { return runs; }
+    }
+    return runs;
+}
+fn fl_use_bucket() -> bool {
+    if (FLOW_ON == 0 || g_world != 3 || g_inv_n[g_sel] <= 0 || g_inv_id[g_sel] != I_BUCKET) { return false; }
+    if (fl_bucket == 0) {
+        let c: i64 = fl_aimed(); if (is_none(c)) { return false; }
+        let id: i64 = vox_dip(px_of(c), py_of(c), pz_of(c)); if (id == 0) { return false; }
+        fl_bucket = id; sfx_pickup(); g_lab_t = 120; return true;
+    }
+    let t: i64 = place_target(); if (is_none(t)) { return false; }
+    vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); g_lab_t = 120; return true;
+}
+
+
+
+fn gl_streak(x: f32, z: f32, w: i64, s: f32) -> f32 {
+    let an: f32 = (w - 1) as f32 * 0.785398;
+    let a: f32 = x * sin(an) + z * cos(an);
+    let c: f32 = x * cos(an) - z * sin(an);
+    return gl_noise(c * 5.5 + 90.0, a * 1.1 - s) * 0.6 + gl_noise(c * 10.0 + 50.0, a * 2.6 - s * 1.7) * 0.4;
+}
+
+fn gl_slag(s: f32) -> i64 { return s > 0.60 ? C_AMBER : (s > 0.47 ? C_FLAME : (s > 0.37 ? C_EMBER : C_CINDER)); }
+// --- end import: long_flow.ember ---
 // --- begin import: long_track.ember ---
 
 
@@ -14140,18 +14391,18 @@ fn ct_load_save(a: u8[], at: i64, end: i64) {
 }
 // --- end import: long_cart.ember ---
 
-fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); tk_load(); ct_load(); }
-fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); tk_new(); ct_new(); }
-fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); tk_tick(); ct_tick(); ck_tick(); }
-fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); ct_draw(); tk_draw(); ll_ghosts_draw(); }
+fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); }
+fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); }
+fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); }
+fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); ll_ghosts_draw(); }
 fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); }
 fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy(); }
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }
 fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); }
 fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); }
 fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); ct_wake(id, kind, slept); }
-fn ll_save(a: u8[], at: i64) -> i64 { return ct_save(a, lk_save(a, bo_save(a, lf_save(a, at)))); }
-fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); ct_load_save(a, at, end); }
+fn ll_save(a: u8[], at: i64) -> i64 { return ct_save(a, fl_save(a, lk_save(a, bo_save(a, lf_save(a, at))))); }
+fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); fl_load_save(a, at, end); ct_load_save(a, at, end); }
 
 
 @wake
@@ -14219,6 +14470,7 @@ fn ll_load_step() {
         ll_load_blocks();
         vox_world(LL_WORLD_ID);
         vox_endless(g_ll_seed);
+        fl_start();
 
         if (g_new != 0 || (st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(LL_WORLD_ID); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
@@ -14574,7 +14826,7 @@ global fi_hw: i64 = 0;
 global fi_outf: i64 = 0;
 global fi_pt_x: i64[4]; global fi_pt_y: i64[4]; global fi_pt_z: i64[4]; global fi_pt_t: i64[4]; global fi_pt_n: i64 = 0;
 fn lf_busy() -> bool { return fi_ps == FP_HAND; }
-fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; k += 1) { let v: i64 = vox_get(x, y + k, z); if (v > 0 && v != B_WATER) { return true; } } return false; }
+fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; k += 1) { let v: i64 = vox_get(x, y + k, z); if (v > 0 && !is_water(v)) { return true; } } return false; }
 fn fi_pot_out(why: i64) {
     g_pot = 0; fi_ps = FP_EMPTY; fi_outf = 1; fi_gdirty = 1; fi_say(FM_OUT); sfx_hiss(); save_soon();
 }
@@ -14602,7 +14854,7 @@ fn fi_pot_near() -> bool {
         let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
         for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
             let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
-            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && !is_water(under) && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
 
                 let hits: bool = cell_hits_body(x + sdx(s), y + d, z + sdz(s));
                 if (!hits || fi_footing(x, y, z)) {
@@ -14635,11 +14887,11 @@ fn fi_pots_tick() {
         let x: i64 = fi_pt_x[i]; let y: i64 = fi_pt_y[i]; let z: i64 = fi_pt_z[i];
         let v: i64 = vox_get(x, y, z);
         if (v < 0) { i += 1; continue; }
-        let mut out: bool = v == B_WATER; let taken: bool = v != B_POT && v != B_WATER;
+        let mut out: bool = is_water(v); let taken: bool = v != B_POT && !is_water(v);
         if (v == B_POT && abs(x - bx) < 160 && abs(z - bz) < 160) {
             if (!(fi_n == 0 && fi_pt_t[i] <= FI_POT_FLOOR)) { fi_pt_t[i] -= 1; }
             if (fi_pt_t[i] <= 0) { out = true; }
-            if (fi_tk % 10 == 0 && (vox_get(x, y + 1, z) == B_WATER || vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER || (ll_sleet() && !fi_roofed(x, y, z)))) { out = true; }
+            if (fi_tk % 10 == 0 && (is_water(vox_get(x, y + 1, z)) || is_water(vox_get(x + 1, y, z)) || is_water(vox_get(x - 1, y, z)) || is_water(vox_get(x, y, z + 1)) || is_water(vox_get(x, y, z - 1)) || (ll_sleet() && !fi_roofed(x, y, z)))) { out = true; }
         }
         if (!out && !taken) { i += 1; continue; }
         let t: i64 = fi_pt_t[i];
@@ -15374,9 +15626,9 @@ fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
     for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
         for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
             let c: i64 = vox_get(x + dx, y, z + dz);
-            if (c != B_WATER) {
+            if (!is_water(c)) {
                 let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);
-                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
+                if (c == 0 ? (o > 0 && !is_water(o)) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
             }
         }
     }
@@ -15384,13 +15636,13 @@ fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
 }
 fn fi_pot_wet() -> bool {
     if (g_wet == 0) { return false; }
-    if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }
+    if (g_wet >= 2 || is_water(vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8))) { return true; }
     return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);
 }
 
 
 
-fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }
+fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && !is_water(u); }
 fn fi_step_clear(cx: i64, cz: i64) {
     let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
     if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
@@ -15436,7 +15688,7 @@ fn ll_seen_v(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
 }
 fn ll_stand_y(x: i64, z: i64, fy: i64) -> i64 {
     let y: i64 = top_cell(x, z, min(fy + 14, 62)) + 1; let g: i64 = vox_get(x, y - 1, z);
-    if (g <= 0 || g == B_WATER || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
+    if (g <= 0 || is_water(g) || g == B_LEAF || g == B_RLEAF || g == B_WOOD || g == B_SLAG || g == B_ICE || !is_wall(g) || hardness(g) == 0 || y < fy - 10 || y > fy + 12) { return 0; }
     return y;
 }
 const LW_D: i64[7] = [24, 21, 27, 18, 30, 15, 12];
@@ -15505,7 +15757,7 @@ fn ll_pot_floor() -> bool {
     for (let mut k: i64 = 1; k >= 0 - 1; k -= 1) { if (vox_get(ft_x[i] - 1, h, ft_z[i] + k) == 0 && vox_get(ft_x[i] - 1, h - 1, ft_z[i] + k) > 0 && !cell_hits_body(ft_x[i] - 1, h, ft_z[i] + k)) { return fi_pot_set(ft_x[i] - 1, h, ft_z[i] + k); } }
     return false;
 }
-fn ll_open(v: i64) -> i64 { return (v > 0 && v != B_WATER && v != B_POT) ? 0 : 1; }
+fn ll_open(v: i64) -> i64 { return (v > 0 && !is_water(v) && v != B_POT) ? 0 : 1; }
 fn ll_blocks() -> i64 {
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { let id: i64 = g_inv_id[i]; if (g_inv_n[i] > 0 && placeable(id) && !falls(id) && hardness(id) >= 20) { n += g_inv_n[i]; } }
@@ -15558,11 +15810,11 @@ fn ll_edge_target() -> i64 {
     let x: i64 = g_px >> 8; let y: i64 = (g_py + 32) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
     if (y < 2 || vox_get(x, y, z) != 0) { return NONE; }
     let u: i64 = vox_get(x, y - 1, z);
-    if (u == B_AIR || u == B_WATER) { return cell(x, y - 1, z); }
+    if (u == B_AIR || is_water(u)) { return cell(x, y - 1, z); }
     let a: i64 = vox_get(x + sdx(q), y - 1, z + sdz(q));
-    if ((a != B_AIR && a != B_WATER) || vox_get(x + sdx(q), y, z + sdz(q)) != B_AIR) { return NONE; }
+    if ((a != B_AIR && !is_water(a)) || vox_get(x + sdx(q), y, z + sdz(q)) != B_AIR) { return NONE; }
     let below: i64 = vox_get(x + sdx(q), y - 2, z + sdz(q));
-    return (a == B_WATER || below == B_AIR || below == B_WATER) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;
+    return (is_water(a) || below == B_AIR || is_water(below)) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;
 }
 
 fn ll_gap_target(x: i64, y: i64, z: i64) -> i64 {

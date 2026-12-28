@@ -135,6 +135,7 @@ struct Compared {
   std::vector<uint8_t> gpu_idx, gpu_lvl, cpu_idx, cpu_lvl;
 };
 
+bool g_no_clear = std::getenv("NOCLEAR") != nullptr;   // for development: the pass with clear blocks left out (glass is a cube with holes again)
 bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
@@ -190,6 +191,8 @@ bool grid_gpu(ShaderGl& sg, std::vector<int>& prog_of, std::string& err) {
   return true;
 }
 
+bool g_ahead = false;   // the walk is handed over before the picture is drawn, as the program does while it waits for the picture before (ShaderGl::see_ahead)
+int g_ahead_n = 0;
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
   r.shades = n;
@@ -239,7 +242,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
     c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
-    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); c.see_boxes = bx && !g_no_boxes ? ec_see_glsl_boxes(sk) : nullptr; c.see_alone = bx == 2; } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); const char* cl = bx && !g_no_boxes && !g_no_clear && ec_vox_clear() ? ec_see_glsl_clear(sk) : nullptr; if (cl && !*cl) cl = nullptr; c.see_boxes = cl ? cl : (bx && !g_no_boxes ? ec_see_glsl_boxes(sk) : nullptr); c.see_clear = cl != nullptr; c.see_alone = bx == 2; } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
@@ -247,6 +250,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   }
   sg.set_away(ec_away_hu(), ec_away_dist());
   const double t0 = now_ms();
+  if (g_ahead && n == 1) g_ahead_n += sg.see_ahead(calls[0]);
   if (!sg.render(ec_framebuffer(), ec_light_plane(), disp[2] != 0, calls.data(), n, err)) return false;
   if (g_fuse_mode) { r.gpu_ms = now_ms() - t0; return true; }   // the window is drawn from here, not the read-back
   r.gpu_idx.assign(23040, 0);
@@ -370,7 +374,7 @@ bool copy_equals_world(ShaderGl& sg, int copy) {
   // a copy is ready only when its map of heights (u_vh) is the core's too
   std::vector<uint8_t> map;
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
-  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+  return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
 }
 
 void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
@@ -501,6 +505,123 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       std::string cube = repl(s1, "vox_block(4, 2, 2, 2 + 8 * 256);", "vox_block(4, 2, 2, 2);");
       const std::vector<uint8_t> Q = picture(sg, 1, cube, 3, err);
       ok(compare_pics(first_voxdraw, Q).total * 1000 > 23040 * 2, "shapes view control: stairs drawn as cubes are seen by the comparison");
+    }
+  }
+  // ---- 1c. running water (docs/planning/plan_FLOW.md 8): a spring on a terrace, two falls and a hollow that fills; the chip's second pass draws the lowered, leaning surface from the rows 320 up of
+  //      the map of heights, the processor's walk from the same rows: the same pictures from seven named views and from many places (FLOW_PLACES, 40 when it is not set), a third of them with
+  //      the eye inside a cell of running water. A world where nothing runs is the same picture whether or not the cart asked for running liquid ----
+  {
+    const std::string src = rd("flow_view.ember");
+    const std::string cam0 = "vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);";
+    const std::string arm = "    vox_flow(3, 4, 7 | (12 << 4) | (512 << 12) | (1 << 24), 0);", spring = "    put(16, 8, 7, 3);";
+    ok(src.find(cam0) != std::string::npos && src.find(arm) != std::string::npos && src.find(spring) != std::string::npos, "flow view: the fixture's camera, arm and spring lines are there");
+    const int ticks = 500;
+    struct View { const char* name; const char* cam; };
+    const View views[] = {
+      {"from the south", "vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);"},
+      {"from above", "vox_cam(16 * 256 + 97, 21 * 256 + 83, 14 * 256 + 61);\n    vox_look(2048, 0 - 950, 40, 0);"},
+      {"beside the brook", "vox_cam(19 * 256 + 41, 10 * 256 + 83, 7 * 256 + 77);\n    vox_look(3438, 0 - 330, 40, 0);"},
+      {"at the first fall", "vox_cam(16 * 256 + 59, 9 * 256 + 101, 14 * 256 + 91);\n    vox_look(2048, 0 - 250, 40, 0);"},
+      {"the hollow from the west", "vox_cam(3 * 256 + 37, 6 * 256 + 83, 22 * 256 + 55);\n    vox_look(1024, 0 - 350, 40, 0);"},
+      {"eye in the brook", "vox_cam(16 * 256 + 117, 8 * 256 + 27, 8 * 256 + 139);\n    vox_look(0, 0 - 20, 40, 0);"},
+      {"eye in the hollow", "vox_cam(15 * 256 + 101, 3 * 256 + 77, 22 * 256 + 111);\n    vox_look(512, 0 - 60, 40, 0);"},
+    };
+    auto sky1 = [](std::vector<uint8_t> v) { for (uint8_t& c : v) if (c == 2) c = 1; return v; };
+    (void)sky1;
+    std::vector<uint8_t> chip_first;
+    for (const View& v : views) {
+      const std::string s1 = repl(src, cam0, v.cam);
+      const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+      ok(B.size() == 23040 && C.size() == 23040, std::string("flow view ") + v.name + ": the two pictures were made (" + err + ")");
+      write_ppm(outdir, std::string("vox_flow.") + v.name + ".cpu_shader", B); write_ppm(outdir, std::string("vox_flow.") + v.name + ".gpu_shader", C);
+      const Diff bc = compare_pics(B, C);
+      const int wet = count_of(C, 12);
+      const Diff vs_dry = compare_pics(C, picture(sg, 1, repl(repl(src, arm, ""), cam0, v.cam), ticks, err));   // (the same view of a world that never ran)
+      std::printf("VOX_FLOW %s: cpu vs gpu shader %d px (%d inside a face), %d px of water, %d px differ from the world that never ran\n", v.name, bc.total, bc.interior, wet, vs_dry.total);
+      ok(bc.total * 1000 <= 23040 * 5, std::string("flow view ") + v.name + ": the chip matches the processor (<= 0.5%) " + std::to_string(bc.total));
+      ok(std::string(v.name).find("eye") != std::string::npos || vs_dry.total * 1000 > 23040 * 2, std::string("flow view ") + v.name + ": the picture shows the running water (" + std::to_string(vs_dry.total) + " px differ from the world that never ran)");
+      if (chip_first.empty()) chip_first = C;
+    }
+    {   // the same brook through a wall of clear glass right before the eye, bent, and through a second one behind it: the pass with clear blocks draws running water as the pass of the shapes does
+      const std::string sky = "    vox_sky(1, 2, 0, 0);";
+      const std::string s1 = repl(src, sky, "    vox_block(5, 1, 1, 33 * 256);\n    vox_box(0 | (4 << 8) | (28 << 16), 31 | (20 << 8) | (28 << 16), 5, 0 - 1);\n    vox_box(0 | (4 << 8) | (26 << 16), 31 | (20 << 8) | (26 << 16), 5, 0 - 1);\n" + sky);
+      const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+      const int clear = ec_vox_clear(), open = count_of(chip_first, 12), wet = count_of(C, 12);
+      const Diff bc = compare_pics(B, C);
+      std::printf("VOX_FLOW through two panes: cpu vs gpu shader %d px, %d px of water (%d without the glass)\n", bc.total, wet, open);
+      ok(clear == 1 && B.size() == 23040 && C.size() == 23040 && bc.total * 1000 <= 23040 * 5, "flow view through glass: the chip matches the processor (" + std::to_string(bc.total) + " px, " + err + ")");
+      ok(open > 300 && wet * 10 > open * 7 && wet * 10 < open * 13, "flow view through glass: the running water is seen behind the panes (" + std::to_string(wet) + " px, without them " + std::to_string(open) + ")");
+    }
+    {
+      const char* pe = std::getenv("FLOW_PLACES");
+      const int places = pe ? std::atoi(pe) : 40;
+      static const int in_water[][3] = {{16, 8, 8}, {16, 8, 9}, {15, 8, 7}, {16, 6, 11}, {16, 6, 13}, {15, 3, 22}, {16, 3, 23}, {13, 3, 21}, {16, 4, 17}, {16, 4, 19}, {14, 4, 20}};
+      uint32_t r = 0xF10A7u;
+      auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
+      int worst = 0, bad = 0, eye_in = 0; std::string worst_cam;
+      for (int i = 0; i < places; ++i) {
+        int x, y, z;
+        if (i % 3 == 0) { const int* c = in_water[rnd(int(sizeof in_water / sizeof in_water[0]))]; x = c[0] * 256 + 3 + 2 * rnd(125); y = c[1] * 256 + 3 + 2 * rnd(60); z = c[2] * 256 + 3 + 2 * rnd(125); ++eye_in; }
+        else { x = 256 + 1 + 2 * rnd(30 * 128 - 1); y = 4 * 256 + 3 + 2 * rnd(14 * 128); z = 256 + 1 + 2 * rnd(30 * 128 - 1); }
+        const std::string cam = "vox_cam(" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) + ");\n    vox_look(" + std::to_string(rnd(4096)) + ", " + std::to_string(rnd(900) - 700) + ", 40, 0);";
+        const std::string s1 = repl(src, cam0, cam);
+        const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+        if (B.size() != 23040 || C.size() != 23040) { ok(false, "flow places: the pictures of place " + std::to_string(i) + " were made (" + err + ")"); break; }
+        const Diff bc = compare_pics(B, C);
+        if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
+        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_FLOW_PLACE %d: chip vs processor %d px (%d inside a face): %s\n", i, bc.total, bc.interior, cam.c_str()); }
+      }
+      std::printf("VOX_FLOW_PLACES %d places (%d with the eye in running water): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
+      ok(bad == 0, "flow places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
+    }
+    // the surface is lowered in both pictures, also in the first one of a world (its map of heights is made for it): the same wet cells as whole blocks, a liquid of the same colour that stands still,
+    // draw more water. (Two pictures that both showed whole blocks were equal, too)
+    {
+      const std::string whole = repl(src, "    // flow_view_cam", "    g_t += 1;\n    if (g_t == " + std::to_string(ticks) + ") { vox_block(5, 3, 3, 1); for (let mut x: i64 = 0; x < 32; x += 1) { for (let mut z: i64 = 0; z < 32; z += 1) { for (let mut y: i64 = 1; y < 12; y += 1) { if (vox_get(x, y, z) == 4) { vox_set(x, y, z, 5); } } } } }\n    // flow_view_cam") + "\nglobal g_t: i64 = 0;\n";
+      const std::vector<uint8_t> Q = picture(sg, 1, whole, ticks, err), P = picture(sg, 0, src, ticks, err), C = picture(sg, 1, src, ticks, err);
+      const int q = count_of(Q, 12), p = count_of(P, 12), c = count_of(C, 12);
+      std::printf("VOX_FLOW_LOWERED water as whole blocks %d px, running %d px on the processor, %d px on the chip\n", q, p, c);
+      ok(Q.size() == 23040 && q - p > 300 && q - c > 300, "flow view: the running water stands lower than whole blocks on both (" + std::to_string(q) + ", " + std::to_string(p) + ", " + std::to_string(c) + " px, " + err + ")");
+    }
+    // the same water with pictures on its blocks, read by vox_skin (its smaller pictures and patches; the running block once as a cube, once as loose stuff whose top slides and glows) and by vox_run:
+    // height and way are in the colour, so a wrong one is seen, near by and from twenty blocks
+    {
+      std::string art = src;
+      for (const char* c : {"9", "A", "B", "C"}) {
+        const std::string l = std::string(8, *c), row = "        " + l + "\n", four = row + row + row + row;
+        std::string x = l, y = l; x[2] = '7'; y[5] = 'D'; y[6] = 'D';
+        art = repl(art, four, "        " + x + "\n" + row + "        " + y + "\n" + row);
+      }
+      art = repl(art, "return lit(vox_paint(h), 100);", "let k: i64 = vox_skin(h, 1.3); let r: i64 = vox_run(h); return lit((k & 15) ^ (r & 7) ^ ((r >> 4) & 3), clamp((vox_skin_light(k) * 60.0) as i64, 0, 100));");
+      const std::string loose = repl(art, "vox_block(4, 3, 3, 1);", "vox_block(4, 3, 3, 1 + 40 * 256);");
+      static const char* const cams[] = {"vox_cam(16 * 256 + 97, 16 * 256 + 83, 29 * 256 + 61);\n    vox_look(2048, 0 - 520, 40, 0);", "vox_cam(19 * 256 + 41, 10 * 256 + 83, 7 * 256 + 77);\n    vox_look(3438, 0 - 330, 40, 0);",
+                                         "vox_cam(13 * 256 + 41, 5 * 256 + 83, 21 * 256 + 77);\n    vox_look(900, 0 - 400, 40, 0);", "vox_cam(31 * 256 + 41, 20 * 256 + 83, 31 * 256 + 77);\n    vox_look(2560, 0 - 500, 40, 0);"};
+      int k = 0;
+      for (const std::string& c : {art, loose}) for (const char* cam : cams) {
+        const std::string s1 = repl(c, cam0, cam);
+        const std::vector<uint8_t> B = picture(sg, 0, s1, ticks, err), C = picture(sg, 1, s1, ticks, err);
+        const Diff bc = compare_pics(B, C);
+        int colours[16] = {}, n = 0; for (const uint8_t v : C) ++colours[v & 15]; for (const int v : colours) n += v > 40;
+        std::printf("VOX_FLOW_SKIN %d: cpu vs gpu shader %d px (%d inside a face), %d colours\n", k, bc.total, bc.interior, n);
+        ok(C.size() == 23040 && bc.total * 1000 <= 23040 * 5 && n >= 6, "flow view with pictures on the water, place " + std::to_string(k) + ": the chip matches the processor (<= 0.5%) " + std::to_string(bc.total) + " px, " + std::to_string(n) + " colours, " + err);
+        ++k;
+      }
+    }
+    // a cart that never makes anything run, or that asks for running liquid in a world without a spring, draws every picture as before
+    {
+      const std::string off = repl(src, arm, "");
+      const std::string dry = repl(src, spring, "");
+      const std::string unarmed_dry = repl(off, spring, "");
+      for (int how = 0; how < 2; ++how) {
+        const std::vector<uint8_t> P = picture(sg, how, unarmed_dry, ticks, err), Q = picture(sg, how, dry, ticks, err);
+        ok(P.size() == 23040 && Q.size() == 23040 && compare_pics(P, Q).total == 0, std::string("flow view: a cart that asks for running liquid but has no spring draws the same picture on the ") + (how ? "chip" : "processor") + " as one that never asked");
+      }
+      // controls: with the spring the picture has the water in it; and the chip's rows of heights made wrong (a running cell with no state: the spring in a world that was never armed, so
+      // the rows are empty but the cells are there) are seen: the water is drawn as a whole block of its colour then, not lowered
+      const std::vector<uint8_t> W = picture(sg, 1, src, ticks, err), N = picture(sg, 1, off, ticks, err);
+      const Diff d = compare_pics(W, N);
+      std::printf("VOX_FLOW_CONTROL with the water against a world that never ran: %d px differ\n", d.total);
+      ok(d.total * 1000 > 23040 * 20, "flow view control: running water is seen by the comparison (" + std::to_string(d.total) + " px)");
     }
   }
   // ---- 2. sprites in front of and behind a hill ----
@@ -1442,6 +1563,14 @@ void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
   ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
   ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
   ok(off.aim_up <= 1, "vox_see: the aim table (all 0 while the aim is off) is sent once, not with every picture (" + std::to_string(off.aim_up) + " in " + std::to_string(off.draws) + " passes)");
+  // the walk handed over before the picture (see_ahead): the same pictures and not one pass more; the first picture has no programs yet and is drawn as ever
+  g_ahead = true; g_ahead_n = 0;
+  const Run ahead = run(true);
+  g_ahead = false;
+  bool same_a = ahead.ok_ && ahead.pics.size() == 12;
+  for (size_t i = 0; same_a && i < 12; ++i) same_a = compare_pics(on.pics[i], ahead.pics[i]).total == 0;
+  std::printf("VOX_SEE_AHEAD handed over in %d of 12 pictures, %lld passes drawn (without: %lld)\n", g_ahead_n, ahead.draws, on.draws);
+  ok(same_a && g_ahead_n == 11 && ahead.draws == on.draws, "vox_see ahead: a walk handed over before its picture is drawn once and gives the same picture");
   ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
 }
 
@@ -1456,7 +1585,7 @@ void cairnlight_see_test(ShaderGl& sg) {
   bool found = false;
   // Whichever of the two the cart has (it is chosen by measurements on the handheld), the test makes the other from a copy: the walk pass is proven on
   // the real shader and the real world either way.
-  const std::string see_line = "let h: Hit = vox_see(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, eye, d, gl_reach);";
+  const std::string see_line = "let h: Hit = vox_behind(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), gl_reach);";   // (the cart looks through glass with vox_behind; the walk has no panes: the test compares the pass with the shader's own walk where there is no glass)
   const bool has_see = src.find(see_line) != std::string::npos;
   const std::string see_src = has_see ? src : repl(src, walk_line, see_line, &found);
   const std::string walk_src = has_see ? repl(src, see_line, walk_line, &found) : src;
@@ -1473,6 +1602,89 @@ void cairnlight_see_test(ShaderGl& sg) {
   ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
 }
 
+
+// Glass and ice (plan_LONG_LAND 5.7): the chip's second pass with the bend against the processor's twin (`seek`), the colour of every pixel says the whole hit and how many panes the ray went through.
+// 60 views of tests/shaders_vox/glass_view.ember (8 chosen, 52 from a seeded place and turn, a third of them close to a pane), each at most 40 pixels apart. Controls: the pass left out (the glass is a cube
+// with holes again) must change the picture, a glass that does not bend (index 1.0 for both) must change it, and ice made a plain cube must change it.
+void glass_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
+  std::string err, src;
+  if (!read_file(repo + "/console/tests/shaders_vox/glass_view.ember", src)) { ok(false, "glass: read the fixture"); return; }
+  const std::string cam0 = "vox_cam(8 * 256 + 97, 5 * 256 + 83, 2 * 256 + 61);\n    vox_look(0, 0 - 20, 40, 0);";
+  if (src.find(cam0) == std::string::npos) { ok(false, "glass: the fixture's camera line is there"); return; }
+  struct View { const char* name; int x, y, z, yaw, pitch; };
+  const View views[] = {
+    {"wall from the front", 8 * 256 + 97, 5 * 256 + 83, 2 * 256 + 61, 0, -20}, {"wall from the side", 1 * 256 + 41, 6 * 256 + 83, 9 * 256 + 77, 1024, -60},
+    {"wall at a slant", 2 * 256 + 41, 5 * 256 + 63, 4 * 256 + 77, 400, -40}, {"window from outside", 23 * 256 + 97, 5 * 256 + 83, 12 * 256 + 61, 0, -10},
+    {"window close", 22 * 256 + 197, 5 * 256 + 150, 14 * 256 + 41, 40, -10}, {"ice", 22 * 256 + 140, 5 * 256 + 140, 1 * 256 + 101, 0, 0},
+    {"ice from the side", 18 * 256 + 41, 6 * 256 + 41, 5 * 256 + 203, 3072 + 100, -90}, {"tower", 9 * 256 + 41, 6 * 256 + 83, 20 * 256 + 61, 3072, -5},
+  };
+  uint32_t r = 0x6A55E5u;
+  auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
+  int bad = 0, worst = 0, glass_px = 0; std::string worst_cam; std::vector<uint8_t> first_chip;
+  for (int i = 0; i < 60; ++i) {
+    View v;
+    if (i < 8) v = views[i];
+    else {
+      v.name = "place";
+      v.x = 256 + 1 + 2 * rnd(30 * 256 - 1); v.y = 4 * 256 + 3 + 2 * rnd(5 * 128); v.z = 256 + 1 + 2 * rnd(30 * 256 - 1);
+      if (i % 3 == 0) { static const int near_pane[][3] = {{8, 5, 5}, {8, 5, 12}, {23, 5, 13}, {23, 5, 14}, {22, 5, 3}, {10, 5, 7}, {6, 5, 18}, {6, 5, 22}}; const int* c = near_pane[rnd(8)]; v.x = c[0] * 256 + rnd(255); v.y = c[1] * 256 + rnd(255); v.z = c[2] * 256 + rnd(255); }
+      v.yaw = rnd(4096); v.pitch = rnd(500) - 350;
+    }
+    const std::string cam = "vox_cam(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " + std::to_string(v.z) + ");\n    vox_look(" + std::to_string(v.yaw) + ", " + std::to_string(v.pitch) + ", 40, 0);";
+    const std::string s1 = repl(src, cam0, cam);
+    const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err);
+    if (B.size() != 23040 || C.size() != 23040) { ok(false, "glass: the pictures of view " + std::to_string(i) + " were made (" + err + ")"); return; }
+    const Diff bc = compare_pics(B, C);
+    if (i == 0) { first_chip = C; write_ppm(outdir, "glass.wall.chip", C); write_ppm(outdir, "glass.wall.cpu", B); }
+    if (i == 3) { write_ppm(outdir, "glass.window.chip", C); write_ppm(outdir, "glass.window.cpu", B); }
+    if (i == 5) { write_ppm(outdir, "glass.ice.chip", C); write_ppm(outdir, "glass.ice.cpu", B); }
+    glass_px += ec_vox_clear() != 0;
+    if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
+    if (bc.total > 40) { ++bad; if (bad <= 8) std::printf("GLASS_VIEW %d (%s): chip vs processor %d px (%d inside a face): %s\n", i, v.name, bc.total, bc.interior, cam.c_str()); }
+  }
+  std::printf("GLASS_VIEWS 60 views, the second pass with clear blocks drawn in %d of them: worst %d px, %d over 40\n", glass_px, worst, bad);
+  ok(glass_px >= 40, "glass: clear blocks were in view in most of the views (" + std::to_string(glass_px) + ")");
+  ok(bad == 0, "glass: the chip matches the processor (<= 40 px) in 60 views, worst " + std::to_string(worst) + " px at " + worst_cam);
+  // the frame holds at every distance: the wall of glass from 12, 22 and (in a longer world) 40 blocks, straight and at a slant. The chip matches the processor, and the frame is in the picture: the same
+  // view of a glass without a frame (its picture's border not counted: no holes flag) is another picture. Before the frame followed the rule of built things (e_vox_built) it was gone from about nine blocks on.
+  {
+    const std::string big = repl(src, "vox_new(32, 24, 32);", "vox_new(32, 24, 64);");
+    struct Far { const char* name; int z, yaw, least; bool big; } fars[] = {{"12 blocks", 20 * 256 + 77, 2048, 500, false}, {"22 blocks", 30 * 256 + 101, 2048, 250, false}, {"22 blocks at a slant", 30 * 256 + 101, 2048 + 150, 200, false}, {"40 blocks", 48 * 256 + 53, 2048, 60, true}};
+    for (const Far& fv : fars) {
+      const std::string cam = "vox_cam(8 * 256 + 97, 6 * 256 + 83, " + std::to_string(fv.z) + ");\n    vox_look(" + std::to_string(fv.yaw) + ", 0 - 10, 40, 0);";
+      const std::string s1 = repl(fv.big ? big : src, cam0, cam), s0 = repl(s1, "vox_block(2, 1, 1, 4 + 33 * 256);", "vox_block(2, 1, 1, 33 * 256);");
+      const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err), N = picture(sg, 1, s0, 3, err);
+      if (B.size() != 23040 || C.size() != 23040 || N.size() != 23040) { ok(false, std::string("glass frame: the pictures from ") + fv.name + " were made (" + err + ")"); break; }
+      const int bc = compare_pics(B, C).total, fr = compare_pics(C, N).total;
+      if (&fv == &fars[1]) { write_ppm(outdir, "glass.far.chip", C); write_ppm(outdir, "glass.far.noframe", N); }
+      std::printf("GLASS_FRAME_VIEW from %s: chip vs processor %d px; the frame is %d px of the picture\n", fv.name, bc, fr);
+      ok(bc <= 40, std::string("glass frame from ") + fv.name + ": the chip matches the processor (" + std::to_string(bc) + " px)");
+      ok(fr >= fv.least, std::string("glass frame from ") + fv.name + ": the frame is in the picture (" + std::to_string(fr) + " px differ from a glass without one, at least " + std::to_string(fv.least) + ")");
+    }
+  }
+  // no second pass without glass in view: looking away from every clear block draws none (a world with glass elsewhere costs the pass nothing)
+  {
+    const std::string big = repl(src, "vox_new(32, 24, 32);", "vox_new(96, 24, 96);");   // (the glass stands in the first 40 blocks; the eye is far off in the corner)
+    picture(sg, 1, repl(big, cam0, "vox_cam(80 * 256 + 97, 5 * 256 + 83, 80 * 256 + 61);\n    vox_look(0, 0 - 20, 40, 0);"), 3, err);
+    const int c_away = ec_vox_clear(), b_away = ec_vox_boxes();
+    picture(sg, 1, repl(big, cam0, "vox_cam(80 * 256 + 97, 5 * 256 + 83, 80 * 256 + 61);\n    vox_look(2549, 0 - 20, 40, 0);"), 3, err);
+    const int c_front = ec_vox_clear();
+    std::printf("GLASS_VIEW_TEST looking away from the glass: second pass %d (clear %d); looking at it: clear %d\n", b_away, c_away, c_front);
+    ok(c_away == 0 && b_away == 0 && c_front == 1, "glass: no second pass while no clear block is in view, one while there is (away " + std::to_string(c_away) + "/" + std::to_string(b_away) + ", front " + std::to_string(c_front) + ")");
+  }
+  // controls
+  {
+    const std::string s1 = repl(src, cam0, "vox_cam(" + std::to_string(views[3].x) + ", " + std::to_string(views[3].y) + ", " + std::to_string(views[3].z) + ");\n    vox_look(0, 0 - 10, 40, 0);");
+    const std::vector<uint8_t> A = picture(sg, 1, s1, 3, err);
+    g_no_clear = true; const std::vector<uint8_t> N = picture(sg, 1, s1, 3, err); g_no_clear = false;
+    std::printf("GLASS_CONTROL the pass left out: %d px differ\n", compare_pics(A, N).total);
+    ok(compare_pics(A, N).total > 23040 / 50, "glass control: with the second pass left out (glass a cube with holes) the picture is another (" + std::to_string(compare_pics(A, N).total) + " px)");
+    const std::string s5 = repl(src, cam0, "vox_cam(" + std::to_string(views[5].x) + ", " + std::to_string(views[5].y) + ", " + std::to_string(views[5].z) + ");\n    vox_look(0, 0, 40, 0);");
+    const std::vector<uint8_t> I = picture(sg, 1, s5, 3, err);
+    const std::vector<uint8_t> P = picture(sg, 1, repl(s5, "vox_block(3, 2, 2, 34 * 256);", "vox_block(3, 2, 2, 2);"), 3, err);   // ice as a plain block
+    ok(compare_pics(I, P).total > 23040 / 100, "glass control: ice made a plain cube is seen by the comparison (" + std::to_string(compare_pics(I, P).total) + " px)");
+  }
+}
 
 // Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
 // whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
@@ -1695,7 +1907,7 @@ bool endless_copy_equals(ShaderGl& sg, int copy) {
         if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
     }
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
-  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+  return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
 }
 struct EPic { std::vector<uint8_t> idx, lvl; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
 // the cart loaded and ticked until the land round the eye is all made (and, on the chip, all up and the plan empty), then drawn: how 0 the processor, 1 the chip
@@ -1861,8 +2073,9 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
 // Shapes made of boxes in endless worlds (plan_BLOCK_SHAPES 9, step 2): the endless fixtures with a scatter of slabs, stairs, panels, a leaf and a post over every piece's border. The chip's second pass
 // (a text for an endless world, and for one with the far map: after a miss the walk goes on over the far map) draws the processor's picture, 40 views of each; with the second pass left out
 // the chip shows cubes and is seen to be wrong.
-void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
-  std::printf("== shapes in endless worlds on the chip ==\n");
+// glass: a third of the scattered blocks are glass, a third ice (two high, so a look goes through a wall of them) and the rest the shapes (the chip's second pass bends the looks and draws the shapes behind the glass)
+void shapes_endless_tests(ShaderGl& sg, const std::string& repo, bool glass) {
+  std::printf(glass ? "== glass and ice in endless worlds on the chip ==\n" : "== shapes in endless worlds on the chip ==\n");
   struct Kind { const char* name; const char* file; const char* anchor; const char* pitch; const char* cut; };
   const Kind kinds[2] = {{"endless", "endless_view.ember", "if ((lx & 63) == 11 && (lz & 63) < 40 && h > 21)", "const PITCH: i64 = -200;", "const PITCH: i64 = -90;"},
                          {"far", "far_view.ember", "if (tower(lx, lz)) { vox_box(at(x, h, z), at(x, 59, z), TOWER, -1); }", "const PITCH: i64 = -60;", "const PITCH: i64 = -60;"}};
@@ -1879,8 +2092,9 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
     base.insert(eol + 1, "            if (h > 22 && h < 34 && hash(lx + 17, lz) % 6 == 0) { vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }\n");
     std::string blocks;
     const int shape[12] = {4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20};
-    for (int k = 0; k < 12; ++k) blocks += "    vox_block(" + std::to_string(8 + k) + ", 3, 3, 2 + " + std::to_string(shape[k]) + " * 256);\n";
+    for (int k = 0; k < 12; ++k) blocks += "    vox_block(" + std::to_string(8 + k) + ", 3, 3, " + (glass && k % 3 == 0 ? std::string("33 * 256") : (glass && k % 3 == 1 ? std::string("34 * 256") : "2 + " + std::to_string(shape[k]) + " * 256")) + ");\n";
     r("    vox_endless(1);", blocks + "    vox_endless(1);");
+    if (glass) r("{ vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }", "{ vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); vox_set(x, h + 1, z, 8 + hash(lz, lx + 5) % 12); }");
     if (ki == 0) r("walk(vox, eye, d, REACH)", "vox_see(x, y, REACH)");   // (the fixture's own walk takes a shape as a cube; vox_see tests its boxes)
     int n = 0, bad = 0, worst = 0, boxed = 0, with_far = 0;
     for (const auto& d : P)
@@ -1904,7 +2118,7 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
         worst = std::max(worst, df.total);
         if (!m || df.total > 40) { ++bad; std::printf("  shapes %s place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d, boxes in view %d; %s\n", K.name, (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, bx, err.c_str()); }
       }
-    std::printf("SHAPES_ENDLESS %s: %d views, %d of them with shapes in view, %d beyond the borderline (at most 40 of 23,040 px differ), worst %d px\n", K.name, n, boxed, bad, worst);
+    std::printf("%s %s: %d views, %d of them with shapes or glass in view, %d beyond the borderline (at most 40 of 23,040 px differ), worst %d px\n", glass ? "GLASS_ENDLESS" : "SHAPES_ENDLESS", K.name, n, boxed, bad, worst);
     ok(n == 40 && bad == 0, std::string("shapes in an endless world (") + K.name + "): the chip's second pass draws the processor's picture in 40 views across the pieces' borders (<= 40 px each)");
     ok(boxed >= 30, std::string("shapes in an endless world (") + K.name + "): shapes are in view in most of the views (" + std::to_string(boxed) + " of 40)");
     // control: the second pass left out, the chip shows cubes
@@ -1933,6 +2147,7 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
     std::printf("SHAPES_ENDLESS_CONTROL %s: the second pass left out is seen to be wrong in %d of %d views\n", K.name, caught, tried);
     ok(caught >= 8, std::string("shapes in an endless world (") + K.name + ") control: with the second pass left out the chip shows cubes and is seen to be wrong (" + std::to_string(caught) + " of " + std::to_string(tried) + ")");
   }
+  if (glass) return;
   // One cart, both worlds in one run (a game that goes from an island to an endless land): the second pass has a text for each kind of world, and the host must keep a program for each.
   // The cart starts in a bounded world with shapes in view (the bounded second pass is linked and drawn), then makes the endless world; the chip's picture there is the processor's.
   {
@@ -2870,6 +3085,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
+  if (void* f = egl.get_proc("glDrawBuffers")) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));   // (the pass with clear blocks writes two targets)
   aim_rest(sg);
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
   if (const char* seq = std::getenv("SEQ")) {   // for development: SEQ=vox,see,skip,endless,sun runs only those sections, in that order (a leak of state from one into the next shows)
@@ -2877,14 +3093,14 @@ int main(int argc, char** argv) {
     for (std::string q = seq; !q.empty();) {
       const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
       if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
-      else if (w == "pace") hostile_tests(table, repo); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
+      else if (w == "glass") { glass_tests(sg, repo, outdir); shapes_endless_tests(sg, repo, true); } else if (w == "pace") hostile_tests(table, repo); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
     }
     sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
   }
   if (only_sun) { ec_set_backend(0); sun_gpu_tests(sg, table, repo, outdir); sun_endless_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (sun only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}, {"/console/tests/shaders/grid_sprite.ember", 40}};
   if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sheet_tests(sg, repo); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
-  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); shapes_endless_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
+  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); shapes_endless_tests(sg, repo, false); shapes_endless_tests(sg, repo, true); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
   for (const std::string& path : carts) {
@@ -3014,13 +3230,15 @@ int main(int argc, char** argv) {
   vox_tests(sg, repo, outdir);
   see_tests(sg, repo);
   see_skip_tests(sg, repo);
+  glass_tests(sg, repo, outdir);
   cairnlight_see_test(sg);
   cairnlight_views_test(sg);
   endless_gpu_tests(sg, repo, outdir);
   sun_gpu_tests(sg, table, repo, outdir);
   sun_endless_tests(sg, repo, outdir);
   far_gpu_tests(sg, repo);
-  shapes_endless_tests(sg, repo);
+  shapes_endless_tests(sg, repo, false);
+  shapes_endless_tests(sg, repo, true);
   fuse_tests(table, egl, sg, repo);
   last_tests(sg, table, repo, outdir);
   sheet_tests(sg, repo);

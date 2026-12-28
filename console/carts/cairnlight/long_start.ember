@@ -47,6 +47,7 @@ fn ll_load_step() {
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
         vox_world(LL_WORLD_ID);
         vox_endless(g_ll_seed);
+        fl_start();
         // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold, and keeps its land.)
         if (g_new != 0 || (st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(LL_WORLD_ID); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;

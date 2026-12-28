@@ -8,11 +8,15 @@
 //   host:  ec_reg_loaded(world, rx, rz, status, len) with the bytes in ec_reg_buffer(); ec_reg_written(world, rx, rz, counter, status); ec_reg_erased(world, ok)
 //
 // A region is loaded before the window needs a piece in it (the piece is not made until then, so vox_ready tells the truth). Only a region with changes the
-// player made is written, at most every 30 seconds (1,800 ticks) and when the host says flush (the game stops, pauses, goes to the background).
+// player made is written, at most every 30 seconds (1,800 ticks), when the cart calls blob_save (at most once a second: the blob waits for them), and when the host says flush (the game stops, pauses, goes to the background).
 // Payload of a region (all numbers little endian, v = a number in 7 bit groups):
 //   "ER" 1 | world i64 | rx i32 | rz i32 | v pieces | per piece (ascending index = (cz & 31) * 32 + (cx & 31)): v index delta (index - last - 1),
 //   v length, runs, v farmask (16 bits), per set bit h (0..64) and block (0..127)
 // runs: per run v gap, v block (0 air, 1..127), v length; the cell number is (x * 16 + z) * 64 + y of the piece, strictly ascending.
+// A region built in under a land rule other than 1 (@land(2), docs/guide/40-console/00-ember-pocket.md "Changing the land") is written as format 4: "ER" 4 | world | rx | rz | v rule (2 or more) | u8 flags
+// (1 the changes hold running liquids as in format 3, 2 the things section follows) | the pieces as above | the things section if flag 2. A region of rule 1 (every file of format 1 to 3 is) is written
+// exactly as before, byte for byte. A program that knows formats up to 3 treats a format 4 file as a newer one: it makes the land there new and never writes the file.
+// A region gets its rule when the first change or thing is put in it (the cart's newest at that moment); one never changed takes the newest each time.
 // A region with things (console_vox_things.inc, docs/planning/design_SLEEPING_THINGS.md) is written as format 2: the same bytes up to the end of the pieces, but with "ER" 2,
 // and after the pieces a second section: v clock (the world's tick when the region was written), v pieces with things, per piece (ascending index): v index delta, v count (1..64),
 // per thing: u8 kind (1..255), u16 place (x | z << 4 | y << 8: x and z inside the piece, y 0..127), four words as zig-zag varints of 64 bits, v ticks since the thing last ran (at the clock).
@@ -42,7 +46,7 @@ enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8, kSaved
 // the status of reg_written that means the cart's total (kRegTotalBytes) is reached: a region that is not stored yet is not stored (what is stored is never touched)
 constexpr int kRegWroteLimit = 6;
 
-typedef std::vector<std::pair<uint16_t, uint8_t>> Edits;   // cell number in the piece, block (0 air)
+typedef std::vector<std::pair<uint16_t, uint16_t>> Edits;   // cell number in the piece, block (0 air); running liquid (format 3): block | its state << 7 | 1 << 15 when the land has air there
 
 // the core's side
 void reg_attach(bool on);
@@ -54,6 +58,11 @@ void reg_open_world(int64_t seed);                         // an endless world w
 void reg_close_world();                                    // before the window is freed: changed regions are queued for writing
 int64_t reg_erase_world(int64_t id);
 int64_t reg_saved();
+void reg_set_newest(int n);                                // the cart's newest land rule (@land(2)); 1 without a number
+int reg_newest();
+int reg_rule_of_piece(int64_t cx, int64_t cz);             // the rule the piece is made with: its region's number (a region that was never changed takes the newest; one above the newest gets the newest)
+int reg_rule_of_cell(int64_t fx, int64_t fz);              // the same for far cell (fx, fz)
+int reg_land_of_region(int64_t rx, int64_t rz);            // for the tests: the number the region holds (0 none yet)
 bool reg_piece_ok(int64_t cx, int64_t cz);                 // the piece's region is here (a piece is not made before)
 bool reg_cell_ok(int64_t fx, int64_t fz);                  // the same for far cell (fx, fz)
 void reg_note(int64_t cx, int64_t cz);                     // the cart wrote a cell of this piece
@@ -94,7 +103,7 @@ void reg_listed(int status, int count);                    // the answer to a li
 int64_t reg_world_count();                                 // vox_world_count: the worlds stored (-1 while the host has not answered, 0 without a host)
 int64_t reg_world_nth(int64_t i);                          // vox_world_nth: the i-th world number, ascending (0 past the end or while not here)
 // for the tests
-struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0; };
+struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0, worst_begin_ns = 0, worst_finish_ns = 0; };
 RegStats reg_stats();
 void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 every loaded region is written at each save, changed or not: control; 5 the most packed bytes kept in memory (a small number: the control of the cap); 6 a piece that leaves forgets its things (the control of \"things survive leaving\"); 7 the loader does not check the things section
 bool reg_test_has(int64_t rx, int64_t rz);   // the region is in memory
@@ -105,6 +114,7 @@ bool reg_parse_things_for_test(const uint8_t* p, size_t n, int64_t world, int64_
 void reg_encode_things_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, const std::vector<StoredThing>& things, int64_t clock, std::vector<uint8_t>* out);
 // the codec, for the tests and the fuzz
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz);
-void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out);
+void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out, int land = 1);
+bool reg_land_of_bytes_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, int* land);   // the rule a file holds (1 for formats 1 to 3)
 
 }  // namespace ember::console::vox

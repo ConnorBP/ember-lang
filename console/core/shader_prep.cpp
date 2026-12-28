@@ -254,7 +254,7 @@ struct Prep {
                 static const std::unordered_set<std::string> f32s = {"sin", "cos", "tan", "atan", "atan2", "sqrt", "exp", "log", "pow", "floor", "ceil", "round", "fract",
                                                                     "mix", "noise", "perlin", "layers", "dither", "vox_clear", "vox_glow", "vox_glow_sky",
                                                                     "vox_glow_lamp", "vox_depth", "vox_dist"};
-                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "sget", "frame", "lit", "deep", "vox_top", "vox_paint", "vox_home"};
+                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "sget", "frame", "lit", "deep", "vox_top", "vox_run", "vox_paint", "vox_home"};
                 if (f32s.count(x->name)) return "f32";
                 if (i64s.count(x->name)) return "i64";
                 if ((x->name == "min" || x->name == "max" || x->name == "clamp" || x->name == "abs") && !x->args.empty()) return infer(*x->args[0]);
@@ -767,7 +767,7 @@ bool too_deep_block(Block& b, int d, Census& c) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_skin", "vox_skin_light", "vox_sunlit", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top", "vox_home"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_behind", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_skin", "vox_skin_light", "vox_sunlit", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top", "vox_run", "vox_home"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names, const Census& census) {
     for (const GlobalDecl& g : prog.globals) if (g.name == "vox") return false;   // the cart has its own `vox`
@@ -846,10 +846,10 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     std::vector<FieldDecl> hf;
     bool has_out = false, has_at = false, land_field = false;
     if (hit) {
-        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land", "farx"};
+        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land", "farx", "panes", "pane"};
         for (const FieldDecl& f : hit->fields) {
             if (!known.count(f.name)) {
-                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out, land and farx"});
+                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out, land, farx, panes and pane"});
                 return t;
             }
             hf.push_back(f);
@@ -876,6 +876,18 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
         const char* n = int_name(f.ty->prim);
         return n ? n : "i64";
     };
+    bool has_panes = false;   // the cart's Hit has a field `panes`: the hit behind glass or ice is placed and turned as the second pass says (the same as the chip's u_hitb)
+    for (const FieldDecl& f : hf) if (f.name == "panes") has_panes = true;
+    // ... which changes the text of a walk: the normal follows the direction at the end of the ray and the place is the one the pass handed over
+    has_panes = has_panes || census.calls("vox_see") || census.calls("vox_behind");   // (the walk of vox_see is told the place and the way out of a look that went through a pane: the same on the chip, where u_hitb carries them)
+    auto bent = [&](std::string s) {
+        if (!has_panes) return s;
+        auto rep = [&](const std::string& a, const std::string& b) { const size_t i = s.find(a); if (i != std::string::npos) s.replace(i, a.size(), b); };
+        rep("    let tf: f32 = __vox_h(3);\n", "    let tf: f32 = __vox_h(3);\n    let mut dv: vec3 = dir;\n    let mut pt: vec3 = from + dir * tf;\n    if (__vox_hi(8) != 0) { dv = vec3(__vox_h(10), __vox_h(11), __vox_h(12)); pt = vec3(__vox_h(7), __vox_h(8), __vox_h(9)); }\n");
+        rep("nrm = vec3(dir.x >= z ? m : o, z, z);", "nrm = vec3(dv.x >= z ? m : o, z, z);"); rep("nrm = vec3(z, z, dir.z >= z ? m : o);", "nrm = vec3(z, z, dv.z >= z ? m : o);");
+        rep("let at: vec3 = from + dir * tf + nrm * eps;", "let at: vec3 = pt + nrm * eps;");
+        return s;
+    };
     auto lit = [&](bool hitcase) {
         std::string s = "Hit { ";
         bool first = true;
@@ -889,11 +901,14 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "z") v = hitcase ? asint("__vox_hi(2)") : "0 as " + ty;
             else if (f.name == "land") v = hitcase ? asint("__vox_hi(6)") : "0 as " + ty;
             else if (f.name == "farx") v = hitcase ? asint("__vox_hi(7)") : "0 as " + ty;
+            else if (f.name == "panes") v = asint("((__vox_hi(8) >> 10) & 3)");   // glass and ice (a walk of vox_see: console_vox_gpu.hpp WalkHit): how many clear blocks the ray went through, and the first one's pane word
+            else if (f.name == "pane") v = asint("(__vox_hi(8) & 1073741823)");
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";
             else if (f.name == "v") v = hitcase ? "__vox_h(6)" : "0.0";
-            else if (f.name == "at") v = hitcase ? "at" : "from";
+            else if (f.name == "at") v = hitcase ? "at" : (has_panes ? "(__vox_hi(8) != 0 ? vec3(__vox_h(7), __vox_h(8), __vox_h(9)) : from)" : "from");   // (a miss behind a pane: where the look turned last; of ice, a block deep in it)
+            else if (f.name == "out") v = hitcase ? "nrm" : (has_panes ? "(__vox_hi(8) != 0 ? vec3(__vox_h(10), __vox_h(11), __vox_h(12)) : up)" : "up");   // (a miss behind a pane: the direction the ray has at its end, for the sky)
             else v = hitcase ? "nrm" : "up";
             s += std::string(first ? "" : ", ") + f.name + ": " + v;
             first = false;
@@ -901,7 +916,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
         return s + " }";
     };
     if (!have("vox_walk"))
-        t += "fn vox_walk(from: vec3, dir: vec3, reach: f32) -> Hit {\n"
+        t += bent(std::string("fn vox_walk(from: vec3, dir: vec3, reach: f32) -> Hit {\n"
              "    __vox_dir(dir.x, dir.y, dir.z);\n"
              "    __vox_from(from.x, from.y, from.z);\n"
              "    let z: f32 = 0.0;\n"
@@ -919,13 +934,13 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let eps: f32 = 0.002;\n"
              "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
-             "}\n";
+             "}\n"));
     auto called = [&](const char* nm) { return census.calls(nm); };
     // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte
-    const bool see_called = census.calls("vox_see");
+    const bool see_called = census.calls("vox_see") || census.calls("vox_behind");
     if (see_called && !have("vox_see") && !have("vox_walk")) {
         if (g_shader_see_gpu && has_far)   // a world with a far map: the engine's walk finishes on the far map (the chip's pass, the processor's see_far); the hit says which: `land`
-            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+            t += bent(std::string("fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
                  "    let from: vec3 = vox_pos();\n"
                  "    let dir: vec3 = vox_ray(x, y);\n"
                  "    __vox_dir(dir.x, dir.y, dir.z);\n"
@@ -945,7 +960,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
                  "    let eps: f32 = 0.002; nrm = nrm * (1.0 - (__vox_hi(5) >> 8) as f32 * 0.002);\n"
                  "    let at: vec3 = from + dir * tf + nrm * eps;\n"
                  "    return " + lit(true) + ";\n"
-                 "}\n";
+                 "}\n"));
         else if (g_shader_see_gpu)
             t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
                  "    let s: f32 = __vox_start(x, y);\n"
@@ -957,6 +972,10 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
                  "    return vox_walk(vox_pos(), vox_ray(x, y), reach);\n"
                  "}\n";
     }
+    if (census.calls("vox_behind") && !have("vox_behind"))   // what lies behind glass and ice: the same walk as vox_see (which bends the ray where it meets a clear block); the cart's Hit says how many panes and the first one's texel
+        t += "fn vox_behind(x: f32, y: f32, reach: f32) -> Hit {\n"
+             "    return vox_see(x, y, reach);\n"
+             "}\n";
     if (!have("vox_paint"))
         t += "fn vox_paint(h: Hit) -> i64 {\n"
              "    if (h.id == 0) { return 0; }\n"
@@ -1044,6 +1063,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     // last, so that no line of the library moves (the generated text of today's shaders is pinned, `#line` numbers included)
     if (!have("vox_top")) t += "fn vox_top(x: i64, z: i64) -> i64 { return __vox_top(x, z); }\n";   // the highest block of a column, -1 for none (plan 10.3)
     if (!have("vox_home")) t += "fn vox_home(i: i64) -> i64 { return __vox_home(i); }\n";   // an endless world: the low 32 bits of the place the shader counts from (home), x for 0, z for 1; 0 in a bounded one
+    if (census.calls("vox_run") && !have("vox_run")) t += "fn vox_run(h: Hit) -> i64 { return __vox_run(h.x as i64, h.y as i64, h.z as i64); }\n";   // running liquid: its height in eighths | its way << 4
     return f32_literals(t);
 }
 

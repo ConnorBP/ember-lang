@@ -29,7 +29,7 @@ fn cl_check() {
         let x0: i64 = (g_px - 77) >> 8; let x1: i64 = (g_px + 76) >> 8; let y0: i64 = g_py >> 8; let y1: i64 = (g_py + 433) >> 8; let z0: i64 = (g_pz - 77) >> 8; let z1: i64 = (g_pz + 76) >> 8;
         for (let mut a3: i64 = x0; a3 <= x1; a3 += 1) { for (let mut b3: i64 = y0; b3 <= y1; b3 += 1) { for (let mut c3: i64 = z0; c3 <= z1; c3 += 1) {
             let v3: i64 = vox_get(a3, b3, c3);
-            if (v3 < 0 || (v3 > 0 && v3 != 5 && !is_shaped(v3))) { bad3 = 1; }
+            if (v3 < 0 || (v3 > 0 && v3 != 5 && v3 != 125 && v3 != 126 && !is_shaped(v3))) { bad3 = 1; }
         } } }
         g_cl_viol += bad3;
         return;

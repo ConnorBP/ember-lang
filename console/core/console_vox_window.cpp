@@ -10,6 +10,7 @@
 // numbers: the same window on every platform.
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
+#include "console_vox_flow.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -33,8 +34,9 @@ struct Win {
     int64_t rcx[256] = {}, rcz[256] = {};
     uint32_t stamp[256] = {};
     std::vector<uint8_t> touched[256];                                    // a bit for each cell of the piece that the cart wrote while the piece was here
+    std::vector<uint8_t> flowed[256];                                     // of these, the cells only running liquid changed (the land rule's own air): dry again they are no change any more
     bool active = false;                                                  // a land rule runs
-    int64_t lcx = 0, lcz = 0;
+    int64_t lcx = 0, lcz = 0, lrule = 1;
     int lslot = 0;
     int64_t stray = 0;                                                    // cells the rule tried to write outside its piece
     int64_t est[4] = {110000, 60000, 13000, 140000};                      // land_step: what the next stage of each kind will cost, a running mean of the last ones
@@ -103,7 +105,12 @@ bool collect_edits(int s, Edits* v) {
         if (!(tb[size_t(local >> 3)] & (1 << (local & 7)))) continue;
         const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
         const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
-        v->emplace_back(uint16_t(local), uint8_t(is_air(c) ? 0 : c));
+        uint16_t code = uint16_t(is_air(c) ? 0 : c);
+        if (code && flow_run_id(c) && !g_flow_knob[5]) {   // running liquid: its state goes with it (console_vox_region.hpp, format 3)
+            const std::vector<uint8_t>& fb = W.flowed[s];
+            code = uint16_t(code | S.xl[cell_at_phys(px0 + lx, y, pz0 + lz)] << 7 | (!fb.empty() && (fb[size_t(local >> 3)] >> (local & 7) & 1) ? 1 << 15 : 0));
+        }
+        v->emplace_back(uint16_t(local), code);
     }
     return !v->empty();
 }
@@ -114,6 +121,7 @@ int64_t evict(int s, LightSeeds** deferred = nullptr) {
     // the player's changes: what is in the touched cells now is kept for the day the piece comes back (in the region of the piece, console_vox_region.cpp)
     std::vector<uint8_t>& tb = W.touched[s];
     if (g_vox_knob[4]) { std::vector<uint8_t>().swap(W.touched[s]); }
+    flow_piece_out(s);
     {
         Edits v;
         collect_edits(s, &v);
@@ -121,6 +129,7 @@ int64_t evict(int s, LightSeeds** deferred = nullptr) {
         things_sleep(W.rcx[s], W.rcz[s]);   // the things standing on the piece go to sleep in its region (console_vox_things.inc)
         tb.clear();
         tb.shrink_to_fit();
+        std::vector<uint8_t>().swap(W.flowed[s]);
     }
     const int64_t e0 = now_ns();
     LightSeeds* seeds = light_piece_seeds(s);
@@ -155,7 +164,11 @@ int64_t finish_cells(int s, int64_t cx, int64_t cz) {
             tb.assign(size_t(1) << (kLocalBits - 3), 0);
             for (const auto& e : kept) {
                 const int local = e.first, lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
-                S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)] = e.second == 0 ? uint8_t(0x80) : e.second;
+                S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)] = (e.second & 127) == 0 ? uint8_t(0x80) : uint8_t(e.second & 127);
+                if (e.second >= 128 && flow_run_id(e.second & 127)) {
+                    S.xl[cell_at_phys(px0 + lx, y, pz0 + lz)] = uint8_t(e.second >> 7);
+                    if (e.second >> 15) { std::vector<uint8_t>& fb = W.flowed[s]; if (fb.empty()) fb.assign(size_t(1) << (kLocalBits - 3), 0); fb[size_t(local >> 3)] |= uint8_t(1 << (local & 7)); }
+                }
                 tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
             }
             units += int64_t(kept.size()) >> 2;
@@ -239,6 +252,39 @@ void win_note(int px, int y, int pz) {
     if (tb.empty()) tb.assign(size_t(1) << (kLocalBits - 3), 0);
     const int local = (((px & 15) * 16 + (pz & 15)) << 6) | y;
     tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
+    if (!W.flowed[s].empty()) W.flowed[s][size_t(local >> 3)] &= uint8_t(~(1 << (local & 7)));
+}
+// Running liquid wrote a cell. mode 0: its state only; 1: it came into free air; 2: it took the place of something (a plant, or a block was made); 3: the cell is dry again
+void win_flow_note(int px, int y, int pz, int mode) {
+    const int s = win_slot(px, pz);
+    if (!W.res[s]) return;
+    reg_note(W.rcx[s], W.rcz[s]);
+    if (mode == 0) return;
+    std::vector<uint8_t>& tb = W.touched[s];
+    std::vector<uint8_t>& fb = W.flowed[s];
+    if (tb.empty()) tb.assign(size_t(1) << (kLocalBits - 3), 0);
+    if (fb.empty()) fb.assign(size_t(1) << (kLocalBits - 3), 0);
+    const int local = (((px & 15) * 16 + (pz & 15)) << 6) | y;
+    uint8_t& t = tb[size_t(local >> 3)];
+    uint8_t& f = fb[size_t(local >> 3)];
+    const uint8_t b = uint8_t(1 << (local & 7));
+    if (mode == 1) { if (!(t & b)) f |= b; t |= b; }
+    else if (mode == 2) { t |= b; f &= uint8_t(~b); }
+    else if (f & b) { f &= uint8_t(~b); t &= uint8_t(~b); }   // the land's own air again: no change
+}
+bool win_cell_edited(int px, int y, int pz) {
+    const int s = win_slot(px, pz), local = (((px & 15) * 16 + (pz & 15)) << 6) | y;
+    return W.res[s] && !W.touched[s].empty() && (W.touched[s][size_t(local >> 3)] >> (local & 7) & 1);
+}
+bool win_edited_cells(int s, std::vector<uint32_t>* out) {
+    out->clear();
+    if (s < 0 || s > 255 || !W.res[s] || W.touched[s].empty()) return false;
+    const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+    for (int b = 0; b < (1 << (kLocalBits - 3)); ++b) {
+        if (!W.touched[s][size_t(b)]) continue;
+        for (int i = b * 8; i < b * 8 + 8; ++i) if (W.touched[s][size_t(b)] >> (i & 7) & 1) out->push_back(uint32_t(px0 + (i >> 10)) | uint32_t(pz0 + ((i >> 6) & 15)) << 8 | uint32_t(i & 63) << 16);
+    }
+    return !out->empty();
 }
 
 // ------------------------------------------------------------------ a land rule is running
@@ -249,6 +295,7 @@ bool land_active(int64_t* x0, int64_t* z0) {
     *z0 = W.lcz * 16;
     return true;
 }
+int64_t land_rule_now() { return W.active ? W.lrule : 1; }
 int64_t land_get(int64_t x, int64_t y, int64_t z) {
     if (fl_shr(x, 4) != W.lcx || fl_shr(z, 4) != W.lcz || y < 0) return -1;
     if (y >= mut().sy) return 0;
@@ -349,6 +396,7 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
         W.lcx = bcx;
         W.lcz = bcz;
         W.lslot = s;
+        W.lrule = reg_rule_of_piece(bcx, bcz);
         W.stray = 0;
         const int64_t tr0 = now_ns();
         if (rule) ok = rule(ctx, bcx * 16, bcz * 16, &lu);
@@ -450,7 +498,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
         case 1: {
             int64_t lu = 0;
             bool ok = true;
-            W.active = true; W.lcx = J.cx; W.lcz = J.cz; W.lslot = s; W.stray = 0;
+            W.active = true; W.lcx = J.cx; W.lcz = J.cz; W.lslot = s; W.lrule = reg_rule_of_piece(J.cx, J.cz); W.stray = 0;
             const int64_t tr0 = now_ns();
             if (rule) ok = rule(ctx, J.cx * 16, J.cz * 16, &lu);
             W.active = false;
@@ -482,6 +530,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
                 touch_piece(s);
                 W.busy[s] = false;
                 piece_ready(s, J.cx, J.cz);
+                flow_piece_in(s);
                 J.on = false;
                 ++*made; ++g_prof.pieces;
                 learn(3, std::max<int64_t>(u, W.est[3] / 2) );

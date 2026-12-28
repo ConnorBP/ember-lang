@@ -3,4 +3,5 @@
 shell_outline.mjs a library (the painted shapes of the handheld), imported by plus_check.mjs and embed_check.mjs; it is not a check
 palette_screens.mjs makes pictures of a game in its own colours for a person to look at; it asserts nothing
 web_shader_bench.sh a timing benchmark of the web shader path (frame times under a CPU rasteriser); a timing is not a pass or fail
-lib_author.mjs a library, not a check: the shared start and helpers of palette_check, examples_check and guard_check, which CI runs
+lib_author.mjs a library, not a check: the shared start and helpers of palette_check, examples_check, guard_check and press_check, which CI runs
+press.mjs a library, not a check: one press of a mouse or a finger on an element, given once and proved to have arrived; the page checks press with it

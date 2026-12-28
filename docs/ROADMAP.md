@@ -4017,7 +4017,7 @@ Open points: `TODO.md`, "Games Start Faster".
 
 The next waves and what was dropped, each with its reason: `docs/planning/plan_LONG_LAND.md`. Open points: `TODO.md`, "The Long Land, Wave One".
 
-## Water and Lava That Flow (queued on 2026-12-27)
+## Water and Lava That Flow (queued on 2026-12-27, done on 2026-12-28: see "Water and Slag That Run")
 
 First package of the Long Land's third wave (`ll-flow`): liquids spread with levels, fall, run dry and make new sources; water and slag share the mechanism. What it is for, the rules it must keep and how it is proven: `docs/planning/plan_LONG_LAND.md`, section 5.1b. It replaces the decision of the first plan to leave flowing water out.
 
@@ -4040,3 +4040,26 @@ First package of the Long Land's third wave (`ll-flow`): liquids spread with lev
 - **Next:** wave three (flowing water and slag, orders, glass). It has to bring its own room at the start: the second wave used what the faster start had won.
 
 Open points: `TODO.md`, "The Long Land, Wave Two".
+
+## Water and Slag That Run (2026-12-28, `feat/flow-land`)
+
+- **What is new:** liquids run in every block world, bounded or endless; Cairnlight's Long Land has them. The rule, what was tried and dropped, and what each part costs: `docs/planning/plan_FLOW.md`.
+- **The idea that carries it:** only springs and solid blocks are real, and what runs is a function of them alone. No order of work, no edge of the made land, no restart in the middle can change what a flood comes to, only when. That is why it could be proven against a plain model, and why a tick may stop at any point.
+- **What the review taught.** A budget has to cover every stage: the looks kept to it, the layers of sixty-four hollows did not, and one tick took seconds. A test that compares two pictures must also ask for what they should show: chip and processor agreed for a day on water that was drawn too high. And a game's own words have to be tried with the buttons: the bucket said X, and X opened the satchel.
+- **For every block game:** `vox_flow` and its four companions, `vox_run` in a shader, a bit of `body_size` that lets running liquid carry a body.
+- **Next in wave three:** glass, then what the slag is good for, then orders. `land` stands at 57,896 bytes; the limit is 62,000.
+
+Open points: `TODO.md`, "Water and Slag That Run".
+
+## Glass and Ice One Sees Through (2026-12-28)
+
+- **What is new:** windows let the day in and the view out, bent near by; greenhouses; walls of glass that keep their frame at every distance; ice with a face of its own that lets a lamp glow through. How it works, what was tried and dropped, and every price: `docs/planning/plan_LONG_LAND.md`, sections 5.7 and 6.1.
+- **The lesson about numbers.** For a day this package was measured with a run time limit that left out every second picture after a compile, so ice looked like 58 pictures a second and was 25. Now each view is measured by itself, as time a picture times the chip's load, with a count of the pictures left out. Nothing that was guessed about the price held: not the reads, not the length of the text, not the number of live values. What helped was asking for less: bend only where one sees it, end the look where the material says so.
+- **For every block game:** `vox_behind`, clear shapes 33 and 34, a look table whose small pictures decide what is frame and what is hole.
+- **For every shader game:** the walk of the next picture is handed to the chip early, and the driver gets no notes.
+
+Open points: `TODO.md`, "Glass and Ice One Sees Through".
+
+## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
+
+- The land of an endless world can grow with later versions without moving the ground under a player's house: each region keeps the rule it was built under. Next in Cairnlight: caves with signs, doors that ask for light, small places.

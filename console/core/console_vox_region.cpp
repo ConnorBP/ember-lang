@@ -11,8 +11,10 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 
+#include "console_blob.hpp"
 #include "console_vox_internal.hpp"
 
 namespace ember::console::vox {
@@ -26,8 +28,13 @@ constexpr int64_t kMaxPackedBytes = 24 * 1024 * 1024;   // with a host: the pack
 constexpr int kRetryTicks = 300;                    // a write that failed is tried again after this many ticks
 constexpr int kLoadMargin = 576;                    // regions this many blocks round the camera are loaded (the far map reaches 512)
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
-constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
+// the work of a save in slices in one tick, all the regions together (about 4 ms on the handheld), counted in changes read from the window. The rest is counted in the same measure:
+constexpr int64_t kSliceWork = 10000;
+constexpr int64_t kWorkPiece = 40, kWorkFarCell = 36;   // a piece of the window with changes, and each of its far cells that holds one (its 16 columns are looked at)
+constexpr int64_t kWorkKeptPiece = 5;                    // a piece that is not in the window: copied when the save begins, written when it ends
+constexpr int64_t kWorkBytes = 120;                      // this many bytes copied or written are one
 constexpr int kMaxLoads = 2;
+constexpr int64_t kMomentGap = 60;                 // ticks between the beginnings of two moments (blob_save): a cart that saves in every tick wears the card at this pace, not at its own
 constexpr int64_t kClockMax = (int64_t(1) << 48) - 1;   // the largest clock a region file may hold (148,000 years of ticks: only a file made by hand comes near it)
 
 // a thing (console_vox_things.inc). Awake: x, y, z are the block's world place. Asleep (kept in a region): x and z are inside the piece (0..15), y 0..127, id 0.
@@ -45,6 +52,7 @@ typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the regi
 struct PieceRec {
     std::vector<uint8_t> runs;
     uint32_t ncells = 0;
+    bool flows = false;     // some of its changes are running liquid (format 3)
     uint16_t farmask = 0;
     uint8_t far[32] = {};   // per set bit of farmask: h, block
 };
@@ -64,6 +72,10 @@ struct Reg {
     uint64_t gen = 0, sent_gen = 0;
     int64_t counter = 0, retry_at = 0;
     int fail = 0;   // the last failed write's status (0 none, else the host's)
+    uint64_t acked_gen = 0, mom_gen = 0;   // the newest generation that is safe (written and answered, or what the store holds); the generation a blob_save moment needs safe
+    bool mom = false;   // a blob_save is waiting for this region
+    bool due = false;   // the periodic save has asked for it: it is begun when a tick has room
+    int land = 0;   // the land rule the region was built in under: 0 not yet (nothing changed in it: it takes the newest), 1 a file of format 1 to 3 or a rule 1 world, else the number a format 4 file holds
     std::map<int, PieceRec> pieces;
     ThingMap things;          // the things asleep in pieces that are not in the window
     int64_t nsleep = 0;       // how many
@@ -94,9 +106,18 @@ Job g_cur;
 std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
-int64_t g_orphans_open = 0, g_erases_open = 0;
+int64_t g_erases_open = 0;
+std::set<int64_t> g_gone;   // the numbers of the writes of a world that has gone (queued at its end, or on their way then) that are not answered yet
+int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
+int g_over_said = 0;   // the greatest number above the newest that the log has named (two such numbers seen in turns are not a line a tick)
+int64_t g_tick_work = 0;   // the work of the saves in this tick (kSliceWork)
+// the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
+uint64_t g_mom_no = 0, g_mom_done = 0;
+bool g_mom_next = false;                            // a blob_save waits for the moment after g_mom_no
+int64_t g_mom_at = -(int64_t(1) << 40);             // the tick it began
+int64_t g_mom_upto = 0;                             // it also waits for the writes in g_gone up to this number
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
-int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
+int g_knob[16] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
 std::string g_msg;
 bool g_msg_ready = false;
@@ -161,14 +182,14 @@ void pack_runs(const Edits& e, std::vector<uint8_t>& out) {
     flush();
 }
 // Checks the runs: ascending, inside the piece, blocks 0..127. Counts the cells.
-bool check_runs(const uint8_t* p, size_t n, uint32_t* ncells) {
+bool check_runs(const uint8_t* p, size_t n, uint32_t* ncells, bool flows = false) {
     size_t at = 0;
     int64_t cur = 0, cnt = 0;
     while (at < n) {
         uint64_t gap = 0, blk = 0, run = 0;
         if (!get_var(p, n, &at, &gap) || !get_var(p, n, &at, &blk) || !get_var(p, n, &at, &run)) return false;
         if (g_knob[2]) { cur += int64_t(gap); cnt += int64_t(run); continue; }   // (the control: no checks)
-        if (blk >= uint64_t(kBlocks) || run == 0 || gap > uint64_t(kLocalCells) || run > uint64_t(kLocalCells)) return false;
+        if (blk >= uint64_t(flows ? 65536 : kBlocks) || run == 0 || gap > uint64_t(kLocalCells) || run > uint64_t(kLocalCells)) return false;
         cur += int64_t(gap);
         if (cur + int64_t(run) > kLocalCells) return false;
         cur += int64_t(run);
@@ -185,9 +206,11 @@ void unpack_runs(const std::vector<uint8_t>& r, Edits* out) {
         uint64_t gap = 0, blk = 0, run = 0;
         if (!get_var(r.data(), r.size(), &at, &gap) || !get_var(r.data(), r.size(), &at, &blk) || !get_var(r.data(), r.size(), &at, &run)) break;
         cur += int64_t(gap);
-        for (uint64_t k = 0; k < run && cur < kLocalCells; ++k, ++cur) out->emplace_back(uint16_t(cur), uint8_t(blk & 127));
+        for (uint64_t k = 0; k < run && cur < kLocalCells; ++k, ++cur) out->emplace_back(uint16_t(cur), uint16_t(blk));
     }
 }
+
+bool has_flows(const Edits& e) { for (const auto& c : e) if (c.second >= 128) return true; return false; }
 
 // ---- the far cells of a piece in the window: the highest block of each 4 x 4 columns (a plant is not the horizon), for the cells that hold a change
 void far_summary(int slot, const Edits& e, PieceRec* r) {
@@ -212,7 +235,7 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
                 for (int y = S.sy - 1; y >= 0; --y) {
                     const int v = c[y];
                     if (v == 0 || (v & 0x80)) continue;
-                    if (S.blk[v].thin) continue;
+                    if (S.blk[v].thin && !S.blk[v].clear) continue;
                     ct = y;
                     if (y + 1 > bh) { bh = y + 1; bid = v; }
                     break;
@@ -227,13 +250,23 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
 
 // ---- the payload
 bool has_things(const ThingMap& t) { for (const auto& p : t) if (!p.second.empty()) return true; return false; }
-void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0) {
+// `land`: the rule the region was built in under; a region with a rule other than 1 is written as format 4 (the bytes of format 3 after a number of the land and a flag byte), every
+// other region exactly as before.
+void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0, int land = 1) {
     out->clear();
-    const bool two = things && has_things(*things);
-    out->push_back('E'); out->push_back('R'); out->push_back(two ? 2 : 1);
+    bool flows = false;
+    for (const auto& p : pieces) flows = flows || p.second.flows;
+    const bool four = land > 1;
+    const bool two = flows || (things && has_things(*things));
+    static const ThingMap kNoThings;
+    if (!things) things = &kNoThings;
+    out->push_back('E'); out->push_back('R'); out->push_back(four ? 4 : flows ? 3 : two ? 2 : 1);
     put_u64(*out, uint64_t(world));
     put_u32(*out, uint32_t(int32_t(rx)));
     put_u32(*out, uint32_t(int32_t(rz)));
+    const bool with_things = things && has_things(*things);
+    { size_t est = 64; for (const auto& p : pieces) est += p.second.runs.size() + 40; if (with_things) for (const auto& t : *things) est += t.second.size() * 24 + 8; out->reserve(est + 19); }
+    if (four) { put_var(*out, uint64_t(land)); out->push_back(uint8_t((flows ? 1 : 0) | (with_things ? 2 : 0))); }
     uint64_t n = 0;
     for (const auto& p : pieces) n += p.second.ncells > 0 ? 1 : 0;
     put_var(*out, n);
@@ -249,7 +282,7 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
         for (int f = 0; f < 16; ++f)
             if (p.second.farmask & (1u << f)) { out->push_back(p.second.far[k * 2]); out->push_back(p.second.far[k * 2 + 1]); ++k; }
     }
-    if (!two) return;
+    if (four ? !with_things : !two) return;
     put_var(*out, uint64_t(clock));
     uint64_t nt = 0;
     for (const auto& p : *things) nt += p.second.empty() ? 0 : 1;
@@ -270,10 +303,22 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
     }
 }
 // Checks everything before anything is kept; with `out` the pieces are returned.
-bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr) {
-    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || (p[2] != 1 && p[2] != 2)) return false;
+bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr, int* land_out = nullptr) {
+    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] < 1 || p[2] > 4) return false;
     if (int64_t(rd_u64(p + 3)) != world || int64_t(int32_t(rd_u32(p + 11))) != rx || int64_t(int32_t(rd_u32(p + 15))) != rz) return false;
     size_t at = 19;
+    int land = 1;
+    bool flows_all = p[2] == 3, things_part = p[2] >= 2;
+    if (p[2] == 4) {   // format 4: the rule the region was built in under (2 or more: a region of rule 1 is never written so), and what the rest holds
+        uint64_t l = 0;
+        if (!get_var(p, n, &at, &l) || l < 2 || l > 9999 || at >= n) return false;
+        const uint8_t fl = p[at++];
+        if (fl > 3) return false;
+        land = int(l);
+        flows_all = (fl & 1) != 0;
+        things_part = (fl & 2) != 0;
+    }
+    if (land_out) *land_out = land;
     uint64_t np = 0;
     if (!get_var(p, n, &at, &np) || np > 1024) return false;
     int last = -1;
@@ -285,7 +330,8 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         last = int(idx);
         if (!get_var(p, n, &at, &len) || len == 0 || len > n - at) return false;
         PieceRec rec;
-        if (!check_runs(p + at, size_t(len), &rec.ncells) || rec.ncells == 0) return false;
+        if (!check_runs(p + at, size_t(len), &rec.ncells, flows_all) || rec.ncells == 0) return false;
+        rec.flows = flows_all;
         if (out) rec.runs.assign(p + at, p + at + len);
         at += size_t(len);
         if (!get_var(p, n, &at, &mask) || mask > 0xFFFF) return false;
@@ -301,11 +347,11 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         }
         if (out) out->emplace(int(idx), std::move(rec));
     }
-    if (p[2] == 1) return at == n;
+    if (!things_part) return at == n;
     // format 2: the things
     uint64_t clock = 0, nt = 0;
     if (!get_var(p, n, &at, &clock) || clock > uint64_t(kClockMax)) return false;
-    if (!get_var(p, n, &at, &nt) || nt == 0 || nt > 1024) return false;
+    if (!get_var(p, n, &at, &nt) || (nt == 0 && p[2] != 3) || nt > 1024) return false;
     int lt = -1;
     int64_t total = 0;
     for (uint64_t k = 0; k < nt; ++k) {
@@ -367,6 +413,7 @@ void gather(const Key& k, Reg& r, std::map<int, PieceRec>* all) {
         PieceRec rec;
         pack_runs(e, rec.runs);
         rec.ncells = uint32_t(e.size());
+        rec.flows = has_flows(e);
         far_summary(s, e, &rec);
         (*all)[idx_of_piece(cx, cz)] = std::move(rec);
     }
@@ -380,8 +427,8 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
     j.rz = k.rz;
     j.counter = ++g_counter;
     j.bytes = std::move(bytes);
-    if (orphan) ++g_orphans_open;
-    else { r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
+    if (orphan) g_gone.insert(j.counter);
+    else { if (r.wr_busy) r.last.clear(); r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
     g_out.push_back(std::move(j));
     ++g_stats.writes;
 }
@@ -390,16 +437,17 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
 // `orphan`: the world is going away, nothing will report back to the region.
 void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, bool orphan) {
     std::vector<uint8_t> bytes;
-    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock);
+    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : g_newest);
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
+    if (!r.wr_busy && !g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
         say("saving: a region of the world has more changes than can be kept (" + std::to_string(bytes.size()) + " bytes); its newest changes are not saved");
         if (r.gen == gen) r.dirty = false;
         r.sent_gen = gen;
+        r.acked_gen = std::max(r.acked_gen, gen);   // (it cannot be stored: the blob does not wait for it for ever; vox_saved says kSavedLost)
         return;
     }
     r.too_big = false;
@@ -418,12 +466,17 @@ void save_region(const Key& k, Reg& r, bool orphan) {
     finish_save(k, r, all, tall, gen, orphan);
 }
 
+struct WorstOf { int64_t t0; int64_t* to; explicit WorstOf(int64_t* p) : t0(now_ns()), to(p) {} ~WorstOf() { *to = std::max(*to, now_ns() - t0); } };
+int64_t work_kept(const std::map<int, PieceRec>& m) { size_t b = 0; for (const auto& p : m) b += p.second.runs.size(); return int64_t(m.size()) * kWorkKeptPiece + int64_t(b) / kWorkBytes; }
 void begin_slice(const Key& k, Reg& r) {
+    WorstOf timer(&g_stats.worst_begin_ns);
     Slice& sl = r.sl;
     sl = Slice();
     sl.on = true;
+    r.due = false;
     sl.gen = r.gen;
     sl.all = r.pieces;
+    g_tick_work += work_kept(r.pieces);
     gather_things(k, r, &sl.tall);
     for (int s = 0; s < 256; ++s) {
         int64_t cx, cz;
@@ -433,12 +486,11 @@ void begin_slice(const Key& k, Reg& r) {
     }
 }
 
-// Reads pieces of the window until about kSliceEdits changes are collected; at the end the bytes are made and queued. A piece that left the window meanwhile is in the
+// Reads pieces of the window until the tick's work is done (kSliceWork); at the end the bytes are made and queued, in a tick that has room for it. A piece that left the window meanwhile is in the
 // region's own pieces by then (reg_put); a change made after the save began keeps the region dirty (the generation), so it is written by the next save.
 void step_slice(const Key& k, Reg& r) {
     Slice& sl = r.sl;
-    int64_t work = 0;
-    while (sl.next < sl.todo.size() && work < kSliceEdits) {
+    while (sl.next < sl.todo.size() && g_tick_work < kSliceWork) {
         const int s = sl.todo[sl.next].first;
         const int64_t cx = sl.todo[sl.next].second.first, cz = sl.todo[sl.next].second.second;
         ++sl.next;
@@ -450,16 +502,23 @@ void step_slice(const Key& k, Reg& r) {
             PieceRec rec;
             pack_runs(e, rec.runs);
             rec.ncells = uint32_t(e.size());
+            rec.flows = has_flows(e);
             far_summary(s, e, &rec);
-            work += int64_t(e.size());
+            int cells = 0;
+            for (int f = 0; f < 16; ++f) cells += (rec.farmask >> f) & 1;
+            g_tick_work += int64_t(e.size()) + kWorkPiece + kWorkFarCell * cells;
             sl.all[idx] = std::move(rec);
         } else {
             const auto q = r.pieces.find(idx);
-            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
+            if (q != r.pieces.end()) { g_tick_work += kWorkKeptPiece + int64_t(q->second.runs.size()) / kWorkBytes; sl.all[idx] = q->second; }
             else sl.all.erase(idx);
         }
     }
     if (sl.next < sl.todo.size()) return;
+    const int64_t end_work = work_kept(sl.all);
+    if (g_tick_work > 0 && g_tick_work + end_work > kSliceWork) return;   // the end of the save has a tick of its own
+    g_tick_work += end_work;
+    WorstOf timer(&g_stats.worst_finish_ns);
     std::map<int, PieceRec> all = std::move(sl.all);
     const uint64_t gen = sl.gen;
     const ThingMap tall = std::move(sl.tall);
@@ -473,10 +532,11 @@ void save_dirty(bool all) {
     for (auto& e : g_regs) {
         Reg& r = e.second;
         const bool want = r.dirty || (g_knob[4] && r.state == 2);
-        if (!want || r.wr_busy || r.state != 2) continue;
+        if (!want || r.state != 2 || r.damaged) continue;   // (a region the core could not read, also one that a newer program wrote, is never written over, whatever the store says of its copies)
+        if (r.wr_busy && !(all && r.gen != r.sent_gen)) continue;   // (one write of a region at a time; but the host that says flush may never tick again (a page that goes away): what changed since the write on its way goes after it)
         if (!all && r.retry_at > g_tick) continue;
         if (all) save_region(e.first, r, false);
-        else if (!r.sl.on) begin_slice(e.first, r);   // the periodic save: read in slices, one region at a time (step_slice)
+        else if (!r.sl.on) r.due = true;   // the periodic save: read in slices (slices_begin, step_slice)
     }
     g_last_save = g_tick;
 }
@@ -495,11 +555,13 @@ void decode_one() {
         std::map<int, PieceRec> pieces;
         ThingMap things;
         int64_t wclock = 0;
-        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces, &things, &wclock);
+        int fland = 1;
+        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces, &things, &wclock, &fland);
         if (!ok) {
             ++g_stats.rejected;
             r.damaged = true;
-            say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
+            if (r.raw.size() >= 3 && r.raw[0] == 'E' && r.raw[1] == 'R' && r.raw[2] > 4) say("saving: a region of the world was written by a newer program (format " + std::to_string(int(r.raw[2])) + "); the land there is made new and the region is left as it is");
+            else say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
             r.raw.clear();
         } else {
             for (auto& p : pieces)
@@ -507,6 +569,7 @@ void decode_one() {
             for (auto& t : things)   // piece by piece, as the blocks: a piece that went to sleep in this region before it was loaded again (a jump of the camera) is newer than the file
                 if (!r.things.count(t.first)) { r.nsleep += int64_t(t.second.size()); g_sleep_total += int64_t(t.second.size()); r.things.emplace(t.first, std::move(t.second)); }
             clock_raise(wclock);
+            r.land = fland;   // (a file of format 1 to 3 holds no number: rule 1, whatever the cart's newest is now)
             r.on_disk = true;
             r.last.swap(r.raw);
             r.raw.clear();
@@ -518,6 +581,85 @@ void decode_one() {
     }
 }
 
+// ---- one moment for the save: a blob_save makes the regions that have changes safe before the blob goes to the host
+// A blob_save asks for a moment and gets its number (moment_ask); its bytes may go when that moment is done (moment_done). A moment waits for the regions that had changes when it
+// began and for the writes of a world that has gone (a cart that saves and opens another world). One runs at a time and begins at least kMomentGap ticks after the one before it: a
+// save that comes meanwhile, with newer changes, waits for the next one (the older bytes still go when theirs is done: console_blob.cpp), so a cart that saves in every tick neither
+// waits for ever nor has its regions written in every tick.
+bool moment_runs() { return g_mom_no > g_mom_done; }
+// A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
+bool moment_holds(const Reg& r) { return r.state == 2 && !r.damaged && (r.dirty || r.wr_busy) && !(r.fail != 0 && !r.wr_busy); }
+bool moment_play() { const State& S = state(); return S.cells && S.endless; }
+void moment_open() {
+    ++g_mom_no;
+    g_mom_next = false;
+    g_mom_at = g_tick;
+    g_mom_upto = g_gone.empty() ? 0 : *g_gone.rbegin();
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        r.mom = moment_holds(r);
+        if (!r.mom) continue;
+        r.mom_gen = r.gen;
+        if (r.sl.on && r.sl.gen < r.gen) r.sl = Slice();   // a save in slices that began before this moment reads older changes: it is begun again at the next tick
+    }
+}
+// Ends the moment that runs when all it waits for is safe, and begins the next one when it is asked for and it is time.
+void moment_look() {
+    for (int again = 0; again < 2; ++again) {
+        if (moment_runs()) {
+            if (!g_gone.empty() && *g_gone.begin() <= g_mom_upto) return;
+            for (const auto& e : g_regs) if (e.second.mom && e.second.acked_gen < e.second.mom_gen && moment_holds(e.second)) return;
+            g_mom_done = g_mom_no;
+        }
+        if (!g_mom_next) return;
+        bool any = false;
+        for (const auto& e : g_regs) any = any || moment_holds(e.second);
+        if (any && moment_play() && g_tick - g_mom_at < kMomentGap) return;
+        moment_open();
+    }
+}
+uint64_t moment_ask() {
+    if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return 0;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken. Tests only: knob 11 the blob does not wait, knob 12 it is held while leaving, too)
+    moment_look();
+    bool any = !g_gone.empty(), covered = moment_runs() && (g_gone.empty() || *g_gone.rbegin() <= g_mom_upto);
+    for (const auto& e : g_regs) {
+        const Reg& r = e.second;
+        if (!moment_holds(r)) continue;
+        any = true;
+        covered = covered && r.mom && r.mom_gen >= r.gen;
+    }
+    if (!any) return 0;
+    if (covered) return g_mom_no;
+    g_mom_next = true;
+    const uint64_t next = g_mom_no + 1;
+    moment_look();
+    return next;
+}
+uint64_t moment_done() {
+    if (blob::leaving() && !g_knob[12]) return UINT64_MAX;
+    moment_look();
+    return g_mom_done;
+}
+// The saves in slices that are wanted (by the moment that runs, by the periodic save) begin, as many as the tick has room for.
+void slices_begin() {
+    moment_look();
+    const bool runs = moment_runs();
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        if (g_tick_work >= kSliceWork) return;
+        if (r.state != 2 || r.damaged || r.wr_busy || r.sl.on) continue;
+        if (r.due && !r.dirty && !g_knob[4]) r.due = false;
+        if (r.due || (runs && r.mom && r.acked_gen < r.mom_gen && r.fail == 0)) begin_slice(e.first, r);
+    }
+}
+void moment_reset() {   // nothing waits any more (another cart, another host): a number that was given out is done
+    ++g_mom_no;
+    g_mom_done = g_mom_no;
+    g_mom_next = false;
+    g_mom_at = -(int64_t(1) << 40);
+    g_mom_upto = 0;
+}
+
 }  // namespace
 
 #define EC_THINGS_PART 2
@@ -526,10 +668,13 @@ void decode_one() {
 
 // ------------------------------------------------------------------ the core's side
 void reg_attach(bool on) {
+    blob::set_moment_hooks(on ? &moment_ask : nullptr, on ? &moment_done : nullptr);
+    moment_reset();
     if (on) {
         // anything left from before is not this cart's
         g_out.clear();
-        g_orphans_open = g_erases_open = 0;
+        g_gone.clear();
+        g_erases_open = 0;
         g_cur = Job();
         g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0;
         regs_clear();
@@ -542,7 +687,7 @@ void reg_attach(bool on) {
             const int64_t seed = S.seed;
             g_world_set = true;
             g_world_over = g_world;
-            endless_new(seed, &u);
+            endless_new(seed, &u, true);
         }
     }
     g_att = on;
@@ -558,12 +703,16 @@ void reg_open_world(int64_t seed) {
     g_clock = 0;
     g_nedits = g_bytes = 0;
     g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
+    g_over_said = 0;
 }
 void reg_close_world() {
     things_sleep_all();   // the things that are awake go to sleep in their regions, so they are in the bytes of the save
     if (g_att) {
-        for (auto& e : g_regs)
+        for (auto& e : g_regs) {
+            if (e.second.wr_busy) g_gone.insert(e.second.counter);   // (a write that is on its way: its answer comes when the region is no longer here)
             if (e.second.state == 2 && e.second.dirty && !e.second.damaged) { save_region(e.first, e.second, true); }
+        }
+        if (moment_runs() && !g_gone.empty()) g_mom_upto = *g_gone.rbegin();   // a blob that waits for these regions waits for their last writes now
     }
     regs_clear();
     things_reset_awake();
@@ -576,7 +725,7 @@ int64_t reg_erase_world(int64_t id) {
     }
     // writes still waiting for this world are dropped; the ones the host has begun are overtaken by the erase (the host does its jobs in order)
     for (auto it = g_out.begin(); it != g_out.end();) {
-        if (it->kind == kRegWrite && it->world == id) { if (g_orphans_open > 0) --g_orphans_open; it = g_out.erase(it); }
+        if (it->kind == kRegWrite && it->world == id) { g_gone.erase(it->counter); it = g_out.erase(it); }
         else ++it;
     }
     Job j;
@@ -599,7 +748,7 @@ int64_t reg_erase_world(int64_t id) {
         const int64_t over = g_world_over;
         g_world_set = true;
         g_world_over = id;   // (the window is made again for the same world)
-        endless_new(seed, &u);
+        endless_new(seed, &u, true);
         g_world_set = keep;
         g_world_over = over;
     }
@@ -608,7 +757,7 @@ int64_t reg_erase_world(int64_t id) {
 int64_t reg_saved() {
     int64_t v = 0;
     if (g_att) {
-        if (g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
+        if (!g_gone.empty() || g_erases_open > 0) v |= kSavedOpen;
         for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) v |= kSavedOpen;
         for (const auto& e : g_regs) {
             const Reg& r = e.second;
@@ -627,10 +776,26 @@ bool reg_piece_ok(int64_t cx, int64_t cz) {
     return it != g_regs.end() && it->second.state == 2;
 }
 bool reg_cell_ok(int64_t fx, int64_t fz) { return reg_piece_ok(fx >> 2, fz >> 2); }
+void reg_set_newest(int n) { g_newest = n < 1 ? 1 : n > 9999 ? 9999 : n; }
+int reg_newest() { return g_newest; }
+static int rule_of_key(const Key& k) {
+    if (g_knob[10]) return g_newest;   // (tests only: the control that does not read the numbers of the regions)
+    const auto it = g_regs.find(k);
+    int l = (it != g_regs.end() && it->second.land > 0) ? it->second.land : g_newest;
+    if (l > g_newest) {
+        if (g_over_said < l) { g_over_said = l; say("land: a region of the world was built under land rule " + std::to_string(l) + ", newer than this game's newest (" + std::to_string(g_newest) + "); rule " + std::to_string(g_newest) + " is used for it"); }
+        l = g_newest;
+    }
+    return l;
+}
+int reg_rule_of_piece(int64_t cx, int64_t cz) { return rule_of_key(key_of_piece(cx, cz)); }
+int reg_rule_of_cell(int64_t fx, int64_t fz) { return rule_of_key(key_of_piece(fx >> 2, fz >> 2)); }
+int reg_land_of_region(int64_t rx, int64_t rz) { const auto it = g_regs.find(Key{rx, rz}); return it == g_regs.end() ? 0 : it->second.land; }
 void reg_note(int64_t cx, int64_t cz) {
     if (!g_att) return;
     const auto it = g_regs.find(key_of_piece(cx, cz));
     if (it == g_regs.end()) return;
+    if (it->second.land == 0) it->second.land = g_newest;   // the first change in the region: it is built in under the rule its land was made with
     it->second.dirty = true;
     ++it->second.gen;
 }
@@ -667,6 +832,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     PieceRec rec;
     pack_runs(e, rec.runs);
     rec.ncells = uint32_t(e.size());
+    rec.flows = has_flows(e);
     if (slot >= 0) far_summary(slot, e, &rec);
     count_in(rec);
     r.pieces[idx_of_piece(cx, cz)] = std::move(rec);
@@ -701,7 +867,7 @@ void reg_flush() {
 }
 bool reg_busy() {
     if (!g_att) return false;
-    if (g_orphans_open > 0 || g_erases_open > 0) return true;
+    if (!g_gone.empty() || g_erases_open > 0) return true;
     for (const Job& j : g_out) if (j.kind != kRegLoad && j.kind != kRegList) return true;
     for (const auto& e : g_regs)
         if (e.second.dirty || e.second.wr_busy) return true;
@@ -751,13 +917,15 @@ void reg_tick() {
         }
     }
     // the saves
-    for (auto& e : g_regs)
-        if (e.second.sl.on) {
-            const int64_t t1 = now_ns();
-            step_slice(e.first, e.second);
-            g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
-            break;
-        }
+    g_tick_work = 0;
+    slices_begin();
+    for (auto& e : g_regs) {
+        if (g_tick_work >= kSliceWork) break;
+        if (!e.second.sl.on) continue;
+        const int64_t t1 = now_ns();
+        step_slice(e.first, e.second);
+        g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
+    }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {
@@ -805,9 +973,10 @@ void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len) {
 void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status) {
     if (status == 1 && g_wl_state == 2 && !std::binary_search(g_wl.begin(), g_wl.end(), world) && g_wl.size() < size_t(kWorldsMax)) g_wl.insert(std::lower_bound(g_wl.begin(), g_wl.end(), world), world);
     const auto fr = g_regs.find(Key{rx, rz});
+    if (status == 1 && world == g_world && fr != g_regs.end()) fr->second.on_disk = true;   // (also a write that a newer one has overtaken)
     if (world != g_world || fr == g_regs.end() || fr->second.counter != counter) {
-        // a write of a world that has gone (or an older one): the orphans are counted down by their number
-        if (g_orphans_open > 0) --g_orphans_open;
+        // a write of a world that has gone (or an older one)
+        g_gone.erase(counter);
         if (status != 1) { g_lost = true; say("saving: the last changes could not be stored"); }
         return;
     }
@@ -816,6 +985,7 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
     r.wr_busy = false;
     if (status == 1) {
         r.fail = 0;
+        r.acked_gen = std::max(r.acked_gen, r.sent_gen);
         r.last.swap(r.sent);
         r.sent.clear();
         r.on_disk = true;
@@ -876,11 +1046,13 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
+        moment_reset();
+        g_gone.clear();
         regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
-        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
+        g_nedits = g_bytes = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
-    if (which > 0 && which < 12) g_knob[which] = value;
+    if (which > 0 && which < 16) g_knob[which] = value;
 }
 bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
 bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {
@@ -925,15 +1097,17 @@ void reg_encode_things_for_test(int64_t world, int64_t rx, int64_t rz, const std
     encode(world, rx, rz, m, out, &tm, clock);
 }
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz) { return parse(p, n, world, rx, rz, nullptr); }
-void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out) {
+void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out, int land) {
     std::map<int, PieceRec> m;
     for (const auto& p : pieces) {
         PieceRec rec;
         pack_runs(p.second, rec.runs);
         rec.ncells = uint32_t(p.second.size());
+        rec.flows = has_flows(p.second);
         m[p.first] = std::move(rec);
     }
-    encode(world, rx, rz, m, out);
+    encode(world, rx, rz, m, out, nullptr, 0, land);
 }
+bool reg_land_of_bytes_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, int* land) { return parse(p, n, world, rx, rz, nullptr, nullptr, nullptr, land); }
 
 }  // namespace ember::console::vox
