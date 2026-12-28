@@ -101,7 +101,7 @@ async function boot(host, src, o) {
   return s;
 }
 const KILLED = { killed: true };
-let QUIET = false;
+let QUIET = false, KILL_WAS = false;
 let KILL_IN = null;                              // ticks left until the process is killed (null: never)
 const tk = async (s, mask, lx, ly) => { if (KILL_IN !== null && --KILL_IN < 0) { KILL_IN = null; throw KILLED; } const st = s.tick(mask || 0, lx, ly); if (s.host.drv) s.host.drv.poll(); await tick(); return st; };
 const run = async (s, n, mask) => { let st; for (let i = 0; i < n; i++) st = await tk(s, mask); return st; };
@@ -423,7 +423,7 @@ async function killAct(s, host, kind, R, n) {           // one thing the player 
     KILL_IN = null;
     if (!QUIET) check(c.id === w.w[i].id && c.slot === w.w[i].slot && c.seed === w.w[i].seed, 'kills ' + n + ': PLAY on row ' + i + ' loads that world (' + JSON.stringify(c) + ' for ' + JSON.stringify(w.w[i]) + ')');
     await touch(s, 2);
-  } else if (kind === 2 && w.n > 1) { const i = 1 + R() % (w.n - 1); await listChoose(s, i, 2); await press(s, BTN.A, 4); await run(s, 4, 0); KILL_IN = null; await holdA(s, 100); KILL_IN = 1 + R() % 45; await run(s, 60, 0); }       // the kill falls in the steps after the hold
+  } else if (kind === 2 && w.n > 1) { const i = 1 + R() % (w.n - 1); await listChoose(s, i, 2); await press(s, BTN.A, 4); await run(s, 4, 0); KILL_IN = null; await holdA(s, 91); KILL_IN = 1 + R() % 30; await run(s, 60, 0); }       // the kill falls in the steps after the hold
   else if (kind === 3) { const i = R() % w.n; await listChoose(s, i, 1); await clearField(s); await typeText(s, 'R' + (n % 10)); await press(s, BTN.START, 4); await run(s, 6, 0); }
 }
 async function killsSection() {
@@ -431,16 +431,33 @@ async function killsSection() {
   const r = await killsRun(CART, QUICK ? 30 : 200, false);
   check(r.bad === 0, r.kinds.join('/') + ' actions (new, switch, erase, rename), ' + r.killed + ' of them killed in the middle, ' + r.N + ' restarts, ' + r.blocks + ' blocks read: no world lost, none twice, no block in another world\'s slot');
   check(r.killed >= r.N / 4, 'the kills did fall inside the actions (' + r.killed + ' of ' + r.N + ')');
-  // the control: the leavings of an erase written at once, as a cart that trusts the host to write in our order would (the directory is the slow slot here)
-  const wrong = mutate(CART, 'g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;', 'blob_save(g_wd_img[..], sl); vox_world_erase(id);');
-  const c = await killsRun(wrong, QUICK ? 60 : 120, true);
-  control(c.bad > 0, 'an erase that empties the block without waiting for the directory (' + c.bad + ' lost worlds seen)');
+  // the erase, killed while the host is still writing the directory (slot 4 is slow, the others quick): the world is listed with its block, or not listed. The control writes the leavings at once.
+  const lost = async (src) => {
+    const host = new Host(); let s = await boot(host, src); await toTitle(s);
+    await playWorld(s); await touch(s, 0); await leaveToTitle(s);
+    await openList(s); await newWorld(s, { name: 'ONE', seed: '5' }); await touch(s, 1); await leaveToTitle(s);
+    host.slotDelay = (slot) => (slot === 4 ? 60 : 1);
+    s.slotDelay = host.slotDelay;
+    await listChoose(s, 1, 2); await press(s, BTN.A, 4); await run(s, 4, 0);
+    let n2 = 2;
+    for (let i = 0; i < 200 && n2 === 2; i++) { s.cmd(301); n2 = (await tk(s, bit(BTN.A))).extra[1]; }
+    check(n2 === 1, 'the hold erased the world (the list holds ' + n2 + ')');
+    await run(s, 15, 0);
+    s.kill(true); host.be.dead = true; host.drv.unbind(); host.be.dead = false;
+    s = await boot(host, src); await toTitle(s);
+    const w = await worlds(s); const x = w.w.find((e) => e.id === 4001); const b = x ? blockOf(host, x.slot) : null;
+    if (process.env.WORLDS_DEBUG) console.log('  . lost: ' + JSON.stringify(w.w.map((e) => e.id)) + ' block ' + (b ? b.length : null) + ' slot5 ' + (blockOf(host, 5) ? blockOf(host, 5).length : null));
+    host.drv.unbind();
+    return !!x && !(b && b.length > 7672);
+  };
+  check(!(await lost(CART)), 'an erase killed while the directory is still being written leaves the world listed with its block, or not listed');
+  control(await lost(mutate(CART, 'g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;', 'blob_save(g_wd_img[..], sl); vox_world_erase(id);')), 'an erase that empties the block without waiting for the directory');
 }
 async function killsRun(src, N, quiet) {
   let badTotal = 0; QUIET = quiet;
   const host = new Host(), R = rng(20261228);
   let prev = null, homeOk = 0, kinds = [0, 0, 0, 0], killed = 0, blocks = 0;
-  host.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 11) * (slot === 4 ? 4 : 1);        // the host writes the slots in no order of ours: each slot has its own time
+  host.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 11) * (slot === 4 ? 6 : 1);        // the host writes the slots in no order of ours: each slot has its own time
   host.salt = 0;
   let s = await boot(host, src);
   await toTitle(s);
@@ -451,8 +468,9 @@ async function killsRun(src, N, quiet) {
     host.salt = R() % 97;
     const budget = 1 + (R() % 700);
     KILL_IN = kind === 2 ? null : budget;
-    try { await killAct(s, host, kind, R, n); } catch (e) { if (e !== KILLED) throw e; killed++; }
+    KILL_WAS = false; try { await killAct(s, host, kind, R, n); } catch (e) { if (e !== KILLED) throw e; killed++; KILL_WAS = true; }
     KILL_IN = null;
+    if (process.env.WORLDS_DEBUG && kind === 2) console.log('  . erase n=' + n + ' killed=' + (KILL_WAS) + ' queue=' + s.queue.map((q) => q.slot + ':' + q.bytes.length + ':' + q.left).join(','));
     s.kill(true); host.be.dead = true; host.drv.unbind(); host.be.dead = false;      // the process is gone: torn writes, nothing else
     s = await boot(host, src); await toTitle(s);
     const w = await worlds(s);
