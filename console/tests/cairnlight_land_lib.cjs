@@ -140,7 +140,6 @@ fn tick() {
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 14) { dr_roadt(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 40) { let s: i64 = lq_site(load(51), load(52)); ll_q_px = 1 << 40; tracen(lq_k[s]); tracen(lq_x[s]); tracen(lq_y[s]); tracen(lq_z[s]); tracen(lq_dx[s]); tracen(lq_dz[s]); tracen(lq_b[s]); tracen(lq_h[s]); tracen(lq_a[s]); tracen(lq_c[s]); tracen(lq_e[s]); tracen(lq_x0[s]); tracen(lq_z0[s]); tracen(lq_x1[s]); tracen(lq_z1[s]); }
-    if (op == 41) { for (let mut i: i64 = 0; i < 16; i += 1) { tracen(lq_why[i]); lq_why[i] = 0; } }
     if (op == 42) { for (let mut x: i64 = load(51); x <= load(54); x += 1) { for (let mut z: i64 = load(53); z <= load(56); z += 1) { for (let mut y: i64 = load(52); y <= load(55); y += 1) { tracen(vox_get(x, y, z)); } } } }
     if (op == 43) { let x0: i64 = load(51); let z0: i64 = load(52); let mut h: i64 = 7;
         for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { if (x < load(53) || x > load(55) || z < load(54) || z > load(56)) { for (let mut y: i64 = 0; y < 64; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } } }

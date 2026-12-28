@@ -6,7 +6,7 @@
 //   a cave:  3 wide, 3 high ways from u 0 to 11 (a porch of stone at u 3 to 4), a hall of 9 x 9 (corners cut) from u 12 to 20, 4 high; the way is ringed by shine moss; the sign tells what the hall holds.
 //   a stair: a trench of 8 steps (u 0 to 7), a corridor (u 8 to 15) 3 high, the LIGHT DOOR at u 16, behind it the keeper's room (u 17 to 23, 7 wide), a page at its back wall, a crate.
 const LQ_SHINE: i64 = 0; const LQ_MIST: i64 = 1; const LQ_DRIP: i64 = 2; const LQ_STEP: i64 = 3; const LQ_GNAW: i64 = 4;
-global g_ll_rule: i64 = 1; global lq_land: i64 = 0; global lq_why: i64[16];          // the rule the piece is made with (the function ll_make sets it): rule 1 never reads anything of this file
+global g_ll_rule: i64 = 1; global lq_land: i64 = 0;          // the rule the piece is made with (the function ll_make sets it): rule 1 never reads anything of this file
 global lq_ok: i64[4]; global lq_lx: i64[4]; global lq_lz: i64[4]; global lq_sd: i64[4];
 global lq_k: i64[4];                // what the lot holds: -1 nothing, 0 to 4 a cave by its sign, 8 + n a small place
 global lq_x: i64[4]; global lq_y: i64[4]; global lq_z: i64[4];          // a cave: the entrance cell (the floor's first free cell); a place: its middle and the first free cell over the ground there
@@ -40,18 +40,18 @@ fn lq_no_road(x: i64, z: i64) -> bool { ll_edges(x, z, 12); return ll_e_n == 0; 
 fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {          // gives the floor at the entrance | (how far the hall lies lower) << 8, or -1
     q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
     let ax: i64 = q_x(22, 5) - lo_x; let az: i64 = q_z(22, 5) - lo_z; let bx: i64 = q_x(22, 0 - 5) - lo_x; let bz: i64 = q_z(22, 0 - 5) - lo_z;
-    if (min(min(ax, bx), min(az, bz)) < 4 || max(max(ax, bx), max(az, bz)) > 59 || min(ex - lo_x, ez - lo_z) < 4 || max(ex - lo_x, ez - lo_z) > 59) { lq_why[1] += 1; return 0 - 1; }
+    if (min(min(ax, bx), min(az, bz)) < 4 || max(max(ax, bx), max(az, bz)) > 59 || min(ex - lo_x, ez - lo_z) < 4 || max(ex - lo_x, ez - lo_z) > 59) { return 0 - 1; }
     let fy: i64 = ll_ground(ex, ez);
-    if (fy < LL_SEA + 4 || fy > 46 || ll_o_v != 0) { lq_why[2] += 1; return 0 - 1; }
+    if (fy < LL_SEA + 4 || fy > 46 || ll_o_v != 0) { return 0 - 1; }
     lq_land = ll_o_b;
-    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 1 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { lq_why[7] += 1; return 0 - 1; }          // the mouth opens on level ground
+    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 6, 0) - fy) > 1 || abs(q_g(0 - 3, 3) - fy) > 2 || abs(q_g(0 - 3, 0 - 3) - fy) > 2) { return 0 - 1; }          // the mouth opens on level ground
     // the hall's roof must be two blocks thick: where the ground is not high enough the way goes down a step a block (a cutting) until it is
     let gmin: i64 = min(min(min(q_g(12, 4), q_g(12, 0 - 4)), min(q_g(20, 4), q_g(20, 0 - 4))), min(q_g(16, 0), min(q_g(16, 4), q_g(16, 0 - 4))));
     let drop: i64 = max(0, fy + 6 - gmin);
-    if (drop > 8 || fy - drop < LL_SEA + 2) { lq_why[3] += 1; return 0 - 1; }
-    if (q_g(6, 0) < fy - min(drop, 5) + 4 || q_g(9, 0) < fy - min(drop, 8) + 4 || q_g(11, 0) < fy - drop + 4 || q_g(8, 1) < fy - min(drop, 7) + 4 || q_g(8, 0 - 1) < fy - min(drop, 7) + 4) { lq_why[4] += 1; return 0 - 1; }
-    if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { lq_why[5] += 1; return 0 - 1; }
-    if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { lq_why[6] += 1; return 0 - 1; }
+    if (drop > 8 || fy - drop < LL_SEA + 2) { return 0 - 1; }
+    if (q_g(6, 0) < fy - min(drop, 5) + 4 || q_g(9, 0) < fy - min(drop, 8) + 4 || q_g(11, 0) < fy - drop + 4 || q_g(8, 1) < fy - min(drop, 7) + 4 || q_g(8, 0 - 1) < fy - min(drop, 7) + 4) { return 0 - 1; }
+    if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
+    if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
     return fy + drop * 256;
 }
 fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {

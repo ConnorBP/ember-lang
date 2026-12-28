@@ -20,17 +20,17 @@ fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] 
 fn lq_bad_ground(cx: i64, cz: i64) -> bool {          // wet, steep, a village, a fire or a road near the middle: no place there (as ll_lot_bad_ground, with the reasons counted)
     let m: i64 = 8;
     let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
-    if (ll_o_v != 0) { lq_why[10] += 1; return true; }
+    if (ll_o_v != 0) { return true; }
     for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
-    if (lo <= LL_SEA + 2 || hi > 50) { lq_why[9] += 1; return true; }
-    if (hi - lo > 7) { lq_why[11] += 1; return true; }
-    if (!lq_far_from_all(cx, cz, 24, 40)) { lq_why[12] += 1; return true; }
-    ll_edges(cx, cz, 10); if (ll_e_n != 0) { lq_why[13] += 1; return true; }
+    if (lo <= LL_SEA + 2 || hi > 50) { return true; }
+    if (hi - lo > 7) { return true; }
+    if (!lq_far_from_all(cx, cz, 24, 40)) { return true; }
+    ll_edges(cx, cz, 10); if (ll_e_n != 0) { return true; }
     return false;
 }
 fn lq_place(s: i64, lx: i64, lz: i64) {
     let k: i64 = lq_pkind(lx, lz);
-    if (k < 0 || lq_pbeaten(lx, lz, k)) { lq_why[8] += 1; return; }
+    if (k < 0 || lq_pbeaten(lx, lz, k)) { return; }
     let h: i64 = lq_hash(lx, lz, 5);
     let mut cx: i64 = 0; let mut cz: i64 = 0; let mut ok: bool = false;
     for (let mut c: i64 = 0; c < 6 && !ok; c += 1) {          // six tries at the place: the ground of a lot is seldom flat everywhere

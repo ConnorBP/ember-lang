@@ -80,6 +80,8 @@ fn tick() {
     if (op == 10) { kp_new(); }
     if (op == 11) { tracen(inv_add_n(load(51), load(52))); }
     if (op == 12) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_home = 1; g_home_x = load(51); g_home_y = load(52) - 1; g_home_z = load(53); player_place(); kp_load(); }
+    if (op == 14) { tracen(kp_real(4) ? 1 : 0); tracen(kp_k[4]); }
+    if (op == 15) { g_ll_cap = load(51); }
     if (op == 13) { tracen(g_py >> 8); tracen(g_home_y); }
 }
 `;
@@ -365,6 +367,11 @@ async function main() {
       check(al.lifted && al.kept, 'after a load a player inside stone stands on the ground again (' + al.inY + ' -> ' + al.to + '), one on the ground is left where he stands: ' + al.kept);
       const al2 = afterLoad(await buildGame(['if (kp_inside(x, y, z)) { g_py', 'if (false) { g_py']));
       check(!al2.lifted, 'control: with no lifting a player in stone stays in it is caught');
+      {          // mist and drip are drawn only where the mouth is: on a land of rule 1 (a region made before) the lot may say a cave where there is none
+        const mi = byKind(1)[0], real = (cap) => { const g4 = game(text, mi.seed); if (cap) g4.cmd(15, cap); const f4 = cell(mi, -3, 0); for (let i = 0; i < 3000 && g4.cmd(2, f4[0], mi.y + 1, f4[1])[0] < 64; i++); for (let i = 0; i < 40 && g4.cmd(3, 1)[0] < 9; i++); return g4.cmd(14); };
+        const r2 = real(0), r1 = real(1);
+        check(r2[0] === 1 && r2[1] === 1 && r1[0] === 0, 'a mist mouth is drawn where it stands (' + r2.join(',') + ') and not on a land of rule 1 (' + r1.join(',') + ')');
+      }
       const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
       const lines = {}; for (const m of kp.matchAll(/if \(p == (\d+) && l == (\d)\) \{ return text\("([^"]*)"\); \}/g)) { (lines[m[1]] = lines[m[1]] || {})[m[2]] = m[3]; }
       let bad = 0; for (let p = 0; p < 24; p++) { const ls = lines[p] || {}; if (!ls[0] || Object.values(ls).some((x) => x.length > 26 || !/^[A-Z0-9 ,.:'?!-]+$/.test(x))) bad++; }
