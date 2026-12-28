@@ -1,5 +1,6 @@
 // WILDFIRE KARTS - the roadside of the four tracks. Each has two kinds of scenery in three sizes, always in slots 56..61:
-//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far
+//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far      (a fourth, larger size: art_big.ember)
+// They are masters of one thing: things.ember stretches them, so the ink of each touches all four sides of its picture.
 // and, where the track has a moving danger, that in 62 (near) and 63 (far). art_scenery(t) loads the track's eight.
 
 const S_SC_A: i64 = 56;

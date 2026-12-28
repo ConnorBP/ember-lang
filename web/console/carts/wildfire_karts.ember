@@ -1062,7 +1062,7 @@ fn art_faces() {
 // --- end import: art_faces.ember ---
 // --- begin import: art_road.ember ---
 // WILDFIRE KARTS - what stands on the road: the four things you can carry (the icon of the HUD is also the thing on the road when it
-// is near), the item lanterns, and the corner boards. Loaded with every race (slots 40..55), because menus put other pictures there.
+// is near), the item lanterns, and the chevron of the corner boards. Loaded with every race (slots 40..48), because menus put other pictures there.
 
 const S_I_PEPPER: i64 = 40;  // 12x12, HOT PEPPER: the boost
 const S_I_BALL: i64 = 41;    // 12x12, FIREBALL: the shell; also drawn on the road at the large size
@@ -1195,7 +1195,8 @@ fn art_signs() {
 // --- end import: art_road.ember ---
 // --- begin import: art_scenery.ember ---
 // WILDFIRE KARTS - the roadside of the four tracks. Each has two kinds of scenery in three sizes, always in slots 56..61:
-//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far
+//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far      (a fourth, larger size: art_big.ember)
+// They are masters of one thing: things.ember stretches them, so the ink of each touches all four sides of its picture.
 // and, where the track has a moving danger, that in 62 (near) and 63 (far). art_scenery(t) loads the track's eight.
 
 const S_SC_A: i64 = 56;
@@ -3229,6 +3230,23 @@ fn rel_fine(from: i64, to: i64) -> i64 { let d: i64 = wrap(to - from, g_len * ZF
 fn barrel_x(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 300; return q < 150 ? 12 * q - 900 : 900 - 12 * (q - 150); }
 fn fire_state(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 180; return q < 90 ? 0 : (q < 135 ? 1 : 2); }
 
+// the scenery that would stand right in front of a corner board is left out, so every board can be read: worked out once for a track
+global g_bare: i64[208];
+fn bare_boards(t: i64) {
+    let len: i64 = TRK_N[t] * SEG;
+    for (let mut n: i64 = 0; n < len / 260; n += 1) {
+        for (let mut side: i64 = 0; side < 2; side += 1) {               // 0 the left side, 1 the right
+            g_bare[n * 2 + side] = 0;
+            for (let mut i: i64 = 0; i < NBOARD; i += 1) {
+                let o: i64 = t * 32 + i * 4;
+                if (TRK_BOARD[o] < 0 || TRK_BOARD[o + 3] == side) { continue; }
+                let d: i64 = wrap(TRK_BOARD[o] * SEG - 500 - (n * 260 - side * 120) + 60, len);
+                if (d > 0 && d < 360) { g_bare[n * 2 + side] = 1; }
+            }
+        }
+    }
+}
+
 fn draw_world(cam_z: i64, cam_x: i64, look: i64) {
     let t: i64 = g_trk;
     draw_sky(t);
@@ -3242,8 +3260,8 @@ fn draw_world(cam_z: i64, cam_x: i64, look: i64) {
     for (let mut i: i64 = 21; i >= 1; i -= 1) {
         let n: i64 = (n0 + i) % many;
         let z: i64 = rel_fine(cam_z, n * 260 * ZF);
-        add(V_SCENE, n % 5 == 0 ? rare : 1 - rare, 0, z, 0 - 1560 - (n * 7 % 4) * 190);
-        add(V_SCENE, n % 5 == 3 ? rare : 1 - rare, 0, z - 120 * ZF, 1560 + (n * 5 % 4) * 190);
+        if (g_bare[n * 2] == 0) { add(V_SCENE, n % 5 == 0 ? rare : 1 - rare, 0, z, 0 - 1560 - (n * 7 % 4) * 190); }
+        if (g_bare[n * 2 + 1] == 0) { add(V_SCENE, n % 5 == 3 ? rare : 1 - rare, 0, z - 120 * ZF, 1560 + (n * 5 % 4) * 190); }
     }
     for (let mut i: i64 = 0; i < NTHING; i += 1) {
         let o: i64 = t * 45 + i * 5;
@@ -5132,7 +5150,7 @@ global g_big_prev: i64 = 0;
 global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
 
 fn song_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
-fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); art_big(t); }
+fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); art_big(t); bare_boards(t); }
 
 fn open_mode(m: i64) {
     g_mode = m; g_show = 0;
@@ -5340,6 +5358,7 @@ fn driver_tick() {
 fn next_tick() {
     g_race_t = g_t;
     draw_world(wrap(g_t * 6, g_len) * ZF, 0, 0);
+    g_me_x = 0 - 100;                                     // no kart of the player in this picture
     draw_things(0);
     let place: i64 = cup_place_of(g_me);
     card_next(g_cup ? g_cup_race + 1 : 1, g_t, place, g_pts[g_me], g_sv[28 + g_trk], g_sv[36 + g_trk]);

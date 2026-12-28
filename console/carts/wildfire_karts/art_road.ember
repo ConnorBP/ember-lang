@@ -1,5 +1,5 @@
 // WILDFIRE KARTS - what stands on the road: the four things you can carry (the icon of the HUD is also the thing on the road when it
-// is near), the item lanterns, and the corner boards. Loaded with every race (slots 40..55), because menus put other pictures there.
+// is near), the item lanterns, and the chevron of the corner boards. Loaded with every race (slots 40..48), because menus put other pictures there.
 
 const S_I_PEPPER: i64 = 40;  // 12x12, HOT PEPPER: the boost
 const S_I_BALL: i64 = 41;    // 12x12, FIREBALL: the shell; also drawn on the road at the large size

@@ -61,6 +61,7 @@ fn driver_tick() {
 fn next_tick() {
     g_race_t = g_t;
     draw_world(wrap(g_t * 6, g_len) * ZF, 0, 0);
+    g_me_x = 0 - 100;                                     // no kart of the player in this picture
     draw_things(0);
     let place: i64 = cup_place_of(g_me);
     card_next(g_cup ? g_cup_race + 1 : 1, g_t, place, g_pts[g_me], g_sv[28 + g_trk], g_sv[36 + g_trk]);

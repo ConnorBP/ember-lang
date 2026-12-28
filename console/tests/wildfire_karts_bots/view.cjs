@@ -83,8 +83,10 @@ function things(src, t) {
   const tall = [['cottage', 'apple tree'], ['lantern post', 'reeds'], ['pine', 'bell'], ['burning tree', 'basalt']][t], rare = t === 0 ? 0 : 1;
   for (let n = 0; n < Math.floor(len / 260); n++) {
     const l = n % 5 === 0 ? rare : 1 - rare, r = n % 5 === 3 ? rare : 1 - rare;
-    out.push({ kind: V.SCENE, name: tall[l], z: n * 260, lane: -1560 - ((n * 7) % 4) * 190 });
-    out.push({ kind: V.SCENE, name: tall[r], z: (n * 260 - 120 + len) % len, lane: 1560 + ((n * 5) % 4) * 190 });
+    // what would stand right in front of a corner board (0 the left side, 1 the right) is left out by the game
+    const bare = (side) => { for (let i = 0; i < 8; i++) { const o = t * 32 + i * 4; if (board[o] < 0 || board[o + 3] === side) continue; let d = (((board[o] * SEG - 500 - (n * 260 - side * 120)) % len) + len) % len; if (d > len / 2) d -= len; if (d > -60 && d < 300) return true; } return false; };
+    if (!bare(0)) out.push({ kind: V.SCENE, name: tall[l], z: n * 260, lane: -1560 - ((n * 7) % 4) * 190 });
+    if (!bare(1)) out.push({ kind: V.SCENE, name: tall[r], z: (n * 260 - 120 + len) % len, lane: 1560 + ((n * 5) % 4) * 190 });
   }
   for (let i = 0; i < 5; i++) if (lamp[t * 5 + i] >= 0) for (let c = 0; c < 3; c++) out.push({ kind: V.LAMP, name: 'lantern', z: lamp[t * 5 + i] * SEG + 100, lane: (c - 1) * 560 });
   for (let i = 0; i < 8; i++) { const o = t * 32 + i * 4; if (board[o] >= 0) out.push({ kind: V.BOARD, name: 'sign', z: board[o] * SEG - 500, lane: board[o + 3] === 1 ? -1330 : 1330 }); }
