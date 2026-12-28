@@ -13,8 +13,7 @@ const TK_NONE: i64 = 9;
 const TK_MASK: i64[6] = [5, 10, 3, 6, 12, 9];       // the exits of 116 to 121, as bits of the directions
 const TK_DX: i64[4] = [0, 1, 0, -1];
 const TK_DZ: i64[4] = [1, 0, -1, 0];
-const TK_T_SIDE: i64 = 20;      // pictures T_LL + 20 to 28 the tops (20 also the sides: where the line goes up a step its rails and ties go up the step too), 29 red cloth (the rider's sleeves), 30 and 31 the cart's iron and wheels
-const TK_T_RED: i64 = 29;
+const TK_T_SIDE: i64 = 29;      // pictures T_LL + 20 to 28 the tops, 29 the sides (earth, and the rails in shade: where the line goes up a step they go up the step, too), 30 and 31 the cart's iron and its wheels
 const TK_MSG_STEEP: i64 = 1; const TK_MSG_BOARDS: i64 = 2; const TK_MSG_BLOCKED: i64 = 3; const TK_MSG_SET: i64 = 4; const TK_MSG_BACK: i64 = 5; const TK_MSG_CALL: i64 = 6; const TK_MSG_NONE: i64 = 7; const TK_MSG_HERE: i64 = 8;
 
 global tk_msg: i64 = 0; global tk_msg_t: i64 = 0;
@@ -90,8 +89,7 @@ fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
     let cm: i64 = tk_cm(x, y, z);
     let n: i64 = tk_pop(cm);
     if (v == TK_STOP) { return (cm & 10) != 0 && (cm & 5) == 0 ? 10 : 5; }
-    if (n >= 4) { return 7; }
-    if (n == 3) { return cm; }
+    if (n >= 3) { return cm; }        // (all four: two lines cross, long_cart.ember ct_exit_pt)
     // fewer than three lead here: it is still a point; the missing exits are the next free sides (the turn it would take is the next piece's business)
     let mut m: i64 = cm;
     for (let mut d: i64 = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
@@ -230,15 +228,15 @@ fn tk_load() {
         b68bb86b
     """, 28);
     ll_tex(r"""
-        99899989
-        99899989
-        98999899
-        99999999
-        88888888
-        99899989
-        99999899
-        99999999
-    """, TK_T_RED);
+        85bbbb58
+        85188158
+        85818858
+        85888158
+        85bbbb58
+        85818858
+        85888158
+        85188858
+    """, TK_T_SIDE);
     ll_tex(r"""
         66666666
         67666656

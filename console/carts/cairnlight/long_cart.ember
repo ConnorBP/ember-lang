@@ -1,6 +1,6 @@
 // THE LONG LAND: the cart (plan_LONG_LAND.md 5.3 and 5.4, wave 4, package ll-track). A thing of kind 11 that sleeps with its land; NOT a body on rails but a number: which piece of track it is on, how far along the
-// piece (1/65,536 block), and which way. It cannot leave the track. Words: a the way along | exit << 16 | entry << 18 | 1 << 20 ridden | 1 << 21 stray | 1 << 22 held by a stop; b the speed (1/65,536 block a tick,
-// never negative: the cart turns round when it would roll back); c the wagons (bits 0 and 1, up to 3) and the loads (bits 2 up, weight in halves: iron counts twice); d the name. The block of the thing is the piece of
+// piece (1/65,536 block), and which way. It cannot leave the track. Words: a the way along | exit << 16 | entry << 18 | 1 << 20 ridden | 1 << 21 stray | 1 << 22 held by a stop | 1 << 23 it goes backwards (its front, and whoever sits in it, looks against the way it goes; the wagons hang behind the front); b the speed (1/65,536 block a tick,
+// never negative: when it would roll back its two exits change places and the bit "backwards" turns over); c the wagons (bits 0 and 1, up to 3) and the loads (bits 2 up, weight in halves: iron counts twice); d the name. The block of the thing is the piece of
 // track it stands on (the cart itself is drawn on top of it); wagons are no things of their own, they are drawn behind the cart along the track (the kind 13 stays free for ll-orders).
 //
 // Hung in by long_hooks.ember: ll_load -> ct_load()  ll_new -> ct_new()  ll_tick -> ct_tick()  ll_draw -> ct_draw()  ll_hud -> ct_hud()  ll_busy -> ct_busy()  ll_use -> ct_use(..)  ll_ride -> ct_ride()
@@ -14,40 +14,51 @@ const CT_BLOW: i64 = 4369;          // above 4 blocks a second a cart is a blow,
 const CT_G: i64 = 64;               // the pull of a slope a tick, for each half block a piece rises or falls
 const CT_FR: i64 = 9;               // the rolling friction of an empty cart: from full speed it rolls a hundred blocks
 const CT_MODEL: i64 = 1;
+const CT_WD: i64 = BT_T_DARK; const CT_IR: i64 = T_LL + 30; const CT_WH: i64 = T_LL + 31; const CT_RED: i64 = T_LL;      // dark boards (the boat's), iron, wheels and the pot, the red of the sleeves (the red leaf's corner)
 const CT_BODY_R: i64 = 40;          // carts within this many blocks run; at most CT_AWAKE of them
 const CT_AWAKE: i64 = 6;
 const CT_TAG: i64 = 0x4b415254;     // "TRAK"
-const CT_T_IRON: i64 = 30;
-const CT_T_WHEEL: i64 = 31;
 
 global ct_on: bool = false; global ct_id: i64 = 0;
 global ct_px: i64 = 0; global ct_pz: i64 = 0;
 global ct_pole: bool = false; global ct_brake: bool = false;
 global ct_ride_load: i64 = 0;
-global ct_hint_t: i64 = 0; global ct_out_t: i64 = 0 - 1; global ct_blow_t: i64 = 0;
+global ct_out_t: i64 = 0 - 1; global ct_blow_t: i64 = 0;
 global ct_near: i64 = 0;
 global ct_ids: i64[8]; global ct_n: i64 = 0;
 global ct_oldn: i64 = 0;
 // the place of a cart in the world (ct_world): 1/256 block, and a turn of 4,096
-global ct_ox: i64 = 0; global ct_oy: i64 = 0; global ct_oz: i64 = 0; global ct_oh: i64 = 0;
+global ct_ox: i64 = 0; global ct_oy: i64 = 0; global ct_oz: i64 = 0; global ct_oh: i64 = 0; global ct_op: i64 = 0;
 global ct_drawn: i64 = 0;
-global ct_clack: i64 = 0;
+global ct_clack: i64 = 0; global ct_click_t: i64 = 0; global ct_jolt: i64 = 0;
+global ct_still: i64 = 0;                                                    // ticks the cart you sit in has stood
+const CT_GAP: i64 = 98000;                                                   // from one tub to the next along the track (one and a half blocks)
 
-fn ct_cart(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(m, x0, y0, z0, x1, y1, z1, t, false); }
+// the model: a small mine cart. Wheels that stand on the rails (4 to 6 sixteenths from the middle, where the track's picture has them), a frame with a coupling at each end, a tub of boards that is wider
+// than its frame, and an iron rim round its top. A wagon is the same tub. What only the first cart has (the lamp), the rider's hands and the pot are made anew with model 7 (ct_front)
+const CT_TUB: i64[98] = [
+    -6, 0, -9, -4, 4, -5, CT_WH,   4, 0, -9, 6, 4, -5, CT_WH,   -6, 0, 5, -4, 4, 9, CT_WH,   4, 0, 5, 6, 4, 9, CT_WH,
+    -4, 3, -13, 4, 5, 13, CT_WD,   -6, 5, -9, 6, 7, 9, CT_WD,
+    -8, 6, -11, -6, 13, 11, CT_WD,   6, 6, -11, 8, 13, 11, CT_WD,   -6, 6, -11, 6, 13, -9, CT_WD,   -6, 6, 9, 6, 13, 11, CT_WD,
+    -9, 12, -12, -6, 14, 12, CT_IR,   6, 12, -12, 9, 14, 12, CT_IR,   -6, 12, -12, 6, 14, -9, CT_IR,   -6, 12, 9, 6, 14, 12, CT_IR ];
 fn ct_load() {
     vox_model(CT_MODEL, 0 - 1, 0 - 1, 0);
-    // floor, four walls (the one at the rider's back is lower), four wheels
-    ct_cart(CT_MODEL, 0 - 7, 3, 0 - 10, 7, 5, 10, CT_T_IRON + T_LL);
-    ct_cart(CT_MODEL, 0 - 9, 4, 0 - 10, 0 - 7, 12, 10, CT_T_IRON + T_LL);
-    ct_cart(CT_MODEL, 7, 4, 0 - 10, 9, 12, 10, CT_T_IRON + T_LL);
-    ct_cart(CT_MODEL, 0 - 9, 4, 0 - 12, 9, 12, 0 - 10, CT_T_IRON + T_LL);
-    ct_cart(CT_MODEL, 0 - 9, 4, 10, 9, 12, 12, CT_T_IRON + T_LL);
-    ct_cart(CT_MODEL, 0 - 10, 0, 0 - 8, 0 - 8, 4, 0 - 4, CT_T_WHEEL + T_LL);
-    ct_cart(CT_MODEL, 8, 0, 0 - 8, 10, 4, 0 - 4, CT_T_WHEEL + T_LL);
-    ct_cart(CT_MODEL, 0 - 10, 0, 4, 0 - 8, 4, 8, CT_T_WHEEL + T_LL);
-    ct_cart(CT_MODEL, 8, 0, 4, 10, 4, 8, CT_T_WHEEL + T_LL);
+    bm_rows(CT_MODEL, CT_TUB[..], 14, 0, 0);
 }
-fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_hint_t = 0; ct_near = 0; ct_blow_t = 0; }
+// what the first cart has over a wagon, in the one model that is made anew for each picture: the lamp in front of its board (lit: it glows); ridden: two hands on the rim and the sleeves behind them, and the
+// ember pot, which stands in the cart while one rides (nobody holds it in both hands then)
+fn ct_front(lit: bool, ridden: bool, pot: bool) {
+    let m: i64 = FW_MODEL;
+    vox_model(m, 0 - 1, 0 - 1, 0);
+    bm(m, 0 - 3, 7, 11, 3, 8, 15, CT_IR, false); bm(m, 0 - 2, 8, 12, 2, 13, 15, lit ? 2 + B_RUSH : CT_WH, lit); bm(m, 0 - 3, 13, 11, 3, 14, 16, CT_IR, false);
+    if (!ridden) { return; }
+    let g: i64 = ct_brake ? 1 : 0;          // (braking the fists press down on the rim)
+    bm(m, 0 - 7, 14 - g, 8, 0 - 4, 16 - g, 13, BT_T_LIGHT, false); bm(m, 4, 14 - g, 8, 7, 16 - g, 13, BT_T_LIGHT, false);
+    bm(m, 0 - 8, 13 - g, 6, 0 - 4, 16 - g, 8, CT_IR, false); bm(m, 4, 13 - g, 6, 8, 16 - g, 8, CT_IR, false);
+    bm(m, 0 - 8, 11 - g, 1, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 11 - g, 1, 8, 15 - g, 6, CT_RED, false);
+    if (pot) { bm(m, 0 - 3, 7, 3, 3, 13, 8, CT_WH, false); bm(m, 0 - 2, 13, 4, 2, 14, 7, FW_T_RED, true); bm(m, 0 - 1, 14, 5, 1, 15 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
+}
+fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
 
 // ---- the words ----
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }
@@ -60,6 +71,7 @@ fn ct_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y + 1, z); 
 // ---- exits: the piece a cart is in, from where it came ----
 // the exit of a point (m its three exits) for a cart that came in at inn, the state st (0 set straight, 1 thrown)
 fn ct_exit_pt(m: i64, inn: i64, st: i64) -> i64 {
+    if (m == 15) { return st == 0 ? (inn + 2) & 3 : inn ^ 1; }       // two lines cross: straight on, or thrown: +z with +x, -z with -x (two curves that do not touch)
     let pair_z: bool = (m & 5) == 5;
     let side: i64 = pair_z ? ((m & 2) != 0 ? 1 : 3) : ((m & 1) != 0 ? 0 : 2);
     if (inn == side) {
@@ -96,11 +108,23 @@ fn ct_can_go(x: i64, y: i64, z: i64, eo: i64) -> bool {
 // may this cart leave (x, y, z) by eo: track that takes it, and no other cart in that piece (looked at only in the last quarter of the way)
 fn ct_go(id: i64, x: i64, y: i64, z: i64, eo: i64, al: i64) -> bool {
     if (!ct_can_go(x, y, z, eo)) { return false; }
-    if (al < CT_LEN * 3 / 4) { return true; }
     let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo];
+    if (ct_on && id == ct_id && ct_wall(vox_get(nx, ny + 2, nz))) { return false; }        // whoever sits in it needs room for the head
+    if (al < CT_LEN * 3 / 4) { return true; }
     let n: i64 = thing_near(nx, nz, 0, CT_KIND);
     for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
     return true;
+}
+fn ct_wall(v: i64) -> bool { return !(v == 0 || v == B_REEDS || v == B_CURTAIN || v == B_WATER); }
+// how many pieces of free track lie ahead of (x, y, z) by eo, at most n: a train that rolls backwards has its wagons ahead
+fn ct_room(x0: i64, y0: i64, z0: i64, eo0: i64, n: i64) -> i64 {
+    let mut x: i64 = x0; let mut y: i64 = y0; let mut z: i64 = z0; let mut eo: i64 = eo0;
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        if (!ct_can_go(x, y, z, eo)) { return k; }
+        let ny: i64 = y + tk_at(x, y, z, eo); x += TK_DX[eo]; z += TK_DZ[eo]; y = ny;
+        eo = ct_exit(x, y, z, vox_get(x, y, z), (eo + 2) & 3);
+    }
+    return n;
 }
 
 // ---- where it is ----
@@ -113,12 +137,19 @@ fn ct_world(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64) {
     let s: i64 = 256 - t;
     ct_ox = (s * s * ax + 2 * s * t * cx + t * t * bx) >> 16;
     ct_oz = (s * s * az + 2 * s * t * cz + t * t * bz) >> 16;
-    let hin: i64 = 2 * y + ct_dy(x, y, z, ei); let hout: i64 = 2 * y + ct_dy(x, y, z, eo);
-    ct_oy = ((hin * s + hout * t) * 128) / 256 + 256;
+    let di: i64 = ct_dy(x, y, z, ei); let dn: i64 = ct_dy(x, y, z, eo);
+    ct_oy = (((2 * y + di) * s + (2 * y + dn) * t) * 128) / 256 + 256;
     let a0: i64 = ((ei + 2) & 3) * 1024; let a1: i64 = eo * 1024;
     let d: i64 = ((a1 - a0 + 6144) & 4095) - 2048;
     ct_oh = (a0 + (d * t) / 256 + 4096) & 4095;
+    // the tilt (of 4,096, up is positive): half a block a piece is 302, a whole one 512; it comes and goes over the third of a piece where the line beside it is level
+    let q: i64 = dn - di;
+    ct_op = q == 0 ? 0 : (q > 0 ? (q > 1 ? 512 : 302) : (q < 0 - 1 ? 0 - 512 : 0 - 302));
+    if (di == 0 && t < 96) { ct_op = (ct_op * (96 + t)) / 192; }
+    if (dn == 0 && t > 160) { ct_op = (ct_op * (352 - t)) / 192; }
 }
+// the turn that places a body: heading, tilt and lean; a cart that goes backwards shows its front to where it came from
+fn ct_turn4(back: bool, lean: i64) -> i64 { return ((ct_oh + (back ? 2048 : 0)) & 4095) + 65536 * (back ? 0 - ct_op : ct_op) + 4294967296 * lean; }
 // the same a distance (1/65,536 block) back along the track: ct_ox ... as above; false when the track ends there (the wagon then stands where it ends)
 global ct_bx: i64 = 0; global ct_by: i64 = 0; global ct_bz: i64 = 0; global ct_bei: i64 = 0; global ct_beo: i64 = 0; global ct_bal: i64 = 0;
 fn ct_back(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64, dist: i64) {
@@ -209,7 +240,7 @@ fn ct_reseat(id: i64) {
         let mut eo: i64 = 0; let mut ei: i64 = 2;
         for (let mut k: i64 = 0; k < 4; k += 1) { if (((m >> k) & 1) != 0) { eo = k; ei = (ct_exit(bx, by, bz, v, k) >= 0 ? ct_exit(bx, by, bz, v, k) : (k + 2) & 3); break; } }
         thing_set(id, 1, bx); thing_set(id, 2, by); thing_set(id, 3, bz);
-        thing_set(id, 4, ct_pack(CT_LEN / 2, ei, eo, (a >> 20) & 1));
+        thing_set(id, 4, ct_pack(CT_LEN / 2, ei, eo, (a >> 20) & 9));
         thing_set(id, 5, 0);
         return;
     }
@@ -245,9 +276,13 @@ fn ct_creatures(id: i64) {
 }
 
 // ---- one tick of a cart's own life ----
-fn ct_clacks(v: i64) {
+// the joints of the rails: every second piece has one, and a cart has two axles: clack, clack. Loud under whoever sits in it, a small sound from one that rolls by
+fn ct_clacks(v: i64, mine: bool) {
+    if (mine) { ct_jolt = 3; }
     ct_clack += 1;
-    if (v > 1800 && (ct_clack & 1) == 0) { voice(4, 2 + v / 4000); tone(90 + v / 60, 60 + v / 90, 22); }
+    if (v < 700 || (ct_clack & 1) != 0) { return; }
+    voice(4, mine ? 3 + v / 2200 : 2); tone(110 + v / 50, 60 + v / 110, 26);
+    if (mine) { ct_click_t = max(2, 30000 / v); }
 }
 fn ct_step(id: i64) {
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
@@ -255,10 +290,11 @@ fn ct_step(id: i64) {
     let pv: i64 = vox_get(x, y, z);
     if (pv < 0) { return; }                         // the land is not there: it waits
     let fl: i64 = a >> 20;
-    let ridden: bool = (fl & 1) != 0;
+    let ridden: bool = (fl & 1) != 0; let mine: bool = ridden && ct_on && id == ct_id;
     if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !(pv == 0 || pv == B_WATER || pv == B_REEDS || pv == B_CURTAIN)) { ct_reseat(id); } return; }      // strayed: it looks for track now and then
     if (!tk_is(pv) || !ct_free(x, y, z)) { ct_reseat(id); return; }
     let mut al: i64 = a & 65535; let mut eo: i64 = (a >> 16) & 3; let mut ei: i64 = (a >> 18) & 3;
+    let mut back: bool = (fl & 8) != 0;
     let mass: i64 = ct_mass(c);
     let mut held: bool = (fl & 4) != 0;
     if (held && ridden) { held = false; }
@@ -270,15 +306,25 @@ fn ct_step(id: i64) {
         let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (vox_get(x, y + 1, z) == B_WATER) { v -= 300; }       // in water over its floor it stops softly
-        if (ridden && id == ct_id && ct_pole && v < CT_POLE) { v = min(CT_POLE, v + (60 * 8) / (mass + 4)); }
-        if (ridden && id == ct_id && ct_brake) { v -= 160; }
+        if (mine) {
+            // the pole pushes to where the front looks (UP) or, from a standstill, back (DOWN, half as fast); against the way it goes both brake
+            let want: bool = ct_pole || (ct_brake && back);
+            let up: i64 = (60 * 8) / (mass + 4); let top: i64 = back ? CT_POLE / 2 : CT_POLE;
+            if (ct_pole && back || ct_brake && !back) {
+                v -= 160;
+                if (v <= 0 && (ct_pole || ct_still > 12)) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; back = !back; v = 0; ct_still = 0; }
+            } else if (want && v < top) { v = min(top, v + up); }
+        }
         if (v < 0) {
-            if (slope != 0 && v < 0 - 8) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; v = 0 - v; }      // it rolls back: it turns round and goes the other way
+            if (slope != 0 && v < 0 - 8) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; v = 0 - v; back = !back; }      // it rolls back
             else { v = 0; }
         }
         if (v > CT_VMAX) { v = CT_VMAX; }
-        // the end of the track, or another cart in the next piece: it stops softly
-        if (!ct_go(id, x, y, z, eo, al)) { v = min(v, isqrt(2 * 40 * max(CT_LEN - al - 400, 0))); }
+        // the end of the track, or another cart in the next piece: it stops softly (its wagons first, when they go ahead)
+        let mut left: i64 = CT_LEN * 64;
+        if (!ct_go(id, x, y, z, eo, al)) { left = CT_LEN - al - 400; }
+        if (back && ct_nwag(c) > 0) { let need: i64 = 1 + (ct_nwag(c) * CT_GAP) / CT_LEN; let r: i64 = ct_room(x, y, z, eo, need); if (r < need) { left = min(left, (r + 1) * CT_LEN - al - ct_nwag(c) * CT_GAP - 20000); } }
+        if (left < CT_LEN * 64) { v = min(v, isqrt(2 * 40 * max(left, 0))); }
     }
     al += v;
     let mut k: i64 = 0;
@@ -291,28 +337,30 @@ fn ct_step(id: i64) {
         let ni: i64 = (eo + 2) & 3;
         let no: i64 = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni);
         cx = nx; cy = ny; cz = nz; ei = ni; eo = no; al -= CT_LEN;
-        ct_clacks(v);
+        ct_clacks(v, mine);
     }
     if (al >= CT_LEN) { al = CT_LEN - 1; }
+    if (al < 0) { al = 0; }
     // a stop holds a cart nobody sits in, at the middle of the piece
     if (vox_get(cx, cy, cz) == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0) { al = CT_LEN / 2; v = 0; held = true; }
     if (vox_get(cx, cy, cz) != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
-    let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0));
+    let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0));
     if (na != a) { thing_set(id, 4, na); }
     if (v != thing_get(id, 5)) { thing_set(id, 5, v); }
 }
 
 // ---- points: thrown by looking left or right as you come up; they stay ----
-// the nearest point a cart is about to enter (within three pieces, following the way it goes): ct_qx, ct_qy, ct_qz and the side it comes in at, true when there is one
+// the nearest point the cart is about to enter (within CT_SEE pieces, following the way it goes): ct_qx, ct_qy, ct_qz and the side it comes in at, true when there is one
+const CT_SEE: i64 = 9;
 global ct_qx: i64 = 0; global ct_qy: i64 = 0; global ct_qz: i64 = 0; global ct_qi: i64 = 0;
 fn ct_ahead(id: i64) -> bool {
     let mut x: i64 = thing_get(id, 1); let mut y: i64 = thing_get(id, 2); let mut z: i64 = thing_get(id, 3);
     let a: i64 = thing_get(id, 4);
     let mut ei: i64 = (a >> 18) & 3; let mut eo: i64 = (a >> 16) & 3;
-    for (let mut k: i64 = 0; k < 4; k += 1) {
+    for (let mut k: i64 = 0; k < CT_SEE; k += 1) {
         let v: i64 = vox_get(x, y, z);
-        if (tk_point(v) && !(k == 0 && (a & 65535) > CT_LEN * 3 / 4)) { ct_qx = x; ct_qy = y; ct_qz = z; ct_qi = ei; return true; }
+        if (k > 0 && tk_point(v)) { ct_qx = x; ct_qy = y; ct_qz = z; ct_qi = ei; return true; }       // (the one it is in is behind it)
         if (!ct_can_go(x, y, z, eo)) { return false; }
         let dy: i64 = tk_at(x, y, z, eo);
         let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[eo];
@@ -326,29 +374,67 @@ fn ct_throw(x: i64, y: i64, z: i64, inn: i64, want: i64) -> bool {
     if (!tk_point(v)) { return false; }
     let m: i64 = tk_mask(x, y, z, v);
     for (let mut st: i64 = 0; st < 2; st += 1) {
-        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); sfx_place(); } return true; }
+        if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 7); tone(150, 260, 40); voice(4, 5); tone(500, 160, 50); } return true; }
     }
     return false;
 }
-// the look decides at the point ahead: to the right of the way you go, or to the left (looking ahead leaves it as it was)
-fn ct_look_points(id: i64) {
+// The player's own turn of the look decides at the point ahead (the right stick or, on the D-pad, left and right; the left stick to a side does it, too): to the right of the way it goes, or to the left.
+// Never the look that only lags behind the cart in a bend: that one threw points nobody had looked at. ct_pt says what the point will do with the cart: 0 no point ahead, 1 left, 2 straight on, 3 right
+global ct_pt: i64 = 0; global ct_pt_t: i64 = 0;
+fn ct_look_points(id: i64, side: i64) {
+    ct_pt = 0;
     if (!ct_ahead(id)) { return; }
-    let rel: i64 = (((g_yaw16 - ct_oh * 16 + 98304) & 65535) - 32768);
-    if (abs(rel) < 3600) { return; }
     let h: i64 = (ct_qi + 2) & 3;
-    ct_throw(ct_qx, ct_qy, ct_qz, ct_qi, rel > 0 ? (h + 1) & 3 : (h + 3) & 3);
+    let back: bool = ((thing_get(id, 4) >> 23) & 1) != 0;       // (backwards the right hand is on the other side of the way)
+    if (side != 0) {
+        let right: bool = (side > 0) != back;
+        if (!ct_throw(ct_qx, ct_qy, ct_qz, ct_qi, right ? (h + 1) & 3 : (h + 3) & 3)) { ct_throw(ct_qx, ct_qy, ct_qz, ct_qi, h); }      // (no way to that side: straight on)
+    }
+    let e: i64 = ct_exit(ct_qx, ct_qy, ct_qz, vox_get(ct_qx, ct_qy, ct_qz), ct_qi);
+    if (e < 0) { return; }
+    let r: i64 = (e - h) & 3;
+    ct_pt = r == 0 ? 2 : ((r == 1) != back ? 3 : 1);
 }
 
 // ---- getting in and out ----
+// the eye sits low and at the back of the tub: the rim, the hands and the lamp stand in the lower part of the picture (1/256 block: back from the middle, and over the rail)
+const CT_SEAT: i64 = 124; const CT_EYE: i64 = 322;
+global ct_tilt: i64 = 0; global ct_lean: i64 = 0; global ct_yaw: i64 = 0; global ct_ey: i64 = 0;       // eased: the tilt (of 65,536), the lean (1/16 of 1/256 block, to the right), the front's heading (of 65,536), the rail's height (1/16)
+// the way the front looks, of 65,536 (ct_world has been called)
+fn ct_front_yaw(back: bool) -> i64 { return ((ct_oh + (back ? 2048 : 0)) & 4095) * 16; }
+fn ct_turn(d: i64) -> i64 { return ((d + 98304) & 65535) - 32768; }      // a difference of two headings, -32,768 to 32,767
+// where the player and the eye are, from ct_world's place and what is eased
+fn ct_sit() {
+    let h: i64 = (ct_yaw >> 4) & 4095; let s: i64 = isin(h); let c: i64 = icos(h); let side: i64 = ct_lean >> 4;
+    g_px = ct_ox + ((c * side - s * CT_SEAT) >> 14); g_pz = ct_oz + ((0 - s * side - c * CT_SEAT) >> 14); g_py = ct_oy; ct_px = g_px; ct_pz = g_pz;
+    g_lag = CT_EYE - EYE + clamp((ct_ey >> 4) - ct_oy, 0 - 44, 44) - (ct_jolt > 0 ? (ct_jolt * thing_get(ct_id, 5)) >> 11 : 0);       // over a crest the eye floats, in a dip it sinks; a joint is a small knock
+}
 fn ct_board(id: i64) {
-    ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_hint_t = 600;
-    thing_set(id, 4, thing_get(id, 4) | (1 << 20));
-    let a: i64 = thing_get(id, 4);
-    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
-    g_px = ct_ox; g_pz = ct_oz; g_py = ct_oy + 40; ct_px = g_px; ct_pz = g_pz;
-    g_vx = 0; g_vz = 0; g_vy = 0; g_wet = 0; g_ground = 1; g_lag = 0 - 60;
-    g_yaw16 = (ct_oh * 16) & 65535; g_pitch16 = clamp(g_pitch16, 0 - 1400, 1400);
+    ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_still = 0; ct_calm = 90; ct_jolt = 0; ct_pt = 0;
+    let a: i64 = thing_get(id, 4) | (1 << 20);
+    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
+    ct_world(x, y, z, (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+    // without wagons its front is the side you look to; with wagons the side away from them
+    let f: i64 = ct_front_yaw(((a >> 23) & 1) != 0);
+    let flip: bool = ct_nwag(thing_get(id, 6)) == 0 && abs(ct_turn(f - g_yaw16)) > 16384 && (a & (1 << 21)) == 0;
+    thing_set(id, 4, flip ? a ^ (1 << 23) : a);
+    ct_yaw = flip ? (f + 32768) & 65535 : f; ct_tilt = 0; ct_lean = 0; ct_ey = ct_oy * 16;
+    ct_sit();
+    g_vx = 0; g_vz = 0; g_vy = 0; g_wet = 0; g_ground = 1; g_sprint = 0;
+    g_yaw16 = ct_yaw; g_pitch16 = clamp(g_pitch16, 0 - 1800, 0 - 500);          // the look comes down to the board, the hands and the line ahead
     player_place();
+}
+// UP at a standstill while one looks back over the end of the train: whoever rides climbs to the other end, which is the front now (without wagons the tub just has a new front)
+fn ct_turn_round(id: i64) {
+    let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6); let back: bool = ((a >> 23) & 1) != 0;
+    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
+    let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
+    if (ct_nwag(c) == 0) { thing_set(id, 4, a ^ (1 << 23)); return; }
+    if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, ct_nwag(c) * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, ct_nwag(c) * CT_GAP); }
+    if (!ct_free(ct_bx, ct_by, ct_bz)) { return; }
+    thing_set(id, 1, ct_bx); thing_set(id, 2, ct_by); thing_set(id, 3, ct_bz);
+    thing_set(id, 4, ct_pack(clamp(CT_LEN - ct_bal, 0, CT_LEN - 1), ct_beo, ct_bei, (a >> 20) & 1));       // its front, and its way, lead away from the old front
+    sfx_step();
 }
 // out at the side of the line: a free standing place within two blocks across the way, else on the rail
 fn ct_leave() {
@@ -369,47 +455,78 @@ fn ct_leave() {
     }
     if (!done) { ct_world(x, y, z, (a >> 18) & 3, eo, a & 65535); g_px = ct_ox; g_pz = ct_oz; g_py = ct_oy; }
     thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20)));
-    ct_on = false; ct_out_t = g_play_t; g_vx = 0; g_vz = 0; g_vy = 0; g_lag = 0;
+    ct_on = false; ct_out_t = g_play_t; g_vx = 0; g_vz = 0; g_vy = 0; g_lag = 0; g_sprint = 0; ct_pt = 0;
     player_place();
     sfx_place();
 }
 fn ct_air(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_CURTAIN; }
 fn ct_busy() -> bool { return ct_on; }
+global ct_calm: i64 = 0;             // ticks since the cart you sit in last moved: while it rolls the goal's words, the hints and the crosshair are away (the strip, the way marker and the bars stay)
+fn ct_rolling() -> bool { return ct_on && ct_calm < 90; }
 // the player's step of the game while in a cart (first line of player_tick through ll_ride): true when it did
 fn ct_ride() -> bool {
     if (!ct_on) { return false; }
     let id: i64 = ct_id;
-    if (thing_get(id, 0) != CT_KIND || g_px != ct_px || g_pz != ct_pz) { if (thing_get(id, 0) == CT_KIND) { thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20))); } ct_on = false; return false; }
-    let mut fwd: i64 = 0; let mut free: bool = false;
+    if (thing_get(id, 0) != CT_KIND || g_px != ct_px || g_pz != ct_pz) { if (thing_get(id, 0) == CT_KIND) { thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20))); } ct_on = false; g_sprint = 0; return false; }
+    let mut fwd: i64 = 0; let mut free: bool = false; let mut side: i64 = 0; let pitch0: i64 = g_pitch16;
     if (g_stk != 0 || sk(0, 0) != 0 || sk(0, 1) != 0) {
         fwd = 0 - dead(sk(0, 1));
-        let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1));
+        let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1)); let lx: i64 = dead(sk(0, 0));
         if (rx != 0 || ry != 0) { free = true; }
         g_yaw16 += bo_look(shape(rx), 5);
         g_pitch16 += bo_look(shape(g_set_inv != 0 ? ry : 0 - ry), 3);
-        g_pitch16 = clamp(g_pitch16, 0 - 15900, 15900);
         g_stk = 1;
+        if (abs(rx) > 60) { side = rx; } else if (abs(lx) > 80 && abs(lx) > abs(fwd)) { side = lx; }
     } else {
         if (bt(2)) { fwd = 127; }
         if (bt(3)) { fwd = 0 - 127; }
         // on the D-pad alone left and right look (turn) as everywhere: points are thrown by the look
-        if (bt(0)) { g_yaw16 -= 450; free = true; }
-        if (bt(1)) { g_yaw16 += 450; free = true; }
+        if (bt(0)) { g_yaw16 -= 450; free = true; side = 0 - 1; }
+        if (bt(1)) { g_yaw16 += 450; free = true; side = 1; }
     }
     if (bp(5)) { ct_leave(); return false; }
     ct_pole = fwd > 25; ct_brake = fwd < 0 - 25;
+    let v0: i64 = thing_get(id, 5);
+    ct_still = v0 < 40 ? ct_still + 1 : 0; ct_calm = v0 < 300 ? ct_calm + 1 : 0;
+    if (ct_pole && ct_still > 0 && abs(ct_turn(g_yaw16 - ct_yaw)) > 20000) { ct_turn_round(id); }
     ct_step(id);
-    let a: i64 = thing_get(id, 4);
-    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
-    ct_look_points(id);
-    // the look follows the way softly (a sixth of the difference a tick); free when the right stick is used
-    if (!free) { let d: i64 = ((ct_oh * 16 - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
-    g_px = ct_ox; g_pz = ct_oz; g_py = ct_oy + 40; ct_px = g_px; ct_pz = g_pz;
-    let v: i64 = thing_get(id, 5);
-    g_vx = (v * isin(ct_oh)) >> 22; g_vz = (v * icos(ct_oh)) >> 22; g_vy = 0; g_ground = 1; g_wet = 0; g_fall = 0;
+    let a: i64 = thing_get(id, 4); let v: i64 = thing_get(id, 5); let back: bool = ((a >> 23) & 1) != 0;
+    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
+    // the heading half a block farther on: the look goes into a bend before the wheels do, and the body leans into it
+    let mut bend: i64 = 0; let mut yaw: i64 = 0;
+    ct_world(x, y, z, ei, eo, al); yaw = ct_front_yaw(back);
+    if (!back && v > 500) {
+        if (al < CT_LEN / 2) { ct_world(x, y, z, ei, eo, al + CT_LEN / 2); }
+        else if (ct_can_go(x, y, z, eo)) { let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo]; let ni: i64 = (eo + 2) & 3; ct_world(nx, ny, nz, ni, ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni), al - CT_LEN / 2); }
+        bend = ct_turn(ct_front_yaw(false) - yaw);
+        ct_world(x, y, z, ei, eo, al);
+    }
+    ct_yaw = (ct_yaw + ct_turn(yaw - ct_yaw) / 3) & 65535;
+    ct_lean += (clamp((bend * v) / 16384 / 12, 0 - 512, 512) - ct_lean) / 5;
+    let tilt0: i64 = ct_tilt;
+    ct_tilt += ((back ? 0 - ct_op : ct_op) * 16 - ct_tilt) / 6;
+    ct_ey += (ct_oy * 16 - ct_ey) / 4;
+    if (ct_jolt > 0) { ct_jolt -= 1; }
+    ct_look_points(id, side);
+    // the look follows the way softly, a little ahead of it, and tips with the hill by half; at a standstill, and while one looks about, it is the player's own
+    if (!free && (v > 500 || ct_pole)) { g_yaw16 = (g_yaw16 + ct_turn(yaw + bend / 2 - g_yaw16) / 5) & 65535; g_pitch16 += (0 - 1000 - g_pitch16 + ct_tilt / 2) / 24; } else { g_yaw16 = g_yaw16 & 65535; }
+    g_pitch16 = clamp(g_pitch16 + (ct_tilt - tilt0) / 2, 0 - 15900, 15900);
+    ct_sit();
+    let h: i64 = ct_oh;
+    g_vx = (v * isin(h)) >> 22; g_vz = (v * icos(h)) >> 22; g_vy = 0; g_ground = 1; g_wet = 0; g_fall = 0;
     g_blind = true;
-    g_lag = 0 - 60 + ((isin((g_play_t * 53) & 4095) * (v >> 9)) >> 14);       // the rails shake it a little, more the faster
+    // speed: over 5 blocks a second the view opens as in a sprint
+    if (v > CT_FAST) { g_sprint = 2; } else if (v < CT_FAST - 700) { g_sprint = 0; }
+    ct_noise(v);
     return true;
+}
+const CT_FAST: i64 = 5461;          // 5 blocks a second: the wind begins
+// what one hears in it: the second axle, the rumble of the wheels, the wind over 5 blocks a second, the brake
+fn ct_noise(v: i64) {
+    if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 2600); tone(150 + v / 45, 80 + v / 100, 20); } }
+    if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 3600); tone(52 + v / 160, 50 + v / 170, 150); }
+    if (v > CT_FAST && g_play_t % 13 == 0) { voice(4, 1 + (v - CT_FAST) / 900); tone(1500, 900 + v / 16, 220); }
+    if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(1, 2 + v / 3000); tone(1250 + v / 16 + (g_play_t % 3) * 40, 1190 + v / 18, 85); }
 }
 
 // ---- USE: get in, set a cart down on a piece ----
@@ -456,12 +573,11 @@ fn ct_push(id: i64) {
     let push: i64 = min((abs(along) * 256 * 8) / (ct_mass(thing_get(id, 6)) + 4), CT_POLE);
     if (along > 0) { if (v < push) { thing_set(id, 5, push); } }
     else {      // pushed against its way: it turns round (the exits swap, the place along the piece mirrors)
-        if (v < 600) { thing_set(id, 4, ct_pack(CT_LEN - (a & 65535), eo, (a >> 18) & 3, (a >> 20) & 1)); thing_set(id, 5, push); }
+        if (v < 600) { thing_set(id, 4, ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(id, 5, push); }
     }
 }
 fn ct_tick() {
     if (ct_blow_t > 0) { ct_blow_t -= 1; }
-    if (ct_hint_t > 0) { ct_hint_t -= 1; }
     if (g_mode != M_PLAY) { return; }
     ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
     let m: i64 = min(ct_n, CT_AWAKE);
@@ -479,10 +595,16 @@ fn ct_tick() {
     }
     if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b: i64 = ct_nearest(4); if (b > 0) { ct_board(b); } }
     ct_near = ct_on ? 0 : ct_reach();
-    if (ct_on && night_level() >= 3) {
-        let a: i64 = thing_get(ct_id, 4);
-        ct_world(thing_get(ct_id, 1), thing_get(ct_id, 2), thing_get(ct_id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
-        lamp_moving(ct_ox + ((isin(ct_oh) * 40) >> 10), ct_oy + 60, ct_oz + ((icos(ct_oh) * 40) >> 10), 10, 11);
+    if (ct_pt_t > 0) { ct_pt_t -= 1; }
+    // by night the lamp of the cart you ride lights the way before it; the nearest cart that stands about keeps its own lit, so that one finds it
+    if (night_level() >= 3 && m > 0) {
+        let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
+        if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
+            ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+            let h: i64 = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
+            let far: i64 = ct_on ? 420 : 260;
+            lamp_moving(ct_ox + ((isin(h) * far) >> 14), ct_oy + 200, ct_oz + ((icos(h) * far) >> 14), ct_on ? 14 : 9, ct_on ? 14 : 10);
+        }
     }
 }
 // a cart that wakes with its land: it goes on as it was (a ridden flag nobody holds is let go in the next tick)
@@ -494,65 +616,94 @@ fn ct_wake(id: i64, kind: i64, slept: i64) {
 
 // ---- the picture ----
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
+// a cart and its wagons; mine: the one you sit in (its front follows the eased heading and leans, your hands lie on its rim)
+fn ct_train(id: i64, mine: bool) {
+    let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6);
+    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
+    let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
+    let night: bool = night_level() >= 3;
+    let light: i64 = max(bt_light(x, y + 1, z), night && mine ? 66 : 0);
+    if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
+    ct_world(x, y, z, ei, eo, al);
+    let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 16) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
+    ct_one(ct_ox, ct_oy, ct_oz, turn, light);
+    ct_front(night && (mine || id == ct_ids[0]), mine, mine && lf_busy());
+    ct_drawn += vox_body(FW_MODEL, turn, max(light, 60));
+    for (let mut w: i64 = 1; w <= ct_nwag(c); w += 1) {
+        if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
+        ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
+        ct_one(ct_ox, ct_oy, ct_oz, ct_turn4(false, 0), light);
+    }
+}
 fn ct_draw() {
     ct_drawn = 0;
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND);
-    let mut shown: i64 = 0;
-    for (let mut i: i64 = 0; i < n && i < 6 && shown < 6; i += 1) {
-        let id: i64 = thing_nth(i);
-        if (ct_on && id == ct_id) { continue; }
-        let a: i64 = thing_get(id, 4);
-        let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-        let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
-        let c: i64 = thing_get(id, 6);
-        let light: i64 = bt_light(x, y + 1, z);
-        if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); shown += 1; continue; }
-        ct_world(x, y, z, ei, eo, al);
-        ct_one(ct_ox, ct_oy, ct_oz, ct_oh, light); shown += 1;
-        for (let mut w: i64 = 1; w <= ct_nwag(c); w += 1) {
-            ct_back(x, y, z, ei, eo, al, w * 90000);
-            ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
-            ct_one(ct_ox, ct_oy, ct_oz, ct_oh, light);
-        }
-    }
-    if (ct_on) {
-        let id: i64 = ct_id; let a: i64 = thing_get(id, 4);
-        let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-        let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
-        let light: i64 = max(bt_light(x, y + 1, z), night_level() >= 3 ? 66 : 0);
-        for (let mut w: i64 = 1; w <= ct_nwag(thing_get(id, 6)); w += 1) {
-            ct_back(x, y, z, ei, eo, al, w * 90000);
-            ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
-            ct_one(ct_ox, ct_oy, ct_oz, ct_oh, light);
-        }
+    let n: i64 = min(thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND), 6);
+    let mut ids: i64[6];
+    for (let mut i: i64 = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
+    if (ct_on) { ct_train(ct_id, true); ct_wind(thing_get(ct_id, 5)); }
+    for (let mut i: i64 = 0; i < n; i += 1) { if (!(ct_on && ids[i] == ct_id)) { ct_train(ids[i], false); } }
+}
+// the wind over 5 blocks a second: short light strokes that fly from the way ahead to the edges of the picture, more of them and longer the faster one goes
+fn ct_wind(v: i64) {
+    if (v < CT_FAST || g_mode != M_PLAY) { return; }
+    let n: i64 = 3 + (v - CT_FAST) / 400;
+    color(night_level() >= 6 ? C_FOG : C_FROST);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let k: i64 = g_play_t + i * 5; let p: i64 = k % 14; let r: i64 = hash(k / 14, i + 77);
+        let side: i64 = (r & 1) != 0 ? 1 : 0 - 1; let rise: i64 = ((r >> 1) & 63) - 44;         // from the middle to the right or the left edge, most of them over the horizon and none over the board
+        let x0: i64 = 36 + p * 5; let x1: i64 = x0 + 4 + p;
+        line(80 + side * x0, 66 + (rise * x0) / 90, 80 + side * x1, 66 + (rise * x1) / 90);
     }
 }
 
 // ---- the lines on the screen ----
+// Each line of help is shown once in a game, for a few seconds, low in the picture: 1 how to ride, 2 the first point ahead, 4 the first stop with a rider (how to go back, how to get out). ct_seen is saved
+global ct_seen: i64 = 0; global ct_help: i64 = 0; global ct_help_t: i64 = 0;
+const CT_LOW: i64 = 113;            // the row of the label of what one holds, which is not shown while both hands are on the rim
+fn ct_teach(k: i64) { if ((ct_seen & k) == 0 && ct_help_t == 0) { ct_seen = ct_seen | k; ct_help = k; ct_help_t = 210; } }
+// what the point ahead will do with the cart: an arrow over the board, that jumps when the point is thrown
+fn ct_arrow() {
+    if (ct_pt == 0) { return; }
+    let y: i64 = 78 - (ct_pt_t > 18 ? 2 : 0); let x: i64 = 80;
+    color(C_PANEL); rect(x - 7, y - 2, 15, 13);
+    color(ct_pt_t > 0 ? C_FROST : C_SAND);
+    if (ct_pt == 2) { rect(x - 1, y + 2, 3, 7); for (let mut i: i64 = 0; i < 4; i += 1) { rect(x - i, y + i - 1, 1 + 2 * i, 1); } return; }
+    let s: i64 = ct_pt == 3 ? 1 : 0 - 1;
+    rect(x - 1 - s * 2, y + 4, 3, 5); rect(min(x - s * 3, x + s * 2), y + 3, 6, 3);
+    for (let mut i: i64 = 0; i < 4; i += 1) { rect(x + s * (6 - i), y + 4 - i, 1, 1 + 2 * i); }
+}
 fn ct_hud() {
-    if (g_mode != M_PLAY || g_msg_t > 0) { return; }
-    let key: i64 = bo_keych();
+    if (ct_help_t > 0) { ct_help_t -= 1; }
+    if (g_mode != M_PLAY) { return; }
     if (ct_on) {
         g_ll_said = g_play_t;
-        if (ct_hint_t > 0) { bo_line(78, C_ACCENT, kb() ? "W: POLE  S: BRAKE  X: OUT" : (g_stk != 0 ? "UP: POLE  DOWN: BRAKE  B: OUT" : "UP: POLE  DOWN: BRAKE  B: OUT")); bo_line(88, C_DIM, g_stk != 0 || kb() ? "LOOK AT A POINT TO THROW IT" : "LEFT RIGHT: LOOK AT A POINT"); }
+        ct_arrow();
+        if (ct_still > 90 && (ct_seen & 1) != 0) { ct_teach(4); }
+        ct_teach(1);
+        if (ct_pt != 0) { ct_teach(2); }
+        if (g_msg_t > 0 || ct_help_t == 0 || g_set_hints == 0) { return; }
+        if (ct_help == 1) { bo_line(CT_LOW, C_SAND, kb() ? "W: PUSH OFF   S: BRAKE" : (g_stk != 0 ? "STICK UP: PUSH OFF   DOWN: BRAKE" : "UP: PUSH OFF   DOWN: BRAKE")); }
+        else if (ct_help == 2) { bo_line(CT_LOW, C_SAND, "LEFT OR RIGHT THROWS THE POINT"); }
+        else { bo_line(CT_LOW, C_SAND, kb() ? "LOOK BACK AND W: RETURN   X: OUT" : "LOOK BACK AND UP: RETURN   B: OUT"); }
         return;
     }
-    if (fw_aim() >= 0) { return; }
+    if (g_msg_t > 0 || fw_aim() >= 0) { return; }
+    let key: i64 = bo_keych();
     if (ct_near > 0) { g_ll_said = g_play_t; bo_line(88, C_ACCENT, key == 67 ? "C: GET IN THE CART" : (key == 88 ? "X: GET IN THE CART" : "B: GET IN THE CART")); }
 }
 // ---- the save: a section of its own (a cart is a thing and is in the region; this says only that you sat in one) ----
 fn ct_save(a: u8[], at: i64) -> i64 {
     put32(a, at, CT_TAG); put32(a, at + 1, 2);
-    put32(a, at + 2, (ct_on ? 1 : 0) | (ck_intro_done != 0 ? 2 : 0)); put32(a, at + 3, 0);
+    put32(a, at + 2, (ct_on ? 1 : 0) | (ck_intro_done != 0 ? 2 : 0)); put32(a, at + 3, ct_seen);
     return at + 4;
 }
 fn ct_load_save(a: u8[], at: i64, end: i64) {
-    ct_on = false; ct_ride_load = 0;
+    ct_on = false; ct_ride_load = 0; ct_seen = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
         if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; }
+        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 7; }
         p += 2 + len;
     }
 }
