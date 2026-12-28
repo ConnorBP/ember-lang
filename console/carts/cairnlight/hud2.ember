@@ -73,7 +73,7 @@ fn draw_prompt() {
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
-        if (g_mprog > 60 && c == g_mcell && tool_wanted(id)) { draw_tool_wanted(id); return; }
+        if (g_mprog > 60 && c == g_mcell && tool_wanted(id) && !(g_world == 3 && fi_m_t > 0)) { draw_tool_wanted(id); return; }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
             if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
@@ -125,7 +125,7 @@ fn draw_warmth() {
 }
 // the day: day, dusk, night, dawn on a bar, with the hour marked; the words above the bar (rows 121..126), so the row above is the label's
 fn draw_clock() {
-    let t: i64 = g_time % DAY_TICKS;
+    let t: i64 = day_t();
     let x0: i64 = 90;
     let w: i64 = 66;
     let day_w: i64 = (w * 25200) / DAY_TICKS;

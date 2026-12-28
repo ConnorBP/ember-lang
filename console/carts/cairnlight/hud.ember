@@ -37,9 +37,17 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 // The day is 12 minutes (43,200 ticks): 7 of day, 1 of dusk, 3 of night, 1 of dawn. night_level is the console's 0 (day) .. 15 (night);
 // the light itself (the sky reaching in, lamps and fire, soft corners) is the console's.
 const DAY_TICKS: i64 = 43200;
+// The one clock g_time only goes forward, and every deadline is counted on it; the hour and the day are the calendar's, which may begin later (g_t0). day_t: the hour of the day, 0 to 43,199 (in a
+// longer first day the morning and the noon go by more slowly in the sky and on the bar, and its dusk is like every other). day_start: the tick at which day d begins
+fn day_t() -> i64 {
+    let t: i64 = g_time - g_t0;
+    if (g_t0 > 0 && t < 25200) { return max(600 + ((g_time - 600) * 24600) / (24600 + g_t0), 0); }
+    return t % DAY_TICKS;
+}
+fn day_start(d: i64) -> i64 { return d * DAY_TICKS + g_t0; }
 fn night_level() -> i64 {
     if (g_won != 0) { return 0; }
-    let mut t: i64 = g_time % DAY_TICKS;
+    let mut t: i64 = day_t();
     if (g_world == 1 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
     if (t < 25200) { return 0; }
     if (t < 28800) { return ((t - 25200) * 15) / 3600; }

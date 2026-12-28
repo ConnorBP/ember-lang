@@ -4,7 +4,7 @@
 // The words of the whole game: a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from you is WARMTH.
 
 // ---- the nearest place with a flame ----
-const FS_NONE: i64 = 0; const FS_FIRE: i64 = 1; const FS_HUT: i64 = 2; const FS_POT: i64 = 3;      // one has a flame; a burning fire; the crate of a hut on a way from home, not opened yet; the pot one left standing
+const FS_NONE: i64 = 0; const FS_FIRE: i64 = 1; const FS_HUT: i64 = 2; const FS_POT: i64 = 3; const FS_HEARTH: i64 = 4;      // one has a flame; a burning fire; the crate of a hut on a way from home, not opened yet; the pot one left standing; a lit hearth
 const FI_BESIDE: i64 = 12;                     // blocks: so near a burning fire a pot keeps its flame (it could be filled there at any moment, so its time begins with the way)
 global fi_fs: i64 = 0; global fi_fx: i64 = 0; global fi_fy: i64 = 0; global fi_fz: i64 = 0; global fi_fd: i64 = 0;      // the place in blocks, and how far it is
 global fi_ft: i64 = 0 - 1;                     // its entry in the table of the 25 marches, or -1
@@ -31,8 +31,8 @@ fn fi_place(s: i64, x: i64, y: i64, z: i64) -> i64 {      // the square of its d
 }
 fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire of the table, or -1 (asked every ten ticks, with the goal)
     fi_fs = FS_NONE; fi_ft = 0 - 1;
-    fi_by = near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE ? 1 : 0;
-    fi_pby = fi_pt_n > 0 && fi_n > 0 && lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE ? 1 : 0;
+    fi_by = (near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE) || hearth_near(g_px >> 8, g_py >> 8, g_pz >> 8, 4) ? 1 : 0;
+    fi_pby = fi_pt_n > 0 && fi_n > 0 && (lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE || hearth_near(fi_pt_x[0], fi_pt_y[0], fi_pt_z[0], 4)) ? 1 : 0;
     if (fi_n == 0 || fi_hasflame()) { return; }
     // it burns where one set it down: named as soon as one is well away from it. Out of the land that is loaded it counts as lost: any fire gives a new pot (lf_use), so the nearest fire is named again
     if (fi_ps == FP_DOWN && fi_pt_n > 0 && vox_get(fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) >= 0) {
@@ -42,6 +42,11 @@ fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire
     let mut bd: i64 = 1 << 60;                 // (at night a fire is warmth, too: a hut goes before it only at half the way)
     if (near >= 0) { bd = fi_place(FS_FIRE, ft_x[near], ft_y[near], ft_z[near]); fi_ft = near; }
     else if (fi_list_near()) { bd = fi_place(FS_FIRE, fi_lx3, fi_ly3, fi_lz3); }
+    for (let mut i: i64 = 0; i < NF; i += 1) {          // a hearth that is lit has a flame like any fire
+        if (g_f_k[i] != FK_HEARTH || g_f_t[i] <= g_time) { continue; }
+        let dx: i64 = g_f_x[i] - (g_px >> 8); let dz: i64 = g_f_z[i] - (g_pz >> 8); let d: i64 = dx * dx + dz * dz;
+        if (d < bd) { bd = fi_place(FS_HEARTH, g_f_x[i], g_f_y[i], g_f_z[i]); fi_ft = 0 - 1; }
+    }
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (((g_ll_huts >> i) & 1) != 0) { continue; }
         home_hut(i);
@@ -70,7 +75,7 @@ fn fi_flame1() -> i64 {
     if (fi_fs == FS_POT) { return text("YOU LEFT YOUR POT BEHIND"); }
     if (fi_gfill != 0) {
         if (fi_below()) { return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. A FIRE IS ABOVE") : text("YOUR POT IS EMPTY. A FIRE IS ABOVE"); }
-        text("FILL YOUR POT AT THE FIRE: "); return hint_place();
+        text(fi_fs == FS_HEARTH ? "FILL YOUR POT AT THE HEARTH: " : "FILL YOUR POT AT THE FIRE: "); return hint_place();
     }
     if (night_level() >= 8) { return fi_ps == FP_DOWN ? text("IT IS NIGHT, AND YOU HAVE NO FLAME") : text("IT IS NIGHT, AND YOUR POT IS EMPTY"); }
     return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. FETCH ONE") : text("YOUR POT IS EMPTY. FETCH A FLAME");
@@ -88,7 +93,7 @@ fn fi_flame2() -> i64 {
         if (fi_fd <= 8) { text("IN THE HUT'S CRATE. OPEN IT: "); return hint_place(); }
         text("IN A HUT, "); num(fi_fd); text(" BLOCKS "); return fi_flame_dir();
     }
-    text(fi_fs == FS_POT ? "IT BURNS " : "A FIRE BURNS "); num(fi_fd); text(fi_fd == 1 ? " BLOCK " : " BLOCKS ");
+    text(fi_fs == FS_POT ? "IT BURNS " : (fi_fs == FS_HEARTH ? "A HEARTH BURNS " : "A FIRE BURNS ")); num(fi_fd); text(fi_fd == 1 ? " BLOCK " : " BLOCKS ");
     return fi_flame_dir();
 }
 

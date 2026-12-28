@@ -120,7 +120,7 @@ fn fi_cam() {                                  // once a picture (the smokes, th
     fi_cam_new();
 }
 fn fi_cam_new() { let yaw: i64 = g_yaw16 >> 4; fi_vsy = isin(yaw); fi_vcy = icos(yaw); let p: i64 = g_pitch16 >> 4; fi_vsp = isin(p); fi_vcp = icos(p); fi_ln = fi_lean(); }
-fn fi_lean() -> i64 { return (hash(g_time / DAY_TICKS, 9) % 15) - 7 + (ll_gale() ? 6 : 0); }       // blocks of lean over 60 blocks of smoke
+fn fi_lean() -> i64 { return (hash(day_index(), 9) % 15) - 7 + (ll_gale() ? 6 : 0); }       // blocks of lean over 60 blocks of smoke
 global fi_selt: i64 = 0 - 1000;
 fn fi_select() {                               // the nearest eight within 480 blocks that have a smoke: a burning fire, or one that has answered. Chosen anew every eight ticks, and at once when a fire catches, answers or the table changes
     if (fi_sdirty == 0 && fi_tk >= fi_selt && fi_tk - fi_selt < 8) { return; }
@@ -254,6 +254,9 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_FLOOR) { return text("THE POT STANDS BELOW"); }
     if (m == FM_OUT) { return text("THE FLAME IN YOUR POT IS OUT"); }
     if (m == FM_LEAP) { return text("A FLAME LEAPS BACK INTO YOUR POT"); }
+    if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
+    if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
+    if (m == FM_DAWN) { return text("THE SUN RISES"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
     if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
     if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
@@ -277,6 +280,9 @@ fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
+    if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
+    if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
+    if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
     if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
@@ -332,7 +338,7 @@ fn fi_marks_draw() {
         let on: bool = ll_pt(g_fm_x, fi_pt_y[0] * 256 + 200, g_fm_z);
         marker_at(g_fm_x, g_fm_z, on ? clamp(fi_pjy - 12, 30, 104) : 60, C_ACCENT);
     }
-    else if (fi_gt >= 0 && !is_none(g_fm_x) && fi_d2(fi_gt) > 9) { marker_at(g_fm_x, g_fm_z, fi_mark_y(fi_gt), C_ACCENT); }
+    else if (fi_gt >= 0 && !is_none(g_fm_x) && fi_d2(fi_gt) > 9) { marker_at(g_fm_x, g_fm_z, fi_mark_y(fi_gt), fi_g == G_NIGHT && ft_b[fi_gt] != 0 ? C_FLAME : C_ACCENT); }
     if (fi_ps == FP_DOWN && fi_pt_n > 0 && fi_g != G_CARRY && fi_g != G_OUT) {
         let dx: i64 = fi_pt_x[0] - (g_px >> 8); let dz: i64 = fi_pt_z[0] - (g_pz >> 8);
         if (dx * dx + dz * dz > 25) { marker_at(fi_pt_x[0] * 256 + 128, fi_pt_z[0] * 256 + 128, 74, C_FLAME); }
@@ -364,7 +370,7 @@ fn lf_hud() {
     fi_marks_draw();
     ll_keys_draw();
     if (fi_m_t > 0) { fi_show(fi_m, fi_m_p); }
-    if (fi_ban_t > 0 && fi_ban_t <= FI_BANNER) {          // (after the first catch it waits until the flame has landed in the pot)
+    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0) {          // (one thing at a time: first the flame that leaps, then what a message says)
         let y: i64 = 86 + (fi_ban_t > FI_BANNER - 10 ? fi_ban_t - FI_BANNER + 10 : 0);      // low in the picture: the sky is where the answers rise
         panel(20, y, 112, 24);          // (the pot and its ring stand to the right of it)
         color(fi_ban_g != 0 ? C_SAND : C_FLAME); cursor(26, y + 4);
@@ -389,10 +395,11 @@ fn fi_reward() -> bool { return fi_ban_t > 0 && (fi_g == G_WIDER || fi_g == G_RI
 global fi_lx: i64 = 3;                         // where the lines begin (the ledger sets them inside its panel)
 fn fires_line1(y: i64) -> i64 {
     cursor(fi_lx, y);
+    if (st_on) { return nt_line1(); }
     let g: i64 = fi_g;
     if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_CARRY) { return ll_carry1(); }      // (long_first.ember: what the way up the first tower waits for)
-    if (g == G_NIGHT) { return night_level() >= 8 ? text("IT IS NIGHT. THE COLD BITES") : text("THE NIGHT IS NEAR"); }
+    if (g == G_NIGHT) { return nt_line1(); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
     if (g == G_CHOOSE) { if (fi_rv_n > 0) { return text("IT BURNS. LOOK ROUND"); } fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
@@ -404,6 +411,7 @@ fn fires_line1(y: i64) -> i64 {
 }
 fn fires_line2(y: i64) -> i64 {
     cursor(fi_lx, y);
+    if (st_on) { return nt_line2(); }
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
     if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame2(); }
@@ -412,11 +420,8 @@ fn fires_line2(y: i64) -> i64 {
     if (g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
-    if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
-    if (g == G_NIGHT) {
-        if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) { return text("LIGHT IT, OR SIT THE NIGHT OUT HERE"); }
-        text(ft_b[t] == 0 ? "DIG IN, OR LIGHT THE NEXT: " : "DIG IN, OR GO TO A FIRE: "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8));
-    }
+    if (t < 0 && g != G_NIGHT) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
+    if (g == G_NIGHT && nt_v != NV_LIGHT) { return nt_line2(); }
     if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) {          // beside its tower: how one gets to the bowl
         if ((g_py >> 8) < ft_y[t] - 3) { return ft_k[t] == LL_SANDS ? text("WALK UP THE DUNE TO ITS BOWL") : text("INTO THE TOWER AND UP ITS STAIR"); }
         if (fi_d2(t) <= 9) { text("POINT AT THE BOWL: "); return hint_place(); }

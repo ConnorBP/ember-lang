@@ -134,7 +134,7 @@ fn ll_cache_open(x: i64, y: i64, z: i64) {
     let hut: bool = ll_is_hut(x, z);
     if (hut) { ll_give(B_STONE, 1); hint_found(B_STONE); fi_gdirty = 1; }      // (what it is for is said once, before the kegs)
     if (lk_cache_kegs(x, z) > 0 && (hut || (h & 7) < 3)) { ll_give(B_KEG, 2); hint_found(B_KEG); }      // kegs lie in every second march: in the hut on the way from home, else in about one cache of three
-    say(M_CACHE);
+    if (!hut) { say(M_CACHE); }          // (the emberstone in a hut's has a word of its own: one thing at a time)
 }
 // USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
 fn ll_crate_use(x: i64, y: i64, z: i64) -> i64 {

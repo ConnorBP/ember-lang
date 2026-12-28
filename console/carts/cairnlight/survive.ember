@@ -10,7 +10,7 @@ const BANK_MAX: i64 = 300;
 const EMBER: i64 = 60;
 
 fn is_night() -> bool { return night_level() >= 8; }
-fn day_index() -> i64 { return g_time / DAY_TICKS; }
+fn day_index() -> i64 { return max(g_time - g_t0, 0) / DAY_TICKS; }
 
 // a solid block (not leaf, not water) above the cell within ten blocks?
 fn roof_over(x: i64, y: i64, z: i64) -> bool {
@@ -55,7 +55,7 @@ fn warmth_rate() -> i64 {
         if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
         else { g_where = roof ? 1 : 0; r = 0 - 2; }
     }
-    if (g_world == 3 && r < 0 && night) { r = ll_fire_dist(x, z) <= 160 ? r / 2 : (r * 3) / 2; }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside
+    if (g_world == 3 && r < 0 && night) { r = nt_cold(r, ll_fire_dist(x, z) <= 160); }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside (less in the first one: long_night.ember)
     if (g_time < g_wet_until && g_wet == 0) { r -= 1; }
     return r;
 }
@@ -219,7 +219,7 @@ fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
 }
 fn nearest_bundle() -> i64 {
     let mut best: i64 = 0 - 1;
-    let mut bd: i64 = 1000000000;
+    let mut bd: i64 = 1 << 60;           // (as far as it may be: in the Long Land one wakes hundreds of blocks from one's things)
     for (let mut b: i64 = 0; b < NBD; b += 1) {
         if (g_bd_on[b] != 0) {
             let dx: i64 = g_bd_x[b] * 256 - g_px; let dz: i64 = g_bd_z[b] * 256 - g_pz;
@@ -238,14 +238,14 @@ fn die(why: i64) {
     g_mt = 0;
     g_deaths += 1;
     g_warm = 0; g_bank = 0;
-    hint_show(H_DEATH);
+    if (nearest_bundle() >= 0) { hint_show(H_DEATH); }
     creatures_clear(false);
     sfx_die();
     save_soon();
 }
 // at dawn, at the last hearth (or beside the first cairn), warm but not whole
 fn respawn() {
-    if (g_last == 0) { g_time = (day_index() + 1) * DAY_TICKS; }
+    if (g_last == 0) { g_time = day_start(day_index() + 1); }
     g_wnext = g_time + 60;
     g_warm = 8 * EMBER;
     g_bank = 0;
@@ -300,7 +300,7 @@ fn hearth_z_near(x: i64, y: i64, z: i64) -> i64 {
 global g_sleep_to: i64 = 0;
 // the night passes in about three seconds; something that comes near wakes you
 fn sleep_tick() {
-    if (g_mt == 1) { g_sleep_to = (day_index() + 1) * DAY_TICKS; }
+    if (g_mt == 1) { g_sleep_to = day_start(day_index() + 1); }
     let left: i64 = max_i64(1, 190 - g_mt);
     if (g_time < g_sleep_to) { g_time += max_i64(1, (g_sleep_to - g_time) / left); }
     fires_tick();

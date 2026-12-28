@@ -100,6 +100,7 @@ global g_lit: i64 = 0;          // 1 once the first cairn burns
 global g_lit_t: i64 = 0;
 global g_banner_t: i64 = 0;
 global g_time: i64 = 3000;      // the day clock, in ticks
+global g_t0: i64 = 0;           // how much later the calendar of this world begins: the Long Land's first day is five minutes longer (LL_FIRST_DAY); 0 in every other world, and in a Long Land begun before that
 global g_under: i64 = 0;        // 1 while the eye has no sky light (for the music only: the shading is the console's)
 
 // ---- settings: kept in the ordinary slots 1..5 ----

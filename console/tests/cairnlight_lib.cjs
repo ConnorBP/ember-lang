@@ -74,7 +74,7 @@ fn cl_dump() {
     tracen(g_yaw16); tracen(g_pitch16); tracen(g_done); tracen(g_lit); tracen(g_loam_taken);
     tracen(g_n_mined); tracen(g_n_placed); tracen(g_n_picked); tracen(items_flying()); tracen(inv_total());
     tracen(g_sel); tracen(g_wet); tracen(g_gen); tracen(goal_step()); tracen(g_dist_walked); tracen(g_jumps);
-    tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time);
+    tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time - g_t0);
     tracen(g_sv_state); tracen(g_have_save); tracen(g_sv_ok); tracen(g_fl_n); tracen(g_lag); tracen(g_fall); tracen(g_vx); tracen(g_vz); tracen(g_sprint);
     tracen(g_warm); tracen(g_bank); tracen(g_where); tracen(g_rate); tracen(c_count(true)); tracen(c_count(false)); tracen(g_deaths); tracen(bundle_count());
     tracen(crates_total()); tracen(g_sp_bad); tracen(g_light_viol); tracen(g_blows); tracen(g_blow_min); tracen(g_sow); tracen(g_kills);
@@ -88,7 +88,7 @@ fn tick() {
     if (op == 1) { cl_set_player(); }
     if (op == 2) { start_play(); g_sow = g_wx * g_wz; }
     if (op == 44) { start_play(); }
-    if (op == 3) { g_time = load(51); g_wnext = g_time + 60; }
+    if (op == 3) { g_time = load(51) + g_t0; g_wnext = g_time + 60; }      // (the hour of the calendar: the Long Land's first day begins earlier)
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
     if (op == 5) { g_mode = load(51); }
     if (op == 6) { g_sel = load(51); }
@@ -218,6 +218,7 @@ function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const 
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
+  if (!src.includes('global g_t0:')) return instrument(src + '\nglobal g_t0: i64 = 0;\n', world);      // (a cart from before the calendar)
   const w = world === undefined ? 0 : world;
   const GW = /global g_world: i64 = \d;/;
   if (!GW.test(src)) throw new Error('cannot find g_world');

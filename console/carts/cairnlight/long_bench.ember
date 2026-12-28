@@ -1,0 +1,70 @@
+// THE LONG LAND: the first tools (docs/planning/plan_LONG_LAND.md, section 3). Beside the door of each of the three huts on the ways from home somebody has worked: a workstone against the wall, a worn slate pick
+// lying on it, four slates on the other side, two logs. No text leads there; the hut does, and what one sees explains the rest: the pick is taken with USE, the slate is dug with it, and the next USE of the
+// workstone opens the making of a hatchet out of what lies there. The frozen rule knows nothing of it: it is set once, when one comes near, never before one's eyes and never where somebody has built.
+global hb_put: i64 = 0; global hb_took: i64 = 0; global hb_told: i64 = 0;          // a bit for each hut: its bench is there; its pick is taken. And: what a pick is made of has been said; how one sits down
+fn hb_bits() -> i64 { return hb_put | (hb_took << 3) | (hb_told << 6); }
+fn hb_bits_set(v: i64) { hb_put = v & 7; hb_took = (v >> 3) & 7; hb_told = (v >> 6) & 3; }
+const HB_WORN: i64 = 60;                // blocks the worn pick is still good for (a new one: 120)
+
+fn hb_soft(v: i64) -> bool { return v == B_AIR || ck_wild(v) || v == B_LEAF || v == B_RLEAF || v == B_ASHROOT || v == B_REEDS; }
+// Its cells: at the wall right of the door the workstone, left of it two slates one on the other; a step before it, level with the way there, two logs on the right and two more slates on the left
+fn hb_level(x: i64, hy: i64, z: i64) -> i64 {          // where one stands on the way to the door in this column
+    for (let mut y: i64 = hy + 2; y > hy - 2; y -= 1) { let u: i64 = vox_get(x, y - 1, z); if (u > 0 && !is_water(u) && vox_get(x, y, z) == B_AIR) { return y; } }
+    return hy;
+}
+fn hb_place(x: i64, y: i64, z: i64, a: i64, b: i64) {          // a, and b on it (0: nothing), with a cell of air over them and earth below
+    for (let mut k: i64 = 0; k < 3; k += 1) { if (vox_get(x, y + k, z) != B_AIR) { vox_set(x, y + k, z, B_AIR); } }
+    for (let mut d: i64 = 1; d < 6; d += 1) { let v: i64 = vox_get(x, y - d, z); if (v == B_AIR || v == B_LEAF || v == B_RLEAF) { vox_set(x, y - d, z, B_LOAM); } else { break; } }
+    vox_set(x, y, z, a); if (b != 0) { vox_set(x, y + 1, z, b); }
+}
+fn hb_set(i: i64) {                     // the bench of hut i (home_hut(i) was called: g_hh_*)
+    let hx: i64 = g_hh_x; let hy: i64 = g_hh_y; let hz: i64 = g_hh_z;
+    for (let mut s: i64 = 0 - 2; s <= 2; s += 4) { for (let mut z: i64 = hz - 4; z < hz - 2; z += 1) { for (let mut y: i64 = hy - 1; y < hy + 4; y += 1) {
+        let v: i64 = vox_get(hx + s, y, z);
+        if (v < 0) { return; }
+        if (!hb_soft(v) && y >= hy) { hb_put = hb_put | (1 << i); hb_took = hb_took | (1 << i); return; }          // (somebody has built there: no bench)
+    } } }
+    let l: i64 = hb_level(hx + 1, hy, hz - 4);
+    hb_place(hx + 2, hy, hz - 3, B_WORKSTONE, 0); hb_place(hx - 2, hy, hz - 3, B_SLATE, B_SLATE);
+    hb_place(hx + 2, l, hz - 4, B_WOOD, B_WOOD); hb_place(hx - 2, l, hz - 4, B_SLATE, B_SLATE);
+    hb_put = hb_put | (1 << i);
+    save_soon();
+}
+fn hb_tick() {
+    if ((g_play_t & 15) == 3 && hb_put != 7) {
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            if (((hb_put >> i) & 1) != 0) { continue; }
+            home_hut(i);
+            let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8); let d2: i64 = dx * dx + dz * dz;
+            if (d2 > 62 * 62) { continue; }
+            let behind: bool = dx * isin(g_yaw16 >> 4) + dz * icos(g_yaw16 >> 4) < 0;
+            if ((d2 > 30 * 30 || (behind && d2 > 36)) && vox_get(g_hh_x, g_hh_y, g_hh_z) >= 0) { hb_set(i); }
+        }
+    }
+    // the first blow of the bare hand at slate: once, what a pick is made of, and where
+    if ((hb_told & 1) == 0 && g_mprog > 20 && g_mkind == B_SLATE && g_tool[0] == 0 && fi_m_t <= 0) { hb_told = hb_told | 1; fi_mp = 0; fi_say(FM_PICK); }
+}
+fn hb_at(x: i64, y: i64, z: i64) -> i64 {          // the hut whose bench is this workstone with its pick still on it, or -1. Whoever has a pick needs none
+    if (g_tool[0] > 0) { return 0 - 1; }
+    for (let mut i: i64 = 0; i < 3; i += 1) { if (((hb_put >> i) & 1) != 0 && ((hb_took >> i) & 1) == 0) { home_hut(i); if (x == g_hh_x + 2 && y == g_hh_y && z == g_hh_z - 3) { return i; } } }
+    return 0 - 1;
+}
+fn hb_take(i: i64) { hb_took = hb_took | (1 << i); g_tool[0] = 1; g_edge[0] = HB_WORN; g_mk_grp = 0; sfx_make(); fi_mp = 0; fi_say(FM_WORN); hint_show(H_TOOL); save_soon(); }
+fn hb_use(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (id != B_WORKSTONE) { return false; }
+    let i: i64 = hb_at(x, y, z);
+    if (i < 0) { return false; }
+    hb_take(i);
+    return true;
+}
+fn hb_dug(id: i64, x: i64, y: i64, z: i64) { if (id == B_WORKSTONE) { let i: i64 = hb_at(x, y, z); if (i >= 0) { hb_take(i); } } }          // (whoever takes the bench away takes the pick along)
+fn hb_draw() {                          // the pick lies on the workstone
+    if (g_tool[0] > 0) { return; }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (((hb_put >> i) & 1) == 0 || ((hb_took >> i) & 1) != 0) { continue; }
+        home_hut(i);
+        let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8);
+        if (dx * dx + dz * dz > 40 * 40 || vox_get(g_hh_x + 2, g_hh_y, g_hh_z - 3) != B_WORKSTONE) { continue; }
+        vox_at((g_hh_x + 2) * 256 + 128, (g_hh_y + 1) * 256 + 4, (g_hh_z - 3) * 256 + 128); vox_spr(28, 180, 190, 0);
+    }
+}
