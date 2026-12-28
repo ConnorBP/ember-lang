@@ -368,6 +368,22 @@ void full_changed(int k, const std::vector<uint32_t>& cells) {   // a hollow bec
     for (int s = 0; s <= kLook + 1 && !r.empty(); ++s) { n.clear(); for (const uint32_t c : r) { look(k, c); for (int d = 0; d < 4; ++d) { uint32_t q; if (isfree(nrole(k, c, d, &q)) && g_ring.put(q)) n.push_back(q); } } r.swap(n); }
 }
 void fresh_ground() { if (g_ground || g_open[0].n > Hash::kSize / 2 - 2048 || g_open[1].n > Hash::kSize / 2 - 2048) { g_open[0].clear(); g_open[1].clear(); g_ground = false; } }
+// A hollow may have grown past its limit by what was dug at `near`, and the layers over the place, which are the ones that sink then, need not touch it: up through what is full, one look a layer
+void full_over(int k, const std::vector<uint32_t>& near) {
+    if (!K[k].fill || g_flow_knob[2]) return;
+    g_ring.clear();
+    std::vector<uint32_t> q;
+    for (const uint32_t c : near) if (role(k, c) == kRun && pool(c) && g_ring.put(c)) { q.push_back(c); look(k, c); }
+    for (size_t h = 0; h < q.size(); ++h) {
+        if (h > 4 * size_t(kFlowTickBasin)) { mark_piece(slot16(X(q[h]), Z(q[h]))); return; }
+        for (int d = 0; d < 6; ++d) {
+            uint32_t e;
+            if (d == 4 || nrole(k, q[h], d, &e) != kRun || !pool(e) || !g_ring.put(e)) continue;
+            q.push_back(e);
+            if (d == 5) look(k, e);
+        }
+    }
+}
 // A block has changed at `near`: a hollow may be closed now, of which something wet knows nothing yet. From the free cells beside the change: what is a hollow, what runs in it is looked at, and
 // the same for what lies over it, as high as the hollows go
 Hash g_upd;
@@ -786,7 +802,7 @@ void look_box(const Bx& b) {
             }
             if (g_has[slot16(px, pz)]) g_cols.push_back(uint32_t(px << 8 | pz));
         }
-    if (running_near(b.x0 & 255, b.z0 & 255) || running_near(b.x1 & 255, b.z1 & 255)) for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) hollows_near(k, seeds);
+    if (running_near(b.x0 & 255, b.z0 & 255) || running_near(b.x1 & 255, b.z1 & 255)) for (int k = 0; k < kFlowKinds; ++k) if (K[k].on) { hollows_near(k, seeds); full_over(k, seeds); }
 }
 void look_notes() {
     if (g_notes.empty() && g_boxes.empty()) return;
@@ -813,6 +829,7 @@ void look_notes() {
         if (!wet) continue;
         ring(k, ground, kLook + 1);
         hollows_near(k, seeds);
+        full_over(k, seeds);
     }
 }
 }  // namespace

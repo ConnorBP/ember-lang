@@ -201,6 +201,14 @@ void far_off() {
     settle(8000);
     ok(unlike(48, 16, 24, 7, 100, 1) == 0, "a dam far from the water makes a hollow that fills: " + std::to_string(unlike(48, 16, 24, 7, 100, 1)) + " cells differ");
     ok((vox::flow_level(20, 5, 12) & 31) == 8, "it is full");
+    begin(100);
+    for (int x = 4; x < 24; ++x) for (int z = 10; z < 14; ++z) put(x, 5, z, 0);          // a basin of 80 cells with a shaft of three in it: full
+    for (int y = 2; y < 5; ++y) put(20, y, 12, 0);
+    put(4, 6, 10, WATER); settle(8000);
+    ok(unlike(48, 16, 24, 7, 100, 1) == 0 && (vox::flow_level(20, 5, 11) & 31) == 8, "a basin with a shaft is full");
+    for (int x = 21; x < 39; ++x) put(x, 2, 12, 0);                                          // at the foot of the shaft a tunnel is dug: 101 cells, too large; the foot itself stays full
+    settle(8000);
+    ok(unlike(48, 16, 24, 7, 100, 1) == 0, "a hollow that grows at its foot past its limit sinks at its top: " + std::to_string(unlike(48, 16, 24, 7, 100, 1)) + " cells differ");
 }
 
 // ---- an endless world ----
