@@ -55,6 +55,7 @@ import "long_land.ember";
 import "long_table.ember";
 import "long_hooks.ember";
 import "long_start.ember";
+import "long_worlds.ember";
 import "long_fires.ember";
 import "long_fires_hud.ember";
 import "long_pot.ember";
@@ -322,6 +323,7 @@ fn tick() {
         gl_loading();
         return;
     }
+    if (g_mode == M_WORLDS) { wd_tick(); return; }
     if (g_mode == M_TITLE) {
         read_layout();
         draw_title();
@@ -344,11 +346,13 @@ fn tick() {
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
         }
-        if ((g_have_save != 0 || save_bad()) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_world == 3 && g_wd_state != 0 && (btnp(2) || btnp(3) || btnp(8))) { wd_open(); return; }      // the list of worlds (the Long Land)
+        if ((g_have_save != 0 || save_bad()) && btn(5) && g_world != 3) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if ((btnp(4) || btnp(6)) && g_world == 3 && g_have_save == 0 && save_bad()) { g_ll_ask = 2; return; }
+        if ((btnp(4) || btnp(6)) && g_world == 3 && g_wd_state != 0 && wd_count() > 1) { wd_open(); return; }      // more than one world: the list (one world: play on, as always)
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
@@ -365,7 +369,7 @@ fn tick() {
         if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(4)) { g_mode = M_PLAY; music_pause(0); g_mt = 0; open_bag(0); return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
     // the ledger

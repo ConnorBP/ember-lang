@@ -109,7 +109,7 @@ fn write_header(a: u8[]) {
     put32(a, EXT0, g_world); put32(a, EXT0 + 1, g_cairns); put32(a, EXT0 + 2, g_last); put32(a, EXT0 + 3, g_last_day); put32(a, EXT0 + 4, g_flame);
     put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
     put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
-    put32(a, EXT0 + 13, g_ll_seed); put32(a, EXT0 + 14, LL_LAND_NO); put32(a, EXT0 + 15, g_ll_wn);      // the Long Land: its seed, its land number (the rule the changes were made against) and how many were begun
+    put32(a, EXT0 + 13, g_ll_seed); put32(a, EXT0 + 14, g_world == 3 ? wd_world_ver() : 1); put32(a, EXT0 + 15, g_ll_wn); put32(a, EXT0 + 17, g_world == 3 ? wd_world_id() : 0);      // the Long Land: its seed, its land number (the rule the changes were made against) and how many were begun
     put32(a, EXT0 + 16, g_world == 3 ? g_hint_seen >> 32 : 0);      // the hints from the 33rd on (the Long Land's saves; word 162 holds 32 bits)
     for (let mut i: i64 = 0; i < NCROP; i += 1) {
         put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
@@ -119,12 +119,12 @@ fn write_header(a: u8[]) {
 fn save_soon() { g_save_req = 1; }
 // The store holds this world and cannot read it (both copies fail their check), or refused the last save: it writes nothing over a damaged world, so nothing would ever be saved again.
 // The way out is the player's: HOLD B at the title begins a new world, and that takes the damaged one out of the store (a save of length 0, the one write the store lets through)
-fn save_bad() -> bool { let st: i64 = blob_info(g_world, 0); return st == 3 || st == 4; }
-fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], g_world); } }
+fn save_bad() -> bool { let st: i64 = blob_info(bslot(), 0); return st == 3 || st == 4; }
+fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], bslot()); } }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
-    if (blob_info(g_world, 0) == 1) { return; }
+    if (blob_info(bslot(), 0) == 1) { return; }
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
@@ -132,7 +132,7 @@ fn save_world() {
         g_sv_t = 0;
         write_header(a);
         let end: i64 = ll_save_all(a, HDR_WORDS);
-        if (end > 32768 || blob_save(a, 3 + 16 * (end * 4)) == 0) { g_sv_state = 3; return; }
+        if (end > 32768 || blob_save(a, bslot() + 16 * (end * 4)) == 0) { g_sv_state = 3; return; }
         g_ll_end = end;
         g_sv_state = 1;
         g_sv_n += 1;
@@ -154,7 +154,7 @@ fn save_world() {
 // the host's answer
 fn sv_poll() {
     if (g_sv_state == 1) {
-        let st: i64 = blob_info(g_world, 0);
+        let st: i64 = blob_info(bslot(), 0);
         if (st == 2) { g_sv_state = 2; g_sv_ok += 1; if (g_world == 3 && load(LL_KEPT) != 0) { save(LL_KEPT, 0); } }
         else if (st == 3 || st == 4) { g_sv_state = 3; }
     }
@@ -165,7 +165,7 @@ fn sv_poll() {
 global g_ld_ver: i64 = 0;
 fn try_load() -> i64 {
     let a: u8[] = g_sv[..];
-    let n: i64 = blob_load(a, g_world);
+    let n: i64 = blob_load(a, bslot());
     if (n <= V1_BYTES) { return 0; }
     if (get32(a, 0) != SAVE_MAGIC) { return 0; }
     let ver: i64 = get32(a, 1);
@@ -180,6 +180,10 @@ fn try_load() -> i64 {
         let l: i64[] = g_ld[..];
         for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = get32(a, i); }
         if (l[EXT0 - 1] != EXT_MAGIC || l[EXT0] != 3) { return 0; }
+        // a block names its world (HOME's older blocks name none) and, for any world but HOME, agrees with the list on its seed: else it is no save of this world
+        let bid: i64 = l[EXT0 + 17];
+        if (bid != wd_world_id() && !(g_wd_cur == 0 && bid == 0)) { return 0; }
+        if (g_wd_cur != 0 && l[EXT0 + 13] != wd_seed(g_wd_cur)) { return 0; }
         g_ll_seed = l[EXT0 + 13]; g_ll_wn = l[EXT0 + 15];
         g_ll_end = n / 4;
     } else if ((ver == 2 || ver == 3) && n > HDR_BYTES) {

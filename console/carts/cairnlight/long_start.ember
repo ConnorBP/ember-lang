@@ -3,7 +3,7 @@
 // the caches, the lands as the old game knew them.
 const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
 const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
-const LL_LAND_NO: i64 = 1;              // the land number in the save: which rule the changes were made against (a file without one means 1)
+// (the land number in the save is the world's own: wd_world_ver(); a file without one means 1)
 const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44;
 const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
@@ -26,30 +26,42 @@ fn ll_home_place() {
 // the world of the title: wait for the store's answer, then the console's endless world under its number, and the camera on the place; until 64 blocks are made
 fn ll_load_step() {
     if (g_lt == 0) {
-        if (g_mt < 3 || blob_info(3, 0) == 1) { return; }      // the host hands the stored game over a moment after the cart is loaded; a save being written is waited for
-        let st: i64 = blob_info(3, 0);
-        g_have_save = (g_new == 0 && st == 2 && blob_info(3, 1) > V1_BYTES) ? 1 : 0;
+        if (g_mt < 3 || wd_busy()) { return; }      // the host hands the stored games over a moment after the cart is loaded; a save being written is waited for
+        wd_start();                                // the list of worlds, once (worlds: long_worlds.ember): which one is in play, its slot, its id, its land
+        let cw: i64 = g_wd_cur;
+        let sl: i64 = wd_slot(cw);
+        let home: bool = cw == 0;
+        if (blob_info(sl, 0) == 1) { return; }
+        let st: i64 = blob_info(sl, 0);
+        g_have_save = (g_new == 0 && st == 2 && blob_info(sl, 1) > V1_BYTES) ? 1 : 0;
         if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
         if (g_have_save != 0) {
             let l: i64[] = g_ld[..];
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
-            if (load(12) != g_ll_seed) { save(12, g_ll_seed); }
+            if (home && load(12) != g_ll_seed) { save(12, g_ll_seed); }
+            if (home) { wd_learn_seed(g_ll_seed); }
             lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far();      // the fires are known before the land is made: the far map shows which villages are awake
         } else {
-            // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
-            let kept: bool = g_new == 0 && load(12) > 0 && (st != 0 || load(LL_KEPT) == 1);      // (a run was begun again on the land of a damaged save, and no save of it was written yet)
-            if (kept) { g_ll_seed = load(12); } else { ll_new_seed(); save(LL_KEPT, 0); }
-            save(12, g_ll_seed);
-            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }      // (over a damaged block: length 0, the one write the store lets through; see save_bad)
+            // the block is damaged (or there is none yet): the regions still hold what was built, so the land keeps its seed (HOME: slot 12; another world: its record) and only the run begins again.
+            // Asked for a new world, or never begun one: a new seed (HOME) / the seed of the record (another world: always the one that was chosen)
+            if (!home) { g_ll_seed = wd_seed(cw); }
+            else {
+                let kept: bool = g_new == 0 && load(12) > 0 && (st != 0 || load(LL_KEPT) == 1);      // (a run was begun again on the land of a damaged save, and no save of it was written yet)
+                if (kept) { g_ll_seed = load(12); } else { ll_new_seed(); save(LL_KEPT, 0); }
+                save(12, g_ll_seed);
+                wd_learn_seed(g_ll_seed);
+            }
+            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? sl + 16 * 8 : sl); }      // (over a damaged block: length 0, the one write the store lets through; see save_bad)
                  // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
             ll_home_place(); ll_aw_n = 0;
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
-        vox_world(LL_WORLD_ID);
+        vox_world(wd_world_id());
+        vox_land(wd_world_ver());              // the world keeps the land it was made with, also where nobody has been yet (long_worlds.ember)
         vox_endless(g_ll_seed);
         fl_start();
         // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold, and keeps its land.)
-        if (g_new != 0 || (st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(LL_WORLD_ID); }
+        if (g_new != 0 || (home && st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(wd_world_id()); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
         g_lt = 1;
         g_gen = 0;
@@ -59,7 +71,8 @@ fn ll_load_step() {
     if (g_lt == 1 && vox_ready() >= LL_READY) { g_lt = 2; }
     if (g_lt == 2 && gl_ready()) {
         g_smoke_y = 0;
-        g_mode = M_TITLE; g_mt = 0; g_lt = 0; g_new = 0;
+        g_lt = 0; g_new = 0;
+        wd_loaded();                                        // the title, or at once play (a world was chosen in the list)
     }
 }
 // The run's block is damaged, but the regions still hold what was built: A at the title offers to begin the run again on the same land. Yes takes the damaged block out of the store (nothing is ever
@@ -69,7 +82,7 @@ fn ll_keep_ask() {
     panel(8, 46, 144, 38);
     if (g_ll_ask == 3) {
         ctext(62, C_SAND, "ONE MOMENT");
-        if (blob_info(3, 0) != 1) { g_ll_ask = 0; start_play(); }
+        if (blob_info(bslot(), 0) != 1) { g_ll_ask = 0; start_play(); }
         return;
     }
     ctext(50, C_FLAME, "THE SAVE IS DAMAGED"); ctext(59, C_TEXT, "WHAT YOU BUILT IS STILL THERE."); ctext(67, C_TEXT, "BEGIN AGAIN ON THIS LAND?"); ctext(76, C_SAND, kb() ? "SPACE YES   X NO" : "A YES   B NO");

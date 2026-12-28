@@ -1,0 +1,613 @@
+// THE WORLDS OF THE LONG LAND: many worlds, each with the version of the land it was made with, and seeds a player can choose (the owner's wish of 28 December; plan_LONG_LAND.md 4.1, 4.2).
+//
+// WHAT IS KEPT WHERE
+//   the world of today ("HOME": id 4000, big-save slot 3, land 1) stays where it always was, byte for byte: an older program plays it on without harm. Every other world has an id of its
+//   own (4001 on, never used twice), a big-save slot of its own (5 to 15: the block of the world, the same format as slot 3's), and its regions in the console's world store under its id.
+//   The DIRECTORY, one small blob in slot 4, says which worlds there are: id, slot, land, seed number, seed as it was typed, name, day, the order they were played in.
+//   Slot 4 is written whole, so a power cut leaves the older directory or the newer, never a mixture. A block names its world (word EXT0 + 17) and its seed: a block that does not agree with the
+//   directory is no save of that world (an erased world's older copy can never come back into a slot that was used again). The order of writes: a new world is in the directory before it has
+//   a block or a region; an erased world is out of the directory before its block and regions go. A kill in between leaves something that is never read, never something that is mixed.
+//   Slot 12 and LL_KEPT of the ordinary save are HOME's alone (an older program reads them as the seed of its one Long Land).
+// THE SEED: digits alone (1 to 9 of them, no zero in front, except "0") are that number; anything else is a word, turned into a number by one fixed rule (wd_word_number): upper case, FNV-1a
+//   over the bytes, 30 bits. The land takes numbers from 0 to 1,073,741,823 (30 bits). The text is kept with the world as it was typed.
+// THE LIST (M_WORLDS): world lines, the details of one, NEW WORLD with name, seed and land, the letter field, grow and erase. Everything with the D-pad and A, B, START.
+
+const M_WORLDS: i64 = 9;
+const LL_NEWEST: i64 = 1;               // the newest land rule of this game (long_fill.ember's @land); a world made now gets it, and GROW gives it
+const WD_HOME_ID: i64 = 4000;
+const WD_HOME_SLOT: i64 = 3;
+const WD_DIR_SLOT: i64 = 4;
+const WD_SLOT0: i64 = 5;                // the slots of the other worlds: 5 to 15
+const WD_MAX: i64 = 12;                 // HOME and eleven more
+const WD_MAGIC: i64 = 0x3144574C;       // "LWD1"
+const WD_REC: i64 = 64;                 // bytes of a record; the header is one record long
+const WD_IMG: i64 = 832;                // 64 + 12 * 64
+const WD_NAME: i64 = 12;                // letters of a name and of a seed text
+const WD_SEEDS: i64 = 1073741824;       // the land's seeds: 0 to 2^30 - 1
+const WD_ID_MAX: i64 = 1048576;         // ids stay under 4000 + this
+// fields of a record (words), from byte 64 + 64 * i
+const WF_ID: i64 = 0; const WF_SLOT: i64 = 1; const WF_VER: i64 = 2; const WF_SEED: i64 = 3; const WF_ORD: i64 = 4; const WF_DAY: i64 = 5; const WF_FLAGS: i64 = 6; const WF_NLEN: i64 = 7; const WF_SLEN: i64 = 8;
+// the bytes: the name from 36, the seed text from 48
+
+global g_wd_img: u8[1024];              // the directory as it is kept (slot 4)
+global g_wd_state: i64 = 0;             // 0 not read yet, 1 read or made, 2 damaged (never written over)
+global g_wd_dirty: i64 = 0;             // the directory in memory is newer than the store's
+global g_wd_cur: i64 = 0;               // the world in play or on the title: its index
+global g_wd_auto: i64 = 0;              // 1: when the world is loaded, begin play at once (a world was chosen in the list)
+global g_wd_ui: i64 = 0;                // what the list shows
+global g_wd_row: i64 = 0;               // the cursor of the list
+global g_wd_act: i64 = 0;               // the cursor of the world's choices
+global g_wd_top: i64 = 0;               // the first row shown
+global g_wd_t: i64 = 0;                 // ticks in this screen
+global g_wd_hold: i64[24];              // ticks each direction has been held
+global g_wd_armed: i64 = 0;
+global g_wd_note: i64 = 0;              // the message of the list (a world's number in the texts)
+global g_wd_wait: i64 = 0;              // ticks spent waiting for the store
+
+fn wd_get(i: i64, f: i64) -> i64 { return get32(g_wd_img[..], 16 + i * 16 + f); }
+fn wd_put(i: i64, f: i64, v: i64) { put32(g_wd_img[..], 16 + i * 16 + f, v); g_wd_dirty = 1; }
+fn wd_count() -> i64 { return get32(g_wd_img[..], 2); }
+fn wd_next_id() -> i64 { return get32(g_wd_img[..], 3); }
+fn wd_clock() -> i64 { return get32(g_wd_img[..], 5); }
+fn wd_id(i: i64) -> i64 { return wd_get(i, WF_ID); }
+fn wd_slot(i: i64) -> i64 { return wd_get(i, WF_SLOT); }
+fn wd_ver(i: i64) -> i64 { return wd_get(i, WF_VER); }
+fn wd_seed(i: i64) -> i64 { return wd_get(i, WF_SEED); }       // -1: not made yet (HOME that was never played)
+
+// ---- the checksum and the file ----
+fn wd_sum() -> i64 {
+    let a: u8[] = g_wd_img[..];
+    let mut h: i64 = 17;
+    for (let mut i: i64 = 0; i < WD_IMG / 4; i += 1) { if (i != 7) { h = (h * 31 + get32(a, i) + i) & 0x7fffffff; } }
+    return h;
+}
+fn wd_clear_img() { let a: u8[] = g_wd_img[..]; for (let mut i: i64 = 0; i < 1024; i += 1) { a[i] = 0; } }
+fn wd_set_text(base: i64, s: u8[]) {
+    let a: u8[] = g_wd_img[..];
+    let n: i64 = min_i64(len(s), WD_NAME);
+    for (let mut k: i64 = 0; k < WD_NAME; k += 1) { a[base + k] = k < n ? s[k] : 0; }
+}
+// HOME, as it is when no directory was ever written: its name, land 1 and the seed the ordinary slot 12 holds (an older program wrote it there)
+fn wd_make_home() {
+    wd_clear_img();
+    let a: u8[] = g_wd_img[..];
+    put32(a, 0, WD_MAGIC); put32(a, 1, 1); put32(a, 2, 1); put32(a, 3, WD_HOME_ID + 1); put32(a, 4, 0); put32(a, 5, 1);
+    wd_put(0, WF_ID, WD_HOME_ID); wd_put(0, WF_SLOT, WD_HOME_SLOT); wd_put(0, WF_VER, 1);
+    wd_put(0, WF_SEED, load(12) > 0 ? load(12) : 0 - 1);
+    wd_put(0, WF_ORD, 0); wd_put(0, WF_DAY, 0); wd_put(0, WF_FLAGS, 0);
+    wd_set_name(0, "HOME");
+    wd_set_stext_digits(0);
+    g_wd_dirty = 0;
+}
+fn wd_set_name(i: i64, s: u8[]) { wd_set_text(64 + i * 64 + 36, s); wd_put(i, WF_NLEN, min_i64(len(s), WD_NAME)); }
+// the text of the seed: the digits of its number (when nothing was typed, or the number was turned)
+fn wd_digits(n: i64, a: u8[], at: i64) -> i64 {
+    let mut d: i64 = 1; let mut m: i64 = n;
+    while (m >= 10) { m = m / 10; d += 1; }
+    let mut v: i64 = n;
+    for (let mut k: i64 = d - 1; k >= 0; k -= 1) { a[at + k] = (48 + v % 10) as u8; v = v / 10; }
+    return d;
+}
+fn wd_set_stext_digits(i: i64) {
+    let s: i64 = wd_seed(i);
+    if (s < 0) { wd_put(i, WF_SLEN, 0); return; }
+    let a: u8[] = g_wd_img[..];
+    for (let mut k: i64 = 0; k < WD_NAME; k += 1) { a[64 + i * 64 + 48 + k] = 0; }
+    wd_put(i, WF_SLEN, wd_digits(s, a, 64 + i * 64 + 48));
+}
+// a directory that was read: magic, version, count, every record, the checksum. Anything else is damaged
+fn wd_valid() -> bool {
+    let a: u8[] = g_wd_img[..];
+    if (get32(a, 0) != WD_MAGIC || get32(a, 1) != 1 || get32(a, 7) != wd_sum()) { return false; }
+    let n: i64 = get32(a, 2);
+    if (n < 1 || n > WD_MAX || get32(a, 3) <= WD_HOME_ID || get32(a, 3) > WD_HOME_ID + WD_ID_MAX) { return false; }
+    let mut used: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = wd_id(i); let sl: i64 = wd_slot(i);
+        if (i == 0) { if (id != WD_HOME_ID || sl != WD_HOME_SLOT) { return false; } }
+        else {
+            if (id <= WD_HOME_ID || id >= get32(a, 3) || sl < WD_SLOT0 || sl >= WD_SLOT0 + 11 || ((used >> sl) & 1) != 0) { return false; }
+            used = used | (1 << sl);
+        }
+        if (wd_ver(i) < 1 || wd_ver(i) > 9999 || wd_seed(i) < 0 - 1 || wd_seed(i) >= WD_SEEDS || wd_get(i, WF_NLEN) < 0 || wd_get(i, WF_NLEN) > WD_NAME || wd_get(i, WF_SLEN) < 0 || wd_get(i, WF_SLEN) > WD_NAME) { return false; }
+        if (i > 0 && wd_seed(i) < 0) { return false; }
+    }
+    return true;
+}
+// the host's answer for slot 4 is in (the cart may ask from the third tick on): the directory is read once, then kept
+fn wd_busy() -> bool { return blob_info(WD_DIR_SLOT, 0) == 1 || blob_info(WD_HOME_SLOT, 0) == 1; }
+fn wd_start() {
+    if (g_wd_state != 0) { return; }
+    let st: i64 = blob_info(WD_DIR_SLOT, 0);
+    let n: i64 = st == 2 ? blob_load(g_wd_img[..], WD_DIR_SLOT) : 0;
+    if (st == 2 && n == WD_IMG && wd_valid()) { g_wd_state = 1; }
+    else if (st == 0 || n == 0) { wd_make_home(); g_wd_state = 1; }
+    else { wd_make_home(); g_wd_state = 2; }       // damaged (or a newer program's): HOME alone is offered, and nothing is written to slot 4
+    // the world to begin with: the one played last
+    g_wd_cur = 0;
+    let mut best: i64 = 0 - 1;
+    for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_get(i, WF_ORD) > best) { best = wd_get(i, WF_ORD); g_wd_cur = i; } }
+}
+fn wd_write() -> bool {
+    if (g_wd_state != 1) { return false; }
+    let a: u8[] = g_wd_img[..];
+    put32(a, 7, wd_sum());
+    if (blob_save(a, WD_DIR_SLOT + 16 * WD_IMG) == 0) { return false; }
+    g_wd_dirty = 0;
+    return true;
+}
+fn wd_index_of_id(id: i64) -> i64 { for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_id(i) == id) { return i; } } return 0 - 1; }
+fn wd_free_slot() -> i64 {
+    let mut used: i64 = 0;
+    for (let mut i: i64 = 1; i < wd_count(); i += 1) { used = used | (1 << wd_slot(i)); }
+    for (let mut s: i64 = WD_SLOT0; s < WD_SLOT0 + 11; s += 1) { if (((used >> s) & 1) == 0) { return s; } }
+    return 0 - 1;
+}
+// is there room for one more world? (the directory, the slots, and the console's world files: bit 16 of vox_saved says they are full)
+fn wd_room() -> bool { return g_wd_state == 1 && wd_count() < WD_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
+// the rank of a world in the order they were played: 1 the last
+fn wd_rank(i: i64) -> i64 {
+    let mut r: i64 = 1;
+    for (let mut k: i64 = 0; k < wd_count(); k += 1) { if (wd_get(k, WF_ORD) > wd_get(i, WF_ORD)) { r += 1; } }
+    return r;
+}
+// the world is left (to the title or another world): when, and how far it got
+fn wd_note_left() {
+    if (g_wd_state != 1 || g_world != 3) { return; }
+    wd_put(g_wd_cur, WF_ORD, wd_clock() + 1);
+    put32(g_wd_img[..], 5, wd_clock() + 1);
+    wd_put(g_wd_cur, WF_DAY, day_index() + 1);
+    wd_write();
+}
+
+// ---- the seed: a text and its number ----
+fn wd_upper(c: i64) -> i64 { return (c >= 97 && c <= 122) ? c - 32 : c; }
+// digits alone: 1 to 9 of them, and no zero in front unless it is the only digit
+fn wd_is_number(s: u8[]) -> bool {
+    let n: i64 = len(s);
+    if (n < 1 || n > 9) { return false; }
+    if (n > 1 && s[0] == 48) { return false; }
+    for (let mut k: i64 = 0; k < n; k += 1) { if (s[k] < 48 || s[k] > 57) { return false; } }
+    return true;
+}
+// the number of a text. THE RULE (pinned by cairnlight_worlds_test): digits alone are that number; anything else is a word: its letters in upper case, FNV-1a (32 bits, offset 2166136261,
+// prime 16777619) over the bytes, and the low 30 bits. The same on every machine; "lantern" and "LANTERN" are one word. An empty text has no number (the caller offers a random one).
+fn wd_word_number(s: u8[]) -> i64 {
+    let n: i64 = len(s);
+    if (n == 0) { return 0 - 1; }
+    if (wd_is_number(s)) { let mut v: i64 = 0; for (let mut k: i64 = 0; k < n; k += 1) { v = v * 10 + (s[k] as i64) - 48; } return v; }
+    let mut h: i64 = 2166136261;
+    for (let mut k: i64 = 0; k < n; k += 1) { h = ((h ^ wd_upper(s[k] as i64)) * 16777619) & 0xFFFFFFFF; }
+    return h & 0x3fffffff;
+}
+fn wd_random_seed() -> i64 { return (hash(rnd(1 << 30), frame() * 7919 + 13) ^ rnd(1 << 20)) & 0x3fffffff; }
+
+// ---- making and ending worlds ----
+// A new world: its record, the order it was made in, its slot. Returns its index, or -1 when there is no room. The directory is written here and now; the block and the regions come after it
+fn wd_create(name: u8[], seed: i64, stext: u8[], ver: i64) -> i64 {
+    if (!wd_room() || seed < 0 || seed >= WD_SEEDS) { return 0 - 1; }
+    let i: i64 = wd_count();
+    let id: i64 = wd_next_id();
+    put32(g_wd_img[..], 2, i + 1);
+    put32(g_wd_img[..], 3, id + 1);
+    wd_put(i, WF_ID, id); wd_put(i, WF_SLOT, wd_free_slot()); wd_put(i, WF_VER, ver); wd_put(i, WF_SEED, seed);
+    put32(g_wd_img[..], 5, wd_clock() + 1);
+    wd_put(i, WF_ORD, wd_clock()); wd_put(i, WF_DAY, 1); wd_put(i, WF_FLAGS, 0);
+    wd_set_name(i, name);
+    wd_set_text(64 + i * 64 + 48, stext); wd_put(i, WF_SLEN, min_i64(len(stext), WD_NAME));
+    return i;
+}
+// The record of the world index i is taken out (the others move up); returns false when it is HOME (HOME is only emptied: wd_reset_home)
+fn wd_remove(i: i64) -> bool {
+    if (i <= 0 || i >= wd_count()) { return false; }
+    let a: u8[] = g_wd_img[..];
+    for (let mut k: i64 = i * WD_REC; k < (wd_count() - 1) * WD_REC; k += 1) { a[WD_REC + k] = a[WD_REC + k + WD_REC]; }
+    for (let mut k: i64 = 0; k < WD_REC; k += 1) { a[WD_REC + (wd_count() - 1) * WD_REC + k] = 0; }
+    put32(a, 2, wd_count() - 1);
+    g_wd_dirty = 1;
+    return true;
+}
+// HOME erased: it stays in the list, with its name, empty: a new seed is made when it is played, and the newest land
+fn wd_reset_home() {
+    wd_put(0, WF_SEED, 0 - 1); wd_put(0, WF_VER, LL_NEWEST); wd_put(0, WF_SLEN, 0); wd_put(0, WF_DAY, 0);
+    let a: u8[] = g_wd_img[..];
+    for (let mut k: i64 = 0; k < WD_NAME; k += 1) { a[64 + 48 + k] = 0; }
+}
+// the world of the title or of play: what the rest of the game asks
+fn wd_world_id() -> i64 { return wd_id(g_wd_cur); }
+fn wd_world_slot() -> i64 { return wd_slot(g_wd_cur); }
+fn wd_world_ver() -> i64 { return wd_ver(g_wd_cur); }
+// the slot of the block of the world one is in (the islands keep the slot of their number)
+fn bslot() -> i64 { return g_world == 3 ? wd_slot(g_wd_cur) : g_world; }
+
+// ================================================================ the list (M_WORLDS)
+const WU_LIST: i64 = 0; const WU_ACTS: i64 = 1; const WU_NEW: i64 = 2; const WU_FIELD: i64 = 3; const WU_GROW: i64 = 4; const WU_ERASE1: i64 = 5; const WU_ERASE2: i64 = 6; const WU_WAIT: i64 = 7;
+global g_wd_fb: u8[16];                 // the letter field's text
+global g_wd_fl: i64 = 0;
+global g_wd_ft: i64 = 0;                // what the field is for: 0 the name of a new world, 1 its seed, 2 a world's new name
+global g_wd_fc: i64 = 0;                // the cell of the grid
+global g_wd_fi: i64 = 0;                // the world a rename is for
+global g_wd_nn: u8[16];                 // NEW WORLD: the name,
+global g_wd_nnl: i64 = 0;
+global g_wd_nt: u8[16];                 // the seed as typed (none: a random one),
+global g_wd_ntl: i64 = 0;
+global g_wd_ns: i64 = 0;                // its number,
+global g_wd_nv: i64 = 1;                // the land,
+global g_wd_nr: i64 = 0;                // the row of the new world's page
+global g_wd_acts: i64[8];               // the choices of a world: 0 play, 1 rename, 2 grow, 3 erase, 4 back
+global g_wd_nact: i64 = 0;
+global g_wd_then: i64 = 0;              // after the wait: 1 load the world and play, 2 load it and show the title, 3 the list again
+global g_wd_ei: i64 = 0;                // the world an ask is about
+global g_wd_bar: i64 = 0;
+global g_wd_nameno: i64 = 0;            // a counter for the offered names
+
+// names of our own: two words, a first of at most five letters and a second of at most six, easy to tell apart
+fn wd_first_word(i: i64, out: u8[]) -> i64 {
+    let mut w: u8[] = "AMBER";
+    let k: i64 = i & 15;
+    if (k == 1) { w = "BRIAR"; } else if (k == 2) { w = "CINDER"; } else if (k == 3) { w = "DUSK"; } else if (k == 4) { w = "FERN"; } else if (k == 5) { w = "GORSE"; } else if (k == 6) { w = "HEATH"; }
+    else if (k == 7) { w = "IVY"; } else if (k == 8) { w = "JUNIPR"; } else if (k == 9) { w = "KELP"; } else if (k == 10) { w = "LARCH"; } else if (k == 11) { w = "MOSS"; } else if (k == 12) { w = "NETTLE"; }
+    else if (k == 13) { w = "OAK"; } else if (k == 14) { w = "PEAT"; } else if (k == 15) { w = "QUILL"; }
+    let n: i64 = len(w);
+    for (let mut j: i64 = 0; j < n; j += 1) { out[j] = w[j]; }
+    return n;
+}
+fn wd_second_word(i: i64, out: u8[], at: i64) -> i64 {
+    let mut w: u8[] = "FELL";
+    let k: i64 = i & 15;
+    if (k == 1) { w = "HOLM"; } else if (k == 2) { w = "MERE"; } else if (k == 3) { w = "TARN"; } else if (k == 4) { w = "DALE"; } else if (k == 5) { w = "CROFT"; } else if (k == 6) { w = "WOLD"; }
+    else if (k == 7) { w = "BECK"; } else if (k == 8) { w = "GARTH"; } else if (k == 9) { w = "SCAR"; } else if (k == 10) { w = "LOW"; } else if (k == 11) { w = "REACH"; } else if (k == 12) { w = "STAITH"; }
+    else if (k == 13) { w = "NESS"; } else if (k == 14) { w = "HAUGH"; } else if (k == 15) { w = "ROWAN"; }
+    let n: i64 = len(w);
+    for (let mut j: i64 = 0; j < n; j += 1) { out[at + j] = w[j]; }
+    return n;
+}
+// the n-th offered name into g_wd_nn: 256 of them; the same name as a world that exists is passed over
+fn wd_offer_name(n: i64) {
+    let mut k: i64 = n;
+    for (let mut tries: i64 = 0; tries < 256; tries += 1) {
+        let a: i64 = wd_first_word(k >> 4, g_wd_nn[..]);
+        g_wd_nn[a] = 32;
+        let b: i64 = wd_second_word(k, g_wd_nn[..], a + 1);
+        g_wd_nnl = a + 1 + b;
+        let mut clash: bool = false;
+        for (let mut i: i64 = 0; i < wd_count(); i += 1) {
+            if (wd_get(i, WF_NLEN) == g_wd_nnl) {
+                let mut same: bool = true;
+                for (let mut j: i64 = 0; j < g_wd_nnl; j += 1) { if (g_wd_img[64 + i * 64 + 36 + j] != g_wd_nn[j]) { same = false; } }
+                if (same) { clash = true; }
+            }
+        }
+        if (!clash) { g_wd_nameno = k & 255; return; }
+        k = (k + 1) & 255;
+    }
+    g_wd_nameno = k & 255;
+}
+
+// ---- the picture behind: the world of the title, turning ----
+fn wd_back() { title_view(); }
+fn wd_text_i(i: i64, off: i64, n: i64) { text(g_wd_img[64 + i * 64 + off .. 64 + i * 64 + off + n]); }
+fn wd_name_text(i: i64) { wd_text_i(i, 36, wd_get(i, WF_NLEN)); }
+fn wd_seed_text(i: i64) { wd_text_i(i, 48, wd_get(i, WF_SLEN)); }
+
+// ---- the keys: a direction held runs along (after a third of a second, every three ticks) ----
+fn wd_dir(b: i64) -> bool {
+    let mut on: bool = false;
+    for (let mut q: i64 = 0; q < 2; q += 1) {
+        let k: i64 = q == 0 ? b : b + 14;
+        if (btnp(k)) { g_wd_hold[k] = 1; on = true; }
+        else if (btn(k)) { g_wd_hold[k] += 1; if (g_wd_hold[k] > 20 && (g_wd_hold[k] % 3) == 0) { on = true; } }
+        else { g_wd_hold[k] = 0; }
+    }
+    return on;
+}
+fn wd_pressed() -> bool { return g_wd_t > 4 && btnp(4); }
+fn wd_back_key() -> bool { return g_wd_t > 4 && btnp(5); }
+
+fn wd_open() {
+    g_mode = M_WORLDS; g_mt = 0; g_wd_t = 0; g_wd_ui = WU_LIST; g_wd_row = g_wd_cur; g_wd_top = max_i64(0, g_wd_row - 7); g_wd_note = 0;
+}
+fn wd_leave_list() { g_mode = M_TITLE; g_mt = 0; }
+fn wd_load_world(play: i64, fresh: i64) {
+    g_wd_auto = play; g_new = fresh;
+    g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0;
+}
+// when a world is loaded: play at once (it was chosen in the list) or the title
+fn wd_loaded() {
+    if (g_wd_auto != 0) { g_wd_auto = 0; start_play(); return; }
+    g_mode = M_TITLE; g_mt = 0;
+}
+
+fn wd_acts_make(i: i64) {
+    g_wd_nact = 0;
+    g_wd_acts[g_wd_nact] = 0; g_wd_nact += 1;
+    g_wd_acts[g_wd_nact] = 1; g_wd_nact += 1;
+    if (wd_ver(i) < LL_NEWEST) { g_wd_acts[g_wd_nact] = 2; g_wd_nact += 1; }
+    g_wd_acts[g_wd_nact] = 3; g_wd_nact += 1;
+    g_wd_acts[g_wd_nact] = 4; g_wd_nact += 1;
+}
+fn wd_play(i: i64) {
+    wd_put(i, WF_ORD, wd_clock() + 1);
+    put32(g_wd_img[..], 5, wd_clock() + 1);
+    if (g_wd_state == 1) { wd_write(); }
+    if (i == g_wd_cur && g_lt == 0 && g_world == 3) { g_wd_auto = 0; start_play(); return; }
+    g_wd_cur = i;
+    wd_load_world(1, 0);
+}
+fn wd_do_erase(i: i64) {
+    let id: i64 = wd_id(i); let sl: i64 = wd_slot(i);
+    let was: bool = i == g_wd_cur;
+    if (i == 0) { wd_reset_home(); save(12, 0); save(LL_KEPT, 0); }
+    else { wd_remove(i); if (g_wd_cur > i) { g_wd_cur -= 1; } else if (was) { g_wd_cur = 0; } }
+    wd_write();                                   // the directory first: a world that is out of it is never read, whatever is left of it
+    blob_save(g_wd_img[..], sl);                  // its block: emptied (a save of length 0)
+    vox_world_erase(id);                          // its regions
+    g_wd_row = min_i64(g_wd_row, wd_count());
+    if (was) { wd_load_world(0, i == 0 ? 1 : 0); }
+}
+fn wd_do_grow(i: i64) {
+    wd_put(i, WF_VER, LL_NEWEST);
+    wd_write();
+    if (i == g_wd_cur) { wd_load_world(0, 0); }   // the world is made again under the newer rule (the window in memory has the old one)
+}
+
+// ---- drawing the list ----
+fn wd_draw_list() {
+    wd_back();
+    panel(4, 4, 152, 136);
+    ctext(8, C_SAND, "WORLDS");
+    let n: i64 = wd_count();
+    let rows: i64 = n + 1;
+    for (let mut k: i64 = 0; k < 8; k += 1) {
+        let r: i64 = g_wd_top + k;
+        if (r >= rows) { break; }
+        let y: i64 = 21 + k * 10;
+        let sel: bool = r == g_wd_row;
+        if (r < n) {
+            color(sel ? C_ACCENT : C_TEXT);
+            cursor(8, y); text(sel ? ">" : " ");
+            cursor(14, y); wd_name_text(r);
+            color(C_DIM);
+            cursor(66, y); text("LAND "); num(wd_ver(r));
+            cursor(96, y); if (wd_get(r, WF_DAY) > 0) { text("DAY "); num(wd_get(r, WF_DAY) - 1); } else { text("NEW"); }
+            cursor(126, y);
+            if (wd_get(r, WF_ORD) == 0 && n == 1) { text(""); }
+            else if (wd_rank(r) == 1) { color(C_GOOD); text("LAST"); }
+            else { text("#"); num(wd_rank(r)); }
+        } else {
+            let ok: bool = wd_room();
+            color(sel ? C_ACCENT : (ok ? C_GOOD : C_DIM));
+            cursor(8, y); text(sel ? ">" : " ");
+            cursor(14, y); text("NEW WORLD");
+            if (!ok) { color(C_DIM); text(g_wd_state != 1 ? "  THE LIST IS DAMAGED" : "  NO ROOM"); }
+        }
+    }
+    color(C_DIM);
+    if (g_wd_top > 0) { cursor(148, 21); text("^"); }
+    if (g_wd_top + 8 < rows) { cursor(148, 91); text("v"); }
+    color(C_LINE); rect(8, 103, 144, 1);
+    if (g_wd_row < n) {
+        color(C_TEXT); cursor(8, 107); text("SEED "); if (wd_seed(g_wd_row) >= 0) { wd_seed_text(g_wd_row); } else { text("MADE WHEN YOU PLAY"); }
+        color(C_DIM); cursor(8, 116);
+        if (wd_seed(g_wd_row) >= 0) { text("NUMBER "); num(wd_seed(g_wd_row)); text("  LAND "); num(wd_ver(g_wd_row)); }
+        else { text("LAND "); num(wd_ver(g_wd_row)); }
+    } else {
+        color(C_TEXT); cursor(8, 107); text(wd_room() ? "A LAND FROM A SEED OF YOUR OWN" : "NO ROOM FOR ANOTHER WORLD");
+        color(C_DIM); cursor(8, 116); text(wd_room() ? "OR A RANDOM ONE" : "ERASE ONE FIRST");
+    }
+    color(C_DIM); cursor(8, 128); text(kb() ? "Z CHOOSE  X BACK" : "A CHOOSE  B BACK");
+}
+fn wd_draw_acts() {
+    panel(26, 30, 108, 14 + g_wd_nact * 10 + 10);
+    color(C_SAND); cursor(32, 34); wd_name_text(g_wd_row);
+    for (let mut k: i64 = 0; k < g_wd_nact; k += 1) {
+        let a: i64 = g_wd_acts[k]; let y: i64 = 47 + k * 10; let sel: bool = k == g_wd_act;
+        color(sel ? C_ACCENT : (a == 3 ? C_FLAME : C_TEXT));
+        cursor(32, y); text(sel ? "> " : "  ");
+        if (a == 0) { text("PLAY"); } else if (a == 1) { text("RENAME"); } else if (a == 2) { text("GROW TO LAND "); num(LL_NEWEST); } else if (a == 3) { text("ERASE"); } else { text("BACK"); }
+    }
+}
+fn wd_draw_ask(l1: u8[], l2: u8[], l3: u8[], c: i64) {
+    panel(10, 40, 140, 52);
+    color(C_SAND); cursor(16, 44); text(l1);
+    color(C_TEXT); cursor(16, 56); text(l2);
+    cursor(16, 65); text(l3);
+}
+fn wd_draw_new() {
+    wd_back();
+    panel(4, 4, 152, 136);
+    ctext(8, C_SAND, "NEW WORLD");
+    let rows: i64 = 4;
+    for (let mut r: i64 = 0; r < rows; r += 1) {
+        let y: i64 = 24 + r * 16; let sel: bool = r == g_wd_nr;
+        color(sel ? C_ACCENT : C_TEXT);
+        cursor(8, y); text(sel ? ">" : " ");
+        cursor(14, y);
+        if (r == 0) { text("NAME  "); color(C_TEXT); text(g_wd_nn[0..g_wd_nnl]); }
+        else if (r == 1) { text("SEED  "); color(C_TEXT); if (g_wd_ntl > 0) { text(g_wd_nt[0..g_wd_ntl]); } else { text("RANDOM"); } }
+        else if (r == 2) { text("LAND  "); color(C_TEXT); text("LAND "); num(g_wd_nv); }
+        else { color(sel ? C_ACCENT : C_GOOD); text("START"); }
+        if (r == 1) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }
+        if (r == 2) { color(C_DIM); cursor(14, y + 8); text(LL_NEWEST > 1 ? "THE NEWEST IS LAND " : "THE ONLY LAND SO FAR"); if (LL_NEWEST > 1) { num(LL_NEWEST); } }
+    }
+    color(C_LINE); rect(8, 94, 144, 1);
+    color(C_DIM);
+    cursor(8, 98); text("THE SAME SEED AND LAND MAKE THE");
+    cursor(8, 106); text("SAME WORLD ON ANY DEVICE.");
+    cursor(8, 128);
+    if (g_wd_nr == 1) { text(kb() ? "Z TYPE  LEFT RIGHT TURN  X BACK" : "A TYPE  LEFT RIGHT TURN  B BACK"); }
+    else if (g_wd_nr == 0) { text(kb() ? "Z TYPE  LEFT RIGHT OFFER  X BACK" : "A TYPE  LEFT RIGHT OFFER  B BACK"); }
+    else { text(kb() ? "Z CHOOSE  X BACK" : "A CHOOSE  B BACK"); }
+}
+// the letter field: a grid of letters and digits, the text above it
+fn wd_cell_char(c: i64) -> i64 { if (c < 26) { return 65 + c; } if (c < 36) { return 48 + c - 26; } return 0; }
+fn wd_draw_field() {
+    wd_back();
+    panel(4, 4, 152, 136);
+    ctext(8, C_SAND, g_wd_ft == 1 ? "SEED" : (g_wd_ft == 2 ? "NEW NAME" : "NAME"));
+    panel(10, 20, 140, 14);
+    color(C_TEXT); cursor(14, 24); text(g_wd_fb[0..g_wd_fl]);
+    if (((g_wd_t >> 4) & 1) == 0 && g_wd_fl < WD_NAME) { color(C_ACCENT); text("_"); }
+    color(C_DIM); cursor(128, 24); num(g_wd_fl); text("/"); num(WD_NAME);
+    for (let mut c: i64 = 0; c < 40; c += 1) {
+        let x: i64 = 10 + (c % 10) * 14; let y: i64 = 40 + (c / 10) * 14; let sel: bool = c == g_wd_fc;
+        color(sel ? C_ACCENT : C_SLATE);
+        rectb(x, y, 13, 12);
+        if (sel) { rectb(x + 1, y + 1, 11, 10); }
+        color(sel ? C_ACCENT : C_TEXT);
+        let ch: i64 = wd_cell_char(c);
+        if (ch != 0) { g_wd_fb[15] = ch as u8; cursor(x + 4, y + 3); text(g_wd_fb[15..16]); }
+        else if (c == 36) { cursor(x + 1, y + 3); text("DEL"); }
+        else if (c == 37) { color(g_wd_ft == 1 ? C_SLATE : (sel ? C_ACCENT : C_TEXT)); cursor(x + 4, y + 3); text("_"); }
+        else if (c >= 38) { color(sel ? C_ACCENT : C_GOOD); cursor(x + (c == 38 ? 2 : 1), y + 3); text(c == 38 ? "OK" : "OK"); }
+    }
+    color(C_DIM); cursor(8, 100);
+    text(g_wd_ft == 1 ? "DIGITS ALONE ARE THE NUMBER." : "LETTERS AND DIGITS.");
+    cursor(8, 108);
+    text(g_wd_ft == 1 ? "A WORD GIVES A NUMBER OF ITS OWN." : "UP TO TWELVE.");
+    cursor(8, 128); text(kb() ? "Z TYPE  X DELETE  SPACE DONE" : "A TYPE  B DELETE  START DONE");
+}
+fn wd_field_begin(target: i64, s: u8[], n: i64) {
+    g_wd_ft = target; g_wd_fl = n; g_wd_fc = 0; g_wd_ui = WU_FIELD; g_wd_t = 0;
+    for (let mut k: i64 = 0; k < n; k += 1) { g_wd_fb[k] = s[k]; }
+}
+fn wd_field_done() {
+    if (g_wd_ft == 0) {
+        if (g_wd_fl > 0) { for (let mut k: i64 = 0; k < g_wd_fl; k += 1) { g_wd_nn[k] = g_wd_fb[k]; } g_wd_nnl = g_wd_fl; }
+        g_wd_ui = WU_NEW;
+    } else if (g_wd_ft == 1) {
+        g_wd_ntl = g_wd_fl;
+        for (let mut k: i64 = 0; k < g_wd_fl; k += 1) { g_wd_nt[k] = g_wd_fb[k]; }
+        if (g_wd_fl > 0) { g_wd_ns = wd_word_number(g_wd_fb[0..g_wd_fl]); } else { g_wd_ns = wd_random_seed(); }
+        g_wd_ui = WU_NEW;
+    } else {
+        if (g_wd_fl > 0) { wd_set_name(g_wd_fi, g_wd_fb[0..g_wd_fl]); wd_write(); }
+        g_wd_ui = WU_LIST;
+    }
+    g_wd_t = 0;
+}
+fn wd_field_tick() {
+    wd_draw_field();
+    let up: bool = wd_dir(2); let dn: bool = wd_dir(3); let lf: bool = wd_dir(0); let rt: bool = wd_dir(1);
+    if (lf) { g_wd_fc = (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 9) % 10; }
+    if (rt) { g_wd_fc = (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 1) % 10; }
+    if (up) { g_wd_fc = (g_wd_fc + 30) % 40; }
+    if (dn) { g_wd_fc = (g_wd_fc + 10) % 40; }
+    let mut type_: i64 = 0 - 1;
+    if (wd_pressed()) {
+        if (g_wd_fc == 36) { type_ = 1000; } else if (g_wd_fc >= 38) { wd_field_done(); return; } else if (g_wd_fc == 37) { type_ = 32; } else { type_ = wd_cell_char(g_wd_fc); }
+    }
+    if (g_wd_t > 4 && btnp(9)) { type_ = 1000; }              // Y deletes, too
+    if (g_wd_t > 4 && btnp(5)) { if (g_wd_fl == 0) { g_wd_ui = g_wd_ft == 2 ? WU_LIST : WU_NEW; g_wd_t = 0; return; } type_ = 1000; }
+    if (g_wd_t > 4 && btnp(6)) { wd_field_done(); return; }
+    if (type_ == 1000) { if (g_wd_fl > 0) { g_wd_fl -= 1; sfx_tick(); } }
+    else if (type_ >= 0) { if (g_wd_fl < WD_NAME && !(type_ == 32 && (g_wd_ft == 1 || g_wd_fl == 0))) { g_wd_fb[g_wd_fl] = type_ as u8; g_wd_fl += 1; sfx_tick(); } }
+}
+// NEW WORLD
+fn wd_new_begin() {
+    g_wd_ui = WU_NEW; g_wd_nr = 3; g_wd_t = 0;
+    g_wd_nameno = (g_wd_nameno + 17 + rnd(200)) & 255;
+    wd_offer_name(g_wd_nameno);
+    g_wd_ntl = 0; g_wd_ns = wd_random_seed(); g_wd_nv = LL_NEWEST;
+}
+fn wd_new_tick() {
+    wd_draw_new();
+    let up: bool = wd_dir(2); let dn: bool = wd_dir(3); let lf: bool = wd_dir(0); let rt: bool = wd_dir(1);
+    if (up) { g_wd_nr = (g_wd_nr + 3) % 4; }
+    if (dn) { g_wd_nr = (g_wd_nr + 1) % 4; }
+    let d: i64 = rt ? 1 : (lf ? 0 - 1 : 0);
+    if (d != 0) {
+        if (g_wd_nr == 0) { wd_offer_name((g_wd_nameno + 256 + d) & 255); }
+        else if (g_wd_nr == 1) {      // turning the number: the text becomes its digits
+            g_wd_ns = (g_wd_ns + d + WD_SEEDS) % WD_SEEDS;
+            g_wd_ntl = wd_digits(g_wd_ns, g_wd_nt[..], 0);
+        }
+        else if (g_wd_nr == 2) { g_wd_nv = clamp_i64(g_wd_nv + d, 1, LL_NEWEST); }
+    }
+    if (g_wd_nr == 1 && g_wd_t > 4 && (btnp(10) || btnp(11))) {       // the shoulders turn it by a thousand
+        g_wd_ns = (g_wd_ns + (btnp(11) ? 1000 : WD_SEEDS - 1000)) % WD_SEEDS;
+        g_wd_ntl = wd_digits(g_wd_ns, g_wd_nt[..], 0);
+    }
+    if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+    if (wd_pressed()) {
+        if (g_wd_nr == 0) { wd_field_begin(0, g_wd_nn[..], g_wd_nnl); }
+        else if (g_wd_nr == 1) { wd_field_begin(1, g_wd_nt[..], g_wd_ntl); }
+        else if (g_wd_nr == 3) {
+            let i: i64 = wd_create(g_wd_nn[0..g_wd_nnl], g_wd_ns, g_wd_ntl > 0 ? g_wd_nt[0..g_wd_ntl] : "", g_wd_nv);
+            if (i < 0) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+            if (g_wd_ntl == 0) { wd_set_stext_digits(i); }
+            g_wd_cur = i;
+            wd_write();
+            wd_load_world(1, 1);
+        }
+    }
+}
+// the list's tick
+fn wd_tick() {
+    g_wd_t += 1;
+    if (g_wd_ui == WU_FIELD) { wd_field_tick(); return; }
+    if (g_wd_ui == WU_NEW) { wd_new_tick(); return; }
+    wd_draw_list();
+    let n: i64 = wd_count();
+    let rows: i64 = n + 1;
+    if (g_wd_ui == WU_LIST) {
+        if (wd_dir(2)) { g_wd_row = (g_wd_row + rows - 1) % rows; }
+        if (wd_dir(3)) { g_wd_row = (g_wd_row + 1) % rows; }
+        if (g_wd_row < g_wd_top) { g_wd_top = g_wd_row; }
+        if (g_wd_row > g_wd_top + 7) { g_wd_top = g_wd_row - 7; }
+        if (wd_back_key() || (g_wd_t > 4 && btnp(7))) { wd_leave_list(); return; }
+        if (wd_pressed() || (g_wd_t > 4 && btnp(6))) {
+            if (g_wd_row >= n) { if (wd_room()) { wd_new_begin(); } else { sfx_tick(); } }
+            else { wd_acts_make(g_wd_row); g_wd_ui = WU_ACTS; g_wd_act = 0; g_wd_t = 0; }
+        }
+        return;
+    }
+    if (g_wd_ui == WU_ACTS) {
+        wd_draw_acts();
+        if (wd_dir(2)) { g_wd_act = (g_wd_act + g_wd_nact - 1) % g_wd_nact; }
+        if (wd_dir(3)) { g_wd_act = (g_wd_act + 1) % g_wd_nact; }
+        if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+        if (wd_pressed() || (g_wd_t > 4 && btnp(6))) {
+            let a: i64 = g_wd_acts[g_wd_act];
+            let i: i64 = g_wd_row;
+            g_wd_t = 0;
+            if (a == 0) { wd_play(i); }
+            else if (a == 1) { g_wd_fi = i; wd_field_begin(2, g_wd_img[64 + i * 64 + 36 .. 64 + i * 64 + 36 + wd_get(i, WF_NLEN)], wd_get(i, WF_NLEN)); }
+            else if (a == 2) { g_wd_ui = WU_GROW; g_wd_ei = i; }
+            else if (a == 3) { g_wd_ui = WU_ERASE1; g_wd_ei = i; }
+            else { g_wd_ui = WU_LIST; }
+        }
+        return;
+    }
+    if (g_wd_ui == WU_GROW) {
+        wd_draw_ask("GROW THIS WORLD?", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND. WHAT YOU BUILT STAYS.", C_SAND);
+        ctext(80, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
+        if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+        if (wd_pressed()) { wd_do_grow(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; }
+        return;
+    }
+    if (g_wd_ui == WU_ERASE1) {
+        wd_draw_ask("ERASE THIS WORLD?", "ALL YOU BUILT THERE IS LOST.", "THE OTHER WORLDS STAY.", C_FLAME);
+        ctext(80, C_FLAME, kb() ? "Z YES   X NO" : "A YES   B NO");
+        if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+        if (wd_pressed()) { g_wd_ui = WU_ERASE2; g_wd_t = 0; g_wd_bar = 0; g_wd_armed = 0; }
+        return;
+    }
+    if (g_wd_ui == WU_ERASE2) {
+        wd_draw_ask("ERASE THIS WORLD?", kb() ? "HOLD Z TO ERASE IT." : "HOLD A TO ERASE IT.", "LET GO TO KEEP IT.", C_FLAME);
+        if (!btn(4)) { g_wd_armed = 1; }
+        if (g_wd_armed != 0 && btn(4)) { g_wd_bar += 1; } else { g_wd_bar = 0; }
+        color(C_FLAME); rect(18, 78, (g_wd_bar * 124) / 90, 3); color(C_LINE); rectb(17, 77, 126, 5);
+        if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
+        if (g_wd_bar >= 90) { wd_do_erase(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; g_wd_bar = 0; }
+        return;
+    }
+}
+
+// HOME learns the seed of its block (a world of today has it only in slot 12 and in the block): the record and the text of its number
+fn wd_learn_seed(s: i64) {
+    if (g_wd_state == 0 || g_wd_cur != 0 || s < 0 || s >= WD_SEEDS) { return; }
+    if (wd_seed(0) == s && wd_get(0, WF_SLEN) > 0) { return; }
+    wd_put(0, WF_SEED, s);
+    wd_set_stext_digits(0);
+}
