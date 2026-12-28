@@ -149,6 +149,28 @@ inline int run_mix_fix_tests(int sr) {
         double loud = 0; for (float v : a) loud = std::max(loud, double(std::fabs(v)));
         check(loud == 0.0, "H6: the last game's samples come out of the compressor's delay", loud);
     }
+    // H6: and the first note of the new game sounds as after a long silence, bit for bit: a compressor set back to its very beginning would fade
+    // the first third of a second in (its gain needs about 16,000 samples to settle). The same after a mute.
+    for (int way = 0; way < 2; ++way) {
+        AudioScheduler s(sr), ref(sr), young(sr);
+        for (AudioScheduler* x : {&s, &ref, &young}) x->even = false;
+        std::vector<int32_t> n; rec(n, 0, 0, 220, 1500, 15);
+        std::vector<float> a, r, y;
+        s.queue(n.data(), 1, 0, 1, 0, nullptr);
+        render(s, 65536, a); render(ref, 65536, r);                   // a loud game here, silence there
+        if (way == 0) { s.clear_voices(); ref.clear_voices(); }
+        else for (AudioScheduler* x : {&s, &ref}) { std::vector<float> m; x->muted = true; render(*x, 512, m); x->muted = false; }
+        a.clear(); r.clear();
+        for (AudioScheduler* x : {&s, &ref, &young}) x->queue(n.data(), 1, 0, 3, 0, nullptr);
+        render(s, 8192, a); render(ref, 8192, r); render(young, 8192, y);
+        double worst = 0, pa = 0, py = 0;
+        for (int i = 0; i < 8192; ++i) { worst = std::max(worst, double(std::fabs(a[size_t(i)] - r[size_t(i)]))); pa = std::max(pa, double(std::fabs(a[size_t(i)]))); }
+        for (int i = 0; i < 1024; ++i) py = std::max(py, double(std::fabs(y[size_t(i)])));
+        double pa0 = 0; for (int i = 0; i < 1024; ++i) pa0 = std::max(pa0, double(std::fabs(a[size_t(i)])));
+        check(pa > 0.05, "H6: the new game's first note is silent", pa);
+        check(worst == 0.0, "H6: the first note after a change of game differs from one after a long silence", worst);
+        check(pa0 > 1.5 * py, "H6 control: a compressor at its beginning does not fade in", pa0 / py);
+    }
     // H7: after the music has stopped the glue runs until its envelopes have settled (the stub's kick envelope decays by 0.9996 per sample)
     {
         Hook h; h.decay = 0.9996;
