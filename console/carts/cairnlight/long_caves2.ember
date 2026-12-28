@@ -73,7 +73,7 @@ fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64
     if (abs(q_g(4, 0) - fy) > 2 || abs(q_g(7, 0) - fy) > 2 || abs(q_g(4, 2) - fy) > 3 || abs(q_g(4, 0 - 2) - fy) > 3) { return 0 - 1; }
     for (let mut k: i64 = 0; k < 6; k += 1) {          // the roof over the corridor and the room: at least as high as the entrance
         let u: i64 = 9 + k * 3;
-        if (q_g(u, 0) < fy || q_g(u, 3) < fy - 1 || q_g(u, 0 - 3) < fy - 1) { return 0 - 1; }
+        if (q_g(u, 0) < fy || q_g(u, 3) < fy - 1 || q_g(u, 0 - 3) < fy - 1 || (u >= 18 && (q_g(u, 5) < fy - 1 || q_g(u, 0 - 5) < fy - 1))) { return 0 - 1; }          // (the room has earth on all sides: no way round the door)
     }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
