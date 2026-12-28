@@ -2475,6 +2475,12 @@ target_link_libraries(passes_fix_regression_test PRIVATE
     ember ember_frontend ember_ext_opt ember_ext_obf)
 add_test(NAME passes_fix_regression COMMAND passes_fix_regression_test)
 
+# the gvn pass on a function of thousands of ifs: bounded memory (no copy of its tables for every block of the dominator chain)
+add_executable(gvn_size_test tests/gvn_size_test.cpp)
+target_link_libraries(gvn_size_test PRIVATE ember ember_frontend ember_ext_opt)
+add_test(NAME gvn_size COMMAND gvn_size_test)
+set_tests_properties(gvn_size PROPERTIES TIMEOUT 300)
+
 add_executable(x86tw_native_abi_test tests/x86tw_native_abi_test.cpp)
 target_link_libraries(x86tw_native_abi_test PRIVATE ember ember_frontend ember_import)
 add_test(NAME x86tw_native_abi COMMAND x86tw_native_abi_test)
