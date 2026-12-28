@@ -3742,6 +3742,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME filter_lane COMMAND ${EMBER_BASH_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/filter_lane_test.sh
                          $<TARGET_FILE:pocket_filter_ref> ${EMBER_NODE_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(filter_lane PROPERTIES TIMEOUT 300)
+                # The worklet processors of the shared reverb, the glue and the lane (the audit's repairs of the mix) on the real scripts, and
+                # audio.js's mix wiring against a recording fake context.
+                add_test(NAME filter_mix_worklet COMMAND ${EMBER_NODE_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/filter_mix_worklet_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                add_test(NAME audio_mix_fix COMMAND ${EMBER_NODE_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/audio_mix_fix_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(filter_mix_worklet audio_mix_fix PROPERTIES TIMEOUT 120)
                 # filter_modules.js is the four scripts as wasm: regenerate and compare.
                 add_test(NAME filter_modules_current COMMAND ${EMBER_BASH_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_filter_modules.sh --check $<TARGET_FILE:ember_cli>)
                 set_tests_properties(filter_modules_current PROPERTIES TIMEOUT 120 ENVIRONMENT "PATH=${CMAKE_CURRENT_BINARY_DIR}:$ENV{PATH}")

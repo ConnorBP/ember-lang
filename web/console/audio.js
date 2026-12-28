@@ -104,7 +104,8 @@
         const FM = EP.FilterModules;
         if (!FM || c !== ctx) throw new Error('the filter modules are not available');
         const url = URL.createObjectURL(new Blob([FM.worklet], { type: 'text/javascript' }));
-        return c.audioWorklet.addModule(url).then(function () { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } });
+        const done = function () { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } };
+        return c.audioWorklet.addModule(url).then(done, function (e) { done(); throw e; });
       }).then(function () {
         if (c !== ctx) return;
         const FM = EP.FilterModules;
@@ -136,7 +137,23 @@
             glueNode.connect(master);
             dest = musicBus;
             mixReady = true;
+            // M11: a processor that dies is silent for good, and the glue sits in series on the music: take the dead one out of the path
+            revNode.onprocessorerror = function () {
+              if (c !== ctx || !mixReady) return;
+              try { revSend.disconnect(); } catch (e2) { /* ignore */ }
+              try { revNode.disconnect(); } catch (e2) { /* ignore */ }
+              onLog('music mix: the reverb processor stopped, so the music plays without reverb');
+            };
+            glueNode.onprocessorerror = function () {
+              if (c !== ctx || !mixReady) return;
+              try { musicBus.disconnect(); } catch (e2) { /* ignore */ }
+              try { glueNode.disconnect(); } catch (e2) { /* ignore */ }
+              try { musicBus.connect(master); } catch (e2) { /* ignore */ }
+              onLog('music mix: the glue processor stopped, so the music plays without glue and ducking');
+            };
           } catch (e) {
+            // a node made before the throw must not stay connected to the graph
+            [musicBus, revSend, revReturn, revNode, glueNode].forEach(function (nd) { if (nd) { try { nd.disconnect(); } catch (e2) { /* ignore */ } } });
             musicBus = revSend = revNode = revReturn = glueNode = null;
             mixReady = false;
             dest = master;
@@ -199,8 +216,11 @@
         glueNode.parameters.get('mix').setValueAtTime(mix[9], t);
         glueNode.parameters.get('duckAmt').setValueAtTime(mix[11], t);
         glueNode.parameters.get('duckRel').setValueAtTime(mix[12] >= 20 ? mix[12] : 140, t);
+        // the counter follows the console's, 0 included (a new tune starts it again at 0), whether ducking is on or not: a counter that
+        // stayed at the old tune's last value would be taken for no hit when the next tune's counter reaches it (the worklet only
+        // ducks when the depth is on)
         const kt = mix[13] | 0;
-        if (mix[11] > 0 && kt > 0 && kt !== lastKickTrig) {
+        if (kt !== lastKickTrig) {
           lastKickTrig = kt;
           glueNode.parameters.get('kickTrig').setValueAtTime(kt, t);
         }
@@ -307,7 +327,7 @@
       const isPad = (w & PAD_FLAG) !== 0;
       const wClean = w & ~MIX_LANE_MASK & ~PAD_FLAG;
       if (isPad && wave <= 3) return playPad(wave, f0, f1, ms, vol, t, sendAmt || 0);
-      if (wClean > 7 && wave <= 3) return playLead(wClean, wave, f0, f1, ms, vol, t, isMusic);
+      if (wClean > 7 && wave <= 3) return playLead(wClean, wave, f0, f1, ms, vol, t, isMusic, sendAmt || 0);
       const dur = Math.max(0.001, ms / 1000);
       const gain = ctx.createGain();
       let src, filter = null;
@@ -378,7 +398,7 @@
       else param.cancelScheduledValues(t);
     }
     // the lead's slide records: HOLD (slurred onward), SLIDE (legato from the held voice, gliding f0 -> f1 over G s)
-    function playLead(w, wave, f0, f1, ms, vol, t, isMusic) {
+    function playLead(w, wave, f0, f1, ms, vol, t, isMusic, sendAmt) {
       const hold = (w & 8) !== 0, slide = (w & 16) !== 0, G = ((w >> 12) & 1023) / 1000;
       const dur = Math.max(0.001, ms / 1000);
       const P = Math.max(0.0002, (vol / 15) * 0.25);
@@ -400,6 +420,10 @@
           g.setValueAtTime(P, t + 0.7 * dur);
           g.exponentialRampToValueAtTime(0.0001, t + dur);
           end = t + dur;
+        }
+        if (sendAmt > 0 && revSend) {                           // the continued note keeps sending to the reverb (M12)
+          if (!v.send) { v.send = ctx.createGain(); v.gain.connect(v.send); v.send.connect(revSend); }
+          v.send.gain.setValueAtTime(sendAmt, t);
         }
         v.src.stop(end + 0.02);                                 // the later stop wins
         v.peak = P; v.end = end + 0.02; v.holdEnd = hold ? holdEnd : null;
@@ -428,7 +452,14 @@
         end = t + dur;
       }
       gain.connect(outNode);
-      const v = { src: src, gain: gain, filter: null, start: t, end: end + 0.02, music: !!isMusic, wave: wave, peak: P, holdEnd: hold ? holdEnd : null };
+      let send = null;
+      if (sendAmt > 0 && revSend) {                             // M12: a slide or slur lead note reaches the reverb as every other note does
+        send = ctx.createGain();
+        send.gain.value = sendAmt;
+        gain.connect(send);
+        send.connect(revSend);
+      }
+      const v = { src: src, gain: gain, filter: null, send: send, start: t, end: end + 0.02, music: !!isMusic, wave: wave, peak: P, holdEnd: hold ? holdEnd : null };
       voices.push(v);
       src.onended = function () { killVoice(v); };
       src.start(t);

@@ -102,10 +102,10 @@
       // idle: nothing in, nothing ringing for 100 ms -> silence without running the script
       var zero = true;
       if (inp) for (var q = 0; q < n; q++) if (inp[q] !== 0) { zero = false; break; }
+      // (the parameter values that arrive meanwhile are not recorded as seen: when the sound comes back they differ from the last ones
+      // that were applied, so a new filter type, cutoff or envelope trigger that came in the silence is applied then, not lost)
       if (zero && this.silent >= this.rate / 10) {
         out.fill(0);
-        for (var k = 0; k < arrs.length; k++) this.last[k] = arrs[k][arrs[k].length - 1];
-        this.have = true;
         return true;
       }
       var vals = new Float32Array(NAMES.length);
@@ -170,6 +170,25 @@
     return { ex: ex, p: p };
   }
 
+  // Runs the frames [a, b) of one mix effect with the parameter vector p (nparam floats); false when the script trapped (the node is then
+  // dead and the page told once).
+  function runMix(self, p, nparam, inp, out, a, b) {
+    var len = b - a;
+    var ex = self.inst.ex, mem = ex.memory.buffer;
+    new Float32Array(mem, ex.ember_params.value, nparam).set(p);
+    var ib = new Float32Array(mem, ex.ember_in.value, len);
+    if (inp) ib.set(inp.subarray(a, b)); else ib.fill(0);
+    try {
+      ex.ember_block(len);
+      out.set(new Float32Array(ex.memory.buffer, ex.ember_out.value, len), a);
+      return true;
+    } catch (e) {
+      self.dead = true;
+      self.fail(e);
+      return false;
+    }
+  }
+
   // Shared room reverb (examples/filters/reverb_room.ember) running 100% wet on the parallel send bus.
   class EmberReverb extends AudioWorkletProcessor {
     static get parameterDescriptors() {
@@ -208,27 +227,21 @@
       var inp = inputs[0] && inputs[0][0];
       var zero = true;
       if (inp) for (var q = 0; q < n; q++) if (inp[q] !== 0) { zero = false; break; }
-      var act = parameters.active[parameters.active.length - 1] > 0.5;
-      if (!act && zero && this.silent >= this.rate / 10) { out.fill(0); return true; }
       if (zero && this.silent >= this.rate / 10) { out.fill(0); return true; }
       var p = this.inst.p;
-      p[0] = Math.fround(Math.max(0, Math.min(15, Math.round(parameters.size[0]))) / 15);
-      p[1] = Math.fround(Math.max(0, Math.min(15, Math.round(parameters.damp[0]))) / 15);
-      p[2] = 1.0;          // 100% wet on the parallel send bus
-      p[5] = this.quality; // 0 Eco mono, 1 Good stereo
-      p[8] = 0.0;
-      var ex = this.inst.ex, mem = ex.memory.buffer;
-      new Float32Array(mem, ex.ember_params.value, 9).set(p);
-      var ib = new Float32Array(mem, ex.ember_in.value, n);
-      if (inp) ib.set(inp.subarray(0, n)); else ib.fill(0);
-      try {
-        ex.ember_block(n);
-        out.set(new Float32Array(ex.memory.buffer, ex.ember_out.value, n));
-      } catch (e) {
-        this.dead = true;
-        out.fill(0);
-        this.fail(e);
-        return true;
+      var sz = parameters.size, dm = parameters.damp;
+      // size and damp are a-rate: a value that changes in the middle of the quantum starts a new run there (as EmberLane does)
+      var a = 0;
+      while (a < n) {
+        var b = a + 1;
+        while (b < n && (sz.length < 2 || sz[b] === sz[b - 1]) && (dm.length < 2 || dm[b] === dm[b - 1])) b++;
+        p[0] = Math.fround(Math.max(0, Math.min(15, Math.round(sz.length > 1 ? sz[a] : sz[0]))) / 15);
+        p[1] = Math.fround(Math.max(0, Math.min(15, Math.round(dm.length > 1 ? dm[a] : dm[0]))) / 15);
+        p[2] = 1.0;          // 100% wet on the parallel send bus
+        p[5] = this.quality; // 0 Eco mono, 1 Good stereo
+        p[8] = 0.0;
+        if (!runMix(this, p, 9, inp, out, a, b)) { out.fill(0, a); return true; }
+        a = b;
       }
       var peak = 0;
       for (var m = 0; m < n; m++) { var y = Math.abs(out[m]); if (y > peak) peak = y; }
@@ -265,6 +278,8 @@
       this.trapped = false;
       this.silent = this.rate;
       this.lastKick = 0;
+      this.byp = Infinity;                 // samples since the glue was last bypassed (a new one is at rest)
+      this.tmp = new Float32Array(1024);
       try {
         this.inst = instantiateMixModule(o.module, o.defaults, this.rate, 13);
       } catch (e) {
@@ -282,39 +297,56 @@
       if (!out) return true;
       var n = out.length;
       var inp = inputs[0] && inputs[0][0];
-      var preset = Math.max(0, Math.min(3, Math.round(parameters.preset[0])));
-      var duckAmt = Math.max(0, Math.min(15, Math.round(parameters.duckAmt[0])));
-      var kt = parameters.kickTrig[parameters.kickTrig.length - 1];
-      if (this.dead || !this.inst || (preset <= 0 && duckAmt <= 0)) {
-        if (inp) out.set(inp.subarray(0, n)); else out.fill(0);
-        return true;
-      }
+      var PS = parameters.preset, MX = parameters.mix, DA = parameters.duckAmt, DR = parameters.duckRel, KT = parameters.kickTrig;
+      var at = function (arr, i) { return arr.length > 1 ? arr[i] : arr[0]; };
       var zero = true;
       if (inp) for (var q = 0; q < n; q++) if (inp[q] !== 0) { zero = false; break; }
-      if (zero && this.silent >= this.rate / 10 && kt === this.lastKick) { out.fill(0); return true; }
-      var gp = GLUE_PRESETS[preset];
-      var p = this.inst.p;
-      p[0] = gp[0]; p[1] = gp[1]; p[2] = gp[2]; p[3] = gp[3]; p[4] = gp[4]; p[5] = gp[5];
-      p[6] = Math.fround(duckAmt / 15);
-      p[7] = Math.max(20, Math.min(500, Math.round(parameters.duckRel[0])));
-      p[8] = 0.0;
-      p[9] = kt > 8388608 ? (kt % 8388608) : kt;
-      p[10] = preset <= 0 ? 1.0 : Math.fround(Math.max(0, Math.min(15, Math.round(parameters.mix[0]))) / 15);
-      p[11] = 0.0;
-      p[12] = this.quality;
-      this.lastKick = kt;
-      var ex = this.inst.ex, mem = ex.memory.buffer;
-      new Float32Array(mem, ex.ember_params.value, 13).set(p);
-      var ib = new Float32Array(mem, ex.ember_in.value, n);
-      if (inp) ib.set(inp.subarray(0, n)); else ib.fill(0);
-      try {
-        ex.ember_block(n);
-        out.set(new Float32Array(ex.memory.buffer, ex.ember_out.value, n));
-      } catch (e) {
-        this.dead = true;
-        if (inp) out.set(inp.subarray(0, n)); else out.fill(0);
-        this.fail(e);
-        return true;
+      // silence in is silence out, but the ducking and the compressor are still letting go: the script runs on until they have settled
+      // (5 time constants of the slower one), so the next note meets them where their release brought them and not frozen
+      var rel = Math.max(20, Math.min(500, Math.round(at(DR, 0))));
+      var settle = this.rate * Math.max(rel, 160) * 5 / 1000;
+      if (!this.dead && this.inst && zero && this.silent >= settle && KT[KT.length - 1] === this.lastKick) { out.fill(0); return true; }
+      var p = this.inst && this.inst.p;
+      // the parameters are a-rate: a value that changes in the middle of the quantum (a kick counter at its note's time) starts a new run there
+      var a = 0;
+      while (a < n) {
+        var b = a + 1;
+        while (b < n && (PS.length < 2 || PS[b] === PS[b - 1]) && (MX.length < 2 || MX[b] === MX[b - 1]) && (DA.length < 2 || DA[b] === DA[b - 1]) &&
+               (DR.length < 2 || DR[b] === DR[b - 1]) && (KT.length < 2 || KT[b] === KT[b - 1])) b++;
+        var preset = Math.max(0, Math.min(3, Math.round(at(PS, a))));
+        var duckAmt = Math.max(0, Math.min(15, Math.round(at(DA, a))));
+        var kt = at(KT, a);
+        var ktp = kt > 8388608 ? (kt % 8388608) : kt;
+        if (this.dead || !this.inst || (preset <= 0 && duckAmt <= 0)) {
+          // bypass: the sound goes through. The script is not left with a frozen envelope or an old kick counter, though: for the
+          // time the envelopes need to settle it runs on silence with no duck depth (its output is thrown away), and afterwards a
+          // change of the counter is taught to it in a one-frame run; so the next tune's first kick is a hit and its glue starts at rest
+          if (!this.dead && this.inst && (this.byp < settle || kt !== this.lastKick)) {
+            p[0] = 0; p[1] = 1; p[2] = 12; p[3] = 120; p[4] = 6; p[5] = 0; p[6] = 0; p[7] = 140; p[8] = 0; p[9] = ktp; p[10] = 1.0; p[11] = 0.0; p[12] = this.quality;
+            runMix(this, p, 13, null, this.tmp, 0, this.byp < settle ? Math.min(b - a, this.tmp.length) : 1);
+          }
+          this.byp += b - a;
+          this.lastKick = kt;
+          if (inp) out.set(inp.subarray(a, b), a); else out.fill(0, a, b);
+          a = b;
+          continue;
+        }
+        this.byp = 0;
+        var gp = GLUE_PRESETS[preset];
+        p[0] = gp[0]; p[1] = gp[1]; p[2] = gp[2]; p[3] = gp[3]; p[4] = gp[4]; p[5] = gp[5];
+        p[6] = Math.fround(duckAmt / 15);
+        p[7] = Math.max(20, Math.min(500, Math.round(at(DR, a))));
+        p[8] = 0.0;
+        p[9] = ktp;
+        p[10] = preset <= 0 ? 1.0 : Math.fround(Math.max(0, Math.min(15, Math.round(at(MX, a)))) / 15);
+        p[11] = 0.0;
+        p[12] = this.quality;
+        this.lastKick = kt;
+        if (!runMix(this, p, 13, inp, out, a, b)) {
+          if (inp) out.set(inp.subarray(a, n), a); else out.fill(0, a);
+          return true;
+        }
+        a = b;
       }
       var peak = 0;
       for (var m = 0; m < n; m++) { var y = Math.abs(out[m]); if (y > peak) peak = y; }

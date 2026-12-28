@@ -161,6 +161,33 @@ inline int run_mix_fix_tests(int sr) {
         for (int b = 0; b < 8; ++b) render(s, 512, a);
         check(h.glue_calls == calls && !s.glue_ringing_for_test(), "H7: the glue runs for ever in silence", h.glue_calls, calls);
     }
+    // H9 (native): the kick counter follows the console's, 0 included: a tune that ends at counter 1 and a next one whose first kick is 1 again
+    {
+        Hook h; h.decay = 0.9999;
+        AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
+        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
+        int32_t m[16]; mixrow(0, 1, 15, 0, m);
+        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        std::vector<float> a;
+        mixrow(0, 1, 15, 1, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);   // the first tune's kick
+        h.env = 0.0;
+        mixrow(0, 1, 15, 0, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);   // the tune stops: counter 0
+        mixrow(0, 1, 15, 1, m); s.queue(nullptr, 0, 0, 4, 0, nullptr, m); render(s, 512, a);   // the next tune's first kick
+        check(h.env > 0.5, "H9: the next tune's first kick (counter 1 again) does not duck", h.env);
+    }
+    // H9 (native), the other way: a counter that advanced while ducking was off is not a hit when ducking comes on
+    {
+        Hook h; h.decay = 0.9999;
+        AudioScheduler s(sr); s.set_lane_hook(&h); s.even = false; s.set_master_stage(false);
+        std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15);
+        int32_t m[16]; mixrow(0, 1, 0, 0, m);                      // glue on, ducking off
+        s.queue(n.data(), 1, 0, 1, 0, nullptr, m);
+        std::vector<float> a;
+        render(s, 512, a);
+        mixrow(0, 1, 0, 3, m); s.queue(nullptr, 0, 0, 2, 0, nullptr, m); render(s, 512, a);    // the counter advances, no ducking
+        mixrow(0, 1, 15, 3, m); s.queue(nullptr, 0, 0, 3, 0, nullptr, m); render(s, 512, a);   // ducking comes on, same counter
+        check(h.env == 0.0, "H9: a counter that advanced while ducking was off ducks when it comes on", h.env);
+    }
     // M6: a lead that cannot join its lane plays the tune's fallback sound (here a triangle, wave 2)
     {
         Hook h; h.lanes_ok = false;

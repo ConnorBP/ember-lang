@@ -442,11 +442,14 @@ private:
         glue_on_ = (mix_[8] > 0 && mix_[9] > 0);
         duck_on_ = (mix_[11] > 0);
         if (!glue_on_ && !duck_on_) { glue_ringing_ = false; glue_idle_ = 0; }
+        // The kick counter follows the console's, 0 included (a new tune starts it at 0 again), whether ducking is on or not: the glue
+        // script compares it with the one it saw last, so a counter that stayed at the old tune's last value would swallow the new tune's
+        // kick that reaches it, and one that advanced while ducking was off would be a phantom hit when ducking comes on. Only a hit
+        // while ducking is on wakes the glue.
         const uint32_t kt = uint32_t(mix_[13]);
-        if (duck_on_ && kt > 0 && kt != last_kick_trig_) {
+        if (kt != last_kick_trig_) {
             last_kick_trig_ = kt;
-            glue_ringing_ = true;
-            glue_idle_ = 0;
+            if (duck_on_ && kt > 0) { glue_ringing_ = true; glue_idle_ = 0; }
         }
     }
 
