@@ -28,7 +28,9 @@ fn q_set(u: i64, v: i64, y: i64, id: i64) { ll_s(q_x(u, v), y, q_z(u, v), id); }
 fn q_g(u: i64, v: i64) -> i64 { return ll_ground(q_x(u, v), q_z(u, v)); }
 
 // ---- finding the site of a lot ----
-fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {          // no fire within rf, no village within rv (the nine marches round the last place asked)
+fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {          // no fire within rf, no village within rv (the nine marches round the march of the lot, set here: the game asks from anywhere)
+    let tx: i64 = fdiv(x, LL_MS); let tz: i64 = fdiv(z, LL_MS);
+    if (tx != ll_t_mx || tz != ll_t_mz || ll_t_s != g_ll_seed) { ll_table9(tx, tz); }
     for (let mut i: i64 = 0; i < 9; i += 1) {
         if (max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i])) < rf) { return false; }
         if (ll_t_vy[i] != 0 && max(abs(x - ll_t_vx[i]), abs(z - ll_t_vz[i])) < rv) { return false; }
@@ -36,6 +38,11 @@ fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {          // no fi
     return true;
 }
 fn lq_no_road(x: i64, z: i64) -> bool { ll_edges(x, z, 12); return ll_e_n == 0; }
+fn lq_pool_free(x0: i64, z0: i64, x1: i64, z1: i64) -> bool {          // the Kettles lie full of pools (long_water.ember) that a site must not cut open: none in its box
+    if (lq_land != LL_KETTLE) { return true; }
+    for (let mut x: i64 = x0 & ~1; x <= x1; x += 2) { for (let mut z: i64 = z0 & ~1; z <= z1; z += 2) { if (ll_kpool(x, z)) { return false; } } }
+    return true;
+}
 // is (ex, ez) with the way (dx, dz) a mouth: the hill rises behind it, dry, away from fires, villages and roads, inside the lot (lo: the lot's corner)
 fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {          // gives the floor at the entrance | (how far the hall lies lower) << 8, or -1
     q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
@@ -52,6 +59,7 @@ fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 
     if (q_g(6, 0) < fy - min(drop, 5) + 4 || q_g(9, 0) < fy - min(drop, 8) + 4 || q_g(11, 0) < fy - drop + 4 || q_g(8, 1) < fy - min(drop, 7) + 4 || q_g(8, 0 - 1) < fy - min(drop, 7) + 4) { return 0 - 1; }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    if (!lq_pool_free(min(ex, q_x(24, 0)) - 6, min(ez, q_z(24, 0)) - 6, max(ex, q_x(24, 0)) + 6, max(ez, q_z(24, 0)) + 6)) { return 0 - 1; }
     return fy + drop * 256;
 }
 fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {
@@ -69,6 +77,7 @@ fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64
     }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    if (!lq_pool_free(min(ex, q_x(24, 0)) - 6, min(ez, q_z(24, 0)) - 6, max(ex, q_x(24, 0)) + 6, max(ez, q_z(24, 0)) + 6)) { return 0 - 1; }
     return fy;
 }
 fn lq_dir(c: i64) { q_dx = c == 0 ? 1 : (c == 1 ? 0 - 1 : 0); q_dz = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); }
@@ -92,7 +101,7 @@ fn lq_cave(s: i64, lx: i64, lz: i64) {
     let hs: i64 = lq_hash(lx, lz, 2);
     let mxl: i64 = fdiv(lo_x + 32, 320); let mzl: i64 = fdiv(lo_z + 32, 320);
     let stair: bool = ll_mod(hash(g_ll_seed * 7919 + mxl * 3 + 1, mzl * 5 + 2), 3) == 0 && (hs & 3) != 0;          // one march in three has keeper's stairs
-    for (let mut c: i64 = 0; c < 8; c += 1) {
+    for (let mut c: i64 = 0; c < 6; c += 1) {
         let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
         let ex: i64 = lo_x + 6 + (hc & 31) + ((hc >> 11) & 15); let ez: i64 = lo_z + 6 + ((hc >> 5) & 31) + ((hc >> 12) & 15); lq_dir((hc >> 4) & 3);
         let dx: i64 = q_dx; let dz: i64 = q_dz;
@@ -161,10 +170,10 @@ fn lq_sign_shine(f0: i64, d: i64, f: i64, b: i64) {
 }
 fn lq_sign_mist(f0: i64, d: i64, f: i64) {
     for (let mut u: i64 = 0; u <= 4; u += 1) { let l: i64 = lq_lvl(f0, d, u); q_box(u, u, 0 - 1, 1, l - 1, l - 1, B_SNOW); }
-    for (let mut i: i64 = 0; i < 5; i += 1) { q_set(1 + i * 2, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i * 2) + (i & 1), B_ICE); }
-    q_box(17, 19, 5, 5, f, f + 2, B_ICE); q_set(18, 5, f + 1, B_SKYIRON);          // a frozen thing in the wall
+    for (let mut i: i64 = 0; i < 5; i += 1) { q_set(1 + i * 2, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i * 2) + (i & 1), B_SNOW); }
+    q_box(17, 19, 5, 5, f, f + 2, B_SNOW); q_set(18, 5, f + 1, B_SKYIRON);          // a frozen thing in the wall
     q_box(13, 19, 0 - 4, 4, f - 1, f - 1, B_SNOW);
-    q_box(14, 14, 0 - 5, 0 - 5, f, f + 1, B_ICE); q_box(16, 16, 0 - 5, 0 - 5, f + 1, f + 2, B_ICE);
+    q_box(14, 14, 0 - 5, 0 - 5, f, f + 1, B_SNOW); q_box(16, 16, 0 - 5, 0 - 5, f + 1, f + 2, B_SNOW);
     q_set(19, 0, f, B_CRATE);
 }
 fn lq_sign_drip(f0: i64, d: i64, f: i64) {

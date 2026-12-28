@@ -14,8 +14,9 @@ global kp_fix: i64 = 1;          // after a start or a load: once the land is th
 fn kp_load() { kp_fix = 1; }
 fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; kp_fix = 1; }
 fn kp_plant(v: i64) -> bool { return v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH || v == B_SHINE; }
-fn kp_inside(x: i64, y: i64, z: i64) -> bool { return (solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z))) || (solid_cube(x, y + 1, z) && !kp_plant(vox_get(x, y + 1, z))); }
-fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && kp_inside(x, yy, z); i += 1) { yy += 1; } return yy; }
+fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z)); }
+fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }          // feet and head both in stone: really put inside it
+fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && (kp_solid(x, yy, z) || kp_solid(x, yy + 1, z)); i += 1) { yy += 1; } return yy; }
 fn kp_after_load() {
     if (kp_fix == 0 || vox_ready() < 48) { return; }
     kp_fix = 0;
@@ -26,7 +27,7 @@ fn kp_after_load() {
 fn kp_tick_lots() {          // one lot of the nine a tick
     let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
     if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; }
-    if (kp_i >= 9 || vox_ready() < 48) { return; }
+    if (kp_i >= 9 || vox_ready() < 48 || (kp_t & 15) != 0) { return; }
     let i: i64 = kp_i; kp_i += 1;
     let s: i64 = lq_site(lx + i % 3 - 1, lz + i / 3 - 1);
     ll_q_px = 1 << 40;          // (what the land worked out for another piece is not what the next piece of the land finds)

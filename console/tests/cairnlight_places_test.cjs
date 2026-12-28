@@ -113,7 +113,7 @@ async function doorTests(text, o, label) {
   const g = game(text, o.seed); const F = o.y - 7; const c = (u, v) => cell(o, u, v);
   const front = c(-3, 0);
   for (let i = 0; i < 3000 && g.cmd(2, front[0], o.y + 1, front[1])[0] < 64; i++);
-  for (let i = 0; i < 40 && g.cmd(3, 1)[0] < 9; i++);          // the nine lots round the player are copied one a tick
+  for (let i = 0; i < 400 && g.cmd(3, 1)[0] < 9; i++);          // the nine lots round the player are copied one a tick
   const d = c(16, 0), here = c(15, 0), side = c(15, 1);
   const open = () => g.cmd(4, d[0], F, d[1])[0] === 0 && g.cmd(4, d[0], F + 1, d[1])[0] === 0, shut = () => g.cmd(4, d[0], F, d[1])[0] === B.LDOOR && g.cmd(4, d[0], F + 1, d[1])[0] === B.LDOOR;
   const tick = (n) => { for (let i = 0; i < n; i += 8) g.cmd(3, 8); };
@@ -203,7 +203,7 @@ async function main() {
     need(g.get(crate[0], crateY, crate[1]) === B.CRATE, 'crate');
     const start = (() => { const p = cell(o, -3, 0); return [p[0], o.y, p[1]]; })();          // (on the level ground in front of the mouth, one floor high)
     if (o.k === 0) { need(g.count(o.b === 7 ? B.SLAG : B.STONE) >= 8, 'warm shine (emberstone or slag)'); }
-    if (o.k === 1) { need(g.count(B.ICE) >= 5 && g.count(B.SKYIRON) >= 1, 'ice and the frozen thing'); }
+    if (o.k === 1) { need(g.count(B.SNOW) >= 5 && g.count(B.SKYIRON) >= 1, 'snow and the frozen thing'); }
     if (o.k === 2) {
       need(g.count(B.WATER) >= 20, 'a lake');
       let open = 0; for (let x = g.x0 + 1; x < g.x1; x++) for (let z = g.z0 + 1; z < g.z1; z++) for (let y = g.y0 + 1; y < g.y1; y++) if (g.get(x, y, z) === B.WATER) { for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const n = g.get(x + dx, y + dy, z + dz); if (n === 0 || (n >= 0 && FREE.has(n) && n !== B.WATER)) open++; } }
@@ -225,7 +225,7 @@ async function main() {
     return out;
   };
   for (let k = 0; k < 5; k++) {
-    const list = byKind(k).slice(0, QUICK ? 2 : 5); let allOk = true, why = '';
+    const list = byKind(k).slice(0, QUICK ? 2 : 10); let allOk = true, why = '';
     for (const o of list) { const r = await promise(o); if (!r.ok) { allOk = false; why += '[' + o.seed + ' ' + o.lx + ',' + o.lz + ': ' + r.why + '] '; } }
     check(list.length > 0 && allOk, 'the sign "' + SIGNS[k] + '" is true for the hall behind it (' + list.length + ' mouths) ' + why);
   }
@@ -241,12 +241,6 @@ async function main() {
     let n = 0, bad = 0, where = '';
     for (const o of sites.filter((q) => (q.seed === SEEDS[0] || q.seed === SEEDS[1])).slice(0, QUICK ? 30 : 80)) {
       const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112); s.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112);
-      if (o.k === 1 || o.k === 8 + 7) {          // ice is solid and does not run (the console's check counts it as water): only the water of these sites is looked at
-        const g = grid(s, o.x0 - 2, 3, o.z0 - 2, o.x1 + 2, 61, o.z1 + 2); let w = 0, open = 0;
-        for (let x = g.x0 + 1; x < g.x1; x++) for (let z = g.z0 + 1; z < g.z1; z++) for (let y = 4; y < 61; y++) if (g.get(x, y, z) === B.WATER) { w++; for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const q = g.get(x + dx, y + dy, z + dz); if (q === 0 || q === 16 || q === 19) open++; } }
-        n += w; if (open > 0) { bad += open; where += ' [' + o.seed + ' kind ' + o.k + ']'; }
-        continue;
-      }
       const r = s.op(32, o.x0 - 2, o.z0 - 2, o.x1 + 2, o.z1 + 2); n += r[0]; if (r[1] > 0) { bad += r[1]; where += ' [' + o.seed + ' kind ' + o.k + ' ' + r.slice(2, 5).join(',') + ']'; }
     }
     check(n > 0 && bad === 0, 'no site lets water run out by itself: ' + n + ' water cells looked at, ' + bad + ' open' + where);
@@ -260,7 +254,7 @@ async function main() {
       const crates = g.count(B.CRATE); let ok = crates >= 1 || k === 8 + 3 || k === 8 + 9 || k === 8 + 11;          // (the charcoal stack holds emberstone, the grave a page)
       if (k === 8 + 3) ok = g.count(B.STONE) >= 3;
       if (k === 8 + 4) { ok = ok && g.get(o.a, o.h - 2, o.c) === B.CRATE; }
-      if (k === 8 + 7) ok = ok && g.count(B.ICE) > 20;
+      if (k === 8 + 7) ok = ok && g.count(B.SNOW) > 20;
       if (k === 8 + 9) ok = ok && g.count(B.SIGN) >= 1;
       if (k === 8 + 5) ok = ok && g.count(B.WATER) >= 1 && g.count(B.STONE) >= 1;
       if (k === 8 + 6) ok = ok && g.count(B.SLUICE) >= 1;
@@ -292,7 +286,7 @@ async function main() {
 
   // 6. the road between two fires is never empty: 10 straight walks of 20 minutes at 6 blocks a second meet something within 48 blocks (a cave's mouth, a place of either rule, a hut) or 120 (a fire) at least every 90 seconds, in 9 of 10
   {
-    const walks = QUICK ? 6 : 20; let good = 0, worstGap = 0; const gaps = [];
+    const walks = QUICK ? 6 : 40; let good = 0, worstGap = 0; const gaps = [];
     for (let w = 0; w < walks; w++) {
       const seed = SEEDS[w % SEEDS.length]; const s = await lib.session(REPO, MODULE, undefined, seed);
       const ang = (w * 0.61803) * 2 * Math.PI, dx = Math.cos(ang), dz = Math.sin(ang); const ox = ((w * 977) % 400) - 200, oz = ((w * 541) % 400) - 200;
@@ -336,7 +330,7 @@ async function main() {
     {
       const o = stairs[0], g = game(text, o.seed), F = o.y - 7, q = cell(o, 23, 0), fr = cell(o, -3, 0);
       for (let i = 0; i < 3000 && g.cmd(2, fr[0], o.y + 1, fr[1])[0] < 64; i++);
-      for (let i = 0; i < 40 && g.cmd(3, 1)[0] < 9; i++);
+      for (let i = 0; i < 400 && g.cmd(3, 1)[0] < 9; i++);
       g.cmd(2, q[0], F, q[1]); for (let i = 0; i < 3000 && g.cmd(2, q[0], F, q[1])[0] < 64; i++);
       const sign = g.cmd(4, q[0], F + 1, q[1])[0];
       const a = g.cmd(9, B.SIGN, q[0], F + 1, q[1]), b = g.cmd(9, B.SIGN, q[0], F + 1, q[1]); g.cmd(10);
@@ -348,7 +342,7 @@ async function main() {
       check(miss[0] === 0, 'a sign that is no page is left to the player');
       const gr = byKind(17)[0], g2 = game(text, gr.seed);
       for (let i = 0; i < 3000 && g2.cmd(2, gr.x, gr.y + 1, gr.z)[0] < 64; i++);
-      for (let i = 0; i < 40 && g2.cmd(3, 1)[0] < 9; i++);
+      for (let i = 0; i < 400 && g2.cmd(3, 1)[0] < 9; i++);
       const ga = g2.cmd(9, B.SIGN, gr.x + 2, gr.y, gr.z);
       check(ga[0] === 1 && ga[1] === (gr.h >> 2) % 24 && ga[2] === 0, 'the page of a grave is read and gives no part: page ' + ga[1]);
       const afterLoad = (txt) => {          // after a load: a player put inside stone by the new land stands on the ground again; one on the ground is left where he stands
@@ -368,7 +362,7 @@ async function main() {
       const al2 = afterLoad(await buildGame(['if (kp_inside(x, y, z)) { g_py', 'if (false) { g_py']));
       check(!al2.lifted, 'control: with no lifting a player in stone stays in it is caught');
       {          // mist and drip are drawn only where the mouth is: on a land of rule 1 (a region made before) the lot may say a cave where there is none
-        const mi = byKind(1)[0], real = (cap) => { const g4 = game(text, mi.seed); if (cap) g4.cmd(15, cap); const f4 = cell(mi, -3, 0); for (let i = 0; i < 3000 && g4.cmd(2, f4[0], mi.y + 1, f4[1])[0] < 64; i++); for (let i = 0; i < 40 && g4.cmd(3, 1)[0] < 9; i++); return g4.cmd(14); };
+        const mi = byKind(1)[0], real = (cap) => { const g4 = game(text, mi.seed); if (cap) g4.cmd(15, cap); const f4 = cell(mi, -3, 0); for (let i = 0; i < 3000 && g4.cmd(2, f4[0], mi.y + 1, f4[1])[0] < 64; i++); for (let i = 0; i < 400 && g4.cmd(3, 1)[0] < 9; i++); return g4.cmd(14); };
         const r2 = real(0), r1 = real(1);
         check(r2[0] === 1 && r2[1] === 1 && r1[0] === 0, 'a mist mouth is drawn where it stands (' + r2.join(',') + ') and not on a land of rule 1 (' + r1.join(',') + ')');
       }

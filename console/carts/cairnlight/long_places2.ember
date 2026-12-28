@@ -19,13 +19,14 @@ fn lq_tip_x(cx: i64, hour: i64) -> i64 { return cx - (LQ_TOWER_H * LQ_COT[hour])
 fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] * 42) / 100000; }
 fn lq_bad_ground(cx: i64, cz: i64) -> bool {          // wet, steep, a village, a fire or a road near the middle: no place there (as ll_lot_bad_ground, with the reasons counted)
     let m: i64 = 8;
-    let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
+    let h0: i64 = ll_ground(cx, cz); lq_land = ll_o_b; let mut lo: i64 = h0; let mut hi: i64 = h0;
     if (ll_o_v != 0) { return true; }
     for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
     if (lo <= LL_SEA + 2 || hi > 50) { return true; }
     if (hi - lo > 7) { return true; }
     if (!lq_far_from_all(cx, cz, 24, 40)) { return true; }
     ll_edges(cx, cz, 10); if (ll_e_n != 0) { return true; }
+    if (!lq_pool_free(cx - 12, cz - 12, cx + 12, cz + 12)) { return true; }
     return false;
 }
 fn lq_place(s: i64, lx: i64, lz: i64) {
@@ -33,7 +34,7 @@ fn lq_place(s: i64, lx: i64, lz: i64) {
     if (k < 0 || lq_pbeaten(lx, lz, k)) { return; }
     let h: i64 = lq_hash(lx, lz, 5);
     let mut cx: i64 = 0; let mut cz: i64 = 0; let mut ok: bool = false;
-    for (let mut c: i64 = 0; c < 6 && !ok; c += 1) {          // six tries at the place: the ground of a lot is seldom flat everywhere
+    for (let mut c: i64 = 0; c < 4 && !ok; c += 1) {          // four tries at the place: the ground of a lot is seldom flat everywhere
         let hc: i64 = c == 0 ? h : lq_hash(lx, lz, 20 + c);
         cx = lx * 64 + 20 + (hc & 31); cz = lz * 64 + 20 + ((hc >> 5) & 31);
         ok = !lq_bad_ground(cx, cz);
@@ -128,7 +129,7 @@ fn pl_ship() {           // a hull in a dome of ice, one sees it from afar
     ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx + 5, p_hy - 1, p_cz + 3, B_SNOW);
     for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
         let d: i64 = dx * dx * 3 + dz * dz * 5; let h: i64 = d <= 12 ? 5 : (d <= 40 ? 4 : (d <= 80 ? 3 : (d <= 120 ? 2 : (d <= 150 ? 1 : 0))));
-        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_ICE); }
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_SNOW); }
     } }
     ll_b(p_cx - 3, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz + 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz - 1, p_cx + 3, p_hy + 1, p_cz - 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz + 1, p_cx + 3, p_hy + 1, p_cz + 1, B_BOARDS);
     ll_b(p_cx, p_hy + 1, p_cz, p_cx, p_hy + 3, p_cz, B_WOOD); ll_s(p_cx + 2, p_hy + 1, p_cz, B_CRATE); ll_s(p_cx - 2, p_hy + 1, p_cz, B_SKYIRON);

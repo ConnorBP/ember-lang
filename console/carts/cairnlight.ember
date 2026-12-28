@@ -10719,6 +10719,8 @@ fn q_g(u: i64, v: i64) -> i64 { return ll_ground(q_x(u, v), q_z(u, v)); }
 
 
 fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {
+    let tx: i64 = fdiv(x, LL_MS); let tz: i64 = fdiv(z, LL_MS);
+    if (tx != ll_t_mx || tz != ll_t_mz || ll_t_s != g_ll_seed) { ll_table9(tx, tz); }
     for (let mut i: i64 = 0; i < 9; i += 1) {
         if (max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i])) < rf) { return false; }
         if (ll_t_vy[i] != 0 && max(abs(x - ll_t_vx[i]), abs(z - ll_t_vz[i])) < rv) { return false; }
@@ -10726,6 +10728,11 @@ fn lq_far_from_all(x: i64, z: i64, rf: i64, rv: i64) -> bool {
     return true;
 }
 fn lq_no_road(x: i64, z: i64) -> bool { ll_edges(x, z, 12); return ll_e_n == 0; }
+fn lq_pool_free(x0: i64, z0: i64, x1: i64, z1: i64) -> bool {
+    if (lq_land != LL_KETTLE) { return true; }
+    for (let mut x: i64 = x0 & ~1; x <= x1; x += 2) { for (let mut z: i64 = z0 & ~1; z <= z1; z += 2) { if (ll_kpool(x, z)) { return false; } } }
+    return true;
+}
 
 fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {
     q_ex = ex; q_ez = ez; q_dx = dx; q_dz = dz;
@@ -10742,6 +10749,7 @@ fn lq_cave_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 
     if (q_g(6, 0) < fy - min(drop, 5) + 4 || q_g(9, 0) < fy - min(drop, 8) + 4 || q_g(11, 0) < fy - drop + 4 || q_g(8, 1) < fy - min(drop, 7) + 4 || q_g(8, 0 - 1) < fy - min(drop, 7) + 4) { return 0 - 1; }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    if (!lq_pool_free(min(ex, q_x(24, 0)) - 6, min(ez, q_z(24, 0)) - 6, max(ex, q_x(24, 0)) + 6, max(ez, q_z(24, 0)) + 6)) { return 0 - 1; }
     return fy + drop * 256;
 }
 fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64 {
@@ -10759,6 +10767,7 @@ fn lq_stair_try(ex: i64, ez: i64, dx: i64, dz: i64, lo_x: i64, lo_z: i64) -> i64
     }
     if (!lq_far_from_all(ex, ez, 30, 46) || !lq_far_from_all(q_x(16, 0), q_z(16, 0), 30, 46)) { return 0 - 1; }
     if (!lq_no_road(ex, ez) || !lq_no_road(q_x(16, 0), q_z(16, 0))) { return 0 - 1; }
+    if (!lq_pool_free(min(ex, q_x(24, 0)) - 6, min(ez, q_z(24, 0)) - 6, max(ex, q_x(24, 0)) + 6, max(ez, q_z(24, 0)) + 6)) { return 0 - 1; }
     return fy;
 }
 fn lq_dir(c: i64) { q_dx = c == 0 ? 1 : (c == 1 ? 0 - 1 : 0); q_dz = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); }
@@ -10782,7 +10791,7 @@ fn lq_cave(s: i64, lx: i64, lz: i64) {
     let hs: i64 = lq_hash(lx, lz, 2);
     let mxl: i64 = fdiv(lo_x + 32, 320); let mzl: i64 = fdiv(lo_z + 32, 320);
     let stair: bool = ll_mod(hash(g_ll_seed * 7919 + mxl * 3 + 1, mzl * 5 + 2), 3) == 0 && (hs & 3) != 0;
-    for (let mut c: i64 = 0; c < 8; c += 1) {
+    for (let mut c: i64 = 0; c < 6; c += 1) {
         let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
         let ex: i64 = lo_x + 6 + (hc & 31) + ((hc >> 11) & 15); let ez: i64 = lo_z + 6 + ((hc >> 5) & 31) + ((hc >> 12) & 15); lq_dir((hc >> 4) & 3);
         let dx: i64 = q_dx; let dz: i64 = q_dz;
@@ -10851,10 +10860,10 @@ fn lq_sign_shine(f0: i64, d: i64, f: i64, b: i64) {
 }
 fn lq_sign_mist(f0: i64, d: i64, f: i64) {
     for (let mut u: i64 = 0; u <= 4; u += 1) { let l: i64 = lq_lvl(f0, d, u); q_box(u, u, 0 - 1, 1, l - 1, l - 1, B_SNOW); }
-    for (let mut i: i64 = 0; i < 5; i += 1) { q_set(1 + i * 2, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i * 2) + (i & 1), B_ICE); }
-    q_box(17, 19, 5, 5, f, f + 2, B_ICE); q_set(18, 5, f + 1, B_SKYIRON);
+    for (let mut i: i64 = 0; i < 5; i += 1) { q_set(1 + i * 2, i % 2 == 0 ? 2 : 0 - 2, lq_lvl(f0, d, 1 + i * 2) + (i & 1), B_SNOW); }
+    q_box(17, 19, 5, 5, f, f + 2, B_SNOW); q_set(18, 5, f + 1, B_SKYIRON);
     q_box(13, 19, 0 - 4, 4, f - 1, f - 1, B_SNOW);
-    q_box(14, 14, 0 - 5, 0 - 5, f, f + 1, B_ICE); q_box(16, 16, 0 - 5, 0 - 5, f + 1, f + 2, B_ICE);
+    q_box(14, 14, 0 - 5, 0 - 5, f, f + 1, B_SNOW); q_box(16, 16, 0 - 5, 0 - 5, f + 1, f + 2, B_SNOW);
     q_set(19, 0, f, B_CRATE);
 }
 fn lq_sign_drip(f0: i64, d: i64, f: i64) {
@@ -10921,13 +10930,14 @@ fn lq_tip_x(cx: i64, hour: i64) -> i64 { return cx - (LQ_TOWER_H * LQ_COT[hour])
 fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] * 42) / 100000; }
 fn lq_bad_ground(cx: i64, cz: i64) -> bool {
     let m: i64 = 8;
-    let h0: i64 = ll_ground(cx, cz); let mut lo: i64 = h0; let mut hi: i64 = h0;
+    let h0: i64 = ll_ground(cx, cz); lq_land = ll_o_b; let mut lo: i64 = h0; let mut hi: i64 = h0;
     if (ll_o_v != 0) { return true; }
     for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
     if (lo <= LL_SEA + 2 || hi > 50) { return true; }
     if (hi - lo > 7) { return true; }
     if (!lq_far_from_all(cx, cz, 24, 40)) { return true; }
     ll_edges(cx, cz, 10); if (ll_e_n != 0) { return true; }
+    if (!lq_pool_free(cx - 12, cz - 12, cx + 12, cz + 12)) { return true; }
     return false;
 }
 fn lq_place(s: i64, lx: i64, lz: i64) {
@@ -10935,7 +10945,7 @@ fn lq_place(s: i64, lx: i64, lz: i64) {
     if (k < 0 || lq_pbeaten(lx, lz, k)) { return; }
     let h: i64 = lq_hash(lx, lz, 5);
     let mut cx: i64 = 0; let mut cz: i64 = 0; let mut ok: bool = false;
-    for (let mut c: i64 = 0; c < 6 && !ok; c += 1) {
+    for (let mut c: i64 = 0; c < 4 && !ok; c += 1) {
         let hc: i64 = c == 0 ? h : lq_hash(lx, lz, 20 + c);
         cx = lx * 64 + 20 + (hc & 31); cz = lz * 64 + 20 + ((hc >> 5) & 31);
         ok = !lq_bad_ground(cx, cz);
@@ -11030,7 +11040,7 @@ fn pl_ship() {
     ll_b(p_cx - 5, p_hy - 1, p_cz - 3, p_cx + 5, p_hy - 1, p_cz + 3, B_SNOW);
     for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
         let d: i64 = dx * dx * 3 + dz * dz * 5; let h: i64 = d <= 12 ? 5 : (d <= 40 ? 4 : (d <= 80 ? 3 : (d <= 120 ? 2 : (d <= 150 ? 1 : 0))));
-        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_ICE); }
+        if (h > 0) { ll_b(p_cx + dx, p_hy, p_cz + dz, p_cx + dx, p_hy + h - 1, p_cz + dz, B_SNOW); }
     } }
     ll_b(p_cx - 3, p_hy, p_cz - 1, p_cx + 3, p_hy, p_cz + 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz - 1, p_cx + 3, p_hy + 1, p_cz - 1, B_BOARDS); ll_b(p_cx - 3, p_hy + 1, p_cz + 1, p_cx + 3, p_hy + 1, p_cz + 1, B_BOARDS);
     ll_b(p_cx, p_hy + 1, p_cz, p_cx, p_hy + 3, p_cz, B_WOOD); ll_s(p_cx + 2, p_hy + 1, p_cz, B_CRATE); ll_s(p_cx - 2, p_hy + 1, p_cz, B_SKYIRON);
@@ -13357,8 +13367,9 @@ global kp_fix: i64 = 1;
 fn kp_load() { kp_fix = 1; }
 fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; kp_fix = 1; }
 fn kp_plant(v: i64) -> bool { return v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH || v == B_SHINE; }
-fn kp_inside(x: i64, y: i64, z: i64) -> bool { return (solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z))) || (solid_cube(x, y + 1, z) && !kp_plant(vox_get(x, y + 1, z))); }
-fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && kp_inside(x, yy, z); i += 1) { yy += 1; } return yy; }
+fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z)); }
+fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }
+fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && (kp_solid(x, yy, z) || kp_solid(x, yy + 1, z)); i += 1) { yy += 1; } return yy; }
 fn kp_after_load() {
     if (kp_fix == 0 || vox_ready() < 48) { return; }
     kp_fix = 0;
@@ -13369,7 +13380,7 @@ fn kp_after_load() {
 fn kp_tick_lots() {
     let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
     if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; }
-    if (kp_i >= 9 || vox_ready() < 48) { return; }
+    if (kp_i >= 9 || vox_ready() < 48 || (kp_t & 15) != 0) { return; }
     let i: i64 = kp_i; kp_i += 1;
     let s: i64 = lq_site(lx + i % 3 - 1, lz + i / 3 - 1);
     ll_q_px = 1 << 40;
