@@ -19,15 +19,18 @@ fn fl_start() {                // once a world, before its first piece is made
 }
 fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
 fn is_slag(id: i64) -> bool { return id == B_SLAG || id == B_SRUN; }
-// the current at a cell: a small push (units of 1/256 block a tick) toward the lower of the four levels round it; 0 in still water
+// the current at a cell, in the units of a body's speed (1/4096 block a tick): 1.2 blocks a second the way the water runs there, also in a long ditch where the next cell stands no eighth lower;
+// 0 in still water. (A boat rows six times as fast, so one goes against it, and is carried down a canal with the oars in the boat)
 global fl_cx: i64 = 0; global fl_cz: i64 = 0;
+const FL_DRIFT: i64 = 80;
 fn fl_current(x: i64, y: i64, z: i64) {
     fl_cx = 0; fl_cz = 0;
     if (FLOW_ON == 0 || g_world != 3 || vox_get(x, y, z) != B_RUN) { return; }
-    let l: i64 = vox_level(x, y, z) & 15;
-    let e: i64 = vox_level(x + 1, y, z) & 15; let w: i64 = vox_level(x - 1, y, z) & 15; let n: i64 = vox_level(x, y, z + 1) & 15; let s: i64 = vox_level(x, y, z - 1) & 15;
-    let ex: i64 = (e == 0 ? l - 1 : e) - (w == 0 ? l - 1 : w); let ez: i64 = (n == 0 ? l - 1 : n) - (s == 0 ? l - 1 : s);
-    fl_cx = clamp(0 - ex * 12, 0 - 36, 36); fl_cz = clamp(0 - ez * 12, 0 - 36, 36);
+    let w: i64 = vox_level(x, y, z) >> 8;       // 1 to 8: +z, +z+x, +x, +x-z, -z, -z-x, -x, -x+z
+    if (w == 0) { return; }
+    let v: i64 = (w & 1) == 1 ? FL_DRIFT : (FL_DRIFT * 181) >> 8;
+    if (w >= 2 && w <= 4) { fl_cx = v; } else if (w >= 6) { fl_cx = 0 - v; }
+    if (w <= 2 || w == 8) { fl_cz = v; } else if (w >= 4 && w <= 6) { fl_cz = 0 - v; }
 }
 fn fl_carry() -> i64 { return FLOW_ON != 0 && g_world == 3 ? 32 : 0; }          // the bit of body_size: running water carries this body
 // what a cell beside water becomes when its block goes: the console lets the water in where it runs; in the old worlds the cell is water at once
@@ -95,7 +98,7 @@ fn fl_tick() {
         if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } }
     }
     let fx: i64 = g_px >> 8; let fz: i64 = g_pz >> 8;      // slag underfoot: an ember a second, and it throws you back
-    if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; let still: bool = g_vx == 0 && g_vz == 0; hit_player(1, still ? fx * 256 + 128 : g_px + g_vx, still ? fz * 256 + 128 : g_pz + g_vz, 900); } }
+    if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; let still: bool = g_vx == 0 && g_vz == 0; hit_player(1, still ? fx * 256 + 128 : g_px + g_vx, still ? fz * 256 + 128 : g_pz + g_vz, 300); } }
     if (fl_burn_t > 0) { fl_burn_t -= 1; }
 }
 // the bucket (one word holds what is in it, for all the buckets one has): empty it takes from water or a source of slag, full it pours a source out. X as its label says, or the button that places
@@ -116,16 +119,16 @@ fn fl_load_save(a: u8[], at: i64, end: i64) {
 // what the bucket is called and what it does, at the hand and in the satchel
 fn fl_bucket_name() -> i64 { return g_world == 3 && fl_bucket == B_WATER ? text("BUCKET OF WATER") : (g_world == 3 && fl_bucket == B_SLAG ? text("BUCKET OF SLAG") : text("BUCKET")); }
 fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("USE: SCOOP WATER"); }
-fn fl_aimed() -> i64 {         // the first water or slag along the look within four blocks, before the block one points at
+fn fl_aimed() -> i64 {         // the first spring along the look within four blocks and before the block one points at, also through water that runs before it (else what one has spilled could hardly be taken up); where there is none, the first water or slag
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
-    let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell();
+    let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell(); let mut runs: i64 = NONE;
     for (let mut d: i64 = 0; d < 34; d += 1) {
         let x: i64 = g_px + ((dx * d) >> 9); let y: i64 = eye_y() + ((dy * d) >> 9); let z: i64 = g_pz + ((dz * d) >> 9);
-        let l: i64 = vox_level(x >> 8, y >> 8, z >> 8) & 15;
-        if (l > 0 && (y & 255) < l * 32) { return cell(x >> 8, y >> 8, z >> 8); }
-        if (!is_none(stop) && cell(x >> 8, y >> 8, z >> 8) == stop) { return NONE; }
+        let l: i64 = vox_level(x >> 8, y >> 8, z >> 8);
+        if ((l & 15) > 0 && (y & 255) < (l & 15) * 32) { if ((l & 32) != 0) { return cell(x >> 8, y >> 8, z >> 8); } if (is_none(runs)) { runs = cell(x >> 8, y >> 8, z >> 8); } }
+        if (!is_none(stop) && cell(x >> 8, y >> 8, z >> 8) == stop) { return runs; }
     }
-    return NONE;
+    return runs;
 }
 fn fl_use_bucket() -> bool {
     if (FLOW_ON == 0 || g_world != 3 || g_inv_n[g_sel] <= 0 || g_inv_id[g_sel] != I_BUCKET) { return false; }
