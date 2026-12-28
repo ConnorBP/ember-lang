@@ -55,6 +55,13 @@ const run = async (w) => w.guard.check();
     check(w.fetches.length === 1 && w.fetches[0].url === 'https://x.test/play/' && w.fetches[0].init.cache === 'no-store', 'the page is asked for at its own address, without query, cache no-store');
     await run(w); check(w.fetches.length === 1 && w.reloads === 1, 'a second failure on the same page asks nothing more and reloads nothing');
   }
+  // 1b a page that stays open: first the same build (or no answer), later the site has moved on: the next game that fails asks again
+  for (const first of [{ build: 'aaaaaaaaaa' }, { reject: true }]) {
+    const w = world(); w.server = first; await run(w); w.server = { build: 'bbbbbbbbbb' }; const r = await run(w);
+    check(r.action === 'reload' && w.reloads === 1 && w.fetches.length === 2, 'asked again after ' + (first.build ? 'the same build' : 'no answer') + ': the newer build is found');
+    const c = mutant("if (r.action === 'none') asked = null;", ''); const w2 = world(null, c); w2.server = first; await run(w2); w2.server = { build: 'bbbbbbbbbb' }; await run(w2);
+    check(w2.reloads === 0, 'control: with the first answer kept for ever the page would stay old');
+  }
   // 2 same build
   { const w = world(); w.server = { build: 'aaaaaaaaaa' }; const r = await run(w);
     check(r.action === 'none' && r.why === 'same' && w.reloads === 0 && w.lines.length === 0 && w.prepared === 0, 'the same build: nothing happens');

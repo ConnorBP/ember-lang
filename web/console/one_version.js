@@ -66,7 +66,7 @@
         catch (e) { line(); return { action: 'line', why: 'no-storage', theirs: theirs }; }
         o.reload();
         return { action: 'reload', why: 'other', theirs: theirs };
-      });
+      }).then(function (r) { if (r.action === 'none') asked = null; return r; });   // the site may move on later: the next game that fails asks again
       return asked;
     }
     return { check: check };
