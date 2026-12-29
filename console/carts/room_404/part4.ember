@@ -356,6 +356,8 @@ fn init_ambient() {
 fn reset_run() {
     g_room = 0; // Room 401 Quiet Apt
     g_scene = 1; // Play
+    g_door_cd = 0;
+    g_pause_confirm = 0;
     g_px = 58 * 16;
     g_pz = 56 * 16;
     g_facing = 1;

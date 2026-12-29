@@ -461,6 +461,8 @@ global g_active_skill: i64 = 2; // highlighted badge
 
 global g_title_sel: i64 = 0;    // 0 ENTER, 1 CALM
 global g_pause_sel: i64 = 0;    // 0 RESUME, 1 CALM, 2 AUDIO, 3 RESTART, 4 TITLE
+global g_pause_confirm: i64 = 0; // 0 none, 3 confirm restart, 4 confirm title
+global g_door_cd: i64 = 0;       // cooldown ticks after entering a room
 global g_end_timer: i64 = 0;
 
 // Bounded collections
@@ -1544,6 +1546,8 @@ fn init_ambient() {
 fn reset_run() {
     g_room = 0; // Room 401 Quiet Apt
     g_scene = 1; // Play
+    g_door_cd = 0;
+    g_pause_confirm = 0;
     g_px = 58 * 16;
     g_pz = 56 * 16;
     g_facing = 1;
@@ -1698,7 +1702,7 @@ fn open_choice(ctx: i64) {
 }
 
 fn queue_room_swap(room: i64, wx: i64, wz: i64) {
-    if (g_fade_phase != 0) { return; }
+    if (g_fade_phase != 0 || g_door_cd > 0) { return; }
     g_pending_room = room;
     g_pending_wx = wx;
     g_pending_wz = wz;
@@ -1709,6 +1713,7 @@ fn queue_room_swap(room: i64, wx: i64, wz: i64) {
 
 fn enter_room_now() {
     g_room = g_pending_room;
+    g_door_cd = 30;
     g_px = g_pending_wx * 16;
     g_pz = g_pending_wz * 16;
     g_ego_x = g_px;
@@ -2195,6 +2200,7 @@ fn update_ambient() {
 }
 
 fn update_play() {
+    if (g_door_cd > 0) { g_door_cd -= 1; }
     // Handle room fade transition
     if (g_fade_phase == 1) {
         g_fade_t += 2;
@@ -2214,6 +2220,7 @@ fn update_play() {
     if (btnp(BTN_START)) {
         g_prev_scene = 1;
         g_pause_sel = 0;
+        g_pause_confirm = 0;
         g_scene = 5;
         sfx_ui();
         return;
@@ -2488,18 +2495,25 @@ fn update_tick() {
         5 => { // Pause (exposes CALM & AUDIO mute toggle!)
             if (btnp(BTN_UP)) {
                 g_pause_sel = (g_pause_sel + 4) % 5;
+                g_pause_confirm = 0;
                 sfx_ui();
             } else if (btnp(BTN_DOWN)) {
                 g_pause_sel = (g_pause_sel + 1) % 5;
+                g_pause_confirm = 0;
                 sfx_ui();
             } else if (btnp(BTN_B) || btnp(BTN_START)) {
                 if (btn(BTN_B)) { g_b_consumed = true; }
-                g_scene = g_prev_scene;
+                if (g_pause_confirm != 0) {
+                    g_pause_confirm = 0;
+                } else {
+                    g_scene = g_prev_scene;
+                }
                 sfx_ui();
             } else if (btnp(BTN_A)) {
                 match (g_pause_sel) {
-                    0 => { g_scene = g_prev_scene; sfx_ui(); },
+                    0 => { g_pause_confirm = 0; g_scene = g_prev_scene; sfx_ui(); },
                     1 => {
+                        g_pause_confirm = 0;
                         g_calm = !g_calm;
                         write_save();
                         g_music_state = -1;
@@ -2507,19 +2521,35 @@ fn update_tick() {
                         sfx_ui();
                     },
                     2 => {
+                        g_pause_confirm = 0;
                         g_muted = !g_muted;
                         g_music_state = -1;
                         update_music();
                     },
-                    3 => { sfx_confirm(); reset_run(); },
+                    3 => {
+                        if (g_pause_confirm != 3) {
+                            g_pause_confirm = 3;
+                            sfx_ui();
+                        } else {
+                            g_pause_confirm = 0;
+                            sfx_confirm();
+                            reset_run();
+                        }
+                    },
                     _ => {
-                        g_scene = 0;
-                        g_title_sel = 0;
-                        g_shutdown = false;
-                        g_shutdown_t = 0;
-                        load_palette();
-                        g_music_state = -1;
-                        update_music();
+                        if (g_pause_confirm != 4) {
+                            g_pause_confirm = 4;
+                            sfx_ui();
+                        } else {
+                            g_pause_confirm = 0;
+                            g_scene = 0;
+                            g_title_sel = 0;
+                            g_shutdown = false;
+                            g_shutdown_t = 0;
+                            load_palette();
+                            g_music_state = -1;
+                            update_music();
+                        }
                         sfx_ui();
                     }
                 }
@@ -4493,13 +4523,13 @@ fn draw_pause_menu() {
             0 => { text("RESUME"); },
             1 => { text(g_calm ? "CALM MODE: ON" : "CALM MODE: OFF"); },
             2 => { text(g_muted ? "AUDIO: MUTED" : "AUDIO: ON"); },
-            3 => { text("RESTART"); },
-            _ => { text("TITLE"); }
+            3 => { text(g_pause_confirm == 3 ? "RESTART? [A] YES" : "RESTART"); },
+            _ => { text(g_pause_confirm == 4 ? "TITLE? [A] YES" : "TITLE"); }
         }
     }
     color(C_FOG);
     cursor(28, 112);
-    text("HOLD B: 3-BEAT BREATH");
+    text(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
 }
 
 fn draw_pipe_rhythm() {
