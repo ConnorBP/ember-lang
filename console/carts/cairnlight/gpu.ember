@@ -412,9 +412,10 @@ fn land(x: f32, y: f32) -> i64 {
         let ax: f32 = h.at.x + ox;
         let az: f32 = h.at.z + oz;
         b = bw;
-        if (!plain) { let w: Wave = water_waves(ax, az, d, h.far); tone = w.tone; crest = w.crest; if (side == 0) { sd = w.dir; } }
-        else if (side == 0) { tone = 1.0 + d.y; tone = tone * tone * tone; sd = vec3(d.x, 0.07 - d.y, d.z); }      // (PLAIN: a flat mirror)
-        if (sk < 0.3) { tone = min(tone, 0.1); sd = vec3(d.x, 0.0 - 1.0, d.z); }      // no sky over it (a cave): no sky in it
+        let w: Wave = water_waves(ax, az, d, h.far);
+        tone = w.tone; crest = w.crest;
+        if (side == 0) { sd = w.dir; }
+        if (sk < 0.3) { tone = tone * 0.3 - 0.06; sd = vec3(0.0, 0.0 - 1.0, 0.0); }      // no sky over it (a cave): no sky in it
         if (side == 0) {
             let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: the foam's noise fades to flat with distance, so a walk does not make it blink
             // the foam: the nearest land of the cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count

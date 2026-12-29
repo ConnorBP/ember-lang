@@ -4,6 +4,7 @@
 // No lattice: the long waves bend the short ones, and the ripples are as long as twelve rows of the picture are high, near and far alike (their length doubles with the distance, two lengths change
 // over smoothly), so there are neither spots nor dots. The wind comes in patches that wander: ruffled here, a mirror there.
 // One number says what water it is, gl_wide (water_tick): a pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam.
+// (What it costs on the handheld's chip is decided less by these sums than by how many numbers live at once in `land`: the water has a way of its own there, beside the land's.)
 
 global gl_wide: f32 = 1.0;           // the water round the player: 0 a pond, 1 a lake or a river, 2 the open sea; it changes slowly
 global gl_wind: f32 = 1.0;           // (from it) how strongly the wind ruffles the water
@@ -29,7 +30,7 @@ fn water_tick(x: i64, z: i64) {
     let c: f32 = gl_wide_c as f32;                  // of 64: 1 or less a pond, 9 to 22 a lake, 40 the sea
     let want: f32 = min(clamp((c - 1.0) * 0.125, 0.0, 1.0) + clamp((c - 22.0) * 0.0556, 0.0, 1.0) + (gale_now() ? 0.8 : 0.0), 2.0);
     gl_wide = first ? want : gl_wide + clamp(want - gl_wide, 0.0 - 0.004, 0.004);
-    gl_wind = 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = max(gl_wide - 1.0, 0.0);
+    gl_wind = g_set_light != 0 ? 0.0 : 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = g_set_light != 0 ? 0.0 : max(gl_wide - 1.0, 0.0);      // (PLAIN: nearly a flat mirror)
 }
 
 struct Wave { dir: vec3; tone: f32; crest: f32; }      // where the look goes from the water; how much of the sky is seen in it (0 to 1); the crests of the ripples (-1.3 to 1.3; 2: a line of foam)
@@ -56,17 +57,18 @@ fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let be: f32 = 1.6 * b + a - t * 0.24 * (o + 4.0);
     let p: f32 = sin((x * ux + z * uz) * k + be) * (1.0 - lg + o);
     let q: f32 = sin((x * vx + z * vz) * k + be - t * 0.24) * (lg - o);
+    let r: f32 = sin((odd ? x * 3.0 - z * 4.0 : x * 5.0 - z * 2.0) * k + 1.3 * p + b - t * 0.3 * (o + 4.0)) * (lg - o) * (1.0 - lg + o) * 2.4;      // and a third across them, where they change over
     let am: f32 = gl_wind * (0.05 + 0.16 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * sin(x * 0.564505 + z * 0.957204 - t * 0.7 + 1.5 * b));
     let hi: f32 = 0.03 + 0.08 * gl_swell;
-    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * (p * ux + q * vx * 0.5) * 0.32;
-    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * (p * uz + q * vz * 0.5) * 0.32;
+    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * ((p * ux + q * vx * 0.5) * 0.32 + r * 0.8);
+    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * ((p * uz + q * vz * 0.5) * 0.32 - r * 0.5);
     let ws: f32 = d.x * sx + d.z * sz;
     let mut w: Wave;
     w.dir = vec3(d.x + 3.0 * dy * sx, abs(dy + 3.0 * ws) + 0.07, d.z + 3.0 * dy * sz);
     let f: f32 = 1.0 - clamp(dy - ws * 1.5, 0.0, 1.0);
     let fr: f32 = f * f * f;
     w.crest = p + q + 0.35 * b;
-    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
+    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q + r)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
     // lines of foam on the crests of the swell, broken by the ripples: a pale edge, a white middle, two rows or more of the picture wide
     let fo: f32 = a + gl_swell * 0.15 - 1.14 + min(row * 0.06, 0.06);
     if (fo > 0.0 && p + q > 0.0) { w.crest = fo + 0.02 * (p + q) > 0.012 ? 2.0 : 1.6; }
