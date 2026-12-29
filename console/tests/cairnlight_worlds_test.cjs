@@ -255,7 +255,7 @@ async function touch(s, dx) {
 
 // ================================================================ seeds
 const PINS = [['LANTERN', 901145679], ['lantern', 901145679], ['Lantern', 901145679], ['MOSS', 537708435], ['A', 67892940], ['ZZZZZZZZZZZZ', 869497701], ['007', 583742990], ['1234567890', 554231876],
-  ['0', 0], ['1', 1], ['999999999', 999999999], ['1000000000', 1000000000], ['1073741823', 1073741823], ['1073741824', 0], ['a1', 466997319], ['ABC', 478424939], ['12AB', 391277705], ['EMBER', 280662500], ['0007', 787335120], ['00', 569209421],
+  ['0', 0], ['1', 1], ['999999999', 999999999], ['1000000000', 1000000000], ['1073741823', 1073741823], ['1073741824', 826796402], ['a1', 466997319], ['ABC', 478424939], ['12AB', 391277705], ['EMBER', 280662500], ['0007', 787335120], ['00', 569209421],
   ['9', 9], ['10', 10], ['100', 100], ['LONG LAND', 1057601864], ['QUILL', 481281942], ['DUSK1', 41427483], ['42', 42], ['31415926', 31415926], ['2147483648', 651603412]];
 async function seedsSection() {
   section('seeds');
@@ -404,8 +404,9 @@ async function hopTo(s, x, z) {
 const marker = async (s, x, z) => { s.cmd(305, (x >> 4) << 4, 63, (z >> 4) << 4); return (await tk(s, 0)).extra[0]; };   // the cell a piece made with rule 2 holds a block in
 async function growSection(src2, name, ctl) {
   const host = new Host();
-  let s = await boot(host, src2);
-  await toTitle(s);
+  let s = await boot(host);                            // HOME, begun in the game of today (land 1)
+  await toTitle(s); await playWorld(s); await cmd(s, 17); await run(s, 20, 0); await leaveToTitle(s);
+  s = await reboot(host, src2);
   await playWorld(s);                                  // HOME: version 1, though the game's newest is 2
   let c = await cur(s);
   const R = {};
@@ -509,7 +510,7 @@ async function killsSection() {
     return !!x && !(b && b.length > 7672);
   };
   check(!(await lost(CART)), 'an erase killed while the directory is still being written leaves the world listed with its block, or not listed');
-  control(await lost(mutate(CART, 'g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;', 'blob_save(g_wd_img[..], sl); vox_world_erase(id);')), 'an erase that empties the block without waiting for the directory');
+  control(await lost(mutate(CART, 'g_wd_er = 1; g_wd_ert = 0; g_wd_wait = 0;', 'blob_save(g_wd_img[..], get32(g_wd_img[..], 8)); vox_world_erase(get32(g_wd_img[..], 9)); g_wd_er = 0;')), 'an erase that empties the block without waiting for the directory');
 }
 async function killsRun(src, N, quiet) {
   let badTotal = 0; QUIET = quiet;
@@ -776,14 +777,18 @@ async function noroomSection() {
   const same = blocks.every((b, i) => { const c = blockOf(host, i + 3); return (c ? c.toString('base64') : null) === b; });
   check(same, 'and no slot was written');
   // the control: a list that does not know it is full
-  const s2 = await boot(new Host(), mutate(CART, 'wd_count() < WD_MAX && wd_free_slot() >= 0 && ', ''));
+  const s2 = await boot(new Host(), mutate(CART, 'wd_count() < WD_MAX && wd_next_id() < WD_HOME_ID + WD_ID_MAX && wd_free_slot() >= 0 && ', ''));
   await toTitle(s2);
   for (let i = 1; i <= 11; i++) await quickNew(s2, 'W' + i);
   await openList(s2);
   control((await ui(s2)).room === true, 'a rule that forgets the limit of worlds');
   host.drv.unbind(); s2.host.drv.unbind();
+  // the list of twelve worlds is lost: all of them come back from their blocks (the work of a tick stays within the console's limit)
+  const all = await ALL3(s = await reboot(host)); host.bs.slots[4] = { a: null, b: null };
+  s = await reboot(host);
+  check((await worlds(s)).n === 12 && (await ALL3(s)) === all, 'twelve worlds and no list: all twelve are found');
   // an erase gives the room back
-  s = await boot(host); await toTitle(s);
+  s = await reboot(host);
   await listChoose(s, 5, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 100); await run(s, 10, 0); await flush(s); await run(s, 40, 0);
   u = await ui(s);
   check(u.room === true && (await worlds(s)).n === 11, 'an erase gives the room back (eleven worlds, room again)');
@@ -927,7 +932,7 @@ async function safeSection() {
   check(r >= 12, 'what one had when one left a world is saved, also when a save was being written just then (' + r + ')');
   control((await busySwitch(mutate(CART, 'fn save_last() { g_sv_last = 1; ', 'fn save_last() { '))) < 12, 'a last save that is refused while another is being written');
   for (const how of ['gone', 'stale', 'damaged']) { r = await lostList(CART, how); check(r.ok, 'the list is ' + how + ': the worlds come back from their blocks, with name, seed and land, and the list is written again (' + JSON.stringify(r) + ')'); }
-  control(!(await lostList(mutate(CART, '{ wd_adopt(sl); }', '{ }'), 'stale')).ok, 'a game that believes the list alone');
+  control(!(await lostList(mutate(CART, '{ wd_adopt(sl); return false; }', '{ return false; }'), 'stale')).ok, 'a game that believes the list alone');
   r = await damagedWorld(CART);
   check(r.asked && r.saved && r.built && r.id === 4001 && r.kept === 0, 'a world with a damaged block, chosen in the list: asked first, its buildings stay, it is saved again (' + JSON.stringify(r) + ')');
   r = await keptHome(CART);

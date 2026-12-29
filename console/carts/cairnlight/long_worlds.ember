@@ -36,6 +36,7 @@ const WF_FIRES: i64 = 15;               // how many fires burn
 global g_wd_img: u8[1024];              // the directory as it is kept (slot 4)
 global g_wd_state: i64 = 0;             // 0 not read yet, 1 read or made, 2 a newer game's (never written over)
 global g_wd_due: i64 = 0;               // the directory in memory is owed to the store
+global g_wd_scan: i64 = 0;              // the slot that is looked at for a world no list names (0: done)
 global g_wd_retry: i64 = 0;             // ticks until a write the store refused is tried again
 global g_wd_cur: i64 = 0;               // the world in play or on the title: its index
 global g_wd_auto: i64 = 0;              // 1: when the world is loaded, begin play at once (a world was chosen in the list)
@@ -169,8 +170,8 @@ fn wd_adopt(sl: i64) {
 }
 // The host's answers are in (the cart may ask from the third tick on): the directory is read once, then kept. A directory of a newer game is left alone, and only HOME is offered then
 fn wd_busy() -> bool { return blob_info(WD_DIR_SLOT, 0) == 1 || blob_info(WD_HOME_SLOT, 0) == 1; }
-fn wd_start() {
-    if (g_wd_state != 0) { return; }
+fn wd_start() -> bool {
+    if (g_wd_state != 0) { return g_wd_scan == 0 || wd_scan(); }
     let a: u8[] = g_wd_img[..];
     let n: i64 = blob_info(WD_DIR_SLOT, 0) == 2 ? blob_load(a, WD_DIR_SLOT) : 0;
     let newer: bool = n < 0 || (n > 0 && get32(a, 0) == WD_MAGIC && get32(a, 1) > 1);
@@ -178,12 +179,19 @@ fn wd_start() {
     if (!read) { wd_make_home(); if (wd_block_id(WD_HOME_SLOT) != 0) { wd_from_block(0, WD_HOME_SLOT); } }
     g_wd_state = newer ? 2 : 1;
     if (get32(a, 8) != 0) { g_wd_er = 1; g_wd_ert = 0; }                  // an erase the program did not live to finish
-    if (!newer) {
-        let mut used: i64 = 1 << get32(a, 8);
-        for (let mut i: i64 = 0; i < wd_count(); i += 1) { used = used | (1 << wd_slot(i)); }
-        for (let mut sl: i64 = WD_SLOT0; sl < WD_SLOT0 + 11; sl += 1) { if (((used >> sl) & 1) == 0) { wd_adopt(sl); } }
+    g_wd_scan = newer ? WD_SLOT0 + 11 : WD_SLOT0;
+    return wd_scan();
+}
+// the blocks no list names (none, on any day but a bad one), one a tick: reading a block of 128 KB is work. True when all slots were looked at
+fn wd_scan() -> bool {
+    while (g_wd_scan < WD_SLOT0 + 11) {
+        let sl: i64 = g_wd_scan;
+        g_wd_scan += 1;
+        if (blob_info(sl, 0) == 2 && wd_index_of_slot(sl) < 0 && get32(g_wd_img[..], 8) != sl) { wd_adopt(sl); return false; }
     }
+    g_wd_scan = 0;
     wd_pick_last();
+    return true;
 }
 // a world of a land this game does not know (it was made or grown by a newer one) is shown and never played: the land would be another one
 fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST; }
@@ -196,7 +204,7 @@ fn wd_pick_last() {
 // the directory goes to the store now; what the store refuses is tried again every ten seconds (wd_sync, once a tick)
 fn wd_write() { g_wd_due = 1; g_wd_retry = 0; wd_sync(); }
 fn wd_sync() {
-    if (g_wd_state != 1) { return; }
+    if (g_wd_state != 1 || g_wd_scan != 0) { return; }
     let st: i64 = blob_info(WD_DIR_SLOT, 0);
     if (g_wd_retry > 0) { g_wd_retry -= 1; return; }
     if (g_wd_due == 0) { if (st == 3) { g_wd_due = 1; g_wd_retry = 600; } return; }
@@ -206,12 +214,8 @@ fn wd_sync() {
     if (blob_save(a, WD_DIR_SLOT + 16 * WD_IMG) != 0) { g_wd_due = 0; }
 }
 fn wd_index_of_id(id: i64) -> i64 { for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_id(i) == id) { return i; } } return 0 - 1; }
-fn wd_free_slot() -> i64 {
-    let mut used: i64 = 0;
-    for (let mut i: i64 = 1; i < wd_count(); i += 1) { used = used | (1 << wd_slot(i)); }
-    for (let mut s: i64 = WD_SLOT0; s < WD_SLOT0 + 11; s += 1) { if (((used >> s) & 1) == 0) { return s; } }
-    return 0 - 1;
-}
+fn wd_index_of_slot(sl: i64) -> i64 { for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_slot(i) == sl) { return i; } } return 0 - 1; }
+fn wd_free_slot() -> i64 { for (let mut s: i64 = WD_SLOT0; s < WD_SLOT0 + 11; s += 1) { if (wd_index_of_slot(s) < 0) { return s; } } return 0 - 1; }
 // is there room for one more world? (the directory, the slots, and the console's world files: bit 16 of vox_saved says they are full)
 fn wd_room() -> bool { return g_wd_state == 1 && g_wd_er == 0 && wd_count() < WD_MAX && wd_next_id() < WD_HOME_ID + WD_ID_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
 // the rows of the list: the world played last on top, then the one before it
@@ -487,7 +491,7 @@ fn wd_draw_list() {
             cursor(8, y); text(sel ? ">" : " ");
             cursor(24, y); wd_name_text(i);
             color(wd_known(i) ? C_DIM : C_FLAME); cursor(76, y); text("LAND "); num(wd_ver(i));
-            color(C_DIM); cursor(104, y); if (wd_get(i, WF_DAY) > 0) { text("DAY "); num(wd_get(i, WF_DAY)); } else { text("NEW"); }
+            color(C_DIM); cursor(106, y); if (wd_get(i, WF_DAY) > 0) { text(wd_get(i, WF_DAY) > 999 ? "DAY" : "DAY "); num(wd_get(i, WF_DAY)); } else { text("NEW"); }
             if (wd_get(i, WF_FIRES) > 0) { color(C_FLAME); rect(137, y + 2, 3, 3); rect(138, y, 1, 2); color(C_AMBER); rect(138, y + 3, 1, 2); color(C_DIM); cursor(142, y); num(min_i64(wd_get(i, WF_FIRES), 999)); }
         } else {
             let ok: bool = wd_room();

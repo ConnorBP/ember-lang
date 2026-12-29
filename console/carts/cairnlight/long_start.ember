@@ -27,7 +27,7 @@ fn ll_home_place() {
 fn ll_load_step() {
     if (g_lt == 0) {
         if (g_mt < 3 || wd_busy()) { return; }      // the host hands the stored games over a moment after the cart is loaded; a save being written is waited for
-        wd_start();                                // the list of worlds, once (worlds: long_worlds.ember): which one is in play, its slot, its id, its land
+        if (!wd_start()) { return; }               // the list of worlds, once (worlds: long_worlds.ember): which one is in play, its slot, its id, its land
         let cw: i64 = g_wd_cur;
         let sl: i64 = wd_slot(cw);
         let home: bool = cw == 0;
