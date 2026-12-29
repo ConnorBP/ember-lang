@@ -425,6 +425,8 @@ global g_active_skill: i64 = 2; // highlighted badge
 
 global g_title_sel: i64 = 0;    // 0 ENTER, 1 CALM
 global g_pause_sel: i64 = 0;    // 0 RESUME, 1 CALM, 2 AUDIO, 3 RESTART, 4 TITLE
+global g_pause_confirm: i64 = 0; // 0 none, 3 confirm restart, 4 confirm title
+global g_door_cd: i64 = 0;       // cooldown ticks after entering a room
 global g_end_timer: i64 = 0;
 
 // Bounded collections

@@ -179,6 +179,7 @@ fn update_ambient() {
 }
 
 fn update_play() {
+    if (g_door_cd > 0) { g_door_cd -= 1; }
     // Handle room fade transition
     if (g_fade_phase == 1) {
         g_fade_t += 2;
@@ -198,6 +199,7 @@ fn update_play() {
     if (btnp(BTN_START)) {
         g_prev_scene = 1;
         g_pause_sel = 0;
+        g_pause_confirm = 0;
         g_scene = 5;
         sfx_ui();
         return;
