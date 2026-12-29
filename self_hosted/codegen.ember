@@ -2615,7 +2615,27 @@ fn cg_eval_float_binexpr(e: i64, t: i64) -> i64 {
     if (op == (BinOp::Sub as i64)) { cg_float_op(0x5C, is64); return 0; }
     if (op == (BinOp::Mul as i64)) { cg_float_op(0x59, is64); return 0; }
     if (op == (BinOp::Div as i64)) { cg_float_op(0x5E, is64); return 0; }
+    if (cg_target != CG_TARGET_ARM64 && (op == (BinOp::Lt as i64) || op == (BinOp::Le as i64))) {
+        if (is64 == 1) { cg_byte(0x66); } cg_byte(0x0F); cg_byte(0x2E); cg_byte(cg_modrm(3, XMM1, XMM0));
+        let mut cc_sw: i64 = COND_AE;
+        if (op == (BinOp::Lt as i64)) { cc_sw = COND_A; }
+        cg_setcc_al(cc_sw); cg_movzx_rax_al(); return 0;
+    }
     cg_float_cmp(is64);
+    if (cg_target != CG_TARGET_ARM64 && (op == (BinOp::Eq as i64) || op == (BinOp::Neq as i64))) {
+        if (op == (BinOp::Eq as i64)) {
+            // NaN-safe ==: PF=0 && ZF=1 (setnp dl; sete al; and al, dl)
+            cg_byte(0x0F); cg_byte(0x9B); cg_byte(0xC2);
+            cg_byte(0x0F); cg_byte(0x94); cg_byte(0xC0);
+            cg_byte(0x20); cg_byte(0xD0);
+        } else {
+            // NaN-safe !=: PF=1 || ZF=0 (setp dl; setne al; or al, dl)
+            cg_byte(0x0F); cg_byte(0x9A); cg_byte(0xC2);
+            cg_byte(0x0F); cg_byte(0x95); cg_byte(0xC0);
+            cg_byte(0x08); cg_byte(0xD0);
+        }
+        cg_movzx_rax_al(); return 0;
+    }
     let mut cc: i64 = COND_E;
     if (op == (BinOp::Neq as i64)) { cc = COND_NE; }
     if (op == (BinOp::Lt as i64)) { cc = COND_B; }

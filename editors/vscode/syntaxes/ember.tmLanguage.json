@@ -177,8 +177,8 @@
     },
 
     "keywords-control": {
-      "comment": "Control-flow keywords incl. match and for-each 'in' (lexer: Kw_match, Kw_in)",
-      "match": "\\b(if|else|while|do|for|switch|case|default|break|continue|return|match|in|assert)\\b",
+      "comment": "Control-flow keywords incl. match, try/catch/throw, yield, and for-each 'in'",
+      "match": "\\b(if|else|while|do|for|switch|case|default|break|continue|return|match|in|assert|try|catch|throw|yield)\\b",
       "name": "keyword.control.ember"
     },
 
@@ -189,8 +189,8 @@
     },
 
     "keywords-operator": {
-      "comment": "Cast / meta keywords: as, auto, sizeof, offsetof",
-      "match": "\\b(as|auto|sizeof|offsetof)\\b",
+      "comment": "Cast / meta / allocation keywords: as, auto, sizeof, offsetof, static_assert, new, delete",
+      "match": "\\b(as|auto|sizeof|offsetof|static_assert|new|delete)\\b",
       "name": "keyword.operator.ember"
     },
 
@@ -201,8 +201,8 @@
     },
 
     "constants": {
-      "comment": "Boolean literals (lexer maps true/false to BoolLit)",
-      "match": "\\b(true|false)\\b",
+      "comment": "Boolean and null literals",
+      "match": "\\b(true|false|null)\\b",
       "name": "constant.language.ember"
     },
 

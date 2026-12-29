@@ -64,6 +64,16 @@ if [ -z "$BIN_PATH" ] || [ ! -f "$BIN_PATH" ]; then
     exit 2
 fi
 
+if [ -n "$MARKET_URL" ]; then
+    python3 -I - "$MARKET_URL" <<'PY' || exit 2
+import re, sys
+u = sys.argv[1]
+if not re.fullmatch(r'https?://[A-Za-z0-9._:/-]+', u):
+    sys.stderr.write('error: --market-url must be an http(s) URL without shell/query characters\n')
+    sys.exit(2)
+PY
+fi
+
 if [ "$STAGE_ONLY" -eq 1 ]; then
     STAGE_DIR="$OUT_PATH"
     mkdir -p "$STAGE_DIR"
@@ -160,7 +170,12 @@ pm_platform_helper "$GAMEDIR/ember_pocket_native"
 
 pm_finish
 EOF
-sed -i.bak "s|__DEFAULT_MARKET_URL__|${MARKET_URL}|g" "$STAGE_DIR/Ember Pocket.sh" && rm -f "$STAGE_DIR/Ember Pocket.sh.bak"
+python3 -I - "$STAGE_DIR/Ember Pocket.sh" "$MARKET_URL" <<'PY'
+import sys
+path, market = sys.argv[1], sys.argv[2]
+data = open(path, 'rb').read().replace(b'__DEFAULT_MARKET_URL__', market.encode('utf-8'))
+open(path, 'wb').write(data)
+PY
 chmod 755 "$STAGE_DIR/Ember Pocket.sh"
 
 # 4. Write PortMaster metadata (port.json).
