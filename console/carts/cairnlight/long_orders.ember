@@ -27,6 +27,7 @@ global ld_msg: i64 = 0; global ld_msg_t: i64 = 0; global ld_mg: i64 = 0; global 
 global ld_pot_t: i64 = 0; global ld_lastg: i64 = 0 - 1;
 global ld_air_y: i64 = 0; global ld_air: bool = false; global ld_was_boat: bool = false; global ld_py0: i64 = 0; global ld_jumps0: i64 = 0;
 global ld_cg: i64[8]; global ld_cs: i64[8]; global ld_cn: i64[8]; global ld_cid: i64[8];       // the cargo of up to eight carts: the thing, the good, the state, how many loads
+global ld_cl: i64[8]; global ld_cln: i64 = 0; global ld_cb: i64[4]; global ld_cbn: i64 = 0; global ld_ct: i64 = 0 - 99;
 global ld_lost: i64 = 0; global ld_made: i64 = 0; global ld_boomed: i64 = 0;                  // counters (the test reads them)
 const LD_M_GOT: i64 = 1; const LD_M_LOST: i64 = 2; const LD_M_WORK: i64 = 3; const LD_M_POT: i64 = 4; const LD_M_FULL: i64 = 5; const LD_M_WET: i64 = 6; const LD_M_LADDER: i64 = 7; const LD_M_BOAT: i64 = 8; const LD_M_CART: i64 = 9;
 const LD_M_BOOM: i64 = 10; const LD_M_SET: i64 = 11; const LD_M_UNLOAD: i64 = 12; const LD_M_NOROOM: i64 = 13;
@@ -202,7 +203,7 @@ fn ld_at(x: i64, y: i64, z: i64) -> i64 {          // the load whose block it is
 fn ld_holding() -> bool { return ld_good >= 0; }
 fn ld_busy() -> bool { return ld_good >= 0; }
 // the load in your arms is set down: where you look, a block away, else at your feet. false: it will not go anywhere (water: it floats there)
-fn ld_down(feet: bool) -> bool {
+fn ld_down(feet: bool) -> bool { ld_ct = 0 - 99;
     if (ld_good < 0) { return false; }
     let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8; let by: i64 = g_py >> 8;
     let fx: i64 = (isin(g_yaw16 >> 4) * 3 + 8192) >> 14; let fz: i64 = (icos(g_yaw16 >> 4) * 3 + 8192) >> 14;       // (the cell in front: 0 or 1 block each way)
@@ -222,7 +223,7 @@ fn ld_take(o: i64) {
     sfx_pickup(); ld_say(LD_M_GOT, ld_good, 0); save_soon();
 }
 // a new load made by work: in your arms when they are free, else at your feet
-fn ld_make(g: i64) {
+fn ld_make(g: i64) { ld_ct = 0 - 99;
     ld_made += 1; ld_cnt[g] = 0; if (g == 7) { ld_coal = 0; }
     if (ld_good < 0 && !lf_busy()) { ld_good = g; ld_state = LD_FULL; ld_age = 0; sfx_pickup(); ld_say(LD_M_GOT, g, 0); save_soon(); return; }
     let by: i64 = g_py >> 8; let y: i64 = ld_spot(g_px >> 8, by, g_pz >> 8);
@@ -424,7 +425,7 @@ fn ld_aim_thing(kind: i64, r: i64) -> i64 {             // a boat or cart within
 }
 fn ld_use_pressed() -> bool { return btnp(8) || (g_stk == 0 && btnp(5)) || (g_stk != 0 && btnp(12)); }
 fn ld_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ld_use_pressed() && !bt_on && ld_act(id); }
-fn ld_act(id: i64) -> bool {
+fn ld_act(id: i64) -> bool { ld_ct = 0 - 99;
     if (ld_good >= 0) {
         if (id == B_BOARD || id == B_BELL) { return false; }         // the board takes it (ob_use)
         let b: i64 = ld_aim_thing(BT_KIND, 6);
@@ -455,6 +456,15 @@ fn ld_tick() {
 
 // ---- drawing: the one in your arms (low in front of you, a little to the right), the ones that lie about and the ones in boats ----
 fn ld_light(x: i64, y: i64, z: i64) -> i64 { return clamp(bt_light(x, y, z), 20, 100); }
+// what lies near, looked up every eight ticks only (a search of the things costs more than the pictures of a few loads)
+fn ld_cache() {
+    if (g_play_t - ld_ct < 8 && g_play_t >= ld_ct) { return; }
+    ld_ct = g_play_t; ld_cln = 0; ld_cbn = 0;
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, LD_KIND);
+    for (let mut i: i64 = 0; i < n && ld_cln < 8; i += 1) { ld_cl[ld_cln] = thing_nth(i); ld_cln += 1; }
+    let nb: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, BT_KIND);
+    for (let mut i: i64 = 0; i < nb && ld_cbn < 4; i += 1) { ld_cb[ld_cbn] = thing_nth(i); ld_cbn += 1; }
+}
 fn ld_draw() {
     if (ld_good >= 0 && !bt_on && g_mode == M_PLAY) {
         // in the arms: before the chest, where the eye looks along the way (the pot's place in the picture), a little low and bobbing with the step
@@ -468,18 +478,18 @@ fn ld_draw() {
         vox_at(eye_x() + fx - ((ux * low) >> 14), eye_y() + fy - ((uy * low) >> 14), eye_z() + fz - ((uz * low) >> 14));
         vox_body(LD_MODEL, yw, 100);
     }
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, LD_KIND); let mut shown: i64 = 0;
-    for (let mut i: i64 = 0; i < n && shown < 8; i += 1) {
-        let o: i64 = thing_nth(i); let g: i64 = thing_get(o, 4); if (g < 0 || g > 7) { continue; }
+    ld_cache();
+    let mut shown: i64 = 0;
+    for (let mut i: i64 = 0; i < ld_cln && shown < 8; i += 1) {
+        let o: i64 = ld_cl[i]; if (thing_get(o, 0) != LD_KIND) { continue; } let g: i64 = thing_get(o, 4); if (g < 0 || g > 7) { continue; }
         let x: i64 = thing_get(o, 1); let y: i64 = thing_get(o, 2); let z: i64 = thing_get(o, 3);
         ld_boxes(g, thing_get(o, 5));
         let float: i64 = (is_water(vox_get(x, y - 1, z)) ? 0 - 100 : 0) + (is_water(vox_get(x, y, z)) ? 0 - 40 : 0);
         vox_at(x * 256 + 128, y * 256 + float, z * 256 + 128); vox_body(LD_MODEL, (o * 611) & 4095, ld_light(x, y, z)); shown += 1;
     }
     // loads in the boats near (the boat you sit in is drawn at its own place)
-    let nb: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, BT_KIND);
-    for (let mut i: i64 = 0; i < nb && i < 4 && shown < 8; i += 1) {
-        let o: i64 = thing_nth(i); let b: i64 = thing_get(o, 5); if (b == 0) { continue; }
+    for (let mut i: i64 = 0; i < ld_cbn && shown < 8; i += 1) {
+        let o: i64 = ld_cb[i]; if (thing_get(o, 0) != BT_KIND) { continue; } let b: i64 = thing_get(o, 5); if (b == 0) { continue; }
         let h: i64 = thing_get(o, 4) & 4095; let sx: i64 = isin(h); let cz: i64 = icos(h);
         let mut px: i64 = bt_x(o); let mut pz: i64 = bt_z(o); let mut py: i64 = thing_get(o, 2) * 256;
         if (bt_on && o == bt_id) { px = bt_px; pz = bt_pz; }
@@ -495,11 +505,10 @@ fn ld_draw() {
 
 // the loads in the tubs of the carts near (one on the floor of the tub, the second on it)
 fn ld_carts_draw(shown: i64) {
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND);
-    let mut ids: i64[6]; let mut m: i64 = 0;
-    for (let mut i: i64 = 0; i < n && m < 6; i += 1) { ids[m] = thing_nth(i); m += 1; }
-    for (let mut i: i64 = 0; i < m && shown < 8; i += 1) {
-        let id: i64 = ids[i]; let s: i64 = ld_cslot(id); if (s < 0) { continue; }
+    for (let mut s: i64 = 0; s < 8 && shown < 8; s += 1) {
+        if (ld_cn[s] == 0) { continue; }
+        let id: i64 = ld_cid[s]; if (thing_get(id, 0) != CT_KIND) { continue; }
+        if (abs(thing_get(id, 1) - (g_px >> 8)) > 24 || abs(thing_get(id, 3) - (g_pz >> 8)) > 24) { continue; }
         let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0;
         if ((a & (1 << 21)) != 0) { continue; }
         ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
