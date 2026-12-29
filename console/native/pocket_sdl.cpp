@@ -907,6 +907,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::vector<PointerEvent> pointer_events;
     if (!parse_pointer_script(opt.pointer_script, pointer_events)) {
         std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
+        input.close_pad();
+        synth.shutdown();
         if (use_gl) glp.close();
         else { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); }
         SDL_Quit();
@@ -1740,6 +1742,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             case SDL_WINDOWEVENT:
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     input.key_bits = 0;
+                    input.k_lx_neg = input.k_lx_pos = input.k_ly_neg = input.k_ly_pos = false;
+                    input.k_rx_neg = input.k_rx_pos = input.k_ry_neg = input.k_ry_pos = false;
                     ps.clear();
                     // A lost focus pauses the game and writes the save (coming back does not resume: the player does). Only where there is a window
                     // system to lose it to: on the handhelds' own video drivers a focus event is false, and a pause by it would stop a game for nothing.
@@ -1806,10 +1810,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             case SDL_JOYDEVICEADDED:
                 if (!input.controller && !input.joystick) input.open_first_pad();
                 break;
-            case SDL_CONTROLLERDEVICEREMOVED:
-            case SDL_JOYDEVICEREMOVED:
-                input.open_first_pad();
+            case SDL_CONTROLLERDEVICEREMOVED: {
+                SDL_Joystick* cur = input.controller ? SDL_GameControllerGetJoystick(input.controller) : input.joystick;
+                if (!cur || ev.cdevice.which == SDL_JoystickInstanceID(cur)) input.open_first_pad();
                 break;
+            }
+            case SDL_JOYDEVICEREMOVED: {
+                SDL_Joystick* cur = input.controller ? SDL_GameControllerGetJoystick(input.controller) : input.joystick;
+                if (!cur || ev.jdevice.which == SDL_JoystickInstanceID(cur)) input.open_first_pad();
+                break;
+            }
             case SDL_MOUSEBUTTONDOWN:
                 if (ev.button.which != SDL_TOUCH_MOUSEID && ev.button.button == SDL_BUTTON_LEFT) {
                     int ox, oy;

@@ -1035,6 +1035,7 @@ EmberPreserved StringEncryptionPass::run(ThinFunction& f, EmberAnalysisManager&)
 
     ThinIRMutation mut(f, options.limits());
     bool changed = false;
+    std::vector<bool> transformed(sel.size(), false);
 
     // For each selected site: reserve the worst-case growth (0 VRegs, len+16
     // frame bytes, 0 instructions, len rodata bytes — empty literals need 0
@@ -1087,18 +1088,27 @@ EmberPreserved StringEncryptionPass::run(ThinFunction& f, EmberAnalysisManager&)
         in.meta.data_temp_off = data_temp_off;
         in.meta.frame_off = slice_off;
         in.meta.base_kind = AbsFixup::FunctionRodataBase;
+        transformed[i] = true;
         changed = true;
     }
 
     if (!changed) return EmberPreserved::all();
 
-    // Scrub the ORIGINAL plaintext ranges of selected sites so no selected
+    // Any selected site that was skipped before rewriting still needs its
+    // original plaintext bytes preserved.
+    for (size_t i = 0; i < sel.size(); ++i) {
+        if (!transformed[i] && sel[i].len > 0)
+            protected_ranges.emplace_back(uint64_t(sel[i].addend),
+                                          uint64_t(sel[i].addend) + sel[i].len);
+    }
+
+    // Scrub the ORIGINAL plaintext ranges of transformed sites so no selected
     // plaintext survives at the old offsets. Skip bytes still referenced by a
-    // non-selected ConstStringRef (protected_ranges) — those must remain
-    // plaintext for the non-selected site. Each selected byte is now either
-    // re-pointed to a private encrypted region or unreferenced, so zeroing
-    // the old offset removes the plaintext without breaking any live reference.
-    for (const Site& s : sel) {
+    // non-selected or skipped ConstStringRef (protected_ranges) — those must
+    // remain plaintext.
+    for (size_t i = 0; i < sel.size(); ++i) {
+        if (!transformed[i]) continue;
+        const Site& s = sel[i];
         for (uint32_t k = 0; k < s.len; ++k) {
             uint64_t off = uint64_t(s.addend) + k;
             if (off < f.rodata.size() && !byte_is_protected(off))
