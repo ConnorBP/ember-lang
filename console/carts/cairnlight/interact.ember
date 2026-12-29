@@ -209,7 +209,7 @@ fn mine_recall(c: i64, id: i64) -> i64 {
 }
 // the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
-    if (g_world == 3 && !ll_marks()) { return NONE; }      // both hands hold the pot: only what USE answers has an outline
+    if (g_world == 3 && (!ll_marks() || ct_on || ct_aimed > 0 || tk_laying())) { return NONE; }      // both hands hold the pot: only what USE answers has an outline
     if (!is_none(g_hit)) { return hit_cell(); }
     return (g_mprog > 0 && !is_none(g_mcell)) ? g_mcell : NONE;
 }

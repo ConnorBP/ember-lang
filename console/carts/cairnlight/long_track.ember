@@ -1,0 +1,270 @@
+// THE LONG LAND: track (plan_LONG_LAND.md 5.4, wave 4, package ll-track). Blocks 116 to 124 are cubes with rails on their top picture, laid INTO the ground: no shape, so no cost for the picture.
+// 116 straight along z, 117 straight along x, 118 to 121 bends (exits +z+x, +x-z, -z-x, -x+z), 122 and 123 a point (set straight, thrown), 124 a stop.
+// A piece chooses its number by its neighbours when it is laid or a neighbour changes (tk_fit): the rule is a pure function of what stands round it, so a line edited by hand, by a keg or by a restart is
+// always right again. Directions: 0 +z, 1 +x, 2 -z, 3 -x (a turn of the look of 1,024 is one step); a piece joins its neighbour at the same height or one block above or below (a ramp).
+// The cart is in long_cart.ember. Laying is a mode: track in the hand, hold USE and walk (tk_lay_tick).
+//
+// How a game hangs this in (long_hooks.ember): ll_load -> tk_load()  ll_new -> tk_new()  ll_tick -> tk_tick()  ll_hud -> tk_hud()  ll_put -> tk_put(..)  ll_dug -> tk_dug(..)
+
+const TK_B01: i64 = 118; const TK_B12: i64 = 119; const TK_B23: i64 = 120; const TK_B30: i64 = 121;
+const TK_P0: i64 = 122; const TK_P1: i64 = 123; const TK_STOP: i64 = 124;
+const B_CART: i64 = 127;        // the cart and a wagon as things of the satchel: never a block of the world (placeable() says no); USE on a piece of track sets them down
+const TK_NONE: i64 = 9;
+const TK_MASK: i64[6] = [5, 10, 3, 6, 12, 9];       // the exits of 116 to 121, as bits of the directions
+const TK_DX: i64[4] = [0, 1, 0, -1];
+const TK_DZ: i64[4] = [1, 0, -1, 0];
+const TK_T_SIDE: i64 = 29;      // pictures T_LL + 20 to 28 the tops, 29 the sides (earth, and the rails in shade: where the line goes up a step they go up the step, too), 30 and 31 the cart's iron and its wheels
+const TK_MSG_STEEP: i64 = 1; const TK_MSG_BOARDS: i64 = 2; const TK_MSG_BLOCKED: i64 = 3; const TK_MSG_SET: i64 = 4; const TK_MSG_BACK: i64 = 5; const TK_MSG_CALL: i64 = 6; const TK_MSG_NONE: i64 = 7; const TK_MSG_HERE: i64 = 8;
+
+global tk_msg: i64 = 0; global tk_msg_t: i64 = 0;
+global tk_ex: i64 = 0; global tk_ey: i64 = 0; global tk_ez: i64 = 0;      // the last piece laid (tk_have: there is one)
+global tk_have: bool = false;
+global tk_dy1: i64 = 0; global tk_dy2: i64 = 0;       // the heights of the last two steps: one block in three at most
+global tk_lay_t: i64 = 0;
+global tk_hx: i64[16]; global tk_hy: i64[16]; global tk_hz: i64[16]; global tk_hid: i64[16]; global tk_hn: i64 = 0;      // the pieces laid last, with the block each replaced (B takes them back)
+global tk_hc: i64[16]; global tk_hb: i64[16]; global tk_hd: i64[16]; global tk_hw: i64[16];       // the blocks cut over it (8 bits each: two over the piece, one more on the lower side of a step), the boards put under it, its direction (+ 4: a step up), and which of those boards stand where still water stood (a bit each)
+global tk_span: i64 = 0; global tk_set: i64 = 0;       // pieces of the bridge now being laid; what the last USE on a piece made of it
+global tk_laid: i64 = 0;                // pieces laid in this game session (the trial, the tests)
+global tk_qx: i64[96]; global tk_qy: i64[96]; global tk_qz: i64[96];
+global tk_prompt_t: i64 = 0;
+
+fn tk_pop(m: i64) -> i64 { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
+fn tk_is(v: i64) -> bool { return v >= B_TRACK && v <= TK_STOP; }
+fn tk_fixed(v: i64) -> bool { return v >= B_TRACK && v <= TK_B30; }
+fn tk_point(v: i64) -> bool { return v == TK_P0 || v == TK_P1; }
+// does piece v lead out of its cell in direction d? (a point and a stop take any: they choose their own exits by their neighbours)
+fn tk_offers(v: i64, d: i64) -> bool {
+    if (v >= B_TRACK && v <= TK_B30) { return ((TK_MASK[v - B_TRACK] >> d) & 1) != 0; }
+    return v == TK_P0 || v == TK_P1 || v == TK_STOP;
+}
+// the height of the piece next to (x, y, z) in direction d: 0 same, 1 one above, -1 one below, TK_NONE none
+fn tk_at(x: i64, y: i64, z: i64, d: i64) -> i64 {
+    let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d];
+    if (tk_is(vox_get(nx, y, nz))) { return 0; }
+    if (tk_is(vox_get(nx, y + 1, nz))) { return 1; }
+    if (tk_is(vox_get(nx, y - 1, nz))) { return 0 - 1; }
+    return TK_NONE;
+}
+// how many of the exits in mask m lead to a piece that leads back
+fn tk_links(x: i64, y: i64, z: i64, m: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        if (((m >> d) & 1) == 0) { continue; }
+        let dy: i64 = tk_at(x, y, z, d);
+        if (dy != TK_NONE && tk_offers(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]), (d + 2) & 3)) { n += 1; }
+    }
+    return n;
+}
+// the exits a piece at (x, y, z) wants: every neighbour that leads to it, and (while that is fewer than two) the free end of a line next to it, which it takes up
+fn tk_cm(x: i64, y: i64, z: i64) -> i64 {
+    let mut pm: i64 = 0; let mut lm: i64 = 0;
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        let dy: i64 = tk_at(x, y, z, d);
+        if (dy == TK_NONE) { continue; }
+        let nx: i64 = x + TK_DX[d]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[d];
+        let nv: i64 = vox_get(nx, ny, nz);
+        if (tk_offers(nv, (d + 2) & 3)) { pm = pm | (1 << d); }
+        else if (tk_fixed(nv) && tk_links(nx, ny, nz, TK_MASK[nv - B_TRACK]) <= 1) { lm = lm | (1 << d); }
+    }
+    let mut cm: i64 = pm;
+    for (let mut d: i64 = 0; d < 4; d += 1) { if (((lm >> d) & 1) != 0 && tk_pop(cm) < 2) { cm = cm | (1 << d); } }
+    return cm;
+}
+// the piece that cm asks for, v being what stands there now
+fn tk_pick(cm: i64, v: i64) -> i64 {
+    let n: i64 = tk_pop(cm);
+    if (v == TK_STOP || tk_point(v) || n == 0) { return v; }       // (a point or a stop is the player's choice: only a cycle takes it away)
+    if (n == 1) { return (cm & 5) != 0 ? B_TRACK : B_TRACK + 1; }
+    if (n == 2) {
+        if (cm == 5) { return B_TRACK; }
+        if (cm == 10) { return B_TRACK + 1; }
+        if (cm == 3) { return TK_B01; }
+        if (cm == 6) { return TK_B12; }
+        if (cm == 12) { return TK_B23; }
+        return TK_B30;
+    }
+    return TK_P0;
+}
+// the exits of the piece at (x, y, z) (v its number): a fixed piece has its own; a point three of the neighbours that lead to it; a stop a straight line
+fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
+    if (v >= B_TRACK && v <= TK_B30) { return TK_MASK[v - B_TRACK]; }
+    let cm: i64 = tk_cm(x, y, z);
+    let n: i64 = tk_pop(cm);
+    if (v == TK_STOP) { return (cm & 10) != 0 && (cm & 5) == 0 ? 10 : 5; }
+    if (n >= 3) { return cm; }        // (all four: two lines cross, long_cart.ember ct_exit_pt)
+    // fewer than three lead here: it is still a point; the missing exits are the next free sides (the turn it would take is the next piece's business)
+    let mut m: i64 = cm;
+    for (let mut d: i64 = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
+    return m;
+}
+fn tk_fit(x: i64, y: i64, z: i64) -> bool {
+    let v: i64 = vox_get(x, y, z);
+    if (!tk_is(v)) { return false; }
+    let nv: i64 = tk_pick(tk_cm(x, y, z), v);
+    if (nv == v) { return false; }
+    vox_set(x, y, z, nv);
+    return true;
+}
+fn tk_push(n: i64, x: i64, y: i64, z: i64) -> i64 {
+    if (n >= 96) { return n; }
+    tk_qx[n] = x; tk_qy[n] = y; tk_qz[n] = z; return n + 1;
+}
+// the track round (x, y, z) after the block there was set or broken: its own piece and every piece next to it settle (those that changed wake their neighbours, 96 pieces at most)
+fn tk_settle(x: i64, y: i64, z: i64) {
+    let mut n: i64 = tk_push(0, x, y, z);
+    for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
+    let mut i: i64 = 0;
+    while (i < n && i < 96) {
+        let cx: i64 = tk_qx[i]; let cy: i64 = tk_qy[i]; let cz: i64 = tk_qz[i];
+        i += 1;
+        if (tk_fit(cx, cy, cz)) {
+            for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(cx + TK_DX[d], cy + dy, cz + TK_DZ[d]))) { n = tk_push(n, cx + TK_DX[d], cy + dy, cz + TK_DZ[d]); } } }
+        }
+    }
+}
+// USE on a piece with the hand empty: a straight or bend becomes a point, a point (set one way, then the other) a stop, a stop a straight again
+fn tk_cycle(x: i64, y: i64, z: i64) {
+    let v: i64 = vox_get(x, y, z);
+    if (v == TK_STOP) { vox_set(x, y, z, B_TRACK); tk_fit(x, y, z); }
+    else if (v == TK_P1) { vox_set(x, y, z, TK_STOP); }
+    else if (v == TK_P0) { vox_set(x, y, z, TK_P1); }
+    else { vox_set(x, y, z, TK_P0); }
+    tk_settle(x, y, z);
+    tk_set = vox_get(x, y, z); tk_say(TK_MSG_SET);
+}
+fn tk_put(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
+fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
+// a keg blew a hole of three blocks round (x, y, z) and track was in it (long_kegs.ember): the pieces round the hole settle
+fn tk_blown(x: i64, y: i64, z: i64) {
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) { for (let mut dy: i64 = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
+}
+
+// ---- the pictures ----
+// Two light rails one texel wide, at the texels 1 and 6, on ties two texels wide, which lie across the edge of two pieces (texels 7 and 0) and in the middle (3 and 4), over dark earth. The places are chosen by
+// what vox_skin does with a built picture far away: in its size 4 the texels 7 0, 1 2, 3 4, 5 6 fall together, so each rail and each tie keeps a cell of its own; in size 2 the two rails are the two edges. Smaller still, `land` (gpu.ember) shows the light of the rails alone.
+// A point and a stop have no way of their own in their number, so their picture is the same from all four sides: rails both ways, and in the middle nothing (set straight), a cross (thrown) or a red plate (stop).
+fn tk_load() {
+    ll_tex(r"""
+        86bbbb61
+        86128061
+        16280268
+        16bbbb68
+        86bbbb61
+        26810862
+        16082861
+        16bbbb68
+    """, 20);
+    ll_tex(r"""
+        88118211
+        66666666
+        b12bb80b
+        b28bb18b
+        b80bb02b
+        b02bb88b
+        66666666
+        11881218
+    """, 21);
+    ll_tex(r"""
+        28121218
+        81b81666
+        1bb6621b
+        2662182b
+        1621bb8b
+        1628812b
+        86181286
+        86bbbb68
+    """, 22);
+    ll_tex(r"""
+        86bbbb68
+        86181286
+        1628812b
+        1621bb8b
+        2662182b
+        1bb6621b
+        81b81666
+        28121218
+    """, 23);
+    ll_tex(r"""
+        86bbbb68
+        68218168
+        b2188261
+        b8bb1261
+        b2812662
+        b1266bb1
+        66618b18
+        81212182
+    """, 24);
+    ll_tex(r"""
+        81212182
+        66618b18
+        b1266bb1
+        b2812662
+        b8bb1261
+        b2188261
+        68218168
+        86bbbb68
+    """, 25);
+    ll_tex(r"""
+        b68bb86b
+        66666666
+        86811868
+        b61bb16b
+        b61bb16b
+        86811868
+        66666666
+        b68bb86b
+    """, 26);
+    ll_tex(r"""
+        b68bb86b
+        66666666
+        86dbbd68
+        b6bddb6b
+        b6bddb6b
+        86dbbd68
+        66666666
+        b68bb86b
+    """, 27);
+    ll_tex(r"""
+        b68bb86b
+        66666666
+        86999968
+        b69dd96b
+        b69dd96b
+        86999968
+        66666666
+        b68bb86b
+    """, 28);
+    ll_tex(r"""
+        85bbbb58
+        85188158
+        85818858
+        85888158
+        85bbbb58
+        85818858
+        85888158
+        85188858
+    """, TK_T_SIDE);
+    ll_tex(r"""
+        66666666
+        67666656
+        66666666
+        55555555
+        66666666
+        65666676
+        66666666
+        55555555
+    """, 30);
+    ll_tex(r"""
+        33533353
+        35555533
+        35222533
+        55212555
+        35222533
+        35555533
+        33533333
+        33333333
+    """, 31);
+    for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }      // flag 0, a built thing: vox_skin keeps its lines at every distance (512, loose stuff, shifts the picture from block to block: a strip of patches)
+    vox_block(B_CART, T_LL + 30, T_LL + 30, 0);
+}
+fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; tk_span = 0; tf_t = 99; tg_n = 0; tg_why = 0; }

@@ -206,7 +206,7 @@ again. Files: format 3 is checked as formats 1 and 2 are (a state may be any byt
 
 ## 6. The game
 
-**Blocks:** 125 RUNNING WATER, 126 RUNNING SLAG; 127 stays free. Neither can be dug, placed or carried; a pick goes through them as through water. Every `== B_WATER` in the game means one of three things and becomes one of three
+**Blocks:** 125 RUNNING WATER, 126 RUNNING SLAG (127 is the cart in the satchel since `ll-track`). Neither can be dug, placed or carried; a pick goes through them as through water. Every `== B_WATER` in the game means one of three things and becomes one of three
 functions: `is_water(v)` (wet, drowns, douses: 25 places), `B_WATER` (a source: ice of the year, reeds, the boat's three blocks of depth), `!is_water(below)` (ground to stand on: creatures, Wicks, things that fall). The rough
 version has done the first in the picture, the pot, the kegs, walls and placing.
 

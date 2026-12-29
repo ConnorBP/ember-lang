@@ -154,7 +154,7 @@ fn hint_show(h: i64) {
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
-    if (g_mode != M_PLAY) { return; }     // a page (ledger, satchel, pause, settings) is open: the hint waits, and is not drawn over it
+    if (g_mode != M_PLAY || (g_world == 3 && ct_on)) { return; }     // a page (ledger, satchel, pause, settings) is open or one rides in a cart: the hint waits, and is not drawn over it
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -180,7 +180,7 @@ fn hint_watch() {
     if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
-    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
+    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && ct_on)) { return; }
     let y: i64 = g_world == 3 ? 26 : 21;          // (the Long Land's strip stands over the goal's lines)
     if (g_world == 3 && fi_m_t > 0) { return; }     // (and what a bowl says goes before a hint)
     panel(4, y, 152, 19);
