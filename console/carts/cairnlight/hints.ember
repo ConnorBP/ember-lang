@@ -49,17 +49,19 @@ const HINT_TICKS: i64 = 400;
 // what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
 fn hint_long(h: i64, line: i64) -> i64 {
     if (g_world != 3) { return 0; }
-    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: IT LIGHTS ONE COLD BOWL.") : text("NO WATER, NO WIND PUTS IT OUT"); }
+    if (h == H_HURT && lf_busy()) { if (line == 1) { return text("IT HIT YOU. HIT BACK."); } text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
+    if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
+    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
     if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
     if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
     if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
     if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
     if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
-    if (h == H_BOAT) { return line == 1 ? text("A BOAT. THE EMBER STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
+    if (h == H_BOAT) { return line == 1 ? text("A BOAT. A FLAME STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
     if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
     if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
     if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
-    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("COVER THE EMBER: IT PUTS IT OUT"); }
+    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("IT PUTS YOUR FLAME OUT: FIND A ROOF"); }
     if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
     return 0;
 }
@@ -67,7 +69,7 @@ fn hint_l1(h: i64) -> i64 {
     let l: i64 = hint_long(h, 1);
     if (l != 0) { return l; }
     if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
-    if (h == H_COLD) { return text("THE COLD TAKES YOUR EMBERS."); }
+    if (h == H_COLD) { return text("THE COLD TAKES YOUR WARMTH."); }
     if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
     if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
     if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }
@@ -146,15 +148,19 @@ fn hint_l2(h: i64) -> i64 {
     return text("EAT FROM THE SATCHEL OR X");
 }
 
+// Danger does not wait its turn: a blow, one's breath, the cold. In the Long Land such a hint puts aside whatever text stands there (a hint, a message, the banner), which keeps its time and comes back after it
+fn hint_urgent(h: i64) -> bool { return g_world == 3 && (h == H_HURT || h == H_BREATH || h == H_COLD); }
+fn hint_danger() -> bool { return hint_urgent(g_hint_now) && g_set_hints != 0 && !ct_on && !st_on; }
 // show a hint now, or when the one on screen is done; once only
 fn hint_show(h: i64) {
     if (((g_hint_seen >> h) & 1) != 0) { return; }
     g_hint_seen = g_hint_seen | (1 << h);
+    if (g_hint_now >= 0 && hint_urgent(h) && !hint_urgent(g_hint_now)) { g_hint_q = g_hint_q | (1 << g_hint_now); g_hint_now = 0 - 1; }
     if (g_hint_now < 0) { g_hint_now = h; g_hint_t = HINT_TICKS; sfx_tick(); }
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
-    if (g_mode != M_PLAY) { return; }     // a page (ledger, satchel, pause, settings) is open: the hint waits, and is not drawn over it
+    if (g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on || ((fi_m_t > 0 || fi_ban_t > 0) && !hint_danger())))) { return; }     // a page (ledger, satchel, pause, settings) is open, one rides in a cart or sits, or the Long Land has something else to say first: the hint waits, and is not drawn over it
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -180,9 +186,9 @@ fn hint_watch() {
     if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
-    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
+    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on))) { return; }
     let y: i64 = g_world == 3 ? 26 : 21;          // (the Long Land's strip stands over the goal's lines)
-    if (g_world == 3 && fi_m_t > 0) { return; }     // (and what a bowl says goes before a hint)
+    if (g_world == 3 && (fi_m_t > 0 || fi_ban_t > 0) && !hint_danger()) { return; }     // (and what a bowl says goes before a hint)
     panel(4, y, 152, 19);
     color(C_TEXT);
     cursor(7, y + 2); hint_l1(g_hint_now);

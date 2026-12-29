@@ -399,6 +399,7 @@ fn keg_blast(x: i64, y: i64, z: i64) -> i64 {
     lk_scan(cx0, cy0, cz0);
     lk_lists(cx0, cy0, cz0);
     let changed: i64 = lk_balls(cx0, cy0, cz0);
+    if ((lk_mh & (511 << (B_TRACK - 64))) != 0) { tk_blown(cx0, cy0, cz0); }
     lk_hole = changed;
     // what the lists held goes into a bundle; the loot lies as heaps
     for (let mut i: i64 = 0; i < lk_ln2; i += 1) {

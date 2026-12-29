@@ -61,7 +61,7 @@ fn tick() {
     if (op == 24) { fi_pick_dump(); }
     if (op == 27) { fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
     if (op == 28) { cursor(3, 0 - 30); let k: i64 = load(51);
-        if (k == 0) { tracen(text("CARRY THE EMBER UP")); } if (k == 1) { tracen(text("THE EMBER IS OUT. YOUR FIRE HAS MORE")); }
+        if (k == 0) { tracen(text("CARRY THE FLAME UP")); } if (k == 1) { tracen(text("YOUR POT IS EMPTY. FETCH A FLAME")); } if (k == 5) { tracen(text("YOUR POT IS EMPTY. A FIRE IS ABOVE")); } if (k == 6) { tracen(text("IT IS NIGHT, AND YOUR POT IS EMPTY")); }
         if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } if (k == 4) { text("FILL YOUR POT AT THE FIRE: "); tracen(hint_place()); } }
     if (op == 29) { tracen(fi_units_probe()); }
     if (op == 30) { tracen(items_flying()); tracen(heaps()); }
@@ -74,7 +74,7 @@ fn tick() {
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
-    if (op == 41) { for (let mut k: i64 = 1; k <= 14; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
+    if (op == 41) { for (let mut k: i64 = 1; k <= 23; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
@@ -83,6 +83,9 @@ fn tick() {
     if (op == 49) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } }
     if (op == 48) { tracen(lf_fire_dist(load(51), load(52))); }
     if (op == 47) { for (let mut i: i64 = 0; i < load(53); i += 1) { fi_add(load(51) + i, load(52)); } tracen(fi_n); }
+    if (op == 52) { fi_g = G_NIGHT; nt_v = load(51); nt_t = load(52); fi_gt = load(52); fi_ps = load(53) & 3; g_where = load(53) >> 2; st_on = load(54) != 0; fi_gfill = 0; tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); st_on = false; }
+    if (op == 51) { home_hut(load(51)); tracen(g_hh_x); tracen(g_hh_z); }
+    if (op == 50) { fi_g = G_OUT; fi_gt = 0 - 1; fi_ps = FP_EMPTY; fi_gfill = 0; fi_fs = load(51); fi_fd = load(52); fi_away_t = load(53); g_px = 0; g_pz = 0; fi_fx = load(52); fi_fz = 0 - load(52); fi_fy = 30; tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
 fn zt_goal() {
@@ -247,7 +250,7 @@ function testBasics(text) {
   foot(g, home);
   check(get(g, home.x, home.y, home.z) === 0 && get(g, home.x, home.y - 1, home.z) === K.B_CAIRN, 'the bowl is the empty cell on top of the tower post');
   let d = tk(g);
-  check(d.n === 0 && d.ps === 1 && d.pot > 8990 && d.g === G.CARRY, 'a new world: a pot with its ember in the hands, no fire, CARRY THE EMBER UP');
+  check(d.n === 0 && d.ps === 1 && d.pot > 8990 && d.g === G.CARRY, 'a new world: a pot with its ember in the hands, no fire, CARRY THE FLAME UP');
   check(g.cmd(21)[0] === 1, 'both hands are full: busy');
   // before the first fire burns the ring stops at its last tenth
   clock(g, 0, 600, 0, 0, 905); d = tk(g, 200);
@@ -256,7 +259,7 @@ function testBasics(text) {
   clock(g, 0, 600, 0, 0, 5000);
   const r = use(g, K.B_CAIRN, home.x, home.y - 1, home.z);
   check(r.ok && r.d.n === 1 && get(g, home.x, home.y, home.z) === K.B_FIRE, 'USE with the pot on the bowl lights it');
-  check(r.d.ps === 0 && r.d.pot === 0 && r.d.outf === 0, 'the pot gave its flame to the bowl and is empty (not "out")');
+  check(r.d.ps === 1 && r.d.pot === 9000 && r.d.outf === 0, 'the pot gave its flame to the bowl, and the first bowl of all gives one back: it is full (' + [r.d.ps, r.d.pot] + ')');
   check(r.d.ban > 400 && r.d.rv === 4, 'a banner of seven seconds, four answers wait');
   console.log('home lit; ticks to the four answers:');
 }
@@ -276,7 +279,7 @@ function testLands(text) {
   const g = world(text);
   const home = bowlOf(g, 0, 0);
   foot(g, home); tk(g);
-  check(lines(g).w1 === WORDS(g, 0), 'the first goal line is CARRY THE EMBER UP (clock from 0)');
+  check(lines(g).w1 === WORDS(g, 0), 'the first goal line is CARRY THE FLAME UP (clock from 0)');
   catchHome(g);
   tk(g);
   // the answers: one after the other, 40 ticks apart, north to south
@@ -468,15 +471,18 @@ function testPotMoves(text) {
   check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT, 'a pot in deep water goes out at once (' + JSON.stringify([d.ps, d.outf, d.m]) + ')');
   clock(g, 100, 600, 0, 0);
   d = tk(g, 12);
-  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'the goal line says THE EMBER IS OUT. YOUR FIRE HAS MORE');
-  const hb = bowlOf(g, 0, 0);
+  check(d.g === G.CHOOSE && lines(g).w1 === WORDS(g, 5), 'at the tower\'s foot the goal line says that the pot is empty and a fire burns above');
+  const hb = bowlOf(g, 0, 0); stand(g, hb.x - 40, hb.y - K.LL_BOWL, hb.z); d = tk(g, 12);
+  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), '40 blocks away: YOUR POT IS EMPTY. FETCH A FLAME');
   check(d.fmx === hb.x * 256 + 128 && d.fmz === hb.z * 256 + 128, 'and the marker leads to the nearest burning fire');
   // with an emberstone in the satchel the line is the usual one again
   give(g, K.B_STONE, 1); d = tk(g, 12);
-  check(d.g !== G.OUT, 'a player with an emberstone is not told the ember is out');
+  check(d.g !== G.OUT, 'a player with an emberstone is not sent for a flame');
   // time: a full pot lasts 9,000 ticks once a fire burns
   refill(g); clock(g, 100, 600, 0, 0, 3);
   d = tk(g, 5);
+  check(d.ps === 1 && d.pot === 3, 'beside a burning fire the pot keeps its flame, however little is left (' + d.pot + ' ticks)');
+  stand(g, hb.x - 40, hb.y - K.LL_BOWL, hb.z); d = tk(g, 15);
   check(d.ps === 0 && d.outf === 1, 'a pot that runs down goes out');
   // sleet: out in the open, safe under a roof
   const rime = bowlOf(g, 0, -1);
@@ -653,7 +659,7 @@ function runWay(text, way, flame, log) {
   let T = 0; const row = { way: way[0], flame };
   const lf = (n) => { let d; for (let left = n; left > 0; left -= 100) d = dump(g.cmd(32, Math.min(100, left))); T += n; return d; };
   foot(g, home); clock(g, 0, 600, 0, 0); tk(g); T = 1;
-  check(dump(g.cmd(3)).g === G.CARRY, way[0] + '/' + flame + ': at 0:00 the line is CARRY THE EMBER UP');
+  check(dump(g.cmd(3)).g === G.CARRY, way[0] + '/' + flame + ': at 0:00 the line is CARRY THE FLAME UP');
   lf(1199);
   const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3, below = get(g, gx, gy - 1, gz);
   let r = use(g, below, gx, gy - 1, gz); check(r.ok && r.d.ps === 2, way[0] + '/' + flame + ': 0:20 the pot is set down for the stair');
@@ -707,8 +713,9 @@ function testWays(text) {
   let d = dump(g.cmd(3));
   check(d.outf === 1 && d.ps === 0, 'a slow player: the pot dies on the way (the ring ran down)');
   g.cmd(32, 10); d = dump(g.cmd(3));
-  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'at once the goal line says THE EMBER IS OUT. YOUR FIRE HAS MORE');
-  check(d.fmx === home.x * 256 + 128 && d.fmz === home.z * 256 + 128, 'the strip and the marker lead to the nearest burning fire (home)');
+  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'at once the goal line says YOUR POT IS EMPTY. FETCH A FLAME');
+  const from = [home, ...[0, 1, 2].map((i) => { const e = g.cmd(51, i); return { x: e[0], z: e[1] }; })].map((p) => ({ p, d: Math.hypot(p.x - g._x, p.z - g._z) })).sort((p, q) => p.d - q.d)[0];
+  check(d.fmx === from.p.x * 256 + 128 && d.fmz === from.p.z * 256 + 128, 'the strip and the marker lead to the nearest flame: home\'s fire, or the crate of the hut on this way when that is nearer (' + from.d.toFixed(0) + ' blocks)');
   // walking back and filling the pot again ends it
   foot(g, home); tk(g);
   use(g, K.B_CAIRN, home.x, home.y - 1, home.z); d = tk(g, 12);
@@ -764,11 +771,19 @@ function testWidths(text) {
   foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const w = g.cmd(41);
   let worst = 0; for (const v of w) worst = Math.max(worst, v);
-  check(w.length === 28 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  check(w.length === 46 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
   let widest = 0, n = 0;
   for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000]) for (const ps of [0, 1, 2]) {
     const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);
     if (r[0] < 20 || r[1] < 20 || r[0] > 158 || r[1] > 158) check(false, 'goal ' + gc + ' entry ' + ent + ' begun ' + bg + ' pot ' + ps + ' draws widths ' + r[0] + ', ' + r[1]);
+  }
+  for (const fs of [1, 2, 3]) for (const d of [1, 9, 71, 640, 9999]) for (const aw of [0, 30]) for (const t of [9000, 30000]) {      // where the next flame is: a fire, a hut, the pot left behind, at any distance, by day and by night
+    clock(g, t, 600, 0, 0); const r = g.cmd(50, fs, d, aw); n++; widest = Math.max(widest, r[0], r[1]);
+    if (r[0] < 60 || r[1] < 60 || r[0] > 158 || r[1] > 158) check(false, 'no flame, source ' + fs + ' at ' + d + ' blocks' + (aw ? ', walking away' : '') + ' draws widths ' + r[0] + ', ' + r[1]);
+  }
+  for (const nv of [1, 2, 3, 4, 5, 6]) for (const ent of [0, 7, 12, 17, 24]) for (const ps of [0, 1, 5]) for (const on of [0, 1]) for (const t of [25900, 30000]) {      // the night's
+    clock(g, t, 600, 0, 0); const r = g.cmd(52, nv, ent, ps, on); n++; widest = Math.max(widest, r[0], r[1]);
+    if (r[0] < 60 || r[1] < 60 || r[0] > 158 || r[1] > 158) check(false, 'the night, ' + nv + ' entry ' + ent + ' pot ' + ps + (on ? ' sitting' : '') + ' at ' + t + ' draws widths ' + r[0] + ', ' + r[1]);
   }
   check(widest <= 158, 'all ' + n + ' goal lines of the ten sources fit the screen (widest ' + widest + ' px)');
 }
@@ -825,8 +840,8 @@ function testStartKept(text) {
   setb(g, gx + 1, gy, gz, 0);
   // after the first fire water does put it out, and the line leads to flame
   catchHome(g); tk(g, 5); refill(g); r = use(g, below, gx, gy - 1, gz); setb(g, gx + 1, gy, gz, K.B_WATER); d = tk(g, 25);
-  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT && get(g, gx, gy, gz) === 0, 'once a fire burns, water beside a pot set down puts it out, with the line THE EMBER IS OUT');
-  d = tk(g, 12); check(d.g === G.OUT && d.fmx === home.x * 256 + 128, 'and the goal line leads to the fire');
+  check(d.ps === 0 && d.outf === 1 && d.m === FM.OUT && get(g, gx, gy, gz) === 0, 'once a fire burns, water beside a pot set down puts it out, with the line THE FLAME IN YOUR POT IS OUT');
+  stand(g, home.x - 40, home.y - K.LL_BOWL, home.z); d = tk(g, 12); check(d.g === G.OUT && d.fmx === home.x * 256 + 128, 'and the goal line leads to the fire');
 }
 function testPotFar(text) {
   // a pot set down waits when its land is not loaded (far away, or right after a save is read), and a pot that was dug up is in the hands
@@ -849,8 +864,8 @@ function testPotFar(text) {
   d = tk(g, 1); check(d.outf === 0 && (d.ps === 2 || (d.ps === 1 && d.pot > 8000)), 'the first ticks after loading do not put it out: it stands, or (this test has no region store, its block is not there) it is in the hands (' + d.ps + ', ' + d.pot + ')');
   // the pot went out, saved, loaded: the line still leads to flame
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 20); refill(g2);
-  clock(g2, 100, 600, 2, 0); tk(g2, 2); clock(g2, 100, 600, 0, 0); d = tk(g2, 12); check(d.g === G.OUT, 'the pot is out');
-  const e2 = g2.cmd(14, 0, 0)[0]; g2.cmd(1, 7); g2.cmd(15, e2, 0); foot(g2, h2); d = tk(g2, 12);
+  clock(g2, 100, 600, 2, 0); tk(g2, 2); clock(g2, 100, 600, 0, 0); d = tk(g2, 12); check(d.ps === 0 && lines(g2).w1 === WORDS(g2, 5), 'the pot is out');
+  const e2 = g2.cmd(14, 0, 0)[0]; g2.cmd(1, 7); g2.cmd(15, e2, 0); stand(g2, h2.x - 40, h2.y - K.LL_BOWL, h2.z); d = tk(g2, 12);
   check(d.g === G.OUT && d.outf === 1 && d.ps === 0, 'saved and loaded with the ember out: the goal line still says so and leads to flame (goal ' + d.g + ')');
 }
 function testLabelFar(text) {
@@ -878,27 +893,29 @@ function testBegunLine(text) {
   foot(g, rime); d = tk(g, 45); check(d.n === 2, 'back at the tower the waiting stone catches');
 }
 function testFillHint(text) {
-  // the first fire is lit with the pot: the pot is empty now. Beside the fire the second line says how to take a flame along; with a flame, or away from the fire, it does not
-  // (while one chooses, it takes turns of five seconds with LOOK AT A SMOKE)
-  const turns = (gg) => { const w = new Set(); for (let i = 0; i < 13; i++) { w.add(lines(gg).w2); tk(gg, 50); } return w; };
+  // the pot is empty beside a burning fire: the first line says how it is filled, the second what comes then; from below that one has to go up. With a flame, or with an emberstone, neither is said
+  const dry = (gg) => { clock(gg, 100, 600, 2, 0); tk(gg, 2); clock(gg, 100, 600, 0, 0); return tk(gg, 12); };
   const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); let d = tk(g, 200);
-  const hint = WORDS(g, 4), w0 = turns(g); d = tk(g, 1);
-  check(d.ps === 0 && d.g === G.CHOOSE && w0.has(hint) && w0.size === 2 && hint > 60 && hint <= 158, 'after the first fire, pot empty, at its foot: the second line says FILL YOUR POT AT THE FIRE in turn with LOOK AT A SMOKE (' + [...w0] + ' px)');
-  refill(g); tk(g, 12); const w1 = turns(g);
-  check(!w1.has(hint) && w1.size === 1, 'with the pot filled the second line is the usual one again (' + [...w1] + ' px)');
-  const wood = bowlOf(g, -1, 0); stand(g, home.x - 40, home.y - K.LL_BOWL, home.z); g.cmd(6, 9000, 600, 0, 0, 2); d = tk(g, 15);
-  check(d.g === G.OUT && lines(g).w2 !== hint, '40 blocks away with the ember out the second line leads to the fire, by land and distance');
-  foot(g, home); tk(g, 12);
-  check(lines(g).w2 === hint, 'back at the fire with the ember out: FILL YOUR POT AT THE FIRE');
-  give(g, K.B_STONE, 1); tk(g, 12);
-  check(!turns(g).has(hint), 'with an emberstone in the satchel the hint is not shown');
-  // a Great Cairn lit with the pot: the pot is empty beside the fire, but the second line still names the next ring by its direction
+  const fill = WORDS(g, 4), above = WORDS(g, 5), usual = lines(g).w1;
+  check(d.ps === 1 && d.g === G.CHOOSE && usual === WORDS(g, 2), 'after the first fire the pot has a flame, and the line speaks of the smokes');
+  d = dry(g); let l = lines(g);
+  check(d.ps === 0 && d.g === G.CHOOSE && l.w1 === above && l.w2 > 80 && l.w2 <= 158, 'the pot empty at the tower\'s foot: A FIRE IS ABOVE, UP THE STAIR (' + [l.w1, l.w2] + ' px)');
+  stand(g, home.x, home.y, home.z + 1); d = tk(g, 12); l = lines(g);
+  check(l.w1 === fill && fill > 60 && fill <= 158 && l.w2 > 60, 'on top of the tower: FILL YOUR POT AT THE FIRE, and what comes then (' + [l.w1, l.w2] + ' px)');
+  refill(g); tk(g, 12); check(lines(g).w1 === usual, 'with the pot filled the line is the usual one again');
+  stand(g, home.x - 40, home.y - K.LL_BOWL, home.z); g.cmd(6, 9000, 600, 0, 0, 2); d = tk(g, 15); l = lines(g);
+  check(d.g === G.OUT && l.w1 === WORDS(g, 1) && l.w2 > 80, '40 blocks away with the pot empty both lines lead to the fire');
+  clock(g, 30000, 600, 0, 0); d = tk(g, 12); check(d.g === G.OUT && lines(g).w1 === WORDS(g, 6) && d.fmx === home.x * 256 + 128, 'by night, too');
+  clock(g, 9000, 600, 0, 0); give(g, K.B_STONE, 1); d = tk(g, 12); l = lines(g);
+  check(d.g !== G.OUT && l.w1 !== WORDS(g, 1) && l.w1 !== fill, 'with an emberstone in the satchel one is not sent for a flame');
+  // a Great Cairn lit with the pot: seven seconds long the first line is the ring that closes, the second how the pot is filled; then the flame goes first
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 200);
   for (const [mx, mz] of [[1, -1], [2, 0], [1, 1]]) addFire(g2, mx, mz);
   refill(g2); const east = bowlOf(g2, 1, 0); go(g2, east); clock(g2, 9000, 600, 0, 0);
-  const r = use(g2, K.B_CAIRN, east.x, east.y - 1, east.z); d = tk(g2, 12); const l = lines(g2);
+  const r = use(g2, K.B_CAIRN, east.x, east.y - 1, east.z); d = tk(g2, 12); l = lines(g2);
   check(count(g2, K.B_STONE) === 0, 'no emberstone in the satchel there');
-  check(r.d.n === 5 && d.ps === 0 && d.g === G.RING && l.w2 !== hint && l.w2 > 80 && l.w2 <= 158, 'after a Great Cairn caught by the pot the second line is the next ring\'s land, distance and direction, not the hint (' + l.w2 + ' px against ' + hint + ')');
+  check(r.d.n === 5 && d.ps === 0 && d.g === G.RING && l.w1 !== above && l.w1 !== fill && l.w2 > 100 && l.w2 <= 158, 'after a Great Cairn caught by the pot: A RING CLOSES, and under it how the pot is filled again (' + [l.w1, l.w2] + ' px)');
+  tk(g2, 450); check(lines(g2).w1 === above, 'when the banner is gone the flame goes first');
 }
 function testHudCost(text) {
   // the HUD of the fires with the pot in the hands (ring, strip, 25 marches): what one picture costs
@@ -932,7 +949,7 @@ function testNightLine(text) {
   for (const [i, v] of [[0, 0x504f5453], [1, 3], [2, 0 | (1 << 8)], [3, 0], [4, 0]]) g.cmd(16, i, v);
   g.cmd(1, 7); e = dump(g.cmd(15, 5, 0));
   check(e.n === 0 && e.ps === 1 && e.pot === 900 && e.outf === 0, 'a save with no fire and no flame gives the pot back with its last tenth (' + e.ps + ', ' + e.pot + ')');
-  // CARRY THE EMBER UP: at the foot the second line is about the way up, at the top about the bowl
+  // CARRY THE FLAME UP: at the foot the second line is about the way up, at the top about the bowl
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2, 12); const a = lines(g2);
   stand(g2, h2.x, h2.y, h2.z + 1); tk(g2, 12); const b = lines(g2);
   check(a.g === G.CARRY && b.g === G.CARRY && a.w2 !== b.w2 && b.w2 > 60 && b.w2 <= 158, 'with the pot at the top of the tower the second line is about the bowl, no more about the stair (' + a.w2 + ' and ' + b.w2 + ' px)');
@@ -1025,10 +1042,12 @@ function testControls(text) {
   runRed('"the ember that went out is not in the save"', text, 'fi_ps | (fi_outf << 8) | (fi_gap << 9)', 'fi_ps | (fi_gap << 9)', [testPotFar]);
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
-  runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
-  runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
-  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0 && g != G_RING && !(g == G_CHOOSE && ((fi_tk / 300) % 2 == 0 || fi_rv_n > 0))) {', 'if (false) {', [testFillHint]);
-  runRed('"the hint hides the next ring after a Great Cairn"', text, 'if (fi_gfill != 0 && g != G_RING && !(', 'if (fi_gfill != 0 && !(', [testFillHint]);
+  runRed('"the night line wider than the screen"', text, 'return text("LIGHT THIS FIRE"); }', 'return text("LIGHT THIS FIRE BEFORE THE COLD COMES"); }', [testNightLine]);
+  runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'if (!nt_first() || fi_ban_t > 0) { return NV_NONE; }', 'if (!nt_first()) { return NV_NONE; }', [testNightLine]);
+  runRed('"nothing says how to take a flame along"', text, 'if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }', '', [testFillHint]);
+  runRed('"the ring that closes is never said"', text, 'fn fi_reward() -> bool { return fi_ban_t > 0', 'fn fi_reward() -> bool { return false', [testFillHint]);
+  runRed('"no flame is news only near a fire"', text, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(', 'else if (false && !(', [testFillHint]);
+  runRed('"the pot burns down beside the fire that could fill it"', text, 'if (fi_by != 0) { return; }', '', [testPotMoves]);
   runRed('"the top of the tower still talks of the stair"', text, 'if (abs(dx) <= 3 && abs(dz) <= 3 && y >= LL_BOWL - 1) {', 'if (y < 0) {', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);

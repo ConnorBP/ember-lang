@@ -19,6 +19,7 @@ fn open_bag(page: i64) {
     g_bag_cur = page == 0 ? crate_rows_for(g_bag_crate) * 8 + 16 + g_sel : 0;
     g_bag_lift = 0 - 1;
     g_bag_scroll = 0;
+    g_bag_sel = btn(7) ? 2 : 0;
     stations_scan();
     build_order();
     sfx_tick();
@@ -152,12 +153,24 @@ fn bag_send() {
     if (!ok) { say(M_NOTHING); }
 }
 
+// A pad with nothing but a D-pad, A, B, SELECT and START (the touch screen, too) has no L1 and R1: SELECT let go turns from the satchel to making and back, on the make page LEFT and RIGHT change the group
+// (with every pad: nothing else uses them there), and SELECT held with A splits a stack
+global g_bag_sel: i64 = 0;                 // SELECT: 0 up, 1 down, 2 down and used with another button
+fn bag_select() -> bool {
+    let down: bool = g_stk == 0 && btn(7);
+    let let_go: bool = !down && g_bag_sel == 1;
+    g_bag_sel = down ? ((g_bag_sel == 2 || btnp(4)) ? 2 : 1) : 0;
+    return let_go;
+}
 fn bag_tick() {
     // the world goes on behind it, unless the world is QUIET
     if (g_diff != 0) { world_tick(false); } else { static_view(); }
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
     if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }
+    else if (g_bag == 1 && (btnp(0) || btnp(16))) { bag_page_step(0 - 1); }
+    else if (g_bag == 1 && (btnp(1) || btnp(17))) { if (g_mk_grp < NGRP - 1) { bag_page_step(1); } }
+    if (bag_select()) { if (g_bag == 1) { g_bag = 0; g_bag_cur = 0; sfx_tick(); } else { bag_page_step(1); } }
     // move: left stick or the D-pad
     let up: bool = btnp(2) || btnp(14);
     let dn: bool = btnp(3) || btnp(15);
@@ -170,8 +183,8 @@ fn bag_tick() {
         if (rt) { g_bag_cur = (g_bag_cur + 1) % n; }
         if (up) { g_bag_cur = (g_bag_cur + n - 8) % n; }
         if (dn) { g_bag_cur = (g_bag_cur + 8) % n; }
-        if (btnp(4)) { bag_take_put(); }
-        if (btnp(8)) { bag_split(); }
+        if (btnp(8) || (g_bag_sel == 2 && btnp(4))) { bag_split(); }
+        else if (btnp(4)) { bag_take_put(); }
         if (btnp(9)) { bag_send(); }
         draw_bag_satchel();
     } else {
@@ -194,7 +207,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E PAGE" : "L1 R1 PAGE"));
+    cursor(88, 5); if (g_stk == 0 && !kb()) { text(g_bag == 1 ? "LEFT RIGHT: GROUP" : "SELECT: MAKE"); } else { text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E MAKE" : "L1 R1 MAKE")); }
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -306,8 +319,8 @@ fn draw_bag_make() {
     cursor(6, 111);
     if (miss == 0) { text(rec(r, 2) == 3 ? "READY: THE KILN WORKS BY THE CLOCK" : "A MAKES ONE  X MAKES FIVE"); }
     else if (miss >= 2000) { text("YOU HAVE THIS OR BETTER"); }
-    else if (miss >= 1000) { text("NEEDS A "); station_name(miss - 1000); text(" NEAR (LIT)"); }
-    else { text("MISSING "); item_name(miss); }
+    else if (miss >= 1000) { text("STAND BESIDE A "); station_name(miss - 1000); if (miss > 1001) { text(" THAT BURNS"); } }
+    else { text("MISSING "); item_name(miss); text(": "); item_source(miss); }
     cursor(6, 119);
     if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
     else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }

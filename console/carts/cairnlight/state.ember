@@ -100,6 +100,7 @@ global g_lit: i64 = 0;          // 1 once the first cairn burns
 global g_lit_t: i64 = 0;
 global g_banner_t: i64 = 0;
 global g_time: i64 = 3000;      // the day clock, in ticks
+global g_t0: i64 = 0;           // how much later the calendar of this world begins: the Long Land's first day is five minutes longer (LL_FIRST_DAY); 0 in every other world, and in a Long Land begun before that
 global g_under: i64 = 0;        // 1 while the eye has no sky light (for the music only: the shading is the console's)
 
 // ---- settings: kept in the ordinary slots 1..5 ----
@@ -128,6 +129,9 @@ global g_have_save: i64 = 0;    // a save was found at start
 global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save
 global g_lt: i64 = 0;           // load stage after the island is laid
 global g_sv_state: i64 = 0;     // 0 nothing yet, 1 SAVING, 2 SAVED, 3 NOT SAVED
+global g_sv_slot: i64 = 0;      // the big-save slot that save went to
+global g_sv_last: i64 = 0;      // 1: the last save of a run (save_last)
+global g_run_on: i64 = 0;       // the globals hold the run of the world on the title: only then is there anything to save (1 from the first play on, 0 while a world is loaded)
 global g_sv_t: i64 = 0;         // ticks since the last save was begun
 global g_sv_n: i64 = 0;         // saves begun
 global g_sv_ok: i64 = 0;        // saves the host has confirmed

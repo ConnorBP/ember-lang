@@ -5,6 +5,7 @@
 //     a lamp, a pot or an emberstone set down before it (the light field), the same carried toward it, the sun down a shaft by day, slag, burning reeds, a lamp that moves (a boat's). The nine cells are the
 //     state: the console keeps them with the land.
 //   - the PAGES: USE on the desk of a keeper's room, or on the sign of a keeper's grave, reads the page; the first reading in a room takes the part that lies beside it (a thing of kind 42 remembers).
+//   - the CART on the stub of an old line (kp_stub): put there once, when the player first comes near.
 //   - what one sees and hears at a mouth: fog that creeps out over the snow, drops that fall from the green arch, scratching in the gnawed one, a sound that grows as one comes near.
 // The sites of the lots round the player are copied here, one lot a tick when he crosses into another lot. The land has worked them out already for its pieces (lq_known); only where it has not (land of rule 1) is one worked
 // out here, and that is dear (a lot costs up to 250,000 units), so there is one in 16 ticks.
@@ -20,7 +21,7 @@ global kp_sl_i: i64 = 0 - 1; global kp_sl_t: i64 = 0; global kp_sl_up: i64 = 0; 
 global kp_took_x: i64 = 1 << 40; global kp_took_z: i64 = 0; global kp_took: i64 = 0;          // is the part of the room at this place taken (asked once a room, not once a picture)
 global kp_fix: i64 = 1;          // after a start or a load: once the land is there, you and your hearth stand on the ground and not in stone (a land of rule 2 may hold a cave where a made place of rule 1 never did)
 fn kp_load() { kp_fix = 1; kp_pictures(); }
-fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; kp_fix = 1; kp_sl_i = 0 - 1; kp_took_x = 1 << 40; }
+fn kp_new() { kp_cx = 1 << 40; kp_i = 0; kp_page = 0 - 1; kp_fix = 1; kp_sl_i = 0 - 1; kp_took_x = 1 << 40; }
 fn kp_plant(v: i64) -> bool { return v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH || v == B_SHINE; }
 fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z)); }
 fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }          // feet and head both in stone: really put inside it
@@ -32,7 +33,8 @@ fn kp_after_load() {
     if (kp_inside(x, y, z)) { g_py = kp_lift(x, y, z) * 256; player_place(); }
     if (g_home != 0 && kp_inside(g_home_x, g_home_y + 1, g_home_z)) { g_home_y = kp_lift(g_home_x, g_home_y + 1, g_home_z) - 1; }
 }
-fn kp_tick_lots() {          // one lot of the nine a tick
+fn kp_tick_lots() {          // one lot of the nine a tick (a world of land 1 has none of all this, so none is looked for: kp_i stays 0)
+    if (wd_world_ver() < 2) { return; }
     let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
     if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; kp_sl_i = 0 - 1; kp_took_x = 1 << 40; }
     if (kp_i >= 9 || vox_ready() < 48) { return; }
@@ -114,7 +116,16 @@ fn kp_tick() {
     if (kp_i < 9) { return; }
     kp_sound();
     kp_slide();
-    if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } } }
+    if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } else if (kp_k[i] == 8) { kp_stub(i); } } }
+}
+// The cart that still rolls on the stub of an old line. The land cannot hold it (it is a thing), so the game puts it on the track when the player first comes near, once: a thing of kind 40 in the stop of the
+// line remembers. Whoever has taken the track up, or whose region is of land 1, finds none. (kp_glow says "settled" here: nothing is asked twice.)
+fn kp_stub(i: i64) {
+    let x: i64 = kp_x[i]; let y: i64 = kp_y[i]; let z: i64 = kp_z[i];
+    if (kp_glow[i] != 0 || abs(x - (g_px >> 8)) > 44 || abs(z - (g_pz >> 8)) > 44 || vox_ready() < 64) { return; }
+    kp_glow[i] = 1;
+    if (vox_get(x - 4, y, z) != B_TRACK + 1 || vox_get(x - 10, y + 2, z) != B_WOOD || ll_cache_done(x - 10, y + 1, z) || !ct_free(x - 4, y, z)) { return; }
+    if (thing_put(K_DONE, x - 10, y + 1, z, 0, 0, 0, 0) != 0) { ct_put(x - 4, y, z, 1); }
 }
 // ---- what the signs promise ----
 fn kp_site_at(x: i64, z: i64) -> i64 {          // which of the nine sites is a mouth whose hall this column belongs to, or -1

@@ -1654,7 +1654,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
 - [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
 - [x] **Water and lava that flow** (done 2026-12-28, see "Water and Slag That Run"; the owner, 2026-12-27: "queue up water physics ... so that it can spread around both the water and the lava dynamically"): one mechanism for both, spreading with levels, falling, running dry, sources, a bucket; `docs/planning/plan_LONG_LAND.md` section 5.1b, package `ll-flow`, first in wave three, before the slag. Today a cell dug beside water fills and nothing goes on from there.
-- [ ] Things to ride: boats (done 2026-12-28), carts on rails.
+- [x] Things to ride: boats and carts on rails (both done 2026-12-28, see "Track and Rail Carts").
 
 ## Cairnlight: Stairs, Half Blocks, Doors and Ladders (merged on 2026-12-27)
 
@@ -1704,7 +1704,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts; belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
 
 ## The Code Audit of 2026-12-27
 
@@ -1824,3 +1824,119 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
 - [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+
+## Track and Rail Carts (2026-12-28)
+
+- [x] Track in the Long Land: laid into the ground by holding USE and walking, nine pieces shown ahead, bends, slopes, points and stops from a piece's neighbours alone, bridges with trestles, B gives everything back. 16 pieces from 1 bronze and 2 boards.
+- [x] A mine cart with a lamp and up to three wagons: downhill it gains speed, uphill it loses it, on the flat it rolls a hundred blocks; pushed from outside, poled from inside; points by the look; a stop, and a bell that calls the nearest empty cart; an old line beside home's fire that shows it all without a word. It is built when home's fire burns, and never before one's eyes: the first minute belongs to the pot and the stair.
+- [x] Together with running water, slag, kegs and glass. Repaired at the join: running water was a wall to a cart and ground to a line; the boards of a bridge dammed the brook; a cart over a keg's hole hung in the air; the pieces round the hole did not settle; a blow while one rode threw one minutes later, on getting out; USE got one into a cart through a wall; no line could be laid under a roof, under trees or through a tunnel.
+- [x] A cart is taken along again with the button that digs: the last wagon first, the cart at the end. Closing the page at 32 moments lost none and doubled none.
+- [x] Far track is one light line: it fell apart into brown dashes from nine blocks on. It costs the chip nothing one can measure.
+- [x] The new sounds judged by measure: the wind was a hiss at 5,900 Hz, the brake a whistle, laying louder than a door. `cairnlight_track_test` holds them where they are.
+- [x] `cairnlight_track_test` runs in the web gate; before, no gate ran it. The game's track files keep the limit of 600 lines.
+- [ ] No person has ridden it yet, and no person has listened to it: the feel of the pole, how loud the joints are.
+- [ ] The game starts 0.18 seconds later on the handheld (1.54 to 1.72 s): its text grew by an eighth, 130 functions. The next package of the Long Land has to win that back first.
+- [ ] The speed limit stays at 7 blocks a second until the horizon is made faster (`ll-fast`; one number, `CT_VMAX`).
+- [ ] Wagons are drawn, they are no things: another cart runs through them and stops only at the cart in front.
+- [ ] A train cannot start up a hill, and one that stands in a flooded dip has to be uncoupled or the water let out.
+- [ ] A line laid straight through a ditch one block deep is a dam in it: a culvert, or a step up by itself.
+- [ ] A line across one march can need more than 400 pieces where the hills are steep (north of home): the trial's bot ran out of track there.
+- [ ] The bell finds only carts whose land is awake.
+- [ ] Loads: `cart_load` is there, nothing in the game puts one in yet; a tub with a load the others have no room for stays on the line when it is struck. The villages' orders bring the loads, and their link by a station (`station_offer`).
+- [ ] An engine for the cart (`cart_engine`, the boiler of a Great Cairn); track at a third of the price at the workshop of the Teeth.
+- [ ] A point and a stop look the same from all four sides: their number holds no direction.
+- [ ] Looking aside or down while riding draws the whole tub: some 4 ms a tick more on the handheld for those moments.
+- [ ] The old line stands beside home's fire, not at a workshop's door.
+- [ ] Shallow water hides the rails under it: they are not seen through it as the ground is.
+
+## Where Is My Second Flame (2026-12-28)
+
+The first person who played Cairnlight's Long Land got stuck in the first ten minutes: "where do I find my second ember?", and five minutes later: "where do I get the bucket?"
+
+- [x] The first bowl that catches gives a flame back: it leaps into the pot, seen and heard. Beside a burning fire a pot does not burn down, so its 150 seconds are for the way.
+- [x] Whoever has no flame and no emberstone reads first where the nearest one is, anywhere, by day and by night: a burning fire or the crate of a hut, with its distance, its direction, a mark, a sign on the strip and an empty pot in the corner; near a tower that one has to go up; on top the button.
+- [x] The hut's emberstone says once what it is for (it said nothing, only about the kegs beside it), the goal then says to set it in the next bowl, and USE on a cold bowl sets it whatever the hand holds (before, the boards in the hand went into the bowl). Whoever digs the hut's crate up instead of opening it gets what it holds (the emberstone was lost). The cold bowl has a blinking outline.
+- [x] One word for one thing: FLAME, POT, EMBERSTONE, BOWL, FIRE; what the cold takes is WARMTH, no longer embers.
+- [x] The goal names the tower one walks toward, not the nearest smoke, and at its foot the way in and up. Waking after a death, the fire gives a flame again. At a gap or a bank with the pot in both hands the picture says that water puts the flame out and how the pot is set down. At night a burning fire is seen from far: the far tower's own head hid it.
+- [x] The three older worlds: FIND AN EMBERSTONE says how far and which way the cave is and marks its mouth, not a vein behind the rock; on the wide island the next cairn's line says so again when no emberstone is left.
+- [x] The bucket is a wooden pail: 4 boards and 1 resin (it was 3 bronze: half an hour), among the tools, only where water runs. It carries water and slag.
+- [x] The make page says where a missing thing comes from (MISSING RESIN: TREES, BY HATCHET), and digging with bare hands names the tool that is quick. A pad without L1 and R1 can open the make page at all (SELECT) and turn its groups (LEFT, RIGHT).
+- [x] `cairnlight_flame_test`: newcomers who go straight, look into the hut, wander, lose the flame, die, come back the next day, or have a D-pad alone; the screen is read every second as text, and a bot does what it says and nothing else.
+
+What else stopped or bored a newcomer in the first half hour (played by the bot, thirty minutes at a person's pace), the heaviest first:
+
+- [x] The first dusk came at minute seven; of six played newcomers who did only what the screen said two froze in that night, and whoever stayed by a fire had nothing to do for four minutes (see "The First Night and the First Tools").
+- [x] Nothing in the Long Land led to the first tools.
+- [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand. (An old rail line with a cart lies near home's fire now.)
+- [x] After the first fire three texts stood in the picture at once.
+- [x] After a death no mark led to one's things when they lay farther than 123 blocks away.
+- [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
+- [x] A lit hearth did not fill the pot.
+- [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
+- [ ] The smoke's shaded side is never seen on the chip: of two draws at one distance (`away`) the first stays, and `fi_plume` draws the light one first.
+- [ ] No person has played with the new words yet.
+
+## No Press Is Lost, and No Game Waits for Its Saves for Ever (2026-12-28)
+
+- [x] The status line under the editor keeps its height whatever it says; while a game compiled it took a second row and moved every button below it by 19 pixels (10 of 40 presses lost in Chrome 159, 0 of 60 now). Menus of the phone's sheet close with the click, the palette and the file tabs are not redrawn under a finger, the open Log has one height.
+- [x] The page checks press once, on a thing that lies still, and prove that the press arrived (`tools/page_check/press.mjs`, `press_check`).
+- [x] A save store of the browser that does not answer no longer holds a game: it starts after 3 seconds without an answer, says so in one line, and nothing is written over saves that were not read (`store_hang_test`, `store_check`). When the store answers later, the player chooses.
+- [ ] About 300 fixed waits of half a second or more are left in the page checks.
+- [ ] Links in the Log scroll away under a press in games that write much.
+- [ ] The account bar is redrawn when the sign-in answers (read in the code, not tried).
+- [ ] Guide: `blob_info` 0 can also mean "not readable yet".
+- [ ] Sideways on a phone the line about the saves covers the picture's top edge.
+- [ ] `phone_check` once saw no tick for 30 seconds under load: not explained.
+
+## The First Night and the First Tools (2026-12-28)
+
+- [x] The first day of a new Long Land is five minutes longer: its first dusk falls at minute twelve, every later day is as before. A world begun before keeps its hours.
+- [x] The first night frightens and does not kill whoever does something sensible: far from a fire the cold needs four minutes for all the warmth, a Rimer comes alone and strikes half as hard, three at most. From the second night on everything is as it was.
+- [x] The goal names one thing to do, half a minute before the first dusk: stay by the fire, go to the fire (how far, which way), light the cold bowl near by, or dig in, with the buttons. By night nobody is sent farther for a flame than the cold lets him go.
+- [x] Sitting down: beside a burning fire, a lit hearth or in a shut hole hold USE, and the night is over in twelve seconds under stars that turn. Any button gets one up, whatever comes near does, too. A tap does what it always does.
+- [x] The light of a watch fire falls round its tower: a Rimer that comes into it is gone in two seconds, as by a lamp.
+- [x] A lit hearth fills the empty pot and is named when it is the nearest flame.
+- [x] A workstone at the door of each hut on the ways from home, with a worn slate pick on it, four slates and two logs beside it: enough for the pick in the hand and a hatchet made there. The first bare-handed blow at slate says what a pick is made of.
+- [x] After a death the mark over one's things is seen from anywhere.
+- [x] One text at a time in the first minutes: the leap, the banner, the keys, the village. A hint about danger (a blow, the breath, the cold) goes before all of them.
+- [x] `cairnlight_night_test`: each of these with a control; the later nights take what they took.
+- [x] Played by the bot, seed 42, fifteen minutes, the same bot on both: newcomers who do only what the screen says: two of six froze in the first night, now none; with the sense to stay by a fire nobody died before or after. Idle by night 162 to 275 seconds for most, now 20 to 27 (the slow one 87, now 41). First tool: none in fifteen minutes; now the pick at 1:56 and a hatchet at 2:28 for whoever goes by a hut, none for the others.
+- [x] The gentle night is the first one a player lives through in a world, whatever the calendar says: who dies on the first day, or in it, gets it again. Saves of before count as having had it from the second day on, where a fire burns.
+- [x] With many worlds, all of this belongs to one of them: a second world begins with its own first day, its own gentle night and its own pick, also when the first one is left in the middle of a night, sitting, or with things lying about (`cairnlight_own_test`). On forty lands every hut has its bench (one that stands in a slope had none).
+- [ ] A bot that waded into deep water in the dark of the third night drowned there: by night water is hard to tell from ground.
+- [ ] Six awake carts cost 8,258 units each a tick. The test's limit was 8,000 while its measure was 311 too low (a hint that ended meanwhile was counted in the carts' favour); measured right the carts before this change cost 8,238, and the limit is 8,500 now.
+- [x] The start on the handheld: 1.69 seconds before the worlds and the night, 1.84 with both, 1.74 since the step that prepares the shaders passes over functions without vectors (175 to 81 milliseconds).
+- [ ] The rest of the start is spread evenly over reading, checking and translating the game's text (type check 400 ms on one core): no single thing is cheap any more.
+- [ ] No person has sat through a night yet: whether twelve seconds are right, and whether they find the workstone without being told.
+- [ ] The three older islands have none of this: their first night is as hard as it was, and only a bedroll skips it.
+- [ ] Sitting is told by a prompt and by the goal of the first night; in later nights only by the prompt.
+
+## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
+
+- [x] A menu of worlds in the Long Land: UP, DOWN or X on the title opens the list; a new one (name, seed, land), play, rename, erase (asked twice, the second time with a hold); each line shows a sign, the name, the seed, the land's version, the day and the fires that burn; the world played last stands on top. Up to twelve worlds. A on the title goes on in the world named there.
+- [x] Custom seeds: a number up to 1,073,741,823 or a word, picked in a letter field with a pad, a D-pad alone or the keys; every world shows its seed and its land's version, and the version can be chosen when a world is made. The rule stands in the guide and is pinned.
+- [x] Every world has its own save beside its own regions; the world of today is HOME, untouched in its slot, with nothing lost, and is land 1. Saves of every published version load. Each block names its world, so a lost or damaged list is made anew from them.
+- [x] A world keeps the version of the land it was made with, everywhere, until its player says GROW (`vox_land`).
+- [x] The page writes the worlds of a cart into a file and takes them back out of it, whole or not at all.
+- [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
+- [ ] The same menu for the three older worlds: they have one save each.
+- [ ] Typing a seed or a name on the keyboard: the console has no word for a typed character yet.
+- [ ] A button that copies the seed on the page.
+- [ ] Two windows that make a world in the same moment can take the same slot; the later save wins.
+- [ ] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more.
+- [ ] One world out of a file: an import takes the place of all of them.
+
+## Water That Is Not Made of Circles (2026-12-28)
+
+Asked for: "improve the water on top some more, it's a little too uniform with all of the matching circles". Then, of the first drafts: "some bad stitching issues on the swell water".
+
+- [x] The water from above is a mirror that its waves bend: long broken bands by day, red and gold at dusk, the sun and the moon as a path of strokes, patches of wind that wander. No ovals, no lattice (`gpu_water.ember`).
+- [x] A pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam; a gale makes any water rougher. One slow number for the whole picture, so no border between two waters.
+- [x] No stitches: the waves run through every depth, the edge of the shallows is bent by them, no crease, nothing jumps when the window of the endless land moves.
+- [x] Water in a cave shows no sky.
+- [x] `cairnlight_water_top_test` and `cairnlight_water_seam_test`, each claim with a control that must fail; the page that compares the chip with the processor draws the sea by day and toward the low sun.
+- [ ] A look from a tower over a wide lake stays at 52 to 57 pictures a second on the handheld, as before this change.
+- [ ] The river does not drift along its bed: every water's waves run the same way.
+- [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
+- [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
+- [ ] The path of the sun lies on the water also where a hill hides the sun.

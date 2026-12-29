@@ -279,10 +279,9 @@ async function persist(host, src, o) {
   let s = await boot(host, src);
   await toTitle(s);
   if (o.newWorld) {
-    for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B));       // HOLD B: it asks first
-    await run(s, 3, 0);
-    if (o.refuse) { await pressOnce(s, BTN.B, 3); if (o.refuse === 2) { s.cmd(2); await tk(s, 0); } }
-    else { await pressOnce(s, BTN.A, 3); await untilMode(s, 1, 4000); s.cmd(2); await tk(s, 0); }
+    await pressOnce(s, BTN.DOWN, 4); await run(s, 6, 0);              // the list of worlds
+    if (o.refuse) { await pressOnce(s, BTN.B, 3); await run(s, 4, 0); if (o.refuse === 2) { s.cmd(2); await tk(s, 0); } }          // B leaves the list: the world is kept
+    else { await pressOnce(s, BTN.DOWN, 4); await run(s, 6, 0); await pressOnce(s, BTN.A, 4); await run(s, 8, 0); await pressOnce(s, BTN.A, 4); await untilMode(s, 2, 4000); await run(s, 20, 0); }       // NEW WORLD, START: a world of its own
   }
   else { s.cmd(2); await tk(s, 0); }
   let spot = null;
@@ -311,15 +310,15 @@ async function persistSection() {
   // an answer of NO keeps the world
   const k = await persist(host, null, { second: true, newWorld: true, refuse: 2, at: a.spot });
   check(k.spot && k.got[0] === K.B_BRICKS, 'B at the question keeps the world: the bricks are still there');
-  // a NEW WORLD (HOLD B at the title) shows none of the old one's changes, and has another seed
+  // a NEW WORLD (from the list) shows none of the old one's changes, and has another seed
   const n = await persist(host, null, { second: true, newWorld: true, at: a.spot });
   check(n.spot && n.got[0] !== K.B_BRICKS && n.seed !== hostSeed, 'a new world shows none of the old one\'s changes and has a new seed');
   // control: vox_world_erase left out: the old changes are still there
-  const bad = mutate(CART, 'if (g_new != 0 || (st == 0 && load(LL_KEPT) != 1)) { vox_world_erase(LL_WORLD_ID); }', '');
+  const bad = mutate(mutate(CART, 'fn wd_next_id() -> i64 { return get32(g_wd_img[..], 3); }', 'fn wd_next_id() -> i64 { return WD_HOME_ID; }'), 'vox_world_erase(wd_world_id());', '');
   const host3 = new Host();
   const d0 = await persist(host3, bad, { at: a.spot }); void d0;
   const d = await persist(host3, bad, { second: true, newWorld: true, at: a.spot });
-  control(d.spot && d.got[0] === K.B_BRICKS, 'vox_world_erase left out: the new world still shows the old bricks');
+  control(d.spot && d.got[0] === K.B_BRICKS, 'a new world that has the old one\'s number and no erase: it still shows the old bricks');
   // the blocks 98 to 109: id < I_FIRST left in placeable: the block cannot be put down
   const placeNew = async (src) => { const h = new Host(); const s2 = await boot(h, src); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await freeHands(s2); await hopTo(s2, 900, 900);
     const sp = await findSpot(s2, 900, 900); await standAt(s2, sp.x, sp.top, sp.z); await tele(s2, sp.x, sp.top + 1, sp.z, 0, -50);
@@ -476,7 +475,7 @@ async function leavesFull(src, how, max) {
   await pressOnce(s, BTN.START, 3); await run(s, 3, 0); await pressOnce(s, BTN.B, 3); let st = await run(s, 3, 0);
   if (st.mode !== 1) return { owed, left: false, why: 'no title' };
   if (how !== 1) { await pressOnce(s, BTN.RIGHT, 3); }
-  else { for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B)); await run(s, 3, 0); await pressOnce(s, BTN.A, 3); }
+  else { await pressOnce(s, BTN.DOWN, 4); await run(s, 6, 0); await pressOnce(s, BTN.DOWN, 4); await run(s, 6, 0); await pressOnce(s, BTN.A, 4); await run(s, 8, 0); await pressOnce(s, BTN.A, 4); }       // the list: NEW WORLD, START
   let left = false;
   for (let i = 0; i < (max || 120) && !left; i++) { st = await tk(s, 0); if (st.mode === 0) left = true; }
   if (left && how !== 1) { await untilMode(s, 1, 4000); await pressOnce(s, BTN.LEFT, 3); await untilMode(s, 1, 4000); }      // back: the title's choice is kept between runs

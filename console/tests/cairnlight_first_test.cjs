@@ -144,10 +144,15 @@ async function way(b, R, name, flame, o) {
   const c = await b.cmd(146, 0, 0); R.crate = c;
   const o1 = await openCrate(b, c[1], c[2], c[3]); R.crateOpen = o1; R.boards = await inv(b, K.B_BOARDS); R.roast = await inv(b, K.I_ROAST);
   say('crate ' + o1 + ' boards ' + R.boards);
-  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free; then the pot is filled
+  // the pot with the flame that leapt back stands at the tower's foot while earth is dug, and it stays there when the hut's emberstone is to light the second fire
+  if ((W.earth || flame === 'stone') && (await b.state()).ps === 1) {          // (a few steps from the crate: USE beside it opens it)
+    const r0 = await b.go((x, y, z) => z <= h.z - 7 && z >= h.z - 11 && Math.abs(x - h.x) <= 6, h.x - 3, h.z - 9);
+    if (r0 !== 'ok' || !(await b.setPot())) { R.why = 'the pot is not set down at home (' + r0 + ')'; return false; }
+  }
+  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free
     if (!(await earth(b, W.earth))) { R.why = 'no earth for the way ' + (b.why || ''); return false; }
     say('earth for the way ' + (await b.state()).blocks);
-    if (flame === 'pot') { const r0 = await toTop(b, h); if (r0 !== 'ok') { R.why = 'back to the bowl: ' + r0; return false; } await b.lookAt(h.x + 0.5, h.y + 0.5, h.z + 0.6); await b.press(BTN.L2, 3); }
+    if (flame === 'pot' && !(await b.fetchPot())) { R.why = b.why; return false; }
   }
   if (flame === 'stone') {
     const hut = await b.hut(W.hut); R.hut = hut;
@@ -200,6 +205,7 @@ async function wholeWay(b, name, flame, o) {
   check(up === 'ok' && s.cs === K.FC_TOP, what + ': at the top the line speaks of the bowl (' + up + ')');
   const n = await light(b, R.home, 'pot'); R.lit1 = b.ticks - R.t0;
   check(n === 1, what + ': the first fire burns at ' + MIN(R.lit1) + ' minutes');
+  const leapt = await b.state(); check(leapt.ps === 1 && leapt.pot === K.FI_POT_MAX, what + ': the first bowl gives a flame back into the pot');
   const fill = flame === 'pot' && name !== 'fens';
   await answers(b, R, fill);
   check(R.answers.length === 4 && R.answers.every((v, i) => Math.abs(v - R.answers[0] - 40 * i) <= 1) && R.choose.g === K.G_CHOOSE, what + ': four answers, 40 ticks apart (' + R.answers + '), then CHOOSE ONE');
@@ -267,9 +273,14 @@ async function afterwards(b, R) {
   await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz, 'back in the Long Land: three fires burn, the pot stands, one is where one was (' + [s.world, s.n, s.ps, s.bx - was.bx, s.bz - was.bz] + ')');
   check((await block(b, pot.x, pot.y, pot.z)) === K.B_POT && (await block(b, h.x + 5, h.foot + 1, h.z - 7)) === K.B_BRICKS, 'the pot stands before the door, and the bricks that were set a moment before leaving');
+  await b.cmd(4, 2, K.B_BOARDS, 7); await b.idle(5); s = await b.state(); const bag = s.inv;      // something to lose
   await leave(); for (let i = 0; i < 24; i++) b.host.saves.set(i, b.M.HEAP32[(b.M._ec_saves() >> 2) + i]);
+  // the settings opened on the title, and the window is closed: no run has begun there, so nothing may go over the save (an empty satchel and no fires did, once)
+  await b.boot(CART); await b.toTitle(); await b.press(BTN.SELECT, 3); await b.idle(5); s = await b.state(); check(s.mode === 5, 'SELECT on the title opens the settings (' + s.mode + ')');
+  b.M._ec_set_leaving(1); await b.idle(30); b.M._ec_set_leaving(0); await b.flush();
   await b.boot(CART); await b.toTitle(); await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz && (await block(b, pot.x, pot.y, pot.z)) === K.B_POT, 'another run of the program: the same fires, the same place, the pot where it was set down (' + [s.world, s.n, s.ps] + ')');
+  check(bag > 0 && s.inv === bag, 'and the satchel is as full as it was, although the window was closed in the settings of the title (' + s.inv + ' of ' + bag + ' things)');
   await b.idle(60); b.pot = pot; b.tiles.clear(); const back = await b.fetchPot(); s = await b.state();
   check(back && s.ps === 1 && s.pot > 5000, 'and it is taken up with its ember (' + (back ? s.pot : b.why) + ')');
   check((await block(b, h.x - 1, h.foot + 4, h.z + 1)) > 0 && (await block(b, h.x - 1, h.foot + 5, h.z)) > 0 && (await block(b, h.x, h.y, h.z)) === K.B_FIRE, 'the mended stair and the fire of home are as they were');
@@ -411,11 +422,12 @@ async function keptSection() {
   control(!r.seed, 'a damaged block takes a new seed: the old regions lie on another land');
   const left = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.flush();
-    for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 3); let n = 0; while (b.st.mode !== 1 && n++ < 4000) await b.idle(1); await b.idle(40); await b.flush(); saves(b);
-    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);
+    await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.A, 4); await b.idle(8); await b.press(BTN.A, 4);       // the list: NEW WORLD, START (a world of its own, HOME stays)
+    let n = 0; while (b.st.mode !== 2 && n++ < 4000) await b.idle(1); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.idle(10); await b.flush(); saves(b);
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 4); await b.idle(6); await b.press(BTN.A, 4); await b.idle(6); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);       // the list on the world played last, PLAY
   };
-  check((await left(CART)) === 0, 'a new world is begun and left at the title: the next start does not find the old satchel');
-  control((await left(mutate(CART, 'if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }', ''))) === 9, 'the old block left in the store');
+  check((await left(CART)) === 0, 'a new world from the list is begun and left at the title: the next start plays it, with none of the old satchel');
+  control((await left(mutate(mutate(CART, 'let i: i64 = wd_create(g_wd_nn[0..g_wd_nnl], g_wd_ns, g_wd_ntl > 0 ? g_wd_nt[0..g_wd_ntl] : "", g_wd_nv);', 'let i: i64 = 0;'), 'g_wd_cur = i;\n            wd_write();\n            wd_load_world(1, 1);', 'g_wd_cur = i;\n            wd_load_world(1, 0);'))) === 9, 'a new world that is the old one, loaded as it was: its satchel is found');
   // the store never writes over a damaged world: without a way out nothing would ever be saved again. HOLD B at the title is that way: the damaged block leaves the store, the next save is kept
   const wayOut = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); host.bs.slots[3] = { a: { counter: 5, bytes: new Uint8Array(64), torn: true }, b: { counter: 4, bytes: new Uint8Array(64), torn: true } }; host.bs.damaged[3] = true;
@@ -427,9 +439,9 @@ async function keptSection() {
   };
   let w = await wayOut(CART);
   check(w.stuck && w.laid && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
-  w = await wayOut(mutate(CART, '(g_have_save != 0 || save_bad()) && btn(5)', 'g_have_save != 0 && btn(5)'));
+  w = await wayOut(mutate(CART, '(save_bad() && g_wd_cur == 0)', '(g_have_save != 0 && g_wd_cur == 0)'));
   control(!w.laid && w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
-  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
+  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? sl + 16 * 8 : sl)', 'blob_save(g_sv[..], sl + 16 * 8)'));
   control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
   // the same way out on the island (its world lies in slot 1): whoever has a damaged island stays there, is told, and HOLD B lays a new one that is saved
   const isle = async (src) => {
@@ -459,7 +471,7 @@ async function padsSection() {
   const b = new Bot(M, new Host(), K); b.dpad = true;
   const R = await wholeWay(b, 'emberwood', 'stone', { tag: 'D-pad:' }); const s = await b.state();
   check(R.n2 === 2 && s.stk === 0, 'D-pad: two fires burn and no stick was moved on the whole way (fires ' + R.n2 + ', layout ' + s.stk + ')');
-  const noUse = mutate(CART, 'if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }', 'if (busy) { ll_full_tick(); }');
+  const noUse = mutate(CART, 'if (busy) { ll_full_tick(); if (place_press && !sits) { do_use_target(); } }', 'if (busy) { ll_full_tick(); }');
   const c = new Bot(M, new Host(), K); c.dpad = true; await c.boot(noUse, { seed: 42 }); const Rc = {}; const okc = await firstFire(c, Rc);
   control(!(okc && Rc.down && Rc.down.ps === 2), 'USE is dead while both hands hold the pot: on the D-pad the pot cannot be set down (' + (Rc.down ? Rc.down.ps : Rc.why) + ')');
   // wading: water one block deep keeps the flame (the pot is carried before the chest), deeper water puts it out
@@ -548,4 +560,6 @@ async function main() {
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_first_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }
-main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_first_test: FAIL (exception)'); process.exit(1); });
+// (the ways of the bot are used by other tests, too: cairnlight_flame_test.cjs)
+module.exports = { K, CART, mutate, firstFire, earth, toTop, light, answers, openCrate, cutLeaves, way, inv, block, die, WAYS };
+if (require.main === module) main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_first_test: FAIL (exception)'); process.exit(1); });

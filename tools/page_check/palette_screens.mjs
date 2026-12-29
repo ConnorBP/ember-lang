@@ -7,7 +7,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const root = path.resolve(process.argv[2] || '.');
 const OUT = path.resolve(process.argv[3] || '.');
@@ -148,5 +148,4 @@ check(logs.length === 0, 'no page errors' + (logs.length ? ': ' + logs[0] : ''))
 try { ws.close(); } catch (e) { /* closed */ }
 proc.kill('SIGTERM');
 srv.close();
-try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left */ }
 process.exit(fails ? 1 : 0);

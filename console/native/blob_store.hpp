@@ -26,7 +26,7 @@ namespace ember::linux_save {
 
 inline constexpr size_t kBlobHeadBytes = 32;
 inline constexpr size_t kBlobMaxBytes = 131072;
-inline constexpr int kBlobSlots = 4;
+inline constexpr int kBlobSlots = 16;
 // A counter this high cannot come from a cart that saves a few times a second for years: a copy above it is treated as damaged. A slot whose
 // newest copy stands in the upper half of the range starts counting from 1 again when it is loaded (blob_counter_to_continue; one run cannot
 // count through the other half), and a write whose counter is not above the stored one replaces both copies (blob_write), so every later

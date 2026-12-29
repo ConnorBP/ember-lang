@@ -53,7 +53,7 @@ section('lexer tokens');
 section('reference model');
 {
   const counts = {}; M.groups.forEach((g) => { counts[g.name] = g.items.length; });
-  eq(counts, { Screen: 18, Sprites: 4, Depth: 7, Text: 6, Input: 3, Sound: 17, Scoreboard: 11, Blocks: 61, Other: 9, Math: 47 }, 'natives per group');
+  eq(counts, { Screen: 18, Sprites: 4, Depth: 7, Text: 6, Input: 3, Sound: 17, Scoreboard: 11, Blocks: 62, Other: 9, Math: 47 }, 'natives per group');
   eq(M.nat.length, EP.Editor.NATIVES.length + EP.Editor.MATH.length, 'every native is in the model');
   const seen = {}; M.groups.forEach((g) => g.items.forEach((n) => { seen[n.name] = (seen[n.name] || 0) + 1; }));
   check(M.nat.every((n) => seen[n.name] === 1), 'each native is in exactly one group');
@@ -185,6 +185,8 @@ section('insert placement');
   eq(put(cart, 0, 'cls(c)', 'cls').split('\n').slice(-4, -2), ['    circ(x, 2, 3);', '    cls(c);'], 'outside every function a statement joins the end of the @on_tick body');
   eq(put('@on_tick fn tick() {}\n', 0, 'cls(c)', 'cls'), NOT_IN_BODY, 'an empty @on_tick body takes it');
   eq(put('struct P { x: i64 }\n', 0, 'cls(c)', 'cls'), 'put the caret inside a function to insert code', 'no @on_tick and no function: a refusal that names the fix');
+  for (const lead of ['@land(2)\n', '@land(2)   // the newest rule\n', '@wake\n', '@land(2)\n// made anew at every return\n'])
+    eq(put(cart, word, lead + 'fn helper() {}', 'example'), 'move the caret outside every function to insert a declaration', 'an example that begins with ' + JSON.stringify(lead) + ' is a declaration');
   eq(put(cart, word, 'fn helper() {}', 'example'), 'move the caret outside every function to insert a declaration', 'a declaration inside a function is refused');
   eq(put(cart, 3, 'fn helper() {\n    cls(1);\n}', 'example').split('\n').slice(0, 6), ['global x: i64 = 1;', '', 'fn helper() {', '    cls(1);', '}', ''], 'a declaration goes below the caret line, after a blank line');
   eq(put(cart, word, 'if (x) {\n    cls(1);\n}', 'example').split('\n').slice(3, 7), ['    cls(1); // night', '    if (x) {', '        cls(1);', '    }'], 'an example is re-indented to the caret line');

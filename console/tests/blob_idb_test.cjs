@@ -76,7 +76,7 @@ function load(world) {
   const M = {
     _ec_blob_provide(s, len, state, counter) { provided[s] = { len, state, counter }; },
     _ec_blob_buffer() { return 16; }, HEAPU8: new Uint8Array(200000),
-    dones: [], pend: [false, false, false, false],
+    dones: [], pend: Array(16).fill(false),
     _ec_blob_done(s, c, ok) { M.dones.push([s, c, ok]); },
     _ec_blob_pending(s) { return M.pend[s]; }, _ec_blob_len() { return 3; }, _ec_blob_counter() { return 7; }, _ec_blob_data() { return 100; },
     _ec_blob_taken(s) { M.pend[s] = false; },
@@ -262,7 +262,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       M._ec_blob_taken = (s) => { M.pend[s] = false; order.push('blob' + (dirty ? ' before its region' : '')); };
       M._ec_set_leaving = (on) => { leaving = on; };
       M._ec_blob_used = () => 1;
-      const sb = { M, crashed: false, safe: (f) => f(), blobPoll: api.blobPoll, regionDriver: { flush: () => { order.push('regions'); dirty = false; }, poll() {} },
+      const sb = { BLOB_SLOTS: 16, M, crashed: false, worldsHold: false, safe: (f) => f(), blobPoll: api.blobPoll, regionDriver: { flush: () => { order.push('regions'); dirty = false; }, poll() {} },
         tickCore: () => { if (ticks++ === 0) { dirty = true; M.pend[3] = true; } } };       // (the first tick of leaving: the cart changes a block and saves)
       vm.createContext(sb);
       vm.runInContext(app.slice(from, to) + '\n' + code, sb);

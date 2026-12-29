@@ -9,6 +9,7 @@
 //   cave       the small isle's cave with its emberstone, standing, turning      steep   the foot of the highest hill, standing, turning
 //   under      the eye under the open sea, looking up (the surface seen from below)
 //   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
+//   lakedusk   the open sea toward the low sun, a hundred blocks of it
 //   stand, standdig, nightstand   the meadow with nobody walking: looking level by day, looking down by day (the hand's own cost), at night with the lamp ring (the three the hand test uses)
 //   reeds, mixed, reedsnight, tufts   the day (or night) meadow of 'day' with a field of plants over 30 x 30 blocks, half of the cells: all reeds, or the five kinds (the cost of the cross blocks)
 // Views 40, 80 and 112 (the view setting's three values) and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 112).
@@ -33,6 +34,7 @@ const SCENES = {
   cave: { world: 0, cx: 106, cz: 84, r: 0, y: 17, time: 9000 },
   steep: { world: 1, cx: 76, cz: 172, r: 0, time: 9000 },
   lake: { world: 1, cx: 19, cz: 46, r: 0, time: 9000, sway: 270, pitch: -12, up: 2 },
+  lakedusk: { world: 1, cx: 150, cz: 36, r: 0, y: 15, time: 26300, sway: 247, pitch: -6 },   // a hundred blocks of open sea toward the low sun: the sky's colours and the sun in the waves
   reeds: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'reeds' },
   mixed: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'mixed' },
   reedsfar: { world: 1, cx: 60, cz: 36, r: 0, time: 9000, sway: 0, pitch: -6, plants: 'reeds' },
@@ -96,7 +98,7 @@ fn tick() {
     bn_t += 1;
     if (g_mode == M_TITLE && bn_t > 30) {
         if (g_world != ${sp.world}) { g_world = ${sp.world}; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
-        start_play(); g_time = ${sp.time}; bn_play = 0;
+        start_play(); g_time = ${sp.time} + g_t0; bn_play = 0;
     }
     cl_inner_bench();
     if (g_mode == M_PLAY) {
@@ -158,7 +160,7 @@ for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false],
   for (const view of name === 'day' ? [0, 1, 2] : [1]) make('tour_' + name, { world: 1, time, lamps }, view, 0, tour());
 }
 const still = (sp) => `
-        g_time = ${sp.time};
+        g_time = ${sp.time} + g_t0;
         g_vy = 0; g_lag = 0; g_ground = 0;
         g_px = ${sp.cx} * 256 + 128; g_pz = ${sp.cz} * 256 + 128; g_py = ${sp.y !== undefined ? sp.y * 256 : '(top_cell(' + sp.cx + ', ' + sp.cz + ', 46) + 1) * 256'};
         g_yaw16 = ${Math.round(sp.yaw * 4096 / 360) * 16}; g_pitch16 = ${Math.round(sp.pitch * 1000 / 88) * 16};
@@ -168,7 +170,7 @@ const still = (sp) => `
 for (const [name, sp] of Object.entries(STILLS)) for (const view of [0, 1, 2]) make('vs_' + name, { world: sp.world, time: sp.time }, view, 0, still(sp));
 // the dig tours: the same start, a steady flight over the island, a block set or taken away beside the player every 20 ticks, the clock held
 const digTour = (time) => `
-        g_time = ${time};
+        g_time = ${time} + g_t0;
         g_vy = 0; g_lag = 0; g_ground = 0;
         let n: i64 = (tw_i + 1) % TN;
         let dx: i64 = TW[n * 2] * 256 - tw_x; let dz: i64 = TW[n * 2 + 1] * 256 - tw_z;

@@ -24,12 +24,12 @@
 //   A11 no page exception in any scenario
 //   A12 an iPhone user agent with touch (renewOnReturn), in the STRICT-like iOS mode and in the open mode that matches the report
 //       (running after the return, no note): hide, show, one tap: 2 contexts, the new one running, sound starts
-import { defaultFlags } from '../display/gl/cdp.mjs';
+import { defaultFlags, adoptBrowser, endBrowser } from '../display/gl/cdp.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -55,13 +55,7 @@ function check(cond, msg) { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!
 const show = (o) => JSON.stringify(o);
 
 // stop whatever still holds OUR debugging port
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 // mode: 'open' (resume works as in Chromium), 'strict' (resume only inside a trusted pointer, mouse, click, touch or key event)
 // or 'ios' (resume only inside a trusted touchend, click or keydown)
@@ -106,6 +100,7 @@ async function scenario(id, opts, fn) {
   await stopShell();
   fs.mkdirSync(OUT, { recursive: true }); const prof = fs.mkdtempSync(path.join(OUT, '.profile-'));
   const proc = spawn(HS, ['--remote-debugging-port=' + DBG, '--user-data-dir=' + prof, '--no-first-run', '--window-size=900,1100', '--mute-audio', ...defaultFlags(), 'about:blank'], { stdio: 'ignore' });
+  adoptBrowser(DBG, proc);
   process.once('exit', () => { try { process.kill(proc.pid, 'SIGKILL'); } catch (e) { /* gone */ } });
   let c = null;
   try {

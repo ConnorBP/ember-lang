@@ -129,27 +129,51 @@ the pass that reads the picture before costs 1.5 ms before it does anything [H],
 
 ## 3. The first goal, minute by minute (wave 1)
 
-A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The clock starts so that the first dusk falls at about minute eight.
+A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The first day of a world is five minutes longer: its first dusk falls at minute twelve (until 2026-12-28 at minute seven, in the middle of the second way).
 
 | Time | What happens | What the player learns or decides |
 |---|---|---|
-| 0:00 | You wake at the foot of a cold tower, a pot with a last ember in your hands; a ring round its picture runs down. `CARRY THE EMBER UP` | walk, look. Urgent, not dangerous: before the first fire burns the ring stops at its last tenth |
+| 0:00 | You wake at the foot of a cold tower, a pot with a last flame in your hands; a ring round its picture runs down. `CARRY THE FLAME UP` | walk, look. Urgent, not dangerous: before the first fire burns the ring stops at its last tenth |
 | 0:20 | The stair inside is broken: two steps are missing. Set the pot down, dig loam, place it | dig, place, set down, take up |
-| 1:20 | The bowl catches: the sound, the light, white smoke | |
+| 1:20 | The bowl catches: the sound, the light, white smoke. Two seconds later **a flame leaps from it back into the pot**: `A FLAME LEAPS BACK INTO YOUR POT / ANY FIRE THAT BURNS FILLS IT AGAIN` | where flames come from; the first walk begins with one in the hands |
 | 1:30 | **The fires answer.** One after the other four grey smokes rise, each with a note. The one in the east is double: a Great Cairn, it wants four fires round it. `THREE FIRES ANSWER. CHOOSE ONE` | **the hook of the game, before minute two** |
 | 1:50 | Look at a smoke: its land's name, its distance | the first real choice. West: the Emberwood, a dry road. North: the Rime, over a river, cold. South: the Fens, over a river, wet |
-| 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick, **and one emberstone** (set by hand in the first hut of each of the three ways) |
+| 2 to 4 | The road through the meadow; a hut with a crate, and a workstone at its door with a worn pick on it; the first village, dark | slate, wood, a hatchet, **and one emberstone** (set by hand in the first hut of each of the three ways) |
 | 4 to 6 | The river (north, south) or the wood's edge (west). A bridge with a gap of five to nine blocks | mend it, swim (wet, cold, and no pot can cross), or walk on to the dry pass |
-| 6 to 8 | Another land, other colours. The sun goes down | what the cold does |
-| 8 to 10 | The second fire asks its question. Light it, or sit out the night beside it | the first fire that needs a thought |
+| 6 to 8 | Another land, other colours | |
+| 8 to 10 | The second fire asks its question | the first fire that needs a thought |
 | 10 | It burns. `TWO FIRES. THE LAND IS WIDER THAN THIS`. New smokes rise behind it | **the first goal is done, and the next ones stand on the horizon** |
+| 11 to 13 | The sun goes down. `THE NIGHT IS NEAR. STAY BY THE FIRE / SIT DOWN TILL DAWN: HOLD L2` | what the cold does, and what a fire is for |
 
 **The pot or the stone.** A flame comes from any burning fire: in the pot it lives 9,000 ticks (150 seconds), dies in water that reaches the chest (wading one block deep keeps it where dry ground is within two blocks: a puddle, a pool's rim, a brook up to four wide; out in a river the spray takes it) and takes both hands (no digging, no placing, no blows; it can be set down and burns on).
 Or an emberstone: five minutes of cave and danger, no limit. A straight way between neighbours takes 49 to 106 seconds. So the pot is best where the way is ready, the stone where it is not, and there is a reason to mend a bridge *before* one needs it.
 
-**The table above is a first player's pace, and the pot does not last it:** filled at 1:20 it is out at 3:50, long before the second tower. That must never be a dead end. When a pot goes out the goal line says at once where flame is (`THE EMBER IS OUT. YOUR FIRE HAS MORE`, with the strip's mark for home), and on the first trip the hut's emberstone is the flame for the second fire. A player who goes straight (60 to 86 seconds) makes it with the pot. Whether the first trip should be won by the stone or by a second run with the pot is the owner's to say (section 9).
+**Where the next flame is (since 2026-12-28).** The first person who played asked, in the first ten minutes: "where do I find my second flame?" The pot was empty after the first bowl, the line named the next tower, and nothing said a word about flames until he stood at a cold bowl without one. Since then (`long_flame.ember`):
 
-**The goal line is never empty.** Its sources, in this order: the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
+- The first bowl that catches gives a flame back. Beside a burning fire (12 blocks) a pot does not burn down, in the hands or set down: it could be filled there at any moment, so looking at the smokes costs nothing, and its 150 seconds are for the way. Who goes straight (60 to 86 seconds, up to 106) makes it with that flame.
+- Whoever has no flame (the pot empty, no emberstone in the satchel) reads that before anything else, anywhere, by day and by night: `YOUR POT IS EMPTY. FETCH A FLAME / A FIRE BURNS 132 BLOCKS NORTH`, or `IN A HUT, 40 BLOCKS EAST` when a hut's crate is nearer and still full (at night only at half the way: a fire is warmth, too). A mark in the colour of flames stands over the place, a small flame on the strip, an empty pot in the corner. Near a fire: `A FIRE IS ABOVE / UP THE STAIR`, on top `FILL YOUR POT AT THE FIRE: L2`. A pot one left standing is named the same way. Huts that were emptied are remembered in the save.
+- With an emberstone the goal is `SET THE EMBERSTONE IN THE NEXT BOWL`; its first find says what it is for; USE on a cold bowl sets it, whatever the hand holds.
+- The next tower the line names is the one a player walks toward, not the nearest.
+- A lit hearth is a fire in all of this: it fills the pot, keeps its flame, and is named when it is the nearest.
+- **One word for one thing:** a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from a player is WARMTH (it was called embers, too).
+
+`cairnlight_flame_test` plays the newcomers, reads the screen every second and asks for a true way to a flame; then its bot does what the screen says and nothing else.
+
+**The first night (since 2026-12-28, `long_night.ember`).** It came at minute seven, far from any fire took all the warmth in 200 seconds, and a Rimer took it in five blows; whoever stayed by a fire waited four minutes. Now:
+
+- **The hour** is the calendar's: `day_t()`, `day_index()`, `day_start(d)` in `hud.ember`. The one clock `g_time` and every deadline on it are as before; the calendar of a new world begins 18,000 ticks later (`g_t0`, one bit in the section `POTS`), and until its first dusk the sun goes by more slowly. A world begun before has no such bit and keeps its hours.
+- **Which night that is:** the first one a player lives through in this world (`nt_had`, kept in the section `POTS`), not the calendar's first: who dies on the first day wakes on the second and still has it before them. A save from before this was kept has had it when its day is the second or later and a fire burns.
+- **One world, one of everything.** The hours, the gentle night, the benches and the pick, sitting, a called cart, a half laid line and the villagers belong to the world one is in. A world is read onto an empty slate (`ll_load_all` begins with `ll_new`), so that nothing of the world before goes into the next. Whoever adds state to the Long Land resets it in its `_new`.
+- **The cold of the first night** far from a fire takes 150 points a minute, four minutes for all of it (later nights 180; within 160 blocks of a fire 60, as ever). One Rimer at a time, three at most, half a blow.
+- **The goal names one thing**, from half a minute before the first dusk: stay by the fire, go to it (within 260 blocks), light a cold bowl within 70 that would take the flame now, else dig in; in a hole that is shut `YOU ARE SAFE IN HERE`. Beside a fire later nights are no news.
+- **Sitting down:** from dusk to sunrise within 8 blocks of a burning fire, 4 of a lit hearth or in a shut hole, USE held for half a second. 24 ticks of the clock go by in one, the night in twelve seconds; the eye goes down and looks up, the stars turn (`gpu.ember`). Warmth, hearths and kilns go by the clock, so nothing is skipped. Any button, a blow, or something cold within 8 blocks ends it. A tap of USE there does on letting go what a press does elsewhere.
+- **A watch fire's light** falls 12 blocks round its tower: a Rimer steams away in it as by a lamp, in every night.
+
+**The first tools (`long_bench.ember`).** At the door of each of the three huts stand a workstone with a worn slate pick on it (60 blocks), four slates and two logs. Set once, when one comes within 62 blocks, never before one's eyes, never where somebody has built; not in the frozen rule. USE takes the pick, the next USE opens the making, and what lies there is enough for a hatchet: with it comes resin, and with resin the bucket and the boat.
+
+**One text at a time.** A message goes before the banner, the banner before a hint, a hint before the list of keys, that before the village's news; what waits keeps its seconds. Danger does not wait: the hints about a blow, one's breath and the cold put aside whatever stands there, and it comes back after them.
+
+**The goal line is never empty.** Its sources, in this order: the next flame, for whoever has none; the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.
 
 **The four ways from home**, as the file's rule makes them [PC]. All four towers can be seen from the bowl of home's own, so the promise of 1:30 holds:
@@ -269,14 +293,14 @@ A number that is once in a region file never changes its meaning. So **all are g
 | 104, 105 | SHINGLES, THATCH | 40, 12 | hatchet, hands | itself | 1 |
 | 106 | PLASTER | 50 | pick | PLASTER | 1 |
 | 107, 108 | WINDOW, dark and lit (light 9) | 20 | hands | WINDOW | 1, 2 |
-| 109 | EMBER POT, set down (light 10) | taken with USE | | | 1 |
+| 109 | POT, set down (light 10) | taken with USE | | | 1 |
 | 110, 111 | KEG; a burning leaf or reed (light 11) | 30 | hands | KEG; nothing | 2 |
 | 112, 113 | ORDER BOARD, BELL | 40, 60 | hatchet, pick | itself | 3, 2 |
 | 114, 115 | SHINE MOSS (light 4), LIGHT DOOR | 8, cannot | hands | itself | 4 |
 | 116 to 124 | TRACK: 2 straight, 4 bends, 2 points, 1 stop | 30 | pick | TRACK | 4 |
 | 48 to 60 | BELT 4 ways, SPOUT, CORD 2, PLATE 2, PULL 2, LIFT, DUSK EYE | 30 | hatchet | itself | 5 |
 
-Free after all of it: 61 to 66 and 125 to 127. Before wave 5 may use 48 to 60, **the 19 things of the satchel move from 48..66 to 128..146** (`ll-stores`, wave 4). Two traps: `vox_icon` takes blocks up to 127 only, so it must learn to draw a picture by its number;
+Taken since: 125 RUNNING WATER and 126 RUNNING SLAG (only the console writes them), 127 the CART as a thing of the satchel (never a block of the world). Free after all of it: none under 128 but 61 to 66 (the satchel's until wave 4 moves them). Before wave 5 may use 48 to 60, **the 19 things of the satchel move from 48..66 to 128..146** (`ll-stores`, wave 4). Two traps: `vox_icon` takes blocks up to 127 only, so it must learn to draw a picture by its number;
 and every old save's satchel, crates and bundles are translated once (`id >= 48 && id <= 66: id + 80`).
 
 **Three more traps, all of wave 1.** (a) The game tells a block from a thing of the satchel by `id < I_FIRST` (48): the new blocks from 98 on would be taken for things, could not be placed and would be drawn flat in the hand. One function `is_thing(id)` (48 to 66 until wave 4) replaces every such test. (b) **A satchel number never goes into a region file as 48 to 66:** a region cannot be translated at loading as the game's block can. Before wave 4 no word of a thing holds a satchel number (goods of loads have numbers of their own, 0 to 7); from wave 4 on only the new numbers 128 to 146. (c) The list of 16 crates is full after the sixteenth crate one has opened, and the rule puts a crate at every hut and tower. **So a crate the rule placed is a cache, not one of your sixteen:** opened for the first time it gives what a hash of its place says (as heaps at your feet when the satchel is full), a thing of kind 40 remembers that it is done, and the block is an empty crate like any other from then on. Your own crates, lamps, crops and bundles stay lists until wave 4 makes them things.
@@ -288,10 +312,10 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | What | Numbers |
 |---|---|
 | kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
-| models of `vox_model` (8) | 0 boat, 1 cart and wagon, 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7) |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
 | sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51, 56, 57 and 61 to 63 free (the Wicks are bodies of boxes) |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take: reuse (a box of a body shows only the corner of a picture) or raise the table |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 
@@ -346,7 +370,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 The owner: "queue up water physics ... so that it can spread around both the water and the lava dynamically." An earlier version of this plan had left it out. One mechanism in the console for every liquid, used by water and by slag (5.2 is built on it):
 
 - **What one sees.** Dig a bank, and the river runs into the hole, down the slope, over the edge as a fall, and round what one builds. It spreads up to seven blocks from where it comes on flat ground (slag three, and four times as slowly), thinner with every block; down it always goes first. Take the source away, and it runs dry again. Two sources beside each other make a third (so a well of 2 x 2 never ends); the rivers and lakes of the land are sources.
-- **What one can do with it.** Channels, moats, wells, mills later (wave 5); flood a cave, drain a pool by a hole at its foot; blow the bank with a keg; lead slag to a village's forge; water on slag gives clinker, slag into water steams and sets. A bucket carries one source. Running water pushes players, creatures, dropped things and the boat, puts out the pot, blazes and small fires, and washes away reeds, crops and torches. Boards and stone hold it.
+- **What one can do with it.** Channels, moats, wells, mills later (wave 5); flood a cave, drain a pool by a hole at its foot; blow the bank with a keg; lead slag to a village's forge; water on slag gives clinker, slag into water steams and sets. A bucket carries one source, of water or of slag; it is a wooden pail (4 BOARDS and 1 RESIN at the workstone, as early as the boat). Running water pushes players, creatures, dropped things and the boat, puts out the pot, blazes and small fires, and washes away reeds, crops and torches. Boards and stone hold it.
 - **Rules it must keep.** The land's own water (rule 1) is not touched and not stored: only what flowed because of a player is a change, and what ran dry again leaves none. Nothing floods the world: the work a tick has a limit, a front rests at the edge of the made land and goes on when it is there again, a sleeping piece stands still, and a flood ends because of the seven blocks. A dug hole in the sea floor or a keg at a lake must not cost a picture.
 - **To be decided by its design, with trials:** where the level of a cell lies (free block numbers are few; a side plane, or levels as shapes of one liquid), how a sloping surface is drawn (the walk's first program must not grow: water already has its own; levels as low boxes in the second pass, or by the height in the water's colours), how light passes, how it is stored in the regions, and what the old islands do (their water stays as it is until this is proven, then flows too).
 - **Proof:** a plain model of the same rules in the test, equal after thousands of random digs, dams and buckets, in both kinds of world and over the borders of pieces and regions, after a restart too; no loss and no doubling of sources; a keg at a river bank at 60 pictures a second on the handheld with sound.
@@ -378,6 +402,19 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 - At most four bodies are drawn within 24 blocks, farther ones not at all; a dark spot lies under each.
 
 ### 5.4 Track and carts (wave 4)
+
+As built (2026-12-28, `ll-track`; the first plan is below). Files: `long_track.ember` (pieces, pictures), `long_lay.ember` (laying), `long_station.ember`, `long_cart.ember` (the cart's own life), `long_ride.ember` (the rider).
+
+- **Price:** 16 pieces from 1 BRONZE and 2 BOARDS, not 8: ore for 8 would have been a week's digging for one march. CART 3 BRONZE and 4 BOARDS. A march takes 200 to 400 pieces and 2 to 5 minutes.
+- **Laying** shows nine pieces ahead and says why it stops. It steps one block in three, cuts up to three over the rail, fills one, goes in under a roof, under trees and through a tunnel. A gap gets a board under each piece and a trestle under every sixth. Over water that has run onto the ground the line goes up a step and lies dry. In a brook no board is laid: the water runs on under the rails. B gives everything back, still water too.
+- **The cart** is thing kind 11: a = the way along, exit, entry, and the bits ridden, strayed, held, backwards, stopped by water; b = speed; c = wagons (up to 3, drawn, no things of their own) and load. 7 blocks a second until `ll-fast` (`CT_VMAX`). Saved in section `TRAK`: ridden, the old line is built, the help lines already shown.
+- **Water** over its floor (three eighths) stops it softly; it goes on by itself when that is gone; the pole gives 1.6 blocks a second in it. **Slag** is a wall to it. A **keg** takes the track, never the cart: it goes to the nearest track within three blocks, or stands on the floor of the hole.
+- **Taking it along:** the button that digs, held on it for 0.4 s: the last wagon, the next, the cart.
+- **The old line** near home's fire is built once, when that fire burns, while the player is in the tower's stairwell or looks the other way: before the door first, behind the tower where that ground does not fit. In the first minute there is the pot, the stair and nothing else.
+- **The bell** beside a stop walks the line, 64 pieces a tick, and brings the nearest empty cart whose land is awake.
+- **The picture:** built things (flag 0), rails one texel wide on ties; where a piece is under three pixels wide the land's shader gives it the picture of iron, so far track is one light line, unbroken as long as it is a pixel high. (Bands of light and wood in between looked better at nine blocks and cost the chip 0.8 ms a picture, also with no track in view: dropped.)
+
+The first plan:
 
 - **A block with rails on its top**, laid *into* the ground: a cube, so it costs the picture nothing. It chooses its picture by its neighbours.
 - **Laying is a mode:** track in the hand, hold USE and walk; it is laid before you and digs or fills one block by itself. More than one block of height in three: `TOO STEEP: CUT, BANK OR BRIDGE`. So a line is a row of decisions: round the hill, over it, or through it with kegs. 8 pieces from 1 BRONZE and 2 BOARDS; a line across a march is 40 bronze, a third of that at the workshop of the Teeth.
@@ -513,8 +550,8 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 
 | What | Where one meets it | The line |
 |---|---|---|
-| the village | after a fire caught: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
-| the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. THE EMBER STAYS DRY IN IT.` |
+| the village | after a fire caught, when one leaves its tower: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
+| the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. A FLAME STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
 | the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |

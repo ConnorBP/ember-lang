@@ -1,0 +1,105 @@
+// CAIRNLIGHT - the surface of the water, seen from above (shader `land`, gpu.ember): its waves, and what one sees through it.
+// The water is a mirror that its waves bend. They throw the look back, and the ONE sky `land` works out for a pixel is asked for that direction: so the waves are red and gold at dusk, and
+// the sun and the moon lie on them as a path of strokes. How much of the sky shows is drawn in four flat tones (painted, not shaded).
+// No lattice: the long waves bend the short ones, and the ripples are as long as twelve rows of the picture are high, near and far alike (their length doubles with the distance, two lengths change
+// over smoothly), so there are neither spots nor dots. The wind comes in patches that wander: ruffled here, a mirror there.
+// One number says what water it is, gl_wide (water_tick): a pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam.
+// (What it costs on the handheld's chip is decided less by these sums than by how many numbers live at once in `land`: the water has a way of its own there, beside the land's.)
+
+global gl_wide: f32 = 1.0;           // the water round the player: 0 a pond, 1 a lake or a river, 2 the open sea; it changes slowly
+global gl_wind: f32 = 1.0;           // (from it) how strongly the wind ruffles the water
+global gl_swell: f32 = 0.0;          // (from it) how high the swell runs
+global gl_shine: vec3;               // the light that lies on the water: the sun, or the moon by night
+global gl_wide_n: i64 = 0;           // 64 places within 48 blocks are looked at in turn, one a tick: how many so far (0: a new world), where water was, how many those are
+global gl_wide_at: i64 = 0;
+global gl_wide_c: i64 = 0;
+
+// is there water at the sea's own height at the next of the 64 places round (x, z)? (sunflower seeds: evenly spread. A pond that somebody dug at another height is no wide water.)
+fn water_ask(x: i64, z: i64) {
+    let n: i64 = gl_wide_n & 63; let r: i64 = isqrt(18 * (2 * n + 1)); let a: i64 = (n * 2531) & 4095;
+    let v: i64 = vox_get(x + (isin(a) * r) / 16384, g_world == 3 ? LL_SEA : SEA - 1, z + (icos(a) * r) / 16384);
+    gl_wide_n += 1;
+    if (v < 0 && g_world == 3) { return; }          // (land that is not made yet; past the edge of an island there is only sea)
+    let wet: i64 = v < 0 || v == B_WATER ? 1 : 0;
+    if (((gl_wide_at >> n) & 1) != wet) { gl_wide_at ^= 1 << n; gl_wide_c += wet * 2 - 1; }
+}
+// once a tick, x and z the player's block
+fn water_tick(x: i64, z: i64) {
+    let first: bool = gl_wide_n == 0;
+    if (first) { gl_wide_at = 0; gl_wide_c = 0; for (let mut i: i64 = 0; i < 64; i += 1) { water_ask(x, z); } } else { water_ask(x, z); }
+    let c: f32 = gl_wide_c as f32;                  // of 64: 1 or less a pond, 9 to 22 a lake, 40 the sea
+    let want: f32 = min(clamp((c - 1.0) * 0.125, 0.0, 1.0) + clamp((c - 22.0) * 0.0556, 0.0, 1.0) + (gale_now() ? 0.8 : 0.0), 2.0);
+    gl_wide = first ? want : gl_wide + clamp(want - gl_wide, 0.0 - 0.004, 0.004);
+    gl_wind = g_set_light != 0 ? 0.0 : 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = g_set_light != 0 ? 0.0 : max(gl_wide - 1.0, 0.0);      // (PLAIN: nearly a flat mirror)
+}
+
+struct Wave { dir: vec3; tone: f32; crest: f32; sway: f32; }      // where the look goes from the water; how much of the sky is seen in it (0 to 1); the crests of the ripples (-1.3 to 1.3; 2: a line of foam); how far (in blocks) the waves pull what lies under them
+
+// x, z: the true place modulo 4,096. Every wave has a whole number of turns there, so nothing jumps when the window of the endless land moves.
+// (The order is the price: as few numbers as possible live at once here, one more has cost the chip half a millisecond a picture.)
+fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
+    let t: f32 = frame() as f32 * 0.0167;
+    let row: f32 = far * 0.009 / max(0.0 - d.y, 0.01);      // how many blocks of water a row of the picture covers here
+    let s: f32 = sin(z * 0.196350 - x * 0.073631 + t * 0.1);
+    let l0: f32 = 2.75 - log(row) * 1.442695;
+    let fa: f32 = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);      // where a row covers a whole patch of wind there are none
+    let gust: f32 = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
+    // the swell and the waves of the wind; each is gone where it is seven rows of the picture long: finer than that it would only tear the ripples
+    let mut a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s);
+    // lines of foam on the crests of the swell, on wide water only: one or two pixels wide, where the wind blows; they thin out toward the eye and are gone at eight blocks, and far off, where they would be dashes
+    let fo: f32 = a + 0.04 * gust + 0.16 * gl_swell - 1.2 - max(0.13 - far * 0.01, 0.0);
+    a = a * clamp(1.4 - row * 0.73, 0.0, 1.0);
+    let nb: f32 = clamp(1.4 - row * 1.7, 0.0, 1.0);
+    let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * nb;
+    let am: f32 = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
+    // the ripples: two waves, the second half as long as the first, and a third across them where they change over
+    let o: f32 = clamp(floor(l0), 0.0 - 3.0, 6.0);
+    let f: f32 = clamp(l0 - o, 0.0, 1.0);
+    let odd: bool = (o as i64 & 1) == 1;
+    let k: f32 = (1 << (o as i64 + 3)) as f32 * 0.0030679616;
+    let u: f32 = x * k;
+    let v: f32 = z * k;
+    let be: f32 = 1.2 * b + a - t * 0.24 * (o + 4.0);
+    let p: f32 = sin((odd ? u * 2.0 + v * 2.5 : u * 3.0 + v * 0.5) + be) * (1.0 - f);
+    let r: f32 = sin((odd ? u * 3.0 - v * 4.0 : u * 5.0 - v * 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
+    let q: f32 = sin((odd ? u * 6.0 + v : u * 4.0 + v * 5.0) + be - t * 0.24) * f;
+    let mut g: f32 = p + q + r;
+    let side: f32 = (odd ? p - q : q - p) * 0.31 - r * 0.7;      // (they do not run the same way: the part of their slopes across the wind)
+    let mut w: Wave;
+    w.crest = min(g + 0.35 * b, 1.4);
+    w.sway = 0.7 * b + 0.6 * g;
+    let c: f32 = d.x * 0.88 + d.z * 0.47;      // (how wide a pixel is across the crest: seen along it, a line would be a bar)
+    if (fo + min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)) * (0.06 + 0.06 * w.crest) > 0.0) { w.crest = 2.0; }      // (the ripples break it)
+    g = g * am;
+    let hi: f32 = a * (0.03 + 0.11 * gl_swell);
+    let sx: f32 = hi * 0.88 + b * 0.05 + g * 0.8 - side * am * 0.5;
+    let sz: f32 = hi * 0.47 - b * 0.01 + g * 0.47 + side * am;
+    let ws: f32 = d.x * sx + d.z * sz;
+    w.dir = vec3(d.x - 2.0 * d.y * sx, abs(2.0 * ws - d.y) + 0.07, d.z - 2.0 * d.y * sz);
+    let e: f32 = 1.0 - clamp(0.0 - d.y - ws * 1.5, 0.0, 1.0);
+    w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + (0.5 - gust) * 0.36 * gl_wind, 1.0, e * e * e);
+    return w;
+}
+
+// how light the water is by its depth: four looks along the bent ray, a block deeper each, and every one that meets the ground adds a small step (in hundredths, times 128): so a bed of
+// uneven blocks is a soft tint and no pattern of cells. With it the ground's block id where it lies one block under the surface (it shows through there), else 0. The reads are independent of each other, so the chip issues them together.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
+    let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
+    let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
+    let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
+    let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
+    return (gl_floor(i1) ? 1024 + i1 : 0) + (gl_floor(i2) ? 896 : 0) + (gl_floor(i3) ? 512 : 0) + (gl_floor(i4) ? 384 : 0);
+}
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_RUN && !gl_plant(id); }
+// the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
+fn ground_colour(id: i64) -> i64 {
+    if (id == B_SAND) { return C_SAND; }
+    if (id == B_TURF) { return C_LICHEN; }
+    if (id == B_LOAM || id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
+    if (id == B_LEAF || id == B_RLEAF) { return C_MOSS; }
+    if (id == B_CLINKER) { return C_SLATE; }
+    if (id == B_CRUST) { return C_FROST; }
+    if (id == B_ROAD || id == B_PLASTER) { return C_SAND; }
+    if (id == B_SLAG) { return C_AMBER; }
+    return C_FOG;   // (ash and the rest)
+}

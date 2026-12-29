@@ -214,6 +214,12 @@ wave1_music_wasm_and_fast() {
   # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
   node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
   grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
+  # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
+  node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
+  grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }
+  # world_file_test: the worlds of a cart as a file (Saves > Export the worlds): what a stranger's file may hold, and in and out of the store whole or not at all; node only
+  node "$ROOT/console/tests/world_file_test.cjs" "$ROOT" > "$LOGDIR/world_file.log" 2>&1 || { show_log 40 "$LOGDIR/world_file.log"; echo "::error::world_file_test failed"; sub_rc=1; }
+  grep -q '^world_file_test: PASS$' "$LOGDIR/world_file.log" || { show_log 20 "$LOGDIR/world_file.log"; echo "::error::world_file_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
@@ -497,6 +503,12 @@ wave2_cairnlight_survive() {
   # cairnlight_sea_test: the picture under water (bend at the sides and never the HUD, beams that a raft above leaves a gap in, the net of light on the bed, PLAIN with none), each with a control that must fail
   node "$ROOT/console/tests/cairnlight_sea_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_sea.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_sea.log"; echo "::error::cairnlight_sea_test failed"; sub_rc=1; }
   grep -q '^cairnlight_sea_test: PASS' "$LOGDIR/cairnlight_sea.log" || { show_log 20 "$LOGDIR/cairnlight_sea.log"; echo "::error::cairnlight_sea_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_water_top_test: the water from above (no jump where the place wraps, no lattice, no dots, pond and sea, the sky's colours and the sun in it, none in a cave), each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_water_top_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_top.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_top.log"; echo "::error::cairnlight_water_top_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_water_top_test: PASS' "$LOGDIR/cairnlight_water_top.log" || { show_log 20 "$LOGDIR/cairnlight_water_top.log"; echo "::error::cairnlight_water_top_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_water_seam_test: no stitching in the water from above (the waves have no jump at 200 places, heights and hours nor from picture to picture, they run through the shallows, whose edge they bend), each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_water_seam_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_seam.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_water_seam_test: PASS' "$LOGDIR/cairnlight_water_seam.log" || { show_log 20 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test printed no PASS line"; sub_rc=1; }
   # cairnlight_haze_test: block pictures far out (a wall at 85 blocks keeps its colour), a haze that grows without a jump, with controls
   node "$ROOT/console/tests/cairnlight_haze_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_haze.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test failed"; sub_rc=1; }
   grep -q '^cairnlight_haze_test: PASS' "$LOGDIR/cairnlight_haze.log" || { show_log 20 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test printed no PASS line"; sub_rc=1; }
@@ -537,6 +549,10 @@ wave2_cairnlight_long() {
   node "$ROOT/console/tests/cairnlight_long_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_long.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test failed"; sub_rc=1; }
   grep -q '^cairnlight_long_test: PASS' "$LOGDIR/cairnlight_long.log" || { show_log 20 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_long_test: $((SECONDS - t_cl)) s (time is information only)"
+  # (--quick: 30 kills and 24 typed seeds; without it 200 of each, some twenty minutes, for whoever changes the worlds)
+  # cairnlight_worlds_test: many worlds in the Long Land (the list, seeds of the player's choice and their one rule, each world with its land, a land that grows only on GROW, kills while worlds are made, saved, switched and erased, saves of every version, the game as it was against many worlds, no room, the pad and the D-pad alone, 200 seeds with a way to the first fire)
+  node "$ROOT/console/tests/cairnlight_worlds_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_worlds.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_worlds_test: PASS' "$LOGDIR/cairnlight_worlds.log" || { show_log 20 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test printed no PASS line"; sub_rc=1; }
   # the village that wakes (ll-folk): sleeps, wakes with its fire, restart and a walk away and back, Wicks never in blocks, lines fit, gift once, light lost and found
   node "$ROOT/console/tests/cairnlight_folk_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_folk.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test failed"; sub_rc=1; }
   grep -q '^cairnlight_folk_test: PASS' "$LOGDIR/cairnlight_folk.log" || { show_log 20 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test printed no PASS line"; sub_rc=1; }
@@ -698,6 +714,27 @@ wave2_cairnlight_first() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_flame() {
+  local sub_rc=0 t_cl=$SECONDS
+  # "where do I find my second flame?": newcomers played with buttons, the screen read as text every second, and a bot that does what it says; the emberstone, the older worlds' cave, the bucket, the make page
+  node "$ROOT/console/tests/cairnlight_flame_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_flame.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flame.log"; echo "::error::cairnlight_flame_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_flame_test: PASS' "$LOGDIR/cairnlight_flame.log" || { show_log 20 "$LOGDIR/cairnlight_flame.log"; echo "::error::cairnlight_flame_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_flame_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_night() {
+  local sub_rc=0 t_cl=$SECONDS
+  # the first night and the first tools of the Long Land: the longer first day, the cold of the first night and of the later ones, sitting down till dawn, the workstone at the huts, one text at a time
+  node "$ROOT/console/tests/cairnlight_night_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_night.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_night_test: PASS' "$LOGDIR/cairnlight_night.log" || { show_log 20 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test printed no PASS line"; sub_rc=1; }
+  # what belongs to one world of many: from world to world in the middle of a night, sitting, dead, with things lying about; the gentle night; rename, erase, the same slot; the benches of twelve lands
+  node "$ROOT/console/tests/cairnlight_own_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_own.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_own.log"; echo "::error::cairnlight_own_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_own_test: PASS' "$LOGDIR/cairnlight_own.log" || { show_log 20 "$LOGDIR/cairnlight_own.log"; echo "::error::cairnlight_own_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_night_test, cairnlight_own_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cairnlight_fires() {
   local sub_rc=0 t_cl=$SECONDS
   # THE LONG LAND: the fires (the pot, what each land asks of a bowl, the answers, the smoke, the strip, the goal line, 4,096 fires), then the rule of the land on five seeds with its pins
@@ -729,6 +766,9 @@ wave2_cairnlight_awake() {
   # the same as a player meets it, with buttons: X and the bucket, holes and a flooded house, slag that is heard, a boat that drifts, the save, the towers whose pool or slag was let out
   node "$ROOT/console/tests/cairnlight_flow_play_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow_play.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_play_test: PASS' "$LOGDIR/cairnlight_flow_play.log" || { show_log 20 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test printed no PASS line"; sub_rc=1; }
+  # track and rail carts: the pieces, laying, the ride, wagons, points, the station; with water, slag, kegs and glass; a cart taken along; the page closed while one rides
+  node "$ROOT/console/tests/cairnlight_track_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_track.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_track_test: PASS' "$LOGDIR/cairnlight_track.log" || { show_log 20 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test printed no PASS line"; sub_rc=1; }
   # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
   node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
   grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }
@@ -758,7 +798,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

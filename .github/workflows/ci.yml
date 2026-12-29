@@ -273,6 +273,7 @@ jobs:
           echo "browser: $HS"
           OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
           OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
+          OUT="$RUNNER_TEMP/worlds_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/worlds_check.mjs .   # the worlds of a cart into a file and out of it
 
   # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
   # A machine for each group: four browsers that draw by software on one small machine made every wait a matter of luck.
@@ -290,7 +291,7 @@ jobs:
           - tools/page_check/phone_check.mjs
           - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs tools/page_check/mute_check.mjs
           - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
-          - tools/page_check/palette_check.mjs tools/page_check/examples_check.mjs tools/page_check/guard_check.mjs tools/page_check/press_check.mjs
+          - tools/page_check/palette_check.mjs tools/page_check/examples_check.mjs tools/page_check/guard_check.mjs tools/page_check/press_check.mjs tools/page_check/store_check.mjs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

@@ -60,11 +60,14 @@ fn goal_tz(step: i64) -> i64 {
     if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
     return CZ * 256 + 128;
 }
-// the three veins (anchor cells); index 3 is the middle of the hall
-fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
-fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }
-// the nearest vein still standing, else the hall
+// the three veins (anchor cells); index 3 is the middle of the hall, 4 the mouth of the cave: whoever is outside is led to the way in, not to a wall of rock with the vein behind it
+fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return i == 4 ? TUN_X0 - 1 : GX; }
+fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return i == 4 ? MZ : GZ; }
+fn in_cave() -> bool { let x: i64 = cx(g_px); let y: i64 = cx(g_py); let z: i64 = cx(g_pz); return x >= TUN_X0 - 1 && x <= HALL_X1 + 1 && z >= HALL_Z0 - 1 && z <= HALL_Z1 + 1 && y >= GROUND - 1 && y <= GROUND + 5; }
+fn cave_way() -> i64 { return fi_dir((TUN_X0 - 1) - cx(g_px), MZ - cx(g_pz)); }          // the word for the way to it
+// the nearest vein still standing, else the hall; from outside the mouth
 fn vein_pick() -> i64 {
+    if (!in_cave()) { return 4; }
     let mut best: i64 = 3;
     let mut bd: i64 = 1000000000;
     for (let mut i: i64 = 0; i < 3; i += 1) {
