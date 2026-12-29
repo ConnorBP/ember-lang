@@ -68,7 +68,7 @@ const DRIVER = `
 @on_tick
 fn tick() {
     let op: i64 = load(50); if (op != 0) { save(50, 0); }
-    if (op == 1) { g_world = 3; ll_load_blocks(); ll_load(); ll_new(); g_ll_seed = load(51); tracen(vox_endless(load(51))); }
+    if (op == 1) { g_world = 3; wd_put(g_wd_cur, WF_VER, 2); vox_land(2); ll_load_blocks(); ll_load(); ll_new(); g_ll_seed = load(51); tracen(vox_endless(load(51))); }
     if (op == 2) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = 0; g_pitch16 = 0; view_setup(eye_x(), eye_y(), eye_z(), 0, 0, false); tracen(vox_ready()); }
     if (op == 3) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; kp_tick(); } tracen(kp_i); tracen(kp_open); }
     if (op == 4) { tracen(vox_get(load(51), load(52), load(53))); }
@@ -81,7 +81,7 @@ fn tick() {
     if (op == 11) { tracen(inv_add_n(load(51), load(52))); }
     if (op == 12) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_home = 1; g_home_x = load(51); g_home_y = load(52) - 1; g_home_z = load(53); player_place(); kp_load(); }
     if (op == 14) { tracen(kp_real(4) ? 1 : 0); tracen(kp_k[4]); }
-    if (op == 15) { g_ll_cap = load(51); }
+    if (op == 15) { g_ll_cap = load(51); wd_put(g_wd_cur, WF_VER, load(51)); vox_land(load(51)); }
     if (op == 16) { tracen(kp_glow[4]); }
     if (op == 17) { g_inv_id[0] = load(51); g_inv_n[0] = load(51) != 0 ? 1 : 0; g_sel = 0; fi_ps = load(52) != 0 ? FP_HAND : FP_EMPTY; }
     if (op == 18) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; }
@@ -435,7 +435,7 @@ async function main() {
       };
       const al = afterLoad(text);
       check(al.lifted && al.kept, 'after a load a player inside stone stands on the ground again (' + al.inY + ' -> ' + al.to + '), one on the ground is left where he stands: ' + al.kept);
-      const al2 = afterLoad(await buildGame(['if (kp_inside(x, y, z)) { g_py', 'if (false) { g_py']));
+      const al2 = afterLoad(await buildGame(['if (kp_inside(x, y, z) || (grown && (kp_solid(x, y, z) || kp_solid(x, y + 1, z)))) {', 'if (false) {']));
       check(!al2.lifted, 'control: with no lifting a player in stone stays in it is caught');
       {          // mist and drip are drawn only where the mouth is: on a land of rule 1 (a region made before) the lot may say a cave where there is none
         const mi = byKind(1)[0], real = (cap) => { const g4 = game(text, mi.seed); if (cap) g4.cmd(15, cap); const f4 = cell(mi, -3, 0); for (let i = 0; i < 3000 && g4.cmd(2, f4[0], mi.y + 1, f4[1])[0] < 64; i++); for (let i = 0; i < 400 && g4.cmd(3, 1)[0] < 9; i++); return g4.cmd(14); };
@@ -459,9 +459,12 @@ async function main() {
         check(woke && woke.join(',') === '0,1,1', 'who digs the sky-iron out of the ice wakes one Rimer: ' + woke);
       }
       const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
-      const lines = {}; for (const m of kp.matchAll(/if \(p == (\d+) && l == (\d)\) \{ return text\("([^"]*)"\); \}/g)) { (lines[m[1]] = lines[m[1]] || {})[m[2]] = m[3]; }
-      let bad = 0; for (let p = 0; p < 24; p++) { const ls = lines[p] || {}; if (!ls[0] || Object.values(ls).some((x) => x.length > 26 || !/^[A-Z0-9 ,.:'?!-]+$/.test(x))) bad++; }
-      check(Object.keys(lines).length === 24 && bad === 0, '24 pages of at most 4 lines of 26 letters: ' + Object.keys(lines).length + ' pages, ' + bad + ' bad');
+      const rawM = kp.match(/fn kp_page_text\(p: i64\) \{\s*let raw: u8\[\] = r"""\n([\s\S]*?)\n\s*""";/);
+      const pageLines = rawM ? rawM[1].split('\n').map((x) => x.trim()) : [];
+      const pages = pageLines.length / 4;
+      let bad = 0;
+      for (let i = 0; i < pageLines.length; i++) if (!pageLines[i] || pageLines[i].length > 26 || !/^[A-Z0-9 ,.:'?!-]+$/.test(pageLines[i])) bad++;
+      check(pages === 24 && pageLines.length === 96 && bad === 0, '24 pages of at most 4 lines of 26 letters: ' + pages + ' pages, ' + bad + ' bad');
     }
   }
   check(s0.other.length === 0 && sx.other.length === 0, 'no log line from the land: ' + s0.other.concat(sx.other).slice(0, 2).join(' / '));
