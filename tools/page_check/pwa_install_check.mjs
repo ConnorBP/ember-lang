@@ -54,9 +54,10 @@ const UA = {
 };
 let fails = 0;
 const ok = (what, got, want) => { const same = JSON.stringify(got) === JSON.stringify(want); if (!same) fails++; console.log((same ? 'ok   ' : 'FAIL ') + what + (same ? '' : ': got ' + JSON.stringify(got))); };
+const waitFor = async (expr, ms = 10000) => { for (let t = 0; t < ms; t += 50) { try { if (await run(`!!(${expr})`)) return true; } catch (e) {} await sleep(50); } return false; };
 const card = () => run("(() => { const e = document.querySelector('.pwa-card'); return !!e && !e.hidden && e.getClientRects().length > 0; })()");
 const button = () => run("(() => { const e = document.querySelector('.pwa-btn'); return !!e && !e.hidden; })()");
-const click = async (q) => { await run("document.querySelector('" + q + "').click()"); await sleep(400); };
+const click = async (q) => { await run("document.querySelector('" + q + "').click()"); await waitFor('true', 100); await run('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))'); };
 const shot = async (name) => { const s = await cdp('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(s.data, 'base64')); };
 // what the card covers: nothing of the game's screen and none of its buttons
 const covers = () => run("(() => { const r = (q) => { const e = document.querySelector(q); return e && e.getClientRects().length ? e.getBoundingClientRect() : null; }; const c = r('.pwa-card'); return ['#screen', '#dpad', '#btnA', '#btnB', '#btnStart', '#btnSelect'].filter((q) => { const b = r(q); return c && b && c.left < b.right && b.left < c.right && c.top < b.bottom && b.top < c.bottom; }); })()");
@@ -64,37 +65,41 @@ async function open(w, h, mobile, who, keep) {
   await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 });
   await cdp('Emulation.setUserAgentOverride', { userAgent: UA[who] || plain });
-  await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/icons/icon-192.png' }); await sleep(250);
+  await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/icons/icon-192.png' });
+  await waitFor("location.pathname === '/icons/icon-192.png' && document.readyState === 'complete'", 5000);
   if (!keep) await run('localStorage.clear()');
   await run("sessionStorage.setItem('t', '" + (who === 'app' ? 'app' : who === 'chrome' ? '' : 'block') + "')");
-  await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall' }); await sleep(800);
+  await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall' });
+  await waitFor("window.EP && EP.App && EP.App.state.loaded", 30000);
 }
+const cardShown = () => waitFor("(() => { const e = document.querySelector('.pwa-card'); return !!e && !e.hidden && e.getClientRects().length > 0; })()", 6000);
 const WAIT = 2600;
 
 await open(1280, 860, false, 'none'); await sleep(WAIT); ok('a browser that cannot install the page: nothing is shown', [await card(), await button()], [false, false]);
 for (const [name, w, h, mobile] of [['desktop', 1280, 860, false], ['phone', 412, 915, true], ['small_phone', 360, 640, true], ['phone_on_its_side', 844, 390, true]]) {
-  await open(w, h, mobile, 'chrome'); await sleep(WAIT); ok(name + ": the browser's own event arrived and the card is there", [await card(), await button()], [true, true]);
+  await open(w, h, mobile, 'chrome'); await cardShown(); ok(name + ": the browser's own event arrived and the card is there", [await card(), await button()], [true, true]);
   ok(name + ': it covers nothing of the game', await covers(), []); await shot(name);
 }
 ok('the browser finds nothing that stops an installation', (await cdp('Page.getInstallabilityErrors')).installabilityErrors, []);
 await open(390, 844, true, 'iphone'); ok('iPhone, the first seconds: only the button', [await card(), await button()], [false, true]);
-await sleep(WAIT); ok('iPhone after a while: the card', await card(), true); ok('it covers nothing of the game', await covers(), []);
+await cardShown(); ok('iPhone after a while: the card', await card(), true); ok('it covers nothing of the game', await covers(), []);
 await click('.pwa-go'); ok('Install shows the two steps', await run("document.querySelectorAll('.pwa-steps li').length"), 2); await shot('iphone_steps');
 await click('.pwa-no'); ok('not now: it goes, for 14 days', [await card(), await run("(() => { const m = JSON.parse(localStorage.getItem('ember-pocket.install')); return [m.no, Math.round((m.until - Date.now()) / 86400000)]; })()")], [false, [1, 14]]);
 await open(390, 844, true, 'iphone', true); await sleep(WAIT); ok('the next visit: no card, the button stays', [await card(), await button()], [false, true]);
-await run("[...document.querySelectorAll('.ph-tab')].pop().click()"); await sleep(600); await shot('phone_menu'); await click('.pwa-btn');
+await run("[...document.querySelectorAll('.ph-tab')].pop().click()"); await waitFor("(() => { const b = document.querySelector('.pwa-btn'); return !!b && !b.hidden && b.getClientRects().length > 0; })()", 5000); await shot('phone_menu'); await click('.pwa-btn');
+await waitFor("document.querySelectorAll('.pwa-steps li').length > 0", 5000);
 ok("the button in the phone's menu shows the steps, above the menu", await run("(() => { const b = document.querySelector('.pwa-steps li').getBoundingClientRect(), e = document.elementFromPoint(b.left + 20, b.top + 8); return !!e && !!e.closest('.pwa-card'); })()"), true); await shot('phone_menu_steps');
 await click('.pwa-no'); ok('closing steps one asked for is not another no', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
-await run("localStorage.setItem('ember-pocket.install', JSON.stringify({ no: 1, until: Date.now() - 1000, seen: true }))"); await open(390, 844, true, 'iphone', true); await sleep(1000); ok('after the 14 days it asks again', await card(), true);
-await open(412, 915, true, 'firefox'); await sleep(WAIT); await click('.pwa-go'); ok('Firefox on Android: its steps', await run("document.querySelector('.pwa-steps li').textContent"), 'Open the browser menu, the three dots.');
-await open(1280, 860, false, 'mac'); await sleep(WAIT); await click('.pwa-go'); ok('Safari on a Mac: its steps', await run("document.querySelectorAll('.pwa-steps li')[1].textContent"), 'Choose "Add to Dock", then "Add".'); await shot('mac_steps');
-await open(1280, 860, false, 'none'); await run("offerDialog('accepted')"); await sleep(WAIT); await run("document.querySelector('.pwa-go').focus()");
+await run("localStorage.setItem('ember-pocket.install', JSON.stringify({ no: 1, until: Date.now() - 1000, seen: true }))"); await open(390, 844, true, 'iphone', true); await cardShown(); ok('after the 14 days it asks again', await card(), true);
+await open(412, 915, true, 'firefox'); await cardShown(); await click('.pwa-go'); await waitFor("document.querySelectorAll('.pwa-steps li').length > 0", 5000); ok('Firefox on Android: its steps', await run("document.querySelector('.pwa-steps li').textContent"), 'Open the browser menu, the three dots.');
+await open(1280, 860, false, 'mac'); await cardShown(); await click('.pwa-go'); await waitFor("document.querySelectorAll('.pwa-steps li').length > 1", 5000); ok('Safari on a Mac: its steps', await run("document.querySelectorAll('.pwa-steps li')[1].textContent"), 'Choose "Add to Dock", then "Add".'); await shot('mac_steps');
+await open(1280, 860, false, 'none'); await run("offerDialog('accepted')"); await cardShown(); await run("document.querySelector('.pwa-go').focus()");
 for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' });
-await sleep(400); ok('Enter on Install opens the dialog once; once installed all of it is gone', [await run('opened'), await card(), await button()], [1, false, false]);
-await open(1280, 860, false, 'none'); await run("offerDialog('dismissed')"); await sleep(WAIT); await click('.pwa-go'); await sleep(600); ok('declining in the dialog counts as not now', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
-await open(1280, 860, false, 'chrome'); await sleep(WAIT); await run("document.querySelector('.pwa-go').focus()"); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(200); ok('Escape closes it', await card(), false);
+await waitFor("window.opened === 1 && (!document.querySelector('.pwa-card') || document.querySelector('.pwa-card').hidden)", 5000); ok('Enter on Install opens the dialog once; once installed all of it is gone', [await run('opened'), await card(), await button()], [1, false, false]);
+await open(1280, 860, false, 'none'); await run("offerDialog('dismissed')"); await cardShown(); await click('.pwa-go'); await waitFor("!!localStorage.getItem('ember-pocket.install')", 5000); ok('declining in the dialog counts as not now', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
+await open(1280, 860, false, 'chrome'); await cardShown(); await run("document.querySelector('.pwa-go').focus()"); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await waitFor("(() => { const e = document.querySelector('.pwa-card'); return !e || e.hidden || e.getClientRects().length === 0; })()", 5000); ok('Escape closes it', await card(), false);
 await open(1280, 860, false, 'app'); await sleep(WAIT); ok('running as the installed app: nothing is shown', [await card(), await button()], [false, false]);
-await run("sessionStorage.setItem('t', '')"); await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall&embed=1' }); await sleep(800 + WAIT); ok('embedded in another page: nothing is shown', [await card(), await button()], [false, false]);
+await run("sessionStorage.setItem('t', '')"); await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall&embed=1' }); await waitFor("window.EP && EP.App && EP.App.state.loaded", 30000); await sleep(WAIT); ok('embedded in another page: nothing is shown', [await card(), await button()], [false, false]);
 ok('no page errors', errors, []);
 console.log(fails ? 'pwa_install_check: FAIL (' + fails + ')' : 'pwa_install_check: PASS'); console.log('pictures in ' + out);
 chrome.kill(); process.exit(fails ? 1 : 0);
