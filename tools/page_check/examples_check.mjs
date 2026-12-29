@@ -19,13 +19,11 @@ const pickValue = () => ev("document.getElementById('cartPick').value");
 async function openGuide(phone) {
   if (phone) await ev("EP.App.phone.open('docs')"); else await ev("document.getElementById('apiPanel').open = true");
   check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), 'the Docs build');
-  // the list of pages and the page itself are laid out a moment after the Docs open: press the page's row until its buttons stand there
-  const row = "(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]; if (!b) return false; b.click(); return true; })()";
-  for (let k = 0; k < 12; k++) {
-    await sleep(400);
-    if (!(await ev(row))) { await S.pressSel('#dxTab-guide'); await sleep(300); await ev(row); }
-    if (await wait("document.querySelectorAll('.dx-openex').length >= 5", 2500)) break;
-  }
+  // the page's row in the list of pages, once (on a phone the list is behind a button: the row is clicked where it is)
+  const row = "Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]";
+  if (!(await wait('!!' + row, 5000))) { await S.pressSel('#dxTab-guide'); await wait('!!' + row, 15000); }
+  if (phone) await ev('(' + row + ').click()'); else await S.pressEl(row, 'the page GPU Shaders in the list');
+  check(await wait("document.querySelectorAll('.dx-openex').length >= 5", 20000), 'one click on the page GPU Shaders shows it with its buttons');
   await sleep(300);
 }
 
@@ -67,16 +65,14 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await ev("Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0].scrollIntoView({ block: 'center' })");
     const pos = await evj("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0], r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; })()");
     check(pos.h >= (mobile ? 40 : 20), T('the button is a real target (' + Math.round(pos.h) + ' px)'));
-    await S.press(pos.x, pos.y);
+    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0]", 'Examples in the Share menu');
     check(await wait("document.querySelector('.ep-modal .ep-modal-choice')", 10000), T('the dialog opens'));
     const n = await ev("document.querySelectorAll('.ep-modal .ep-modal-choice').length"), want = JSON.parse(fs.readFileSync(path.join(S.root, 'web', 'console', 'examples', 'index.json'), 'utf8')).carts.length;
     check(n === want, T('it lists every example (' + n + ' of ' + want + ')'));
     check(await ev("(function () { const l = document.querySelector('.ep-modal .ep-modal-list'); return !!l && l.scrollHeight > l.clientHeight; })()"), T('the long list scrolls inside the dialog'));
     check(await ev("(function () { const r = document.querySelector('.ep-modal-card').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1; })()"), T('the dialog fits the window'));
     // pick plasma by keyboard-free click on its radio
-    await ev("(function () { const L = Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Plasma/.test(l.textContent); })[0]; L.scrollIntoView({ block: 'center' }); })()");
-    const rc = await evj("(function () { const L = Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Plasma/.test(l.textContent); })[0], r = L.getBoundingClientRect(); return { x: r.left + 12, y: r.top + r.height / 2 }; })()");
-    await S.press(rc.x, rc.y);
+    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Plasma/.test(l.textContent); })[0]", 'the example Plasma');
     await S.shot(label + '_menu_dialog');
     if (!mobile) {   // keyboard: arrows move the radio, Tab reaches the primary button, Enter on it opens the pick (Enter on a radio does nothing)
       await ev("document.querySelector('.ep-modal-choice input:checked').focus()");
@@ -84,9 +80,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
       check(await ev("document.activeElement.type === 'radio' && document.activeElement.checked"), T('arrow keys move the radio choice'));
       await S.key('ArrowDown', 'ArrowDown', 40); await sleep(150);
     }
-    await ev("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0].scrollIntoView({ block: 'nearest' })");
-    const bc = await evj("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0], r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
-    await S.press(bc.x, bc.y);
+    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0]", 'Open as a game');
     check(await wait("document.getElementById('cartPick').value !== 'hello'", 15000), T('the pick opens as a cart'));
     await sleep(800);
     check((await editorText()) === exFile('shader_plasma'), T('its text is the plasma example, byte for byte'));

@@ -6,6 +6,7 @@
 //           backlight chip, the note about the sound, Run/Pause and Music on/off; at five widths. And with the real meter, over an edit and its hot swap.
 //   sound   the first press on the page, held 100 ms, in a browser whose sound starts late (Firefox, Safari): the note must not push the toolbar away
 //   palette a colour typed into its field and then a press on another colour, without Enter: the press arrives and the typed colour is written
+//   files   a compile that ends while a tab of another file is being pressed (it draws the error count): the press still opens that file
 //   phone   with the Screen or Share menu open in the More sheet, a tap on another button is that button's
 import { start, sleep } from './lib_author.mjs';
 
@@ -46,8 +47,9 @@ await section('still', async () => {
     await oldCss(true); seen += Object.keys(await evj(SAYS)).join(); await oldCss(false);
   }
   check(/long form/.test(seen) && /note about/.test(seen), 'still: CONTROL, the page as it was does move (' + seen.slice(0, 160) + ')');
+  // (the Log is open: a line comes at every build, and the panels stand under it)
   // the real meter: it is short after a build and longer half a second later, at the start, after an edit and after the edit is taken back
-  await S.boot(1280, 900, false, 'hello'); await ev(PLACES);
+  await S.boot(1280, 900, false, 'hello'); await ev(PLACES); await ev("document.getElementById('logPanel').open = true"); await sleep(300);
   await ev(`(function () { const seen = window.__seen = { texts: {}, moved: [], n: 0 }; let a = null; (function look() { const b = __places(), p = document.getElementById('perf'); if (a) { const m = __moved(a, b); if (m.length) seen.moved.push(m[0]); } a = b; seen.texts[/p99/.test(p.textContent) ? 'long' : 'short'] = 1; seen.n++; requestAnimationFrame(look); })(); })()`);
   await wait('__seen.texts.long', 20000);
   const edit = async (t) => { const n = await ev("document.querySelectorAll('#logList li').length"); await ev(`(function () { const e = EP.App.editor(); e.textarea.setSelectionRange(0, 0); e.ext.apply(0, 0, ${JSON.stringify(t)}, 0, 0, 'type'); __seen.texts = {}; })()`); await wait("document.querySelectorAll('#logList li').length > " + n, 20000); return wait('__seen.texts.short && __seen.texts.long', 20000); };
@@ -91,6 +93,22 @@ await section('palette', async () => {
     if (sel === '.pl-hex') check(await ev(`document.activeElement === document.querySelectorAll('.pl-hex')[${to}]`), 'palette: the caret is in the field that was pressed');
     else await S.key('Escape', 'Escape', 27);
   }
+});
+
+await section('files', async () => {
+  check(await S.boot(1280, 900, false, 'kiln_stack'), 'files: a cart of several files loads');
+  const tab = (i) => `document.querySelectorAll('#fileTabs .ft-name')[${i}]`, active = () => ev('EP.App.session().active');
+  if ((await ev("document.querySelectorAll('#fileTabs .ft-name').length")) < 2) {   // a second file is opened from the list
+    await S.pressSel('#fileTabs .ft-files');
+    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-pick'), function (b) { return b.textContent !== EP.App.session().active; })[0]", 'another file in the list');
+    await wait("document.querySelectorAll('#fileTabs .ft-name').length > 1", 5000);
+  }
+  const a = await ev(tab(0) + ".querySelector('.ft-label').textContent"), b = await ev(tab(1) + ".querySelector('.ft-label').textContent");
+  await S.pressEl(tab(0), 'the tab ' + a); await wait('EP.App.session().active === ' + JSON.stringify(a), 5000);
+  await ev(`window.__tab = ${tab(1)}; EP.App.editor().ext.apply(0, 0, ${JSON.stringify('fn broken( {\n')}, 0, 0, 'type')`);
+  let lost = ''; try { await S.pressEl(tab(1), 'the tab ' + b, { hold: HOLD, answer: 1500, during: () => ev("EP.App.compile('edit')") }); } catch (e) { lost = e.message; }
+  check(await wait("document.querySelector('#fileTabs .ft-err')", 10000) && (await ev('!window.__tab.isConnected')), 'files: the compile found the error and the strip was drawn anew with its count');
+  check(lost === '' && (await active()) === b, 'files: the press on the tab ' + b + ' while that compile ran opens the file (' + (await active()) + ') ' + lost.slice(0, 200));
 });
 
 await section('phone', async () => {
