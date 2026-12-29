@@ -88,8 +88,16 @@ async function openTab(before) {
   await c.send('Page.navigate', { url: BASE });
   return c;
 }
-async function closeTab(c) { c.close(); await A.send('Target.closeTarget', { targetId: c.id }); await sleep(700); }
-async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 200) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(200); } return false; }
+async function closeTab(c) {
+  c.close();
+  await A.send('Target.closeTarget', { targetId: c.id });
+  for (let i = 0; i < 50; i++) {
+    const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json();
+    if (!list.some((x) => x.id === c.id)) break;
+    await sleep(50);
+  }
+}
+async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 100) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(100); } return false; }
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
 const pick = (c, id) => c.ev('(function(){ var s=document.getElementById("cartPick"); s.value=' + JSON.stringify(id) + '; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
 const PAGE_UP = 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_blob_pending === "function"';
@@ -107,16 +115,16 @@ async function start(before, label) {
 }
 async function cartIn(c) {
   if (!(await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0'))) {
-    await pick(c, 'hello'); await sleep(1200);
+    await pick(c, 'hello');
+    await wait(c, 'EP.App.state.loaded && EP.App.state.cartId === "hello"', 30000);
     if (!(await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0'))) {
       await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
       await c.send('Input.insertText', { text: SRC });
-      await sleep(800);
+      await wait(c, 'EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0', 10000);
       await c.ev("EP.App.compile('reset')");
     }
   }
   await wait(c, 'EP.App.state.loaded && EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
-  await sleep(300);
   check((await number(c)) >= 0, 'the small cart runs');
 }
 // Three saves in a few ticks and nothing after them: the first is written at once, the others have to wait for their second. Then away, at once.
@@ -144,10 +152,23 @@ async function via(name, leave) {
   const got = await number(t);
   check(got === want, name + ': the newest save is there (' + got + ' against ' + want + ')');
 }
-await via('a reload', async () => { await t.send('Page.reload'); await sleep(700); await wait(t, PAGE_UP); await cartIn(t); });
+await via('a reload', async () => {
+  const prevOrigin = await t.ev('performance.timeOrigin');
+  await t.send('Page.reload');
+  await wait(t, 'performance.timeOrigin !== ' + JSON.stringify(prevOrigin) + ' && ' + PAGE_UP, 60000);
+  await cartIn(t);
+});
 await via('closing the tab', async () => { await closeTab(t); t = await start('', 'after closing'); });
-await via('another cart and back', async () => { await t.ev('(function(){ var s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change",{bubbles:true})); })()'); await sleep(900); await cartIn(t); });
-await via('a restart of the same cart', async () => { await t.ev("EP.App.compile('reset')"); await sleep(700); });
+await via('another cart and back', async () => {
+  await t.ev('(function(){ var s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await wait(t, 'EP.App.state.loaded && EP.App.state.cartId === "launcher"', 30000);
+  await cartIn(t);
+});
+await via('a restart of the same cart', async () => {
+  const prevTicks = await t.ev('EP.App.M._ec_stat(0)');
+  await t.ev("EP.App.compile('reset')");
+  await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
+});
 await closeTab(t);
 
 // 3. the controls
