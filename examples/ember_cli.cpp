@@ -55,6 +55,7 @@
 #include "../src/opt_levels.hpp"     // speed-only -O0/-O1/-O2 level specs (GA-COMP-04)
 #include "../src/native_docs.hpp"    // deterministic native reference exporter (GA-TOOL-05)
 #include "../src/diagnostics.hpp"    // unified human/json/tsv diagnostic renderer (GA-DIAG-02)
+#include "../src/test_discovery.hpp" // @test discovery & TAP v13 formatter (GA-TOOL-02)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/typed_containers.hpp"
@@ -2453,9 +2454,76 @@ struct TestChildRecord {
     int64_t entry_ret = 0;   // RunResult::entry_ret
 };
 
+static int run_annotated_tests_file(const std::string& path, bool force_debug) {
+    std::string raw;
+    {
+        std::ifstream ifs(path);
+        if (!ifs) { std::fprintf(stderr, "ember test: cannot open '%s'\n", path.c_str()); return 2; }
+        std::ostringstream oss; oss << ifs.rdbuf(); raw = oss.str();
+    }
+    std::string base_dir = fs::path(path).parent_path().string();
+    std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
+    std::string src;
+    try {
+        std::error_code ec;
+        seen.insert(fs::weakly_canonical(fs::path(path), ec).string());
+        src = ember::resolve_imports(raw, base_dir, seen, &smap, path);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "ember test: import error: %s\n", e.what());
+        return 2;
+    }
+    auto lr = ember::tokenize(src, path.c_str());
+    if (!lr.ok) {
+        std::fprintf(stderr, "ember test: lex error: %s\n", ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
+        return 2;
+    }
+    auto pr = ember::parse(std::move(lr.toks));
+    if (!pr.ok) {
+        std::fprintf(stderr, "ember test: parse error: %s\n", ember::parse_diag_text(smap, pr).c_str());
+        return 2;
+    }
+    std::vector<std::string> errs;
+    auto tests = ember::test_discovery::discover_tests(pr.program, errs);
+    if (!errs.empty()) {
+        for (const auto& e : errs) std::fprintf(stderr, "ember test: %s\n", e.c_str());
+        return 2;
+    }
+    std::vector<ember::test_discovery::TestOutcome> outcomes;
+    outcomes.reserve(tests.size());
+    int failed = 0;
+    for (const auto& dt : tests) {
+        RunOptions opts;
+        opts.fn_name = dt.display_name;
+        opts.debug = force_debug;
+        std::string captured;
+        bool captured_ok = false;
+        RunResult r = run_capturing_stderr(path, opts, captured, captured_ok);
+        const bool is_bool = dt.fn && dt.fn->ret && dt.fn->ret->prim == ember::Prim::Bool;
+        const bool ok = is_bool ? (r.exit_code == 1) : (r.exit_code == 0);
+        ember::test_discovery::TestOutcome o;
+        o.name = dt.display_name;
+        o.ok = ok;
+        if (!ok) {
+            ++failed;
+            if (r.exit_code == 70) o.detail = "trapped (exit 70)";
+            else if (r.exit_code == 2) o.detail = "compile error (exit 2)";
+            else if (is_bool) o.detail = "returned false";
+            else o.detail = "returned " + std::to_string(r.exit_code);
+        }
+        outcomes.push_back(std::move(o));
+    }
+    const std::string tap = ember::test_discovery::format_tap(outcomes);
+    std::fwrite(tap.data(), 1, tap.size(), stdout);
+    return failed ? 1 : 0;
+}
+
 static int run_test_command(const std::string& dir, bool in_process = false,
                             bool strict_expect = false, bool trust_test_flags = false,
                             bool force_debug = false) {
+    if (fs::exists(dir) && fs::is_regular_file(dir)) {
+        return run_annotated_tests_file(dir, force_debug);
+    }
     if (!fs::exists(dir) || !fs::is_directory(dir)) {
         std::fprintf(stderr, "ember test: no such directory: %s\n", dir.c_str());
         return 2;
