@@ -108,8 +108,10 @@ fn pl_tower(s: i64) {    // a sundial as high as a house: a tower of cairnstone 
     pl_level(10);
     pb(0 - 1, 0 - 3, 0 - 1, 1, LQ_TOWER_H - 3, 1, B_CAIRN); pb(0, LQ_TOWER_H - 2, 0, 0, LQ_TOWER_H - 1, 0, B_CAIRN);
     let n: i64 = lq_e[s];
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CLINKER); }
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CLINKER); }
+    for (let mut i: i64 = 0; i < n; i += 1) {          // two in a row, a row free between them, so that one can count them from afar; the ninth stands alone at the foot
+        let x: i64 = i == 8 ? 0 : (i & 1) * 2 - 1; let y: i64 = i == 8 ? 0 : 7 - (i >> 1) * 2;
+        ps(x, y, 0 - 1, B_CLINKER); ps(x, y, 1, B_CLINKER);
+    }
     ll_s(lq_a[s], p_hy - 2, lq_c[s], B_CRATE);
 }
 fn pl_well() {           // a well with a roof: a stair winds down inside it to a chamber of moss

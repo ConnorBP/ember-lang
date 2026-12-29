@@ -210,7 +210,10 @@ fn lq_front(u: i64, v: i64, h0: i64, x: i64, z: i64) {          // a column befo
 fn lq_hall_col(u: i64, v: i64, x: i64, z: i64) {          // a column of the hall
     let d: i64 = (u - LQ_HU) * (u - LQ_HU) + v * v; let r: i64 = lq_rough(x, z);
     if (q_k == LQ_DRIP && d >= 37 && d < 70 && u >= 14 && u <= 25) { ll_b(x, q_f - 4, z, x, q_f - 1, z, B_SLATE); }          // (the lake has a wall all round: a way of rule 1 may pass beside it)
-    if (d > 41 + (r & 7)) { return; }
+    if (d > 41 + (r & 7)) {
+        if (q_k == LQ_DRIP && d <= 58 && (r >> 6) % 4 == 0) { ll_s(x, q_f + 1 + ((r >> 8) & 1), z, B_SHINE); }          // (moss in the walls round the lake, like windows far off)
+        return;
+    }
     let c: i64 = d < 13 ? 5 : (d < 26 ? 4 : (d < 37 ? 3 : 2));
     ll_b(x, q_f, z, x, q_f + c, z, 0);
     let fl: i64 = q_k == LQ_MIST ? B_SNOW : (q_k == LQ_DRIP ? B_MUD : (q_k == LQ_GNAW ? B_LOAM : B_SLATE));

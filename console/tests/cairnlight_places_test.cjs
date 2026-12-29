@@ -260,7 +260,7 @@ async function main() {
     need(!FREE.has(at(7, 0, o.y)) && !FREE.has(at(7, 1, o.y + 1)), 'dark behind it');
     // what one sees from outside, and what is inside: the same word twice
     if (o.k === 0) { need(n(B.STONE, -1, 5, o.y, o.y + 7) >= 6, 'emberstone in the lips'); need(n(B.STONE, 15, 25, F - 1, F + 5) >= 8, 'the pillar'); if (o.b === 7) need(n(B.SLAG, 17, 23, F - 1, F - 1) >= 10, 'slag'); }
-    if (o.k === 1) { need(n(42, -1, 1, o.y, o.y + 5) >= 7, 'ice round the hole'); need(n(42, 25, 27, F, F + 4) >= 15 && n(B.STONE, 26, 28, F, F + 4) === 2 && n(B.SKYIRON, 26, 28, F, F + 4) === 2, 'the wall of ice and what it holds'); }
+    if (o.k === 1) { need(n(42, -1, 1, o.y, o.y + 5) >= 7, 'ice round the hole'); need(n(42, 25, 27, F, F + 4) >= 15 && at(27, -1, F + 2) === B.STONE && at(27, 1, F + 2) === B.STONE && at(27, 0, F + 1) === B.SKYIRON && at(27, 0, F) === B.SKYIRON && at(26, 0, F + 1) === 42, 'the wall of ice and what it holds'); }
     if (o.k === 2) { need(n(7, -2, 1, o.y, o.y + 6) >= 9, 'green in the arch'); need(n(B.WATER, 15, 24, F - 2, F - 1) >= 60, 'the lake'); need(at(20, 0, F + 1) === B.STONE, 'the light on the island'); }
     if (o.k === 4) { need(n(102, -6, 0, o.y - 1, o.y + 6) >= 14, 'ribs before the hole'); need(n(102, 15, 27, F, F + 5) >= 70 && at(25, 1, F + 2) === B.STONE && at(25, -1, F + 2) === B.STONE, 'the ribs, the skull and its eyes'); }
     const starts = outsideOf(g, o), end = [cell(o, ...BESIDE[o.k])[0], F, cell(o, ...BESIDE[o.k])[1]];
@@ -314,7 +314,7 @@ async function main() {
       if (k === 8 + 1) ok = ok && at(2, 0, 1) === B.CRATE && at(-1, -1, 0) === 0 && at(0, -1, 0) === 0 && at(-3, -7, 3) === 94 && g.count(B.WATER) >= 100;          // the crate on the pier beyond the gap, a pool under it, the ladder out of it
       if (k === 8 + 2) ok = ok && at(-3, -2, 0) === B.CRATE && at(-3, -1, 0) === B.WATER && at(0, 5, 0) === 6;
       if (k === 8 + 3) ok = ok && g.count(B.STONE) >= 7 && g.count(100) >= 60;
-      if (k === 8 + 4) ok = ok && g.get(o.a, o.y - 2, o.c) === B.CRATE && g.get(o.a, o.y, o.c) === 0 && g.get(o.a, o.y - 1, o.c) > 0 && [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => at(-1 + i % 3, 6 - Math.floor(i / 3), -1) === 100).length === o.e;
+      if (k === 8 + 4) ok = ok && g.get(o.a, o.y - 2, o.c) === B.CRATE && g.get(o.a, o.y, o.c) === 0 && g.get(o.a, o.y - 1, o.c) > 0 && [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => [-1, 1].every((q) => at(i === 8 ? 0 : (i & 1) * 2 - 1, i === 8 ? 0 : 7 - (i >> 1) * 2, q) === 100)).length === o.e && g.count(100) === 2 * o.e;
       if (k === 8 + 5) ok = ok && g.count(B.WATER) >= 1 && g.count(114) >= 5 && at(-2, -7, -6) === B.CRATE;
       if (k === 8 + 6) ok = ok && at(6, -2, 0) === B.SLUICE && at(7, -2, 0) === B.WATER && at(4, -2, 0) === 0;
       if (k === 8 + 7) ok = ok && g.count(42) >= 40 && at(0, 10, 0) === 6 && at(-4, 3, 0) === B.CRATE && g.count(B.SKYIRON) === 2;

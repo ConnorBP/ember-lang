@@ -10929,7 +10929,10 @@ fn lq_front(u: i64, v: i64, h0: i64, x: i64, z: i64) {
 fn lq_hall_col(u: i64, v: i64, x: i64, z: i64) {
     let d: i64 = (u - LQ_HU) * (u - LQ_HU) + v * v; let r: i64 = lq_rough(x, z);
     if (q_k == LQ_DRIP && d >= 37 && d < 70 && u >= 14 && u <= 25) { ll_b(x, q_f - 4, z, x, q_f - 1, z, B_SLATE); }
-    if (d > 41 + (r & 7)) { return; }
+    if (d > 41 + (r & 7)) {
+        if (q_k == LQ_DRIP && d <= 58 && (r >> 6) % 4 == 0) { ll_s(x, q_f + 1 + ((r >> 8) & 1), z, B_SHINE); }
+        return;
+    }
     let c: i64 = d < 13 ? 5 : (d < 26 ? 4 : (d < 37 ? 3 : 2));
     ll_b(x, q_f, z, x, q_f + c, z, 0);
     let fl: i64 = q_k == LQ_MIST ? B_SNOW : (q_k == LQ_DRIP ? B_MUD : (q_k == LQ_GNAW ? B_LOAM : B_SLATE));
@@ -11168,8 +11171,10 @@ fn pl_tower(s: i64) {
     pl_level(10);
     pb(0 - 1, 0 - 3, 0 - 1, 1, LQ_TOWER_H - 3, 1, B_CAIRN); pb(0, LQ_TOWER_H - 2, 0, 0, LQ_TOWER_H - 1, 0, B_CAIRN);
     let n: i64 = lq_e[s];
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CLINKER); }
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CLINKER); }
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let x: i64 = i == 8 ? 0 : (i & 1) * 2 - 1; let y: i64 = i == 8 ? 0 : 7 - (i >> 1) * 2;
+        ps(x, y, 0 - 1, B_CLINKER); ps(x, y, 1, B_CLINKER);
+    }
     ll_s(lq_a[s], p_hy - 2, lq_c[s], B_CRATE);
 }
 fn pl_well() {
