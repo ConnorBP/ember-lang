@@ -187,7 +187,7 @@ fn spawn_tick() {
     let hc: i64 = c_count(true);
     // the cold ones: from dusk, at once 1 + the number of nights (at most 6), the night's whole count 5 and two more each night
     if (night && !quiet && hc < 8) {
-        let first: bool = g_world == 3 && d == 0;          // (one at a time in the Long Land's first night)
+        let first: bool = nt_first();          // (one at a time in the Long Land's first night)
         let at_once: i64 = first ? 1 : min_i64(6, 1 + d + 1);
         let quota: i64 = first ? 3 : min_i64(15, 5 + 2 * d);
         if (c_count_kind(K_RIMER) < at_once && g_rim_used < quota) {

@@ -7,7 +7,11 @@ const NT_EARLY: i64 = 23400;            // on the first day it is said half a mi
 const NT_DAWN: i64 = 41520;             // the sun is up: the cold bites no more (survive.ember is_night), and nobody is told of a night
 const NT_FAR: i64 = 260;                // blocks to a fire one still reaches before the cold has done its work
 global nt_v: i64 = 0; global nt_t: i64 = 0 - 1;      // which of them, and the entry of the table it speaks of
-fn nt_first() -> bool { return day_index() == 0; }
+// The gentle night is the first one a player LIVES THROUGH in this world, whatever the calendar says: who dies on the first day wakes on the second and gets it still, who dies in it gets it again
+global nt_had: bool = false; global nt_in: bool = false;          // it has been lived through (kept in the save: long_fires.ember, POTS); this night began and nobody has died in it yet
+fn nt_first() -> bool { return g_world == 3 && !nt_had; }
+fn nt_tick() { if (is_night()) { nt_in = true; } else if (nt_in) { nt_in = false; nt_had = true; } }
+fn nt_new() { nt_had = false; nt_in = false; nt_v = NV_NONE; nt_t = 0 - 1; st_on = false; st_t = 0; st_low = 0; st_wait = 0; }
 fn nt_shut() -> bool { return g_where == 2 || g_where == 5; }          // walls and a roof round one, or a roof and a light
 // by night nobody is sent farther for a flame than the cold lets him go, nor out of the hole he sits in: then the night has the word
 fn nt_first_word() -> bool { return night_level() >= 2 && day_t() < NT_DAWN && (nt_shut() || fi_fd > NT_FAR); }

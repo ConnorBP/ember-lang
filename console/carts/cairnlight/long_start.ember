@@ -42,7 +42,7 @@ fn ll_load_step() {
             if (home && load(12) != g_ll_seed) { save(12, g_ll_seed); }
             if (home) { wd_learn_seed(g_ll_seed); }
             if (l[EXT0 + 14] > wd_ver(cw)) { wd_put(cw, WF_VER, min_i64(l[EXT0 + 14], 9999)); }      // (a world never goes back to an older land: the list may be the older of the two)
-            lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far(); wd_tell(l[2] / DAY_TICKS);      // the fires are known before the land is made: the far map shows which villages are awake
+            lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far(); wd_tell(max(l[2] - g_t0, 0) / DAY_TICKS);      // the fires are known before the land is made: the far map shows which villages are awake
         } else {
             // the block is damaged (or there is none yet): the regions still hold what was built, so the land keeps its seed (HOME: slot 12; another world: its record) and only the run begins again.
             // Asked for a new world, or never begun one: a new seed (HOME) / the seed of the record (another world: always the one that was chosen)
@@ -180,6 +180,7 @@ fn ll_apply_pos(a: u8[], at: i64) {
     }
 }
 fn ll_load_all(a: u8[], at0: i64, end: i64) {
+    ll_new();
     let mut at: i64 = at0;
     while (at + 2 <= end) {
         let tag: i64 = get32(a, at); let len: i64 = get32(a, at + 1);

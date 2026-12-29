@@ -144,8 +144,8 @@ fn wd_from_block(i: i64, sl: i64) {
             let nl: i64 = clamp_i64(get32(a, at + 2) & 255, 0, WD_NAME); let sn: i64 = clamp_i64((get32(a, at + 2) >> 8) & 255, 0, WD_NAME);
             if (nl > 0) { wd_set_name(i, a[at * 4 + 12 .. at * 4 + 12 + nl]); }
             if (sn > 0) { wd_set_text(64 + i * 64 + 48, a[at * 4 + 24 .. at * 4 + 24 + sn]); wd_put(i, WF_SLEN, sn); }
-            return;
         }
+        if (get32(a, at) == FI_TAG_POTS && len >= 3 && ((get32(a, at + 2) >> 16) & 1) != 0) { wd_put(i, WF_DAY, max_i64(get32(a, 2) - LL_FIRST_DAY, 0) / DAY_TICKS + 1); }      // (its calendar begins later: long_first.ember)
         at += 2 + len;
     }
 }
@@ -229,9 +229,7 @@ fn wd_sort() {
 fn wd_at(row: i64) -> i64 { return row < wd_count() ? g_wd_ord[row] : wd_count(); }      // the world of a row; the count: NEW WORLD
 // the world now stands on top of the order; how far it got: the day, the fires that burn
 fn wd_tell(day: i64) {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < fi_n; i += 1) { if ((fi_es[i] & 8) != 0) { n += 1; } }
-    wd_put(g_wd_cur, WF_FIRES, n); wd_put(g_wd_cur, WF_DAY, day + 1);
+    wd_put(g_wd_cur, WF_FIRES, fi_burn_n()); wd_put(g_wd_cur, WF_DAY, day + 1);
 }
 fn wd_stamp(i: i64) { put32(g_wd_img[..], 5, wd_clock() + 1); wd_put(i, WF_ORD, wd_clock()); }
 fn wd_note_left() {

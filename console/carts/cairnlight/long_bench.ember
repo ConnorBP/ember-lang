@@ -20,6 +20,7 @@ fn hb_place(x: i64, y: i64, z: i64, a: i64, b: i64) {          // a, and b on it
 }
 fn hb_set(i: i64) {                     // the bench of hut i (home_hut(i) was called: g_hh_*)
     let hx: i64 = g_hh_x; let hy: i64 = g_hh_y; let hz: i64 = g_hh_z;
+    if (vox_get(hx + 2, hy, hz - 3) == B_WORKSTONE) { hb_put = hb_put | (1 << i); return; }          // (a run begun again on the land of a damaged save: the bench stands there still, and a pick lies on it for this run)
     for (let mut s: i64 = 0 - 2; s <= 2; s += 4) { for (let mut z: i64 = hz - 5; z < hz - 2; z += 1) { for (let mut y: i64 = hy - 1; y < hy + 4; y += 1) {
         let v: i64 = vox_get(hx + s, y, z);
         if (v < 0) { return; }

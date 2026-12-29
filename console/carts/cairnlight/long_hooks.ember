@@ -13,8 +13,8 @@ import "long_cart.ember";
 import "long_ride.ember";
 
 fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); }                       // once, after load_looks(): pictures, blocks, models
-fn ll_new() { lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); }                            // a fresh world (no save was read)
-fn ll_tick() { lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); }                       // each tick of play, after the creatures, before the camera
+fn ll_new() { nt_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); }                            // a world begins from nothing: a new one, and each one before its save is read (ll_load_all), so that nothing of the world before goes into the next
+fn ll_tick() { nt_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); }                       // each tick of play, after the creatures, before the camera
 fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
 fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); }                            // last
 fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy(); }                            // both hands are full: no digging, no placing, no blow

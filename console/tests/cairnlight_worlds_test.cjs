@@ -114,10 +114,11 @@ function flat(src) {
   if (out.includes('fn draw_title() {\n    title_view();')) out = mutate(out, 'fn draw_title() {\n    title_view();', 'fn draw_title() {\n    cls(1);');
   return out;
 }
+let MORE = '';                                    // ops of another test that plays with these helpers (cairnlight_own_test.cjs)
 function instrumentWorlds(src) {
   let out = L.instrument(flat(src), 3);
-  out = mutate(out, '    cl_inner();\n    cl_check();', '    wt_ops(op);\n    cl_inner();\n    cl_check();');
-  return out + WT;
+  out = mutate(out, '    cl_inner();\n    cl_check();', '    wt_ops(op); wt_more(op);\n    cl_inner();\n    cl_check();');
+  return out + WT + 'fn wt_more(op: i64) {\n' + MORE + '}\n';
 }
 // a scratch copy of the game with a land rule 2: the cells (x0, 63, z0) of a piece made with rule 2 hold a block that rule 1 never puts there
 function withRule2(src) {
@@ -998,4 +999,6 @@ async function main() {
   console.log('cairnlight_worlds_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }
-main().catch((e) => { console.log('FAIL exception: ' + (e && e.stack || e)); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.log('FAIL exception: ' + (e && e.stack || e)); process.exit(1); });
+module.exports = { L, K, BTN, bit, CART, MODULE, mutate, Host, boot, tk, run, cmd, press, untilMode, flush, worlds, ui, cur, openList, toTitle, newWorld, leaveToTitle, playWorld, listPlay, listChoose, holdA, rowTo, typeText, clearField, reboot, leaving, blockOf, cellAt,
+  setModule: (m) => { M = m; }, setOps: (t) => { MORE = t; }, setDirs: (d) => { DIRMAP = d; } };

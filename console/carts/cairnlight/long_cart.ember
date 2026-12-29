@@ -63,7 +63,7 @@ fn ct_front(part: bool, pot: bool) {
     bm(m, 0 - 8, 12 - g, 3, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 12 - g, 3, 8, 15 - g, 6, CT_RED, false);
     if (pot) { bm(m, 0 - 3, 7, 4, 3, 11, 8, CT_WH, false); bm(m, 0 - 2, 11, 5, 2, 12, 7, FW_T_RED, true); bm(m, 0 - 1, 12, 5, 1, 13 + ((g_play_t >> 3) & 1), 6, 2 + B_RUSH, true); }
 }
-fn ct_new() { ck_intro_done = 0; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_aimed = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
+fn ct_new() { ck_intro_done = 0; ck_on = false; ct_on = false; ct_id = 0; ct_ride_load = 0; ct_near = 0; ct_aimed = 0; ct_blow_t = 0; ct_seen = 0; ct_help_t = 0; ct_pt = 0; ct_pt_t = 0; ct_click_t = 0; }
 
 // ---- the words ----
 fn ct_pack(al: i64, ei: i64, eo: i64, fl: i64) -> i64 { return al | (eo << 16) | (ei << 18) | (fl << 20); }

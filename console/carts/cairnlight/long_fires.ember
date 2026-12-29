@@ -548,16 +548,18 @@ fn lf_save(a: u8[], at: i64) -> i64 {
         q += 8;
     }
     let p: i64 = at + 3 + fi_n * 2;
-    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11) | (g_ll_huts << 12) | (fi_hk << 15) | ((g_t0 != 0 ? 1 : 0) << 16) | (hb_bits() << 17)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
+    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11) | (g_ll_huts << 12) | (fi_hk << 15) | ((g_t0 != 0 ? 1 : 0) << 16) | (hb_bits() << 17) | ((nt_had ? 2 : 1) << 25)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { put32(a, p + 5 + i * 4, fi_pt_x[i]); put32(a, p + 6 + i * 4, fi_pt_y[i]); put32(a, p + 7 + i * 4, fi_pt_z[i]); put32(a, p + 8 + i * 4, fi_pt_t[i]); }
     return p + 5 + fi_pt_n * 4;
 }
+global fi_nt: i64 = 0;                         // the gentle night in the save: 2 lived through, 1 not yet, 0 a save from before it was kept (then it is over from the second day on, where a fire burns)
 fn fi_load_end() {                             // a save that says "no fire burns and no flame is left" cannot be: the start is never lost
+    nt_had = fi_nt == 2 || (fi_nt == 0 && day_index() > 0 && fi_burn_n() > 0);
     if (fi_n == 0 && fi_ps == FP_EMPTY) { fi_ps = FP_HAND; g_pot = FI_POT_FLOOR; }
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 0; g_t0 = 0; hb_bits_set(0);
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 0; g_t0 = 0; hb_bits_set(0); fi_nt = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -567,7 +569,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
             fi_read(a, (p + 3) * 4, n);
         } else if (tag == FI_TAG_POTS && len >= 3) {
             let w: i64 = get32(a, p + 2);
-            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_ll_huts = (w >> 12) & 7; fi_hk = (w >> 15) & 1; g_t0 = ((w >> 16) & 1) * LL_FIRST_DAY; hb_bits_set((w >> 17) & 255); g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
+            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_ll_huts = (w >> 12) & 7; fi_hk = (w >> 15) & 1; g_t0 = ((w >> 16) & 1) * LL_FIRST_DAY; hb_bits_set((w >> 17) & 255); fi_nt = (w >> 25) & 3; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
             let n: i64 = min(min(get32(a, p + 4), 4), (len - 3) / 4);
             fi_pt_n = max(n, 0);
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_x[i] = get32(a, p + 5 + i * 4); fi_pt_y[i] = get32(a, p + 6 + i * 4); fi_pt_z[i] = get32(a, p + 7 + i * 4); fi_pt_t[i] = get32(a, p + 8 + i * 4); }

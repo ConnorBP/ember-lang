@@ -236,7 +236,7 @@ fn die(why: i64) {
     bundle_drop_all();
     g_mode = M_DEAD;
     g_mt = 0;
-    g_deaths += 1;
+    g_deaths += 1; nt_in = false;          // (this night was not lived through)
     g_warm = 0; g_bank = 0;
     if (nearest_bundle() >= 0) { hint_show(H_DEATH); }
     creatures_clear(false);
@@ -303,6 +303,7 @@ fn sleep_tick() {
     if (g_mt == 1) { g_sleep_to = day_start(day_index() + 1); }
     let left: i64 = max_i64(1, 190 - g_mt);
     if (g_time < g_sleep_to) { g_time += max_i64(1, (g_sleep_to - g_time) / left); }
+    nt_tick();          // (a night one sleeps through is lived through)
     fires_tick();
     static_view();
     let dim: i64 = g_mt < 60 ? 100 - g_mt : (g_mt > 130 ? 40 + (g_mt - 130) : 40);

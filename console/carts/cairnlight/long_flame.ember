@@ -183,3 +183,4 @@ fn fi_set_stone(b: i64) -> bool {
     save_soon();
     return true;
 }
+fn fi_burn_n() -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < fi_n; i += 1) { if ((fi_es[i] & 8) != 0) { n += 1; } } return n; }      // how many fires burn in this world
