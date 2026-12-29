@@ -87,6 +87,8 @@ fn tick() {
     if (op == 18) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; }
     if (op == 19) { g_ll_seed = g_ll_seed; kp_crate_extra(load(51), load(52)); tracen(inv_count(I_COPPER)); tracen(inv_count(I_SHARD)); tracen(inv_count(I_CLAY)); tracen(inv_count(I_CHITIN)); }
     if (op == 20) { kp_dug(load(51), load(52), load(53), load(54)); tracen(c_count_kind(K_RIMER)); }
+    if (op == 21) { vox_set(load(51), load(52) - 1, load(53), 42); vox_set(load(51), load(52) - 2, load(53), load(54)); g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_ground = 1; for (let mut i21: i64 = 0; i21 < 60; i21 += 1) { ice_tick(); } tracen(vox_get(load(51), load(52) - 1, load(53))); }
+    if (op == 22) { creatures_clear(false); g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 1500; let i22: i64 = c_add(K_RIMER, load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); think_rimer(i22); tracen(c_count_kind(K_RIMER)); creatures_clear(false); }
     if (op == 13) { tracen(g_py >> 8); tracen(g_home_y); }
 }
 `;
@@ -208,7 +210,11 @@ async function main() {
   check(outside === 0, 'every site lies wholly in its lot of 64 x 64 (so in its region of 512): ' + outside + ' outside');
   check(onRule1 === 0, 'no site stands in a lot where rule 1 has a place: ' + onRule1);
   check(twins === 0, 'a place is never the kind of one of its eight neighbours: ' + twins + ' twins');
-  const sOf = (k, n) => sites.filter((q) => q.k === k)[n || 0];
+  // the three huts of home stand outside the lots of rule 1 (the first goal of the game sends you to one): no site comes near them
+  { const near = async (s) => { let n = 0; for (let i = 0; i < 3; i++) { const h = s.op(9, 5, i); for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const o = s.site(Math.floor(h[0] / 64) + dx, Math.floor(h[2] / 64) + dz); if (o.k >= 0 && h[0] + 3 >= o.x0 && h[0] - 3 <= o.x1 && h[2] + 3 >= o.z0 && h[2] - 8 <= o.z1) n++; } } return n; };
+    const lands = SEEDS.concat([55444, 110877, 126715]); let n = 0, c = 0; const blind = mutate('long_caves2.ember', '    ll_hh_make();\n    for (let mut i: i64 = 0; i < 3; i += 1) { if (max(', '    ll_hh_make();\n    for (let mut i: i64 = 0; i < 0; i += 1) { if (max(');
+    for (const seed of lands) { n += await near(await lib.session(REPO, MODULE, undefined, seed)); c += await near(await lib.session(REPO, MODULE, blind, seed)); }
+    check(n === 0, 'no site stands on a hut of home: ' + n + ' in ' + lands.length + ' lands'); check(c > 0, 'control: a rule that does not ask for the huts is caught (' + c + ')'); }
 
   // 2. rule 2 only adds: the pieces of rule 1 and of rule 2 are the same outside the box of the site, in 600 pieces; a piece with a site differs (it is written)
   {
@@ -442,6 +448,14 @@ async function main() {
           const h5 = cell(w, 24, 0), none = g5.cmd(19, f5[0], f5[1]), some = g5.cmd(19, h5[0], h5[1]); gifts.push(none.join('') + '>' + some.join(''));
           if (k === 1) { const q5 = cell(w, 27, 0), p5 = cell(w, 22, 0); woke = [g5.cmd(20, B.STONE, p5[0], w.y - w.a, p5[1])[0], g5.cmd(20, B.SKYIRON, q5[0], w.y - w.a + 1, q5[1])[0], g5.cmd(20, B.SKYIRON, q5[0], w.y - w.a, q5[1])[0]]; } }
         check(gifts.join(' ') === '0000>3000 0000>0300 0000>0030 0000>0003', 'the crate in a hall holds something of its sign: ' + gifts.join(' '));
+        { const w = byKind(1)[0], g6 = game(text, w.seed), f6 = cell(w, -3, 0), h6 = cell(w, 15, 0); for (let i = 0; i < 3000 && g6.cmd(2, f6[0], w.y + 1, f6[1])[0] < 64; i++); g6.cmd(7, 9000); for (let i = 0; i < 8; i++) g6.cmd(3, 1);
+          const F6 = w.y - w.a, inside = g6.cmd(22, h6[0], F6, h6[1])[0], out = g6.cmd(22, f6[0], w.y + 1, f6[1])[0]; g6.cmd(7, 26000); const night = g6.cmd(22, f6[0], w.y + 1, f6[1])[0];
+          check(inside === 1 && out === 0 && night === 1, 'by day a Rimer lives where the day does not reach it, and crumbles under the sky: in the hall ' + inside + ', outside ' + out + ', outside at night ' + night);
+          const dry = g6.cmd(21, h6[0], F6 + 1, h6[1], 0)[0], lake = g6.cmd(21, h6[0], F6 + 1, h6[1], B.WATER)[0];
+          check(dry === 42 && lake === B.WATER, 'ice that lies on no lake holds one who stands on it (' + dry + '), the ice of a lake breaks (' + lake + ')'); }
+        {          // on a land of rule 1 the lot may say a stair where none was made: a board a player lays there is no desk and pays nothing
+          const o6 = byKind(3)[0], g7 = game(text, o6.seed), f7 = cell(o6, -3, 0), q7 = cell(o6, 24, 0); g7.cmd(15, 1); for (let i = 0; i < 3000 && g7.cmd(2, f7[0], o6.y + 1, f7[1])[0] < 64; i++); for (let i = 0; i < 400 && g7.cmd(3, 1)[0] < 9; i++);
+          g7.cmd(5, q7[0], o6.y - 7, q7[1], 97); const r7 = g7.cmd(9, 97, q7[0], o6.y - 7, q7[1]); check(r7[0] === 0 && r7[2] === 0, 'a board laid where rule 1 has no room pays nothing: ' + r7.join(',')); }
         check(woke && woke.join(',') === '0,1,1', 'who digs the sky-iron out of the ice wakes one Rimer: ' + woke);
       }
       const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
