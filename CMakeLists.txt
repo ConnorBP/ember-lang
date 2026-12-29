@@ -1734,6 +1734,10 @@ set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
 # Driver args: <ember_cli> <source.ember> <expected_exit> <passes_spec>.
 add_executable(ember_passes_exec_test examples/ember_passes_exec_test.cpp)
 target_link_libraries(ember_passes_exec_test PRIVATE ember)
+
+add_executable(diagnostics_test examples/diagnostics_test.cpp)
+target_include_directories(diagnostics_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME diagnostics COMMAND diagnostics_test)
 add_test(NAME ember_passes_unroll
     COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_unroll.ember 56 dce)
