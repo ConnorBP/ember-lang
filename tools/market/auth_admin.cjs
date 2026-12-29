@@ -96,18 +96,38 @@ function buildCookie(name, value, opts) {
   return s;
 }
 
-function isSecureRequest(req) {
+function isSecureRequest(req, trustProxy) {
   if (!req) return false;
   if (req.socket && req.socket.encrypted) return true;
-  const xf = req.headers && req.headers['x-forwarded-proto'];
-  if (typeof xf === 'string' && xf.split(',')[0].trim().toLowerCase() === 'https') return true;
+  if (trustProxy) {
+    const xf = req.headers && req.headers['x-forwarded-proto'];
+    if (typeof xf === 'string' && xf.split(',')[0].trim().toLowerCase() === 'https') return true;
+  }
   return false;
 }
 
-function requestOrigin(req) {
-  const proto = isSecureRequest(req) ? 'https' : 'http';
-  const host = (req && req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || '127.0.0.1';
-  return proto + '://' + String(host).split(',')[0].trim();
+function normalizePublicOrigin(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.origin;
+  } catch (e) {
+    return '';
+  }
+}
+
+function requestOrigin(req, opts) {
+  const o = opts || {};
+  if (o.publicOrigin) return o.publicOrigin;
+  const proto = isSecureRequest(req, !!o.trustProxy) ? 'https' : 'http';
+  const rawHost = o.trustProxy
+    ? (req && req.headers && (req.headers['x-forwarded-host'] || req.headers.host))
+    : (req && req.headers && req.headers.host);
+  const host = String(rawHost || '127.0.0.1').split(',')[0].trim();
+  if (!/^[A-Za-z0-9.\[\]:-]+$/.test(host)) return proto + '://127.0.0.1';
+  return proto + '://' + host;
 }
 
 function sanitizeHandle(raw, fallback) {
@@ -171,9 +191,14 @@ function createAuthAdmin(opts) {
   const secret = options.sessionSecret || env.EMBER_SESSION_SECRET || randomToken(32);
   const fetchFn = options.fetchFn || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
   const oauthExchangeHook = typeof options.oauthExchange === 'function' ? options.oauthExchange : null;
-  const allowDevAuth = options.allowDevAuth !== undefined
+  const trustProxy = options.trustProxy !== undefined
+    ? !!options.trustProxy
+    : (String(env.EMBER_TRUST_PROXY || '') === '1');
+  const publicOrigin = normalizePublicOrigin(options.publicOrigin !== undefined ? options.publicOrigin : env.EMBER_PUBLIC_ORIGIN);
+  const originOpts = { trustProxy, publicOrigin };
+  const allowDevAuth = !trustProxy && (options.allowDevAuth !== undefined
     ? !!options.allowDevAuth
-    : (String(env.EMBER_ALLOW_DEV_AUTH || '') === '1');
+    : (String(env.EMBER_ALLOW_DEV_AUTH || '') === '1'));
   const adminEmails = parseCsvSet(options.adminEmails !== undefined ? options.adminEmails : env.EMBER_ADMIN_EMAILS, true);
   const adminSubs = parseCsvSet(options.adminSubs !== undefined ? options.adminSubs : env.EMBER_ADMIN_SUBS, false);
   const allowedOrigins = parseCsvSet(options.allowedOrigins !== undefined ? options.allowedOrigins : env.EMBER_ALLOWED_ORIGINS, false);
@@ -524,7 +549,7 @@ function createAuthAdmin(opts) {
 
     oauthStates.set(stateId, tx);
 
-    const origin = requestOrigin(req);
+    const origin = requestOrigin(req, originOpts);
     const callbackUri = origin + '/api/v1/auth/callback';
     let location = '';
     if (provider === 'github') {
@@ -567,7 +592,7 @@ function createAuthAdmin(opts) {
       location = '/api/v1/auth/callback?' + q.toString();
     }
 
-    const secure = isSecureRequest(req);
+    const secure = isSecureRequest(req, trustProxy);
     const stateCookie = buildCookie(
       OAUTH_COOKIE,
       signToken('ember-oauth-state-v1:', stateId, exp),
@@ -700,7 +725,7 @@ function createAuthAdmin(opts) {
     const code = urlObj.searchParams.get('code') || '';
     const stateParam = urlObj.searchParams.get('state') || '';
     const cookies = parseCookies(req.headers && req.headers.cookie);
-    const secure = isSecureRequest(req);
+    const secure = isSecureRequest(req, trustProxy);
     const clearOAuth = buildCookie(OAUTH_COOKIE, '', { maxAge: 0, httpOnly: true, sameSite: 'Lax', secure });
 
     if (oauthErr) {
@@ -739,7 +764,7 @@ function createAuthAdmin(opts) {
     if (tx.provider === 'dev' && !isLoopbackPeer(req)) {
       return { ok: false, status: 400, error: 'SSO provider not configured or disabled' };
     }
-    const callbackUri = requestOrigin(req) + '/api/v1/auth/callback';
+    const callbackUri = requestOrigin(req, originOpts) + '/api/v1/auth/callback';
     let profile;
     try {
       profile = await exchangeOAuthProfile(tx, code, callbackUri);
@@ -851,7 +876,7 @@ function createAuthAdmin(opts) {
   function isOriginAllowed(req) {
     const origin = req && req.headers && req.headers.origin;
     if (!origin) return null;
-    if (origin === requestOrigin(req)) return origin;
+    if (origin === requestOrigin(req, originOpts)) return origin;
     if (allowedOrigins.has(origin)) return origin;
     return null;
   }
@@ -885,7 +910,7 @@ function createAuthAdmin(opts) {
     setStar,
     validateReturnTo,
     constantTimeEqual,
-    isSecureRequest,
+    isSecureRequest: (req) => isSecureRequest(req, trustProxy),
     isOriginAllowed,
     saveState,
     allowDevAuth,
