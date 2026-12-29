@@ -52,6 +52,7 @@
 #include "../src/codegen.hpp"     // CodeGenCtx, compile_func, g_globals_for_codegen, GlobalsBlock
 #include "../src/import.hpp"      // resolve_imports
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
+#include "../src/opt_levels.hpp"     // speed-only -O0/-O1/-O2 level specs (GA-COMP-04)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/typed_containers.hpp"
@@ -385,6 +386,8 @@ static void usage(FILE* out) {
         "  --tick              run @on_tick and dynamic routines on a tick thread\n"
         "  --tick-count N      stop automatically after N ticks (default: keypress)\n"
         "  --tick-interval MS  tick interval in milliseconds (default: 16)\n"
+        "  -O0 | -O1 | -O2    speed-only optimization level (separate from --profile;\n"
+        "                     cannot be combined with --passes or --profile)\n"
         "  --passes SPEC      run IR optimization passes (e.g. constprop,cse,dce,licm,subst)\n"
         "  --profile NAME     ordinary pipeline profile: light, balanced, or heavy\n"
         "                     (a named recipe expanded through the pass registry;\n"
@@ -3528,6 +3531,9 @@ static int cli_main(int argc, char** argv) {
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
     bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
     bool debug = false;          // --debug: checked (trapping) signed arithmetic
+    bool opt_level_set = false;  // -O0 / -O1 / -O2 speed-only preset
+    bool passes_explicit = false;
+    std::string opt_passes_csv;
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -3577,6 +3583,12 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
+            passes_explicit = true;
+        } else if (a == "-O0" || a == "-O1" || a == "-O2") {
+            ember::OptLevel ol = ember::OptLevel::O0;
+            ember::parse_opt_level(a.c_str(), ol);
+            opt_passes_csv = ember::opt_level_spec(ol).passes_csv;
+            opt_level_set = true;
         } else if (a == "--profile" || a == "--pass-profile") {
             // Red 8: ordinary pipeline profile (light/balanced/heavy).
             // --pass-profile is a documented alias. Missing value -> exit 2;
@@ -3711,6 +3723,13 @@ static int cli_main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "ember: unexpected argument '%s'\n", a.c_str()); return 2;
         }
+    }
+    if (opt_level_set) {
+        if (passes_explicit || !profile.empty()) {
+            std::fprintf(stderr, "ember: -O0/-O1/-O2 cannot be combined with --passes or --profile\n");
+            return 2;
+        }
+        passes_spec = opt_passes_csv;
     }
     // F140: the seed only configures a --profile's obfuscation factories; with
     // bare --passes it was accepted and silently ignored (every seed produced
