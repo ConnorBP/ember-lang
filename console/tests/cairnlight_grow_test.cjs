@@ -27,7 +27,9 @@ H.setOps(`
     if (op == 975) { let n975: i64 = thing_near(load(51), load(52), load(53), 0); for (let mut i: i64 = 0; i < n975; i += 1) { let t: i64 = thing_nth(i); for (let mut k: i64 = 0; k < 4; k += 1) { tracen(thing_get(t, k)); } } }
     if (op == 976) { let i976: i64 = item_free(); g_it_id[i976] = load(51); g_it_n[i976] = load(52); g_it_x[i976] = load(53) * 256 + 128; g_it_y[i976] = load(54) * 256 + 100; g_it_z[i976] = load(55) * 256 + 128; g_it_t[i976] = 0; g_it_hold[i976] = 1 << 30; }
     if (op == 977) { for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { tracen(g_it_id[i]); tracen(g_it_n[i]); tracen(g_it_x[i] >> 8); tracen(g_it_y[i] >> 8); tracen(g_it_z[i] >> 8); tracen(kp_solid(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8) ? 1 : 0); } } }
-    if (op == 978) { let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8; tracen(x); tracen(y); tracen(z); tracen(kp_solid(x, y, z) || kp_solid(x, y + 1, z) ? 1 : 0); tracen(kp_solid(x, y - 1, z) ? 1 : 0); tracen(g_msg_t > 0 ? g_msg : 0); tracen(g_warm); tracen(g_deaths); tracen(inv_count(B_SLATE)); tracen(inv_count(B_BOARDS)); tracen(wd_world_ver()); tracen(wd_get(g_wd_cur, WF_FLAGS)); tracen(kp_i); }
+    if (op == 978) { let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8; tracen(x); tracen(y); tracen(z); tracen((kp_solid(x, y, z) && vox_get(x, y, z) != B_HALF) || kp_solid(x, y + 1, z) ? 1 : 0); tracen(kp_solid(x, y - 1, z) ? 1 : 0); tracen(fi_m_t > 0 ? fi_m : 0); tracen(g_warm); tracen(g_deaths); tracen(inv_count(B_SLATE)); tracen(inv_count(B_BOARDS)); tracen(wd_world_ver()); tracen(wd_get(g_wd_cur, WF_FLAGS)); tracen(kp_i); }
+    if (op == 980) { let a: i64 = lq_site(load(51), load(52)); tracen(lq_k[a]); tracen(lq_x0[a]); tracen(lq_z0[a]); tracen(lq_x1[a]); tracen(lq_z1[a]); }
+    if (op == 981) { g_px = load(51) * 256 + 128; g_pz = load(52) * 256 + 128; g_py = ll_ground(load(51), load(52)) * 256; player_place(); g_fall = 0; g_vy = 0; wd_put(g_wd_cur, WF_FLAGS, WD_GREW); kp_fix = 1; tracen(g_py >> 8); }
     if (op == 979) { let mut y: i64 = 62; while (y > 0 && !kp_solid(load(51), y, load(52))) { y -= 1; } tracen(y + 1); }
 `);
 const extra = async (s, ...a) => { s.cmd(...a); return (await tk(s, 0)).extra; };
@@ -81,7 +83,7 @@ async function grown(src, u) {
   await quick(s, bx, by, bz + 1, K.B_LAMP);
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let y = 1; y < 5; y++) await quick(s, bx + 3 + i, by - y, bz + 3 + j, 0);          // the cellar, and the water that runs into it
   await cmd(s, 16, bx + 4, by - 1, bz + 4, K.B_WATER); await extra(s, 974, K.B_SLATE, 7, bx - 4, by, bz + 4); await extra(s, 976, K.B_BOARDS, 3, bx - 4, by, bz);
-  const M_GROWN = +/const M_GROWN: i64 = (\d+);/.exec(src)[1]; R.grown = M_GROWN;
+  R.grown = +/const FM_GROWN: i64 = (\d+);/.exec(src)[1];
   await run(s, 900, 0);
   const around = async () => { const h = []; for (let x = -4; x < 4; x++) for (let z = -4; z < 4; z++) h.push((await extra(s, 970, (bx >> 4) + x, (bz >> 4) + z))[0]); return h; };
   const things = async () => { const e = await extra(s, 975, bx, bz, 60), o = []; for (let i = 0; i < e.length; i += 4) o.push(e.slice(i, i + 4).join()); return o.sort().join(' '); };
@@ -106,7 +108,7 @@ async function hop(s, x, z) { for (let n = 0; n < 4000; n++) { await cmd(s, 120,
 const quick = (s, x, y, z, id) => cmd(s, 16, x, y, z, id);
 async function growSection() {
   section('grow: a world in the middle of a game');
-  for (const u of QUICK ? [6] : [6, 3, 12]) {
+  for (const u of process.env.GROW_EVERY ? [] : QUICK ? [6] : [6, 3, 12]) {
     const R = await grown(CART, u), n = 'at u ' + u + ' of a mouth of kind ' + R.site.k + ': ';
     if (process.env.GROW_DEBUG) console.log(JSON.stringify(Object.assign({}, R, { h0: 0, h1: 0 })));
     check(R.before.ver === 1 && R.before.stone === 0 && R.asks === 4 && R.listed === 2 && R.after.ver === 2, n + 'GROW is offered for the world of land 1, asks once, and the world is land 2');
@@ -119,8 +121,23 @@ async function growSection() {
     check(R.lies.length === 3 && R.lies.slice(1).every((b) => b[3] === 0 && b[4] > 0) && R.home[0][3] === 0 && R.home[0][4] > 0 && R.home[0].join() === R.home0.join(), n + 'three bundles, each on the ground, the one at home where it was (' + JSON.stringify(R.lies.slice(1)) + ' ' + JSON.stringify(R.home[0]) + ')');
     check(R.cart > 0 && R.same === R.h0.length && R.t0 === R.t1 && R.t0.includes('11,') && R.wet0 === R.wet1 && R.wet0 > 4, n + 'at home nothing has changed: ' + R.same + ' of ' + R.h0.length + ' pieces, the cart, the water in the cellar (' + R.wet0 + ' ' + R.wet1 + '; ' + R.t1.slice(0, 80) + ')');
   }
+  await everywhere(); if (process.env.GROW_EVERY) return;
   const c = await grown(mutate(CART, 'if (kp_fix == 0 || vox_ready() < 48) { return; }', 'if (kp_fix >= 0) { return; }'), 6);
   control(c.first.stone === 1 || c.after.stone === 1, 'a game that leaves the player where the land put a rock');
+}
+// wherever one stood on the ground of land 1, at a site of any of the seventeen kinds: the first tick after GROW puts one on firm ground near by, out of the stone and unhurt
+async function everywhere() {
+  const host = new Host(), s = await boot(host); await toTitle(s); await playWorld(s); await cmd(s, 88); await cmd(s, 33); const of = {}, bad = []; let n = 0, moved = 0;
+  for (let q = 0; q < 14; q++) for (let lx = -q; lx <= q; lx++) for (let lz = -q; lz <= q; lz++) { if (Math.max(Math.abs(lx), Math.abs(lz)) !== q) continue; const e = await extra(s, 980, lx, lz); if (e[0] >= 0) (of[e[0]] = of[e[0]] || []).push(e); }
+  for (const k of Object.keys(of)) {
+    const [, x0, z0, x1, z1] = of[k][0]; await hop(s, (x0 + x1) >> 1, (z0 + z1) >> 1);
+    for (let i = 0; i < (QUICK ? 6 : 24); i++) {
+      const x = x0 + 2 + (i * 7919 + 3) % (x1 - x0 - 3), z = z0 + 2 + (i * 104729 + 5) % (z1 - z0 - 3); await cmd(s, 21, 600, 0); const y = (await extra(s, 981, x, z))[0], e = await extra(s, 978); await run(s, 20, 0); const f = await extra(s, 978); n++;
+      if (Math.abs(e[0] - x) + Math.abs(e[2] - z) + Math.abs(e[1] - y) > 0) moved++;
+      if (f[3] !== 0 || (f[4] !== 1 && (await H.cellAt(s, f[0], f[1], f[2])) === 0 && (await H.cellAt(s, f[0], f[1] - 1, f[2])) === 0) || f[7] !== 0 || Math.max(Math.abs(f[0] - x), Math.abs(f[2] - z)) > 20 || f[1] < y - 13 || f[1] > y + 10) bad.push(k + ':' + [x, y, z, '>', f[0], f[1], f[2], 'stone', f[3], 'ground', f[4], 'deaths', f[7]].join(' '));
+    }
+  }
+  host.drv.unbind(); check(Object.keys(of).length >= 15 && bad.length === 0, 'at ' + n + ' places on sites of ' + Object.keys(of).length + ' kinds one stands on the ground after GROW (' + moved + ' were moved; ' + bad.slice(0, 4).join('; ') + ')');
 }
 async function makePins() {          // run with WORLDS_CART = the game of just before the caves
   if (+/const LL_NEWEST: i64 = (\d+);/.exec(CART)[1] !== 1) throw new Error('the pins are made by the game before the caves (WORLDS_CART)');

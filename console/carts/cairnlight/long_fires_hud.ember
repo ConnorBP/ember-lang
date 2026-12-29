@@ -257,6 +257,7 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
     if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
     if (m == FM_DAWN) { return text("THE SUN RISES"); }
+    if (m == FM_GROWN) { return text("THE LAND HAS GROWN"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
     if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
     if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
@@ -283,6 +284,7 @@ fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
     if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
     if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
+    if (m == FM_GROWN) { return text("LOOK FOR CAVES FAR FROM WHAT YOU BUILT"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
     if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }

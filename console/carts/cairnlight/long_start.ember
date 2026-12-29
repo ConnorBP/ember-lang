@@ -4,7 +4,7 @@
 const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
 const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
 // (the land number in the save is the world's own: wd_world_ver(); a file without one means 1)
-const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44; const M_GROWN: i64 = 45;
+const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44;
 const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
 global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before

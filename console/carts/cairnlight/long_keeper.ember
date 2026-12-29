@@ -55,7 +55,7 @@ fn kp_after_load() {
         if (g_it_id[i] != 0 && kp_solid(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8) && kp_stand(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8)) { g_it_x[i] = kp_sx * 256 + 128; g_it_y[i] = kp_sy * 256 + 100; g_it_z[i] = kp_sz * 256 + 128; g_it_t[i] = 0; }
     }
     wd_put(g_wd_cur, WF_FLAGS, wd_get(g_wd_cur, WF_FLAGS) & ~WD_GREW); g_wd_due = 1;
-    say(M_GROWN);
+    fi_mp = 0; fi_say(FM_GROWN);
 }
 fn kp_tick_lots() {          // one lot of the nine a tick (a world of land 1 has none of all this, so none is looked for: kp_i stays 0)
     if (wd_world_ver() < 2) { return; }

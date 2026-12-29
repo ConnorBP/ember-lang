@@ -7,7 +7,7 @@
 //   worlds    three worlds made from the list, played and saved, switched, renamed, erased; the others byte for byte; after a restart all of it
 //   safe      what must never happen: a run that goes into another world, the last seconds lost, a list that is lost with its worlds, a damaged world, a land that changes by itself
 //   keys      pad, D-pad alone (the stick's own buttons too) and the keyboard's keys reach every screen
-//   grow      a test rule 2 in a scratch copy of the game: a world keeps its land until GROW; what was built stays
+//   grow      a world of the days when there was only land 1 keeps its land until GROW; what was built stays
 //   kills     the program is killed at many moments while worlds are made, saved, switched and erased: never a lost world, never a mixed one
 //   old       the game as it was before this package, meeting a store of many worlds: it plays HOME on and never writes a slot it does not know
 //   noroom    twelve worlds: the list says so before anything is made
@@ -120,14 +120,15 @@ function instrumentWorlds(src) {
   out = mutate(out, '    cl_inner();\n    cl_check();', '    wt_ops(op); wt_more(op);\n    cl_inner();\n    cl_check();');
   return out + WT + 'fn wt_more(op: i64) {\n' + MORE + '}\n';
 }
-// a scratch copy of the game with a land rule 2: the cells (x0, 63, z0) of a piece made with rule 2 hold a block that rule 1 never puts there
-function withRule2(src) {
-  let out = mutate(src, 'const LL_NEWEST: i64 = 1;', 'const LL_NEWEST: i64 = 2;');
-  out = mutate(out, '@land\nfn ll_land(x0: i64, z0: i64) {', '@land(2)\nfn ll_land(x0: i64, z0: i64, rule: i64) {');
-  out = mutate(out, '    ll_places(x0, z0);\n}\n', '    ll_places(x0, z0);\n    if (rule >= 2) { vox_set(x0, 63, z0, ' + K.B_SLATE + '); }\n}\n');
-  out = mutate(out, '@far\nfn ll_far(x: i64, z: i64) -> i64 {', '@far(2)\nfn ll_far(x: i64, z: i64, rule: i64) -> i64 {');
-  return out;
+// The game of the days when there was only land 1: the same text without the second rule (its @land and @far know no number, a new world gets land 1)
+function onlyLand1(src) {
+  let out = src.replace(/^const LL_NEWEST: i64 = \d+;/m, 'const LL_NEWEST: i64 = 1;');
+  out = mutate(out, '@land(2)\nfn ll_land(x0: i64, z0: i64, rule: i64) { ll_make(x0, z0, min(rule, g_ll_cap)); }', '@land\nfn ll_land(x0: i64, z0: i64) { ll_make(x0, z0, 1); }');
+  return mutate(out, '@far(2)\nfn ll_far(x: i64, z: i64, rule: i64) -> i64 {', '@far\nfn ll_far(x: i64, z: i64) -> i64 {');
 }
+// ... and the game as it is, with a mark in the land of rule 2: the cells (x0, 63, z0) of a piece made with it hold a block that rule 1 never puts there
+const withMark2 = (src) => mutate(src, '    if (rule >= 2) { ll_rule2(x0, z0); }\n', '    if (rule >= 2) { ll_rule2(x0, z0); vox_set(x0, 63, z0, ' + K.B_SLATE + '); }\n');
+const NEW = K.LL_NEWEST;                          // the land a world made now gets
 
 // ---- the host ----
 class Mem {
@@ -306,11 +307,11 @@ async function worldsSection() {
   let s = await boot(host);
   await toTitle(s);
   let w = await worlds(s);
-  check(w.state === 1 && w.n === 1 && w.w[0].id === HOME_ID && w.w[0].slot === 3 && w.w[0].name === 'HOME' && w.w[0].ver === 1, 'a first start has one world, HOME: id 4000, slot 3, land 1 (' + JSON.stringify(w.w[0]) + ')');
+  check(w.state === 1 && w.n === 1 && w.w[0].id === HOME_ID && w.w[0].slot === 3 && w.w[0].name === 'HOME' && w.w[0].ver === NEW, 'a first start has one world, HOME: id 4000, slot 3, the newest land (' + JSON.stringify(w.w[0]) + ')');
   // one world, played before or not: one press goes on (A on the title plays)
   await playWorld(s);
   let c = await cur(s);
-  check(c.id === HOME_ID && c.slot === 3 && c.ver === 1, 'one press of A plays the only world, HOME');
+  check(c.id === HOME_ID && c.slot === 3 && c.ver === NEW, 'one press of A plays the only world, HOME');
   const homeSeed = c.seed;
   await touch(s, 0);
   await leaveToTitle(s);
@@ -320,7 +321,7 @@ async function worldsSection() {
   await openList(s);
   await newWorld(s, { name: 'ONE', seed: 'LANTERN' });
   c = await cur(s);
-  check(c.id === 4001 && c.slot === 5 && c.seed === 901145679 && c.ver === 1, 'NEW WORLD with the seed LANTERN is world 4001 in slot 5 with the seed number 901145679 and land 1 (' + JSON.stringify(c) + ')');
+  check(c.id === 4001 && c.slot === 5 && c.seed === 901145679 && c.ver === NEW, 'NEW WORLD with the seed LANTERN is world 4001 in slot 5 with the seed number 901145679 and the newest land (' + JSON.stringify(c) + ')');
   check(c.have === 0, 'a new world is begun, not read from a save');
   await touch(s, 0);
   await leaveToTitle(s);
@@ -406,7 +407,7 @@ async function hopTo(s, x, z) {
 const marker = async (s, x, z) => { s.cmd(305, (x >> 4) << 4, 63, (z >> 4) << 4); return (await tk(s, 0)).extra[0]; };   // the cell a piece made with rule 2 holds a block in
 async function growSection(src2, name, ctl) {
   const host = new Host();
-  let s = await boot(host);                            // HOME, begun in the game of today (land 1)
+  let s = await boot(host, onlyLand1(CART));           // HOME, begun in the game of before (land 1)
   await toTitle(s); await playWorld(s); await cmd(s, 17); await run(s, 20, 0); await leaveToTitle(s);
   s = await reboot(host, src2);
   await playWorld(s);                                  // HOME: version 1, though the game's newest is 2
@@ -454,7 +455,7 @@ async function growSection(src2, name, ctl) {
 }
 async function growSections() {
   section('grow');
-  const src2 = withRule2(CART);
+  const src2 = withMark2(CART);
   const R = await growSection(src2);
   check(R.homeVer === 1, 'the world of today is land 1 even when the game knows land 2');
   check(R.nearOld === 0 && R.farOld === 0, 'a world of land 1 has no rule 2 in land nobody has changed (' + R.nearOld + ' ' + R.farOld + ')');
@@ -713,7 +714,8 @@ async function startOf(src, text, land) {            // a new world from the lis
   const host = new Host(); const s = await boot(host, src); await toTitle(s);
   await openList(s); await press(s, BTN.DOWN, 3); await press(s, BTN.A, 4); await run(s, 6, 0);
   const n = await typed(s, text);
-  const u = await ui(s); if (u.ui !== 2 || u.nr !== 3) throw new Error('the page of the new world: ' + JSON.stringify(u));
+  if (land === 1) { await press(s, BTN.UP, 3); await press(s, BTN.LEFT, 3); await press(s, BTN.DOWN, 3); }
+  const u = await ui(s); if (u.ui !== 2 || u.nr !== 3 || u.nv !== (land || NEW)) throw new Error('the page of the new world: ' + JSON.stringify(u));
   await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await run(s, 20, 0);
   return { s, host, n };
 }
@@ -724,7 +726,7 @@ async function startsSection() {
   const pins = fs.existsSync(SEEDPINS) && !update ? JSON.parse(fs.readFileSync(SEEDPINS, 'utf8')) : {};
   const got = {}; let bad = [];
   for (const t of SEEDS20) {
-    const { s, host, n } = await startOf(CART, t);
+    const { s, host, n } = await startOf(CART, t, 1);          // (the pins are of land 1: a seed of the days before, with land 1 chosen, gives its old world)
     const c = await cur(s);
     if (c.seed !== n || c.ver !== 1) bad.push(t + ' seed ' + c.seed + ' vs ' + n);
     const x0 = (c.bx >> 4) << 4, z0 = (c.bz >> 4) << 4;
@@ -753,7 +755,7 @@ async function startsSection() {
     }
     return { fails, walked };
   };
-  const r = await sweep(CART, texts);
+  const r = await sweep(CART, texts);          // (the newest land)
   check(r.fails.length === 0, texts.length + ' typed seeds (0, 1, the largest, one letter among them): the first step stands on dry ground with room, and a way of steps leads to the first fire (' + r.walked + ' ok; ' + r.fails.slice(0, 5).join(', ') + ')');
   const c = await sweep(mutate(CART, 'g_px = bx * 256 + 128; g_py = by * 256;', 'g_px = (bx + 45) * 256 + 128; g_py = by * 256;'), texts.slice(0, 10));
   control(c.fails.length > 0, 'a start that is put 45 blocks off its place (' + c.fails.length + ' of 10 seeds fail)');
@@ -907,7 +909,7 @@ async function landOfHome(src2) {
   let host = new Host(); let s = await boot(host, src2); await toTitle(s); await playWorld(s);
   r.fresh = (await cur(s)).ver; await touch(s, 0); await leaveToTitle(s);
   host.bs.slots[4] = { a: null, b: null }; s = await reboot(host, src2); r.alone = (await cur(s)).ver; host.drv.unbind();
-  host = new Host(); s = await boot(host); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s); const seed = (await cur(s)).seed;      // the game of today
+  host = new Host(); s = await boot(host, onlyLand1(CART)); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s); const seed = (await cur(s)).seed;      // the game of before
   const list1 = blockOf(host, 4);
   s = await reboot(host, src2); r.today = (await cur(s)).ver;
   await listChoose(s, 0, 2); await press(s, BTN.A, 4); await run(s, 6, 0); await toTitle(s); await playWorld(s); await touch(s, 3); await leaveToTitle(s);      // GROW, and play on
@@ -926,7 +928,7 @@ async function newerWorld(src2) {
   await openList(s); await newWorld(s, { name: 'NEWER', seed: '9' }); await touch(s, 1); await leaveToTitle(s);
   await listPlay(s, 0); await leaveToTitle(s); await listPlay(s, 1); await leaveToTitle(s);
   const b = blockOf(host, 5), g = host.regionBytes(4001);
-  s = await reboot(host);                                 // the game of land 1
+  s = await reboot(host, onlyLand1(CART));                // the game of land 1
   const c = await cur(s); await openList(s); await rowTo(s, 1); await press(s, BTN.A, 4); await run(s, 6, 0);
   const p = await probe(s); await press(s, BTN.B, 3); await press(s, BTN.B, 3); await run(s, 60, 0);
   const same = Buffer.compare(blockOf(host, 5), b) === 0 && Buffer.compare(host.regionBytes(4001), g) === 0;
@@ -936,7 +938,7 @@ async function newerWorld(src2) {
 }
 async function safeSection() {
   section('safe');
-  const src2 = withRule2(CART);
+  const src2 = withMark2(CART);
   let r = await settingsClose(CART);
   check(r.mode === 5 && r.inv >= 12, 'SETTINGS on the title, and the window closes: the satchel of the save is still there (' + JSON.stringify(r) + ')');
   check(r.inv2 >= 12, 'and the run of an erased world does not go into the world on the title');
@@ -1000,5 +1002,5 @@ async function main() {
   process.exit(fails ? 1 : 0);
 }
 if (require.main === module) main().catch((e) => { console.log('FAIL exception: ' + (e && e.stack || e)); process.exit(1); });
-module.exports = { L, K, BTN, bit, CART, MODULE, mutate, Host, boot, tk, run, cmd, press, untilMode, flush, worlds, ui, cur, openList, toTitle, newWorld, leaveToTitle, playWorld, listPlay, listChoose, holdA, rowTo, typeText, clearField, reboot, leaving, blockOf, cellAt,
+module.exports = { L, K, BTN, bit, CART, MODULE, mutate, Host, onlyLand1, NEW, boot, tk, run, cmd, press, untilMode, flush, worlds, ui, cur, openList, toTitle, newWorld, leaveToTitle, playWorld, listPlay, listChoose, holdA, rowTo, typeText, clearField, reboot, leaving, blockOf, cellAt,
   setModule: (m) => { M = m; }, setOps: (t) => { MORE = t; }, setDirs: (d) => { DIRMAP = d; } };

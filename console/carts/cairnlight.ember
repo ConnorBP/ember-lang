@@ -3454,7 +3454,6 @@ fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
     if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
-    if (m == M_GROWN) { return text("THE LAND HAS GROWN. LOOK FARTHER OUT"); }
     if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE FLAME"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
@@ -15331,7 +15330,7 @@ fn kp_after_load() {
         if (g_it_id[i] != 0 && kp_solid(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8) && kp_stand(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8)) { g_it_x[i] = kp_sx * 256 + 128; g_it_y[i] = kp_sy * 256 + 100; g_it_z[i] = kp_sz * 256 + 128; g_it_t[i] = 0; }
     }
     wd_put(g_wd_cur, WF_FLAGS, wd_get(g_wd_cur, WF_FLAGS) & ~WD_GREW); g_wd_due = 1;
-    say(M_GROWN);
+    fi_mp = 0; fi_say(FM_GROWN);
 }
 fn kp_tick_lots() {
     if (wd_world_ver() < 2) { return; }
@@ -15835,7 +15834,7 @@ fn ll_ride() -> bool { return bo_ride() || ct_ride(); }
 const LL_WORLD_ID: i64 = 4000;
 const LL_READY: i64 = 64;
 
-const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44; const M_GROWN: i64 = 45;
+const M_CACHE: i64 = 43; const M_LL_SLEET: i64 = 44;
 const K_DONE: i64 = 40;
 const TAG_FRAC: i64 = 0x43415246;
 global g_ll_wn: i64 = 0;
@@ -16574,8 +16573,9 @@ fn wd_draw_list() {
         cursor(8, 117);
         if (!wd_known(i)) { color(C_FLAME); text("THIS LAND NEEDS A NEWER GAME"); }
         else {
-            color(C_DIM); text("LAND "); num(wd_ver(i));
-            if (sd >= 0 && wd_plain_number(g_wd_img[64 + i * 64 + 48 .. 64 + i * 64 + 48 + wd_get(i, WF_SLEN)]) < 0) { text("   NUMBER "); num(sd); }
+            if (wd_ver(i) < LL_NEWEST) { color(C_GOOD); text("LAND "); num(wd_ver(i)); text(": IT CAN GROW TO LAND "); num(LL_NEWEST); }
+            else { color(C_DIM); text("LAND "); num(wd_ver(i)); }
+            if (sd >= 0 && wd_ver(i) >= LL_NEWEST && wd_plain_number(g_wd_img[64 + i * 64 + 48 .. 64 + i * 64 + 48 + wd_get(i, WF_SLEN)]) < 0) { text("   NUMBER "); num(sd); }
         }
     } else {
         let ok: bool = wd_room();
@@ -16616,7 +16616,7 @@ fn wd_draw_new() {
         else if (r == 2) { text("LAND  "); color(C_TEXT); num(g_wd_nv); }
         else { color(sel ? C_ACCENT : C_GOOD); text("START"); }
         if (r == 1 && wd_plain_number(g_wd_nt[0..g_wd_ntl]) < 0) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }
-        if (r == 2) { color(C_DIM); cursor(14, y + 8); text(LL_NEWEST > 1 ? "THE NEWEST IS LAND " : "THE ONLY LAND SO FAR"); if (LL_NEWEST > 1) { num(LL_NEWEST); } }
+        if (r == 2) { color(C_DIM); cursor(14, y + 8); text(g_wd_nv > 1 ? "WITH CAVES AND LIGHT DOORS" : "THE FIRST LAND: NONE OF THE NEW CAVES"); }
     }
     color(C_LINE); rect(8, 94, 144, 1);
     color(C_DIM);
@@ -16812,7 +16812,7 @@ const FI_STEP: i64 = 40;
 const FI_BANNER: i64 = 420;
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24;
 
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -18047,6 +18047,7 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
     if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
     if (m == FM_DAWN) { return text("THE SUN RISES"); }
+    if (m == FM_GROWN) { return text("THE LAND HAS GROWN"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
     if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
     if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
@@ -18073,6 +18074,7 @@ fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
     if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
     if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
+    if (m == FM_GROWN) { return text("LOOK FOR CAVES FAR FROM WHAT YOU BUILT"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
     if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
