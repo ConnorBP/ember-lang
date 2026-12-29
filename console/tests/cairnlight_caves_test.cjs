@@ -32,6 +32,7 @@ H.setOps(`
     if (op == 983) { tracen(vox_info(16)); }
     if (op == 987) { fi_sync(); let t987: i64 = fi_ti(0, 0); if (t987 >= 0) { fi_catch(t987, false); } }
     if (op == 984) { lamp_moving(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128, 11, 12); }
+    if (op == 988) { let i988: i64 = bt_put(load(51), load(52), load(53), 0); bo_board(i988); tracen(bt_on ? i988 : 0); }
     if (op == 985) { ct_on = false; }
     if (op == 986) { let i986: i64 = kp_i >= 9 ? 4 : 0; tracen(kp_k[i986]); tracen(kp_glow[i986]); tracen(kp_sl_i); tracen(kp_i); }
 `.replace(/    if \(op == 983\).*\n/, ''));
@@ -74,9 +75,80 @@ async function nightSection() {
   control((await door(c.s, so)) === 0, 'a door that stays open behind a sleeper'); c.end();
 }
 
+const lvl = (o, u) => o.y - Math.max(0, Math.min(u - 2, o.a));          // the floor of a mouth's way at u
+const wet = async (s, o) => { const p = at(o, 20, 0), e = await ex(s, 978, p[0], o.y - o.a, p[1]); return { water: e[0], slag: e[1] % 1000, clinker: Math.floor(e[1] / 1000) }; };
+const rest = async (s, n) => { for (let i = 0; i < n; i += 200) { await cmd(s, 21, 600, 0); await cmd(s, 41); await run(s, Math.min(200, n - i), 0); } };          // time goes by and does the player no harm
+async function wetSection() {
+  section('wet');
+  const w = await world(CART), s = w.s; let o = w.of(4), f = o.y - o.a;
+  await stand(s, o, 10, 0, lvl(o, 10)); const dry = await wet(s, o); await put(s, o, 4, 0, lvl(o, 4) + 1, K.B_WATER); await rest(s, 2400); const a = await wet(s, o); await rest(s, 300); const b = await wet(s, o);
+  check(dry.water === 0 && a.water > 12 && b.water === a.water, 'a spring poured out in the mouth runs down the way into the hall and comes to rest there (' + dry.water + ' ' + a.water + ' ' + b.water + ' cells)');
+  await put(s, o, 23, 2, f, K.B_SLAG); await rest(s, 1500); const c = await wet(s, o);
+  check(c.slag + c.clinker > 0 && c.clinker > 0, 'slag in the wet hall sets where the water meets it (' + JSON.stringify(c) + ')');
+  await put(s, o, 4, 0, lvl(o, 4) + 1, 0); await put(s, o, 23, 2, f, 0); await rest(s, 6000); const d = await wet(s, o);
+  check(d.water === 0 && d.slag === 0, 'both springs taken away: the hall runs dry (' + JSON.stringify(d) + ')');
+  // the light door: water stands before it, a lamp opens it, the water runs in; the lamp goes and the stone rises through the water
+  o = w.of(3); f = o.y - 7; await stand(s, o, 9, 0, f, 260); await put(s, o, 12, 0, f, K.B_WATER); await rest(s, 300);
+  const inside = async () => { let n = 0; for (let u = 17; u < 23; u++) for (let v = -2; v <= 2; v++) { const x = await get(s, o, u, v, f); if (x === K.B_WATER || x === K.B_RUN) n++; } return n; };
+  const i0 = await inside(), d0 = await door(s, o); await put(s, o, 14, 1, f + 2, K.B_LAMP); await rest(s, 300); const i1 = await inside(), d1 = await door(s, o); await put(s, o, 14, 1, f + 2, 0); await rest(s, 160); const d2 = await door(s, o); await rest(s, 400); const i2 = await inside();
+  check(i0 === 0 && d0 === 9 && d1 === 0 && i1 > 3 && d2 === 9 && i2 === 0, 'the shut door holds water back, the open one lets it in, and it rises through the water again: the room runs dry (' + [i0, d0, d1, i1, d2, i2].join(' ') + ')');
+  w.end();
+}
+// the cart that still rolls on the stub of an old line: there when one comes near, once; whoever takes it away finds none the next time
+async function stub(src) {
+  const w = await world(src), R = {}; let s = w.s; const o = w.of(8), carts = async () => { const e = await ex(s, 975, o.x, o.z, 24), l = []; for (let i = 0; i < e.length; i += 6) l.push(e.slice(i, i + 6)); return l; };
+  await stand(s, o, 0, 6, o.y + 1, 260); R.first = await carts(); R.real = await cellAt(s, o.x - 4, o.y, o.z); R.want = [o.x - 4, o.y, o.z];
+  if (!R.first.length) { w.end(); return R; }
+  await cmd(s, 976, R.first[0][0], 5000); let far = -99; for (let i = 0; i < 200; i++) { const c = (await carts())[0]; far = Math.max(far, c ? c[1] - o.x : -99); } R.far = far;
+  await cmd(s, 17); await run(s, 20, 0); await leaveToTitle(s); await playWorld(s); await run(s, 300, 0); R.again = (await carts()).length;
+  await cmd(s, 977, (await carts())[0][0]); await cmd(s, 17); await run(s, 20, 0); await leaveToTitle(s); await playWorld(s); await run(s, 300, 0); R.taken = (await carts()).length; w.end(); return R;
+}
+async function stubSection() {
+  const R = await stub(CART);
+  check(R.real === K.B_TRACK + 1 && R.first.length === 1 && R.first[0].slice(1, 4).join() === R.want.join(), 'on the stub of an old line stands a cart (' + JSON.stringify(R.first) + ')');
+  check(R.far >= 6 && R.far <= 8 && R.again === 1 && R.taken === 0, 'it still rolls, to the end of the rails; there is one, not two, after the next start, and none once it was taken away (' + [R.far, R.again, R.taken].join(' ') + ')');
+  const Rc = await stub(mutate(CART, 'if (thing_put(K_DONE, x - 10, y + 1, z, 0, 0, 0, 0) != 0) { ct_put(x - 4, y, z, 1); }', 'ct_put(x - 4, y, z, 1);')); control(Rc.again === 2, 'a stub that forgets its cart was there (' + JSON.stringify(Rc) + ')');
+}
+async function doorSection() {
+  section('door');
+  const w = await world(CART), s = w.s, o = w.of(3), f = o.y - 7; await stand(s, o, 9, 0, f, 260); const shell = async () => { let h = 7; for (let u = 16; u <= 25; u++) for (let v = -4; v <= 4; v++) for (let y = -2; y <= 4; y++) { const edge = u === 16 || u === 25 || Math.abs(v) === 4 || y === -2 || y === 4; if (edge) h = (h * 31 + (await get(s, o, u, v, f + y)) + 1) & 0x3fffffff; } return h; };
+  // a cart comes down the corridor with somebody in it: its lamp opens the door
+  for (let u = 9; u <= 15; u++) { const p = at(o, u, 0); await cmd(s, 972, p[0], f, p[1], o.dx !== 0 ? 1 : 0); await put(s, o, u, 0, f + 1, 0); } for (let u = 9; u <= 15; u++) { const p = at(o, u, 0); await cmd(s, 973, p[0], f, p[1]); }
+  const dir = o.dx > 0 ? 1 : o.dx < 0 ? 3 : o.dz > 0 ? 0 : 2, p = at(o, 9, 0), d0 = await door(s, o), c = (await ex(s, 974, p[0], f, p[1], dir))[0]; const on = (await ex(s, 981, c))[0]; await cmd(s, 9, dir * 16384, 0); await run(s, 60, 0); const da = await door(s, o); await cmd(s, 976, c, 2500); await run(s, 200, 0); const d1 = await door(s, o);
+  check(d0 === 9 && on === 1 && d1 === 0, 'by day under the ground a ridden cart has its lamp lit: it opens the door when it comes near (' + [d0, on, da, d1].join(' ') + ')');
+  await cmd(s, 985); await cmd(s, 977, c); for (let u = 9; u <= 15; u++) await put(s, o, u, 0, f, 0); await stand(s, o, 9, 0, f, 200);
+  // a keg before the door, and one in the room
+  const h0 = await shell(), e0 = await door(s, o); await put(s, o, 15, 0, f, K.B_KEG); const k = at(o, 15, 0); await stand(s, o, 1, 0, o.y, 30); await cmd(s, 982, k[0], f, k[1], 20); await rest(s, 60); let flash = 9; for (let i = 0; i < 12; i++) { flash = Math.min(flash, await door(s, o)); await run(s, 6, 0); } await rest(s, 400); const h1 = await shell(), e1 = await door(s, o), gone = await get(s, o, 15, 0, f);
+  check(e0 === 9 && gone !== K.B_KEG && e1 === 9 && h0 === h1, 'a keg before the door: the stone stands, the shell of the room is whole (' + [e0, flash, e1, gone, h0 === h1].join(' ') + ')');
+  await put(s, o, 21, 0, f, K.B_KEG); const m = at(o, 21, 0); await cmd(s, 982, m[0], f, m[1], 20); await rest(s, 600); const h2 = await shell(), desk = [await get(s, o, 24, 0, f), await get(s, o, 21, 0, f)], e2 = await door(s, o);
+  check(desk[1] === 0 && e2 === 9 && h0 === h2, 'a keg in the room: its walls and its door hold (' + JSON.stringify([desk, e2, h0 === h2]) + ')');
+  await stand(s, o, 20, 0, f, 260); const a = await st(s); const e3 = await door(s, o); check(e3 === 0 && a.deaths === 0, 'and whoever stands in the hole in its floor afterwards is not locked in (' + e3 + ' ' + JSON.stringify(a) + ')');
+  // a boat in the flooded corridor, by day
+  const w2 = await world(CART), s2 = w2.s, o2 = w2.of(3), f2 = o2.y - 7; await stand(s2, o2, 9, 0, f2, 260); for (let u = 9; u <= 15; u++) for (let v = -1; v <= 1; v++) await put(s2, o2, u, v, f2, K.B_WATER);
+  const b = at(o2, 11, 0), id = (await ex(s2, 988, b[0], f2 + 1, b[1]))[0]; await run(s2, 200, 0); const db = await door(s2, o2);
+  check(id > 0 && db === 0, 'a boat on the flooded corridor: its lantern opens the door, as the page says (' + [id, db].join(' ') + ')'); w2.end(); w.end();
+}
+async function railSection() {
+  section('rail');
+  const w = await world(CART), s = w.s; let o = w.of(4), f = o.y - o.a; const B = [0, 0, 0, 0, 0, 1, 1, 1, 0, 0, -1, -1, -1, 0, 0], mid = (u) => (B[Math.max(0, Math.min(u, 14))] || 0) * q;
+  await stand(s, o, 8, 0, lvl(o, 8)); const q = (await get(s, o, 6, 2, lvl(o, 6))) === 0 ? 1 : -1;
+  const line = []; for (let u = -4; u <= 21; u++) { if (u > 0 && mid(u) !== mid(u - 1)) line.push([u, mid(u - 1), lvl(o, u)]); line.push([u, mid(u), lvl(o, u)]); }          // down the way as it winds, a block a step, and through the hall
+  for (const [u, v, y] of line) { const p = at(o, u, v); await cmd(s, 972, p[0], y, p[1], 0); await put(s, o, u, v, y + 1, 0); await put(s, o, u, v, y + 2, 0); }
+  for (const [u, v, y] of line) { const p = at(o, u, v); await cmd(s, 973, p[0], y, p[1]); }
+  const p0 = at(o, -3, 0), dir = o.dx > 0 ? 1 : o.dx < 0 ? 3 : o.dz > 0 ? 0 : 2; await stand(s, o, 12, mid(12) + 1, lvl(o, 12), 60);
+  const c = (await ex(s, 974, p0[0], o.y, p0[1], dir))[0]; const where = async () => { const e = await ex(s, 975, p0[0], p0[1], 60); return { x: e[1], y: e[2], z: e[3], a: e[4], v: e[5], u: (e[1] - o.x) * o.dx + (e[3] - o.z) * o.dz }; };
+  await cmd(s, 976, c, 3000); let far = -9, fast = 0, r; for (let i = 0; i < 600; i++) { r = await where(); far = Math.max(far, r.u); fast = Math.max(fast, Math.abs(r.v)); }
+  check(c > 0 && far >= 19 && r.y === f, 'a line down the way of a mouth: the cart rolls from the grass through the bends into the hall (' + JSON.stringify([far, fast, r]) + ')');
+  // and the player rides it out again: UP held poles it up the way
+  const c2 = (await ex(s, 975, p0[0], p0[1], 60))[0]; await cmd(s, 976, c2, 0); const on = (await ex(s, 981, c2))[0]; await cmd(s, 9, ((dir + 2) & 3) * 16384, 0); let top = 99; for (let i = 0; i < 1500; i++) { const e = await tk(s, bit(BTN.UP)); if (i % 20 === 0) { r = await where(); top = Math.min(top, r.u); } } r = await st(s);
+  check(on === 1 && r.deaths === 0 && top < 12, 'one rides it back through the hall and up as far as a pole can push it (a block a step is steep: ' + top + ' blocks from the mouth)');
+  w.end();
+  await stubSection();
+}
+
 async function main() {
   M = await require(H.MODULE)(); H.setModule(M);
-  const all = { night: nightSection };
+  const all = { night: nightSection, wet: wetSection, rail: railSection, door: doorSection };
   for (const n of Object.keys(all)) if (!ONLY || ONLY.includes(n)) await all[n]();
   console.log('cairnlight_caves_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);

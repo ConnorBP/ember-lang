@@ -12198,7 +12198,7 @@ fn bo_tick() {
     if (bt_hint_t > 0) { bt_hint_t -= 1; }
     if (bt_on) {
         bo_sync();
-        if (night_level() >= 3) {
+        if (night_level() >= 3 || ct_light(bt_px >> 8, bt_ys + 1, bt_pz >> 8) < 48) {
             let a: i64 = (bt_h >> 4) & 4095;
             lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }
@@ -15355,7 +15355,7 @@ fn kp_pv(i: i64) -> i64 { return (g_px - kp_x[i] * 256 - 128) * kp_dz[i] + (g_pz
 fn kp_floor(i: i64) -> i64 { return kp_y[i] - 7; }
 fn kp_in(i: i64, u0: i64, u1: i64) -> bool {
     let u: i64 = kp_pu(i); let f: i64 = kp_floor(i) * 256;
-    return u > u0 * 256 - 128 && u < u1 * 256 + 128 && abs(kp_pv(i)) < 4 * 256 && g_py > f - 256 && g_py < f + 5 * 256;
+    return u > u0 * 256 - 128 && u < u1 * 256 + 128 && abs(kp_pv(i)) < 4 * 256 && g_py > f - 400 && g_py < f + 5 * 256;
 }
 fn kp_room_i() -> i64 { for (let mut i: i64 = 0; i < 9 && kp_i >= 9; i += 1) { if (kp_k[i] == LQ_STEP && kp_in(i, LQ_DOOR + 1, 25) && kp_real(i)) { return i; } } return 0 - 1; }
 fn kp_room() -> bool { return kp_room_i() >= 0; }
@@ -15381,9 +15381,10 @@ fn kp_moving_lamp(i: i64, f: i64) -> i64 {
     }
     return best;
 }
+fn kp_loose(v: i64) -> bool { return v == 0 || v == B_RUN || v == B_SRUN; }
 fn kp_door_cells(i: i64, from: i64, to: i64) {
     let f: i64 = kp_floor(i);
-    for (let mut c: i64 = 0; c < 9; c += 1) { let x: i64 = kp_u(i, LQ_DOOR, c % 3 - 1); let z: i64 = kp_w(i, LQ_DOOR, c % 3 - 1); if (vox_get(x, f + c / 3, z) == from) { vox_set(x, f + c / 3, z, to); } }
+    for (let mut c: i64 = 0; c < 9; c += 1) { let x: i64 = kp_u(i, LQ_DOOR, c % 3 - 1); let z: i64 = kp_w(i, LQ_DOOR, c % 3 - 1); let v: i64 = vox_get(x, f + c / 3, z); if (from == 0 ? kp_loose(v) : v == from) { vox_set(x, f + c / 3, z, to); } }
 }
 fn kp_door_hits(i: i64) -> bool {
     let f: i64 = kp_floor(i);
@@ -15403,7 +15404,7 @@ fn kp_door(i: i64) {
     if (kp_sl_i >= 0) { return; }
     let want: bool = g == 3 || (kp_in(i, LQ_DOOR, 25) && !st_on);
     if (want && shut) { kp_door_cells(i, B_LDOOR, 0); kp_open += 1; sfx_kp_warm(3); sfx_kp_stone(0); kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 0; }
-    else if (!want && !shut && vox_get(x, f, z) == 0) { kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 1; sfx_kp_stone(1); }
+    else if (!want && !shut && kp_loose(vox_get(x, f, z))) { kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 1; sfx_kp_stone(1); }
 }
 fn kp_slide() {
     if (kp_sl_i < 0) { return; }
