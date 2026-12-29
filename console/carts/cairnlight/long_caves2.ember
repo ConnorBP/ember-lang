@@ -127,9 +127,9 @@ fn lq_cave_try(s: i64, cx: i64, cz: i64, stair: bool, hs: i64) -> bool {
 }
 fn lq_cave(s: i64, lx: i64, lz: i64, stair: bool) {
     let hs: i64 = lq_hash(lx, lz, 2);
-    for (let mut c: i64 = 0; c < 4; c += 1) {
+    for (let mut c: i64 = 0; c < 4; c += 1) {          // (the middle lies 21 to 42 blocks into the lot: the site reaches 21 before it and 17 behind it)
         let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
-        if (lq_cave_try(s, lx * 64 + 21 + (hc & 15) + ((hc >> 8) & 7), lz * 64 + 21 + ((hc >> 4) & 15) + ((hc >> 11) & 7), stair, hs)) { return; }
+        if (lq_cave_try(s, lx * 64 + 21 + (hc & 15) + ((hc >> 8) & 7) % 7, lz * 64 + 21 + ((hc >> 4) & 15) + ((hc >> 11) & 7) % 7, stair, hs)) { return; }
     }
 }
 fn lq_make(s: i64, lx: i64, lz: i64) {
