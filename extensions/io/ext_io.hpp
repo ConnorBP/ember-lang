@@ -20,9 +20,12 @@
 //      calls register_natives() never exposes directory listing or subprocess
 //      execution; a host that calls register_exec() without register_spawn()
 //      exposes only synchronous stdout-captured commands.
-//   2. PERMISSION: EVERY native in this extension is PERM_FFI-gated at compile
-//      time (sema rejects calls without PERM_FFI before codegen — zero runtime
-//      cost) and rejected inside @realtime functions.
+//   2. PERMISSION: by default every native in this extension is PERM_FFI-gated
+//      at compile time (sema rejects calls without PERM_FFI before codegen —
+//      zero runtime cost) and rejected inside @realtime functions. Hosts that
+//      pass console_free=true to register_console / register_natives /
+//      register_all leave print, println, print_i64, and print_f64 ungated while
+//      keeping read_line and all file/path/dir/process natives PERM_FFI-gated.
 //
 // WARNING: register_exec / register_spawn / register_process expose arbitrary
 // host command execution (/bin/sh -c on POSIX, cmd.exe /c on Windows). Only
@@ -42,7 +45,7 @@
 
 namespace ember::ext_io {
 
-// Granular per-capability sub-registrations (all natives PERM_FFI-gated).
+// Granular per-capability sub-registrations (PERM_FFI-gated; print* ungated when console_free=true).
 void register_console(std::unordered_map<std::string, NativeSig>& m, bool console_free = false);
 void register_file(std::unordered_map<std::string, NativeSig>& m);
 void register_path(std::unordered_map<std::string, NativeSig>& m);
