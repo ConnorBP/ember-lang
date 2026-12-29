@@ -150,6 +150,9 @@ global g_have_save: i64 = 0;
 global g_new: i64 = 0;
 global g_lt: i64 = 0;
 global g_sv_state: i64 = 0;
+global g_sv_slot: i64 = 0;
+global g_sv_last: i64 = 0;
+global g_run_on: i64 = 0;
 global g_sv_t: i64 = 0;
 global g_sv_n: i64 = 0;
 global g_sv_ok: i64 = 0;
@@ -6676,8 +6679,11 @@ fn save_bad() -> bool { let st: i64 = blob_info(bslot(), 0); return st == 3 || s
 fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], bslot()); } }
 
 
+
+fn save_last() { g_sv_last = 1; save_world(); g_sv_last = 0; }
 fn save_world() {
-    if (blob_info(bslot(), 0) == 1) { return; }
+    if (g_sv_last == 0 && blob_info(bslot(), 0) == 1) { return; }
+    g_sv_slot = bslot();
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
@@ -6707,8 +6713,8 @@ fn save_world() {
 
 fn sv_poll() {
     if (g_sv_state == 1) {
-        let st: i64 = blob_info(bslot(), 0);
-        if (st == 2) { g_sv_state = 2; g_sv_ok += 1; if (g_world == 3 && load(LL_KEPT) != 0) { save(LL_KEPT, 0); } }
+        let st: i64 = blob_info(g_sv_slot, 0);
+        if (st == 2) { g_sv_state = 2; g_sv_ok += 1; if (g_sv_slot == WD_HOME_SLOT && load(LL_KEPT) != 0) { save(LL_KEPT, 0); } }
         else if (st == 3 || st == 4) { g_sv_state = 3; }
     }
     g_sv_t += 1;
@@ -7418,9 +7424,12 @@ fn draw_title() {
     let bad: bool = g_have_save == 0 && save_bad();
     cursor(12, 123);
     if (bad) { color(C_FLAME); text("THE SAVE IS DAMAGED"); color(C_DIM); } else { text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS"); }
-    if (g_world == 3 && g_wd_state != 0) { color(C_AMBER); cursor(92, 123); if (wd_count() > 1) { wd_name_text(g_wd_cur); } else { color(C_DIM); text("UP DOWN: WORLDS"); } }
-    else if (g_have_save != 0 || bad) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
-    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0 && g_world == 3 && wd_count() > 1) { cursor(kb() ? 100 : 112, 131); text(kb() ? "SPACE: WORLDS" : "A: WORLDS"); } else if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
+    let many: bool = g_world == 3 && wd_count() > 1;
+    if (many) { color(C_AMBER); cursor(92, 123); wd_name_text(g_wd_cur); color(C_DIM); }
+    if (bad && (!many || g_wd_cur == 0)) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
+    else if (g_world == 3) { if (many || g_have_save != 0) { cursor(12, 131); } else { cursor(92, 123); } text("UP DOWN: WORLDS"); }
+    else if (g_have_save != 0) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad || many) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
 }
 
 
@@ -12988,11 +12997,12 @@ fn ll_home_place() {
 fn ll_load_step() {
     if (g_lt == 0) {
         if (g_mt < 3 || wd_busy()) { return; }
-        wd_start();
+        if (!wd_start()) { return; }
         let cw: i64 = g_wd_cur;
         let sl: i64 = wd_slot(cw);
         let home: bool = cw == 0;
         if (blob_info(sl, 0) == 1) { return; }
+        if (wd_er_waits(sl) || !ll_leave_ok()) { return; }
         let st: i64 = blob_info(sl, 0);
         g_have_save = (g_new == 0 && st == 2 && blob_info(sl, 1) > V1_BYTES) ? 1 : 0;
         if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
@@ -13001,14 +13011,14 @@ fn ll_load_step() {
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
             if (home && load(12) != g_ll_seed) { save(12, g_ll_seed); }
             if (home) { wd_learn_seed(g_ll_seed); }
-            lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far();
+            lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far(); wd_tell(l[2] / DAY_TICKS);
         } else {
 
 
             if (!home) { g_ll_seed = wd_seed(cw); }
             else {
                 let kept: bool = g_new == 0 && load(12) > 0 && (st != 0 || load(LL_KEPT) == 1);
-                if (kept) { g_ll_seed = load(12); } else { ll_new_seed(); save(LL_KEPT, 0); }
+                if (kept) { g_ll_seed = load(12); } else { ll_new_seed(); save(LL_KEPT, 0); wd_put(0, WF_VER, LL_NEWEST); }
                 save(12, g_ll_seed);
                 wd_learn_seed(g_ll_seed);
             }
@@ -13047,7 +13057,7 @@ fn ll_keep_ask() {
         return;
     }
     ctext(50, C_FLAME, "THE SAVE IS DAMAGED"); ctext(59, C_TEXT, "WHAT YOU BUILT IS STILL THERE."); ctext(67, C_TEXT, "BEGIN AGAIN ON THIS LAND?"); ctext(76, C_SAND, kb() ? "SPACE YES   X NO" : "A YES   B NO");
-    if (btnp(4)) { save(LL_KEPT, 1); save_bad_clear(); g_ll_ask = 3; }
+    if (btnp(4)) { if (g_wd_cur == 0) { save(LL_KEPT, 1); } save_bad_clear(); g_ll_ask = 3; }
     if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
 }
 
@@ -13129,7 +13139,7 @@ fn ll_pos_words(a: u8[], at: i64) {
 }
 fn ll_save_all(a: u8[], at: i64) -> i64 {
     ll_pos_words(a, at);
-    return ll_save(a, at + 36);
+    return wd_save(a, ll_save(a, at + 36));
 }
 fn ll_apply_pos(a: u8[], at: i64) {
     g_px += get32(a, at + 2); g_pz += get32(a, at + 3);
@@ -13192,6 +13202,8 @@ fn ll_start_new() {
 
 
 
+
+
 const M_WORLDS: i64 = 9;
 const LL_NEWEST: i64 = 1;
 const WD_HOME_ID: i64 = 4000;
@@ -13205,13 +13217,17 @@ const WD_IMG: i64 = 832;
 const WD_NAME: i64 = 12;
 const WD_SEEDS: i64 = 1073741824;
 const WD_ID_MAX: i64 = 1048576;
+const WD_TAG: i64 = 0x444C5257;
 
 const WF_ID: i64 = 0; const WF_SLOT: i64 = 1; const WF_VER: i64 = 2; const WF_SEED: i64 = 3; const WF_ORD: i64 = 4; const WF_DAY: i64 = 5; const WF_FLAGS: i64 = 6; const WF_NLEN: i64 = 7; const WF_SLEN: i64 = 8;
+const WF_FIRES: i64 = 15;
 
 
 global g_wd_img: u8[1024];
 global g_wd_state: i64 = 0;
-global g_wd_dirty: i64 = 0;
+global g_wd_due: i64 = 0;
+global g_wd_scan: i64 = 0;
+global g_wd_retry: i64 = 0;
 global g_wd_cur: i64 = 0;
 global g_wd_auto: i64 = 0;
 global g_wd_ui: i64 = 0;
@@ -13221,14 +13237,13 @@ global g_wd_top: i64 = 0;
 global g_wd_t: i64 = 0;
 global g_wd_hold: i64[24];
 global g_wd_armed: i64 = 0;
-global g_wd_note: i64 = 0;
+global g_wd_ord: i64[12];
 global g_wd_er: i64 = 0;
-global g_wd_er_slot: i64 = 0;
-global g_wd_er_id: i64 = 0;
+global g_wd_ert: i64 = 0;
 global g_wd_wait: i64 = 0;
 
 fn wd_get(i: i64, f: i64) -> i64 { return get32(g_wd_img[..], 16 + i * 16 + f); }
-fn wd_put(i: i64, f: i64, v: i64) { put32(g_wd_img[..], 16 + i * 16 + f, v); g_wd_dirty = 1; }
+fn wd_put(i: i64, f: i64, v: i64) { put32(g_wd_img[..], 16 + i * 16 + f, v); }
 fn wd_count() -> i64 { return get32(g_wd_img[..], 2); }
 fn wd_next_id() -> i64 { return get32(g_wd_img[..], 3); }
 fn wd_clock() -> i64 { return get32(g_wd_img[..], 5); }
@@ -13260,7 +13275,6 @@ fn wd_make_home() {
     wd_put(0, WF_ORD, 0); wd_put(0, WF_DAY, 0); wd_put(0, WF_FLAGS, 0);
     wd_set_name(0, "HOME");
     wd_set_stext_digits(0);
-    g_wd_dirty = 0;
 }
 fn wd_set_name(i: i64, s: u8[]) { wd_set_text(64 + i * 64 + 36, s); wd_put(i, WF_NLEN, min_i64(len(s), WD_NAME)); }
 
@@ -13289,76 +13303,149 @@ fn wd_valid() -> bool {
         let id: i64 = wd_id(i); let sl: i64 = wd_slot(i);
         if (i == 0) { if (id != WD_HOME_ID || sl != WD_HOME_SLOT) { return false; } }
         else {
-            if (id <= WD_HOME_ID || id >= get32(a, 3) || sl < WD_SLOT0 || sl >= WD_SLOT0 + 11 || ((used >> sl) & 1) != 0) { return false; }
+            if (id <= WD_HOME_ID || id >= get32(a, 3) || sl < WD_SLOT0 || sl >= WD_SLOT0 + 11 || ((used >> sl) & 1) != 0 || wd_index_of_id(id) != i) { return false; }
             used = used | (1 << sl);
         }
         if (wd_ver(i) < 1 || wd_ver(i) > 9999 || wd_seed(i) < 0 - 1 || wd_seed(i) >= WD_SEEDS || wd_get(i, WF_NLEN) < 0 || wd_get(i, WF_NLEN) > WD_NAME || wd_get(i, WF_SLEN) < 0 || wd_get(i, WF_SLEN) > WD_NAME) { return false; }
         if (i > 0 && wd_seed(i) < 0) { return false; }
     }
-    return true;
+    let es: i64 = get32(a, 8); let ei: i64 = get32(a, 9);
+    if (es == 0) { return ei == 0; }
+    if (es == WD_HOME_SLOT) { return ei == WD_HOME_ID; }
+    return es >= WD_SLOT0 && es < WD_SLOT0 + 11 && ((used >> es) & 1) == 0 && ei > WD_HOME_ID && ei < get32(a, 3) && wd_index_of_id(ei) < 0;
+}
+
+fn wd_block_id(sl: i64) -> i64 {
+    if (blob_info(sl, 0) != 2 || blob_info(sl, 1) < HDR_BYTES) { return 0; }
+    let a: u8[] = g_sv[..];
+    if (blob_load(a, sl) < HDR_BYTES || get32(a, 0) != SAVE_MAGIC || get32(a, 1) != 4 || get32(a, EXT0 - 1) != EXT_MAGIC || get32(a, EXT0) != 3) { return 0; }
+    return sl == WD_HOME_SLOT ? WD_HOME_ID : get32(a, EXT0 + 17);
+}
+
+fn wd_from_block(i: i64, sl: i64) {
+    let a: u8[] = g_sv[..]; let end: i64 = blob_info(sl, 1) / 4;
+    wd_put(i, WF_VER, clamp_i64(get32(a, EXT0 + 14), 1, 9999));
+    wd_put(i, WF_DAY, max_i64(get32(a, 2), 0) / DAY_TICKS + 1);
+    let mut at: i64 = HDR_WORDS;
+    while (at + 2 <= end) {
+        let len: i64 = get32(a, at + 1);
+        if (len < 0 || at + 2 + len > end) { return; }
+        if (get32(a, at) == WD_TAG && len >= 7) {
+            let nl: i64 = clamp_i64(get32(a, at + 2) & 255, 0, WD_NAME); let sn: i64 = clamp_i64((get32(a, at + 2) >> 8) & 255, 0, WD_NAME);
+            if (nl > 0) { wd_set_name(i, a[at * 4 + 12 .. at * 4 + 12 + nl]); }
+            if (sn > 0) { wd_set_text(64 + i * 64 + 48, a[at * 4 + 24 .. at * 4 + 24 + sn]); wd_put(i, WF_SLEN, sn); }
+            return;
+        }
+        at += 2 + len;
+    }
+}
+
+fn wd_save(a: u8[], at: i64) -> i64 {
+    put32(a, at, WD_TAG); put32(a, at + 1, 7);
+    put32(a, at + 2, wd_get(g_wd_cur, WF_NLEN) | (wd_get(g_wd_cur, WF_SLEN) << 8));
+    for (let mut k: i64 = 0; k < 24; k += 1) { a[at * 4 + 12 + k] = g_wd_img[64 + g_wd_cur * 64 + 36 + k]; }
+    return at + 9;
+}
+
+fn wd_adopt(sl: i64) {
+    let id: i64 = wd_block_id(sl); let seed: i64 = get32(g_sv[..], EXT0 + 13); let i: i64 = wd_count();
+    if (id <= WD_HOME_ID || id >= WD_HOME_ID + WD_ID_MAX || seed < 0 || seed >= WD_SEEDS || i >= WD_MAX || wd_index_of_id(id) >= 0) { return; }
+    put32(g_wd_img[..], 2, i + 1);
+    put32(g_wd_img[..], 3, max_i64(wd_next_id(), id + 1));
+    for (let mut f: i64 = 0; f < 16; f += 1) { wd_put(i, f, 0); }
+    wd_put(i, WF_ID, id); wd_put(i, WF_SLOT, sl); wd_put(i, WF_SEED, seed);
+    wd_set_name(i, "FOUND WORLD"); wd_set_stext_digits(i);
+    wd_from_block(i, sl);
+    g_wd_due = 1;
 }
 
 fn wd_busy() -> bool { return blob_info(WD_DIR_SLOT, 0) == 1 || blob_info(WD_HOME_SLOT, 0) == 1; }
-fn wd_start() {
-    if (g_wd_state != 0) { return; }
-    let st: i64 = blob_info(WD_DIR_SLOT, 0);
-    let n: i64 = st == 2 ? blob_load(g_wd_img[..], WD_DIR_SLOT) : 0;
-    if (st == 2 && n == WD_IMG && wd_valid()) { g_wd_state = 1; }
-    else if (st == 0 || n == 0) { wd_make_home(); g_wd_state = 1; }
-    else { wd_make_home(); g_wd_state = 2; }
-
-    g_wd_cur = 0;
-    let mut best: i64 = 0 - 1;
-    for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_get(i, WF_ORD) > best) { best = wd_get(i, WF_ORD); g_wd_cur = i; } }
-}
-fn wd_write() -> bool {
-    if (g_wd_state != 1) { return false; }
+fn wd_start() -> bool {
+    if (g_wd_state != 0) { return g_wd_scan == 0 || wd_scan(); }
     let a: u8[] = g_wd_img[..];
-    put32(a, 7, wd_sum());
-    if (blob_save(a, WD_DIR_SLOT + 16 * WD_IMG) == 0) { return false; }
-    g_wd_dirty = 0;
+    let n: i64 = blob_info(WD_DIR_SLOT, 0) == 2 ? blob_load(a, WD_DIR_SLOT) : 0;
+    let newer: bool = n < 0 || (n > 0 && get32(a, 0) == WD_MAGIC && get32(a, 1) > 1);
+    let read: bool = n == WD_IMG && !newer && wd_valid();
+    if (!read) { wd_make_home(); if (wd_block_id(WD_HOME_SLOT) != 0) { wd_from_block(0, WD_HOME_SLOT); } }
+    g_wd_state = newer ? 2 : 1;
+    if (get32(a, 8) != 0) { g_wd_er = 1; g_wd_ert = 0; }
+    g_wd_scan = newer ? WD_SLOT0 + 11 : WD_SLOT0;
+    return wd_scan();
+}
+
+fn wd_scan() -> bool {
+    while (g_wd_scan < WD_SLOT0 + 11) {
+        let sl: i64 = g_wd_scan;
+        g_wd_scan += 1;
+        if (blob_info(sl, 0) == 2 && wd_index_of_slot(sl) < 0 && get32(g_wd_img[..], 8) != sl) { wd_adopt(sl); return false; }
+    }
+    g_wd_scan = 0;
+    wd_pick_last();
     return true;
 }
+
+fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST; }
+
+fn wd_pick_last() {
+    g_wd_cur = 0;
+    let mut best: i64 = wd_known(0) ? wd_get(0, WF_ORD) : 0 - 1;
+    for (let mut i: i64 = 1; i < wd_count(); i += 1) { if (wd_get(i, WF_ORD) > best && wd_known(i)) { best = wd_get(i, WF_ORD); g_wd_cur = i; } }
+}
+
+fn wd_write() { g_wd_due = 1; g_wd_retry = 0; wd_sync(); }
+fn wd_sync() {
+    if (g_wd_state != 1 || g_wd_scan != 0) { return; }
+    let st: i64 = blob_info(WD_DIR_SLOT, 0);
+    if (g_wd_retry > 0) { g_wd_retry -= 1; return; }
+    if (g_wd_due == 0) { if (st == 3) { g_wd_due = 1; g_wd_retry = 600; } return; }
+    let a: u8[] = g_wd_img[..];
+    if (st == 4) { blob_save(a, WD_DIR_SLOT); return; }
+    put32(a, 7, wd_sum());
+    if (blob_save(a, WD_DIR_SLOT + 16 * WD_IMG) != 0) { g_wd_due = 0; }
+}
 fn wd_index_of_id(id: i64) -> i64 { for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_id(i) == id) { return i; } } return 0 - 1; }
-fn wd_free_slot() -> i64 {
-    let mut used: i64 = 0;
-    for (let mut i: i64 = 1; i < wd_count(); i += 1) { used = used | (1 << wd_slot(i)); }
-    for (let mut s: i64 = WD_SLOT0; s < WD_SLOT0 + 11; s += 1) { if (((used >> s) & 1) == 0) { return s; } }
-    return 0 - 1;
+fn wd_index_of_slot(sl: i64) -> i64 { for (let mut i: i64 = 0; i < wd_count(); i += 1) { if (wd_slot(i) == sl) { return i; } } return 0 - 1; }
+fn wd_free_slot() -> i64 { for (let mut s: i64 = WD_SLOT0; s < WD_SLOT0 + 11; s += 1) { if (wd_index_of_slot(s) < 0) { return s; } } return 0 - 1; }
+
+fn wd_room() -> bool { return g_wd_state == 1 && g_wd_er == 0 && wd_count() < WD_MAX && wd_next_id() < WD_HOME_ID + WD_ID_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
+
+fn wd_sort() {
+    for (let mut i: i64 = 0; i < wd_count(); i += 1) {
+        let mut k: i64 = i;
+        while (k > 0 && wd_get(g_wd_ord[k - 1], WF_ORD) < wd_get(i, WF_ORD)) { g_wd_ord[k] = g_wd_ord[k - 1]; k -= 1; }
+        g_wd_ord[k] = i;
+    }
 }
+fn wd_at(row: i64) -> i64 { return row < wd_count() ? g_wd_ord[row] : wd_count(); }
 
-fn wd_room() -> bool { return g_wd_state == 1 && g_wd_er == 0 && wd_count() < WD_MAX && wd_free_slot() >= 0 && (vox_saved() & 16) == 0; }
-
-fn wd_rank(i: i64) -> i64 {
-    let mut r: i64 = 1;
-    for (let mut k: i64 = 0; k < wd_count(); k += 1) { if (wd_get(k, WF_ORD) > wd_get(i, WF_ORD)) { r += 1; } }
-    return r;
+fn wd_tell(day: i64) {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < fi_n; i += 1) { if ((fi_es[i] & 8) != 0) { n += 1; } }
+    wd_put(g_wd_cur, WF_FIRES, n); wd_put(g_wd_cur, WF_DAY, day + 1);
 }
-
+fn wd_stamp(i: i64) { put32(g_wd_img[..], 5, wd_clock() + 1); wd_put(i, WF_ORD, wd_clock()); }
 fn wd_note_left() {
     if (g_wd_state != 1 || g_world != 3) { return; }
-    wd_put(g_wd_cur, WF_ORD, wd_clock() + 1);
-    put32(g_wd_img[..], 5, wd_clock() + 1);
-    wd_put(g_wd_cur, WF_DAY, day_index() + 1);
-    wd_write();
+    wd_stamp(g_wd_cur); wd_tell(day_index()); wd_write();
 }
 
 
 fn wd_upper(c: i64) -> i64 { return (c >= 97 && c <= 122) ? c - 32 : c; }
 
-fn wd_is_number(s: u8[]) -> bool {
+fn wd_plain_number(s: u8[]) -> i64 {
     let n: i64 = len(s);
-    if (n < 1 || n > 9) { return false; }
-    if (n > 1 && s[0] == 48) { return false; }
-    for (let mut k: i64 = 0; k < n; k += 1) { if (s[k] < 48 || s[k] > 57) { return false; } }
-    return true;
+    if (n < 1 || n > 10 || (n > 1 && s[0] == 48)) { return 0 - 1; }
+    let mut v: i64 = 0;
+    for (let mut k: i64 = 0; k < n; k += 1) { if (s[k] < 48 || s[k] > 57) { return 0 - 1; } v = v * 10 + (s[k] as i64) - 48; }
+    return v < WD_SEEDS ? v : 0 - 1;
 }
 
 
 fn wd_word_number(s: u8[]) -> i64 {
     let n: i64 = len(s);
     if (n == 0) { return 0 - 1; }
-    if (wd_is_number(s)) { let mut v: i64 = 0; for (let mut k: i64 = 0; k < n; k += 1) { v = v * 10 + (s[k] as i64) - 48; } return v; }
+    let v: i64 = wd_plain_number(s);
+    if (v >= 0) { return v; }
     let mut h: i64 = 2166136261;
     for (let mut k: i64 = 0; k < n; k += 1) { h = ((h ^ wd_upper(s[k] as i64)) * 16777619) & 0xFFFFFFFF; }
     return h & 0x3fffffff;
@@ -13371,11 +13458,12 @@ fn wd_create(name: u8[], seed: i64, stext: u8[], ver: i64) -> i64 {
     if (!wd_room() || seed < 0 || seed >= WD_SEEDS) { return 0 - 1; }
     let i: i64 = wd_count();
     let id: i64 = wd_next_id();
+    let sl: i64 = wd_free_slot();
     put32(g_wd_img[..], 2, i + 1);
     put32(g_wd_img[..], 3, id + 1);
-    wd_put(i, WF_ID, id); wd_put(i, WF_SLOT, wd_free_slot()); wd_put(i, WF_VER, ver); wd_put(i, WF_SEED, seed);
-    put32(g_wd_img[..], 5, wd_clock() + 1);
-    wd_put(i, WF_ORD, wd_clock()); wd_put(i, WF_DAY, 1); wd_put(i, WF_FLAGS, 0);
+    for (let mut f: i64 = 0; f < 16; f += 1) { wd_put(i, f, 0); }
+    wd_put(i, WF_ID, id); wd_put(i, WF_SLOT, sl); wd_put(i, WF_VER, ver); wd_put(i, WF_SEED, seed); wd_put(i, WF_DAY, 1);
+    wd_stamp(i);
     wd_set_name(i, name);
     wd_set_text(64 + i * 64 + 48, stext); wd_put(i, WF_SLEN, min_i64(len(stext), WD_NAME));
     return i;
@@ -13387,24 +13475,22 @@ fn wd_remove(i: i64) -> bool {
     for (let mut k: i64 = i * WD_REC; k < (wd_count() - 1) * WD_REC; k += 1) { a[WD_REC + k] = a[WD_REC + k + WD_REC]; }
     for (let mut k: i64 = 0; k < WD_REC; k += 1) { a[WD_REC + (wd_count() - 1) * WD_REC + k] = 0; }
     put32(a, 2, wd_count() - 1);
-    g_wd_dirty = 1;
     return true;
 }
 
 fn wd_reset_home() {
-    wd_put(0, WF_SEED, 0 - 1); wd_put(0, WF_VER, LL_NEWEST); wd_put(0, WF_SLEN, 0); wd_put(0, WF_DAY, 0);
+    wd_put(0, WF_SEED, 0 - 1); wd_put(0, WF_VER, LL_NEWEST); wd_put(0, WF_SLEN, 0); wd_put(0, WF_DAY, 0); wd_put(0, WF_FIRES, 0); wd_put(0, WF_ORD, 0);
     let a: u8[] = g_wd_img[..];
     for (let mut k: i64 = 0; k < WD_NAME; k += 1) { a[64 + 48 + k] = 0; }
 }
 
 fn wd_world_id() -> i64 { return wd_id(g_wd_cur); }
-fn wd_world_slot() -> i64 { return wd_slot(g_wd_cur); }
 fn wd_world_ver() -> i64 { return wd_ver(g_wd_cur); }
 
 fn bslot() -> i64 { return g_world == 3 ? wd_slot(g_wd_cur) : g_world; }
 
 
-const WU_LIST: i64 = 0; const WU_ACTS: i64 = 1; const WU_NEW: i64 = 2; const WU_FIELD: i64 = 3; const WU_GROW: i64 = 4; const WU_ERASE1: i64 = 5; const WU_ERASE2: i64 = 6; const WU_WAIT: i64 = 7;
+const WU_LIST: i64 = 0; const WU_ACTS: i64 = 1; const WU_NEW: i64 = 2; const WU_FIELD: i64 = 3; const WU_GROW: i64 = 4; const WU_ERASE1: i64 = 5; const WU_ERASE2: i64 = 6;
 global g_wd_fb: u8[16];
 global g_wd_fl: i64 = 0;
 global g_wd_ft: i64 = 0;
@@ -13419,7 +13505,6 @@ global g_wd_nv: i64 = 1;
 global g_wd_nr: i64 = 0;
 global g_wd_acts: i64[8];
 global g_wd_nact: i64 = 0;
-global g_wd_then: i64 = 0;
 global g_wd_ei: i64 = 0;
 global g_wd_bar: i64 = 0;
 global g_wd_nameno: i64 = 0;
@@ -13429,7 +13514,7 @@ fn wd_first_word(i: i64, out: u8[]) -> i64 {
     let mut w: u8[] = "AMBER";
     let k: i64 = i & 15;
     if (k == 1) { w = "BRIAR"; } else if (k == 2) { w = "CINDER"; } else if (k == 3) { w = "DUSK"; } else if (k == 4) { w = "FERN"; } else if (k == 5) { w = "GORSE"; } else if (k == 6) { w = "HEATH"; }
-    else if (k == 7) { w = "IVY"; } else if (k == 8) { w = "JUNIPR"; } else if (k == 9) { w = "KELP"; } else if (k == 10) { w = "LARCH"; } else if (k == 11) { w = "MOSS"; } else if (k == 12) { w = "NETTLE"; }
+    else if (k == 7) { w = "IVY"; } else if (k == 8) { w = "HAZEL"; } else if (k == 9) { w = "KELP"; } else if (k == 10) { w = "LARCH"; } else if (k == 11) { w = "MOSS"; } else if (k == 12) { w = "NETTLE"; }
     else if (k == 13) { w = "OAK"; } else if (k == 14) { w = "PEAT"; } else if (k == 15) { w = "QUILL"; }
     let n: i64 = len(w);
     for (let mut j: i64 = 0; j < n; j += 1) { out[j] = w[j]; }
@@ -13439,7 +13524,7 @@ fn wd_second_word(i: i64, out: u8[], at: i64) -> i64 {
     let mut w: u8[] = "FELL";
     let k: i64 = i & 15;
     if (k == 1) { w = "HOLM"; } else if (k == 2) { w = "MERE"; } else if (k == 3) { w = "TARN"; } else if (k == 4) { w = "DALE"; } else if (k == 5) { w = "CROFT"; } else if (k == 6) { w = "WOLD"; }
-    else if (k == 7) { w = "BECK"; } else if (k == 8) { w = "GARTH"; } else if (k == 9) { w = "SCAR"; } else if (k == 10) { w = "LOW"; } else if (k == 11) { w = "REACH"; } else if (k == 12) { w = "STAITH"; }
+    else if (k == 7) { w = "BECK"; } else if (k == 8) { w = "GARTH"; } else if (k == 9) { w = "SCAR"; } else if (k == 10) { w = "LOW"; } else if (k == 11) { w = "REACH"; } else if (k == 12) { w = "SHAW"; }
     else if (k == 13) { w = "NESS"; } else if (k == 14) { w = "HAUGH"; } else if (k == 15) { w = "ROWAN"; }
     let n: i64 = len(w);
     for (let mut j: i64 = 0; j < n; j += 1) { out[at + j] = w[j]; }
@@ -13488,7 +13573,9 @@ fn wd_pressed() -> bool { return g_wd_t > 4 && btnp(4); }
 fn wd_back_key() -> bool { return g_wd_t > 4 && btnp(5); }
 
 fn wd_open() {
-    g_mode = M_WORLDS; g_mt = 0; g_wd_t = 0; g_wd_ui = WU_LIST; g_wd_row = g_wd_cur; g_wd_top = max_i64(0, g_wd_row - 7); g_wd_note = 0;
+    g_mode = M_WORLDS; g_mt = 0; g_wd_t = 0; g_wd_ui = WU_LIST; g_wd_row = 0; wd_sort();
+    while (wd_at(g_wd_row) != g_wd_cur) { g_wd_row += 1; }
+    g_wd_top = max_i64(0, g_wd_row - 7);
 }
 fn wd_leave_list() { g_mode = M_TITLE; g_mt = 0; }
 fn wd_load_world(play: i64, fresh: i64) {
@@ -13496,51 +13583,70 @@ fn wd_load_world(play: i64, fresh: i64) {
     g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0;
 }
 
+fn wd_begin() {
+    if (g_have_save == 0 && save_bad()) { g_mode = M_TITLE; g_mt = 0; g_ll_ask = 2; return; }
+    start_play();
+}
+
 fn wd_loaded() {
-    if (g_wd_auto != 0) { g_wd_auto = 0; start_play(); return; }
     g_mode = M_TITLE; g_mt = 0;
+    if (g_wd_auto != 0) { g_wd_auto = 0; wd_begin(); }
 }
 
 fn wd_acts_make(i: i64) {
     g_wd_nact = 0;
-    g_wd_acts[g_wd_nact] = 0; g_wd_nact += 1;
+    if (wd_known(i)) { g_wd_acts[g_wd_nact] = 0; g_wd_nact += 1; }
     g_wd_acts[g_wd_nact] = 1; g_wd_nact += 1;
     if (wd_ver(i) < LL_NEWEST) { g_wd_acts[g_wd_nact] = 2; g_wd_nact += 1; }
     g_wd_acts[g_wd_nact] = 3; g_wd_nact += 1;
     g_wd_acts[g_wd_nact] = 4; g_wd_nact += 1;
 }
 fn wd_play(i: i64) {
-    wd_put(i, WF_ORD, wd_clock() + 1);
-    put32(g_wd_img[..], 5, wd_clock() + 1);
-    if (g_wd_state == 1) { wd_write(); }
-    if (i == g_wd_cur && g_lt == 0 && g_world == 3) { g_wd_auto = 0; start_play(); return; }
+    if (!wd_known(i)) { sfx_tick(); return; }
+    wd_stamp(i); wd_write();
+    if (i == g_wd_cur && g_lt == 0 && g_world == 3) { g_wd_auto = 0; wd_begin(); return; }
     g_wd_cur = i;
     wd_load_world(1, 0);
 }
 
 
+
+fn wd_er_done() { put32(g_wd_img[..], 8, 0); put32(g_wd_img[..], 9, 0); g_wd_er = 0; wd_write(); }
 fn wd_er_step() {
+    wd_sync();
     if (g_wd_er == 0) { return; }
+    g_wd_ert += 1;
+    let sl: i64 = get32(g_wd_img[..], 8);
     if (g_wd_er == 1) {
-        let st: i64 = blob_info(WD_DIR_SLOT, 0);
-        if (st == 1) { return; }
-        if (st == 3 || st == 4 || g_wd_dirty != 0) { g_wd_er = 0; return; }
-        blob_save(g_wd_img[..], g_wd_er_slot);
-        g_wd_er = 2; return;
+        if (g_wd_due != 0 || blob_info(WD_DIR_SLOT, 0) != 2) { return; }
+        blob_save(g_wd_img[..], sl);
+        g_wd_er = 2; g_wd_ert = 0; return;
     }
-    if (blob_info(g_wd_er_slot, 0) == 1) { return; }
-    vox_world_erase(g_wd_er_id);
-    g_wd_er = 0;
+    let st: i64 = blob_info(sl, 0);
+    if (st == 1) { return; }
+    if (st != 2) { if (g_wd_ert > 600) { blob_save(g_wd_img[..], sl); g_wd_ert = 0; } return; }
+    vox_world_erase(get32(g_wd_img[..], 9));
+    wd_er_done();
+}
+
+fn wd_er_waits(sl: i64) -> bool {
+    if (g_wd_er == 0 || get32(g_wd_img[..], 8) != sl) { return false; }
+    g_wd_wait += 1;
+    if (g_wd_wait < 600) { return true; }
+    wd_er_done(); g_new = 1;
+    return false;
 }
 fn wd_do_erase(i: i64) {
-    let id: i64 = wd_id(i); let sl: i64 = wd_slot(i);
     let was: bool = i == g_wd_cur;
+    put32(g_wd_img[..], 8, wd_slot(i)); put32(g_wd_img[..], 9, wd_id(i));
     if (i == 0) { wd_reset_home(); save(12, 0); save(LL_KEPT, 0); }
-    else { wd_remove(i); if (g_wd_cur > i) { g_wd_cur -= 1; } else if (was) { g_wd_cur = 0; } }
+    else { wd_remove(i); if (g_wd_cur > i) { g_wd_cur -= 1; } }
+    if (was) { wd_pick_last(); }
     wd_write();
-    g_wd_er = 1; g_wd_er_slot = sl; g_wd_er_id = id;
+    g_wd_er = 1; g_wd_ert = 0; g_wd_wait = 0;
+    wd_sort();
     g_wd_row = min_i64(g_wd_row, wd_count());
-    if (was) { wd_load_world(0, i == 0 ? 1 : 0); }
+    if (was) { wd_load_world(0, 0); }
 }
 fn wd_do_grow(i: i64) {
     wd_put(i, WF_VER, LL_NEWEST);
@@ -13549,54 +13655,65 @@ fn wd_do_grow(i: i64) {
 }
 
 
+
+fn wd_sign(x: i64, y: i64, sl: i64) {
+    let k: i64 = sl < WD_SLOT0 ? 0 : sl - WD_SLOT0 + 1;
+    let c: i64 = k & 3; let m: i64 = k >> 2;
+    color(c == 0 ? C_EMBER : (c == 1 ? C_MOSS : (c == 2 ? C_FOG : C_TIMBER))); rect(x, y, 7, 7);
+    color(c == 0 ? C_SAND : (c == 1 ? C_SAND : C_FROST));
+    if (m == 0) { rect(x + 3, y + 1, 1, 1); rect(x + 2, y + 2, 3, 2); rect(x + 1, y + 4, 5, 2); }
+    else if (m == 1) { rect(x + 1, y + 1, 5, 1); rect(x + 1, y + 3, 5, 1); rect(x + 1, y + 5, 5, 1); }
+    else { rect(x + 3, y + 1, 1, 5); rect(x + 1, y + 3, 5, 1); }
+}
 fn wd_draw_list() {
     wd_back();
     panel(4, 4, 152, 136);
     ctext(8, C_SAND, "WORLDS");
     let n: i64 = wd_count();
-    let rows: i64 = n + 1;
     for (let mut k: i64 = 0; k < 8; k += 1) {
         let r: i64 = g_wd_top + k;
-        if (r >= rows) { break; }
-        let y: i64 = 21 + k * 10;
+        if (r > n) { break; }
+        let y: i64 = 21 + k * 10; let i: i64 = wd_at(r);
         let sel: bool = r == g_wd_row;
         if (r < n) {
+            wd_sign(14, y - 1, wd_slot(i));
             color(sel ? C_ACCENT : C_TEXT);
             cursor(8, y); text(sel ? ">" : " ");
-            cursor(14, y); wd_name_text(r);
-            color(C_DIM);
-            cursor(66, y); text("LAND "); num(wd_ver(r));
-            cursor(96, y); if (wd_get(r, WF_DAY) > 0) { text("DAY "); num(wd_get(r, WF_DAY)); } else { text("NEW"); }
-            cursor(126, y);
-            if (wd_get(r, WF_ORD) == 0 && n == 1) { text(""); }
-            else if (wd_rank(r) == 1) { color(C_GOOD); text("LAST"); }
-            else { num(wd_rank(r)); text(wd_rank(r) == 2 ? "ND" : (wd_rank(r) == 3 ? "RD" : "TH")); }
+            cursor(24, y); wd_name_text(i);
+            color(wd_known(i) ? C_DIM : C_FLAME); cursor(76, y); text("LAND "); num(wd_ver(i));
+            color(C_DIM); cursor(106, y); if (wd_get(i, WF_DAY) > 0) { text(wd_get(i, WF_DAY) > 999 ? "DAY" : "DAY "); num(wd_get(i, WF_DAY)); } else { text("NEW"); }
+            if (wd_get(i, WF_FIRES) > 0) { color(C_FLAME); rect(137, y + 2, 3, 3); rect(138, y, 1, 2); color(C_AMBER); rect(138, y + 3, 1, 2); color(C_DIM); cursor(142, y); num(min_i64(wd_get(i, WF_FIRES), 999)); }
         } else {
             let ok: bool = wd_room();
             color(sel ? C_ACCENT : (ok ? C_GOOD : C_DIM));
             cursor(8, y); text(sel ? ">" : " ");
-            cursor(14, y); text("NEW WORLD");
-            if (!ok) { color(C_DIM); text(g_wd_state != 1 ? "  THE LIST IS DAMAGED" : "  NO ROOM"); }
+            cursor(24, y); text("NEW WORLD");
         }
     }
     color(C_DIM);
-    if (g_wd_top > 0) { cursor(148, 21); text("^"); }
-    if (g_wd_top + 8 < rows) { cursor(148, 91); text("v"); }
-    color(C_LINE); rect(8, 103, 144, 1);
+    if (g_wd_top > 0) { cursor(148, 12); text("^"); }
+    if (g_wd_top + 8 <= n) { cursor(148, 98); text("v"); }
+    color(C_LINE); rect(8, 104, 144, 1);
     if (g_wd_row < n) {
-        color(C_TEXT); cursor(8, 107); text("SEED "); if (wd_seed(g_wd_row) >= 0) { wd_seed_text(g_wd_row); } else { text("MADE WHEN YOU PLAY"); }
-        color(C_DIM); cursor(8, 116);
-        if (wd_seed(g_wd_row) >= 0) { text("NUMBER "); num(wd_seed(g_wd_row)); text("  LAND "); num(wd_ver(g_wd_row)); }
-        else { text("LAND "); num(wd_ver(g_wd_row)); }
+        let i: i64 = wd_at(g_wd_row); let sd: i64 = wd_seed(i);
+        color(C_TEXT); cursor(8, 108); text("SEED "); if (sd >= 0) { wd_seed_text(i); } else { text("MADE WHEN YOU PLAY"); }
+        if (g_wd_row == 0 && wd_get(i, WF_ORD) > 0) { color(C_GOOD); cursor(108, 108); text("LAST PLAYED"); }
+        cursor(8, 117);
+        if (!wd_known(i)) { color(C_FLAME); text("THIS LAND NEEDS A NEWER GAME"); }
+        else {
+            color(C_DIM); text("LAND "); num(wd_ver(i));
+            if (sd >= 0 && wd_plain_number(g_wd_img[64 + i * 64 + 48 .. 64 + i * 64 + 48 + wd_get(i, WF_SLEN)]) < 0) { text("   NUMBER "); num(sd); }
+        }
     } else {
-        color(C_TEXT); cursor(8, 107); text(wd_room() ? "A LAND FROM A SEED OF YOUR OWN" : (g_wd_er != 0 ? "ONE MOMENT" : "NO ROOM FOR ANOTHER WORLD"));
-        color(C_DIM); cursor(8, 116); text(wd_room() ? "OR A RANDOM ONE" : (g_wd_er != 0 ? "AN ERASE IS FINISHING" : "ERASE ONE FIRST"));
+        let ok: bool = wd_room();
+        color(C_TEXT); cursor(8, 108); text(ok ? "A LAND FROM A SEED OF YOUR OWN" : (g_wd_state != 1 ? "THE LIST IS A NEWER GAME'S" : (g_wd_er != 0 ? "ONE MOMENT" : "NO ROOM FOR ANOTHER WORLD")));
+        color(C_DIM); cursor(8, 117); text(ok ? "OR A RANDOM ONE" : (g_wd_state != 1 ? "ONLY THE FIRST WORLD CAN BE PLAYED" : (g_wd_er != 0 ? "AN ERASE IS FINISHING" : "ERASE ONE FIRST")));
     }
-    color(C_DIM); cursor(8, 128); text(kb() ? "Z CHOOSE  X BACK" : "A CHOOSE  B BACK");
+    color(C_DIM); cursor(8, 129); text(kb() ? "Z CHOOSE  X BACK" : "A CHOOSE  B BACK");
 }
 fn wd_draw_acts() {
     panel(26, 30, 108, 14 + g_wd_nact * 10 + 10);
-    color(C_SAND); cursor(32, 34); wd_name_text(g_wd_row);
+    color(C_SAND); cursor(32, 34); wd_name_text(wd_at(g_wd_row));
     for (let mut k: i64 = 0; k < g_wd_nact; k += 1) {
         let a: i64 = g_wd_acts[k]; let y: i64 = 47 + k * 10; let sel: bool = k == g_wd_act;
         color(sel ? C_ACCENT : (a == 3 ? C_FLAME : C_TEXT));
@@ -13604,9 +13721,9 @@ fn wd_draw_acts() {
         if (a == 0) { text("PLAY"); } else if (a == 1) { text("RENAME"); } else if (a == 2) { text("GROW TO LAND "); num(LL_NEWEST); } else if (a == 3) { text("ERASE"); } else { text("BACK"); }
     }
 }
-fn wd_draw_ask(l1: u8[], l2: u8[], l3: u8[], l4: u8[], c: i64) {
+fn wd_draw_ask(verb: u8[], l2: u8[], l3: u8[], l4: u8[], c: i64) {
     panel(8, 36, 144, 62);
-    color(c); cursor(14, 41); text(l1);
+    color(c); cursor(14, 41); text(verb); wd_name_text(g_wd_ei); text("?");
     color(C_TEXT); cursor(14, 53); text(l2);
     cursor(14, 62); text(l3);
     cursor(14, 71); text(l4);
@@ -13625,7 +13742,7 @@ fn wd_draw_new() {
         else if (r == 1) { text("SEED  "); color(C_TEXT); if (g_wd_ntl > 0) { text(g_wd_nt[0..g_wd_ntl]); } else { text("RANDOM"); } }
         else if (r == 2) { text("LAND  "); color(C_TEXT); num(g_wd_nv); }
         else { color(sel ? C_ACCENT : C_GOOD); text("START"); }
-        if (r == 1) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }
+        if (r == 1 && wd_plain_number(g_wd_nt[0..g_wd_ntl]) < 0) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }
         if (r == 2) { color(C_DIM); cursor(14, y + 8); text(LL_NEWEST > 1 ? "THE NEWEST IS LAND " : "THE ONLY LAND SO FAR"); if (LL_NEWEST > 1) { num(LL_NEWEST); } }
     }
     color(C_LINE); rect(8, 94, 144, 1);
@@ -13648,16 +13765,17 @@ fn wd_draw_field() {
     if (((g_wd_t >> 4) & 1) == 0 && g_wd_fl < WD_NAME) { color(C_ACCENT); text("_"); }
     color(C_DIM); cursor(128, 24); num(g_wd_fl); text("/"); num(WD_NAME);
     for (let mut c: i64 = 0; c < 40; c += 1) {
-        let x: i64 = 10 + (c % 10) * 14; let y: i64 = 40 + (c / 10) * 14; let sel: bool = c == g_wd_fc;
+        if (c == 39) { break; }
+        let x: i64 = 10 + (c % 10) * 14; let y: i64 = 40 + (c / 10) * 14; let sel: bool = c == min_i64(g_wd_fc, 38); let w: i64 = c == 38 ? 27 : 13;
         color(sel ? C_ACCENT : C_SLATE);
-        rectb(x, y, 13, 12);
-        if (sel) { rectb(x + 1, y + 1, 11, 10); }
+        rectb(x, y, w, 12);
+        if (sel) { rectb(x + 1, y + 1, w - 2, 10); }
         color(sel ? C_ACCENT : C_TEXT);
         let ch: i64 = wd_cell_char(c);
         if (ch != 0) { g_wd_fb[15] = ch as u8; cursor(x + 4, y + 3); text(g_wd_fb[15..16]); }
         else if (c == 36) { cursor(x + 1, y + 3); text("DEL"); }
         else if (c == 37) { color(g_wd_ft == 1 ? C_SLATE : (sel ? C_ACCENT : C_TEXT)); cursor(x + 4, y + 3); text("_"); }
-        else if (c >= 38) { color(sel ? C_ACCENT : C_GOOD); cursor(x + (c == 38 ? 2 : 1), y + 3); text(c == 38 ? "OK" : "OK"); }
+        else { color(sel ? C_ACCENT : C_GOOD); cursor(x + 10, y + 3); text("OK"); }
     }
     color(C_DIM); cursor(8, 100);
     text(g_wd_ft == 1 ? "DIGITS ALONE ARE THE NUMBER." : "LETTERS AND DIGITS.");
@@ -13687,8 +13805,8 @@ fn wd_field_done() {
 fn wd_field_tick() {
     wd_draw_field();
     let up: bool = wd_dir(2); let dn: bool = wd_dir(3); let lf: bool = wd_dir(0); let rt: bool = wd_dir(1);
-    if (lf) { g_wd_fc = (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 9) % 10; }
-    if (rt) { g_wd_fc = (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 1) % 10; }
+    if (lf) { g_wd_fc = g_wd_fc >= 38 ? 37 : (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 9) % 10; }
+    if (rt) { g_wd_fc = g_wd_fc >= 38 ? 30 : (g_wd_fc / 10) * 10 + (g_wd_fc % 10 + 1) % 10; }
     if (up) { g_wd_fc = (g_wd_fc + 30) % 40; }
     if (dn) { g_wd_fc = (g_wd_fc + 10) % 40; }
     let mut type_: i64 = 0 - 1;
@@ -13756,7 +13874,7 @@ fn wd_tick() {
         if (wd_back_key() || (g_wd_t > 4 && btnp(7))) { wd_leave_list(); return; }
         if (wd_pressed() || (g_wd_t > 4 && btnp(6))) {
             if (g_wd_row >= n) { if (wd_room()) { wd_new_begin(); } else { sfx_tick(); } }
-            else { wd_acts_make(g_wd_row); g_wd_ui = WU_ACTS; g_wd_act = 0; g_wd_t = 0; }
+            else { wd_acts_make(wd_at(g_wd_row)); g_wd_ui = WU_ACTS; g_wd_act = 0; g_wd_t = 0; }
         }
         return;
     }
@@ -13767,7 +13885,7 @@ fn wd_tick() {
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed() || (g_wd_t > 4 && btnp(6))) {
             let a: i64 = g_wd_acts[g_wd_act];
-            let i: i64 = g_wd_row;
+            let i: i64 = wd_at(g_wd_row);
             g_wd_t = 0;
             if (a == 0) { wd_play(i); }
             else if (a == 1) { g_wd_fi = i; wd_field_begin(2, g_wd_img[64 + i * 64 + 36 .. 64 + i * 64 + 36 + wd_get(i, WF_NLEN)], wd_get(i, WF_NLEN)); }
@@ -13778,21 +13896,21 @@ fn wd_tick() {
         return;
     }
     if (g_wd_ui == WU_GROW) {
-        wd_draw_ask("GROW THIS WORLD?", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND.", "WHAT YOU BUILT STAYS.", C_SAND);
+        wd_draw_ask("GROW ", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND.", "WHAT YOU BUILT STAYS.", C_SAND);
         ctext(85, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed()) { wd_do_grow(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; }
         return;
     }
     if (g_wd_ui == WU_ERASE1) {
-        wd_draw_ask("ERASE THIS WORLD?", "ALL YOU BUILT THERE IS LOST.", "THE OTHER WORLDS STAY.", "", C_FLAME);
+        wd_draw_ask("ERASE ", "ALL YOU BUILT THERE IS LOST.", g_wd_ei == 0 ? "IT BEGINS AGAIN ON A NEW LAND." : "THE OTHER WORLDS STAY.", "", C_FLAME);
         ctext(85, C_FLAME, kb() ? "Z YES   X NO" : "A YES   B NO");
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed()) { g_wd_ui = WU_ERASE2; g_wd_t = 0; g_wd_bar = 0; g_wd_armed = 0; }
         return;
     }
     if (g_wd_ui == WU_ERASE2) {
-        wd_draw_ask("ERASE THIS WORLD?", kb() ? "HOLD Z TO ERASE IT." : "HOLD A TO ERASE IT.", "LET GO TO KEEP IT.", "", C_FLAME);
+        wd_draw_ask("ERASE ", kb() ? "HOLD Z TO ERASE IT." : "HOLD A TO ERASE IT.", "LET GO TO KEEP IT.", "", C_FLAME);
         if (!btn(4)) { g_wd_armed = 1; }
         if (g_wd_armed != 0 && btn(4)) { g_wd_bar += 1; } else { g_wd_bar = 0; }
         color(C_FLAME); rect(18, 84, (g_wd_bar * 124) / 90, 3); color(C_LINE); rectb(17, 83, 126, 5);
@@ -13804,7 +13922,7 @@ fn wd_tick() {
 
 
 fn wd_learn_seed(s: i64) {
-    if (g_wd_state == 0 || g_wd_cur != 0 || s < 0 || s >= WD_SEEDS) { return; }
+    if (g_wd_cur != 0 || s < 0 || s >= WD_SEEDS) { return; }
     if (wd_seed(0) == s && wd_get(0, WF_SLEN) > 0) { return; }
     wd_put(0, WF_SEED, s);
     wd_set_stext_digits(0);
@@ -15275,6 +15393,7 @@ fn start_play() {
     if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
     g_mode = M_PLAY;
     g_mt = 0;
+    g_run_on = 1;
     sfx_tick();
 }
 
@@ -15394,9 +15513,10 @@ fn tick() {
     wd_er_step();
 
     if (leaving() != 0) {
-        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
+        if (g_sv_left == 0 && g_run_on != 0 && (g_mode == M_PLAY || g_mode == M_BAG || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_last(); wd_note_left(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        g_run_on = 0;
         if (!ll_first_pick()) { draw_loading(); return; }
         if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }
         if (g_lt == 0) {
@@ -15453,9 +15573,9 @@ fn tick() {
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
-        if ((btnp(4) || btnp(6)) && g_world == 3 && g_have_save == 0 && save_bad()) { g_ll_ask = 2; return; }
-        if ((btnp(4) || btnp(6)) && g_world == 3 && g_wd_state != 0 && wd_count() > 1) { wd_open(); return; }
-        if (btnp(4) || btnp(6)) { start_play(); }
+        if (btnp(4) || btnp(6)) {
+            if (g_world != 3) { start_play(); } else if (wd_known(g_wd_cur)) { wd_begin(); } else { wd_open(); return; }
+        }
         music_sync();
         return;
     }
@@ -15471,7 +15591,7 @@ fn tick() {
         if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(4)) { g_mode = M_PLAY; music_pause(0); g_mt = 0; open_bag(0); return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_last(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
 
