@@ -1863,15 +1863,15 @@ The first person who played Cairnlight's Long Land got stuck in the first ten mi
 - [x] The make page says where a missing thing comes from (MISSING RESIN: TREES, BY HATCHET), and digging with bare hands names the tool that is quick. A pad without L1 and R1 can open the make page at all (SELECT) and turn its groups (LEFT, RIGHT).
 - [x] `cairnlight_flame_test`: newcomers who go straight, look into the hut, wander, lose the flame, die, come back the next day, or have a D-pad alone; the screen is read every second as text, and a bot does what it says and nothing else.
 
-What else stops or bores a newcomer in the first half hour (played by the bot, thirty minutes at a person's pace), the heaviest first:
+What else stopped or bored a newcomer in the first half hour (played by the bot, thirty minutes at a person's pace), the heaviest first:
 
-- [ ] The first night comes at minute seven to eight, in the middle of the second way. Farther than 160 blocks from a fire it takes 3 warmth a second (`survive.ember`, `warmth_rate`): whoever goes on is dead a minute and a half later. Whoever stays by a fire sits there for four minutes with nothing to do: only a bedroll beside a hearth skips the night (`try_sleep`). A burning tower should let one sit the night out.
-- [ ] Nothing in the Long Land leads to the first tools. The goal knows fires only (`fi_goal_calc`), the hint about the workstone waits until one carries 6 slate and 2 wood by chance (`hints.ember`, `hint_watch`): hatchet, resin, bucket and boat stay hidden. A first order of the first village could ask for a workstone.
-- [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand.
-- [ ] After the first fire three texts and three marks stand in the picture within ten seconds: the leap, the banner, the choice (`lf_hud`). (The sleeping village waits now until one leaves the tower.)
-- [ ] After a death everything one carried lies hundreds of blocks away, and the day is gone.
+- [x] The first dusk came at minute seven; of six played newcomers who did only what the screen said two froze in that night, and whoever stayed by a fire had nothing to do for four minutes (see "The First Night and the First Tools").
+- [x] Nothing in the Long Land led to the first tools.
+- [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand. (An old rail line with a cart lies near home's fire now.)
+- [x] After the first fire three texts stood in the picture at once.
+- [x] After a death no mark led to one's things when they lay farther than 123 blocks away.
 - [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
-- [ ] A lit hearth does not fill the pot, and nothing says so (`lf_use` knows bowls only).
+- [x] A lit hearth did not fill the pot.
 - [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
 - [ ] The smoke's shaded side is never seen on the chip: of two draws at one distance (`away`) the first stays, and `fi_plume` draws the light one first.
 - [ ] No person has played with the new words yet.
@@ -1887,6 +1887,44 @@ What else stops or bores a newcomer in the first half hour (played by the bot, t
 - [ ] Guide: `blob_info` 0 can also mean "not readable yet".
 - [ ] Sideways on a phone the line about the saves covers the picture's top edge.
 - [ ] `phone_check` once saw no tick for 30 seconds under load: not explained.
+
+## The First Night and the First Tools (2026-12-28)
+
+- [x] The first day of a new Long Land is five minutes longer: its first dusk falls at minute twelve, every later day is as before. A world begun before keeps its hours.
+- [x] The first night frightens and does not kill whoever does something sensible: far from a fire the cold needs four minutes for all the warmth, a Rimer comes alone and strikes half as hard, three at most. From the second night on everything is as it was.
+- [x] The goal names one thing to do, half a minute before the first dusk: stay by the fire, go to the fire (how far, which way), light the cold bowl near by, or dig in, with the buttons. By night nobody is sent farther for a flame than the cold lets him go.
+- [x] Sitting down: beside a burning fire, a lit hearth or in a shut hole hold USE, and the night is over in twelve seconds under stars that turn. Any button gets one up, whatever comes near does, too. A tap does what it always does.
+- [x] The light of a watch fire falls round its tower: a Rimer that comes into it is gone in two seconds, as by a lamp.
+- [x] A lit hearth fills the empty pot and is named when it is the nearest flame.
+- [x] A workstone at the door of each hut on the ways from home, with a worn slate pick on it, four slates and two logs beside it: enough for the pick in the hand and a hatchet made there. The first bare-handed blow at slate says what a pick is made of.
+- [x] After a death the mark over one's things is seen from anywhere.
+- [x] One text at a time in the first minutes: the leap, the banner, the keys, the village. A hint about danger (a blow, the breath, the cold) goes before all of them.
+- [x] `cairnlight_night_test`: each of these with a control; the later nights take what they took.
+- [x] Played by the bot, seed 42, fifteen minutes, the same bot on both: newcomers who do only what the screen says: two of six froze in the first night, now none; with the sense to stay by a fire nobody died before or after. Idle by night 162 to 275 seconds for most, now 20 to 27 (the slow one 87, now 41). First tool: none in fifteen minutes; now the pick at 1:56 and a hatchet at 2:28 for whoever goes by a hut, none for the others.
+- [x] The gentle night is the first one a player lives through in a world, whatever the calendar says: who dies on the first day, or in it, gets it again. Saves of before count as having had it from the second day on, where a fire burns.
+- [x] With many worlds, all of this belongs to one of them: a second world begins with its own first day, its own gentle night and its own pick, also when the first one is left in the middle of a night, sitting, or with things lying about (`cairnlight_own_test`). On forty lands every hut has its bench (one that stands in a slope had none).
+- [ ] A bot that waded into deep water in the dark of the third night drowned there: by night water is hard to tell from ground.
+- [ ] Six awake carts cost 8,258 units each a tick. The test's limit was 8,000 while its measure was 311 too low (a hint that ended meanwhile was counted in the carts' favour); measured right the carts before this change cost 8,238, and the limit is 8,500 now.
+- [x] The start on the handheld: 1.69 seconds before the worlds and the night, 1.84 with both, 1.74 since the step that prepares the shaders passes over functions without vectors (175 to 81 milliseconds).
+- [ ] The rest of the start is spread evenly over reading, checking and translating the game's text (type check 400 ms on one core): no single thing is cheap any more.
+- [ ] No person has sat through a night yet: whether twelve seconds are right, and whether they find the workstone without being told.
+- [ ] The three older islands have none of this: their first night is as hard as it was, and only a bedroll skips it.
+- [ ] Sitting is told by a prompt and by the goal of the first night; in later nights only by the prompt.
+
+## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
+
+- [x] A menu of worlds in the Long Land: UP, DOWN or X on the title opens the list; a new one (name, seed, land), play, rename, erase (asked twice, the second time with a hold); each line shows a sign, the name, the seed, the land's version, the day and the fires that burn; the world played last stands on top. Up to twelve worlds. A on the title goes on in the world named there.
+- [x] Custom seeds: a number up to 1,073,741,823 or a word, picked in a letter field with a pad, a D-pad alone or the keys; every world shows its seed and its land's version, and the version can be chosen when a world is made. The rule stands in the guide and is pinned.
+- [x] Every world has its own save beside its own regions; the world of today is HOME, untouched in its slot, with nothing lost, and is land 1. Saves of every published version load. Each block names its world, so a lost or damaged list is made anew from them.
+- [x] A world keeps the version of the land it was made with, everywhere, until its player says GROW (`vox_land`).
+- [x] The page writes the worlds of a cart into a file and takes them back out of it, whole or not at all.
+- [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
+- [ ] The same menu for the three older worlds: they have one save each.
+- [ ] Typing a seed or a name on the keyboard: the console has no word for a typed character yet.
+- [ ] A button that copies the seed on the page.
+- [ ] Two windows that make a world in the same moment can take the same slot; the later save wins.
+- [ ] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more.
+- [ ] One world out of a file: an import takes the place of all of them.
 
 ## Water That Is Not Made of Circles (2026-12-28)
 

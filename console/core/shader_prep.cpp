@@ -460,9 +460,8 @@ struct Prep {
             return;
         }
         if (auto* u = ast_as<UnaryExpr*>(&e)) {
-            if (u->op == UnaryExpr::Op::Neg && dim(infer(*u->operand))) {
-                slot = make_vec_call("ember_v" + std::to_string(dim(infer(*u->operand))) + "neg", std::move(u->operand), nullptr, u->loc);
-            }
+            const int d = u->op == UnaryExpr::Op::Neg ? dim(infer(*u->operand)) : 0;   // (asked before the operand is handed on: the order of a call's arguments is the compiler's)
+            if (d) slot = make_vec_call("ember_v" + std::to_string(d) + "neg", std::move(u->operand), nullptr, u->loc);
             return;
         }
         if (auto* c = ast_as<CallExpr*>(&e)) {
@@ -737,16 +736,42 @@ constexpr int kPrepMaxDepth = 3000;
 
 // What the program names, found in the same ONE walk over every function (the pre-pass used to walk the whole program once for each of these
 // questions): whether `vox` appears as a name, and every call that is a plain call by name (no receiver, no module alias).
+// It also says of each function whether the vector rewrite has anything to do in it (`touches`). That rewrite asks for the type of both sides of every operator; a big game has a
+// thousand functions of whole numbers and a few dozen with vectors. A function touches them when it names a value, a parameter or a function with a struct in its type, reads a field,
+// builds a struct, indexes with commas or uses a vector word; in any other the rewrite, the notes about its `let`s and the hoisting of struct values all do nothing. When in doubt: true.
 struct Census {
     bool vox_ident = false;
     std::unordered_set<std::string> plain_calls;
+    bool touches = false;
+    std::unordered_set<std::string> hot;          // the names that bring a struct or a vector with them
+    uint64_t hot_len[256] = {};                   // by first letter: the lengths among them (most names of a program are none of them, and are not looked up)
     bool calls(const char* n) const { return plain_calls.count(n) != 0; }
+    void add_hot(const std::string& n) { if (!n.empty() && hot.insert(n).second) hot_len[static_cast<unsigned char>(n[0])] |= uint64_t(1) << (n.size() & 63); }
+    bool is_hot(const std::string& n) const { return !n.empty() && ((hot_len[static_cast<unsigned char>(n[0])] >> (n.size() & 63)) & 1) != 0 && hot.count(n) != 0; }
 };
+bool has_struct(const Type* t) {
+    for (; t; t = t->elem.get()) if (!t->struct_name.empty()) return true;
+    return false;
+}
+bool struct_in_signature(const FuncDecl& f) {
+    if (has_struct(f.ret.get())) return true;
+    for (const Param& p : f.params) if (has_struct(p.ty.get())) return true;
+    return false;
+}
 bool too_deep_block(Block& b, int d, Census& c);
 bool too_deep_expr(ExprPtr& p, int d, Census& c) {
     if (d > kPrepMaxDepth) return true;
-    if (auto* id = ast_as<Ident*>(p.get())) { if (id->name == "vox") c.vox_ident = true; return false; }
-    if (auto* ce = ast_as<CallExpr*>(p.get())) if (!ce->receiver && ce->module_alias.empty()) c.plain_calls.insert(ce->name);
+    if (auto* id = ast_as<Ident*>(p.get())) { if (id->name == "vox") c.vox_ident = true; if (!c.touches && c.is_hot(id->name)) c.touches = true; return false; }
+    if (auto* ce = ast_as<CallExpr*>(p.get())) {
+        const bool plain = !ce->receiver && ce->module_alias.empty();
+        if (plain) c.plain_calls.insert(ce->name);
+        if (!plain || c.is_hot(ce->name)) c.touches = true;
+    }
+    if (!c.touches) {
+        if (ast_as<FieldExpr*>(p.get()) || ast_as<StructLit*>(p.get()) || ast_as<NewExpr*>(p.get()) || ast_as<DerefExpr*>(p.get())) c.touches = true;
+        else if (auto* ix = ast_as<IndexExpr*>(p.get())) c.touches = !ix->more.empty();
+        else if (auto* ca = ast_as<CastExpr*>(p.get())) c.touches = has_struct(ca->to.get());
+    }
     bool deep = false;
     each_child(*p, [&](ExprPtr& x) { if (!deep && too_deep_expr(x, d + 1, c)) deep = true; });
     return deep;
@@ -756,6 +781,8 @@ bool too_deep_block(Block& b, int d, Census& c) {
     for (StmtPtr& sp : b.stmts) {
         if (!sp) continue;
         bool deep = false;
+        if (auto* l = ast_as<LetStmt*>(sp.get())) c.touches = c.touches || has_struct(l->ty.get());
+        else if (auto* fs = ast_as<ForStmt*>(sp.get())) c.touches = c.touches || (fs->init && has_struct(fs->init->ty.get()));
         each_stmt(*sp, [&](ExprPtr& p) { if (!deep && too_deep_expr(p, d + 1, c)) deep = true; },
                   [&](Block& nb) { if (!deep && too_deep_block(nb, d + 1, c)) deep = true; });
         if (deep) return true;
@@ -1075,11 +1102,21 @@ bool shader_fillers_set() { return g_fillers != nullptr; }
 
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
     Census census;
-    for (FuncDecl& f : prog.funcs)
+    for (const char* n : {"vec2", "vec3", "dot", "dist", "length", "normalize", "cross", "walk"}) census.add_hot(n);
+    for (const char* n : kVoxCalls) census.add_hot(n);
+    for (const GlobalDecl& g : prog.globals) if (has_struct(g.ty.get())) census.add_hot(g.name);
+    if (g_fillers) for (const auto& f : *g_fillers) census.add_hot(f.first);
+    for (const FuncDecl& f : prog.funcs) if (struct_in_signature(f)) census.add_hot(f.name);
+    std::unordered_map<std::string, bool> calm;   // the functions without anything of a vector (Census)
+    for (FuncDecl& f : prog.funcs) {
+        census.touches = struct_in_signature(f);
         if (too_deep_block(f.body, 0, census)) {
             errs.push_back({f.loc.line, f.loc.col, "expression or nesting too deep for the console: split it into smaller pieces"});
             return false;
         }
+        auto at = calm.emplace(f.name, !census.touches);
+        if (!at.second && census.touches) at.first->second = false;
+    }
     Prep P{prog, src, errs, {}, {}, {}, {}, false};
     for (const FuncDecl& f : prog.funcs) P.user_names.insert(f.name);
     for (const StructDecl& s : prog.structs) P.user_names.insert(s.name);
@@ -1219,6 +1256,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         if (!pr.ok) { errs.push_back({0, 0, "internal: the shader prelude did not parse: " + pr.error}); return false; }
         for (StructDecl& s : pr.program.structs) prog.structs.push_back(std::move(s));
         for (FuncDecl& f : pr.program.funcs) {
+            if (!calm.empty() && struct_in_signature(f) && census.calls(f.name.c_str()) && !census.hot.count(f.name)) calm.clear();   // (a word of the console the census did not know for one with a struct: the long way for all)
             if (f.name.compare(0, 14, "ember_arr_get_") == 0) {
                 auto at = arr_loc.find(f.name.substr(14));
                 if (at != arr_loc.end()) {
@@ -1236,6 +1274,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     // locals first (every `let` of a function is known to the rewrite), then the rewrite itself
     for (FuncDecl& f : prog.funcs) {
         if (f.name.rfind("ember_v", 0) == 0 || f.name.rfind("ember_dot", 0) == 0 || f.name.rfind("ember_len", 0) == 0 || f.name.rfind("ember_norm", 0) == 0 || f.name.rfind("ember_cross", 0) == 0) continue;   // the prelude is written in plain scalars
+        if (auto at = calm.find(f.name); at != calm.end() && at->second) continue;   // nothing of a vector in it: nothing to rewrite
         P.locals.clear();
         for (const Param& p : f.params) P.locals[p.name] = Prep::tag(p.ty.get());
         P.note_lets(f.body);

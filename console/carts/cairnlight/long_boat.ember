@@ -200,7 +200,7 @@ fn bo_move(fwd: i64, steer: i64) {
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
     fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;      // (running water carries the boat down the stream)
-    if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
+    if (ll_gale() && bt_open(px0, pz0, ys)) { if ((day_index() & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
     // three blocks of water at the leading edge, or it beaches
     let mut blocked: bool = false;
     if (vx != 0) {

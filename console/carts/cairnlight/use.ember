@@ -84,10 +84,10 @@ fn f_add(k: i64, x: i64, y: i64, z: i64, t: i64) -> i64 {
 }
 fn f_del(i: i64) { g_f_k[i] = 0; }
 // a rushlight burns until the next dawn
-fn rush_expiry(t: i64) -> i64 {
-    let day: i64 = t / DAY_LEN;
-    if (t % DAY_LEN < 39600) { return day * DAY_LEN + 39600; }
-    return (day + 1) * DAY_LEN + 39600;
+fn rush_expiry(clock: i64) -> i64 {
+    let t: i64 = max(clock - g_t0, 0); let day: i64 = t / DAY_LEN;
+    if (t % DAY_LEN < 39600) { return day_start(day) + 39600; }
+    return day_start(day + 1) + 39600;
 }
 // is a lit hearth within r blocks (sideways) and 3 up or down of a cell?
 fn hearth_near(x: i64, y: i64, z: i64, r: i64) -> bool {

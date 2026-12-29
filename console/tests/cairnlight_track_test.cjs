@@ -936,17 +936,21 @@ async function diagScene(src, ticks) {
   }
   return { min, avg: Math.round(sum / n), blocks: x - e0[0] - 40, units: Math.round(units / n), umax };
 }
-// what six awake carts cost a tick, against the same field with none
+// what six awake carts cost a tick, against the same field with none IN THE SAME TICKS (a run of its own). Against the ticks before them the carts got what else had ended meanwhile as a gift:
+// a hint that went away made them 311 units a cart cheaper than they are
 async function unitsScene(src) {
+  const six = await unitsRun(src, 6), none = await unitsRun(src, 0);
+  return { none, six, per: Math.round((six.avg - none.avg) / 6) };
+}
+async function unitsRun(src, carts) {
   const R = await field(src), s = R.s, Y1 = PY + 1;
   const X0 = R.x0 + 10, Z0 = R.z0 + 10;
   for (let i = 0; i < 130; i += 10) { for (let j = 0; j < 10; j++) { s.cmd(401, X0 + i + j, Y1, Z0, K.B_TRACK + 1); await tk(s, 0); } }
   const meas = async (n) => { let sum = 0, mx = 0; for (let t = 0; t < n; t++) { s.cmd(21, 600, 0); await tk(s, 0); sum += s.units; mx = Math.max(mx, s.units); } return { avg: Math.round(sum / n), max: mx }; };
   await hop(s, X0 + 60, Y1 + 2, Z0 + 3, 0, 0, 10);
-  const none = await meas(240);
-  for (let k = 0; k < 6; k++) { const id = (await E(s, 405, X0 + 20 + k * 3, Y1, Z0, 1))[0]; await E(s, 407, id, 5, 4000 + k * 600); await E(s, 407, id, 6, k % 4); }
-  const six = await meas(240);
-  return { none, six, per: Math.round((six.avg - none.avg) / 6) };
+  await meas(240);
+  for (let k = 0; k < carts; k++) { const id = (await E(s, 405, X0 + 20 + k * 3, Y1, Z0, 1))[0]; await E(s, 407, id, 5, 4000 + k * 600); await E(s, 407, id, 6, k % 4); }
+  return meas(240);
 }
 // the pictures: TRACK_SHOTS=folder TRACK_ONLY=views
 const shot = (s, name) => { fs.writeFileSync(path.join(SHOTS, name + '.png'), L.png(s.fb(), s.palette(), 3)); };
@@ -1301,7 +1305,8 @@ async function realScenes(src = CART) {
     section('what the carts cost a tick');
     const r = await unitsScene(CART);
     console.log('  ' + JSON.stringify(r));
-    check(r.six.max < 1500000 && r.per < 8000, 'six awake carts, three with wagons, cost ' + r.per + ' units a cart a tick (the tick has about 2,000,000; the busiest tick ' + r.six.max + ')');
+    // (the limit was 8,000 while the measure was 311 too low; the carts themselves cost what they did: 8,238 then, 8,258 now)
+    check(r.six.max < 1500000 && r.per < 8500, 'six awake carts, three with wagons, cost ' + r.per + ' units a cart a tick (the tick has about 2,000,000; the busiest tick ' + r.six.max + ')');
   }
   if (want('views') && SHOTS) {
     section('pictures');

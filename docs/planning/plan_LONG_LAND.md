@@ -129,7 +129,7 @@ the pass that reads the picture before costs 1.5 ms before it does anything [H],
 
 ## 3. The first goal, minute by minute (wave 1)
 
-A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The clock starts so that the first dusk falls at about minute eight.
+A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The first day of a world is five minutes longer: its first dusk falls at minute twelve (until 2026-12-28 at minute seven, in the middle of the second way).
 
 | Time | What happens | What the player learns or decides |
 |---|---|---|
@@ -138,11 +138,12 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 | 1:20 | The bowl catches: the sound, the light, white smoke. Two seconds later **a flame leaps from it back into the pot**: `A FLAME LEAPS BACK INTO YOUR POT / ANY FIRE THAT BURNS FILLS IT AGAIN` | where flames come from; the first walk begins with one in the hands |
 | 1:30 | **The fires answer.** One after the other four grey smokes rise, each with a note. The one in the east is double: a Great Cairn, it wants four fires round it. `THREE FIRES ANSWER. CHOOSE ONE` | **the hook of the game, before minute two** |
 | 1:50 | Look at a smoke: its land's name, its distance | the first real choice. West: the Emberwood, a dry road. North: the Rime, over a river, cold. South: the Fens, over a river, wet |
-| 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick, **and one emberstone** (set by hand in the first hut of each of the three ways) |
+| 2 to 4 | The road through the meadow; a hut with a crate, and a workstone at its door with a worn pick on it; the first village, dark | slate, wood, a hatchet, **and one emberstone** (set by hand in the first hut of each of the three ways) |
 | 4 to 6 | The river (north, south) or the wood's edge (west). A bridge with a gap of five to nine blocks | mend it, swim (wet, cold, and no pot can cross), or walk on to the dry pass |
-| 6 to 8 | Another land, other colours. The sun goes down | what the cold does |
-| 8 to 10 | The second fire asks its question. Light it, or sit out the night beside it | the first fire that needs a thought |
+| 6 to 8 | Another land, other colours | |
+| 8 to 10 | The second fire asks its question | the first fire that needs a thought |
 | 10 | It burns. `TWO FIRES. THE LAND IS WIDER THAN THIS`. New smokes rise behind it | **the first goal is done, and the next ones stand on the horizon** |
+| 11 to 13 | The sun goes down. `THE NIGHT IS NEAR. STAY BY THE FIRE / SIT DOWN TILL DAWN: HOLD L2` | what the cold does, and what a fire is for |
 
 **The pot or the stone.** A flame comes from any burning fire: in the pot it lives 9,000 ticks (150 seconds), dies in water that reaches the chest (wading one block deep keeps it where dry ground is within two blocks: a puddle, a pool's rim, a brook up to four wide; out in a river the spray takes it) and takes both hands (no digging, no placing, no blows; it can be set down and burns on).
 Or an emberstone: five minutes of cave and danger, no limit. A straight way between neighbours takes 49 to 106 seconds. So the pot is best where the way is ready, the stone where it is not, and there is a reason to mend a bridge *before* one needs it.
@@ -153,9 +154,24 @@ Or an emberstone: five minutes of cave and danger, no limit. A straight way betw
 - Whoever has no flame (the pot empty, no emberstone in the satchel) reads that before anything else, anywhere, by day and by night: `YOUR POT IS EMPTY. FETCH A FLAME / A FIRE BURNS 132 BLOCKS NORTH`, or `IN A HUT, 40 BLOCKS EAST` when a hut's crate is nearer and still full (at night only at half the way: a fire is warmth, too). A mark in the colour of flames stands over the place, a small flame on the strip, an empty pot in the corner. Near a fire: `A FIRE IS ABOVE / UP THE STAIR`, on top `FILL YOUR POT AT THE FIRE: L2`. A pot one left standing is named the same way. Huts that were emptied are remembered in the save.
 - With an emberstone the goal is `SET THE EMBERSTONE IN THE NEXT BOWL`; its first find says what it is for; USE on a cold bowl sets it, whatever the hand holds.
 - The next tower the line names is the one a player walks toward, not the nearest.
+- A lit hearth is a fire in all of this: it fills the pot, keeps its flame, and is named when it is the nearest.
 - **One word for one thing:** a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from a player is WARMTH (it was called embers, too).
 
 `cairnlight_flame_test` plays the newcomers, reads the screen every second and asks for a true way to a flame; then its bot does what the screen says and nothing else.
+
+**The first night (since 2026-12-28, `long_night.ember`).** It came at minute seven, far from any fire took all the warmth in 200 seconds, and a Rimer took it in five blows; whoever stayed by a fire waited four minutes. Now:
+
+- **The hour** is the calendar's: `day_t()`, `day_index()`, `day_start(d)` in `hud.ember`. The one clock `g_time` and every deadline on it are as before; the calendar of a new world begins 18,000 ticks later (`g_t0`, one bit in the section `POTS`), and until its first dusk the sun goes by more slowly. A world begun before has no such bit and keeps its hours.
+- **Which night that is:** the first one a player lives through in this world (`nt_had`, kept in the section `POTS`), not the calendar's first: who dies on the first day wakes on the second and still has it before them. A save from before this was kept has had it when its day is the second or later and a fire burns.
+- **One world, one of everything.** The hours, the gentle night, the benches and the pick, sitting, a called cart, a half laid line and the villagers belong to the world one is in. A world is read onto an empty slate (`ll_load_all` begins with `ll_new`), so that nothing of the world before goes into the next. Whoever adds state to the Long Land resets it in its `_new`.
+- **The cold of the first night** far from a fire takes 150 points a minute, four minutes for all of it (later nights 180; within 160 blocks of a fire 60, as ever). One Rimer at a time, three at most, half a blow.
+- **The goal names one thing**, from half a minute before the first dusk: stay by the fire, go to it (within 260 blocks), light a cold bowl within 70 that would take the flame now, else dig in; in a hole that is shut `YOU ARE SAFE IN HERE`. Beside a fire later nights are no news.
+- **Sitting down:** from dusk to sunrise within 8 blocks of a burning fire, 4 of a lit hearth or in a shut hole, USE held for half a second. 24 ticks of the clock go by in one, the night in twelve seconds; the eye goes down and looks up, the stars turn (`gpu.ember`). Warmth, hearths and kilns go by the clock, so nothing is skipped. Any button, a blow, or something cold within 8 blocks ends it. A tap of USE there does on letting go what a press does elsewhere.
+- **A watch fire's light** falls 12 blocks round its tower: a Rimer steams away in it as by a lamp, in every night.
+
+**The first tools (`long_bench.ember`).** At the door of each of the three huts stand a workstone with a worn slate pick on it (60 blocks), four slates and two logs. Set once, when one comes within 62 blocks, never before one's eyes, never where somebody has built; not in the frozen rule. USE takes the pick, the next USE opens the making, and what lies there is enough for a hatchet: with it comes resin, and with resin the bucket and the boat.
+
+**One text at a time.** A message goes before the banner, the banner before a hint, a hint before the list of keys, that before the village's news; what waits keeps its seconds. Danger does not wait: the hints about a blow, one's breath and the cold put aside whatever stands there, and it comes back after them.
 
 **The goal line is never empty.** Its sources, in this order: the next flame, for whoever has none; the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.

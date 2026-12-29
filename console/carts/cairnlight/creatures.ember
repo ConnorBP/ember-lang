@@ -167,7 +167,7 @@ fn c_spawn_cell(k: i64, c: i64) -> i64 {
     if (hostile_kind(k) && (hearth_near(x, y, z, 12) || near_cairn(x, z))) { g_sp_bad += 1; }
     return c_add(k, x * 256 + 128, y * 256, z * 256 + 128);
 }
-fn gale_now() -> bool { return g_gale != 0 && (g_world != 3 || (day_index() >= 1 && g_time % DAY_LEN >= 14400 && g_time % DAY_LEN < 19200)); }     // (the Long Land's Teeth have a gale all day: its Drifts come in the afternoon, never on the first day)
+fn gale_now() -> bool { return g_gale != 0 && (g_world != 3 || (day_index() >= 1 && day_t() >= 14400 && day_t() < 19200)); }     // (the Long Land's Teeth have a gale all day: its Drifts come in the afternoon, never on the first day)
 // the weather: a gale on some days in the afternoon, a minute of warning
 fn weather_tick() {
     if (g_world == 3) { return; }             // the Long Land: the land is the weather (long_fires.ember fi_weather)
@@ -187,8 +187,9 @@ fn spawn_tick() {
     let hc: i64 = c_count(true);
     // the cold ones: from dusk, at once 1 + the number of nights (at most 6), the night's whole count 5 and two more each night
     if (night && !quiet && hc < 8) {
-        let at_once: i64 = min_i64(6, 1 + d + 1);
-        let quota: i64 = min_i64(15, 5 + 2 * d);
+        let first: bool = nt_first();          // (one at a time in the Long Land's first night)
+        let at_once: i64 = first ? 1 : min_i64(6, 1 + d + 1);
+        let quota: i64 = first ? 3 : min_i64(15, 5 + 2 * d);
         if (c_count_kind(K_RIMER) < at_once && g_rim_used < quota) {
             let c: i64 = spawn_spot(20, 40);
             if (!is_none(c)) {
@@ -355,7 +356,8 @@ fn think_rimer(i: i64) {
     if (night_level() < 3) { c_kill(i, false); return; }
     if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
+    let lit: bool = (l >= 0 && (l & 15) >= LIGHT_SHY) || (g_world == 3 && ll_fire_dist(cx(c_x(i)), cx(c_z(i))) <= 12);          // (the light of a watch fire falls all round its tower)
+    if (lit) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
 }

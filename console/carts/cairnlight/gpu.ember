@@ -24,7 +24,7 @@ global gl_fog0: f32 = 12.8;         // where the haze begins, in blocks, and how
 global gl_fogw: f32 = 113.9;
 global gl_sun: vec3;                // the direction to the sun, one long
 global gl_moon: vec3;
-global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
+global gl_day: f32 = 1.0; global gl_stc: f32 = 1.0; global gl_sts: f32 = 0.0;          // how much daylight there is: 1 noon, 0 night; how far the stars have turned
 global gl_sun_ok: i64 = 0;          // 1 once the map of the shadows is ready for the sun's direction
 global gl_sunk: f32 = 1.0;          // how strongly the sun lights things: 0 at the horizon
 global gl_beam: vec3;               // the light that throws the shadows: the sun, or the moon at night; gl_beams how strong it is
@@ -53,7 +53,7 @@ const GL_PI: f32 = 3.14159265;
 
 // ---- the clock ----
 fn gl_clock() -> i64 {
-    let mut t: i64 = g_time % DAY_TICKS;
+    let mut t: i64 = day_t();
     if (g_world == 1 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
     return t;
 }
@@ -83,7 +83,7 @@ fn gl_sky_setup() {
     let hl: f32 = sqrt(gl_sun.x * gl_sun.x + gl_sun.z * gl_sun.z) + 0.0001f;
     gl_sx = gl_sun.x / hl;
     gl_sz = gl_sun.z / hl;
-    let n: f32 = gl_night();
+    let n: f32 = gl_night(); gl_stc = sx; gl_sts = sy;
     gl_day = 1.0f - n;
     // the light that throws the shadows: the sun, or the moon (it stands opposite); they change over at the horizon, where both are dark. What a face gets of it is counted from a
     // place a little to the south when it stands high, so that at noon the south sides are lit and not only the tops
@@ -263,7 +263,7 @@ fn sky_px(d: vec3, c0: i64, b0: f32) -> i64 {
             }
         }
         if (nt > 0.45 && d.y > 0.02) {
-            let hh: i64 = (floor(d.x * 70.0) as i64 * 7919 + floor(d.y * 70.0) as i64 * 104729 + floor(d.z * 70.0) as i64 * 15485863) & 1023;
+            let hh: i64 = (floor((d.x * gl_stc + d.y * gl_sts) * 70.0) as i64 * 7919 + floor((d.y * gl_stc - d.x * gl_sts) * 70.0) as i64 * 104729 + floor(d.z * 70.0) as i64 * 15485863) & 1023;
             if (hh < 5) { c = C_FROST; b = 36.0 + 40.0 * nt * (hh % 3 == 0 ? 1.0 : 0.6); }
         }
         // clouds: drifting, in two tones, with calm edges

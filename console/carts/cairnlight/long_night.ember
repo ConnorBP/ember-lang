@@ -1,0 +1,127 @@
+// THE LONG LAND: the night (docs/planning/plan_LONG_LAND.md, section 3). What the goal says before it and in it, always one thing to do; the first night, which frightens and does not kill whoever does
+// something sensible; and sitting down: beside a burning fire, beside a lit hearth or in a hole that is shut, hold USE, and the hours go by in seconds under stars that turn. Nobody waits four minutes.
+
+// ---- what the goal says of it ----
+const NV_NONE: i64 = 0; const NV_GO: i64 = 1; const NV_DIG: i64 = 2; const NV_LIGHT: i64 = 3; const NV_STAY: i64 = 4; const NV_NEAR: i64 = 5; const NV_SAFE: i64 = 6;
+const NT_EARLY: i64 = 23400;            // on the first day it is said half a minute before the dusk begins
+const NT_DAWN: i64 = 41520;             // the sun is up: the cold bites no more (survive.ember is_night), and nobody is told of a night
+const NT_FAR: i64 = 260;                // blocks to a fire one still reaches before the cold has done its work
+global nt_v: i64 = 0; global nt_t: i64 = 0 - 1;      // which of them, and the entry of the table it speaks of
+// The gentle night is the first one a player LIVES THROUGH in this world, whatever the calendar says: who dies on the first day wakes on the second and gets it still, who dies in it gets it again
+global nt_had: bool = false; global nt_in: bool = false;          // it has been lived through (kept in the save: long_fires.ember, POTS); this night began and nobody has died in it yet
+fn nt_first() -> bool { return g_world == 3 && !nt_had; }
+fn nt_tick() { if (is_night()) { nt_in = true; } else if (nt_in) { nt_in = false; nt_had = true; } }
+fn nt_new() { nt_had = false; nt_in = false; nt_v = NV_NONE; nt_t = 0 - 1; st_on = false; st_t = 0; st_low = 0; st_wait = 0; }
+fn nt_shut() -> bool { return g_where == 2 || g_where == 5; }          // walls and a roof round one, or a roof and a light
+// by night nobody is sent farther for a flame than the cold lets him go, nor out of the hole he sits in: then the night has the word
+fn nt_first_word() -> bool { return night_level() >= 2 && day_t() < NT_DAWN && (nt_shut() || fi_fd > NT_FAR); }
+fn nt_cold_bowl() -> i64 {              // a cold bowl within 70 blocks that would take the flame one has, now (the Teeth's wind and a Great Cairn would not), or -1
+    if (!fi_hasflame()) { return 0 - 1; }
+    let keep: i64 = fi_mp; let mut best: i64 = 0 - 1; let mut bd: i64 = 70 * 70;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        if (ft_b[i] != 0 || ft_a[i] == 0) { continue; }
+        let d: i64 = fi_d2(i); if (d >= bd) { continue; }
+        let r: i64 = fi_rule(i); if (r == FM_NONE || r == FM_LEAVES) { bd = d; best = i; }
+    }
+    fi_mp = keep;
+    return best;
+}
+fn nt_calc(home: i64) -> i64 {          // home: the nearest burning fire of the table, or -1 (asked with the goal; whoever has no flame is sent for one before this: a fire is both)
+    nt_v = NV_NONE; nt_t = home;
+    let l: i64 = night_level();
+    if (day_t() >= NT_DAWN) { return NV_NONE; }
+    if (l < 2 && !(nt_first() && day_t() >= NT_EARLY && day_t() < 25200 + 480)) { return NV_NONE; }
+    let hd: i64 = home >= 0 ? fi_dist(home) : 100000;
+    if (hd < 48) {                      // beside a fire the night is no news; in the first one it is: stay
+        if (!nt_first() || fi_ban_t > 0) { return NV_NONE; }
+        nt_v = hd <= ST_FIRE ? NV_STAY : NV_NEAR; return nt_v;
+    }
+    if (l >= 2 && (nt_shut() || g_where == 4)) { nt_v = NV_SAFE; return nt_v; }
+    let c: i64 = nt_cold_bowl();
+    if (c >= 0) { nt_v = NV_LIGHT; nt_t = c; return nt_v; }
+    nt_v = hd <= NT_FAR ? NV_GO : NV_DIG;
+    return nt_v;
+}
+fn nt_line1() -> i64 {
+    if (st_on) { return g_where == 4 ? text("YOU SIT BY THE FIRE") : text("YOU SIT AND WAIT FOR DAWN"); }
+    if (nt_v == NV_SAFE) { return text("YOU ARE SAFE IN HERE"); }
+    text(night_level() >= 8 ? "IT IS NIGHT. " : "THE NIGHT IS NEAR. ");
+    if (nt_v == NV_LIGHT) { return text("LIGHT THIS FIRE"); }
+    if (nt_v == NV_DIG) { return text("DIG IN"); }
+    return nt_v == NV_GO ? text("GO TO THE FIRE") : text("STAY BY THE FIRE");
+}
+fn nt_line2() -> i64 {
+    if (st_on) { return text("ANY BUTTON: GET UP"); }
+    if (nt_v == NV_SAFE || (nt_v == NV_STAY && night_level() >= 2)) { text("SIT DOWN TILL DAWN: HOLD "); return hint_place(); }
+    if (nt_v == NV_STAY) { return text("IT WARMS YOU ALL NIGHT"); }
+    if (nt_v == NV_DIG) {
+        if (lf_busy()) { text("FIRST SET THE POT DOWN: "); return hint_place(); }
+        if (g_where == 1) { text("SHUT EVERY SIDE ROUND YOU: "); return hint_place(); }
+        text("INTO A HILL, AND SHUT IT: "); hint_mine(); text(", "); return hint_place();
+    }
+    text(nt_v == NV_NEAR ? "COME CLOSER: " : "IT BURNS "); num(fi_dist(nt_t)); text(fi_dist(nt_t) == 1 ? " BLOCK " : " BLOCKS ");
+    return fi_dir(ft_x[nt_t] - (g_px >> 8), ft_z[nt_t] - (g_pz >> 8));
+}
+
+// ---- the first night: far from any fire the cold needs four minutes for all your warmth (every later one a little over three); points a second, instead of the -2 of a night in the open ----
+fn nt_cold(r: i64, near: bool) -> i64 {
+    if (near) { return r / 2; }         // within 160 blocks of a burning fire it takes half as much
+    if (!nt_first()) { return (r * 3) / 2; }
+    return r <= 0 - 2 ? r - ((g_time / 60) & 1) : r;
+}
+
+// ---- sitting down ----
+const ST_FIRE: i64 = 8;                 // blocks to a burning fire (as far as it warms: survive.ember)
+const ST_HOLD: i64 = 30;                // ticks USE is held; let go sooner it does what it always does
+const ST_FAST: i64 = 24;                // ticks of the clock that go by in one: the longest night in twelve seconds
+global st_on: bool = false; global st_t: i64 = 0; global st_low: i64 = 0;      // one sits; since when; how much lower the eye is (1/256 block)
+global st_wait: i64 = 0; global st_x: bool = false;                            // the button went down (by X): not known yet whether it is a tap
+fn st_here() -> bool {                  // may one sit here now? On firm ground, from the dusk to the dawn, where the night does no harm
+    if (g_world != 3 || night_level() < 2 || day_t() >= NT_DAWN || g_ground == 0 || g_wet != 0 || bt_on || ct_on) { return false; }
+    return ll_fire_dist(g_px >> 8, g_pz >> 8) <= ST_FIRE || g_where == 4 || nt_shut();
+}
+fn st_may() -> bool {                   // ... and does the button mean nothing else under the crosshair? (A fire and a hearth have both: a tap and a hold)
+    if (st_on || g_force_place || g_aimc >= 0 || fw_aim() >= 0 || ct_near > 0 || ct_aimed > 0 || !st_here()) { return false; }
+    let id: i64 = aimed_id();
+    return id == B_HEARTH_LIT || !(usable(id) || id == B_POT || id == B_KEG || id == B_BELL);
+}
+// USE where one may sit: held it sits one down, a tap does on letting go what the press would have done. true: the press is taken care of
+fn st_button(held: bool, press: bool, xp: bool) -> bool {
+    if (st_wait > 0) {
+        if (held) { st_wait += 1; if (st_wait > ST_HOLD) { st_wait = 0; st_sit(); } return true; }
+        st_wait = 0;
+        if (st_x) { use_press(); } else if (ll_busy()) { do_use_target(); } else { place_or_use(); }
+        return true;
+    }
+    if (!(press || xp) || !st_may()) { return false; }
+    st_wait = 1; st_x = xp && !press;
+    return true;
+}
+fn st_sit() { st_on = true; st_t = 0; g_mprog = 0; g_vx = 0; g_vz = 0; g_sprint = 0; sfx_tick(); save_soon(); }
+fn st_up(why: i64) { st_on = false; st_t = 0; if (why == 1) { say(M_SLEEP_NEAR); sfx_hurt(); } else if (why == 2) { fi_mp = 0; fi_say(FM_DAWN); sfx_goal(); save_soon(); } }
+fn st_ease() { if (st_on) { st_low = min(st_low + 6, 150); } else if (st_low > 0) { st_low = max(st_low - 10, 0); } }
+// one tick of sitting (main.ember play_tick, instead of the player's own). false: one stands
+fn st_run() -> bool {
+    if (!st_on) { return false; }
+    st_t += 1;
+    let mut up: bool = false;
+    if (st_t > 3) { for (let mut b: i64 = 0; b < 14; b += 1) { if (btnp(b)) { up = true; } } if (abs(stick(0, 0)) > 60 || abs(stick(0, 1)) > 60) { up = true; } }
+    if (up) { st_up(0); return false; }
+    if (g_hurt_t > 0 || hostile_near(8) || g_mode != M_PLAY) { st_up(1); return false; }
+    if (!st_here()) { st_up(day_t() >= NT_DAWN || day_t() < 25200 ? 2 : 0); return false; }
+    g_time += min(st_t / 4, ST_FAST);          // (it begins slowly)
+    if (g_pitch16 < 5000) { g_pitch16 = min(g_pitch16 + 70, 5000); }          // the look goes up to the sky, the back to the tower
+    let i: i64 = fi_pick(1);
+    if (i >= 0 && fi_dist(i) <= ST_FIRE && st_t < 150) {
+        let e: i64 = (((fi_bearing((g_px >> 8) - ft_x[i], (g_pz >> 8) - ft_z[i]) * 16 - g_yaw16) & 65535) + 32768) % 65536 - 32768;
+        g_yaw16 = (g_yaw16 + (abs(e) < 24 ? e : e / 24)) & 65535;
+    }
+    return true;
+}
+fn st_prompt(y: i64) { if (st_wait > 0 && st_wait > 6) { ctext(y, C_AMBER, "SITTING DOWN"); return; } cursor(0 - 200, y); text("HOLD "); let w: i64 = hint_place() + 200; let u: i64 = textw(": SIT TILL DAWN"); st_plate(y, w + u); }
+fn st_plate(y: i64, w: i64) {
+    let x: i64 = (160 - w) / 2;
+    g_ll_said = g_play_t;
+    color(C_PANEL); rect(x - 3, y - 2, w + 5, 9);
+    color(C_ACCENT); cursor(x, y); text("HOLD "); hint_place(); text(": SIT TILL DAWN");
+}

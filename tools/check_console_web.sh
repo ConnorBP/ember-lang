@@ -217,6 +217,9 @@ wave1_music_wasm_and_fast() {
   # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
   node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
   grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }
+  # world_file_test: the worlds of a cart as a file (Saves > Export the worlds): what a stranger's file may hold, and in and out of the store whole or not at all; node only
+  node "$ROOT/console/tests/world_file_test.cjs" "$ROOT" > "$LOGDIR/world_file.log" 2>&1 || { show_log 40 "$LOGDIR/world_file.log"; echo "::error::world_file_test failed"; sub_rc=1; }
+  grep -q '^world_file_test: PASS$' "$LOGDIR/world_file.log" || { show_log 20 "$LOGDIR/world_file.log"; echo "::error::world_file_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
@@ -546,6 +549,10 @@ wave2_cairnlight_long() {
   node "$ROOT/console/tests/cairnlight_long_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_long.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test failed"; sub_rc=1; }
   grep -q '^cairnlight_long_test: PASS' "$LOGDIR/cairnlight_long.log" || { show_log 20 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_long_test: $((SECONDS - t_cl)) s (time is information only)"
+  # (--quick: 30 kills and 24 typed seeds; without it 200 of each, some twenty minutes, for whoever changes the worlds)
+  # cairnlight_worlds_test: many worlds in the Long Land (the list, seeds of the player's choice and their one rule, each world with its land, a land that grows only on GROW, kills while worlds are made, saved, switched and erased, saves of every version, the game as it was against many worlds, no room, the pad and the D-pad alone, 200 seeds with a way to the first fire)
+  node "$ROOT/console/tests/cairnlight_worlds_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_worlds.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_worlds_test: PASS' "$LOGDIR/cairnlight_worlds.log" || { show_log 20 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test printed no PASS line"; sub_rc=1; }
   # the village that wakes (ll-folk): sleeps, wakes with its fire, restart and a walk away and back, Wicks never in blocks, lines fit, gift once, light lost and found
   node "$ROOT/console/tests/cairnlight_folk_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_folk.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test failed"; sub_rc=1; }
   grep -q '^cairnlight_folk_test: PASS' "$LOGDIR/cairnlight_folk.log" || { show_log 20 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test printed no PASS line"; sub_rc=1; }
@@ -716,6 +723,18 @@ wave2_cairnlight_flame() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_night() {
+  local sub_rc=0 t_cl=$SECONDS
+  # the first night and the first tools of the Long Land: the longer first day, the cold of the first night and of the later ones, sitting down till dawn, the workstone at the huts, one text at a time
+  node "$ROOT/console/tests/cairnlight_night_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_night.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_night_test: PASS' "$LOGDIR/cairnlight_night.log" || { show_log 20 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test printed no PASS line"; sub_rc=1; }
+  # what belongs to one world of many: from world to world in the middle of a night, sitting, dead, with things lying about; the gentle night; rename, erase, the same slot; the benches of twelve lands
+  node "$ROOT/console/tests/cairnlight_own_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_own.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_own.log"; echo "::error::cairnlight_own_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_own_test: PASS' "$LOGDIR/cairnlight_own.log" || { show_log 20 "$LOGDIR/cairnlight_own.log"; echo "::error::cairnlight_own_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_night_test, cairnlight_own_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cairnlight_fires() {
   local sub_rc=0 t_cl=$SECONDS
   # THE LONG LAND: the fires (the pot, what each land asks of a bowl, the answers, the smoke, the strip, the goal line, 4,096 fires), then the rule of the land on five seeds with its pins
@@ -776,7 +795,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

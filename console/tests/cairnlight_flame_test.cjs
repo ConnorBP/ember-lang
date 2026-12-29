@@ -38,6 +38,7 @@ function wrong(r, opened) {
   const fire = places.filter((p) => !p.hut).sort((p, q) => p.d - q.d)[0];
   if (/^FILL YOUR POT AT THE FIRE: \S+$/.test(a) || /^FILL YOUR POT AGAIN AT THE FIRE: \S+$/.test(b)) return fire.d < 15 ? '' : 'FILL at ' + fire.d.toFixed(0) + ' blocks from a fire ' + said;
   if (/A FIRE IS ABOVE/.test(a)) return !/^UP THE STAIR/.test(b) ? 'no way up ' + said : (fire.d > 15 || r.y >= fire.y ? 'no fire is above ' + said : '');
+  if (r.night >= 2 && /DIG IN$|SAFE IN HERE/.test(a)) return Math.min(...places.filter((q) => !q.hut).map((q) => q.d)) > 255 || /SAFE/.test(a) ? '' : 'a flame lies near enough for the night ' + said;      // (by night nobody is sent 300 blocks through the cold for it, nor for a cold hut's stone)
   if (!/POT IS EMPTY/.test(a)) return 'no word of a flame ' + said;
   let p;
   if (/^IN THE HUT'S CRATE\. OPEN IT: \S+$/.test(b)) { p = places.filter((q) => q.hut).sort((q, s) => q.d - s.d)[0]; return p && p.d < 10 ? '' : 'no hut here ' + said; }
@@ -53,12 +54,12 @@ function wrong(r, opened) {
 
 // ---- a newcomer: a bot whose screen is read ----
 class Newcomer {
-  constructor(src, o) { this.src = readable(src, EVERY); this.b = new Bot(M, new Host(), K); this.o = o || {}; this.runs = []; this.opens = []; if (this.o.dpad) this.b.dpad = true; }
-  async boot(seed) { await this.b.boot(this.src, { seed, ops: OPS, world: this.o.world }); this.runs.push(this.b.s.other); }
+  constructor(src, o) { this.o = o || {}; this.every = this.o.every || EVERY; this.src = readable(src, this.every); this.b = new Bot(M, new Host(), K); this.runs = []; this.opens = []; if (this.o.dpad) this.b.dpad = true; }
+  async boot(seed) { await this.b.boot(this.src, { seed, ops: OPS + (this.o.ops || ''), world: this.o.world }); this.runs.push(this.b.s.other); }
   readings() { return this.runs.flatMap((log, run) => parse(log).map((r) => Object.assign(r, { run }))); }
   open(i) { const l = parse(this.b.s.other); this.opens.push({ i, run: this.runs.length - 1, t: l[l.length - 1].t }); }          // the crate of hut i is empty from now on
   opened(r) { return new Set(this.opens.filter((o) => o.run < r.run || (o.run === r.run && o.t < r.t)).map((o) => o.i)); }
-  async now() { await this.b.idle(EVERY + 1); const l = parse(this.b.s.other); return l[l.length - 1]; }
+  async now() { await this.b.idle(this.every + 1); const l = parse(this.b.s.other); return l[l.length - 1]; }
   // up to the burning bowl of home
   async first(seed) {
     await this.boot(seed === undefined ? 42 : seed); const R = this.R = {}; this.b.maxUnits = 0;
@@ -139,7 +140,7 @@ async function dpadSection() {
 async function anywhereSection() {
   section('anywhere');
   const run = async (src, seeds, places) => {
-    const bad = []; let asked = 0; const kinds = new Set();
+    const bad = []; let asked = 0, dug = 0; const kinds = new Set();
     for (const seed of seeds) {
       const n = new Newcomer(src), b = n.b; await n.boot(seed); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(140); await b.cmd(147, 0, 1); await n.empty(); const h = await b.bowl(0, 0);
       let q = seed * 7919 + 1; const rnd = (m) => { q = (q * 1103515245 + 12345) & 0x7fffffff; return (q >> 8) % m; };
@@ -147,15 +148,15 @@ async function anywhereSection() {
         const far = [40, 120, 300, 700, 2500][i % 5], x = h.x + rnd(2 * far) - far, z = h.z + rnd(2 * far) - far; await b.cmd(41); await b.cmd(21, 600, 300); await b.cmd(3, i % 3 === 2 ? 30000 : 9000);
         for (let k = 0; k < 500; k++) { await b.cmd(120, x, 58, z, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; }
         const top = (await b.cmd(121, x, z))[2]; await b.cmd(120, x, top + 1, z, rnd(65536), 0); await b.cmd(600); await b.idle(14); const r = await n.now(); if (!needs(r)) continue;
-        asked++; kinds.add(r.goal[1].replace(/[0-9]+.*/, '')); const w = wrong(r, new Set()); if (w) bad.push('seed ' + seed + ' at ' + [r.x, r.y, r.z] + ': ' + w);
+        asked++; kinds.add(r.goal[1].replace(/[0-9]+.*/, '')); const w = wrong(r, new Set()); if (!w && /DIG IN$|SAFE IN HERE/.test(r.goal[0])) dug++; if (w) bad.push('seed ' + seed + ' at ' + [r.x, r.y, r.z] + ': ' + w);
       }
     }
-    return { asked, bad, kinds: [...kinds] };
+    return { asked, bad, dug, kinds: [...kinds] };
   };
   const r = await run(CART, QUICK ? [42] : [42, 7, 1234], QUICK ? 15 : 30);
   check(r.asked >= (QUICK ? 12 : 75) && !r.bad.length, 'at ' + r.asked + ' places up to 2,500 blocks from home, by day and by night, the nearest flame is named with its true distance, its direction and a mark (' + r.kinds.join(' | ') + ')' + (r.bad.length ? ' NOT: ' + r.bad.slice(0, 4).join(' | ') : ''));
-  const old = mutate(CART, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !(', 'else if (false && !('); const c = await run(old, [42], 10);
-  control(c.bad.length === c.asked && c.asked > 5, 'the text of before: the line names the next tower to one with an empty pot (' + c.bad.length + ' of ' + c.asked + ', the first ' + (c.bad[0] || '') + ')');
+  const old = mutate(CART, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(', 'else if (false && !('); const c = await run(old, [42], 10);
+  control(c.bad.length + c.dug === c.asked && c.bad.length > 5, 'the text of before: the line names the next tower to one with an empty pot (' + c.bad.length + ' of ' + c.asked + ', by night ' + c.dug + ' told to dig in, the first ' + (c.bad[0] || '') + ')');
   const c2 = await run(mutate(CART, 'else if (fi_list_near()) {', 'else if (false) {'), [42], 15); control(c2.bad.length > 0, 'no fire within the 25 marches: nothing is named (' + c2.bad.length + ' of ' + c2.asked + ')');
 }
 
@@ -259,5 +260,5 @@ async function main() {
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_flame_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }
-module.exports = { Newcomer, wrong, needs, judge, setModule: (m) => { M = m; } };
+module.exports = { Newcomer, wrong, needs, judge, says, setModule: (m) => { M = m; } };
 if (require.main === module) main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_flame_test: FAIL (exception)'); process.exit(1); });
