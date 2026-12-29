@@ -165,6 +165,16 @@ fn ll_load_pictures() {
         33333352
         22222222
     """, 35);          // the light door's stone: dressed slate; the sun on it is a body (long_keeper.ember), so that it can warm
+    ll_tex(r"""
+        11111111
+        55555555
+        2bb22bb2
+        2bb22bb2
+        2bb22bb2
+        2bb22bb2
+        55555555
+        11111111
+    """, 15);          // the stub of old track (long_places2.ember): rails along x; long_track.ember brings its own picture for the piece
 }
 // the look: side and top picture, flags (4 holes, 2 glowing, 16 x n the light it gives, 256 a cross)
 fn ll_load_blocks() {
@@ -182,5 +192,6 @@ fn ll_load_blocks() {
     vox_block(B_WIN_LIT, T_LL + 10, T_LL + 10, BF_GLOWTEX + 9 * 16);   // the panes are at full strength, the frame is lit like the wall
     vox_block(B_POT, T_LL + 11, T_LL + 11, 256 + 2 + 10 * 16);
     vox_block(B_SHINE, T_LL + 34, T_LL + 34, 256 + 2 + 5 * 16);   // shine moss: a cross that glows by itself, a little light round it
+    vox_block(B_TRACK + 1, T_SLATE, T_LL + 15, 0);
     vox_block(B_LDOOR, T_LL + 35, T_LL + 35, 512);                 // the light door's stone (while it is shut)
 }
