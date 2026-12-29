@@ -129,7 +129,7 @@ fn home_hut(i: i64) { ll_hh_make(); g_hh_x = ll_hh_x[i]; g_hh_y = ll_hh_y[i]; g_
 // which places reach into the piece is known before its columns are made (to find one asks the ground elsewhere): then no tree grows where a place will stand
 fn ll_places_find(x0: i64, z0: i64) { if (abs(x0) < 400 && abs(z0) < 500) { ll_hh_make(); } ll_plot(x0, z0); }
 fn ll_cleared_home(x: i64, z: i64) -> bool { let mut c: bool = false; for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(x - ll_hh_x[i]) < 6 && abs(z - ll_hh_z[i] + 2) < 8) { c = true; } } return c; }
-fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)); }
+fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)) || (g_ll_rule >= 2 && lq_clear(x, z)); }
 fn ll_places(x0: i64, z0: i64) {
     ll_px0 = x0; ll_pz0 = z0;
     if (abs(x0) < 400 && abs(z0) < 500) {

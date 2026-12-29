@@ -823,21 +823,27 @@ bool reg_take(int64_t cx, int64_t cz, Edits* out) {
 }
 bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     const Key k = key_of_piece(cx, cz);
+    const int idx = idx_of_piece(cx, cz);
     const auto found = g_regs.find(k);
-    if (found != g_regs.end()) {
-        const auto old = found->second.pieces.find(idx_of_piece(cx, cz));
-        if (old != found->second.pieces.end()) { count_out(old->second); found->second.pieces.erase(old); }
+    const auto old = (found != g_regs.end()) ? found->second.pieces.find(idx) : std::map<int, PieceRec>::iterator{};
+    const bool has_old = (found != g_regs.end()) && (old != found->second.pieces.end());
+    if (e.empty()) {
+        if (has_old) { count_out(old->second); found->second.pieces.erase(old); }
+        return true;
     }
-    if (e.empty()) return true;
+    const int64_t old_cells = has_old ? int64_t(old->second.ncells) : 0;
+    const int64_t old_bytes = has_old ? int64_t(old->second.runs.size()) + 40 : 0;
     if (!g_att) {
         size_t npieces = 0;
         for (const auto& r : g_regs) npieces += r.second.pieces.size();
-        if (g_nedits + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost
-    } else if (g_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
+        if (has_old) --npieces;
+        if (g_nedits - old_cells + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost (keep old entry)
+    } else if (g_bytes - old_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
         g_lost = true;
         say("saving: too many changes are held in memory; some changes of the world cannot be kept");
         return false;
     }
+    if (has_old) { count_out(old->second); found->second.pieces.erase(old); }
     Reg& r = region(k);
     if (!g_att) r.state = 2;
     PieceRec rec;
@@ -846,7 +852,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     rec.flows = has_flows(e);
     if (slot >= 0) far_summary(slot, e, &rec);
     count_in(rec);
-    r.pieces[idx_of_piece(cx, cz)] = std::move(rec);
+    r.pieces[idx] = std::move(rec);
     return true;
 }
 bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id, int* lamp) {

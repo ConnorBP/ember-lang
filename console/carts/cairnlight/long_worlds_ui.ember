@@ -160,7 +160,7 @@ fn wd_do_erase(i: i64) {
     if (was) { wd_load_world(0, 0); }
 }
 fn wd_do_grow(i: i64) {
-    wd_put(i, WF_VER, LL_NEWEST);
+    wd_put(i, WF_VER, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
     wd_write();
     if (i == g_wd_cur) { wd_load_world(0, 0); }   // the world is made again under the newer rule (the window in memory has the old one)
 }
@@ -212,8 +212,9 @@ fn wd_draw_list() {
         cursor(8, 117);
         if (!wd_known(i)) { color(C_FLAME); text("THIS LAND NEEDS A NEWER GAME"); }
         else {
-            color(C_DIM); text("LAND "); num(wd_ver(i));
-            if (sd >= 0 && wd_plain_number(g_wd_img[64 + i * 64 + 48 .. 64 + i * 64 + 48 + wd_get(i, WF_SLEN)]) < 0) { text("   NUMBER "); num(sd); }
+            if (wd_ver(i) < LL_NEWEST) { color(C_GOOD); text("LAND "); num(wd_ver(i)); text(": IT CAN GROW TO LAND "); num(LL_NEWEST); }          // (what GROW is: said where it is chosen)
+            else { color(C_DIM); text("LAND "); num(wd_ver(i)); }
+            if (sd >= 0 && wd_ver(i) >= LL_NEWEST && wd_plain_number(g_wd_img[64 + i * 64 + 48 .. 64 + i * 64 + 48 + wd_get(i, WF_SLEN)]) < 0) { text("   NUMBER "); num(sd); }
         }
     } else {
         let ok: bool = wd_room();
@@ -254,7 +255,7 @@ fn wd_draw_new() {
         else if (r == 2) { text("LAND  "); color(C_TEXT); num(g_wd_nv); }
         else { color(sel ? C_ACCENT : C_GOOD); text("START"); }
         if (r == 1 && wd_plain_number(g_wd_nt[0..g_wd_ntl]) < 0) { color(C_DIM); cursor(14, y + 8); text("NUMBER "); num(g_wd_ns); }      // (of a word or a random one; digits are their number)
-        if (r == 2) { color(C_DIM); cursor(14, y + 8); text(LL_NEWEST > 1 ? "THE NEWEST IS LAND " : "THE ONLY LAND SO FAR"); if (LL_NEWEST > 1) { num(LL_NEWEST); } }
+        if (r == 2) { color(C_DIM); cursor(14, y + 8); text(g_wd_nv > 1 ? "WITH CAVES AND LIGHT DOORS" : "THE FIRST LAND: NONE OF THE NEW CAVES"); }
     }
     color(C_LINE); rect(8, 94, 144, 1);
     color(C_DIM);
@@ -407,8 +408,9 @@ fn wd_tick() {
         return;
     }
     if (g_wd_ui == WU_GROW) {
-        wd_draw_ask("GROW ", "THE LAND YOU HAVE NOT TOUCHED", "BECOMES THE NEWER LAND.", "WHAT YOU BUILT STAYS.", C_SAND);
-        ctext(85, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
+        wd_draw_ask("GROW ", "NEW CAVES AND PLACES APPEAR,", "BUT NOT NEAR WHAT YOU BUILT:", "THERE NOTHING CHANGES.", C_SAND);
+        cursor(14, 80); text("THIS CANNOT BE UNDONE.");
+        ctext(89, C_SAND, kb() ? "Z YES   X NO" : "A YES   B NO");
         if (wd_back_key()) { g_wd_ui = WU_LIST; g_wd_t = 0; return; }
         if (wd_pressed()) { wd_do_grow(g_wd_ei); g_wd_ui = WU_LIST; g_wd_t = 0; }
         return;

@@ -318,6 +318,13 @@ static void block_game_bits() {
     c.button[kGcRightStick] = true;
     check(map_controller(c, dz).bits == kPadR3, "block bits: a right stick click is bit 19 only");
     check((caps_controller() & (kCapLeftStick | kCapRightStick | kCapClicks)) == (kCapLeftStick | kCapRightStick | kCapClicks), "caps: a controller has two sticks and clicks");
+    {
+        RawSnap gen = raw("Some Pad");
+        gen.naxes = 6; gen.nbuttons = 12;
+        const int gc = caps_raw(gen);
+        check((gc & kCapLeftStick) != 0 && (gc & (kCapRightStick | kCapXY)) == 0,
+              "caps: generic raw pad only advertises inputs that map_raw() decodes");
+    }
 }
 
 int main(int argc, char** argv) {

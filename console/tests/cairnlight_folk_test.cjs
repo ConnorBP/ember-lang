@@ -85,7 +85,7 @@ fn tick() {
     if (op == 30) {          // the far map round the village, cell by cell: how many cells carry a light, how many of them hold the high window of a house, a hash of all the rest of what the rule says, lights asked for by the coarse pass
         let mut n: i64 = 0; let mut on: i64 = 0; let mut h: i64 = 7; let mut co: i64 = 0; let x0: i64 = ((fw_vx - 28) >> 2) * 4; let z0: i64 = ((fw_vz - 28) >> 2) * 4;
         for (let mut a: i64 = 0; a < 14; a += 1) { for (let mut b: i64 = 0; b < 14; b += 1) {
-            let v: i64 = ll_far(x0 + a * 4 + 2, z0 + b * 4 + 2); h = (h * 31 + (v & 65535)) & 0xFFFFFFF; co += ll_far(x0 + a * 4, z0 + b * 4) >> 16;
+            let v: i64 = ll_far(x0 + a * 4 + 2, z0 + b * 4 + 2, 2); h = (h * 31 + (v & 65535)) & 0xFFFFFFF; co += ll_far(x0 + a * 4, z0 + b * 4, 2) >> 16;
             if ((v >> 16) != 0) { n += 1; for (let mut k: i64 = 0; k < fw_wn; k += 1) { if (k % FW_WINS == 6 && (fw_wx[k] >> 2) == ((x0 >> 2) + a) && (fw_wz[k] >> 2) == ((z0 >> 2) + b)) { on += 1; } } }
         } }
         tracen(n); tracen(on); tracen(h); tracen(co); tracen(fw_hn);
