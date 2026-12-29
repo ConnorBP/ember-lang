@@ -124,10 +124,11 @@ The first water was the product of two sines: equal ovals on a lattice. Now it i
 - **Length by the picture, not by the block.** `row` is how many blocks a row of the picture covers; the two ripples are 12 to 24 and 6 to 12 rows long and change over by halves (`o`, `f`). The long waves
   are gone where they are seven rows long. So nothing is finer than the picture, near or far.
 - **One number for the kind of water**, `gl_wide` (`water_tick`): 64 places within 48 blocks, one looked at a tick. It only rules strengths (`gl_wind`, `gl_swell`), so nothing pops.
+- **Foam lines** on wide water only: as wide as a pixel is across the crest (`c` in `water_waves`; seen along a crest a line of a fixed width in blocks was a thick bar), none within eight blocks.
 - **Depth only tints**: four looks down the bent ray, each a small step of light, at a place the waves pull about (`sway`). A rule that cut the waves by depth was seen at once as a straight seam.
 - **No folds.** A swell written as `1 - 2 * abs(sin)` has a slope that jumps at its crest: a crease across the river. `cairnlight_water_seam_test` looks for such jumps.
 - **Price.** Water has a way of its own in `land`, beside the blocks' (no block picture, no sun, no shade of corners), and both meet before the sky, which stands behind the light and not before it: fewer
-  numbers live at once. That gave back about 1.5 ms and paid for the waves. One more number alive in `water_waves` can cost half a millisecond; measure every change in one cart that holds both versions.
+  numbers live at once. That gave back one to one and a half milliseconds and paid for the waves. One more number alive in `water_waves` can cost half a millisecond; measure every change in one cart that holds both versions.
 
 ## 5. Tried and dropped
 
