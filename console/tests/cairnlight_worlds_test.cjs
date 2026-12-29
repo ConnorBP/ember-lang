@@ -907,9 +907,13 @@ async function landOfHome(src2) {
   r.fresh = (await cur(s)).ver; await touch(s, 0); await leaveToTitle(s);
   host.bs.slots[4] = { a: null, b: null }; s = await reboot(host, src2); r.alone = (await cur(s)).ver; host.drv.unbind();
   host = new Host(); s = await boot(host); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s); const seed = (await cur(s)).seed;      // the game of today
+  const list1 = blockOf(host, 4);
   s = await reboot(host, src2); r.today = (await cur(s)).ver;
+  await listChoose(s, 0, 2); await press(s, BTN.A, 4); await run(s, 6, 0); await toTitle(s); await playWorld(s); await touch(s, 3); await leaveToTitle(s);      // GROW, and play on
+  const keep = host.bs.slots[4]; host.bs.slots[4] = { a: { counter: 1, bytes: new Uint8Array(list1), torn: false }, b: null };
+  s = await reboot(host, src2); r.grown = (await cur(s)).ver; host.bs.slots[4] = keep; s = await reboot(host, src2);      // the list of before the GROW
   host.slotDelay = s.slotDelay = (slot) => (slot === 3 ? 400 : 2);
-  await listChoose(s, 0, 3); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 95); await run(s, 60, 0);
+  await listChoose(s, 0, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 95); await run(s, 60, 0);
   s.kill(false); host.slotDelay = null; s = await reboot(host, src2, 43); await run(s, 60, 0);
   const c = await cur(s); r.erased = c.seed !== seed && c.ver === 2 && c.have === 0; r.mixed = c.seed === seed && c.ver !== 1; host.drv.unbind();
   return r;
@@ -948,7 +952,8 @@ async function safeSection() {
   control(!(await keptHome(mutate(CART, 'if (g_sv_slot == WD_HOME_SLOT && load(LL_KEPT) != 0)', 'if (load(LL_KEPT) != 0)'))).built, 'another world\'s save that clears HOME\'s mark');
   r = await landOfHome(src2);
   check(r.fresh === 2 && r.today === 1, 'the first world of a new player has the newest land, the HOME of today keeps land 1 (' + JSON.stringify(r) + ')');
-  check(r.alone === 2, 'HOME without a list has the land its block names');
+  check(r.alone === 2 && r.grown === 2, 'HOME without a list, and a grown world with a list from before, have the land their block names (' + r.alone + ' ' + r.grown + ')');
+  control((await landOfHome(mutate(src2, 'if (l[EXT0 + 14] > wd_ver(cw))', 'if (l[EXT0 + 14] < 0)'))).grown === 1, 'a game that believes a list from before the world was grown');
   check(r.erased && !r.mixed, 'HOME erased, and the program dies before its block is gone: the erase is finished at the next start, never the old world on another land');
   control(!(await landOfHome(mutate(src2, 'if (get32(a, 8) != 0) { g_wd_er = 1; g_wd_ert = 0; }', ''))).erased, 'a game that forgets an erase it did not live to finish');
   r = await newerWorld(src2);

@@ -41,6 +41,7 @@ fn ll_load_step() {
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
             if (home && load(12) != g_ll_seed) { save(12, g_ll_seed); }
             if (home) { wd_learn_seed(g_ll_seed); }
+            if (l[EXT0 + 14] > wd_ver(cw)) { wd_put(cw, WF_VER, min_i64(l[EXT0 + 14], 9999)); }      // (a world never goes back to an older land: the list may be the older of the two)
             lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far(); wd_tell(l[2] / DAY_TICKS);      // the fires are known before the land is made: the far map shows which villages are awake
         } else {
             // the block is damaged (or there is none yet): the regions still hold what was built, so the land keeps its seed (HOME: slot 12; another world: its record) and only the run begins again.

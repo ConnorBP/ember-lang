@@ -7427,7 +7427,7 @@ fn draw_title() {
     let many: bool = g_world == 3 && wd_count() > 1;
     if (many) { color(C_AMBER); cursor(92, 123); wd_name_text(g_wd_cur); color(C_DIM); }
     if (bad && (!many || g_wd_cur == 0)) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
-    else if (g_world == 3) { if (many || g_have_save != 0) { cursor(12, 131); } else { cursor(92, 123); } text("UP DOWN: WORLDS"); }
+    else if (g_world == 3) { if (many || g_have_save != 0) { cursor(12, 131); } else { cursor(88, 123); } text("UP DOWN: WORLDS"); }
     else if (g_have_save != 0) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
     if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad || many) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
 }
@@ -13011,6 +13011,7 @@ fn ll_load_step() {
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
             if (home && load(12) != g_ll_seed) { save(12, g_ll_seed); }
             if (home) { wd_learn_seed(g_ll_seed); }
+            if (l[EXT0 + 14] > wd_ver(cw)) { wd_put(cw, WF_VER, min_i64(l[EXT0 + 14], 9999)); }
             lf_load_save(g_sv[..], HDR_WORDS, g_ll_end); fi_sync(); fw_tell_far(); wd_tell(l[2] / DAY_TICKS);
         } else {
 
@@ -13489,6 +13490,16 @@ fn wd_world_ver() -> i64 { return wd_ver(g_wd_cur); }
 
 fn bslot() -> i64 { return g_world == 3 ? wd_slot(g_wd_cur) : g_world; }
 
+fn wd_learn_seed(s: i64) {
+    if (g_wd_cur != 0 || s < 0 || s >= WD_SEEDS) { return; }
+    if (wd_seed(0) == s && wd_get(0, WF_SLEN) > 0) { return; }
+    wd_put(0, WF_SEED, s);
+    wd_set_stext_digits(0);
+}
+// --- end import: long_worlds.ember ---
+// --- begin import: long_worlds_ui.ember ---
+
+
 
 const WU_LIST: i64 = 0; const WU_ACTS: i64 = 1; const WU_NEW: i64 = 2; const WU_FIELD: i64 = 3; const WU_GROW: i64 = 4; const WU_ERASE1: i64 = 5; const WU_ERASE2: i64 = 6;
 global g_wd_fb: u8[16];
@@ -13919,15 +13930,7 @@ fn wd_tick() {
         return;
     }
 }
-
-
-fn wd_learn_seed(s: i64) {
-    if (g_wd_cur != 0 || s < 0 || s >= WD_SEEDS) { return; }
-    if (wd_seed(0) == s && wd_get(0, WF_SLEN) > 0) { return; }
-    wd_put(0, WF_SEED, s);
-    wd_set_stext_digits(0);
-}
-// --- end import: long_worlds.ember ---
+// --- end import: long_worlds_ui.ember ---
 // --- begin import: long_fires.ember ---
 
 
