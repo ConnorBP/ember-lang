@@ -1865,7 +1865,7 @@ The first person who played Cairnlight's Long Land got stuck in his first ten mi
 
 What else stopped or bored a newcomer in the first half hour (played by the bot, thirty minutes at a person's pace), the heaviest first:
 
-- [x] The first night came at minute seven to eight and killed whoever went on; whoever stayed by a fire had nothing to do for four minutes (see "The First Night and the First Tools").
+- [x] The first dusk came at minute seven; of six played newcomers who did only what the screen said two froze in that night, and whoever stayed by a fire had nothing to do for four minutes (see "The First Night and the First Tools").
 - [x] Nothing in the Long Land led to the first tools.
 - [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand. (An old rail line with a cart lies near home's fire now.)
 - [x] After the first fire three texts stood in the picture at once.
@@ -1888,6 +1888,11 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] After a death the mark over one's things is seen from anywhere.
 - [x] One text at a time in the first minutes: the leap, the banner, the keys, the village.
 - [x] `cairnlight_night_test`: each of these with a control; the later nights take what they took.
+- [x] Played by the bot, seed 42, fifteen minutes, the same bot on both: newcomers who do only what the screen says: two of six froze in the first night, now none; with the sense to stay by a fire nobody died before or after. Idle by night 162 to 275 seconds for most, now 20 to 27 (the slow one 87, now 41). First tool: none in fifteen minutes; now the pick at 1:56 and a hatchet at 2:28 for whoever goes by a hut, none for the others.
+- [ ] Whoever dies on the first day wakes on the second: the gentle first night is over before he has seen it.
+- [ ] A bot that waded into deep water in the dark of the third night drowned there: by night water is hard to tell from ground.
+- [ ] Six awake carts cost 8,258 units each a tick. The test's limit was 8,000 while its measure was 311 too low (a hint that ended meanwhile was counted in the carts' favour); measured right the carts before this change cost 8,238, and the limit is 8,500 now.
+- [ ] No bench on the handheld yet with the new hooks.
 - [ ] No person has sat through a night yet: whether twelve seconds are right, and whether one finds the workstone without being told.
 - [ ] The three older islands have none of this: their first night is as hard as it was, and only a bedroll skips it.
 - [ ] Sitting is told by a prompt and by the goal of the first night; in later nights only by the prompt.
