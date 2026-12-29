@@ -53,6 +53,7 @@
 #include "../src/import.hpp"      // resolve_imports
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/opt_levels.hpp"     // speed-only -O0/-O1/-O2 level specs (GA-COMP-04)
+#include "../src/native_docs.hpp"    // deterministic native reference exporter (GA-TOOL-05)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/typed_containers.hpp"
@@ -325,6 +326,8 @@ static void usage(FILE* out) {
         "                  [--passes default|none|LIST] [--export NAME]...\n"
         "                  [--print-sites] [--print-imports]\n"
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
+        "  ember natives [--md|--json] [--include-internal]\n"
+        "                       export the CLI's live NativeSig table as Markdown or JSON\n"
         "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
         "                       run every .ember file in <dir> (default tests/lang/);\n"
         "                       each file runs in a forked child for state isolation\n"
@@ -3529,6 +3532,9 @@ static int cli_main(int argc, char** argv) {
     int bench_warmup = 5;       // --warmup N (untimed warmup iterations)
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
+    bool natives_md = false;
+    bool natives_json = false;
+    bool natives_internal = false;
     bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
     bool debug = false;          // --debug: checked (trapping) signed arithmetic
     bool opt_level_set = false;  // -O0 / -O1 / -O2 speed-only preset
@@ -3704,6 +3710,12 @@ static int cli_main(int argc, char** argv) {
             // on macOS where a coroutine test hit a dangling pointer leaked by
             // an earlier test. Windows has no fork() so it is always in-process.
             in_process = true;
+        } else if (a == "--md") {
+            natives_md = true;
+        } else if (a == "--json") {
+            natives_json = true;
+        } else if (a == "--include-internal") {
+            natives_internal = true;
         } else if (a == "-h" || a == "--help") {
             usage(stdout); return 0;
         } else if (a.size() > 0 && a[0] == '-') {
@@ -3764,6 +3776,23 @@ static int cli_main(int argc, char** argv) {
         if (file.empty()) { std::fprintf(stderr, "ember: live needs <file.ember>\n"); usage(stderr); return 2; }
         g_cli_debug = debug;
         return run_live_command(file, tick_interval_ms, tick_max, poll_ms);
+    }
+    if (action == "natives") {
+        if (natives_md && natives_json) {
+            std::fprintf(stderr, "ember: natives accepts at most one of --md or --json\n");
+            return 2;
+        }
+        std::unordered_map<std::string, ember::NativeSig> natives;
+        register_standard_bindings(natives);
+        const std::string out = natives_json
+            ? ember::native_docs::render_json(natives, nullptr, natives_internal)
+            : ember::native_docs::render_markdown(natives, nullptr, natives_internal);
+        std::fwrite(out.data(), 1, out.size(), stdout);
+        return 0;
+    }
+    if (natives_md || natives_json || natives_internal) {
+        std::fprintf(stderr, "ember: --md, --json, and --include-internal are only valid with `ember natives`\n");
+        return 2;
     }
     if (action != "run" && action != "emit-em" && action != "bench") { usage(stderr); return 2; }
     if (action == "bench") { bench_mode = true; tick_mode = false; }
