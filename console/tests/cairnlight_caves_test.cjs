@@ -64,6 +64,7 @@ async function nightSection() {
   o = w.of(3); f = o.y - 7; await stand(s, o, 21, 0, f, 260); await hour(s, 32000); await run(s, 70, 0); a = await st(s); const d0 = await door(s, o);
   check(a.where === 2 && a.here === 1 && a.word === NV_SAFE, 'a keeper\'s room is a shut place by night: safe, and one may sit down (' + JSON.stringify(a) + ')');
   check(d0 === 0, 'nobody is locked in: the door stands open for one who is about in the room');
+  await put(s, o, 20, 2, f, K.B_LAMP);          // (a lamp beside one keeps the door from nothing)
   for (let i = 0; i < 40; i++) await tk(s, bit(BTN.X)); await run(s, 6, 0); a = await st(s); await run(s, 80, 0); const d1 = await door(s, o), b = await st(s);
   check(a.sits === 1 && b.sits === 1 && d1 === 9, 'one sits down (USE held) and the door rises behind one (' + d1 + ' of 9 stones)');
   const q = at(o, 9, 0), r = (await ex(s, 979, q[0], f, q[1]))[0]; let near = 99; const rp = at(o, 21, 0);
@@ -71,7 +72,7 @@ async function nightSection() {
   a = await st(s); await run(s, 80, 0); const d2 = await door(s, o);
   check(a.sits === 0 && (a.hour >= 41500 || a.hour < 25200) && a.deaths === 0 && near > 4, 'till dawn, unhurt, with a cold one before the door (it came no nearer than ' + near.toFixed(1) + '; ' + JSON.stringify(a) + ')');
   check(d2 === 0, 'one gets up and the door opens by itself'); w.end();
-  const c = await world(mutate(CART, 'let want: bool = g == 3 || (kp_in(i, LQ_DOOR, 25) && !st_on);', 'let want: bool = g == 3 || kp_in(i, LQ_DOOR, 25);')), so = c.of(3); await stand(c.s, so, 21, 0, so.y - 7, 260); await hour(c.s, 32000); await run(c.s, 70, 0); for (let i = 0; i < 40; i++) await tk(c.s, bit(BTN.X)); await run(c.s, 80, 0);
+  const c = await world(mutate(CART, 'return kp_in(i, LQ_DOOR, 25) ? !st_on : g == 3; }', 'return g == 3 || kp_in(i, LQ_DOOR, 25); }')), so = c.of(3); await stand(c.s, so, 21, 0, so.y - 7, 260); await hour(c.s, 32000); await run(c.s, 70, 0); for (let i = 0; i < 40; i++) await tk(c.s, bit(BTN.X)); await run(c.s, 80, 0);
   control((await door(c.s, so)) === 0, 'a door that stays open behind a sleeper'); c.end();
 }
 

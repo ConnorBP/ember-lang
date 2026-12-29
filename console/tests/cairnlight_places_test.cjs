@@ -397,9 +397,9 @@ async function main() {
       const o = stairs[0];
       const r1 = await doorTests(await buildGame(['const KP_T: i64 = 8;', 'const KP_T: i64 = 16;']), o);
       check(!(r1.lamp && r1.slag && r1.boat && r1.sun), 'control: a door that asks for more light than any lamp gives is caught (lamp ' + r1.lamp + ')');
-      const r2 = await doorTests(await buildGame(['else if (!want && !shut && vox_get(x, f, z) == 0)', 'else if (false)']), o);
+      const r2 = await doorTests(await buildGame(['else if (!want && !shut && kp_loose(vox_get(x, f, z)))', 'else if (false)']), o);
       check(!(r2.lampOff && r2.boatOff && r2.sunDark), 'control: a door that never shuts again is caught');
-      const r3 = await doorTests(await buildGame(['let want: bool = g == 3 || kp_in(i, LQ_DOOR, 25);', 'let want: bool = g == 3;']), o);
+      const r3 = await doorTests(await buildGame(['return kp_in(i, LQ_DOOR, 25) ? !st_on : g == 3; }', 'return g == 3; }']), o);
       check(!(r3.stays && r3.inside), 'control: a door that shuts on one who is in the room is caught (' + r3.stays + ', ' + r3.inside + ')');
     }
     // the pages: a stair's room gives its part once (also after the game is begun again: a thing of the console remembers), a grave gives its page and no part

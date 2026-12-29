@@ -11,7 +11,7 @@
 // out here, and that is dear (a lot costs up to 250,000 units), so there is one in 16 ticks.
 const K_PAGE: i64 = 42;
 const KP_T: i64 = 8;                  // a light of 8 (of 15) opens the door: a lamp lights 13 beside it, emberstone and slag 11, a blaze 10, the pot 9, and a light falls one a block
-const KP_LAKE: i64 = 7;                // how strong the light is that the lake throws on its walls
+const KP_LAKE: i64 = 6;                // how strong the light is that the lake throws on its walls
 const KP_SLIDE: i64 = 44;             // ticks the door takes to sink or to rise
 const KP_MODEL: i64 = 7;              // made anew for each thing in each picture (plan 4.9)
 global kp_cx: i64 = 1 << 40; global kp_cz: i64 = 0; global kp_s: i64 = 0; global kp_i: i64 = 9;          // the lot in the middle of the nine, its seed, how far the nine are copied
@@ -117,6 +117,7 @@ fn kp_door_hits(i: i64) -> bool {          // somebody stands in the doorway
 }
 fn sfx_kp_stone(up: i64) { voice(4, 6); tone(up != 0 ? 60 : 90, up != 0 ? 90 : 50, 700); voice(2, 8); tone(up != 0 ? 52 : 74, up != 0 ? 74 : 46, 740); }
 fn sfx_kp_warm(g: i64) { voice(1, 3 + g); tone(196 + g * 65, 196 + g * 65, 260); }
+fn kp_wants(i: i64, g: i64) -> bool { return kp_in(i, LQ_DOOR, 25) ? !st_on : g == 3; }          // shall it stand open? For light from without; and for whoever is about in the room, but who sits down there for the night has it shut, lamp or no lamp, till they get up
 fn kp_door(i: i64) {
     let f: i64 = kp_floor(i); let x: i64 = kp_u(i, LQ_DOOR, 0); let z: i64 = kp_w(i, LQ_DOOR, 0);
     if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
@@ -126,13 +127,13 @@ fn kp_door(i: i64) {
     if (g > kp_glow[i] && g < 3 && shut && kp_in(i, 0, 24)) { sfx_kp_warm(g); }
     kp_glow[i] = g;
     if (kp_sl_i >= 0) { return; }          // (one door moves at a time)
-    let want: bool = g == 3 || (kp_in(i, LQ_DOOR, 25) && !st_on);          // (whoever sits down for the night has it shut behind them; it opens when they get up)
+    let want: bool = kp_wants(i, g);
     if (want && shut) { kp_door_cells(i, B_LDOOR, 0); kp_open += 1; sfx_kp_warm(3); sfx_kp_stone(0); kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 0; }
     else if (!want && !shut && kp_loose(vox_get(x, f, z))) { kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 1; sfx_kp_stone(1); }
 }
 fn kp_slide() {          // the door that moves: it is stone again only when it has risen, and not while somebody stands in it
     if (kp_sl_i < 0) { return; }
-    if (kp_sl_up != 0 && (kp_glow[kp_sl_i] == 3 || (kp_in(kp_sl_i, LQ_DOOR, 25) && !st_on) || kp_door_hits(kp_sl_i))) { kp_sl_i = 0 - 1; return; }
+    if (kp_sl_up != 0 && (kp_wants(kp_sl_i, kp_glow[kp_sl_i]) || kp_door_hits(kp_sl_i))) { kp_sl_i = 0 - 1; return; }
     kp_sl_t += 1;
     if (kp_sl_t < KP_SLIDE) { return; }
     if (kp_sl_up != 0) { kp_door_cells(kp_sl_i, 0, B_LDOOR); }
