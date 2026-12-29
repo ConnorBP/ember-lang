@@ -1,4 +1,4 @@
-// expect: 1
+// expect: 42
 // R2-3: passing a global struct by value copies it into a pooled value temp
 // whose GC words are roots. Those words are cleared right after the call (same
 // rule as the local struct-arg copy), so overwriting the global field and
@@ -15,6 +15,6 @@ fn run() -> i64 {
     let fr: i64 = gc_collect();
     g.p = null;
     let z2: i64 = gc_collect();
-    return (r == 35 ? 1 : 0) * fr;
+    return (r == 35 && fr == 1) ? 42 : 0;
 }
 fn main() -> i64 { return run(); }

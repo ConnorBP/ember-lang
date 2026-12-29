@@ -255,11 +255,13 @@ valid_gc_root_arg_copy_returned.ember	frontend
 valid_gc_root_arg_snapshot_lambda.ember	frontend
 valid_gc_root_arg_snapshot_lambda_layout.ember	frontend
 valid_gc_root_arg_snapshot_ptr.ember	native-skip:gc-heap
+valid_gc_root_argsnap_cond_clear.ember	frontend
 valid_gc_root_compound.ember	frontend
 valid_gc_root_copybytes_field_snapshot.ember	native-skip:gc-heap
 valid_gc_root_cse_home_clear.ember	frontend
 valid_gc_root_delete_once.ember	frontend
 valid_gc_root_eq_snapshot.ember	native-skip:gc-heap
+valid_gc_root_global_struct_copy_clear.ember	frontend
 valid_gc_root_index_view.ember	frontend
 valid_gc_root_lambda_env.ember	frontend
 valid_gc_root_lambda_operand_snapshot.ember	frontend
