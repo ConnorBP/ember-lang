@@ -9073,7 +9073,10 @@ fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let fa: f32 = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);
     let gust: f32 = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
 
-    let a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s) * clamp(1.4 - row * 0.73, 0.0, 1.0);
+    let mut a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s);
+
+    let fo: f32 = a + 0.04 * gust + 0.16 * gl_swell - 1.2 - max(0.13 - far * 0.01, 0.0);
+    a = a * clamp(1.4 - row * 0.73, 0.0, 1.0);
     let nb: f32 = clamp(1.4 - row * 1.7, 0.0, 1.0);
     let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * nb;
     let am: f32 = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
@@ -9093,9 +9096,8 @@ fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let mut w: Wave;
     w.crest = min(g + 0.35 * b, 1.4);
     w.sway = 0.7 * b + 0.6 * g;
-
-    let fo: f32 = a + 0.15 * gl_swell + min(row * 0.09, 0.09) + 0.04 * gust + 0.004 * w.crest - 1.191;
-    if (fo > 0.0) { w.crest = 2.0; }
+    let c: f32 = d.x * 0.88 + d.z * 0.47;
+    if (fo + min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)) * (0.06 + 0.06 * w.crest) > 0.0) { w.crest = 2.0; }
     g = g * am;
     let hi: f32 = a * (0.03 + 0.11 * gl_swell);
     let sx: f32 = hi * 0.88 + b * 0.05 + g * 0.8 - side * am * 0.5;
@@ -9543,12 +9545,10 @@ fn land(x: f32, y: f32) -> i64 {
         if (side == 0) {
             let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);
 
-            let fu: f32 = h.u;
-            let fv: f32 = h.v;
-            let eu: f32 = fu < 0.5 ? fu : 1.0 - fu;
-            let ev: f32 = fv < 0.5 ? fv : 1.0 - fv;
-            let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
-            let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
+            let eu: f32 = min(h.u, 1.0 - h.u);
+            let ev: f32 = min(h.v, 1.0 - h.v);
+            let ou: i64 = h.u < 0.5 ? 0 - 1 : 1;
+            let ov: i64 = h.v < 0.5 ? 0 - 1 : 1;
             let mut e: f32 = 9.0;
             if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
             if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
@@ -9639,7 +9639,7 @@ fn land(x: f32, y: f32) -> i64 {
             if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
             if (shine > 0.995) { col = C_FROST; b = 1.0; } else if (shine > 0.976 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
-            if (lamp > 0.2 && gl_day < 0.7 && crest > 0.95) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
+            if (lamp > 0.2 && gl_day < 0.7 && abs(crest) > 1.1) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
         } else {
 
             let ripple: f32 = run > 0 && !plain ? s * 3.4 - 1.45 : crest;
