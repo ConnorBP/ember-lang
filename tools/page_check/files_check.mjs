@@ -10,9 +10,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -35,13 +35,7 @@ let URL0 = BASE;
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 const NS = 'ember-pocket:v1:';
 const UTIL_OK = 'fn helper() {\n  color(9); rect(0, 100, 20, 10);\n}\n';
@@ -53,18 +47,15 @@ const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
 const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
 const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
-const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
-const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
-const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-const clickSel = async (sel, nth = 0) => { const c = await centre(sel, nth); if (!c) throw new Error('no element ' + sel); await click(c.cx, c.cy); };
+// one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
+const pressEl = makePress(g, { touch: () => false });
+const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
-  const c = await evj(`(function () { const e = ${byText(sel, text)}; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  if (!c) throw new Error('no ' + sel + ' with text ' + text + ' (have ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)) + ')');
-  await click(c.cx, c.cy);
+  try { await pressEl(byText(sel, text), sel + ' with text ' + text); }
+  catch (e) { throw new Error(e.message + ' (there: ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)).slice(0, 200) + ')'); }
 };
-// a click goes to where the element was a moment before (a panel that is still opening moves it): a click that did nothing is given again
-const clickUntil = async (sel, text, done) => { for (let k = 0; k < 4; k++) { await clickText(sel, text); if (await wait(done, 4000)) return true; } return false; };
+const clickThen = async (sel, text, done) => { await clickText(sel, text); return wait(done, 10000); };
 const insert = async (t) => { await g.send('Input.insertText', { text: t }); await sleep(60); };
 const key = async (name, code, vk) => {
   const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
@@ -271,8 +262,7 @@ async function runModule(tag, hash) {
     const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-row'), function (r) { return [r.querySelector('.ft-pick').textContent, r.querySelectorAll('.ft-act').length]; })`);
     check(JSON.stringify(rows) === '[["main.ember",1],["lib.ember",3],["extra.ember",3]]', 'delete: only the files other than the entry can be renamed or deleted ' + JSON.stringify(rows));
     const delBtn = `Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-act'), function (b) { return b.getAttribute('aria-label') === 'Delete extra.ember'; })[0]`;
-    const c = await evj(`(function () { const r = ${delBtn}.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-    await click(c.cx, c.cy); await sleep(100);
+    await pressEl(delBtn, 'Delete extra.ember'); await sleep(100);
     check(/Delete extra\.ember\?/.test(await ev("(document.querySelector('#fileTabs .ft-ask') || {}).textContent || ''")), 'delete: a confirm asks first');
     await clickText('#fileTabs .ft-ask button', 'Cancel'); await sleep(100);
     check((await names()).length === 3, 'delete: Cancel keeps the file');
@@ -356,7 +346,7 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
     check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickUntil('#logList button.link', 'Restore stuck draft', "document.querySelectorAll('#fileTabs .ft-label').length >= 2"); await sleep(300);
+    await clickThen('#logList button.link', 'Restore stuck draft', "document.querySelectorAll('#fileTabs .ft-label').length >= 2"); await sleep(300);
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
@@ -457,12 +447,12 @@ async function runModule(tag, hash) {
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: the page loads with a stuck draft, my edits and almost no room');
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickUntil('#logList button.link', 'Restore stuck draft', "/did not take your edits/.test(document.getElementById('logList').textContent)"); await sleep(300);
+    await clickThen('#logList button.link', 'Restore stuck draft', "/did not take your edits/.test(document.getElementById('logList').textContent)"); await sleep(300);
     const after = { editor: (await text()) === mine, draft: (await lsGet('draft:hello')) === mine, stuck: (await lsGet('stuck:hello')) === stuck, prev: await lsGet('prev:hello') };
     check(after.editor && after.draft && after.stuck, 'full restore: a restore whose backup does not fit changes nothing ' + JSON.stringify(after));
     check(after.prev === null && /did not take your edits/.test(await ev("document.getElementById('logList').textContent")), 'full restore: no backup is claimed, and the Log says why');
     await unfillStorage();
-    await clickUntil('#logList button.link', 'Restore stuck draft', `!${byText('#logList button.link', 'Restore stuck draft')}`); await sleep(300);
+    await clickThen('#logList button.link', 'Restore stuck draft', `!${byText('#logList button.link', 'Restore stuck draft')}`); await sleep(300);
     check((await text()) === stuck && (await lsGet('prev:hello')) === mine, 'full restore: with room it restores and keeps my edits');
     await wipeAndReload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: clean again');

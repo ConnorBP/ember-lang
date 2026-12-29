@@ -28,9 +28,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 import { decodePng } from '../display/gl/png.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -60,13 +60,7 @@ let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 function info(msg) { console.log('     ' + msg); }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 const SIZES = [[360, 560, 'float', 'below'], [375, 548, 'float', 'below'], [360, 640, 'bar', 'above-top'], [375, 667, 'bar', 'above-top'], [390, 664, 'bar', 'above-top'],
   [393, 740, 'bar', 'above-top'], [412, 780, 'bar', 'above-top'], [390, 844, 'bar', 'above'], [393, 852, 'bar', 'above'], [412, 915, 'bar', 'above'], [430, 932, 'bar', 'above'],
@@ -142,11 +136,9 @@ async function main() {
     await g.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await sleep(120);
   };
-  const tapSel = async (sel) => {
-    await still(); let r = await rect(sel);
-    for (let k = 0; k < 8 && r; k++) { await sleep(50); const r2 = await rect(sel); const same = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (same) break; }   // an element still moving (a list drawn again on a slow machine) is not tapped yet
-    if (!r) throw new Error('no element ' + sel); await tap(r.cx, r.cy);
-  };
+  // one tap on a thing that lies still, proved to have arrived (press.mjs); a tap that is lost fails the check, it is never given again
+  const pressEl = makePress(g, { touch: () => true });
+  const tapSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
   const keyPress = async (key, code, vk) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(150);
@@ -242,12 +234,7 @@ async function main() {
 
 
     // ---- the controls, in a phone with a bar (390x844) and one without (375x548) ----
-    const tapText = async (containerSel, text) => {
-      await still();
-      const r = await evj(`(function () { const c = document.querySelector(${JSON.stringify(containerSel)}); const b = Array.prototype.filter.call(c.querySelectorAll('button'), function (x) { return x.textContent.trim() === ${JSON.stringify(text)} && x.offsetParent !== null; })[0]; if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-      if (!r) throw new Error('no button "' + text + '" in ' + containerSel);
-      await tap(r.cx, r.cy);
-    };
+    const tapText = (containerSel, text) => pressEl(`Array.prototype.filter.call(document.querySelector(${JSON.stringify(containerSel)}).querySelectorAll('button'), function (x) { return x.textContent.trim() === ${JSON.stringify(text)} && x.offsetParent !== null; })[0]`, text + ' in ' + containerSel);
     const openMenu = async (kind) => {                                  // the way a user gets to the menu: the More tab, or the editor's overflow button
       await closeAll();
       if (kind === 'bar') await tapSel('.ph-tab:nth-child(5)'); else { await tapSel('.ph-fab'); await sleep(350); await tapSel('.ph-head > .ph-ibtn:last-child'); }
@@ -266,7 +253,8 @@ async function main() {
           check(JSON.stringify(await stack()) === '[]' && (await ev("document.activeElement === document.getElementById('shell') && document.querySelector('.ph-tab:nth-child(1)').getAttribute('aria-current') === 'true'")), T('Play marks the console view and focuses the shell, with nothing open'));
         }
         // the bar, or the Code button, opens the editor; the chevron closes it
-        for (let k = 0; k < 3; k++) { if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); if (await wait("EP.App.phone.stack().join() === 'code'", 4000)) break; }   // a tap that met nothing is given again
+        if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab');
+        await wait("EP.App.phone.stack().join() === 'code'", 10000);
         await sleep(350); await still();
         let v = await vis('#workCol');
         check(JSON.stringify(await stack()) === '["code"]' && v.inView && !v.hid && v.w === w && v.h === h, T('Code opens the editor sheet over the console (' + Math.round(v.w) + 'x' + Math.round(v.h) + ')'));
@@ -302,8 +290,7 @@ async function main() {
         await tapSel('#btnFx'); await sleep(200);
         let sp = await vis('#screenPop');
         check(!(await ev('document.getElementById("screenPop").hidden')) && sp.inView && !sp.hid, T('Screen opens as a row inside the sheet (' + Math.round(sp.w) + ' px wide, in view)'));
-        await tapText('#screenPop', 'x').catch(() => {});
-        const crisp = await rect('#screenPop input[value=crisp]'); await tap(crisp.cx, crisp.cy); await sleep(200);
+        await tapSel('#screenPop input[value=crisp]'); await sleep(200);
         check((await ev('document.getElementById("btnFx").getAttribute("aria-label")')).indexOf('Crisp') > 0, T('choosing Crisp changes the screen setting'));
         await esc();
         check((await ev('document.getElementById("screenPop").hidden')) && (await stack()).length === (kind === 'bar' ? 1 : 2), T('Esc closes the Screen row first and leaves the sheet'));
@@ -425,9 +412,7 @@ async function main() {
         check(badge === String(await ev('EP.App.state.errCount')), T('the Code button carries the error count (' + badge + ')'));
         await openMenu(kind); await tapText(menuSel(kind), 'Log');
         await sleep(500);
-        const link = await rect('#logList li.err button.link, #logList button.link');
-        if (!link) { check(false, T('the log has a line link')); return; }
-        await tap(link.cx, link.cy); await sleep(600);
+        await tapSel('#logList li.err button.link, #logList button.link'); await sleep(600);
         const s = await stack();
         check(s[s.length - 1] === 'code' && (await ev("document.activeElement === EP.App.editor().textarea")), T('a log link opens the editor with the caret on its line (stack ' + s.join('+') + ')'));
         await closeAll();
@@ -492,7 +477,10 @@ async function main() {
         check(!items.includes('Files'), T('the overflow menu no longer has Files: its button is on the header'));
         await tapText('.ph-edmenu', 'Pause'); await wait('EP.App.state.paused', 2000);
         check(await ev("(function () { return Array.prototype.some.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null && b.textContent.trim() === 'Run'; }); })()"), T('Pause in the sheet menu pauses the cart and the item says Run'));
-        await tapText('.ph-edmenu', 'Run'); await wait('!EP.App.state.paused', 2000);
+        // (the action closed the menu: it is opened again for Run)
+        await openCode(); await tapSel('.ph-head > .ph-ibtn:last-child'); await wait("EP.App.phone.stack().join() === 'code,edmenu'", 5000);
+        await tapText('.ph-edmenu', 'Run');
+        check(await wait('!EP.App.state.paused', 10000), T('Run in the sheet menu lets it go on'));
         await shot('m3_' + w + 'x' + h + '_overflow');
         await closeAll();
         await openCode();
@@ -687,18 +675,8 @@ async function main() {
         const stackIs = (s) => wait(`EP.App.phone.stack().join() === ${JSON.stringify(s)}`, 3000);
         const bubbleOn = (n) => evj(`(function () { const ta = EP.App.editor().textarea, cs = getComputedStyle(ta), r = ta.getBoundingClientRect(), lh = parseFloat(cs.lineHeight), top = r.top + parseFloat(cs.paddingTop) + lh * (${n} - 1) - ta.scrollTop; const b = document.querySelector('.ed-bubble'), m = document.querySelector('.ed-bubble-msg'), br = b.getBoundingClientRect(); return { shown: getComputedStyle(b).visibility === 'visible', text: m.textContent, clear: br.top >= top + lh - 0.5 || br.bottom <= top + 0.5 }; })()`);
         const tabs = () => evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-tab'), function (t) { const n = t.querySelector('.ft-name').getBoundingClientRect(), s = document.querySelector('#fileTabs .ft-scroll').getBoundingClientRect(); return { name: t.querySelector('.ft-label').textContent, h: n.height, on: t.classList.contains('active'), err: (t.querySelector('.ft-err') || {}).textContent || '', dot: !!t.querySelector('.ft-dot'), inStrip: n.left >= s.left - 0.5 && n.right <= s.right + 0.5 }; })`);
-        const tapTab = async (name) => {
-          await still();
-          const r = await evj(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-name'), function (x) { return x.querySelector('.ft-label').textContent === ${JSON.stringify(name)}; })[0]; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-          if (!r) throw new Error('no tab ' + name);
-          await tap(r.cx, r.cy); await sleep(300);
-        };
-        const tapLabel = async (label) => {
-          await still();
-          const r = await evj(`(function () { const b = document.querySelector('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']'); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-          if (!r) throw new Error('no button ' + label);
-          await tap(r.cx, r.cy); await sleep(250);
-        };
+        const tapTab = async (name) => { await pressEl(`Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-name'), function (x) { return x.querySelector('.ft-label').textContent === ${JSON.stringify(name)}; })[0]`, 'the tab ' + name); await sleep(300); };
+        const tapLabel = async (label) => { await pressEl(`document.querySelector('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']')`, label); await sleep(250); };
         const openFiles = async () => {
           await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await stackIs('code,files'); await sleep(350); await still();
         };
@@ -1175,9 +1153,7 @@ async function main() {
         await openSheet('log');
         const goTo = async (word) => {
           await still();
-          const r = await evj(`(function () { const li = Array.prototype.filter.call(document.querySelectorAll('#logList li'), function (x) { return x.textContent.indexOf(${JSON.stringify(word)}) >= 0 && x.querySelector('button.link'); })[0]; if (!li) return null; const q = li.querySelector('button.link').getBoundingClientRect(); return { cx: q.left + q.width / 2, cy: q.top + q.height / 2, h: q.height }; })()`);
-          if (!r) throw new Error('no Log row with ' + word);
-          await tap(r.cx, r.cy); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(500); await still();
+          const r = await pressEl(`(function () { const li = Array.prototype.filter.call(document.querySelectorAll('#logList li'), function (x) { return x.textContent.indexOf(${JSON.stringify(word)}) >= 0 && x.querySelector('button.link'); })[0]; return li && li.querySelector('button.link'); })()`, 'the link of the Log row with ' + word); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(500); await still();
           return r;
         };
         const row = await goTo("'zap'");

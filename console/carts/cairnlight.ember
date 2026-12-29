@@ -16871,7 +16871,7 @@ fn tick() {
     sv_poll();
 
     if (leaving() != 0) {
-        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
+        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_BAG || g_mode == M_PAUSE || g_mode == M_LEDGER || (g_mode == M_SET && g_set_back != M_TITLE))) { save_world(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
         if (!ll_first_pick()) { draw_loading(); return; }

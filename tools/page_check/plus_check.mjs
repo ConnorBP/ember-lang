@@ -212,11 +212,8 @@ async function playSection() {
     check(held.last[1] >= 120 && Math.abs(held.last[2]) <= 8 && held.last[4] <= -120, `${tag}: the sticks are held while A is tapped (last tick ${held.last.join(',')})`);
     check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe)')}; now ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     check(end && end[0] === 0 && end[1] === 0 && end[4] === 0, `${tag}: everything let go at the end (${end && end.join(',')})`);
-    let xt = null;
-    for (let k = 0; k < 3 && !(xt && ((xt[0] >> 8) & 1)); k++) {   // a touch the page never got is made again with a finger of its own
-      const xp = { id: 5 + k, x: X.x, y: X.y }; await touch('touchStart', [xp]);
-      xt = await tickWhere('t && ((t[0] >> 8) & 1)', 3000); await touch('touchEnd', [xp]);
-    }
+    const xp = { id: 5, x: X.x, y: X.y }; await touch('touchStart', [xp]);
+    const xt = await tickWhere('t && ((t[0] >> 8) & 1)', 10000); await touch('touchEnd', [xp]);
     check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8) (last tick ${xt && xt.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe.slice(-6))')}; ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}.png`));
   }
@@ -314,11 +311,9 @@ async function keymapSection() {
     if (km) {
       check(km[0] >= INS.l - 0.5 && km[1] >= -0.5 && km[2] <= g.w - INS.r + 0.5 && km[3] <= g.h - INS.b + 0.5, `${tag}: the card is in the safe area (${km.map(Math.round).join(',')})`);
       await b.shot(path.join(shots, `keymap_${w}x${h}${standalone ? '_app' : ''}.png`));
-      // a tap off the card, on the empty top edge between the shoulders; one the page never got (a touch that came as a bare click) is made again
-      for (let t = 0; t < 4 && !(await ev(`document.getElementById('keymap').hidden`)); t++) {
-        await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);
-        for (let k = 0; k < 40 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
-      }
+      // a tap off the card, on the empty top edge between the shoulders
+      await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);
+      for (let k = 0; k < 200 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
       check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it (events ${await ev('JSON.stringify(window.__pe)')}; the tap met ${await ev(`(() => { const e = document.elementFromPoint(${g.w / 2}, 4); return e ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) : 'nothing'; })()`)}, card ${km.map(Math.round).join(',')})`);
     }
   }

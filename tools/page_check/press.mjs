@@ -6,7 +6,7 @@
 // grew by a row four times a second and moved the panels' buttons away under the press; checks that pressed again called that luck).
 //   const press = makePress(g, { touch: () => false });      g: the session of ../display/gl/cdp.mjs
 //   await press("document.querySelector('#btnRun')", 'Pause');                        an expression that gives the element, and its name for the messages
-//   await press(expr, 'Save', { hold: 120, ready: 20000, before: async () => {} });   hold: ms between down and up; before: runs when the place is known
+//   await press(expr, 'Save', { hold: 120, ready: 20000, during: async () => {} });   hold: ms between down and up; during: what the page does meanwhile
 import { sleep } from '../display/gl/cdp.mjs';
 
 const PAGE = `(function () {
@@ -57,16 +57,17 @@ export function makePress(g, opts = {}) {
     await g.ev(PAGE);
     const r = await g.ev(`window.__press.ready(function () { return ${expr}; }, ${o.ready || 20000})`);
     if (!r || r.why) throw new Error('cannot press ' + name + ': ' + (r ? r.why : 'no answer from the page') + ' (after ' + (o.ready || 20000) / 1000 + ' s)');
-    if (o.before) await o.before(r);
     // the events are sent one after the other without waiting for the page's answer between them: a finger does not stay down because the page is busy
     const sent = [];
     if (await isTouch()) {
       sent.push(g.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.x, y: r.y, id: ++finger }] }));
+      if (o.during) { await sent[0]; await o.during(); }
       if (o.hold) await sleep(o.hold);
       sent.push(g.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
     } else {
       const m = (type) => g.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
       sent.push(m('mouseMoved'), m('mousePressed'));
+      if (o.during) { await sent[1]; await o.during(); }
       if (o.hold) await sleep(o.hold);
       sent.push(m('mouseReleased'));
     }

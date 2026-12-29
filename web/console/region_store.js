@@ -173,10 +173,36 @@
   // reads, plays and keeps its changes in memory, and is told so (status 4): its view of a region is not the newest one, so it must never write it over the other's.
   const releasing = new Map();   // lock name -> the promise that is done when this page has let the lock go (a cart that is loaded again asks for it again)
   class RegionDriver {
-    // opts: { locks: navigator.locks or null, lockPrefix: string, unavailable: () => bool (this browser keeps nothing) }
-    constructor(M, store, opts) { this.M = M; this.store = store; this.open = 0; this.gen = 0; this.o = opts || {}; this.held = new Map(); this.erases = Promise.resolve(); }
+    // opts: { locks: navigator.locks or null, lockPrefix: string, unavailable: () => bool (this browser keeps nothing), unread: () => bool (the page's store has not answered since the
+    // cart was started, or holds something the player has not decided about), onUnread: () => called when the first region cannot be read }
+    // While unread() is true the land is made without its changes (a region is answered "none"), and nothing is written over what was not read: a write is answered "failed" (the core keeps
+    // the changes and tries again a little later), an erase is kept in mind until the page says taken(), a list is not answered yet.
+    constructor(M, store, opts) { this.M = M; this.store = store; this.open = 0; this.gen = 0; this.o = opts || {}; this.held = new Map(); this.erases = Promise.resolve(); this.read = false; this.owed = new Set(); }
+    unread() { return !!(this.o.unread && this.o.unread()); }
+    // the store holds nothing for this cart, or the player keeps the game that runs: the worlds the cart erased meanwhile are erased now, before anything is written
+    taken() { const all = [...this.owed]; this.owed.clear(); for (const w of all) this.eraseWorld(w); }
+    eraseWorld(world) {
+      const self = this, job = this.haveLock(world).then(function (mine) { return mine ? self.store.erase(world) : false; });
+      const done = job.then(function () {}, function () {}), before = this.erases;
+      this.erases = before.then(function () { return done; });
+      return job;
+    }
+    // The first region of a cart: a store that fails or does not answer here would keep the land from being made at all. It is asked once more, then the page is told and the land is made
+    // without its changes. Later a region that cannot be read is waited for (status 3: the core asks again): the land that is there stays, and nothing wrong is shown.
+    async readRegion(world, rx, rz, gen) {
+      const none = { status: 0, best: null };
+      if (this.unread()) return none;
+      let r = await this.store.read(world, rx, rz);
+      if (r.status === 3 && !this.read && this.o.onUnread) {
+        await new Promise(function (ok) { setTimeout(ok, 300); });
+        if (!this.unread()) r = await this.store.read(world, rx, rz);
+        if (r.status === 3 && !this.read && gen === this.gen) { if (!this.unread()) this.o.onUnread(); return none; }
+      }
+      if (r.status !== 3) this.read = true;
+      return this.unread() ? none : r;
+    }
     ok() { return this.M && typeof this.M._ec_reg_pull === 'function'; }
-    bind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(1); }
+    bind() { if (!this.ok()) return; this.gen++; this.read = false; this.owed.clear(); this.M._ec_reg_attach(1); }
     unbind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(0); this.release(); }
     release() { for (const h of this.held.values()) { h.gone = true; h.release(); } this.held.clear(); }
     idle() { return this.open === 0; }
@@ -227,7 +253,7 @@
         if (kind === 1) {
           this.haveLock(world);   // (asked at the first sight of a world, so that the first window to read it is the one that writes it)
           // after every erase asked for before it (as the list below): an erase waits for its lock first, and a read that overtook it brought the old world's houses into the new land
-          job = this.erases.then(function () { return self.store.read(world, rx, rz); }).then(function (r) {
+          job = this.erases.then(function () { return self.readRegion(world, rx, rz, gen); }).then(function (r) {
             if (gen !== self.gen) return;
             let n = 0;
             if (r.status === 1) {
@@ -243,11 +269,12 @@
           job = this.haveLock(world).then(function (mine) {
             if (self.o.unavailable && self.o.unavailable()) { if (self.o.onNoStore) self.o.onNoStore(); return 5; }
             if (!mine) return 4;
+            if (self.unread()) return 0;
             return self.store.write(world, rx, rz, bytes);
           }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
         } else if (kind === 4) {   // the list of the stored worlds (asked by vox_world_count)
           // after every erase asked for before it: an erase waits for its lock first, and a list that overtook it would still name the erased world
-          job = this.erases.then(function () { return self.store.worlds(); }).then(function (ws) {
+          job = this.erases.then(function () { return self.unread() ? null : self.store.worlds(); }).then(function (ws) {
             if (gen !== self.gen) return;
             if (!ws) { M._ec_reg_listed(0, 0); return; }
             const p = M._ec_reg_buffer();
@@ -256,10 +283,8 @@
             M._ec_reg_listed(1, ws.length);
           });
         } else {
-          job = this.haveLock(world).then(function (mine) { return mine ? self.store.erase(world) : false; })
-            .then(function (okk) { if (gen === self.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0); });
-          const done = job.then(function () {}, function () {}), before = this.erases;
-          this.erases = before.then(function () { return done; });
+          const asked = this.unread() ? (this.owed.add(world), Promise.resolve(false)) : this.eraseWorld(world);
+          job = asked.then(function (okk) { if (gen === self.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0); });
         }
         this.open++;
         job.then(function () { self.open--; }, function () { self.open--; });
