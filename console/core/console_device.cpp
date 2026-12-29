@@ -184,7 +184,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip", "vox_land"};
     return names.count(name) != 0;
 }
 
@@ -1625,6 +1625,14 @@ int64_t n_vox_world(int64_t id) {
     vox::reg_set_world(id);
     return 1;
 }
+// vox_land(n): the next vox_endless world uses land rule n (at most the cart's newest) for all land nobody has changed; 0 the newest. Returns 1, 0 while a land rule is running
+int64_t n_vox_land(int64_t n) {
+    Work wk;
+    wk.extra = 1;
+    { int64_t a = 0, b = 0; if (vox::land_active(&a, &b)) return 0; }
+    vox::reg_set_cap(int(n < 0 ? 0 : n > 9999 ? 9999 : n));
+    return 1;
+}
 // vox_world_erase(id): forgets everything stored for world id; the current world (if it is id) starts again from the land rule
 int64_t n_vox_world_erase(int64_t id) {
     Work wk;
@@ -2130,6 +2138,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_flow_next>(m, "flow_next", I, {});                    // 156
     reg<&n_flow_was>(m, "flow_was", I, {});                      // 157
     reg<&n_vox_dip>(m, "vox_dip", I, {I, I, I});                 // 158
+    reg<&n_vox_land>(m, "vox_land", I, {I});                     // 159 (the land rule the next endless world is held at)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

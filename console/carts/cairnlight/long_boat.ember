@@ -200,7 +200,7 @@ fn bo_move(fwd: i64, steer: i64) {
     let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
     fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;      // (running water carries the boat down the stream)
-    if (ll_gale() && bt_open(px0, pz0, ys)) { if (((g_time / DAY_TICKS) & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
+    if (ll_gale() && bt_open(px0, pz0, ys)) { if ((day_index() & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
     // three blocks of water at the leading edge, or it beaches
     let mut blocked: bool = false;
     if (vx != 0) {
@@ -351,7 +351,7 @@ fn bo_tick() {
     if (bt_hint_t > 0) { bt_hint_t -= 1; }
     if (bt_on) {
         bo_sync();
-        if (night_level() >= 3) {      // the lamp at the bow
+        if (night_level() >= 3 || ct_light(bt_px >> 8, bt_ys + 1, bt_pz >> 8) < 48) {      // the lamp at the bow: by night, and under the ground
             let a: i64 = (bt_h >> 4) & 4095;
             lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }

@@ -4074,3 +4074,25 @@ Open points: `TODO.md`, "Glass and Ice One Sees Through".
 - **Next:** faster land (`ll-fast`), then the limit goes to 10 blocks a second; orders and loads; stations as links between villages.
 
 Open points: `TODO.md`, "Track and Rail Carts".
+
+## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
+
+- **What is new:** up to twelve endless worlds side by side, each with its name, its seed, its save and the version of the land it was made with; new worlds get the newest land, old ones grow only when their player asks for it. How another cart does the same: the guide, "Many worlds in one cart".
+- **Together with the first night:** the gentle night, the hours and the first pick belong to one world each.
+- **Lesson of the join:** two packages that are both right can be wrong together, and no conflict marker says so. The page waited for a slow store up to a limit, and read four slots one after the other; with sixteen slots the same line passed the limit and the game would have begun without its saves. Look for the numbers that the other side has multiplied.
+- **Lesson about state:** as long as a program held one world, a reload emptied everything. With two worlds in one session, whatever is not reset walks over into the next one. A world is read onto an empty slate now.
+- **Next:** the caves (land 2), with GROW for the worlds of today.
+
+Open points: `TODO.md`, "Many Worlds in Cairnlight" and "The First Night and the First Tools".
+
+## Caves, Light Doors and Small Places (2026-12-29)
+
+- **What is new:** the land of Cairnlight's Long Land grew for the first time. Land 2 adds caves with signs, stone doors that open for light with a keeper's room behind them, and twelve kinds of small places. How they are built and what they cost: `docs/planning/plan_LONG_LAND.md`, sections 4.6, 4.7 and 4.9.
+- **The promise that carries it:** a published world never changes by a block unless its player says so. The console holds a world at the rule it was made with (`vox_land`), each region keeps the rule it was built under, and a test plays saves of every version there ever was and compares 200 pieces of land with what the game before made of them.
+- **For every endless game:** put what a new rule adds into lots that lie wholly inside a region. Then no border between old and new land can cut a thing in two, and there is no seam to hide.
+- **Lesson of the join:** a place one can shut has to be asked what it means to every rule that knows shelter. The night did not know the keeper's room, the door did not know the sleeper, the boat's lamp did not know that a cave is dark by day. Each part was right by itself, and its tests were green.
+- **Lesson about growing:** what lies in the save's own block (the player, heaps, bundles) moves with no region. It has to be put on the ground by hand when the land under it changes. What lies in a region is safe by itself.
+- **Lesson about size:** text is code. Ninety-six short sentences, each in a call of its own, were the second largest function of the game.
+- **Next:** faster land and horizon (`ll-fast`), orders and loads for the villages. Land 3 comes with wave 6.
+
+Open points: `TODO.md`, "Caves, Light Doors and Small Places".

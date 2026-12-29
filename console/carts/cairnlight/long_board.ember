@@ -22,7 +22,7 @@ const OB_M_BOAT: i64 = 9; const OB_M_NOBOAT: i64 = 10; const OB_M_NOLINE: i64 = 
 
 fn ob_say(m: i64) { ob_msg = m; ob_msg_t = 300; }
 fn ob_pan_open() -> bool { return ob_pan > 0; }
-fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; }
+fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; }
 
 // ---- the village table ----
 fn ob_vi(mx: i64, mz: i64) -> i64 {

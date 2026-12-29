@@ -81,8 +81,41 @@ int main(int argc, char** argv) { return ember_bundle::command(argc, argv); }
 namespace fs = std::filesystem;
 
 // ---- bundle footer (must match ember_stub_main.cpp) ----
-constexpr uint32_t EM_BUNDLE_MAGIC       = 0x454D4244u;  // "EMBD"
-constexpr uint32_t EM_BUNDLE_FOOTER_SIZE  = 12u;          // u32 magic + u64 em_length
+constexpr uint32_t EM_BUNDLE_MAGIC       = 0x454D4244u;  // "EMBD" (12-byte v1 footer)
+constexpr uint32_t EM_BUNDLE_MAGIC_V2    = 0x454D4232u;  // "EMB2" (20-byte footer with baked mem_limit)
+constexpr uint32_t EM_BUNDLE_FOOTER_SIZE    = 12u;       // u32 magic + u64 em_length
+constexpr uint32_t EM_BUNDLE_FOOTER_V2_SIZE = 20u;       // u64 mem_limit + u32 magic + u64 em_length
+
+// Parse a byte-count SIZE (decimal digits + optional B / K[B|iB] / M[B|iB] /
+// G[B|iB], case-insensitive; 0 = unlimited). Overflow-safe without __int128.
+static bool parse_mem_size(const std::string& in, uint64_t* out) {
+    size_t i = 0;
+    if (in.empty() || !std::isdigit(static_cast<unsigned char>(in[0]))) return false;
+    uint64_t v = 0;
+    constexpr uint64_t kMax = std::numeric_limits<uint64_t>::max();
+    while (i < in.size() && std::isdigit(static_cast<unsigned char>(in[i]))) {
+        const uint64_t d = static_cast<uint64_t>(in[i] - '0');
+        if (v > (kMax - d) / 10u) return false;
+        v = v * 10u + d;
+        ++i;
+    }
+    std::string suf = in.substr(i);
+    for (auto& ch : suf) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    if (suf == "B" || suf.empty()) {}
+    else {
+        unsigned sh = 0;
+        if (suf[0] == 'K') sh = 10;
+        else if (suf[0] == 'M') sh = 20;
+        else if (suf[0] == 'G') sh = 30;
+        else return false;
+        const std::string rest = suf.substr(1);
+        if (!(rest.empty() || rest == "B" || rest == "IB")) return false;
+        if (v > (kMax >> sh)) return false;
+        v <<= sh;
+    }
+    *out = v;
+    return true;
+}
 
 // ---- helpers mirrored from ember_cli.cpp (the compile pipeline) ----
 
@@ -173,6 +206,7 @@ static void usage(FILE* out) {
         "  ember_bundle <input.ember> <output.exe> [--stub <stub.exe>] [--fn NAME]\n"
         "               [--permissions none|ffi]\n"
         "               [--output-permissions stub|preserve] [--debug]\n"
+        "               [--mem-limit SIZE]\n"
         "\n"
         "  Compiles <input.ember> to a .em blob, copies the pre-built stub exe\n"
         "  (ember_stub_main.exe) to <output.exe>, and appends the .em + a 12-byte\n"
@@ -194,6 +228,10 @@ static void usage(FILE* out) {
         "                'stub' (default) copies the stub's filesystem mode;\n"
         "                'preserve' retains an existing output's mode when it is\n"
         "                overwritten. Windows ACL inheritance remains OS-managed.\n"
+        "  --mem-limit SIZE\n"
+        "                bake a per-context extension-store byte quota into the\n"
+        "                bundle (bytes with optional K/M/G suffix; 0 = unlimited;\n"
+        "                default: runtime secure default).\n"
     );
 }
 
@@ -476,6 +514,8 @@ int command(int argc, char** argv) {
     uint32_t permissions = 0u;
     bool preserve_output_permissions = false;
     bool debug = false;   // --debug: checked (trapping) signed arithmetic
+    bool mem_limit_set = false;
+    uint64_t mem_limit = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -499,6 +539,19 @@ int command(int argc, char** argv) {
             if (policy == "stub") preserve_output_permissions = false;
             else if (policy == "preserve") preserve_output_permissions = true;
             else { std::fprintf(stderr, "ember_bundle: invalid output permission policy '%s' (expected stub or preserve)\n", policy.c_str()); return 2; }
+        } else if (a == "--mem-limit" || a.rfind("--mem-limit=", 0) == 0) {
+            std::string v;
+            if (a == "--mem-limit") {
+                if (++i >= argc) { std::fprintf(stderr, "ember_bundle: --mem-limit needs a SIZE (bytes, K/M/G suffixes; 0 = unlimited)\n"); return 2; }
+                v = argv[i];
+            } else {
+                v = a.substr(12);
+            }
+            if (!parse_mem_size(v, &mem_limit)) {
+                std::fprintf(stderr, "ember_bundle: --mem-limit: bad SIZE '%s' (bytes, K/M/G suffixes; 0 = unlimited)\n", v.c_str());
+                return 2;
+            }
+            mem_limit_set = true;
         } else if (a == "--help" || a == "-h") {
             usage(stdout);
             return 0;
@@ -590,8 +643,9 @@ int command(int argc, char** argv) {
         return 2;
     }
     constexpr uint64_t U64_MAX_VALUE = std::numeric_limits<uint64_t>::max();
-    if (stub_size > U64_MAX_VALUE - EM_BUNDLE_FOOTER_SIZE ||
-        uint64_t(em_bytes.size()) > U64_MAX_VALUE - EM_BUNDLE_FOOTER_SIZE - uint64_t(stub_size)) {
+    const uint64_t footer_size = mem_limit_set ? EM_BUNDLE_FOOTER_V2_SIZE : EM_BUNDLE_FOOTER_SIZE;
+    if (stub_size > U64_MAX_VALUE - footer_size ||
+        uint64_t(em_bytes.size()) > U64_MAX_VALUE - footer_size - uint64_t(stub_size)) {
         std::fprintf(stderr, "ember_bundle: output size would overflow the bundle footer format\n");
         return 2;
     }
@@ -654,10 +708,16 @@ int command(int argc, char** argv) {
     }
     out.write(reinterpret_cast<const char*>(em_bytes.data()),
               static_cast<std::streamsize>(em_bytes.size()));
-    // footer: u32 magic + u64 em_length
+    // footer: v1 [u32 EMBD | u64 em_len] or v2 [u64 mem_limit | u32 EMB2 | u64 em_len]
     std::vector<uint8_t> footer;
-    append_u32_le(footer, EM_BUNDLE_MAGIC);
-    append_u64_le(footer, em_bytes.size());
+    if (mem_limit_set) {
+        append_u64_le(footer, mem_limit);
+        append_u32_le(footer, EM_BUNDLE_MAGIC_V2);
+        append_u64_le(footer, em_bytes.size());
+    } else {
+        append_u32_le(footer, EM_BUNDLE_MAGIC);
+        append_u64_le(footer, em_bytes.size());
+    }
     out.write(reinterpret_cast<const char*>(footer.data()),
               static_cast<std::streamsize>(footer.size()));
     out.flush();

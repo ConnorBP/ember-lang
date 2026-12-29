@@ -909,7 +909,9 @@ function createMarketServer(opts) {
       try { targetId = decodeURIComponent(pathname.slice('/api/v1/admin/users/'.length)); } catch (e) {
         return sendJson(req, res, 400, { ok: false, error: 'invalid user id' });
       }
-      const target = aa.state.users[targetId];
+      const target = Object.prototype.hasOwnProperty.call(aa.state.users, targetId)
+        ? aa.state.users[targetId]
+        : null;
       if (!target) return sendJson(req, res, 404, { ok: false, error: 'user not found' });
 
       let body;
@@ -1154,7 +1156,6 @@ function createMarketServer(opts) {
         return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       }
       try {
-        aa.recordRuntime(req);
         const viewer = viewerOf(req);
         let carts = loadCatalogPublic().map((x) => withViewer(x.entry, viewer));
         const tag = urlObj.searchParams.get('tag');

@@ -56,8 +56,12 @@ import "long_land.ember";
 import "long_table.ember";
 import "long_hooks.ember";
 import "long_start.ember";
+import "long_worlds.ember";
+import "long_worlds_ui.ember";
 import "long_fires.ember";
 import "long_flame.ember";
+import "long_night.ember";
+import "long_bench.ember";
 import "long_fires_hud.ember";
 import "long_pot.ember";
 import "long_first.ember";
@@ -108,7 +112,7 @@ fn reset_run() {
     g_lit = 0;
     g_lit_t = 0;
     g_banner_t = 0;
-    g_time = 1500;
+    g_time = 1500; g_t0 = 0;
     g_under = 0;
     g_play_t = 0;
     player_place();
@@ -175,6 +179,7 @@ fn start_play() {
     if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
     g_mode = M_PLAY;
     g_mt = 0;
+    g_run_on = 1;
     sfx_tick();
 }
 
@@ -233,8 +238,9 @@ fn world_tick(control: bool) {
         let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
         // B with L2 always places (even on a crate); SELECT with B on the D-pad layout
         g_force_place = g_stk != 0 ? btn(5) : btn(7);
+        let sits: bool = g_world == 3 && st_button(place_held || (g_stk != 0 && btn(8)), place_press, g_stk != 0 && btnp(8));      // (by night beside a fire: long_night.ember)
         if (g_stk != 0) {
-            if (btnp(8)) { use_press(); }
+            if (btnp(8) && !sits) { use_press(); }
             if (btnp(14)) { put_light(); }
             if (btnp(15)) { take_back(); }
             if (btn(16)) { g_drop_t += 1; } else { g_drop_t = 0; }
@@ -248,10 +254,10 @@ fn world_tick(control: bool) {
             }
         }
         let busy: bool = g_world == 3 && ll_busy();     // both hands are full (the ember pot): no blow, no digging, no placing
-        if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }      // (but USE: the bowl, a crate, a door, or the pot is set down)
+        if (busy) { ll_full_tick(); if (place_press && !sits) { do_use_target(); } }      // (but USE: the bowl, a crate, a door, or the pot is set down)
         let striking: bool = !busy && (swing_tick(mine_held) || (g_world == 3 && ct_strike(mine_held)));      // (a creature under the crosshair first, then a cart)
         if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
-        if (!busy) { place_tick(place_held && !striking, place_press); }
+        if (!busy) { place_tick(place_held && !striking && !sits, place_press && !sits); }
         if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
     } else {
         if (g_swing_t > 0) { g_swing_t -= 1; }
@@ -279,6 +285,7 @@ fn play_tick() {
     if (g_won != 0 && g_won_t > 120 && g_won_t < 700 && (btnp(4) || btnp(5))) { g_won_t = 700; }
     // Y: the satchel and making
     if (g_stk != 0 && btnp(9)) { world_tick(false); open_bag(0); return; }
+    if (g_world == 3) { let was: bool = st_on; let sat: bool = st_run(); st_ease(); if (sat || was) { world_tick(false); return; } }      // (one sits: the hours go by; the press that gets one up does nothing else)
     world_tick(true);
 }
 
@@ -291,11 +298,13 @@ fn static_view() {
 fn tick() {
     g_mt += 1;
     sv_poll();
+    wd_er_step();
     // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
     if (leaving() != 0) {
-        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_BAG || g_mode == M_PAUSE || g_mode == M_LEDGER || (g_mode == M_SET && g_set_back != M_TITLE))) { save_world(); g_sv_left = 1; }      // (the settings opened on the title: no run has begun, an empty one must not go over the save)
+        if (g_sv_left == 0 && g_run_on != 0 && (g_mode == M_PLAY || g_mode == M_BAG || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_last(); wd_note_left(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        g_run_on = 0;
         if (!ll_first_pick()) { draw_loading(); return; }
         if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }      // the Long Land: no island is laid; the console makes the land round the camera
         if (g_lt == 0) {
@@ -324,6 +333,7 @@ fn tick() {
         gl_loading();
         return;
     }
+    if (g_mode == M_WORLDS) { wd_tick(); return; }
     if (g_mode == M_TITLE) {
         read_layout();
         draw_title();
@@ -346,12 +356,14 @@ fn tick() {
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
         }
-        if ((g_have_save != 0 || save_bad()) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_world == 3 && g_wd_state != 0 && (btnp(2) || btnp(3) || btnp(8) || btnp(16) || btnp(17))) { wd_open(); return; }      // the list of worlds (the Long Land)
+        if (((g_world == 3 ? (save_bad() && g_wd_cur == 0) : g_have_save != 0 || save_bad())) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }      // (the Long Land: HOLD B is only the way out of a damaged first world; another world is made in the list, and an erase is asked twice there)
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
-        if ((btnp(4) || btnp(6)) && g_world == 3 && g_have_save == 0 && save_bad()) { g_ll_ask = 2; return; }
-        if (btnp(4) || btnp(6)) { start_play(); }
+        if (btnp(4) || btnp(6)) {      // one press goes on in the world whose name stands there, however many there are
+            if (g_world != 3) { start_play(); } else if (wd_known(g_wd_cur)) { wd_begin(); } else { wd_open(); return; }
+        }
         music_sync();
         return;
     }
@@ -367,7 +379,7 @@ fn tick() {
         if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(4)) { g_mode = M_PLAY; music_pause(0); g_mt = 0; open_bag(0); return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_last(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
     // the ledger

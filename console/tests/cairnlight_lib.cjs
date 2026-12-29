@@ -74,7 +74,7 @@ fn cl_dump() {
     tracen(g_yaw16); tracen(g_pitch16); tracen(g_done); tracen(g_lit); tracen(g_loam_taken);
     tracen(g_n_mined); tracen(g_n_placed); tracen(g_n_picked); tracen(items_flying()); tracen(inv_total());
     tracen(g_sel); tracen(g_wet); tracen(g_gen); tracen(goal_step()); tracen(g_dist_walked); tracen(g_jumps);
-    tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time);
+    tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time - g_t0);
     tracen(g_sv_state); tracen(g_have_save); tracen(g_sv_ok); tracen(g_fl_n); tracen(g_lag); tracen(g_fall); tracen(g_vx); tracen(g_vz); tracen(g_sprint);
     tracen(g_warm); tracen(g_bank); tracen(g_where); tracen(g_rate); tracen(c_count(true)); tracen(c_count(false)); tracen(g_deaths); tracen(bundle_count());
     tracen(crates_total()); tracen(g_sp_bad); tracen(g_light_viol); tracen(g_blows); tracen(g_blow_min); tracen(g_sow); tracen(g_kills);
@@ -88,7 +88,7 @@ fn tick() {
     if (op == 1) { cl_set_player(); }
     if (op == 2) { start_play(); g_sow = g_wx * g_wz; }
     if (op == 44) { start_play(); }
-    if (op == 3) { g_time = load(51); g_wnext = g_time + 60; }
+    if (op == 3) { g_time = load(51) + g_t0; g_wnext = g_time + 60; }      // (the hour of the calendar: the Long Land's first day begins earlier)
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
     if (op == 5) { g_mode = load(51); }
     if (op == 6) { g_sel = load(51); }
@@ -218,6 +218,7 @@ function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const 
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
+  if (!src.includes('global g_t0:')) return instrument(src + '\nglobal g_t0: i64 = 0;\n', world);      // (a cart from before the calendar)
   const w = world === undefined ? 0 : world;
   const GW = /global g_world: i64 = \d;/;
   if (!GW.test(src)) throw new Error('cannot find g_world');
@@ -235,7 +236,7 @@ const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'p
 // What the host keeps between runs of a cart: the two copies of each big-save slot (the files of the native host, the records of the
 // web one). `torn` marks a copy that a kill left half written: it fails its check, as the host's CRC would show.
 class BlobStore {
-  constructor() { this.slots = [0, 1, 2, 3].map(() => ({ a: null, b: null })); this.damaged = [false, false, false, false]; }
+  constructor() { this.slots = Array.from({ length: 16 }, () => ({ a: null, b: null })); this.damaged = Array(16).fill(false); }
   best(slot) {
     const { a, b } = this.slots[slot];
     const ok = (c) => c && !c.torn;
@@ -257,7 +258,7 @@ class Sess {
   // the host's side of the big saves: hand the stored world over (after the cart is loaded), and after each tick take what the cart saved
   attach(store, delay) {
     this.store = store; this.delay = delay === undefined ? 1 : delay;
-    for (let slot = 0; slot < 4; slot++) {
+    for (let slot = 0; slot < 16; slot++) {
       const best = store.damaged[slot] ? null : store.best(slot);
       if (best) { this.M.HEAPU8.set(best.bytes, this.M._ec_blob_buffer(slot)); this.M._ec_blob_provide(slot, best.bytes.length, 2, best.counter); }
       else this.M._ec_blob_provide(slot, 0, store.damaged[slot] ? 4 : 0, 0);
@@ -265,10 +266,10 @@ class Sess {
   }
   blobPoll() {
     const M = this.M;
-    for (let slot = 0; slot < 4; slot++) {
+    for (let slot = 0; slot < 16; slot++) {
       if (!M._ec_blob_pending(slot)) continue;
       const n = M._ec_blob_len(slot), ctr = M._ec_blob_counter(slot), p = M._ec_blob_data(slot);
-      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.delay });
+      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.slotDelay ? this.slotDelay(slot) : this.delay });
       M._ec_blob_taken(slot);
     }
     for (const q of this.queue.slice()) {

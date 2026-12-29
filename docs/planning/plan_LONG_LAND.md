@@ -129,7 +129,7 @@ the pass that reads the picture before costs 1.5 ms before it does anything [H],
 
 ## 3. The first goal, minute by minute (wave 1)
 
-A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The clock starts so that the first dusk falls at about minute eight.
+A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12 minutes). The first day of a world is five minutes longer: its first dusk falls at minute twelve (until 2026-12-28 at minute seven, in the middle of the second way).
 
 | Time | What happens | What the player learns or decides |
 |---|---|---|
@@ -138,11 +138,12 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 | 1:20 | The bowl catches: the sound, the light, white smoke. Two seconds later **a flame leaps from it back into the pot**: `A FLAME LEAPS BACK INTO YOUR POT / ANY FIRE THAT BURNS FILLS IT AGAIN` | where flames come from; the first walk begins with one in the hands |
 | 1:30 | **The fires answer.** One after the other four grey smokes rise, each with a note. The one in the east is double: a Great Cairn, it wants four fires round it. `THREE FIRES ANSWER. CHOOSE ONE` | **the hook of the game, before minute two** |
 | 1:50 | Look at a smoke: its land's name, its distance | the first real choice. West: the Emberwood, a dry road. North: the Rime, over a river, cold. South: the Fens, over a river, wet |
-| 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick, **and one emberstone** (set by hand in the first hut of each of the three ways) |
+| 2 to 4 | The road through the meadow; a hut with a crate, and a workstone at its door with a worn pick on it; the first village, dark | slate, wood, a hatchet, **and one emberstone** (set by hand in the first hut of each of the three ways) |
 | 4 to 6 | The river (north, south) or the wood's edge (west). A bridge with a gap of five to nine blocks | mend it, swim (wet, cold, and no pot can cross), or walk on to the dry pass |
-| 6 to 8 | Another land, other colours. The sun goes down | what the cold does |
-| 8 to 10 | The second fire asks its question. Light it, or sit out the night beside it | the first fire that needs a thought |
+| 6 to 8 | Another land, other colours | |
+| 8 to 10 | The second fire asks its question | the first fire that needs a thought |
 | 10 | It burns. `TWO FIRES. THE LAND IS WIDER THAN THIS`. New smokes rise behind it | **the first goal is done, and the next ones stand on the horizon** |
+| 11 to 13 | The sun goes down. `THE NIGHT IS NEAR. STAY BY THE FIRE / SIT DOWN TILL DAWN: HOLD L2` | what the cold does, and what a fire is for |
 
 **The pot or the stone.** A flame comes from any burning fire: in the pot it lives 9,000 ticks (150 seconds), dies in water that reaches the chest (wading one block deep keeps it where dry ground is within two blocks: a puddle, a pool's rim, a brook up to four wide; out in a river the spray takes it) and takes both hands (no digging, no placing, no blows; it can be set down and burns on).
 Or an emberstone: five minutes of cave and danger, no limit. A straight way between neighbours takes 49 to 106 seconds. So the pot is best where the way is ready, the stone where it is not, and there is a reason to mend a bridge *before* one needs it.
@@ -153,9 +154,24 @@ Or an emberstone: five minutes of cave and danger, no limit. A straight way betw
 - Whoever has no flame (the pot empty, no emberstone in the satchel) reads that before anything else, anywhere, by day and by night: `YOUR POT IS EMPTY. FETCH A FLAME / A FIRE BURNS 132 BLOCKS NORTH`, or `IN A HUT, 40 BLOCKS EAST` when a hut's crate is nearer and still full (at night only at half the way: a fire is warmth, too). A mark in the colour of flames stands over the place, a small flame on the strip, an empty pot in the corner. Near a fire: `A FIRE IS ABOVE / UP THE STAIR`, on top `FILL YOUR POT AT THE FIRE: L2`. A pot one left standing is named the same way. Huts that were emptied are remembered in the save.
 - With an emberstone the goal is `SET THE EMBERSTONE IN THE NEXT BOWL`; its first find says what it is for; USE on a cold bowl sets it, whatever the hand holds.
 - The next tower the line names is the one a player walks toward, not the nearest.
+- A lit hearth is a fire in all of this: it fills the pot, keeps its flame, and is named when it is the nearest.
 - **One word for one thing:** a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from a player is WARMTH (it was called embers, too).
 
 `cairnlight_flame_test` plays the newcomers, reads the screen every second and asks for a true way to a flame; then its bot does what the screen says and nothing else.
+
+**The first night (since 2026-12-28, `long_night.ember`).** It came at minute seven, far from any fire took all the warmth in 200 seconds, and a Rimer took it in five blows; whoever stayed by a fire waited four minutes. Now:
+
+- **The hour** is the calendar's: `day_t()`, `day_index()`, `day_start(d)` in `hud.ember`. The one clock `g_time` and every deadline on it are as before; the calendar of a new world begins 18,000 ticks later (`g_t0`, one bit in the section `POTS`), and until its first dusk the sun goes by more slowly. A world begun before has no such bit and keeps its hours.
+- **Which night that is:** the first one a player lives through in this world (`nt_had`, kept in the section `POTS`), not the calendar's first: who dies on the first day wakes on the second and still has it before them. A save from before this was kept has had it when its day is the second or later and a fire burns.
+- **One world, one of everything.** The hours, the gentle night, the benches and the pick, sitting, a called cart, a half laid line and the villagers belong to the world one is in. A world is read onto an empty slate (`ll_load_all` begins with `ll_new`), so that nothing of the world before goes into the next. Whoever adds state to the Long Land resets it in its `_new`.
+- **The cold of the first night** far from a fire takes 150 points a minute, four minutes for all of it (later nights 180; within 160 blocks of a fire 60, as ever). One Rimer at a time, three at most, half a blow.
+- **The goal names one thing**, from half a minute before the first dusk: stay by the fire, go to it (within 260 blocks), light a cold bowl within 70 that would take the flame now, else dig in; in a hole that is shut `YOU ARE SAFE IN HERE`. Beside a fire later nights are no news.
+- **Sitting down:** from dusk to sunrise within 8 blocks of a burning fire, 4 of a lit hearth or in a shut hole, USE held for half a second. 24 ticks of the clock go by in one, the night in twelve seconds; the eye goes down and looks up, the stars turn (`gpu.ember`). Warmth, hearths and kilns go by the clock, so nothing is skipped. Any button, a blow, or something cold within 8 blocks ends it. A tap of USE there does on letting go what a press does elsewhere.
+- **A watch fire's light** falls 12 blocks round its tower: a Rimer steams away in it as by a lamp, in every night.
+
+**The first tools (`long_bench.ember`).** At the door of each of the three huts stand a workstone with a worn slate pick on it (60 blocks), four slates and two logs. Set once, when one comes within 62 blocks, never before one's eyes, never where somebody has built; not in the frozen rule. USE takes the pick, the next USE opens the making, and what lies there is enough for a hatchet: with it comes resin, and with resin the bucket and the boat.
+
+**One text at a time.** A message goes before the banner, the banner before a hint, a hint before the list of keys, that before the village's news; what waits keeps its seconds. Danger does not wait: the hints about a blow, one's breath and the cold put aside whatever stands there, and it comes back after them.
 
 **The goal line is never empty.** Its sources, in this order: the next flame, for whoever has none; the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.
@@ -295,13 +311,15 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 
 | What | Numbers |
 |---|---|
-| kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
-| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do) |
+| kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done" (a cache that was opened; in the stop of an old line: its cart was put there), 41 light door (not used: a door's nine blocks are its state), 42 the part of a keeper's room was taken (in its desk); 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do, and the stone and the sun of a light door, the page and the part on a desk) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
-| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51, 56, 57 and 61 to 63 free (the Wicks are bodies of boxes) |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153): reuse (a box of a body shows only the corner of a picture) or raise the table |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
+| numbers of the land (`@land(n)`, `@far(n)`, `LL_NEWEST`; a region file holds the one it was built under) | 1 the land of waves 1 to 3, frozen: `cairnlight_land_pins.json` never changes by a byte; 2 the caves, light doors and small places, frozen when published: `cairnlight_land_pins2.json`; 3 wave 6 |
+| units a piece, mean / most (limit 480,000 / 720,000 for land 2) | land 1: 345,000 / 601,000; land 2: 405,400 / 680,477 |
 
 ### 4.6 Caves
 
@@ -318,12 +336,21 @@ Wave 4 gives each a sign that can be read **from outside**:
 
 SHINE MOSS grows only on the way to a hall: whoever notices needs no marks.
 
+**As built (2026-12-29, land 2).** `long_caves2.ember` makes them, `long_keeper.ember` is the game's side.
+
+- A lot of 64 x 64 blocks holds at most one site, wholly inside it, so no border of a region (512) ever cuts one. Sites keep clear of fires, villages, roads, the huts of home, rule 1's places and open water below. The nearest signed mouth lies 35 to 212 blocks from home's fire on 60 lands, 89 in the middle; 252 of 320 marches have one at least, 82 of 320 a keeper's stair.
+- A mouth is an outcrop 13 wide with a hole that goes down at once; each sign has a shape and a colour of its own. The hall is round, 13 across, up to 6 high.
+- **The door opens at light 8, not 12:** slag gives 11 beside the stone, a burning block 10, the ember pot 9. It stands open for whoever is about in the room and shuts behind one who sits down there for the night. It rises through running water; no keg breaks it.
+- **By night** a hall with a light in it and a keeper's room are safe places in the words of the goal, and one may sit down there. The way down is none.
+- The far map knows no outcrops and no towers (far cells of land 2 are those of land 1), so they appear at about 96 blocks.
+- **An old world** is of land 1 and stays so, also where nobody has been yet, until its player chooses GROW. Then every region of 512 blocks in which nothing was ever changed takes land 2. Whoever stood where a rock stands now stands beside it.
+
 ### 4.7 Small places
 
 Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or village, never the kind of its eight neighbours. A straight walk meets one every 29 seconds on average [PC]. Each has something to take, to use or to know.
 
 - **Wave 1 (4):** hut with a cache; ring of standing stones, bronze in its middle; star crater with sky-iron; watch post with a far view.
-- **Wave 4 (12):** stub of old track with a cart that still rolls; broken bridge without a road; sunken boat; charcoal stack; shadow tower (at the hour on its stone the tip of its shadow lies on the cache); well into a cave; sluice with a dry lake; frozen ship; salt pan; keeper's grave with a page; Mossback's nest; an arch, and nothing but an arch.
+- **Wave 4 (12), built with land 2:** stub of old track with a cart that still rolls (the land cannot hold a cart: the game puts it there once, when one first comes near); broken bridge without a road; sunken boat; charcoal stack; shadow tower (at the hour on its stone the tip of its shadow lies on the cache); well into a cave; sluice with a dry lake; frozen ship; salt pan; keeper's grave with a page; Mossback's nest; an arch, and nothing but an arch.
 - **Wave 6 (8, land number 3):** old belt works; bell frame without its bell; bee tree; lightning tree; kite mast; orchard; a kiln still warm; a camp of two Wicks who got lost.
 
 ### 4.8 The Wicks, loads and orders (waves 2 and 3)

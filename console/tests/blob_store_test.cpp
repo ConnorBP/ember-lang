@@ -35,6 +35,20 @@ int main() {
     if (!dir) { std::fprintf(stderr, "no temp dir\n"); return 2; }
     const fs::path base = fs::path(dir) / "world.epsav";
     bool damaged = false;
+    // the sixteen slots: a world of a cart kept apart from the old four (slots 4 to 15 are the Long Land's worlds); each is its own pair of files and never reads another's
+    {
+        bool dmg = false;
+        check(ls::kBlobSlots == 16, "the host has sixteen big-save slots");
+        for (int s = 4; s < ls::kBlobSlots; ++s) check(ls::blob_write(base, s, uint32_t(s), payload(uint32_t(100 + s)), &dmg), "write slot " + std::to_string(s));
+        bool same = true;
+        for (int s = 4; s < ls::kBlobSlots; ++s) { const ls::BlobRead r = ls::blob_read_best(base, s); same = same && r.state == 2 && r.counter == uint32_t(s) && r.data == payload(uint32_t(100 + s)); }
+        check(same, "each of the slots 4 to 15 reads back its own bytes");
+        check(ls::blob_read_best(base, 3).state == 0, "the slots 0 to 3 are untouched by writes to 4 to 15");
+        std::vector<uint8_t> raw5;
+        ls::read_bounded_bytes(ls::blob_path(base, 5, 'a'), raw5, 1 << 20);
+        uint32_t c = 0; std::vector<uint8_t> d;
+        check(!raw5.empty() && ls::blob_decode(raw5, 5, &c, &d) && !ls::blob_decode(raw5, 6, &c, &d), "a copy of slot 5's file is not taken for slot 6 (a world is never another world's)");
+    }
     // a fresh slot
     check(ls::blob_read_best(base, 1).state == 0, "a slot with no files is state 0");
     check(ls::blob_write(base, 1, 1, payload(1), &damaged) && ls::blob_read_best(base, 1).state == 2, "a first write reads back");

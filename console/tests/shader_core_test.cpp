@@ -1657,6 +1657,22 @@ int main(int argc, char** argv) {
     }
   }
 
+  {   // the vector rewrite leaves out the functions that have nothing of a vector (shader_prep.cpp, Census). Each way a vector can come into a function, one at a time and nothing else of
+      // vectors beside it: were the function taken for one without, `+ - *` on a struct would reach the type check, and the cart would not load
+    const std::string head = "struct Box { p: vec3; n: i64; }\nstruct Plain { a: i64; b: i64; }\nstruct Hit { id: i64; side: i64; u: f32; v: f32; far: f32; at: vec3; out: vec3; x: i64; y: i64; z: i64; }\nglobal gv: vec3;\nglobal ga: vec3[4];\nglobal gb: Box[2];\nglobal gr: f32 = 0.0;\n@grid(4, 4) global cells: u8[16];\n"
+                             "fn give(k: i64) -> vec3 { return vec3(k as f32, 2.0, 3.0); }\nfn size(v: vec3) -> f32 { return length(v); }\nfn pl(k: i64) -> Plain { return Plain { a: k, b: k * 2 }; }\n"
+                             "@shader fn s(x: f32, y: f32) -> i64 { return lit(3, 60); }\n";
+    const std::pair<const char*, const char*> ways[] = {
+        {"a global vector", "gv = gv + gv;"}, {"a function that gives one", "gr = size(give(1) * 2.0);"}, {"an array of them", "ga[0] = ga[1] - ga[2];"},
+        {"a field of a struct", "gr = size(gb[1].p + gb[0].p);"}, {"the word vec3", "let a = vec3(1.0, 2.0, 2.0) * 3.0;"}, {"a `let` with its type", "let a: vec3 = gv; gr = size(a + a);"},
+        {"a `let` without one", "let a = give(2); let b = a; gr = size(b - a);"}, {"length of a sum", "gr = length(give(1) + give(2));"}, {"dot", "gr = dot(give(1), give(2) * 2.0);"},
+        {"the console's ray", "let a = vox_ray(3.0, 4.0) * 2.0;"}, {"the console's eye place", "let a = vox_pos() + vox_pos();"}, {"a vector in a loop's head", "for (let mut a: vec3 = gv; gr < 1.0; gr += 1.0) { gr = size(a + a) + 2.0; }"},
+        {"`+=` on a vector", "gv += gv;"}, {"minus before one", "gv = -gv;"}, {"a struct handed on from a call's field", "gr = pl(3).b as f32;"}, {"a comma index", "cells[1, 2] = 3; gr = cells[1, 2] as f32;"}};
+    for (const auto& w : ways) {
+      const bool l = load(head + "fn only() { " + w.second + " }\n@on_tick fn tick() { only(); shade(s); }\n") >= 0;
+      ok(l && ec_tick(0) == 0, std::string("a vector comes into a function by one way alone: ") + w.first + " (" + (l ? "" : diag().substr(0, 160)) + ")");
+    }
+  }
   {   // J6, last in the file (a stopped game makes the loads after it slow)
     // a helper that the game calls as well: in a pixel a read outside the array is 0, in the game it stops the game as in a cart without a shader
     const std::string helper = "global cells: u8[16];\nglobal far: i64 = 3;\nfn look(i: i64) -> i64 { return cells[i] as i64; }\n"

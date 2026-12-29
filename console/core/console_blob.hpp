@@ -1,4 +1,4 @@
-// console_blob.hpp - big saves for carts that need them (plan_BLOCK_GAME_FULL 2.2, 4.4): four slots of up to 128 KB a cart, handed
+// console_blob.hpp - big saves for carts that need them (plan_BLOCK_GAME_FULL 2.2, 4.4): sixteen slots of up to 128 KB a cart, handed
 // to the host as bytes. The core only keeps the latest bytes of each slot and a state; the host stores them (two copies, a
 // checksum, its own thread or IndexedDB) and says when they are safe. Nothing here touches a file.
 //
@@ -11,7 +11,7 @@
 
 namespace ember::console::blob {
 
-constexpr int kSlots = 4;
+constexpr int kSlots = 16;   // (slots 0 to 3 were the first four; the cart names one in the low four bits of blob_save's second argument)
 constexpr int kMaxBytes = 131072;
 
 // One moment for the save (console_vox_region.cpp): while an endless world is in play, a blob_save makes the changed regions of the world safe first; the blob is handed to the host

@@ -15,7 +15,7 @@ const FI_STEP: i64 = 40;           // ticks between two answers
 const FI_BANNER: i64 = 420;        // seven seconds
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 // what a bowl says when it will not take a flame, and the other lines
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24;
 // the goal line's sources (the step number the game sees in world 3)
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -168,14 +168,15 @@ fn fi_land_here() -> i64 {                    // the kind of the land under the 
     fi_lc_x = cx; fi_lc_z = cz; fi_lc_k = k;
     return k;
 }
-fn ll_calm() -> bool { return g_time % DAY_TICKS >= 40000; }       // dawn: the wind of the Teeth falls
+fn ll_calm() -> bool { return day_t() >= 40000; }       // dawn: the wind of the Teeth falls
 fn ll_gale() -> bool {                         // the Teeth always but at dawn; the Rime in gusty slices of 80 seconds
     if (ll_calm()) { return false; }
     let k: i64 = fi_land_here();
     if (k == LL_TEETH) { return true; }
-    return k == LL_RIME && hash(g_time / DAY_TICKS + 31, (g_time % DAY_TICKS) / 4800) % 3 == 0;
+    return k == LL_RIME && hash(day_index() + 31, day_t() / 4800) % 3 == 0;
 }
-fn ll_sleet_at(t: i64) -> bool {               // never on the first day; the Rime one slice in four of 40 seconds, the Teeth one in eight
+fn ll_sleet_at(clock: i64) -> bool {               // never on the first day; the Rime one slice in four of 40 seconds, the Teeth one in eight
+    let t: i64 = clock - g_t0;
     if (t < DAY_TICKS) { return false; }
     let k: i64 = fi_land_here();
     if (k != LL_RIME && k != LL_TEETH) { return false; }
@@ -359,7 +360,7 @@ fn fi_catch(i: i64, by_pot: bool) -> bool {
     if (by_pot) { fi_ps = FP_EMPTY; g_pot = 0; }
     if (fi_n == 1) { fi_leap(); }          // the first of all gives a flame back
     fi_outf = 0; fi_hw = 0; fi_m_t = 0; fi_flags(); fi_schedule(mx, mz); fi_gdirty = 1;
-    fi_ban_t = FI_BANNER + fi_jp; fi_ban_i = i; fi_ban_g = ft_g[i]; fi_ban_k = ft_k[i];
+    fi_ban_t = FI_BANNER; fi_ban_i = i; fi_ban_g = ft_g[i]; fi_ban_k = ft_k[i];
     fi_wider = fi_n == 2 ? 5400 : 0; fi_ring = ft_g[i] != 0 ? 10800 : 0;
     sfx_light(); music_lit(); save_soon();
     return true;
@@ -408,6 +409,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
         if (t >= 0) { fi_claim(t); return true; }
         return false;
     }
+    if (id == B_HEARTH_LIT && fi_ps == FP_EMPTY) { g_pot = FI_POT_MAX; fi_ps = FP_HAND; fi_outf = 0; fi_gdirty = 1; fi_say(FM_FILLED); sfx_light(); return true; }      // a lit hearth fills the empty pot, too
     let b: i64 = fi_bowl_at(x, y, z);
     if (b >= 0) {
         if (ft_b[b] != 0) {                      // a burning fire fills the pot
@@ -465,11 +467,6 @@ fn fi_wait_poll() {
 global fi_gfill: i64 = 0;                      // 1: no flame and a burning fire within 14 blocks: the lines say how its flame is taken, and what comes then
 global fi_bg: i64 = 0; global fi_g: i64 = G_CARRY; global fi_gt: i64 = 0 - 1; global fi_gw: i64 = 0 - 1;     // the code, the table entry it points at, a waiting bowl
 global g_fm_x: i64 = 1 << 40; global g_fm_z: i64 = 1 << 40;
-fn fi_near_cold(r: i64) -> i64 {              // a cold bowl within r blocks that answers, or -1
-    let mut best: i64 = 0 - 1; let mut bd: i64 = r * r;
-    for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] == 0 && ft_a[i] != 0) { let d: i64 = fi_d2(i); if (d < bd) { bd = d; best = i; } } }
-    return best;
-}
 fn fi_begun(i: i64) -> bool {                // a stone waits in bowl i and its rule still says no: fi_bg is why (a rule that holds leaves the line to the next source, never an empty one)
     let r: i64 = fi_rule(i);
     if (r == FM_NONE) { return false; }
@@ -478,20 +475,19 @@ fn fi_begun(i: i64) -> bool {                // a stone waits in bowl i and its 
 }
 fn fi_goal_calc() {
     fi_sync();
-    let night: bool = night_level() >= 2;
     fi_gw = 0 - 1;
     for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] == 0 && vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE && fi_gw < 0) { fi_gw = i; } }
     let home: i64 = fi_pick(1);
     if (fi_n == 0) { ll_carry_calc(fi_ti(0, 0)); }
     fi_hut_calc();
     fi_flame_calc(home);
-    fi_gfill = (fi_fs == FS_FIRE && fi_fd < 14) ? 1 : 0;
+    fi_gfill = (fi_fs == FS_FIRE && fi_fd < 14) || (fi_fs == FS_HEARTH && fi_fd <= 4) ? 1 : 0;
     let next: i64 = fi_next(home);
     let mut g: i64 = G_FAR; let mut t: i64 = home;
     if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
     // no flame: first of all where the next one is (long_flame.ember), at any place, by day and by night. (But a stone that waits in a bowl near by has its own: what its rule asks goes first. In a Great Cairn it waits for other fires)
-    else if (fi_fs != FS_NONE && fi_gfill == 0 && !(fi_gw >= 0 && fi_d2(fi_gw) < 48 * 48 && fi_begun(fi_gw) && fi_bg / 1000 != FM_GREAT)) { g = G_OUT; t = fi_ft; }
-    else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) { g = G_NIGHT; t = fi_near_cold(70); if (t < 0) { t = home; } }      // beside a burning fire the night is no news: the line stays with what comes next (TWO FIRES at minute ten is lit after dusk)
+    else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(fi_gw >= 0 && fi_d2(fi_gw) < 48 * 48 && fi_begun(fi_gw) && fi_bg / 1000 != FM_GREAT)) { g = G_OUT; t = fi_ft; }
+    else if (nt_calc(home) != NV_NONE) { g = G_NIGHT; t = nt_t; }          // (long_night.ember)
     else if (fi_gw >= 0 && fi_begun(fi_gw)) { g = G_BEGUN; t = fi_gw; }
     else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = next; }
     else if (fi_ring > 0 && fi_n > 1 && next >= 0) { g = G_RING; t = next; }
@@ -530,7 +526,7 @@ fn fires_marker() { if (fi_gt < 0 && fi_g != G_OUT) { g_fm_x = NONE; g_fm_z = NO
 
 // ---- the start, the save, the way home ----
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 1;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 1; hb_bits_set(0);
 }
 global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
 fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }      // the march of the fire lit last, or home's before any
@@ -552,16 +548,18 @@ fn lf_save(a: u8[], at: i64) -> i64 {
         q += 8;
     }
     let p: i64 = at + 3 + fi_n * 2;
-    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11) | (g_ll_huts << 12) | (fi_hk << 15)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
+    put32(a, p, FI_TAG_POTS); put32(a, p + 1, 3 + fi_pt_n * 4); put32(a, p + 2, fi_ps | (fi_outf << 8) | (fi_gap << 9) | (fi_hw << 10) | ((g_ll_keys >= LL_KEYS ? 1 : 0) << 11) | (g_ll_huts << 12) | (fi_hk << 15) | ((g_t0 != 0 ? 1 : 0) << 16) | (hb_bits() << 17) | ((nt_had ? 2 : 1) << 25)); put32(a, p + 3, g_pot); put32(a, p + 4, fi_pt_n);
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { put32(a, p + 5 + i * 4, fi_pt_x[i]); put32(a, p + 6 + i * 4, fi_pt_y[i]); put32(a, p + 7 + i * 4, fi_pt_z[i]); put32(a, p + 8 + i * 4, fi_pt_t[i]); }
     return p + 5 + fi_pt_n * 4;
 }
+global fi_nt: i64 = 0;                         // the gentle night in the save: 2 lived through, 1 not yet, 0 a save from before it was kept (then it is over from the second day on, where a fire burns)
 fn fi_load_end() {                             // a save that says "no fire burns and no flame is left" cannot be: the start is never lost
+    nt_had = fi_nt == 2 || (fi_nt == 0 && day_index() > 0 && fi_burn_n() > 0);
     if (fi_n == 0 && fi_ps == FP_EMPTY) { fi_ps = FP_HAND; g_pot = FI_POT_FLOOR; }
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 0;
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 0; g_t0 = 0; hb_bits_set(0); fi_nt = 0;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
@@ -571,7 +569,7 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
             fi_read(a, (p + 3) * 4, n);
         } else if (tag == FI_TAG_POTS && len >= 3) {
             let w: i64 = get32(a, p + 2);
-            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_ll_huts = (w >> 12) & 7; fi_hk = (w >> 15) & 1; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
+            fi_ps = clamp(w & 255, 0, 2); fi_outf = (w >> 8) & 1; fi_gap = (w >> 9) & 1; fi_hw = (w >> 10) & 1; g_ll_keys = ((w >> 11) & 1) * LL_KEYS; g_ll_huts = (w >> 12) & 7; fi_hk = (w >> 15) & 1; g_t0 = ((w >> 16) & 1) * LL_FIRST_DAY; hb_bits_set((w >> 17) & 255); fi_nt = (w >> 25) & 3; g_pot = clamp(get32(a, p + 3), 0, FI_POT_MAX);
             let n: i64 = min(min(get32(a, p + 4), 4), (len - 3) / 4);
             fi_pt_n = max(n, 0);
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_x[i] = get32(a, p + 5 + i * 4); fi_pt_y[i] = get32(a, p + 6 + i * 4); fi_pt_z[i] = get32(a, p + 7 + i * 4); fi_pt_t[i] = get32(a, p + 8 + i * 4); }
@@ -588,9 +586,10 @@ fn lf_tick() {
     fi_leap_tick(); fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
-    if (fi_ban_t > 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
-    if (fi_vil != 0 && fi_by == 0 && fi_m_t <= 0) { fi_vil = 0; let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } }      // the fire burns: its village is the next thing to see, once one leaves the tower (on top one looks at the smokes)
-    if (fi_m_t > 0) { fi_m_t -= 1; }
+    let calm: bool = !hint_danger();          // (a text that danger put aside keeps its time)
+    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0 && calm) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
+    if (fi_vil != 0 && fi_by == 0 && fi_m_t <= 0 && fi_ban_t <= 0 && g_hint_now < 0 && (g_ll_keys == 0 || g_ll_keys >= LL_KEYS)) { fi_vil = 0; let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } }      // the fire burns: its village is the next thing to see, once one leaves the tower (on top one looks at the smokes)
+    if (fi_m_t > 0 && calm) { fi_m_t -= 1; }
     if (fi_wider > 0) { fi_wider -= 1; }
     if (fi_ring > 0) { fi_ring -= 1; }
 }

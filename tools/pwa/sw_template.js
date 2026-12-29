@@ -75,7 +75,10 @@ async function asset(event, url) {
   const hit = await cache.match(request, { ignoreVary: true });
   if (hit) return hit;
   const response = await fetch(request);
-  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION) event.waitUntil(cache.put(request, response.clone()));
+  const cc = (response.headers.get('cache-control') || '').toLowerCase();
+  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION && !/\b(?:no-store|private)\b/.test(cc)) {
+    event.waitUntil(cache.put(request, response.clone()));
+  }
   return response;
 }
 
@@ -91,6 +94,7 @@ self.addEventListener('fetch', function (event) {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === WORKER_PATH || !url.pathname.startsWith(SCOPE_PATH)) return;
+  if (url.pathname.startsWith(SCOPE_PATH + 'api/') || url.pathname === SCOPE_PATH + 'admin' || url.pathname.startsWith(SCOPE_PATH + 'admin/') || url.pathname.startsWith(SCOPE_PATH + 'handheld/')) return;
   if (request.mode === 'navigate') {
     if (PAGE_PATHS.includes(url.pathname)) event.respondWith(page(request));
     return;

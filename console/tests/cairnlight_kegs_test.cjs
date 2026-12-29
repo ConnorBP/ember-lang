@@ -63,7 +63,7 @@ fn tick() {
     if (op == 26) { let a: u8[] = zt_buf[..]; lk_load_save(a, load(51), load(52)); zt_state(); }
     if (op == 27) { for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { tracen(lk_kt[i] > 0 ? lk_kt[i] : 0); tracen(lk_kx[i]); tracen(lk_ky[i]); tracen(lk_kz[i]); } for (let mut i: i64 = 0; i < lk_bn; i += 1) { tracen(lk_bx[i]); tracen(lk_by[i]); tracen(lk_bz[i]); tracen(lk_ba[i]); } }
     if (op == 28) { f_add(load(51), load(52), load(53), load(54), load(55)); }
-    if (op == 29) { g_time = load(51); }
+    if (op == 29) { g_time = load(51) + g_t0; }
     if (op == 30) { fi_pt_n = 1; fi_pt_x[0] = load(51); fi_pt_y[0] = load(52); fi_pt_z[0] = load(53); fi_pt_t[0] = 9000; }
     if (op == 31) { for (let mut i: i64 = 0; i < NC; i += 1) { c_k[i] = 0; } }
     if (op == 32) { let a: u8[] = zt_buf[..]; put32(a, load(51), load(52)); }

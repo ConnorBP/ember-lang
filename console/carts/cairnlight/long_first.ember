@@ -54,7 +54,8 @@ fn ll_wake_before(mx: i64, mz: i64) {        // (the land round the tower is the
     g_lag = 0;
 }
 // a new world begins (long_start.ember: the land is there): the first picture shows what the goal line speaks of
-fn ll_begin() { ll_wake_before(0, 0); g_time = 600; g_wnext = 660; }      // (a day begins; its dusk falls at minute seven to eight)
+const LL_FIRST_DAY: i64 = 18000;        // the first day is five minutes longer: its dusk falls at minute twelve
+fn ll_begin() { ll_wake_before(0, 0); g_time = 600; g_wnext = 660; g_t0 = LL_FIRST_DAY; }      // (a day begins)
 
 // waking after a death: at the last fire you lit, or by the hearth when it was lit (or slept by) after that fire. The land there may be far away: it is made first, behind a dark picture
 global g_ll_wk: i64 = 0;                // ticks the waking has waited for the land; 0: nobody is waking
@@ -142,7 +143,7 @@ fn ll_walk_keys() -> i64 { if (kb()) { return text("W A S D WALK, ARROWS LOOK");
 // ---- the prompt at the crosshair ----
 global g_ll_edges: i64 = 0;              // blocks set before the feet at an edge: the prompt stops after a dozen
 global g_ll_full: i64 = 0;               // ticks left in which "both hands are full" is said (you pressed the button that digs)
-const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6; const LP_BELL: i64 = 7;
+const LP_NONE: i64 = 0; const LP_LIGHT: i64 = 1; const LP_FILL: i64 = 2; const LP_TAKE: i64 = 3; const LP_GIFT: i64 = 4; const LP_COLD: i64 = 5; const LP_KEG: i64 = 6; const LP_BELL: i64 = 7; const LP_PICK: i64 = 8;
 // At an edge, looking out over it, a block goes before your feet, level with the ground you stand on: a bridge is mended walking on. It is asked where the crosshair finds nothing to build on, or
 // only the bed of a water. NONE where something stands ahead or the ground goes on
 fn ll_edge_target() -> i64 {
@@ -219,6 +220,8 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
     if (is_none(c)) { return LP_NONE; }
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let id: i64 = vox_get(x, y, z);
     if (id == B_POT) { return LP_TAKE; }
+    if (id == B_WORKSTONE) { return hb_at(x, y, z) >= 0 ? LP_PICK : LP_NONE; }
+    if (id == B_HEARTH_LIT) { return fi_ps == FP_EMPTY ? LP_FILL : LP_NONE; }
     if (id == B_KEG && fi_ps == FP_HAND && lk_find(x, y, z) < 0) { return LP_KEG; }
     if (id == B_BELL) { return LP_BELL; }
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
@@ -250,7 +253,10 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (bt_on || ct_on || tk_laying() || lw_prompt()) { return true; }      // (in a boat or a cart, and while track is laid, nothing is dug or placed)
     if (g_aimc < 0 && !is_none(g_hit) && fi_n == 0 && aimed_id() == B_CAIRN && ll_aim() == LP_NONE && !ll_busy() && !ll_holds_block()) { return true; }      // (the tower's own wall: nothing to say)
     if (g_aimc >= 0) { return false; }
+    if (st_on) { return true; }
     let a: i64 = ll_aim();
+    if ((a == LP_NONE || a == LP_FILL) && st_may()) { if (a == LP_FILL) { ll_key2("FILL THE POT"); } st_prompt(a == LP_FILL ? 90 : 80); return true; }          // (by night beside a fire: long_night.ember)
+    if (a == LP_PICK) { ll_key2("TAKE THE PICK"); return true; }
     if (a == LP_LIGHT) { ll_key2("LIGHT THE FIRE"); return true; }
     if (a == LP_FILL) { ll_key2("FILL THE POT"); return true; }
     if (a == LP_TAKE) { ll_key2("TAKE THE POT UP"); return true; }
@@ -308,6 +314,7 @@ fn ll_load_hands() {
     """, 55);
 }
 fn ll_draw_hands() {
+    if (kp_busy()) { return; }          // (who reads a page holds the page)
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
     let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
     let glow: bool = g_hd_st > 0;
@@ -327,7 +334,7 @@ fn ll_draw_hands() {
 global g_ll_keys: i64 = 0;               // ticks this list has been shown (kept in the save as "seen")
 const LL_KEYS: i64 = 480;
 fn ll_keys_draw() {
-    if (g_set_hints == 0 || fi_n == 0 || g_ll_keys >= LL_KEYS || fi_ban_t > 0) { return; }
+    if (g_set_hints == 0 || fi_n == 0 || g_ll_keys >= LL_KEYS || fi_ban_t > 0 || fi_m_t > 0 || g_hint_now >= 0 || st_on) { return; }
     let i: i64 = fi_ti(0, 0);
     if (i < 0 || fi_n > 1) { g_ll_keys = LL_KEYS; return; }
     if (g_ll_keys == 0 && (fi_d2(i) < 36 || g_py >> 8 > ft_y[i] - 6)) { return; }     // still in the tower or on it

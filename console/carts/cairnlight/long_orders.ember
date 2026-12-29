@@ -18,8 +18,9 @@ const LD_MODEL: i64 = 2;
 const LD_FULL: i64 = 4095;
 const LD_NEED: i64[8] = [8, 8, 12, 8, 4, 12, 8, 8];
 const LD_W: i64[8] = [2, 2, 2, 4, 2, 2, 2, 2];                  // a load's weight in a cart, in halves (iron twice)
-const LD_T: i64[8] = [15, 16, 17, 18, 19, 32, 33, 34];            // the picture of each good (T_LL + n)
-const LD_BAR: i64 = 35;                                           // 35 to 37: the bar of its state: green, amber, red
+const LD_T: i64[8] = [68, 69, 70, 71, 72, 73, 74, 75];              // texture slots 68..75 (free below T_TOP0=80; avoids T_LL collisions)
+const LD_BAR: i64 = 76;                                           // 76 to 78: the bar of its state: green, amber, red
+const LD_T_BOARD: i64 = 79;                                       // the order board face (avoids TK_T_SIDE at T_LL + 29)
 const LD_SPEED: i64 = 171;                                        // 2.5 blocks a second (WALK16 is 4.2)
 global ld_good: i64 = 0 - 1; global ld_state: i64 = 0; global ld_age: i64 = 0;          // what is in your arms
 global ld_cnt: i64[8]; global ld_coal: i64 = 0;                    // the work done towards each good
@@ -47,9 +48,9 @@ fn ld_fear(g: i64) -> i64 {
     if (g == 4) { return text("IT MELTS BY DAY"); } if (g == 5) { return text("BUMPS SPILL IT"); } if (g == 6) { return text("WATER DISSOLVES IT"); } return text("A FALL OR A FLAME");
 }
 
-// ---- the pictures (T_LL + 15 to 19, 32 to 37: eleven of the twelve the plan gives this package) and the model ----
+// ---- the pictures (texture slots 68..79, free below T_TOP0=80) and the model ----
 fn ld_load() {
-    ll_tex(r"""
+    vox_tex(r"""
         dcddcddc
         cdcdcdcd
         ddcddcdd
@@ -58,8 +59,8 @@ fn ld_load() {
         ddcdcddc
         cdddcdcd
         dcdcddcd
-    """, 15);
-    ll_tex(r"""
+    """, LD_T[0]);
+    vox_tex(r"""
         b8bb8bb8
         8b8bb8b8
         bb8b8bbb
@@ -68,8 +69,8 @@ fn ld_load() {
         8bb8b8bb
         b8bb8bb8
         bb8bbb8b
-    """, 16);
-    ll_tex(r"""
+    """, LD_T[1]);
+    vox_tex(r"""
         e4ee4ee4
         4e4ee4e4
         ee4e4eee
@@ -78,8 +79,8 @@ fn ld_load() {
         4ee4e4ee
         e4ee4ee4
         ee4eee4e
-    """, 17);
-    ll_tex(r"""
+    """, LD_T[2]);
+    vox_tex(r"""
         35337533
         33533353
         53333733
@@ -88,8 +89,8 @@ fn ld_load() {
         33353733
         35333335
         33733533
-    """, 18);
-    ll_tex(r"""
+    """, LD_T[3]);
+    vox_tex(r"""
         76777677
         67767767
         77677f77
@@ -98,8 +99,8 @@ fn ld_load() {
         67776777
         77f77767
         76777677
-    """, 19);
-    ll_tex(r"""
+    """, LD_T[4]);
+    vox_tex(r"""
         ddfddddf
         dddddfdd
         fddddddd
@@ -108,8 +109,8 @@ fn ld_load() {
         dfdddfdd
         ddddddd.
         fdddfddd
-    """, 32);
-    ll_tex(r"""
+    """, LD_T[5]);
+    vox_tex(r"""
         77677776
         76777767
         67777677
@@ -118,8 +119,8 @@ fn ld_load() {
         67777767
         77677777
         77776777
-    """, 33);
-    ll_tex(r"""
+    """, LD_T[6]);
+    vox_tex(r"""
         11811111
         11111181
         81111111
@@ -128,8 +129,8 @@ fn ld_load() {
         18111111
         11111118
         11811111
-    """, 34);
-    ll_tex(r"""
+    """, LD_T[7]);
+    vox_tex(r"""
         eeeeeeee
         eeeeeeee
         eeeeeeee
@@ -138,8 +139,8 @@ fn ld_load() {
         eeeeeeee
         eeeeeeee
         eeeeeeee
-    """, 35);
-    ll_tex(r"""
+    """, LD_BAR);
+    vox_tex(r"""
         bbbbbbbb
         b77bbddb
         b7ebbdab
@@ -148,9 +149,9 @@ fn ld_load() {
         b77bbddb
         b7cbb97b
         bbbbbbbb
-    """, 29);
-    vox_block(B_BOARD, T_LL + 29, T_WOOD_TOP, 0);
-    ll_tex(r"""
+    """, LD_T_BOARD);
+    vox_block(B_BOARD, LD_T_BOARD, T_WOOD_TOP, 0);
+    vox_tex(r"""
         cccccccc
         cccccccc
         cccccccc
@@ -159,8 +160,8 @@ fn ld_load() {
         cccccccc
         cccccccc
         cccccccc
-    """, 36);
-    ll_tex(r"""
+    """, LD_BAR + 1);
+    vox_tex(r"""
         99999999
         99999999
         99999999
@@ -169,7 +170,7 @@ fn ld_load() {
         99999999
         99999999
         99999999
-    """, 37);
+    """, LD_BAR + 2);
 }
 fn ld_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(LD_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
 // the one model, made anew for each load drawn: a DISTINCT 3D silhouette per good (shapes first, colours second) plus the state bar
@@ -177,9 +178,9 @@ fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
 // h: half the width in sixteenths (7 in the world, 4 in the arms)
 fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = T_LL + LD_T[g];
+    let t: i64 = LD_T[g];
     let ht: i64 = max(4, (h * 10) / 7);
-    let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
+    let bc: i64 = LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
     if (g == 0) {
         // GRAIN: tall cinched golden sheaf bundle with flared top & bottom and a dark waist band
         ld_box(0 - h, 0, 0 - h + 1, h, max(3, ht / 3), h - 1, t);
@@ -212,7 +213,7 @@ fn ld_boxes2(g: i64, st: i64, h: i64) {
         // ICE: clear blue block that visibly shrinks as it melts (st: 0..4095)
         let ih: i64 = max(2, ((ht + 2) * clamp(st, 512, LD_FULL)) >> 12);
         ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, ih, h - 1, t);
-        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), T_LL + 33);
+        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), LD_T[6]);
     } else if (g == 5) {
         // GLASS SAND: slumped wide cloth sack gathered to an open pale-sand mouth on top
         ld_box(0 - h, 0, 0 - h + 1, h, max(3, (ht * 6) / 10), h - 1, BT_T_LIGHT);
@@ -228,7 +229,7 @@ fn ld_boxes2(g: i64, st: i64, h: i64) {
         // BLACK POWDER: compact dark keg with a bold crimson danger band
         let kh: i64 = max(5, ht);
         ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, kh, h - 1, t);
-        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, T_LL + LD_BAR + 2);
+        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, LD_BAR + 2);
         ld_box(0 - h + 1, kh, 0 - h + 1, h - 1, kh + 1, h - 1, BT_T_DARK);
     }
     // compact state bar along the bottom front edge when carried/placed (never dominates the shape)
@@ -497,7 +498,7 @@ fn ld_act(id: i64) -> bool { ld_ct = 0 - 99;
 }
 
 // ---- each tick ----
-fn ld_new() { ld_good = 0 - 1; ld_state = 0; ld_age = 0; ld_msg_t = 0; ld_coal = 0; for (let mut i: i64 = 0; i < 8; i += 1) { ld_cnt[i] = 0; ld_cn[i] = 0; } ld_was_boat = false; ld_air = false; }
+fn ld_new() { ld_good = 0 - 1; ld_state = 0; ld_age = 0; ld_msg = 0; ld_msg_t = 0; ld_coal = 0; for (let mut i: i64 = 0; i < 8; i += 1) { ld_cnt[i] = 0; ld_cn[i] = 0; } ld_was_boat = false; ld_air = false; ld_cln = 0; ld_cbn = 0; ld_ct = 0 - 99; }
 fn ld_tick() {
     if (ld_msg_t > 0) { ld_msg_t -= 1; }
     ld_carry_tick();
@@ -528,7 +529,7 @@ fn ld_draw() {
         let spd: i64 = ld_good == 3 ? 42 : 70;
         let amp: i64 = ld_good == 3 ? 8 : 9;
         let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * spd) & 4095) >> amp) : 0;
-        let fwd: i64 = 345; let low: i64 = (ld_good == 3 ? 148 : 128) - bob;
+        let fwd: i64 = 325; let low: i64 = (ld_good == 3 ? 114 : 102) - bob;
         let fx: i64 = (((s * cp) >> 14) * fwd) >> 14; let fy: i64 = (sp * fwd) >> 14; let fz: i64 = (((c * cp) >> 14) * fwd) >> 14;
         let ux: i64 = (((0 - s) * sp) >> 14); let uy: i64 = cp; let uz: i64 = (((0 - c) * sp) >> 14);
         ld_boxes2(ld_good, ld_state, 4);

@@ -439,7 +439,10 @@
   // lower counter, and done() is reported only when the transaction has completed. Both copies bad = damaged (state 4): nothing is
   // written over it (a save of length 0, the cart's delete, is let through). The cart is not ticked until its slots are in.
   const BLOB_DB = 'ember-pocket-blobs';
-  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = [false, false, false, false];
+  const BLOB_SLOTS = 16;                          // the big-save slots of a cart (console_blob.hpp kSlots)
+  function blobSlotsOf(v) { const a = []; for (let s = 0; s < BLOB_SLOTS; s++) a.push(v); return a; }
+  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = blobSlotsOf(false);
+  let worldsHold = false;   // an import is replacing this cart's worlds: nothing of the cart that runs is stored any more (importWorlds)
   function crc32(u8) {
     let t = crc32.t;
     if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } }
@@ -555,7 +558,7 @@
   // again every few seconds, and when a question that was given up is answered after all. Nothing there for this game: saving goes on as if nothing had been. Something there: the running
   // game is not changed under the player's hands; the line offers to load it (the game starts again) or to keep the game that runs (its saves go over the old ones).
   let storeState = 'ok', storeSeen = null, storeUsed = true, storeToldWrite = false, storeToldNone = false, storeNextLook = 0, storeLookMs = 0, storeLooking = false;
-  let blobLift = [0, 0, 0, 0];                    // what is added to the core's save numbers: the game that was kept counts from 1 again, and the store keeps the higher number
+  let blobLift = blobSlotsOf(0);                    // what is added to the core's save numbers: the game that was kept counts from 1 again, and the store keeps the higher number
   const STORE_WORDS = /\b(?:blob_(?:save|load|info)|vox_endless)\b/;   // a game without these words has nothing in this store: it does not wait for it, and its player hears nothing of it
   const STORE_TEXT = {
     late: 'Your saves cannot be read right now. The game runs without them and leaves them as they are.',
@@ -618,7 +621,7 @@
   }
   // from now on the running game is saved: the numbers of its saves go on above what the store holds
   function storeTake() {
-    for (let s = 0; s < 4; s++) {
+    for (let s = 0; s < BLOB_SLOTS; s++) {
       const r = storeSeen[s];
       blobKnown[s] = blobCopies(r); blobUnread[s] = false;
       blobLift[s] = r.best && r.best.counter !== blobGiven[s] ? r.best.counter : 0;
@@ -645,14 +648,16 @@
     refreshChip();
   }
   function slotUnread(r) { return !r.asked || (r.failed && !r.best); }
-  // The four slots of a cart: an array of blobReadSlot's results (asked: false when there was no connection), or null when another cart was loaded meanwhile.
+  // The slots of a cart: an array of blobReadSlot's results (asked: false when there was no connection), or null when another cart was loaded meanwhile.
+  // All slots are asked at once: a slow store takes as long for sixteen as for one, and the limit of a start is counted in what it takes. Only what failed is asked again, one after the other.
   async function blobReadAll(id, gen, again) {
-    const got = [];
     let db = await blobOpen(), gaveUp = false;
-    for (let s = 0; s < 4; s++) {
+    if (gen !== blobGen) return null;
+    const none = function () { return { best: null, a: null, b: null, damaged: false, failed: true, asked: false }; };
+    const first = db, got = await Promise.all(blobSlotsOf(0).map(function (x, s) { return first ? blobReadSlot(first, id, s) : none(); }));
+    for (let s = 0; db && s < BLOB_SLOTS; s++) {
       if (gen !== blobGen) return null;
-      if (!db) { got.push({ best: null, a: null, b: null, damaged: false, failed: true, asked: false }); continue; }
-      let r = await blobReadSlot(db, id, s);
+      let r = got[s];
       // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
       for (let t = 0; again && t < BLOB_RETRY.length && r.failed && !gaveUp && gen === blobGen; t++) {   // (also when one copy was read: the other may be the newer world)
         if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
@@ -663,7 +668,7 @@
       }
       if (r.failed) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
       r.asked = true;
-      got.push(r);
+      got[s] = r;
     }
     return gen === blobGen ? got : null;
   }
@@ -675,12 +680,12 @@
     storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
     blobWait = storeUsed;
-    blobDamaged = [false, false, false, false];
-    blobUnread = [true, true, true, true];   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
-    blobGiven = [-1, -1, -1, -1];
-    blobLift = [0, 0, 0, 0];
+    blobDamaged = blobSlotsOf(false);
+    blobUnread = blobSlotsOf(true);   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
+    blobGiven = blobSlotsOf(-1);
+    blobLift = blobSlotsOf(0);
     blobId = id;
-    blobKnown = [null, null, null, null];
+    blobKnown = blobSlotsOf(null);
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
     if (!go) { blobWait = false; return; }
@@ -688,19 +693,19 @@
     const without = function () {            // the limit has passed: the cart is told "none" and starts
       over = true;
       if (gen !== blobGen) return;
-      for (let s = 0; s < 4; s++) M._ec_blob_provide(s, 0, 0, 0);
+      for (let s = 0; s < BLOB_SLOTS; s++) M._ec_blob_provide(s, 0, 0, 0);
       blobWait = false;
       storeWithout(gen);
     };
     const stop = storeTimer(STORE_LIMIT, without, true);
     Promise.all(before).then(function () {
-      if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
+      if (gen === blobGen) blobAtOnce = blobSlotsOf(null);   // every older write has ended; the counters start again from what the store holds
       return blobReadAll(id, gen, true);
     }).then(function (got) {
       stop();
       if (over) { storeBack(); return; }      // an answer after the limit: the store is looked at afresh
       if (!got || gen !== blobGen) return;
-      for (let s = 0; s < 4; s++) {
+      for (let s = 0; s < BLOB_SLOTS; s++) {
         const r = got[s];
         let len = 0, state = 0, counter = 0;
         if (r.asked) { blobKnown[s] = blobCopies(r); blobUnread[s] = !!r.failed; blobGiven[s] = r.best ? r.best.counter : -1; }
@@ -717,23 +722,23 @@
   // After each tick: take what the cart saved and store it.
   // One waiting write per slot (a newer save replaces the bytes the core still holds), a gap between starts of one slot, and the writes of a slot in order.
   // The page leaving (force) takes at once.
-  const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = [null, null, null, null];
+  const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
-  let blobKnown = [null, null, null, null];      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
-  let blobAtOnce = [null, null, null, null];     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
+  let blobKnown = blobSlotsOf(null);      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
+  let blobAtOnce = blobSlotsOf(null);     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
   function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged, failed: !!r.failed }; }
-  let blobUnread = [true, true, true, true];     // slots of the loaded cart with a copy that was never read from the store: a write is let through only when the store holds what the cart was given
-  let blobGiven = [-1, -1, -1, -1];              // the counter of the world each slot gave the cart at its load (-1: none)
+  let blobUnread = blobSlotsOf(true);     // slots of the loaded cart with a copy that was never read from the store: a write is let through only when the store holds what the cart was given
+  let blobGiven = blobSlotsOf(-1);              // the counter of the world each slot gave the cart at its load (-1: none)
   const BLOB_RETRY = [0, 300];              // after a failed read at the cart load: again at once on a fresh connection, then after these waits (ms)
   function blobLater() {   // a paused cart runs no ticks: look again when the gap is over
     if (blobTimer) return;
     blobTimer = setTimeout(function () { blobTimer = 0; safe(function () { blobPoll(false); }); }, 1100);
   }
   function blobPoll(force) {
-    if (!M || typeof M._ec_blob_pending !== 'function') return;
+    if (!M || worldsHold || typeof M._ec_blob_pending !== 'function') return;
     const now = Date.now();
-    for (let s = 0; s < 4; s++) {
+    for (let s = 0; s < BLOB_SLOTS; s++) {
       if (!M._ec_blob_pending(s)) continue;
       if (storeState !== 'ok') {                    // nothing goes over saves that were not read, or that the player has not decided about: NOT KEPT, at once
         const c = M._ec_blob_counter(s) >>> 0;
@@ -894,8 +899,8 @@
     });
     regionDriver.bind();
   }
-  function regionPoll() { if (regionDriver) regionDriver.poll(); }
-  function regionFlush() { if (regionDriver && M && !crashed) safe(function () { regionDriver.flush(); }); }
+  function regionPoll() { if (regionDriver && !worldsHold) regionDriver.poll(); }
+  function regionFlush() { if (regionDriver && M && !crashed && !worldsHold) safe(function () { regionDriver.flush(); }); }
   // The cart that runs is about to be unloaded, and no tick of it comes any more: the changes of its world and its saves go to the store now. leaving() is up while the saves are taken:
   // a save that still waits for the regions of its moment (console_vox_region.cpp) is given out then.
   function handOver() {
@@ -919,17 +924,17 @@
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
     regionFlush();   // the changes of an endless block world, whatever the cart did with blobs
-    if (!M || crashed || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
+    if (!M || crashed || worldsHold || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
     safe(function () {
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
         let saved = false;
-        for (let s = 0; s < 4; s++) saved = !!M._ec_blob_pending(s) || saved;
+        for (let s = 0; s < BLOB_SLOTS; s++) saved = !!M._ec_blob_pending(s) || saved;
         if (saved) regionFlush();   // what the cart changed in the world in the ticks of leaving goes to the store before the save that speaks of it
         blobPoll(true);
         let writing = false;
-        for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
+        for (let s = 0; s < BLOB_SLOTS; s++) writing = writing || !!M._ec_blob_pending(s);
         if (i >= 1 && !writing) break;
       }
       M._ec_set_leaving(0);
@@ -1030,6 +1035,7 @@
           (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
       sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
+      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
       const cat = pf ? saveCatalog() : [];
@@ -1195,6 +1201,117 @@
     openAsk((when ? 'This file was saved on ' + when + '. ' : '') +
       'Replace the saves in this browser for the ticked carts? Put back previous saves undoes this. ' +
       'Close or reload any other tab of this page first, or it may write its old saves back.', p.rows, true, 'Replace', go, back);
+  }
+
+  // ---- the worlds of the open cart as a file (world_file.js): its big saves, the regions of its endless block worlds and its small slots, which belong to one moment ----
+  const WF = EP.WorldFile, RS0 = window.EmberRegionStore;
+  const wf = { row: $('worldsRow'), note: $('worldsNote'), exp: $('btnWorldsExport'), imp: $('btnWorldsImport'), file: $('worldsFile') };
+  const WORLDS_UI = SAVES_UI && !!WF && !!RS0 && !EMBED && Object.keys(wf).every(function (k) { return !!wf[k]; });
+  const later = function (ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); };
+  const worldsIdle = function () { return blobBusy === 0 && (!regionDriver || regionDriver.idle()); };
+  // what the cart holds for the store goes there now. Ten seconds at the most: a cart that never rests is no reason to wait, the store holds one moment of it at any time
+  async function worldsSettle() {
+    for (let i = 0; i < 100; i++) {
+      regionFlush();
+      if (M && !crashed) safe(function () { blobPoll(true); });
+      if (worldsIdle() && !(regionDriver && regionDriver.busy())) return;
+      await later(100);
+    }
+  }
+  async function worldsOf(id) {
+    const db = await blobOpen();
+    if (!db) throw new Error('this browser keeps no data for this page');
+    const base = blobKeyBase(id), range = IDBKeyRange.bound(base, base + '\uffff');
+    const what = await WF.collect(db, base, range);
+    // a region whose last write the browser dropped with the page lies in the journal (region_store.js) until its land is seen again
+    const st = new RS0.RegionStore(null, base, store.ls());
+    worldsJournal(base).forEach(function (k) {
+      const m = /^(-?\d+):(-?\d+):(-?\d+)$/.exec(k.slice(st.jns.length)), j = m && st.jget(m[1], +m[2], +m[3]);
+      if (!j) return;
+      const r = what.regions.find(function (x) { return x.world === m[1] && x.rx === +m[2] && x.rz === +m[3]; });
+      if (!r) what.regions.push({ world: m[1], rx: +m[2], rz: +m[3], counter: j.counter, bytes: j.bytes });
+      else if (j.counter > r.counter) r.bytes = j.bytes;
+    });
+    return { db: db, base: base, range: range, what: what, any: what.blobs.length + what.regions.length > 0 };
+  }
+  function worldsJournal(base) {
+    const ls = store.ls(), out = [];
+    try { for (let i = 0; ls && i < ls.length; i++) { const k = ls.key(i); if (k && k.indexOf(base + 'regj:') === 0) out.push(k); } } catch (e) { /* no storage */ }
+    return out;
+  }
+  function worldsDownload(id, w) {
+    const c = cartById(id), row = saveDescriptor(c);
+    row.slots = slotsOf(id);
+    const name = WF.fileName(id, new Date()), url = URL.createObjectURL(new Blob(WF.build(row, w.what, new Date().toISOString()), { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.hidden = true;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    return name;
+  }
+  async function exportWorlds() {
+    const id = cartId, t = titleOf(id);
+    wf.exp.disabled = wf.imp.disabled = true;
+    try {
+      await worldsSettle();
+      const w = await worldsOf(id);
+      if (!w.any) { say('Nothing to export: ' + t + ' keeps no worlds in this browser at this address.'); return; }
+      const name = worldsDownload(id, w);
+      say('Exporting the worlds of ' + t + ' as ' + name + '; check your downloads.' + (w.what.bad ? ' ' + w.what.bad + ' damaged ' + (w.what.bad === 1 ? 'piece is' : 'pieces are') + ' not in it.' : ''));
+      addLog('saves: exported the worlds of ' + t + ' as ' + name, 'ok');
+    } catch (e) { say('Could not export the worlds of ' + t + ': ' + String((e && e.message) || e) + '.'); }
+    finally { wf.exp.disabled = wf.imp.disabled = false; }
+  }
+  async function importWorlds(text, name) {
+    const id = cartId, t = titleOf(id), r = WF.read(text);
+    if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
+    const f = r.file;
+    if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that cart, then import the file there.'); return; }
+    let any = false;
+    try { any = (await worldsOf(id)).any; } catch (e) { say('Could not import ' + name + ': ' + String((e && e.message) || e) + '.'); return; }
+    if (cartId !== id) return;
+    const when = SF.stamp(f.saved);
+    openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
+      t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
+  }
+  async function takeWorlds(id, f, name) {
+    const t = titleOf(id);
+    let kept = '', done = false;
+    say('Importing the worlds of ' + t + '.');
+    try {
+      await worldsSettle();
+      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      worldsHold = true;
+      for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);      // (writes that are on their way end first: none may land on the new worlds)
+      if (!worldsIdle()) throw new Error('the store does not answer');
+      const w = await worldsOf(id);
+      if (w.any) kept = worldsDownload(id, w);
+      await WF.replace(w.db, w.base, w.range, f);
+      done = true;
+      worldsJournal(w.base).forEach(function (k) { store.del(k); });
+      store.set(keySaves(id), JSON.stringify(SF.clean(f.slots)));
+      store.set(keyStamp(id), newStamp());
+      if (regionDriver) { regionDriver.release(); regionDriver = null; }
+      crashed = true; worldsHold = false;                                     // (the console that ran the old worlds is thrown away whole, as after a crash: nothing of it is stored)
+      await reboot(false, 'imported the worlds');
+      say('Imported the worlds of ' + t + ' from ' + name + '. ' + t + ' restarted with them.' + (kept ? ' The ones from before are in ' + kept + '.' : ''));
+      addLog('saves: imported the worlds of ' + t + ' from ' + name, 'ok');
+    } catch (e) {
+      worldsHold = false;
+      say(done ? 'The worlds of ' + t + ' are in this browser; reload the page to play them.' : 'Could not import ' + name + ': ' + String((e && e.message) || e) + '. Nothing changed.');
+    }
+    refreshSavesUi();
+  }
+  if (WORLDS_UI) {
+    wf.exp.addEventListener('click', exportWorlds);
+    wf.imp.addEventListener('click', function () { wf.file.value = ''; wf.file.click(); });
+    wf.file.addEventListener('change', function () {
+      const f = wf.file.files && wf.file.files[0];
+      if (!f) return;
+      const name = String(f.name || 'the file').slice(0, 80);
+      if (f.size > WF.MAX_CHARS) { say('Could not import ' + name + ': ' + WF.TOO_BIG + '.'); return; }
+      f.text().then(function (text) { return importWorlds(text, name); }, function () { say('Could not import ' + name + ': the browser could not read it.'); });
+    });
   }
 
   // ---- persistent storage (feature-detected; persist() only from the button's click) ----
@@ -1954,7 +2071,7 @@
     persistDraft(); persistView();
     if (M && !crashed && typeof M._ec_saves_dirty === 'function' && M._ec_saves_dirty()) { if (savesFresh()) safe(function () { persistSaves(); }); else return false; }
     blobLeave();
-    if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < 4; s++) if (M._ec_blob_pending(s)) return false; }
+    if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < BLOB_SLOTS; s++) if (M._ec_blob_pending(s)) return false; }
     if (draftDirty) return false;
     if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
     return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost
@@ -2440,7 +2557,7 @@
     setTimeout(function () { reboot(false); }, 30);
   }
   // manual: the Reboot button may first try the editor text; an automatic reboot loads the last good build only (4.B.10).
-  async function reboot(manual) {
+  async function reboot(manual, why) {
     lastRebootAt = performance.now();
     el.crashBtn.hidden = true;
     el.crashMsg.textContent = 'console crashed, rebooting';
@@ -2479,7 +2596,7 @@
       idle = M._ec_stat(4) === 2;
       afterCall();
       if (rc === -2 && M._ec_stat(12) !== 0) showTrap();
-      setStatus(['rebooted after a crash ' + MID + ' ' + how + ' restarted' + (rc >= 0 ? compiledOpsSuffix() : '')]);
+      setStatus([(why || 'rebooted after a crash') + ' ' + MID + ' ' + how + ' restarted' + (rc >= 0 ? compiledOpsSuffix() : '')]);
       if (manual) {
         // the editor text is known now: either it compiled, or its errors are shown here
         const n = badDiag ? badDiag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length : 0;
@@ -2871,7 +2988,7 @@
   let plusDirs = 0;                     // the directions the Plus shell's left stick held on the tick before
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
-  function canTick() { return M && !blobWait && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
+  function canTick() { return M && !blobWait && !worldsHold && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }

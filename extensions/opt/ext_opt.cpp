@@ -2632,7 +2632,7 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             if (it == hoisted_at.end()) return false;
             const auto [db, di] = it->second;
             if (db == ub) return di < ui;
-            return dominates[db][ub] != 0;
+            return dominates[ub][db] != 0;
         };
         // Integer/bool-typed result with a frame home (new ops and anything
         // hoisted because of a chained operand).
@@ -4814,7 +4814,8 @@ EmberPreserved LoopUnrollPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     in.op == ThinOp::StructLitInit ||
                     in.op == ThinOp::ArrayLitInit ||
                     in.op == ThinOp::StringDecrypt ||
-                    in.op == ThinOp::StoreAddr) {
+                    in.op == ThinOp::StoreAddr ||
+                    (in.op == ThinOp::StoreFrame && in.src2 != 0)) {
                     unsafe = true;
                     break;
                 }
@@ -4850,7 +4851,8 @@ EmberPreserved LoopUnrollPass::run(ThinFunction& f, EmberAnalysisManager&) {
                         in.op == ThinOp::StructLitInit ||
                         in.op == ThinOp::ArrayLitInit ||
                         in.op == ThinOp::StringDecrypt ||
-                        in.op == ThinOp::StoreAddr)
+                        in.op == ThinOp::StoreAddr ||
+                        (in.op == ThinOp::StoreFrame && in.src2 != 0))
                         unsafe = true;
                 }
             };

@@ -48,6 +48,8 @@ fn command() {
     if (op == 4) { save(31, things_hash()); save(32, thing_near(0, 0, 16000000, 0)); }
     if (op == 5) { save(31, thing_set(load(4), load(5), load(6))); }
     if (op == 9) { vox_world(load(4)); vox_endless(seed); }
+    if (op == 13) { vox_land(load(4)); vox_world(load(5)); vox_endless(seed); }
+    if (op == 14) { bsv[0] = 9; save(31, blob_save(bsv[..], 15 + 16 * 8)); save(34, blob_save(bsv[..], 4 + 16 * 8)); save(35, blob_info(15, 0)); save(36, blob_info(5, 0)); }
     if (op == 10) { save(31, vox_world_erase(load(4))); }
     if (op == 12) { vox_set(load(5), load(6), load(7), 7); bsv[0] = (load(4) & 255) as u8; save(31, blob_save(bsv[..], 3 + 16 * 8)); }
     if (op == 11) { for (let mut i: i64 = 0; i < 8; i += 1) { bsv[i] = ((load(4) >> (i * 8)) & 255) as u8; } save(31, blob_save(bsv[..], 3 + 16 * 8)); }

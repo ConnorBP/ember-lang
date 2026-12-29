@@ -234,5 +234,5 @@ fn ladder_contact() -> bool {
 }
 
 fn eye_x() -> i64 { return g_px; }
-fn eye_y() -> i64 { return g_py + EYE + g_lag; }
+fn eye_y() -> i64 { return g_py + EYE + g_lag - st_low; }
 fn eye_z() -> i64 { return g_pz; }

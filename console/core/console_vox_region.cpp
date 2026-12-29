@@ -109,6 +109,9 @@ int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_erases_open = 0;
 std::set<int64_t> g_gone;   // the numbers of the writes of a world that has gone (queued at its end, or on their way then) that are not answered yet
 int g_newest = 1;   // the newest land rule of the cart (@land(2)): 1 when the cart has no number
+int g_cap_raw = 0;     // the newest rule the world in play may use for land nobody has changed (vox_land): 0 the cart's newest
+int g_cap_pend = 0;    // the number vox_land named for the next vox_endless
+bool g_cap_pset = false;
 int g_over_said = 0;   // the greatest number above the newest that the log has named (two such numbers seen in turns are not a line a tick)
 int64_t g_tick_work = 0;   // the work of the saves in this tick (kSliceWork)
 // the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
@@ -437,7 +440,7 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
 // `orphan`: the world is going away, nothing will report back to the region.
 void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, bool orphan) {
     std::vector<uint8_t> bytes;
-    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : g_newest);
+    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : reg_cap());
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
     if (!r.wr_busy && !g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
@@ -687,17 +690,21 @@ void reg_attach(bool on) {
             const int64_t seed = S.seed;
             g_world_set = true;
             g_world_over = g_world;
+            g_cap_pset = true; g_cap_pend = g_cap_raw;   // (the same world: the same rule)
             endless_new(seed, &u, true);
         }
     }
     g_att = on;
 }
 bool reg_attached() { return g_att; }
-void reg_cold_start() { g_world_set = false; g_world_over = 0; }
+void reg_cold_start() { g_world_set = false; g_world_over = 0; g_cap_raw = g_cap_pend = 0; g_cap_pset = false; }
+void reg_set_cap(int n) { g_cap_pend = n < 1 ? 0 : n > 9999 ? 9999 : n; g_cap_pset = true; }
 void reg_set_world(int64_t id) { g_world_over = id; g_world_set = true; }
 void reg_open_world(int64_t seed) {
     g_world = g_world_set ? g_world_over : seed;
     g_world_set = false;
+    g_cap_raw = g_cap_pset ? g_cap_pend : 0;
+    g_cap_pset = false; g_cap_pend = 0;
     regs_clear();
     things_reset_awake();
     g_clock = 0;
@@ -748,7 +755,10 @@ int64_t reg_erase_world(int64_t id) {
         const int64_t over = g_world_over;
         g_world_set = true;
         g_world_over = id;   // (the window is made again for the same world)
+        const bool keep_cap = g_cap_pset; const int cap_over = g_cap_pend;
+        g_cap_pset = true; g_cap_pend = g_cap_raw;
         endless_new(seed, &u, true);
+        g_cap_pset = keep_cap; g_cap_pend = cap_over;
         g_world_set = keep;
         g_world_over = over;
     }
@@ -778,10 +788,11 @@ bool reg_piece_ok(int64_t cx, int64_t cz) {
 bool reg_cell_ok(int64_t fx, int64_t fz) { return reg_piece_ok(fx >> 2, fz >> 2); }
 void reg_set_newest(int n) { g_newest = n < 1 ? 1 : n > 9999 ? 9999 : n; }
 int reg_newest() { return g_newest; }
+int reg_cap() { if (g_knob[13]) return g_newest; /* (tests only: the control that does not hold a world at its rule) */ return g_cap_raw > 0 && g_cap_raw < g_newest ? g_cap_raw : g_newest; }
 static int rule_of_key(const Key& k) {
     if (g_knob[10]) return g_newest;   // (tests only: the control that does not read the numbers of the regions)
     const auto it = g_regs.find(k);
-    int l = (it != g_regs.end() && it->second.land > 0) ? it->second.land : g_newest;
+    int l = (it != g_regs.end() && it->second.land > 0) ? it->second.land : reg_cap();   // (land nobody has changed: the world's own rule, at most the newest)
     if (l > g_newest) {
         if (g_over_said < l) { g_over_said = l; say("land: a region of the world was built under land rule " + std::to_string(l) + ", newer than this game's newest (" + std::to_string(g_newest) + "); rule " + std::to_string(g_newest) + " is used for it"); }
         l = g_newest;
@@ -795,7 +806,7 @@ void reg_note(int64_t cx, int64_t cz) {
     if (!g_att) return;
     const auto it = g_regs.find(key_of_piece(cx, cz));
     if (it == g_regs.end()) return;
-    if (it->second.land == 0) it->second.land = g_newest;   // the first change in the region: it is built in under the rule its land was made with
+    if (it->second.land == 0) it->second.land = reg_cap();   // the first change in the region: it is built in under the rule its land was made with
     it->second.dirty = true;
     ++it->second.gen;
 }
@@ -812,21 +823,27 @@ bool reg_take(int64_t cx, int64_t cz, Edits* out) {
 }
 bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     const Key k = key_of_piece(cx, cz);
+    const int idx = idx_of_piece(cx, cz);
     const auto found = g_regs.find(k);
-    if (found != g_regs.end()) {
-        const auto old = found->second.pieces.find(idx_of_piece(cx, cz));
-        if (old != found->second.pieces.end()) { count_out(old->second); found->second.pieces.erase(old); }
+    const auto old = (found != g_regs.end()) ? found->second.pieces.find(idx) : std::map<int, PieceRec>::iterator{};
+    const bool has_old = (found != g_regs.end()) && (old != found->second.pieces.end());
+    if (e.empty()) {
+        if (has_old) { count_out(old->second); found->second.pieces.erase(old); }
+        return true;
     }
-    if (e.empty()) return true;
+    const int64_t old_cells = has_old ? int64_t(old->second.ncells) : 0;
+    const int64_t old_bytes = has_old ? int64_t(old->second.runs.size()) + 40 : 0;
     if (!g_att) {
         size_t npieces = 0;
         for (const auto& r : g_regs) npieces += r.second.pieces.size();
-        if (g_nedits + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost
-    } else if (g_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
+        if (has_old) --npieces;
+        if (g_nedits - old_cells + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost (keep old entry)
+    } else if (g_bytes - old_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
         g_lost = true;
         say("saving: too many changes are held in memory; some changes of the world cannot be kept");
         return false;
     }
+    if (has_old) { count_out(old->second); found->second.pieces.erase(old); }
     Reg& r = region(k);
     if (!g_att) r.state = 2;
     PieceRec rec;
@@ -835,7 +852,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     rec.flows = has_flows(e);
     if (slot >= 0) far_summary(slot, e, &rec);
     count_in(rec);
-    r.pieces[idx_of_piece(cx, cz)] = std::move(rec);
+    r.pieces[idx] = std::move(rec);
     return true;
 }
 bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id, int* lamp) {
@@ -1049,7 +1066,7 @@ void reg_test_knob(int which, int value) {
         moment_reset();
         g_gone.clear();
         regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
-        g_nedits = g_bytes = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
+        g_nedits = g_bytes = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false; g_cap_raw = g_cap_pend = 0; g_cap_pset = false;
         return;
     }
     if (which > 0 && which < 16) g_knob[which] = value;
