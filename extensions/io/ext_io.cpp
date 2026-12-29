@@ -72,6 +72,7 @@ struct ProcSlot {
 #endif
     bool valid = false;
     bool finished = false;
+    bool waiting = false;
     int exit_code = -1;
 };
 
@@ -98,7 +99,7 @@ void close_proc_slot_locked(ProcSlot& slot, bool wait_if_running) noexcept {
         slot.handle = nullptr;
     }
 #elif !defined(__EMSCRIPTEN__)
-    if (slot.pid > 0 && !slot.finished) {
+    if (slot.pid > 0 && !slot.finished && !slot.waiting) {
         int status = 0;
         pid_t r = ::waitpid(slot.pid, &status, wait_if_running ? 0 : WNOHANG);
         if (r == slot.pid) {
@@ -546,7 +547,7 @@ static int64_t n_spawn(int64_t cmd_h) {
             CloseHandle(pi.hProcess);
             return 0;
         }
-        const int64_t ph = g_procs.alloc(ProcSlot{pi.hProcess, true, false, -1}, 0, "proc");
+        const int64_t ph = g_procs.alloc(ProcSlot{pi.hProcess, true, false, false, -1}, 0, "proc");
         if (ph == 0) CloseHandle(pi.hProcess);
         return ph;
     } catch (const std::exception&) {
@@ -561,14 +562,17 @@ static int64_t n_spawn(int64_t cmd_h) {
             ::execl("/bin/sh", "sh", "-c", cmd_copy.c_str(), static_cast<char*>(nullptr));
             ::_exit(127);
         }
-        std::lock_guard<std::mutex> lk(g_io_mu);
-        if (g_procs.live() >= kMaxOpenProcs) {
-            int st = 0;
-            (void)::waitpid(pid, &st, 0);
-            return 0;
+        int64_t ph = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_io_mu);
+            if (g_procs.live() < kMaxOpenProcs) {
+                ph = g_procs.alloc(ProcSlot{pid, true, false, false, -1}, 0, "proc");
+            }
         }
-        const int64_t ph = g_procs.alloc(ProcSlot{pid, true, false, -1}, 0, "proc");
-        if (ph == 0) { int st = 0; (void)::waitpid(pid, &st, 0); }
+        if (ph == 0) {
+            int st = 0;
+            while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        }
         return ph;
     } catch (const std::exception&) {
         return 0;
@@ -630,6 +634,7 @@ static int64_t n_proc_status(int64_t proc_h) {
     g_procs.with(proc_h, [&](ProcSlot& s) {
         if (!s.valid) return;
         if (s.finished) { result = 1; return; }
+        if (s.waiting) { result = 0; return; }
 #if defined(__EMSCRIPTEN__)
         return;
 #elif defined(_WIN32)
@@ -669,8 +674,9 @@ static int64_t n_proc_wait(int64_t proc_h) {
         std::lock_guard<std::mutex> lk(g_io_mu);
         int64_t early = 0; bool have_early = false;
         const bool found = g_procs.with(proc_h, [&](ProcSlot& s) {
-            if (!s.valid) { early = -1; have_early = true; return; }
+            if (!s.valid || s.waiting) { early = -1; have_early = true; return; }
             if (s.finished) { early = int64_t(s.exit_code); have_early = true; return; }
+            s.waiting = true;
             h = s.handle;
         });
         if (!found) return -1;
@@ -689,6 +695,7 @@ static int64_t n_proc_wait(int64_t proc_h) {
             CloseHandle(s.handle);
             s.handle = nullptr;
             s.finished = true;
+            s.waiting = false;
             s.exit_code = exit_code;
         }
     });
@@ -699,8 +706,9 @@ static int64_t n_proc_wait(int64_t proc_h) {
         std::lock_guard<std::mutex> lk(g_io_mu);
         int64_t early = 0; bool have_early = false;
         const bool found = g_procs.with(proc_h, [&](ProcSlot& s) {
-            if (!s.valid) { early = -1; have_early = true; return; }
+            if (!s.valid || s.waiting) { early = -1; have_early = true; return; }
             if (s.finished) { early = int64_t(s.exit_code); have_early = true; return; }
+            s.waiting = true;
             pid = s.pid;
         });
         if (!found) return -1;
@@ -717,6 +725,7 @@ static int64_t n_proc_wait(int64_t proc_h) {
     g_procs.with(proc_h, [&](ProcSlot& s) {   // stale/closed meanwhile: rejected
         if (s.valid && s.pid == pid) {
             s.finished = true;
+            s.waiting = false;
             s.exit_code = exit_code;
             s.pid = -1;
         }
