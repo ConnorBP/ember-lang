@@ -3038,12 +3038,18 @@ int main() {
             "fn main() -> i64 { let mut a: i64[4] = [0, 0, 0, 0]; let mut i: i64 = 0;"
             " while (i < 4) { a[i] = i; i = i + 1; } return a[3]; }\n"
             "fn over() -> i64 { let mut a: i64[4] = [0, 0, 0, 0]; let mut i: i64 = 0;"
-            " while (i < 5) { a[i] = i; i = i + 1; } return a[3]; }\n");
+            " while (i < 5) { a[i] = i; i = i + 1; } return a[3]; }\n"
+            "fn sum_slice(s: i64[]) -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0;"
+            " while (i < s.len) { acc = acc + s[i]; i = i + 1; } return acc; }\n"
+            "fn for_slice(s: i64[]) -> i64 { let mut acc: i64 = 0;"
+            " for (let mut i: i64 = 0; i < s.len; i++) { acc = acc + s[i]; } return acc; }\n"
+            "fn mut_slice(s0: i64[], short_s: i64[]) -> i64 { let mut s: i64[] = s0; let mut acc: i64 = 0; let mut i: i64 = 0;"
+            " while (i < s.len) { if (i == 1) { s = short_s; } acc = acc + s[i]; i = i + 1; } return acc; }\n");
         ck(low != nullptr, "F105: lowered the bounds-elim workloads");
         if (low) {
             auto reg = std::make_unique<EmberPassRegistry>();
             ext_opt::register_passes(*reg);
-            for (const char* fn : {"main", "over"}) {
+            for (const char* fn : {"main", "over", "sum_slice", "for_slice", "mut_slice"}) {
                 ThinFunction f = low->fns[fn];
                 const size_t before = count_op(f, ThinOp::BoundsCheck);
                 EmberPassManager pm;
@@ -3051,9 +3057,17 @@ int main() {
                 EmberAnalysisManager am;
                 PassRunReport rep = pm.run_checked(f, am);
                 const size_t after = count_op(f, ThinOp::BoundsCheck);
-                if (std::string(fn) == "main") {
+                const std::string name(fn);
+                if (name == "main") {
                     ck(before > 0 && after < before && rep.stop_reason == PassStopReason::Completed,
                        "F105: bounds-elim removes the canonical loop's BoundsCheck under checked execution");
+                } else if (name == "sum_slice" || name == "for_slice") {
+                    ck(before > 0 && after == 0 && rep.stop_reason == PassStopReason::Completed,
+                       ("F105: bounds-elim removes i < s.len BoundsCheck in " + name +
+                        " (before=" + std::to_string(before) + " after=" + std::to_string(after) + ")").c_str());
+                } else if (name == "mut_slice") {
+                    ck(before > 0 && after == before,
+                       "F105: bounds-elim keeps BoundsCheck when slice s is reassigned in the loop");
                 } else {
                     ck(before > 0 && after == before,
                        "F105: bounds-elim keeps the BoundsCheck when the bound exceeds the length");
