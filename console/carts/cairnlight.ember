@@ -16881,8 +16881,8 @@ fn fi_plume(i: i64, twin: bool) {
     for (let mut s: i64 = 1; s <= 6; s += 1) {
         let sy: i64 = y0 + (ey * s) / 6; let w: i64 = max(2, (k * (w0 + w1 * s)) >> 4); let h: i64 = py - sy + 1;
         let e: i64 = max(1, w / 3); let xa: i64 = px - w / 2;
-        color(c1); rect(xa, sy, w, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w, h); }
         color(c2); rect(xa + w - e, sy, e, h); if (twin) { rect(xa + w + max(2, w / 2) + w - e, sy, e, h); }
+        color(c1); rect(xa, sy, w - e, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w - e, h); }
         px = x0 + (ex * s) / 6 + ((fi_ln * s * s * k) >> 4) / 36; py = sy;
     }
     away(0 - 1);
