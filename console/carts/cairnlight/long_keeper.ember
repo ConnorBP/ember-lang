@@ -28,9 +28,11 @@ fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_
 fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }          // feet and head both in stone: really put inside it
 fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && (kp_solid(x, yy, z) || kp_solid(x, yy + 1, z)); i += 1) { yy += 1; } return yy; }
 global kp_sx: i64 = 0; global kp_sy: i64 = 0; global kp_sz: i64 = 0;
-fn kp_stand(x: i64, y: i64, z: i64) -> bool {          // the nearest place under the open sky where one can stand, at about this height: kp_sx, kp_sy, kp_sz. (Whoever stood where a cave opens now stands beside it, not on its roof)
-    for (let mut r: i64 = 0; r < 20; r += 1) { for (let mut dx: i64 = 0 - r; dx <= r; dx += 1) { for (let mut dz: i64 = 0 - r; dz <= r; dz += abs(dx) == r ? 1 : 2 * r) {
+fn kp_stand(x: i64, y: i64, z: i64) -> bool {          // the nearest place under the open sky where one can stand, at about this height, some seven blocks away at most: kp_sx, kp_sy, kp_sz. (Whoever stood where a cave opens now stands beside it, not on its roof)
+    let mut w: i64 = 0;          // (a look costs some 400 units and a tick has two million: after 1,400 looks nothing is found)
+    for (let mut r: i64 = 0; r < 14; r += 1) { for (let mut dx: i64 = 0 - r; dx <= r; dx += 1) { for (let mut dz: i64 = 0 - r; dz <= r; dz += abs(dx) == r ? 1 : 2 * r) {
         for (let mut k: i64 = 0; k < 7; k += 1) {
+            w += 1; if (w > 1400) { return false; }
             let a: i64 = x + dx; let b: i64 = y + ((k & 1) != 0 ? 0 - (k + 1) / 2 : k / 2); let c: i64 = z + dz;
             if (kp_solid(a, b, c) || !kp_solid(a, b - 1, c) || is_water(vox_get(a, b, c))) { continue; }
             let mut free: bool = true; for (let mut j: i64 = 1; j < 14 && free; j += 1) { free = !solid_cube(a, b + j, c); }
@@ -51,8 +53,10 @@ fn kp_after_load() {
     if (!grown) { return; }
     let mut d: i64 = 0; while (d < 12 && vox_get(g_px >> 8, (g_py >> 8) - 1 - d, g_pz >> 8) == 0) { d += 1; }          // the ground went down under one's feet: one stands on it, one does not fall
     if (d > 0) { g_py = ((g_py >> 8) - d) * 256; player_place(); }
-    for (let mut i: i64 = 0; i < NITEM; i += 1) {          // what lay about there lies beside it
-        if (g_it_id[i] != 0 && kp_solid(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8) && kp_stand(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8)) { g_it_x[i] = kp_sx * 256 + 128; g_it_y[i] = kp_sy * 256 + 100; g_it_z[i] = kp_sz * 256 + 128; g_it_t[i] = 0; }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {          // a heap that lay where a rock stands now lies at one's feet when it was near, else on the rock
+        let ix: i64 = g_it_x[i] >> 8; let iy: i64 = g_it_y[i] >> 8; let iz: i64 = g_it_z[i] >> 8; if (g_it_id[i] == 0 || !kp_solid(ix, iy, iz)) { continue; }
+        if (max(abs(ix - x), abs(iz - z)) < 24) { g_it_x[i] = g_px; g_it_y[i] = g_py + 100; g_it_z[i] = g_pz; } else { g_it_y[i] = kp_lift(ix, iy, iz) * 256 + 100; }
+        g_it_t[i] = 0;
     }
     wd_put(g_wd_cur, WF_FLAGS, wd_get(g_wd_cur, WF_FLAGS) & ~WD_GREW); g_wd_due = 1;
     fi_mp = 0; fi_say(FM_GROWN);

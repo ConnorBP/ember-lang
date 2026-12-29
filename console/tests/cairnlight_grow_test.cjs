@@ -30,6 +30,7 @@ H.setOps(`
     if (op == 978) { let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8; tracen(x); tracen(y); tracen(z); tracen((kp_solid(x, y, z) && vox_get(x, y, z) != B_HALF) || kp_solid(x, y + 1, z) ? 1 : 0); tracen(kp_solid(x, y - 1, z) ? 1 : 0); tracen(fi_m_t > 0 ? fi_m : 0); tracen(g_warm); tracen(g_deaths); tracen(inv_count(B_SLATE)); tracen(inv_count(B_BOARDS)); tracen(wd_world_ver()); tracen(wd_get(g_wd_cur, WF_FLAGS)); tracen(kp_i); }
     if (op == 980) { let a: i64 = lq_site(load(51), load(52)); tracen(lq_k[a]); tracen(lq_x0[a]); tracen(lq_z0[a]); tracen(lq_x1[a]); tracen(lq_z1[a]); }
     if (op == 981) { g_px = load(51) * 256 + 128; g_pz = load(52) * 256 + 128; g_py = ll_ground(load(51), load(52)) * 256; player_place(); g_fall = 0; g_vy = 0; wd_put(g_wd_cur, WF_FLAGS, WD_GREW); kp_fix = 1; tracen(g_py >> 8); }
+    if (op == 982) { g_px = load(51) * 256 + 128; g_pz = load(53) * 256 + 128; g_py = load(52) * 256; player_place(); for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_x[i] = g_px + 40 * 256; g_it_y[i] = g_py; g_it_z[i] = g_pz; } wd_put(g_wd_cur, WF_FLAGS, WD_GREW); kp_fix = 1; }
     if (op == 979) { let mut y: i64 = 62; while (y > 0 && !kp_solid(load(51), y, load(52))) { y -= 1; } tracen(y + 1); }
 `);
 const extra = async (s, ...a) => { s.cmd(...a); return (await tk(s, 0)).extra; };
@@ -127,16 +128,19 @@ async function growSection() {
 }
 // wherever one stood on the ground of land 1, at a site of any of the seventeen kinds: the first tick after GROW puts one on firm ground near by, out of the stone and unhurt
 async function everywhere() {
-  const host = new Host(), s = await boot(host); await toTitle(s); await playWorld(s); await cmd(s, 88); await cmd(s, 33); const of = {}, bad = []; let n = 0, moved = 0;
+  const host = new Host(), s = await boot(host); await toTitle(s); await playWorld(s); await cmd(s, 88); await cmd(s, 33); const of = {}, bad = []; let n = 0, moved = 0, dear = 0;
   for (let q = 0; q < 14; q++) for (let lx = -q; lx <= q; lx++) for (let lz = -q; lz <= q; lz++) { if (Math.max(Math.abs(lx), Math.abs(lz)) !== q) continue; const e = await extra(s, 980, lx, lz); if (e[0] >= 0) (of[e[0]] = of[e[0]] || []).push(e); }
   for (const k of Object.keys(of)) {
     const [, x0, z0, x1, z1] = of[k][0]; await hop(s, (x0 + x1) >> 1, (z0 + z1) >> 1);
     for (let i = 0; i < (QUICK ? 6 : 24); i++) {
-      const x = x0 + 2 + (i * 7919 + 3) % (x1 - x0 - 3), z = z0 + 2 + (i * 104729 + 5) % (z1 - z0 - 3); await cmd(s, 21, 600, 0); const y = (await extra(s, 981, x, z))[0], e = await extra(s, 978); await run(s, 20, 0); const f = await extra(s, 978); n++;
+      const x = x0 + 2 + (i * 7919 + 3) % (x1 - x0 - 3), z = z0 + 2 + (i * 104729 + 5) % (z1 - z0 - 3); await cmd(s, 21, 600, 0); const y = (await extra(s, 981, x, z))[0], e = await extra(s, 978); dear = Math.max(dear, s.units); await run(s, 20, 0); const f = await extra(s, 978); n++;
       if (Math.abs(e[0] - x) + Math.abs(e[2] - z) + Math.abs(e[1] - y) > 0) moved++;
       if (f[3] !== 0 || (f[4] !== 1 && (await H.cellAt(s, f[0], f[1], f[2])) === 0 && (await H.cellAt(s, f[0], f[1] - 1, f[2])) === 0) || f[7] !== 0 || Math.max(Math.abs(f[0] - x), Math.abs(f[2] - z)) > 20 || f[1] < y - 13 || f[1] > y + 10) bad.push(k + ':' + [x, y, z, '>', f[0], f[1], f[2], 'stone', f[3], 'ground', f[4], 'deaths', f[7]].join(' '));
     }
   }
+  // the dearest: one stood deep in a hill, eight heaps with one, and all of it is rock now
+  for (let i = 0; i < 8; i++) await extra(s, 976, K.B_SLATE, 2, 0, 9, 0); const here = await extra(s, 978); await extra(s, 982, here[0], 12, here[2]); await extra(s, 978); const deep = s.units; await run(s, 20, 0); const up = await extra(s, 978);
+  check(deep < 1500000 && dear < 1500000 && up[3] === 0, 'it never costs a tick more than the game has: ' + dear + ' units on the sites, ' + deep + ' deep in the rock');
   host.drv.unbind(); check(Object.keys(of).length >= 15 && bad.length === 0, 'at ' + n + ' places on sites of ' + Object.keys(of).length + ' kinds one stands on the ground after GROW (' + moved + ' were moved; ' + bad.slice(0, 4).join('; ') + ')');
 }
 async function makePins() {          // run with WORLDS_CART = the game of just before the caves
