@@ -115,9 +115,14 @@ async function scenario(id, opts, fn) {
     }
     await c.send('Page.addScriptToEvaluateOnNewDocument', { source: hook(opts.mode || 'open') });
     const nav = async () => {
-      await c.send('Page.navigate', { url: URL0 }); await sleep(400);
-      for (let i = 0; i < 150; i++) { try { if (await c.ev('document.readyState === "complete" && !!(window.EP && EP.App && EP.App.state && EP.App.state.loaded)')) break; } catch (e) { /* loading */ } await sleep(200); }
-      await sleep(2000);
+      await c.send('Page.navigate', { url: URL0 });
+      for (let i = 0; i < 150; i++) { try { if (await c.ev('document.readyState === "complete" && !!(window.EP && EP.App && EP.App.state && EP.App.state.loaded)')) break; } catch (e) { /* loading */ } await sleep(100); }
+      await c.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    };
+    const waitSnap = async (pred, ms = 5000) => {
+      let s = await snap();
+      for (let t = 0; t < ms && !pred(s); t += 50) { await sleep(50); s = await snap(); }
+      return s;
     };
     const snap = () => c.ev(`(function () { var a = window.__a; return { n: a.ctxs.length, st: a.ctxs.map(function (x) { return x.state; }).join(','), last: a.ctxs.length ? a.ctxs[a.ctxs.length - 1].state : 'none', note: !document.getElementById('soundNote').hidden, starts: a.osc + a.buf, playCalls: a.playCalls, dropped: a.dropped, suspends: a.suspendCalls, label: document.getElementById('btnSound').textContent, pressed: document.getElementById('btnSound').getAttribute('aria-pressed') }; })()`);
     const key = async (k, code) => { const base = { key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }; await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base }); await sleep(90); await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(100); };
@@ -130,9 +135,9 @@ async function scenario(id, opts, fn) {
     const startGame = async () => { await key('Enter', 13); await sleep(1200); await key('Enter', 13); await sleep(800); };
     const setHidden = (h) => c.ev(`Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return ${h}; } }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return ${h ? "'hidden'" : "'visible'"}; } }); document.dispatchEvent(new Event('visibilitychange')); 1`);
     // the browser suspends the context (not the page): the prototype's own suspend, so the page's wrapper counts nothing
-    const suspendExt = async () => { await c.ev('Object.getPrototypeOf(window.__a.ctxs[0]).suspend.call(window.__a.ctxs[0]).then(function () { return 1; })'); await sleep(500); };
+    const suspendExt = async () => { await c.ev('Object.getPrototypeOf(window.__a.ctxs[0]).suspend.call(window.__a.ctxs[0]).then(function () { return 1; })'); await waitSnap((s) => s.last === 'suspended', 3000); };
     const logs = async () => (await c.ev('window.__a.log.join("\\n    ")'));
-    const h = { c, nav, snap, key, rate, click, tap, clickEl, startGame, setHidden, suspendExt, logs, sleep, ctx: (i) => `window.__a.ctxs[${i}]` };
+    const h = { c, nav, snap, waitSnap, key, rate, click, tap, clickEl, startGame, setHidden, suspendExt, logs, sleep, ctx: (i) => `window.__a.ctxs[${i}]` };
     try { await fn(h); } catch (e) { check(false, id + ' threw ' + String(e && e.stack || e).slice(0, 300)); try { console.log('     log:\n    ' + await logs()); } catch (e2) { /* page gone */ } }
     for (const e of c.events) if (e.method === 'Runtime.exceptionThrown') exceptions.push(id + ': ' + JSON.stringify(e.params.exceptionDetails).slice(0, 200));
   } catch (e) {
@@ -155,7 +160,7 @@ await scenario('A1', {}, async (h) => {
 await scenario('A2', {}, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.suspendExt(); const a = await h.snap();
   check(a.last === 'suspended' && a.note, 'A2 the browser suspends it: suspended, note up ' + show({ st: a.st, note: a.note }));
-  await h.click(); await h.sleep(500); const b = await h.snap();
+  await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A2 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
   const r = await h.rate(); check(r.starts > 0 && r.dropped === 0, 'A2 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
@@ -163,7 +168,7 @@ await scenario('A2', {}, async (h) => {
 await scenario('A3', { mode: 'strict' }, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.setHidden(true); await h.sleep(600); await h.setHidden(false); await h.sleep(600); const a = await h.snap();
   check(a.last === 'suspended' && a.note, 'A3 STRICT hide and show: suspended, note up ' + show({ st: a.st, note: a.note }));
-  await h.click(); await h.sleep(300); const b = await h.snap();
+  await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A3 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
   const r = await h.rate(); check(r.starts > 0, 'A3 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
@@ -171,7 +176,7 @@ await scenario('A3', { mode: 'strict' }, async (h) => {
 await scenario('A4', { mode: 'strict' }, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.setHidden(true); await h.sleep(400); await h.suspendExt(); await h.setHidden(false); await h.sleep(800); const a = await h.snap();
   check(a.last === 'suspended' && a.note, 'A4 STRICT hide, external suspend, show: suspended, note up ' + show({ st: a.st, note: a.note }));
-  await h.click(); await h.sleep(300); const b = await h.snap();
+  await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A4 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
   const r = await h.rate(); check(r.starts > 0, 'A4 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
@@ -180,7 +185,9 @@ await scenario('A5', {}, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.suspendExt(); const a = await h.snap();
   check(a.last === 'suspended' && a.note, 'A5 suspended, note up');
   const seen = [];
-  for (let k = 0; k < 3; k++) { await h.clickEl('#btnSound'); await h.sleep(300); seen.push(await h.snap()); }
+  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.last === 'running' && !s.note, 5000));
+  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Muted', 5000));
+  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Sound', 5000));
   const [s1, s2, s3] = seen;
   check(s1.last === 'running' && s1.label === 'Sound' && s1.pressed === 'false' && !s1.note, 'A5 Sound click 1 enables: running, "Sound" ' + show({ st: s1.st, label: s1.label, pressed: s1.pressed, note: s1.note }));
   check(s2.label === 'Muted' && s2.pressed === 'true' && !s2.note, 'A5 Sound click 2 mutes: "Muted", note hidden ' + show({ label: s2.label, pressed: s2.pressed, note: s2.note }));
@@ -188,7 +195,9 @@ await scenario('A5', {}, async (h) => {
 });
 
 await scenario('A6', {}, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#musicPanel > summary'); await h.sleep(2500); await h.suspendExt();
+  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#musicPanel > summary');
+  for (let k = 0; k < 100 && !(await h.c.ev("!!document.querySelector('#musicBody button')")); k++) await h.sleep(100);
+  await h.suspendExt();
   const pb = await h.c.ev(`(function () { var b = Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return /^(Play|Stop)$/.test(x.textContent); })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); var r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   check(!!pb, 'A6 the Play button is there');
   const s0 = await h.snap(); await h.click(pb.x, pb.y); const t6 = Date.now(); let s1 = await h.snap();
@@ -199,9 +208,10 @@ await scenario('A6', {}, async (h) => {
 });
 
 await scenario('A7', {}, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.c.ev(h.ctx(0) + '.close().then(function () { return 1; })'); await h.sleep(300); const a = await h.snap();
+  await h.nav(); await h.click(); await h.startGame(); await h.c.ev(h.ctx(0) + '.close().then(function () { return 1; })');
+  const a = await h.waitSnap((s) => s.last === 'closed' && s.note, 5000);
   check(a.last === 'closed' && a.note, 'A7 closed: note up ' + show({ st: a.st, note: a.note }));
-  await h.click(); await h.sleep(300); const b = await h.snap(); const r = await h.rate();
+  await h.click(); const b = await h.waitSnap((s) => s.n === 2 && s.last === 'running' && !s.note, 5000); const r = await h.rate();
   check(b.n === 2 && b.last === 'running' && !b.note && r.starts > 0, 'A7 one click: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: b.n, st: b.st }));
 });
 
@@ -212,7 +222,7 @@ for (const how of ['hide/show', 'focus']) {
     if (how === 'focus') await h.c.ev(`window.dispatchEvent(new Event('focus')); 1`); else { await h.setHidden(true); await h.sleep(300); await h.setHidden(false); }
     await h.sleep(1300); const a = await h.snap();
     check(a.n === 1 && a.last === 'running', 'A8 ' + how + ': back, frozen clock, running, no new context before a gesture ' + show({ n: a.n, st: a.st }));
-    await h.click(); await h.sleep(300); const b = await h.snap();
+    await h.click(); const b = await h.waitSnap((s) => s.n === 2 && s.last === 'running', 5000);
     check(b.n === 2 && b.last === 'running', 'A8 ' + how + ': one click 1 s on builds a new context, running ' + show({ n: b.n, st: b.st }));
   });
 }
@@ -224,17 +234,17 @@ for (const mode of ['open', 'strict']) {
       Object.defineProperty(x, 'state', { configurable: true, get: function () { return window.__fake || g.call(x); } });
       var r = x.resume; x.resume = function () { if (window.__fake === 'interrupted') return Promise.reject(new DOMException('interrupted', 'InvalidStateError')); return r.apply(x, arguments); };
       x.dispatchEvent(new Event('statechange')); return 1; })()`);
-    await h.sleep(200); const a = await h.snap();
+    await h.sleep(200); const a = await h.waitSnap((s) => s.last === 'interrupted' && s.note, 5000);
     check(a.last === 'interrupted' && a.note, 'A9 ' + mode + ': interrupted, note up ' + show({ st: a.st, note: a.note }));
     await h.click(); const b = await h.snap();
     check(b.last === 'interrupted' && b.note, 'A9 ' + mode + ': a click during the interruption changes nothing');
-    await h.c.ev(`${h.ctx(0)}.suspend().then(function () { return 1; })`); await h.sleep(200);
-    await h.c.ev(`window.__fake = null; ${h.ctx(0)}.dispatchEvent(new Event('statechange')); 1`); await h.sleep(400);
-    const d = await h.snap();
+    await h.c.ev(`${h.ctx(0)}.suspend().then(function () { return 1; })`); await h.waitSnap((s) => s.last === 'interrupted', 1000);
+    await h.c.ev(`window.__fake = null; ${h.ctx(0)}.dispatchEvent(new Event('statechange')); 1`);
+    const d = await h.waitSnap((s) => mode === 'open' ? (s.last === 'running' && !s.note) : (s.last === 'suspended' && s.note), 5000);
     if (mode === 'open') check(d.last === 'running' && !d.note, 'A9 open: running after the interruption ends, no click ' + show({ st: d.st, note: d.note }));
     else {
       check(d.last === 'suspended' && d.note, 'A9 strict: still suspended after it ends, note up');
-      await h.click(); await h.sleep(300); const e = await h.snap();
+      await h.click(); const e = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
       check(e.last === 'running' && !e.note, 'A9 strict: running after one click ' + show({ st: e.st, note: e.note }));
     }
   });
@@ -259,7 +269,7 @@ for (const mode of ['ios', 'open']) {
     await h.setHidden(true); await h.sleep(600); await h.setHidden(false); await h.sleep(600); const b = await h.snap();
     if (mode === 'ios') check(b.n === 1 && b.last === 'suspended', T + 'hide and show: still 1 context, suspended (resume outside a touch is refused) ' + show({ st: b.st, note: b.note }));
     else check(b.n === 1 && b.last === 'running' && !b.note, T + 'hide and show: 1 context, running, no note (the report) ' + show({ st: b.st, note: b.note }));
-    await h.tap(); await h.sleep(300); const c2 = await h.snap(); const r = await h.rate();
+    await h.tap(); const c2 = await h.waitSnap((s) => s.n === 2 && s.last === 'running' && !s.note, 5000); const r = await h.rate();
     check(c2.n === 2 && c2.last === 'running' && !c2.note && r.starts > 0, T + 'one tap: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: c2.n, st: c2.st, note: c2.note }));
   });
 }
