@@ -1851,7 +1851,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 ## Where Is My Second Flame (2026-12-28)
 
-The first person who played Cairnlight's Long Land got stuck in his first ten minutes: "where do I find my second ember?", and five minutes later: "where do I get the bucket?"
+The first person who played Cairnlight's Long Land got stuck in the first ten minutes: "where do I find my second ember?", and five minutes later: "where do I get the bucket?"
 
 - [x] The first bowl that catches gives a flame back: it leaps into the pot, seen and heard. Beside a burning fire a pot does not burn down, so its 150 seconds are for the way.
 - [x] Whoever has no flame and no emberstone reads first where the nearest one is, anywhere, by day and by night: a burning fire or the crate of a hut, with its distance, its direction, a mark, a sign on the strip and an empty pot in the corner; near a tower that one has to go up; on top the button.
