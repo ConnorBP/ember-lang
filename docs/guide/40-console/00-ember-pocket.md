@@ -1254,6 +1254,12 @@ For a complete walkthrough with runnable recipes for `vary`, multi-section tunes
   its `@entry` reads the new slots; play since that cart's last save is lost. **Put back previous saves** swaps back
   what the last import or clear replaced. The **Clear saves** button (it names the running cart) empties that
   cart's slots. Close or reload other tabs of the page before importing, or they may write their old saves back.
+- **Worlds have a file of their own.** The save file holds the 64 small slots of every cart. A cart's big saves
+  (`blob_save`) and the regions of its endless block worlds are far larger, so **Export the worlds of ...** in the same
+  panel writes those of the running cart, with its small slots, into one text file, and **Import worlds** takes such a file
+  while that cart is open. Every world in the file takes the place of the ones the cart keeps here; the page asks
+  first and puts the old ones into a file of their own. A file that is damaged, cut off or of another cart changes nothing.
+  On a handheld the worlds are the files `<game>.epw*` and `<game>.epr*` beside the game: copy all of them together.
 - **No downloads or file picker** (some framed copies of the page): open **Copy or paste save text**. **Copy save
   text** copies the same save file as text, and **Import pasted text** reads it at the other address.
 - **Ask the browser to keep saves** asks the browser not to clear this page's data when disk space runs low. It

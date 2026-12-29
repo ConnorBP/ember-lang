@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// console/tests/world_file_test.cjs <REPO>
+// web/console/world_file.js: the worlds of one cart as a file (build, read) and in and out of the store (collect, replace) on a model of IndexedDB. The file may come from a stranger: every
+// number, length and check sum is looked at, and a file is taken whole or not at all. The page itself is driven by tools/page_check/worlds_check.mjs.
+// Prints `world_file_test: PASS` or exits 1. ASCII only.
+'use strict';
+const fs = require('fs'), path = require('path');
+const REPO = path.resolve(process.argv[2] || '.');
+const WF = require(path.join(REPO, 'web', 'console', 'world_file.js'));
+const RS = require(path.join(REPO, 'web', 'console', 'region_store.js'));
+let checks = 0, fails = 0;
+const check = (ok, what) => { checks++; if (!ok) { fails++; console.log('FAIL ' + what); } };
+const bytes = (n, k) => { const u = new Uint8Array(n); let x = k * 2654435761 >>> 0 || 1; for (let i = 0; i < n; i++) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; u[i] = x; } return u; };
+const eq = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+
+// ---- the file ----
+const cart = { id: 'cairnlight', origin: 'official', title: 'CAIRNLIGHT', slots: [0, 5, -7, 2147483647] };
+const what = { blobs: [{ slot: 3, bytes: bytes(8460, 1) }, { slot: 4, bytes: bytes(832, 2) }, { slot: 15, bytes: bytes(131072, 3) }],
+  regions: [{ world: '4000', rx: 0, rz: -1, bytes: bytes(300, 4) }, { world: '-9223372036854775808', rx: -2147483648, rz: 2147483647, bytes: bytes(1, 5) }, { world: '4001', rx: 0, rz: -1, bytes: bytes(2 * 1024 * 1024, 6) }] };
+const text = WF.build(cart, what, '2026-12-28T20:00:00.000Z').join('');
+const r = WF.read(text);
+check(r.ok && r.file.id === 'cairnlight' && r.file.origin === 'official' && r.file.slots.join() === '0,5,-7,2147483647' && r.file.saved === '2026-12-28T20:00:00.000Z', 'a file is read back: the cart and its small slots (' + r.error + ')');
+check(r.ok && r.file.blobs.length === 3 && r.file.blobs.every((b, i) => b.slot === what.blobs[i].slot && eq(b.bytes, what.blobs[i].bytes)), 'every big save, byte for byte, the largest too');
+check(r.ok && r.file.regions.length === 3 && r.file.regions.every((g, i) => g.world === what.regions[i].world && g.rx === what.regions[i].rx && g.rz === what.regions[i].rz && eq(g.bytes, what.regions[i].bytes)), 'every region, byte for byte, the ends of the numbers too');
+check(!/[^\x0a\x20-\x7e]/.test(text), 'the file is plain text');
+check(WF.read(text.replace(/\n/g, '\r\n')).ok, 'a file whose line ends were changed on the way is still read');
+check(WF.read('\ufeff' + text).ok, 'and one with a mark at its start');
+
+// ---- what is refused, whole ----
+const small = WF.build(cart, { blobs: [{ slot: 3, bytes: bytes(40, 1) }], regions: [{ world: '4000', rx: 0, rz: -1, bytes: bytes(30, 4) }] }, '').join('');
+const L = small.split('\n');                             // head, B, R, END, ''
+const lines = (f) => { const a = L.slice(); f(a); return a.join('\n'); };
+const crcLine = (kind, u) => kind + ' ' + RS.crc32(u) + ' ' + Buffer.from(u).toString('base64');
+const no = (t, what2) => { const x = WF.read(t); check(!x.ok && x.file === null && typeof x.error === 'string' && x.error.length > 0, 'refused: ' + what2); };
+check(WF.read(small).ok, 'the small file is good');
+no('', 'an empty file'); no('hello\n', 'some text'); no('{}\n', 'another JSON'); no(null, 'no text'); no('{"format":"ember-pocket-saves","version":1,"carts":[]}\n', 'a save file');
+no(lines((a) => { a[0] = a[0].replace('"version":1', '"version":2'); }), 'a newer version');
+no(lines((a) => { a[0] = a[0].replace('"version":1', '"version":0.5'); }), 'a broken version');
+no(lines((a) => { a[0] = a[0].replace('"cairnlight"', '"../x"'); }), 'a cart id that is none');
+no(lines((a) => { a[0] = a[0].replace('[0,', '[0.5,'); }), 'a small slot that is no whole number');
+no(lines((a) => { a[0] = a[0].replace('[0,', '[2147483648,'); }), 'a small slot that is too large');
+no(lines((a) => { a[0] = a[0].replace(/\[0,.*?\]/, JSON.stringify(Array(65).fill(1))); }), 'too many small slots');
+for (let i = 0; i < small.length; i += 7) { const c = small[i] === 'A' ? 'B' : 'A'; const t = small.slice(0, i) + c + small.slice(i + 1), x = WF.read(t); if (i > L[0].length + 1) check(!x.ok, 'a changed letter at ' + i); }
+for (let i = 0; i < small.length - 1; i += 3) check(!WF.read(small.slice(0, i)).ok, 'cut off at ' + i);
+no(lines((a) => { a[1] = crcLine('B 16', bytes(4, 1)); }), 'slot 16'); no(lines((a) => { a[1] = crcLine('B -1', bytes(4, 1)); }), 'slot -1'); no(lines((a) => { a[1] = crcLine('B 03', bytes(4, 1)); }), 'slot 03');
+no(lines((a) => { a[1] = crcLine('B 3', bytes(131073, 1)); }), 'a big save over 128 KB');
+no(lines((a) => { a.splice(2, 0, a[1]); a[4] = 'END 3'; }), 'a slot twice'); no(lines((a) => { a.splice(3, 0, a[2]); a[4] = 'END 3'; }), 'a region twice');
+no(lines((a) => { a[2] = crcLine('R 9223372036854775808 0 0', bytes(4, 1)); }), 'a world past 64 bits'); no(lines((a) => { a[2] = crcLine('R 4000 2147483648 0', bytes(4, 1)); }), 'a region past 32 bits');
+no(lines((a) => { a[2] = crcLine('R 4000:0:0:a/../ 0 0', bytes(4, 1)); }), 'a world that is no number'); no(lines((a) => { a[2] = crcLine('R 4000 0 0', new Uint8Array(0)); }), 'an empty region');
+no(lines((a) => { a[2] = crcLine('R 4000 0 0', bytes(2 * 1024 * 1024 + 1, 1)); }), 'a region over 2 MB');
+no(lines((a) => { a[3] = 'END 1'; }), 'an end that names another number'); no(small + 'B 5 0 \n', 'something after the end'); no(lines((a) => { a[2] = 'X 1 2 3'; }), 'a line that is none');
+{ const big = crcLine('R 1 0 0', bytes(2 * 1024 * 1024, 9)).slice(8), a = [L[0]]; for (let i = 0; i < 33; i++) a.push('R 1 ' + i + ' 0 ' + big.slice(0)); a.push('END 33', ''); no(a.join('\n'), 'more than 64 MB of land'); }
+
+// ---- the store: a model of IndexedDB whose transactions are whole or nothing ----
+function makeDb() {
+  const data = new Map();
+  const db = { data, failPut: 0, transaction(name, mode) {
+    const work = [], put = [], tx = { oncomplete: null, onabort: null, onerror: null, error: null };
+    const inR = (k, q) => k >= q.lo && k <= q.hi, req = (f) => { const q = { onsuccess: null }; work.push(() => { f(q); }); return q; };
+    tx.objectStore = () => ({
+      getAllKeys: (q) => req((x) => { x.result = [...data.keys()].filter((k) => inR(k, q)); x.onsuccess(); }),
+      openCursor: (q) => req((x) => { const ks = [...data.keys()].filter((k) => inR(k, q)).sort(); let i = 0; const step = () => { x.result = i < ks.length ? { key: ks[i], value: data.get(ks[i]), continue() { i++; work.push(step); } } : null; x.onsuccess(); }; step(); }),
+      put: (v, k) => { put.push(() => data.set(k, v)); if (db.failPut && put.length > db.failPut) tx.error = new Error('QuotaExceededError'); },
+      delete: (k) => { put.push(() => data.delete(k)); }
+    });
+    const turn = () => { const w = work.shift(); if (w) { w(); setImmediate(turn); return; } if (tx.error) { if (tx.onabort) tx.onabort(); return; } for (const f of put) f(); if (tx.oncomplete) tx.oncomplete(); };
+    setImmediate(turn); return tx;
+  } };
+  return db;
+}
+const B = 'ember-pocket:v1:blob:cairnlight:', RANGE = { lo: B, hi: B + '\uffff' };
+const rec = (u, counter, extra) => Object.assign({ counter, crc: RS.crc32(u), bytes: u }, extra || {});
+async function store() {
+  const db = makeDb(), put = (k, v) => db.data.set(k, v);
+  put(B + '3a', rec(bytes(50, 1), 4)); put(B + '3b', rec(bytes(50, 2), 5));                                       // the newer copy
+  put(B + '4a', rec(bytes(50, 3), 9)); put(B + '4b', Object.assign(rec(bytes(50, 4), 10), { crc: 1 }));             // the newer one is torn
+  put(B + '5a', rec(new Uint8Array(0), 2));                                                                     // emptied by the cart
+  put(B + '6a', Object.assign(rec(bytes(50, 5), 1), { crc: 1 }));                                               // damaged
+  put(B + 'reg:4000:0:-1:a', rec(bytes(60, 6), 1, { world: '4000', rx: 0, rz: -1 })); put(B + 'reg:4000:0:-1:b', rec(bytes(60, 7), 2, { world: '4000', rx: 0, rz: -1 }));
+  put('ember-pocket:v1:blob:cairn:3a', rec(bytes(5, 8), 1)); put('ember-pocket:v1:blob:cairnlight2:3a', rec(bytes(5, 9), 1)); put(B + 'x:3a', rec(bytes(5, 10), 1));      // other carts, and a cart whose key begins like this one's
+  const w = await WF.collect(db, B, RANGE);
+  check(w.blobs.length === 2 && w.blobs[0].slot === 3 && eq(w.blobs[0].bytes, bytes(50, 2)) && w.blobs[1].slot === 4 && eq(w.blobs[1].bytes, bytes(50, 3)), 'out of the store: the newer copy that checks out of every slot, an emptied one is left out');
+  check(w.regions.length === 1 && w.regions[0].world === '4000' && w.regions[0].rz === -1 && eq(w.regions[0].bytes, bytes(60, 7)) && w.bad === 1, 'the newer copy of a region; what is damaged is counted (' + w.bad + ')');
+  const others = ['ember-pocket:v1:blob:cairn:3a', 'ember-pocket:v1:blob:cairnlight2:3a', B + 'x:3a'].map((k) => db.data.get(k));
+  const before = [...db.data.keys()].sort().join();
+  const f = WF.read(WF.build(cart, what, '').join('')).file;
+  db.failPut = 6; let refused = false; try { await WF.replace(db, B, RANGE, f); } catch (e) { refused = true; }
+  check(refused && [...db.data.keys()].sort().join() === before && eq(db.data.get(B + '3b').bytes, bytes(50, 2)), 'a store that refuses in the middle holds the old worlds, all of them');
+  db.failPut = 0; await WF.replace(db, B, RANGE, f);
+  const again = await WF.collect(db, B, RANGE);
+  check(again.blobs.length === 3 && again.regions.length === 3 && again.bad === 0 && !db.data.has(B + '6a') && !db.data.has(B + 'reg:4000:0:-1:b'), 'into the store: the worlds of the file and nothing of the ones before');
+  check(['ember-pocket:v1:blob:cairn:3a', 'ember-pocket:v1:blob:cairnlight2:3a', B + 'x:3a'].every((k, i) => db.data.get(k) === others[i]), 'other carts\' worlds are not touched');
+  // what was put in is what the page's own reader takes
+  const st = new RS.RegionStore({ get: async (k) => ({ ok: true, v: db.data.get(k) }), put: async () => 0, keys: async () => [...db.data.keys()], del: async () => true }, B);
+  const g = await st.read('4001', 0, -1); check(g.status === 1 && eq(g.best.bytes, what.regions[2].bytes), 'the page\'s region store reads an imported region');
+}
+store().then(() => {
+  const html = fs.readFileSync(path.join(REPO, 'web', 'console', 'index.html'), 'utf8');
+  check(/<script src="world_file\.js"><\/script>/.test(html) && /id="btnWorldsExport"/.test(html) && /id="btnWorldsImport"/.test(html), 'index.html loads world_file.js and has its two buttons');
+  console.log(fails ? 'world_file_test: FAIL (' + fails + ' of ' + checks + ')' : 'world_file_test: PASS');
+  process.exit(fails ? 1 : 0);
+}).catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

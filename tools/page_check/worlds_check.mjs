@@ -1,0 +1,284 @@
+// node worlds_check.mjs [repo_root] : drives the REAL console page (index.html, app.js, world_file.js and a web module with the regions) in a headless Chromium in real time and
+// checks that the worlds of a cart go into a file and come back out of it (Saves > Export the worlds / Import worlds):
+//   HS=/path/to/chromium [OUT=dir] [EMBER_WEB_MODULE_DIR=dir with ember_console.js] [PORT=9891 DBG=9895] node tools/page_check/worlds_check.mjs [repo_root]
+// The site is served at two addresses (PORT, PORT + 1, and PORT + 2 for the control): browser storage belongs to one address, so the second is another browser to the page.
+// The cart is the one of regions_check.mjs (the endless example with a builder on the B key and a check number of its blocks in slot 40), and keeps a big save in slot 9 with the number
+// of the pieces built, read back at its start into slot 43.
+// Checked: a file made at one address gives the same blocks, the same big save and the same small slots at the other; over worlds that are there already the page asks, puts them into a
+// file first, and that file brings them back; what was imported is still there after a reload; a file that is damaged, cut off or of another cart changes nothing.
+// Control, which must FAIL: a page whose import leaves the regions out. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
+if (typeof WebSocket === 'undefined') {
+  const { spawnSync } = await import('node:child_process');
+  const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(again.status === null ? 1 : again.status);
+}
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { launch, sleep } from '../display/gl/cdp.mjs';
+
+const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
+fs.mkdirSync(OUT, { recursive: true });
+const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9895);
+const MODULE_DIR = process.env.EMBER_WEB_MODULE_DIR ? path.resolve(process.env.EMBER_WEB_MODULE_DIR) : '';
+let fails = 0;
+function check(cond, msg) { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
+function control(caught, msg) { console.log((caught ? 'control ' + msg + ': caught' : 'FAIL control not caught: ' + msg)); if (!caught) fails++; }
+
+// ---- the site: the staged web/console of this repository, with the module of MODULE_DIR over it
+const site = path.join(OUT, 'site');
+execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, site], { stdio: 'ignore' });
+if (MODULE_DIR) fs.copyFileSync(path.join(MODULE_DIR, 'ember_console.js'), path.join(site, 'ember_console.js'));
+if (!fs.readFileSync(path.join(site, 'ember_console.js')).includes('_ec_reg_pull')) {
+  const msg = 'worlds_check: the web module has no regions yet (_ec_reg_pull): ' + (MODULE_DIR ? 'the one in EMBER_WEB_MODULE_DIR' : 'the committed one; rebuild is due') + '; skipped';
+  if (process.env.EMBER_REQUIRE_REGIONS === '1') { console.log('FAIL ' + msg); process.exit(1); }
+  console.log(msg); process.exit(0);
+}
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+let brokenImport = false;                                  // (the control: the page is served with an import that forgets the regions)
+const serve = (port) => http.createServer((q, r) => {
+  let u = '/'; try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
+  if (u === '/') u = '/index.html';
+  const f = path.join(site, u);
+  if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404, { 'content-type': 'text/plain' }); r.end('not here'); return; }
+  r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  let b = fs.readFileSync(f);
+  if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
+  r.end(b);
+}).listen(port, '127.0.0.1');
+for (const k of [0, 1, 2]) serve(PORT + k);
+const ADDR = [PORT, PORT + 1, PORT + 2].map((p) => 'http://127.0.0.1:' + p + '/index.html');
+
+// ---- the cart: the endless example with a builder and a check number
+const MARK = 'REGION_CHECK_MARK';
+function cartSource() {
+  let s = fs.readFileSync(path.join(root, 'console', 'examples', 'endless.ember'), 'utf8');
+  s = s.replace('global yaw: i64 = 1500;', 'global yaw: i64 = 1500;\nglobal big: u8[8192];\nglobal held: i64 = 0;   // ' + MARK + '\nglobal tc: i64 = 0;');
+  const add = `
+    let tbx: i64 = 100005130;
+    let tbz: i64 = 0 - 50002331;
+    if (btn(5)) {
+        if (held == 0) {
+            held = 1;
+            let st: i64 = load(50);
+            save(50, st + 1);
+            let ax: i64 = tbx + 5 * st;
+            let g: i64 = height(ax, tbz);
+            if (st % 2 == 0) { vox_box(at(ax, g + 1, tbz), at(ax + 2, g + 12, tbz + 2), TOWER, -1); }
+            else { vox_box(at(ax, g - 6, tbz), at(ax + 3, g, tbz + 3), 0, -1); }
+            big[0] = (st + 1) as u8; big[8191] = 77; blob_save(big[..], 9 + 16 * 8192);
+        }
+    } else { held = 0; }
+    tc += 1;
+    if (tc < 400 && tc % 5 == 0) { let n: i64 = blob_load(big[..], 9); save(43, n == 8192 && big[8191] == 77 ? big[0] as i64 : 0); }
+    if (tc % 20 == 0) {
+        let mut sum: i64 = 0;
+        for (let mut k: i64 = 0; k < 28; k += 1) {
+            let ax: i64 = tbx + 5 * k;
+            let g: i64 = height(ax, tbz);
+            for (let mut x: i64 = ax; x < ax + 4; x += 1) {
+                for (let mut z: i64 = tbz; z < tbz + 4; z += 1) {
+                    for (let mut y: i64 = g - 8; y < g + 14; y += 1) { sum = (sum * 31 + vox_get(x, y, z) + 1) % 1000003; }
+                }
+            }
+        }
+        save(40, sum);
+    }
+    save(41, vox_saved());
+    save(42, vox_ready());`;
+  s = s.replace('@on_tick\nfn tick() {', '@on_tick\nfn tick() {' + add);
+  // the example builds with B and digs with SELECT itself: switched off here, so that only the builder above changes the world
+  for (const k of ['if (btnp(5)) {', 'if (btnp(7)) {']) {
+    if (s.split(k).length !== 2) throw new Error('the endless example changed: its own ' + k + ' is not there once');
+    s = s.replace(k, k.replace('btnp(', '0 == 1 && btnp('));
+  }
+  if (!s.includes('save(42, vox_ready());')) throw new Error('the endless example changed: the check cannot add its builder');
+  return s;
+}
+
+// ---- tabs: a small CDP client for each page (the first browser page stays blank)
+const A = await launch(path.join(OUT, 'profile'), DBG, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']);
+async function attach(wsUrl, id) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let n = 0; const pend = new Map(); const logs = [];
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); }
+    else if (d.method === 'Runtime.exceptionThrown') logs.push('EXC ' + JSON.stringify(d.params.exceptionDetails).slice(0, 300));
+  };
+  const send = (method, params = {}) => new Promise((r, j) => { const i = ++n; const t = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer')); }, 120000); pend.set(i, (d) => { clearTimeout(t); r(d); }); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300)); return r.result && r.result.result ? r.result.result.value : undefined; };
+  await send('Page.enable'); await send('Runtime.enable');
+  return { id, send, ev, logs, close: () => { try { ws.close(); } catch (e) { /* gone */ } } };
+}
+// beforeLoad: a script that runs before the page's own (to take things away from it)
+async function openTab(url, beforeLoad) {
+  const r = await A.send('Target.createTarget', { url: 'about:blank' });
+  const id = r.result.targetId;
+  let t = null;
+  for (let i = 0; i < 50 && !t; i++) { const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); t = list.find((x) => x.id === id); if (!t) await sleep(100); }
+  const c = await attach(t.webSocketDebuggerUrl, id);
+  if (beforeLoad) await c.send('Page.addScriptToEvaluateOnNewDocument', { source: beforeLoad });
+  await c.send('Page.navigate', { url });
+  return c;
+}
+async function closeTab(c) { c.close(); await A.send('Target.closeTarget', { targetId: c.id }); await sleep(700); }
+async function waitTicking(c, expr, ms = 20000) { for (let t = 0; t < ms; t += 300) { try { if (await c.ev('!!(' + expr + ')')) return true; await fast(c, 2); } catch (e) { /* loading */ } await sleep(100); } return false; }
+async function wait(c, expr, ms = 120000) { for (let t = 0; t < ms; t += 200) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* the page is loading */ } await sleep(200); } return false; }
+const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
+const SRC = cartSource();
+// the page with the cart in it, its blocks ready; returns the tab
+async function startPage(opts = {}) {
+  const c = await openTab(ADDR[opts.at || 0], opts.beforeLoad);
+  check(await wait(c, 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_reg_pull === "function"'), 'the page is up with a module that has the regions' + (opts.label ? ' (' + opts.label + ')' : ''));
+  await putCart(c);
+  return c;
+}
+async function putCart(c) {
+  // the endless cart is typed into the editor of the page (a draft of the open cart; it comes back after a reload)
+  const has = await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
+  if (!has) {
+    await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await sleep(1500);
+    await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
+    await c.send('Input.insertText', { text: SRC });
+    await sleep(800);
+    await c.ev("EP.App.compile('reset')");   // a cold start (the cart's entry runs: vox_endless), not a hot swap that keeps the old cart's state
+  }
+  const up = await wait(c, 'EP.App.state.loaded && EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
+  check(up, 'the endless cart with the builder is the open cart');
+  await ready(c);
+}
+// Ticks at the page's own pace are slow while a world is filled in the wasm interpreter, so the page's step() runs a few hundred at once (EP.App.step, in chunks of 20 with
+// a turn of the event loop between them, so that the answers of the store, which are promises, come in while the ticks run).
+const fast = (c, chunks) => c.ev('(async function(){ for (var i = 0; i < ' + chunks + '; i++) { EP.App.step(0, 20); await new Promise(function(r){ setTimeout(r, 0); }); } return 1; })()');
+// the blocks round the camera are made, the check number has been computed
+async function ready(c) {
+  // (the page restores the cart's save slots when it starts, the old check number among them: it is cleared once the blocks are made and read again)
+  const slotZero = (i) => c.ev('(function(){var M=EP.App.M; M.HEAP32[(M._ec_saves()>>2)+' + i + '] = 0;})()');
+  const slotNow = (i) => slot(c, i);
+  let ok = false;
+  const t0 = Date.now();
+  await slotZero(42);
+  while (Date.now() - t0 < 240000) {
+    await fast(c, 5);
+    await sleep(40);
+    if ((await slotNow(42)) >= 100) { ok = true; break; }
+  }
+  if (ok) {
+    await slotZero(40);
+    ok = false;
+    for (let i = 0; i < 100 && !ok; i++) { await fast(c, 2); await sleep(40); ok = (await slotNow(40)) !== 0; }
+  }
+  check(ok, 'the world is ready (blocks round the camera made, the check number known)');
+  return ok;
+}
+async function sum(c) { return slot(c, 40); }
+// the core's own answer (the cart's slot 41 is only written by a tick, and a hidden tab has none)
+async function saved(c) { return c.ev('EP.App.M._ec_reg_saved()'); }
+async function press(c, viaKey) {   // the B key: by the page's key handling (a visible tab) or as the pad bits of the page's own tick (any tab)
+  if (viaKey) {
+    await c.ev('(function(){ if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); })()');
+    await c.ev('document.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyX",key:"x",bubbles:true}))');
+    await sleep(250);
+    await c.ev('document.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyX",key:"x",bubbles:true}))');
+  } else {
+    await c.ev('(function(){ EP.App.step(32, 4); EP.App.step(0, 2); })()');
+  }
+}
+// builds the next piece and returns the check number once it shows it
+async function build(c, viaKey) {
+  const before = await sum(c);
+  await press(c, viaKey);
+  let now = before;
+  for (let i = 0; i < 100 && now === before; i++) { await fast(c, 3); now = await sum(c); }
+  return now;
+}
+async function stageNumber(c) { return slot(c, 50); }
+async function logHas(c, text) { return c.ev('document.body.innerText.indexOf(' + JSON.stringify(text) + ') >= 0'); }
+
+// ---- the Saves panel: its two buttons, a file taken from the download and one given to the picker
+const CAPTURE = '(function(){ window.__files = []; var o = URL.createObjectURL; URL.createObjectURL = function (b) { b.text().then(function (t) { window.__files.push(t); }); return o.call(URL, b); }; })();';
+const said = (c) => c.ev('document.getElementById("savesMsg").textContent');
+async function saysSoon(c, re, ms = 30000) { let t = ''; for (let i = 0; i < ms; i += 200) { t = await said(c); if (re.test(t)) return t; await sleep(200); } return 'NOT SAID, but: ' + t; }
+async function exported(c) {
+  const n = await c.ev('window.__files.length');
+  await c.ev('document.getElementById("savesPanel").open = true, document.getElementById("btnWorldsExport").click()');
+  if (!(await wait(c, 'window.__files.length > ' + n, 30000))) return '';
+  return c.ev('window.__files[window.__files.length - 1]');
+}
+async function give(c, text) {
+  await c.ev('(function(){ document.getElementById("savesMsg").textContent = ""; var d = new DataTransfer(); d.items.add(new File([' + JSON.stringify(text) + '], "worlds.txt")); var i = document.getElementById("worldsFile"); i.files = d.files; i.dispatchEvent(new Event("change")); })()');
+}
+const asked = (c) => c.ev('document.getElementById("savesAsk").hidden ? "" : document.getElementById("savesAskText").textContent');
+const yes = (c) => c.ev('document.getElementById("savesAskYes").click()');
+async function state(c) { await ready(c); return { sum: await sum(c), stage: await stageNumber(c), big: await slot(c, 43) }; }
+const same = (a, b) => a.sum === b.sum && a.stage === b.stage && a.big === b.big;
+
+// 1. a world at the first address, in a file
+let t = await startPage({ beforeLoad: CAPTURE, label: 'the first address' });
+await build(t); await build(t); await build(t);
+await waitTicking(t, 'EP.App.M._ec_reg_saved() === 0', 40000);
+const one = { sum: await sum(t), stage: await stageNumber(t), big: 3 };
+const file1 = await exported(t);
+check(/^\{"format":"ember-pocket-worlds","version":1,/.test(file1) && /\nB 9 /.test(file1) && /\nR /.test(file1) && /\nEND \d+\n$/.test(file1), 'the file holds the big save and the regions (' + file1.length + ' characters, ' + (file1.match(/\nR /g) || []).length + ' regions)');
+
+// 2. at the other address nothing is there: no backup, the same world
+let u = await startPage({ beforeLoad: CAPTURE, at: 1, label: 'the other address' });
+const fresh = await sum(u);
+check(fresh !== one.sum, 'the other address has a land nobody has built in');
+await give(u, file1.replace(/\nR (-?\d+) (-?\d+) (-?\d+) (\d+) (.{40})(.)/, (m, a, b, c2, d, e, f) => '\nR ' + a + ' ' + b + ' ' + c2 + ' ' + d + ' ' + e + (f === 'A' ? 'B' : 'A')));
+check(/is damaged/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a file with one wrong letter is refused, nothing is asked: ' + (await said(u)));
+await give(u, file1.slice(0, file1.length >> 1));
+check(/^Could not import/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a file that is cut off is refused: ' + (await said(u)));
+await give(u, file1.replace('"id":"hello"', '"id":"homefire"'));
+check(/Open that cart/.test(await saysSoon(u, /Open/)) && !(await asked(u)), 'the worlds of another cart are not taken here: ' + (await said(u)));
+check((await sum(u)) === fresh, 'and none of them changed a block');
+await give(u, file1);
+check(await wait(u, '!document.getElementById("savesAsk").hidden', 20000), 'the page asks before it imports');
+await yes(u);
+check(/^Imported/.test(await saysSoon(u, /^Imported|^Could not|reload/)), 'imported: ' + (await said(u)));
+let got = await state(u);
+check(same(got, one), 'the same blocks, the same big save and the same small slots at the other address (' + JSON.stringify(got) + ' for ' + JSON.stringify(one) + ')');
+await closeTab(u);
+u = await startPage({ beforeLoad: CAPTURE, at: 1, label: 'the other address again' });
+got = await state(u);
+check(same(got, one), 'and after the page is loaded again (' + JSON.stringify(got) + ')');
+
+// 3. over worlds that are there: asked, put into a file first; that file brings them back
+await build(t); await build(t);
+await waitTicking(t, 'EP.App.M._ec_reg_saved() === 0', 40000);
+const two = { sum: await sum(t), stage: await stageNumber(t), big: 5 };
+await sleep(1500);
+const n0 = await t.ev('window.__files.length');
+await give(t, file1);
+await wait(t, '!document.getElementById("savesAsk").hidden', 20000);
+check(/go to a file first/.test(await asked(t)), 'over worlds that are there the question says what happens to them: ' + (await asked(t)));
+await yes(t);
+check(/The ones from before are in/.test(await saysSoon(t, /^Imported|^Could not|reload/)), 'replaced: ' + (await said(t)));
+const backup = (await wait(t, 'window.__files.length > ' + n0, 5000)) ? await t.ev('window.__files[' + n0 + ']') : '';
+got = await state(t);
+check(same(got, one), 'the worlds of the file are in the place of the ones that were there (' + JSON.stringify(got) + ')');
+await give(t, backup);
+await wait(t, '!document.getElementById("savesAsk").hidden', 20000); await yes(t);
+await saysSoon(t, /^Imported|^Could not|reload/);
+got = await state(t);
+check(same(got, two), 'the file made before the import brings the replaced worlds back (' + JSON.stringify(got) + ' for ' + JSON.stringify(two) + ')');
+check(!t.logs.length && !u.logs.length, 'no exception in the pages (' + t.logs.concat(u.logs).slice(0, 2).join(' ') + ')');
+await closeTab(t); await closeTab(u);
+
+// 4. the control
+brokenImport = true;
+u = await startPage({ beforeLoad: CAPTURE, at: 2, label: 'the control, a third address: the page keeps its scripts at an address it has seen' });
+await give(u, backup); await wait(u, '!document.getElementById("savesAsk").hidden', 20000); await yes(u);
+await saysSoon(u, /^Imported|^Could not|reload/);
+got = await state(u);
+control(!same(got, two), 'an import that forgets the regions');
+await closeTab(u);
+console.log(fails ? 'worlds_check: FAIL (' + fails + ')' : 'worlds_check: PASS');
+A.close();
+process.exit(fails ? 1 : 0);

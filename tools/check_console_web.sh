@@ -214,6 +214,9 @@ wave1_music_wasm_and_fast() {
   # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
   node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
   grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
+  # world_file_test: the worlds of a cart as a file (Saves > Export the worlds): what a stranger's file may hold, and in and out of the store whole or not at all; node only
+  node "$ROOT/console/tests/world_file_test.cjs" "$ROOT" > "$LOGDIR/world_file.log" 2>&1 || { show_log 40 "$LOGDIR/world_file.log"; echo "::error::world_file_test failed"; sub_rc=1; }
+  grep -q '^world_file_test: PASS$' "$LOGDIR/world_file.log" || { show_log 20 "$LOGDIR/world_file.log"; echo "::error::world_file_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
