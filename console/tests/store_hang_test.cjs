@@ -143,11 +143,12 @@ const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].
     check(p.state().wait === false, 'a game that has no saves in this store starts at once');
     await sleep(500); check(p.line() === '' && p.lines.length === 0, 'and its player hears nothing');
   }
-  // 1c. a slow store is not a silent one: nine answers, 60 ms each, are longer than the limit together
+  // 1c. a slow store is not a silent one: three answers, 130 ms each, are longer than the limit together (the sixteen slots are asked at once: one after the other they were longer than three limits, and the
+  // game began without its saves)
   for (const change of [null, [['const stop = storeTimer(STORE_LIMIT, without, true);', 'const stop = storeTimer(STORE_LIMIT, without, false);']]]) {
-    const w = makeIdb(new Map([[KEY + '3a', rec(5, [8])]])); w.slow = 60;
+    const w = makeIdb(new Map([[KEY + '3a', rec(5, [8])]])); w.slow = 130;
     const p = page(w, change); const t0 = Date.now(); p.blobBind('c', 'blob_load'); await until(() => !p.state().wait);
-    if (!change) check(p.slots[3].state === 2 && p.line() === '' && Date.now() - t0 > 400, 'a store that is slow but answers is waited for: the save is there, no line (' + (Date.now() - t0) + ' ms, limit 300)');
+    if (!change) check(p.slots[3].state === 2 && p.line() === '' && Date.now() - t0 > 330 && Date.now() - t0 < 800, 'a store that is slow but answers is waited for: the save is there, no line (' + (Date.now() - t0) + ' ms, limit 300)');
     else control(p.slots[3].state === 0, 'a limit that does not hear the answers starts the game without a save that was on its way');
   }
   // 5. failures

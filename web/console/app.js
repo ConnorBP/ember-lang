@@ -649,13 +649,15 @@
   }
   function slotUnread(r) { return !r.asked || (r.failed && !r.best); }
   // The slots of a cart: an array of blobReadSlot's results (asked: false when there was no connection), or null when another cart was loaded meanwhile.
+  // All slots are asked at once: a slow store takes as long for sixteen as for one, and the limit of a start is counted in what it takes. Only what failed is asked again, one after the other.
   async function blobReadAll(id, gen, again) {
-    const got = [];
     let db = await blobOpen(), gaveUp = false;
-    for (let s = 0; s < BLOB_SLOTS; s++) {
+    if (gen !== blobGen) return null;
+    const none = function () { return { best: null, a: null, b: null, damaged: false, failed: true, asked: false }; };
+    const first = db, got = await Promise.all(blobSlotsOf(0).map(function (x, s) { return first ? blobReadSlot(first, id, s) : none(); }));
+    for (let s = 0; db && s < BLOB_SLOTS; s++) {
       if (gen !== blobGen) return null;
-      if (!db) { got.push({ best: null, a: null, b: null, damaged: false, failed: true, asked: false }); continue; }
-      let r = await blobReadSlot(db, id, s);
+      let r = got[s];
       // a read that failed is tried again on a fresh connection: a save is never taken for damaged because of a read that did not work
       for (let t = 0; again && t < BLOB_RETRY.length && r.failed && !gaveUp && gen === blobGen; t++) {   // (also when one copy was read: the other may be the newer world)
         if (BLOB_RETRY[t]) await new Promise(function (ok) { setTimeout(ok, BLOB_RETRY[t]); });
@@ -666,7 +668,7 @@
       }
       if (r.failed) gaveUp = true;   // the store does not answer: the other slots are not asked again and again
       r.asked = true;
-      got.push(r);
+      got[s] = r;
     }
     return gen === blobGen ? got : null;
   }
