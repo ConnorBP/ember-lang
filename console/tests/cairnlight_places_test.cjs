@@ -40,12 +40,12 @@ function grid(s, x0, y0, z0, x1, y1, z1) {
     count: (id) => v.filter((q) => q === id).length, find: (id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) if (v[((x - x0) * nz + (z - z0)) * ny + (y - y0)] === id) return [x, y, z]; return null; } };
 }
 // can one walk from one of some cells to one of others: a step up of one at most, any way down, water is swum, a ladder climbed; `open` are blocks that count as air (the light door)
-function walkable(g, starts, goals, open) {
+function walkable(g, starts, goals, open, all) {
   const free = (x, y, z) => { const b = g.get(x, y, z); return b >= 0 && (FREE.has(b) || LADDER.has(b) || (open && open.has(b))); };
   const swim = (x, y, z) => { const b = g.get(x, y, z); return b === B.WATER || LADDER.has(b); };
   const key = (x, y, z) => x + ',' + y + ',' + z; const want = new Set(goals.map((q) => key(...q))), seen = new Set(starts.map((q) => key(...q))), q = starts.slice();
   while (q.length) {
-    const [x, y, z] = q.shift(); if (want.has(key(x, y, z))) return true;
+    const [x, y, z] = q.shift(); if (all) all.push([x, y, z]); if (want.has(key(x, y, z))) return true;
     const push = (a, b, c) => { const k = key(a, b, c); if (!seen.has(k) && free(a, b, c) && free(a, b + 1, c)) { seen.add(k); q.push([a, b, c]); } };
     if (free(x, y - 1, z) && !swim(x, y, z)) { push(x, y - 1, z); continue; }
     if (swim(x, y, z)) { push(x, y + 1, z); push(x, y - 1, z); }
@@ -53,6 +53,7 @@ function walkable(g, starts, goals, open) {
   }
   return false;
 }
+function reached(g, starts) { const all = []; walkable({ get: g.get }, starts, [], null, all); return all; }
 // the frame of a cave site: the cell u along the way and v across it
 const cell = (o, u, v) => [o.x + o.dx * u + o.dz * v, o.z + o.dz * u + o.dx * v];
 function caveBox(s, o, ym) {
@@ -84,6 +85,8 @@ fn tick() {
     if (op == 16) { tracen(kp_glow[4]); }
     if (op == 17) { g_inv_id[0] = load(51); g_inv_n[0] = load(51) != 0 ? 1 : 0; g_sel = 0; fi_ps = load(52) != 0 ? FP_HAND : FP_EMPTY; }
     if (op == 18) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; }
+    if (op == 19) { g_ll_seed = g_ll_seed; kp_crate_extra(load(51), load(52)); tracen(inv_count(I_COPPER)); tracen(inv_count(I_SHARD)); tracen(inv_count(I_CLAY)); tracen(inv_count(I_CHITIN)); }
+    if (op == 20) { kp_dug(load(51), load(52), load(53), load(54)); tracen(c_count_kind(K_RIMER)); }
     if (op == 13) { tracen(g_py >> 8); tracen(g_home_y); }
 }
 `;
@@ -311,7 +314,7 @@ async function main() {
       if (k === 8 + 1) ok = ok && at(2, 0, 1) === B.CRATE && at(-1, -1, 0) === 0 && at(0, -1, 0) === 0 && at(-3, -7, 3) === 94 && g.count(B.WATER) >= 100;          // the crate on the pier beyond the gap, a pool under it, the ladder out of it
       if (k === 8 + 2) ok = ok && at(-3, -2, 0) === B.CRATE && at(-3, -1, 0) === B.WATER && at(0, 5, 0) === 6;
       if (k === 8 + 3) ok = ok && g.count(B.STONE) >= 7 && g.count(100) >= 60;
-      if (k === 8 + 4) ok = ok && g.get(o.a, o.y - 2, o.c) === B.CRATE && g.get(o.a, o.y, o.c) === 0 && g.get(o.a, o.y - 1, o.c) > 0 && [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => at(-1 + i % 3, 6 - Math.floor(i / 3), -1) === 102).length === o.e;
+      if (k === 8 + 4) ok = ok && g.get(o.a, o.y - 2, o.c) === B.CRATE && g.get(o.a, o.y, o.c) === 0 && g.get(o.a, o.y - 1, o.c) > 0 && [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => at(-1 + i % 3, 6 - Math.floor(i / 3), -1) === 100).length === o.e;
       if (k === 8 + 5) ok = ok && g.count(B.WATER) >= 1 && g.count(114) >= 5 && at(-2, -7, -6) === B.CRATE;
       if (k === 8 + 6) ok = ok && at(6, -2, 0) === B.SLUICE && at(7, -2, 0) === B.WATER && at(4, -2, 0) === 0;
       if (k === 8 + 7) ok = ok && g.count(42) >= 40 && at(0, 10, 0) === 6 && at(-4, 3, 0) === B.CRATE && g.count(B.SKYIRON) === 2;
@@ -319,6 +322,10 @@ async function main() {
       if (k === 8 + 9) ok = ok && at(2, 0, 0) === B.SIGN;
       if (k === 8 + 10) ok = ok && g.count(106) === 3;
       if (k === 8 + 11) ok = ok && at(0, 5, 0) === 0 && at(0, 9, 0) === B.SLATE && at(0, 10, 0) === 1;
+      // nobody is caught: wherever one can come from outside (a fall counts), one comes out again; and what there is to take can be reached, but for what lies under salt, ground or behind the gap
+      { const starts = []; for (let i = -12; i <= 12; i++) for (const [x, z] of [[i, -12], [i, 12], [-12, i], [12, i]]) { let y = o.y + 13; while (y > g.y0 && FREE.has(g.get(o.x + x, y - 1, o.z + z))) y--; starts.push([o.x + x, y, o.z + z]); }
+        const all = reached(g, starts), low = all.filter((c) => c[1] < o.y).sort((a, b) => a[1] - b[1]); const pick = low.filter((c, i) => i < 4 || i % Math.max(1, Math.floor(low.length / 12)) === 0);
+        for (const c of pick) if (!walkable(g, [c], starts, null)) { ok = false; why += 'caught at ' + c + ' '; break; } }
       if (!ok) { allOk = false; why += '[' + o.seed + ' ' + o.lx + ',' + o.lz + '] '; }
     }
     check(list.length > 0 && allOk, 'the ' + PLACES[k - 8] + ' holds what it promises (' + list.length + ' places) ' + why);
@@ -428,6 +435,14 @@ async function main() {
         const mi = byKind(1)[0], real = (cap) => { const g4 = game(text, mi.seed); if (cap) g4.cmd(15, cap); const f4 = cell(mi, -3, 0); for (let i = 0; i < 3000 && g4.cmd(2, f4[0], mi.y + 1, f4[1])[0] < 64; i++); for (let i = 0; i < 400 && g4.cmd(3, 1)[0] < 9; i++); return g4.cmd(14); };
         const r2 = real(0), r1 = real(1);
         check(r2[0] === 1 && r2[1] === 1 && r1[0] === 0, 'a mist mouth is drawn where it stands (' + r2.join(',') + ') and not on a land of rule 1 (' + r1.join(',') + ')');
+      }
+      {          // the crate of a hall holds something of its sign, one outside of a hall nothing more; who digs the sky-iron out of the ice wakes a Rimer, once, and a stone dug before the wall wakes none
+        const gifts = []; let woke = null;
+        for (const k of [0, 1, 2, 4]) { const w = byKind(k)[0], g5 = game(text, w.seed), f5 = cell(w, -3, 0); for (let i = 0; i < 3000 && g5.cmd(2, f5[0], w.y + 1, f5[1])[0] < 64; i++); for (let i = 0; i < 400 && g5.cmd(3, 1)[0] < 9; i++);
+          const h5 = cell(w, 24, 0), none = g5.cmd(19, f5[0], f5[1]), some = g5.cmd(19, h5[0], h5[1]); gifts.push(none.join('') + '>' + some.join(''));
+          if (k === 1) { const q5 = cell(w, 27, 0), p5 = cell(w, 22, 0); woke = [g5.cmd(20, B.STONE, p5[0], w.y - w.a, p5[1])[0], g5.cmd(20, B.SKYIRON, q5[0], w.y - w.a + 1, q5[1])[0], g5.cmd(20, B.SKYIRON, q5[0], w.y - w.a, q5[1])[0]]; } }
+        check(gifts.join(' ') === '0000>3000 0000>0300 0000>0030 0000>0003', 'the crate in a hall holds something of its sign: ' + gifts.join(' '));
+        check(woke && woke.join(',') === '0,1,1', 'who digs the sky-iron out of the ice wakes one Rimer: ' + woke);
       }
       const kp = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight', 'long_keeper.ember'), 'utf8');
       const lines = {}; for (const m of kp.matchAll(/if \(p == (\d+) && l == (\d)\) \{ return text\("([^"]*)"\); \}/g)) { (lines[m[1]] = lines[m[1]] || {})[m[2]] = m[3]; }

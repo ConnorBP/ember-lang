@@ -104,12 +104,12 @@ fn pl_charcoal() {       // a charcoal stack that still smoulders: a black dome 
     pb(0, 0, 0, 0, 3, 0, B_STONE); ps(0, 4, 0, 0); ps(3, 0, 0 - 2, B_STONE); ps(0 - 2, 1, 0 - 2, B_STONE); ps(0 - 3, 0, 2, B_STONE); ps(1, 2, 2, B_STONE);
     pb(6, 0, 0 - 2, 6, 0, 2, B_WOOD); pb(7, 0, 0 - 2, 7, 1, 2, B_WOOD); pb(8, 0, 0 - 2, 8, 0, 2, B_WOOD); ps(0 - 6, 0, 0 - 1, B_WOOD); ps(0 - 6, 0, 3, B_CRATE);
 }
-fn pl_tower(s: i64) {    // a sundial as high as a house: a tower of cairnstone with a spire, as many white marks on two of its faces as the hour has, the cache one block under the ground where the spire's shadow ends then
+fn pl_tower(s: i64) {    // a sundial as high as a house: a tower of cairnstone with a spire, as many black marks on two of its faces as the hour has, the cache one block under the ground where the spire's shadow ends then
     pl_level(10);
     pb(0 - 1, 0 - 3, 0 - 1, 1, LQ_TOWER_H - 3, 1, B_CAIRN); pb(0, LQ_TOWER_H - 2, 0, 0, LQ_TOWER_H - 1, 0, B_CAIRN);
     let n: i64 = lq_e[s];
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CRUST); }
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CRUST); }
+    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CLINKER); }
+    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CLINKER); }
     ll_s(lq_a[s], p_hy - 2, lq_c[s], B_CRATE);
 }
 fn pl_well() {           // a well with a roof: a stair winds down inside it to a chamber of moss
@@ -129,10 +129,10 @@ fn pl_well() {           // a well with a roof: a stair winds down inside it to 
 }
 fn pl_sluice() {         // a dry lake of cracked mud under a dam; the water stands behind it: who breaks the plug fills the lake (and drowns the crate that lies in the mud)
     pl_level(9);
-    pl_disc(45, 0 - 4, 0 - 4, B_MUD); pl_disc(36, 0 - 3, 0 - 1, 0); pl_disc(52, 0 - 3, 0 - 3, B_MUD); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);
+    pl_disc(64, 0 - 4, 0 - 2, B_MUD); pl_disc(49, 0 - 1, 0 - 1, 0); pl_disc(36, 0 - 2, 0 - 2, 0); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);          // (three steps down to its bed: one walks in and out)
     pb(6, 0 - 4, 0 - 5, 10, 1, 5, B_LOAM); pb(6, 0 - 3, 0 - 4, 6, 2, 4, p_w); pb(7, 0 - 2, 0 - 4, 9, 0, 4, B_WATER); pb(7, 1, 0 - 4, 9, 2, 4, 0);          // the dam and the pool behind it, as high as its rim
     pb(6, 0 - 2, 0, 6, 0 - 2, 0, B_SLUICE); pb(5, 0 - 3, 0, 5, 0 - 3, 0, B_SLATE); pb(6, 3, 0 - 1, 6, 3, 1, B_WOOD);
-    ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 2, 0 - 2, 0 - 2, 0 - 2, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
+    ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 3, 0 - 2, 0 - 2, 0 - 3, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
 }
 fn pl_ship() {           // a ship the ice has lifted: hull, mast and yard stand out of a mound of ice and snow; the crate is on her deck, a lump of sky-iron went through it
     pl_level(8); pl_disc(56, 0 - 1, 0 - 1, B_SNOW);

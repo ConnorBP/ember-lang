@@ -352,9 +352,9 @@ fn think_tuft(i: i64) {
 }
 fn think_rimer(i: i64) {
     // at dawn they crumble; held in light for two seconds they steam away
-    if (night_level() < 3) { c_kill(i, false); return; }
-    if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+    if (night_level() < 3 && (g_world != 3 || ((l >> 4) & 7) > 1)) { c_kill(i, false); return; }          // (in the Long Land one that was dug out of the ice lives on in its cave: the day must reach it)
+    if (g_last != 0 && last_think(i)) { return; }
     if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }

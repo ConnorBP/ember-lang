@@ -116,6 +116,22 @@ fn kp_tick() {
     kp_slide();
     if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } } }
 }
+// ---- what the signs promise ----
+fn kp_site_at(x: i64, z: i64) -> i64 {          // which of the nine sites is a mouth whose hall this column belongs to, or -1
+    for (let mut i: i64 = 0; i < 9 && kp_i >= 9; i += 1) { if (kp_k[i] >= 0 && kp_k[i] < 8 && abs(x - kp_u(i, LQ_HU, 0)) < 10 && abs(z - kp_w(i, LQ_HU, 0)) < 10) { return i; } }
+    return 0 - 1;
+}
+fn kp_crate_extra(x: i64, z: i64) {          // the crate in a hall holds something of its sign, too: copper, rime for glass, clay, husks for the whetstone
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP) { return; }
+    let k: i64 = kp_k[i]; ll_give(k == LQ_SHINE ? I_COPPER : (k == LQ_MIST ? I_SHARD : (k == LQ_DRIP ? I_CLAY : I_CHITIN)), 3);
+}
+fn kp_dug(id: i64, x: i64, y: i64, z: i64) {          // who digs the warm thing out of the ice wakes what lay round it
+    if ((id != B_SKYIRON && id != B_STONE) || g_diff == 0) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || c_count_kind(K_RIMER) > 0) { return; }
+    let dx: i64 = (x - kp_x[i]) * kp_dx[i] + (z - kp_z[i]) * kp_dz[i]; if (dx < 26) { return; }
+    let v: i64 = kp_pv(i) > 0 ? 0 - 3 : 3;          // (it stands up on the other side of the hall)
+    if (c_add(K_RIMER, kp_u(i, 23, v) * 256 + 128, (kp_y[i] - kp_a[i]) * 256, kp_w(i, 23, v) * 256 + 128) >= 0) { sfx_toll(); hint_show(H_RIMER); }
+}
 // ---- pages ----
 fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {          // the three boards of the desk
     if (kp_k[i] != LQ_STEP || y != kp_floor(i)) { return false; }

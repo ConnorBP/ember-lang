@@ -319,7 +319,7 @@ fn lq_draw_stair() {
     q_box(8, 15, 0 - 2, 2, f - 1, f + 3, w); q_box(8, 15, 0 - 1, 1, f, f + 2, 0); q_box(8, 15, 0, 0, f - 1, f - 1, B_ROAD);          // the corridor, a worn line in its floor
     for (let mut u: i64 = 8; u <= 10; u += 2) { q_set(u, 0 - 1, f, B_SHINE); q_set(u, 1, f, B_SHINE); }
     q_box(11, 11, 0 - 1, 0 - 1, f + 2, f + 2, w); q_box(11, 11, 1, 1, f + 2, f + 2, w);          // an arch half way
-    q_box(LQ_DOOR, 25, 0 - 4, 4, f - 2, f + 4, c); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f, f + 3, 0); q_box(LQ_DOOR, 24, 0 - 3, 3, f - 1, f - 1, B_BOARDS);          // the room in its shell of cairnstone
+    q_box(LQ_DOOR, 25, 0 - 4, 4, f - 2, f + 4, c); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f, f + 3, 0); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f - 1, f - 1, B_BOARDS);          // the room in its shell of cairnstone
     q_box(LQ_DOOR, LQ_DOOR, 0 - 1, 1, f, f + 2, B_LDOOR);
     q_box(25, 27, 0 - 2, 2, f, f + 4, c); q_box(26, 26, 0 - 1, 1, f + 2, f + 3, 0); q_box(26, 26, 0 - 1, 1, f + 1, f + 1, B_TURF); q_box(25, 25, 0 - 1, 1, f + 2, f + 3, B_GLASS);          // the window to nowhere: a bed of moss behind glass
     q_set(26, 0 - 1, f + 2, B_SHINE); q_set(26, 1, f + 2, B_SHINE); q_set(26, 0, f + 2, B_LEAF);

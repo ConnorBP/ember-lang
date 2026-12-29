@@ -5250,9 +5250,9 @@ fn think_tuft(i: i64) {
 }
 fn think_rimer(i: i64) {
 
-    if (night_level() < 3) { c_kill(i, false); return; }
-    if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+    if (night_level() < 3 && (g_world != 3 || ((l >> 4) & 7) > 1)) { c_kill(i, false); return; }
+    if (g_last != 0 && last_think(i)) { return; }
     if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
@@ -11037,7 +11037,7 @@ fn lq_draw_stair() {
     q_box(8, 15, 0 - 2, 2, f - 1, f + 3, w); q_box(8, 15, 0 - 1, 1, f, f + 2, 0); q_box(8, 15, 0, 0, f - 1, f - 1, B_ROAD);
     for (let mut u: i64 = 8; u <= 10; u += 2) { q_set(u, 0 - 1, f, B_SHINE); q_set(u, 1, f, B_SHINE); }
     q_box(11, 11, 0 - 1, 0 - 1, f + 2, f + 2, w); q_box(11, 11, 1, 1, f + 2, f + 2, w);
-    q_box(LQ_DOOR, 25, 0 - 4, 4, f - 2, f + 4, c); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f, f + 3, 0); q_box(LQ_DOOR, 24, 0 - 3, 3, f - 1, f - 1, B_BOARDS);
+    q_box(LQ_DOOR, 25, 0 - 4, 4, f - 2, f + 4, c); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f, f + 3, 0); q_box(LQ_DOOR + 1, 24, 0 - 3, 3, f - 1, f - 1, B_BOARDS);
     q_box(LQ_DOOR, LQ_DOOR, 0 - 1, 1, f, f + 2, B_LDOOR);
     q_box(25, 27, 0 - 2, 2, f, f + 4, c); q_box(26, 26, 0 - 1, 1, f + 2, f + 3, 0); q_box(26, 26, 0 - 1, 1, f + 1, f + 1, B_TURF); q_box(25, 25, 0 - 1, 1, f + 2, f + 3, B_GLASS);
     q_set(26, 0 - 1, f + 2, B_SHINE); q_set(26, 1, f + 2, B_SHINE); q_set(26, 0, f + 2, B_LEAF);
@@ -11167,8 +11167,8 @@ fn pl_tower(s: i64) {
     pl_level(10);
     pb(0 - 1, 0 - 3, 0 - 1, 1, LQ_TOWER_H - 3, 1, B_CAIRN); pb(0, LQ_TOWER_H - 2, 0, 0, LQ_TOWER_H - 1, 0, B_CAIRN);
     let n: i64 = lq_e[s];
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CRUST); }
-    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CRUST); }
+    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 0 - 1, B_CLINKER); }
+    for (let mut i: i64 = 0; i < n; i += 1) { ps(0 - 1 + i % 3, 6 - i / 3, 1, B_CLINKER); }
     ll_s(lq_a[s], p_hy - 2, lq_c[s], B_CRATE);
 }
 fn pl_well() {
@@ -11188,10 +11188,10 @@ fn pl_well() {
 }
 fn pl_sluice() {
     pl_level(9);
-    pl_disc(45, 0 - 4, 0 - 4, B_MUD); pl_disc(36, 0 - 3, 0 - 1, 0); pl_disc(52, 0 - 3, 0 - 3, B_MUD); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);
+    pl_disc(64, 0 - 4, 0 - 2, B_MUD); pl_disc(49, 0 - 1, 0 - 1, 0); pl_disc(36, 0 - 2, 0 - 2, 0); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);
     pb(6, 0 - 4, 0 - 5, 10, 1, 5, B_LOAM); pb(6, 0 - 3, 0 - 4, 6, 2, 4, p_w); pb(7, 0 - 2, 0 - 4, 9, 0, 4, B_WATER); pb(7, 1, 0 - 4, 9, 2, 4, 0);
     pb(6, 0 - 2, 0, 6, 0 - 2, 0, B_SLUICE); pb(5, 0 - 3, 0, 5, 0 - 3, 0, B_SLATE); pb(6, 3, 0 - 1, 6, 3, 1, B_WOOD);
-    ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 2, 0 - 2, 0 - 2, 0 - 2, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
+    ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 3, 0 - 2, 0 - 2, 0 - 3, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
 }
 fn pl_ship() {
     pl_level(8); pl_disc(56, 0 - 1, 0 - 1, B_SNOW);
@@ -11626,7 +11626,7 @@ const LT_LAST: i64 = 124;
 
 fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
 
-fn lt_tex(id: i64) -> i64 { return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
+fn lt_tex(id: i64) -> i64 { return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= LT_LAST; }
 fn lt_hard(id: i64) -> i64 {
     if (id == B_RLEAF) { return 12; }
@@ -13637,6 +13637,22 @@ fn kp_tick() {
     if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } } }
 }
 
+fn kp_site_at(x: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 9 && kp_i >= 9; i += 1) { if (kp_k[i] >= 0 && kp_k[i] < 8 && abs(x - kp_u(i, LQ_HU, 0)) < 10 && abs(z - kp_w(i, LQ_HU, 0)) < 10) { return i; } }
+    return 0 - 1;
+}
+fn kp_crate_extra(x: i64, z: i64) {
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP) { return; }
+    let k: i64 = kp_k[i]; ll_give(k == LQ_SHINE ? I_COPPER : (k == LQ_MIST ? I_SHARD : (k == LQ_DRIP ? I_CLAY : I_CHITIN)), 3);
+}
+fn kp_dug(id: i64, x: i64, y: i64, z: i64) {
+    if ((id != B_SKYIRON && id != B_STONE) || g_diff == 0) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || c_count_kind(K_RIMER) > 0) { return; }
+    let dx: i64 = (x - kp_x[i]) * kp_dx[i] + (z - kp_z[i]) * kp_dz[i]; if (dx < 26) { return; }
+    let v: i64 = kp_pv(i) > 0 ? 0 - 3 : 3;
+    if (c_add(K_RIMER, kp_u(i, 23, v) * 256 + 128, (kp_y[i] - kp_a[i]) * 256, kp_w(i, 23, v) * 256 + 128) >= 0) { sfx_toll(); hint_show(H_RIMER); }
+}
+
 fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {
     if (kp_k[i] != LQ_STEP || y != kp_floor(i)) { return false; }
     for (let mut v: i64 = 0 - 1; v <= 1; v += 1) { if (x == kp_u(i, 24, v) && z == kp_w(i, 24, v)) { return true; } }
@@ -13985,7 +14001,7 @@ fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); kp_hud(); }
 fn ll_busy() -> bool { return lf_busy() || bo_busy() || kp_busy(); }
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z); }
 fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); }
-fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); }
+fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); kp_dug(id, x, y, z); }
 fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); }
 fn ll_save(a: u8[], at: i64) -> i64 { return fl_save(a, lk_save(a, bo_save(a, lf_save(a, at)))); }
 fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); fl_load_save(a, at, end); }
@@ -14143,6 +14159,7 @@ fn ll_cache_open(x: i64, y: i64, z: i64) {
     let hut: bool = ll_is_hut(x, z);
     if (hut) { ll_give(B_STONE, 1); }
     if (lk_cache_kegs(x, z) > 0 && (hut || (h & 7) < 3)) { ll_give(B_KEG, 2); hint_found(B_KEG); }
+    kp_crate_extra(x, z);
     say(M_CACHE);
 }
 

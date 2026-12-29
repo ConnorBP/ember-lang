@@ -134,6 +134,7 @@ fn ll_cache_open(x: i64, y: i64, z: i64) {
     let hut: bool = ll_is_hut(x, z);
     if (hut) { ll_give(B_STONE, 1); }
     if (lk_cache_kegs(x, z) > 0 && (hut || (h & 7) < 3)) { ll_give(B_KEG, 2); hint_found(B_KEG); }      // kegs lie in every second march: in the hut on the way from home, else in about one cache of three
+    kp_crate_extra(x, z);
     say(M_CACHE);
 }
 // USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
