@@ -381,6 +381,17 @@ struct P {
             t->elem = std::move(inner);
             break;
         }
+        case Tk::DoubleColon: {
+            // Root-qualified top-level type `::P` (bypasses namespace shadowing inside `namespace M`).
+            adv();
+            const Token& nt = expect(Tk::Ident, "type name after '::'");
+            if (at(Tk::DoubleColon))
+                throw ParseError("use '" + nt.text + "::...' without a leading '::' for namespace types",
+                                 peek().line, peek().col);
+            t->prim = Prim::Void;
+            t->struct_name = nt.text;
+            break;
+        }
         case Tk::Ident:
             // Contextual `lambda fn(Args) -> Ret` type syntax (16-byte closure
             // {slot, env_ptr}). Distinct from `fn(Args) -> Ret` (8-byte fn handle).
@@ -1377,6 +1388,41 @@ struct P {
         // during a parse and adv() only bumps the index) instead of holding
         // another full copy of the f-string body alive per nesting level.
         case Tk::FStringLit: { uint32_t l=t.line, cc=t.col; const std::string& body=t.text; adv(); return build_fstring_expr(body, l, cc); }
+        case Tk::DoubleColon: {
+            // Root-qualified top-level struct literal `::P { ... }` or enum variant `::E::V`.
+            Loc l = loc(t);
+            adv(); // leading '::'
+            const Token& nt = expect(Tk::Ident, "type name after '::'");
+            if (at(Tk::DoubleColon)) {
+                adv(); // second '::'
+                const Token& var = expect(Tk::Ident, "variant name after '::'");
+                if (at(Tk::DoubleColon))
+                    throw ParseError("namespaces do not nest: '::" + nt.text + "::" + var.text + "::...'",
+                                     peek().line, peek().col);
+                auto ea = std::make_unique<EnumAccessExpr>();
+                ea->loc = l;
+                ea->enum_name = nt.text;
+                ea->variant = var.text;
+                return ea;
+            }
+            if (!at(Tk::LBrace))
+                throw ParseError("expected '{' after '::" + nt.text + "' or '::Variant' for enum access",
+                                 peek().line, peek().col);
+            adv(); // '{'
+            auto sl = std::make_unique<StructLit>();
+            sl->loc = l;
+            sl->type_name = nt.text;
+            if (!at(Tk::RBrace)) {
+                do {
+                    std::string fname = expect(Tk::Ident, "field name").text;
+                    expect(Tk::Colon, "':'");
+                    ExprPtr fval = parse_expr();
+                    sl->fields.emplace_back(std::move(fname), std::move(fval));
+                } while (accept(Tk::Comma));
+            }
+            expect(Tk::RBrace, "'}'");
+            return sl;
+        }
         case Tk::Ident: {
             std::string name = t.text;
             Loc l = loc(t);
@@ -1857,16 +1903,22 @@ struct P {
                 if (at(Tk::Ident) && peek().text == "_") {
                     arm.is_wildcard = true;
                     adv();
-                } else if (at(Tk::Ident) && (peek(1).kind == Tk::LBrace || at_qualified_brace())) {
+                } else if ((at(Tk::Ident) && (peek(1).kind == Tk::LBrace || at_qualified_brace())) ||
+                           (at(Tk::DoubleColon) && peek(1).kind == Tk::Ident && peek(2).kind == Tk::LBrace)) {
                     // Tier 1 struct destructure pattern: TypeName{field, field: literal, ...}
-                    // (or M::TypeName{...}; a pattern is followed by `=>`, so the
+                    // (or M::TypeName{...}, or root-qualified ::TypeName{...}; a pattern is followed by `=>`, so the
                     // brace lookahead is unambiguous.)
                     arm.has_struct_pat = true;
                     {
                         Loc ql = loc(peek());
-                        std::string qn = read_qualified_name();
-                        if (qn.find("::") != std::string::npos) prog.qualified_type_refs.push_back({qn, ql});
-                        else qn = qualify_type(qn);
+                        std::string qn;
+                        if (accept(Tk::DoubleColon)) {
+                            qn = expect(Tk::Ident, "type name after '::'").text;
+                        } else {
+                            qn = read_qualified_name();
+                            if (qn.find("::") != std::string::npos) prog.qualified_type_refs.push_back({qn, ql});
+                            else qn = qualify_type(qn);
+                        }
                         arm.struct_pat.struct_name = qn;  // the type name
                     }
                     expect(Tk::LBrace, "'{' after struct pattern name");
