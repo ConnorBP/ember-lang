@@ -447,6 +447,34 @@ fn test_try_catch_throw() -> i64 {
 // ---------------------------------------------------------------------------
 // Test N1 (negative) — a sema error: returning bool from an i64 fn.
 //   fn main() -> i64 { return true; }
+fn test_float_to_int_sat() -> i64 {
+    let mut r: i64 = 0;
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (z / z) as i64; }")), 0, 3701);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (id(1.0) / z) as i64; }")), ~(1 << 63), 3702);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (id(-1.0) / z) as i64; }")), (1 << 63), 3703);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return (id(10000000000.0) * id(10000000000.0) * id(10000000000.0)) as i64; }")), ~(1 << 63), 3704);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return (id(-10000000000.0) * id(10000000000.0) * id(10000000000.0)) as i64; }")), (1 << 63), 3705);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let k: f64 = id(1048576.0); return (k * k * k * id(8.0)) as i64; }")), ~(1 << 63), 3706);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let k: f64 = id(1048576.0); return (-k * k * k * id(8.0)) as i64; }")), (1 << 63), 3707);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return id(-3.9) as i64; }")), -3, 3708);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return (z / z) as i64; }")), 0, 3709);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return ((1.0 as f32) / z) as i64; }")), ~(1 << 63), 3710);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return ((-1.0 as f32) / z) as i64; }")), (1 << 63), 3711);
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// Test N1 (negative) — a sema error: returning a bool where i64 is expected.
 // compile_and_run must return a NEGATIVE code (the sema stage fails), not 0
 // or 1. This confirms the pipeline reports stage failures rather than
 // silently executing garbage.
@@ -584,6 +612,7 @@ fn run_all_checks() -> i64 {
     r = test_annotations_and_realtime();          if (r != 0) { return r; }
     r = test_cross_module_linking();              if (r != 0) { return r; }
     r = test_thin_ir_pipeline();                  if (r != 0) { return r; }
+    r = test_float_to_int_sat();                  if (r != 0) { return r; }
 
     // negative (error-path) checks
     r = test_neg_sema_error();  if (r != 0) { return r; }
