@@ -52,7 +52,7 @@ fn nt_line2() -> i64 {
         if (g_where == 1) { text("SHUT EVERY SIDE ROUND YOU: "); return hint_place(); }
         text("INTO A HILL, AND SHUT IT: "); hint_mine(); text(", "); return hint_place();
     }
-    text(nt_v == NV_NEAR ? "COME CLOSE TO IT: " : "IT BURNS "); num(fi_dist(nt_t)); text(fi_dist(nt_t) == 1 ? " BLOCK " : " BLOCKS ");
+    text(nt_v == NV_NEAR ? "COME CLOSER: " : "IT BURNS "); num(fi_dist(nt_t)); text(fi_dist(nt_t) == 1 ? " BLOCK " : " BLOCKS ");
     return fi_dir(ft_x[nt_t] - (g_px >> 8), ft_z[nt_t] - (g_pz >> 8));
 }
 

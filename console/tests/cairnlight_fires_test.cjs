@@ -74,7 +74,7 @@ fn tick() {
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
-    if (op == 41) { for (let mut k: i64 = 1; k <= 20; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
+    if (op == 41) { for (let mut k: i64 = 1; k <= 23; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
@@ -83,6 +83,7 @@ fn tick() {
     if (op == 49) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } }
     if (op == 48) { tracen(lf_fire_dist(load(51), load(52))); }
     if (op == 47) { for (let mut i: i64 = 0; i < load(53); i += 1) { fi_add(load(51) + i, load(52)); } tracen(fi_n); }
+    if (op == 52) { fi_g = G_NIGHT; nt_v = load(51); nt_t = load(52); fi_gt = load(52); fi_ps = load(53) & 3; g_where = load(53) >> 2; st_on = load(54) != 0; fi_gfill = 0; tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); st_on = false; }
     if (op == 51) { home_hut(load(51)); tracen(g_hh_x); tracen(g_hh_z); }
     if (op == 50) { fi_g = G_OUT; fi_gt = 0 - 1; fi_ps = FP_EMPTY; fi_gfill = 0; fi_fs = load(51); fi_fd = load(52); fi_away_t = load(53); g_px = 0; g_pz = 0; fi_fx = load(52); fi_fz = 0 - load(52); fi_fy = 30; tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
@@ -770,7 +771,7 @@ function testWidths(text) {
   foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const w = g.cmd(41);
   let worst = 0; for (const v of w) worst = Math.max(worst, v);
-  check(w.length === 40 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  check(w.length === 46 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
   let widest = 0, n = 0;
   for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000]) for (const ps of [0, 1, 2]) {
     const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);
@@ -779,6 +780,10 @@ function testWidths(text) {
   for (const fs of [1, 2, 3]) for (const d of [1, 9, 71, 640, 9999]) for (const aw of [0, 30]) for (const t of [9000, 30000]) {      // where the next flame is: a fire, a hut, the pot left behind, at any distance, by day and by night
     clock(g, t, 600, 0, 0); const r = g.cmd(50, fs, d, aw); n++; widest = Math.max(widest, r[0], r[1]);
     if (r[0] < 60 || r[1] < 60 || r[0] > 158 || r[1] > 158) check(false, 'no flame, source ' + fs + ' at ' + d + ' blocks' + (aw ? ', walking away' : '') + ' draws widths ' + r[0] + ', ' + r[1]);
+  }
+  for (const nv of [1, 2, 3, 4, 5, 6]) for (const ent of [0, 7, 12, 17, 24]) for (const ps of [0, 1, 5]) for (const on of [0, 1]) for (const t of [25900, 30000]) {      // the night's
+    clock(g, t, 600, 0, 0); const r = g.cmd(52, nv, ent, ps, on); n++; widest = Math.max(widest, r[0], r[1]);
+    if (r[0] < 60 || r[1] < 60 || r[0] > 158 || r[1] > 158) check(false, 'the night, ' + nv + ' entry ' + ent + ' pot ' + ps + (on ? ' sitting' : '') + ' at ' + t + ' draws widths ' + r[0] + ', ' + r[1]);
   }
   check(widest <= 158, 'all ' + n + ' goal lines of the ten sources fit the screen (widest ' + widest + ' px)');
 }
@@ -1037,8 +1042,8 @@ function testControls(text) {
   runRed('"the ember that went out is not in the save"', text, 'fi_ps | (fi_outf << 8) | (fi_gap << 9)', 'fi_ps | (fi_gap << 9)', [testPotFar]);
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
-  runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
-  runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
+  runRed('"the night line wider than the screen"', text, 'return text("LIGHT THIS FIRE"); }', 'return text("LIGHT THIS FIRE BEFORE THE COLD COMES"); }', [testNightLine]);
+  runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'if (!nt_first() || fi_ban_t > 0) { return NV_NONE; }', 'if (!nt_first()) { return NV_NONE; }', [testNightLine]);
   runRed('"nothing says how to take a flame along"', text, 'if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }', '', [testFillHint]);
   runRed('"the ring that closes is never said"', text, 'fn fi_reward() -> bool { return fi_ban_t > 0', 'fn fi_reward() -> bool { return false', [testFillHint]);
   runRed('"no flame is news only near a fire"', text, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !(', 'else if (false && !(', [testFillHint]);
