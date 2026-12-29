@@ -143,10 +143,10 @@ async function putCart(c) {
   const has = await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
   if (!has) {
     await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
-    await sleep(1500);
+    await wait(c, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000);
     await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
     await c.send('Input.insertText', { text: SRC });
-    await sleep(800);
+    await wait(c, 'EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0', 10000);
     await c.ev("EP.App.compile('reset')");   // a cold start (the cart's entry runs: vox_endless), not a hot swap that keeps the old cart's state
   }
   const up = await wait(c, 'EP.App.state.loaded && EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
