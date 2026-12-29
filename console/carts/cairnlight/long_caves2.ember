@@ -5,8 +5,8 @@
 // The cave's frame: an entrance cell (ex, ez) on the floor at fy, the way in (dx, dz) as a unit step, u along it and v across it (q_x, q_z).
 //   a MOUTH is an outcrop of the ground, 13 wide and 5 to 7 high (on a hillside the hill swallows it), with a hole in its face that goes down at once: one looks into the dark from 30 blocks. Its shape, its colour and what
 //   lies before it say what is inside: SHINE a tall crooked cleft in bare rock, emberstone in its lips and its light on the grass; MIST a low round hole in snow and ice, snow before it, fog that lies on it (long_keeper.ember);
-//   DRIP a wide green arch, a runnel that comes out of it into a puddle, drops one hears; GNAW a ragged hole in brown earth, dug heaps and great white ribs; STAIR, the only built one: a barrow of turf with a gate of brick, a
-//   paved way, two posts with a dead lamp on each and hewn steps.
+//   DRIP a wide green arch, a runnel that comes out of it into a puddle, drops one hears; GNAW a ragged hole in brown earth, dug heaps and great white ribs; STAIR, the only built one: a barrow of turf with a gate of cairnstone,
+//   a paved way, two posts with a dead lamp on each and hewn steps into black rock.
 //   the way: 3 wide, 3 high, a step down a block (u 3 to 14), shine moss at its feet; the HALL: round, 13 across, up to 6 high, its middle at u 20, two blocks of ground over it. One thing in each: a pillar of emberstone
 //   (in the Cinderlands it stands in slag), a crack of ice through which the day falls and something warm behind the ice of the far wall, a lake with a light on its island and the crate on the far shore, the ribs of a beast and
 //   the crate in its skull.
@@ -127,7 +127,7 @@ fn lq_cave_try(s: i64, cx: i64, cz: i64, stair: bool, hs: i64) -> bool {
 }
 fn lq_cave(s: i64, lx: i64, lz: i64, stair: bool) {
     let hs: i64 = lq_hash(lx, lz, 2);
-    for (let mut c: i64 = 0; c < 4; c += 1) {          // (the middle lies 21 to 42 blocks into the lot: the site reaches 21 before it and 17 behind it)
+    for (let mut c: i64 = 0; c < 3; c += 1) {          // (the middle lies 21 to 42 blocks into the lot: the site reaches 21 before it and 17 behind it)
         let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
         if (lq_cave_try(s, lx * 64 + 21 + (hc & 15) + ((hc >> 8) & 7) % 7, lz * 64 + 21 + ((hc >> 4) & 15) + ((hc >> 11) & 7) % 7, stair, hs)) { return; }
     }

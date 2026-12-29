@@ -163,6 +163,7 @@ async function farOf(s, seed, npieces) {
     const x0 = (rnd(200) - 100) * 16, z0 = (rnd(200) - 100) * 16; s.settle(x0 + 8, z0 + 8, 112);
     for (let k = 0; k < 20; k++) {
       const x = x0 + rnd(4) * 4, z = z0 + rnd(4) * 4; const v = s.op(3, x, z)[0]; const h = v & 255;
+      const o = s.site(Math.floor(x / 64), Math.floor(z / 64)); if (o.k >= 0 && x >= o.x0 && x <= o.x1 && z >= o.z0 && z <= o.z1) continue;          // (the far map of rule 2 is that of rule 1: it knows no outcrop, no mast and no tower of a small place)
       let y = 63; while (y > 0 && s.op(7, x, y, z)[0] === 0) y--;
       n++; if (Math.abs(h - (y + 1)) <= 3) good++;
     }
