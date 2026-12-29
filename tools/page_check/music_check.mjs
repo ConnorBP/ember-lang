@@ -157,11 +157,11 @@ async function runModule(tag, hash, first, q) {
   const sheetsStill = () => wait("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length === 0", 6000);   // a taken rect is wrong while a sheet is still sliding in
   const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
   const mkOpen = async () => {
-    if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await sleep(350); await sheetsStill(); } return; }
+    if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await wait("document.getElementById('musicPanel').open", 5000); await sheetsStill(); } return; }
     if (!(await ev("document.getElementById('musicPanel').open"))) { await clickSel('#musicPanel > summary'); await wait("document.getElementById('musicPanel').open", 10000); }
   };
   const mkShut = async () => {
-    if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
+    if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sheetsStill(); } return; }
     if (await ev("document.getElementById('musicPanel').open")) { await clickSel('#musicPanel > summary'); await wait("!document.getElementById('musicPanel').open", 10000); }
   };
   const mounted = () => ev("!!document.querySelector('#musicBody .mk-canvas')");
@@ -185,14 +185,14 @@ async function runModule(tag, hash, first, q) {
     await wait('EP.App.state.paused === ' + want, 10000);
   };
   const waitHot = async (n0, ms = 90000) => wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${n0}`, ms);
-  const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await sleep(300); };
+  const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); };
   const bootPage = async (extraUrl) => {
     await g.nav(URL0 + '?first=1&embed=1');                     // an embedded page keeps nothing on unload, so it cannot write a file list over the drafts seeded next
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
     await seedBareDrafts(ev);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + (extraUrl || '') + q + hash);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "last_ember"', 90000);   // (the game is a file the page fetches: the launcher may run before it)
-    await sleep(500);
+    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     return ok;
   };
   const shot = async (name) => { try { await g.shot(path.join(shots, 'music_' + (hash === '#js' ? 'js' : 'wasm') + '_' + name + '.png')); } catch (e) { /* a picture is information only */ } };
@@ -234,7 +234,8 @@ async function runModule(tag, hash, first, q) {
     await sect('layout', async () => {
       await mkOpen();
       await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-      await sleep(400);
+      await wait('innerWidth === 1280 && innerHeight === 900', 5000);
+      await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
       const a = await evj(`(function () { const r = document.getElementById('musicBody').getBoundingClientRect();
         const tabs = Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-tab'), function (b) { return b.textContent; });
         return { docW: document.documentElement.scrollWidth, vw: innerWidth, w: r.width, canvas: !!document.querySelector('#musicBody .mk-canvas'),
@@ -245,8 +246,8 @@ async function runModule(tag, hash, first, q) {
       await ev("document.getElementById('musicPanel').scrollIntoView()"); await shot('desktop');
       await g.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await sleep(600);
-      await mkShut(); await mkOpen(); await sleep(300);              // show() lays the roll out again for the coarse pointer (a phone has it from the start)
+      await wait("innerWidth === 375 && matchMedia('(pointer: coarse)').matches", 5000);
+      await mkShut(); await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);              // show() lays the roll out again for the coarse pointer (a phone has it from the start)
       const b = await evj(`(function () { const body = document.getElementById('musicBody'), roll = body.querySelector('.mk-roll'), r = body.getBoundingClientRect(), coarse = matchMedia('(pointer: coarse)').matches;
         const small = [];
         Array.prototype.forEach.call(body.querySelectorAll('button, select, label.mk-chk, input[type=text], input[type=number], input[type=range]'), function (c) { const q = c.getBoundingClientRect(); if (q.width > 0 && q.height > 0 && q.height < 43.5) small.push(c.tagName + '.' + (c.className || c.type) + ' ' + Math.round(q.height)); });
@@ -257,8 +258,8 @@ async function runModule(tag, hash, first, q) {
       await ev("document.getElementById('musicPanel').scrollIntoView()"); await shot('phone');
       await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
-      await sleep(300);
-      await mkShut(); await mkOpen(); await sleep(200);              // and the fine-pointer layout again for the sections that follow
+      await wait("innerWidth === 900 && !matchMedia('(pointer: coarse)').matches", 5000);
+      await mkShut(); await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);              // and the fine-pointer layout again for the sections that follow
     });
 
     // ---- the frames baseline: before any audition or insert (the console paused, a fixed seed, 240 ticks from a reset) ----
@@ -271,7 +272,7 @@ async function runModule(tag, hash, first, q) {
 
     // ---- 4. audition ----------------------------------------------------------------------------------------------------------------
     await sect('audition', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await mkSet('Preset', 2);                                   // Trailhead: 6 ticks per step, drums and arpeggio: a dense stream
       check((await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: the console is running (' + await chip() + ') before Play'));
       await resetRecorders();
@@ -294,7 +295,8 @@ async function runModule(tag, hash, first, q) {
       check((await plays()) === n1, T('audition: no record after Stop'));
       // a console that was paused before Play stays paused after Stop
       await setPause(true);
-      await mkClick('Play'); await sleep(300); await mkClick('Stop'); await sleep(200);
+      await mkClick('Play'); await wait("Array.prototype.some.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Stop'; })", 5000);
+      await mkClick('Stop'); await wait("Array.prototype.some.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Play'; })", 5000);
       check((await ev('EP.App.state.paused')) === true && (await chip()) === 'PAUSED', T('audition: a console paused before Play is paused after Stop'));
       await setPause(false);
       // Run during an audition ends it and leaves the console running
@@ -324,7 +326,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 6. insert into a real cart (LAST EMBER, in the page) ---------------------------------------------------------------------
     let beforeInsert = null, afterInsert = null;
     await sect('insert', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await mkSet('Preset', 0);
       await resetRecorders();
       await wait('window.__ac.length > 20', 30000);   // enough ticks to take a mean of: how long they took is the machine's
@@ -333,7 +335,7 @@ async function runModule(tag, hash, first, q) {
       beforeInsert = text0;
       await clickSel('#editor');                                  // a caret in the code, as a user has it
       await mkClick('Insert into code');
-      await sleep(300);
+      await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text0)}`, 10000);
       afterInsert = await text();
       const res = await ev("document.querySelector('#musicBody .mk-result').textContent");
       const calls = (afterInsert.match(/^[ \t]+tune_town\(\);$/gm) || []).length;
@@ -354,10 +356,10 @@ async function runModule(tag, hash, first, q) {
       // one undo removes the block and the calls together, one redo restores them: the keys, with focus still on the panel's button
       const onPanel = await ev("!!document.activeElement && document.activeElement.tagName === 'BUTTON' && document.getElementById('musicBody').contains(document.activeElement)");
       check(onPanel, T('insert: focus is on a panel button after Insert'));
-      await keyDown('z', 'KeyZ', 90, 2); await sleep(200);
+      await keyDown('z', 'KeyZ', 90, 2); await wait(`EP.App.editor().getValue() === ${JSON.stringify(text0)}`, 5000);
       const u = await text();
       check(u === text0, T('insert: one Ctrl+Z with focus on the panel restores the exact cart text (block and hook calls together)'));
-      await keyDown('z', 'KeyZ', 90, 10); await sleep(200);
+      await keyDown('z', 'KeyZ', 90, 10); await wait(`EP.App.editor().getValue() === ${JSON.stringify(afterInsert)}`, 5000);
       check((await text()) === afterInsert, T('insert: Ctrl+Shift+Z restores the inserted text exactly'));
       // the redo compiles after its 450 ms debounce: wait for a step tick that carries a music record, the condition the next section needs
       await resetRecorders();
@@ -383,26 +385,25 @@ async function runModule(tag, hash, first, q) {
 
     // ---- 8. round trip ------------------------------------------------------------------------------------------------------------------
     await sect('roundtrip', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await mkTab('Text & Cart');
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this cart" lists the inserted block (' + JSON.stringify(items) + ')'));
       await clickSel('#musicBody .mk-open');
-      await sleep(200);
+      await wait("document.querySelectorAll('#musicBody .mk-lane-in').length > 0", 5000);
       const opened = await lanes();
       const parsed = await evj(`(function () { const src = EP.App.editor().getValue(), b = EP.Music.findBlocks(src)[0], p = EP.Music.parse(src.slice(b.start, b.end)).tune; return [p.lead, p.bass, p.arp, p.drums.replace(/0/g, '.'), p.chords]; })()`);
       check(JSON.stringify(opened) === JSON.stringify(parsed), T('round trip: Open shows the block\'s rows exactly'));
       // Open edits neither the tune nor the code: the insert's Ctrl+Z window stays open
-      await keyDown('z', 'KeyZ', 90, 2); await sleep(200);
+      await keyDown('z', 'KeyZ', 90, 2); await wait(`EP.App.editor().getValue() === ${JSON.stringify(beforeInsert)}`, 5000);
       check((await text()) === beforeInsert, T('round trip: Ctrl+Z after Open takes the insert back exactly'));
       check(await ev("document.getElementById('musicBody').contains(document.activeElement)"), T('round trip: focus stays in the panel after that Ctrl+Z'));
-      await keyDown('z', 'KeyZ', 90, 10); await sleep(300);
+      await keyDown('z', 'KeyZ', 90, 10); await wait(`EP.App.editor().getValue() === ${JSON.stringify(afterInsert)}`, 5000);
       check((await text()) === afterInsert, T('round trip: Ctrl+Shift+Z puts the insert back exactly'));
       await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update
       const hot0 = await hotCount(), before = await text();
       await ev(`(function () { const s = document.querySelector('#musicBody select[aria-label="Chord of bar 2"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
       await mkClick('Update in code'); await wait(`EP.App.editor().getValue() !== ${JSON.stringify(before)}`, 10000);
-      await sleep(300);
       const after = await text();
       const blk = await evj(`(function () { const f = EP.Music.findBlocks; return { b: f(${JSON.stringify(before)})[0], a: f(${JSON.stringify(after)})[0] }; })()`);
       const outside = after.slice(0, blk.a.start) === before.slice(0, blk.b.start) && after.slice(blk.a.end) === before.slice(blk.b.end);
@@ -428,13 +429,13 @@ async function runModule(tag, hash, first, q) {
       await ev("document.querySelector('#musicBody .mk-lane-in').dispatchEvent(new Event('focusin', { bubbles: true }))");
       const warnItem = await ev("(document.querySelector('#musicBody .mk-item') || { textContent: '' }).textContent");
       check(/cannot be read/.test(warnItem), T('round trip: the list shows the warning for the broken block (' + warnItem.slice(0, 90) + ')'));
-      await clickSel('#btnUndo'); await sleep(300);
+      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(good)}`, 5000);
       check((await text()) === good, T('round trip: Undo brings the block back'));
     });
 
     // ---- 9. the roll by keyboard ------------------------------------------------------------------------------------------------------------------
     await sect('keys', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await ev("document.querySelector('#musicBody .mk-canvas').scrollIntoView({ block: 'center' }); document.querySelector('#musicBody .mk-canvas').focus()");
       const live = () => ev("document.querySelector('#musicBody .mk-live').textContent");
       // the arrows must not scroll the page. The first step of the cursor puts a line of text in the tools row (the cell readout), the stage grows by it, and
@@ -478,7 +479,7 @@ async function runModule(tag, hash, first, q) {
 
     // ---- 10. Esc ------------------------------------------------------------------------------------------------------------------------
     await sect('esc', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await mkTab('Text & Cart');
       await mkClick('Play');
       await wait('window.__plays.length > 0', 5000);
@@ -498,7 +499,7 @@ async function runModule(tag, hash, first, q) {
       const s2 = await states();
       check(!s2.screen && !s2.keymap, T('esc: control: Esc outside the panel still closes the Screen popover and the keymap card (' + JSON.stringify(s2) + ')'));
       await ev("document.getElementById('confirmPop').hidden = true");
-      await mkClick('Play'); await sleep(300);
+      await mkClick('Play'); await wait("Array.prototype.some.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Stop'; })", 5000);
       check(await playing(), T('esc: the audition plays before Esc on the summary line'));
       await ev("document.getElementById('screenPop').hidden = false; document.querySelector('#musicPanel > summary').focus()");
       await key('Escape');
@@ -521,20 +522,21 @@ async function runModule(tag, hash, first, q) {
 
     // ---- 11. touch ------------------------------------------------------------------------------------------------------------------------
     await sect('touch', async () => {
-      await mkOpen(); await sleep(200);
+      await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await g.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await sleep(500);
+      await wait("innerWidth === 375 && matchMedia('(pointer: coarse)').matches", 5000);
       try {
-        await mkShut(); await mkOpen(); await sleep(300);          // show() lays the roll out for the coarse pointer (a phone has it from the start)
+        await mkShut(); await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);          // show() lays the roll out for the coarse pointer (a phone has it from the start)
         const touch = (type, pts) => g.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id === undefined ? i : p.id, radiusX: 2, radiusY: 2, force: 1 })) });
         await ev("document.querySelector('#musicBody .mk-canvas').scrollIntoView({ block: 'center' })");
-        await sleep(200);
+        await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
         const geo = await evj(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), r = c.getBoundingClientRect(), roll = document.querySelector('#musicBody .mk-roll'); roll.scrollLeft = 0; return { x: r.left, y: r.top, cw: 24, rh: 22, lbl: 56, hdr: 22, vw: innerWidth }; })()`);
         const cell = (step, row) => ({ x: geo.x + geo.lbl + step * geo.cw + geo.cw / 2, y: geo.y + geo.hdr + row * geo.rh + geo.rh / 2 });
         const l0 = await lanes();
         const p = cell(1, 5);                                  // lead degree 9 at step 2: inside the visible part of the roll
-        await touch('touchStart', [p]); await sleep(40); await touch('touchEnd', []); await sleep(200);
+        await touch('touchStart', [p]); await sleep(40); await touch('touchEnd', []);
+        await wait(`JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-lane-in'), function (i) { return i.value; })) !== ${JSON.stringify(JSON.stringify(l0))}`, 5000);
         const l1 = await lanes();
         check(l1[0] !== l0[0] && l1[0].charAt(1) === '9', T('touch: a tap on the roll edits the cell (lead step 2 is "' + l1[0].charAt(1) + '")'));
         const q = cell(2, 2), sl0 = await ev("document.querySelector('#musicBody .mk-roll').scrollLeft");
