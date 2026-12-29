@@ -305,6 +305,15 @@ static void test_imports(const std::filesystem::path& dir) {
         try { resolve_imports("// c\n\nimport \"nope.ember\";\n", dir.string(), s3, &sm2, "r.ember"); }
         catch (const std::exception& e) { t2 = std::string(e.what()) == "cannot open 'nope.ember'"; }
         check(t2 && sm2.err_file == "r.ember" && sm2.err_line == 3, "failed import records importer file and line");
+        // root file exceeding MAX_IMPORT_TOTAL_BYTES (64 MiB) still records file and line
+        std::string huge = "// line 1\n// line 2\n";
+        huge.append(64u * 1024u * 1024u + 16u, 'x');
+        huge += '\n';
+        std::unordered_set<std::string> s_huge; SourceMap sm_huge; bool t_huge = false;
+        try { resolve_imports(huge, dir.string(), s_huge, &sm_huge, "huge_root.ember"); }
+        catch (const std::exception& e) { t_huge = std::string(e.what()).find("64 MiB limit") != std::string::npos; }
+        check(t_huge && sm_huge.err_file == "huge_root.ember" && sm_huge.err_line == 3,
+              "root file exceeding MAX_IMPORT_TOTAL_BYTES records file and line");
     }
     // One path style and no doubled "import" (the CLI adds "import error: "):
     // a missing import inside an imported file names the display path of the

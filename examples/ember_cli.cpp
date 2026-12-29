@@ -1022,6 +1022,20 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     OpOverloadTable overloads;
     register_standard_bindings(natives,&overloads);
     // array, math, sync, and lifecycle expose natives but no operators.
+    if (opts.sema_only) {
+        // Slice-escape safety Stage 2 (C3) test surface, mirroring
+        // examples/sema_check.cpp: never executed (sema_only stops before
+        // codegen), so `ember test` checks the retain rule instead of
+        // passing on "unknown function".
+        NativeSig s;
+        s.name = "test_retain_slice";
+        s.fn_ptr = nullptr;
+        s.ret = type_i64();
+        s.params.push_back(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+        s.permission = 0;
+        s.retains = true;
+        natives[s.name] = std::move(s);
+    }
 
     // ---- struct layouts + string key + sema ----
     auto struct_layouts = build_struct_layouts(pr.program);

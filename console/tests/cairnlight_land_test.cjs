@@ -163,6 +163,7 @@ async function farOf(s, seed, npieces) {
     const x0 = (rnd(200) - 100) * 16, z0 = (rnd(200) - 100) * 16; s.settle(x0 + 8, z0 + 8, 112);
     for (let k = 0; k < 20; k++) {
       const x = x0 + rnd(4) * 4, z = z0 + rnd(4) * 4; const v = s.op(3, x, z)[0]; const h = v & 255;
+      const o = s.site(Math.floor(x / 64), Math.floor(z / 64)); if (o.k >= 0 && x >= o.x0 && x <= o.x1 && z >= o.z0 && z <= o.z1) continue;          // (the far map of rule 2 is that of rule 1: it knows no outcrop, no mast and no tower of a small place)
       let y = 63; while (y > 0 && s.op(7, x, y, z)[0] === 0) y--;
       n++; if (Math.abs(h - (y + 1)) <= 3) good++;
     }
@@ -190,6 +191,7 @@ async function sidesOf(a, b) {          // the 25 pieces round a place are the s
 }
 // 9. the pins (rule 1): the hashes of 200 pieces near home, 200 at 100,000 and 200 at 130 million blocks out, from the file cairnlight_land_pins.json (renew: --update-pins)
 const PINS_FILE = path.join(__dirname, 'cairnlight_land_pins.json');
+const PINS2_FILE = path.join(__dirname, 'cairnlight_land_pins2.json');          // rule 2 (the land of ll-places): its own file, frozen once the rule is
 const PIN_SPOTS = { near: [0, 0], far100k: [100000, -100000], far130m: [130000000, 130000000] };
 async function pinHashes(s, base) {
   const out = [];
@@ -639,9 +641,16 @@ async function main() {
   await control('a piece that depends on how many were made before it', hidden, async (c) => { const c2 = await lib.session(REPO, MODULE, hidden); return orderOf(c, c2, 5); });
   // 9. pins (rule 1)
   let pins = fs.existsSync(PINS_FILE) ? JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) : null; const got = {};
-  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
+  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); c.cap(1); got[name] = await pinHashes(c, base); s.other.push(...c.other); }
   if (UPDATE_PINS) { fs.writeFileSync(PINS_FILE, JSON.stringify(got) + '\n'); pins = got; console.log('pins renewed in ' + PINS_FILE); }
   for (const name of Object.keys(PIN_SPOTS)) check(pins && sameList(got[name], pins[name]), 'rule 1: the hashes of 200 pieces ' + name + ' are the pinned ones');
+  let pins2 = fs.existsSync(PINS2_FILE) ? JSON.parse(fs.readFileSync(PINS2_FILE, 'utf8')) : null; const got2 = {};
+  for (const [name, base] of Object.entries(PIN_SPOTS)) { const c = await lib.session(REPO, MODULE, undefined, 0); got2[name] = await pinHashes(c, base); s.other.push(...c.other); }
+  if (UPDATE_PINS && !process.argv.includes('--update-pins2')) console.log('(rule 2 pins are renewed with --update-pins2 only)');
+  if (process.argv.includes('--update-pins2')) { fs.writeFileSync(PINS2_FILE, JSON.stringify(got2) + '\n'); pins2 = got2; console.log('rule 2 pins renewed in ' + PINS2_FILE); }
+  for (const name of Object.keys(PIN_SPOTS)) check(pins2 && sameList(got2[name], pins2[name]), 'rule 2: the hashes of 200 pieces ' + name + ' are the pinned ones');
+  check(pins2 && pins.near.some((h, i) => h !== pins2.near[i]), 'rule 2 differs from rule 1 near home (it adds caves and places)');
+  if (pins2) { const bent2 = JSON.parse(JSON.stringify(pins2)); bent2.near[7] += 1; check(!sameList(got2.near, bent2.near), 'control: one number changed in the rule 2 pins is caught'); }
   check(pins && pins.near.every((h, i) => h !== pins.near[(i + 1) % 200]) , 'the pinned pieces differ from each other');
   check(!sameList(got.near, got.far100k) && !sameList(got.near, got.far130m), 'the three places are not the same land');
   if (pins) { const bent = JSON.parse(JSON.stringify(pins)); bent.near[7] += 1; check(!sameList(got.near, bent.near), 'control: one number changed in the pins is caught'); }
@@ -668,13 +677,13 @@ async function main() {
     const c = await lib.session(REPO, MODULE, undefined, seed); await idle(c);
     const u = unitsOf(c, seed, QUICK ? 40 : 60); um += u.mean; ux = Math.max(ux, u.max); fm = Math.max(fm, farUnits(c, seed)); ms = Math.min(ms, u.ms); un++;          // (op 2 calls the rule outside the window: the console drops and logs what it writes there, so this session's log is not read)
   }
-  check(um / un <= 400000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (at most 400,000)');
-  check(ux <= 650000, 'the dearest piece costs ' + ux + ' units (at most 650,000)');
+  check(um / un <= 480000, 'a piece costs ' + Math.round(um / un) + ' units on the mean (rule 2: at most 480,000)');
+  check(ux <= 720000, 'the dearest piece costs ' + ux + ' units (rule 2: at most 720,000)');
   check(fm <= 3500, 'a far cell costs at most ' + Math.round(fm) + ' units, 16 of a piece in a row (at most 3,500)');
   console.log('info web module: a piece takes ' + ms.toFixed(2) + ' ms (median of one seed, the least over the seeds; the limit on the desk computer is 4 ms)');
   const most = process.env.CI ? 40 : 8;   // (the machines of CI are two to three times slower and shared: 9.3 ms there; the units above are what is judged, this only catches a rule gone wild)
   check(ms <= most, 'a piece in the web module takes ' + ms.toFixed(2) + ' ms (here at most ' + most + '; the limit is 4 on an idle desk computer)');
-  await control('a rule of twice the work', mutate('long_fill.ember', '    ll_places(x0, z0);\n}', '    ll_places(x0, z0);\n    for (let mut i: i64 = 0; i < 2; i += 1) { vox_box(at(x0, 1, z0), at(x0 + 15, 2, z0 + 15), B_SLATE, -1); ll_prepare(x0, z0); ll_fill(x0, z0); ll_caves(x0, z0); ll_scatter(x0, z0); }\n}'), async (c) => { await idle(c); return unitsOf(c, 3, 20).mean <= 400000; });
+  await control('a rule of twice the work', mutate('long_fill.ember', '    if (rule >= 2) { ll_rule2(x0, z0); }\n}', '    if (rule >= 2) { ll_rule2(x0, z0); }\n    for (let mut i: i64 = 0; i < 2; i += 1) { vox_box(at(x0, 1, z0), at(x0 + 15, 2, z0 + 15), B_SLATE, -1); ll_prepare(x0, z0); ll_fill(x0, z0); ll_caves(x0, z0); ll_scatter(x0, z0); }\n}'), async (c) => { await idle(c); return unitsOf(c, 3, 20).mean <= 480000; });
   // 13. places
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) { const c = await lib.session(REPO, MODULE, undefined, seed); check(await placesOf(c), 'seed ' + seed + ': three huts with a crate by home, and the hut, the ring, the crater and the watch post of the lots stand as they should'); s.other.push(...c.other); }
   await control('huts without their crate', mutate('long_places.ember', '    ll_s(cx, hy, cz, B_CRATE);\n    for (let', '    for (let'), placesOf);

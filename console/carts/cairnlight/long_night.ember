@@ -83,6 +83,7 @@ fn st_here() -> bool {                  // may one sit here now? On firm ground,
 fn st_may() -> bool {                   // ... and does the button mean nothing else under the crosshair? (A fire and a hearth have both: a tap and a hold)
     if (st_on || g_force_place || g_aimc >= 0 || fw_aim() >= 0 || ct_near > 0 || ct_aimed > 0 || !st_here()) { return false; }
     let id: i64 = aimed_id();
+    if (id == B_SLAB_HIGH || id == B_SIGN) { let c: i64 = aimed_cell(); if (kp_page_at(id, px_of(c), py_of(c), pz_of(c)) >= 0) { return false; } }          // (a page is read)
     return id == B_HEARTH_LIT || !(usable(id) || id == B_POT || id == B_KEG || id == B_BELL);
 }
 // USE where one may sit: held it sits one down, a tap does on letting go what the press would have done. true: the press is taken care of
@@ -107,7 +108,7 @@ fn st_run() -> bool {
     let mut up: bool = false;
     if (st_t > 3) { for (let mut b: i64 = 0; b < 14; b += 1) { if (btnp(b)) { up = true; } } if (abs(stick(0, 0)) > 60 || abs(stick(0, 1)) > 60) { up = true; } }
     if (up) { st_up(0); return false; }
-    if (g_hurt_t > 0 || hostile_near(8) || g_mode != M_PLAY) { st_up(1); return false; }
+    if (g_hurt_t > 0 || (hostile_near(8) && !kp_sealed()) || g_mode != M_PLAY) { st_up(1); return false; }
     if (!st_here()) { st_up(day_t() >= NT_DAWN || day_t() < 25200 ? 2 : 0); return false; }
     g_time += min(st_t / 4, ST_FAST);          // (it begins slowly)
     if (g_pitch16 < 5000) { g_pitch16 = min(g_pitch16 + 70, 5000); }          // the look goes up to the sky, the back to the tower

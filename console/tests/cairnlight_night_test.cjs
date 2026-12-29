@@ -100,7 +100,7 @@ async function sitSection() {
   await n.put(60, -60); await n.hour(30000); f = await hold(n, BTN.X); check(!f.sits, 'nor in the open, away from the fire'); if (b.st.mode === 6) await b.press(BTN.B, 5);
   // an attack ends it
   const hit = async (src) => { const q = await player(src, { sticks: true }); await q.b.cmd(903, 1, 9000); await q.put(3, -7); await q.hour(29500); let g = await hold(q, BTN.L2); const sat = g.sits, c = await q.b.cell(); await q.b.cmd(22, K.K_RIMER, c.x + 5, c.y, c.z); await q.b.idle(6); g = await q.facts(); return [sat, g.sits]; };
-  let a = await hit(CART); check(a[0] && !a[1], 'something cold comes near: one is on one\'s feet'); a = await hit(mutate(CART, 'if (g_hurt_t > 0 || hostile_near(8) || g_mode != M_PLAY) {', 'if (false) {')); control(a[1], 'one sits on while it strikes');
+  let a = await hit(CART); check(a[0] && !a[1], 'something cold comes near: one is on one\'s feet'); a = await hit(mutate(CART, 'if (g_hurt_t > 0 || (hostile_near(8) && !kp_sealed()) || g_mode != M_PLAY) {', 'if (false) {')); control(a[1], 'one sits on while it strikes');
   // the light of a watch fire falls round its tower: a Rimer that comes into it is gone in seconds
   const melt = async (src) => { const q = await player(src, { sticks: true }); await q.put(3, -7); await q.hour(29500); const c = await q.b.cell(); await q.b.cmd(22, K.K_RIMER, c.x + 4, c.y, c.z); await q.b.idle(260); const l = await q.b.cmd(23); let k = 0; for (let i = 0; i + 6 < l.length; i += 7) if (l[i] === K.K_RIMER) k++; return k; };
   check((await melt(CART)) === 0, 'a Rimer does not stand the light of the fire'); control((await melt(mutate(CART, '|| (g_world == 3 && ll_fire_dist(cx(c_x(i)), cx(c_z(i))) <= 12);', ';'))) > 0, 'it stays beside the fire all night');

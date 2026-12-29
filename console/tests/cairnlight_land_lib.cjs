@@ -79,11 +79,14 @@ fn dr_vroad(mx: i64, mz: i64) -> i64 {          // -1: the march has no village;
 // water, and the ice of a lake, whose side or bed is open: a cell beside or under it that is free or holds a plant (op 32: how many cells of water, how many open, the first open one)
 fn dr_free(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH; }
 fn dr_opens(x: i64, y: i64, z: i64) -> bool { return dr_free(vox_get(x + 1, y, z)) || dr_free(vox_get(x - 1, y, z)) || dr_free(vox_get(x, y, z + 1)) || dr_free(vox_get(x, y, z - 1)) || dr_free(vox_get(x, y - 1, z)); }
+fn dr_dry_ice(x: i64, z: i64) -> bool {          // the ice of rule 2 that lies on no lake: a mouth with mist (its rim, its hall) and the frozen ship
+    let s: i64 = lq_site(fdiv(x, 64), fdiv(z, 64)); return (lq_k[s] == LQ_MIST || lq_k[s] == 15) && x >= lq_x0[s] && x <= lq_x1[s] && z >= lq_z0[s] && z <= lq_z1[s];
+}
 fn dr_wet(x0: i64, z0: i64, x1: i64, z1: i64) {
     let mut n: i64 = 0; let mut bad: i64 = 0; let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 0; let mut un: i64 = 0;
     for (let mut x: i64 = x0; x <= x1; x += 1) { for (let mut z: i64 = z0; z <= z1; z += 1) {
         if (vox_get(x, 0, z) <= 0) { un += 1; }
-        for (let mut y: i64 = 3; y < 62; y += 1) { let v: i64 = vox_get(x, y, z); if (v == B_WATER || v == B_ICE) { n += 1; if (dr_opens(x, y, z)) { if (bad == 0) { bx = x; by = y; bz = z; } bad += 1; } } }
+        for (let mut y: i64 = 3; y < 62; y += 1) { let v: i64 = vox_get(x, y, z); if (v == B_WATER || (v == B_ICE && !dr_dry_ice(x, z))) { n += 1; if (dr_opens(x, y, z)) { if (bad == 0) { bx = x; by = y; bz = z; } bad += 1; } } }
     } }
     tracen(n); tracen(bad); tracen(bx); tracen(by); tracen(bz); tracen(un);
 }
@@ -99,6 +102,7 @@ fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 3) { tracen(village_at(a, b) ? 1 : 0); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (k == 4) { fire_vent(a, b); tracen(g_fv_x); tracen(g_fv_y); tracen(g_fv_z); }
     if (k == 5) { home_hut(a); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); }
+    if (k == 6) { g_ll_cap = a; }
 }
 @on_tick
 fn tick() {
@@ -108,8 +112,8 @@ fn tick() {
         vox_cam(dr_x * 256, 40 * 256, dr_z * 256); vox_look(0, 0, 20, 0);
         if (op == 1) { tracen(vox_ready()); }
     }
-    if (op == 2) { ll_land(load(51), load(52)); }
-    if (op == 3) { tracen(ll_far(load(51), load(52))); }
+    if (op == 2) { ll_land(load(51), load(52), 2); }
+    if (op == 3) { tracen(ll_far(load(51), load(52), 2)); }
     if (op == 4) { let mx: i64 = load(51); let mz: i64 = load(52); tracen(march_kind(mx, mz)); tracen(march_x(mx, mz)); tracen(march_z(mx, mz)); tracen(is_great(mx, mz) ? 1 : 0); tracen(ll_fire_y(march_kind(mx, mz), march_x(mx, mz), march_z(mx, mz))); }
     if (op == 5) { tracen(ll_ground(load(51), load(52))); tracen(ll_o_b); tracen(ll_t_ax[ll_o_i]); tracen(ll_t_az[ll_o_i]); tracen(ll_t_x[ll_o_i]); tracen(ll_t_z[ll_o_i]); }
     if (op == 6) { tracen(dr_piece_hash(load(51), load(52))); }
@@ -127,7 +131,7 @@ fn tick() {
     if (op == 23) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_top(0, 20, x, z); } } tracen(s); }
     if (op == 24) { let b: i64 = load(51); let x0: i64 = load(52); let z0: i64 = load(53); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(b, x, z, 90); } } tracen(s); }
     if (op == 26) { tracen(ll_q_px); tracen(ll_q_pz); tracen(ll_q_s); tracen(ll_t_mx); tracen(ll_t_mz); tracen(ll_t_s); tracen(ll_q_n); }
-    if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4); } } tracen(s); }
+    if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4, 2); } } tracen(s); }
     if (op == 28) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += x0 + i * 4 + z0 + j; } } tracen(s); }
     if (op == 29) { tracen(dr_smoke(load(51), load(52))); }
     if (op == 30) { tracen(river_between(load(51), load(52), load(53), load(54)) ? 1 : 0); }
@@ -138,6 +142,12 @@ fn tick() {
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 14) { dr_roadt(load(51), load(52), load(53), load(54), load(55)); }
+    if (op == 40) { let s: i64 = lq_site(load(51), load(52)); ll_q_px = 1 << 40; tracen(lq_k[s]); tracen(lq_x[s]); tracen(lq_y[s]); tracen(lq_z[s]); tracen(lq_dx[s]); tracen(lq_dz[s]); tracen(lq_b[s]); tracen(lq_h[s]); tracen(lq_a[s]); tracen(lq_c[s]); tracen(lq_e[s]); tracen(lq_x0[s]); tracen(lq_z0[s]); tracen(lq_x1[s]); tracen(lq_z1[s]); }
+    if (op == 42) { for (let mut x: i64 = load(51); x <= load(54); x += 1) { for (let mut z: i64 = load(53); z <= load(56); z += 1) { for (let mut y: i64 = load(52); y <= load(55); y += 1) { tracen(vox_get(x, y, z)); } } } }
+    if (op == 43) { let x0: i64 = load(51); let z0: i64 = load(52); let mut h: i64 = 7;
+        for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { if (x < load(53) || x > load(55) || z < load(54) || z > load(56)) { for (let mut y: i64 = 0; y < 64; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } } }
+        tracen(h); }
+    if (op == 44) { tracen(vox_light(load(51), load(52), load(53))); }
     if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
 }
 @shader
@@ -185,6 +195,16 @@ async function session(repo, modPath, mut, seed) {
     return nums;
   };
   s.seed = (v) => s.op(9, 0, v);
+  s.cap = (v) => s.op(9, 6, v);          // the newest rule the cart makes: 1 gives the land of rule 1 for every piece
+  s.site = (lx, lz) => { const r = s.op(40, lx, lz); return { k: r[0], x: r[1], y: r[2], z: r[3], dx: r[4], dz: r[5], b: r[6], h: r[7], a: r[8], c: r[9], e: r[10], x0: r[11], z0: r[12], x1: r[13], z1: r[14] }; };
+  s.box = (x0, y0, z0, x1, y1, z1) => {          // the blocks of a box, x then z then y (one number each); the log holds about 4000 numbers, so it is read in slices
+    const ny = y1 - y0 + 1, nz = z1 - z0 + 1, out = [];
+    const px = nz * ny <= 3500 ? Math.floor(3500 / (nz * ny)) : 1, pz = nz * ny <= 3500 ? nz : Math.max(1, Math.floor(3500 / ny));
+    for (let x = x0; x <= x1; x += px) for (let z = z0; z <= z1; z += pz) out.push(...s.op(42, x, y0, z, Math.min(x1, x + px - 1), y1, Math.min(z1, z + pz - 1)));
+    return out;
+  };
+  s.hashEx = (x0, z0, bx0, bz0, bx1, bz1) => s.op(43, x0, z0, bx0, bz0, bx1, bz1)[0];          // the hash of a piece without the columns of a box
+  s.light = (x, y, z) => s.op(44, x, y, z)[0];
   // the camera to (x, z) and ticks until the land round it is made (vox_ready 64 or more); returns the ticks it took
   s.settle = (x, z, want) => {
     let n = 0;
