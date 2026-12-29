@@ -209,38 +209,59 @@ fn ob_for(g: i64) -> i64 {
     if (g == 0) { return text("FOR BREAD"); } if (g == 1) { return text("FOR ROOF BEAMS"); } if (g == 2) { return text("FOR THATCH"); } if (g == 3) { return text("FOR TOOLS"); }
     if (g == 4) { return text("FOR THE COLD STORE"); } if (g == 5) { return text("FOR PANES"); } if (g == 6) { return text("FOR THE WINTER STORE"); } return text("FOR THE QUARRY");
 }
+fn ob_good_col(g: i64) -> i64 {
+    if (g == 0) { return C_SAND; } if (g == 1) { return C_TIMBER; } if (g == 2) { return C_LICHEN; } if (g == 3) { return C_DIM; }
+    if (g == 4) { return C_TEXT; } if (g == 5) { return C_SAND; } if (g == 6) { return C_TEXT; } return C_EMBER;
+}
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
-    let g: i64 = ob_og[s]; let c: i64 = sel ? C_AMBER : C_TEXT;
-    cursor(12, y); color(c);
-    if (g < 0) { text("  NOTHING TODAY"); return; }
+    let g: i64 = ob_og[s];
+    // pinned parchment slip card inside the notice board frame
+    color(sel ? C_TIMBER : C_PANEL); rect(10, y - 2, 140, 26);
+    color(sel ? C_AMBER : C_DIM); rect(10, y - 2, 140, 1);
+    if (g < 0) { cursor(22, y + 7); color(C_DIM); text("NOTHING TODAY"); return; }
+    // coloured swatch representing the good + pin dot
+    color(ob_good_col(g)); rect(12, y + 3, 6, 6);
+    color(sel ? C_AMBER : C_TEXT); rect(12, y + 1, 2, 2);
+    let c: i64 = sel ? C_AMBER : C_TEXT;
+    cursor(21, y + 1); color(c);
     text(sel ? "> " : "  "); ld_good_name(g); text(" FROM "); land_name(g);
-    cursor(20, y + 8); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g);
-    cursor(20, y + 16); ld_fear(g);
+    cursor(21, y + 9); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g);
+    cursor(21, y + 17); color(sel ? C_TEXT : C_DIM); ld_fear(g);
 }
 fn ob_panel() {
-    color(C_PANEL); rect(6, 8, 148, 122);
-    color(C_AMBER); cursor(10, 11);
+    // Full wooden notice board frame covering top goal line so nothing bleeds through.
+    color(C_TIMBER); rect(4, 2, 152, 128);
+    color(C_PANEL); rect(6, 4, 148, 124);
+    color(C_AMBER); rect(6, 15, 148, 1);
+    color(C_AMBER); cursor(12, 6);
     if (ob_pan == 1) {
-        text("ORDERS: TAKE ONE");
-        for (let mut s: i64 = 0; s < 3; s += 1) { ob_order_lines(22 + s * 29, s, ob_cur == s); }
+        text("VILLAGE ORDERS: TAKE ONE");
+        for (let mut s: i64 = 0; s < 3; s += 1) { ob_order_lines(21 + s * 29, s, ob_cur == s); }
         if (ob_tk_v >= 0) { cursor(12, 108); color(ob_cur == 3 ? C_AMBER : C_TEXT); text(ob_cur == 3 ? "> GIVE UP YOUR ORDER" : "  GIVE UP YOUR ORDER"); }
         color(C_DIM); cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: TAKE");
     } else if (ob_pan == 2) {
-        text("THE ORDER IS FILLED");
-        cursor(14, 40); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
-        cursor(22, 49); color(C_DIM); text("THE WICKS ADD TO THE WORK");
-        cursor(14, 70); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE" : "  YOU TAKE");
-        cursor(22, 79); color(C_DIM); text("2 EMBERSTONES AND A PART");
-        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+        text("THE ORDER IS FILLED!");
+        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 30, 140, 28);
+        color(ob_cur == 0 ? C_AMBER : C_DIM); rect(10, 30, 140, 1);
+        cursor(16, 36); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
+        cursor(24, 46); color(C_SAND); text("WICKS RAISE THE NEXT STAGE");
+        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 66, 140, 28);
+        color(ob_cur == 1 ? C_AMBER : C_DIM); rect(10, 66, 140, 1);
+        cursor(16, 72); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE THE REWARD" : "  YOU TAKE THE REWARD");
+        cursor(24, 82); color(C_SAND); text("2 EMBERSTONES AND A PART");
+        cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     } else {
         text("THE VILLAGE WANTS A LINK");
-        cursor(14, 30); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR" : "  HARBOUR");
-        cursor(22, 39); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
-        cursor(14, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION" : "  STATION");
-        cursor(22, 65); color(C_DIM); text("ITS BELL BRINGS A CART");
-        cursor(14, 82); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST" : "  MAST");
-        cursor(22, 91); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
-        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 24, 140, 24);
+        cursor(16, 28); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR (CRANE + QUAY)" : "  HARBOUR (CRANE + QUAY)");
+        cursor(24, 38); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
+        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 52, 140, 24);
+        cursor(16, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION (CANOPY + BELL)" : "  STATION (CANOPY + BELL)");
+        cursor(24, 66); color(C_DIM); text("ITS BELL BRINGS A CART");
+        color(ob_cur == 2 ? C_TIMBER : C_PANEL); rect(10, 80, 140, 24);
+        cursor(16, 84); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST (BEACON TOWER)" : "  MAST (BEACON TOWER)");
+        cursor(24, 94); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
+        cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     }
 }
 fn ob_msg_text(m: i64) -> i64 {

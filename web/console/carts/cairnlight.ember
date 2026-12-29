@@ -7559,6 +7559,11 @@ fn draw_prompt() {
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (g_world == 3 && id == B_BOARD) {
+            otext(58, 80, C_TEXT, "ORDER BOARD");
+            ctext(89, C_ACCENT, kb() ? "R: READ" : (g_stk != 0 ? "L2: READ" : "B: READ"));
+            return;
+        }
         if (usable(id)) {
             oname(id, 80, C_TEXT);
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
@@ -14790,12 +14795,12 @@ fn ld_load() {
     """, 35);
     ll_tex(r"""
         bbbbbbbb
-        bddbeedb
-        bddbeedb
+        b77bbddb
+        b7ebbdab
+        b77bbddb
         bbbbbbbb
-        bedbdedb
-        bedbdedb
-        bbbbbbbb
+        b77bbddb
+        b7cbb97b
         bbbbbbbb
     """, 29);
     vox_block(B_BOARD, T_LL + 29, T_WOOD_TOP, 0);
@@ -14826,11 +14831,66 @@ fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
 
 fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = T_LL + LD_T[g]; let ht: i64 = (h * 10) / 7;
-    ld_box(0 - h, 0, 0 - h, h, ht, h, t);
-    ld_box(0 - h - 1, (ht * 2) / 10, 0 - h - 1, h + 1, (ht * 4) / 10, h + 1, BT_T_DARK); ld_box(0 - h - 1, (ht * 7) / 10, 0 - h - 1, h + 1, (ht * 9) / 10, h + 1, BT_T_DARK);
-    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0); let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
-    if (len > 0) { ld_box(0 - h, ht - 3, 0 - h - 1, 0 - h + len, ht - 1, 0 - h, bc); ld_box(h - len, ht - 3, h, h, ht - 1, h + 1, bc); }
+    let t: i64 = T_LL + LD_T[g];
+    let ht: i64 = max(4, (h * 10) / 7);
+    let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
+    if (g == 0) {
+
+        ld_box(0 - h, 0, 0 - h + 1, h, max(3, ht / 3), h - 1, t);
+        ld_box(0 - h + 2, max(2, ht / 3), 0 - h + 2, h - 2, max(5, (ht * 2) / 3), h - 2, BT_T_DARK);
+        ld_box(0 - h, max(4, (ht * 2) / 3), 0 - h + 1, h, ht + 2, h - 1, t);
+    } else if (g == 1) {
+
+        let r: i64 = max(2, (ht * 5) / 10); let z: i64 = h + 1;
+        ld_box(0 - h, 0, 0 - z, 0 - 1, r, z, t);
+        ld_box(1, 0, 0 - z, h, r, z, t);
+        ld_box(0 - r, r, 0 - z, r, r + r, z, t);
+        ld_box(0 - h + 1, 1, z, 0 - 2, r - 1, z + 1, BT_T_LIGHT);
+        ld_box(2, 1, z, h - 1, r - 1, z + 1, BT_T_LIGHT);
+        ld_box(0 - r + 1, r + 1, z, r - 1, r + r - 1, z + 1, BT_T_LIGHT);
+    } else if (g == 2) {
+
+        let r: i64 = max(3, (ht * 7) / 10);
+        ld_box(0 - h - 1, 1, 0 - r + 1, h + 1, r + 1, r - 1, t);
+        ld_box(0 - h, 0, 0 - r + 2, h, r + 2, r - 2, t);
+        ld_box(0 - max(2, h / 2), 0, 0 - r, 0 - max(1, h / 2 - 1), r + 2, r, BT_T_DARK);
+        ld_box(max(1, h / 2 - 1), 0, 0 - r, max(2, h / 2), r + 2, r, BT_T_DARK);
+    } else if (g == 3) {
+
+        let tr: i64 = max(2, ht / 3);
+        ld_box(0 - h - 1, 0, 0 - h, h + 1, tr, h, BT_T_DARK);
+        ld_box(0 - h + 1, tr, 0 - h + 1, 0 - 1, tr + max(2, ht / 3), h - 1, t);
+        ld_box(1, tr, 0 - h + 1, h - 1, tr + max(2, ht / 3), h - 1, t);
+        ld_box(0 - max(2, h / 2), tr + max(2, ht / 3), 0 - max(2, h / 2), max(2, h / 2), tr + max(4, (ht * 2) / 3), max(2, h / 2), BT_T_LIGHT);
+    } else if (g == 4) {
+
+        let ih: i64 = max(2, ((ht + 2) * clamp(st, 512, LD_FULL)) >> 12);
+        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, ih, h - 1, t);
+        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), T_LL + 33);
+    } else if (g == 5) {
+
+        ld_box(0 - h, 0, 0 - h + 1, h, max(3, (ht * 6) / 10), h - 1, BT_T_LIGHT);
+        ld_box(0 - h + 2, max(3, (ht * 6) / 10), 0 - h + 2, h - 2, max(5, ht - 1), h - 2, BT_T_LIGHT);
+        ld_box(0 - max(2, h / 2), max(5, ht - 1), 0 - max(2, h / 2), max(2, h / 2), max(6, ht + 1), max(2, h / 2), t);
+    } else if (g == 6) {
+
+        let brh: i64 = max(2, ht / 2);
+        ld_box(0 - h, 0, 0 - h, h, brh, h, BT_T_DARK);
+        ld_box(0 - h + 1, brh, 0 - h + 1, 0, brh + max(3, ht / 2), h - 1, t);
+        ld_box(0, brh, 0 - h + 2, h - 1, brh + max(2, ht / 3), h - 2, t);
+    } else {
+
+        let kh: i64 = max(5, ht);
+        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, kh, h - 1, t);
+        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, T_LL + LD_BAR + 2);
+        ld_box(0 - h + 1, kh, 0 - h + 1, h - 1, kh + 1, h - 1, BT_T_DARK);
+    }
+
+    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
+    if (len > 0 && st < LD_FULL - 64) {
+        ld_box(0 - h, 0, 0 - h - 1, 0 - h + len, 2, 0 - h, bc);
+        ld_box(h - len, 0, h, h, 2, h + 1, bc);
+    }
 }
 
 
@@ -15119,8 +15179,10 @@ fn ld_draw() {
 
         let yw: i64 = g_yaw16 >> 4; let pt: i64 = g_pitch16 >> 4;
         let s: i64 = isin(yw); let c: i64 = icos(yw); let sp: i64 = isin(pt); let cp: i64 = icos(pt);
-        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * 70) & 4095) >> 9) : 0;
-        let fwd: i64 = 310; let low: i64 = 95 - bob;
+        let spd: i64 = ld_good == 3 ? 42 : 70;
+        let amp: i64 = ld_good == 3 ? 8 : 9;
+        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * spd) & 4095) >> amp) : 0;
+        let fwd: i64 = 345; let low: i64 = (ld_good == 3 ? 148 : 128) - bob;
         let fx: i64 = (((s * cp) >> 14) * fwd) >> 14; let fy: i64 = (sp * fwd) >> 14; let fz: i64 = (((c * cp) >> 14) * fwd) >> 14;
         let ux: i64 = (((0 - s) * sp) >> 14); let uy: i64 = cp; let uz: i64 = (((0 - c) * sp) >> 14);
         ld_boxes2(ld_good, ld_state, 4);
@@ -15419,38 +15481,59 @@ fn ob_for(g: i64) -> i64 {
     if (g == 0) { return text("FOR BREAD"); } if (g == 1) { return text("FOR ROOF BEAMS"); } if (g == 2) { return text("FOR THATCH"); } if (g == 3) { return text("FOR TOOLS"); }
     if (g == 4) { return text("FOR THE COLD STORE"); } if (g == 5) { return text("FOR PANES"); } if (g == 6) { return text("FOR THE WINTER STORE"); } return text("FOR THE QUARRY");
 }
+fn ob_good_col(g: i64) -> i64 {
+    if (g == 0) { return C_SAND; } if (g == 1) { return C_TIMBER; } if (g == 2) { return C_LICHEN; } if (g == 3) { return C_DIM; }
+    if (g == 4) { return C_TEXT; } if (g == 5) { return C_SAND; } if (g == 6) { return C_TEXT; } return C_EMBER;
+}
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
-    let g: i64 = ob_og[s]; let c: i64 = sel ? C_AMBER : C_TEXT;
-    cursor(12, y); color(c);
-    if (g < 0) { text("  NOTHING TODAY"); return; }
+    let g: i64 = ob_og[s];
+
+    color(sel ? C_TIMBER : C_PANEL); rect(10, y - 2, 140, 26);
+    color(sel ? C_AMBER : C_DIM); rect(10, y - 2, 140, 1);
+    if (g < 0) { cursor(22, y + 7); color(C_DIM); text("NOTHING TODAY"); return; }
+
+    color(ob_good_col(g)); rect(12, y + 3, 6, 6);
+    color(sel ? C_AMBER : C_TEXT); rect(12, y + 1, 2, 2);
+    let c: i64 = sel ? C_AMBER : C_TEXT;
+    cursor(21, y + 1); color(c);
     text(sel ? "> " : "  "); ld_good_name(g); text(" FROM "); land_name(g);
-    cursor(20, y + 8); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g);
-    cursor(20, y + 16); ld_fear(g);
+    cursor(21, y + 9); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g);
+    cursor(21, y + 17); color(sel ? C_TEXT : C_DIM); ld_fear(g);
 }
 fn ob_panel() {
-    color(C_PANEL); rect(6, 8, 148, 122);
-    color(C_AMBER); cursor(10, 11);
+
+    color(C_TIMBER); rect(4, 2, 152, 128);
+    color(C_PANEL); rect(6, 4, 148, 124);
+    color(C_AMBER); rect(6, 15, 148, 1);
+    color(C_AMBER); cursor(12, 6);
     if (ob_pan == 1) {
-        text("ORDERS: TAKE ONE");
-        for (let mut s: i64 = 0; s < 3; s += 1) { ob_order_lines(22 + s * 29, s, ob_cur == s); }
+        text("VILLAGE ORDERS: TAKE ONE");
+        for (let mut s: i64 = 0; s < 3; s += 1) { ob_order_lines(21 + s * 29, s, ob_cur == s); }
         if (ob_tk_v >= 0) { cursor(12, 108); color(ob_cur == 3 ? C_AMBER : C_TEXT); text(ob_cur == 3 ? "> GIVE UP YOUR ORDER" : "  GIVE UP YOUR ORDER"); }
         color(C_DIM); cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: TAKE");
     } else if (ob_pan == 2) {
-        text("THE ORDER IS FILLED");
-        cursor(14, 40); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
-        cursor(22, 49); color(C_DIM); text("THE WICKS ADD TO THE WORK");
-        cursor(14, 70); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE" : "  YOU TAKE");
-        cursor(22, 79); color(C_DIM); text("2 EMBERSTONES AND A PART");
-        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+        text("THE ORDER IS FILLED!");
+        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 30, 140, 28);
+        color(ob_cur == 0 ? C_AMBER : C_DIM); rect(10, 30, 140, 1);
+        cursor(16, 36); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
+        cursor(24, 46); color(C_SAND); text("WICKS RAISE THE NEXT STAGE");
+        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 66, 140, 28);
+        color(ob_cur == 1 ? C_AMBER : C_DIM); rect(10, 66, 140, 1);
+        cursor(16, 72); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE THE REWARD" : "  YOU TAKE THE REWARD");
+        cursor(24, 82); color(C_SAND); text("2 EMBERSTONES AND A PART");
+        cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     } else {
         text("THE VILLAGE WANTS A LINK");
-        cursor(14, 30); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR" : "  HARBOUR");
-        cursor(22, 39); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
-        cursor(14, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION" : "  STATION");
-        cursor(22, 65); color(C_DIM); text("ITS BELL BRINGS A CART");
-        cursor(14, 82); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST" : "  MAST");
-        cursor(22, 91); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
-        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 24, 140, 24);
+        cursor(16, 28); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR (CRANE + QUAY)" : "  HARBOUR (CRANE + QUAY)");
+        cursor(24, 38); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
+        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 52, 140, 24);
+        cursor(16, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION (CANOPY + BELL)" : "  STATION (CANOPY + BELL)");
+        cursor(24, 66); color(C_DIM); text("ITS BELL BRINGS A CART");
+        color(ob_cur == 2 ? C_TIMBER : C_PANEL); rect(10, 80, 140, 24);
+        cursor(16, 84); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST (BEACON TOWER)" : "  MAST (BEACON TOWER)");
+        cursor(24, 94); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
+        cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     }
 }
 fn ob_msg_text(m: i64) -> i64 {
@@ -15546,17 +15629,18 @@ const BD_LAND: i64[24] = [
     B_CRUST, B_PLASTER, B_CRUST,
     B_CLINKER, B_SLATE, B_CLINKER];
 
-const BD_W: i64[147] = [
+const BD_W: i64[161] = [
     5, 0 - 1, 0 - 6, 11, 0 - 1, 0 - 1, 2,        5, 0, 0 - 6, 11, 3, 0 - 6, 1,             5, 0, 0 - 1, 11, 3, 0 - 1, 1,            5, 0, 0 - 5, 5, 3, 0 - 2, 1,           11, 0, 0 - 5, 11, 3, 0 - 2, 1,
-    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            8, 6, 0 - 4, 8, 7, 0 - 4, 1,             5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
+    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            9, 6, 0 - 4, 9, 10, 0 - 4, 1,            5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
     5, 0, 0 - 1, 5, 3, 0 - 1, 4,                 11, 0, 0 - 1, 11, 3, 0 - 1, 4,           5, 0, 0 - 4, 5, 1, 0 - 3, 0,            5, 2, 0 - 5, 5, 2, 0 - 5, 5,           5, 2, 0 - 2, 5, 2, 0 - 2, 5,
     11, 2, 0 - 4, 11, 2, 0 - 3, 5,               8, 2, 0 - 6, 8, 2, 0 - 6, 5,             8, 2, 0 - 1, 8, 2, 0 - 1, 5,             10, 0, 0 - 5, 10, 0, 0 - 5, 9,         10, 0, 0 - 2, 10, 0, 0 - 2, 10,
-    6, 3, 0 - 3, 6, 3, 0 - 3, 6];
+    6, 3, 0 - 3, 6, 3, 0 - 3, 6,                 9, 10, 0 - 4, 9, 10, 0 - 4, 6,           7, 0, 0, 9, 2, 0, 4];
 
-const BD_H: i64[105] = [
+const BD_H: i64[126] = [
     0 - 12, 0 - 1, 2, 0 - 4, 0 - 1, 7, 2,        0 - 12, 0, 7, 0 - 4, 2, 7, 1,            0 - 12, 0, 3, 0 - 12, 2, 6, 1,          0 - 4, 0, 3, 0 - 4, 2, 6, 1,            0 - 12, 3, 2, 0 - 4, 3, 7, 3,
     0 - 11, 4, 3, 0 - 5, 4, 6, 3,                0 - 10, 5, 4, 0 - 6, 5, 5, 3,            0 - 12, 0, 2, 0 - 12, 2, 2, 4,          0 - 8, 0, 2, 0 - 8, 1, 2, 4,           0 - 4, 0, 2, 0 - 4, 2, 2, 4,
-    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6];
+    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6,
+    0 - 5, 0, 8, 0 - 5, 7, 8, 4,                 0 - 8, 7, 8, 0 - 5, 7, 8, 4,             0 - 8, 6, 8, 0 - 8, 6, 8, 6];
 
 const BD_S: i64[217] = [
     0 - 9, 0 - 1, 0 - 5, 0 - 6, 0 - 1, 5, 13,   0 - 8, 0 - 1, 4, 0 - 2, 0 - 1, 8, 2,         0 - 8, 0, 4, 0 - 2, 2, 4, 1,             0 - 8, 0, 8, 0 - 2, 2, 8, 1,            0 - 8, 0, 5, 0 - 8, 2, 7, 1,            0 - 2, 0, 5, 0 - 2, 2, 7, 1,
@@ -15566,12 +15650,13 @@ const BD_S: i64[217] = [
     0 - 5, 0, 0 - 3, 0 - 5, 2, 0 - 3, 4,         0 - 5, 0, 3, 0 - 5, 2, 3, 4,             0 - 5, 0, 0 - 1, 0 - 5, 2, 0 - 1, 4,    0 - 5, 0, 1, 0 - 5, 2, 1, 4,           0 - 5, 1, 4, 0 - 5, 1, 4, 12,
     0 - 5, 2, 0, 0 - 5, 2, 0, 6,             0 - 7, 4, 0 - 2, 0 - 7, 4, 2, 3,         0 - 4, 0, 5, 0 - 4, 0, 5, 7,           0 - 6, 0, 5, 0 - 6, 0, 5, 7,           0 - 5, 4, 5, 0 - 5, 4, 5, 6];
 
-const BD_M: i64[126] = [
+const BD_M: i64[154] = [
     6, 0 - 1, 3, 8, 0 - 1, 5, 2,                 6, 0, 3, 8, 16, 3, 1,                    6, 0, 5, 8, 16, 5, 1,                   6, 0, 4, 6, 16, 4, 1,                   8, 0, 4, 8, 16, 4, 1,
     6, 5, 3, 6, 5, 3, 5,                         8, 9, 5, 8, 9, 5, 5,                     6, 13, 4, 6, 13, 4, 5,                  8, 13, 3, 8, 13, 3, 5,                  5, 17, 2, 9, 17, 6, 2,
     5, 18, 2, 9, 18, 2, 4,                       5, 18, 6, 9, 18, 6, 4,                   5, 18, 3, 5, 18, 5, 4,                  9, 18, 3, 9, 18, 5, 4,                  7, 18, 4, 7, 18, 4, 6,
-    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0];
-const BD_NB: i64[4] = [21, 15, 31, 18];
+    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0,
+    3, 14, 4, 11, 14, 4, 4,                      7, 19, 4, 7, 21, 4, 4,                   7, 22, 4, 7, 22, 4, 6,                  6, 21, 4, 8, 21, 4, 4];
+const BD_NB: i64[4] = [23, 18, 31, 22];
 global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;
 global bd_tot: i64[4]; global bd_ready: bool = false;
 fn bd_box(d: i64, b: i64) -> i64 { return b * 7; }
@@ -17024,10 +17109,10 @@ global fi_lx: i64 = 3;
 fn fires_line1(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g;
-    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_CARRY) { return ll_carry1(); }
     if (g == G_NIGHT) { return night_level() >= 8 ? text("IT IS NIGHT. THE COLD BITES") : text("THE NIGHT IS NEAR"); }
     if (ob_goal(g)) { return ob_goal1(); }
+    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
     if (g == G_CHOOSE) { if (fi_rv_n > 0) { return text("IT BURNS. LOOK ROUND"); } fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
@@ -17041,10 +17126,10 @@ fn fires_line2(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
+    if (g != G_NIGHT && ob_goal(g)) { return ob_goal2(); }
     if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame2(); }
     if (fi_gfill != 0) { text("FILL YOUR POT AGAIN AT THE FIRE: "); return hint_place(); }
     if (fi_hut >= 0 && (fi_tk / 300) % 2 == 0 && (g == G_CHOOSE || g == G_NEAR || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }
-    if (ob_goal(g)) { return ob_goal2(); }
     if (g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
@@ -17417,8 +17502,9 @@ fn ll_draw_hands() {
     let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
     let glow: bool = g_hd_st > 0;
     hd_pal(0, glow);
-    spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);
-    spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
+    let ld_dy: i64 = ld_good >= 0 ? (ld_good == 3 ? 18 : 11) : 0;
+    spr(20, 112 + ox, 101 + oy + ld_dy, 0); spr(20, 16 + ox, 101 + oy + ld_dy, 1);
+    spr(24, 89 + ox, 89 + oy + ld_dy, 0); spr(24, 39 + ox, 89 + oy + ld_dy, 1);
     palreset();
     if (ld_good >= 0) { return; }
     if (fi_jp > 0) { pal(C_AMBER, C_DUSK); pal(C_SAND, C_SLATE); pal(C_FLAME, C_NIGHT); spr(55, 64 + ox, 92 + oy, 0); palreset(); return; }

@@ -16,18 +16,19 @@ const BD_LAND: i64[24] = [
     B_PLASTER, B_ROOF, B_CRUST,            // Pale Sands (sand falls: no sand in a wall)
     B_CRUST, B_PLASTER, B_CRUST,           // The Kettles
     B_CLINKER, B_SLATE, B_CLINKER];        // Cinderlands
-// 0 WORKSHOP: x 5 to 11, z -6 to -1; the door in the west wall
-const BD_W: i64[147] = [
+// 0 WORKSHOP: x 5 to 11, z -6 to -1; tall brick chimney + protruding side mill wheel + door in west wall
+const BD_W: i64[161] = [
     5, 0 - 1, 0 - 6, 11, 0 - 1, 0 - 1, 2,        5, 0, 0 - 6, 11, 3, 0 - 6, 1,             5, 0, 0 - 1, 11, 3, 0 - 1, 1,            5, 0, 0 - 5, 5, 3, 0 - 2, 1,           11, 0, 0 - 5, 11, 3, 0 - 2, 1,
-    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            8, 6, 0 - 4, 8, 7, 0 - 4, 1,             5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
+    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            9, 6, 0 - 4, 9, 10, 0 - 4, 1,            5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
     5, 0, 0 - 1, 5, 3, 0 - 1, 4,                 11, 0, 0 - 1, 11, 3, 0 - 1, 4,           5, 0, 0 - 4, 5, 1, 0 - 3, 0,            5, 2, 0 - 5, 5, 2, 0 - 5, 5,           5, 2, 0 - 2, 5, 2, 0 - 2, 5,
     11, 2, 0 - 4, 11, 2, 0 - 3, 5,               8, 2, 0 - 6, 8, 2, 0 - 6, 5,             8, 2, 0 - 1, 8, 2, 0 - 1, 5,             10, 0, 0 - 5, 10, 0, 0 - 5, 9,         10, 0, 0 - 2, 10, 0, 0 - 2, 10,
-    6, 3, 0 - 3, 6, 3, 0 - 3, 6];
-// 1 HARBOUR: x -12 to -4, z 2 to 7; open to the square on the north side, the bell on its post, a slip of boards to the south
-const BD_H: i64[105] = [
+    6, 3, 0 - 3, 6, 3, 0 - 3, 6,                 9, 10, 0 - 4, 9, 10, 0 - 4, 6,           7, 0, 0, 9, 2, 0, 4];
+// 1 HARBOUR: x -12 to -4, z 2 to 7; open shed, tall timber crane jib over jetty, bell on post at (-8, 2, 2), hanging lamp
+const BD_H: i64[126] = [
     0 - 12, 0 - 1, 2, 0 - 4, 0 - 1, 7, 2,        0 - 12, 0, 7, 0 - 4, 2, 7, 1,            0 - 12, 0, 3, 0 - 12, 2, 6, 1,          0 - 4, 0, 3, 0 - 4, 2, 6, 1,            0 - 12, 3, 2, 0 - 4, 3, 7, 3,
     0 - 11, 4, 3, 0 - 5, 4, 6, 3,                0 - 10, 5, 4, 0 - 6, 5, 5, 3,            0 - 12, 0, 2, 0 - 12, 2, 2, 4,          0 - 8, 0, 2, 0 - 8, 1, 2, 4,           0 - 4, 0, 2, 0 - 4, 2, 2, 4,
-    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6];
+    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6,
+    0 - 5, 0, 8, 0 - 5, 7, 8, 4,                 0 - 8, 7, 8, 0 - 5, 7, 8, 4,             0 - 8, 6, 8, 0 - 8, 6, 8, 6];
 // 2 STATION: the bed of the line (the land's own ground, laid first: the stop and the line go into it), the hall x -8 to -2, z 4 to 8; a canopy over the platform (x -8 to -6, z -3 to 3); the line and the platform themselves are station_offer's (long_station.ember), put down last
 const BD_S: i64[217] = [
     0 - 9, 0 - 1, 0 - 5, 0 - 6, 0 - 1, 5, 13,   0 - 8, 0 - 1, 4, 0 - 2, 0 - 1, 8, 2,         0 - 8, 0, 4, 0 - 2, 2, 4, 1,             0 - 8, 0, 8, 0 - 2, 2, 8, 1,            0 - 8, 0, 5, 0 - 8, 2, 7, 1,            0 - 2, 0, 5, 0 - 2, 2, 7, 1,
@@ -36,13 +37,14 @@ const BD_S: i64[217] = [
     0 - 8, 1, 6, 0 - 8, 1, 6, 5,                 0 - 2, 1, 6, 0 - 2, 1, 6, 5,             0 - 7, 0, 7, 0 - 3, 0, 7, 7,            0 - 6, 2, 7, 0 - 6, 2, 7, 6,           0 - 8, 3, 0 - 3, 0 - 5, 3, 3, 3,
     0 - 5, 0, 0 - 3, 0 - 5, 2, 0 - 3, 4,         0 - 5, 0, 3, 0 - 5, 2, 3, 4,             0 - 5, 0, 0 - 1, 0 - 5, 2, 0 - 1, 4,    0 - 5, 0, 1, 0 - 5, 2, 1, 4,           0 - 5, 1, 4, 0 - 5, 1, 4, 12,
     0 - 5, 2, 0, 0 - 5, 2, 0, 6,             0 - 7, 4, 0 - 2, 0 - 7, 4, 2, 3,         0 - 4, 0, 5, 0 - 4, 0, 5, 7,           0 - 6, 0, 5, 0 - 6, 0, 5, 7,           0 - 5, 4, 5, 0 - 5, 4, 5, 6];
-// 3 MAST: a tower of 3 x 3 at x 6 to 8, z 3 to 5, 17 high, a ladder on its west face, a platform with a rail and a lamp on top
-const BD_M: i64[126] = [
+// 3 MAST: a tower of 3 x 3 at x 6 to 8, z 3 to 5, platform at y=17, wide cross-yards + glowing beacon cage above
+const BD_M: i64[154] = [
     6, 0 - 1, 3, 8, 0 - 1, 5, 2,                 6, 0, 3, 8, 16, 3, 1,                    6, 0, 5, 8, 16, 5, 1,                   6, 0, 4, 6, 16, 4, 1,                   8, 0, 4, 8, 16, 4, 1,
     6, 5, 3, 6, 5, 3, 5,                         8, 9, 5, 8, 9, 5, 5,                     6, 13, 4, 6, 13, 4, 5,                  8, 13, 3, 8, 13, 3, 5,                  5, 17, 2, 9, 17, 6, 2,
     5, 18, 2, 9, 18, 2, 4,                       5, 18, 6, 9, 18, 6, 4,                   5, 18, 3, 5, 18, 5, 4,                  9, 18, 3, 9, 18, 5, 4,                  7, 18, 4, 7, 18, 4, 6,
-    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0];
-const BD_NB: i64[4] = [21, 15, 31, 18];           // boxes in each drawing's list
+    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0,
+    3, 14, 4, 11, 14, 4, 4,                      7, 19, 4, 7, 21, 4, 4,                   7, 22, 4, 7, 22, 4, 6,                  6, 21, 4, 8, 21, 4, 4];
+const BD_NB: i64[4] = [23, 18, 31, 22];           // boxes in each drawing's list
 global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell)
 global bd_tot: i64[4]; global bd_ready: bool = false;
 fn bd_box(d: i64, b: i64) -> i64 { return b * 7; }

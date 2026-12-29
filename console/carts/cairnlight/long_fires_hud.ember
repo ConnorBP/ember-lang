@@ -390,10 +390,10 @@ global fi_lx: i64 = 3;                         // where the lines begin (the led
 fn fires_line1(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g;
-    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_CARRY) { return ll_carry1(); }      // (long_first.ember: what the way up the first tower waits for)
     if (g == G_NIGHT) { return night_level() >= 8 ? text("IT IS NIGHT. THE COLD BITES") : text("THE NIGHT IS NEAR"); }
     if (ob_goal(g)) { return ob_goal1(); }
+    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
     if (g == G_CHOOSE) { if (fi_rv_n > 0) { return text("IT BURNS. LOOK ROUND"); } fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
@@ -407,10 +407,10 @@ fn fires_line2(y: i64) -> i64 {
     cursor(fi_lx, y);
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
+    if (g != G_NIGHT && ob_goal(g)) { return ob_goal2(); }
     if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame2(); }
     if (fi_gfill != 0) { text("FILL YOUR POT AGAIN AT THE FIRE: "); return hint_place(); }
     if (fi_hut >= 0 && (fi_tk / 300) % 2 == 0 && (g == G_CHOOSE || g == G_NEAR || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }      // (in turn with the way: who carries a flame has no time to lose)
-    if (ob_goal(g)) { return ob_goal2(); }
     if (g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }

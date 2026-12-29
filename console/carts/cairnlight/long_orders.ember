@@ -141,12 +141,12 @@ fn ld_load() {
     """, 35);
     ll_tex(r"""
         bbbbbbbb
-        bddbeedb
-        bddbeedb
+        b77bbddb
+        b7ebbdab
+        b77bbddb
         bbbbbbbb
-        bedbdedb
-        bedbdedb
-        bbbbbbbb
+        b77bbddb
+        b7cbb97b
         bbbbbbbb
     """, 29);
     vox_block(B_BOARD, T_LL + 29, T_WOOD_TOP, 0);
@@ -172,16 +172,71 @@ fn ld_load() {
     """, 37);
 }
 fn ld_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(LD_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
-// the one model, made anew for each load drawn: a box in its good's picture, two straps, and on top the bar of its state (green over a half, amber over a quarter, red)
+// the one model, made anew for each load drawn: a DISTINCT 3D silhouette per good (shapes first, colours second) plus the state bar
 fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
-// h: half the width in sixteenths (7 in the world, 5 in the arms, where it would fill the picture)
+// h: half the width in sixteenths (7 in the world, 4 in the arms)
 fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = T_LL + LD_T[g]; let ht: i64 = (h * 10) / 7;
-    ld_box(0 - h, 0, 0 - h, h, ht, h, t);
-    ld_box(0 - h - 1, (ht * 2) / 10, 0 - h - 1, h + 1, (ht * 4) / 10, h + 1, BT_T_DARK); ld_box(0 - h - 1, (ht * 7) / 10, 0 - h - 1, h + 1, (ht * 9) / 10, h + 1, BT_T_DARK);
-    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0); let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
-    if (len > 0) { ld_box(0 - h, ht - 3, 0 - h - 1, 0 - h + len, ht - 1, 0 - h, bc); ld_box(h - len, ht - 3, h, h, ht - 1, h + 1, bc); }          // (on the two long faces, from the left of whoever looks at it)
+    let t: i64 = T_LL + LD_T[g];
+    let ht: i64 = max(4, (h * 10) / 7);
+    let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
+    if (g == 0) {
+        // GRAIN: tall cinched golden sheaf bundle with flared top & bottom and a dark waist band
+        ld_box(0 - h, 0, 0 - h + 1, h, max(3, ht / 3), h - 1, t);
+        ld_box(0 - h + 2, max(2, ht / 3), 0 - h + 2, h - 2, max(5, (ht * 2) / 3), h - 2, BT_T_DARK);
+        ld_box(0 - h, max(4, (ht * 2) / 3), 0 - h + 1, h, ht + 2, h - 1, t);
+    } else if (g == 1) {
+        // LOGS: three stacked round-ish logs (two below, one centered above) with pale cut ends
+        let r: i64 = max(2, (ht * 5) / 10); let z: i64 = h + 1;
+        ld_box(0 - h, 0, 0 - z, 0 - 1, r, z, t);
+        ld_box(1, 0, 0 - z, h, r, z, t);
+        ld_box(0 - r, r, 0 - z, r, r + r, z, t);
+        ld_box(0 - h + 1, 1, z, 0 - 2, r - 1, z + 1, BT_T_LIGHT);
+        ld_box(2, 1, z, h - 1, r - 1, z + 1, BT_T_LIGHT);
+        ld_box(0 - r + 1, r + 1, z, r - 1, r + r - 1, z + 1, BT_T_LIGHT);
+    } else if (g == 2) {
+        // REED BALE: wide low rolled green bundle with two twine straps
+        let r: i64 = max(3, (ht * 7) / 10);
+        ld_box(0 - h - 1, 1, 0 - r + 1, h + 1, r + 1, r - 1, t);
+        ld_box(0 - h, 0, 0 - r + 2, h, r + 2, r - 2, t);
+        ld_box(0 - max(2, h / 2), 0, 0 - r, 0 - max(1, h / 2 - 1), r + 2, r, BT_T_DARK);
+        ld_box(max(1, h / 2 - 1), 0, 0 - r, max(2, h / 2), r + 2, r, BT_T_DARK);
+    } else if (g == 3) {
+        // IRON: low wide dark slate tray holding two raised metal ingots
+        let tr: i64 = max(2, ht / 3);
+        ld_box(0 - h - 1, 0, 0 - h, h + 1, tr, h, BT_T_DARK);
+        ld_box(0 - h + 1, tr, 0 - h + 1, 0 - 1, tr + max(2, ht / 3), h - 1, t);
+        ld_box(1, tr, 0 - h + 1, h - 1, tr + max(2, ht / 3), h - 1, t);
+        ld_box(0 - max(2, h / 2), tr + max(2, ht / 3), 0 - max(2, h / 2), max(2, h / 2), tr + max(4, (ht * 2) / 3), max(2, h / 2), BT_T_LIGHT);
+    } else if (g == 4) {
+        // ICE: clear blue block that visibly shrinks as it melts (st: 0..4095)
+        let ih: i64 = max(2, ((ht + 2) * clamp(st, 512, LD_FULL)) >> 12);
+        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, ih, h - 1, t);
+        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), T_LL + 33);
+    } else if (g == 5) {
+        // GLASS SAND: slumped wide cloth sack gathered to an open pale-sand mouth on top
+        ld_box(0 - h, 0, 0 - h + 1, h, max(3, (ht * 6) / 10), h - 1, BT_T_LIGHT);
+        ld_box(0 - h + 2, max(3, (ht * 6) / 10), 0 - h + 2, h - 2, max(5, ht - 1), h - 2, BT_T_LIGHT);
+        ld_box(0 - max(2, h / 2), max(5, ht - 1), 0 - max(2, h / 2), max(2, h / 2), max(6, ht + 1), max(2, h / 2), t);
+    } else if (g == 6) {
+        // SALT: bright white crystal mounds nestled inside a low dark net basket
+        let brh: i64 = max(2, ht / 2);
+        ld_box(0 - h, 0, 0 - h, h, brh, h, BT_T_DARK);
+        ld_box(0 - h + 1, brh, 0 - h + 1, 0, brh + max(3, ht / 2), h - 1, t);
+        ld_box(0, brh, 0 - h + 2, h - 1, brh + max(2, ht / 3), h - 2, t);
+    } else {
+        // BLACK POWDER: compact dark keg with a bold crimson danger band
+        let kh: i64 = max(5, ht);
+        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, kh, h - 1, t);
+        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, T_LL + LD_BAR + 2);
+        ld_box(0 - h + 1, kh, 0 - h + 1, h - 1, kh + 1, h - 1, BT_T_DARK);
+    }
+    // compact state bar along the bottom front edge when carried/placed (never dominates the shape)
+    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
+    if (len > 0 && st < LD_FULL - 64) {
+        ld_box(0 - h, 0, 0 - h - 1, 0 - h + len, 2, 0 - h, bc);
+        ld_box(h - len, 0, h, h, 2, h + 1, bc);
+    }
 }
 
 // ---- loads as things ----
@@ -467,11 +522,13 @@ fn ld_cache() {
 }
 fn ld_draw() {
     if (ld_good >= 0 && !bt_on && g_mode == M_PLAY) {
-        // in the arms: before the chest, where the eye looks along the way (the pot's place in the picture), a little low and bobbing with the step
+        // in the arms: held lower & slightly forward so the way ahead stays clear; iron hangs heavier with slower bob
         let yw: i64 = g_yaw16 >> 4; let pt: i64 = g_pitch16 >> 4;
         let s: i64 = isin(yw); let c: i64 = icos(yw); let sp: i64 = isin(pt); let cp: i64 = icos(pt);
-        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * 70) & 4095) >> 9) : 0;
-        let fwd: i64 = 310; let low: i64 = 95 - bob;
+        let spd: i64 = ld_good == 3 ? 42 : 70;
+        let amp: i64 = ld_good == 3 ? 8 : 9;
+        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * spd) & 4095) >> amp) : 0;
+        let fwd: i64 = 345; let low: i64 = (ld_good == 3 ? 148 : 128) - bob;
         let fx: i64 = (((s * cp) >> 14) * fwd) >> 14; let fy: i64 = (sp * fwd) >> 14; let fz: i64 = (((c * cp) >> 14) * fwd) >> 14;
         let ux: i64 = (((0 - s) * sp) >> 14); let uy: i64 = cp; let uz: i64 = (((0 - c) * sp) >> 14);
         ld_boxes2(ld_good, ld_state, 4);
