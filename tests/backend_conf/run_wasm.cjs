@@ -25,24 +25,25 @@ function load(path) {
   return { mod, meta };
 }
 
-function runCase(mod, meta, name, imports) {
+function runCase(mod, meta, name, imports, budgetLimit) {
+  const runBudget = budgetLimit ? BigInt(budgetLimit) : BUDGET;
   const inst = new WebAssembly.Instance(mod, imports || {});
   const mem = inst.exports.memory;
   const ex = inst.exports[name];
-  inst.exports.ember_budget.value = BUDGET;
+  inst.exports.ember_budget.value = runBudget;
   let out;
   if (typeof ex !== 'function') return `wasm ${name} TRAP illegal instruction LOC 0:0 OPS - UNITS 0 GHASH ${'0'.repeat(16)}`;
   const gslice = () => new Uint8Array(mem.buffer, meta.globals_base, meta.globals_size);
   try {
     const r = ex();
     const bits = r === undefined ? 0n : BigInt.asUintN(64, r);
-    const units = BUDGET - inst.exports.ember_budget.value;
+    const units = runBudget - inst.exports.ember_budget.value;
     out = `wasm ${name} RESULT 0x${bits.toString(16).padStart(16, '0')} UNITS ${units} GHASH ${fnv(gslice())}`;
   } catch (e) {
     if (!(e instanceof WebAssembly.RuntimeError)) throw e;
     const dv = new DataView(mem.buffer);
     const site = dv.getUint32(meta.trap_record, true);
-    const units = BUDGET - inst.exports.ember_budget.value;
+    const units = runBudget - inst.exports.ember_budget.value;
     let reason = 'illegal instruction', line = 0, col = 0, ops = '-';
     if (site >= 1 && site <= meta.sites.length) {
       const s = meta.sites[site - 1];
@@ -604,10 +605,11 @@ function makeHost(meta, mem) {
   return { st, nat };
 }
 
-function runCaseImported(mod, meta, name, limit, places) {
+function runCaseImported(mod, meta, name, limit, places, budgetLimit) {
   // The call-depth limit is the host's, set at run time. A module without depth checks is correct only from meta.min_call_depth up:
   // below that it must not run (the console runs that call on the interpreter), so a lower limit is a case this back end does not take.
   if (limit && limit < meta.min_call_depth) return `wasm ${name} SKIPPED`;
+  const runBudget = budgetLimit ? BigInt(budgetLimit) : BUDGET;
   const mem = new WebAssembly.Memory({ initial: meta.pages });
   const host = makeHost(meta, mem);
   const lists = makeListStore(meta, mem, places || [], host);
@@ -619,14 +621,14 @@ function runCaseImported(mod, meta, name, limit, places) {
     imp.ember[i.name] = host.nat[i.name];
   }
   const dv = new DataView(mem.buffer);
-  dv.setBigInt64(meta.budget_addr, BUDGET, true);
+  dv.setBigInt64(meta.budget_addr, runBudget, true);
   dv.setInt32(meta.depth_limit_addr, limit || meta.max_call_depth, true);
   const inst = new WebAssembly.Instance(mod, imp);
   const ex = inst.exports[name];
   if (typeof ex !== 'function') return `wasm ${name} TRAP illegal instruction LOC 0:0 OPS - UNITS 0 GHASH ${'0'.repeat(16)}`;
   const gslice = () => new Uint8Array(mem.buffer, meta.globals_base, meta.globals_size);
   // the work done: what was left when a native raised a pending trap (the budget is saturated to 0 then), else what is left now
-  const units = () => BUDGET - (host.st.pending !== null && host.st.pending.left !== undefined ? host.st.pending.left : new DataView(mem.buffer).getBigInt64(meta.budget_addr, true));
+  const units = () => runBudget - (host.st.pending !== null && host.st.pending.left !== undefined ? host.st.pending.left : new DataView(mem.buffer).getBigInt64(meta.budget_addr, true));
   const ghash = () => lists.hash(gslice());
   try {
     const r = ex();
@@ -649,9 +651,18 @@ function runCaseImported(mod, meta, name, limit, places) {
 }
 
 if (require.main === module) {
-  const [, , path, ...cases] = process.argv;
-  if (!path) { console.error('usage: node run_wasm.cjs module.wasm case...'); process.exit(2); }
+  const args = process.argv.slice(2);
+  let budgetLimit = 0;
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--budget' && i + 1 < args.length) {
+      budgetLimit = Number(args[++i]);
+      if (!Number.isInteger(budgetLimit) || budgetLimit <= 0) { console.error('run_wasm.cjs: bad --budget value'); process.exit(2); }
+    } else pos.push(args[i]);
+  }
+  const [path, ...cases] = pos;
+  if (!path) { console.error('usage: node run_wasm.cjs [--budget N] module.wasm case...'); process.exit(2); }
   const { mod, meta } = load(path);
-  for (const c of cases) console.log(runCase(mod, meta, c));
+  for (const c of cases) console.log(runCase(mod, meta, c, undefined, budgetLimit));
 }
 module.exports = { load, runCase, runCaseImported, fnv, REASONS };

@@ -48,6 +48,7 @@ struct Opts {
     int mutant = 0;
     bool interp = true, jit = true;
     int depth = 0;           // --depth N: run every back end at this call-depth limit (the module was emitted for the default)
+    int64_t budget = 0;      // --budget N: run every back end with this instruction budget (0 = kBudget)
     bool debug = false;      // --debug: checked arithmetic (a signed overflow traps), as ember_cli --debug; the wasm emitter refuses it
     bool imported = false;   // --wasm-out gets the imported-memory module (a host with its own memory and natives), not the self-contained one
 };
@@ -285,10 +286,16 @@ static int runner_main(int argc, char** argv) {
         else if (a == "--imported") o.imported = true;
         else if (a == "--debug") o.debug = true;
         else if (a == "--depth" && i + 1 < argc) o.depth = std::atoi(argv[++i]);
+        else if (a == "--budget" && i + 1 < argc) {
+            char* end = nullptr;
+            const long long v = std::strtoll(argv[++i], &end, 10);
+            if (!end || *end != '\0' || v <= 0) { std::fprintf(stderr, "backend_conf_runner: bad --budget value\n"); return 2; }
+            o.budget = int64_t(v);
+        }
         else if (a == "--no-interp") o.interp = false;
         else if (a == "--no-jit") o.jit = false;
         else if (!a.empty() && a[0] != '-' && o.file.empty()) o.file = a;
-        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--imported] [--cases a,b] [--no-interp] [--no-jit] FILE\n"); return 2; }
+        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--imported] [--cases a,b] [--depth N] [--budget N] [--no-interp] [--no-jit] FILE\n"); return 2; }
     }
     if (o.file.empty()) { std::fprintf(stderr, "backend_conf_runner: no file\n"); return 2; }
 
@@ -461,6 +468,8 @@ static int runner_main(int argc, char** argv) {
         }
     }
 
+    const int64_t run_budget = o.budget > 0 ? o.budget : kBudget;
+
     // ----- the interpreter -----
     if (o.interp) {
         InterpDispatch dispatch(st.program.funcs.size(), nullptr);
@@ -472,7 +481,7 @@ static int runner_main(int argc, char** argv) {
             reset_globals(bo); conf_reset();
             auto ectx = std::make_unique<context_t>();
             g_cur_ctx = ectx.get();
-            ectx->budget_remaining = kBudget;
+            ectx->budget_remaining = run_budget;
             ectx->max_call_depth = st.ctx.max_call_depth;
             CodeGenCtx ctx = st.ctx;
             ctx.debug_trap_locs = true;
@@ -481,7 +490,7 @@ static int runner_main(int argc, char** argv) {
             std::unique_ptr<ListStore> lstore = make_list_store(bo);
             int64_t v = interpret_thin_i64_safe(*dispatch[size_t(slot)], dispatch, ctx, ectx.get(), nullptr, 0, &trapped);
             if (trapped) fill_trap(r, *ectx); else r.value = canon(v, fn_ret(name));
-            r.units = kBudget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
+            r.units = run_budget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
             r.ghash = globals_hash(bo);
             print_case("interp", name, r);
         }
@@ -514,7 +523,7 @@ static int runner_main(int argc, char** argv) {
                 reset_globals(bo); conf_reset();
                 auto ectx = std::make_unique<context_t>();
                 g_cur_ctx = ectx.get();
-                ectx->budget_remaining = kBudget;
+                ectx->budget_remaining = run_budget;
                 ectx->max_call_depth = st.ctx.max_call_depth;
                 ectx->has_checkpoint = true;
                 StoreContextScope store_scope(ectx.get());
@@ -528,7 +537,7 @@ static int runner_main(int argc, char** argv) {
                     ectx->has_checkpoint = false;
                     r.value = canon(v, fn_ret(name));
                 }
-                r.units = kBudget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
+                r.units = run_budget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
                 r.ghash = globals_hash(bo);
                 print_case("jit", name, r);
             }
