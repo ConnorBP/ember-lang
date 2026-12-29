@@ -3238,6 +3238,12 @@ static int run_live_command(const std::string& file_path,
         return 2;
     }
 
+    // GA-SAFE-12: carry one StoreQuota for the entire `ember live` session
+    // (initial @entry, every tick, and reloaded @entry) so cross-tick leaks
+    // are bounded and honour --mem-limit.
+    auto session_quota = std::make_shared<StoreQuota>();
+    if (g_cli_mem_limit_set) session_quota->set_mem_limit(g_cli_mem_limit);
+
     // @entry: call once if present. If it returns <= 0, the module unloads
     // (no live tick). If no @entry, start ticking immediately.
     auto entry_fns = get_annotated_functions(lm->script->prog, "@entry");
@@ -3245,6 +3251,8 @@ static int run_live_command(const std::string& file_path,
         void* entry = lm->script->table->get(entry_fns.front().slot);
         if (entry) {
             context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
+            ectx.store_quota = session_quota;
+            StoreContextScope store_scope(&ectx);
             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.has_checkpoint = true;
             int64_t entry_ret = 0;
@@ -3294,6 +3302,8 @@ static int run_live_command(const std::string& file_path,
         {
             auto guard = lm->domain.guard();
             context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
+            ectx.store_quota = session_quota;
+            StoreContextScope store_scope(&ectx);
             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.call_depth = 0;
             ectx.has_checkpoint = true;
@@ -3345,6 +3355,8 @@ static int run_live_command(const std::string& file_path,
                         void* e = new_lm->script->table->get(new_entry.front().slot);
                         if (e) {
                             context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
+                            ectx.store_quota = session_quota;
+                            StoreContextScope store_scope(&ectx);
                             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
                             ectx.has_checkpoint = true;
                             int64_t er = 0;
@@ -3355,6 +3367,12 @@ static int run_live_command(const std::string& file_path,
                                 keep_new = false;
                             } else {
                                 er = ember_call_void(e, &ectx);
+                                if (ectx.pending_trap != TrapReason::None) {
+                                    std::fprintf(stderr, "ember live: reloaded @entry trap: %s%s\n",
+                                                 cli_trap_text(ectx).c_str(), cli_trap_hint(ectx.pending_trap));
+                                    cli_print_callers(effective_trap_loc(ectx));
+                                    keep_new = false;
+                                }
                             }
                             ectx.has_checkpoint = false;
                             if (keep_new && er <= 0) keep_new = false;
