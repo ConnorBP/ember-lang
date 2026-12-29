@@ -34,7 +34,7 @@
       let src = await rsp.text();
       const walk = 'bn_play += 1;';
       ok(src.split(walk).length === 2, name + ': the bench driver has its walk');
-      src = src.replace(walk, 'if (bn_play < 300) { bn_play += 1; } g_time = ' + (name.indexOf('night') >= 0 || name.indexOf('village') >= 0 ? 31000 : 9000) + ';');   // and the clock stands still
+      src = src.replace(walk, 'if (bn_play < 300) { bn_play += 1; } g_time = ' + (name.indexOf('night') >= 0 || name.indexOf('village') >= 0 ? 31000 : 9000) + ' + g_t0;');   // and the clock stands still
       const FORCE = 'global gl_force: i64 = 0;';   // the cart draws its own picture on the CPU unless the core says there is a chip; this makes it run the shader
       if (src.indexOf(FORCE) < 0) { say('INFO ' + name + ': the cart has no gl_force: skipped'); continue; }
       const run = async (host) => {

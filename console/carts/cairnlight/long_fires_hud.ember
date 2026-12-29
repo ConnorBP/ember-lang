@@ -369,8 +369,8 @@ fn lf_hud() {
     fi_corner_draw(); fi_leap_draw();
     fi_marks_draw();
     ll_keys_draw();
-    if (fi_m_t > 0) { fi_show(fi_m, fi_m_p); }
-    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0) {          // (one thing at a time: first the flame that leaps, then what a message says)
+    if (fi_m_t > 0 && !hint_danger()) { fi_show(fi_m, fi_m_p); }
+    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0 && !hint_danger()) {          // (one thing at a time: first the flame that leaps, then what a message says)
         let y: i64 = 86 + (fi_ban_t > FI_BANNER - 10 ? fi_ban_t - FI_BANNER + 10 : 0);      // low in the picture: the sky is where the answers rise
         panel(20, y, 112, 24);          // (the pot and its ring stand to the right of it)
         color(fi_ban_g != 0 ? C_SAND : C_FLAME); cursor(26, y + 4);

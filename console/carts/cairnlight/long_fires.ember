@@ -584,9 +584,10 @@ fn lf_tick() {
     fi_leap_tick(); fi_pot_tick(); fi_pots_tick(); fi_answer_tick(); fi_weather();
     if (fi_tk % 20 == 3) { fi_wait_poll(); }
     if (fi_gdirty != 0 || fi_tk % 10 == 7) { fi_gdirty = 0; fi_goal_calc(); }
-    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
+    let calm: bool = !hint_danger();          // (a text that danger put aside keeps its time)
+    if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0 && calm) { fi_ban_t -= 1; if (fi_ban_t == 0 && fi_n > 0) { fi_vil = 1; } }
     if (fi_vil != 0 && fi_by == 0 && fi_m_t <= 0 && fi_ban_t <= 0 && g_hint_now < 0 && (g_ll_keys == 0 || g_ll_keys >= LL_KEYS)) { fi_vil = 0; let w: i64 = fw_news(fi_ex[fi_n - 1], fi_ez[fi_n - 1]); if (w > 0) { fi_mp = w; fi_say(FM_VILLAGE); fi_m_t = 360; } }      // the fire burns: its village is the next thing to see, once one leaves the tower (on top one looks at the smokes)
-    if (fi_m_t > 0) { fi_m_t -= 1; }
+    if (fi_m_t > 0 && calm) { fi_m_t -= 1; }
     if (fi_wider > 0) { fi_wider -= 1; }
     if (fi_ring > 0) { fi_ring -= 1; }
 }

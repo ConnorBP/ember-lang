@@ -140,7 +140,7 @@ async function dpadSection() {
 async function anywhereSection() {
   section('anywhere');
   const run = async (src, seeds, places) => {
-    const bad = []; let asked = 0; const kinds = new Set();
+    const bad = []; let asked = 0, dug = 0; const kinds = new Set();
     for (const seed of seeds) {
       const n = new Newcomer(src), b = n.b; await n.boot(seed); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await b.cmd(152, 0, 0); await b.idle(140); await b.cmd(147, 0, 1); await n.empty(); const h = await b.bowl(0, 0);
       let q = seed * 7919 + 1; const rnd = (m) => { q = (q * 1103515245 + 12345) & 0x7fffffff; return (q >> 8) % m; };
@@ -148,15 +148,15 @@ async function anywhereSection() {
         const far = [40, 120, 300, 700, 2500][i % 5], x = h.x + rnd(2 * far) - far, z = h.z + rnd(2 * far) - far; await b.cmd(41); await b.cmd(21, 600, 300); await b.cmd(3, i % 3 === 2 ? 30000 : 9000);
         for (let k = 0; k < 500; k++) { await b.cmd(120, x, 58, z, 0, 0); if (k > 4 && M._ec_vox_info(9) >= 64) break; }
         const top = (await b.cmd(121, x, z))[2]; await b.cmd(120, x, top + 1, z, rnd(65536), 0); await b.cmd(600); await b.idle(14); const r = await n.now(); if (!needs(r)) continue;
-        asked++; kinds.add(r.goal[1].replace(/[0-9]+.*/, '')); const w = wrong(r, new Set()); if (w) bad.push('seed ' + seed + ' at ' + [r.x, r.y, r.z] + ': ' + w);
+        asked++; kinds.add(r.goal[1].replace(/[0-9]+.*/, '')); const w = wrong(r, new Set()); if (!w && /DIG IN$|SAFE IN HERE/.test(r.goal[0])) dug++; if (w) bad.push('seed ' + seed + ' at ' + [r.x, r.y, r.z] + ': ' + w);
       }
     }
-    return { asked, bad, kinds: [...kinds] };
+    return { asked, bad, dug, kinds: [...kinds] };
   };
   const r = await run(CART, QUICK ? [42] : [42, 7, 1234], QUICK ? 15 : 30);
   check(r.asked >= (QUICK ? 12 : 75) && !r.bad.length, 'at ' + r.asked + ' places up to 2,500 blocks from home, by day and by night, the nearest flame is named with its true distance, its direction and a mark (' + r.kinds.join(' | ') + ')' + (r.bad.length ? ' NOT: ' + r.bad.slice(0, 4).join(' | ') : ''));
   const old = mutate(CART, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(', 'else if (false && !('); const c = await run(old, [42], 10);
-  control(c.bad.length === c.asked && c.asked > 5, 'the text of before: the line names the next tower to one with an empty pot (' + c.bad.length + ' of ' + c.asked + ', the first ' + (c.bad[0] || '') + ')');
+  control(c.bad.length + c.dug === c.asked && c.bad.length > 5, 'the text of before: the line names the next tower to one with an empty pot (' + c.bad.length + ' of ' + c.asked + ', by night ' + c.dug + ' told to dig in, the first ' + (c.bad[0] || '') + ')');
   const c2 = await run(mutate(CART, 'else if (fi_list_near()) {', 'else if (false) {'), [42], 15); control(c2.bad.length > 0, 'no fire within the 25 marches: nothing is named (' + c2.bad.length + ' of ' + c2.asked + ')');
 }
 

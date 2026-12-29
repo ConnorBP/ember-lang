@@ -29,7 +29,7 @@ fn bn_begin() { ll_load_pictures(); ll_load_blocks(); g_world = 3; g_mode = M_PL
 fn bn_ground(x: i64, z: i64) -> i64 { return max(ll_ground(x >> 8, z >> 8), LL_SEA + 1); }
 fn bn_draw(x: i64, z: i64, up: i64, yaw: i64, pitch: i64, tm: i64) {
     let y: i64 = bn_ground(x, z) * 256 + up;
-    g_time = tm; g_px = x; g_py = y; g_pz = z; g_wet = 0; g_mprog = 0;
+    g_time = tm + g_t0; g_px = x; g_py = y; g_pz = z; g_wet = 0; g_mprog = 0;
     view_setup(x, y + EYE, z, yaw, pitch, false); gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1;
     vox_mark(0 - 1, 0, 0); set_sky(); gl_draw();
 }

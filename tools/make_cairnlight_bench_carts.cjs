@@ -96,7 +96,7 @@ fn tick() {
     bn_t += 1;
     if (g_mode == M_TITLE && bn_t > 30) {
         if (g_world != ${sp.world}) { g_world = ${sp.world}; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
-        start_play(); g_time = ${sp.time}; bn_play = 0;
+        start_play(); g_time = ${sp.time} + g_t0; bn_play = 0;
     }
     cl_inner_bench();
     if (g_mode == M_PLAY) {
@@ -158,7 +158,7 @@ for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false],
   for (const view of name === 'day' ? [0, 1, 2] : [1]) make('tour_' + name, { world: 1, time, lamps }, view, 0, tour());
 }
 const still = (sp) => `
-        g_time = ${sp.time};
+        g_time = ${sp.time} + g_t0;
         g_vy = 0; g_lag = 0; g_ground = 0;
         g_px = ${sp.cx} * 256 + 128; g_pz = ${sp.cz} * 256 + 128; g_py = ${sp.y !== undefined ? sp.y * 256 : '(top_cell(' + sp.cx + ', ' + sp.cz + ', 46) + 1) * 256'};
         g_yaw16 = ${Math.round(sp.yaw * 4096 / 360) * 16}; g_pitch16 = ${Math.round(sp.pitch * 1000 / 88) * 16};
@@ -168,7 +168,7 @@ const still = (sp) => `
 for (const [name, sp] of Object.entries(STILLS)) for (const view of [0, 1, 2]) make('vs_' + name, { world: sp.world, time: sp.time }, view, 0, still(sp));
 // the dig tours: the same start, a steady flight over the island, a block set or taken away beside the player every 20 ticks, the clock held
 const digTour = (time) => `
-        g_time = ${time};
+        g_time = ${time} + g_t0;
         g_vy = 0; g_lag = 0; g_ground = 0;
         let n: i64 = (tw_i + 1) % TN;
         let dx: i64 = TW[n * 2] * 256 - tw_x; let dz: i64 = TW[n * 2 + 1] * 256 - tw_z;

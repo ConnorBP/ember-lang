@@ -24,6 +24,7 @@ const OPS = `
     if (op == 904) { tracen(day_start(load(51))); tracen(rush_expiry(load(52))); }
     if (op == 905) { g_tool[load(51)] = 0; g_edge[load(51)] = 0; }
     if (op == 906) { fi_vil = 0; g_ll_keys = LL_KEYS; g_hint_seen = (0 - 1) ^ (1 << H_DEATH); g_hint_now = 0 - 1; g_hint_q = 0; fi_ban_t = 0; fi_m_t = 0; }
+    if (op == 907) { g_hint_seen = g_hint_seen & ~(1 << load(51)); hint_show(load(51)); }
 `;
 // a player on his land with home's fire burning; put(dx, dz): on the ground there, counted from home's bowl
 async function player(src, o) {
@@ -151,7 +152,16 @@ async function textsSection() {
     await b.cmd(120, h.x, h.foot, h.z - 8, 32768, 0); await b.idle(500); await n.put(4, -40, 900); const seen = new Set(); let most = 0, two = ''; for (const r of n.readings()) { const l = TEXTS.filter(([, q]) => q.test(r.all)).map(([m]) => m); l.forEach((m) => seen.add(r.all.match(TEXTS.find(([q]) => q === m)[1])[0])); if (l.length > most) { most = l.length; two = l.join(' and '); } } return { most, two, seen: [...seen] };
   };
   let r = await run(CART); check(r.most === 1 && r.seen.length >= 4, 'after the first fire each text has the picture to itself: ' + r.seen.join(', then ') + (r.most > 1 ? ' BUT ' + r.two + ' together' : ''));
-  r = await run(mutate(mutate(CART, 'if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0) {\n', 'if (fi_ban_t > 0) {\n'), 'if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0) { fi_ban_t -= 1; if', 'if (fi_ban_t > 0) { fi_ban_t -= 1; if')); control(r.most > 1, 'the banner under the message (' + r.two + ')');
+  r = await run(mutate(mutate(CART, 'if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0 && !hint_danger()) {', 'if (fi_ban_t > 0) {'), 'if (fi_ban_t > 0 && fi_jp <= 0 && fi_m_t <= 0 && calm) { fi_ban_t -= 1; if', 'if (fi_ban_t > 0) { fi_ban_t -= 1; if')); control(r.most > 1, 'the banner under the message (' + r.two + ')');
+  // danger does not wait: a blow, the breath, the cold in the middle of these texts. The hint stands there within ten ticks and alone, and what it put aside comes back
+  const danger = async (src, h, words) => {
+    const n = await player(src, { every: 6, cold: true, sticks: true }), b = n.b, c = n.home; await b.cmd(120, c.x, c.foot + 12, c.z + 1, 0, 0); await b.idle(80); await b.lookAt(c.x + 0.5, c.y + 0.02, c.z + 0.62); await b.press(BTN.L2, 200);
+    let k = 0; while (!/A FLAME LEAPS/.test((await n.now()).all) && k++ < 60) await b.idle(6);
+    const before = k < 60; await b.cmd(907, h); await b.idle(8); const at = (await n.now()).all, first = words.test(at), alone = !TEXTS.some(([m, q]) => m !== 'a hint' && q.test(at));
+    let gone = 0; while (words.test((await n.now()).all) && gone++ < 90) await b.idle(6); await b.idle(6); return { before, first, alone, gone: gone * 6, back: /A FLAME LEAPS|THE FIRE CATCHES/.test((await n.now()).all) };
+  };
+  for (const [h, name, words] of [[4, 'a blow', /IT HIT YOU/], [13, 'the breath', /SWIM UP: HOLD A/], [1, 'the cold', /FIND A WALL, A ROOF OR A FIRE/]]) { const d = await danger(CART, h, words); check(d.before && d.first && d.alone && d.back && d.gone < 540, name + ' does not wait for the texts of the first fire: its hint stands there at once, alone, and they come back after it (' + JSON.stringify(d) + ')'); }
+  const d = await danger(mutate(CART, 'return g_world == 3 && (h == H_HURT', 'return g_world == 9 && (h == H_HURT'), 4, /IT HIT YOU/); control(d.before && !d.first, 'the hint about the blow waits its turn (' + JSON.stringify(d) + ')');
 }
 
 async function main() {
