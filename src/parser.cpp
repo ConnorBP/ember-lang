@@ -1275,6 +1275,7 @@ struct P {
             sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
             sub_p.const_sizes_ = const_sizes_; sub_p.shadow_refs_ = shadow_refs_;
             // F113: the nested parse continues the parent's nesting budgets.
+            sub_p.lambda_counter = lambda_counter;
             sub_p.expr_depth = expr_depth;
             sub_p.type_depth = type_depth;
             sub_p.fstring_depth = fstring_depth + 1;
@@ -1284,6 +1285,9 @@ struct P {
             } catch (ParseError& pe) {
                 throw ParseError(pe.what(), pe.line, pe.col);
             }
+            lambda_counter = sub_p.lambda_counter;
+            for (auto& lf : sub_p.prog.funcs)
+                prog.funcs.push_back(std::move(lf));
             for (auto& qr : sub_p.prog.qualified_type_refs)
                 prog.qualified_type_refs.push_back({qr.name, qr.loc});
             for (auto& hc : sub_p.prog.hidden_name_calls)
