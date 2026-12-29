@@ -169,7 +169,7 @@ Or an emberstone: five minutes of cave and danger, no limit. A straight way betw
 
 **The first tools (`long_bench.ember`).** At the door of each of the three huts stand a workstone with a worn slate pick on it (60 blocks), four slates and two logs. Set once, when one comes within 62 blocks, never before one's eyes, never where somebody has built; not in the frozen rule. USE takes the pick, the next USE opens the making, and what lies there is enough for a hatchet: with it comes resin, and with resin the bucket and the boat.
 
-**One text at a time.** A message goes before the banner, the banner before a hint, a hint before the list of keys, that before the village's news; what waits keeps its seconds.
+**One text at a time.** A message goes before the banner, the banner before a hint, a hint before the list of keys, that before the village's news; what waits keeps its seconds. Danger does not wait: the hints about a blow, one's breath and the cold put aside whatever stands there, and it comes back after them.
 
 **The goal line is never empty.** Its sources, in this order: the next flame, for whoever has none; the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.

@@ -1886,7 +1886,7 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] A lit hearth fills the empty pot and is named when it is the nearest flame.
 - [x] A workstone at the door of each hut on the ways from home, with a worn slate pick on it, four slates and two logs beside it: enough for the pick in the hand and a hatchet made there. The first bare-handed blow at slate says what a pick is made of.
 - [x] After a death the mark over one's things is seen from anywhere.
-- [x] One text at a time in the first minutes: the leap, the banner, the keys, the village.
+- [x] One text at a time in the first minutes: the leap, the banner, the keys, the village. A hint about danger (a blow, the breath, the cold) goes before all of them.
 - [x] `cairnlight_night_test`: each of these with a control; the later nights take what they took.
 - [x] Played by the bot, seed 42, fifteen minutes, the same bot on both: newcomers who do only what the screen says: two of six froze in the first night, now none; with the sense to stay by a fire nobody died before or after. Idle by night 162 to 275 seconds for most, now 20 to 27 (the slow one 87, now 41). First tool: none in fifteen minutes; now the pick at 1:56 and a hatchet at 2:28 for whoever goes by a hut, none for the others.
 - [ ] Whoever dies on the first day wakes on the second: the gentle first night is over before he has seen it.
