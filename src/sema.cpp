@@ -2792,6 +2792,17 @@ struct Checker {
             lower_enum_access_expr(d->operand);
         } else if (auto* al = ast_as<ArrayLit*>(slot.get())) {
             for (auto& el : al->elements) lower_enum_access_expr(el);
+        } else if (auto* le = ast_as<LambdaExpr*>(slot.get())) {
+            walk_saw_lambda = true;
+            if (len_scope_active()) {
+                auto it = lambda_len_vis.find(le->synthetic_fn_name);
+                if (it == lambda_len_vis.end())
+                    lambda_len_vis[le->synthetic_fn_name] = { len_visible, len_recv_visible };
+                else {
+                    it->second.first = it->second.first && len_visible;
+                    it->second.second = it->second.second && len_recv_visible;
+                }
+            }
         }
         // leaves (IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr): no children
     }
@@ -2805,9 +2816,13 @@ struct Checker {
     // len, a fn-typed global, or a possibly callable local binding named len
     // leaves the CallExpr alone (it then resolves exactly as before).
     bool walk_saw_len = false;          // the slot walker came past a call named len
+    bool walk_saw_lambda = false;       // the slot walker came past a LambdaExpr
     std::vector<char> fn_calls_len;     // per function: its body has a call named len (found by the enum pass; empty: not known)
+    std::vector<char> fn_has_lambda;    // per function: its body contains a LambdaExpr
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
+    bool len_scope_active() const { return len_pass && !len_post; }
+    std::unordered_map<std::string, std::pair<bool, bool>> lambda_len_vis;
     std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
     // `n as E` at run time: the limits on the compare chains one program may ask for (see the cast in check_expr)
     static constexpr size_t MAX_ENUM_CAST_RUNS = 64, MAX_ENUM_CAST_TESTS = 20000;
@@ -2829,45 +2844,15 @@ struct Checker {
         if (auto* ca = ast_as<const CastExpr*>(e)) return !len_callable_type(ca->to.get());
         return false;
     }
-    void len_scan_block(Block& b, bool& hit) const {
-        for (auto& sp : b.stmts) len_scan_stmt(*sp, hit);
+    bool len_let_shadows(const LetStmt& ls) const {
+        return ls.name == "len" &&
+               (ls.is_auto ? !len_init_not_callable(ls.init.get(), len_struct_callable)
+                           : len_callable_type(ls.ty.get()));
     }
-    void len_scan_let(const LetStmt& ls, bool& hit) const {
-        if (ls.name != "len") return;
-        if (ls.is_auto ? !len_init_not_callable(ls.init.get(), len_struct_callable)
-                       : len_callable_type(ls.ty.get())) hit = true;
-    }
-    void len_scan_stmt(Stmt& s, bool& hit) const {
-        if (auto* ls = ast_as<LetStmt*>(&s)) { len_scan_let(*ls, hit); return; }
-        if (auto* is = ast_as<IfStmt*>(&s)) {
-            for_each_if_arm(*is, [&](IfStmt& arm) { len_scan_block(arm.then_b, hit); },
-                            [&](Block& eb) { len_scan_block(eb, hit); });
-        } else if (auto* ws = ast_as<WhileStmt*>(&s)) { len_scan_block(ws->body, hit);
-        } else if (auto* bs = ast_as<BlockStmt*>(&s)) { len_scan_block(bs->block, hit);
-        } else if (auto* fs = ast_as<ForStmt*>(&s)) {
-            if (fs->init) len_scan_let(*fs->init, hit);
-            len_scan_block(fs->body, hit);
-        } else if (auto* dw = ast_as<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
-        } else if (auto* fe = ast_as<ForEachStmt*>(&s)) {
-            if (fe->var == "len" || fe->var2 == "len") hit = true;       // element type unknown here: assume callable
-            len_scan_block(fe->body, hit);
-        } else if (auto* sw = ast_as<SwitchStmt*>(&s)) {
-            for (auto& c : sw->cases) len_scan_block(c.body, hit);
-        } else if (auto* ms = ast_as<MatchStmt*>(&s)) {
-            for (auto& arm : ms->arms) {
-                for (auto& spf : arm.struct_pat.fields)
-                    if (spf.name == "len" && !spf.literal && len_struct_callable) hit = true;
-                len_scan_block(arm.body, hit);
-            }
-        } else if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
-            len_scan_block(tc->try_body, hit); len_scan_block(tc->catch_body, hit);
-        }
-    }
-    bool len_fn_has_callable_binding(FuncDecl& f) const {
-        for (auto& p : f.params) if (p.name == "len" && len_callable_type(p.ty.get())) return true;
-        bool hit = false;
-        len_scan_block(f.body, hit);
-        return hit;
+    bool len_param_shadows(const FuncDecl& f) const {
+        for (auto& p : f.params)
+            if (p.name == "len" && len_callable_type(p.ty.get())) return true;
+        return false;
     }
     // Is a native / script fn / fn-typed global named len (or <ns>::len) visible
     // from namespace `ns`? Then the user's definition wins over the builtin.
@@ -10174,6 +10159,10 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_stmt");
     if (auto* ls = ast_as<LetStmt*>(&s)) {
         if (ls->init) lower_enum_access_expr(ls->init);
+        if (len_scope_active() && len_let_shadows(*ls)) {
+            len_visible = false;
+            len_recv_visible = false;
+        }
         return;
     }
     if (auto* sa = ast_as<StaticAssertStmt*>(&s)) {
@@ -10203,10 +10192,12 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     if (auto* ds = ast_as<DeferStmt*>(&s)) { lower_enum_access_expr(ds->expr); return; }
     if (auto* dl = ast_as<DeleteStmt*>(&s)) { lower_enum_access_expr(dl->expr); return; }
     if (auto* fs = ast_as<ForStmt*>(&s)) {
+        const bool pv = len_visible, prv = len_recv_visible;
         if (fs->init) lower_enum_access_stmt(*fs->init);
         if (fs->cond) lower_enum_access_expr(fs->cond);
         if (fs->step) lower_enum_access_expr(fs->step);
         lower_enum_access_block(fs->body);
+        if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
         return;
     }
     if (auto* ds = ast_as<DoWhileStmt*>(&s)) {
@@ -10216,7 +10207,13 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     }
     if (auto* fe = ast_as<ForEachStmt*>(&s)) {
         lower_enum_access_expr(fe->iter);
+        const bool pv = len_visible, prv = len_recv_visible;
+        if (len_scope_active() && (fe->var == "len" || fe->var2 == "len")) {
+            len_visible = false;
+            len_recv_visible = false;
+        }
         lower_enum_access_block(fe->body);
+        if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
         return;
     }
     if (auto* sw = ast_as<SwitchStmt*>(&s)) {
@@ -10231,10 +10228,16 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
         lower_enum_access_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) { lower_enum_access_expr(arm.pattern); lower_enum_access_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_enum_access_expr(a.lo); lower_enum_access_expr(a.hi); } }
+            const bool pv = len_visible, prv = len_recv_visible;
+            if (len_scope_active() && len_struct_callable) {
+                for (auto& spf : arm.struct_pat.fields)
+                    if (spf.name == "len" && !spf.literal) { len_visible = false; len_recv_visible = false; break; }
+            }
             if (arm.guard) lower_enum_access_expr(arm.guard);
             for (auto& spf : arm.struct_pat.fields)
                 if (spf.literal) lower_enum_access_expr(spf.literal);
             lower_enum_access_block(arm.body);
+            if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
         }
         return;
     }
@@ -10249,7 +10252,9 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
 
 void Checker::lower_enum_access_block(Block& b) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_block");
+    const bool pv = len_visible, prv = len_recv_visible;
     for (auto& s : b.stmts) lower_enum_access_stmt(*s);
+    if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
 }
 
 // Pass 1.8 driver (see the member comment): decides per function whether the
@@ -10273,12 +10278,7 @@ void Checker::lower_len_calls() {
             if (g.ns.empty()) len_callable_global_root = true;
             else len_callable_global_ns.insert(g.ns);
         }
-    std::vector<char> callable(prog->funcs.size(), 0);
-    bool any_callable = false;
-    for (size_t i = 0; i < prog->funcs.size(); ++i) {
-        callable[i] = len_fn_has_callable_binding(prog->funcs[i]) ? 1 : 0;
-        if (callable[i]) any_callable = true;
-    }
+    lambda_len_vis.clear();
     len_pass = true;
     for (auto& g : prog->globals) {
         if (!g.init) continue;
@@ -10290,13 +10290,51 @@ void Checker::lower_len_calls() {
         len_visible = !len_user_definition_visible(""); len_recv_visible = !len_nonscript_definition_visible("");
         lower_enum_access_expr(sa.cond);
     }
+    // Walk non-lambda functions first so every LambdaExpr creation site records
+    // its exact lexical len visibility before lambda bodies are processed.
+    std::vector<char> done(prog->funcs.size(), 0);
     for (size_t i = 0; i < prog->funcs.size(); ++i) {
         FuncDecl& f = prog->funcs[i];
+        if (f.is_lambda) continue;
+        done[i] = 1;
         const std::string& ns = f.lex_ns.empty() ? f.ns : f.lex_ns;
-        const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
-        len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
-        len_recv_visible = !len_nonscript_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
-        if (i < fn_calls_len.size() && !fn_calls_len[i]) continue;   // nothing to rewrite in it
+        const bool pshad = len_param_shadows(f);
+        len_visible = !len_user_definition_visible(ns) && !pshad;
+        len_recv_visible = !len_nonscript_definition_visible(ns) && !pshad;
+        const bool need_walk = (i >= fn_calls_len.size()) || fn_calls_len[i] ||
+                               (i < fn_has_lambda.size() && fn_has_lambda[i]);
+        if (!need_walk) continue;
+        lower_enum_access_block(f.body);
+    }
+    // Process lambda bodies iteratively so nested lambdas inherit their
+    // immediate enclosing lambda's recorded visibility.
+    bool progress = true;
+    while (progress) {
+        progress = false;
+        for (size_t i = 0; i < prog->funcs.size(); ++i) {
+            if (done[i]) continue;
+            FuncDecl& f = prog->funcs[i];
+            auto vit = lambda_len_vis.find(f.name);
+            if (vit == lambda_len_vis.end()) continue;
+            done[i] = 1;
+            progress = true;
+            const bool pshad = len_param_shadows(f);
+            len_visible = vit->second.first && !pshad;
+            len_recv_visible = vit->second.second && !pshad;
+            const bool need_walk = (i >= fn_calls_len.size()) || fn_calls_len[i] ||
+                                   (i < fn_has_lambda.size() && fn_has_lambda[i]);
+            if (!need_walk) continue;
+            lower_enum_access_block(f.body);
+        }
+    }
+    for (size_t i = 0; i < prog->funcs.size(); ++i) {
+        if (done[i]) continue;
+        FuncDecl& f = prog->funcs[i];
+        const std::string& ns = f.lex_ns.empty() ? f.ns : f.lex_ns;
+        const bool pshad = len_param_shadows(f);
+        len_visible = !len_user_definition_visible(ns) && !pshad;
+        len_recv_visible = !len_nonscript_definition_visible(ns) && !pshad;
+        if (i < fn_calls_len.size() && !fn_calls_len[i]) continue;
         lower_enum_access_block(f.body);
     }
     len_pass = false;
@@ -11164,10 +11202,13 @@ SemaResult sema(Program& prog,
         if (sa.cond) c.lower_enum_access_expr(sa.cond);
     }
     c.fn_calls_len.reserve(prog.funcs.size());
+    c.fn_has_lambda.reserve(prog.funcs.size());
     for (auto& f : prog.funcs) {
         c.walk_saw_len = false;
+        c.walk_saw_lambda = false;
         c.lower_enum_access_block(f.body);
         c.fn_calls_len.push_back(c.walk_saw_len);
+        c.fn_has_lambda.push_back(c.walk_saw_lambda);
     }
     c.lower_len_calls();   // Pass 1.8: len(x) / x.len() -> FieldExpr, before every pre-pass
     // constexpr call folding pre-pass (Tier 1): after enum lowering (so enum
