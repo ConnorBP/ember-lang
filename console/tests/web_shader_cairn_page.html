@@ -27,14 +27,15 @@
     const wpx = 480, hpx = 432;
     const grab = () => { const px = new Uint8Array(wpx * hpx * 4); R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null); R.gl.readPixels(0, 0, wpx, hpx, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px); return px; };
     const diffw = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
-    for (const name of ['cl_day_v40_full', 'cl_night_v40_full', 'cl_ll_village_v80_full']) {   // the island by day and by night, and a village of the Long Land at night: an endless world with its far map, lamps that move, the coarse start by the chip
+    for (const name of ['cl_day_v40_full', 'cl_night_v40_full', 'cl_lake_v40_full', 'cl_lakedusk_v40_full', 'cl_ll_village_v80_full']) {   // the island by day and by night, the sea by day and toward the low sun, and a village of the Long Land at night: an endless world with its far map, lamps that move, the coarse start by the chip
       // the bench driver walks a circle for ever; here it stops after 300 play ticks and the clock stands still, so that the CPU and the GPU run end at the same view
       const rsp = await fetch('/gen/' + name + '.ember');
       if (!rsp.ok) { say('INFO ' + name + ': no bench cart served (node missing): skipped'); continue; }
       let src = await rsp.text();
       const walk = 'bn_play += 1;';
       ok(src.split(walk).length === 2, name + ': the bench driver has its walk');
-      src = src.replace(walk, 'if (bn_play < 300) { bn_play += 1; } g_time = ' + (name.indexOf('night') >= 0 || name.indexOf('village') >= 0 ? 31000 : 9000) + ';');   // and the clock stands still
+      src = src.replace(walk, 'if (bn_play < 300) { bn_play += 1; } g_time = ' + (name.indexOf('night') >= 0 || name.indexOf('village') >= 0 ? 31000 : (name.indexOf('dusk') >= 0 ? 26300 : 9000)) + ';');   // and the clock stands still
+      if (name.indexOf('lake') >= 0) src = src.split('frame() as f32 * 0.0167').join('10.0');   // (the waves, too: the two runs do not end at the same tick)
       const FORCE = 'global gl_force: i64 = 0;';   // the cart draws its own picture on the CPU unless the core says there is a chip; this makes it run the shader
       if (src.indexOf(FORCE) < 0) { say('INFO ' + name + ': the cart has no gl_force: skipped'); continue; }
       const run = async (host) => {

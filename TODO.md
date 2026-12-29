@@ -1887,3 +1887,18 @@ What else stops or bores a newcomer in the first half hour (played by the bot, t
 - [ ] Guide: `blob_info` 0 can also mean "not readable yet".
 - [ ] Sideways on a phone the line about the saves covers the picture's top edge.
 - [ ] `phone_check` once saw no tick for 30 seconds under load: not explained.
+
+## Water That Is Not Made of Circles (2026-12-28)
+
+Asked for: "improve the water on top some more, it's a little too uniform with all of the matching circles". Then, of the first drafts: "some bad stitching issues on the swell water".
+
+- [x] The water from above is a mirror that its waves bend: long broken bands by day, red and gold at dusk, the sun and the moon as a path of strokes, patches of wind that wander. No ovals, no lattice (`gpu_water.ember`).
+- [x] A pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam; a gale makes any water rougher. One slow number for the whole picture, so no border between two waters.
+- [x] No stitches: the waves run through every depth, the edge of the shallows is bent by them, no crease, nothing jumps when the window of the endless land moves.
+- [x] Water in a cave shows no sky.
+- [x] `cairnlight_water_top_test` and `cairnlight_water_seam_test`, each claim with a control that must fail; the page that compares the chip with the processor draws the sea by day and toward the low sun.
+- [ ] A look from a tower over a wide lake stays at 52 to 57 pictures a second on the handheld, as before this change.
+- [ ] The river does not drift along its bed: every water's waves run the same way.
+- [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
+- [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
+- [ ] The path of the sun lies on the water also where a hill hides the sun.
