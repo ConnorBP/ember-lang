@@ -4,6 +4,7 @@
 //   wrap     the waves are the same 4,096 blocks farther on, so nothing jumps when the window of the endless land moves; control: one wave of a broken number of turns
 //   lattice  the pattern does not lie on itself when it is moved by 3 to 24 blocks (no rows of equal spots); control: the two crossed waves the water had before
 //   shapes   no dots: few pixels stand alone among their neighbours, near and far; control: ripples of a fixed length, far away
+//   foam     lines of foam run on wide water only, none within eight blocks of the eye, and fewer than one pixel in a hundred of them lies in a patch of four by four; controls: the swell of the sea on a pond's water, the waves without the rule for the near
 //   wide     gl_wide: about 0 inland, near 2 on the open sea, and it moves slowly (no step in the picture); control: a jump at once
 //   dusk     the low sun's reds and golds are seen in the water; control: the sky asked at the horizon for every pixel gives fewer hues
 //   path     the light of the sun lies on the water below it as separate strokes; control: with the light behind the eye there is none
@@ -18,7 +19,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
-const REAL = L.cartSource(REPO);
+const REAL = process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
 function edit(from, to) {      // the cart with one text replaced; it must exist exactly once, else the control would be no control
   if (REAL.split(from).length !== 2) throw new Error('control text not found exactly once: ' + from);
   return REAL.replace(from, to);
@@ -34,7 +35,7 @@ fn water_waves(ax: f32, az: f32, d: vec3, far: f32) -> Wave {
     return w;
 }
 `;
-const mini = (waves) => `global gl_wind: f32 = 1.0; global gl_swell: f32 = 0.0;
+const mini = (waves) => `global gl_wind: f32 = 1.0; global gl_swell: f32 = SWELL; global g_n: i64 = 0;
 ${waves}
 @shader
 fn map(x: f32, y: f32) -> i64 { let w: Wave = water_waves(x * 0.25 + X0, y * 0.25 + 40.0, vec3(0.61, 0.0 - 0.5, 0.61), 12.0); return lit(1, clamp(w.tone * 80.0 + 20.0, 0.0, 100.0) as i64); }
@@ -45,12 +46,22 @@ fn eye(x: f32, y: f32) -> i64 {
     let w: Wave = water_waves(300.0 + d.x * far, 200.0 + d.z * far, d, far);
     return lit(w.tone > 0.62 ? 4 : (w.tone > 0.4 ? 3 : (w.tone > 0.2 ? 2 : 1)), 100);
 }
+@shader
+fn foam(x: f32, y: f32) -> i64 {      // from the height HIGH, every tick another place and way to look
+    let a: f32 = (g_n % 40) as f32 * 0.7;
+    let v: vec3 = normalize(vec3((x - 79.5) * 0.009, (0.0 - 10.0 - y) * 0.009, 1.0));
+    let d: vec3 = vec3(v.x * cos(a) + v.z * sin(a), v.y, v.z * cos(a) - v.x * sin(a));
+    let far: f32 = HIGH / (0.0 - d.y);
+    let w: Wave = water_waves(300.0 + (g_n % 40) as f32 * 77.0 + d.x * far, 200.0 + d.z * far, d, far);
+    return lit(w.crest > 1.5 ? (far < 8.0 ? 3 : 2) : 1, 100);
+}
 @on_tick
-fn tick() { cls(0); if (MAP) { shade(map); } else { shade(eye); } }
+fn tick() { g_n += 1; cls(0); if (MAP) { shade(map); } else if (FOAM) { shade(foam); } else { shade(eye); } }
 `;
 async function draw(waves, o) {
   const M = await L.openModule(MODULE), s = new L.Sess(M);
-  s.start(mini(waves).replace('X0', (o.x0 || 0).toFixed(1)).replace('HIGH', (o.high || 1.7).toFixed(1)).replace('MAP', o.map ? 'true' : 'false'));
+  s.start(mini(waves).replace('X0', (o.x0 || 0).toFixed(1)).replaceAll('HIGH', (o.high || 1.7).toFixed(1)).replace('MAP', o.map ? 'true' : 'false').replace('SWELL', (o.swell || 0).toFixed(1)).replace('FOAM', o.foam ? 'true' : 'false'));
+  if (o.foam) return () => { M._ec_tick_ex(0, 0, 0, 0, 0); return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040); };
   for (let i = 0; i < 3; i++) M._ec_tick_ex(0, 0, 0, 0, 0);
   const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040), lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
   return o.map ? lp : fb;
@@ -107,6 +118,19 @@ const count = (f, cs, x0, x1) => { let n = 0; for (let y = 62; y < 100; y++) for
   const FIXED = WAVES.replace('let l0: f32 = 2.75 - log(row) * 1.442695;', 'let l0: f32 = 5.0;'); if (FIXED === WAVES) throw new Error('control');
   for (const high of [1.7, 17]) { const n = lone(await draw(WAVES, { high })); check(n < 230, 'shapes: from ' + high + ' blocks above the water ' + n + ' pixels of 23040 stand alone'); }
   const n0 = lone(await draw(FIXED, { high: 17 })); check(!(n0 < 230), 'control: ripples of one length FAIL from 17 blocks (' + n0 + ')');
+  // foam: 20 looks from a boat and 20 from a tower
+  const foam = async (waves, swell) => {
+    const r = { all: 0, near: 0, thick: 0 };
+    for (const high of [1.7, 17]) {
+      const next = await draw(waves, { foam: 1, swell, high });
+      for (let k = 0; k < 20; k++) { const f = next(); for (let i = 0; i < 23040 - 480; i++) { const q = f[i] & 15; if (q < 2) continue; r.all++; if (q === 3) r.near++; if (i % 160 < 157 && [1, 2, 3].every((j) => (f[i + j * 160] & 15) > 1 && (f[i + j] & 15) > 1 && (f[i + j * 161] & 15) > 1)) r.thick++; } }
+    }
+    return r;
+  };
+  const calm = await foam(WAVES, 0), high = await foam(WAVES, 1), NEAR = WAVES.replace(' - max(0.13 - far * 0.01, 0.0)', '').replace('clamp(1.6 - row, 0.0, 0.5)', '0.5').replace('mix(far * far * 0.00008, row * row, c * c)', '0.5'); if (NEAR === WAVES) throw new Error('control');
+  check(calm.all === 0, 'foam: none on a pond, a lake or a river (' + calm.all + ' pixels in 40 looks)');
+  check(high.all > 200 && high.near === 0 && high.thick * 100 < high.all, 'foam: on the open sea there are thin lines, none within eight blocks (' + high.near + ' pixels), ' + high.thick + ' pixels thicker than three, of ' + high.all + ' pixels');
+  const wild = await foam(NEAR, 1); check(!(wild.near === 0 && wild.thick * 100 < wild.all), 'control: without the rule for the near FAILS (' + wild.near + ' near, ' + wild.thick + ' thick)');
   // wide
   const g = await game(REAL, {}); g.at({ x: 128.5, y: 40, z: 128.5 });
   for (let i = 0; i < 700; i++) g.s.tick(0);
