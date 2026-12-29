@@ -71,7 +71,7 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
     camera(c);
     int64_t hx = 0, hz = 0;
     if (S.endless) window_home(&hx, &hz);
-    const float P[3] = {float(x - hx * 256) * (1.0f / 256.0f), float(y) * (1.0f / 256.0f), float(z - hz * 256) * (1.0f / 256.0f)};
+    const float P[3] = {float((double(x) - double(hx) * 256.0) * (1.0 / 256.0)), float(y) * (1.0f / 256.0f), float((double(z) - double(hz) * 256.0) * (1.0 / 256.0))};
     const float kq = 1.0f / 16384.0f, sy = float(sinq(yaw)) * kq, cy = float(cosq(yaw)) * kq, sp = float(sinq(pitch)) * kq, cp = float(cosq(pitch)) * kq, sr = float(sinq(roll)) * kq, cr = float(cosq(roll)) * kq;
     // A[a] is the body's axis a (X right, Y up, Z ahead) in world places
     float A[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}};
@@ -80,7 +80,7 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
     auto into = [&](const float* v, float* o) { for (int a = 0; a < 3; ++a) o[a] = v[0] * A[a][0] + v[1] * A[a][1] + v[2] * A[a][2]; };   // a world vector in the body's axes
     float o[3], F[3], R[3], U[3];
     { const float r[3] = {c[0] - P[0], c[1] - P[1], c[2] - P[2]}; into(r, o); into(c + 3, F); into(c + 6, R); into(c + 9, U); }
-    if (o[0] * o[0] + o[1] * o[1] + o[2] * o[2] > float(kBodyReach) * float(kBodyReach)) return 0;
+    if (!std::isfinite(o[0]) || !std::isfinite(o[1]) || !std::isfinite(o[2]) || o[0] * o[0] + o[1] * o[1] + o[2] * o[2] > float(kBodyReach) * float(kBodyReach)) return 0;
     // The charge follows the work, also the work that reaches no pixel (a cart must not get it free): 8 a box of the model for its corners, a unit for every row of a box's outline,
     // a unit for every pixel looked at and one for every pixel drawn, and a sixteenth for every pixel of the rectangle round the boxes (it is cleared and read once).
     int64_t rows = 0;
