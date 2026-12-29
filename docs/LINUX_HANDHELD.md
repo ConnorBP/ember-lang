@@ -321,6 +321,20 @@ Unzip `ember-pocket-portmaster.zip` into your handheld's `ports/` directory (e.g
 
 The launcher passes `--display` only when `EMBER_POCKET_DISPLAY` is set (for example to `off` in `ember.conf`, from a custom launcher or a PortMaster mod). Without it the program takes the look the player chose on its settings screen (`settings.txt`), and with none stored it starts in `soft` (with the pixel grid).
 
+## Market Record Files and Export Checks
+
+The handheld games folder (`emberpocket/scripts/`) uses two JSON record files with the same format (`console/native/market_client.hpp`):
+
+- **`.market_meta.json`** — maintained by the handheld Market client when games are installed on the device.
+- **`.market_meta.export.json`** — bundled inside exports created from the web page. Unpacking an export onto a card replaces only `.market_meta.export.json`, leaving `.market_meta.json` and the records for games installed directly on the handheld untouched. (Exports with only user-written games omit it.)
+
+When a game loads (`console/native/pocket_backend.cpp`), the runtime checks both record files:
+
+- If either file is present but unreadable or invalid JSON, the check fails closed for the entire folder.
+- An `official` record is never taken on trust: the runtime re-hashes the `.ember` file on disk (SHA-256) and verifies the Ed25519 signature on every read. If either fails, the game is treated as a community game and runs on the interpreter.
+- Signed display words (`title`, `author`, `tag`, `summary`, `changelog`, `shell`) are verified separately via `meta_signature`; a mismatch hides those words without blocking the game.
+- If `.market_meta.json` is damaged when the client attempts to update it, the runtime first writes **`.market_meta.damaged`** and moves the corrupt file aside to `.market_meta.json.badN`. While `.market_meta.damaged` exists, games without a record run on the interpreter until reinstalled.
+
 ## Profiling the Screen Looks on the R36S
 
 The launcher tees the app's output into `emberpocket/log.txt`. With the looks running, the app prints these lines (not when `--quiet`):
