@@ -142,9 +142,10 @@ fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let x: i64 = ex + (sin(a) * fw + cos(a) * sd) as i64;
     let z: i64 = ez + (cos(a) * fw - sin(a) * sd) as i64;
     let y: i64 = ey - 70 + (sw * 0.6) as i64;
-    let held: i64 = lm_held();
-    let own: i64 = 2 + (max(night * 5.0, lm_dark * 6.0) + 0.5) as i64; let reach: i64 = (max(gl_lantern, 6.0 + 5.0 * lm_dark) + 0.5) as i64;
-    lm_add(now, x, y, z, held > 0 ? max(reach, held * 3 / 2) : reach, held > 0 ? 2 + (max(night, lm_dark) * (held - 1) as f32 + 0.5) as i64 : own);          // (a lamp shows the far wall of a hall, the eye by itself what is four or five blocks away)
+    let held: i64 = lm_held();          // (under the open sky everything stays as it was: a lamp in the hand shows its strength where the sky does not reach)
+    let own: f32 = max(night * 5.0, lm_dark * (held > 0 ? (held - 1) as f32 : 6.0));
+    let reach: f32 = max(gl_lantern, held > 0 ? lm_dark * held as f32 * 1.5 : 6.0 + 5.0 * lm_dark);          // (a lamp shows the far wall of a hall, the eye by itself what is four or five blocks away)
+    lm_add(now, x, y, z, (reach + 0.5) as i64, 2 + (own + 0.5) as i64);
     lm_mine = lm_cn - 1;
 }
 
