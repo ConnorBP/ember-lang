@@ -1159,6 +1159,19 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
         sg.test_clear_fuse_failed();   // the context is made again: the fused pass is back
         const bool w3 = window(2, level, false, E3, &f3);
         ok(w3 && f3 > 0 && E3 == O, "fused error: after the failure is cleared the fused pass draws again and the same window (" + std::to_string(f3) + ")");
+        // clear_programs() must drop any prepared pending fused pass so draw_fused() cannot index into empty progs_.
+        g_fuse_mode = 2;
+        std::vector<int> cp_prog_of;
+        Compared cp_r;
+        std::string cp_err;
+        const bool cp_ok = draw_gpu(sg, cp_prog_of, cp_r, cp_err, nullptr);
+        const bool had_pending = sg.fused_pending();
+        sg.clear_programs();
+        const bool still_pending = sg.fused_pending();
+        const unsigned fused_after_clear = sg.draw_fused(1, double(level));
+        ok(cp_ok && had_pending && !still_pending && fused_after_clear == 0,
+           "clear_programs: resets a pending fused pass (had=" + std::to_string(had_pending) +
+           " after=" + std::to_string(still_pending) + " tex=" + std::to_string(fused_after_clear) + ")");
       }
     }
     ec_shade_host(0);
