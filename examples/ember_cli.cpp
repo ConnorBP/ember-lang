@@ -2153,9 +2153,18 @@ static TestClassifier classify_test(const fs::path& filepath) {
                     else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--debug") flag_debug = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
-                    else if (tok.rfind("--mem-limit=", 0) == 0) flag_mem_limit = tok.substr(12);
-                    else if (tok.rfind("--budget=", 0) == 0) flag_budget = tok.substr(9);
-                    else if (tok.rfind("--max-depth=", 0) == 0) flag_max_depth = tok.substr(12);
+                    else if (tok.rfind("--mem-limit=", 0) == 0) {
+                        if (tok.size() == 12) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_mem_limit = tok.substr(12);
+                    }
+                    else if (tok.rfind("--budget=", 0) == 0) {
+                        if (tok.size() == 9) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_budget = tok.substr(9);
+                    }
+                    else if (tok.rfind("--max-depth=", 0) == 0) {
+                        if (tok.size() == 12) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_max_depth = tok.substr(12);
+                    }
                     else if (flags_error.empty()) flags_error = tok;
                 }
                 continue;
