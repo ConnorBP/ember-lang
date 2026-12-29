@@ -54,6 +54,7 @@
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/opt_levels.hpp"     // speed-only -O0/-O1/-O2 level specs (GA-COMP-04)
 #include "../src/native_docs.hpp"    // deterministic native reference exporter (GA-TOOL-05)
+#include "../src/diagnostics.hpp"    // unified human/json/tsv diagnostic renderer (GA-DIAG-02)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/typed_containers.hpp"
@@ -391,6 +392,7 @@ static void usage(FILE* out) {
         "  --tick-interval MS  tick interval in milliseconds (default: 16)\n"
         "  -O0 | -O1 | -O2    speed-only optimization level (separate from --profile;\n"
         "                     cannot be combined with --passes or --profile)\n"
+        "  --diag-format FMT  diagnostic output format: human (default), json, or tsv\n"
         "  --passes SPEC      run IR optimization passes (e.g. constprop,cse,dce,licm,subst)\n"
         "  --profile NAME     ordinary pipeline profile: light, balanced, or heavy\n"
         "                     (a named recipe expanded through the pass registry;\n"
@@ -500,6 +502,41 @@ static bool parse_mem_size(const std::string& in, uint64_t* out) {
     return true;
 }
 // " (raise with --mem-limit)" after an out-of-memory trap report.
+static ember::diag::Format g_cli_diag_format = ember::diag::Format::Human;
+
+static void emit_structured_diag(ember::diag::Severity sev, const char* code,
+                                 const ember::SourceMap& smap, uint32_t line,
+                                 uint32_t col, const std::string& msg) {
+    ember::diag::Diagnostic d;
+    d.severity = sev;
+    if (code) d.code = code;
+    if (line > 0) {
+        ember::SourceMap::Pos p = smap.map(line);
+        d.path = smap.file_name(p.file);
+        d.line = p.line;
+    } else {
+        d.path = smap.file_name(0);
+    }
+    d.col = col;
+    d.message = msg;
+    const std::string out = ember::diag::format(d, g_cli_diag_format);
+    std::fwrite(out.data(), 1, out.size(), stderr);
+}
+
+static void emit_raw_diag(ember::diag::Severity sev, const char* code,
+                          const std::string& path, uint32_t line,
+                          uint32_t col, const std::string& msg) {
+    ember::diag::Diagnostic d;
+    d.severity = sev;
+    if (code) d.code = code;
+    d.path = path;
+    d.line = line;
+    d.col = col;
+    d.message = msg;
+    const std::string out = ember::diag::format(d, g_cli_diag_format);
+    std::fwrite(out.data(), 1, out.size(), stderr);
+}
+
 static const char* cli_trap_hint(ember::TrapReason r) {
     if (r == ember::TrapReason::BudgetExceeded) return " (raise with --budget)";
     // Only when the limit was lowered: the default is also the most there is.
@@ -981,7 +1018,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         seen.insert(canon);
         src = resolve_imports(raw, base_dir, seen, &smap, file);
     } catch (const std::exception& e) {
-        if (smap.err_line)
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            emit_raw_diag(ember::diag::Severity::Error, "import", smap.err_line ? smap.err_file : file, smap.err_line, 0, e.what());
+        } else if (smap.err_line)
             std::fprintf(stderr, "ember: import error: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
         else
             std::fprintf(stderr, "ember: import error: %s\n", e.what());
@@ -991,15 +1030,27 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- lex ----
     auto lr = tokenize(src, file.c_str());
     if (!lr.ok) {
-        std::fprintf(stderr, "ember: lex error: %s\n",
-                     format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human)
+            emit_structured_diag(ember::diag::Severity::Error, "lex", smap, lr.err_line, lr.err_col, lr.error);
+        else
+            std::fprintf(stderr, "ember: lex error: %s\n",
+                         format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         do_cleanup(); return {2};
     }
 
     // ---- parse ----
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            if (pr.errors.empty()) {
+                emit_structured_diag(ember::diag::Severity::Error, "parse", smap, pr.err_line, pr.err_col, pr.error);
+            } else {
+                for (const auto& e : pr.errors)
+                    emit_structured_diag(ember::diag::Severity::Error, "parse", smap, e.line, e.col, e.msg);
+            }
+        } else {
+            std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
+        }
         do_cleanup(); return {2};
     }
     if (pr.program.funcs.empty()) {
@@ -1119,14 +1170,24 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         do_cleanup(); return {2};
     }
     if (!sr.ok) {
-        std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            for (auto& e : sr.errors)
+                emit_structured_diag(ember::diag::Severity::Error, "sema", smap, e.line, e.col, e.msg);
+        } else {
+            std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
+            for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
+        }
         do_cleanup(); return {2};
     }
     // Non-fatal deprecation warnings (e.g. `auto` -> use `let x = expr;`).
     if (!sr.warnings.empty()) {
-        std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
-        for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            for (auto& w : sr.warnings)
+                emit_structured_diag(ember::diag::Severity::Warning, "sema", smap, w.line, w.col, w.msg);
+        } else {
+            std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
+            for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
+        }
     }
 
     // ---- sema-only mode: `ember test` sema-valid/sema-invalid classification ----
@@ -3710,6 +3771,12 @@ static int cli_main(int argc, char** argv) {
             // on macOS where a coroutine test hit a dangling pointer leaked by
             // an earlier test. Windows has no fork() so it is always in-process.
             in_process = true;
+        } else if (a == "--diag-format") {
+            if (++i >= argc) { std::fprintf(stderr, "ember: --diag-format needs human, json, or tsv\n"); return 2; }
+            if (!ember::diag::parse_format(argv[i], g_cli_diag_format)) {
+                std::fprintf(stderr, "ember: unknown --diag-format '%s' (expected human, json, or tsv)\n", argv[i]);
+                return 2;
+            }
         } else if (a == "--md") {
             natives_md = true;
         } else if (a == "--json") {
