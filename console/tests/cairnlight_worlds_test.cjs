@@ -59,6 +59,7 @@ fn wt_ops(op: i64) {
     if (op == 309) { wt_walk(); }
     if (op == 312) { for (let mut k: i64 = load(51); k < load(51) + 32; k += 1) { wd_offer_name(k); tracen(g_wd_nnl); for (let mut q: i64 = 0; q < 14; q += 1) { tracen(q < g_wd_nnl ? g_wd_nn[q] as i64 : 0); } } }
     if (op == 313) { tracen(g_ll_ask); tracen(load(LL_KEPT)); tracen(load(12)); tracen(g_wd_nact); tracen(g_wd_acts[0]); tracen(fi_n); }
+    if (op == 316) { tracen(wd_next_id()); }
     if (op == 315) { for (let mut i: i64 = 0; i < wd_count(); i += 1) { tracen(wd_at(i)); } }
     if (op == 314) { fi_add(0, 0); fi_add(1, 0); fi_add(3, 2); bt_made = 1; bt_lx = 77; }
     if (op == 311) { wt_text(0); g_wd_ntl = load(51); for (let mut k: i64 = 0; k < 12; k += 1) { g_wd_nt[k] = g_wd_fb[k]; } g_wd_ns = wd_word_number(g_wd_fb[0..load(51)]); tracen(g_wd_ns); }
@@ -555,6 +556,13 @@ async function killsRun(src, N, quiet) {
     prev = { ids, blk: {} };
     for (const x of w.w) { const b = blockOf(host, x.slot); if (b && b.length > 7672) prev.blk[x.id] = 1; }
   }
+  // what the kills left behind: every block belongs to a listed world and every region to one, or to a number that was never given out (it is emptied when it is)
+  host.slotDelay = s.slotDelay = null; await run(s, 150, 0); await flush(s); await run(s, 20, 0);
+  const end = await worlds(s), ids = new Set(end.w.map((x) => String(x.id))), slots = new Set(end.w.map((x) => x.slot)); let left = 0;
+  s.cmd(316); const next = (await tk(s, 0)).extra[0];
+  for (let i = 5; i < 16; i++) { const b = blockOf(host, i); if (b && b.length > 0 && !slots.has(i)) left++; }
+  for (const k of host.regionKeys()) { const id = k.split(':')[2]; if (!ids.has(id) && +id < next) left++; }
+  if (left) { badTotal++; if (!quiet) check(false, 'after the kills ' + left + ' blocks or regions belong to no world'); }
   host.drv.unbind();
   return { kinds, killed, N, blocks, bad: badTotal };
 }
