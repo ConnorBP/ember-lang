@@ -290,7 +290,7 @@ fn kp_draw_door(i: i64) {
     let hx: i64 = kp_dx[i] * 128; let hz: i64 = kp_dz[i] * 128;
     if (u < 0) {          // the sun over the gate, a small dead one: the sign of the door below
         vox_model(KP_MODEL, 0 - 1, 0 - 1, 0); kp_sun(0, 1, 0, 0);
-        vox_at(kp_x[i] * 256 + 128 - hx, kp_y[i] * 256 + 4 * 256 + 16, kp_z[i] * 256 + 128 - hz); vox_body(KP_MODEL, kp_yaw(i), kp_light_of(kp_u(i, 0 - 1, 0), kp_y[i] + 4, kp_w(i, 0 - 1, 0)));
+        vox_at(kp_x[i] * 256 + 128 - hx, kp_y[i] * 256 + 4 * 256 + 16, kp_z[i] * 256 + 128 - hz); vox_body(KP_MODEL, kp_yaw(i), kp_light_of(kp_u(i, 0 - 1, 0), kp_y[i] + 4, kp_w(i, 0 - 1, 0)) / 2);
         return;
     }
     let moves: bool = kp_sl_i == i;
@@ -300,7 +300,7 @@ fn kp_draw_door(i: i64) {
     if (moves) { kp_box(0 - 24, 0, 0 - 15, 24, 48, 0, T_LL + 35, false); }
     if (u < LQ_DOOR * 256) { kp_sun(moves && kp_sl_up == 0 ? 3 : kp_glow[i], 2, 24, 0); }
     vox_at(kp_u(i, LQ_DOOR, 0) * 256 + 128 - hx, f * 256 - (k * 3 * 256) / KP_SLIDE, kp_w(i, LQ_DOOR, 0) * 256 + 128 - hz);
-    vox_body(KP_MODEL, kp_yaw(i), kp_light_of(kp_u(i, 15, 0), f + 1, kp_w(i, 15, 0)));
+    vox_body(KP_MODEL, kp_yaw(i), max(kp_light_of(kp_u(i, 15, 0), f + 1, kp_w(i, 15, 0)), 34));          // (a dead sun can still be made out)
 }
 fn kp_draw_desk(i: i64) {          // the page, and the part until it is taken
     let u: i64 = kp_pu(i); if (u < 8 * 256 || u > 26 * 256 || abs(kp_pv(i)) > 6 * 256) { return; }

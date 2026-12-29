@@ -274,11 +274,11 @@ fn lq_sign_gnaw() {          // two ribs stand out of the heaps before the hole;
 // ---- the keeper's stair ----
 fn lq_side(dx: i64, dz: i64) -> i64 { return dz > 0 ? 0 : (dx > 0 ? 1 : (dz < 0 ? 2 : 3)); }          // the shapes' side numbers: 0 +z, 1 +x, 2 -z, 3 -x
 fn lq_facing(id: i64, first: i64, q: i64) -> i64 { return q == 0 ? id : first + q - 1; }
-fn lq_steps() {          // hewn steps down between two walls of brick, a gate at their head, a paved way and two posts before them
-    let f0: i64 = q_f0; let w: i64 = B_SLATEBRICK;
-    for (let mut u: i64 = 0 - 6; u < 0; u += 1) { let g: i64 = u; q_box(g, g, 0 - 1, 1, f0 - 2, f0 - 1, B_ROAD); }
-    q_box(0 - 3, 0 - 3, 0 - 3, 0 - 3, f0 - 2, f0 + 2, w); q_box(0 - 3, 0 - 3, 3, 3, f0 - 2, f0 + 2, w); q_set(0 - 3, 0 - 3, f0 + 3, B_LAMP_OUT); q_set(0 - 3, 3, f0 + 3, B_LAMP_OUT);
-    q_box(0, 1, 0 - 3, 3, f0 - 2, f0 + 3, w); q_box(0, 0, 0 - 2, 2, f0 + 4, f0 + 4, w); q_box(0, 0, 0 - 1, 1, f0 + 5, f0 + 5, w);          // the gate, a gable on it
+fn lq_steps() {          // a gate of cairnstone in the turf, a paved way and two posts with dead lamps before it, hewn steps down into black rock
+    let f0: i64 = q_f0; let w: i64 = B_CLINKER; let c: i64 = B_CAIRN;
+    q_box(0 - 6, 0 - 1, 0 - 1, 1, f0, f0 + 3, 0); q_box(0 - 6, 0 - 1, 0 - 1, 1, f0 - 2, f0 - 1, B_ROAD);
+    q_box(0 - 3, 0 - 3, 0 - 3, 0 - 3, f0 - 2, f0 + 2, c); q_box(0 - 3, 0 - 3, 3, 3, f0 - 2, f0 + 2, c); q_set(0 - 3, 0 - 3, f0 + 3, B_LAMP_OUT); q_set(0 - 3, 3, f0 + 3, B_LAMP_OUT);
+    q_box(0, 1, 0 - 3, 3, f0 - 2, f0 + 3, c); q_box(0, 0, 0 - 2, 2, f0 + 4, f0 + 4, c); q_box(0, 0, 0 - 1, 1, f0 + 5, f0 + 5, c);          // (the gable; the sun on it is a body: long_keeper.ember)
     let st: i64 = lq_facing(B_STAIRS, B_STAIRS_1, lq_side(0 - q_dx, 0 - q_dz));
     for (let mut u: i64 = 0; u <= 7; u += 1) {
         let l: i64 = f0 - u;
