@@ -468,6 +468,68 @@ static bool test_permission_policy(const std::string& bundler, const std::string
     return true;
 }
 
+// Test: --mem-limit bakes a v2 footer enforcing the store byte quota at runtime.
+static bool test_mem_limit_bundle(const std::string& bundler, const std::string& stub,
+                                  const fs::path& tmp) {
+    const auto src = tmp / "mem_limit.ember";
+    const auto out_small = tmp / "mem_small.exe";
+    const auto out_big = tmp / "mem_big.exe";
+    const auto out_unlim = tmp / "mem_unlim.exe";
+    const auto out_bad = tmp / "mem_bad.exe";
+    // Allocate ~32 KiB via u8 array handles (above 16K, well below 1M/default).
+    const std::string code =
+        "fn main() -> i64 {\n"
+        "    let mut i = 0;\n"
+        "    while (i < 16) {\n"
+        "        let a = array_new(1, 2048);\n"
+        "        if (a == 0) { return 99; }\n"
+        "        i = i + 1;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n";
+    if (!write_source(src, code)) {
+        std::fprintf(stderr, "  mem_limit: failed to write source\n");
+        return false;
+    }
+    int brc = bundle(bundler, stub, src.string(), out_bad.string(), "--mem-limit bogus");
+    if (brc != 2) {
+        std::fprintf(stderr, "  mem_limit: bad size expected exit 2, got %d\n", brc);
+        return false;
+    }
+    brc = bundle(bundler, stub, src.string(), out_small.string(), "--mem-limit 16K");
+    if (brc != 0) {
+        std::fprintf(stderr, "  mem_limit: bundle 16K failed (exit %d)\n", brc);
+        return false;
+    }
+    int rrc = run_bundled(out_small.string());
+    if (rrc != 70) {
+        std::fprintf(stderr, "  mem_limit: 16K expected trap exit 70, got %d\n", rrc);
+        return false;
+    }
+    brc = bundle(bundler, stub, src.string(), out_big.string(), "--mem-limit 1M");
+    if (brc != 0) {
+        std::fprintf(stderr, "  mem_limit: bundle 1M failed (exit %d)\n", brc);
+        return false;
+    }
+    rrc = run_bundled(out_big.string());
+    if (rrc != 0) {
+        std::fprintf(stderr, "  mem_limit: 1M expected exit 0, got %d\n", rrc);
+        return false;
+    }
+    brc = bundle(bundler, stub, src.string(), out_unlim.string(), "--mem-limit=0");
+    if (brc != 0) {
+        std::fprintf(stderr, "  mem_limit: bundle =0 failed (exit %d)\n", brc);
+        return false;
+    }
+    rrc = run_bundled(out_unlim.string());
+    if (rrc != 0) {
+        std::fprintf(stderr, "  mem_limit: =0 expected exit 0, got %d\n", rrc);
+        return false;
+    }
+    std::printf("  mem_limit: PASS (16K->70, 1M->0, =0->0, bogus->2)\n");
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: bundler_test <ember_bundle_exe> <stub_exe> <ember_cli_exe>\n");
@@ -510,6 +572,7 @@ int main(int argc, char** argv) {
     all_ok &= test_stub_cap_rejects_oversized_footer(stub, tmp);
     all_ok &= test_bundle_failure_preserves_existing_output(bundler, stub, tmp);
     all_ok &= test_permission_policy(bundler, stub, tmp);
+    all_ok &= test_mem_limit_bundle(bundler, stub, tmp);
 
     // cleanup
     fs::remove_all(tmp, ec);

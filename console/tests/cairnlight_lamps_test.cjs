@@ -62,6 +62,12 @@ const OPS = `
         let a: i64 = gl_l0.x as i64; let b: i64 = gl_l0.y as i64;
         tracen(gl_ln); tracen(a / 4096); tracen(a % 4096); tracen(b / 8192); tracen((b % 8192) / 256); tracen(b % 256);
     }
+    if (op == 405) {          // the light in the hand as deep under the open sky as asked (load(51): the sky's light at the eye, 0 to 7), by day, with load(52) in the hand, after load(53) ticks
+        fi_ps = FP_EMPTY; for (let mut i405: i64 = 0; i405 < 8; i405 += 1) { g_inv_id[i405] = load(52); g_inv_n[i405] = load(52) != 0 ? 1 : 0; }
+        lm_dark = 0.0; lm_test_sky = load(51);
+        for (let mut i405: i64 = 0; i405 < load(53); i405 += 1) { lm_eye_dark(g_px, g_py, g_pz); }
+        lm_cstamp = 0 - 1; lm_lantern(77, g_px, g_py, g_pz, 0, 0.0); tracen(lm_cr[0]); tracen(lm_cs[0]); lm_test_sky = 0 - 1; lm_dark = 0.0;
+    }
     if (op == 404) {
         // the lantern: eye at (ex, ey, ez), yaw, strength by the night: its place relative to the eye, 8 ticks
         lm_sn = 0; lm_cn = 0; lm_cstamp = 0 - 1; lm_done = 0 - 1;
@@ -70,7 +76,7 @@ const OPS = `
             tracen(lm_cn); tracen(gl_ln); if (lm_cn > 0) { tracen(lm_cx[0] - 100000); tracen(lm_cy[0] - 5000); tracen(lm_cz[0] - 100000); tracen(lm_cr[0]); tracen(lm_cs[0]); } }
     }
 `;
-const GLOBALS = '\nglobal ts_cx: i64[12]; global ts_cz: i64[12]; global ts_shown: i64[12]; global ts_s: i64 = 0; global ts_flips: i64 = 0; global ts_eight: i64 = 0; global ts_most: i64 = 0; global ts_cmax: i64 = 0;\n';
+const GLOBALS = '\nglobal ts_cx: i64[12]; global ts_cz: i64[12]; global ts_shown: i64[12]; global ts_s: i64 = 0; global ts_flips: i64 = 0; global ts_eight: i64 = 0; global ts_most: i64 = 0; global ts_cmax: i64 = 0; global lm_test_sky: i64 = 0 - 1;\n';
 const cartWith = (src) => L.instrument(src || CART, 3).replace('    if (op == 12 || op == 60) {', OPS + '    if (op == 12 || op == 60) {') + GLOBALS;
 function boot(src) { const s = new L.Sess(M); s.start(cartWith(src), 42, null); return s; }
 const run = (s, op, a, b, c, d, e) => { s.cmd(op, a, b, c, d, e); const st = s.tick(0); return st.extra || []; };
@@ -115,6 +121,13 @@ async function main() {
   const dxs = []; for (let i = 0; i < 8; i++) dxs.push(l3[i * 7 + 2] + ',' + l3[i * 7 + 4]);
   check(new Set(dxs).size > 3, 'and it sways: its place differs from tick to tick (' + dxs.join(' ') + ')');
   check(l3[3] < 0 && Math.abs(l3[2]) < 300 && Math.abs(l3[4]) < 300 && l3[5] === 11 && l3[6] === 7, 'a little below the eye, in reach of the hand, reach 11 and strength 7 at night (y ' + l3[3] + ', reach ' + l3[5] + ', strength ' + l3[6] + ')');
+  // under the ground: the eye gets used to the dark, and a lamp carried there shows far more than the eye alone; under the open sky nothing changes
+  const deep = boot(mutate(CART, 'let l: i64 = vox_light(ex >> 8, ey >> 8, ez >> 8);\n    if (l < 0)', 'let l: i64 = lm_test_sky >= 0 ? lm_test_sky << 4 : vox_light(ex >> 8, ey >> 8, ez >> 8);\n    if (l < 0)'));
+  const under = (sky, id, n) => run(deep, 405, sky, id, n), LAMP = 30;
+  const d = { day: under(7, 0, 300), dayLamp: under(7, LAMP, 300), first: under(0, 0, 10), cave: under(0, 0, 300), lamp: under(0, LAMP, 60), step: under(5, LAMP, 60) };
+  check(d.day.join() === '6,2' && d.dayLamp.join() === '6,2', 'under the open sky by day the light in the hand is as small as it was, a lamp or not (' + d.day + ' / ' + d.dayLamp + ')');
+  check(d.cave.join() === '11,8' && d.first[1] <= 3, 'under the ground the eye gets used to the dark: reach 11 and strength 8 after five seconds, hardly any after ten ticks (' + d.first + ' / ' + d.cave + ')');
+  check(d.lamp[0] === 21 && d.lamp[1] === 15 && d.step[1] >= 11, 'a lamp in the hand shows a hall (' + d.lamp + '), and is of use from the first step out of the open (' + d.step + ')');
   if (fails) { console.log('cairnlight_lamps_test: FAIL (' + fails + ' of ' + checks + ')'); process.exit(1); }
   console.log('cairnlight_lamps_test: PASS (' + checks + ' checks)');
 }

@@ -1018,7 +1018,7 @@ void seek(WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz
             c[1] = ifl(f[1] + d[1] * t);
         } else if (ey < tn) { t = ey; c[1] += st[1]; s = q[1] > 0.0f ? 3 : 0; }
         else side_step();
-        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && d[1] >= 0.0f && gin == 0)) { end(); return; }
+        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && d[1] >= 0.0f && gin == 0) || (c[1] >= C.vdy && d[1] >= 0.0f)) { end(); return; }
         c[1] = std::min(c[1], C.vdy - 1);
     }
     end();

@@ -57,17 +57,20 @@ node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::id
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)
 # so CI and Cloudflare Pages builds stay well within their time limits as the cart library grows.
-# CONSOLE_WEB_PART=K/5 runs one of five parts (ci.yml runs all five, each on a machine of its own); without it everything runs here. Every group
+# CONSOLE_WEB_PART=K/8 runs one of eight parts (ci.yml runs all eight, each on a machine of its own); without it everything runs here. Every group
 # has its part in this one table. A group without one, or one that no run_wave line names, fails the gate, so that no test can be left out unseen.
 PART="${CONSOLE_WEB_PART:-}"
-case "$PART" in ''|1/5|2/5|3/5|4/5|5/5) ;; *) echo "::error::CONSOLE_WEB_PART: expected K/5 with K from 1 to 5, not '$PART'"; exit 2 ;; esac
+case "$PART" in ''|1/8|2/8|3/8|4/8|5/8|6/8|7/8|8/8) ;; *) echo "::error::CONSOLE_WEB_PART: expected K/8 with K from 1 to 8, not '$PART'"; exit 2 ;; esac
 wave_part() {
   case "$1" in
-    wave1_*) echo 1/5 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
-    wave2_cart_*|wave3_glasskey_hall) echo 3/5 ;;
-    wave2_cairnlight_*|wave3_vox_wall) echo 4/5 ;;
-    wave3_romis_castle|wave4_romis_sweeps) echo 5/5 ;;
+    wave1_*) echo 1/8 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/8 ;;
+    wave2_cart_*|wave3_glasskey_hall) echo 3/8 ;;
+    wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
+    wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
+    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night) echo 6/8 ;;
+    wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake) echo 7/8 ;;
+    wave3_romis_castle|wave4_romis_sweeps) echo 8/8 ;;
     *) echo none ;;
   esac
 }
@@ -748,8 +751,8 @@ wave2_cairnlight_fires() {
   return "$sub_rc"
 }
 
-# THE LONG LAND, wave two: the boat, the kegs, and all of it joined (old worlds, one press one answer, a damaged save)
-wave2_cairnlight_awake() {
+# THE LONG LAND, wave two/three: split across three parallel groups so shard 7/8 finishes in ~15 min instead of ~40 min sequentially
+wave2_cairnlight_boat() {
   local sub_rc=0 t_cl=$SECONDS
   # a boat found and built, rowed, beached, left; what it says on each pad; its lamp by night; each rule with a control
   node "$ROOT/console/tests/cairnlight_boat_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_boat.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_boat.log"; echo "::error::cairnlight_boat_test failed"; sub_rc=1; }
@@ -760,6 +763,27 @@ wave2_cairnlight_awake() {
   # water and slag that run: the bucket, the spring, the cellar that dries when its leak is shut, slag and clinker, the save
   node "$ROOT/console/tests/cairnlight_flow_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_test: PASS' "$LOGDIR/cairnlight_flow.log" || { show_log 20 "$LOGDIR/cairnlight_flow.log"; echo "::error::cairnlight_flow_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight boat, kegs, flow: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_caves() {
+  local sub_rc=0 t_cl=$SECONDS
+  # rule 2 of the land (caves with signs, keeper's stairs with the light door and pages, twelve small places) and what the game does with them
+  node "$ROOT/console/tests/cairnlight_places_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_places.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_places.log"; echo "::error::cairnlight_places_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_places_test: PASS' "$LOGDIR/cairnlight_places.log" || { show_log 20 "$LOGDIR/cairnlight_places.log"; echo "::error::cairnlight_places_test printed no PASS line"; sub_rc=1; }
+  # caves, light doors and small places together with the first night, water/slag, rails/carts, moving lamps and kegs
+  node "$ROOT/console/tests/cairnlight_caves_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caves.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_caves.log"; echo "::error::cairnlight_caves_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_caves_test: PASS' "$LOGDIR/cairnlight_caves.log" || { show_log 20 "$LOGDIR/cairnlight_caves.log"; echo "::error::cairnlight_caves_test printed no PASS line"; sub_rc=1; }
+  # old saves stay identical until GROW, and GROW preserves player builds
+  node "$ROOT/console/tests/cairnlight_grow_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_grow.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_grow.log"; echo "::error::cairnlight_grow_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_grow_test: PASS' "$LOGDIR/cairnlight_grow.log" || { show_log 20 "$LOGDIR/cairnlight_grow.log"; echo "::error::cairnlight_grow_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight places, caves, grow: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_awake() {
+  local sub_rc=0 t_cl=$SECONDS
   # the same as a player meets it, with buttons: X and the bucket, holes and a flooded house, slag that is heard, a boat that drifts, the save, the towers whose pool or slag was let out
   node "$ROOT/console/tests/cairnlight_flow_play_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_flow_play.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test failed"; sub_rc=1; }
   grep -q '^cairnlight_flow_play_test: PASS' "$LOGDIR/cairnlight_flow_play.log" || { show_log 20 "$LOGDIR/cairnlight_flow_play.log"; echo "::error::cairnlight_flow_play_test printed no PASS line"; sub_rc=1; }
@@ -769,7 +793,7 @@ wave2_cairnlight_awake() {
   # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
   node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
   grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }
-  echo "== cairnlight boat, kegs, awake: $((SECONDS - t_cl)) s (time is information only)"
+  echo "== cairnlight flow_play, track, awake: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -795,7 +819,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

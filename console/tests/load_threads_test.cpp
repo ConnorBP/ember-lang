@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
         setenv("EMBER_LOAD_THREADS", seven ? "6" : "7", 1);   // before anything asked for the number
         const int used = dbg::load_threads_used();
         check(used != (seven ? 6 : 7), "EMBER_LOAD_THREADS set after the start changes nothing (" + std::to_string(used) + " threads)");
-        check(used >= 1 && used <= ember::console::kMaxLoadThreads && (given || used <= 3), "the number of threads is 1 to 3 when nothing asks for more: " + std::to_string(used));
+        check(used >= 1 && used <= ember::console::kMaxLoadThreads && (given || used <= 4), "the number of threads is 1 to 4 when nothing asks for more: " + std::to_string(used));
         if (given) setenv("EMBER_LOAD_THREADS", at_start.c_str(), 1); else unsetenv("EMBER_LOAD_THREADS");
     }
 #endif

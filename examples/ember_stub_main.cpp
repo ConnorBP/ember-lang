@@ -71,8 +71,10 @@
 // Distinct from EM_MAGIC ("EMBL" = 0x454D424C) and EM_SIG_MAGIC ("EMSG" =
 // 0x454D5347) so the stub can tell "I have an embedded module" from "I'm a
 // plain stub with no .em" and from a coincidental byte pattern.
-constexpr uint32_t EM_BUNDLE_MAGIC      = 0x454D4244u;
-constexpr uint32_t EM_BUNDLE_FOOTER_SIZE = 12u;  // u32 magic + u64 em_length
+constexpr uint32_t EM_BUNDLE_MAGIC          = 0x454D4244u;  // "EMBD" (v1, 12 bytes)
+constexpr uint32_t EM_BUNDLE_MAGIC_V2       = 0x454D4232u;  // "EMB2" (v2, 20 bytes with mem_limit)
+constexpr uint32_t EM_BUNDLE_FOOTER_SIZE    = 12u;          // u32 magic + u64 em_length
+constexpr uint32_t EM_BUNDLE_FOOTER_V2_SIZE = 20u;          // u64 mem_limit + u32 magic + u64 em_length
 
 #ifdef EMBER_STUB_STACK_GUARD
 // A bundle is raw native code with no depth or stack checks (F118), so a runaway or very deep recursion would run into the
@@ -206,9 +208,33 @@ int main(int argc, char** argv) {
         magic |= uint32_t(footer[i]) << (8 * i);
     for (int i = 0; i < 8; ++i)
         em_len |= uint64_t(footer[4 + i]) << (8 * i);
-    if (magic != EM_BUNDLE_MAGIC) {
+    if (magic != EM_BUNDLE_MAGIC && magic != EM_BUNDLE_MAGIC_V2) {
         std::fprintf(stderr, "ember_stub: no embedded module (bad footer magic)\n");
         return 2;
+    }
+    uint64_t footer_size = EM_BUNDLE_FOOTER_SIZE;
+    bool mem_limit_set = false;
+    uint64_t mem_limit = 0;
+    if (magic == EM_BUNDLE_MAGIC_V2) {
+        if (file_size < EM_BUNDLE_FOOTER_V2_SIZE) {
+            std::fprintf(stderr, "ember_stub: no embedded module (v2 footer truncated)\n");
+            return 2;
+        }
+        f.seekg(static_cast<std::streamoff>(file_size - EM_BUNDLE_FOOTER_V2_SIZE));
+        if (!f) {
+            std::fprintf(stderr, "ember_stub: seek to v2 footer failed\n");
+            return 2;
+        }
+        uint8_t ml_buf[8] = {};
+        f.read(reinterpret_cast<char*>(ml_buf), 8);
+        if (!f || f.gcount() < 8) {
+            std::fprintf(stderr, "ember_stub: short v2 footer read\n");
+            return 2;
+        }
+        for (int i = 0; i < 8; ++i)
+            mem_limit |= uint64_t(ml_buf[i]) << (8 * i);
+        mem_limit_set = true;
+        footer_size = EM_BUNDLE_FOOTER_V2_SIZE;
     }
     // Subtraction form is deliberate: `footer_size + em_len` can wrap for a
     // malicious all-ones u64 footer. file_size is already known >= footer.
@@ -219,7 +245,7 @@ int main(int argc, char** argv) {
     // whose em_len is below size_t/streamsize max but far above the .em cap
     // (e.g. 1 GiB vs the 256 MiB cap) drives an allocation-amplification / OOM
     // DoS before load_em_bytes ever runs. Fail closed before the allocation.
-    if (em_len == 0 || em_len > file_size - EM_BUNDLE_FOOTER_SIZE ||
+    if (em_len == 0 || em_len > file_size - footer_size ||
         em_len > ember::MAX_FILE_SIZE ||
         em_len > uint64_t(std::numeric_limits<size_t>::max()) ||
         em_len > uint64_t(std::numeric_limits<std::streamsize>::max())) {
@@ -233,7 +259,7 @@ int main(int argc, char** argv) {
     // virtual memory) can still throw std::bad_alloc from the vector ctor, and
     // std::length_error is not possible here (em_len <= size_t max is checked
     // above) but bad_alloc must surface as a clean exit, not terminate.
-    f.seekg(static_cast<std::streamoff>(file_size - EM_BUNDLE_FOOTER_SIZE - em_len));
+    f.seekg(static_cast<std::streamoff>(file_size - footer_size - em_len));
     if (!f) {
         std::fprintf(stderr, "ember_stub: seek to em blob failed\n");
         return 2;
@@ -345,7 +371,11 @@ int main(int argc, char** argv) {
     ember::context_t ectx;
     ectx.budget_remaining = INT64_MAX;   // trusted bundle: no CPU budget
     ectx.has_checkpoint = true;
-    // GA-SAFE-03: extension stores charge this context's quota (default limits).
+    // GA-SAFE-03 / GA-SAFE-12: extension stores charge this context's quota
+    // (runtime default, or the --mem-limit value baked into a v2 footer).
+    if (mem_limit_set && ectx.store_quota) {
+        ectx.store_quota->set_mem_limit(mem_limit);
+    }
     ember::StoreContextScope store_scope(&ectx);
     if (EMBER_SETJMP(ectx.checkpoint)) {
         ectx.has_checkpoint = false;

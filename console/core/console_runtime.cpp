@@ -248,8 +248,9 @@ bool g_codegen_spec_set = false;
 static bool g_layout_check = true;   // debug::set_jit_layout_check
 
 // How many threads the per-function work of a load may use, the loading thread among them (load_workers.hpp): the number a test set
-// (debug::set_load_threads), else EMBER_LOAD_THREADS, else all the cores but one, 3 at most: a handheld has four, and the window, the sound or
-// the menu needs one while a game loads. What a load gives does not depend on it.
+// (debug::set_load_threads), else EMBER_LOAD_THREADS, else all the cores, 4 at most. One core used to be left to the window and the sound; on a
+// handheld with four slow cores the largest game then loads in 1.74 seconds, and in 1.61 on all four (at the very first start, while the driver compiles the shaders of the
+// screen beside it, 1.91 and 1.95). The sound's thread sleeps nearly always and gets a core when it wakes. What a load gives does not depend on the number.
 int g_load_threads = 0;   // 0: not set
 #if defined(EMBER_LOAD_HAS_THREADS)
 // EMBER_LOAD_THREADS is read when the program starts, not at the first load: a host may load its first cart on a thread of its own while
@@ -267,7 +268,7 @@ int load_threads() {
     if (g_load_threads > 0) return g_load_threads;
 #if defined(EMBER_LOAD_HAS_THREADS)
     if (g_env_load_threads > 0) return g_env_load_threads;
-    static const int n = std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 3);
+    static const int n = std::clamp(int(std::thread::hardware_concurrency()), 1, 4);
     return n;
 #else
     return 1;
