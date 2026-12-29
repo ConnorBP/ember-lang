@@ -649,7 +649,7 @@ async function oldProgram() {
   const snap = []; for (let i = 3; i < 16; i++) { const b = blockOf(host, i); snap.push(b ? b.toString('base64') : null); }
   const dirBefore = blockOf(host, 4), homeBefore = blockOf(host, 3);
   check(dirBefore && dirBefore.length === 832, 'two worlds: the directory is in slot 4');
-  const old = cp.execFileSync('git', ['show', '87f9bf20:console/carts/cairnlight.ember'], { cwd: REPO, maxBuffer: 1 << 26 }).toString();
+  const old = require('zlib').brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_worlds.ember.br'))).toString();      // the game of the day before the worlds (a copy: a checkout without history has no older one)
   const writes = [];
   const s2 = new L.Sess(M); s2.host = host;
   s2.start(L.instrument(old, 3), 42, host.bs);
