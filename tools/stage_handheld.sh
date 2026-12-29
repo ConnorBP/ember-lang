@@ -22,8 +22,10 @@ mkdir -p "$OUT"
 MARKET_URL="${EMBER_MARKET_URL:-https://ember.segfault.site/api/v1}"
 
 python3 -I - "$ROOT" "$OUT/kit.json" "$MARKET_URL" <<'PY'
-import base64, json, sys
+import base64, json, re, sys
 root, out, market = sys.argv[1:4]
+if market and not re.fullmatch(r'https?://[A-Za-z0-9._:/-]+', market):
+    sys.exit('error: EMBER_MARKET_URL contains disallowed characters')
 files = [
     ('ports/Ember Pocket.sh', 'tools/arkos/Ember Pocket.sh'),
     ('ports_scripts/Ember Pocket.sh', 'tools/ans13/Ember Pocket.sh'),
@@ -71,6 +73,10 @@ skip() {
 SRC="${EMBER_HANDHELD_RUNTIME_DIR:-}"
 if [ -z "$SRC" ]; then
     BASE="${EMBER_HANDHELD_RUNTIME_URL:-https://github.com/ConnorBP/ember-lang/releases/latest/download}"
+    case "$BASE" in
+        https://*) ;;
+        *) skip "EMBER_HANDHELD_RUNTIME_URL must use https://" ;;
+    esac
     SRC="$(mktemp -d "${TMPDIR:-/tmp}/ember_handheld_rt.XXXXXX")"
     curl -fsSL --retry 3 --retry-delay 2 --max-time 120 -o "$SRC/runtime.json" "$BASE/runtime.json" || skip "no runtime.json at $BASE (no release carries it yet)"
     curl -fsSL --retry 3 --retry-delay 2 --max-time 300 --max-filesize 26214400 -o "$SRC/ember_pocket_arkos" "$BASE/ember_pocket_arkos" || skip "no ember_pocket_arkos at $BASE"
