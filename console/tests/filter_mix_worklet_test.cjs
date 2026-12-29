@@ -153,5 +153,22 @@ const level = (proc, params, blocks) => { let last; for (let q = 0; q < blocks; 
   check('M10 NaN parameters leave the glue finite', Number.isFinite(lv) && lv > 0, String(lv));
   check('M10 NaN parameters leave the reverb finite', fin(rv) && fin(rv2), '');
 }
+// ---- Reset clears ringing reverb tail and active glue duck immediately (new game parity with native) ----
+{
+  const r = mkRev();
+  const imp = arr(128, (i) => 0.4 * Math.sin(0.3 * i));
+  for (let q = 0; q < 16; q++) run(r, q === 0 ? imp : new Float32Array(128), { size: 12, damp: 4, active: 1 }, 128);
+  const ringing = rms(run(r, new Float32Array(128), { size: 12, damp: 4, active: 1 }, 128), 0, 128);
+  r.port.onmessage({ data: { type: 'reset' } });
+  const cleared = rms(run(r, new Float32Array(128), { size: 12, damp: 4, active: 1 }, 128), 0, 128);
+  check('reset clears reverb tail immediately', ringing > 1e-4 && cleared === 0, 'ringing ' + ringing + ' cleared ' + cleared);
+
+  const g = mkGlue();
+  const open = level(mkGlue(), gp({ kickTrig: 0, duckRel: 400 }), 12);
+  const ducked = level(g, gp({ kickTrig: 1, duckRel: 400 }), 4);
+  g.port.onmessage({ data: { type: 'reset' } });
+  const after = level(g, gp({ kickTrig: 0, duckRel: 400 }), 4);
+  check('reset clears glue duck envelope immediately', ducked < open * 0.7 && after > open * 0.95, 'open ' + open + ' ducked ' + ducked + ' after ' + after);
+}
 console.log(failures ? 'filter_mix_worklet_test: ' + failures + ' FAILED' : 'filter_mix_worklet_test: ok');
 process.exit(failures ? 1 : 0);
