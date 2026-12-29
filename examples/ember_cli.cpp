@@ -3026,10 +3026,10 @@ static int run_pipe_command(const std::string& config_path) {
     if (modules.empty()) { std::fprintf(stderr, "ember pipe: no modules declared\n"); return 2; }
     if (stages.empty()) { std::fprintf(stderr, "ember pipe: no stages declared\n"); return 2; }
 
-    // resolve module paths relative to the config file's directory
+    // resolve module paths relative to the config file's directory (keep relative form for diagnostics; compile_script canonicalizes only for import dedup)
     for (auto& m : modules) {
         if (!m.path.empty() && !(m.path[0]=='/'||m.path[0]=='\\') && (m.path.size()<2||m.path[1]!=':')) {
-            m.path = fs::weakly_canonical(fs::path(config_dir) / m.path).string();
+            m.path = (fs::path(config_dir) / m.path).lexically_normal().string();
         }
     }
 
