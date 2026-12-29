@@ -9061,59 +9061,60 @@ fn water_tick(x: i64, z: i64) {
     gl_wind = g_set_light != 0 ? 0.0 : 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = g_set_light != 0 ? 0.0 : max(gl_wide - 1.0, 0.0);
 }
 
-struct Wave { dir: vec3; tone: f32; crest: f32; }
+struct Wave { dir: vec3; tone: f32; crest: f32; sway: f32; }
+
 
 
 fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let t: f32 = frame() as f32 * 0.0167;
-    let dy: f32 = 0.0 - d.y;
-    let row: f32 = far * 0.009 / max(dy, 0.01);
+    let row: f32 = far * 0.009 / max(0.0 - d.y, 0.01);
     let s: f32 = sin(z * 0.196350 - x * 0.073631 + t * 0.1);
-    let gust: f32 = clamp(0.5 + 2.0 * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
+    let l0: f32 = 2.75 - log(row) * 1.442695;
+    let fa: f32 = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);
+    let gust: f32 = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
 
-    let a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s) * clamp(1.4 - row * 0.376, 0.0, 1.0);
-    let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * clamp(1.4 - row * 0.858, 0.0, 1.0);
+    let a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s) * clamp(1.4 - row * 0.73, 0.0, 1.0);
+    let nb: f32 = clamp(1.4 - row * 1.7, 0.0, 1.0);
+    let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * nb;
+    let am: f32 = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
 
-    let lg: f32 = clamp(2.75 - log(row) * 1.442695, 0.0 - 3.0, 7.0);
-    let o: f32 = floor(lg);
+    let o: f32 = clamp(floor(l0), 0.0 - 3.0, 6.0);
+    let f: f32 = clamp(l0 - o, 0.0, 1.0);
     let odd: bool = (o as i64 & 1) == 1;
     let k: f32 = (1 << (o as i64 + 3)) as f32 * 0.0030679616;
-    let ux: f32 = odd ? 2.0 : 3.0;
-    let uz: f32 = odd ? 2.5 : 0.5;
-    let vx: f32 = odd ? 6.0 : 4.0;
-    let vz: f32 = odd ? 1.0 : 5.0;
-    let be: f32 = 1.6 * b + a - t * 0.24 * (o + 4.0);
-    let p: f32 = sin((x * ux + z * uz) * k + be) * (1.0 - lg + o);
-    let q: f32 = sin((x * vx + z * vz) * k + be - t * 0.24) * (lg - o);
-    let r: f32 = sin((odd ? x * 3.0 - z * 4.0 : x * 5.0 - z * 2.0) * k + 1.3 * p + b - t * 0.3 * (o + 4.0)) * (lg - o) * (1.0 - lg + o) * 2.4;
-    let am: f32 = gl_wind * (0.05 + 0.16 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * sin(x * 0.564505 + z * 0.957204 - t * 0.7 + 1.5 * b));
-    let hi: f32 = 0.03 + 0.08 * gl_swell;
-    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * ((p * ux + q * vx * 0.5) * 0.32 + r * 0.8);
-    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * ((p * uz + q * vz * 0.5) * 0.32 - r * 0.5);
-    let ws: f32 = d.x * sx + d.z * sz;
+    let u: f32 = x * k;
+    let v: f32 = z * k;
+    let be: f32 = 1.2 * b + a - t * 0.24 * (o + 4.0);
+    let p: f32 = sin((odd ? u * 2.0 + v * 2.5 : u * 3.0 + v * 0.5) + be) * (1.0 - f);
+    let r: f32 = sin((odd ? u * 3.0 - v * 4.0 : u * 5.0 - v * 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
+    let q: f32 = sin((odd ? u * 6.0 + v : u * 4.0 + v * 5.0) + be - t * 0.24) * f;
+    let mut g: f32 = p + q + r;
+    let side: f32 = (odd ? p - q : q - p) * 0.31 - r * 0.7;
     let mut w: Wave;
-    w.dir = vec3(d.x + 3.0 * dy * sx, abs(dy + 3.0 * ws) + 0.07, d.z + 3.0 * dy * sz);
-    let f: f32 = 1.0 - clamp(dy - ws * 1.5, 0.0, 1.0);
-    let fr: f32 = f * f * f;
-    w.crest = p + q + 0.35 * b;
-    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q + r)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
+    w.crest = min(g + 0.35 * b, 1.4);
+    w.sway = 0.7 * b + 0.6 * g;
 
-    let fo: f32 = a + gl_swell * 0.15 - 1.14 + min(row * 0.06, 0.06);
-    if (fo > 0.0 && p + q > 0.0) { w.crest = fo + 0.02 * (p + q) > 0.012 ? 2.0 : 1.6; }
+    let fo: f32 = a + 0.15 * gl_swell + min(row * 0.09, 0.09) + 0.04 * gust + 0.004 * w.crest - 1.191;
+    if (fo > 0.0) { w.crest = 2.0; }
+    g = g * am;
+    let hi: f32 = a * (0.03 + 0.11 * gl_swell);
+    let sx: f32 = hi * 0.88 + b * 0.05 + g * 0.8 - side * am * 0.5;
+    let sz: f32 = hi * 0.47 - b * 0.01 + g * 0.47 + side * am;
+    let ws: f32 = d.x * sx + d.z * sz;
+    w.dir = vec3(d.x - 2.0 * d.y * sx, abs(2.0 * ws - d.y) + 0.07, d.z - 2.0 * d.y * sz);
+    let e: f32 = 1.0 - clamp(0.0 - d.y - ws * 1.5, 0.0, 1.0);
+    w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + (0.5 - gust) * 0.36 * gl_wind, 1.0, e * e * e);
     return w;
 }
 
 
+
 fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
-    if (gl_floor(i1)) { return 64 + i1; }
     let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
     let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
     let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
-    if (gl_floor(i2)) { return 128 + i2; }
-    if (gl_floor(i3)) { return 192 + i3; }
-    if (gl_floor(i4)) { return 256 + i4; }
-    return 320;
+    return (gl_floor(i1) ? 1024 + i1 : 0) + (gl_floor(i2) ? 896 : 0) + (gl_floor(i3) ? 512 : 0) + (gl_floor(i4) ? 384 : 0);
 }
 fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_RUN && !gl_plant(id); }
 
@@ -9227,6 +9228,7 @@ fn gl_sky_setup() {
     gl_cloud = clamp(0.3f + 0.22f * sin(day_index() as f32 * 2.1f) + (g_ashfall != 0 ? 0.35f : 0.0f), 0.1f, 0.95f);
     gl_lantern = 6.0f + 5.0f * n;
     gl_shine = gl_sun.y > 0.0f - 0.03f ? gl_sun : gl_moon;
+    if (gl_shine.y > 0.75f) { gl_shine = vec3(0.0f, 0.0f - 1.0f, 0.0f); }
 }
 
 
@@ -9535,7 +9537,9 @@ fn land(x: f32, y: f32) -> i64 {
         let w: Wave = water_waves(ax, az, d, h.far);
         tone = w.tone; crest = w.crest;
         if (side == 0) { sd = w.dir; }
-        if (sk < 0.3) { tone = tone * 0.3 - 0.06; sd = vec3(0.0, 0.0 - 1.0, 0.0); }
+        let roof: f32 = clamp(1.2 - sk * 4.0, 0.0, 1.0);
+        tone = tone - roof * (0.7 * tone + 0.06);
+        sd = sd - vec3(0.0, 2.0 * roof, 0.0);
         if (side == 0) {
             let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);
 
@@ -9549,27 +9553,26 @@ fn land(x: f32, y: f32) -> i64 {
             if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
             if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
             if (run > 0) { e = e * 2.0; }
-            if (e > 0.5 && h.land == 0 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+            if (e > 0.5 && h.land == 0 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
 
 
-            let mut fl: i64 = plain && e < 0.5 ? 64 : 320;
+            let mut fl: i64 = plain && e < 0.5 ? 3456 : 0;
             let kk: f32 = 0.75 / max(0.0 - d.y, 0.08);
-            let sx: f32 = clamp(d.x * kk + crest * 0.08, 0.0 - 1.5, 1.5);
-            let sz: f32 = clamp(d.z * kk + crest * 0.06, 0.0 - 1.5, 1.5);
-            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); if (run > 0 && (run & 15) < 6 && fl > 127) { fl -= 64; } }
-            let m: i64 = fl / 64;
+            let sx: f32 = clamp(d.x * kk, 0.0 - 1.5, 1.5) + w.sway * 0.8;
+            let sz: f32 = clamp(d.z * kk, 0.0 - 1.5, 1.5) + w.sway * 0.6;
+            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); }
+            let bed: i64 = fl & 127;
 
             let mut ns: f32 = 0.5;
-            if (!plain && (e < 0.6 || (m <= 1 && h.far < 9.0))) { ns = gl_noise(e < 0.6 ? ax * 3.0 + t * 0.5 : (ax + sx * 0.5) * 1.75, e < 0.6 ? az * 3.5 - t * 0.3 : (az + sz * 0.5) * 1.75); }
+            if (!plain && (e < 0.6 || (bed != 0 && h.far < 9.0))) { ns = gl_noise(e < 0.6 ? ax * 3.0 + t * 0.5 : (ax + sx * 0.5) * 1.75, e < 0.6 ? az * 3.5 - t * 0.3 : (az + sz * 0.5) * 1.75); }
             let foam: f32 = 1.3 - e * 2.1667 - mix(0.5, ns, near) * 0.75 + 0.07 * crest;
             if (foam > 0.24) {
                 col = foam > 0.45 ? C_FROST : C_MIST; tone = 0.1; crest = 0.0;
                 b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
             } else {
 
-                b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 + 0.08 * gl_day : 0.72 + 0.2 * gl_day));
-                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
-                if (m < 3) { crest = min(crest, 1.0); }
+                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
+                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
             }
         }
     } else if (slag) {
@@ -9628,14 +9631,14 @@ fn land(x: f32, y: f32) -> i64 {
         if (side == 0) {
 
             if (tone > 0.62) { col = fc; b = fb * 0.0088; }
-            else if (tone > 0.40) { b = max(b, fb * 0.0084); }
-            else if (tone > 0.20) { b = mix(b, fb * 0.0085, 0.45); }
+            else if (tone > 0.40) { b = max(b * 1.16, fb * 0.0084); }
+            else if (tone > 0.20) { b = max(b * 1.08, mix(b, fb * 0.0085, 0.45)); }
             else if (tone < 0.0) { b = b * 0.8; }
 
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
-            if (crest > 1.5) { col = crest > 1.9 ? C_FROST : C_MIST; b = min(b * 1.8, 1.0); }
+            if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
-            if (shine > 0.996) { col = C_FROST; b = 1.0; } else if (shine > 0.98 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
+            if (shine > 0.995) { col = C_FROST; b = 1.0; } else if (shine > 0.976 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
             if (lamp > 0.2 && gl_day < 0.7 && crest > 0.95) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
         } else {
 
