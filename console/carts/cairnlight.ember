@@ -7497,6 +7497,7 @@ fn draw_prompt() {
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (g_world == 3 && kp_page_at(id, px_of(c), py_of(c), pz_of(c)) >= 0) { return; }
         if (usable(id)) {
             oname(id, 80, C_TEXT);
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
@@ -8868,8 +8869,8 @@ fn lm_held() -> i64 {
 fn lm_eye_dark(ex: i64, ey: i64, ez: i64) {
     let l: i64 = vox_light(ex >> 8, ey >> 8, ez >> 8);
     if (l < 0) { return; }
-    let to: f32 = clamp(1.15 - ((l >> 4) & 7) as f32 * 0.23, 0.0, 1.0);
-    lm_dark = lm_dark + clamp(to - lm_dark, 0.0 - 0.025, 0.0125);
+    let to: f32 = clamp(1.4 - ((l >> 4) & 7) as f32 * 0.25, 0.0, 1.0);
+    lm_dark = lm_dark + clamp(to - lm_dark, 0.0 - 0.04, lm_held() > 0 ? 0.04 : 0.0125);
 }
 fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let a: f32 = yaw16 as f32 * 0.0000958738;
@@ -8880,8 +8881,8 @@ fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let z: i64 = ez + (cos(a) * fw - sin(a) * sd) as i64;
     let y: i64 = ey - 70 + (sw * 0.6) as i64;
     let held: i64 = lm_held();
-    let own: i64 = 2 + (max(night * 5.0, lm_dark * 8.0) + 0.5) as i64; let reach: i64 = (max(gl_lantern, 6.0 + 6.0 * lm_dark) + 0.5) as i64;
-    lm_add(now, x, y, z, held > 0 ? max(reach, held) : reach, held > 0 ? 2 + (max(night, lm_dark) * (held - 2) as f32 + 0.5) as i64 : own);
+    let own: i64 = 2 + (max(night * 5.0, lm_dark * 6.0) + 0.5) as i64; let reach: i64 = (max(gl_lantern, 6.0 + 5.0 * lm_dark) + 0.5) as i64;
+    lm_add(now, x, y, z, held > 0 ? max(reach, held * 3 / 2) : reach, held > 0 ? 2 + (max(night, lm_dark) * (held - 1) as f32 + 0.5) as i64 : own);
     lm_mine = lm_cn - 1;
 }
 
@@ -10996,7 +10997,7 @@ fn lq_sign_drip() {
     q_box(0 - 1, 0 - 1, 0 - 4, 4, q_f0 + 4, q_f0 + 4, B_LEAF); q_set(0 - 1, 0 - 4, q_f0 + 3, B_LEAF); q_set(0 - 1, 0 - 4, q_f0 + 2, B_LEAF); q_set(0 - 1, 4, q_f0 + 3, B_LEAF); q_set(0 - 1, 1, q_f0 + 3, B_LEAF); q_set(0, 0 - 2, q_f0 + 3, B_LEAF); q_set(0, 3, q_f0 + 3, B_LEAF);
     q_set(0, 0 - 4, q_f0, B_LEAF); q_set(0, 4, q_f0 + 1, B_LEAF);
     q_set(LQ_HU, 0, q_f, B_SLATE); q_set(LQ_HU, 0, q_f + 1, B_STONE); q_set(LQ_HU + 1, 0, q_f, B_SHINE); q_set(LQ_HU - 1, 0, q_f, B_SHINE); q_set(LQ_HU, 1, q_f, B_SHINE); q_set(LQ_HU, 0 - 1, q_f, B_SHINE);
-    q_set(26, 0, q_f, B_CRATE); q_set(25, 3, q_f, B_SHINE); q_set(25, 0 - 3, q_f, B_SHINE);
+    q_set(25, 2, q_f, B_CRATE); q_set(25, 3, q_f, B_SHINE); q_set(25, 0 - 3, q_f, B_SHINE);
 }
 fn lq_rib(u: i64, h: i64) {
     q_box(u, u, 0 - 4, 0 - 4, q_f, q_f + h - 2, B_CRUST); q_box(u, u, 4, 4, q_f, q_f + h - 2, B_CRUST); q_set(u, 0 - 3, q_f + h - 1, B_CRUST); q_set(u, 3, q_f + h - 1, B_CRUST);
@@ -13608,7 +13609,7 @@ fn sfx_kp_warm(g: i64) { voice(1, 3 + g); tone(196 + g * 65, 196 + g * 65, 260);
 fn kp_door(i: i64) {
     let f: i64 = kp_floor(i); let x: i64 = kp_u(i, LQ_DOOR, 0); let z: i64 = kp_w(i, LQ_DOOR, 0);
     if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
-    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }
+    if (!kp_real(i)) { return; }
     let shut: bool = vox_get(x, f, z) == B_LDOOR || vox_get(x, f + 1, z) == B_LDOOR;
     let l: i64 = kp_door_light(i, f); let g: i64 = l >= KP_T ? 3 : (l >= 5 ? 2 : (l >= 3 ? 1 : 0));
     if (g > kp_glow[i] && g < 3 && shut && kp_in(i, 0, 24)) { sfx_kp_warm(g); }
@@ -13642,23 +13643,23 @@ fn kp_site_at(x: i64, z: i64) -> i64 {
     return 0 - 1;
 }
 fn kp_crate_extra(x: i64, z: i64) {
-    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP || !kp_real(i)) { return; }
     let k: i64 = kp_k[i]; ll_give(k == LQ_SHINE ? I_COPPER : (k == LQ_MIST ? I_SHARD : (k == LQ_DRIP ? I_CLAY : I_CHITIN)), 3);
 }
 fn kp_dug(id: i64, x: i64, y: i64, z: i64) {
     if ((id != B_SKYIRON && id != B_STONE) || g_diff == 0) { return; }
-    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || c_count_kind(K_RIMER) > 0) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || !kp_real(i) || c_count_kind(K_RIMER) > 0) { return; }
     let dx: i64 = (x - kp_x[i]) * kp_dx[i] + (z - kp_z[i]) * kp_dz[i]; if (dx < 26) { return; }
     let v: i64 = kp_pv(i) > 0 ? 0 - 3 : 3;
     if (c_add(K_RIMER, kp_u(i, 23, v) * 256 + 128, (kp_y[i] - kp_a[i]) * 256, kp_w(i, 23, v) * 256 + 128) >= 0) { sfx_toll(); hint_show(H_RIMER); }
 }
 
 fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {
-    if (kp_k[i] != LQ_STEP || y != kp_floor(i)) { return false; }
+    if (kp_k[i] != LQ_STEP || y != kp_floor(i) || !kp_real(i)) { return false; }
     for (let mut v: i64 = 0 - 1; v <= 1; v += 1) { if (x == kp_u(i, 24, v) && z == kp_w(i, 24, v)) { return true; } }
     return false;
 }
-fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i]; }
+fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i] && vox_get(x + 1, y, z) == B_CAIRN; }
 fn kp_desk_of(x: i64, y: i64, z: i64) -> i64 { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_desk(i, x, y, z)) { return i; } } return 0 - 1; }
 fn kp_page_at(id: i64, x: i64, y: i64, z: i64) -> i64 {
     if (kp_i < 9 || (id != B_SIGN && id != B_SLAB_HIGH)) { return 0 - 1; }
@@ -13822,7 +13823,7 @@ fn kp_yaw(i: i64) -> i64 { return lq_side(0 - kp_dx[i], 0 - kp_dz[i]) * 1024; }
 fn kp_draw_door(i: i64) {
     let f: i64 = kp_floor(i); let u: i64 = kp_pu(i);
     if (abs(kp_pv(i)) > 24 * 256 || u < 0 - 30 * 256 || u > 26 * 256) { return; }
-    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }
+    if (!kp_real(i)) { return; }
     let hx: i64 = kp_dx[i] * 128; let hz: i64 = kp_dz[i] * 128;
     if (u < 0) {
         vox_model(KP_MODEL, 0 - 1, 0 - 1, 0); kp_sun(0, 1, 0, 0);
@@ -13848,6 +13849,7 @@ fn kp_draw_desk(i: i64) {
 }
 fn kp_mouth_d(i: i64) -> i64 { let dx: i64 = kp_x[i] - (g_px >> 8); let dz: i64 = kp_z[i] - (g_pz >> 8); return ll_isq(dx * dx + dz * dz); }
 fn kp_real(i: i64) -> bool {
+    if (kp_k[i] == LQ_STEP) { return vox_get(kp_u(i, LQ_DOOR, 2), kp_floor(i), kp_w(i, LQ_DOOR, 2)) == B_CAIRN; }
     let v: i64 = vox_get(kp_u(i, 4, 0), kp_y[i] - 3, kp_w(i, 4, 0));
     return v == (kp_k[i] == LQ_MIST ? B_SNOW : (kp_k[i] == LQ_DRIP ? B_MUD : (kp_k[i] == LQ_GNAW ? B_LOAM : B_SLATE)));
 }
@@ -15552,6 +15554,7 @@ fn ll_load_hands() {
     """, 55);
 }
 fn ll_draw_hands() {
+    if (kp_busy()) { return; }
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
     let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
     let glow: bool = g_hd_st > 0;

@@ -249,7 +249,7 @@ async function main() {
   const byKind = (k) => sites.filter((q) => q.k === k);
   const world = async (o) => { const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112); s.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112); return s; };
   const outsideOf = (g, o) => { const r = []; const at = (u, v) => { const p = cell(o, u, v); let y = o.y + 8; while (y > g.y0 && FREE.has(g.get(p[0], y - 1, p[1]))) y--; r.push([p[0], y, p[1]]); }; for (let v = -9; v <= 9; v++) at(-10, v); for (let u = -9; u <= -3; u++) { at(u, -9); at(u, 9); } return r; };
-  const CRATE_AT = [[25, 0], [24, 2], [26, 0], [18, 3], [25, 0]], BESIDE = [[24, 0], [23, 2], [25, 0], [18, 2], [23, 0]];
+  const CRATE_AT = [[25, 0], [24, 2], [25, 2], [18, 3], [25, 0]], BESIDE = [[24, 0], [23, 2], [24, 2], [18, 2], [23, 0]];
   const promise = async (o) => {
     const s = await world(o); const g = caveBox(s, o); const F = o.y - o.a; const at = (u, v, y) => { const p = cell(o, u, v); return g.get(p[0], y, p[1]); };
     const out = { ok: true, why: '' }; const need = (c, m) => { if (!c) { out.ok = false; out.why += m + '; '; } };

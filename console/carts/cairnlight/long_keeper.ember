@@ -88,7 +88,7 @@ fn sfx_kp_warm(g: i64) { voice(1, 3 + g); tone(196 + g * 65, 196 + g * 65, 260);
 fn kp_door(i: i64) {
     let f: i64 = kp_floor(i); let x: i64 = kp_u(i, LQ_DOOR, 0); let z: i64 = kp_w(i, LQ_DOOR, 0);
     if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
-    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }          // (no wall: no door; the land there is of rule 1)
+    if (!kp_real(i)) { return; }          // (no wall: no door; the land there is of rule 1)
     let shut: bool = vox_get(x, f, z) == B_LDOOR || vox_get(x, f + 1, z) == B_LDOOR;
     let l: i64 = kp_door_light(i, f); let g: i64 = l >= KP_T ? 3 : (l >= 5 ? 2 : (l >= 3 ? 1 : 0));
     if (g > kp_glow[i] && g < 3 && shut && kp_in(i, 0, 24)) { sfx_kp_warm(g); }
@@ -122,23 +122,23 @@ fn kp_site_at(x: i64, z: i64) -> i64 {          // which of the nine sites is a 
     return 0 - 1;
 }
 fn kp_crate_extra(x: i64, z: i64) {          // the crate in a hall holds something of its sign, too: copper, rime for glass, clay, husks for the whetstone
-    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] == LQ_STEP || !kp_real(i)) { return; }
     let k: i64 = kp_k[i]; ll_give(k == LQ_SHINE ? I_COPPER : (k == LQ_MIST ? I_SHARD : (k == LQ_DRIP ? I_CLAY : I_CHITIN)), 3);
 }
 fn kp_dug(id: i64, x: i64, y: i64, z: i64) {          // who digs the warm thing out of the ice wakes what lay round it
     if ((id != B_SKYIRON && id != B_STONE) || g_diff == 0) { return; }
-    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || c_count_kind(K_RIMER) > 0) { return; }
+    let i: i64 = kp_site_at(x, z); if (i < 0 || kp_k[i] != LQ_MIST || !kp_real(i) || c_count_kind(K_RIMER) > 0) { return; }
     let dx: i64 = (x - kp_x[i]) * kp_dx[i] + (z - kp_z[i]) * kp_dz[i]; if (dx < 26) { return; }
     let v: i64 = kp_pv(i) > 0 ? 0 - 3 : 3;          // (it stands up on the other side of the hall)
     if (c_add(K_RIMER, kp_u(i, 23, v) * 256 + 128, (kp_y[i] - kp_a[i]) * 256, kp_w(i, 23, v) * 256 + 128) >= 0) { sfx_toll(); hint_show(H_RIMER); }
 }
 // ---- pages ----
 fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {          // the three boards of the desk
-    if (kp_k[i] != LQ_STEP || y != kp_floor(i)) { return false; }
+    if (kp_k[i] != LQ_STEP || y != kp_floor(i) || !kp_real(i)) { return false; }
     for (let mut v: i64 = 0 - 1; v <= 1; v += 1) { if (x == kp_u(i, 24, v) && z == kp_w(i, 24, v)) { return true; } }
     return false;
 }
-fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i]; }
+fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i] && vox_get(x + 1, y, z) == B_CAIRN; }
 fn kp_desk_of(x: i64, y: i64, z: i64) -> i64 { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_desk(i, x, y, z)) { return i; } } return 0 - 1; }
 fn kp_page_at(id: i64, x: i64, y: i64, z: i64) -> i64 {          // the page that lies on this block, or -1 (the sign or the desk of a player holds none)
     if (kp_i < 9 || (id != B_SIGN && id != B_SLAB_HIGH)) { return 0 - 1; }
@@ -302,7 +302,7 @@ fn kp_yaw(i: i64) -> i64 { return lq_side(0 - kp_dx[i], 0 - kp_dz[i]) * 1024; } 
 fn kp_draw_door(i: i64) {
     let f: i64 = kp_floor(i); let u: i64 = kp_pu(i);
     if (abs(kp_pv(i)) > 24 * 256 || u < 0 - 30 * 256 || u > 26 * 256) { return; }
-    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }
+    if (!kp_real(i)) { return; }
     let hx: i64 = kp_dx[i] * 128; let hz: i64 = kp_dz[i] * 128;
     if (u < 0) {          // the sun over the gate, a small dead one: the sign of the door below
         vox_model(KP_MODEL, 0 - 1, 0 - 1, 0); kp_sun(0, 1, 0, 0);
@@ -327,7 +327,8 @@ fn kp_draw_desk(i: i64) {          // the page, and the part until it is taken
     vox_at(kp_u(i, 24, 0) * 256 + 128, (f + 1) * 256, kp_w(i, 24, 0) * 256 + 128); vox_body(KP_MODEL, kp_yaw(i), li);
 }
 fn kp_mouth_d(i: i64) -> i64 { let dx: i64 = kp_x[i] - (g_px >> 8); let dz: i64 = kp_z[i] - (g_pz >> 8); return ll_isq(dx * dx + dz * dz); }
-fn kp_real(i: i64) -> bool {          // the mouth is really there (the region may be of rule 1, which has no cave where the lot says one): the floor of its way
+fn kp_real(i: i64) -> bool {          // the mouth is really there (the region may be of rule 1, which has no cave where the lot says one): the floor of its way, the cairnstone beside the door
+    if (kp_k[i] == LQ_STEP) { return vox_get(kp_u(i, LQ_DOOR, 2), kp_floor(i), kp_w(i, LQ_DOOR, 2)) == B_CAIRN; }
     let v: i64 = vox_get(kp_u(i, 4, 0), kp_y[i] - 3, kp_w(i, 4, 0));
     return v == (kp_k[i] == LQ_MIST ? B_SNOW : (kp_k[i] == LQ_DRIP ? B_MUD : (kp_k[i] == LQ_GNAW ? B_LOAM : B_SLATE)));
 }

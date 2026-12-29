@@ -288,6 +288,7 @@ fn ll_load_hands() {
     """, 55);
 }
 fn ll_draw_hands() {
+    if (kp_busy()) { return; }          // (who reads a page holds the page)
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
     let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
     let glow: bool = g_hd_st > 0;
