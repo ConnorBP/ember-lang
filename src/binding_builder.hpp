@@ -33,11 +33,51 @@
 
 namespace ember {
 
-// Permission flag bits for NativeSig::permission. Sema enforces these at
-// native call sites before codegen. The FFI bit marks natives that perform raw
-// host calls/pointer access and must be unavailable unless the compiling module
-// was granted the FFI permission.
-inline constexpr uint32_t PERM_FFI = 1u << 0;
+// Permission flag bits for NativeSig::permission. Sema and em_loader enforce
+// these before execution so untrusted modules cannot call host-privileged
+// natives unless every required bit is granted.
+//
+// GA-SAFE-04: PERM_FFI is kept as the all-bits alias so existing callers,
+// CLI flags (`--ffi`), and tests remain source-compatible while hosts adopt
+// narrower capabilities.
+inline constexpr uint32_t PERM_CONSOLE     = 1u << 0;
+inline constexpr uint32_t PERM_FS_READ     = 1u << 1;
+inline constexpr uint32_t PERM_FS_WRITE    = 1u << 2;
+inline constexpr uint32_t PERM_PROCESS     = 1u << 3;
+inline constexpr uint32_t PERM_NATIVE_CODE = 1u << 4;
+inline constexpr uint32_t PERM_THREAD      = 1u << 5;
+inline constexpr uint32_t PERM_FFI =
+    PERM_CONSOLE | PERM_FS_READ | PERM_FS_WRITE |
+    PERM_PROCESS | PERM_NATIVE_CODE | PERM_THREAD;
+
+// True when `granted` satisfies every permission bit requested in `required`.
+inline constexpr bool has_required_perms(uint32_t granted, uint32_t required) {
+    return (granted & required) == required;
+}
+
+// Human-readable label for the missing bits of `required` not in `granted`.
+// Returns "PERM_FFI" when all bits of PERM_FFI are required and none are held
+// (preserving existing error messages).
+inline std::string missing_perms_name(uint32_t granted, uint32_t required) {
+    const uint32_t missing = required & ~granted;
+    if (missing == 0) return "";
+    if (required == PERM_FFI && missing == PERM_FFI) return "PERM_FFI";
+    std::string out;
+    auto add = [&](uint32_t bit, const char* name) {
+        if (missing & bit) {
+            if (!out.empty()) out += '|';
+            out += name;
+        }
+    };
+    add(PERM_CONSOLE,     "PERM_CONSOLE");
+    add(PERM_FS_READ,     "PERM_FS_READ");
+    add(PERM_FS_WRITE,    "PERM_FS_WRITE");
+    add(PERM_PROCESS,     "PERM_PROCESS");
+    add(PERM_NATIVE_CODE, "PERM_NATIVE_CODE");
+    add(PERM_THREAD,      "PERM_THREAD");
+    if (out.empty()) out = "PERM_FFI";
+    return out;
+}
 
 // Convenience: a primitive Type (Type{Prim::F32} etc.).
 inline Type bind_prim(Prim p) { return make_prim(p); }

@@ -1236,7 +1236,12 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
                 // here. A native flagged PERM_FFI is rejected if the loading
                 // module's permissions lack the FFI bit. This mirrors sema's
                 // compile-time check (sema.cpp:1954) at the load boundary.
-                if((it->second.permission&PERM_FFI)&&!(module_permissions&PERM_FFI)){set_error(err,"em_loader: binding: native \""+b.name+"\" requires PERM_FFI permission (module lacks it)");return false;}
+                if (!has_required_perms(module_permissions, it->second.permission)) {
+                    set_error(err, "em_loader: binding: native \"" + b.name + "\" requires " +
+                                   missing_perms_name(module_permissions, it->second.permission) +
+                                   " permission (module lacks it)");
+                    return false;
+                }
             }
         }
         mod.functions.push_back(std::move(f));
@@ -1997,10 +2002,12 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                                                pf.name + "\"");
                                 return false;
                             }
-                            if ((it->second.permission & PERM_FFI) && !(module_permissions & PERM_FFI)) {
+                            if (!has_required_perms(module_permissions, it->second.permission)) {
                                 set_error(err, "em_loader: v5 IR: native \"" +
                                                in.meta.native_name + "\" in \"" +
-                                               pf.name + "\" requires PERM_FFI permission (module lacks it)");
+                                               pf.name + "\" requires " +
+                                               missing_perms_name(module_permissions, it->second.permission) +
+                                               " permission (module lacks it)");
                                 return false;
                             }
                             // The emitter marshals arguments and stamps the
