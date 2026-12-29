@@ -174,6 +174,7 @@ fn start_play() {
     if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
     g_mode = M_PLAY;
     g_mt = 0;
+    g_run_on = 1;
     sfx_tick();
 }
 
@@ -293,9 +294,10 @@ fn tick() {
     wd_er_step();
     // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
     if (leaving() != 0) {
-        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
+        if (g_sv_left == 0 && g_run_on != 0 && (g_mode == M_PLAY || g_mode == M_BAG || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_last(); wd_note_left(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        g_run_on = 0;
         if (!ll_first_pick()) { draw_loading(); return; }
         if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }      // the Long Land: no island is laid; the console makes the land round the camera
         if (g_lt == 0) {
@@ -352,9 +354,9 @@ fn tick() {
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
-        if ((btnp(4) || btnp(6)) && g_world == 3 && g_have_save == 0 && save_bad()) { g_ll_ask = 2; return; }
-        if ((btnp(4) || btnp(6)) && g_world == 3 && g_wd_state != 0 && wd_count() > 1) { wd_open(); return; }      // more than one world: the list (one world: play on, as always)
-        if (btnp(4) || btnp(6)) { start_play(); }
+        if (btnp(4) || btnp(6)) {      // one press goes on in the world whose name stands there, however many there are
+            if (g_world != 3) { start_play(); } else if (wd_known(g_wd_cur)) { wd_begin(); } else { wd_open(); return; }
+        }
         music_sync();
         return;
     }
@@ -370,7 +372,7 @@ fn tick() {
         if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(4)) { g_mode = M_PLAY; music_pause(0); g_mt = 0; open_bag(0); return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_last(); snapshot_run(); wd_note_left(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
     // the ledger

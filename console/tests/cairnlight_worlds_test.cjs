@@ -5,6 +5,7 @@
 // what a machine keeps (the two copies of each big-save slot, the console's regions in a store in memory). Sections:
 //   seeds     the one fixed rule from a text to a number (pinned), case alike, digits alone, the ends of the range
 //   worlds    three worlds made from the list, played and saved, switched, renamed, erased; the others byte for byte; after a restart all of it
+//   safe      what must never happen: a run that goes into another world, the last seconds lost, a list that is lost with its worlds, a damaged world, a land that changes by itself
 //   keys      pad, D-pad alone (the stick's own buttons too) and the keyboard's keys reach every screen
 //   grow      a test rule 2 in a scratch copy of the game: a world keeps its land until GROW; what was built stays
 //   kills     the program is killed at many moments while worlds are made, saved, switched and erased: never a lost world, never a mixed one
@@ -28,7 +29,7 @@ const control = (caught, name) => { checks++; if (caught) console.log('ok contro
 const section = (n) => { LOOP = 0; console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'); };
 const want = (n) => ONLY.length === 0 || ONLY.includes(n);
 const tick = () => new Promise((r) => setImmediate(r));
-const CART = L.cartSource(REPO);
+const CART = process.env.WORLDS_CART ? fs.readFileSync(process.env.WORLDS_CART, 'utf8') : L.cartSource(REPO);
 const K = {};
 for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m[1]] = +m[2];
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 60) + '" occurs ' + n + ' times'); return src.replace(from, to); };
@@ -43,19 +44,23 @@ fn wt_ops(op: i64) {
     if (op == 301) {                                  // the list: count, then for each world: id slot land seed ord day nlen slen, name bytes, seed text bytes
         tracen(g_wd_state); tracen(wd_count()); tracen(g_wd_cur);
         for (let mut i: i64 = 0; i < wd_count(); i += 1) {
-            tracen(wd_id(i)); tracen(wd_slot(i)); tracen(wd_ver(i)); tracen(wd_seed(i)); tracen(wd_get(i, WF_ORD)); tracen(wd_get(i, WF_DAY)); tracen(wd_get(i, WF_NLEN)); tracen(wd_get(i, WF_SLEN));
+            tracen(wd_id(i)); tracen(wd_slot(i)); tracen(wd_ver(i)); tracen(wd_seed(i)); tracen(wd_get(i, WF_ORD)); tracen(wd_get(i, WF_DAY)); tracen(wd_get(i, WF_NLEN)); tracen(wd_get(i, WF_SLEN)); tracen(wd_get(i, WF_FIRES));
             for (let mut k: i64 = 0; k < 12; k += 1) { tracen(g_wd_img[64 + i * 64 + 36 + k] as i64); }
             for (let mut k: i64 = 0; k < 12; k += 1) { tracen(g_wd_img[64 + i * 64 + 48 + k] as i64); }
         }
     }
     if (op == 302) { wt_text(0); tracen(wd_word_number(g_wd_fb[0..load(51)])); }
-    if (op == 303) { tracen(g_wd_ui); tracen(g_wd_row); tracen(g_wd_nr); tracen(g_wd_ns); tracen(g_wd_ntl); tracen(g_wd_nv); tracen(g_wd_fl); tracen(wd_room() ? 1 : 0); tracen(g_wd_dirty); }
-    if (op == 304) { tracen(g_ll_seed); tracen(wd_world_ver()); tracen(wd_world_id()); tracen(wd_world_slot()); tracen(vox_ready()); tracen(g_have_save); tracen(g_px >> 8); tracen(g_pz >> 8); }
+    if (op == 303) { tracen(g_wd_ui); tracen(wd_at(g_wd_row)); tracen(g_wd_nr); tracen(g_wd_ns); tracen(g_wd_ntl); tracen(g_wd_nv); tracen(g_wd_fl); tracen(wd_room() ? 1 : 0); tracen(g_wd_due); tracen(g_wd_er); }
+    if (op == 304) { tracen(g_ll_seed); tracen(wd_world_ver()); tracen(wd_world_id()); tracen(wd_slot(g_wd_cur)); tracen(vox_ready()); tracen(g_have_save); tracen(g_px >> 8); tracen(g_pz >> 8); }
     if (op == 305) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 306) { tracen(wd_ver(load(51))); }
     if (op == 307) { let mut h: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 16; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 16; z += 1) { for (let mut y: i64 = 20; y < 68; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0x3fffffff; } } } tracen(h); }
     if (op == 308) { wt_init(); }
     if (op == 309) { wt_walk(); }
+    if (op == 312) { for (let mut k: i64 = load(51); k < load(51) + 32; k += 1) { wd_offer_name(k); tracen(g_wd_nnl); for (let mut q: i64 = 0; q < 14; q += 1) { tracen(q < g_wd_nnl ? g_wd_nn[q] as i64 : 0); } } }
+    if (op == 313) { tracen(g_ll_ask); tracen(load(LL_KEPT)); tracen(load(12)); tracen(g_wd_nact); tracen(g_wd_acts[0]); tracen(fi_n); }
+    if (op == 315) { for (let mut i: i64 = 0; i < wd_count(); i += 1) { tracen(wd_at(i)); } }
+    if (op == 314) { fi_add(0, 0); fi_add(1, 0); fi_add(3, 2); bt_made = 1; bt_lx = 77; }
     if (op == 311) { wt_text(0); g_wd_ntl = load(51); for (let mut k: i64 = 0; k < 12; k += 1) { g_wd_nt[k] = g_wd_fb[k]; } g_wd_ns = wd_word_number(g_wd_fb[0..load(51)]); tracen(g_wd_ns); }
 }
 global g_wt_q: i64[4096];
@@ -174,12 +179,12 @@ async function worlds(s) {                       // the list as the game holds i
   s.cmd(301); const e = (await tk(s, 0)).extra;
   const o = { state: e[0], n: e[1], cur: e[2], w: [] };
   for (let i = 0; i < o.n; i++) {
-    const b = 3 + i * 32;
-    o.w.push({ id: e[b], slot: e[b + 1], ver: e[b + 2], seed: e[b + 3], ord: e[b + 4], day: e[b + 5], name: word(e.slice(b + 8, b + 8 + e[b + 6])), stext: word(e.slice(b + 20, b + 20 + e[b + 7])) });
+    const b = 3 + i * 33;
+    o.w.push({ id: e[b], slot: e[b + 1], ver: e[b + 2], seed: e[b + 3], ord: e[b + 4], day: e[b + 5], fires: e[b + 8], name: word(e.slice(b + 9, b + 9 + e[b + 6])), stext: word(e.slice(b + 21, b + 21 + e[b + 7])) });
   }
   return o;
 }
-const ui = async (s) => { s.cmd(303); const e = (await tk(s, 0)).extra; return { ui: e[0], row: e[1], nr: e[2], ns: e[3], ntl: e[4], nv: e[5], fl: e[6], room: e[7] === 1, dirty: e[8] }; };
+const ui = async (s) => { s.cmd(303); const e = (await tk(s, 0)).extra; return { ui: e[0], row: e[1], nr: e[2], ns: e[3], ntl: e[4], nv: e[5], fl: e[6], room: e[7] === 1, due: e[8], er: e[9] }; };
 const cur = async (s) => { s.cmd(304); const e = (await tk(s, 0)).extra; return { seed: e[0], ver: e[1], id: e[2], slot: e[3], ready: e[4], have: e[5], bx: e[6], bz: e[7] }; };
 const typed = async (s, t) => { for (let k = 0; k < 12; k++) s.setSlot(52 + k, k < t.length ? t.charCodeAt(k) : 0); s.cmd(311, t.length); return (await tk(s, 0)).extra[0]; };
 const wordNumber = async (s, t) => { for (let k = 0; k < 12; k++) s.setSlot(52 + k, k < t.length ? t.charCodeAt(k) : 0); s.cmd(302, t.length); const e = (await tk(s, 0)).extra; return e[0]; };
@@ -192,14 +197,17 @@ async function typeText(s, text, from) {
   for (const ch of text) {
     const c = GRID.indexOf(ch.toUpperCase());
     const ra = Math.floor(cell / 10), ca = cell % 10, rb = Math.floor(c / 10), cb = c % 10;
-    const dr = (rb - ra + 4) % 4, dc = (cb - ca + 10) % 10;
+    const ring = rb === 3 ? 9 : 10;              // (the last row has nine keys: OK is two cells wide)
+    const dr = (rb - ra + 4) % 4, dc = (cb - Math.min(ca, ring - 1) + ring) % ring;
     for (let i = 0; i < (dr <= 2 ? dr : 4 - dr); i++) await press(s, dr <= 2 ? BTN.DOWN : BTN.UP, 2);
-    for (let i = 0; i < (dc <= 5 ? dc : 10 - dc); i++) await press(s, dc <= 5 ? BTN.RIGHT : BTN.LEFT, 2);
+    for (let i = 0; i < (dc <= 5 ? dc : ring - dc); i++) await press(s, dc <= 5 ? BTN.RIGHT : BTN.LEFT, 2);
     await press(s, BTN.A, 2);
     cell = c;
   }
   return cell;
 }
+// the cursor of the list to a world (its index; the count: NEW WORLD). The rows stand in the order of play, so the way is looked for
+async function rowTo(s, i) { let u = await ui(s); for (let g = 0; u.row !== i && g < 14; g++) { await press(s, BTN.DOWN, 3); u = await ui(s); } if (u.row !== i) throw new Error('the list has no row for ' + i); return u; }
 // from the title to the list, and the other way
 async function openList(s, key) { await press(s, key === undefined ? BTN.DOWN : key, 3); await run(s, 4, 0); dbg('list opened', JSON.stringify(await ui(s))); }
 async function toTitle(s) { const st = await untilMode(s, 1, 4000); await run(s, 5, 0); return st; }
@@ -207,8 +215,7 @@ async function toTitle(s) { const st = await untilMode(s, 1, 4000); await run(s,
 async function newWorld(s, o) {              // the list is open: NEW WORLD, optionally a name, a seed text or number, a land; START. Returns when play has begun
   const w = await worlds(s);
   // the cursor is on the world last played: go to the NEW WORLD row (one past the last)
-  const u0 = await ui(s); dbg('newWorld: ui', JSON.stringify(u0), 'n', w.n);
-  for (let r = u0.row; r < w.n; r++) await press(s, BTN.DOWN, 3);
+  await rowTo(s, w.n);
   await press(s, BTN.A, 4); await run(s, 6, 0);
   let u = await ui(s);
   if (u.ui !== 2) throw new Error('NEW WORLD did not open the page: ui ' + u.ui);
@@ -248,7 +255,7 @@ async function touch(s, dx) {
 
 // ================================================================ seeds
 const PINS = [['LANTERN', 901145679], ['lantern', 901145679], ['Lantern', 901145679], ['MOSS', 537708435], ['A', 67892940], ['ZZZZZZZZZZZZ', 869497701], ['007', 583742990], ['1234567890', 554231876],
-  ['0', 0], ['1', 1], ['999999999', 999999999], ['1000000000', 1058825284], ['a1', 466997319], ['ABC', 478424939], ['12AB', 391277705], ['EMBER', 280662500], ['0007', 787335120], ['00', 569209421],
+  ['0', 0], ['1', 1], ['999999999', 999999999], ['1000000000', 1000000000], ['1073741823', 1073741823], ['1073741824', 0], ['a1', 466997319], ['ABC', 478424939], ['12AB', 391277705], ['EMBER', 280662500], ['0007', 787335120], ['00', 569209421],
   ['9', 9], ['10', 10], ['100', 100], ['LONG LAND', 1057601864], ['QUILL', 481281942], ['DUSK1', 41427483], ['42', 42], ['31415926', 31415926], ['2147483648', 651603412]];
 async function seedsSection() {
   section('seeds');
@@ -264,8 +271,8 @@ async function seedsSection() {
   check((await wordNumber(s, '7')) !== (await wordNumber(s, '07')) && (await wordNumber(s, '07')) !== (await wordNumber(s, '007')), 'a digit text with a zero in front is a word of its own, never silently the number');
   // two different digit texts are two different numbers (digits alone are the number): 100000 of them
   let clash = 0; const seen = new Map();
-  for (const t of ['1', '12', '123', '1234', '12345', '123456', '1234567', '12345678', '123456789', '999999999', '0']) { const n = await wordNumber(s, t); if (n !== +t) clash++; seen.set(n, t); }
-  check(clash === 0, 'digit texts of one to nine digits are their number');
+  for (const t of ['1', '12', '123', '1234', '12345', '123456', '1234567', '12345678', '123456789', '999999999', '1000000000', '1073741823', '0']) { const n = await wordNumber(s, t); if (n !== +t) clash++; seen.set(n, t); }
+  check(clash === 0, 'digit texts up to 1073741823, the greatest number of the land, are their number: the number a world shows can always be typed again');
   // the control: a rule that does not fold case would make "lantern" another land
   const sm = await boot(new Host(), mutate(CART, 'fn wd_upper(c: i64) -> i64 { return (c >= 97 && c <= 122) ? c - 32 : c; }', 'fn wd_upper(c: i64) -> i64 { return c; }'));
   await run(sm, 3, 0);
@@ -278,16 +285,14 @@ async function seedsSection() {
 async function playWorld(s) { await press(s, BTN.A, 4); const st = await untilMode(s, 2, 4000); await run(s, 20, 0); return st; }
 async function listPlay(s, i) {            // from the title: the list, row i, A, PLAY (the first choice), A
   await openList(s, BTN.DOWN);
-  let u = await ui(s);
-  while (u.row !== i) { await press(s, BTN.DOWN, 3); u = await ui(s); }
+  await rowTo(s, i);
   await press(s, BTN.A, 4); await run(s, 6, 0);
   await press(s, BTN.A, 4);
   const st = await untilMode(s, 2, 4000); await run(s, 20, 0); return st;
 }
 async function listChoose(s, i, k) {        // the list, row i, A, then k presses of DOWN, A (rename 1, erase 2 when nothing can grow)
   await openList(s, BTN.DOWN);
-  let u = await ui(s);
-  while (u.row !== i) { await press(s, BTN.DOWN, 3); u = await ui(s); }
+  await rowTo(s, i);
   await press(s, BTN.A, 4); await run(s, 6, 0);
   for (let j = 0; j < k; j++) await press(s, BTN.DOWN, 3);
   await press(s, BTN.A, 4); await run(s, 6, 0);
@@ -748,8 +753,7 @@ async function startsSection() {
 // ================================================================ noroom: twelve worlds (HOME and eleven), then the list says so before anything is made
 async function quickNew(s, text) {
   await openList(s);
-  const w = await worlds(s); const u0 = await ui(s);
-  for (let r = u0.row; r < w.n; r++) await press(s, BTN.DOWN, 3);
+  await rowTo(s, (await worlds(s)).n);
   await press(s, BTN.A, 4); await run(s, 6, 0);
   await typed(s, text);
   await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await run(s, 20, 0);
@@ -765,7 +769,7 @@ async function noroomSection() {
   await openList(s);
   let u = await ui(s);
   check(u.room === false, 'with twelve worlds the list knows there is no room, before anything is made');
-  for (let r = u.row; r < w.n; r++) await press(s, BTN.DOWN, 3);
+  await rowTo(s, w.n);
   await press(s, BTN.A, 4); await run(s, 6, 0);
   u = await ui(s); w = await worlds(s);
   check(u.ui === 0 && w.n === 12, 'A on NEW WORLD makes nothing (the page does not open, still twelve)');
@@ -786,6 +790,179 @@ async function noroomSection() {
   host.drv.unbind();
 }
 
+// ================================================================ safe: what must never happen to a world, tried one by one
+const probe = async (s) => { s.cmd(313); const e = (await tk(s, 0)).extra; return { ask: e[0], kept: e[1], slot12: e[2], nact: e[3], act0: e[4], fires: e[5] }; };
+const cellAt = async (s, x, y, z) => { s.cmd(305, x, y, z); return (await tk(s, 0)).extra[0]; };
+const things = async (s, n) => { for (let i = 0; i < n; i++) await cmd(s, 4, 10 + i, 3, 4); };              // n heaps of four in the satchel
+async function reboot(host, src, seed) {                       // the program starts again: the big saves, the regions and the ordinary slots are what the store holds
+  host.be.dead = true; host.drv.unbind(); host.be.dead = false;
+  const p = M._ec_saves() >> 2; host.settings = {}; for (let i = 0; i < 50; i++) host.settings[i] = M.HEAP32[p + i];
+  const s = await boot(host, src, { seed }); await toTitle(s); return s;
+}
+async function leaving(s, n) { M._ec_set_leaving(1); await run(s, n || 4, 0); M._ec_set_leaving(0); await flush(s); await run(s, 12, 0); }      // the window closes: the host lets the cart run a few ticks more
+async function threeWorlds(src) {                        // HOME, ONE (LANTERN) and TWO (42), each played, saved, with one block that was built; the title of TWO
+  const host = new Host(); const s = await boot(host, src); await toTitle(s);
+  const at = [];
+  const build = async () => { const c = await cur(s); await touch(s, 1); at.push([c.bx + 1, 40, c.bz + 3]); await leaveToTitle(s); };
+  await playWorld(s); await build();
+  await openList(s); await newWorld(s, { name: 'ONE', seed: 'LANTERN' }); await build();
+  await openList(s); await newWorld(s, { name: 'TWO', seed: '42' }); await build();
+  return { host, s, at };
+}
+const names = (w) => w.w.map((x) => x.name + ':' + x.id + ':' + x.stext + ':' + x.ver).sort().join(' ');
+const ALL3 = async (s) => names(await worlds(s));
+
+// SETTINGS on the title and the window closes: nothing of a run that was never begun, or of another world's, goes over a save
+async function settingsClose(src) {
+  const host = new Host(); let s = await boot(host, src); await toTitle(s);
+  await playWorld(s); await things(s, 3); await cmd(s, 17); await run(s, 20, 0); await leaveToTitle(s);
+  s = await reboot(host, src);
+  await press(s, BTN.SELECT, 3); const mode = (await tk(s, 0)).mode; await leaving(s);
+  s = await reboot(host, src); await playWorld(s);
+  const inv = (await tk(s, 0)).inv;
+  // another world's run in memory: ONE is played and erased, the title shows HOME, SETTINGS, the window closes
+  await leaveToTitle(s); await openList(s); await newWorld(s, { name: 'ONE', seed: '5' }); await touch(s, 0); await leaveToTitle(s);
+  await listChoose(s, 1, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 95); await toTitle(s); await run(s, 60, 0);
+  await press(s, BTN.SELECT, 3); await leaving(s);
+  s = await reboot(host, src); await playWorld(s);
+  const inv2 = (await tk(s, 0)).inv; host.drv.unbind();
+  return { mode, inv, inv2 };
+}
+// the last seconds before another world is chosen: the save of the clock is still being written when the player leaves
+async function busySwitch(src) {
+  const { host, s } = await threeWorlds(src);
+  await playWorld(s); s.slotDelay = host.slotDelay = () => 40;
+  await cmd(s, 17); await run(s, 2, 0); await things(s, 3);
+  await press(s, BTN.START, 3); await press(s, BTN.B, 3); await run(s, 6, 0);
+  await listPlay(s, 0); await run(s, 60, 0); await leaveToTitle(s); await run(s, 60, 0);
+  await listPlay(s, 2);
+  const inv = (await tk(s, 0)).inv; host.drv.unbind(); return inv;
+}
+// the list itself is lost: never written, written over by a second window that knows only HOME, or damaged in both copies
+async function lostList(src, how) {
+  const { host, s: s0, at } = await threeWorlds(src);
+  const was = await ALL3(s0);
+  let s;
+  if (how === 'stale') {
+    const h2 = new Host(); const s2 = await boot(h2, src); await toTitle(s2); await playWorld(s2); await touch(s2, 0); await leaveToTitle(s2);
+    host.drv.unbind(); const old = h2.bs.best(4); h2.drv.unbind();
+    host.bs.write(4, 1000, old.bytes, false);
+  } else { host.drv.unbind(); if (how === 'gone') host.bs.slots[4] = { a: null, b: null }; else host.bs.damaged[4] = true; }
+  s = await reboot(host, src); await run(s, 30, 0);
+  const now = await ALL3(s); const written = how !== 'damaged' || !host.bs.damaged[4];
+  s = await reboot(host, src);
+  const again = await ALL3(s);
+  let built = 0, seedok = 0;
+  if (again === was) for (let i = 0; i < 3; i++) { await listPlay(s, i); if ((await cellAt(s, ...at[(await cur(s)).id - HOME_ID])) === K.B_SLATE) built++; const c = await cur(s); if (c.have === 1) seedok++; await leaveToTitle(s); }
+  host.drv.unbind();
+  return { ok: now === was && again === was && written && built === 3 && seedok === 3, was, now, built, seedok };
+}
+// a damaged block of a world that is chosen in the list: the player is asked, what was built stays, and the world can be saved again
+async function damagedWorld(src) {
+  const { host, s: s0, at } = await threeWorlds(src); host.drv.unbind(); void s0;
+  host.bs.damaged[5] = true;
+  let s = await reboot(host, src);
+  await openList(s); await rowTo(s, 1); await press(s, BTN.A, 4); await run(s, 6, 0); await press(s, BTN.A, 4);
+  await run(s, 5, 0); let st = await tk(s, 0); for (let i = 0; i < 3000 && st.mode === 0; i++) st = await tk(s, 0);
+  await run(s, 6, 0);
+  const asked = (await tk(s, 0)).mode === 1 && (await probe(s)).ask === 2;
+  if (asked) { await press(s, BTN.A, 4); await untilMode(s, 2, 2000); }
+  await touch(s, 4); const b = blockOf(host, 5);
+  const r = { asked, saved: !!(b && b.length > 8192), built: (await cellAt(s, ...at[1])) === K.B_SLATE, id: (await cur(s)).id, kept: (await probe(s)).kept };
+  host.drv.unbind(); return r;
+}
+// HOME's block is damaged and its run begun again, the program dies before the first save; then another world is played and saved: HOME's land must still be HOME's
+async function keptHome(src) {
+  const { host, s: s0, at } = await threeWorlds(src); host.drv.unbind(); void s0;
+  host.bs.damaged[3] = true;
+  let s = await reboot(host, src);
+  await openList(s); await rowTo(s, 0); await press(s, BTN.A, 4); await run(s, 6, 0); await press(s, BTN.A, 4);
+  let st = await tk(s, 0); for (let i = 0; i < 3000 && st.mode === 0; i++) st = await tk(s, 0);
+  await run(s, 6, 0); if ((await tk(s, 0)).mode === 1) { await tk(s, bit(BTN.A)); s.slotDelay = (slot) => (slot === 3 ? 100000 : 1); await untilMode(s, 2, 2000); }
+  await run(s, 10, 0); s.kill(false);
+  host.slotDelay = null; s = await reboot(host, src);
+  const kept = (await probe(s)).kept;
+  await listPlay(s, 1); await touch(s, 6); await leaveToTitle(s);
+  s = await reboot(host, src);
+  await listPlay(s, 0);
+  const r = { kept, built: (await cellAt(s, ...at[0])) === K.B_SLATE, id: (await cur(s)).id }; host.drv.unbind(); return r;
+}
+// a game that knows land 2: the first world of a new player is the newest; HOME of today is land 1; HOME of land 2 stays so without its list; an erase of HOME that dies in the middle is finished
+async function landOfHome(src2) {
+  const r = {};
+  let host = new Host(); let s = await boot(host, src2); await toTitle(s); await playWorld(s);
+  r.fresh = (await cur(s)).ver; await touch(s, 0); await leaveToTitle(s);
+  host.bs.slots[4] = { a: null, b: null }; s = await reboot(host, src2); r.alone = (await cur(s)).ver; host.drv.unbind();
+  host = new Host(); s = await boot(host); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s); const seed = (await cur(s)).seed;      // the game of today
+  s = await reboot(host, src2); r.today = (await cur(s)).ver;
+  host.slotDelay = s.slotDelay = (slot) => (slot === 3 ? 400 : 2);
+  await listChoose(s, 0, 3); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 95); await run(s, 60, 0);
+  s.kill(false); host.slotDelay = null; s = await reboot(host, src2, 43); await run(s, 60, 0);
+  const c = await cur(s); r.erased = c.seed !== seed && c.ver === 2 && c.have === 0; r.mixed = c.seed === seed && c.ver !== 1; host.drv.unbind();
+  return r;
+}
+// a world of a land this game does not know is shown and not played; the game that knows it plays it on
+async function newerWorld(src2) {
+  const host = new Host(); let s = await boot(host, src2); await toTitle(s); await playWorld(s); await touch(s, 0); await leaveToTitle(s);
+  const homeVer = (await cur(s)).ver;
+  await openList(s); await newWorld(s, { name: 'NEWER', seed: '9' }); await touch(s, 1); await leaveToTitle(s);
+  await listPlay(s, 0); await leaveToTitle(s); await listPlay(s, 1); await leaveToTitle(s);
+  const b = blockOf(host, 5), g = host.regionBytes(4001);
+  s = await reboot(host);                                 // the game of land 1
+  const c = await cur(s); await openList(s); await rowTo(s, 1); await press(s, BTN.A, 4); await run(s, 6, 0);
+  const p = await probe(s); await press(s, BTN.B, 3); await press(s, BTN.B, 3); await run(s, 60, 0);
+  const same = Buffer.compare(blockOf(host, 5), b) === 0 && Buffer.compare(host.regionBytes(4001), g) === 0;
+  await press(s, BTN.A, 4); await run(s, 300, 0); const mode = (await tk(s, 0)).mode;      // HOME is of land 2 as well here: A on the title does not play it under rule 1
+  s = await reboot(host, src2); await listPlay(s, 1); const d = await cur(s); host.drv.unbind();
+  return { homeVer, cur: c.id, act0: p.act0, same, mode, back: d.id === 4001 && d.ver === 2 && d.have === 1 };
+}
+async function safeSection() {
+  section('safe');
+  const src2 = withRule2(CART);
+  let r = await settingsClose(CART);
+  check(r.mode === 5 && r.inv >= 12, 'SETTINGS on the title, and the window closes: the satchel of the save is still there (' + JSON.stringify(r) + ')');
+  check(r.inv2 >= 12, 'and the run of an erased world does not go into the world on the title');
+  control((await settingsClose(mutate(CART, 'g_sv_left == 0 && g_run_on != 0 && ', 'g_sv_left == 0 && '))).inv < 12, 'a game that saves a run nobody has begun');
+  r = await busySwitch(CART);
+  check(r >= 12, 'what one had when one left a world is saved, also when a save was being written just then (' + r + ')');
+  control((await busySwitch(mutate(CART, 'fn save_last() { g_sv_last = 1; ', 'fn save_last() { '))) < 12, 'a last save that is refused while another is being written');
+  for (const how of ['gone', 'stale', 'damaged']) { r = await lostList(CART, how); check(r.ok, 'the list is ' + how + ': the worlds come back from their blocks, with name, seed and land, and the list is written again (' + JSON.stringify(r) + ')'); }
+  control(!(await lostList(mutate(CART, '{ wd_adopt(sl); }', '{ }'), 'stale')).ok, 'a game that believes the list alone');
+  r = await damagedWorld(CART);
+  check(r.asked && r.saved && r.built && r.id === 4001 && r.kept === 0, 'a world with a damaged block, chosen in the list: asked first, its buildings stay, it is saved again (' + JSON.stringify(r) + ')');
+  r = await keptHome(CART);
+  check(r.kept === 1 && r.built && r.id === HOME_ID, 'HOME begun again on its land, and the program dies: the save of another world does not take the land away (' + JSON.stringify(r) + ')');
+  control(!(await keptHome(mutate(CART, 'if (g_sv_slot == WD_HOME_SLOT && load(LL_KEPT) != 0)', 'if (load(LL_KEPT) != 0)'))).built, 'another world\'s save that clears HOME\'s mark');
+  r = await landOfHome(src2);
+  check(r.fresh === 2 && r.today === 1, 'the first world of a new player has the newest land, the HOME of today keeps land 1 (' + JSON.stringify(r) + ')');
+  check(r.alone === 2, 'HOME without a list has the land its block names');
+  check(r.erased && !r.mixed, 'HOME erased, and the program dies before its block is gone: the erase is finished at the next start, never the old world on another land');
+  control(!(await landOfHome(mutate(src2, 'if (get32(a, 8) != 0) { g_wd_er = 1; g_wd_ert = 0; }', ''))).erased, 'a game that forgets an erase it did not live to finish');
+  r = await newerWorld(src2);
+  check(r.homeVer === 2 && r.act0 !== 0 && r.same && r.mode === 9 && r.back, 'a world of a land the game does not know is shown and not played, and nothing of it is written; the newer game plays it on (' + JSON.stringify(r) + ')');
+  // the state of one world never leaks into the next: a new world after a much played HOME is byte for byte the one of a fresh machine
+  const fresh = async (dirty) => {
+    const host = new Host(); const s = await boot(host); await toTitle(s);
+    if (dirty) { await playWorld(s); await things(s, 9); await cmd(s, 7, 255, 1); await cmd(s, 3, 90000); await cmd(s, 21, 300, 200); await cmd(s, 314); const p = await probe(s); await leaveToTitle(s); const w = await worlds(s); check(p.fires === 3 && w.w[0].fires === 3 && w.w[0].day === 3, 'the list tells the day and the fires of a world (' + JSON.stringify(w.w[0]) + ')'); }
+    await openList(s); await newWorld(s, { name: 'SAME', seed: '5' }); await run(s, 100, 0); await cmd(s, 17); await run(s, 20, 0); await flush(s);
+    const b = blockOf(host, 5); host.drv.unbind(); return b;
+  };
+  const f0 = await fresh(false), f1 = await fresh(true);
+  check(f0.length > 8192 && Buffer.compare(f0, f1) === 0, 'a new world after a much played one is byte for byte the one of a fresh machine');
+  // the list: the world played last on top, the title goes on with it in one press, names that fit
+  const { host, s } = await threeWorlds(CART);
+  s.cmd(315); let o = (await tk(s, 0)).extra; await openList(s); s.cmd(315); o = (await tk(s, 0)).extra;
+  check(o.join() === '2,1,0', 'the rows stand in the order of play, the last on top (' + o.join() + ')');
+  await press(s, BTN.B, 3); await run(s, 4, 0); await playWorld(s);
+  check((await cur(s)).id === 4002, 'with three worlds one press of A on the title goes on in the one that was played last');
+  await leaveToTitle(s); await listChoose(s, 2, 2); await press(s, BTN.A, 4); await run(s, 4, 0); await holdA(s, 95); await toTitle(s);
+  check((await cur(s)).id === 4001 && (await cur(s)).have === 1, 'the world of the title is erased: the one played before it stands there');
+  const nm = new Set(); let long = 0;
+  for (let k = 0; k < 256; k += 32) { s.cmd(312, k); const e = (await tk(s, 0)).extra; for (let i = 0; i < 32; i++) { if (e[i * 15] > 12) long++; nm.add(word(e.slice(i * 15 + 1, i * 15 + 15))); } }
+  check(long === 0 && nm.size === 256 && [...nm].every((x) => /^[A-Z]{3,6} [A-Z]{3,5}$/.test(x)), '256 names are offered, all different, none longer than twelve letters (' + long + ' too long, ' + nm.size + ')');
+  host.drv.unbind();
+}
+
 // ================================================================ main
 async function main() {
   M = await require(MODULE)();
@@ -793,6 +970,7 @@ async function main() {
   if (mk > 0) { await makeOld(path.resolve(process.argv[mk + 1])); return; }
   if (want('seeds')) await seedsSection();
   if (want('worlds')) await worldsSection();
+  if (want('safe')) await safeSection();
   if (want('keys')) await keysSection();
   if (want('noroom')) await noroomSection();
   if (want('grow')) await growSections();

@@ -122,9 +122,12 @@ fn save_soon() { g_save_req = 1; }
 fn save_bad() -> bool { let st: i64 = blob_info(bslot(), 0); return st == 3 || st == 4; }
 fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], bslot()); } }
 
-// begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
+// begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish. A save of the clock is left out while the one before it is being written; the
+// last one of a run (going to the title, where another world may be chosen, or the program ends) never is: the console keeps the newer bytes and hands them over after the older
+fn save_last() { g_sv_last = 1; save_world(); g_sv_last = 0; }
 fn save_world() {
-    if (blob_info(bslot(), 0) == 1) { return; }
+    if (g_sv_last == 0 && blob_info(bslot(), 0) == 1) { return; }
+    g_sv_slot = bslot();
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
@@ -154,8 +157,8 @@ fn save_world() {
 // the host's answer
 fn sv_poll() {
     if (g_sv_state == 1) {
-        let st: i64 = blob_info(bslot(), 0);
-        if (st == 2) { g_sv_state = 2; g_sv_ok += 1; if (g_world == 3 && load(LL_KEPT) != 0) { save(LL_KEPT, 0); } }
+        let st: i64 = blob_info(g_sv_slot, 0);
+        if (st == 2) { g_sv_state = 2; g_sv_ok += 1; if (g_sv_slot == WD_HOME_SLOT && load(LL_KEPT) != 0) { save(LL_KEPT, 0); } }
         else if (st == 3 || st == 4) { g_sv_state = 3; }
     }
     g_sv_t += 1;
