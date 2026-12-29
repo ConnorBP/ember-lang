@@ -140,10 +140,10 @@ async function putCart(c) {
   const has = await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
   if (!has) {
     await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
-    await sleep(1500);
+    await wait(c, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000);
     await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
     await c.send('Input.insertText', { text: SRC });
-    await sleep(800);
+    await wait(c, 'EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0', 10000);
     await c.ev("EP.App.compile('reset')");   // a cold start (the cart's entry runs: vox_endless), not a hot swap that keeps the old cart's state
   }
   const up = await wait(c, 'EP.App.state.loaded && EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
@@ -232,7 +232,7 @@ async function viaLeave(name, leave, optsAfter = {}) {
   check(back === sNew, name + ': every block is there when the page is opened again (check ' + back + ' against ' + sNew + ')');
   want = sNew;
 }
-await viaLeave('reload', async () => { await t.send('Page.reload'); await sleep(800); return t; });
+await viaLeave('reload', async () => { await t.send('Page.reload'); await wait(t, 'document.readyState === "complete"', 30000); return t; });
 await viaLeave('closing the tab', async () => { await closeTab(t); });
 await viaLeave('the tab goes to the background', async () => {
   const other = await openTab('about:blank');
@@ -245,11 +245,11 @@ await viaLeave('the tab goes to the background', async () => {
 });
 await viaLeave('the back button', async () => {
   await t.send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/elsewhere.html' });
-  await sleep(1200);
+  await wait(t, 'location.pathname.indexOf("elsewhere.html") >= 0 && document.readyState === "complete"', 15000);
   const h = await t.send('Page.getNavigationHistory');
   const e = h.result.entries[h.result.currentIndex - 1];
   await t.send('Page.navigateToHistoryEntry', { entryId: e.id });
-  await sleep(2500);
+  await wait(t, 'location.pathname.indexOf("elsewhere.html") < 0 && document.readyState === "complete"', 15000);
   return t;
 });
 
