@@ -442,6 +442,7 @@
   const BLOB_SLOTS = 16;                          // the big-save slots of a cart (console_blob.hpp kSlots)
   function blobSlotsOf(v) { const a = []; for (let s = 0; s < BLOB_SLOTS; s++) a.push(v); return a; }
   let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = blobSlotsOf(false);
+  let worldsHold = false;   // an import is replacing this cart's worlds: nothing of the cart that runs is stored any more (importWorlds)
   function crc32(u8) {
     let t = crc32.t;
     if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } }
@@ -704,7 +705,6 @@
     blobOpen().then(function (db) { if (!db) regionNoDb = true; });
     regionDriver.bind();
   }
-  let worldsHold = false;   // an import is replacing this cart's worlds: nothing of the cart that runs is stored any more (importWorlds)
   function regionPoll() { if (regionDriver && !worldsHold) regionDriver.poll(); }
   function regionFlush() { if (regionDriver && M && !crashed && !worldsHold) safe(function () { regionDriver.flush(); }); }
   // The cart that runs is about to be unloaded, and no tick of it comes any more: the changes of its world and its saves go to the store now. leaving() is up while the saves are taken:
