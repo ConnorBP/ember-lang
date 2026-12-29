@@ -20,6 +20,10 @@ case "$line0" in *"nums=5["*) ok "after tick 1 the entries are there" ;; *) bad 
 # a bounded list (`T[..N]`) prints like a growable one: its length, its first elements, an element by its index
 line3="$(run "$CART" --ticks 2 --watch 'note,note[1],note[5]' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 [ "$line3" = "watch t2 note=2[72,73] note[1]=73 note[5]=none" ] && ok "a bounded list prints its length and elements" || bad "bounded list line: $line3"
+# a map of texts prints key:value with escaped blanks and long values trimmed
+line4="$(run "$CART" --ticks 2 --watch 'says,says[MIRA],says[NONE]' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
+want4='watch t2 says=2{"MIRA":"hello\x20world","OSK":"a\x20very\x20long\x20message\x20..."} says[MIRA]="hello\x20world" says[NONE]=none'
+[ "$line4" = "$want4" ] && ok "a map of texts prints quoted values (long values trimmed)" || bad "says line: $line4"
 # a scalar and an array global still print as before, and a name that is nothing is ?
 line2="$(run "$CART" --ticks 2 --watch 'done,nothing' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 [ "$line2" = "watch t2 done=1 nothing=?" ] && ok "scalars are as before, an unknown name is ?" || bad "scalar line: $line2"

@@ -1757,7 +1757,8 @@ bool watch_value(const char* name, std::string* out) {
         vt = part("v");
         kt = part("k");
     }
-    const bool text_keys = v.text & 1;
+    const bool text_keys = (v.text & 1) != 0;
+    const bool text_vals = (v.text & 2) != 0;
     auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
         if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty() || et->is_float()) return false;
         if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
@@ -1770,24 +1771,29 @@ bool watch_value(const char* name, std::string* out) {
         *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
         return true;
     };
-    auto val_at = [&](int64_t i, std::string* s) { return scalar(vt, v.values + uint64_t(i) * v.esz, s); };
-    auto key_at = [&](int64_t i, std::string* s) {
-        if (text_keys) {
-            uint32_t a, e;
-            std::memcpy(&a, v.keys + uint64_t(i) * v.ksz, 4);
-            std::memcpy(&e, v.keys + uint64_t(i) * v.ksz + 4, 4);
-            if (a > e || int64_t(e) > v.letters_len) return false;
-            std::string r = "\"";
-            for (uint32_t j = a; j < e; ++j) {
-                const unsigned char c = v.letters[j];
-                if (c == '"' || c == '\\') { r += '\\'; r += char(c); }
-                else if (c > 32 && c < 127) r += char(c);
-                else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); r += b; }   // a blank too: no blanks inside a value
-                if (r.size() > 80) { r += "..."; break; }
-            }
-            *s = r + "\"";
-            return true;
+    auto quote_text = [&](const uint8_t* entry, uint32_t stride, int64_t i, size_t max_chars, std::string* s) {
+        if (!entry || !v.letters || stride < 8) return false;
+        uint32_t a, e;
+        std::memcpy(&a, entry + uint64_t(i) * stride, 4);
+        std::memcpy(&e, entry + uint64_t(i) * stride + 4, 4);
+        if (a > e || int64_t(e) > v.letters_len) return false;
+        std::string r = "\"";
+        for (uint32_t j = a; j < e; ++j) {
+            const unsigned char c = v.letters[j];
+            if (c == '"' || c == '\\') { r += '\\'; r += char(c); }
+            else if (c > 32 && c < 127) r += char(c);
+            else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); r += b; }   // a blank too: no blanks inside a value
+            if (r.size() > max_chars) { r += "..."; break; }
         }
+        *s = r + "\"";
+        return true;
+    };
+    auto val_at = [&](int64_t i, std::string* s) {
+        if (text_vals) return quote_text(v.values, v.esz, i, 32, s);
+        return scalar(vt, v.values + uint64_t(i) * v.esz, s);
+    };
+    auto key_at = [&](int64_t i, std::string* s) {
+        if (text_keys) return quote_text(v.keys, v.ksz, i, 80, s);
         return scalar(kt, v.keys + uint64_t(i) * v.ksz, s);
     };
     // the index of a map key given as text (a number for a number map)

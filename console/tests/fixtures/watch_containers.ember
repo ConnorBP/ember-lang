@@ -4,6 +4,7 @@ global nums: i64[..];
 global dots: Dot[..];
 global stock: map[u32]i64;
 global ages: map[string]i64;
+global says: map[string]string;
 global many: i64[..];
 global note: u8[..8];          // a bounded list: its length and elements lie in the globals
 global done: bool = false;
@@ -17,6 +18,8 @@ fn tick() {
     stock[7] = 1;
     stock[14] = 2;
     ages["Romi"] = 7;
+    says["MIRA"] = "hello world";
+    says["OSK"] = "a very long message that gets trimmed cleanly in watch output";
     for (let mut i: i64 = 0; i < 12; i += 1) { push(many, i); }
     push(note, 'H'); push(note, 'I');
     done = true;
