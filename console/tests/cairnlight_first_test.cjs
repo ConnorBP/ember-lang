@@ -273,9 +273,14 @@ async function afterwards(b, R) {
   await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz, 'back in the Long Land: three fires burn, the pot stands, one is where one was (' + [s.world, s.n, s.ps, s.bx - was.bx, s.bz - was.bz] + ')');
   check((await block(b, pot.x, pot.y, pot.z)) === K.B_POT && (await block(b, h.x + 5, h.foot + 1, h.z - 7)) === K.B_BRICKS, 'the pot stands before the door, and the bricks that were set a moment before leaving');
+  await b.cmd(4, 2, K.B_BOARDS, 7); await b.idle(5); s = await b.state(); const bag = s.inv;      // something to lose
   await leave(); for (let i = 0; i < 24; i++) b.host.saves.set(i, b.M.HEAP32[(b.M._ec_saves() >> 2) + i]);
+  // the settings opened on the title, and the window is closed: no run has begun there, so nothing may go over the save (an empty satchel and no fires did, once)
+  await b.boot(CART); await b.toTitle(); await b.press(BTN.SELECT, 3); await b.idle(5); s = await b.state(); check(s.mode === 5, 'SELECT on the title opens the settings (' + s.mode + ')');
+  b.M._ec_set_leaving(1); await b.idle(30); b.M._ec_set_leaving(0); await b.flush();
   await b.boot(CART); await b.toTitle(); await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz && (await block(b, pot.x, pot.y, pot.z)) === K.B_POT, 'another run of the program: the same fires, the same place, the pot where it was set down (' + [s.world, s.n, s.ps] + ')');
+  check(bag > 0 && s.inv === bag, 'and the satchel is as full as it was, although the window was closed in the settings of the title (' + s.inv + ' of ' + bag + ' things)');
   await b.idle(60); b.pot = pot; b.tiles.clear(); const back = await b.fetchPot(); s = await b.state();
   check(back && s.ps === 1 && s.pot > 5000, 'and it is taken up with its ember (' + (back ? s.pot : b.why) + ')');
   check((await block(b, h.x - 1, h.foot + 4, h.z + 1)) > 0 && (await block(b, h.x - 1, h.foot + 5, h.z)) > 0 && (await block(b, h.x, h.y, h.z)) === K.B_FIRE, 'the mended stair and the fire of home are as they were');
