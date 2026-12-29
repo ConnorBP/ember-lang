@@ -146,7 +146,7 @@
             };
             glueNode.onprocessorerror = function () {
               if (c !== ctx || !mixReady) return;
-              try { musicBus.disconnect(); } catch (e2) { /* ignore */ }
+              try { musicBus.disconnect(glueNode); } catch (e2) { /* ignore */ }
               try { glueNode.disconnect(); } catch (e2) { /* ignore */ }
               try { musicBus.connect(master); } catch (e2) { /* ignore */ }
               onLog('music mix: the glue processor stopped, so the music plays without glue and ducking');
