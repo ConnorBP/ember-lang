@@ -34,7 +34,7 @@ fn kp_after_load() {
 }
 fn kp_tick_lots() {          // one lot of the nine a tick
     let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
-    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; kp_sl_i = 0 - 1; }
+    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; kp_sl_i = 0 - 1; kp_took_x = 1 << 40; }
     if (kp_i >= 9 || vox_ready() < 48) { return; }
     let i: i64 = kp_i; let ax: i64 = lx + i % 3 - 1; let az: i64 = lz + i / 3 - 1;
     if ((kp_t & 15) != 0 && !lq_known(ax, az)) { return; }
