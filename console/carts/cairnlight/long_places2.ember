@@ -1,0 +1,201 @@
+// THE LONG LAND, RULE 2: the twelve small places of plan 4.7 (wave 4). Each stands in a lot of 64 x 64 that rule 1 left empty, at most 11 blocks round its middle, and has something to take (a crate: a cache that the game
+// opens once), to use or to know. Never on a road, a river or a village, never the kind of one of the eight neighbours. What a place is made of follows the land (LQ_WALL).
+//   0 stub of old track   1 broken bridge   2 sunken boat   3 charcoal stack   4 shadow tower   5 well into a cave   6 sluice with a dry lake   7 frozen ship   8 salt pan   9 keeper's grave   10 Mossback's nest   11 an arch
+// The shadow tower: the number of its notches is the hour (3 to 5 and 7 to 9 twelfths of the sun's way, 2,400 ticks each; the sun of gpu.ember rises at tick -1,800 of the day); at that hour the tip of its shadow lies on the
+// cache, which is buried one block under the ground. The sun's way is the plane x : z = 1 : 0.42 (gl_sky_setup): the shadow of a point H high is H * cot(angle) / 1.1 along -x and 0.42 as much along -z.
+const LQ_COT: i64[12] = [0, 0, 0, 909, 525, 244, 0, 0 - 244, 0 - 525, 0 - 909, 0, 0];          // thousandths: cot of the sun's angle over 1.1, by twelfths of its way (index 3 to 5, 7 to 9)
+const LQ_TOWER_H: i64 = 10;
+fn lq_pkind(nx: i64, nz: i64) -> i64 { let r: i64 = lq_hash(nx, nz, 1) % 100; return r >= 36 ? lq_hash(nx, nz, 3) % 12 : 0 - 1; }
+fn lq_pbeaten(lx: i64, lz: i64, k: i64) -> bool {          // a neighbour of the same kind with a bigger number wins: never the kind of one of the eight neighbours
+    let h: i64 = lq_hash(lx, lz, 4);
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let nx: i64 = lx + i % 3 - 1; let nz: i64 = lz + i / 3 - 1;
+        if (i != 4 && lq_pkind(nx, nz) == k) { let nh: i64 = lq_hash(nx, nz, 4); if (nh > h || (nh == h && nx * 4096 + nz > lx * 4096 + lz)) { return true; } }
+    }
+    return false;
+}
+fn lq_tower_hour(h: i64) -> i64 { let t: i64 = 3 + (h >> 4) % 6; return t >= 6 ? t + 1 : t; }          // 3, 4, 5, 7, 8, 9
+fn lq_tip_x(cx: i64, hour: i64) -> i64 { return cx - (LQ_TOWER_H * LQ_COT[hour]) / 1000; }          // the shadow of the top face's middle, to the block
+fn lq_tip_z(cz: i64, hour: i64) -> i64 { return cz - (LQ_TOWER_H * LQ_COT[hour] * 42) / 100000; }
+fn lq_bad_ground(cx: i64, cz: i64, rough: i64) -> bool {          // wet, steep, a village, a fire or a road near the middle: no place there (as ll_lot_bad_ground, with the reasons counted)
+    let m: i64 = 8;
+    let h0: i64 = ll_ground(cx, cz); lq_land = ll_o_b; let mut lo: i64 = h0; let mut hi: i64 = h0;
+    if (ll_o_v != 0) { return true; }
+    for (let mut j: i64 = 0; j < 4; j += 1) { let g: i64 = ll_ground(cx + (j < 2 ? m : 0 - m), cz + ((j & 1) == 0 ? m : 0 - m)); lo = min(lo, g); hi = max(hi, g); }
+    if (lo <= LL_SEA + 2 || hi > 50) { return true; }
+    if (hi - lo > rough) { return true; }
+    if (!lq_far_from_all(cx, cz, 24, 40)) { return true; }
+    if (!lq_no_hut(cx, cz, 14) || lq_road_in(cx, cz, cx - 14, cz - 14, cx + 14, cz + 14)) { return true; }
+    if (!lq_pool_free(cx - 12, cz - 12, cx + 12, cz + 12)) { return true; }
+    return false;
+}
+fn lq_place(s: i64, lx: i64, lz: i64, tries: i64) {
+    let k: i64 = lq_pkind(lx, lz);
+    if (k < 0 || lq_pbeaten(lx, lz, k)) { return; }
+    let h: i64 = lq_hash(lx, lz, 5);
+    let mut cx: i64 = 0; let mut cz: i64 = 0; let mut ok: bool = false;
+    for (let mut c: i64 = 0; c < tries && !ok; c += 1) {          // a few tries at the place, the first ones on flat ground: the ground of a lot is seldom flat everywhere
+        let hc: i64 = c == 0 ? h : lq_hash(lx, lz, 20 + c);
+        cx = lx * 64 + 20 + (hc & 31); cz = lz * 64 + 20 + ((hc >> 5) & 31);
+        ok = !lq_bad_ground(cx, cz, c < tries - 2 ? 3 : 7);
+    }
+    if (!ok) { return; }
+    let hy: i64 = ll_ground(cx, cz); let b: i64 = ll_o_b;
+    if (k == 5 && hy < LL_SEA + 10) { return; }
+    lq_k[s] = 8 + k; lq_x[s] = cx; lq_y[s] = hy; lq_z[s] = cz; lq_b[s] = b; lq_h[s] = h;
+    lq_set_box(s, cx - 11, cz - 11, cx + 11, cz + 11);
+    if (k == 4) {
+        let hour: i64 = lq_tower_hour(h >> 3); lq_e[s] = hour;
+        let tx: i64 = lq_tip_x(cx, hour); let tz: i64 = lq_tip_z(cz, hour);
+        lq_a[s] = tx; lq_c[s] = tz;          // (the cache's column; the ground there is levelled with the tower's)
+    }
+}
+
+// ---- drawing a place ----
+global p_cx: i64 = 0; global p_hy: i64 = 0; global p_cz: i64 = 0; global p_w: i64 = 0; global p_b: i64 = 0;
+fn pb(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, id: i64) { ll_b(p_cx + x0, p_hy + y0, p_cz + z0, p_cx + x1, p_hy + y1, p_cz + z1, id); }          // a box and a cell, from the place's middle and the first free cell there
+fn ps(x: i64, y: i64, z: i64, id: i64) { ll_s(p_cx + x, p_hy + y, p_cz + z, id); }
+// level ground of the land's own kind within r blocks of the middle, worked into the slope round it a block a step: a place lies in the land, it is not set on it
+fn pl_level(r: i64) {
+    for (let mut x: i64 = max(p_cx - 11, ll_px0); x <= min(p_cx + 11, ll_px0 + 15); x += 1) { for (let mut z: i64 = max(p_cz - 11, ll_pz0); z <= min(p_cz + 11, ll_pz0 + 15); z += 1) {
+        let v: i64 = ll_g[(x - ll_px0) * 16 + z - ll_pz0]; let h: i64 = v & 255; let d2: i64 = (x - p_cx) * (x - p_cx) + (z - p_cz) * (z - p_cz);
+        let k: i64 = d2 <= r * r ? 0 : ll_isq(d2) - r + 1; let t: i64 = clamp(h, p_hy - k, p_hy + k);
+        if (t == h && k != 0) { continue; }
+        if (t < h) { ll_b(x, t, z, x, h + 1, z, 0); } else if (t > h) { ll_b(x, h - 1, z, x, t - 2, z, LL_UNDER[(v >> 8) & 15]); } else { ll_s(x, t, z, 0); }
+        ll_s(x, t - 1, z, (v >> 12) & 255);
+    } }
+}
+fn pl_disc(r2: i64, y0: i64, y1: i64, id: i64) {          // a round of columns
+    for (let mut x: i64 = max(p_cx - 9, ll_px0); x <= min(p_cx + 9, ll_px0 + 15); x += 1) { for (let mut z: i64 = max(p_cz - 9, ll_pz0); z <= min(p_cz + 9, ll_pz0 + 15); z += 1) {
+        if ((x - p_cx) * (x - p_cx) + (z - p_cz) * (z - p_cz) <= r2) { ll_b(x, p_hy + y0, z, x, p_hy + y1, z, id); }
+    } }
+}
+fn pl_track() {          // the stub of an old line: a bank of stone, track on it, a stop of wood at one end, the other end torn off in the air; a crate the last train left. (The cart that still rolls on it is a thing: the game puts it)
+    pl_level(7);
+    pb(0 - 9, 0 - 2, 0 - 1, 8, 0, 1, B_SLATE); pb(0 - 6, 0 - 2, 0 - 2, 2, 0 - 1, 2, B_SLATE);
+    pb(0 - 9, 0, 0, 8, 0, 0, B_TRACK + 1);
+    pb(9, 0, 0, 9, 0, 0, B_WOOD); pb(8, 0 - 3, 0 - 1, 8, 0 - 1, 0 - 1, B_WOOD); pb(8, 0 - 3, 1, 8, 0 - 1, 1, B_WOOD);
+    pb(0 - 10, 0, 0 - 1, 0 - 10, 2, 0 - 1, B_WOOD); pb(0 - 10, 0, 1, 0 - 10, 2, 1, B_WOOD); pb(0 - 10, 2, 0, 0 - 10, 2, 0, B_WOOD);          // the stop
+    ps(0 - 5, 0, 5, B_CRATE); ps(0 - 4, 0, 5, B_BOARDS); pb(0 - 7, 0, 5, 0 - 7, 3, 5, B_WOOD); ps(0 - 7, 4, 5, B_LAMP_OUT);          // a dead lamp on a post: where it stopped
+}
+fn pl_bridge() {         // a gorge with a pool in it, a deck that breaks off, one pier left standing with a crate on it: jump, bring boards, or climb out of the water by the ladder
+    pl_level(9);
+    pb(0 - 3, 0 - 6, 0 - 8, 4, 0 - 1, 8, 0); pb(0 - 3, 0 - 9, 0 - 8, 4, 0 - 9, 8, B_SLATE); pb(0 - 3, 0 - 8, 0 - 8, 4, 0 - 7, 8, B_WATER);
+    pb(0 - 4, 0 - 9, 0 - 8, 0 - 4, 0 - 2, 8, B_SLATE); pb(5, 0 - 9, 0 - 8, 5, 0 - 2, 8, B_SLATE); pb(0 - 4, 0 - 9, 0 - 9, 5, 0 - 2, 0 - 9, B_SLATE); pb(0 - 4, 0 - 9, 9, 5, 0 - 2, 9, B_SLATE);
+    pb(0 - 9, 0 - 1, 0 - 1, 0 - 3, 0 - 1, 1, B_BOARDS); pb(0 - 2, 0 - 1, 0 - 1, 0 - 2, 0 - 1, 0 - 1, B_BOARDS); pb(0 - 4, 0, 0 - 2, 0 - 4, 2, 0 - 2, B_WOOD); pb(0 - 4, 0, 2, 0 - 4, 3, 2, B_WOOD); pb(0 - 8, 0, 0 - 2, 0 - 8, 1, 0 - 2, B_WOOD);
+    pb(1, 0 - 8, 0, 2, 0 - 2, 1, p_w); pb(1, 0 - 1, 0, 2, 0 - 1, 1, B_BOARDS); ps(2, 0, 1, B_CRATE);          // the pier: three blocks from the end of the deck
+    pb(5, 0 - 1, 0 - 1, 9, 0 - 1, 1, B_ROAD); pb(5, 0, 0 - 2, 5, 3, 0 - 2, B_WOOD);
+    pb(0 - 3, 0 - 8, 3, 0 - 3, 0 - 1, 3, B_LADDER_1 + 2);          // (against the wall at -x)
+}
+fn pl_boat() {           // a boat that sank in a pond: its bow and its mast stand out of the water, the crate lies in the hold
+    pl_level(9);
+    pl_disc(66, 0 - 4, 0 - 2, B_LOAM); pl_disc(50, 0 - 4, 0 - 4, B_MUD); pl_disc(41, 0 - 3, 0 - 1, B_WATER);          // (a wall of earth all round: a way of rule 1 may pass under it)
+    pb(0 - 4, 0 - 3, 0 - 2, 3, 0 - 3, 2, B_BOARDS); pb(0 - 4, 0 - 3, 0 - 2, 4, 0 - 2, 0 - 2, B_BOARDS); pb(0 - 4, 0 - 3, 2, 4, 0 - 2, 2, B_BOARDS); pb(0 - 5, 0 - 3, 0 - 1, 0 - 5, 0 - 2, 1, B_BOARDS);
+    pb(4, 0 - 2, 0 - 1, 5, 0, 1, B_BOARDS); pb(6, 0 - 1, 0, 6, 1, 0, B_BOARDS); pb(3, 0 - 1, 0 - 2, 4, 0 - 1, 0 - 2, B_BOARDS); pb(3, 0 - 1, 2, 4, 0 - 1, 2, B_BOARDS); ps(7, 1, 0, B_WOOD);          // the bow
+    pb(0, 0 - 2, 0, 0, 5, 0, B_WOOD); pb(0, 4, 0 - 2, 0, 4, 2, B_WOOD); pb(0, 2, 1, 0, 3, 2, B_PLASTER); ps(0, 3, 0 - 1, B_PLASTER);          // the mast, a yard, rags of the sail
+    ps(0 - 3, 0 - 2, 0, B_CRATE); ps(0 - 7, 0, 2, B_REEDS); ps(0 - 6, 0, 4, B_REEDS); ps(5, 0, 5, B_REEDS); ps(4, 0, 0 - 6, B_REEDS);
+}
+fn pl_charcoal() {       // a charcoal stack that still smoulders: a black dome with embers in its seams (its heart is emberstone: dig, or leave it as a fire for the night), logs beside it
+    pl_level(7); pl_disc(26, 0 - 1, 0 - 1, B_ASH);
+    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz; let h: i64 = d <= 2 ? 5 : (d <= 5 ? 4 : (d <= 9 ? 3 : (d <= 13 ? 2 : (d <= 20 ? 1 : 0))));
+        if (h > 0) { pb(dx, 0, dz, dx, h - 1, dz, B_CLINKER); }
+    } }
+    pb(0, 0, 0, 0, 3, 0, B_STONE); ps(0, 4, 0, 0); ps(3, 0, 0 - 2, B_STONE); ps(0 - 2, 1, 0 - 2, B_STONE); ps(0 - 3, 0, 2, B_STONE); ps(1, 2, 2, B_STONE);
+    pb(6, 0, 0 - 2, 6, 0, 2, B_WOOD); pb(7, 0, 0 - 2, 7, 1, 2, B_WOOD); pb(8, 0, 0 - 2, 8, 0, 2, B_WOOD); ps(0 - 6, 0, 0 - 1, B_WOOD); ps(0 - 6, 0, 3, B_CRATE);
+}
+fn pl_tower(s: i64) {    // a sundial as high as a house: a tower of cairnstone with a spire, as many black marks on two of its faces as the hour has, the cache one block under the ground where the spire's shadow ends then
+    pl_level(10);
+    pb(0 - 1, 0 - 3, 0 - 1, 1, LQ_TOWER_H - 3, 1, B_CAIRN); pb(0, LQ_TOWER_H - 2, 0, 0, LQ_TOWER_H - 1, 0, B_CAIRN);
+    let n: i64 = lq_e[s];
+    for (let mut i: i64 = 0; i < n; i += 1) {          // two in a row, a row free between them, so that one can count them from afar; the ninth stands alone at the foot
+        let x: i64 = i == 8 ? 0 : (i & 1) * 2 - 1; let y: i64 = i == 8 ? 0 : 7 - (i >> 1) * 2;
+        ps(x, y, 0 - 1, B_CLINKER); ps(x, y, 1, B_CLINKER);
+    }
+    ll_s(lq_a[s], p_hy - 2, lq_c[s], B_CRATE);
+}
+fn pl_well() {           // a well with a roof: a stair winds down inside it to a chamber of moss
+    pl_level(6);
+    pb(0 - 2, 0, 0 - 2, 2, 0, 2, p_w); pb(0 - 1, 0, 0 - 1, 1, 0, 1, 0); pb(0 - 2, 0, 0, 0 - 2, 0, 0, 0); ps(0 - 3, 0 - 1, 0, B_ROAD); ps(0 - 4, 0 - 1, 0, B_ROAD);          // the ring, a gap in it
+    pb(0, 0, 0 - 2, 0, 3, 0 - 2, B_WOOD); pb(0, 0, 2, 0, 3, 2, B_WOOD); pb(0, 4, 0 - 3, 0, 4, 3, B_ROOF); pb(0 - 1, 3, 0 - 3, 0 - 1, 3, 3, B_ROOF); pb(1, 3, 0 - 3, 1, 3, 3, B_ROOF); pb(0, 3, 0 - 1, 0, 3, 1, B_WOOD);          // the roof, the beam
+    pb(0 - 1, 0 - 9, 0 - 1, 1, 0 - 1, 1, 0);
+    pb(0 - 4, 0 - 8, 0 - 8, 4, 0 - 8, 0 - 2, B_SLATE);
+    pb(0 - 3, 0 - 7, 0 - 7, 3, 0 - 4, 0 - 2, 0);          // the chamber
+    for (let mut i: i64 = 0; i < 8; i += 1) {          // the ring of the shaft, a step lower each: (-1,-1) (-1,0) (-1,1) (0,1) (1,1) (1,0) (1,-1) (0,-1)
+        let rx: i64 = i < 3 ? 0 - 1 : (i < 5 ? i - 3 : (i == 5 ? 1 : (i == 6 ? 1 : 0)));
+        let rz: i64 = i < 3 ? i - 1 : (i < 5 ? 1 : (i == 5 ? 0 : (i == 6 ? 0 - 1 : 0 - 1)));
+        pb(rx, 0 - 9, rz, rx, 0 - 1 - i, rz, B_SLATEBRICK);
+    }
+    pb(0 - 2, 0 - 10, 0 - 2, 2, 0 - 8, 2, B_SLATEBRICK); ps(0, 0 - 8, 0, B_WATER);          // (what lies under the shaft may be air: the water has a floor and walls)
+    ps(0 - 3, 0 - 7, 0 - 4, B_SHINE); ps(3, 0 - 7, 0 - 5, B_SHINE); ps(1, 0 - 7, 0 - 7, B_SHINE); ps(0 - 1, 0 - 7, 0 - 2, B_SHINE); ps(3, 0 - 7, 0 - 2, B_SHINE); ps(0 - 2, 0 - 7, 0 - 6, B_CRATE); ps(2, 0 - 6, 0 - 8, B_TINSTONE); ps(0 - 3, 0 - 5, 0 - 8, B_STONE);
+}
+fn pl_sluice() {         // a dry lake of cracked mud under a dam; the water stands behind it: who breaks the plug fills the lake (and drowns the crate that lies in the mud)
+    pl_level(9);
+    pl_disc(64, 0 - 4, 0 - 2, B_MUD); pl_disc(49, 0 - 1, 0 - 1, 0); pl_disc(36, 0 - 2, 0 - 2, 0); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);          // (three steps down to its bed: one walks in and out)
+    pb(6, 0 - 4, 0 - 5, 10, 0, 5, B_LOAM); pb(6, 0 - 3, 0 - 4, 6, 2, 4, p_w); pb(7, 0 - 2, 0 - 4, 9, 0, 4, B_WATER); pb(7, 1, 0 - 4, 9, 2, 4, 0);          // the dam and the pool behind it, as high as its rim
+    pb(6, 0 - 2, 0, 6, 0 - 2, 0, B_SLUICE); pb(5, 0 - 3, 0, 5, 0 - 3, 0, B_SLATE); pb(6, 3, 0 - 1, 6, 3, 1, B_WOOD);
+    ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 3, 0 - 2, 0 - 2, 0 - 3, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
+}
+fn pl_ship() {           // a ship the ice has lifted: hull, mast and yard stand out of a mound of ice and snow; the crate is on her deck, a lump of sky-iron went through it
+    pl_level(8); pl_disc(56, 0 - 1, 0 - 1, B_SNOW);
+    for (let mut dx: i64 = 0 - 7; dx <= 7; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) {
+        let d: i64 = dx * dx + dz * dz * 3; let q: i64 = hash(p_cx + dx, p_cz + dz * 3); let h: i64 = d <= 14 ? 3 : (d <= 30 ? 2 : (d <= 50 ? 1 : 0)) + (d < 50 ? q & 1 : 0);
+        if (h > 0) { pb(dx, 0, dz, dx, h - 1, dz, (q & 6) == 0 ? B_SNOW : B_ICE); }
+    } }
+    pb(0 - 6, 1, 0 - 1, 4, 1, 1, B_BOARDS); pb(0 - 6, 2, 0 - 2, 5, 3, 2, B_BOARDS); pb(0 - 5, 3, 0 - 1, 4, 3, 1, 0); pb(6, 3, 0 - 1, 6, 4, 1, B_BOARDS); pb(7, 4, 0, 8, 5, 0, B_WOOD); pb(0 - 7, 2, 0 - 2, 0 - 7, 5, 2, B_BOARDS); pb(0 - 6, 4, 0 - 2, 0 - 6, 4, 2, B_BOARDS);
+    pb(0, 3, 0, 0, 10, 0, B_WOOD); pb(0, 8, 0 - 3, 0, 8, 3, B_WOOD); ps(0, 7, 0 - 3, B_SNOW); ps(0, 7, 0 - 2, B_PLASTER); ps(0, 7, 2, B_PLASTER); ps(0, 6, 2, B_PLASTER);
+    ps(0 - 4, 3, 0, B_CRATE); ps(3, 3, 1, B_SKYIRON); ps(3, 2, 1, B_SKYIRON);
+    pb(2, 0, 3, 2, 0, 3, B_SNOW); pb(1, 0, 3, 1, 1, 3, B_SNOW); pb(0, 0, 3, 0, 2, 3, B_SNOW); ps(0, 3, 2, 0);          // a drift one climbs aboard by
+}
+fn pl_pan() {            // a salt pan: three cones of salt on a white floor in a low rim; a crate lies under the one that is not white to the top
+    pl_level(9); pl_disc(56, 0 - 1, 0 - 1, B_CRUST);
+    pb(0 - 7, 0, 0 - 3, 0 - 7, 0, 3, B_PLASTER); pb(7, 0, 0 - 3, 7, 0, 3, B_PLASTER); pb(0 - 3, 0, 0 - 7, 3, 0, 0 - 7, B_PLASTER); pb(0 - 3, 0, 7, 3, 0, 7, B_PLASTER);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let x: i64 = i == 0 ? 0 - 3 : (i == 1 ? 3 : 0 - 1); let z: i64 = i == 0 ? 0 - 2 : (i == 1 ? 0 - 1 : 4);
+        pb(x - 1, 0, z - 1, x + 1, 0, z + 1, B_CRUST); pb(x - 1, 1, z, x + 1, 1, z, B_CRUST); pb(x, 1, z - 1, x, 1, z + 1, B_CRUST); pb(x, 2, z, x, 3, z, B_CRUST);
+    }
+    let c: i64 = (lq_hash(p_cx, p_cz, 7) >> 2) % 3; let x: i64 = c == 0 ? 0 - 3 : (c == 1 ? 3 : 0 - 1); let z: i64 = c == 0 ? 0 - 2 : (c == 1 ? 0 - 1 : 4);
+    ps(x, 3, z, B_SAND); ps(x, 0, z, B_CRATE); pb(5, 0, 3, 5, 2, 3, B_WOOD); ps(5, 0, 4, B_BOARDS);
+}
+fn pl_grave() {          // a keeper's grave under a tree that stands alone: a mound, a headstone, a dead lamp, his last page on a sign
+    pl_level(7);
+    pb(0 - 2, 0, 0 - 1, 1, 0, 1, B_TURF); ps(0 - 1, 1, 0, B_TURF); ps(0, 1, 0, B_TURF); pb(3, 0, 0 - 1, 3, 2, 1, B_CAIRN); ps(3, 3, 0, B_CAIRN); ps(2, 0, 0, B_SIGN); ps(3, 3, 1, B_HALF); ps(3, 3, 0 - 1, B_HALF);
+    ps(2, 0, 0 - 2, B_LAMP_OUT); ps(0 - 3, 0, 0 - 2, B_HALF); ps(0 - 3, 0, 2, B_HALF); ps(0 - 3, 0, 0, B_HALF); ps(0 - 1, 0, 0 - 3, B_HALF); ps(0 - 1, 0, 3, B_HALF); ps(1, 0, 0 - 3, B_HALF); ps(1, 0, 3, B_HALF);
+    let lf: i64 = lq_leaf(); pb(6, 0, 3, 6, 8, 3, B_WOOD); pb(4, 7, 1, 8, 8, 5, lf); pb(3, 7, 2, 9, 7, 4, lf); pb(5, 9, 2, 7, 10, 4, lf); ps(5, 6, 3, lf); ps(6, 6, 1, lf); pb(6, 0, 2, 6, 0, 2, B_WOOD);
+}
+fn pl_nest() {           // Mossback's nest: a bowl of branches as wide as a house, three pale eggs in moss, the crate it has carried here for the shine
+    pl_level(8);
+    for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 6; dz <= 6; dz += 1) {
+        let d: i64 = dx * dx + dz * dz; if (d > 40) { continue; }
+        let q: i64 = hash(p_cx + dx * 3, p_cz + dz);
+        if (d <= 16) { ps(dx, 0 - 1, dz, B_THATCH); if (d > 10 && (q & 3) == 0) { ps(dx, 0, dz, B_REEDS); } }
+        else if (!(dz == 0 && dx < 0)) { pb(dx, 0, dz, dx, d <= 26 ? 1 + (q & 1) : (d <= 34 ? 1 : 0), dz, (q >> 1) % 3 == 0 ? B_THATCH : ((q >> 1) % 3 == 1 ? B_WOOD : B_BOARDS)); }
+    } }
+    ps(0, 0, 0 - 1, B_PLASTER); ps(1, 0, 0, B_PLASTER); ps(0, 0, 1, B_PLASTER); ps(2, 0, 2, B_SHINE); ps(3, 0, 0, B_CRATE); pb(0 - 4, 0, 3, 0 - 4, 4, 3, B_CRUST); ps(0 - 3, 5, 3, B_CRUST);          // ... and a feather as long as a man
+}
+fn pl_arch() {           // an arch of living rock with turf on its back, and nothing but an arch
+    pl_level(6);
+    for (let mut dx: i64 = 0 - 9; dx <= 9; dx += 1) {
+        let a: i64 = abs(dx); let q: i64 = hash(p_cx + dx, p_cz) & 1;
+        let hi: i64 = 10 - (a * a) / 14 - (a > 7 ? 2 + q : 0); let lo: i64 = a >= 6 ? 0 : 8 - (a * a) / 6;          // the back of the arch, its belly
+        let w: i64 = a >= 6 ? 2 : 1;
+        pb(dx, lo == 0 ? 0 - 3 : lo, 0 - w, dx, hi - 1, w, B_SLATE); pb(dx, hi, 0 - w + (a < 6 ? 0 : 1), dx, hi, w - (a < 6 ? 0 : 1), B_TURF);
+        if (a < 6 && ((dx + 9) * 5) % 7 < 2) { pb(dx, lo - 1 - q, 0 - 1, dx, lo - 1, 0 - 1, B_LEAF); }
+        if (a >= 6 && a <= 8 && q == 1) { pb(dx, 2, 0 - 3, dx, 3, 0 - 3, B_LEAF); }
+    }
+    pb(4, hash(p_cx, p_cz) % 2 + 11, 0, 4, 13, 0, B_WOOD); pb(3, 13, 0 - 1, 5, 14, 1, lq_leaf());          // a small tree on it
+}
+fn lq_leaf() -> i64 { return p_b == LL_WOOD ? B_RLEAF : B_LEAF; }
+fn lq_draw_place(s: i64) {
+    p_cx = lq_x[s]; p_hy = lq_y[s]; p_cz = lq_z[s]; p_b = lq_b[s]; p_w = LQ_WALL[p_b];
+    let k: i64 = lq_k[s] - 8;
+    if (k == 0) { pl_track(); } else if (k == 1) { pl_bridge(); } else if (k == 2) { pl_boat(); } else if (k == 3) { pl_charcoal(); } else if (k == 4) { pl_tower(s); } else if (k == 5) { pl_well(); }
+    else if (k == 6) { pl_sluice(); } else if (k == 7) { pl_ship(); } else if (k == 8) { pl_pan(); } else if (k == 9) { pl_grave(); } else if (k == 10) { pl_nest(); } else { pl_arch(); }
+}
+// rule 2, the end of the piece: what its lot holds, as far as it reaches into the piece
+fn ll_rule2(x0: i64, z0: i64) {
+    let s: i64 = lq_site(fdiv(x0, 64), fdiv(z0, 64));
+    if (lq_k[s] < 0 || x0 + 15 < lq_x0[s] || x0 > lq_x1[s] || z0 + 15 < lq_z0[s] || z0 > lq_z1[s]) { return; }
+    ll_px0 = x0; ll_pz0 = z0;
+    if (lq_k[s] < 8) { lq_draw_cave(s); } else { lq_draw_place(s); }
+}
