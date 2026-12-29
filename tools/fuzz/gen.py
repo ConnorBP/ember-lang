@@ -20,8 +20,8 @@ import random
 import sys
 
 ALL_FEATURES = ["ints", "floats", "structs", "arrays", "slices", "enums", "match",
-                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives"]
-DEFAULT_FEATURES = list(ALL_FEATURES)
+                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives", "charge"]
+DEFAULT_FEATURES = [x for x in ALL_FEATURES if x != "charge"]
 
 INT_T = {"i8": (8, True), "i16": (16, True), "i32": (32, True), "i64": (64, True),
          "u8": (8, False), "u16": (16, False), "u32": (32, False), "u64": (64, False)}
@@ -166,7 +166,7 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.94 and self.has("arrays"):
                 return self.index_read(t, env, d)
-            if t == "i64" and self.has("natives") and self.chance(0.4):
+            if t == "i64" and (self.has("natives") or self.has("charge")) and self.chance(0.4):
                 return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
         if t in FLT_T:
@@ -197,6 +197,8 @@ class Gen:
             k = self.pick(["min_f32", "max_f32", "clamp_f32"])
             return f"{k}({', '.join(a('f32') for _ in range(3 if k.startswith('clamp') else 2))})"
         if t == "i64":
+            if self.has("charge") and self.chance(0.35):
+                return f"t_charge({self.pick(['0', '1', '7', '64', '1000000'])})"
             k = self.pick(["min_i64", "max_i64", "abs_i64", "clamp_i64", "sign_i64"])
             n = 3 if k == "clamp_i64" else 2 if k.startswith(("min", "max")) else 1
             return f"{k}({', '.join(a('i64') for _ in range(n))})"
