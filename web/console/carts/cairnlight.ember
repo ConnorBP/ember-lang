@@ -15485,109 +15485,120 @@ fn kp_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (kp_pt > 0) { return false; }
     let p: i64 = kp_page_at(id, x, y, z);
     if (p < 0) { return false; }
-    kp_page = p; kp_pt = 30;
+    kp_page = p; kp_pt = 30; kp_page_text(p);
     let i: i64 = id == B_SLAB_HIGH ? kp_desk_of(x, y, z) : 0 - 1;
     if (i >= 0) { kp_part(i); }
     return true;
 }
-fn kp_line(p: i64, l: i64) -> i64 {
-    if (p == 0 && l == 0) { return text("THE FIRST FIRE WAS LIT BY"); }
-    if (p == 0 && l == 1) { return text("ONE HAND AND PASSED ALONG."); }
-    if (p == 0 && l == 2) { return text("EACH KEEPER LIT THE NEXT"); }
-    if (p == 0 && l == 3) { return text("AND WENT DOWN THE STAIR."); }
-    if (p == 1 && l == 0) { return text("A KEEPER NEVER SLEPT ABOVE"); }
-    if (p == 1 && l == 1) { return text("GROUND. THE STAIR IS COOL"); }
-    if (p == 1 && l == 2) { return text("AND DRY. THE DOOR OPENS TO"); }
-    if (p == 1 && l == 3) { return text("LIGHT, AND ONLY TO LIGHT."); }
-    if (p == 2 && l == 0) { return text("WE KEPT THE DOOR SHUT IN"); }
-    if (p == 2 && l == 1) { return text("THE DARK SO NO COLD WIND"); }
-    if (p == 2 && l == 2) { return text("REACHED THE LAMP WITHIN."); }
-    if (p == 2 && l == 3) { return text("IT WAS THOUGHT WISE."); }
-    if (p == 3 && l == 0) { return text("THE FIRES BURNED NINE"); }
-    if (p == 3 && l == 1) { return text("HUNDRED WINTERS. NOBODY"); }
-    if (p == 3 && l == 2) { return text("COUNTED. THEN ONE MORNING"); }
-    if (p == 3 && l == 3) { return text("THE FAR SMOKE STOPPED."); }
-    if (p == 4 && l == 0) { return text("THE NEAREST KEEPER WALKED"); }
-    if (p == 4 && l == 1) { return text("THREE DAYS TO ASK. HIS"); }
-    if (p == 4 && l == 2) { return text("FIRE WAS COLD AND HIS DOOR"); }
-    if (p == 4 && l == 3) { return text("SHUT. HE KNOCKED."); }
-    if (p == 5 && l == 0) { return text("A DOOR THAT OPENS TO LIGHT"); }
-    if (p == 5 && l == 1) { return text("NEEDS A LIGHT FROM"); }
-    if (p == 5 && l == 2) { return text("OUTSIDE. THE KEEPER INSIDE"); }
-    if (p == 5 && l == 3) { return text("HAD NO HAND TO CARRY ONE."); }
-    if (p == 6 && l == 0) { return text("ONE BY ONE THE FIRES WENT"); }
-    if (p == 6 && l == 1) { return text("OUT, EACH KEEPER WAITING"); }
-    if (p == 6 && l == 2) { return text("FOR THE SMOKE OF THE NEXT"); }
-    if (p == 6 && l == 3) { return text("BEFORE ADDING WOOD."); }
-    if (p == 7 && l == 0) { return text("THIS WAS OUR MISTAKE. EACH"); }
-    if (p == 7 && l == 1) { return text("LIT HIS FIRE ONLY WHEN THE"); }
-    if (p == 7 && l == 2) { return text("ONE BEFORE BURNED. THE"); }
-    if (p == 7 && l == 3) { return text("FIRST HAD NO ONE BEFORE."); }
-    if (p == 8 && l == 0) { return text("I WRITE THIS BY A LAMP I"); }
-    if (p == 8 && l == 1) { return text("DARE NOT SPEND. IF YOU"); }
-    if (p == 8 && l == 2) { return text("READ IT, YOU BROUGHT LIGHT"); }
-    if (p == 8 && l == 3) { return text("TO THIS DOOR. THANK YOU."); }
-    if (p == 9 && l == 0) { return text("THE PART IN THIS ROOM FITS"); }
-    if (p == 9 && l == 1) { return text("A MACHINE OF THE OLD LINE."); }
-    if (p == 9 && l == 2) { return text("TAKE IT. A KEEPER'S ROOM"); }
-    if (p == 9 && l == 3) { return text("IS MEANT TO BE EMPTIED."); }
-    if (p == 10 && l == 0) { return text("THE COLD CAME FROM THE"); }
-    if (p == 10 && l == 1) { return text("NORTH ONE WINTER. THE ICE"); }
-    if (p == 10 && l == 2) { return text("CAME DOWN TO THE FENS. THE"); }
-    if (p == 10 && l == 3) { return text("LOWEST FIRES WENT FIRST."); }
-    if (p == 11 && l == 0) { return text("WE COULD HAVE LIT THEM ALL"); }
-    if (p == 11 && l == 1) { return text("AGAIN. WE ARGUED WHO"); }
-    if (p == 11 && l == 2) { return text("SHOULD WALK FIRST, AND THE"); }
-    if (p == 11 && l == 3) { return text("ARGUING TOOK TILL SPRING."); }
-    if (p == 12 && l == 0) { return text("A GREAT CAIRN HOLDS A RING"); }
-    if (p == 12 && l == 1) { return text("OF FOUR. NO ONE KEEPER CAN"); }
-    if (p == 12 && l == 2) { return text("CLOSE IT. THE ORDER IS"); }
-    if (p == 12 && l == 3) { return text("WRITTEN IN THE ASH."); }
-    if (p == 13 && l == 0) { return text("DO NOT CURSE THE KEEPERS."); }
-    if (p == 13 && l == 1) { return text("A FIRE IS EASY TO LIGHT"); }
-    if (p == 13 && l == 2) { return text("AND HARD TO TRUST. THEY"); }
-    if (p == 13 && l == 3) { return text("WERE TIRED. THEY WERE FEW."); }
-    if (p == 14 && l == 0) { return text("A SHADOW TOWER TELLS THE"); }
-    if (p == 14 && l == 1) { return text("HOUR. AT THAT HOUR THE TIP"); }
-    if (p == 14 && l == 2) { return text("OF ITS SHADOW POINTS TO"); }
-    if (p == 14 && l == 3) { return text("WHAT WE HID."); }
-    if (p == 15 && l == 0) { return text("WE HID SKY IRON UNDER THE"); }
-    if (p == 15 && l == 1) { return text("SHADOWS. IT FALLS FROM THE"); }
-    if (p == 15 && l == 2) { return text("SKY IN WINTER AND IT NEVER"); }
-    if (p == 15 && l == 3) { return text("RUSTS."); }
-    if (p == 16 && l == 0) { return text("WHOEVER LIGHTS THE FIRES"); }
-    if (p == 16 && l == 1) { return text("AGAIN WILL FIND THE ROADS"); }
-    if (p == 16 && l == 2) { return text("STILL WALKABLE. WE KEPT"); }
-    if (p == 16 && l == 3) { return text("THE ROADS, LOST THE FIRES."); }
-    if (p == 17 && l == 0) { return text("THE WICKS ARE NOT SPIRITS."); }
-    if (p == 17 && l == 1) { return text("THEY ARE THE SMALL FOLK"); }
-    if (p == 17 && l == 2) { return text("WHO KEPT THE VILLAGE"); }
-    if (p == 17 && l == 3) { return text("LAMPS. THEY WAIT."); }
-    if (p == 18 && l == 0) { return text("THEY WAKE WHEN A FIRE"); }
-    if (p == 18 && l == 1) { return text("BURNS NEAR THEM. THEY ARE"); }
-    if (p == 18 && l == 2) { return text("SHY OF COLD AND OF LOUD"); }
-    if (p == 18 && l == 3) { return text("THINGS. BE GENTLE."); }
-    if (p == 19 && l == 0) { return text("A KEEPER'S LAST DUTY IS TO"); }
-    if (p == 19 && l == 1) { return text("LEAVE THE DOOR EASY FOR"); }
-    if (p == 19 && l == 2) { return text("THE NEXT. THIS DOOR OPENS"); }
-    if (p == 19 && l == 3) { return text("TO ANY LIGHT. WE MEANT IT."); }
-    if (p == 20 && l == 0) { return text("BRING A LAMP. DIG A SHAFT"); }
-    if (p == 20 && l == 1) { return text("TO THE NOON SUN IF YOU"); }
-    if (p == 20 && l == 2) { return text("HAVE NONE. SLAG WILL DO."); }
-    if (p == 20 && l == 3) { return text("BURNING REEDS WILL DO."); }
-    if (p == 21 && l == 0) { return text("A BOAT'S LANTERN WILL DO."); }
-    if (p == 21 && l == 1) { return text("IT WAS OUR OLDEST JEST"); }
-    if (p == 21 && l == 2) { return text("ABOUT THE DOOR: IT OPENS"); }
-    if (p == 21 && l == 3) { return text("TO A LANTERN ON WATER."); }
-    if (p == 22 && l == 0) { return text("WHEN THE LAST FIRE BURNS"); }
-    if (p == 22 && l == 1) { return text("THERE WILL BE NO NEED FOR"); }
-    if (p == 22 && l == 2) { return text("PAGES. UNTIL THEN WE WRITE"); }
-    if (p == 22 && l == 3) { return text("THEM AND LEAVE THEM."); }
-    if (p == 23 && l == 0) { return text("THE FIRES WENT OUT BECAUSE"); }
-    if (p == 23 && l == 1) { return text("EACH WAITED FOR THE OTHER."); }
-    if (p == 23 && l == 2) { return text("LIGHT ONE. THEY WILL"); }
-    if (p == 23 && l == 3) { return text("ANSWER. THEY ALWAYS DID."); }
-    return text("");
+
+global kp_txt: u8[128]; global kp_tn: i64[4];
+fn kp_page_text(p: i64) {
+    let raw: u8[] = r"""
+        THE FIRST FIRE WAS LIT BY
+        ONE HAND AND PASSED ALONG.
+        EACH KEEPER LIT THE NEXT
+        AND WENT DOWN THE STAIR.
+        A KEEPER NEVER SLEPT ABOVE
+        GROUND. THE STAIR IS COOL
+        AND DRY. THE DOOR OPENS TO
+        LIGHT, AND ONLY TO LIGHT.
+        WE KEPT THE DOOR SHUT IN
+        THE DARK SO NO COLD WIND
+        REACHED THE LAMP WITHIN.
+        IT WAS THOUGHT WISE.
+        THE FIRES BURNED NINE
+        HUNDRED WINTERS. NOBODY
+        COUNTED. THEN ONE MORNING
+        THE FAR SMOKE STOPPED.
+        THE NEAREST KEEPER WALKED
+        THREE DAYS TO ASK. HIS
+        FIRE WAS COLD AND HIS DOOR
+        SHUT. HE KNOCKED.
+        A DOOR THAT OPENS TO LIGHT
+        NEEDS A LIGHT FROM
+        OUTSIDE. THE KEEPER INSIDE
+        HAD NO HAND TO CARRY ONE.
+        ONE BY ONE THE FIRES WENT
+        OUT, EACH KEEPER WAITING
+        FOR THE SMOKE OF THE NEXT
+        BEFORE ADDING WOOD.
+        THIS WAS OUR MISTAKE. EACH
+        LIT HIS FIRE ONLY WHEN THE
+        ONE BEFORE BURNED. THE
+        FIRST HAD NO ONE BEFORE.
+        I WRITE THIS BY A LAMP I
+        DARE NOT SPEND. IF YOU
+        READ IT, YOU BROUGHT LIGHT
+        TO THIS DOOR. THANK YOU.
+        THE PART IN THIS ROOM FITS
+        A MACHINE OF THE OLD LINE.
+        TAKE IT. A KEEPER'S ROOM
+        IS MEANT TO BE EMPTIED.
+        THE COLD CAME FROM THE
+        NORTH ONE WINTER. THE ICE
+        CAME DOWN TO THE FENS. THE
+        LOWEST FIRES WENT FIRST.
+        WE COULD HAVE LIT THEM ALL
+        AGAIN. WE ARGUED WHO
+        SHOULD WALK FIRST, AND THE
+        ARGUING TOOK TILL SPRING.
+        A GREAT CAIRN HOLDS A RING
+        OF FOUR. NO ONE KEEPER CAN
+        CLOSE IT. THE ORDER IS
+        WRITTEN IN THE ASH.
+        DO NOT CURSE THE KEEPERS.
+        A FIRE IS EASY TO LIGHT
+        AND HARD TO TRUST. THEY
+        WERE TIRED. THEY WERE FEW.
+        A SHADOW TOWER TELLS THE
+        HOUR. AT THAT HOUR THE TIP
+        OF ITS SHADOW POINTS TO
+        WHAT WE HID.
+        WE HID SKY IRON UNDER THE
+        SHADOWS. IT FALLS FROM THE
+        SKY IN WINTER AND IT NEVER
+        RUSTS.
+        WHOEVER LIGHTS THE FIRES
+        AGAIN WILL FIND THE ROADS
+        STILL WALKABLE. WE KEPT
+        THE ROADS, LOST THE FIRES.
+        THE WICKS ARE NOT SPIRITS.
+        THEY ARE THE SMALL FOLK
+        WHO KEPT THE VILLAGE
+        LAMPS. THEY WAIT.
+        THEY WAKE WHEN A FIRE
+        BURNS NEAR THEM. THEY ARE
+        SHY OF COLD AND OF LOUD
+        THINGS. BE GENTLE.
+        A KEEPER'S LAST DUTY IS TO
+        LEAVE THE DOOR EASY FOR
+        THE NEXT. THIS DOOR OPENS
+        TO ANY LIGHT. WE MEANT IT.
+        BRING A LAMP. DIG A SHAFT
+        TO THE NOON SUN IF YOU
+        HAVE NONE. SLAG WILL DO.
+        BURNING REEDS WILL DO.
+        A BOAT'S LANTERN WILL DO.
+        IT WAS OUR OLDEST JEST
+        ABOUT THE DOOR: IT OPENS
+        TO A LANTERN ON WATER.
+        WHEN THE LAST FIRE BURNS
+        THERE WILL BE NO NEED FOR
+        PAGES. UNTIL THEN WE WRITE
+        THEM AND LEAVE THEM.
+        THE FIRES WENT OUT BECAUSE
+        EACH WAITED FOR THE OTHER.
+        LIGHT ONE. THEY WILL
+        ANSWER. THEY ALWAYS DID.
+    """;
+    let mut n: i64 = 0 - 1; let mut k: i64 = 0; let e: i64 = len(raw);
+    for (let mut j: i64 = 0; j < 4; j += 1) { kp_tn[j] = 0; }
+    while (k < e && n < p * 4 + 4) {
+        if (raw[k] == 10) { n += 1; k += 1; while (k < e && raw[k] == 32) { k += 1; } continue; }
+        let j: i64 = n - p * 4;
+        if (j >= 0 && j < 4 && kp_tn[j] < 32) { kp_txt[j * 32 + kp_tn[j]] = raw[k]; kp_tn[j] += 1; }
+        k += 1;
+    }
 }
 fn kp_hud() {
     if (kp_page < 0) {
@@ -15601,7 +15612,7 @@ fn kp_hud() {
     panel(8, 30, 144, 62);
     color(C_SAND); cursor(14, 35); text("PAGE "); num(kp_page + 1); text(" OF 24");
     color(C_TEXT);
-    for (let mut l: i64 = 0; l < 4; l += 1) { cursor(14, 47 + l * 9); kp_line(kp_page, l); }
+    for (let mut l: i64 = 0; l < 4; l += 1) { cursor(14, 47 + l * 9); text(kp_txt[l * 32 .. l * 32 + kp_tn[l]]); }
 }
 fn kp_busy() -> bool { return kp_page >= 0; }
 
