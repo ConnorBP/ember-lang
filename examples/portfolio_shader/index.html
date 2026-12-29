@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Noir Dusk — Ember Lang Portfolio Background</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #fff6da;
+      --muted: rgba(255, 240, 224, 0.72);
+      --glass: rgba(11, 9, 26, 0.56);
+      --line: rgba(255, 185, 82, 0.24);
+      --accent: #ffb952;
+      --cyan: #7ae4e8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #070614;
+      color: var(--ink);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #noir-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+    }
+    .page {
+      position: relative;
+      z-index: 1;
+      min-height: 145vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(24px, 5vw, 64px);
+    }
+    .hero {
+      max-width: 680px;
+      margin-top: min(11vh, 100px);
+      text-shadow: 0 2px 24px rgba(7, 6, 20, 0.72);
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 16px;
+    }
+    .eyebrow .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+    }
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(2.4rem, 6vw, 4.6rem);
+      line-height: 1.02;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+    }
+    .sub {
+      margin: 0 0 28px;
+      font-size: clamp(1rem, 1.8vw, 1.2rem);
+      line-height: 1.55;
+      color: var(--muted);
+      max-width: 52ch;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--glass);
+      color: var(--ink);
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { border-color: var(--accent); background: rgba(24, 18, 48, 0.72); }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary {
+      border-color: rgba(255, 185, 82, 0.65);
+      background: rgba(255, 145, 72, 0.18);
+    }
+    .scroll-note {
+      margin-top: 72vh;
+      max-width: 560px;
+      padding: 22px 24px;
+      border-radius: 14px;
+      border: 1px solid rgba(122, 228, 232, 0.2);
+      background: rgba(7, 6, 20, 0.62);
+      backdrop-filter: blur(12px);
+      line-height: 1.55;
+    }
+    .scroll-note h2 { margin: 0 0 8px; font-size: 1.2rem; }
+    .scroll-note p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .dock {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dock.hidden { display: none; }
+    .swatches { display: flex; gap: 6px; }
+    .swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 99px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      padding: 0;
+    }
+    .swatch.active { border-color: #fff; transform: scale(1.1); }
+    .dock label { display: inline-flex; align-items: center; gap: 6px; }
+    .dock input[type="range"] { width: 72px; accent-color: var(--accent); }
+    .mini {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--ink);
+      border-radius: 7px;
+      padding: 4px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .mini:hover { border-color: var(--cyan); }
+    .restore-ui {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 3;
+      display: none;
+    }
+    .restore-ui.visible { display: block; }
+  </style>
+</head>
+<body>
+  <div id="noir-bg" aria-hidden="true"></div>
+
+  <main class="page" id="demo-copy">
+    <section class="hero">
+      <div class="eyebrow"><span class="dot"></span>Rendered in Ember Lang @shader</div>
+      <h1>Your Name</h1>
+      <p class="sub">
+        Move your cursor to bend the sunset &amp; stir the harbour wake. Click anywhere to drop ripples and launch a shooting star. Scroll gently to feel the parallax.
+      </p>
+      <div class="cta-row">
+        <button class="btn primary" id="btn-pulse" data-noir-ui>Launch Star &amp; Ripple</button>
+        <button class="btn" id="btn-copy" data-noir-ui>Copy Embed Snippet</button>
+        <button class="btn" id="btn-clean" data-noir-ui>Preview Clean Canvas</button>
+      </div>
+    </section>
+
+    <section class="scroll-note">
+      <h2>Drop-in Portfolio Runtime</h2>
+      <p>
+        This preview runs the verbatim GLSL ES 3.00 fragment shader generated by Ember's own compiler from <code>neo_noir_sunset.ember</code>, wrapped in a zero-dependency WebGL2 background runtime with mood blending, dusk bloom, auto-pause when hidden, <code>prefers-reduced-motion</code> support, and a Canvas 2D fallback.
+      </p>
+    </section>
+  </main>
+
+  <div class="dock" id="dock" data-noir-ui>
+    <div class="swatches" id="swatches"></div>
+    <label>Scale <input id="scale" type="range" min="1" max="6" step="1" value="3"></label>
+    <label>Scrim <input id="scrim" type="range" min="0" max="0.6" step="0.05" value="0.05"></label>
+    <button class="mini" id="btn-pause">Pause</button>
+    <button class="mini" id="btn-hide">Hide UI</button>
+  </div>
+  <button class="mini restore-ui" id="btn-show-ui" data-noir-ui>Show Controls</button>
+
+  <script src="neo_noir_shader.generated.js"></script>
+  <script src="noir_bg_runtime.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      var bg = EmberNoirBG.mount('#noir-bg', {
+        mood: 'dusk',
+        pixelScale: 3,
+        bloom: 0.42,
+        vignette: 0.30,
+        scrim: 0.05,
+        scrollParallax: 0.24
+      });
+
+      var swatches = document.getElementById('swatches');
+      var preview = {
+        dusk: 'linear-gradient(135deg,#211746,#df565e,#ffb952)',
+        rain: 'linear-gradient(135deg,#091324,#1f9eb5,#e07aa0)',
+        rose: 'linear-gradient(135deg,#3b1d52,#bd5578,#ffe7c2)',
+        dawn: 'linear-gradient(135deg,#151e30,#d46e3b,#ffe89e)'
+      };
+      var buttons = [];
+      bg.moods.forEach(function (m, i) {
+        var b = document.createElement('button');
+        b.className = 'swatch' + (i === 0 ? ' active' : '');
+        b.title = m.name + ' (' + (i + 1) + ')';
+        b.setAttribute('aria-label', m.name);
+        b.style.background = preview[m.id] || '#ffb952';
+        b.addEventListener('click', function () {
+          bg.setMood(m.id);
+          buttons.forEach(function (x, j) { x.classList.toggle('active', j === i); });
+        });
+        swatches.appendChild(b);
+        buttons.push(b);
+      });
+
+      document.getElementById('scale').addEventListener('input', function (e) {
+        bg.setOptions({ pixelScale: Number(e.target.value) });
+      });
+      document.getElementById('scrim').addEventListener('input', function (e) {
+        bg.setOptions({ scrim: Number(e.target.value) });
+      });
+
+      var pauseBtn = document.getElementById('btn-pause');
+      pauseBtn.addEventListener('click', function () {
+        if (bg.isPaused()) { bg.resume(); pauseBtn.textContent = 'Pause'; }
+        else { bg.pause(); pauseBtn.textContent = 'Play'; }
+      });
+
+      document.getElementById('btn-pulse').addEventListener('click', function () {
+        bg.pulse(0.32 + Math.random() * 0.36, 0.78 + Math.random() * 0.12);
+      });
+
+      var copyBtn = document.getElementById('btn-copy');
+      copyBtn.addEventListener('click', function () {
+        var snippet = [
+          '<div id="noir-bg" style="position:fixed;inset:0;z-index:-1;"></div>',
+          '<script src="neo_noir_shader.generated.js"><\/script>',
+          '<script src="noir_bg_runtime.js"><\/script>',
+          '<script>EmberNoirBG.mount("#noir-bg", { mood: "' + bg.getMood() + '", pixelScale: 3, scrim: 0.1 });<\/script>'
+        ].join('\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(snippet).then(function () {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(function () { copyBtn.textContent = 'Copy Embed Snippet'; }, 1500);
+          });
+        }
+      });
+
+      var dock = document.getElementById('dock');
+      var hero = document.getElementById('demo-copy');
+      var restore = document.getElementById('btn-show-ui');
+      function hideAll() {
+        dock.classList.add('hidden');
+        hero.style.visibility = 'hidden';
+        restore.classList.add('visible');
+      }
+      function showAll() {
+        dock.classList.remove('hidden');
+        hero.style.visibility = '';
+        restore.classList.remove('visible');
+      }
+      document.getElementById('btn-hide').addEventListener('click', function () {
+        dock.classList.add('hidden');
+        restore.classList.add('visible');
+      });
+      document.getElementById('btn-clean').addEventListener('click', hideAll);
+      restore.addEventListener('click', showAll);
+
+      window.addEventListener('keydown', function (e) {
+        if (e.key >= '1' && e.key <= '4') {
+          var idx = Number(e.key) - 1;
+          if (buttons[idx]) buttons[idx].click();
+        } else if (e.key === ' ') {
+          pauseBtn.click();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
