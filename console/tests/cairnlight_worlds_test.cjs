@@ -1003,4 +1003,4 @@ async function main() {
 }
 if (require.main === module) main().catch((e) => { console.log('FAIL exception: ' + (e && e.stack || e)); process.exit(1); });
 module.exports = { L, K, BTN, bit, CART, MODULE, mutate, Host, onlyLand1, NEW, boot, tk, run, cmd, press, untilMode, flush, worlds, ui, cur, openList, toTitle, newWorld, leaveToTitle, playWorld, listPlay, listChoose, holdA, rowTo, typeText, clearField, reboot, leaving, blockOf, cellAt,
-  setModule: (m) => { M = m; }, setOps: (t) => { MORE = t; }, setDirs: (d) => { DIRMAP = d; } };
+  calm: () => { LOOP = 0; }, setModule: (m) => { M = m; }, setOps: (t) => { MORE = t; }, setDirs: (d) => { DIRMAP = d; } };

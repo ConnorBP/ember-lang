@@ -2,6 +2,7 @@
 // cairnlight_caves_test.cjs <REPO> <module.js>
 // THE LONG LAND: the caves, light doors and small places of land 2 together with what the game had before them: the first night and sitting down, water and slag that run, rails and carts, lamps that move, kegs.
 // A new world of land 2 is made with the buttons; the scenes stand at real sites of its land (cairnlight_worlds_test.cjs lends the helpers). Sections (CAVES_ONLY=...):
+//   first     the first minutes on LANDS=n lands (default 6): the huts with their benches, the old line beside home's fire and the sites of land 2 keep out of one another's way; the nearest mouth can be walked to
 //   night     a hall with a light in it and a keeper's room are safe places by night; the door shuts behind one who sits down, keeps a cold one out, and opens when one gets up
 //   wet       water poured down the way of a mouth fills the hall and comes to rest; slag that meets it sets; a door rises through water
 //   rail      a line runs down a mouth's way into the hall and out again; the cart on the stub of an old line is there once
@@ -33,6 +34,9 @@ H.setOps(`
     if (op == 987) { fi_sync(); let t987: i64 = fi_ti(0, 0); if (t987 >= 0) { fi_catch(t987, false); } }
     if (op == 984) { lamp_moving(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128, 11, 12); }
     if (op == 988) { let i988: i64 = bt_put(load(51), load(52), load(53), 0); bo_board(i988); tracen(bt_on ? i988 : 0); }
+    if (op == 989) { home_hut(load(51)); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); tracen((hb_put >> load(51)) & 1); tracen((hb_took >> load(51)) & 1); tracen(vox_get(g_hh_x + 2, g_hh_y, g_hh_z - 3)); let mut free: i64 = 1; for (let mut z: i64 = g_hh_z - 5; z < g_hh_z - 2; z += 1) { let l: i64 = hb_level(g_hh_x, g_hh_y, z); if (vox_get(g_hh_x, l, z) != B_AIR || vox_get(g_hh_x, l + 1, z) != B_AIR) { free = 0; } } tracen(free); }
+    if (op == 990) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(ck_intro_done); for (let mut k: i64 = 0; k < 6; k += 1) { let z: i64 = march_z(0, 0) + (k < 3 ? 0 - 12 - 6 * k : 6 * k - 6); for (let mut x: i64 = march_x(0, 0) - 18; x < march_x(0, 0) + 18; x += 1) { let mut y: i64 = 58; while (y > 8 && !tk_is(vox_get(x, y, z))) { y -= 1; } if (y > 8) { tracen(x); tracen(y); tracen(z); } } } }
+    if (op == 991) { let a: i64 = lq_site(load(51), load(52)); tracen(lq_k[a]); tracen(lq_x[a]); tracen(lq_z[a]); tracen(lq_x0[a]); tracen(lq_z0[a]); tracen(lq_x1[a]); tracen(lq_z1[a]); }
     if (op == 985) { ct_on = false; }
     if (op == 986) { let i986: i64 = kp_i >= 9 ? 4 : 0; tracen(kp_k[i986]); tracen(kp_glow[i986]); tracen(kp_sl_i); tracen(kp_i); }
 `.replace(/    if \(op == 983\).*\n/, ''));
@@ -54,6 +58,20 @@ async function stand(s, o, u, v, y, wait) {          // one stands at u, v of th
 const hour = async (s, h) => { const d = (await st(s)).day; await cmd(s, 3, d * DAY + h); await cmd(s, 21, 600, 0); await cmd(s, 88); };
 const door = async (s, o) => { let n = 0; for (let v = -1; v <= 1; v++) for (let y = 0; y < 3; y++) if ((await get(s, o, 16, v, o.y - 7 + y)) === K.B_LDOOR) n++; return n; };
 
+async function firstSection() {
+  const n = +(process.env.LANDS || 6), bad = [], far = []; section('first: ' + n + ' lands');
+  for (let q = 0; q < n; q++) {
+    const seed = (q * 86028121) % 1073741823 + q * 13 + 3, host = new Host(), s = await boot(host); await toTitle(s); await openList(s); await newWorld(s, { name: 'T', seed: String(seed) }); H.calm(); const c = await cur(s); if (c.ver !== H.NEW || c.seed !== seed) bad.push(seed + ' is ' + JSON.stringify(c));
+    const see = async (x, z, yaw) => { for (let i = 0; i < 4000; i++) { await cmd(s, 120, x, 58, z, yaw, 0); await cmd(s, 19); await cmd(s, 21, 600, 0); await cmd(s, 88); if (i > 4 && M._ec_vox_info(9) >= 96) break; } };
+    const sites = []; for (let lx = -7; lx <= 7; lx++) for (let lz = -7; lz <= 7; lz++) { const e = await ex(s, 991, lx, lz); if (e[0] >= 0) sites.push(e); } const hit = (x, z, m) => sites.some((e) => x >= e[3] - m && x <= e[5] + m && z >= e[4] - m && z <= e[6] + m);
+    let l = await ex(s, 990); const tx = l[0], tz = l[1];
+    for (let i = 0; i < 3; i++) { let e = await ex(s, 989, i); await see(e[0], e[2] - 20, 32768); await run(s, 40, 0); e = await ex(s, 989, i); if (e[3] !== 1 || e[4] !== 0 || e[5] !== K.B_WORKSTONE || e[6] !== 1 || hit(e[0], e[2], 4)) bad.push(seed + ' hut ' + i + ' ' + JSON.stringify(e)); }
+    await see(tx, tz - 40, 32768); for (let i = 0; i < 30 && !l[2]; i++) { await cmd(s, 120, tx, 30, tz - 40, 32768, 0); await cmd(s, 987); await run(s, 20, 0); l = await ex(s, 990); if (i % 8 === 7) await see(tx + (i % 16 === 7 ? -46 : 46), tz, 0); }
+    let cells = 0; for (let i = 3; i < l.length; i += 3) { cells++; if (hit(l[i], l[i + 2], 0)) { bad.push(seed + ' the line runs through a site'); break; } } if (l[2] !== 1 || cells !== 12) bad.push(seed + ' line ' + l[2] + ' of ' + cells);
+    far.push(Math.round(Math.min(...sites.filter((e) => e[0] < 5).map((e) => Math.hypot(e[1] - tx, e[2] - tz))))); host.drv.unbind();
+  }
+  far.sort((a, b) => a - b); check(bad.length === 0 && far[n - 1] < 260, 'on ' + n + ' lands every hut has its bench and an open door, the old line its twelve pieces, and no site stands in their way; the nearest mouth is ' + far[0] + ' to ' + far[n - 1] + ' blocks from home, ' + far[n >> 1] + ' in the middle (' + bad.slice(0, 5).join('; ') + ')');
+}
 async function nightSection() {
   section('night');
   const w = await world(CART), s = w.s; let o = w.of(0), f = o.y - o.a;
@@ -149,7 +167,7 @@ async function railSection() {
 
 async function main() {
   M = await require(H.MODULE)(); H.setModule(M);
-  const all = { night: nightSection, wet: wetSection, rail: railSection, door: doorSection };
+  const all = { first: firstSection, night: nightSection, wet: wetSection, rail: railSection, door: doorSection };
   for (const n of Object.keys(all)) if (!ONLY || ONLY.includes(n)) await all[n]();
   console.log('cairnlight_caves_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ' checks)' : 'PASS (' + checks + ' checks)') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
