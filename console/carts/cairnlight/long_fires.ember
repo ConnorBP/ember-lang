@@ -486,7 +486,7 @@ fn fi_goal_calc() {
     let mut g: i64 = G_FAR; let mut t: i64 = home;
     if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
     // no flame: first of all where the next one is (long_flame.ember), at any place, by day and by night. (But a stone that waits in a bowl near by has its own: what its rule asks goes first. In a Great Cairn it waits for other fires)
-    else if (fi_fs != FS_NONE && fi_gfill == 0 && !(fi_gw >= 0 && fi_d2(fi_gw) < 48 * 48 && fi_begun(fi_gw) && fi_bg / 1000 != FM_GREAT)) { g = G_OUT; t = fi_ft; }
+    else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(fi_gw >= 0 && fi_d2(fi_gw) < 48 * 48 && fi_begun(fi_gw) && fi_bg / 1000 != FM_GREAT)) { g = G_OUT; t = fi_ft; }
     else if (nt_calc(home) != NV_NONE) { g = G_NIGHT; t = nt_t; }          // (long_night.ember)
     else if (fi_gw >= 0 && fi_begun(fi_gw)) { g = G_BEGUN; t = fi_gw; }
     else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = next; }

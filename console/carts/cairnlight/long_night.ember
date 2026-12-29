@@ -4,10 +4,13 @@
 // ---- what the goal says of it ----
 const NV_NONE: i64 = 0; const NV_GO: i64 = 1; const NV_DIG: i64 = 2; const NV_LIGHT: i64 = 3; const NV_STAY: i64 = 4; const NV_NEAR: i64 = 5; const NV_SAFE: i64 = 6;
 const NT_EARLY: i64 = 23400;            // on the first day it is said half a minute before the dusk begins
-const NT_DAWN: i64 = 42600;             // from here on it is day again
+const NT_DAWN: i64 = 41520;             // the sun is up: the cold bites no more (survive.ember is_night), and nobody is told of a night
 const NT_FAR: i64 = 260;                // blocks to a fire one still reaches before the cold has done its work
 global nt_v: i64 = 0; global nt_t: i64 = 0 - 1;      // which of them, and the entry of the table it speaks of
 fn nt_first() -> bool { return day_index() == 0; }
+fn nt_shut() -> bool { return g_where == 2 || g_where == 5; }          // walls and a roof round one, or a roof and a light
+// by night nobody is sent farther for a flame than the cold lets him go, nor out of the hole he sits in: then the night has the word
+fn nt_first_word() -> bool { return night_level() >= 2 && day_t() < NT_DAWN && (nt_shut() || fi_fd > NT_FAR); }
 fn nt_cold_bowl() -> i64 {              // a cold bowl within 70 blocks that would take the flame one has, now (the Teeth's wind and a Great Cairn would not), or -1
     if (!fi_hasflame()) { return 0 - 1; }
     let keep: i64 = fi_mp; let mut best: i64 = 0 - 1; let mut bd: i64 = 70 * 70;
@@ -29,7 +32,7 @@ fn nt_calc(home: i64) -> i64 {          // home: the nearest burning fire of the
         if (!nt_first() || fi_ban_t > 0) { return NV_NONE; }
         nt_v = hd <= ST_FIRE ? NV_STAY : NV_NEAR; return nt_v;
     }
-    if (l >= 2 && (g_where == 2 || g_where == 4 || g_where == 5)) { nt_v = NV_SAFE; return nt_v; }
+    if (l >= 2 && (nt_shut() || g_where == 4)) { nt_v = NV_SAFE; return nt_v; }
     let c: i64 = nt_cold_bowl();
     if (c >= 0) { nt_v = NV_LIGHT; nt_t = c; return nt_v; }
     nt_v = hd <= NT_FAR ? NV_GO : NV_DIG;
@@ -71,7 +74,7 @@ global st_on: bool = false; global st_t: i64 = 0; global st_low: i64 = 0;      /
 global st_wait: i64 = 0; global st_x: bool = false;                            // the button went down (by X): not known yet whether it is a tap
 fn st_here() -> bool {                  // may one sit here now? On firm ground, from the dusk to the dawn, where the night does no harm
     if (g_world != 3 || night_level() < 2 || day_t() >= NT_DAWN || g_ground == 0 || g_wet != 0 || bt_on || ct_on) { return false; }
-    return ll_fire_dist(g_px >> 8, g_pz >> 8) <= ST_FIRE || g_where == 2 || g_where == 4 || g_where == 5;
+    return ll_fire_dist(g_px >> 8, g_pz >> 8) <= ST_FIRE || g_where == 4 || nt_shut();
 }
 fn st_may() -> bool {                   // ... and does the button mean nothing else under the crosshair? (A fire and a hearth have both: a tap and a hold)
     if (st_on || g_force_place || g_aimc >= 0 || fw_aim() >= 0 || ct_near > 0 || ct_aimed > 0 || !st_here()) { return false; }
@@ -98,7 +101,7 @@ fn st_run() -> bool {
     if (!st_on) { return false; }
     st_t += 1;
     let mut up: bool = false;
-    if (st_t > 20) { for (let mut b: i64 = 0; b < 14; b += 1) { if (btnp(b)) { up = true; } } if (abs(stick(0, 0)) > 60 || abs(stick(0, 1)) > 60) { up = true; } }
+    if (st_t > 3) { for (let mut b: i64 = 0; b < 14; b += 1) { if (btnp(b)) { up = true; } } if (abs(stick(0, 0)) > 60 || abs(stick(0, 1)) > 60) { up = true; } }
     if (up) { st_up(0); return false; }
     if (g_hurt_t > 0 || hostile_near(8) || g_mode != M_PLAY) { st_up(1); return false; }
     if (!st_here()) { st_up(day_t() >= NT_DAWN || day_t() < 25200 ? 2 : 0); return false; }

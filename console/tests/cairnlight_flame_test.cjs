@@ -38,6 +38,7 @@ function wrong(r, opened) {
   const fire = places.filter((p) => !p.hut).sort((p, q) => p.d - q.d)[0];
   if (/^FILL YOUR POT AT THE FIRE: \S+$/.test(a) || /^FILL YOUR POT AGAIN AT THE FIRE: \S+$/.test(b)) return fire.d < 15 ? '' : 'FILL at ' + fire.d.toFixed(0) + ' blocks from a fire ' + said;
   if (/A FIRE IS ABOVE/.test(a)) return !/^UP THE STAIR/.test(b) ? 'no way up ' + said : (fire.d > 15 || r.y >= fire.y ? 'no fire is above ' + said : '');
+  if (r.night >= 2 && /DIG IN$|SAFE IN HERE/.test(a)) return Math.min(...places.map((q) => q.d)) > 255 || /SAFE/.test(a) ? '' : 'a flame lies near enough for the night ' + said;      // (by night nobody is sent 300 blocks through the cold for it)
   if (!/POT IS EMPTY/.test(a)) return 'no word of a flame ' + said;
   let p;
   if (/^IN THE HUT'S CRATE\. OPEN IT: \S+$/.test(b)) { p = places.filter((q) => q.hut).sort((q, s) => q.d - s.d)[0]; return p && p.d < 10 ? '' : 'no hut here ' + said; }
@@ -53,12 +54,12 @@ function wrong(r, opened) {
 
 // ---- a newcomer: a bot whose screen is read ----
 class Newcomer {
-  constructor(src, o) { this.src = readable(src, EVERY); this.b = new Bot(M, new Host(), K); this.o = o || {}; this.runs = []; this.opens = []; if (this.o.dpad) this.b.dpad = true; }
-  async boot(seed) { await this.b.boot(this.src, { seed, ops: OPS, world: this.o.world }); this.runs.push(this.b.s.other); }
+  constructor(src, o) { this.o = o || {}; this.every = this.o.every || EVERY; this.src = readable(src, this.every); this.b = new Bot(M, new Host(), K); this.runs = []; this.opens = []; if (this.o.dpad) this.b.dpad = true; }
+  async boot(seed) { await this.b.boot(this.src, { seed, ops: OPS + (this.o.ops || ''), world: this.o.world }); this.runs.push(this.b.s.other); }
   readings() { return this.runs.flatMap((log, run) => parse(log).map((r) => Object.assign(r, { run }))); }
   open(i) { const l = parse(this.b.s.other); this.opens.push({ i, run: this.runs.length - 1, t: l[l.length - 1].t }); }          // the crate of hut i is empty from now on
   opened(r) { return new Set(this.opens.filter((o) => o.run < r.run || (o.run === r.run && o.t < r.t)).map((o) => o.i)); }
-  async now() { await this.b.idle(EVERY + 1); const l = parse(this.b.s.other); return l[l.length - 1]; }
+  async now() { await this.b.idle(this.every + 1); const l = parse(this.b.s.other); return l[l.length - 1]; }
   // up to the burning bowl of home
   async first(seed) {
     await this.boot(seed === undefined ? 42 : seed); const R = this.R = {}; this.b.maxUnits = 0;
@@ -259,5 +260,5 @@ async function main() {
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_flame_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }
-module.exports = { Newcomer, wrong, needs, judge, setModule: (m) => { M = m; } };
+module.exports = { Newcomer, wrong, needs, judge, says, setModule: (m) => { M = m; } };
 if (require.main === module) main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_flame_test: FAIL (exception)'); process.exit(1); });
