@@ -1484,9 +1484,11 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         if (defaults.run_windowed) {
             const int rc = defaults.run_windowed(opt, initial, market, watchdog_armed);
             const bool loaded = pre.wait();
+            if (rc == 1 && watchdog_armed) clear_bootloader_watchdog(initial, watchdog_armed);   // SDL/window init failed before any tick ran: do not quarantine launcher.ember as .bad
             if (pre.started && !loaded) return 2;   // a cart that does not load is 2 whatever became of the window (a window that could not be made says 1)
             return rc;
         }
+        clear_bootloader_watchdog(initial, watchdog_armed);
         std::fprintf(stderr,
             "error: ember_pocket_native was built without SDL2; pass --headless or rebuild with SDL2\n");
         return 2;
