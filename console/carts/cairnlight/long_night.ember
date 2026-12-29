@@ -4,12 +4,25 @@
 // ---- what the goal says of it ----
 const NV_NONE: i64 = 0; const NV_GO: i64 = 1; const NV_DIG: i64 = 2; const NV_LIGHT: i64 = 3; const NV_STAY: i64 = 4; const NV_NEAR: i64 = 5; const NV_SAFE: i64 = 6;
 const NT_EARLY: i64 = 23400;            // on the first day it is said half a minute before the dusk begins
+const NT_DAWN: i64 = 42600;             // from here on it is day again
 const NT_FAR: i64 = 260;                // blocks to a fire one still reaches before the cold has done its work
 global nt_v: i64 = 0; global nt_t: i64 = 0 - 1;      // which of them, and the entry of the table it speaks of
 fn nt_first() -> bool { return day_index() == 0; }
+fn nt_cold_bowl() -> i64 {              // a cold bowl within 70 blocks that would take the flame one has, now (the Teeth's wind and a Great Cairn would not), or -1
+    if (!fi_hasflame()) { return 0 - 1; }
+    let keep: i64 = fi_mp; let mut best: i64 = 0 - 1; let mut bd: i64 = 70 * 70;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        if (ft_b[i] != 0 || ft_a[i] == 0) { continue; }
+        let d: i64 = fi_d2(i); if (d >= bd) { continue; }
+        let r: i64 = fi_rule(i); if (r == FM_NONE || r == FM_LEAVES) { bd = d; best = i; }
+    }
+    fi_mp = keep;
+    return best;
+}
 fn nt_calc(home: i64) -> i64 {          // home: the nearest burning fire of the table, or -1 (asked with the goal; whoever has no flame is sent for one before this: a fire is both)
     nt_v = NV_NONE; nt_t = home;
     let l: i64 = night_level();
+    if (day_t() >= NT_DAWN) { return NV_NONE; }
     if (l < 2 && !(nt_first() && day_t() >= NT_EARLY && day_t() < 25200 + 480)) { return NV_NONE; }
     let hd: i64 = home >= 0 ? fi_dist(home) : 100000;
     if (hd < 48) {                      // beside a fire the night is no news; in the first one it is: stay
@@ -17,7 +30,7 @@ fn nt_calc(home: i64) -> i64 {          // home: the nearest burning fire of the
         nt_v = hd <= ST_FIRE ? NV_STAY : NV_NEAR; return nt_v;
     }
     if (l >= 2 && (g_where == 2 || g_where == 4 || g_where == 5)) { nt_v = NV_SAFE; return nt_v; }
-    let c: i64 = fi_hasflame() ? fi_near_cold(70) : 0 - 1;
+    let c: i64 = nt_cold_bowl();
     if (c >= 0) { nt_v = NV_LIGHT; nt_t = c; return nt_v; }
     nt_v = hd <= NT_FAR ? NV_GO : NV_DIG;
     return nt_v;
@@ -57,7 +70,7 @@ const ST_FAST: i64 = 24;                // ticks of the clock that go by in one:
 global st_on: bool = false; global st_t: i64 = 0; global st_low: i64 = 0;      // one sits; since when; how much lower the eye is (1/256 block)
 global st_wait: i64 = 0; global st_x: bool = false;                            // the button went down (by X): not known yet whether it is a tap
 fn st_here() -> bool {                  // may one sit here now? On firm ground, from the dusk to the dawn, where the night does no harm
-    if (g_world != 3 || night_level() < 2 || day_t() >= 41400 || g_ground == 0 || g_wet != 0 || bt_on || ct_on) { return false; }
+    if (g_world != 3 || night_level() < 2 || day_t() >= NT_DAWN || g_ground == 0 || g_wet != 0 || bt_on || ct_on) { return false; }
     return ll_fire_dist(g_px >> 8, g_pz >> 8) <= ST_FIRE || g_where == 2 || g_where == 4 || g_where == 5;
 }
 fn st_may() -> bool {                   // ... and does the button mean nothing else under the crosshair? (A fire and a hearth have both: a tap and a hold)
@@ -88,7 +101,7 @@ fn st_run() -> bool {
     if (st_t > 20) { for (let mut b: i64 = 0; b < 14; b += 1) { if (btnp(b)) { up = true; } } if (abs(stick(0, 0)) > 60 || abs(stick(0, 1)) > 60) { up = true; } }
     if (up) { st_up(0); return false; }
     if (g_hurt_t > 0 || hostile_near(8) || g_mode != M_PLAY) { st_up(1); return false; }
-    if (!st_here()) { st_up(night_level() < 8 && day_t() >= 39600 ? 2 : 0); return false; }
+    if (!st_here()) { st_up(day_t() >= NT_DAWN || day_t() < 25200 ? 2 : 0); return false; }
     g_time += min(st_t / 4, ST_FAST);          // (it begins slowly)
     if (g_pitch16 < 5000) { g_pitch16 = min(g_pitch16 + 70, 5000); }          // the look goes up to the sky, the back to the tower
     let i: i64 = fi_pick(1);

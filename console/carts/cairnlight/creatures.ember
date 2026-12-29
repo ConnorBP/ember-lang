@@ -356,7 +356,8 @@ fn think_rimer(i: i64) {
     if (night_level() < 3) { c_kill(i, false); return; }
     if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
+    let lit: bool = (l >= 0 && (l & 15) >= LIGHT_SHY) || (g_world == 3 && ll_fire_dist(cx(c_x(i)), cx(c_z(i))) <= 12);          // (the light of a watch fire falls all round its tower)
+    if (lit) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
 }

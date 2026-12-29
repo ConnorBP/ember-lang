@@ -32,6 +32,7 @@ fn fi_place(s: i64, x: i64, y: i64, z: i64) -> i64 {      // the square of its d
 fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire of the table, or -1 (asked every ten ticks, with the goal)
     fi_fs = FS_NONE; fi_ft = 0 - 1;
     fi_by = (near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE) || hearth_near(g_px >> 8, g_py >> 8, g_pz >> 8, 4) ? 1 : 0;
+    if (near >= 0 && fi_d2(near) <= 400) { fi_fromx = ft_x[near]; fi_fromz = ft_z[near]; }
     fi_pby = fi_pt_n > 0 && fi_n > 0 && (lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE || hearth_near(fi_pt_x[0], fi_pt_y[0], fi_pt_z[0], 4)) ? 1 : 0;
     if (fi_n == 0 || fi_hasflame()) { return; }
     // it burns where one set it down: named as soon as one is well away from it. Out of the land that is loaded it counts as lost: any fire gives a new pot (lf_use), so the nearest fire is named again
@@ -56,14 +57,17 @@ fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire
 }
 fn fi_below() -> bool { return (g_py >> 8) < fi_fy - 3; }      // the fire burns on its tower, over your head
 
-// The next tower the goal names: of the cold ones that answer the one you walk toward, counted from the fire you came from (home: its entry); near that fire, and for whoever wanders, the nearest.
+// The next tower the goal names: of the cold ones that answer the one you walk toward, counted from the fire you came from (the last one you stood beside; home: the nearest, where that is not known);
+// near that fire, and for whoever wanders, the nearest.
 // (By the distance alone the line sent one who had chosen the far Rime to the Emberwood for half of his way)
+global fi_fromx: i64 = 1 << 40; global fi_fromz: i64 = 0;
 fn fi_next(home: i64) -> i64 {
     if (home < 0) { return fi_pick(2); }
+    let ax: i64 = is_none(fi_fromx) ? ft_x[home] : fi_fromx; let az: i64 = is_none(fi_fromx) ? ft_z[home] : fi_fromz;
     let mut best: i64 = 0 - 1; let mut bs: i64 = 1 << 60;
     for (let mut i: i64 = 0; i < 25; i += 1) {
         if (ft_a[i] == 0 || ft_g[i] != 0) { continue; }
-        let dx: i64 = ft_x[i] - ft_x[home]; let dz: i64 = ft_z[i] - ft_z[home]; let d: i64 = fi_dist(i);
+        let dx: i64 = ft_x[i] - ax; let dz: i64 = ft_z[i] - az; let d: i64 = fi_dist(i);
         let s: i64 = (d - isqrt(dx * dx + dz * dz)) * 8 + d;
         if (s < bs) { bs = s; best = i; }
     }

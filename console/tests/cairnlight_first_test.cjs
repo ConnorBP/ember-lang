@@ -555,5 +555,5 @@ async function main() {
   console.log('cairnlight_first_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }
 // (the ways of the bot are used by other tests, too: cairnlight_flame_test.cjs)
-module.exports = { K, CART, mutate, firstFire, earth, toTop, light, answers, openCrate, way, inv, block, die, WAYS };
+module.exports = { K, CART, mutate, firstFire, earth, toTop, light, answers, openCrate, cutLeaves, way, inv, block, die, WAYS };
 if (require.main === module) main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_first_test: FAIL (exception)'); process.exit(1); });

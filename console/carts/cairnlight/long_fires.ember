@@ -467,11 +467,6 @@ fn fi_wait_poll() {
 global fi_gfill: i64 = 0;                      // 1: no flame and a burning fire within 14 blocks: the lines say how its flame is taken, and what comes then
 global fi_bg: i64 = 0; global fi_g: i64 = G_CARRY; global fi_gt: i64 = 0 - 1; global fi_gw: i64 = 0 - 1;     // the code, the table entry it points at, a waiting bowl
 global g_fm_x: i64 = 1 << 40; global g_fm_z: i64 = 1 << 40;
-fn fi_near_cold(r: i64) -> i64 {              // a cold bowl within r blocks that answers, or -1
-    let mut best: i64 = 0 - 1; let mut bd: i64 = r * r;
-    for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_b[i] == 0 && ft_a[i] != 0) { let d: i64 = fi_d2(i); if (d < bd) { bd = d; best = i; } } }
-    return best;
-}
 fn fi_begun(i: i64) -> bool {                // a stone waits in bowl i and its rule still says no: fi_bg is why (a rule that holds leaves the line to the next source, never an empty one)
     let r: i64 = fi_rule(i);
     if (r == FM_NONE) { return false; }
@@ -531,7 +526,7 @@ fn fires_marker() { if (fi_gt < 0 && fi_g != G_OUT) { g_fm_x = NONE; g_fm_z = NO
 
 // ---- the start, the save, the way home ----
 fn lf_new() {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 1; hb_bits_set(0);
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_ban_t = 0; fi_m_t = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_cs = FC_GO; fi_wider = 0; fi_ring = 0; fi_g = G_CARRY; fi_gt = 0 - 1; fi_gdirty = 1; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 1; hb_bits_set(0);
 }
 global g_fm_mx: i64 = 0; global g_fm_mz: i64 = 0;
 fn fi_last_lit() { g_fm_mx = 0; g_fm_mz = 0; if (fi_n > 0) { g_fm_mx = fi_ex[fi_n - 1]; g_fm_mz = fi_ez[fi_n - 1]; } }      // the march of the fire lit last, or home's before any
@@ -562,7 +557,7 @@ fn fi_load_end() {                             // a save that says "no fire burn
     if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
 }
 fn lf_load_save(a: u8[], at: i64, end: i64) {
-    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; g_ll_huts = 0; fi_hk = 0; g_t0 = 0; hb_bits_set(0);
+    fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_gap = 0; fi_hw = 0; g_ll_keys = 0; g_ll_wk = 0; fi_ban_t = 0; fi_m_t = 0; fi_wider = 0; fi_ring = 0; fi_gdirty = 1; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; fi_jp = 0; fi_vil = 0; fi_fromx = NONE; g_ll_huts = 0; fi_hk = 0; g_t0 = 0; hb_bits_set(0);
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
