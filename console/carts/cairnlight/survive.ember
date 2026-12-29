@@ -233,6 +233,7 @@ fn die(why: i64) {
     if (g_world == 2) { g_breath = 600; return; }
     if (g_mode == M_DEAD) { return; }
     g_death_why = why;
+    if (g_world == 3) { ld_death(); }
     bundle_drop_all();
     g_mode = M_DEAD;
     g_mt = 0;

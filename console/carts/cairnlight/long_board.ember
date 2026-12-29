@@ -1,0 +1,316 @@
+// THE LONG LAND, package ll-orders, part 2: THE BOARD and what a village becomes (plan_LONG_LAND.md 4.8). In the square of an awake village the game sets an order board (a post and block 112) when the
+// village wakes, a village woken in wave 2 included (never the land's rule: a vox_set from ob_tick). Three orders, take ONE: what, from which land, how far as the crow flies, for what, what threatens it.
+// Two come from lands whose fires burn, one from a land that is only seen. They are a pure function of the village and the third day (day_index / 3), so nothing is stored and nothing runs out: new ones
+// come every third day. Set a load of the ordered good down within 6 blocks of the board and the order is filled: choose THE VILLAGE BUILDS (it counts) or YOU TAKE (2 emberstones and a part; it does not).
+// Stages (kept with the fire: fi_es bits 0 to 2): 1 awake, 2 WORKSHOP after 2 loads that the village built from, 3 THE LINK after 3 more: HARBOUR (its bell brings the nearest empty boat to the nearest water),
+// STATION (a stop, a platform and a bell: long_station.ember) or MAST (a far view: standing on top, the strip reaches 960 blocks). What is built is long_build.ember, one block every 8 ticks.
+// The village table (16) and the taken order are the ORDR section, with the load in your arms (long_orders.ember).
+
+const OB_TAG: i64 = 0x4F524452;       // "ORDR"
+const OB_VMAX: i64 = 16;
+const OB_BUILD_T: i64 = 8;            // ticks to a block
+global ob_vx: i64[16]; global ob_vz: i64[16]; global ob_vload: i64[16]; global ob_vlink: i64[16]; global ob_vph: i64[16]; global ob_vstep: i64[16]; global ob_vblk: i64[16]; global ob_vn: i64 = 0;
+global ob_tk_v: i64 = 0 - 1; global ob_tk_g: i64 = 0; global ob_tk_i: i64 = 0; global ob_filled: i64 = 0;        // the order you took: the village, the good, the table index of the fire it comes from; filled and not yet answered
+global ob_av: i64 = 0 - 1; global ob_akx: i64 = 1 << 40; global ob_akz: i64 = 0;                                // the awake village's number in the table
+global ob_bx: i64 = 0; global ob_by: i64 = 0; global ob_bz: i64 = 0; global ob_board: bool = false;
+global ob_og: i64[3]; global ob_oi: i64[3]; global ob_od: i64[3]; global ob_ok: i64 = 0 - 1; global ob_okv: i64 = 0 - 1;
+global ob_pan: i64 = 0; global ob_cur: i64 = 0; global ob_water: bool = false;
+global ob_msg: i64 = 0; global ob_msg_t: i64 = 0; global ob_bt: i64 = 0; global ob_built: i64 = 0; global ob_taken: i64 = 0; global ob_given: i64 = 0; global ob_skipped: i64 = 0;
+global ob_ms: i64 = 0; global ob_hbx: i64 = 0; global ob_hbz: i64 = 0;
+const OB_M_FILLED: i64 = 1; const OB_M_WORKSHOP: i64 = 2; const OB_M_LINK: i64 = 3; const OB_M_DONE: i64 = 4; const OB_M_BLOCKED: i64 = 5; const OB_M_TAKEN: i64 = 6; const OB_M_ONE: i64 = 7; const OB_M_NOWATER: i64 = 8;
+const OB_M_BOAT: i64 = 9; const OB_M_NOBOAT: i64 = 10; const OB_M_NOLINE: i64 = 11; const OB_M_UP: i64 = 12; const OB_M_GAVE: i64 = 13; const OB_M_REWARD: i64 = 14;
+
+fn ob_say(m: i64) { ob_msg = m; ob_msg_t = 300; }
+fn ob_pan_open() -> bool { return ob_pan > 0; }
+fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; }
+
+// ---- the village table ----
+fn ob_vi(mx: i64, mz: i64) -> i64 {
+    for (let mut i: i64 = 0; i < ob_vn; i += 1) { if (ob_vx[i] == mx && ob_vz[i] == mz) { return i; } }
+    if (ob_vn >= OB_VMAX) { return 0 - 1; }
+    let i: i64 = ob_vn; ob_vn += 1; ob_vx[i] = mx; ob_vz[i] = mz; ob_vload[i] = 0; ob_vlink[i] = 0; ob_vph[i] = 0; ob_vstep[i] = 0; ob_vblk[i] = 0;
+    return i;
+}
+// the village that is awake (fw_on, its stage 1 or more) is the one the board belongs to
+fn ob_alive() -> bool { return fw_on != 0 && fw_stage() >= 1; }
+fn ob_sync() {
+    if (!ob_alive()) { ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; return; }
+    if (fw_mx != ob_akx || fw_mz != ob_akz) { ob_akx = fw_mx; ob_akz = fw_mz; ob_av = ob_vi(fw_mx, fw_mz); ob_okv = 0 - 1; }
+    ob_bx = fw_vx + 3; ob_by = fw_vy + 1; ob_bz = fw_vz - 2;
+}
+fn ob_phase() -> i64 { return ob_av >= 0 ? ob_vph[ob_av] : 0 - 1; }
+
+// ---- the three orders of this village in this period ----
+fn ob_period() -> i64 { return day_index() / 3; }
+fn ob_known(i: i64) -> bool { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e >= 0 && (fi_es[e] & 8) != 0; }
+// slot s: a land of the table that is not the village's own, not the good of an earlier slot; slots 0 and 1 from lands whose fires burn, slot 2 from a land that is only seen (the groups give way to each other when empty)
+fn ob_pick(s: i64, key: i64) {
+    let mut cand: i64[25]; let mut n: i64 = 0;
+    for (let mut pass: i64 = 0; pass < 3 && n == 0; pass += 1) {
+        for (let mut i: i64 = 0; i < 25; i += 1) {
+            let g: i64 = ft_k[i]; if (g == fw_kind || g < 0 || g > 7) { continue; }
+            if (pass < 2) { let want: bool = s < 2; if (ob_known(i) != (pass == 0 ? want : !want)) { continue; } }
+            let mut dup: bool = false; for (let mut t: i64 = 0; t < s; t += 1) { if (ob_og[t] == g) { dup = true; } }
+            if (dup && pass < 2) { continue; }
+            if (dup && ob_oi[0] == i) { continue; }
+            cand[n] = i; n += 1;
+        }
+    }
+    if (n == 0) { ob_og[s] = 0 - 1; return; }
+    let i: i64 = cand[(hash(key * 7 + s * 131, fw_mx * 31 + fw_mz) >> 3) % n];
+    ob_og[s] = ft_k[i]; ob_oi[s] = i; ob_od[s] = dist2d(fw_vx, fw_vz, ft_x[i], ft_z[i]);
+}
+fn ob_orders() {
+    if (ob_av < 0) { return; }
+    let k: i64 = ob_period();
+    if (ob_ok == k && ob_okv == ob_av) { return; }
+    ob_ok = k; ob_okv = ob_av; for (let mut s: i64 = 0; s < 3; s += 1) { ob_og[s] = 0 - 1; }
+    for (let mut s: i64 = 0; s < 3; s += 1) { ob_pick(s, k); }
+}
+
+// ---- the board in the square ----
+fn ob_board_tick() {
+    if (ob_av < 0) { return; }
+    let x: i64 = ob_bx; let z: i64 = ob_bz;
+    if (vox_get(x, ob_by, z) == B_BOARD) { ob_board = true; return; }
+    ob_board = false;
+    if (vox_get(x, fw_vy, z) == 0 && vox_get(x, fw_vy + 1, z) == 0 && vox_get(x, fw_vy - 1, z) > 0 && !is_water(vox_get(x, fw_vy - 1, z))) { vox_set(x, fw_vy, z, B_WOOD); vox_set(x, ob_by, z, B_BOARD); ob_board = true; }
+}
+fn ob_near_board(r: i64) -> bool { let dx: i64 = (g_px >> 8) - ob_bx; let dz: i64 = (g_pz >> 8) - ob_bz; return ob_board && dx * dx + dz * dz <= r * r; }
+
+// ---- what the board gives ----
+fn ob_heap(id: i64, n: i64) {
+    let slot: i64 = item_free();
+    if (slot >= 0) { g_it_id[slot] = id; g_it_n[slot] = n; g_it_x[slot] = g_px; g_it_y[slot] = g_py + 300; g_it_z[slot] = g_pz; g_it_t[slot] = 0; g_it_hold[slot] = 30; }
+}
+fn ob_give(id: i64, n: i64) { let left: i64 = inv_add_n(id, n); if (left > 0) { ob_heap(id, left); } }
+fn ob_fill() {            // the load is in the village's hands: the question is asked
+    ob_filled = 1; ob_pan = 2; ob_cur = 0; sfx_goal(); ob_say(OB_M_FILLED);
+}
+// the way the nearest water lies: the first column in rings round the square that has water at the sea's level with air over it, and water on all four sides
+fn ob_find_water() -> bool {
+    for (let mut r: i64 = 6; r <= 44; r += 2) { for (let mut a: i64 = 0; a < 16; a += 1) {
+        let x: i64 = fw_vx + ((isin(a * 256) * r) >> 14); let z: i64 = fw_vz + ((icos(a * 256) * r) >> 14);
+        if (vox_get(x, LL_SEA, z) == B_WATER && vox_get(x, LL_SEA + 1, z) == 0 && vox_get(x + 1, LL_SEA, z) == B_WATER && vox_get(x - 1, LL_SEA, z) == B_WATER && vox_get(x, LL_SEA, z + 1) == B_WATER && vox_get(x, LL_SEA, z - 1) == B_WATER) { ob_hbx = x; ob_hbz = z; return true; }
+    } }
+    return false;
+}
+fn ob_choose(row: i64) {
+    let a: i64 = ob_pan;
+    if (a == 2) {
+        ob_filled = 0; ob_pan = 0;
+        if (row == 0) { ob_vload[ob_av] += 1; ob_built += 1; ob_say(OB_M_UP); }
+        else { ob_taken += 1; ob_give(B_STONE, 2); ob_give(I_BRONZE, 1); ob_say(OB_M_REWARD); }
+        ob_tk_v = 0 - 1; save_soon(); return;
+    }
+    if (a == 3) {
+        if (row == 0 && !ob_water) { ob_say(OB_M_NOWATER); return; }
+        ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
+    }
+    // the list: a row takes an order; the row after the last gives it up
+    if (ob_tk_v >= 0) { if (row == 3) { ob_tk_v = 0 - 1; ob_pan = 0; ob_say(OB_M_GAVE); save_soon(); } else { ob_say(OB_M_ONE); } return; }
+    if (row < 3 && ob_og[row] >= 0) { ob_tk_v = ob_av; ob_tk_g = ob_og[row]; ob_tk_i = ob_oi[row]; ob_filled = 0; ob_pan = 0; ob_say(OB_M_TAKEN); sfx_pickup(); save_soon(); }
+}
+fn ob_open() {
+    ob_orders(); ob_cur = 0;
+    if (ob_filled != 0) { ob_pan = 2; return; }
+    if (ob_phase() == 3) { ob_water = ob_find_water(); ob_pan = 3; return; }
+    ob_pan = 1;
+}
+fn ob_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ld_use_pressed() && !bt_on && ob_act(id, x, y, z); }
+fn ob_act(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (ob_pan > 0) { ob_choose(ob_cur); return true; }
+    if (id == B_BOARD && ob_av >= 0 && ob_near_board(8)) {
+        if (ld_good >= 0 && ob_tk_v >= 0 && ld_good == ob_tk_g && ob_filled == 0) { ld_down(false); return true; }
+        ob_open(); return true;
+    }
+    if (id == B_BELL) { return ob_bell(x, y, z); }
+    return false;
+}
+// the HARBOUR's bell (the one on its post, not the village's): the nearest empty boat within reach comes to the nearest water
+fn ob_bell(x: i64, y: i64, z: i64) -> bool {
+    if (ob_av < 0 || ob_vlink[ob_av] != 1 || ob_vph[ob_av] != 5) { return false; }
+    if (x != fw_vx - 8 || z != fw_vz + 2) { return false; }
+    if (!ob_find_water()) { ob_say(OB_M_NOWATER); return true; }
+    let n: i64 = thing_near(fw_vx, fw_vz, 640, BT_KIND); let mut best: i64 = 0; let mut bd: i64 = 1 << 40;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let b: i64 = thing_nth(i); if (bt_on && b == bt_id) { continue; }
+        let dx: i64 = thing_get(b, 1) - ob_hbx; let dz: i64 = thing_get(b, 3) - ob_hbz; let d: i64 = dx * dx + dz * dz;
+        if (d < 36) { ob_say(OB_M_BOAT); return true; }          // one lies at the quay already
+        if (d < bd) { bd = d; best = b; }
+    }
+    if (best == 0) { ob_say(OB_M_NOBOAT); return true; }
+    thing_set(best, 1, ob_hbx); thing_set(best, 2, LL_SEA + 1); thing_set(best, 3, ob_hbz);
+    voice(1, 6); tone(784, 778, 650); ob_say(OB_M_BOAT); return true;
+}
+
+// ---- each tick ----
+fn ob_deliver_tick() {
+    if (ob_tk_v < 0 || ob_tk_v != ob_av || ob_filled != 0 || !ob_board) { return; }
+    let n: i64 = thing_near(ob_bx, ob_bz, 6, LD_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let o: i64 = thing_nth(i);
+        if (thing_get(o, 4) == ob_tk_g && thing_get(o, 5) > 0) { thing_del(o); ob_fill(); return; }
+    }
+}
+fn ob_build_cell(d: i64, k: i64) {
+    if (!bd_cell(d, k)) { return; }
+    let land: i64 = fw_kind; let x: i64 = fw_vx + bd_cx; let y: i64 = fw_vy + bd_cy; let z: i64 = fw_vz + bd_cz;
+    let v: i64 = vox_get(x, y, z); let want: i64 = bd_block(land, bd_cls);
+    if (v == want) { return; }
+    if (bd_cls == BD_AIR) { if (bd_free(v) || v == bd_block(land, BD_WALL) || v == bd_block(land, BD_BEAM)) { vox_set(x, y, z, 0); } return; }
+    if (bd_free(v)) { vox_set(x, y, z, want); } else { ob_vblk[ob_av] += 1; ob_skipped += 1; }
+}
+fn ob_build_end(d: i64) {
+    let vi: i64 = ob_av;
+    if (d == 2) {          // the line itself, beside the hall: the platform on the side of the square
+        if (!station_offer(fw_vx - 9, fw_vy - 1, fw_vz, 0)) { ob_vph[vi] = 3; ob_vlink[vi] = 0; ob_say(OB_M_NOLINE); return; }
+    }
+    ob_vph[vi] += 1; fw_set_stage(ob_vph[vi] == 2 ? 2 : 3); sfx_goal(); fw_ring();
+    ob_say(ob_vblk[vi] > 0 ? OB_M_BLOCKED : OB_M_DONE); save_soon();
+}
+fn ob_build_tick() {
+    if (ob_av < 0) { return; }
+    let mut ph: i64 = ob_vph[ob_av];
+    if (ph == 0 && ob_vload[ob_av] >= 2) { ob_vph[ob_av] = 1; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ph = 1; ob_say(OB_M_WORKSHOP); }
+    if (ph == 2 && ob_vload[ob_av] >= 5) { ob_vph[ob_av] = 3; ph = 3; ob_say(OB_M_LINK); }
+    if (ph != 1 && ph != 4) { return; }
+    if (fw_ws != 2 && fw_ws != 0) { return; }
+    ob_bt += 1; if (ob_bt < OB_BUILD_T) { return; }
+    ob_bt = 0;
+    let d: i64 = ph == 1 ? 0 : ob_vlink[ob_av];
+    let k: i64 = ob_vstep[ob_av];
+    if (k >= bd_count(d)) { ob_build_end(d); return; }
+    // the land must be there (a cell that is not loaded waits)
+    if (!bd_cell(d, k) || vox_get(fw_vx + bd_cx, fw_vy + bd_cy, fw_vz + bd_cz) < 0) { return; }
+    ob_build_cell(d, k); ob_vstep[ob_av] = k + 1;
+    if (ob_vstep[ob_av] >= bd_count(d)) { ob_build_end(d); }
+    else if ((k & 31) == 31) { save_soon(); }
+}
+fn ob_tick() {
+    if (ob_msg_t > 0) { ob_msg_t -= 1; }
+    ob_sync();
+    if (ob_av < 0) { ob_pan = 0; return; }
+    if ((g_play_t % 20) == 4) { ob_board_tick(); }
+    ob_build_tick();
+    if ((g_play_t % 10) == 6) { ob_deliver_tick(); }
+    if (ob_pan > 0) {
+        if (!ob_near_board(11)) { ob_pan = 0; return; }
+        let n: i64 = ob_pan == 1 ? (ob_tk_v >= 0 ? 4 : 3) : (ob_pan == 2 ? 2 : 3);
+        if (btnp(10) || btnp(16)) { ob_cur = (ob_cur + n - 1) % n; sfx_tick(); }
+        if (btnp(11) || btnp(17)) { ob_cur = (ob_cur + 1) % n; sfx_tick(); }
+    }
+}
+// the mast's far view: standing on the platform of a built mast (the strip reaches 960 blocks)
+fn ob_mast_view() -> bool { return ob_av >= 0 && ob_vlink[ob_av] == 3 && ob_vph[ob_av] == 5 && (g_py >> 8) >= fw_vy + 16 && abs((g_px >> 8) - (fw_vx + 7)) <= 3 && abs((g_pz >> 8) - (fw_vz + 4)) <= 3; }
+
+// ---- the screen ----
+fn ob_for(g: i64) -> i64 {
+    if (g == 0) { return text("FOR BREAD"); } if (g == 1) { return text("FOR ROOF BEAMS"); } if (g == 2) { return text("FOR THATCH"); } if (g == 3) { return text("FOR TOOLS"); }
+    if (g == 4) { return text("FOR THE COLD STORE"); } if (g == 5) { return text("FOR PANES"); } if (g == 6) { return text("FOR THE WINTER STORE"); } return text("FOR THE QUARRY");
+}
+fn ob_order_lines(y: i64, s: i64, sel: bool) {
+    let g: i64 = ob_og[s]; let c: i64 = sel ? C_AMBER : C_TEXT;
+    cursor(14, y); color(c);
+    if (g < 0) { text("NOTHING TODAY"); return; }
+    text(sel ? "> " : "  "); ld_good_name(g); text(" FROM "); land_name(g);
+    cursor(22, y + 9); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g); text(". "); ld_fear(g);
+}
+fn ob_panel() {
+    color(C_PANEL); rect(6, 8, 148, 122);
+    color(C_AMBER); cursor(10, 11);
+    if (ob_pan == 1) {
+        text("ORDERS: TAKE ONE");
+        for (let mut s: i64 = 0; s < 3; s += 1) { ob_order_lines(26 + s * 26, s, ob_cur == s); }
+        if (ob_tk_v >= 0) { cursor(14, 106); color(ob_cur == 3 ? C_AMBER : C_TEXT); text(ob_cur == 3 ? "> GIVE UP YOUR ORDER" : "  GIVE UP YOUR ORDER"); }
+        color(C_DIM); cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: TAKE");
+    } else if (ob_pan == 2) {
+        text("THE ORDER IS FILLED");
+        cursor(14, 40); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
+        cursor(22, 49); color(C_DIM); text("THE WICKS ADD TO THE WORK");
+        cursor(14, 70); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE" : "  YOU TAKE");
+        cursor(22, 79); color(C_DIM); text("2 EMBERSTONES AND A PART");
+        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+    } else {
+        text("THE VILLAGE WANTS A LINK");
+        cursor(14, 30); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR" : "  HARBOUR");
+        cursor(22, 39); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
+        cursor(14, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION" : "  STATION");
+        cursor(22, 65); color(C_DIM); text("ITS BELL BRINGS A CART");
+        cursor(14, 82); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST" : "  MAST");
+        cursor(22, 91); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
+        cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
+    }
+}
+fn ob_msg_text(m: i64) -> i64 {
+    if (m == OB_M_FILLED) { return text("THE ORDER IS FILLED: USE THE BOARD"); }
+    if (m == OB_M_WORKSHOP) { return text("THE WICKS BEGIN THE WORKSHOP"); }
+    if (m == OB_M_LINK) { return text("THE WICKS BEGIN THE LINK"); }
+    if (m == OB_M_DONE) { return text("THE WICKS ARE DONE"); }
+    if (m == OB_M_BLOCKED) { text("DONE. "); num(ob_vblk[ob_av < 0 ? 0 : ob_av]); return text(" BLOCKS OF YOURS WERE LEFT"); }
+    if (m == OB_M_TAKEN) { return text("YOU TOOK THE ORDER. THE GOAL SAYS WHERE"); }
+    if (m == OB_M_ONE) { return text("FILL YOUR ORDER FIRST, OR GIVE IT UP"); }
+    if (m == OB_M_NOWATER) { return text("NO WATER NEAR: NO BOAT CAN COME"); }
+    if (m == OB_M_BOAT) { return text("A BOAT COMES TO THE WATER"); }
+    if (m == OB_M_NOBOAT) { return text("NO EMPTY BOAT WITHIN REACH"); }
+    if (m == OB_M_NOLINE) { return text("NO ROOM FOR A LINE: CHOOSE AGAIN"); }
+    if (m == OB_M_UP) { return text("THE VILLAGE BUILDS"); }
+    if (m == OB_M_GAVE) { return text("YOU GAVE UP THE ORDER"); }
+    if (m == OB_M_REWARD) { return text("2 EMBERSTONES AND A PART"); }
+    return text("");
+}
+fn ob_hud() {
+    if (g_mode != M_PLAY) { return; }
+    if (ob_pan > 0) { g_ll_said = g_play_t; ob_panel(); return; }
+    if (ob_msg_t > 0 && ob_msg != 0 && g_msg_t == 0 && ld_msg_t == 0) {
+        cursor(0 - 400, 0); let w: i64 = ob_msg_text(ob_msg) + 400; g_ll_said = g_play_t;
+        color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); cursor((160 - w) / 2, 88); color(C_SAND); ob_msg_text(ob_msg);
+    }
+}
+// the goal line: while an order is taken (not over the flame's own needs)
+fn ob_goal(g: i64) -> bool { return ob_tk_v >= 0 && g != G_OUT && g != G_CARRY && g != G_NIGHT && g != G_BEGUN && g != G_CHOOSE && lf_busy() == false; }
+fn ob_goal1() -> i64 {
+    if (ob_filled != 0) { return text("THE ORDER IS FILLED: USE THE BOARD"); }
+    text("ORDER: "); ld_good_name(ob_tk_g);
+    return ld_good >= 0 && ld_good == ob_tk_g ? text(": SET IT DOWN AT THE BOARD") : text(" FOR THE VILLAGE");
+}
+fn ob_goal2() -> i64 {
+    if (ob_filled != 0) { return text("THE VILLAGE BUILDS, OR YOU TAKE"); }
+    if (ld_good >= 0 && ld_good == ob_tk_g) { text("MIND: "); return ld_fear(ld_good); }
+    land_name(ob_tk_g); text(": "); return fi_dir(ft_x[ob_tk_i] - (g_px >> 8), ft_z[ob_tk_i] - (g_pz >> 8));
+}
+
+// ---- the save: the load in your arms, the order, the table ----
+fn ob_save(a: u8[], at: i64) -> i64 {
+    put32(a, at, OB_TAG); put32(a, at + 1, 3 + ob_vn * 4);
+    put32(a, at + 2, (ld_good + 1) | (clamp(ld_state, 0, LD_FULL) << 4) | ((ld_age & 4095) << 16));
+    put32(a, at + 3, (ob_tk_v + 1) | ((ob_tk_g + 1) << 8) | (ob_tk_i << 12) | (ob_filled << 20));
+    put32(a, at + 4, ob_vn);
+    let mut p: i64 = at + 5;
+    for (let mut i: i64 = 0; i < ob_vn; i += 1) {
+        put32(a, p, ob_vx[i]); put32(a, p + 1, ob_vz[i]); put32(a, p + 2, ob_vload[i] | (ob_vlink[i] << 4) | (ob_vph[i] << 8) | (min(ob_vblk[i], 4095) << 12)); put32(a, p + 3, ob_vstep[i]); p += 4;
+    }
+    return p;
+}
+fn ob_load_save(a: u8[], at: i64, end: i64) {
+    ob_new(); ld_new();
+    let mut p: i64 = at;
+    while (p + 2 <= end) {
+        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
+        if (len < 0 || p + 2 + len > end) { return; }
+        if (tag == OB_TAG && len >= 3) {
+            let w: i64 = get32(a, p + 2); let g: i64 = (w & 15) - 1;
+            if (g >= 0 && g < 8) { ld_good = g; ld_state = clamp((w >> 4) & 4095, 1, LD_FULL); ld_age = (w >> 16) & 4095; }
+            let o: i64 = get32(a, p + 3); ob_tk_v = (o & 255) - 1; ob_tk_g = clamp(((o >> 8) & 15) - 1, 0, 7); ob_tk_i = clamp((o >> 12) & 255, 0, 24); ob_filled = (o >> 20) & 1;
+            if (ob_tk_v >= OB_VMAX) { ob_tk_v = 0 - 1; }
+            let n: i64 = clamp(get32(a, p + 4), 0, min(OB_VMAX, (len - 3) / 4));
+            for (let mut i: i64 = 0; i < n; i += 1) {
+                let q: i64 = p + 5 + i * 4; let m: i64 = get32(a, q + 2);
+                ob_vx[i] = get32(a, q); ob_vz[i] = get32(a, q + 1); ob_vload[i] = m & 15; ob_vlink[i] = clamp((m >> 4) & 15, 0, 3); ob_vph[i] = clamp((m >> 8) & 15, 0, 5); ob_vblk[i] = (m >> 12) & 4095; ob_vstep[i] = clamp(get32(a, q + 3), 0, 4000);
+            }
+            ob_vn = n;
+            if (ob_tk_v >= ob_vn) { ob_tk_v = 0 - 1; }
+        }
+        p += 2 + len;
+    }
+}
