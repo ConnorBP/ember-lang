@@ -37,6 +37,7 @@ fn zt_dump() {
     for (let mut i: i64 = 0; i < 8; i += 1) { tracen(ld_cnt[i]); }
     tracen(ld_coal); tracen(thing_near(g_px >> 8, g_pz >> 8, 40, LD_KIND));
 }
+global zz_noord: i64 = 0;
 fn zt_ob() {
     tracen(ob_av); tracen(ob_pan); tracen(ob_tk_v); tracen(ob_tk_g); tracen(ob_filled); tracen(ob_board ? 1 : 0); tracen(ob_phase()); tracen(ob_av >= 0 ? ob_vload[ob_av] : 0 - 1);
     tracen(ob_av >= 0 ? ob_vstep[ob_av] : 0 - 1); tracen(ob_av >= 0 ? ob_vlink[ob_av] : 0 - 1); tracen(ob_av >= 0 ? ob_vblk[ob_av] : 0 - 1); tracen(ob_built); tracen(ob_taken); tracen(fw_stage());
@@ -55,7 +56,8 @@ fn tick() {
     if (op == 8) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 9) { vox_set(load(51), load(52), load(53), load(54)); }
     if (op == 60) { zt_dump(); }
-    if (op == 61) { ld_dug(load(51), load(52), load(53), load(54)); zt_dump(); }
+    if (op == 95) { zz_noord = load(51); return; }
+    if (op == 61) { if (zz_noord == 0) { ob_tk_v = 0; ob_tk_g = fi_land_here(); ob_filled = 0; } ld_dug(load(51), load(52), load(53), load(54)); zt_dump(); }
     if (op == 62) { march_kind(load(51), load(52)); fire_bowl(load(51), load(52)); g_px = g_fb_x * 256 + 128; g_pz = (g_fb_z - 3) * 256 + 128; g_py = (g_fb_y - LL_BOWL) * 256; fi_cmx = 1 << 40; fi_lc_x = 1 << 40; tracen(march_kind(load(51), load(52))); tracen(g_fb_x); tracen(g_fb_y); tracen(g_fb_z); }
     if (op == 63) { ld_good = load(51); ld_state = load(52); ld_age = 0; zt_dump(); }
     if (op == 64) { tracen(ld_act(load(51)) ? 1 : 0); zt_dump(); }
@@ -150,6 +152,10 @@ async function partLoads() {
     check(r.good === G.g && r.state === 4095 && r.made >= 1, G.name + ': the work is done, a whole load is in the arms (good ' + r.good + ', state ' + r.state + ')');
     g.cmd(63, -1, 0);
   }
+  // control: with no order taken (or one for another good) the same work makes nothing, so a bridge of reeds is nobody's load
+  { const [mx, mz] = lands[2]; g.cmd(62, mx, mz); g.cmd(95, 1); let r;
+    for (let i = 0; i < 14; i++) r = g.ld(g.cmd(61, 19, 0, 0, 0));
+    control(r.good === -1 && r.cnt[2] === 0, 'reeds cut with no order taken make no load (' + r.cnt[2] + ' counted)'); g.cmd(95, 0); }
   // controls: the same block in a land that is not its own counts for nothing
   { const [mx, mz] = lands[1]; g.cmd(62, mx, mz); let r = g.ld(g.cmd(61, 1, 0, 0, 0)); const before = r.cnt[0]; r = g.ld(g.cmd(61, 1, 0, 0, 0));    // turf in the Emberwood
     control(r.cnt[0] === before && r.good === -1, 'turf cut in the Emberwood is not grain'); }

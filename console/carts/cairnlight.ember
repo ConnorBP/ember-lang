@@ -14880,6 +14880,7 @@ fn ld_make(g: i64) {
 }
 fn ld_death() { if (ld_good >= 0) { ld_down(true); } }
 
+fn ld_ordered(g: i64) -> bool { return ob_tk_v >= 0 && ob_tk_g == g && ob_filled == 0; }
 fn ld_dug(id: i64, x: i64, y: i64, z: i64) {
     let l: i64 = fi_land_here(); let mut g: i64 = 0 - 1;
     if (l == LL_MEADOW && id == B_TURF) { g = 0; }
@@ -14890,8 +14891,8 @@ fn ld_dug(id: i64, x: i64, y: i64, z: i64) {
     else if (l == LL_SANDS && id == B_SAND) { g = 5; }
     else if (l == LL_KETTLE && id == B_CRUST) { g = 6; }
     else if (l == LL_CINDER && id == B_ASH) { g = 7; }
-    else if (l == LL_CINDER && id == B_BLAZE) { ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
-    if (g < 0) { return; }
+    else if (l == LL_CINDER && id == B_BLAZE) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
+    if (g < 0 || !ld_ordered(g)) { return; }
     ld_cnt[g] += 1;
     if (g == 7) { if (ld_cnt[7] >= LD_NEED[7] && ld_coal > 0) { ld_make(7); return; } ld_cnt[7] = min(ld_cnt[7], LD_NEED[7]); }
     else if (ld_cnt[g] >= LD_NEED[g]) { ld_make(g); return; }
