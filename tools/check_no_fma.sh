@@ -40,6 +40,7 @@ if [ "$SELF" = 1 ]; then
   fi
   if [ -z "$CXX" ] || [ -z "$OBJDUMP" ]; then echo "no AArch64 compiler or objdump here: skipped"; exit 77; fi
   T=$(mktemp -d) || exit 2
+  trap 'rm -f -- "$T/f.cpp" "$T/on.o" "$T/off.o"; rmdir -- "$T" 2>/dev/null || true' EXIT INT TERM
   cat > "$T/f.cpp" <<'EOC'
 #include <arm_neon.h>
 float fused_scalar(float a, float b, float c) { return a * b + c; }
@@ -52,7 +53,6 @@ EOC
     if check_one "$T/on.o" >/dev/null; then echo "selftest FAILED: a fused multiply-add put in on purpose was not found"; rc=1; fi
     if ! check_one "$T/off.o" >/dev/null; then echo "selftest FAILED: -ffp-contract=off code was reported as fused"; rc=1; fi
   fi
-  rm -f "$T/f.cpp" "$T/on.o" "$T/off.o"; rmdir "$T"
   [ $rc = 0 ] && echo "check_no_fma selftest: ok (found the fused code, passed the plain code)"
   exit $rc
 fi
