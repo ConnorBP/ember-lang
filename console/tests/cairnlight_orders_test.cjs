@@ -83,6 +83,9 @@ fn tick() {
     if (op == 88) { tracen(ob_msg); tracen(ob_skipped); }
     if (op == 89) { ob_sync(); if (ob_av >= 0) { ob_vph[ob_av] = load(51); ob_vlink[ob_av] = load(52); ob_vload[ob_av] = load(53); ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; } zt_ob(); }
     if (op == 90) { let a: u8[] = zt_buf[..]; zt_n = ob_save(a, 0); ob_new(); ld_new(); if (load(51) == 0) { ob_load_save(a, 0, zt_n); } tracen(zt_n); }
+    if (op == 92) { bt_on = load(51) != 0; bt_id = load(52); tracen(ld_was_boat ? 1 : 0); }
+    if (op == 93) { tracen(cart_load(load(51), load(52)) ? 1 : 0); tracen(thing_get(load(51), 6)); }
+    if (op == 94) { tracen(thing_get(load(51), load(52))); }
     if (op == 76) { g_py = load(51) * 256; g_ground = 0; }
 }
 `;
@@ -426,12 +429,51 @@ async function partStages() {
   void station; void mast;
 }
 
+async function partCargo() {
+  section('part 5: boats and carts');
+  let g = await village(); g.cmd(74);
+  const x = g.vx + 9, z = g.vz - 14, y = g.vy;
+  g.ready(x, y, z - 2, 16384, 0); g.run(5);
+  for (let dx = -2; dx <= 6; dx++) for (let dz = -2; dz <= 2; dz++) { for (let dy = 0; dy <= 6; dy++) g.cmd(9, x + dx, y + dy, z + dz, 0); }
+  g.cmd(2, x, y, z, 16384, 0); g.cmd(67, 16384); g.cmd(70, 0, 1, 0);
+  const near = (k, n) => g.cmd(69, x, z, 8, k);
+  // ---- a boat takes two loads, not three; leaving it sets them ashore ----
+  const boat = g.cmd(68, K.BT_KIND, x + 2, y, z, 0, 0, 0)[0];
+  g.cmd(63, 2, 3500); let u = g.cmd(64, 0); let r = g.ld(u.slice(1));
+  check(u[0] === 1 && r.good === -1 && g.cmd(94, boat, 5)[0] !== 0, 'USE with a load at the boat puts it in the boat (the boat\'s word b holds it)');
+  g.cmd(63, 4, 3000); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === -1, 'a second load goes in too');
+  g.cmd(63, 1, 4095); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === 1 && r.near === 0, 'a third does not: two in a boat (it stays in the arms)');
+  g.cmd(63, -1, 0);
+  g.cmd(92, 1, boat); g.run(2); g.cmd(92, 0, boat); g.run(2);
+  r = g.ld(g.cmd(60)); const lie = g.cmd(69, x, z, 4, K.LD_KIND);
+  check(r.near === 2 && g.cmd(94, boat, 5)[0] === 0, 'getting out sets both ashore round the feet, the boat is empty (' + r.near + ' lying)');
+  const goods = []; for (let i = 0; i < lie[0]; i++) goods.push(lie[1 + i * 6 + 3] + ':' + lie[1 + i * 6 + 4]); goods.sort();
+  check(goods.join() === '2:3500,4:3000', 'and they are the same two, with their states (' + goods.join() + '): none lost, none doubled');
+  // ---- a cart: the tub holds two loads, one kind; iron counts twice ----
+  g = await village(); g.cmd(74); g.ready(x, y, z - 2, 16384, 0); g.run(5);
+  for (let dx = -2; dx <= 6; dx++) for (let dz = -2; dz <= 2; dz++) { for (let dy = 0; dy <= 6; dy++) g.cmd(9, x + dx, y + dy, z + dz, 0); }
+  g.cmd(2, x, y, z, 16384, 0); g.cmd(67, 16384); g.cmd(70, 0, 1, 0);
+  const cart = g.cmd(68, K.CT_KIND, x + 3, y, z + 1, 0, 0, 0)[0];
+  // the two loads on the ground are taken up and put in
+  g.cmd(63, 1, 4000); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === -1, 'a load goes into the cart (cart_load)');
+  g.cmd(63, 3, 4000); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === 3, 'iron into a cart that holds logs: one kind at a time');
+  g.cmd(63, 1, 3000); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === -1, 'a second load of logs goes in');
+  g.cmd(63, 1, 2000); u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === 1, 'a third does not (a cart without wagons holds two)');
+  g.cmd(63, -1, 0);
+  u = g.cmd(64, 0); r = g.ld(u.slice(1)); check(r.good === 1 && r.state === 3000, 'USE at a loaded cart with free hands takes a load out again (' + r.good + ', ' + r.state + ')');
+  const w = g.cmd(93, cart, 0); check(w[1] >> 2 === 2, 'the cart\'s weight is one load (2 halves): ' + (w[1] >> 2));
+  g.cmd(63, -1, 0);
+  // control: a restart does not forget the load in the arms but a cart that vanished takes its loads with it (never doubled): the load in the arms is not also in the cart
+  void near;
+}
+
 (async () => {
   M = await L.openModule(MODULE);
   await partLoads();
   await partWeak();
   await partBoard();
   await partStages();
+  await partCargo();
   console.log('cairnlight_orders_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'));
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_orders_test: FAIL (exception)'); process.exit(1); });

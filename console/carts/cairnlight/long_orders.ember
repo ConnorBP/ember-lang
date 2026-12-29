@@ -139,6 +139,17 @@ fn ld_load() {
         eeeeeeee
     """, 35);
     ll_tex(r"""
+        bbbbbbbb
+        bddbeedb
+        bddbeedb
+        bbbbbbbb
+        bedbdedb
+        bedbdedb
+        bbbbbbbb
+        bbbbbbbb
+    """, 29);
+    vox_block(B_BOARD, T_LL + 29, T_WOOD_TOP, 0);
+    ll_tex(r"""
         cccccccc
         cccccccc
         cccccccc
@@ -161,13 +172,15 @@ fn ld_load() {
 }
 fn ld_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(LD_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
 // the one model, made anew for each load drawn: a box in its good's picture, two straps, and on top the bar of its state (green over a half, amber over a quarter, red)
-fn ld_boxes(g: i64, st: i64) {
+fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
+// h: half the width in sixteenths (7 in the world, 5 in the arms, where it would fill the picture)
+fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = T_LL + LD_T[g];
-    ld_box(0 - 7, 0, 0 - 7, 7, 10, 7, t);
-    ld_box(0 - 8, 2, 0 - 8, 8, 4, 8, BT_T_DARK); ld_box(0 - 8, 7, 0 - 8, 8, 9, 8, BT_T_DARK);
-    let len: i64 = clamp((st * 13) >> 12, 0, 13) + (st > 0 ? 1 : 0);
-    if (len > 0) { ld_box(0 - 7, 10, 0 - 2, 0 - 7 + len, 12, 2, T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2))); }
+    let t: i64 = T_LL + LD_T[g]; let ht: i64 = (h * 10) / 7;
+    ld_box(0 - h, 0, 0 - h, h, ht, h, t);
+    ld_box(0 - h - 1, (ht * 2) / 10, 0 - h - 1, h + 1, (ht * 4) / 10, h + 1, BT_T_DARK); ld_box(0 - h - 1, (ht * 7) / 10, 0 - h - 1, h + 1, (ht * 9) / 10, h + 1, BT_T_DARK);
+    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0); let bc: i64 = T_LL + LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
+    if (len > 0) { ld_box(0 - h, ht - 3, 0 - h - 1, 0 - h + len, ht - 1, 0 - h, bc); ld_box(h - len, ht - 3, h, h, ht - 1, h + 1, bc); }          // (on the two long faces, from the left of whoever looks at it)
 }
 
 // ---- loads as things ----
@@ -443,11 +456,16 @@ fn ld_tick() {
 fn ld_light(x: i64, y: i64, z: i64) -> i64 { return clamp(bt_light(x, y, z), 20, 100); }
 fn ld_draw() {
     if (ld_good >= 0 && !bt_on && g_mode == M_PLAY) {
-        let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4);
-        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * 70) & 4095) >> 10) : 0;
-        ld_boxes(ld_good, ld_state);
-        vox_at(g_px + ((s * 190) >> 14) + ((c * 50) >> 14), g_py + 150 + bob, g_pz + ((c * 190) >> 14) - ((s * 50) >> 14));
-        vox_body(LD_MODEL, g_yaw16 >> 4, ld_light(g_px >> 8, g_py >> 8, g_pz >> 8));
+        // in the arms: before the chest, where the eye looks along the way (the pot's place in the picture), a little low and bobbing with the step
+        let yw: i64 = g_yaw16 >> 4; let pt: i64 = g_pitch16 >> 4;
+        let s: i64 = isin(yw); let c: i64 = icos(yw); let sp: i64 = isin(pt); let cp: i64 = icos(pt);
+        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * 70) & 4095) >> 9) : 0;
+        let fwd: i64 = 310; let low: i64 = 95 - bob;
+        let fx: i64 = (((s * cp) >> 14) * fwd) >> 14; let fy: i64 = (sp * fwd) >> 14; let fz: i64 = (((c * cp) >> 14) * fwd) >> 14;
+        let ux: i64 = (((0 - s) * sp) >> 14); let uy: i64 = cp; let uz: i64 = (((0 - c) * sp) >> 14);
+        ld_boxes2(ld_good, ld_state, 4);
+        vox_at(eye_x() + fx - ((ux * low) >> 14), eye_y() + fy - ((uy * low) >> 14), eye_z() + fz - ((uz * low) >> 14));
+        vox_body(LD_MODEL, yw, 100);
     }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, LD_KIND); let mut shown: i64 = 0;
     for (let mut i: i64 = 0; i < n && shown < 8; i += 1) {
@@ -469,6 +487,24 @@ fn ld_draw() {
             let off: i64 = s == 0 ? 0 - 80 : 90;
             ld_boxes(ld_bgood(w), ld_bstate(w));
             vox_at(px + ((sx * off) >> 14), py + 60, pz + ((cz * off) >> 14)); vox_body(LD_MODEL, h, ld_light(px >> 8, py >> 8, pz >> 8)); shown += 1;
+        }
+    }
+    ld_carts_draw(shown);
+}
+
+// the loads in the tubs of the carts near (one on the floor of the tub, the second on it)
+fn ld_carts_draw(shown: i64) {
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND);
+    let mut ids: i64[6]; let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < n && m < 6; i += 1) { ids[m] = thing_nth(i); m += 1; }
+    for (let mut i: i64 = 0; i < m && shown < 8; i += 1) {
+        let id: i64 = ids[i]; let s: i64 = ld_cslot(id); if (s < 0) { continue; }
+        let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0;
+        if ((a & (1 << 21)) != 0) { continue; }
+        ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+        let px: i64 = ct_ox; let py: i64 = ct_oy; let pz: i64 = ct_oz; let h: i64 = ct_turn4(back, 0);
+        for (let mut k: i64 = 0; k < ld_cn[s] && k < 2; k += 1) {
+            ld_boxes(ld_cg[s], ld_cs[s]); vox_at(px, py + 52 + k * 168, pz); vox_body(LD_MODEL, h, ld_light(px >> 8, py >> 8, pz >> 8)); shown += 1;
         }
     }
 }
