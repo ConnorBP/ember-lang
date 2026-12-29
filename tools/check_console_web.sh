@@ -707,6 +707,15 @@ wave2_cairnlight_flame() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_night() {
+  local sub_rc=0 t_cl=$SECONDS
+  # the first night and the first tools of the Long Land: the longer first day, the cold of the first night and of the later ones, sitting down till dawn, the workstone at the huts, one text at a time
+  node "$ROOT/console/tests/cairnlight_night_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_night.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_night_test: PASS' "$LOGDIR/cairnlight_night.log" || { show_log 20 "$LOGDIR/cairnlight_night.log"; echo "::error::cairnlight_night_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_night_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cairnlight_fires() {
   local sub_rc=0 t_cl=$SECONDS
   # THE LONG LAND: the fires (the pot, what each land asks of a bowl, the answers, the smoke, the strip, the goal line, 4,096 fires), then the rule of the land on five seeds with its pins
@@ -767,7 +776,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them
