@@ -130,7 +130,7 @@ fn pl_well() {           // a well with a roof: a stair winds down inside it to 
 fn pl_sluice() {         // a dry lake of cracked mud under a dam; the water stands behind it: who breaks the plug fills the lake (and drowns the crate that lies in the mud)
     pl_level(9);
     pl_disc(64, 0 - 4, 0 - 2, B_MUD); pl_disc(49, 0 - 1, 0 - 1, 0); pl_disc(36, 0 - 2, 0 - 2, 0); pl_disc(20, 0 - 3, 0 - 3, 0); pl_disc(26, 0 - 4, 0 - 4, B_CRUST);          // (three steps down to its bed: one walks in and out)
-    pb(6, 0 - 4, 0 - 5, 10, 1, 5, B_LOAM); pb(6, 0 - 3, 0 - 4, 6, 2, 4, p_w); pb(7, 0 - 2, 0 - 4, 9, 0, 4, B_WATER); pb(7, 1, 0 - 4, 9, 2, 4, 0);          // the dam and the pool behind it, as high as its rim
+    pb(6, 0 - 4, 0 - 5, 10, 0, 5, B_LOAM); pb(6, 0 - 3, 0 - 4, 6, 2, 4, p_w); pb(7, 0 - 2, 0 - 4, 9, 0, 4, B_WATER); pb(7, 1, 0 - 4, 9, 2, 4, 0);          // the dam and the pool behind it, as high as its rim
     pb(6, 0 - 2, 0, 6, 0 - 2, 0, B_SLUICE); pb(5, 0 - 3, 0, 5, 0 - 3, 0, B_SLATE); pb(6, 3, 0 - 1, 6, 3, 1, B_WOOD);
     ps(0 - 1, 0 - 3, 1, B_CRATE); ps(2, 0 - 3, 0 - 2, B_CRUST); pb(0 - 4, 0 - 3, 0 - 2, 0 - 2, 0 - 3, 0 - 2, B_WOOD); ps(0 - 5, 0 - 2, 2, B_REEDS); ps(0 - 7, 0, 0 - 2, B_REEDS); ps(0 - 7, 0, 3, B_REEDS);
 }
