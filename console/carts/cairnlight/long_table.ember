@@ -6,7 +6,7 @@ const LT_LAST: i64 = 127;
 
 fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
 // the picture of a new block that lies about as a heap (long_blocks.ember: the pictures stand in the order of the ids); those of later waves have none yet
-fn lt_tex(id: i64) -> i64 { if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : T_KEEL; }
+fn lt_tex(id: i64) -> i64 { if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= TK_STOP; }
 fn lt_hard(id: i64) -> i64 {
     if (id == B_RLEAF) { return 12; }

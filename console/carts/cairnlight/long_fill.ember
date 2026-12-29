@@ -115,9 +115,10 @@ fn ll_prepare(x0: i64, z0: i64) {          // the columns of the piece: their gr
     if (ll_coarse != 0) { ll_cols_coarse(x0, z0); } else { ll_cols_near(x0, z0); }
     if (ll_e_n > 0) { ll_road_cols(); }
 }
-@land
-fn ll_land(x0: i64, z0: i64) {
+fn ll_make(x0: i64, z0: i64, rule: i64) {          // rule 1: the land as it was made for the first worlds (frozen: its pieces are pinned); rule 2 adds caves with signs, keeper's stairs and twelve small places (long_caves2.ember)
+    g_ll_rule = rule;
     ll_places_find(x0, z0);
+    if (rule >= 2) { lq_find(x0, z0); }
     ll_prepare(x0, z0);
     ll_fill(x0, z0);
     ll_land_extras(x0, z0);
@@ -130,4 +131,8 @@ fn ll_land(x0: i64, z0: i64) {
     ll_scatter(x0, z0);
     if (fd < 33) { ll_stands(x0, z0); }
     ll_places(x0, z0);
+    if (rule >= 2) { ll_rule2(x0, z0); }
 }
+global g_ll_cap: i64 = 2;          // the newest rule this cart makes (a test sets it to 1 to get the land of rule 1)
+@land(2)
+fn ll_land(x0: i64, z0: i64, rule: i64) { ll_make(x0, z0, min(rule, g_ll_cap)); }
