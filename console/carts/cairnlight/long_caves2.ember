@@ -22,7 +22,7 @@ global lq_x: i64[64]; global lq_y: i64[64]; global lq_z: i64[64];          // a 
 global lq_dx: i64[64]; global lq_dz: i64[64];                             // a cave: the way in
 global lq_h: i64[64]; global lq_b: i64[64];                               // a hash of the site (what varies), the land (0 to 7)
 global lq_x0: i64[64]; global lq_z0: i64[64]; global lq_x1: i64[64]; global lq_z1: i64[64];      // the box the site may write in (trees do not grow in it)
-global lq_a: i64[64]; global lq_c: i64[64]; global lq_e: i64[64];          // a cave: how far the hall lies lower than the entrance (lq_a). What a place needs more: a number each (the tip of a shadow, the hour)
+global lq_a: i64[64]; global lq_c: i64[64]; global lq_e: i64[64];          // a cave: how far the hall lies lower than the entrance (lq_a), is the ground before it level (lq_c). What a place needs more: a number each (the tip of a shadow, the hour)
 
 fn lq_hash(lx: i64, lz: i64, salt: i64) -> i64 { return hash(g_ll_seed * 7919 + lx * 41 + salt * 7, lz * 59 + 3 + salt); }
 // the frame of the cave being drawn
@@ -52,19 +52,34 @@ fn lq_no_hut(x: i64, z: i64, r: i64) -> bool {          // the three huts of hom
     for (let mut i: i64 = 0; i < 3; i += 1) { if (max(abs(x - ll_hh_x[i]), abs(z - ll_hh_z[i] + 2)) < r + 8) { return false; } }
     return true;
 }
-fn lq_no_road(x: i64, z: i64, r: i64) -> bool { ll_edges(x, z, r); return ll_e_n == 0; }
+fn lq_road_in(px: i64, pz: i64, x0: i64, z0: i64, x1: i64, z1: i64) -> bool {          // does a road run through the box? Asked round a place in it (px, pz): each road's own bends, 14 blocks to both sides of where it passes nearest
+    ll_edges(px, pz, 22);
+    for (let mut n: i64 = 0; n < ll_e_n; n += 1) {
+        let l: i64 = ll_e_l[n];
+        for (let mut j: i64 = 0; j < 28; j += 3) {
+            let t: i64 = ll_e_tb[n] + j; let w: i64 = ll_e_w[n * 28 + j];
+            let x: i64 = ll_e_x[n] + (ll_e_dx[n] * t + ll_e_dz[n] * w) / l; let z: i64 = ll_e_z[n] + (ll_e_dz[n] * t - ll_e_dx[n] * w) / l;
+            if (x >= x0 && x <= x1 && z >= z0 && z <= z1) { return true; }
+        }
+    }
+    return false;
+}
 fn lq_pool_free(x0: i64, z0: i64, x1: i64, z1: i64) -> bool {          // the Kettles lie full of pools (long_water.ember) that a site must not cut open: none in its box
     if (lq_land != LL_KETTLE) { return true; }
     for (let mut x: i64 = x0 & ~1; x <= x1; x += 2) { for (let mut z: i64 = z0 & ~1; z <= z1; z += 2) { if (ll_kpool(x, z)) { return false; } } }
     return true;
 }
 fn lq_dir(c: i64) { q_dx = c == 0 ? 1 : (c == 1 ? 0 - 1 : 0); q_dz = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); }
-// is the entrance (q_ex, q_ez) with the way (q_dx, q_dz) a mouth? fy: the ground at it, g11: the ground 22 blocks in (both known). Gives how far the floor of the hall lies under the entrance, or -1
-fn lq_cave_fit(fy: i64, g22: i64, open: bool) -> i64 {
-    if (abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 7, 0) - fy) > 2) { return 0 - 1; }          // level ground before the mouth
-    if (open && abs(q_g(0 - 16, 0) - fy) > 2) { return 0 - 1; }          // (seen from afar, no edge of the ground hides its foot)
-    let s0: i64 = q_g(0 - 2, 5); let s1: i64 = q_g(0 - 2, 0 - 5); let s2: i64 = q_g(8, 7); let s3: i64 = q_g(8, 0 - 7);
-    if (abs(s0 - fy) > 3 || abs(s1 - fy) > 3 || min(s2, s3) < fy - 4) { return 0 - 1; }
+// is the entrance (q_ex, q_ez) with the way (q_dx, q_dz) a mouth? fy: the ground at it, g22: the ground 22 blocks in (both known). Gives how far the floor of the hall lies under the entrance, or -1
+global lq_level: i64 = 0;          // the ground before the mouth is level (a puddle can lie there)
+fn lq_front_fit(fy: i64) -> bool {          // one walks up to it, and no edge of the ground hides its foot from afar
+    let a: i64 = q_g(0 - 3, 0) - fy; let b: i64 = q_g(0 - 7, 0) - fy;
+    lq_level = abs(a) <= 1 && abs(b) <= 1 ? 1 : 0;
+    return a <= 1 && a >= 0 - 2 && b <= 1 && b >= 0 - 4 && q_g(0 - 16, 0) <= fy + 1;
+}
+fn lq_cave_fit(fy: i64, g22: i64) -> i64 {
+    let s2: i64 = q_g(8, 7); let s3: i64 = q_g(8, 0 - 7);
+    if (abs(q_g(0 - 2, 5) - fy) > 3 || abs(q_g(0 - 2, 0 - 5) - fy) > 3 || min(s2, s3) < fy - 4) { return 0 - 1; }
     let g0: i64 = min(q_g(14, 0), min(q_g(20, 6), q_g(20, 0 - 6))); let g1: i64 = min(min(q_g(26, 3), q_g(26, 0 - 3)), g22);
     let f: i64 = min(fy - 4, min(g0, g1) - 9);          // the hall is 6 high, three blocks of ground over it
     if (f < 11 || fy - f > 12) { return 0 - 1; }
@@ -72,7 +87,7 @@ fn lq_cave_fit(fy: i64, g22: i64, open: bool) -> i64 {
     return fy - f;
 }
 fn lq_stair_fit(fy: i64, g22: i64) -> i64 {
-    if (fy < LL_SEA + 5 || g22 < fy - 1 || abs(q_g(0 - 3, 0) - fy) > 1 || abs(q_g(0 - 7, 0) - fy) > 2) { return 0 - 1; }          // level ground in front: one walks up to the stair
+    if (fy < LL_SEA + 4 || g22 < fy - 1) { return 0 - 1; }
     for (let mut u: i64 = 9; u <= 27; u += 6) { if (q_g(u, 0) < fy - 1 || q_g(u, 5) < fy - 2 || q_g(u, 0 - 5) < fy - 2) { return 0 - 1; } }          // the ground over the corridor and the room
     return 7;
 }
@@ -87,32 +102,34 @@ fn lq_sign(b: i64, r: i64) -> i64 {
 }
 fn lq_set_box(s: i64, x0: i64, z0: i64, x1: i64, z1: i64) { lq_x0[s] = min(x0, x1); lq_z0[s] = min(z0, z1); lq_x1[s] = max(x0, x1); lq_z1[s] = max(z0, z1); }
 fn lq_march_of_stairs(x: i64, z: i64) -> bool { return ll_mod(hash(g_ll_seed * 7919 + fdiv(x, LL_MS) * 3 + 1, fdiv(z, LL_MS) * 5 + 2), 3) == 0; }          // one march in three has keeper's stairs
-// one try: (cx, cz) the middle of the site. The way in runs up the steepest of the four ways, so the mouth looks out of a hillside where there is one. need: how much the hill must rise over 22 blocks
-fn lq_cave_try(s: i64, cx: i64, cz: i64, stair: bool, need: i64, hs: i64) -> bool {
+// one try: (cx, cz) the middle of the site. The way in runs up the steepest of the four ways, so the mouth looks out of a hillside where there is one.
+fn lq_cave_try(s: i64, cx: i64, cz: i64, stair: bool, hs: i64) -> bool {
+    if (!lq_far_from_all(cx, cz, 44, 58) || !lq_no_hut(cx, cz, 20)) { return false; }          // (the cheapest question first)
     let gx: i64 = ll_ground(cx + 11, cz); let hx: i64 = ll_ground(cx - 11, cz); let gz: i64 = ll_ground(cx, cz + 11); let hz: i64 = ll_ground(cx, cz - 11);
     let along_x: bool = abs(gx - hx) >= abs(gz - hz);
     lq_dir(along_x ? (gx >= hx ? 0 : 1) : (gz >= hz ? 2 : 3));
     let g22: i64 = along_x ? max(gx, hx) : max(gz, hz); let fy: i64 = along_x ? min(gx, hx) : min(gz, hz);
-    if (g22 - fy < need || fy < LL_SEA + 3 || fy > 46 || g22 > 58) { return false; }
+    if (fy < LL_SEA + 3 || fy > 46 || g22 > 58) { return false; }
     q_ex = cx - q_dx * 11; q_ez = cz - q_dz * 11;
     let fy2: i64 = ll_ground(q_ex, q_ez); if (ll_o_v != 0) { return false; }
     lq_land = ll_o_b;
-    let d: i64 = stair ? lq_stair_fit(fy2, g22) : lq_cave_fit(fy2, g22, need > 0);
+    if (!lq_front_fit(fy2)) { return false; }
+    let d: i64 = stair ? lq_stair_fit(fy2, g22) : lq_cave_fit(fy2, g22);
     if (d < 0) { return false; }
-    if (!lq_far_from_all(q_ex, q_ez, 32, 46) || !lq_far_from_all(q_x(20, 0), q_z(20, 0), 32, 46) || !lq_no_hut(cx, cz, 20)) { return false; }
-    if (!lq_no_road(q_ex, q_ez, 11) || !lq_no_road(q_x(18, 0), q_z(18, 0), 13)) { return false; }
     let ax: i64 = q_x(0 - 10, 0 - 8); let az: i64 = q_z(0 - 10, 0 - 8); let bx: i64 = q_x(28, 8); let bz: i64 = q_z(28, 8);
-    if (!lq_pool_free(min(ax, bx), min(az, bz), max(ax, bx), max(az, bz))) { return false; }
+    let x0: i64 = min(ax, bx); let x1: i64 = max(ax, bx); let z0: i64 = min(az, bz); let z1: i64 = max(az, bz);
+    if (lq_road_in(q_x(2, 0), q_z(2, 0), x0 - 4, z0 - 4, x1 + 4, z1 + 4) || lq_road_in(q_x(20, 0), q_z(20, 0), x0 - 4, z0 - 4, x1 + 4, z1 + 4)) { return false; }
+    if (!lq_pool_free(x0, z0, x1, z1)) { return false; }
     lq_k[s] = stair ? LQ_STEP : lq_sign(lq_land, (hs >> 2) % 100);
-    lq_x[s] = q_ex; lq_y[s] = fy2; lq_z[s] = q_ez; lq_dx[s] = q_dx; lq_dz[s] = q_dz; lq_b[s] = lq_land; lq_h[s] = hs; lq_a[s] = d;
+    lq_x[s] = q_ex; lq_y[s] = fy2; lq_z[s] = q_ez; lq_dx[s] = q_dx; lq_dz[s] = q_dz; lq_b[s] = lq_land; lq_h[s] = hs; lq_a[s] = d; lq_c[s] = lq_level;
     lq_set_box(s, ax, az, bx, bz);
     return true;
 }
 fn lq_cave(s: i64, lx: i64, lz: i64, stair: bool) {
     let hs: i64 = lq_hash(lx, lz, 2);
-    for (let mut c: i64 = 0; c < 7; c += 1) {
+    for (let mut c: i64 = 0; c < 4; c += 1) {
         let hc: i64 = hash(g_ll_seed * 7919 + lx * 13 + c * 5, lz * 17 + 9 + c * 3);
-        if (lq_cave_try(s, lx * 64 + 21 + (hc & 15) + ((hc >> 8) & 7), lz * 64 + 21 + ((hc >> 4) & 15) + ((hc >> 11) & 7), stair, stair ? 0 - 9 : (c < 4 ? 3 : 0 - 9), hs)) { return; }
+        if (lq_cave_try(s, lx * 64 + 21 + (hc & 15) + ((hc >> 8) & 7), lz * 64 + 21 + ((hc >> 4) & 15) + ((hc >> 11) & 7), stair, hs)) { return; }
     }
 }
 fn lq_make(s: i64, lx: i64, lz: i64) {
@@ -120,8 +137,8 @@ fn lq_make(s: i64, lx: i64, lz: i64) {
     ll_plot(lx * 64, lz * 64);
     if (ll_l_k >= 0) { return; }          // rule 1 has a place in this lot
     let r: i64 = lq_hash(lx, lz, 1) % 100;
-    if (r < 34) { lq_cave(s, lx, lz, r < 11 && lq_march_of_stairs(lx * 64 + 32, lz * 64 + 32)); }
-    if (lq_k[s] < 0) { lq_place(s, lx, lz); }          // (a lot where no cave fits holds a small place)
+    if (r < 36) { lq_cave(s, lx, lz, r < 25 && lq_march_of_stairs(lx * 64 + 32, lz * 64 + 32)); }
+    if (lq_k[s] < 0) { lq_place(s, lx, lz, r < 36 ? 2 : 5); }          // (a lot where no cave fits holds a small place)
 }
 fn lq_site(lx: i64, lz: i64) -> i64 {          // the slot that holds the site of the lot
     let s: i64 = (lx & 7) * 8 + (lz & 7);
@@ -164,7 +181,8 @@ fn lq_mound(u: i64, v: i64, h: i64, x: i64, z: i64) {          // a column of th
     let rock: i64 = lq_rock(u, r);
     ll_b(x, h - 1, z, x, t - 2, z, rock); ll_s(x, t - 1, z, lq_cap(u, r, rock));
 }
-fn lq_wet(u: i64, v: i64) -> bool { return (v == 2 && u >= 0 - 4 && u <= 1) || (u + 6) * (u + 6) + (v - 2) * (v - 2) <= 6; }          // the runnel out of the wide arch and its puddle
+global q_lv: i64 = 1;
+fn lq_wet(u: i64, v: i64) -> bool { return q_lv != 0 && ((v == 2 && u >= 0 - 4 && u <= 1) || (u + 6) * (u + 6) + (v - 2) * (v - 2) <= 6); }          // the runnel out of the wide arch and its puddle, where the ground is level
 fn lq_front_drip(u: i64, v: i64, h: i64, x: i64, z: i64) {
     if (lq_wet(u, v)) { ll_b(x, q_f0, z, x, max(h, q_f0) + 1, z, 0); ll_b(x, q_f0 - 3, z, x, q_f0 - 2, z, B_MUD); ll_s(x, q_f0 - 1, z, B_WATER); return; }
     if (lq_wet(u - 1, v) || lq_wet(u + 1, v) || lq_wet(u, v - 1) || lq_wet(u, v + 1)) {          // its bank, whatever the ground does beside it
@@ -172,8 +190,15 @@ fn lq_front_drip(u: i64, v: i64, h: i64, x: i64, z: i64) {
         if (u < 0 - 1 && (lq_rough(x, z) & 3) == 0) { ll_s(x, max(h, q_f0), z, B_REEDS); }
     }
 }
-fn lq_front(u: i64, v: i64, h: i64, x: i64, z: i64) {          // a column before the mouth: what lies on the ground there
-    let a: i64 = abs(v); let r: i64 = lq_rough(x, z);
+fn lq_path(u: i64, v: i64, h: i64, x: i64, z: i64) -> i64 {          // the last blocks before the entrance, five wide: a step a block at most, up from lower ground and down from higher; gives the ground as it is now
+    let t: i64 = clamp(h, q_f0 + min(u + 1, 0), q_f0 + max(0, 0 - 3 - u));
+    if (t < h) { ll_b(x, t, z, x, h, z, 0); ll_s(x, t - 1, z, (ll_g[(x - ll_px0) * 16 + z - ll_pz0] >> 12) & 255); }
+    if (t > h) { ll_b(x, h - 1, z, x, t - 1, z, q_k == LQ_STEP ? B_LOAM : lq_rock(u, 1)); }
+    if (q_k == LQ_STEP && abs(v) <= 1 && u >= 0 - 7) { ll_s(x, t - 1, z, B_ROAD); }
+    return t;
+}
+fn lq_front(u: i64, v: i64, h0: i64, x: i64, z: i64) {          // a column before the mouth: what lies on the ground there
+    let a: i64 = abs(v); let r: i64 = lq_rough(x, z); let h: i64 = a <= 2 && u < 0 ? lq_path(u, v, h0, x, z) : h0;
     if (q_k == LQ_DRIP) { lq_front_drip(u, v, h, x, z); return; }
     if (q_k == LQ_MIST) { if (a <= 7 + u / 2 - (r & 1)) { ll_s(x, h - 1, z, B_SNOW); } return; }
     if (q_k == LQ_GNAW) {
@@ -184,6 +209,7 @@ fn lq_front(u: i64, v: i64, h: i64, x: i64, z: i64) {          // a column befor
 }
 fn lq_hall_col(u: i64, v: i64, x: i64, z: i64) {          // a column of the hall
     let d: i64 = (u - LQ_HU) * (u - LQ_HU) + v * v; let r: i64 = lq_rough(x, z);
+    if (q_k == LQ_DRIP && d >= 37 && d < 70 && u >= 14 && u <= 25) { ll_b(x, q_f - 4, z, x, q_f - 1, z, B_SLATE); }          // (the lake has a wall all round: a way of rule 1 may pass beside it)
     if (d > 41 + (r & 7)) { return; }
     let c: i64 = d < 13 ? 5 : (d < 26 ? 4 : (d < 37 ? 3 : 2));
     ll_b(x, q_f, z, x, q_f + c, z, 0);
@@ -276,7 +302,7 @@ fn lq_side(dx: i64, dz: i64) -> i64 { return dz > 0 ? 0 : (dx > 0 ? 1 : (dz < 0 
 fn lq_facing(id: i64, first: i64, q: i64) -> i64 { return q == 0 ? id : first + q - 1; }
 fn lq_steps() {          // a gate of cairnstone in the turf, a paved way and two posts with dead lamps before it, hewn steps down into black rock
     let f0: i64 = q_f0; let w: i64 = B_CLINKER; let c: i64 = B_CAIRN;
-    q_box(0 - 6, 0 - 1, 0 - 1, 1, f0, f0 + 3, 0); q_box(0 - 6, 0 - 1, 0 - 1, 1, f0 - 2, f0 - 1, B_ROAD);
+    q_box(0 - 3, 0 - 1, 0 - 2, 2, f0, f0 + 3, 0);
     q_box(0 - 3, 0 - 3, 0 - 3, 0 - 3, f0 - 2, f0 + 2, c); q_box(0 - 3, 0 - 3, 3, 3, f0 - 2, f0 + 2, c); q_set(0 - 3, 0 - 3, f0 + 3, B_LAMP_OUT); q_set(0 - 3, 3, f0 + 3, B_LAMP_OUT);
     q_box(0, 1, 0 - 3, 3, f0 - 2, f0 + 3, c); q_box(0, 0, 0 - 2, 2, f0 + 4, f0 + 4, c); q_box(0, 0, 0 - 1, 1, f0 + 5, f0 + 5, c);          // (the gable; the sun on it is a body: long_keeper.ember)
     let st: i64 = lq_facing(B_STAIRS, B_STAIRS_1, lq_side(0 - q_dx, 0 - q_dz));
@@ -305,7 +331,7 @@ fn lq_draw_stair() {
 }
 fn lq_draw_cave(s: i64) {
     q_ex = lq_x[s]; q_ez = lq_z[s]; q_dx = lq_dx[s]; q_dz = lq_dz[s];
-    q_f0 = lq_y[s]; q_k = lq_k[s]; q_b = lq_b[s]; q_d = lq_a[s]; q_f = q_f0 - q_d; q_s = (lq_h[s] & 64) == 0 ? 1 : 0 - 1;
+    q_f0 = lq_y[s]; q_k = lq_k[s]; q_b = lq_b[s]; q_d = lq_a[s]; q_f = q_f0 - q_d; q_s = (lq_h[s] & 64) == 0 ? 1 : 0 - 1; q_lv = lq_c[s];
     lq_columns();
     if (q_k == LQ_STEP) { lq_draw_stair(); return; }
     lq_hole(); lq_way();

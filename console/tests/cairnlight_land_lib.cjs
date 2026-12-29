@@ -79,11 +79,14 @@ fn dr_vroad(mx: i64, mz: i64) -> i64 {          // -1: the march has no village;
 // water, and the ice of a lake, whose side or bed is open: a cell beside or under it that is free or holds a plant (op 32: how many cells of water, how many open, the first open one)
 fn dr_free(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH; }
 fn dr_opens(x: i64, y: i64, z: i64) -> bool { return dr_free(vox_get(x + 1, y, z)) || dr_free(vox_get(x - 1, y, z)) || dr_free(vox_get(x, y, z + 1)) || dr_free(vox_get(x, y, z - 1)) || dr_free(vox_get(x, y - 1, z)); }
+fn dr_dry_ice(x: i64, z: i64) -> bool {          // the ice of rule 2 that lies on no lake: a mouth with mist (its rim, its hall) and the frozen ship
+    let s: i64 = lq_site(fdiv(x, 64), fdiv(z, 64)); return (lq_k[s] == LQ_MIST || lq_k[s] == 15) && x >= lq_x0[s] && x <= lq_x1[s] && z >= lq_z0[s] && z <= lq_z1[s];
+}
 fn dr_wet(x0: i64, z0: i64, x1: i64, z1: i64) {
     let mut n: i64 = 0; let mut bad: i64 = 0; let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 0; let mut un: i64 = 0;
     for (let mut x: i64 = x0; x <= x1; x += 1) { for (let mut z: i64 = z0; z <= z1; z += 1) {
         if (vox_get(x, 0, z) <= 0) { un += 1; }
-        for (let mut y: i64 = 3; y < 62; y += 1) { let v: i64 = vox_get(x, y, z); if (v == B_WATER || v == B_ICE) { n += 1; if (dr_opens(x, y, z)) { if (bad == 0) { bx = x; by = y; bz = z; } bad += 1; } } }
+        for (let mut y: i64 = 3; y < 62; y += 1) { let v: i64 = vox_get(x, y, z); if (v == B_WATER || (v == B_ICE && !dr_dry_ice(x, z))) { n += 1; if (dr_opens(x, y, z)) { if (bad == 0) { bx = x; by = y; bz = z; } bad += 1; } } }
     } }
     tracen(n); tracen(bad); tracen(bx); tracen(by); tracen(bz); tracen(un);
 }
