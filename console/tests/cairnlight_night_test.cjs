@@ -24,6 +24,7 @@ const OPS = `
     if (op == 904) { tracen(day_start(load(51))); tracen(rush_expiry(load(52))); }
     if (op == 905) { g_tool[load(51)] = 0; g_edge[load(51)] = 0; }
     if (op == 906) { fi_vil = 0; g_ll_keys = LL_KEYS; g_hint_seen = (0 - 1) ^ (1 << H_DEATH); g_hint_now = 0 - 1; g_hint_q = 0; fi_ban_t = 0; fi_m_t = 0; }
+    if (op == 908) { nt_had = load(51) != 0; }
     if (op == 907) { g_hint_seen = g_hint_seen & ~(1 << load(51)); hint_show(load(51)); }
 `;
 // a player on his land with home's fire burning; put(dx, dz): on the ground there, counted from home's bowl
@@ -55,11 +56,11 @@ async function clockSection() {
 async function coldSection() {
   section('what the cold takes');
   // points of warmth in sixty seconds in the open: far from any fire, and within 160 blocks of one
-  const loss = async (src, day, near) => { const n = await player(src), b = n.b; await n.put(near ? 110 : 700, near ? 40 : -620); await b.cmd(41); await n.hour(day * 43200 + 30000); await b.idle(61); const a = (await n.facts()).warm; await b.idle(3600); const f = await n.facts(); return { lost: a - f.warm, where: f.where, day: f.day }; };
+  const loss = async (src, day, near) => { const n = await player(src), b = n.b; await n.put(near ? 110 : 700, near ? 40 : -620); await b.cmd(41); await b.cmd(908, day > 0 ? 1 : 0); await n.hour(day * 43200 + 30000); await b.idle(61); const a = (await n.facts()).warm; await b.idle(3600); const f = await n.facts(); return { lost: a - f.warm, where: f.where, day: f.day }; };
   const first = await loss(CART, 0, false), near = await loss(CART, 0, true), second = await loss(CART, 1, false), near2 = await loss(CART, 1, true);
   check(Math.abs(first.lost - 150) <= 6 && first.where === 0, 'the first night, far from a fire: ' + first.lost + ' points a minute, four minutes for all of it');
   check(Math.abs(second.lost - 180) <= 6 && second.day === 1, 'every later night as before: ' + second.lost + ' a minute');
-  check(Math.abs(near.lost - 60) <= 6 && Math.abs(near2.lost - 60) <= 6, 'within 160 blocks of a fire as before, in the first night and after it (' + near.lost + ', ' + near2.lost + ')');
+  check(Math.abs(near.lost - 60) <= 6 && Math.abs(near2.lost - 60) <= 6, 'within 160 blocks of a fire as before, in the gentle night and after it (' + near.lost + ', ' + near2.lost + ')');
   const c = await loss(mutate(CART, 'if (!nt_first()) { return (r * 3) / 2; }', 'if (r < 0) { return (r * 3) / 2; }'), 0, false); control(Math.abs(c.lost - 180) <= 6, 'the first night as cold as the others (' + c.lost + ')');
 }
 

@@ -28,9 +28,10 @@ H.setOps(`
     if (op == 953) { fi_jp = load(51); ck_on = true; fw_on = 1; tk_have = true; tk_hn = 3; tk_ex = 5; }
     if (op == 954) { lk_put_bundle(B_SLATE, 7, (g_px >> 8) + 12, g_py >> 8, g_pz >> 8); }
     if (op == 955) { fi_sync(); let t955: i64 = fi_ti(0, 0); if (t955 >= 0) { fi_catch(t955, false); } }
-    if (op == 956) { home_hut(load(51)); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); tracen((hb_put >> load(51)) & 1); tracen((hb_took >> load(51)) & 1); tracen(vox_get(g_hh_x + 2, g_hh_y, g_hh_z - 3)); let mut free: i64 = 1; for (let mut z: i64 = g_hh_z - 6; z < g_hh_z - 2; z += 1) { for (let mut x: i64 = g_hh_x - 1; x <= g_hh_x + 1; x += 1) { let l: i64 = hb_level(x, g_hh_y, z); if (x == g_hh_x && (vox_get(x, l, z) != B_AIR || vox_get(x, l + 1, z) != B_AIR)) { free = 0; } } } tracen(free); }
+    if (op == 956) { home_hut(load(51)); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); tracen((hb_put >> load(51)) & 1); tracen((hb_took >> load(51)) & 1); tracen(vox_get(g_hh_x + 2, g_hh_y, g_hh_z - 3)); let mut free: i64 = 1; for (let mut z: i64 = g_hh_z - 5; z < g_hh_z - 2; z += 1) { for (let mut x: i64 = g_hh_x - 1; x <= g_hh_x + 1; x += 1) { let l: i64 = hb_level(x, g_hh_y, z); if (x == g_hh_x && (vox_get(x, l, z) != B_AIR || vox_get(x, l + 1, z) != B_AIR)) { free = 0; } } } tracen(free); }
     if (op == 957) { g_time += load(51); }
     if (op == 958) { g_mode = M_SLEEP; g_mt = 0; }
+    if (op == 960) { hb_bits_set(0); }
     if (op == 959) { fires_home(); player_place(); g_lag = 0; }
 `);
 const st = async (s) => { s.cmd(950); const e = (await tk(s, 0)).extra; const k = ['time', 't0', 'day', 'hour', 'had', 'gentle', 'sits', 'low', 'put', 'took', 'pick', 'edge', 'leap', 'said', 'ps', 'fires', 'call', 'folk', 'track', 'undo', 'night', 'mode', 'warm', 'bundle', 'msg', 'bag', 'deaths', 'have']; const o = {}; k.forEach((n, i) => { o[n] = e[i]; }); return o; };
@@ -162,6 +163,10 @@ async function hutsSection() {
     for (let i = 0; i < 3; i++) { s.cmd(956, i); const e = (await tk(s, 0)).extra, q = await hutWait(s, i, e); await cmd(s, 33); if (is !== seed || !q || q[4] !== 0 || q[5] !== K.B_WORKSTONE || q[6] !== 1) bad.push(seed + '/' + i + ':' + JSON.stringify(q)); else set++; }
     end(x);
   }
+  // a player's own wall beside the door, of the ground's own kind: it stays, and no bench is set over it
+  { const x = await start(CART), s = x.s; await cmd(s, 88); s.cmd(956, 1); const e = (await tk(s, 0)).extra; await hutWait(s, 1, e); await cmd(s, 16, e[0] + 2, e[1], e[2] - 3, 0);
+    for (let y = 0; y < 5; y++) await cmd(s, 16, e[0] + 2, e[1] + y, e[2] - 4, K.B_LOAM); await cmd(s, 960); const q = await hutWait(s, 1, e), wall = []; for (let y = 0; y < 5; y++) wall.push(await H.cellAt(s, e[0] + 2, e[1] + y, e[2] - 4));
+    check(q && q[4] === 1 && wall.every((v) => v === K.B_LOAM), 'where somebody has built a wall of loam beside the door it stays, and no bench is set (' + JSON.stringify([q && q.slice(3), wall]) + ')'); end(x); }
   check(bad.length === 0, 'on ' + n + ' lands ' + set + ' of ' + 3 * n + ' huts have their workstone with a pick on it and an open way to the door (' + bad.slice(0, 6).join(' ') + ')');
 }
 

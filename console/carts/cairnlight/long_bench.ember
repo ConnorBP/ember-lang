@@ -6,7 +6,8 @@ fn hb_bits() -> i64 { return hb_put | (hb_took << 3) | (hb_told << 6); }
 fn hb_bits_set(v: i64) { hb_put = v & 7; hb_took = (v >> 3) & 7; hb_told = (v >> 6) & 3; }
 const HB_WORN: i64 = 60;                // blocks the worn pick is still good for (a new one: 120)
 
-fn hb_soft(v: i64) -> bool { return v == B_AIR || ck_wild(v) || v == B_LEAF || v == B_RLEAF || v == B_ASHROOT || v == B_REEDS; }
+fn hb_soft(v: i64) -> bool { return v == B_AIR || v == B_LEAF || v == B_RLEAF || v == B_ASHROOT || v == B_REEDS; }
+fn hb_earth(v: i64) -> bool { return ck_wild(v) || v == B_SLATE; }          // (up to a block over the height the rule gives, which the console works out coarsely, it is the hillside a hut stands in and no house)
 // Its cells: at the wall right of the door the workstone, nothing before it, so that one sees it and the pick from the way; left of the door two slates one on the other, a step before them, level with the way there,
 // two more, and then two logs
 fn hb_level(x: i64, hy: i64, z: i64) -> i64 {          // where one stands on the way to the door in this column
@@ -24,12 +25,12 @@ fn hb_set(i: i64) {                     // the bench of hut i (home_hut(i) was c
     for (let mut s: i64 = 0 - 2; s <= 2; s += 4) { for (let mut z: i64 = hz - 5; z < hz - 2; z += 1) { for (let mut y: i64 = hy - 1; y < hy + 4; y += 1) {
         let v: i64 = vox_get(hx + s, y, z);
         if (v < 0) { return; }
-        if (!hb_soft(v) && y >= hy) { hb_put = hb_put | (1 << i); hb_took = hb_took | (1 << i); return; }          // (somebody has built there: no bench)
+        if (!hb_soft(v) && y >= hy && !(hb_earth(v) && y < ll_ground(hx + s, z) + 2)) { hb_put = hb_put | (1 << i); hb_took = hb_took | (1 << i); return; }          // (somebody has built there: no bench)
     } } }
     hb_place(hx + 2, hy, hz - 3, B_WORKSTONE, 0); hb_place(hx - 2, hy, hz - 3, B_SLATE, B_SLATE);
     for (let mut z: i64 = hz - 5; z < hz - 3; z += 1) {
         let l: i64 = hb_level(hx + 1, hy, z);
-        for (let mut y: i64 = min(l, hy); y < hy + 4; y += 1) { if (vox_get(hx + 2, y, z) != B_AIR) { vox_set(hx + 2, y, z, B_AIR); } }
+        for (let mut y: i64 = l; y < max(l, hy) + 4; y += 1) { if (vox_get(hx + 2, y, z) != B_AIR) { vox_set(hx + 2, y, z, B_AIR); } }
         let b: i64 = z == hz - 4 ? B_SLATE : B_WOOD; hb_place(hx - 2, l, z, b, b);
     }
     hb_put = hb_put | (1 << i);
