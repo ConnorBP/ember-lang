@@ -1078,7 +1078,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
 // mapped by a page fault: 5 to 10 % of a load on the handheld. So: larger steps, and only a large rest is given back. Untouched memory costs nothing.
 static void tune_allocator() {
 #if defined(__GLIBC__)
-    mallopt(M_TOP_PAD, 4 << 20);
+    mallopt(M_TOP_PAD, 16 << 20);
     mallopt(M_TRIM_THRESHOLD, 64 << 20);
 #endif
 }
