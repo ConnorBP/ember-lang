@@ -214,6 +214,9 @@ wave1_music_wasm_and_fast() {
   # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
   node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
   grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
+  # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
+  node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
+  grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }

@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -73,13 +73,7 @@ const ORIGIN = 'http://127.0.0.1:' + PORT, APP = ORIGIN + '/app/';
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
@@ -168,7 +162,7 @@ try {
     await g.nav(APP);
     check(await booted(), 'the next load boots');
     check(await ev("!!navigator.serviceWorker.controller && /\\/app\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)"), 'it is controlled by the worker');
-    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose
+    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path) && !/^\/app\/carts\/\w+\.ember\?/.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose, and so do the games the page fetches quietly 1.2 s after its start (on a slow machine that is before this line)
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
   });

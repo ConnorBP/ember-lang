@@ -10,9 +10,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { launch, sleep } from '../display/gl/cdp.mjs';
+import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { makePress } from './press.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -35,13 +35,7 @@ let URL0 = BASE;
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
-async function stopShell() {
-  for (let i = 0; i < 50; i++) {
-    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
-    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
-    await sleep(100);
-  }
-}
+const stopShell = () => endBrowser(DBG);
 
 
 
@@ -50,17 +44,15 @@ const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
 const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
 const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
-const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
-const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
-const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
 const musicTab = async (prefix) => { await wait('document.querySelector("#musicBody .mk-tab")', 8000); await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (b) b.click(); })()`); await sleep(150); };
 const musicTextTab = () => musicTab('Text & Cart');   // the tune list lives in the Text & Cart tab of the music tool
-const clickSel = async (sel, nth = 0) => { const c = await centre(sel, nth); if (!c) throw new Error('no element ' + sel); await click(c.cx, c.cy); };
+// one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
+const pressEl = makePress(g, { touch: () => false });
+const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
-  const c = await evj(`(function () { const e = ${byText(sel, text)}; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  if (!c) throw new Error('no ' + sel + ' with text ' + text + ' (have ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)) + ')');
-  await click(c.cx, c.cy);
+  try { await pressEl(byText(sel, text), sel + ' with text ' + text); }
+  catch (e) { throw new Error(e.message + ' (there: ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)).slice(0, 200) + ')'); }
 };
 const insert = async (t) => { await g.send('Input.insertText', { text: t }); await sleep(60); };
 const key = async (name, code, vk) => {
@@ -163,6 +155,7 @@ const caretLine = () => ev('(function () { const e = EP.App.editor(); return e.g
 const statusLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (b) { return b.textContent; })`);
 const pickerRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('.ide-pick-opt'), function (r) { return { k: r.querySelector('.ide-opt-k').textContent, name: r.querySelector('.ide-opt-l').textContent, at: r.querySelector('.ide-opt-d').textContent }; })`);
 const popRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('#ide-pop-list .ide-opt'), function (r) { return r.querySelector('.ide-opt-l').textContent; })`);
+const popHas = (start) => wait(`Array.prototype.some.call(document.querySelectorAll('#ide-pop-list .ide-opt .ide-opt-l'), function (e) { return e.getClientRects().length && e.textContent.indexOf(${JSON.stringify(start)}) === 0; })`, 10000);   // the list is open and holds a name that starts so
 const ctrlClickAt = (off) => ev(`(function () { const e = EP.App.editor(), ta = e.textarea, r = ta.getBoundingClientRect(), c = e.ext.caretRect(${off}), lh = c.h, mac = /Mac|iPhone|iPad/.test(String(navigator.platform || navigator.userAgent || ''));
   ta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: !mac, metaKey: mac, clientX: r.left + c.x + 6, clientY: r.top + c.y + lh / 2 })); })()`);
 const keyMod = async (name, code, vk, modifiers) => {
@@ -248,7 +241,7 @@ await sect('import', async () => {
 await sect('completion', async () => {
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await sleep(500);
-  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  await keyMod(' ', 'Space', 32, 2); await popHas('clamp');
   const rows = await popRows();
   check(rows.some((r) => r.indexOf('clamp') === 0), 'completion: typing cla offers clamp from util.ember (' + rows.join(', ') + ')');
   const detail = await ev("(document.querySelector('.ide-pop-detail') || {}).textContent || ''");
@@ -259,7 +252,7 @@ await sect('completion', async () => {
   await insert(MAIN);
   await placeCaret('    cls(1);', 0);
   await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await sleep(500);
-  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  await keyMod(' ', 'Space', 32, 2); await popHas('');
   const members = await popRows();
   check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
   await key('Escape', 'Escape', 27);
@@ -280,7 +273,7 @@ await sect('hint', async () => {
 await sect('sprite', async () => {
   await placeCaret('    cls(1);', 0);
   await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 3000); await sleep(250);
-  await clickText('.ide-spr-btn', 'New'); await sleep(250);
+  await wait('EP.SpriteUI._state().formOpen', 5000);   // (the caret is in no sprite: the panel opens with its New form)
   const id = await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); return i ? i.value : null; })()");
   check(id === '2', 'sprite: the New form proposes id 2, since art.ember uses 0 and 1 (got ' + id + ')');
   const tickNotes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
@@ -293,7 +286,7 @@ await sect('sprite', async () => {
   await sleep(200);
   await placeCaret('global px', 0);
   await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 3000); await sleep(250);
-  await clickText('.ide-spr-btn', 'New'); await sleep(250);
+  await wait('EP.SpriteUI._state().formOpen', 5000);
   const spot = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
   check(/then try again; your sprites are in art\.ember, fn load_sprites\.$/.test(spot), 'sprite: with no function under the caret the hint is one sentence naming art.ember (' + spot.slice(0, 220) + ')');
   check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
