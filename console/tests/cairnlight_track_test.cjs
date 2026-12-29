@@ -154,6 +154,7 @@ const OPS = `
             }
         }
         tracen(lost); tracen(inside); tracen(wag); tracen(off); tracen(stray); tracen(moved); }
+    if (op == 460) { ck_intro_done = 2; }
     if (op == 433) { fi_ps = load(51); g_pot = load(51) == 0 ? 0 : 5000; tracen(fi_ps); }
     if (op == 434) { tracen(fi_ps); tracen(g_pot); }
     if (op == 435) { tracen(ct_on ? 1 : 0); tracen(ct_seen); tracen(ct_help_t); tracen(ct_pt); tracen((thing_get(ct_id, 4) >> 23) & 1); tracen(thing_get(ct_id, 1)); tracen(thing_get(ct_id, 3)); tracen(thing_get(ct_id, 5)); tracen(g_yaw16); tracen(ct_yaw); tracen(g_hint_now); tracen(g_hint_t); tracen(eye_y()); tracen(g_sprint); tracen(ct_ox); tracen(ct_oz); }
@@ -284,6 +285,7 @@ async function field(src, host, noStick) {
   const s = await boot(host, src);
   await toTitle(s);
   s.cmd(2); await tk(s, 0);
+  s.cmd(460); await tk(s, 0);          // (no old line in these scenes: it is built when a fire burns and one looks away, and its cart would be counted)
   s.cmd(302); const e = (await tk(s, 0)).extra;
   const R = { s, host, fx: e[0], fz: e[1], sea: e[2] };
   if (!noStick) await run(s, 3, 0, 0, 0, 90, 0);          // the stick is touched: the sticks' layout
@@ -818,6 +820,7 @@ async function kegScene(src) {
   const X = R.x0 + 64, Z = R.z0 + 6; for (let i = 0; i < 24; i++) await E(s, 401, X + i, PY, Z, K.B_STONE); for (let j = 1; j < 9; j++) await E(s, 401, X + 13, PY, Z + j, K.B_STONE);
   await boxOf(s, X + 16, PY - 3, Z - 2, 5, 4, 5, 0); await E(s, 407, out.under.id, 1, X + 18); await E(s, 407, out.under.id, 2, PY); await warm(s, 60, 0);
   const t = await thing(s, out.under.id); out.fell = { stray: t.stray, dy: t.y - PY, k: t.k };
+  await E(s, 433, 0);          // (the keg took him: whoever wakes before a fire has a flame in both hands)
   await E(s, 455, 0); await tele(s, X + 18, PY - 3, Z - 2, 0, -20); await run(s, 6, 0); await run(s, 120, bit(BTN.R2)); out.saved = [await cartsOf(s, R.x0 + 46, R.z0, n0), await invCount(s, K.B_CART)];
   // a keg beside the cart one sits in: it costs embers, and nobody is thrown out of the tub, nor later when he gets out
   const X2 = R.x0 + 10, Z2 = R.z0 + 18; for (let i = 0; i < 20; i++) await E(s, 401, X2 + i, PY, Z2, K.B_TRACK);
