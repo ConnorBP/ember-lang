@@ -29,9 +29,15 @@ const typeHex = async (i, v) => {
 };
 const focusEditor = () => ev('EP.App.editor().textarea.focus()');
 // (the phone's sheet covers the editor: its Undo is the editor's own undo, the one the phone's Undo button calls)
-const undo = async () => { if (S.touch) await ev('EP.App.editor().ext.undo()'); else { await focusEditor(); await S.key('z', 'KeyZ', 90, 2); } await sleep(500); };
+const undo = async () => {
+  const prev = await text();
+  if (S.touch) await ev('EP.App.editor().ext.undo()'); else { await focusEditor(); await S.key('z', 'KeyZ', 90, 2); }
+  await wait('EP.App.editor().getValue() !== ' + JSON.stringify(prev), 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+};
 const openPanel = async (mobile) => {
-  if (mobile) { await ev("EP.App.phone.open('palette')"); await sleep(500); } else { await S.pressSel('#btnPalette'); await sleep(400); }
+  if (mobile) { await ev("EP.App.phone.open('palette')"); await wait("document.querySelector('#palettePanel').open", 10000); }
+  else { await S.pressSel('#btnPalette'); await wait("document.querySelector('#palettePanel').open", 10000); }
 };
 
 for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 390, 844, true]]) {
@@ -41,7 +47,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await openPanel(mobile);
     check(await wait("document.querySelector('#paletteBody .pl-open') && !document.querySelector('#paletteBody .pl-open').hidden", 15000), T('the palette is in another file: the panel says which and offers to open it'));
     await S.shot(label + '_palette_otherfile');
-    await S.pressSel('#paletteBody .pl-open'); await sleep(700);
+    await S.pressSel('#paletteBody .pl-open');
     check(await wait("document.querySelectorAll('#paletteBody .pl-row').length === 16", 15000), T('after opening that file the panel lists 16 colours'));
     const names = await evj("Array.prototype.map.call(document.querySelectorAll('#paletteBody .pl-name'), function (n) { return n.textContent; })");
     check(names[0] === 'SOOT' && names[15] === 'WHITEH', T('with the names of the cart (' + names.slice(0, 3).join(',') + '...)'));
@@ -56,17 +62,20 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     check(p[0] === 255 && p[1] === 0 && p[2] === 0, T('the running game shows it (' + p.join(',') + ')'));
     check(await hexIs(13, 'ff0000'), T('the panel shows the new value'));
     const bg = (n) => ev("(function () { const e = Array.prototype.filter.call(document.querySelectorAll('.ed-hl .pn.sw-13'), function (x) { return x.textContent === 'TERRAC'; })[0]; return e ? getComputedStyle(e).backgroundColor : 'none'; })()");
+    const bgIs = (col) => wait("(function () { const e = Array.prototype.filter.call(document.querySelectorAll('.ed-hl .pn.sw-13'), function (x) { return x.textContent === 'TERRAC'; })[0]; return e ? getComputedStyle(e).backgroundColor === " + JSON.stringify(col) + " : false; })()", 5000);
     check((await bg()) === 'rgb(255, 0, 0)', T('code colours: the name TERRAC in the editor is drawn in its new colour (' + (await bg()) + ')'));
     check(await ev("document.querySelectorAll('.ed-hl .pn').length >= 16"), T('code colours: the names of the palette text are drawn in their colours'));
-    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('0d0a0c:SOOT'); const line = ta.value.slice(0, i).split('\\n').length; ta.scrollTop = Math.max(0, (line - 3) * 20); ta.dispatchEvent(new Event('scroll')); document.querySelector('.ed-hl').scrollIntoView({ block: 'start' }); })()"); await sleep(300);
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('0d0a0c:SOOT'); const line = ta.value.slice(0, i).split('\\n').length; ta.scrollTop = Math.max(0, (line - 3) * 20); ta.dispatchEvent(new Event('scroll')); document.querySelector('.ed-hl').scrollIntoView({ block: 'start' }); })()");
+    await S.g.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true });
     if (!mobile) await S.shot(label + '_code_colours');
     await S.shot(label + '_palette_changed');
     await undo();
     check(await textIs(before), T('one Undo gives the old text back, byte for byte'));
     check(await hexIs(13, 'e6732c'), T('the panel follows the Undo'));
-    check((await bg()) === 'rgb(230, 115, 44)', T('code colours: and the name goes back to its old colour (' + (await bg()) + ')'));
+    check(await bgIs('rgb(230, 115, 44)'), T('code colours: and the name goes back to its old colour (' + (await bg()) + ')'));
     // two changes: two steps
-    await typeHex(1, '112233'); await typeHex(2, '445566');
+    await typeHex(1, '112233'); await wait("EP.App.editor().getValue().indexOf('112233:ASH') >= 0", 5000);
+    await typeHex(2, '445566'); await wait("EP.App.editor().getValue().indexOf('445566') >= 0", 5000);
     const two = await text();
     await undo();
     check((await text()) === before.replace('1b1418:ASH', '112233:ASH') && (await text()) !== two, T('two changes are two Undo steps'));
@@ -85,8 +94,10 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await ev("(function () { const p = document.querySelectorAll('.pl-pick')[5]; p.value = '#123456'; p.dispatchEvent(new Event('input', { bubbles: true })); p.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await sleep(300);
     check(await textIs(before), T('input events of the picker (a drag) write nothing'));
-    await ev("document.querySelectorAll('.pl-pick')[5].dispatchEvent(new Event('change', { bubbles: true }))"); await sleep(300);
-    check((await text()) === before.replace(/bfa496/, '123456') && (await ev('EP.App.editor().ext.canUndo()')), T('its change event writes once'));
+    await ev("document.querySelectorAll('.pl-pick')[5].dispatchEvent(new Event('change', { bubbles: true }))");
+    const wantPick = before.replace(/bfa496/, '123456');
+    const okPick = await wait("EP.App.editor().getValue() === " + JSON.stringify(wantPick) + " && EP.App.editor().ext.canUndo()", 10000);
+    check(okPick, T('its change event writes once') + (okPick ? '' : ' (eq=' + ((await text()) === wantPick) + ', canUndo=' + (await ev('EP.App.editor().ext.canUndo()')) + ')'));
     await undo();
     check(await textIs(before), T('and one Undo takes it back'));
     if (mobile) {
