@@ -286,7 +286,7 @@ async function sands() {
   await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 1.6); await b.press(BTN.L2, 12); await at(); await b.lookAt(m.x + 1.5, m.y + 0.02, m.z + 0.5); await b.press(BTN.L2, 12);
   const kegs = [await get(b, m.x + 1, m.y, m.z), await get(b, m.x + 1, m.y, m.z + 1)]; check(kegs.every((v) => v === K.B_KEG) && (await inv(b, K.B_KEG)) === 0, 'L2 puts two kegs down beside the bowl (' + kegs + ')');
   await b.cmd(513, 1, 9000); await b.lookAt(m.x + 1.5, m.y + 0.5, m.z + 0.5); await b.press(BTN.L2, 2); const lit = await b.cmd(545), s = await b.state();
-  check(lit[3] === 1 && s.m === K.FM_KEG_LIT && s.ps === 1, 'L2 with the pot lights one: THE KEG HISSES, RUN');
+  check(lit[3] >= 1 && s.m === K.FM_KEG_LIT && s.ps === 1, 'L2 with the pot lights one: THE KEG HISSES, RUN');          // (its neighbour catches from it by a hash of the tick: when the land is ready a few ticks later than it was, two hiss by now)
   let far = 0, n = 0; const T = b.ticks; await b.look(16384, 0); while (b.ticks - T < 170) { const t = await b.raw(n++ % 40 === 0 ? 1 << 18 : (n % 30 < 3 ? bit(BTN.A) : 0), 0, -127, 0, 0); far = Math.max(far, Math.abs(t.px / 256 - m.x)); } await b.idle(90); const w1 = await well(), warm = (await b.state()).warm;
   check(far > 7 && warm > 200, 'three seconds are enough to get away (' + far.toFixed(1) + ' blocks, warmth ' + warm + ')');
   check(w1.sand <= w0.sand / 3 && w1.post === 3, 'both go off: the stairwell is open, its post and the tower stand (' + JSON.stringify(w1) + ')');

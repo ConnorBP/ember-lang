@@ -20,6 +20,7 @@ const control = async (name, mut, fn, seed) => { const s = await lib.session(REP
 const mutate = (file, from, to) => (t, n) => { if (n !== file) return undefined; if (t.split(from).length !== 2) throw new Error('control text not found exactly once in ' + file + ': ' + from); return t.replace(from, to); };
 
 const B = { AIR: 0, SLATE: 3, WATER: 5, STONE: 8, CRATE: 18, ICE: 42, SKYIRON: 43, SIGN: 39, SLATEBRICK: 38, SNOW: 41, CRUST: 102, SLAG: 101, SHINE: 114, LDOOR: 115, WAYSTONE: 46, BOARDS: 12, SLUICE: 47, KEEL: 11 };
+const LADDER = new Set([35, 92, 93, 94]);
 const FREE = new Set([0, 5, 16, 19, 22, 23, 44, 45, 114, 20]);          // what one walks through or into: air, water, plants
 const SIGNS = ['shine', 'mist', 'drip', 'step', 'gnaw'];
 const PLACES = ['track', 'bridge', 'boat', 'charcoal', 'shadow tower', 'well', 'sluice', 'frozen ship', 'salt pan', 'grave', 'nest', 'arch'];
@@ -37,28 +38,25 @@ function grid(s, x0, y0, z0, x1, y1, z1) {
   return { x0, y0, z0, x1, y1, z1, get: (x, y, z) => (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) ? -1 : v[((x - x0) * nz + (z - z0)) * ny + (y - y0)],
     count: (id) => v.filter((q) => q === id).length, find: (id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) if (v[((x - x0) * nz + (z - z0)) * ny + (y - y0)] === id) return [x, y, z]; return null; } };
 }
-// can one walk from a standing cell to another: steps of one up and three down, two cells of headroom; water is swum
-function walkable(g, start, goal, passable) {
-  const free = (x, y, z) => { const b = g.get(x, y, z); return b >= 0 && (FREE.has(b) || (passable && passable.has(b))); };
-  const solid = (x, y, z) => { const b = g.get(x, y, z); return b >= 0 && !FREE.has(b) && !(passable && passable.has(b)); };
-  const stand = (x, y, z) => free(x, y, z) && free(x, y + 1, z) && (solid(x, y - 1, z) || g.get(x, y - 1, z) === B.WATER || g.get(x, y, z) === B.WATER);
-  const key = (x, y, z) => x + ',' + y + ',' + z; const seen = new Set([key(...start)]); const q = [start];
+// can one walk from one of some cells to one of others: a step up of one at most, any way down, water is swum, a ladder climbed; `open` are blocks that count as air (the light door)
+function walkable(g, starts, goals, open) {
+  const free = (x, y, z) => { const b = g.get(x, y, z); return b >= 0 && (FREE.has(b) || LADDER.has(b) || (open && open.has(b))); };
+  const swim = (x, y, z) => { const b = g.get(x, y, z); return b === B.WATER || LADDER.has(b); };
+  const key = (x, y, z) => x + ',' + y + ',' + z; const want = new Set(goals.map((q) => key(...q))), seen = new Set(starts.map((q) => key(...q))), q = starts.slice();
   while (q.length) {
-    const [x, y, z] = q.shift(); if (Math.abs(x - goal[0]) + Math.abs(z - goal[2]) <= 1 && Math.abs(y - goal[1]) <= 1) return true;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [1, 0, -1, -2, -3]) {
-      const nx = x + dx, ny = y + dy, nz = z + dz;
-      if (seen.has(key(nx, ny, nz)) || !stand(nx, ny, nz) || (dy === 1 && !free(x, y + 2, z))) continue;
-      if (dy < 0 && !(free(nx, y, nz) && free(nx, y + 1, nz))) continue;
-      seen.add(key(nx, ny, nz)); q.push([nx, ny, nz]);
-    }
+    const [x, y, z] = q.shift(); if (want.has(key(x, y, z))) return true;
+    const push = (a, b, c) => { const k = key(a, b, c); if (!seen.has(k) && free(a, b, c) && free(a, b + 1, c)) { seen.add(k); q.push([a, b, c]); } };
+    if (free(x, y - 1, z) && !swim(x, y, z)) { push(x, y - 1, z); continue; }
+    if (swim(x, y, z)) { push(x, y + 1, z); push(x, y - 1, z); }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { push(x + dx, y, z + dz); if (free(x, y + 2, z)) push(x + dx, y + 1, z + dz); }
   }
   return false;
 }
 // the frame of a cave site: the cell u along the way and v across it
 const cell = (o, u, v) => [o.x + o.dx * u + o.dz * v, o.z + o.dz * u + o.dx * v];
 function caveBox(s, o, ym) {
-  const a = cell(o, -7, -7), b = cell(o, 26, 7); const F = o.k === 3 ? o.y - 7 : o.y - o.a;
-  return grid(s, Math.min(a[0], b[0]), F - 4, Math.min(a[1], b[1]), Math.max(a[0], b[0]), o.y + 9, Math.max(a[1], b[1]));
+  const a = cell(o, -11, -10), b = cell(o, 29, 10); const F = o.k === 3 ? o.y - 7 : o.y - o.a;
+  return grid(s, Math.min(a[0], b[0]), Math.max(0, F - 5), Math.min(a[1], b[1]), Math.max(a[0], b[0]), o.y + 9, Math.max(a[1], b[1]));
 }
 const surfaceOf = (g, x, z) => { for (let y = g.y1; y >= g.y0; y--) { const b = g.get(x, y, z); if (b > 0 && !FREE.has(b)) return y; } return g.y0; };
 
@@ -82,6 +80,9 @@ fn tick() {
     if (op == 12) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_home = 1; g_home_x = load(51); g_home_y = load(52) - 1; g_home_z = load(53); player_place(); kp_load(); }
     if (op == 14) { tracen(kp_real(4) ? 1 : 0); tracen(kp_k[4]); }
     if (op == 15) { g_ll_cap = load(51); }
+    if (op == 16) { tracen(kp_glow[4]); }
+    if (op == 17) { g_inv_id[0] = load(51); g_inv_n[0] = load(51) != 0 ? 1 : 0; g_sel = 0; fi_ps = load(52) != 0 ? FP_HAND : FP_EMPTY; }
+    if (op == 18) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; }
     if (op == 13) { tracen(g_py >> 8); tracen(g_home_y); }
 }
 `;
@@ -115,24 +116,31 @@ async function doorTests(text, o, label) {
   for (let i = 0; i < 3000 && g.cmd(2, front[0], o.y + 1, front[1])[0] < 64; i++);
   for (let i = 0; i < 400 && g.cmd(3, 1)[0] < 9; i++);          // the nine lots round the player are copied one a tick
   const d = c(16, 0), here = c(15, 0), side = c(15, 1);
-  const open = () => g.cmd(4, d[0], F, d[1])[0] === 0 && g.cmd(4, d[0], F + 1, d[1])[0] === 0, shut = () => g.cmd(4, d[0], F, d[1])[0] === B.LDOOR && g.cmd(4, d[0], F + 1, d[1])[0] === B.LDOOR;
+  const nine = (id) => { for (let v = -1; v <= 1; v++) for (let y = 0; y < 3; y++) { const q = c(16, v); if (g.cmd(4, q[0], F + y, q[1])[0] !== id) return false; } return true; }; const open = () => nine(0), shut = () => nine(B.LDOOR);
   const tick = (n) => { for (let i = 0; i < n; i += 8) g.cmd(3, 8); };
   const stand = (u) => { const q = c(u, 0); g.cmd(2, q[0], F, q[1]); };
   g.cmd(7, 26000);          // night
-  stand(8); tick(32); const out = { dark: shut() };
+  stand(8); tick(64); const out = { dark: shut() };
   const put = (u, v, y, b) => { const q = c(u, v); g.cmd(5, q[0], y, q[1], b); };
   const results = { label, dark: out.dark };
   if (process.env.DBG) console.log('door cell', d, 'F', F, 'blocks', g.cmd(4, d[0], F, d[1]), g.cmd(4, d[0], F + 1, d[1]), g.cmd(4, d[0], F, c(16, 1)[1]), 'kp', g.cmd(3, 1), 'light', g.cmd(6, here[0], F + 1, here[1]));
-  put(14, 1, F + 1, 30 /* B_LAMP */); tick(32); results.lamp = open();
-  put(14, 1, F + 1, 0); tick(32); results.lampOff = shut();
-  put(14, 1, F, 101 /* B_SLAG */); tick(32); results.slag = open(); put(14, 1, F, 3); tick(32);
-  put(14, 1, F, 111 /* B_BLAZE */); tick(32); results.blaze = open(); put(14, 1, F, 3); tick(32);
+  put(14, 1, F + 1, 30 /* B_LAMP */); tick(64); results.lamp = open();
+  put(14, 1, F + 1, 0); tick(64); results.lampOff = shut();
+  put(14, 1, F, 101 /* B_SLAG */); tick(64); results.slag = open(); put(14, 1, F, 3); tick(64);
+  put(14, 1, F, 111 /* B_BLAZE */); tick(64); results.blaze = open(); put(14, 1, F, 3); tick(64);
   results.afterAll = shut();
-  g.cmd(8, here[0], F + 1, here[1], 12, 11); tick(8); results.boat = open(); tick(32); results.boatOff = shut();
+  g.cmd(8, here[0], F + 1, here[1], 12, 11); tick(8); results.boat = open(); tick(120); results.boatOff = shut();
   g.cmd(7, 0);          // day: a shaft to the sun down the corridor
   for (let y = F + 3; y < 63; y++) put(15, 0, y, 0);
-  tick(32); results.sun = open();
-  g.cmd(7, 26000); tick(32); results.sunDark = shut();
+  tick(64); results.sun = open();
+  g.cmd(7, 26000); tick(64); results.sunDark = shut();
+  // what one carries: a lamp in the hand warms the sun step by step down the corridor and opens the door; the pot does it from nearer
+  const glow = () => g.cmd(16)[0]; g.cmd(17, 30, 0); stand(4); tick(16); const g1 = glow(); stand(6); tick(16); const g2 = glow(), still = shut(); stand(10); tick(64);
+  results.carried = g1 === 1 && g2 === 2 && still && open(); g.cmd(17, 0, 0); tick(64); results.carriedOff = shut();
+  g.cmd(17, 0, 1); stand(8); tick(64); const far = shut(); stand(14); tick(64); results.pot = far && open(); g.cmd(17, 0, 0); tick(64); results.potOff = shut();
+  // nobody is locked in: with the light gone it stays open while one is in the room, opens for one who is in it (a load), stands open round one who is in the doorway, and shuts when he has left
+  g.cmd(17, 30, 0); stand(12); tick(64); stand(20); g.cmd(17, 0, 0); tick(160); results.stays = open(); stand(10); tick(64); results.left = shut();
+  stand(20); tick(64); results.inside = open(); const q = c(16, 0); g.cmd(18, q[0], F, q[1]); tick(160); results.doorway = open(); stand(12); tick(64); results.gone = shut();
   return results;
 }
 
@@ -196,45 +204,44 @@ async function main() {
   const caves = sites.filter((q) => q.seed === SEEDS[0] && q.k < 5); void caves;
   const byKind = (k) => sites.filter((q) => q.k === k);
   const world = async (o) => { const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112); s.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112); return s; };
+  const outsideOf = (g, o) => { const r = []; const at = (u, v) => { const p = cell(o, u, v); let y = o.y + 8; while (y > g.y0 && FREE.has(g.get(p[0], y - 1, p[1]))) y--; r.push([p[0], y, p[1]]); }; for (let v = -9; v <= 9; v++) at(-10, v); for (let u = -9; u <= -3; u++) { at(u, -9); at(u, 9); } return r; };
+  const CRATE_AT = [[25, 0], [24, 2], [26, 0], [18, 3], [25, 0]], BESIDE = [[24, 0], [23, 2], [25, 0], [18, 2], [23, 0]];
   const promise = async (o) => {
-    const s = await world(o); const g = caveBox(s, o); const F = o.k === 3 ? o.y - 7 : o.y - o.a;
-    const crate = o.k === 3 ? cell(o, 22, 3) : cell(o, 19, 0); const crateY = F;
+    const s = await world(o); const g = caveBox(s, o); const F = o.y - o.a; const at = (u, v, y) => { const p = cell(o, u, v); return g.get(p[0], y, p[1]); };
     const out = { ok: true, why: '' }; const need = (c, m) => { if (!c) { out.ok = false; out.why += m + '; '; } };
-    need(g.get(crate[0], crateY, crate[1]) === B.CRATE, 'crate');
-    const start = (() => { const p = cell(o, -3, 0); return [p[0], o.y, p[1]]; })();          // (on the level ground in front of the mouth, one floor high)
-    if (o.k === 0) { need(g.count(o.b === 7 ? B.SLAG : B.STONE) >= 8, 'warm shine (emberstone or slag)'); }
-    if (o.k === 1) { need(g.count(B.SNOW) >= 5 && g.count(B.SKYIRON) >= 1, 'snow and the frozen thing'); }
-    if (o.k === 2) {
-      need(g.count(B.WATER) >= 20, 'a lake');
-      let open = 0; for (let x = g.x0 + 1; x < g.x1; x++) for (let z = g.z0 + 1; z < g.z1; z++) for (let y = g.y0 + 1; y < g.y1; y++) if (g.get(x, y, z) === B.WATER) { for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const n = g.get(x + dx, y + dy, z + dz); if (n === 0 || (n >= 0 && FREE.has(n) && n !== B.WATER)) open++; } }
-      need(open === 0, 'water that runs out: ' + open);
-    }
+    const n = (id, u0, u1, y0, y1) => { let c = 0; for (let u = u0; u <= u1; u++) for (let v = -7; v <= 7; v++) for (let y = y0; y <= y1; y++) if (at(u, v, y) === id) c++; return c; };
+    need(at(CRATE_AT[o.k][0], CRATE_AT[o.k][1], F) === B.CRATE, 'crate');
+    // the face: a hole that one looks into, dark behind it because the way goes down at once
+    let hole = 0; for (let v = -3; v <= 3; v++) for (let y = o.y; y <= o.y + 5; y++) if (FREE.has(at(1, v, y))) hole++; need(hole >= 9, 'a hole in the face: ' + hole);
+    need(!FREE.has(at(7, 0, o.y)) && !FREE.has(at(7, 1, o.y + 1)), 'dark behind it');
+    // what one sees from outside, and what is inside: the same word twice
+    if (o.k === 0) { need(n(B.STONE, -1, 5, o.y, o.y + 7) >= 6, 'emberstone in the lips'); need(n(B.STONE, 15, 25, F - 1, F + 5) >= 8, 'the pillar'); if (o.b === 7) need(n(B.SLAG, 17, 23, F - 1, F - 1) >= 10, 'slag'); }
+    if (o.k === 1) { need(n(42, -1, 1, o.y, o.y + 5) >= 7, 'ice round the hole'); need(n(42, 25, 27, F, F + 4) >= 15 && n(B.STONE, 26, 28, F, F + 4) === 2 && n(B.SKYIRON, 26, 28, F, F + 4) === 2, 'the wall of ice and what it holds'); }
+    if (o.k === 2) { need(n(7, -2, 1, o.y, o.y + 6) >= 9, 'green in the arch'); need(n(B.WATER, 15, 24, F - 2, F - 1) >= 60, 'the lake'); need(at(20, 0, F + 1) === B.STONE, 'the light on the island'); }
+    if (o.k === 4) { need(n(102, -6, 0, o.y - 1, o.y + 6) >= 14, 'ribs before the hole'); need(n(102, 15, 27, F, F + 5) >= 70 && at(25, 1, F + 2) === B.STONE && at(25, -1, F + 2) === B.STONE, 'the ribs, the skull and its eyes'); }
+    const starts = outsideOf(g, o), end = [cell(o, ...BESIDE[o.k])[0], F, cell(o, ...BESIDE[o.k])[1]];
     if (o.k === 3) {
-      const d = cell(o, 16, 0); const door = [g.get(d[0], F, d[1]), g.get(d[0], F + 1, d[1])];
-      need(door[0] === B.LDOOR && door[1] === B.LDOOR, 'the light door');
-      const p = cell(o, 23, 0); need(g.get(p[0], F + 1, p[1]) === B.SIGN, 'the page');
-      const shut = walkable(g, start, [crate[0], F, crate[1]], null);
-      const open = walkable(g, start, [crate[0], F, crate[1]], new Set([B.LDOOR]));
-      need(!shut && open, 'the door is a real gate: shut ' + shut + ', open ' + open);
+      let door = 0; for (let v = -1; v <= 1; v++) for (let y = F; y < F + 3; y++) if (at(16, v, y) === B.LDOOR) door++; need(door === 9, 'the light door: ' + door);
+      need(at(24, 0, F) === 97, 'the desk'); need(at(-3, 3, o.y + 3) === 31 && at(-3, -3, o.y + 3) === 31, 'a dead lamp on each post');
+      const L1 = new Set([B.LDOOR]); need(!walkable(g, starts, [end], null) && walkable(g, starts, [end], L1) && walkable(g, [end], starts, L1), 'the door is the way in, and the way out');
+      // nobody digs round the door: from the corridor through everything that can be dug one does not come into the room
+      const hard = new Set([9, B.LDOOR, -1]); const seen = new Set(), q = [[8, 0, F]]; let got = false; const key = (u, v, y) => u + ',' + v + ',' + y; seen.add(key(8, 0, F));
+      while (q.length && !got) { const [u, v, y] = q.shift(); if (u >= 17 && u <= 24 && Math.abs(v) <= 3 && y >= F && y <= F + 3) { got = true; break; } for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const w = [u + a, v + b, y + c]; if (w[0] < -5 || w[0] > 28 || Math.abs(w[1]) > 7 || w[2] < F - 3 || w[2] > F + 8 || seen.has(key(...w)) || hard.has(at(w[0], w[1], w[2]))) continue; seen.add(key(...w)); q.push(w); } }
+      need(!got, 'the room can be dug into');
       return out;
     }
-    if (o.k !== 3) need(walkable(g, start, [crate[0], F, crate[1]], null) || o.k === 2, 'the hall cannot be reached');
-    if (o.k === 2) {          // swim: water is walkable already; the far shore is the crate's
-      need(walkable(g, start, [crate[0], F, crate[1]], null), 'the far shore cannot be reached');
-    }
+    need(walkable(g, starts, [end], null), 'the hall cannot be reached'); need(walkable(g, [end], starts, null), 'no way out of the hall');
     return out;
   };
   for (let k = 0; k < 5; k++) {
-    const list = byKind(k).slice(0, QUICK ? 2 : 10); let allOk = true, why = '';
+    const list = byKind(k).slice(0, QUICK ? 2 : 20); let allOk = true, why = '';
     for (const o of list) { const r = await promise(o); if (!r.ok) { allOk = false; why += '[' + o.seed + ' ' + o.lx + ',' + o.lz + ': ' + r.why + '] '; } }
-    check(list.length > 0 && allOk, 'the sign "' + SIGNS[k] + '" is true for the hall behind it (' + list.length + ' mouths) ' + why);
+    check(list.length > 0 && allOk, 'the sign "' + SIGNS[k] + '" is true for the hall behind it, one walks in and out (' + list.length + ' mouths) ' + why);
   }
-  await control('a drip hall whose lake has no basin under it', mutate('long_caves2.ember', 'q_box(11, 17, 0 - 4, 4, f - 4, f - 1, B_SLATE);', 'q_box(12, 16, 0 - 3, 3, f - 4, f - 4, 0);'), async (c) => {
-    const o = byKind(2)[0]; const g = caveBox(c, o);
-    c.settle(o.x, o.z, 112); c.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112);
-    const g2 = caveBox(c, o); let open = 0; for (let x = g2.x0 + 1; x < g2.x1; x++) for (let z = g2.z0 + 1; z < g2.z1; z++) for (let y = g2.y0 + 1; y < g2.y1; y++) if (g2.get(x, y, z) === B.WATER) { for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const n = g2.get(x + dx, y + dy, z + dz); if (n === 0) open++; } }
-    void g; return open === 0;
-  }, byKind(2)[0].seed);
+  const promised = async (c, k) => { const o = byKind(k)[0]; const w = world; void w; c.settle(o.x, o.z, 112); c.settle(cell(o, 14, 0)[0], cell(o, 14, 0)[1], 112); const old = lib.session; lib.session = async () => c; const r = await promise(o); lib.session = old; return r.ok; };
+  await control('a hall whose way ends in rock', mutate('long_caves2.ember', '        if (u > 2) { q_box(u, u, c - 1, c + 1, l, l + (u <= 6 ? 3 : 2), 0); }', '        if (u > 2 && u != 11) { q_box(u, u, c - 1, c + 1, l, l + (u <= 6 ? 3 : 2), 0); }'), (c) => promised(c, 0), byKind(0)[0].seed);
+  await control('a keeper\'s room in brick that one digs into', mutate('long_caves2.ember', 'let c: i64 = B_CAIRN;\n    lq_steps();', 'let c: i64 = B_SLATEBRICK;\n    lq_steps();'), (c) => promised(c, 3), byKind(3)[0].seed);
+  await control('a lake without its island', mutate('long_caves2.ember', 'q_set(LQ_HU, 0, q_f + 1, B_STONE);', ''), (c) => promised(c, 2), byKind(2)[0].seed);
 
   // 3b. no cave and no small place lets river or lake run out by itself when it is made: the console's open-water check (op 32 of the driver) over the box of each site
   {
@@ -244,22 +251,33 @@ async function main() {
       const r = s.op(32, o.x0 - 2, o.z0 - 2, o.x1 + 2, o.z1 + 2); n += r[0]; if (r[1] > 0) { bad += r[1]; where += ' [' + o.seed + ' kind ' + o.k + ' ' + r.slice(2, 5).join(',') + ']'; }
     }
     check(n > 0 && bad === 0, 'no site lets water run out by itself: ' + n + ' water cells looked at, ' + bad + ' open' + where);
+    const ponds = sites.filter((q) => q.k === 10).slice(0, 40); let leaks = 0;          // (a way of rule 1 passes under some of them: without the wall of earth they run out)
+    for (const seed of new Set(ponds.map((q) => q.seed))) {
+      if (leaks > 0) break;
+      const c = await lib.session(REPO, MODULE, mutate('long_places2.ember', '    pl_disc(66, 0 - 4, 0 - 2, B_LOAM); pl_disc(50', '    pl_disc(50'), seed);
+      for (const o of ponds.filter((q) => q.seed === seed)) { c.settle(o.x, o.z, 112); if (c.op(32, o.x0 - 2, o.z0 - 2, o.x1 + 2, o.z1 + 2)[1] > 0) { leaks++; break; } }
+    }
+    check(leaks > 0, 'control: a pond without its wall of earth is caught where a way of rule 1 passes it');
   }
   // 4. what each small place holds, and a crate to take
   for (let k = 8; k < 20; k++) {
-    const list = byKind(k).slice(0, QUICK ? 1 : 3); let allOk = true, why = '';
+    const list = byKind(k).slice(0, QUICK ? 1 : 20); let allOk = true, why = '';
     for (const o of list) {
       const s = await lib.session(REPO, MODULE, undefined, o.seed); s.settle(o.x, o.z, 112);
       const g = grid(s, o.x - 12, o.y - 12, o.z - 12, o.x + 12, o.y + 14, o.z + 12);
-      const crates = g.count(B.CRATE); let ok = crates >= 1 || k === 8 + 3 || k === 8 + 9 || k === 8 + 11;          // (the charcoal stack holds emberstone, the grave a page)
-      if (k === 8 + 3) ok = g.count(B.STONE) >= 3;
-      if (k === 8 + 4) { ok = ok && g.get(o.a, o.h - 2, o.c) === B.CRATE; }
-      if (k === 8 + 7) ok = ok && g.count(B.SNOW) > 20;
-      if (k === 8 + 9) ok = ok && g.count(B.SIGN) >= 1;
-      if (k === 8 + 5) ok = ok && g.count(B.WATER) >= 1 && g.count(B.STONE) >= 1;
-      if (k === 8 + 6) ok = ok && g.count(B.SLUICE) >= 1;
-      if (k === 8 + 1) ok = ok && g.count(B.WAYSTONE) >= 1;
-      if (k === 8 + 11) ok = ok && g.count(B.SLATEBRICK) + g.count(B.CRUST) + g.count(102) + g.count(12) + g.count(106) + g.count(100) > 20;
+      const at = (x, y, z) => g.get(o.x + x, o.y + y, o.z + z); const crates = g.count(B.CRATE); let ok = crates === 1 || (k === 8 + 9 && crates === 0) || (k === 8 + 11 && crates === 0);          // (the grave holds a page, the arch nothing)
+      if (k === 8) ok = ok && g.count(117) === 18;          // a line of old track
+      if (k === 8 + 1) ok = ok && at(2, 0, 1) === B.CRATE && at(-1, -1, 0) === 0 && at(0, -1, 0) === 0 && at(-3, -7, 3) === 94 && g.count(B.WATER) >= 100;          // the crate on the pier beyond the gap, a pool under it, the ladder out of it
+      if (k === 8 + 2) ok = ok && at(-3, -2, 0) === B.CRATE && at(-3, -1, 0) === B.WATER && at(0, 5, 0) === 6;
+      if (k === 8 + 3) ok = ok && g.count(B.STONE) >= 7 && g.count(100) >= 60;
+      if (k === 8 + 4) ok = ok && g.get(o.a, o.y - 2, o.c) === B.CRATE && g.get(o.a, o.y, o.c) === 0 && g.get(o.a, o.y - 1, o.c) > 0 && [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => at(-1 + i % 3, 6 - Math.floor(i / 3), -1) === 102).length === o.e;
+      if (k === 8 + 5) ok = ok && g.count(B.WATER) >= 1 && g.count(114) >= 5 && at(-2, -7, -6) === B.CRATE;
+      if (k === 8 + 6) ok = ok && at(6, -2, 0) === B.SLUICE && at(7, -2, 0) === B.WATER && at(4, -2, 0) === 0;
+      if (k === 8 + 7) ok = ok && g.count(42) >= 40 && at(0, 10, 0) === 6 && at(-4, 3, 0) === B.CRATE && g.count(B.SKYIRON) === 2;
+      if (k === 8 + 8) ok = ok && g.count(102) >= 150;
+      if (k === 8 + 9) ok = ok && at(2, 0, 0) === B.SIGN;
+      if (k === 8 + 10) ok = ok && g.count(106) === 3;
+      if (k === 8 + 11) ok = ok && at(0, 5, 0) === 0 && at(0, 9, 0) === B.SLATE && at(0, 10, 0) === 1;
       if (!ok) { allOk = false; why += '[' + o.seed + ' ' + o.lx + ',' + o.lz + '] '; }
     }
     check(list.length > 0 && allOk, 'the ' + PLACES[k - 8] + ' holds what it promises (' + list.length + ' places) ' + why);
@@ -286,7 +304,7 @@ async function main() {
 
   // 6. the road between two fires is never empty: 10 straight walks of 20 minutes at 6 blocks a second meet something within 48 blocks (a cave's mouth, a place of either rule, a hut) or 120 (a fire) at least every 90 seconds, in 9 of 10
   {
-    const walks = QUICK ? 6 : 40; let good = 0, worstGap = 0; const gaps = [];
+    const walks = QUICK ? 6 : 200; let good = 0, worstGap = 0; const gaps = [];
     for (let w = 0; w < walks; w++) {
       const seed = SEEDS[w % SEEDS.length]; const s = await lib.session(REPO, MODULE, undefined, seed);
       const ang = (w * 0.61803) * 2 * Math.PI, dx = Math.cos(ang), dz = Math.sin(ang); const ox = ((w * 977) % 400) - 200, oz = ((w * 541) % 400) - 200;
@@ -306,7 +324,7 @@ async function main() {
       for (let d = 0; d <= lenBlocks; d += 16) { if (along(d)) { last = d; } gap = Math.max(gap, d - last); }
       gaps.push(Math.round(gap / 6)); worstGap = Math.max(worstGap, gap / 6); if (gap / 6 <= 90) good++;
     }
-    check(good >= Math.ceil(walks * 0.9), 'straight walks of 20 minutes meet something at least every 90 seconds: ' + good + ' of ' + walks + ' (longest gaps in seconds ' + gaps.join(' ') + ')');
+    check(good >= Math.ceil(walks * 0.9), 'straight walks of 20 minutes meet something at least every 90 seconds: ' + good + ' of ' + walks + ' (longest gaps in seconds, the ten worst: ' + gaps.sort((a, b) => b - a).slice(0, 10).join(' ') + ')');
   }
   // 7. the light door and the pages in the whole game
   {
@@ -315,31 +333,32 @@ async function main() {
     const stairs = byKind(3).slice(0, QUICK ? 1 : 3); let r = null;
     for (const o of stairs) {
       r = await doorTests(text, o);
-      const ok = r.dark && r.lamp && r.lampOff && r.slag && r.blaze && r.afterAll && r.boat && r.boatOff && r.sun && r.sunDark;
-      const o0 = o; void o0;
-      check(ok, 'the light door of the stair at ' + o.lx + ',' + o.lz + ' (seed ' + o.seed + ') is shut in the dark, opens to a lamp, slag, a blaze, a boat lamp and the noon sun down a shaft, and shuts again: ' + JSON.stringify(r));
+      const ok = Object.values(r).every((v) => v === true || v === undefined);
+      check(ok, 'the light door of the stair at ' + o.lx + ',' + o.lz + ' (seed ' + o.seed + ') is shut in the dark, opens to a lamp, slag, a blaze, a boat lamp, the noon sun down a shaft, a lamp in the hand and the pot, shuts again, and locks nobody in: ' + JSON.stringify(r));
     }
     {          // the controls: a door that wants more light than a lamp gives never opens; a door that never shuts stays open in the dark
       const o = stairs[0];
       const r1 = await doorTests(await buildGame(['const KP_T: i64 = 8;', 'const KP_T: i64 = 16;']), o);
       check(!(r1.lamp && r1.slag && r1.boat && r1.sun), 'control: a door that asks for more light than any lamp gives is caught (lamp ' + r1.lamp + ')');
-      const r2 = await doorTests(await buildGame(['else if (!lit && now == 0 &&', 'else if (false && now == 0 &&']), o);
+      const r2 = await doorTests(await buildGame(['else if (!want && !shut && vox_get(x, f, z) == 0)', 'else if (false)']), o);
       check(!(r2.lampOff && r2.boatOff && r2.sunDark), 'control: a door that never shuts again is caught');
+      const r3 = await doorTests(await buildGame(['let want: bool = g == 3 || kp_in(i, LQ_DOOR, 25);', 'let want: bool = g == 3;']), o);
+      check(!(r3.stays && r3.inside), 'control: a door that shuts on one who is in the room is caught (' + r3.stays + ', ' + r3.inside + ')');
     }
     // the pages: a stair's room gives its part once (also after the game is begun again: a thing of the console remembers), a grave gives its page and no part
     {
-      const o = stairs[0], g = game(text, o.seed), F = o.y - 7, q = cell(o, 23, 0), fr = cell(o, -3, 0);
+      const o = stairs[0], g = game(text, o.seed), F = o.y - 7, q = cell(o, 24, 0), fr = cell(o, -3, 0), DESK = 97;
       for (let i = 0; i < 3000 && g.cmd(2, fr[0], o.y + 1, fr[1])[0] < 64; i++);
       for (let i = 0; i < 400 && g.cmd(3, 1)[0] < 9; i++);
       g.cmd(2, q[0], F, q[1]); for (let i = 0; i < 3000 && g.cmd(2, q[0], F, q[1])[0] < 64; i++);
-      const sign = g.cmd(4, q[0], F + 1, q[1])[0];
-      const a = g.cmd(9, B.SIGN, q[0], F + 1, q[1]), b = g.cmd(9, B.SIGN, q[0], F + 1, q[1]); g.cmd(10);
+      const sign = g.cmd(4, q[0], F, q[1])[0];
+      const a = g.cmd(9, DESK, q[0], F, q[1]), b = g.cmd(9, DESK, q[0], F, q[1]); g.cmd(10);
       for (let i = 0; i < 12; i++) g.cmd(3, 8);
-      const c2 = g.cmd(9, B.SIGN, q[0], F + 1, q[1]);
-      check(sign === B.SIGN && a[0] === 1 && a[1] === (o.h >> 2) % 24 && a[2] === 1 && a[3] === 3, 'the page in the keeper\'s room is read, and its part taken: page ' + a[1] + ', skyiron ' + a[2] + ', bronze ' + a[3]);
+      const c2 = g.cmd(9, DESK, q[0], F, q[1]);
+      check(sign === DESK && a[0] === 1 && a[1] === (o.h >> 2) % 24 && a[2] === 1 && a[3] === 3, 'the page in the keeper\'s room is read, and its part taken: page ' + a[1] + ', skyiron ' + a[2] + ', bronze ' + a[3]);
       check(b[0] === 1 && b[2] === 1 && b[3] === 3 && c2[2] === 1 && c2[3] === 3, 'the part is taken once, also after the game is begun again: ' + b.join(',') + ' / ' + c2.join(','));
-      const miss = g.cmd(9, B.SIGN, q[0] + 5, F + 1, q[1]);
-      check(miss[0] === 0, 'a sign that is no page is left to the player');
+      const miss = g.cmd(9, B.SIGN, q[0] + 5, F + 1, q[1]), miss2 = g.cmd(9, DESK, q[0] + 5, F, q[1]);
+      check(miss[0] === 0 && miss2[0] === 0, 'a sign or a shelf that holds no page is left to the player');
       const gr = byKind(17)[0], g2 = game(text, gr.seed);
       for (let i = 0; i < 3000 && g2.cmd(2, gr.x, gr.y + 1, gr.z)[0] < 64; i++);
       for (let i = 0; i < 400 && g2.cmd(3, 1)[0] < 9; i++);
