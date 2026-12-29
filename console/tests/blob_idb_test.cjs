@@ -262,7 +262,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       M._ec_blob_taken = (s) => { M.pend[s] = false; order.push('blob' + (dirty ? ' before its region' : '')); };
       M._ec_set_leaving = (on) => { leaving = on; };
       M._ec_blob_used = () => 1;
-      const sb = { BLOB_SLOTS: 16, M, crashed: false, safe: (f) => f(), blobPoll: api.blobPoll, regionDriver: { flush: () => { order.push('regions'); dirty = false; }, poll() {} },
+      const sb = { BLOB_SLOTS: 16, M, crashed: false, worldsHold: false, safe: (f) => f(), blobPoll: api.blobPoll, regionDriver: { flush: () => { order.push('regions'); dirty = false; }, poll() {} },
         tickCore: () => { if (ticks++ === 0) { dirty = true; M.pend[3] = true; } } };       // (the first tick of leaving: the cart changes a block and saves)
       vm.createContext(sb);
       vm.runInContext(app.slice(from, to) + '\n' + code, sb);
