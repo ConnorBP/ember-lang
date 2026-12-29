@@ -432,12 +432,12 @@ fn test_multi_fn() -> i64 {
 
 // ---------------------------------------------------------------------------
 // Test 15 — for loop.
-//   fn fl() -> i64 { for (let i: i64 = 0; i < 10; i = i + 1) { } return 0; }
+//   fn fl() -> i64 { for (let mut i: i64 = 0; i < 10; i = i + 1) { } return 0; }
 //
 // Verifies: codegen succeeds (the for loop is compiled without error).
 // ---------------------------------------------------------------------------
 fn test_for_loop() -> i64 {
-    let buf: i64 = codegen("fn fl() -> i64 { for (let i: i64 = 0; i < 10; i = i + 1) { } return 0; }");
+    let buf: i64 = codegen("fn fl() -> i64 { for (let mut i: i64 = 0; i < 10; i = i + 1) { } return 0; }");
     if (codegen_failed() != 0) { return 15001; }
     let len: i64 = array_length(buf);
     let r: i64 = ck_bool(len > 0, 15002); if (r != 0) { return r; }
@@ -456,12 +456,12 @@ fn test_for_loop() -> i64 {
 
 // ---------------------------------------------------------------------------
 // Test 16 — assignment expression.
-//   fn main() -> i64 { let x: i64 = 5; x = x + 1; return x; }
+//   fn main() -> i64 { let mut x: i64 = 5; x = x + 1; return x; }
 //
 // Verifies: codegen succeeds, the add instruction is present.
 // ---------------------------------------------------------------------------
 fn test_assignment() -> i64 {
-    let buf: i64 = codegen("fn main() -> i64 { let x: i64 = 5; x = x + 1; return x; }");
+    let buf: i64 = codegen("fn main() -> i64 { let mut x: i64 = 5; x = x + 1; return x; }");
     if (codegen_failed() != 0) { return 16001; }
     let len: i64 = array_length(buf);
     let r: i64 = ck_bool(len > 0, 16002); if (r != 0) { return r; }

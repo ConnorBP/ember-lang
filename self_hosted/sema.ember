@@ -1330,6 +1330,11 @@ fn check_binop_result(op: i64, lt: i64, rt: i64, e: i64) -> i64 {
     if (op == (BinOp::Gt as i64)) { is_cmp = 1; }
     if (op == (BinOp::Ge as i64)) { is_cmp = 1; }
     if (is_cmp == 1) {
+        if (ty_is_struct(lt) == 1 || ty_is_array(lt) == 1 || ty_is_struct(rt) == 1 || ty_is_array(rt) == 1) {
+            return serr(string_from_slice("cannot compare by-value struct / fixed-array values (got ")
+                        + ty_name(lt) + string_from_slice(" and ") + ty_name(rt) + string_from_slice(")"),
+                        node_line(e), node_col(e));
+        }
         if (types_compatible(lt, rt) == 0) {
             return serr(string_from_slice("comparison requires same-type operands (got ")
                         + ty_name(lt) + string_from_slice(" and ") + ty_name(rt) + string_from_slice(")"),
@@ -2054,6 +2059,13 @@ fn check_assignexpr(e: i64) -> i64 {
             return serr(string_from_slice("cannot assign to const '") + rname + string_from_slice("'"),
                         node_line(e), node_col(e));
         }
+        if (tk == (NK::Ident as i64)) {
+            if (lookup_local_raw_idx(rname) >= 0 && (lookup_local_flags(rname) & 4) != 0) {
+                return serr(string_from_slice("cannot assign to immutable variable '") + rname
+                            + string_from_slice("' (declare with 'let mut')"),
+                            node_line(e), node_col(e));
+            }
+        }
         if (s_lambda_depth > 0) {
             let lidx_w: i64 = lookup_local_raw_idx(rname);
             let cur_lid: i64 = array_get_i64(s_lambda_stack, (s_lambda_depth - 1) * 2 + 0);
@@ -2144,6 +2156,39 @@ fn check_block(b: i64) -> i64 {
         s = nk_next(s);
     }
     pop_scope();
+    return 0;
+}
+
+fn last_stmt_in_list(first: i64) -> i64 {
+    let mut cur: i64 = first;
+    let mut last: i64 = -1;
+    while (cur >= 0) {
+        last = cur;
+        cur = nk_next(cur);
+    }
+    return last;
+}
+
+fn stmt_never_falls_through(s: i64) -> i64 {
+    if (s < 0) { return 0; }
+    let k: i64 = nk_kind(s);
+    if (k == (NK::BreakStmt as i64)) { return 1; }
+    if (k == (NK::ContinueStmt as i64)) { return 1; }
+    if (k == (NK::ReturnStmt as i64)) { return 1; }
+    if (k == (NK::ThrowStmt as i64)) { return 1; }
+    if (k == (NK::BlockStmt as i64)) {
+        let last: i64 = last_stmt_in_list(nk_a(s));
+        return stmt_never_falls_through(last);
+    }
+    if (k == (NK::IfStmt as i64)) {
+        if (nk_c(s) < 0) { return 0; }
+        let t_last: i64 = last_stmt_in_list(nk_a(nk_b(s)));
+        let e_last: i64 = last_stmt_in_list(nk_a(nk_c(s)));
+        if (stmt_never_falls_through(t_last) == 1 && stmt_never_falls_through(e_last) == 1) {
+            return 1;
+        }
+        return 0;
+    }
     return 0;
 }
 
@@ -2268,12 +2313,20 @@ fn check_stmt(s: i64) -> i64 {
             }
             push_scope();
             let mut cs: i64 = nk_b(cnode);
+            let mut last_cs: i64 = -1;
             while (cs >= 0) {
                 check_stmt(cs);
                 if (s_err != 0) { pop_scope(); s_switch_depth = s_switch_depth - 1; return 0; }
+                last_cs = cs;
                 cs = nk_next(cs);
             }
             pop_scope();
+            if (last_cs >= 0 && stmt_never_falls_through(last_cs) == 0) {
+                s_switch_depth = s_switch_depth - 1;
+                serr(string_from_slice("nonempty switch case must end with break, continue, or return; implicit fallthrough is not allowed"),
+                     node_line(last_cs), node_col(last_cs));
+                return 0;
+            }
             cnode = nk_next(cnode);
         }
         s_switch_depth = s_switch_depth - 1;
@@ -2359,6 +2412,8 @@ fn check_let(s: i64) -> i64 {
 
     let mut is_const: i64 = 0;
     if ((nk_d(s) & LF_CONST) != 0) { is_const = 1; }
+    let mut immut_flag: i64 = 0;
+    if (is_const == 0 && (nk_d(s) & LF_MUT) == 0) { immut_flag = 4; }
 
     if (init < 0) {
         // no initializer: declare at the stated type (must have one)
@@ -2366,14 +2421,14 @@ fn check_let(s: i64) -> i64 {
             serr(string_from_slice("let with no initializer needs a type"), node_line(s), node_col(s));
             return 0;
         }
-        declare_var(nm_tok, decl_ty, is_const);
+        declare_var_flags(nm_tok, decl_ty, is_const, immut_flag);
         return 0;
     }
 
     let init_ty: i64 = check_expr(init);
     if (s_err != 0) { return 0; }
 
-    let mut lflags: i64 = 0;
+    let mut lflags: i64 = immut_flag;
     if (expr_is_local_slice(init) == 1) { lflags = lflags | 1; }
     if (expr_is_capturing_lambda(init) == 1) { lflags = lflags | 2; }
 

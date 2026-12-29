@@ -126,9 +126,9 @@ fn test_nested_calls() -> i64 {
     return 0;
 }
 
-// Test 10 — for loop (C-style) with a bool cond + a let init.
+// Test 10 — for loop (C-style) with a bool cond + a let mut init.
 fn test_for_loop() -> i64 {
-    let r: i64 = sema("fn fl() -> i64 { for (let i: i64 = 0; i < 10; i = i + 1) { } return 0; }");
+    let r: i64 = sema("fn fl() -> i64 { for (let mut i: i64 = 0; i < 10; i = i + 1) { } return 0; }");
     if (r != 0) { return 10000 + r; }
     g_pass = g_pass + 1;
     return 0;
@@ -368,6 +368,25 @@ fn test_expanded_features() -> i64 {
     return 0;
 }
 
+fn test_parity_rejections() -> i64 {
+    let mut r: i64 = 0;
+    // Non-mut let reassignment rejected; let mut accepted; non-mut aggregate field stays writable.
+    r = reject("fn f() -> i64 { let x: i64 = 1; x = 2; return x; }", 1, 31101); if (r != 0) { return r; }
+    r = reject("fn f() -> i64 { let x: i64; x = 2; return x; }", 1, 31102); if (r != 0) { return r; }
+    if (sema("fn f() -> i64 { let mut x: i64 = 1; x = 2; return x; }") != 0) { return 31103; }
+    if (sema("struct S { x: i64; } fn f() -> i64 { let s: S = S { x: 1 }; s.x = 2; return s.x; }") != 0) { return 31104; }
+    // Implicit switch fallthrough rejected; empty case labels and terminating if/else accepted.
+    r = reject("fn f(x: i64) -> i64 { let mut y: i64 = 0; switch (x) { case 1: y = 2; default: break; } return y; }", 1, 31105); if (r != 0) { return r; }
+    if (sema("fn f(x: i64) -> i64 { switch (x) { case 1: case 2: return 1; default: return 0; } }") != 0) { return 31106; }
+    if (sema("fn f(x: i64) -> i64 { switch (x) { case 1: { if (x == 1) { return 1; } else { break; } } default: return 0; } return 2; }") != 0) { return 31107; }
+    r = reject("fn f(x: i64) -> i64 { switch (x) { case 1: { if (x == 1) { return 1; } } default: return 0; } return 2; }", 1, 31108); if (r != 0) { return r; }
+    // By-value struct and fixed-array comparisons rejected.
+    r = reject("struct S { x: i64; } fn f(a: S, b: S) -> bool { return a == b; }", 1, 31109); if (r != 0) { return r; }
+    r = reject("struct S { x: i64; } fn f(a: S, b: S) -> bool { return a != b; }", 1, 31110); if (r != 0) { return r; }
+    r = reject("fn f(a: i64[2], b: i64[2]) -> bool { return a == b; }", 1, 31111); if (r != 0) { return r; }
+    return 0;
+}
+
 fn test_unsupported_features() -> i64 {
     let mut r: i64 = 0;
     // Method-call syntax remains outside the procedural C-style subset (-313)
@@ -411,6 +430,7 @@ fn run_all_checks() -> i64 {
     r = test_neg_block_local_escape(); if (r != 0) { return r; }
     r = test_neg_loop_control();    if (r != 0) { return r; }
     r = test_expanded_features();   if (r != 0) { return r; }
+    r = test_parity_rejections();   if (r != 0) { return r; }
     r = test_unsupported_features(); if (r != 0) { return r; }
 
     // every check passed
