@@ -160,7 +160,7 @@ fn wd_do_erase(i: i64) {
     if (was) { wd_load_world(0, 0); }
 }
 fn wd_do_grow(i: i64) {
-    wd_put(i, WF_VER, LL_NEWEST);
+    wd_put(i, WF_VER, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
     wd_write();
     if (i == g_wd_cur) { wd_load_world(0, 0); }   // the world is made again under the newer rule (the window in memory has the old one)
 }

@@ -571,16 +571,16 @@ async function killsRun(src, N, quiet) {
 
 // ================================================================ old: saves of every version since 27 Dec (fixtures made once by the game of that day: --make-old DIR)
 const zlib = require('zlib');
-const OLDVER = [['w1', '', 'wave one'], ['w2', '38d899ef', 'wave two (the boat, the kegs and the villages joined)'], ['water', '653833d2', 'the running water'], ['glass', '87f9bf20', 'the glass (the game just before the worlds)']];
+const OLDVER = [['w1', '', 'wave one'], ['w2', '38d899ef', 'wave two (the boat, the kegs and the villages joined)'], ['water', '653833d2', 'the running water'], ['glass', '87f9bf20', 'the glass (the game just before the worlds)'], ['worlds', '78a4dc3b', 'the worlds and the first night (the game just before the caves)', 77]];
 const FXDIR = __dirname;
 const fxFile = (tag) => path.join(FXDIR, 'cairnlight_long_save_' + tag + '.json');
 const MARK = { x: 7, y: 41, z: -9 };                  // a changed cell, far from the start, written by the old game (relative to where one stands)
 async function makeOld(dir) {
-  for (const [tag, commit, what] of OLDVER) {
+  for (const [tag, commit, what, seed] of OLDVER) {
     const src = cp.execFileSync('git', ['show', commit + ':console/carts/cairnlight.ember'], { cwd: REPO, maxBuffer: 1 << 26 }).toString();
     const host = new Host();
     const s = new L.Sess(M); s.host = host;
-    s.start(L.instrument(src, 3), 42, host.bs);
+    s.start(L.instrument(src, 3), seed || 42, host.bs);
     host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
     await untilMode(s, 1, 4000); await run(s, 5, 0);
     await press(s, BTN.A, 4); await untilMode(s, 2, 6000); await run(s, 30, 0);

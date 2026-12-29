@@ -1,7 +1,7 @@
 // THE LONG LAND: what the game does for rule 2 (ll-places; plan_LONG_LAND.md 4.6 and 4.7). The land itself is long_caves2.ember and long_places2.ember (they run inside the console and write nothing but blocks);
 // here is what only the game can do:
 //   - the LIGHT DOOR (block 115, three wide and three high): a keeper's stair is found by its lot (lq_site). A sun of stone stands on it that warms with the light that falls on it, in three steps (dead, ember, amber), and at
-//     KP_T the door sinks into the floor with a deep sound. In the dark it rises again, but never while somebody is in the room behind it, and it opens by itself for one who is: nobody is locked in. Any light does:
+//     KP_T the door sinks into the floor with a deep sound. In the dark it rises again, but not while somebody is about in the room behind it, and it opens by itself for one who is: nobody is locked in. (Who sits down there for the night has it shut.) Any light does:
 //     a lamp, a pot or an emberstone set down before it (the light field), the same carried toward it, the sun down a shaft by day, slag, burning reeds, a lamp that moves (a boat's). The nine cells are the
 //     state: the console keeps them with the land.
 //   - the PAGES: USE on the desk of a keeper's room, or on the sign of a keeper's grave, reads the page; the first reading in a room takes the part that lies beside it (a thing of kind 42 remembers).
@@ -11,6 +11,7 @@
 // out here, and that is dear (a lot costs up to 250,000 units), so there is one in 16 ticks.
 const K_PAGE: i64 = 42;
 const KP_T: i64 = 8;                  // a light of 8 (of 15) opens the door: a lamp lights 13 beside it, emberstone and slag 11, a blaze 10, the pot 9, and a light falls one a block
+const KP_LAKE: i64 = 7;                // how strong the light is that the lake throws on its walls
 const KP_SLIDE: i64 = 44;             // ticks the door takes to sink or to rise
 const KP_MODEL: i64 = 7;              // made anew for each thing in each picture (plan 4.9)
 global kp_cx: i64 = 1 << 40; global kp_cz: i64 = 0; global kp_s: i64 = 0; global kp_i: i64 = 9;          // the lot in the middle of the nine, its seed, how far the nine are copied
@@ -26,12 +27,35 @@ fn kp_plant(v: i64) -> bool { return v == B_REEDS || v == B_ASHROOT || v == B_CE
 fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z)); }
 fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }          // feet and head both in stone: really put inside it
 fn kp_lift(x: i64, y: i64, z: i64) -> i64 { let mut yy: i64 = y; for (let mut i: i64 = 0; i < 60 && (kp_solid(x, yy, z) || kp_solid(x, yy + 1, z)); i += 1) { yy += 1; } return yy; }
+global kp_sx: i64 = 0; global kp_sy: i64 = 0; global kp_sz: i64 = 0;
+fn kp_stand(x: i64, y: i64, z: i64) -> bool {          // the nearest place under the open sky where one can stand, at about this height: kp_sx, kp_sy, kp_sz. (Whoever stood where a cave opens now stands beside it, not on its roof)
+    for (let mut r: i64 = 0; r < 20; r += 1) { for (let mut dx: i64 = 0 - r; dx <= r; dx += 1) { for (let mut dz: i64 = 0 - r; dz <= r; dz += abs(dx) == r ? 1 : 2 * r) {
+        for (let mut k: i64 = 0; k < 7; k += 1) {
+            let a: i64 = x + dx; let b: i64 = y + ((k & 1) != 0 ? 0 - (k + 1) / 2 : k / 2); let c: i64 = z + dz;
+            if (kp_solid(a, b, c) || !kp_solid(a, b - 1, c) || is_water(vox_get(a, b, c))) { continue; }
+            let mut free: bool = true; for (let mut j: i64 = 1; j < 14 && free; j += 1) { free = !solid_cube(a, b + j, c); }
+            if (free) { kp_sx = a; kp_sy = b; kp_sz = c; return true; }
+        }
+    } } }
+    return false;
+}
 fn kp_after_load() {
     if (kp_fix == 0 || vox_ready() < 48) { return; }
     kp_fix = 0;
-    let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
-    if (kp_inside(x, y, z)) { g_py = kp_lift(x, y, z) * 256; player_place(); }
+    let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8; let grown: bool = (wd_get(g_wd_cur, WF_FLAGS) & WD_GREW) != 0;          // (the first tick of play after GROW)
+    if (kp_inside(x, y, z) || (grown && (kp_solid(x, y, z) || kp_solid(x, y + 1, z)))) {
+        if (kp_stand(x, y, z)) { g_px = kp_sx * 256 + 128; g_py = kp_sy * 256; g_pz = kp_sz * 256 + 128; } else { g_py = kp_lift(x, y, z) * 256; }
+        player_place();
+    }
     if (g_home != 0 && kp_inside(g_home_x, g_home_y + 1, g_home_z)) { g_home_y = kp_lift(g_home_x, g_home_y + 1, g_home_z) - 1; }
+    if (!grown) { return; }
+    let mut d: i64 = 0; while (d < 12 && vox_get(g_px >> 8, (g_py >> 8) - 1 - d, g_pz >> 8) == 0) { d += 1; }          // the ground went down under one's feet: one stands on it, one does not fall
+    if (d > 0) { g_py = ((g_py >> 8) - d) * 256; player_place(); }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {          // what lay about there lies beside it
+        if (g_it_id[i] != 0 && kp_solid(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8) && kp_stand(g_it_x[i] >> 8, g_it_y[i] >> 8, g_it_z[i] >> 8)) { g_it_x[i] = kp_sx * 256 + 128; g_it_y[i] = kp_sy * 256 + 100; g_it_z[i] = kp_sz * 256 + 128; g_it_t[i] = 0; }
+    }
+    wd_put(g_wd_cur, WF_FLAGS, wd_get(g_wd_cur, WF_FLAGS) & ~WD_GREW); g_wd_due = 1;
+    say(M_GROWN);
 }
 fn kp_tick_lots() {          // one lot of the nine a tick (a world of land 1 has none of all this, so none is looked for: kp_i stays 0)
     if (wd_world_ver() < 2) { return; }
@@ -56,6 +80,11 @@ fn kp_floor(i: i64) -> i64 { return kp_y[i] - 7; }
 fn kp_in(i: i64, u0: i64, u1: i64) -> bool {          // is the player under the ground of stair i, between u0 and u1?
     let u: i64 = kp_pu(i); let f: i64 = kp_floor(i) * 256;
     return u > u0 * 256 - 128 && u < u1 * 256 + 128 && abs(kp_pv(i)) < 4 * 256 && g_py > f - 256 && g_py < f + 5 * 256;
+}
+fn kp_room_i() -> i64 { for (let mut i: i64 = 0; i < 9 && kp_i >= 9; i += 1) { if (kp_k[i] == LQ_STEP && kp_in(i, LQ_DOOR + 1, 25) && kp_real(i)) { return i; } } return 0 - 1; }
+fn kp_room() -> bool { return kp_room_i() >= 0; }          // is the player in a keeper's room: walls and a roof nobody digs through, so a night in it is one in a shut place (survive.ember)
+fn kp_sealed() -> bool {          // ... with the door shut: what prowls on the other side of the stone wakes nobody (long_night.ember)
+    let i: i64 = kp_room_i(); return i >= 0 && vox_get(kp_u(i, LQ_DOOR, 0), kp_floor(i), kp_w(i, LQ_DOOR, 0)) == B_LDOOR;
 }
 fn kp_door_light(i: i64, f: i64) -> i64 {          // the light at the door of stair i, its floor f: the most of the cells before it, behind it, of a lamp that moves and of what the player carries down the corridor
     let mut best: i64 = 0;
@@ -96,13 +125,13 @@ fn kp_door(i: i64) {
     if (g > kp_glow[i] && g < 3 && shut && kp_in(i, 0, 24)) { sfx_kp_warm(g); }
     kp_glow[i] = g;
     if (kp_sl_i >= 0) { return; }          // (one door moves at a time)
-    let want: bool = g == 3 || kp_in(i, LQ_DOOR, 25);
+    let want: bool = g == 3 || (kp_in(i, LQ_DOOR, 25) && !st_on);          // (whoever sits down for the night has it shut behind them; it opens when they get up)
     if (want && shut) { kp_door_cells(i, B_LDOOR, 0); kp_open += 1; sfx_kp_warm(3); sfx_kp_stone(0); kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 0; }
     else if (!want && !shut && vox_get(x, f, z) == 0) { kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 1; sfx_kp_stone(1); }
 }
 fn kp_slide() {          // the door that moves: it is stone again only when it has risen, and not while somebody stands in it
     if (kp_sl_i < 0) { return; }
-    if (kp_sl_up != 0 && (kp_glow[kp_sl_i] == 3 || kp_in(kp_sl_i, LQ_DOOR, 25) || kp_door_hits(kp_sl_i))) { kp_sl_i = 0 - 1; return; }
+    if (kp_sl_up != 0 && (kp_glow[kp_sl_i] == 3 || (kp_in(kp_sl_i, LQ_DOOR, 25) && !st_on) || kp_door_hits(kp_sl_i))) { kp_sl_i = 0 - 1; return; }
     kp_sl_t += 1;
     if (kp_sl_t < KP_SLIDE) { return; }
     if (kp_sl_up != 0) { kp_door_cells(kp_sl_i, 0, B_LDOOR); }
@@ -114,6 +143,7 @@ fn kp_tick() {
     kp_tick_lots();
     if (kp_pt > 0) { kp_pt -= 1; }
     if (kp_i < 9) { return; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_DRIP) { kp_lake(i); } }
     kp_sound();
     kp_slide();
     if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } else if (kp_k[i] == 8) { kp_stub(i); } } }
@@ -142,6 +172,13 @@ fn kp_dug(id: i64, x: i64, y: i64, z: i64) {          // who digs the warm thing
     let dx: i64 = (x - kp_x[i]) * kp_dx[i] + (z - kp_z[i]) * kp_dz[i]; if (dx < 26) { return; }
     let v: i64 = kp_pv(i) > 0 ? 0 - 3 : 3;          // (it stands up on the other side of the hall)
     if (c_add(K_RIMER, kp_u(i, 23, v) * 256 + 128, (kp_y[i] - kp_a[i]) * 256, kp_w(i, 23, v) * 256 + 128) >= 0) { sfx_toll(); hint_show(H_RIMER); }
+}
+fn kp_lake(i: i64) {          // in the hall with the lake the light of the island swims on the water and from there over the walls: two soft lamps that wander, so the hall has a far side also for one without a lamp
+    let u0: i64 = kp_pu(i); if (u0 < 5 * 256 || u0 > 32 * 256 || abs(kp_pv(i)) > 9 * 256 || g_py > (kp_y[i] - 2) * 256 || !kp_real(i)) { return; }
+    for (let mut j: i64 = 0; j < 2; j += 1) {
+        let u: i64 = LQ_HU * 256 + icos((kp_t * 7 + j * 2048) & 4095) / 12; let v: i64 = isin((kp_t * 9 + j * 2048) & 4095) / 9;
+        lamp_moving(kp_x[i] * 256 + 128 + kp_dx[i] * u + kp_dz[i] * v, (kp_y[i] - kp_a[i] + 2) * 256, kp_z[i] * 256 + 128 + kp_dz[i] * u + kp_dx[i] * v, 24, KP_LAKE);
+    }
 }
 // ---- pages ----
 fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {          // the three boards of the desk

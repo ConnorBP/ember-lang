@@ -30,6 +30,7 @@ const WD_ID_MAX: i64 = 1048576;         // ids stay under 4000 + this
 const WD_TAG: i64 = 0x444C5257;         // "WRLD": the section of a block with its world's name and seed text
 // fields of a record (words), from byte 64 + 64 * i
 const WF_ID: i64 = 0; const WF_SLOT: i64 = 1; const WF_VER: i64 = 2; const WF_SEED: i64 = 3; const WF_ORD: i64 = 4; const WF_DAY: i64 = 5; const WF_FLAGS: i64 = 6; const WF_NLEN: i64 = 7; const WF_SLEN: i64 = 8;
+const WD_GREW: i64 = 1;                 // a bit of WF_FLAGS: GROW was chosen and the world has not been played since (long_keeper.ember kp_after_load)
 const WF_FIRES: i64 = 15;               // how many fires burn
 // the bytes: the name from 36, the seed text from 48
 
@@ -287,7 +288,7 @@ fn wd_remove(i: i64) -> bool {
 }
 // HOME erased: it stays in the list, with its name, empty: a new seed is made when it is played, and the newest land
 fn wd_reset_home() {
-    wd_put(0, WF_SEED, 0 - 1); wd_put(0, WF_VER, LL_NEWEST); wd_put(0, WF_SLEN, 0); wd_put(0, WF_DAY, 0); wd_put(0, WF_FIRES, 0); wd_put(0, WF_ORD, 0);
+    wd_put(0, WF_SEED, 0 - 1); wd_put(0, WF_VER, LL_NEWEST); wd_put(0, WF_SLEN, 0); wd_put(0, WF_DAY, 0); wd_put(0, WF_FIRES, 0); wd_put(0, WF_ORD, 0); wd_put(0, WF_FLAGS, 0);
     let a: u8[] = g_wd_img[..];
     for (let mut k: i64 = 0; k < WD_NAME; k += 1) { a[64 + 48 + k] = 0; }
 }
