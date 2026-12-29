@@ -4077,4 +4077,10 @@ Open points: `TODO.md`, "Track and Rail Carts".
 
 ## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
 
-- Several endless worlds side by side, each with its own save and the version of the land it was made with; new worlds get the newest land, old ones grow only when their player asks for it. Before the caves.
+- **What is new:** up to twelve endless worlds side by side, each with its name, its seed, its save and the version of the land it was made with; new worlds get the newest land, old ones grow only when their player asks for it. How another cart does the same: the guide, "Many worlds in one cart".
+- **Together with the first night:** the gentle night, the hours and the first pick belong to one world each.
+- **Lesson of the join:** two packages that are both right can be wrong together, and no conflict marker says so. The page waited for a slow store up to a limit, and read four slots one after the other; with sixteen slots the same line passed the limit and the game would have begun without its saves. Look for the numbers that the other side has multiplied.
+- **Lesson about state:** as long as a program held one world, a reload emptied everything. With two worlds in one session, whatever is not reset walks over into the next one. A world is read onto an empty slate now.
+- **Next:** the caves (land 2), with GROW for the worlds of today.
+
+Open points: `TODO.md`, "Many Worlds in Cairnlight" and "The First Night and the First Tools".
