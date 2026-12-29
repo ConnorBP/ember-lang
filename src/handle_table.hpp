@@ -207,7 +207,7 @@ private:
         if (!get_unlocked(h)) return false;
         Entry& e = e_[size_t((uint64_t(h) & 0xFFFFFFFFull) - 1)];
         if (!e.quota) return true;
-        if (delta < 0 && uint64_t(-delta) > e.bytes) delta = -int64_t(e.bytes);
+        if (delta < 0 && (uint64_t(0) - uint64_t(delta)) > e.bytes) delta = -int64_t(e.bytes);
         if (!store_charge_delta(*e.quota, delta)) {
             store_note_failure(what_, store_detail::FailQuota);
             return false;
@@ -217,6 +217,7 @@ private:
     }
 
     bool set_bytes_unlocked(int64_t h, uint64_t payload) {
+        if (payload > uint64_t(INT64_MAX) - STORE_HANDLE_OVERHEAD) return false;
         if (!get_unlocked(h)) return false;
         Entry& e = e_[size_t((uint64_t(h) & 0xFFFFFFFFull) - 1)];
         return charge_unlocked(h, int64_t(payload + STORE_HANDLE_OVERHEAD) - int64_t(e.bytes));
@@ -236,7 +237,11 @@ private:
                 idx = free_.back();
                 free_.pop_back();
             } else {
-                if (e_.size() >= 0xFFFFFFFEull) return 0;
+                if (e_.size() >= 0xFFFFFFFEull) {
+                    if (q) store_credit(*q, bytes + STORE_HANDLE_OVERHEAD, 1);
+                    store_note_failure(what_, store_detail::FailQuota);
+                    return 0;
+                }
                 e_.emplace_back();
                 idx = e_.size() - 1;
                 e_[idx].gen = epoch_;

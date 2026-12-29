@@ -124,31 +124,37 @@ extern "C" {
         }
     }
     static void n_map_set(int64_t h, int64_t k, int64_t v) {
-        auto L = g_maps.lock();
-        auto* s = L.get(h);
-        if (s) {
-            if (s->entries.find(k) == s->entries.end()) {
-                // Quota: a new key grows the map (node + sorted-key slot);
-                // a refused charge raises OutOfMemory and inserts nothing.
-                if (!L.set_bytes(h, map_bytes(*s, 1))) return;
-                s->keys_dirty = true;
+        try {
+            auto L = g_maps.lock();
+            auto* s = L.get(h);
+            if (s) {
+                if (s->entries.find(k) == s->entries.end()) {
+                    // Quota: a new key grows the map (node + sorted-key slot);
+                    // a refused charge raises OutOfMemory and inserts nothing.
+                    if (!L.set_bytes(h, map_bytes(*s, 1))) return;
+                    s->keys_dirty = true;
+                }
+                s->entries[k] = v;
+                L.set_bytes(h, map_bytes(*s));   // true up the bucket array after a rehash
+                // c1: the key AND value are i64 candidates for a managed pointer
+                // (insertion or replacement). Register the trace callback (idempotent)
+                // so a future collect sees this entry, and invoke the write barrier for
+                // both halves (owner = the external-root slot, a non-GC owner so the
+                // barrier is a ceremonial no-op today; children = the key + value,
+                // candidate GC pointers the visitor validates). A replacement also
+                // fires the barrier for the new value; the OLD value is simply no
+                // longer reported by the callback -> collected if otherwise unreachable.
+                ensure_gc_trace_cb();
+                void* owner = reinterpret_cast<void*>(s);
+                ember::ext_gc::gc_write_barrier(owner,
+                    reinterpret_cast<void*>(static_cast<uintptr_t>(k)));
+                ember::ext_gc::gc_write_barrier(owner,
+                    reinterpret_cast<void*>(static_cast<uintptr_t>(v)));
             }
-            s->entries[k] = v;
-            L.set_bytes(h, map_bytes(*s));   // true up the bucket array after a rehash
-            // c1: the key AND value are i64 candidates for a managed pointer
-            // (insertion or replacement). Register the trace callback (idempotent)
-            // so a future collect sees this entry, and invoke the write barrier for
-            // both halves (owner = the external-root slot, a non-GC owner so the
-            // barrier is a ceremonial no-op today; children = the key + value,
-            // candidate GC pointers the visitor validates). A replacement also
-            // fires the barrier for the new value; the OLD value is simply no
-            // longer reported by the callback -> collected if otherwise unreachable.
-            ensure_gc_trace_cb();
-            void* owner = reinterpret_cast<void*>(s);
-            ember::ext_gc::gc_write_barrier(owner,
-                reinterpret_cast<void*>(static_cast<uintptr_t>(k)));
-            ember::ext_gc::gc_write_barrier(owner,
-                reinterpret_cast<void*>(static_cast<uintptr_t>(v)));
+        } catch (const std::bad_alloc&) {
+            return;
+        } catch (const std::length_error&) {
+            return;
         }
     }
     static int64_t n_map_get(int64_t h, int64_t k) {
@@ -173,24 +179,30 @@ extern "C" {
     // invalid or i is out of range [0, map_length). Amortized O(1) per call
     // (sorted snapshot rebuilt only after the key set changes).
     static int64_t n_map_key_at(int64_t h, int64_t i) {
-        auto L = g_maps.lock();
-        auto* s = L.get(h);
-        if (!s) return 0;
-        if (s->keys_dirty) {
-            s->sorted_keys.clear();
-            s->sorted_keys.reserve(s->entries.size());
-            for (const auto& kv : s->entries) s->sorted_keys.push_back(kv.first);
-            std::sort(s->sorted_keys.begin(), s->sorted_keys.end());
-            s->keys_dirty = false;
-            // The snapshot's real capacity is part of the charge.
-            if (!L.set_bytes(h, map_bytes(*s))) {
-                std::vector<int64_t>().swap(s->sorted_keys);
-                s->keys_dirty = true;
-                return 0;
+        try {
+            auto L = g_maps.lock();
+            auto* s = L.get(h);
+            if (!s) return 0;
+            if (s->keys_dirty) {
+                s->sorted_keys.clear();
+                s->sorted_keys.reserve(s->entries.size());
+                for (const auto& kv : s->entries) s->sorted_keys.push_back(kv.first);
+                std::sort(s->sorted_keys.begin(), s->sorted_keys.end());
+                s->keys_dirty = false;
+                // The snapshot's real capacity is part of the charge.
+                if (!L.set_bytes(h, map_bytes(*s))) {
+                    std::vector<int64_t>().swap(s->sorted_keys);
+                    s->keys_dirty = true;
+                    return 0;
+                }
             }
+            if (i < 0 || i >= int64_t(s->sorted_keys.size())) return 0;
+            return s->sorted_keys[size_t(i)];
+        } catch (const std::bad_alloc&) {
+            return 0;
+        } catch (const std::length_error&) {
+            return 0;
         }
-        if (i < 0 || i >= int64_t(s->sorted_keys.size())) return 0;
-        return s->sorted_keys[size_t(i)];
     }
     static void n_map_remove(int64_t h, int64_t k) {
         auto L = g_maps.lock();
