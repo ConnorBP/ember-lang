@@ -32,7 +32,7 @@ fn item_name(id: i64) -> i64 {
     if (id == B_LEAF) { return text("EMBERLEAF"); }
     if (id == B_STONE) { return text("EMBERSTONE"); }
     if (id == B_CAIRN) { return text("CAIRNSTONE"); }
-    if (id == B_FIRE) { return text("CAIRNFIRE"); }
+    if (id == B_FIRE) { return g_world == 3 ? text("FIRE") : text("CAIRNFIRE"); }
     if (id == B_BOARDS) { return text("BOARDS"); }
     if (id == B_WORKSTONE) { return text("WORKSTONE"); }
     if (id == B_HEARTH || id == B_HEARTH_LIT) { return text("HEARTH"); }
@@ -94,7 +94,7 @@ fn item_use(id: i64) -> i64 {
     if (id == B_SLATE) { return text("TOOLS AND WALLS"); }
     if (id == B_WOOD) { return text("BOARDS, TOOLS, FUEL"); }
     if (id == B_LEAF) { return text("KINDLING"); }
-    if (id == B_STONE) { return text("HEARTH, LAMP, FUEL"); }
+    if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
     if (id == B_SLAB) { return text("HALF A BLOCK: LOW OR HIGH"); }
     if (id == B_STAIRS) { return text("RISE THE WAY YOU LOOK"); }
@@ -106,8 +106,8 @@ fn item_use(id: i64) -> i64 {
     if (id == B_REEDS) { return text("RUSHLIGHTS, BEDROLL"); }
     if (id == B_BEDROLL) { return text("SKIPS THE NIGHT"); }
     if (id == B_ASHROOT) { return text("ROAST IT"); }
-    if (id == I_ROAST) { return text("EAT: BANKS 1 EMBER"); }
-    if (id == I_BROTH) { return text("EAT: BANKS 5, DRIES"); }
+    if (id == I_ROAST) { return text("EAT: WARMTH +1"); }
+    if (id == I_BROTH) { return text("EAT: WARMTH +5, DRIES"); }
     if (id == I_KINDLING) { return text("LIGHTS FIRES"); }
     if (id == I_DOWN) { return text("BEDROLL, STUFFING"); }
     if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
@@ -121,7 +121,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
     if (id == B_KEG) { return text("WITH THE POT: LIGHT, RUN"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
-    if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
+    if (id == I_KALE) { return text("EAT: WARMTH +1.5"); }
     return text("");
 }
 
@@ -338,7 +338,7 @@ const REC: i64[351] = [
     B_HALF, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
     B_SLATEBRICK, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
     B_SIGN, 1, 1,   B_BOARDS, 2, 0, 0, 0, 0,
-    I_BUCKET, 1, 1,   I_BRONZE, 3, 0, 0, 0, 0,
+    I_BUCKET, 1, 1,   B_BOARDS, 4, I_RESIN, 1, 0, 0,
     B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0,
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0,
     B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0,
@@ -347,11 +347,11 @@ const REC: i64[351] = [
     B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
-// a recipe of this world: the keg belongs to the Long Land (its flame is the ember pot, and only there a keg is more than a barrel)
-fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART) || g_world == 3; }
+// a recipe of this world: the keg belongs to the Long Land (its flame is the pot's, and only there a keg is more than a barrel), the track and the cart, and the bucket (only there water runs)
+fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET) || g_world == 3; }
 // the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
 const NGRP: i64 = 5;
-const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1, 0, 0];
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }

@@ -38,7 +38,7 @@ fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
     if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
-    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE EMBER"); }
+    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE FLAME"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
     if (m == M_LIT) { return text("LIT"); }

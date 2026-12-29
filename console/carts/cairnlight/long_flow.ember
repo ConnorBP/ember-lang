@@ -128,7 +128,7 @@ fn fl_load_save(a: u8[], at: i64, end: i64) {
 }
 // what the bucket is called and what it does, at the hand and in the satchel
 fn fl_bucket_name() -> i64 { return g_world == 3 && fl_bucket == B_WATER ? text("BUCKET OF WATER") : (g_world == 3 && fl_bucket == B_SLAG ? text("BUCKET OF SLAG") : text("BUCKET")); }
-fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("USE: SCOOP WATER"); }
+fn fl_bucket_use() -> i64 { return g_world == 3 && fl_bucket != 0 ? text("USE: POUR IT OUT") : text("SCOOPS WATER OR SLAG"); }
 fn fl_aimed() -> i64 {         // the first spring along the look within four blocks and before the block one points at, also through water that runs before it (else what one has spilled could hardly be taken up); where there is none, the first water or slag
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let dx: i64 = (isin(yaw) * icos(pit)) >> 14; let dy: i64 = isin(pit); let dz: i64 = (icos(yaw) * icos(pit)) >> 14; let stop: i64 = aimed_cell(); let mut runs: i64 = NONE;

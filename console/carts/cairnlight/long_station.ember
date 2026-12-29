@@ -100,12 +100,12 @@ fn ck_tick() {
 }
 
 // ---- the first line: an old short line beside home's fire, with a cart on it, a gap near its end and four pieces lying by the gap. No word of text: the rails, the cart and the pieces say what it is ----
-// Built once in a world, when the land there is ready and you are near (as the first boat is), never in the frozen rule. It is tried at twelve places round the fire and takes the first where 14 pieces lie on
+// Built once in a world, when home's fire burns, the land there is ready and you are near, never in the frozen rule, and never before your eyes: while you are in the tower's stairwell or look the other way
+// (the first minute belongs to the pot and the stair; whoever comes down with his flame finds the line before the door). It is tried at twelve places round the fire, before the door first and takes the first where 14 pieces lie on
 // level ground of the land itself (a step of one block at most, no water). In a world that is older than the track somebody may live there: it never takes the place of a block that was put there by hand.
 global ck_intro_done: i64 = 0;
 fn ck_wild(v: i64) -> bool { return v == B_TURF || v == B_LOAM || v == B_SAND || v == B_SNOW || v == B_MUD || v == B_ASH; }
-fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
-    if (item_free() < 0) { return false; }          // (the four pieces need a place to lie)
+fn ck_fits(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
     let mut y: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
@@ -116,7 +116,16 @@ fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         y = ys;
         if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z))) { return false; }
     }
-    // it fits: lay it
+    return true;
+}
+fn ck_unseen(bx: i64, bz: i64, wx: i64, wz: i64, wy: i64) -> bool {      // the 14 pieces east of (bx, bz): the walls of the stairwell are round you, or both ends lie behind you
+    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
+    if (abs(x - wx) <= 1 && abs(z - wz) <= 1 && (g_py >> 8) < wy - 3) { return true; }
+    let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4);
+    return (bx - x) * s + (bz - z) * c < 0 && (bx + 13 - x) * s + (bz - z) * c < 0;
+}
+fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
+    if (item_free() < 0 || !ck_fits(bx, bz, dx, dz)) { return false; }          // (the four pieces need a place to lie)
     let mut ky: i64[14]; let mut py: i64 = 0 - 1; let mut gx: i64 = bx; let mut gy: i64 = 0; let mut gz: i64 = bz;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
@@ -130,24 +139,29 @@ fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
         if (tk_is(vox_get(x, ky[i], z))) { tk_settle(x, ky[i], z); }
     }
-    // the cart sits on the third piece; four pieces lie at the gap
-    let cx: i64 = bx + dx * 3; let cz: i64 = bz + dz * 3; let cy: i64 = ky[3];
+    // the cart sits on the third piece, or where the line is level, else in the stop (on a slope it rolled off by itself); four pieces lie at the gap
+    let mut c: i64 = 0;
+    for (let mut i: i64 = 9; i >= 1; i -= 1) { let j: i64 = i == 1 ? 3 : (i <= 3 ? i - 1 : i); if (j < 9 && ky[j - 1] == ky[j] && ky[j + 1] == ky[j]) { c = j; } }
+    let cx: i64 = bx + dx * c; let cz: i64 = bz + dz * c; let cy: i64 = ky[c];
     ct_put(cx, cy, cz, dx != 0 ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2));
     let slot: i64 = item_free();
     if (slot >= 0) { g_it_id[slot] = B_TRACK; g_it_n[slot] = 4; g_it_x[slot] = gx * 256 + 128; g_it_y[slot] = gy * 256 + 300; g_it_z[slot] = gz * 256 + 128 + 256 * (dx != 0 ? 1 : 0); g_it_t[slot] = 0; g_it_hold[slot] = 90; }
     return true;
 }
 fn ck_intro() {
-    if (ck_intro_done != 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
+    if (ck_intro_done != 0 || fi_n == 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
     let mut hi: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } }
     if (hi < 0) { return; }
     let wx: i64 = ft_x[hi]; let wz: i64 = ft_z[hi];          // home's fire (the first village's, where its workshop and houses stand round)
     if (abs((g_px >> 8) - wx) > 50 || abs((g_pz >> 8) - wz) > 50) { return; }
     for (let mut k: i64 = 0; k < 12; k += 1) {
-        // beside the village, 12 blocks and more off, lines running east: tried round the fire
-        let side: i64 = (k & 1) == 0 ? 1 : 0 - 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
-        if (ck_intro_try(wx + (sgn > 0 ? 4 : 0 - 18), wz + side * off, 1, 0)) { ck_intro_done = 1; return; }
+        // 12 blocks and more off, lines running east: tried round the fire
+        let side: i64 = (k & 1) == 0 ? 0 - 1 : 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
+        let bx: i64 = wx + (sgn > 0 ? 4 : 0 - 18); let bz: i64 = wz + side * off;
+        if (!ck_fits(bx, bz, 1, 0)) { continue; }
+        if (ck_unseen(bx, bz, wx, wz, ft_y[hi]) && ck_intro_try(bx, bz, 1, 0)) { ck_intro_done = 1; }
+        return;
     }
     ck_intro_done = 2;
 }

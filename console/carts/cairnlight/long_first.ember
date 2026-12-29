@@ -80,6 +80,7 @@ fn ll_wake_stand() {                     // (respawn, survive.ember): the exact 
     }
     fi_last_lit();
     ll_wake_before(g_fm_mx, g_fm_mz);
+    if (fi_burns(g_fm_mx, g_fm_mz)) { fi_leap(); }          // (that fire gives a flame again: with what was left in the pot nobody reached the next one)
 }
 
 // ---- home's stair: steps 4 and 5 are gone (long_land.ember ll_tower). How many of the two cells are open is asked of the world, so it is right after a load, too ----
@@ -119,7 +120,7 @@ fn ll_carry1() -> i64 {
     if (fi_cs == FC_TAKE) { return text("TAKE THE POT UP AGAIN"); }
     if (fi_cs == FC_TOP) { return text("THE COLD BOWL IS BESIDE YOU"); }
     if (fi_cs == FC_STONE) { return text("SET THE EMBERSTONE IN THE BOWL"); }
-    return text("CARRY THE EMBER UP");
+    return text("CARRY THE FLAME UP");
 }
 fn ll_carry2() -> i64 {
     if (fi_cs == FC_GO) {                // the first steps: how one walks, until one does
@@ -155,6 +156,17 @@ fn ll_edge_target() -> i64 {
     let below: i64 = vox_get(x + sdx(q), y - 2, z + sdz(q));
     return (is_water(a) || below == B_AIR || is_water(below)) ? cell(x + sdx(q), y - 1, z + sdz(q)) : NONE;       // (one step down is no edge)
 }
+// the pot in both hands, within two blocks of a gap in a bridge or of a bank, looking out over the water
+fn ll_water_ahead() -> bool {
+    if (g_ground == 0 || g_pitch16 > 6000) { return false; }
+    let x: i64 = g_px >> 8; let y: i64 = (g_py + 32) >> 8; let z: i64 = g_pz >> 8; let q: i64 = look_q();
+    for (let mut d: i64 = 1; d <= 2; d += 1) {
+        let ax: i64 = x + sdx(q) * d; let az: i64 = z + sdz(q) * d;
+        if (vox_get(ax, y, az) != B_AIR) { return false; }
+        for (let mut k: i64 = 1; k < 6; k += 1) { let v: i64 = vox_get(ax, y - k, az); if (is_water(v)) { return true; } if (v != B_AIR) { break; } }
+    }
+    return false;
+}
 // In home's tower: whatever height of the wall behind a gap one points at, the block goes where the step was (a block set too high would close the stair). NONE: the cell has nothing to do with the gaps
 fn ll_gap_target(x: i64, y: i64, z: i64) -> i64 {
     let i: i64 = fi_ti(0, 0);
@@ -182,7 +194,13 @@ fn ll_ghost(x: i64, y: i64, z: i64) {         // where a block belongs: the outl
     let x0: i64 = x * 256 + 12; let z0: i64 = z * 256 + 12; let x1: i64 = x0 + 232; let z1: i64 = z0 + 232; let t: i64 = y * 256 + 256;
     ll_side(x0, z0, x1, z0, t); ll_side(x1, z0, x1, z1, t); ll_side(x1, z1, x0, z1, t); ll_side(x0, z1, x0, z0, t);
 }
+fn ll_bowl_ghost() {                      // on top of a tower with something to light it: which of the stones round one is the cold bowl
+    let i: i64 = fi_gt;
+    if (i < 0 || ft_b[i] != 0 || fi_d2(i) > 9 || g_py >> 8 < ft_y[i] - 2 || !(fi_ps == FP_HAND || inv_count(B_STONE) > 0) || vox_get(ft_x[i], ft_y[i], ft_z[i]) != 0) { return; }
+    fi_cam(); ll_ghost(ft_x[i], ft_y[i] - 1, ft_z[i]);
+}
 fn ll_ghosts_draw() {
+    ll_bowl_ghost();
     if (fi_n == 0 && fi_gl > 0 && (fi_cs == FC_GAP || fi_cs == FC_SET || fi_cs == FC_DIG)) {
         let i: i64 = fi_ti(0, 0);
         if (i < 0 || fi_d2(i) > 9) { return; }
@@ -206,7 +224,7 @@ fn ll_aim() -> i64 {                     // what a press of USE would do with th
     if (id == B_CRATE) { return fi_gift_at(x, y, z) >= 0 ? LP_GIFT : LP_NONE; }
     let b: i64 = fi_bowl_at(x, y, z);
     if (b < 0) { return LP_NONE; }
-    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY ? LP_FILL : LP_NONE; }
+    if (ft_b[b] != 0) { return fi_ps == FP_EMPTY || fi_gfill != 0 ? LP_FILL : LP_NONE; }
     return fi_ps == FP_HAND ? LP_LIGHT : (id == B_STONE ? LP_NONE : LP_COLD);
 }
 // is the outline of the block pointed at of any use? With both hands full only what USE answers has one
@@ -239,7 +257,7 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ctext(80, C_ACCENT, "PLACE THE EMBERSTONE HERE"); } else { ctext(80, C_DIM, "A COLD BOWL"); } return true; }
+    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }
         let t: i64 = place_target();
@@ -249,8 +267,10 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
         return g_mine_acts < 3 && hardness(aimed_id()) == 0 && g_place_acts >= 3;      // (a block in the hand and a wall too hard to dig: the wall is there to build on)
     }
     if (usable(aimed_id())) { return false; }
+    let wet: bool = g_ll_full <= 0 && fi_n > 0 && ll_water_ahead();
     if (g_ll_full > 0) { ctext(72 - 16, C_TEXT, "BOTH HANDS HOLD THE POT"); }
-    if (g_ll_full > 0 || fi_cs == FC_GAP) { ll_key2("SET THE POT DOWN"); }
+    else if (wet) { ctext(72 - 16, C_TEXT, "WATER PUTS THE FLAME OUT"); }
+    if (g_ll_full > 0 || wet || fi_cs == FC_GAP) { ll_key2("SET THE POT DOWN"); }
     return true;
 }
 fn ll_full_tick() {                      // the button that digs, pressed with the pot in the hands: say why nothing happens
@@ -295,8 +315,9 @@ fn ll_draw_hands() {
     spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);          // the arms
     spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
     palreset();
+    if (fi_jp > 0) { pal(C_AMBER, C_DUSK); pal(C_SAND, C_SLATE); pal(C_FLAME, C_NIGHT); spr(55, 64 + ox, 92 + oy, 0); palreset(); return; }          // empty until the flame that leaps back has landed
     spr(55, 64 + ox, 92 + oy, 0);
-    let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the ember
+    let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the flame
     pset(74 + f * 3 + ox, 88 + oy - f, C_AMBER); pset(86 - f * 2 + ox, 87 + oy - ((f + 2) & 3), C_FLAME);
 }
 

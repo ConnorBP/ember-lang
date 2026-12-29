@@ -604,7 +604,7 @@ function markerCheck(src) {
   startPlay(s);
   let seed = 12345;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-  const target = [[60, 78], 0, 0, 0, 0, 0, 0, [103, 81], [60, 78]];
+  const target = [[60, 78], 0, 0, 0, 0, 0, 0, [101, 83], [60, 78]];      // (from outside the cave its mark is the mouth, not the vein behind the rock: cairnlight_flame_test asks both)
   let good = 0, n = 0;
   for (let i = 0; i < 100; i++) {
     const x = 40 + rnd(40) + 0.5, z = 55 + rnd(40) + 0.5, yaw = rnd(65536);

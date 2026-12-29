@@ -54,6 +54,7 @@ const OPS = `
     if (op == 425) { tracen(ck_on ? 1 : 0); }
     if (op == 426) { for (let mut i: i64 = 0; i < 40; i += 1) { ck_tick(); } tracen(ck_on ? 1 : 0); }
     if (op == 427) { ct_board(load(51)); }
+    if (op == 449) { fi_sync(); fi_catch(fi_ti(0, 0), false); }
     if (op == 428) { tracen(ck_intro_done); tracen(fw_hn); tracen(fw_mx); tracen(fw_mz); tracen(fw_work_x[0]); tracen(fw_work_z[0]); tracen(fw_on); let mut hi: i64 = 0; for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } } tracen(ft_x[hi]); tracen(ft_z[hi]); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(vox_ready()); }
     if (op == 429) { let x: i64 = load(51); let z: i64 = load(52); let dx0: i64 = load(53); let mut c: i64 = 0; let mut b: i64 = 0; for (let mut dx: i64 = dx0; dx < dx0 + 6; dx += 1) { for (let mut dz: i64 = 0 - 30; dz <= 30; dz += 1) { for (let mut dy: i64 = 0 - 12; dy <= 12; dy += 1) { let v: i64 = vox_get(x + dx, g_py / 256 + dy, z + dz); if (v == TK_STOP) { b += 1; } if (v >= B_TRACK && v < TK_STOP) { c += 1; } } } } tracen(c); tracen(b); tracen(thing_near(x, z, 40, CT_KIND)); }
     if (op == 430) { let x: i64 = load(51); let z: i64 = load(52); let n: i64 = load(53); let y: i64 = load(54); let id: i64 = load(55); for (let mut i: i64 = 0; i < n; i += 1) { vox_set(x + i, y, z, id); } }
@@ -153,6 +154,7 @@ const OPS = `
             }
         }
         tracen(lost); tracen(inside); tracen(wag); tracen(off); tracen(stray); tracen(moved); }
+    if (op == 460) { ck_intro_done = 2; }
     if (op == 433) { fi_ps = load(51); g_pot = load(51) == 0 ? 0 : 5000; tracen(fi_ps); }
     if (op == 434) { tracen(fi_ps); tracen(g_pot); }
     if (op == 435) { tracen(ct_on ? 1 : 0); tracen(ct_seen); tracen(ct_help_t); tracen(ct_pt); tracen((thing_get(ct_id, 4) >> 23) & 1); tracen(thing_get(ct_id, 1)); tracen(thing_get(ct_id, 3)); tracen(thing_get(ct_id, 5)); tracen(g_yaw16); tracen(ct_yaw); tracen(g_hint_now); tracen(g_hint_t); tracen(eye_y()); tracen(g_sprint); tracen(ct_ox); tracen(ct_oz); }
@@ -283,6 +285,7 @@ async function field(src, host, noStick) {
   const s = await boot(host, src);
   await toTitle(s);
   s.cmd(2); await tk(s, 0);
+  s.cmd(460); await tk(s, 0);          // (no old line in these scenes: it is built when a fire burns and one looks away, and its cart would be counted)
   s.cmd(302); const e = (await tk(s, 0)).extra;
   const R = { s, host, fx: e[0], fz: e[1], sea: e[2] };
   if (!noStick) await run(s, 3, 0, 0, 0, 90, 0);          // the stick is touched: the sticks' layout
@@ -817,6 +820,7 @@ async function kegScene(src) {
   const X = R.x0 + 64, Z = R.z0 + 6; for (let i = 0; i < 24; i++) await E(s, 401, X + i, PY, Z, K.B_STONE); for (let j = 1; j < 9; j++) await E(s, 401, X + 13, PY, Z + j, K.B_STONE);
   await boxOf(s, X + 16, PY - 3, Z - 2, 5, 4, 5, 0); await E(s, 407, out.under.id, 1, X + 18); await E(s, 407, out.under.id, 2, PY); await warm(s, 60, 0);
   const t = await thing(s, out.under.id); out.fell = { stray: t.stray, dy: t.y - PY, k: t.k };
+  await E(s, 433, 0);          // (the keg took him: whoever wakes before a fire has a flame in both hands)
   await E(s, 455, 0); await tele(s, X + 18, PY - 3, Z - 2, 0, -20); await run(s, 6, 0); await run(s, 120, bit(BTN.R2)); out.saved = [await cartsOf(s, R.x0 + 46, R.z0, n0), await invCount(s, K.B_CART)];
   // a keg beside the cart one sits in: it costs embers, and nobody is thrown out of the tub, nor later when he gets out
   const X2 = R.x0 + 10, Z2 = R.z0 + 18; for (let i = 0; i < 20; i++) await E(s, 401, X2 + i, PY, Z2, K.B_TRACK);
@@ -904,8 +908,12 @@ async function introScene(src) {
   await cmd(s, 88); await cmd(s, 33);
   let st = await E(s, 428);
   await hop(s, st[7] + 4, PY + 1, st[8] + 4, 0, 0, 6);
+  // (north of the tower, looking south at it) before home's fire burns there is no line; then not before one's eyes: looking at its place, and turned away
+  for (let i = 0; i < 10; i++) await run(s, 30, 0);
+  const before = (await E(s, 428))[0]; await E(s, 449); await E(s, 436, 0, 0); for (let i = 0; i < 10; i++) await run(s, 30, 0);
+  const seen = (await E(s, 428))[0]; await E(s, 436, 32768, 0);
   for (let i = 0; i < 40; i++) { await run(s, 30, 0); st = await E(s, 428); if (st[0] !== 0) break; }
-  const out = { state: st, ticks: 0 };
+  const out = { state: st, before, seen, ticks: 0 };
   out.pieces = 0; out.stops = 0; out.carts = 0;
   for (let dx = -30; dx < 30; dx += 6) { const w = await E(s, 429, st[7], st[8], dx); out.pieces += w[0]; out.stops += w[1]; out.carts = w[2]; }
   return out;
@@ -1279,7 +1287,8 @@ async function realScenes(src = CART) {
     section('the old line at the first village');
     const r = await introScene(CART);
     console.log('  ' + JSON.stringify(r));
-    check(r.state[0] === 1, 'the old line is built beside the first workshop (state ' + r.state[0] + ')');
+    check(r.before === 0 && r.seen === 0, 'before home\'s fire burns there is no old line, and it is never built before one\'s eyes (' + [r.before, r.seen] + ')');
+    check(r.state[0] === 1, 'one looks the other way: the old line is built near home\'s fire (state ' + r.state[0] + ')');
     check(r.pieces >= 10 && r.stops === 1 && r.carts === 1, 'with its pieces, its stop and one cart (' + r.pieces + ' pieces, ' + r.stops + ' stop, ' + r.carts + ' cart)');
   }
   if (want('diag')) {

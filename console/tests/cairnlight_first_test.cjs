@@ -144,10 +144,15 @@ async function way(b, R, name, flame, o) {
   const c = await b.cmd(146, 0, 0); R.crate = c;
   const o1 = await openCrate(b, c[1], c[2], c[3]); R.crateOpen = o1; R.boards = await inv(b, K.B_BOARDS); R.roast = await inv(b, K.I_ROAST);
   say('crate ' + o1 + ' boards ' + R.boards);
-  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free; then the pot is filled
+  // the pot with the flame that leapt back stands at the tower's foot while earth is dug, and it stays there when the hut's emberstone is to light the second fire
+  if ((W.earth || flame === 'stone') && (await b.state()).ps === 1) {          // (a few steps from the crate: USE beside it opens it)
+    const r0 = await b.go((x, y, z) => z <= h.z - 7 && z >= h.z - 11 && Math.abs(x - h.x) <= 6, h.x - 3, h.z - 9);
+    if (r0 !== 'ok' || !(await b.setPot())) { R.why = 'the pot is not set down at home (' + r0 + ')'; return false; }
+  }
+  if (W.earth) {              // the way with the most water: earth for it is dug at home, with both hands free
     if (!(await earth(b, W.earth))) { R.why = 'no earth for the way ' + (b.why || ''); return false; }
     say('earth for the way ' + (await b.state()).blocks);
-    if (flame === 'pot') { const r0 = await toTop(b, h); if (r0 !== 'ok') { R.why = 'back to the bowl: ' + r0; return false; } await b.lookAt(h.x + 0.5, h.y + 0.5, h.z + 0.6); await b.press(BTN.L2, 3); }
+    if (flame === 'pot' && !(await b.fetchPot())) { R.why = b.why; return false; }
   }
   if (flame === 'stone') {
     const hut = await b.hut(W.hut); R.hut = hut;
@@ -200,6 +205,7 @@ async function wholeWay(b, name, flame, o) {
   check(up === 'ok' && s.cs === K.FC_TOP, what + ': at the top the line speaks of the bowl (' + up + ')');
   const n = await light(b, R.home, 'pot'); R.lit1 = b.ticks - R.t0;
   check(n === 1, what + ': the first fire burns at ' + MIN(R.lit1) + ' minutes');
+  const leapt = await b.state(); check(leapt.ps === 1 && leapt.pot === K.FI_POT_MAX, what + ': the first bowl gives a flame back into the pot');
   const fill = flame === 'pot' && name !== 'fens';
   await answers(b, R, fill);
   check(R.answers.length === 4 && R.answers.every((v, i) => Math.abs(v - R.answers[0] - 40 * i) <= 1) && R.choose.g === K.G_CHOOSE, what + ': four answers, 40 ticks apart (' + R.answers + '), then CHOOSE ONE');
@@ -267,9 +273,14 @@ async function afterwards(b, R) {
   await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz, 'back in the Long Land: three fires burn, the pot stands, one is where one was (' + [s.world, s.n, s.ps, s.bx - was.bx, s.bz - was.bz] + ')');
   check((await block(b, pot.x, pot.y, pot.z)) === K.B_POT && (await block(b, h.x + 5, h.foot + 1, h.z - 7)) === K.B_BRICKS, 'the pot stands before the door, and the bricks that were set a moment before leaving');
+  await b.cmd(4, 2, K.B_BOARDS, 7); await b.idle(5); s = await b.state(); const bag = s.inv;      // something to lose
   await leave(); for (let i = 0; i < 24; i++) b.host.saves.set(i, b.M.HEAP32[(b.M._ec_saves() >> 2) + i]);
+  // the settings opened on the title, and the window is closed: no run has begun there, so nothing may go over the save (an empty satchel and no fires did, once)
+  await b.boot(CART); await b.toTitle(); await b.press(BTN.SELECT, 3); await b.idle(5); s = await b.state(); check(s.mode === 5, 'SELECT on the title opens the settings (' + s.mode + ')');
+  b.M._ec_set_leaving(1); await b.idle(30); b.M._ec_set_leaving(0); await b.flush();
   await b.boot(CART); await b.toTitle(); await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz && (await block(b, pot.x, pot.y, pot.z)) === K.B_POT, 'another run of the program: the same fires, the same place, the pot where it was set down (' + [s.world, s.n, s.ps] + ')');
+  check(bag > 0 && s.inv === bag, 'and the satchel is as full as it was, although the window was closed in the settings of the title (' + s.inv + ' of ' + bag + ' things)');
   await b.idle(60); b.pot = pot; b.tiles.clear(); const back = await b.fetchPot(); s = await b.state();
   check(back && s.ps === 1 && s.pot > 5000, 'and it is taken up with its ember (' + (back ? s.pot : b.why) + ')');
   check((await block(b, h.x - 1, h.foot + 4, h.z + 1)) > 0 && (await block(b, h.x - 1, h.foot + 5, h.z)) > 0 && (await block(b, h.x, h.y, h.z)) === K.B_FIRE, 'the mended stair and the fire of home are as they were');
@@ -548,4 +559,6 @@ async function main() {
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_first_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }
-main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_first_test: FAIL (exception)'); process.exit(1); });
+// (the ways of the bot are used by other tests, too: cairnlight_flame_test.cjs)
+module.exports = { K, CART, mutate, firstFire, earth, toTop, light, answers, openCrate, way, inv, block, die, WAYS };
+if (require.main === module) main().then(() => process.exit(fails ? 1 : 0)).catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_first_test: FAIL (exception)'); process.exit(1); });

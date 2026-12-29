@@ -1,0 +1,176 @@
+// THE LONG LAND: where the next flame is (docs/planning/plan_LONG_LAND.md, section 3). Whoever has none (the pot empty, no emberstone in the satchel) is told that before anything else: the goal's lines name
+// the nearest place that has one, a mark in the colour of flames stands over it and its sign on the strip along the top edge. And the first bowl that catches gives a flame back into the pot that lit it: everybody has
+// seen once where flames come from, and the first walk begins with one in the hands.
+// The words of the whole game: a FLAME burns in the POT, an EMBERSTONE lies in the satchel, a tower's BOWL is cold until a FIRE burns in it. What the cold takes from you is WARMTH.
+
+// ---- the nearest place with a flame ----
+const FS_NONE: i64 = 0; const FS_FIRE: i64 = 1; const FS_HUT: i64 = 2; const FS_POT: i64 = 3;      // one has a flame; a burning fire; the crate of a hut on a way from home, not opened yet; the pot one left standing
+const FI_BESIDE: i64 = 12;                     // blocks: so near a burning fire a pot keeps its flame (it could be filled there at any moment, so its time begins with the way)
+global fi_fs: i64 = 0; global fi_fx: i64 = 0; global fi_fy: i64 = 0; global fi_fz: i64 = 0; global fi_fd: i64 = 0;      // the place in blocks, and how far it is
+global fi_ft: i64 = 0 - 1;                     // its entry in the table of the 25 marches, or -1
+global fi_by: i64 = 0; global fi_pby: i64 = 0; // you, and the pot set down, are beside a burning fire
+global g_ll_huts: i64 = 0; global fi_hk: i64 = 1;      // the huts whose crate is empty, a bit each (kept in the save); 0 when a save from before these bits was read: then a hut is named only where the land itself can be asked
+global fi_lb: i64 = 0 - 1; global fi_ln_n: i64 = 0; global fi_lx3: i64 = 0; global fi_ly3: i64 = 0; global fi_lz3: i64 = 0;      // the nearest fire of the whole list, asked anew when the march or the list changes
+
+fn fi_list_near() -> bool {                    // no fire burns in the 25 marches round you: the nearest of all of them
+    if (fi_lb != fi_builds || fi_ln_n != fi_n) {
+        fi_lb = fi_builds; fi_ln_n = fi_n;
+        let mut b: i64 = 0 - 1; let mut bd: i64 = 1 << 60;
+        for (let mut i: i64 = 0; i < fi_n; i += 1) {
+            if ((fi_es[i] & 8) != 0) { let dx: i64 = fi_ex[i] - fi_cmx; let dz: i64 = fi_ez[i] - fi_cmz; let d: i64 = dx * dx + dz * dz; if (d < bd) { bd = d; b = i; } }
+        }
+        if (b < 0) { fi_lb = 0 - 1; return false; }
+        fire_bowl(fi_ex[b], fi_ez[b]); fi_lx3 = g_fb_x; fi_ly3 = g_fb_y; fi_lz3 = g_fb_z;
+    }
+    return true;
+}
+fn fi_place(s: i64, x: i64, y: i64, z: i64) -> i64 {      // the square of its distance
+    let dx: i64 = x - (g_px >> 8); let dz: i64 = z - (g_pz >> 8);
+    fi_fs = s; fi_fx = x; fi_fy = y; fi_fz = z; fi_fd = isqrt(dx * dx + dz * dz);
+    return dx * dx + dz * dz;
+}
+fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire of the table, or -1 (asked every ten ticks, with the goal)
+    fi_fs = FS_NONE; fi_ft = 0 - 1;
+    fi_by = near >= 0 && fi_d2(near) <= FI_BESIDE * FI_BESIDE ? 1 : 0;
+    fi_pby = fi_pt_n > 0 && fi_n > 0 && lf_fire_dist(fi_pt_x[0], fi_pt_z[0]) <= FI_BESIDE ? 1 : 0;
+    if (fi_n == 0 || fi_hasflame()) { return; }
+    // it burns where one set it down: named as soon as one is well away from it. Out of the land that is loaded it counts as lost: any fire gives a new pot (lf_use), so the nearest fire is named again
+    if (fi_ps == FP_DOWN && fi_pt_n > 0 && vox_get(fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) >= 0) {
+        if (fi_place(FS_POT, fi_pt_x[0], fi_pt_y[0], fi_pt_z[0]) <= FI_BESIDE * FI_BESIDE) { fi_fs = FS_NONE; }
+        return;
+    }
+    let mut bd: i64 = 1 << 60;                 // (at night a fire is warmth, too: a hut goes before it only at half the way)
+    if (near >= 0) { bd = fi_place(FS_FIRE, ft_x[near], ft_y[near], ft_z[near]); fi_ft = near; }
+    else if (fi_list_near()) { bd = fi_place(FS_FIRE, fi_lx3, fi_ly3, fi_lz3); }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (((g_ll_huts >> i) & 1) != 0) { continue; }
+        home_hut(i);
+        let dx: i64 = g_hh_x - (g_px >> 8); let dz: i64 = g_hh_z - (g_pz >> 8); let d: i64 = dx * dx + dz * dz;
+        if ((night_level() >= 8 ? d * 4 : d) < bd && (fi_hk != 0 || d < FI_HUT * FI_HUT)) { bd = fi_place(FS_HUT, g_hh_x, g_hh_y, g_hh_z); fi_ft = 0 - 1; }
+    }
+}
+fn fi_below() -> bool { return (g_py >> 8) < fi_fy - 3; }      // the fire burns on its tower, over your head
+
+// The next tower the goal names: of the cold ones that answer the one you walk toward, counted from the fire you came from (home: its entry); near that fire, and for whoever wanders, the nearest.
+// (By the distance alone the line sent one who had chosen the far Rime to the Emberwood for half of his way)
+fn fi_next(home: i64) -> i64 {
+    if (home < 0) { return fi_pick(2); }
+    let mut best: i64 = 0 - 1; let mut bs: i64 = 1 << 60;
+    for (let mut i: i64 = 0; i < 25; i += 1) {
+        if (ft_a[i] == 0 || ft_g[i] != 0) { continue; }
+        let dx: i64 = ft_x[i] - ft_x[home]; let dz: i64 = ft_z[i] - ft_z[home]; let d: i64 = fi_dist(i);
+        let s: i64 = (d - isqrt(dx * dx + dz * dz)) * 8 + d;
+        if (s < bs) { bs = s; best = i; }
+    }
+    return best;
+}
+
+// ---- its two lines ----
+fn fi_flame1() -> i64 {
+    if (fi_fs == FS_POT) { return text("YOU LEFT YOUR POT BEHIND"); }
+    if (fi_gfill != 0) {
+        if (fi_below()) { return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. A FIRE IS ABOVE") : text("YOUR POT IS EMPTY. A FIRE IS ABOVE"); }
+        text("FILL YOUR POT AT THE FIRE: "); return hint_place();
+    }
+    if (night_level() >= 8) { return fi_ps == FP_DOWN ? text("IT IS NIGHT, AND YOU HAVE NO FLAME") : text("IT IS NIGHT, AND YOUR POT IS EMPTY"); }
+    return fi_ps == FP_DOWN ? text("YOU HAVE NO FLAME. FETCH ONE") : text("YOUR POT IS EMPTY. FETCH A FLAME");
+}
+fn fi_flame_dir() -> i64 { return fi_dir(fi_fx - (g_px >> 8), fi_fz - (g_pz >> 8)); }
+fn fi_flame2() -> i64 {
+    if (fi_gfill != 0) {
+        if (fi_below()) { text("UP THE STAIR. FILL IT ON TOP: "); return hint_place(); }
+        if (fi_g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("THEN CHOOSE ONE OF THE SMOKES"); }
+        if (fi_gt < 0) { return text("THEN FOLLOW A SMOKE"); }
+        text("THEN LIGHT THE NEXT: "); return land_name(ft_k[fi_gt]);
+    }
+    if (fi_away_t > 0) { text("YOU WALK AWAY. TURN ROUND: "); return fi_flame_dir(); }
+    if (fi_fs == FS_HUT) {
+        if (fi_fd <= 8) { text("IN THE HUT'S CRATE. OPEN IT: "); return hint_place(); }
+        text("IN A HUT, "); num(fi_fd); text(" BLOCKS "); return fi_flame_dir();
+    }
+    text(fi_fs == FS_POT ? "IT BURNS " : "A FIRE BURNS "); num(fi_fd); text(fi_fd == 1 ? " BLOCK " : " BLOCKS ");
+    return fi_flame_dir();
+}
+
+// ---- its mark, and its sign on the strip ----
+fn fi_up_sign(x: i64, y: i64) {                // it is above: two arrowheads that climb
+    let k: i64 = (fi_tk >> 3) & 3;
+    for (let mut a: i64 = 0; a < 2; a += 1) {
+        let v: i64 = y - a * 5 - k;
+        color(C_TEXT_SHADOW); rect(x - 4, v + 1, 9, 4);
+        color(a == 0 ? C_FLAME : C_AMBER); for (let mut j: i64 = 0; j < 3; j += 1) { rect(x - j - 1, v + j, 1, 2); rect(x + j + 1, v + j, 1, 2); } rect(x, v, 1, 2);
+    }
+}
+fn fi_flame_mark() {
+    let x: i64 = fi_fx * 256 + 128; let z: i64 = fi_fz * 256 + 128;
+    if (fi_fs != FS_FIRE) { if (fi_fs == FS_HUT && fi_fd <= 5) { return; } marker_at(x, z, 74, C_FLAME); return; }      // (inside the hut the crate speaks for itself)
+    if (fi_fd > 3) { marker_at(x, z, fi_ft >= 0 ? fi_mark_y(fi_ft) : 50, C_FLAME); }
+    if (fi_gfill != 0 && fi_below()) { let sx: i64 = marker_sx_to(x, z); if (fi_fd <= 3) { fi_up_sign(80, 62); } else if (sx >= 8 && sx <= 151) { fi_up_sign(sx + (sx < 80 ? 14 : 0 - 14), 38); } }
+}
+fn fi_flame_sign() {                           // on the strip: a small flame that flickers, over whatever tick stands there
+    if (fi_fs == FS_NONE) { return; }
+    let x: i64 = clamp(80 + (fi_rel(fi_fx - (g_px >> 8), fi_fz - (g_pz >> 8)) * 76) / 1024, 3, 156);
+    color(C_NIGHT); rect(x - 3, 0, 7, 5);
+    color(C_FLAME); rect(x - 1, 1, 3, 4); pset(x + (((fi_tk >> 4) & 1) == 0 ? 0 : 1), 0, C_FLAME);
+    color(C_AMBER); rect(x, 2, 1, 3);
+}
+
+// ---- the flame that leaps back: the first bowl that catches gives one to the pot that lit it, and so does the fire before which one wakes after a death ----
+const FI_JUMP: i64 = 110; const FI_FLY: i64 = 60;      // ticks from the catch until it lands; the last 60 it flies
+global fi_vil: i64 = 0;                        // 1: the news of the village of the fire lit last waits until one leaves its tower
+global fi_jp: i64 = 0;                         // ticks left; 0: nothing leaps. (The pot is full from the first of them on: a game that is left now comes back with its flame)
+fn fi_leap() {
+    if (fi_ps == FP_DOWN) { if (fi_pt_n > 0 && fi_n == 1) { fi_pt_t[0] = FI_POT_MAX; } return; }      // (lit with an emberstone while the pot stands on the floor: it burns up again there)
+    fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_jp = FI_JUMP; fi_by = 1;
+}
+fn fi_leap_tick() {
+    if (fi_jp <= 0) { return; }
+    fi_jp -= 1;
+    if (fi_ps != FP_HAND) { fi_jp = 0; }
+    else if (fi_jp == FI_FLY) { sfx_fire(); }
+    else if (fi_jp == 0) { voice(1, 8); tone(523, 1046, 140); tone(1046, 1568, 220); fi_mp = 0; fi_say(FM_LEAP); }
+}
+fn fi_leap_draw() {                            // from the bowl in a high arc into the pot before you, five sparks behind it. (A dark edge round it: one stands so near the fire that it fills the picture)
+    if (fi_jp <= 0 || fi_jp > FI_FLY) { return; }
+    fi_cam();
+    let mut x0: i64 = 80; let mut y0: i64 = 40;
+    let i: i64 = fi_pick(1);
+    if (i >= 0 && fi_d2(i) < 40 * 40 && ll_pt(ft_x[i] * 256 + 128, ft_y[i] * 256 + 160, ft_z[i] * 256 + 128)) { x0 = clamp(fi_pjx, 24, 136); y0 = clamp(fi_pjy, 40, 84); }
+    let n: i64 = FI_FLY * FI_FLY;
+    for (let mut k: i64 = 5; k >= 0; k -= 1) {
+        let t: i64 = FI_FLY - fi_jp - k * 4;
+        if (t < 0) { continue; }
+        let u: i64 = FI_FLY - t; let x: i64 = (x0 * u * u + 160 * u * t + 80 * t * t) / n; let y: i64 = (y0 * u * u - 16 * u * t + 90 * t * t) / n;
+        if (k > 0) { let r: i64 = k < 3 ? 3 : 2; color(C_VOID); rect(x - 1, y - 1, r + 2, r + 2); color(k < 3 ? C_AMBER : C_FLAME); rect(x, y, r, r); continue; }
+        fi_flame_pic(x, y, 2, true);
+    }
+}
+// a small flame, its foot's middle at (x, y): h 1 for the ring in the corner, 2 for the one that flies
+fn fi_flame_pic(x: i64, y: i64, h: i64, edge: bool) {
+    let f: i64 = (fi_tk >> 3) & 1;
+    if (edge) { color(C_VOID); rect(x - 2 * h - 1, y - 4 * h - 1, 4 * h + 3, 4 * h + 3); rect(x - h - 1, y - 6 * h - 1, 2 * h + 3, 2 * h + 2); }
+    color(C_FLAME); rect(x - 2 * h, y - 4 * h, 4 * h + 1, 4 * h + 1); rect(x - h, y - 5 * h, 2 * h + 1, h + 1); rect(x - f * (h - 1), y - 6 * h, h, h + 1);
+    color(C_AMBER); rect(x - h, y - 3 * h, 2 * h + 1, 3 * h + 1); color(C_TEXT); rect(x - h + 1, y - h, 2 * h - 1, h);
+}
+// the corner: a small pot in its ring, with its flame, and dark when it is empty
+fn fi_corner_draw() {
+    let lit: bool = fi_ps == FP_HAND && fi_jp <= 0;
+    if (fi_ps == FP_DOWN || (!lit && fi_jp <= 0 && fi_fs == FS_NONE)) { return; }
+    color(C_PANEL); circ(147, 105, 10);
+    color(C_MIST); rect(142, 107, 11, 2); color(C_FOG); rect(143, 109, 9, 2); color(C_SLATE); rect(144, 111, 7, 1);
+    if (lit) { fi_flame_pic(147, 106, 1, false); }
+    fi_ring_draw(147, 105, 11);
+}
+
+// ---- an emberstone and a cold bowl ----
+// USE on a cold bowl with an emberstone in the satchel sets it there, whatever the hand holds (a newcomer pressed the button and put his boards into the bowl). What somebody has put there before goes back into the satchel
+fn fi_set_stone(b: i64) -> bool {
+    let v: i64 = vox_get(ft_x[b], ft_y[b], ft_z[b]);
+    if (v == B_STONE || (v != 0 && mine_need(v) == 0) || !inv_take(B_STONE, 1)) { return false; }
+    if (v != 0) { ll_give(drop_of(v), 1); }
+    vox_set(ft_x[b], ft_y[b], ft_z[b], B_STONE);
+    g_n_placed += 1; g_place_acts += 1; sfx_place();
+    lf_put(B_STONE, ft_x[b], ft_y[b], ft_z[b]);
+    save_soon();
+    return true;
+}

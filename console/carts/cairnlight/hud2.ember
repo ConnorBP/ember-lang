@@ -73,6 +73,7 @@ fn draw_prompt() {
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
+        if (g_mprog > 60 && c == g_mcell && tool_wanted(id)) { draw_tool_wanted(id); return; }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
             if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
