@@ -30,7 +30,7 @@ const VMAX = 7648;          // 478 of 1/4,096 block a tick, in 1/65,536
 
 // what the tests ask of the cart besides the driver of cairnlight_lib: the state of the boat, a step of its own life, and the rules' checks
 const OPS = `
-    if (op == 319) { g_time = load(51); }
+    if (op == 319) { g_time = load(51) + g_t0; }
     if (op == 321) { let mut n321: i64 = 0; let mut r321: i64 = 0; let mut s321: i64 = 0; let mut d321: i64 = 0; if (lm_cstamp >= frame() - 1) { for (let mut j: i64 = 0; j < lm_cn; j += 1) { if (lm_cr[j] == 11 && lm_cs[j] == 12) { n321 += 1; r321 = lm_cr[j]; s321 = lm_cs[j]; d321 = isqrt((lm_cx[j] - bt_px) * (lm_cx[j] - bt_px) + (lm_cz[j] - bt_pz) * (lm_cz[j] - bt_pz)); } } } tracen(n321); tracen(r321); tracen(s321); tracen(d321); }
     if (op == 322) { if (!bt_on) { let b322: i64 = bo_nearest(60); if (b322 > 0) { bo_board(b322); } } }
     if (op == 323) { bo_leave(); }

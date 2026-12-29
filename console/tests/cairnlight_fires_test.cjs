@@ -1046,7 +1046,7 @@ function testControls(text) {
   runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'if (!nt_first() || fi_ban_t > 0) { return NV_NONE; }', 'if (!nt_first()) { return NV_NONE; }', [testNightLine]);
   runRed('"nothing says how to take a flame along"', text, 'if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }', '', [testFillHint]);
   runRed('"the ring that closes is never said"', text, 'fn fi_reward() -> bool { return fi_ban_t > 0', 'fn fi_reward() -> bool { return false', [testFillHint]);
-  runRed('"no flame is news only near a fire"', text, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !(', 'else if (false && !(', [testFillHint]);
+  runRed('"no flame is news only near a fire"', text, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(', 'else if (false && !(', [testFillHint]);
   runRed('"the pot burns down beside the fire that could fill it"', text, 'if (fi_by != 0) { return; }', '', [testPotMoves]);
   runRed('"the top of the tower still talks of the stair"', text, 'if (abs(dx) <= 3 && abs(dz) <= 3 && y >= LL_BOWL - 1) {', 'if (y < 0) {', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);

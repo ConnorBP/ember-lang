@@ -38,7 +38,7 @@ function wrong(r, opened) {
   const fire = places.filter((p) => !p.hut).sort((p, q) => p.d - q.d)[0];
   if (/^FILL YOUR POT AT THE FIRE: \S+$/.test(a) || /^FILL YOUR POT AGAIN AT THE FIRE: \S+$/.test(b)) return fire.d < 15 ? '' : 'FILL at ' + fire.d.toFixed(0) + ' blocks from a fire ' + said;
   if (/A FIRE IS ABOVE/.test(a)) return !/^UP THE STAIR/.test(b) ? 'no way up ' + said : (fire.d > 15 || r.y >= fire.y ? 'no fire is above ' + said : '');
-  if (r.night >= 2 && /DIG IN$|SAFE IN HERE/.test(a)) return Math.min(...places.map((q) => q.d)) > 255 || /SAFE/.test(a) ? '' : 'a flame lies near enough for the night ' + said;      // (by night nobody is sent 300 blocks through the cold for it)
+  if (r.night >= 2 && /DIG IN$|SAFE IN HERE/.test(a)) return Math.min(...places.filter((q) => !q.hut).map((q) => q.d)) > 255 || /SAFE/.test(a) ? '' : 'a flame lies near enough for the night ' + said;      // (by night nobody is sent 300 blocks through the cold for it, nor for a cold hut's stone)
   if (!/POT IS EMPTY/.test(a)) return 'no word of a flame ' + said;
   let p;
   if (/^IN THE HUT'S CRATE\. OPEN IT: \S+$/.test(b)) { p = places.filter((q) => q.hut).sort((q, s) => q.d - s.d)[0]; return p && p.d < 10 ? '' : 'no hut here ' + said; }
@@ -155,7 +155,7 @@ async function anywhereSection() {
   };
   const r = await run(CART, QUICK ? [42] : [42, 7, 1234], QUICK ? 15 : 30);
   check(r.asked >= (QUICK ? 12 : 75) && !r.bad.length, 'at ' + r.asked + ' places up to 2,500 blocks from home, by day and by night, the nearest flame is named with its true distance, its direction and a mark (' + r.kinds.join(' | ') + ')' + (r.bad.length ? ' NOT: ' + r.bad.slice(0, 4).join(' | ') : ''));
-  const old = mutate(CART, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !(', 'else if (false && !('); const c = await run(old, [42], 10);
+  const old = mutate(CART, 'else if (fi_fs != FS_NONE && fi_gfill == 0 && !nt_first_word() && !(', 'else if (false && !('); const c = await run(old, [42], 10);
   control(c.bad.length === c.asked && c.asked > 5, 'the text of before: the line names the next tower to one with an empty pot (' + c.bad.length + ' of ' + c.asked + ', the first ' + (c.bad[0] || '') + ')');
   const c2 = await run(mutate(CART, 'else if (fi_list_near()) {', 'else if (false) {'), [42], 15); control(c2.bad.length > 0, 'no fire within the 25 marches: nothing is named (' + c2.bad.length + ' of ' + c2.asked + ')');
 }

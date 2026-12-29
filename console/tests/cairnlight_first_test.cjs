@@ -465,7 +465,7 @@ async function padsSection() {
   const b = new Bot(M, new Host(), K); b.dpad = true;
   const R = await wholeWay(b, 'emberwood', 'stone', { tag: 'D-pad:' }); const s = await b.state();
   check(R.n2 === 2 && s.stk === 0, 'D-pad: two fires burn and no stick was moved on the whole way (fires ' + R.n2 + ', layout ' + s.stk + ')');
-  const noUse = mutate(CART, 'if (busy) { ll_full_tick(); if (place_press) { do_use_target(); } }', 'if (busy) { ll_full_tick(); }');
+  const noUse = mutate(CART, 'if (busy) { ll_full_tick(); if (place_press && !sits) { do_use_target(); } }', 'if (busy) { ll_full_tick(); }');
   const c = new Bot(M, new Host(), K); c.dpad = true; await c.boot(noUse, { seed: 42 }); const Rc = {}; const okc = await firstFire(c, Rc);
   control(!(okc && Rc.down && Rc.down.ps === 2), 'USE is dead while both hands hold the pot: on the D-pad the pot cannot be set down (' + (Rc.down ? Rc.down.ps : Rc.why) + ')');
   // wading: water one block deep keeps the flame (the pot is carried before the chest), deeper water puts it out
