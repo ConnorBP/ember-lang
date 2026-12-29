@@ -31,7 +31,7 @@ fn ll_fire_dist(x: i64, z: i64) -> i64 { return lf_fire_dist(x, z); }
 
 // what answers a press of USE by itself when it is under the crosshair: neither a Wick nor a boat nearby may take the press from it
 fn ll_answers(id: i64, x: i64, y: i64, z: i64) -> bool {
-    return id != 0 && (usable(id) || id == B_POT || id == B_BELL || id == B_KEG || fi_bowl_at(x, y, z) >= 0);
+    return id != 0 && (usable(id) || id == B_POT || id == B_BELL || id == B_KEG || fi_bowl_at(x, y, z) >= 0 || kp_page_at(id, x, y, z) >= 0);
 }
 
 // the boat you sit in plays the player's step (the first line of player_tick): true when it did

@@ -5,7 +5,7 @@
 // cache, which is buried one block under the ground. The sun's way is the plane x : z = 1 : 0.42 (gl_sky_setup): the shadow of a point H high is H * cot(angle) / 1.1 along -x and 0.42 as much along -z.
 const LQ_COT: i64[12] = [0, 0, 0, 909, 525, 244, 0, 0 - 244, 0 - 525, 0 - 909, 0, 0];          // thousandths: cot of the sun's angle over 1.1, by twelfths of its way (index 3 to 5, 7 to 9)
 const LQ_TOWER_H: i64 = 10;
-fn lq_pkind(nx: i64, nz: i64) -> i64 { let r: i64 = lq_hash(nx, nz, 1) % 100; return r >= 24 ? lq_hash(nx, nz, 3) % 12 : 0 - 1; }
+fn lq_pkind(nx: i64, nz: i64) -> i64 { let r: i64 = lq_hash(nx, nz, 1) % 100; return r >= 34 ? lq_hash(nx, nz, 3) % 12 : 0 - 1; }
 fn lq_pbeaten(lx: i64, lz: i64, k: i64) -> bool {          // a neighbour of the same kind with a bigger number wins: never the kind of one of the eight neighbours
     let h: i64 = lq_hash(lx, lz, 4);
     for (let mut i: i64 = 0; i < 9; i += 1) {
@@ -25,7 +25,7 @@ fn lq_bad_ground(cx: i64, cz: i64) -> bool {          // wet, steep, a village, 
     if (lo <= LL_SEA + 2 || hi > 50) { return true; }
     if (hi - lo > 7) { return true; }
     if (!lq_far_from_all(cx, cz, 24, 40)) { return true; }
-    ll_edges(cx, cz, 10); if (ll_e_n != 0) { return true; }
+    ll_edges(cx, cz, 13); if (ll_e_n != 0 || !lq_no_hut(cx, cz, 14)) { return true; }
     if (!lq_pool_free(cx - 12, cz - 12, cx + 12, cz + 12)) { return true; }
     return false;
 }

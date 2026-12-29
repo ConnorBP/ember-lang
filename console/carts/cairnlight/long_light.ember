@@ -20,6 +20,7 @@ global lm_cn: i64 = 0;
 global lm_cstamp: i64 = 0 - 1;                                                                                    // the tick they were made in
 global lm_sx: i64[12]; global lm_sy: i64[12]; global lm_sz: i64[12]; global lm_sr: i64[12]; global lm_ss: i64[12]; global lm_sf: i64[12];   // the lamps held, sf = LM_FADE: lit, less: fading out
 global lm_sn: i64 = 0;
+global lm_mine: i64 = 0 - 1;                                                                                      // which of the calls is the light in the hand (-1: not called yet)
 global lm_done: i64 = 0 - 1;                                                                                      // the tick the choice was made in
 global lm_bonus: i64 = LM_BONUS;
 global lm_pair: i64[12]; global lm_cand: i64[24];   // working space of lm_choose
@@ -30,7 +31,7 @@ global gl_l0: vec2; global gl_l1: vec2; global gl_l2: vec2; global gl_l3: vec2; 
 // a lamp on, this tick (the stamp is the tick: the first call of a tick empties the list, so the order of the packages does not matter)
 fn lm_add(now: i64, x: i64, y: i64, z: i64, reach: i64, strength: i64) {
     if (reach <= 0 || strength <= 0) { return; }
-    if (lm_cstamp != now) { lm_cstamp = now; lm_cn = 0; }
+    if (lm_cstamp != now) { lm_cstamp = now; lm_cn = 0; lm_mine = 0 - 1; }
     if (lm_cn >= LM_CAND) { return; }
     lm_cx[lm_cn] = x; lm_cy[lm_cn] = y; lm_cz[lm_cn] = z; lm_cr[lm_cn] = min(reach, 24); lm_cs[lm_cn] = min(strength, 15);
     lm_cn += 1;
@@ -118,7 +119,20 @@ fn lm_hand(hx: i64, hz: i64) {
     }
 }
 
-// the lantern in the hand: a little forward, to the side and below the eye, and it sways. Its reach is the light you carry (gl_lantern), its strength grows with the night.
+// the light in the hand: a little forward, to the side and below the eye, and it sways. By itself it is what the eye makes of the dark: it grows with the night, and under the ground by day as well (lm_dark: how little of the
+// sky reaches the eye; the eye takes two seconds to get used to it), so the walls near you can always be read. A lamp, a rushlight or an emberstone in the hand and the ember pot in both of them shine as they do when they stand.
+global lm_dark: f32 = 0.0;
+fn lm_held() -> i64 {          // the strength of the light you carry: 0 none (long_keeper.ember asks it for the light door, too)
+    if (fi_ps == FP_HAND) { return 10; }
+    let id: i64 = hand_held();
+    return id == B_LAMP || id == B_GLAZED ? 14 : (id == B_STONE ? 11 : (id == B_RUSH ? 10 : 0));
+}
+fn lm_eye_dark(ex: i64, ey: i64, ez: i64) {
+    let l: i64 = vox_light(ex >> 8, ey >> 8, ez >> 8);
+    if (l < 0) { return; }
+    let to: f32 = clamp(1.15 - ((l >> 4) & 7) as f32 * 0.23, 0.0, 1.0);
+    lm_dark = lm_dark + clamp(to - lm_dark, 0.0 - 0.025, 0.0125);
+}
 fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let a: f32 = yaw16 as f32 * 0.0000958738;          // 65536 to a turn
     let sw: f32 = sin(now as f32 * 0.09) * 12.0;
@@ -127,14 +141,17 @@ fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let x: i64 = ex + (sin(a) * fw + cos(a) * sd) as i64;
     let z: i64 = ez + (cos(a) * fw - sin(a) * sd) as i64;
     let y: i64 = ey - 70 + (sw * 0.6) as i64;
-    lm_add(now, x, y, z, (gl_lantern + 0.5) as i64, 2 + (night * 5.0 + 0.5) as i64);
+    let held: i64 = lm_held();
+    let own: i64 = 2 + (max(night * 5.0, lm_dark * 8.0) + 0.5) as i64; let reach: i64 = (max(gl_lantern, 6.0 + 6.0 * lm_dark) + 0.5) as i64;
+    lm_add(now, x, y, z, held > 0 ? max(reach, held) : reach, held > 0 ? 2 + (max(night, lm_dark) * (held - 2) as f32 + 0.5) as i64 : own);
+    lm_mine = lm_cn - 1;
 }
 
 // once a frame, from gl_tick_setup (the eye is true, in 1/256 block): the lantern, the choice and the globals
 fn lm_frame(ex: i64, ey: i64, ez: i64) {
     let now: i64 = frame();
     if (lm_done == now) { return; }
-    if (g_world == 3) { lm_lantern(now, ex, ey, ez, g_yaw16, 1.0 - gl_day); }
+    if (g_world == 3) { lm_eye_dark(ex, ey, ez); lm_lantern(now, ex, ey, ez, g_yaw16, 1.0 - gl_day); }
     lm_choose(now, ex, ey, ez);
     lm_hand(vox_home(0), vox_home(1));
 }

@@ -1,18 +1,26 @@
 // THE LONG LAND: what the game does for rule 2 (ll-places; plan_LONG_LAND.md 4.6 and 4.7). The land itself is long_caves2.ember and long_places2.ember (they run inside the console and write nothing but blocks);
 // here is what only the game can do:
-//   - the LIGHT DOOR (block 115): a keeper's stair is found by its lot (lq_site); while a light shines at the door (the light field in front of it, the sun down a shaft by day, or a lamp that moves, as a boat's)
-//     the two stones are air, and in the dark they are stone again. A thing of kind 41 at the door remembers it. Only a door whose wall is there is looked after (a land of rule 1 has none).
-//   - the PAGES (block 39, a sign, in a keeper's room and at a keeper's grave): USE reads the page; the first reading in a keeper's room takes its part (a thing of kind 42 remembers).
-//   - the mist and the drip at the mouth of a cave: rectangles over the picture, away() behind the land, and a small sound that comes with distance.
-// The lots round the player are looked at one a tick when he crosses into another lot (lq_site is dear: a lot of 64 x 64 costs up to 100,000 units), and their sites are copied here.
-const K_DOOR: i64 = 41; const K_PAGE: i64 = 42;
-const KP_T: i64 = 8;                  // a light of 8 (of 15) or more in front of the door opens it: a lamp lights 13 next to it, emberstone and slag 11, a blaze 10, the pot 9, and a light falls one a block
+//   - the LIGHT DOOR (block 115, three wide and three high): a keeper's stair is found by its lot (lq_site). A sun of stone stands on it that warms with the light that falls on it, in three steps (dead, ember, amber), and at
+//     KP_T the door sinks into the floor with a deep sound. In the dark it rises again, but never while somebody is in the room behind it, and it opens by itself for one who is: nobody is locked in. Any light does:
+//     a lamp, a pot or an emberstone set down before it (the light field), the same carried toward it, the sun down a shaft by day, slag, burning reeds, a lamp that moves (a boat's). The nine cells are the
+//     state: the console keeps them with the land.
+//   - the PAGES: USE on the desk of a keeper's room, or on the sign of a keeper's grave, reads the page; the first reading in a room takes the part that lies beside it (a thing of kind 42 remembers).
+//   - what one sees and hears at a mouth: fog that creeps out over the snow, drops that fall from the green arch, scratching in the gnawed one, a sound that grows as one comes near.
+// The sites of the lots round the player are copied here, one lot a tick when he crosses into another lot. The land has worked them out already for its pieces (lq_known); only where it has not (land of rule 1) is one worked
+// out here, and that is dear (a lot costs up to 250,000 units), so there is one in 16 ticks.
+const K_PAGE: i64 = 42;
+const KP_T: i64 = 8;                  // a light of 8 (of 15) opens the door: a lamp lights 13 beside it, emberstone and slag 11, a blaze 10, the pot 9, and a light falls one a block
+const KP_SLIDE: i64 = 44;             // ticks the door takes to sink or to rise
+const KP_MODEL: i64 = 7;              // made anew for each thing in each picture (plan 4.9)
 global kp_cx: i64 = 1 << 40; global kp_cz: i64 = 0; global kp_s: i64 = 0; global kp_i: i64 = 9;          // the lot in the middle of the nine, its seed, how far the nine are copied
 global kp_b: i64[9]; global kp_k: i64[9]; global kp_x: i64[9]; global kp_y: i64[9]; global kp_z: i64[9]; global kp_dx: i64[9]; global kp_dz: i64[9]; global kp_h: i64[9]; global kp_a: i64[9];
 global kp_page: i64 = 0 - 1; global kp_pt: i64 = 0; global kp_t: i64 = 0; global kp_open: i64 = 0;
+global kp_glow: i64[9];               // how warm the sun on the door of each stair is (0 to 3)
+global kp_sl_i: i64 = 0 - 1; global kp_sl_t: i64 = 0; global kp_sl_up: i64 = 0;          // the door that moves: which, for how long, 1 it rises
+global kp_took_x: i64 = 1 << 40; global kp_took_z: i64 = 0; global kp_took: i64 = 0;          // is the part of the room at this place taken (asked once a room, not once a picture)
 global kp_fix: i64 = 1;          // after a start or a load: once the land is there, you and your hearth stand on the ground and not in stone (a land of rule 2 may hold a cave where a made place of rule 1 never did)
-fn kp_load() { kp_fix = 1; }
-fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; kp_fix = 1; }
+fn kp_load() { kp_fix = 1; kp_pictures(); }
+fn kp_new() { kp_cx = 1 << 40; kp_page = 0 - 1; kp_fix = 1; kp_sl_i = 0 - 1; kp_took_x = 1 << 40; }
 fn kp_plant(v: i64) -> bool { return v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH || v == B_SHINE; }
 fn kp_solid(x: i64, y: i64, z: i64) -> bool { return solid_cube(x, y, z) && !kp_plant(vox_get(x, y, z)); }
 fn kp_inside(x: i64, y: i64, z: i64) -> bool { return kp_solid(x, y, z) && kp_solid(x, y + 1, z); }          // feet and head both in stone: really put inside it
@@ -26,75 +34,119 @@ fn kp_after_load() {
 }
 fn kp_tick_lots() {          // one lot of the nine a tick
     let lx: i64 = fdiv(g_px >> 8, 64); let lz: i64 = fdiv(g_pz >> 8, 64);
-    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; }
-    if (kp_i >= 9 || vox_ready() < 48 || (kp_t & 15) != 0) { return; }
-    let i: i64 = kp_i; kp_i += 1;
-    let s: i64 = lq_site(lx + i % 3 - 1, lz + i / 3 - 1);
-    ll_q_px = 1 << 40;          // (what the land worked out for another piece is not what the next piece of the land finds)
-    kp_b[i] = lq_b[s]; kp_k[i] = lq_k[s]; kp_x[i] = lq_x[s]; kp_y[i] = lq_y[s]; kp_z[i] = lq_z[s]; kp_dx[i] = lq_dx[s]; kp_dz[i] = lq_dz[s]; kp_h[i] = lq_h[s]; kp_a[i] = lq_a[s];
+    if (lx != kp_cx || lz != kp_cz || kp_s != g_ll_seed) { kp_cx = lx; kp_cz = lz; kp_s = g_ll_seed; kp_i = 0; kp_sl_i = 0 - 1; }
+    if (kp_i >= 9 || vox_ready() < 48) { return; }
+    let i: i64 = kp_i; let ax: i64 = lx + i % 3 - 1; let az: i64 = lz + i / 3 - 1;
+    if ((kp_t & 15) != 0 && !lq_known(ax, az)) { return; }
+    kp_i += 1;
+    let s: i64 = lq_site(ax, az);
+    kp_b[i] = lq_b[s]; kp_k[i] = lq_k[s]; kp_x[i] = lq_x[s]; kp_y[i] = lq_y[s]; kp_z[i] = lq_z[s]; kp_dx[i] = lq_dx[s]; kp_dz[i] = lq_dz[s]; kp_h[i] = lq_h[s]; kp_a[i] = lq_a[s]; kp_glow[i] = 0;
 }
 // the cell at u along and v across the way of site i
 fn kp_u(i: i64, u: i64, v: i64) -> i64 { return kp_x[i] + kp_dx[i] * u + kp_dz[i] * v; }
 fn kp_w(i: i64, u: i64, v: i64) -> i64 { return kp_z[i] + kp_dz[i] * u + kp_dx[i] * v; }
-fn kp_door_light(i: i64, f: i64) -> i64 {          // the light at the door of stair i, its floor f: the most of the cells before it and behind it
+// ... and where the player stands in it, in 1/256 block from the middle of the entrance cell
+fn kp_pu(i: i64) -> i64 { return (g_px - kp_x[i] * 256 - 128) * kp_dx[i] + (g_pz - kp_z[i] * 256 - 128) * kp_dz[i]; }
+fn kp_pv(i: i64) -> i64 { return (g_px - kp_x[i] * 256 - 128) * kp_dz[i] + (g_pz - kp_z[i] * 256 - 128) * kp_dx[i]; }
+
+// ---- the light door ----
+fn kp_floor(i: i64) -> i64 { return kp_y[i] - 7; }
+fn kp_in(i: i64, u0: i64, u1: i64) -> bool {          // is the player under the ground of stair i, between u0 and u1?
+    let u: i64 = kp_pu(i); let f: i64 = kp_floor(i) * 256;
+    return u > u0 * 256 - 128 && u < u1 * 256 + 128 && abs(kp_pv(i)) < 4 * 256 && g_py > f - 256 && g_py < f + 5 * 256;
+}
+fn kp_door_light(i: i64, f: i64) -> i64 {          // the light at the door of stair i, its floor f: the most of the cells before it, behind it, of a lamp that moves and of what the player carries down the corridor
     let mut best: i64 = 0;
-    for (let mut c: i64 = 0; c < 8; c += 1) {
-        let u: i64 = c < 5 ? 15 : (c < 7 ? 14 : 17); let v: i64 = c == 2 ? 1 : (c == 3 ? 0 - 1 : 0); let y: i64 = f + (c == 0 ? 0 : (c == 4 ? 2 : 1));
-        let l: i64 = vox_light(kp_u(i, u, v), y, kp_w(i, u, v));
-        if (l < 0) { continue; }
-        best = max(best, max(l & 15, ((l >> 4) & 7) >= 5 && night_level() < 3 ? 12 : 0));
+    for (let mut c: i64 = 0; c < 12; c += 1) {
+        let l: i64 = vox_light(kp_u(i, c < 9 ? 15 : 17, c % 3 - 1), f + (c < 9 ? c / 3 : 1), kp_w(i, c < 9 ? 15 : 17, c % 3 - 1));
+        if (l >= 0) { best = max(best, max(l & 15, ((l >> 4) & 7) >= 5 && night_level() < 3 ? 12 : 0)); }
+    }
+    let held: i64 = lm_held();
+    if (held > 0 && kp_in(i, 1, 24)) { best = max(best, held - (abs(kp_pu(i) - 15 * 256) >> 8)); }
+    return max(best, kp_moving_lamp(i, f));
+}
+fn kp_moving_lamp(i: i64, f: i64) -> i64 {          // the light at the door of a lamp that moves (a boat's); 0: none is near
+    if (lm_cstamp < frame() - 1) { return 0; }
+    let dx: i64 = kp_u(i, 15, 0) * 256 + 128; let dz: i64 = kp_w(i, 15, 0) * 256 + 128; let mut best: i64 = 0;
+    for (let mut c: i64 = 0; c < lm_cn; c += 1) {
+        let ex: i64 = (lm_cx[c] - dx) >> 8; let ez: i64 = (lm_cz[c] - dz) >> 8; let ey: i64 = (lm_cy[c] >> 8) - f - 1;
+        if (c != lm_mine && lm_cs[c] >= KP_T) { best = max(best, lm_cs[c] - ll_isq(ex * ex + ez * ez + ey * ey)); }
     }
     return best;
 }
-fn kp_moving_lamp(i: i64, f: i64) -> bool {          // a lamp that moves (a boat's) within reach of the door
-    if (lm_cstamp < frame() - 1) { return false; }
-    let dx: i64 = kp_u(i, 15, 0) * 256 + 128; let dz: i64 = kp_w(i, 15, 0) * 256 + 128;
-    for (let mut c: i64 = 0; c < lm_cn; c += 1) {
-        let ex: i64 = (lm_cx[c] - dx) >> 8; let ez: i64 = (lm_cz[c] - dz) >> 8; let ey: i64 = (lm_cy[c] >> 8) - f;
-        let d: i64 = ll_isq(ex * ex + ez * ez + ey * ey);
-        if (lm_cs[c] >= 8 && d < lm_cr[c] && lm_cs[c] * (lm_cr[c] - d) / lm_cr[c] >= KP_T) { return true; }
-    }
+fn kp_door_cells(i: i64, from: i64, to: i64) {          // the nine cells of the door: what is `from` becomes `to` (what a player has put into the doorway stays)
+    let f: i64 = kp_floor(i);
+    for (let mut c: i64 = 0; c < 9; c += 1) { let x: i64 = kp_u(i, LQ_DOOR, c % 3 - 1); let z: i64 = kp_w(i, LQ_DOOR, c % 3 - 1); if (vox_get(x, f + c / 3, z) == from) { vox_set(x, f + c / 3, z, to); } }
+}
+fn kp_door_hits(i: i64) -> bool {          // somebody stands in the doorway
+    let f: i64 = kp_floor(i);
+    for (let mut c: i64 = 0; c < 9; c += 1) { let x: i64 = kp_u(i, LQ_DOOR, c % 3 - 1); let z: i64 = kp_w(i, LQ_DOOR, c % 3 - 1); if (cell_hits_body(x, f + c / 3, z) || creature_in_cell(x, f + c / 3, z)) { return true; } }
     return false;
 }
+fn sfx_kp_stone(up: i64) { voice(4, 6); tone(up != 0 ? 60 : 90, up != 0 ? 90 : 50, 700); voice(2, 8); tone(up != 0 ? 52 : 74, up != 0 ? 74 : 46, 740); }
+fn sfx_kp_warm(g: i64) { voice(1, 3 + g); tone(196 + g * 65, 196 + g * 65, 260); }
 fn kp_door(i: i64) {
-    let f: i64 = kp_y[i] - 7; let x: i64 = kp_u(i, 16, 0); let z: i64 = kp_w(i, 16, 0);
+    let f: i64 = kp_floor(i); let x: i64 = kp_u(i, LQ_DOOR, 0); let z: i64 = kp_w(i, LQ_DOOR, 0);
     if (abs(x - (g_px >> 8)) > 40 || abs(z - (g_pz >> 8)) > 40 || vox_ready() < 48) { return; }
-    if (vox_get(kp_u(i, 16, 1), f, kp_w(i, 16, 1)) != B_SLATEBRICK) { return; }          // (no wall: no door; the land there is of rule 1)
-    let now: i64 = vox_get(x, f, z);
-    if (now != B_LDOOR && now != 0) { return; }
-    if (thing_near(x, z, 0, K_DOOR) == 0) { thing_put(K_DOOR, x, f, z, now == 0 ? 1 : 0, 0, 0, 0); }
-    let lit: bool = kp_door_light(i, f) >= KP_T || kp_moving_lamp(i, f);
-    if (lit && now == B_LDOOR) { vox_set(x, f, z, 0); vox_set(x, f + 1, z, 0); kp_open += 1; sfx_pickup(); }
-    else if (!lit && now == 0 && !cell_hits_body(x, f, z) && !cell_hits_body(x, f + 1, z)) { vox_set(x, f, z, B_LDOOR); vox_set(x, f + 1, z, B_LDOOR); }
+    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }          // (no wall: no door; the land there is of rule 1)
+    let shut: bool = vox_get(x, f, z) == B_LDOOR || vox_get(x, f + 1, z) == B_LDOOR;
+    let l: i64 = kp_door_light(i, f); let g: i64 = l >= KP_T ? 3 : (l >= 5 ? 2 : (l >= 3 ? 1 : 0));
+    if (g > kp_glow[i] && g < 3 && shut && kp_in(i, 0, 24)) { sfx_kp_warm(g); }
+    kp_glow[i] = g;
+    if (kp_sl_i >= 0) { return; }          // (one door moves at a time)
+    let want: bool = g == 3 || kp_in(i, LQ_DOOR, 25);
+    if (want && shut) { kp_door_cells(i, B_LDOOR, 0); kp_open += 1; sfx_kp_warm(3); sfx_kp_stone(0); kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 0; }
+    else if (!want && !shut && vox_get(x, f, z) == 0) { kp_sl_i = i; kp_sl_t = 0; kp_sl_up = 1; sfx_kp_stone(1); }
+}
+fn kp_slide() {          // the door that moves: it is stone again only when it has risen, and not while somebody stands in it
+    if (kp_sl_i < 0) { return; }
+    if (kp_sl_up != 0 && (kp_glow[kp_sl_i] == 3 || kp_in(kp_sl_i, LQ_DOOR, 25) || kp_door_hits(kp_sl_i))) { kp_sl_i = 0 - 1; return; }
+    kp_sl_t += 1;
+    if (kp_sl_t < KP_SLIDE) { return; }
+    if (kp_sl_up != 0) { kp_door_cells(kp_sl_i, 0, B_LDOOR); }
+    kp_sl_i = 0 - 1;
 }
 fn kp_tick() {
     kp_t += 1;
     kp_after_load();
     kp_tick_lots();
     if (kp_pt > 0) { kp_pt -= 1; }
+    if (kp_i < 9) { return; }
     kp_sound();
-    if ((kp_t & 7) != 3 || kp_i < 9) { return; }
-    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } }
+    kp_slide();
+    if ((kp_t & 7) == 3) { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_k[i] == LQ_STEP) { kp_door(i); } } }
 }
 // ---- pages ----
-fn kp_room_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == LQ_STEP && x == kp_u(i, 23, 0) && z == kp_w(i, 23, 0) && y == kp_y[i] - 6; }
+fn kp_room_desk(i: i64, x: i64, y: i64, z: i64) -> bool {          // the three boards of the desk
+    if (kp_k[i] != LQ_STEP || y != kp_floor(i)) { return false; }
+    for (let mut v: i64 = 0 - 1; v <= 1; v += 1) { if (x == kp_u(i, 24, v) && z == kp_w(i, 24, v)) { return true; } }
+    return false;
+}
 fn kp_grave_sign(i: i64, x: i64, y: i64, z: i64) -> bool { return kp_k[i] == 8 + 9 && x == kp_x[i] + 2 && z == kp_z[i] && y == kp_y[i]; }
-fn kp_page_at(x: i64, y: i64, z: i64) -> i64 {          // the page of a sign that stands where a keeper's room or a grave has one, or -1 (the sign of a player is no page)
-    for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z) || kp_grave_sign(i, x, y, z)) { return (kp_h[i] >> 2) % 24; } }
+fn kp_desk_of(x: i64, y: i64, z: i64) -> i64 { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_desk(i, x, y, z)) { return i; } } return 0 - 1; }
+fn kp_page_at(id: i64, x: i64, y: i64, z: i64) -> i64 {          // the page that lies on this block, or -1 (the sign or the desk of a player holds none)
+    if (kp_i < 9 || (id != B_SIGN && id != B_SLAB_HIGH)) { return 0 - 1; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (id == B_SLAB_HIGH ? kp_room_desk(i, x, y, z) : kp_grave_sign(i, x, y, z)) { return (kp_h[i] >> 2) % 24; } }
     return 0 - 1;
 }
-fn kp_in_room(x: i64, y: i64, z: i64) -> bool { for (let mut i: i64 = 0; i < 9; i += 1) { if (kp_room_sign(i, x, y, z)) { return true; } } return false; }
-fn kp_part(x: i64, y: i64, z: i64) {          // the first reading in a keeper's room: its part (a thing remembers)
-    if (thing_near(x, z, 0, K_PAGE) > 0) { return; }
-    if (thing_put(K_PAGE, x, y, z, 0, 0, 0, 0) == 0) { return; }
+fn kp_taken(i: i64) -> bool {          // has the part of room i been taken
+    let x: i64 = kp_u(i, 24, 0); let z: i64 = kp_w(i, 24, 0);
+    if (x != kp_took_x || z != kp_took_z) { kp_took_x = x; kp_took_z = z; kp_took = thing_near(x, z, 0, K_PAGE) > 0 ? 1 : 0; }
+    return kp_took != 0;
+}
+fn kp_part(i: i64) {          // the first reading in a keeper's room: its part (a thing remembers)
+    if (kp_taken(i)) { return; }
+    if (thing_put(K_PAGE, kp_u(i, 24, 0), kp_floor(i), kp_w(i, 24, 0), 0, 0, 0, 0) == 0) { return; }
+    kp_took = 1;
     ll_give(I_SKYIRON, 1); ll_give(I_BRONZE, 3); sfx_pickup(); save_soon();
 }
 fn kp_use(id: i64, x: i64, y: i64, z: i64) -> bool {
-    if (id != B_SIGN || kp_pt > 0) { return false; }
-    let p: i64 = kp_page_at(x, y, z);
+    if (kp_pt > 0) { return false; }
+    let p: i64 = kp_page_at(id, x, y, z);
     if (p < 0) { return false; }
     kp_page = p; kp_pt = 30;
-    if (kp_in_room(x, y, z)) { kp_part(x, y, z); }
+    let i: i64 = id == B_SLAB_HIGH ? kp_desk_of(x, y, z) : 0 - 1;
+    if (i >= 0) { kp_part(i); }
     return true;
 }
 fn kp_line(p: i64, l: i64) -> i64 {
@@ -197,7 +249,13 @@ fn kp_line(p: i64, l: i64) -> i64 {
     return text("");
 }
 fn kp_hud() {
-    if (kp_page < 0) { return; }
+    if (kp_page < 0) {          // what USE does here
+        if (kp_i < 9 || is_none(g_hit)) { return; }
+        let c: i64 = hit_cell(); let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (id != B_SIGN && id != B_SLAB_HIGH) { return; }
+        if (kp_page_at(id, px_of(c), py_of(c), pz_of(c)) >= 0) { ctext(80, C_TEXT, "A KEEPER'S PAGE"); ctext(89, C_ACCENT, kb() ? "R OR C: READ" : (g_stk != 0 ? "L2 OR X: READ" : "B: READ")); }
+        return;
+    }
     for (let mut b: i64 = 0; b < 14; b += 1) { if (kp_pt < 20 && btnp(b)) { kp_page = 0 - 1; return; } }
     panel(8, 30, 144, 62);
     color(C_SAND); cursor(14, 35); text("PAGE "); num(kp_page + 1); text(" OF 24");
@@ -205,39 +263,195 @@ fn kp_hud() {
     for (let mut l: i64 = 0; l < 4; l += 1) { cursor(14, 47 + l * 9); kp_line(kp_page, l); }
 }
 fn kp_busy() -> bool { return kp_page >= 0; }
-// ---- the mist and the drip at the mouth of a cave (drawn over the picture, away() behind the land; the sound comes with the distance) ----
+
+// ---- what one sees: the sun on the door, the page and the part on the desk, fog and drops ----
+fn kp_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow: bool) { vox_model(KP_MODEL, (x0 + 128) | ((y0 + 128) << 8) | ((z0 + 128) << 16), (x1 + 128) | ((y1 + 128) << 8) | ((z1 + 128) << 16), t | (t << 8) | (glow ? 65536 : 0)); }
+const KP_SUN_T: i64[4] = [T_CAIRN_SIDE, T_LL + 32, T_LL + 33, T_LL + 36];          // dead, ember, amber, flame
+fn kp_sun(g: i64, s: i64, cy: i64, z: i64) {          // the sun as boxes on the face z = 0 (13 of the 16 a model may have): an eye, a ring, four long rays and four short ones. s: its size in halves
+    let t: i64 = KP_SUN_T[g]; let e: bool = g > 0; let z1: i64 = z + 2;
+    kp_box(0 - 3 * s / 2, cy - 3 * s / 2, z, 3 * s / 2, cy + 3 * s / 2, z1, t, e);
+    kp_box(0 - 6 * s / 2, cy + 6 * s / 2, z, 6 * s / 2, cy + 8 * s / 2, z1, t, e); kp_box(0 - 6 * s / 2, cy - 8 * s / 2, z, 6 * s / 2, cy - 6 * s / 2, z1, t, e);
+    kp_box(0 - 8 * s / 2, cy - 6 * s / 2, z, 0 - 6 * s / 2, cy + 6 * s / 2, z1, t, e); kp_box(6 * s / 2, cy - 6 * s / 2, z, 8 * s / 2, cy + 6 * s / 2, z1, t, e);
+    let r: bool = g >= 2; let t2: i64 = r ? t : KP_SUN_T[0];          // (the rays catch last)
+    kp_box(0 - s / 2, cy + 10 * s / 2, z, s / 2, cy + 17 * s / 2, z1, t2, r); kp_box(0 - s / 2, cy - 17 * s / 2, z, s / 2, cy - 10 * s / 2, z1, t2, r);
+    kp_box(0 - 17 * s / 2, cy - s / 2, z, 0 - 10 * s / 2, cy + s / 2, z1, t2, r); kp_box(10 * s / 2, cy - s / 2, z, 17 * s / 2, cy + s / 2, z1, t2, r);
+    kp_box(0 - 13 * s / 2, cy + 10 * s / 2, z, 0 - 10 * s / 2, cy + 13 * s / 2, z1, t2, r); kp_box(10 * s / 2, cy + 10 * s / 2, z, 13 * s / 2, cy + 13 * s / 2, z1, t2, r);
+    kp_box(0 - 13 * s / 2, cy - 13 * s / 2, z, 0 - 10 * s / 2, cy - 10 * s / 2, z1, t2, r); kp_box(10 * s / 2, cy - 13 * s / 2, z, 13 * s / 2, cy - 10 * s / 2, z1, t2, r);
+}
+fn kp_light_of(x: i64, y: i64, z: i64) -> i64 {          // how bright a body stands at a cell (0 to 100): the lamps' light, the sky's, and the light the player carries
+    let l: i64 = max(vox_light(x, y, z), 0); let dx: i64 = x * 256 + 128 - g_px; let dz: i64 = z * 256 + 128 - g_pz; let d: i64 = ll_isq(dx * dx + dz * dz) >> 8;
+    return clamp(max(max((l & 15) * 7, ((l >> 4) & 7) * (15 - night_level())), max(lm_held(), 5) * 7 - d * 8), 10, 100);
+}
+fn kp_yaw(i: i64) -> i64 { return lq_side(0 - kp_dx[i], 0 - kp_dz[i]) * 1024; }          // the way a body looks that looks out of the stair
+fn kp_draw_door(i: i64) {
+    let f: i64 = kp_floor(i); let u: i64 = kp_pu(i);
+    if (abs(kp_pv(i)) > 24 * 256 || u < 0 - 30 * 256 || u > 26 * 256) { return; }
+    if (vox_get(kp_u(i, LQ_DOOR, 2), f, kp_w(i, LQ_DOOR, 2)) != B_CAIRN) { return; }
+    let hx: i64 = kp_dx[i] * 128; let hz: i64 = kp_dz[i] * 128;
+    if (u < 0) {          // the sun over the gate, a small dead one: the sign of the door below
+        vox_model(KP_MODEL, 0 - 1, 0 - 1, 0); kp_sun(0, 1, 0, 0);
+        vox_at(kp_x[i] * 256 + 128 - hx, kp_y[i] * 256 + 4 * 256 + 16, kp_z[i] * 256 + 128 - hz); vox_body(KP_MODEL, kp_yaw(i), kp_light_of(kp_u(i, 0 - 1, 0), kp_y[i] + 4, kp_w(i, 0 - 1, 0)));
+        return;
+    }
+    let moves: bool = kp_sl_i == i;
+    if (!moves && vox_get(kp_u(i, LQ_DOOR, 0), f + 1, kp_w(i, LQ_DOOR, 0)) != B_LDOOR) { return; }
+    let k: i64 = moves ? (kp_sl_up != 0 ? KP_SLIDE - kp_sl_t : kp_sl_t) : 0;
+    vox_model(KP_MODEL, 0 - 1, 0 - 1, 0);
+    if (moves) { kp_box(0 - 24, 0, 0 - 15, 24, 48, 0, T_LL + 35, false); }
+    if (u < LQ_DOOR * 256) { kp_sun(moves && kp_sl_up == 0 ? 3 : kp_glow[i], 2, 24, 0); }
+    vox_at(kp_u(i, LQ_DOOR, 0) * 256 + 128 - hx, f * 256 - (k * 3 * 256) / KP_SLIDE, kp_w(i, LQ_DOOR, 0) * 256 + 128 - hz);
+    vox_body(KP_MODEL, kp_yaw(i), kp_light_of(kp_u(i, 15, 0), f + 1, kp_w(i, 15, 0)));
+}
+fn kp_draw_desk(i: i64) {          // the page, and the part until it is taken
+    let u: i64 = kp_pu(i); if (u < 8 * 256 || u > 26 * 256 || abs(kp_pv(i)) > 6 * 256) { return; }
+    let f: i64 = kp_floor(i); let li: i64 = kp_light_of(kp_u(i, 23, 0), f + 1, kp_w(i, 23, 0));
+    vox_model(KP_MODEL, 0 - 1, 0 - 1, 0);
+    kp_box(0 - 5, 0, 0 - 6, 5, 1, 6, T_LL + 8, false); kp_box(0 - 3, 1, 0 - 4, 3, 2, 0 - 3, T_KEEL, false); kp_box(0 - 3, 1, 0 - 1, 3, 2, 0, T_KEEL, false); kp_box(0 - 3, 1, 2, 1, 2, 3, T_KEEL, false);
+    if (!kp_taken(i)) { kp_box(12, 0, 0 - 4, 20, 3, 4, T_LL + 33, false); kp_box(14, 0, 0 - 6, 18, 3, 6, T_LL + 33, false); kp_box(10, 0, 0 - 2, 22, 3, 2, T_LL + 33, false); kp_box(14, 3, 0 - 2, 18, 6, 2, T_CAIRN_SIDE, false); }
+    vox_at(kp_u(i, 24, 0) * 256 + 128, (f + 1) * 256, kp_w(i, 24, 0) * 256 + 128); vox_body(KP_MODEL, kp_yaw(i), li);
+}
 fn kp_mouth_d(i: i64) -> i64 { let dx: i64 = kp_x[i] - (g_px >> 8); let dz: i64 = kp_z[i] - (g_pz >> 8); return ll_isq(dx * dx + dz * dz); }
-fn kp_real(i: i64) -> bool {          // the mouth is really there (the region may be of rule 1, which has no cave where the lot says one): the lintel on the posts, the way open under it
-    let w: i64 = LQ_WALL[kp_b[i]]; let y: i64 = kp_y[i];
-    return vox_get(kp_u(i, 3, 0), y + 4, kp_w(i, 3, 0)) == w && vox_get(kp_u(i, 3, 0), y + 2, kp_w(i, 3, 0)) == 0 && vox_get(kp_u(i, 3, 2), y + 2, kp_w(i, 3, 2)) == w;
+fn kp_real(i: i64) -> bool {          // the mouth is really there (the region may be of rule 1, which has no cave where the lot says one): the floor of its way
+    let v: i64 = vox_get(kp_u(i, 4, 0), kp_y[i] - 3, kp_w(i, 4, 0));
+    return v == (kp_k[i] == LQ_MIST ? B_SNOW : (kp_k[i] == LQ_DRIP ? B_MUD : (kp_k[i] == LQ_GNAW ? B_LOAM : B_SLATE)));
+}
+const KP_FOG: i64 = 11;
+fn kp_puff(i: i64, u: i64, v: i64, y: i64, w: i64, h: i64, thick: i64) {          // u, v and y in 1/256 block; thick 0 to 2
+    vox_at(kp_x[i] * 256 + 128 + kp_dx[i] * u + kp_dz[i] * v, y, kp_z[i] * 256 + 128 + kp_dz[i] * u + kp_dx[i] * v);
+    vox_spr(49 + thick, w, h, (v >> 6) & 1);
+}
+fn kp_draw_fog(i: i64) {          // the fog creeps out of the hole, spreads over the snow and thins; in the hall it lies on the floor
+    let t: i64 = frame(); let uu: i64 = kp_pu(i);
+    if (uu > 10 * 256) {
+        let f: i64 = (kp_y[i] - kp_a[i]) * 256;
+        for (let mut j: i64 = 0; j < 6; j += 1) { kp_puff(i, LQ_HU * 256 + (isin((t * 3 + j * 683) & 4095) >> 5) * (2 + (j & 1)), (icos((t * 2 + j * 1365) & 4095) >> 4), f, 900 + j * 60, 170 + (j & 1) * 50, j & 1); }
+        return;
+    }
+    for (let mut j: i64 = 0; j < KP_FOG; j += 1) {
+        let p: i64 = (t * 2 + j * 1489) & 2047;          // its way: 0 in the hole, 2047 out on the snow
+        let u: i64 = 500 - p; let v: i64 = (((j * 5) % 7) - 3) * (90 + (p >> 3)) + (isin((t * 4 + j * 900) & 4095) >> 8);
+        kp_puff(i, u, v, kp_y[i] * 256 - (p > 1500 ? 40 : 0), 420 + p / 3, 150 + (p >> 4), p < 200 || p > 1750 ? 0 : (p < 500 || p > 1200 ? 1 : 2));
+    }
+}
+fn kp_drop(x: i64, y: i64, z: i64, fall: i64, t: i64) {          // a drop that falls `fall` blocks and splashes; x, y, z in 1/256
+    let s: i64 = (t * t * 5) / 16;          // (gravity)
+    if (s < fall * 256) { vox_at(x, y - s, z); vox_spr(56, 24, 60, 0); }
+    else if (s < fall * 256 + 400) { vox_at(x, y - fall * 256, z); vox_spr(57, 110, 50, 0); }
+}
+fn kp_draw_drops(i: i64) {
+    let t: i64 = frame(); let inside: bool = kp_pu(i) > 10 * 256;
+    for (let mut j: i64 = 0; j < 6; j += 1) {
+        let q: i64 = hash(j * 7 + 1, (t + j * 29) / 90 + i); let age: i64 = (t + j * 29) % 90;
+        if (inside) { let u: i64 = 16 + (q & 7); let v: i64 = ((q >> 4) & 7) - 3; kp_drop(kp_u(i, u, v) * 256 + 128, (kp_y[i] - kp_a[i] + 4) * 256, kp_w(i, u, v) * 256 + 128, 4, age); }
+        else { let v: i64 = j - 2; kp_drop(kp_u(i, 0, v) * 256 + 128 - kp_dx[i] * 150 + (q & 63), (kp_y[i] + 3) * 256 + 128, kp_w(i, 0, v) * 256 + 128 - kp_dz[i] * 150 + ((q >> 6) & 63), 3, age); }
+    }
 }
 fn kp_draw() {
-    if (gl_on == 0) { return; }
+    if (gl_on == 0 || kp_i < 9) { return; }
     for (let mut i: i64 = 0; i < 9; i += 1) {
-        if ((kp_k[i] != LQ_MIST && kp_k[i] != LQ_DRIP) || kp_i < 9) { continue; }
-        let bd: i64 = kp_mouth_d(i); if (bd > 26 || !kp_real(i)) { continue; }
-        for (let mut j: i64 = 0; j < 4; j += 1) {
-            let u: i64 = 0 - 1 - j; let wob: i64 = ((frame() >> 4) + j * 5 + i) & 7;
-            fi_proj(kp_x[i] + kp_dx[i] * u, kp_y[i] + (kp_k[i] == LQ_MIST ? (wob >> 1) : 2), kp_z[i] + kp_dz[i] * u);
-            if (fi_f <= 64 || fi_sx < 0 - 20 || fi_sx > 180) { continue; }
-            let k: i64 = 466944 / max(fi_f, 256);
-            away(fi_f);
-            if (kp_k[i] == LQ_MIST) {
-                let w: i64 = max(2, (k * 2) >> 5); let h: i64 = max(1, w / 4);          // (k is 16 times the pixels of a block: a puff is one block and a half wide)
-                color(C_MIST); rect(fi_sx - w / 2 + wob * 2 - 7, fi_sy - h, w, h); color(C_FROST); rect(fi_sx - w / 4 + wob * 2 - 7, fi_sy - h - max(1, h / 2), max(2, w / 2), max(1, h / 2));
-            } else {
-                let fall: i64 = ((frame() >> 1) + j * 7 + i * 3) % 24;          // a drop falls from the roof for half a second in a while
-                if (fall < 8) { let h: i64 = ((k >> 4) * fall) >> 2; color(C_MIST); rect(fi_sx - j * 2, fi_sy + h, 1, max(2, k >> 5)); }
-            }
-            away(0 - 1);
-        }
+        let k: i64 = kp_k[i];
+        if (k == LQ_STEP) { kp_draw_door(i); kp_draw_desk(i); }
+        else if (k == LQ_MIST || k == LQ_DRIP) { if (kp_mouth_d(i) < 34 && kp_real(i)) { if (k == LQ_MIST) { kp_draw_fog(i); } else { kp_draw_drops(i); } } }
     }
 }
-fn kp_sound() {          // a drip every second or so near a mouth of that sign; the sound grows as one comes near
-    if ((kp_t & 31) != 5 || kp_i < 9) { return; }
+fn kp_sound() {          // what one hears at a mouth, louder as one comes near: drops, a cold breath, claws in the earth
+    if ((kp_t & 15) != 5) { return; }
     for (let mut i: i64 = 0; i < 9; i += 1) {
-        if (kp_k[i] != LQ_DRIP) { continue; }
-        let bd: i64 = kp_mouth_d(i); if (bd > 24 || !kp_real(i)) { continue; }
-        tone(1500 + ((kp_t >> 5) * 97 + i * 31) % 500, 20 + (24 - bd) * 4, 12);
+        if (kp_k[i] != LQ_DRIP && kp_k[i] != LQ_MIST && kp_k[i] != LQ_GNAW) { continue; }
+        let q: i64 = hash(kp_t >> 4, i * 7); let k: i64 = kp_k[i]; if ((k == LQ_DRIP && (q & 1) != 0) || (k == LQ_MIST && kp_t % 288 != 5) || (k == LQ_GNAW && kp_t % 176 > 48)) { continue; }
+        let bd: i64 = min(kp_mouth_d(i), abs(kp_pu(i) - LQ_HU * 256) >> 8); if (bd > 24 || !kp_real(i)) { continue; }
+        let vol: i64 = 1 + (24 - bd) / 6;
+        if (k == LQ_DRIP) { voice(2, vol); tone(1500 + (q >> 3) % 700, 900 + (q >> 5) % 300, 26); }
+        else if (k == LQ_MIST) { voice(4, vol); tone(420, 160, 1500); }
+        else { voice(4, vol); tone(900 + (q & 255), 500, 50); }
     }
+}
+fn kp_pictures() {
+    ll_tex(r"""
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+        aaaaaaaa
+    """, 32);
+    ll_tex(r"""
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+    """, 33);
+    ll_tex(r"""
+        ccdccccd
+        cdccdccc
+        ccccdccd
+        dccdcccc
+        ccdccccd
+        cdccdccc
+        ccccdccd
+        dccdcccc
+    """, 36);
+    sprite(r"""
+        ................................
+        ................................
+        ..........6...6...6.............
+        ................................
+        ....6.6.6.6.6.6.6.6.6.6.6...6...
+        .........6...6...6...6..........
+        ......6.6.6.6.6.6.6.6.6.6.6.....
+        ...........6...6...6............
+        ....6.6.6.6.7.6.7.6.7.6.6.6.6...
+        .........6...6.6.6...6..........
+        ......6.6.6.6.6.6.6.6.6.6.6.....
+        ................................
+        ........6...6.6.6...6...6.......
+    """, 49);
+    sprite(r"""
+        ................6...............
+        ................................
+        ..............6.6.6...6.........
+        ...............6................
+        ....6.6.6.6.7.7.7.6.6.6.6.6.6...
+        .....6...6.6.6.6.6.6.6...6......
+        ..6.6.6.6.7.6.767.7.6.7.6.6.....
+        .......6.6.6.6.6.6.6.6.6........
+        ....6.6.7.7.767.767.767.7.6.6...
+        .....6.6.6.6.6.6.6.6.6.6.6......
+        ......6.6.7.6.7.6.7.6.7.6.6.....
+        ...........6...6...6............
+        ........6.6.6.6.6.6.6...6.......
+    """, 50);
+    sprite(r"""
+        ............6...................
+        .............6..................
+        ..........6.6.6.6.6.6.6.........
+        ...........6.6.6...6.6.6........
+        ....6.6.7.76767.767.767.7.6.....
+        .........6.767.6.7.6.7.6.6......
+        ..6.6.6.7.767676767676767.6.....
+        .......6.6.7.767.7.7.6.7.6......
+        ..6.7.7.7676777677767676766.6...
+        .....6.6.7.767.767.767.6.6......
+        ..6.6.7.7.76767676767.7.6.6.....
+        .......6...6.6.6.6.6.6.6........
+        ........6.6.6.6.6.6.6.6.6.......
+    """, 51);
+    sprite(r"""
+        .7
+        67
+        67
+        67
+        66
+    """, 56);
+    sprite(r"""
+        .7..7..7
+        7..6..7.
+        .666666.
+    """, 57);
 }
