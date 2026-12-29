@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const lib = require('./cairnlight_land_lib.cjs');
 const L = require('./cairnlight_lib.cjs');
+const { Bot, Host, BTN, bit } = require('./cairnlight_bot.cjs');
 const Carts = require(path.join(path.resolve(process.argv[2] || '.'), 'tools', 'bundle_carts.cjs'));
 const Bundle = require(path.join(path.resolve(process.argv[2] || '.'), 'web', 'console', 'cart_bundle.js'));
 const REPO = path.resolve(process.argv[2] || '.');
@@ -142,6 +143,46 @@ async function doorTests(text, o, label) {
   g.cmd(17, 30, 0); stand(12); tick(64); stand(20); g.cmd(17, 0, 0); tick(160); results.stays = open(); stand(10); tick(64); results.left = shut();
   stand(20); tick(64); results.inside = open(); const q = c(16, 0); g.cmd(18, q[0], F, q[1]); tick(160); results.doorway = open(); stand(12); tick(64); results.gone = shut();
   return results;
+}
+
+// ---- as a player meets it: the whole game with buttons, saved to its store and started again ----
+const PLAY_OPS = `
+    if (op == 600) { tracen(g_ll_seed); tracen(kp_page); tracen(kp_i); tracen(kp_open); tracen(g_px); tracen(g_py); tracen(g_pz); }
+    if (op == 601) { for (let mut i: i64 = 0; i < 24; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; } g_inv_id[0] = load(51); g_inv_n[0] = load(52); g_sel = load(53); fi_ps = FP_EMPTY; }
+    if (op == 602) { g_time = load(51); g_warm = 600; }
+    if (op == 603) { let mut n603: i64 = 0; for (let mut i: i64 = 0; i < 24; i += 1) { n603 += g_inv_n[i]; } tracen(n603); tracen(inv_count(I_SKYIRON)); tracen(inv_count(I_BRONZE)); tracen(inv_count(B_LAMP)); }
+`;
+async function playRun() {
+  const host = new Host(); const CART = L.cartSource(REPO), K = {}; for (const m of CART.matchAll(/const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/g)) K[m[1]] = +m[2];
+  const boot = async (seed) => { const b = new Bot(M, host, K); await b.boot(CART, { ops: PLAY_OPS, seed }); await b.toTitle(); await b.idle(5); await b.press(BTN.A, 5); return b; };
+  const get = async (b, x, y, z) => (await b.cmd(14, x, y, z, 0))[0];
+  const stand = async (b, x, y, z, yaw) => { for (let i = 0; i < 3000; i++) { await b.cmd(120, x, y, z, yaw, 0); await b.cmd(21, 600, 0); if (i > 6 && (await b.cmd(121, x, z))[0] >= 64) return; } throw new Error('the land never got ready'); };
+  let b = await boot(); const seed = (await b.cmd(600))[0]; const s = await lib.session(REPO, MODULE, undefined, seed); let o = null;
+  for (let r = 0; r < 20 && !o; r++) for (let lx = -r; lx <= r && !o; lx++) for (let lz = -r; lz <= r && !o; lz++) if (Math.max(Math.abs(lx), Math.abs(lz)) === r) { const q = s.site(lx, lz); if (q.k === 3) o = q; }
+  if (!o) throw new Error('no stair within 20 lots');
+  const F = o.y - 7, yaw = o.dx === 1 ? 16384 : (o.dx === -1 ? 49152 : (o.dz === 1 ? 0 : 32768)); const c = (u, v) => cell(o, u, v), out = {};
+  const u = async () => { const e = await b.cmd(600); return ((e[4] - o.x * 256 - 128) * o.dx + (e[6] - o.z * 256 - 128) * o.dz) / 256; };
+  const door = async () => { const q = c(16, 0); return get(b, q[0], F, q[1]); };
+  const ahead = async (to, max, back) => { for (let i = 0; i < max; i++) { await b.raw(0, 0, back ? 127 : -127, 0, 0); if ((i & 7) === 0) { const w = await u(); if (back ? w <= to : w >= to) return true; } } return false; };
+  const p0 = c(-5, 0); await stand(b, p0[0], o.y + 1, p0[1], yaw); await b.cmd(602, 27000); for (let i = 0; i < 60 && (await b.cmd(600))[2] < 9; i++) await b.idle(4);
+  // empty hands at night: the way ends at the stone
+  await b.cmd(601, 0, 0, 0); await ahead(30, 500); out.stops = (await u()) < 15.8 && (await door()) === B.LDOOR;
+  // a lamp in the hand: it opens before one touches it, and one walks in
+  await ahead(2, 400, true); await b.cmd(601, 30, 1, 0); let opened = false; for (let i = 0; i < 500; i++) { await b.raw(0, 0, -127, 0, 0); if ((i & 3) === 0) { const w = await u(); if (!opened && (await door()) === 0) opened = w < 15; if (w > 21.5) break; } } out.opened = opened; out.inside = (await u()) > 21;
+  // the page on the desk with USE, its part once, any button puts it away
+  const read = async () => { const q = c(24, 0); await b.lookAt(q[0] + 0.5, F + 0.95, q[1] + 0.5); await b.press(BTN.L2, 3); const pg = (await b.cmd(600))[1]; await b.idle(24); await b.press(BTN.A, 3); return { pg, shut: (await b.cmd(600))[1], bag: await b.cmd(603) }; };
+  const near = c(22, 0); const r1 = await read(), r2 = await read(); out.page = r1.pg === (o.h >> 2) % 24 && r1.shut === -1; out.part = r1.bag[1] === 1 && r1.bag[2] === 3 && r2.pg === r1.pg && r2.bag[1] === 1 && r2.bag[2] === 3;
+  // the crate: a cache that pays once
+  const crate = async () => { const q = c(18, 3), w = c(19, 1); await b.cmd(120, w[0], F, w[1], 0, 0); await b.idle(4); const n0 = (await b.cmd(603))[0]; await b.lookAt(q[0] + 0.5, F + 0.6, q[1] + 0.5); await b.press(BTN.L2, 6); const n1 = (await b.cmd(603))[0]; await b.press(BTN.B, 6); await b.press(BTN.B, 6); return n1 - n0; };
+  const c1 = await crate(), c2 = await crate(); out.cache = c1 > 0 && c2 === 0;
+  // the lamp is gone: nobody is locked in, and it shuts behind one who leaves
+  await b.cmd(601, 0, 0, 0); await b.idle(200); out.stays = (await door()) === 0; await b.cmd(120, near[0], F, near[1], yaw, 0); await b.idle(3); await b.look(yaw, 0); out.leaves = await ahead(12, 600, true); await b.idle(200); out.shuts = (await door()) === B.LDOOR;
+  // saved, the program ends, a new start: the part and the cache stay taken, and one who wakes in the room can leave it
+  await b.cmd(120, near[0], F, near[1], yaw, 0); await b.idle(120); await b.cmd(17); await b.idle(40); out.saved = await b.flush(); for (let i = 0; i < 16; i++) host.saves.set(i, M.HEAP32[(M._ec_saves() >> 2) + i]);
+  b = await boot(77); for (let i = 0; i < 600 && (await b.cmd(121, near[0], near[1]))[0] < 64; i++); await b.idle(60); out.same = (await b.cmd(600))[0] === seed && (await u()) > 20;
+  await b.cmd(601, 0, 0, 0); await b.cmd(120, near[0], F, near[1], yaw, 0); await b.idle(40); const r3 = await read(); out.partOnce = r3.pg === r1.pg && r3.bag[1] === 0 && r3.bag[2] === 0; out.cacheOnce = (await crate()) === 0; out.notLocked = (await door()) === 0;
+  out.log = b.maxUnits < 2000000;
+  return out;
 }
 
 async function main() {
@@ -326,9 +367,12 @@ async function main() {
     }
     check(good >= Math.ceil(walks * 0.9), 'straight walks of 20 minutes meet something at least every 90 seconds: ' + good + ' of ' + walks + ' (longest gaps in seconds, the ten worst: ' + gaps.sort((a, b) => b - a).slice(0, 10).join(' ') + ')');
   }
-  // 7. the light door and the pages in the whole game
+  // 7. as a player meets it
+  M = await L.openModule(MODULE);
+  { const r = await playRun(); check(Object.values(r).every((v) => v === true), 'with buttons: the stone stops empty hands, opens to a lamp that is carried, the page is read, its part and the crate pay once, nobody is locked in, and after a new start all of it is still so: ' + JSON.stringify(r)); }
+  // 8. the light door and the pages in the whole game
   {
-    M = await L.openModule(MODULE); const text = await buildGame();
+    const text = await buildGame();
     check(text.length < 1048576, 'the game with the keeper is under the cart limit: ' + text.length + ' bytes');
     const stairs = byKind(3).slice(0, QUICK ? 1 : 3); let r = null;
     for (const o of stairs) {
