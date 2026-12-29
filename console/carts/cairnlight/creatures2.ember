@@ -166,7 +166,7 @@ fn c_bite(i: i64) {
             let dz: i64 = g_pz - c_z(i);
             if (dx * dx + dz * dz < 330 * 330 && g_py < c_y(i) + c_h(k) && g_py + BH > c_y(i)) {
                 g_blow_min = min_i64(g_blow_min, c_wind[i]);
-                hit_player(c_dmg(k), c_x(i), c_z(i), 460);
+                hit_player(g_world == 3 && nt_first() ? 1 : c_dmg(k), c_x(i), c_z(i), 460);          // (the first night of the Long Land frightens: half a blow)
             }
             c_st[i] = 2; c_t[i] = 0;
         }
