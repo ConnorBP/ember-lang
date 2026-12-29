@@ -9033,6 +9033,7 @@ fn ice_px(v: i64, w: i64, sk: f32, lp: f32) -> i64 {
 
 
 
+
 global gl_wide: f32 = 1.0;
 global gl_wind: f32 = 1.0;
 global gl_swell: f32 = 0.0;
@@ -9057,7 +9058,7 @@ fn water_tick(x: i64, z: i64) {
     let c: f32 = gl_wide_c as f32;
     let want: f32 = min(clamp((c - 1.0) * 0.125, 0.0, 1.0) + clamp((c - 22.0) * 0.0556, 0.0, 1.0) + (gale_now() ? 0.8 : 0.0), 2.0);
     gl_wide = first ? want : gl_wide + clamp(want - gl_wide, 0.0 - 0.004, 0.004);
-    gl_wind = 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = max(gl_wide - 1.0, 0.0);
+    gl_wind = g_set_light != 0 ? 0.0 : 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = g_set_light != 0 ? 0.0 : max(gl_wide - 1.0, 0.0);
 }
 
 struct Wave { dir: vec3; tone: f32; crest: f32; }
@@ -9084,17 +9085,18 @@ fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let be: f32 = 1.6 * b + a - t * 0.24 * (o + 4.0);
     let p: f32 = sin((x * ux + z * uz) * k + be) * (1.0 - lg + o);
     let q: f32 = sin((x * vx + z * vz) * k + be - t * 0.24) * (lg - o);
+    let r: f32 = sin((odd ? x * 3.0 - z * 4.0 : x * 5.0 - z * 2.0) * k + 1.3 * p + b - t * 0.3 * (o + 4.0)) * (lg - o) * (1.0 - lg + o) * 2.4;
     let am: f32 = gl_wind * (0.05 + 0.16 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * sin(x * 0.564505 + z * 0.957204 - t * 0.7 + 1.5 * b));
     let hi: f32 = 0.03 + 0.08 * gl_swell;
-    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * (p * ux + q * vx * 0.5) * 0.32;
-    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * (p * uz + q * vz * 0.5) * 0.32;
+    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * ((p * ux + q * vx * 0.5) * 0.32 + r * 0.8);
+    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * ((p * uz + q * vz * 0.5) * 0.32 - r * 0.5);
     let ws: f32 = d.x * sx + d.z * sz;
     let mut w: Wave;
     w.dir = vec3(d.x + 3.0 * dy * sx, abs(dy + 3.0 * ws) + 0.07, d.z + 3.0 * dy * sz);
     let f: f32 = 1.0 - clamp(dy - ws * 1.5, 0.0, 1.0);
     let fr: f32 = f * f * f;
     w.crest = p + q + 0.35 * b;
-    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
+    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q + r)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
 
     let fo: f32 = a + gl_swell * 0.15 - 1.14 + min(row * 0.06, 0.06);
     if (fo > 0.0 && p + q > 0.0) { w.crest = fo + 0.02 * (p + q) > 0.012 ? 2.0 : 1.6; }
@@ -9530,9 +9532,10 @@ fn land(x: f32, y: f32) -> i64 {
         let ax: f32 = h.at.x + ox;
         let az: f32 = h.at.z + oz;
         b = bw;
-        if (!plain) { let w: Wave = water_waves(ax, az, d, h.far); tone = w.tone; crest = w.crest; if (side == 0) { sd = w.dir; } }
-        else if (side == 0) { tone = 1.0 + d.y; tone = tone * tone * tone; sd = vec3(d.x, 0.07 - d.y, d.z); }
-        if (sk < 0.3) { tone = min(tone, 0.1); sd = vec3(d.x, 0.0 - 1.0, d.z); }
+        let w: Wave = water_waves(ax, az, d, h.far);
+        tone = w.tone; crest = w.crest;
+        if (side == 0) { sd = w.dir; }
+        if (sk < 0.3) { tone = tone * 0.3 - 0.06; sd = vec3(0.0, 0.0 - 1.0, 0.0); }
         if (side == 0) {
             let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);
 
