@@ -29,6 +29,7 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -204,11 +205,28 @@ inline bool write_settings_text(const std::string& path, const std::string& text
     if (ok) ::fsync(::fileno(f));
 #endif
     ok = std::fclose(f) == 0 && ok;
-    if (!ok) return false;
+    if (!ok) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        return false;
+    }
     if (cut && cut()) return false;   // cut between the complete write and the rename
     std::error_code ec;
     std::filesystem::rename(tmp, path, ec);
-    return !ec;
+    if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        return false;
+    }
+#ifndef _WIN32
+    {
+        const std::filesystem::path dir = std::filesystem::path(path).parent_path();
+        const std::string dir_s = dir.empty() ? std::string(".") : dir.string();
+        const int dfd = ::open(dir_s.c_str(), O_RDONLY);
+        if (dfd >= 0) { ::fsync(dfd); ::close(dfd); }
+    }
+#endif
+    return true;
 #endif
 }
 

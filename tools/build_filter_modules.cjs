@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// build_filter_modules.cjs WASM_DIR OUT.js [--check]: writes web/console/filter_modules.js from the four filter modules
-// (howl, cascade, prism, squelch .wasm, made by `ember_cli emit-wasm --profile audio`), the scripts' @param defaults and
+// build_filter_modules.cjs WASM_DIR OUT.js [--check]: writes web/console/filter_modules.js from the six filter modules
+// (howl, cascade, prism, squelch, reverb_room, bus_glue .wasm, made by `ember_cli emit-wasm --profile audio`), the scripts' @param defaults and
 // web/console/filter_worklet.js. ASCII only, deterministic. --check compares instead of writing (exit 1 on a difference).
 const fs = require('fs');
 const path = require('path');
