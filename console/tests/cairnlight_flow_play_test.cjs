@@ -230,7 +230,7 @@ async function main() {
   if (want('house')) { section('a flooded house'); await house(s); }
   if (want('slag')) { section('slag'); await slag(s); }
   if (want('boat')) { section('a boat'); await boat(s); await cmd(s, 5, 2); }
-  if (want('save')) { section('the save'); const p = await boot(); await bank(p); await saved(p); }
+  if (want('save')) { section('the save'); const p = await boot(mutate('global g_ll_cap: i64 = 2;', 'global g_ll_cap: i64 = 1;')); await bank(p); await saved(p); }          // (on the land of rule 1: a pond of rule 2 lies where this scene lays its meadow, and what runs out of the cut pond would be counted, too)
   if (want('towers') && !QUICK) for (const [k, n] of [[K.LL_KETTLE, 'Kettles'], [K.LL_FEN, 'Fens'], [K.LL_CINDER, 'Cinderlands']]) { section('the tower of the ' + n); await tower(k, n); }
   if (want('controls')) {
     section('controls');

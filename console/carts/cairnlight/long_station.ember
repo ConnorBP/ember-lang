@@ -114,7 +114,7 @@ fn ck_fits(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
         if (ys == TK_GAP) { return false; }
         if (y >= 0 && abs(ys - y) > 1) { return false; }
         y = ys;
-        if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z))) { return false; }
+        if (vox_get(x, y + 1, z) != 0 || vox_get(x, y + 2, z) != 0 || !ck_wild(vox_get(x, y, z)) || (wd_world_ver() >= 2 && lq_clear(x, z))) { return false; }          // (nor through a cave's mouth or a small place of land 2)
     }
     return true;
 }

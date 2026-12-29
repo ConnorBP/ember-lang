@@ -14,6 +14,8 @@ import "long_roads.ember";
 import "long_fill.ember";
 import "long_water.ember";
 import "long_caves.ember";
+import "long_caves2.ember";
+import "long_places2.ember";
 import "long_far.ember";
 const LL_POOL_DX: i64 = 6;   // the Kettles' pool beside the tower: its middle lies 6 blocks east of the fire
 const LL_SEA: i64 = 16;      // water fills the cells up to and with y = 16
