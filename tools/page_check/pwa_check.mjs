@@ -183,9 +183,9 @@ try {
       const n = JSON.parse(loaded);
       check((n.Archivo || 0) >= 1 && (n['JetBrains Mono'] || 0) >= 1, 'offline: the page fonts come from the cache (loaded faces ' + loaded + ')');
     }
-    await sleep(600);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
-    await sleep(300);
+    await wait('innerWidth === 1180 && innerHeight === 940', 5000);
+    await g.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true });
     const shot = await g.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, 'offline_page.png'), Buffer.from(shot.result.data, 'base64'));
     for (const [name, q, id] of [['a cart link in other letters', '?cart=LAST_EMBER', 'last_ember'], ['a cart link to WARMLINGS', '?cart=warmlings', 'warmlings'], ['index.html with a cart link', 'index.html?cart=hello', 'hello']]) {
