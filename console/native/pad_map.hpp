@@ -180,9 +180,7 @@ inline int caps_controller() {
 }
 inline int caps_raw(const RawSnap& r) {
     if (raw_is_ans13(r)) return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad | kCapClicks;
-    int c = kCapLeftStick | (r.hat0 != 0 ? kCapDpad : 0);
-    if (r.naxes >= 4) c |= kCapRightStick;
-    if (r.nbuttons >= 4) c |= kCapXY;
+    int c = (r.naxes >= 2 ? kCapLeftStick : 0) | (r.hat0 != 0 ? kCapDpad : 0);
     return c;
 }
 

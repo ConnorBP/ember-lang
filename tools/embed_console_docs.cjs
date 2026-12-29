@@ -53,6 +53,7 @@ const APPLIES = [
   {"page": "20-api/40-math-vectors.md", "id": "doc-quat", "s": "none", "note": "there is no quat type."},
   {"page": "20-api/40-math-vectors.md", "id": "doc-mat4", "s": "none", "note": "there is no mat4 type."},
   {"page": "20-api/50-arrays.md", "id": null, "s": "none", "note": "there are no array handles. Use fixed arrays (T[N]) and pools of structs (Ember Pocket page, section 10)."},
+  {"page": "20-api/60-threads.md", "id": null, "s": "none", "note": "threads are not enabled in the sandboxed Ember Pocket console."},
   {"page": "30-examples/10-fibonacci.md", "id": null, "s": "swap", "note": "runs after four swaps: fn main -> @entry, the final return 0 of main -> return 1 (0 or less means the cart does not start; the helpers keep their return 0), print_i64(n) -> tracen(n), and each assertion call -> if (a != b) { trace(\"FAIL\"); tracen(a); }."},
   {"page": "30-examples/20-vector-math.md", "id": null, "s": "none", "note": "every example uses vec3, vec4, quat, mat4 or an assertion native, and none of them exist here."},
   {"page": "30-examples/50-bubble-sort.md", "id": null, "s": "swap", "note": "runs after three swaps: fn main -> @entry, the final return 0 of main -> return 1 (0 or less means the cart does not start; is_sorted keeps its return 0), and each assertion call -> if (a != b) { trace(\"FAIL\"); tracen(a); }."}
@@ -135,7 +136,7 @@ const SECTIONS = [
   { name: 'Ember Pocket', pages: ['40-console/00-ember-pocket.md', '40-console/10-dynamic-audio.md', '40-console/11-tilemap-editor.md', '40-console/12-cart-market.md', '40-console/13-develop-locally.md', '40-console/20-gpu-shaders.md'] },
   { name: 'Language', pages: ['10-language/10-types.md', '10-language/20-declarations.md', '10-language/30-statements.md', '10-language/40-expressions-operators.md', '10-language/50-gotchas.md'] },
   { name: 'Examples', pages: ['30-examples/10-fibonacci.md', '30-examples/50-bubble-sort.md'] },
-  { name: 'Ember outside the console', folded: true, pages: ['00-index.md', '01-getting-started.md', '20-api/00-overview.md', '20-api/10-io-debug.md', '20-api/20-assertions.md', '20-api/30-strings.md', '20-api/40-math-vectors.md', '20-api/50-arrays.md', '30-examples/20-vector-math.md'] }
+  { name: 'Ember outside the console', folded: true, pages: ['00-index.md', '01-getting-started.md', '20-api/00-overview.md', '20-api/10-io-debug.md', '20-api/20-assertions.md', '20-api/30-strings.md', '20-api/40-math-vectors.md', '20-api/50-arrays.md', '20-api/60-threads.md', '30-examples/20-vector-math.md'] }
 ];
 // TITLES: a page title the first heading does not give (the heading is the title otherwise)
 const TITLES = {
