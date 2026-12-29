@@ -33,7 +33,13 @@ const undo = async () => {
   const prev = await text();
   if (S.touch) await ev('EP.App.editor().ext.undo()'); else { await focusEditor(); await S.key('z', 'KeyZ', 90, 2); }
   await wait('EP.App.editor().getValue() !== ' + JSON.stringify(prev), 5000);
-  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  // Wait for the palette panel's debounced refresh so a stale .pl-hex cannot re-commit on blur.
+  await wait(`(function () {
+    const hs = document.querySelectorAll('#paletteBody .pl-hex');
+    if (!hs.length) return true;
+    const t = EP.App.editor().getValue().toLowerCase();
+    return Array.prototype.every.call(hs, function (h) { return t.indexOf(h.value.toLowerCase()) >= 0; });
+  })()`, 5000);
 };
 const openPanel = async (mobile) => {
   if (mobile) { await ev("EP.App.phone.open('palette')"); await wait("document.querySelector('#palettePanel').open", 10000); }

@@ -95,9 +95,15 @@ async function runModule(tag, hash) {
     await ev(`(function () { const s = document.querySelector('#tilemapBody select[aria-label="Map"]'); s.value = '0'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     check(await wait('EP.App.session().active === "zones.ember" && !!document.querySelector("#tilemapBody .tm-badge") && !!document.querySelector("#tilemapBody .tm-canvas")', 8000), T('selecting kelp_shelf opens zones.ember in editor'));
 
+    const nonBlank = await wait(`(function () {
+      const c = document.querySelector('#tilemapBody .tm-canvas');
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) return true;
+      return false;
+    })()`, 8000);
     const badge = await ev("document.querySelector('#tilemapBody .tm-badge').textContent");
     const chipsN = await ev("document.querySelectorAll('#tilemapBody .tm-chip').length");
-    const nonBlank = await ev(`(function () { const c = document.querySelector('#tilemapBody .tm-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`);
     check(badge === '32x24 (10px)' && chipsN >= 10 && nonBlank, T('kelp_shelf renders on canvas (' + badge + ', ' + chipsN + ' legend tiles, non-blank pixels)'));
     await shot('tidewatch_open');
 
