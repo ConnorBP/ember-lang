@@ -266,8 +266,8 @@ function createLeaderboardStore(opts) {
       return { ok: false, status: 400, error: 'invalid score (must be integer in [-2000000000, 2000000000])' };
     }
     const cap = boardMaxScore(slug, board);
-    if (cap !== null && score > cap) {
-      return { ok: false, status: 400, error: 'score is not possible on this board (at most ' + cap + ')' };
+    if (cap !== null && (score < 0 || score > cap)) {
+      return { ok: false, status: 400, error: 'score is not possible on this board (must be in [0, ' + cap + '])' };
     }
     if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') {
       return { ok: false, status: 400, error: 'higher_is_better must be boolean' };

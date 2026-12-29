@@ -445,12 +445,15 @@ async function runCfAiReview(env, kv, entry, sourceText, skipCache, quotaExceede
         else {
           const cats = [];
           let flagged = false;
+          let malformed = false;
           for (const r of results.slice(0, chunks.length)) {
-            if (!r) continue;
+            if (!r || typeof r !== 'object') { malformed = true; break; }
             if (r.flagged) flagged = true;
-            if (r.categories) for (const k of Object.keys(r.categories)) if (r.categories[k] === true && !cats.includes(k)) cats.push(k);
+            if (r.categories && typeof r.categories === 'object') for (const k of Object.keys(r.categories)) if (r.categories[k] === true && !cats.includes(k)) cats.push(k);
           }
-          modResult = { ok: true, flagged: flagged || cats.length > 0, categories: cats, error: '' };
+          modResult = malformed
+            ? { ok: false, flagged: false, categories: [], error: 'malformed moderation response' }
+            : { ok: true, flagged: flagged || cats.length > 0, categories: cats, error: '' };
         }
       }
     } catch (e) {
@@ -1216,6 +1219,12 @@ async function authenticateRequest(request, env) {
   if (!user) {
     return { hasCookie: true, authenticated: false, user: null, session: null, cookies, error: 'user not found' };
   }
+  if (user.sessions_revoked_at) {
+    const sessIatMs = typeof sess.iat_ms === 'number' ? sess.iat_ms : (Date.parse(sess.created_at || '') || 0);
+    if (sessIatMs < user.sessions_revoked_at) {
+      return { hasCookie: true, authenticated: false, user: null, session: null, cookies, error: 'session revoked or expired' };
+    }
+  }
   // a right that came from the settings' list ends with the list, without waiting for the next sign-in
   let effective = user;
   if (user.boot_admin && user.role === 'admin' && !isBootstrapAdmin(env, user.id, user.email, user.email_verified)) {
@@ -1797,7 +1806,7 @@ async function handleAuthCallback(request, env, url) {
   const sid = randomToken(32);
   const csrfToken = randomToken(32);
   const exp = nowSec + SESSION_TTL_SEC;
-  const sess = { sid, user_id: user.id, csrf_token: csrfToken, created_at: nowIso, exp };
+  const sess = { sid, user_id: user.id, csrf_token: csrfToken, created_at: nowIso, iat_ms: Date.now(), exp };
   await kv.put('sess:' + sid, JSON.stringify(sess), { expirationTtl: SESSION_TTL_SEC + 10 });
   const uSids = (await kv.get('user_sessions:' + user.id, 'json')) || [];
   uSids.push(sid);
@@ -2414,6 +2423,7 @@ async function handleAdminRoute(request, env, url) {
       }
       target.banned = body.banned;
       if (body.banned) {
+        target.sessions_revoked_at = Date.now();
         const sids = (await kv.get('user_sessions:' + target.id, 'json')) || [];
         for (const sid of sids) await kvDelete(kv, 'sess:' + sid);
         await kvDelete(kv, 'user_sessions:' + target.id);

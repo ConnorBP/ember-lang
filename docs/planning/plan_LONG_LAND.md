@@ -311,13 +311,15 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 
 | What | Numbers |
 |---|---|
-| kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
-| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do) |
+| kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words, changed with `thing_set`), 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done" (a cache that was opened; in the stop of an old line: its cart was put there), 41 light door (not used: a door's nine blocks are its state), 42 the part of a keeper's room was taken (in its desk); 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do, and the stone and the sun of a light door, the page and the part on a desk) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
-| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51, 56, 57 and 61 to 63 free (the Wicks are bodies of boxes) |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153): reuse (a box of a body shows only the corner of a picture) or raise the table |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
+| numbers of the land (`@land(n)`, `@far(n)`, `LL_NEWEST`; a region file holds the one it was built under) | 1 the land of waves 1 to 3, frozen: `cairnlight_land_pins.json` never changes by a byte; 2 the caves, light doors and small places, frozen when published: `cairnlight_land_pins2.json`; 3 wave 6 |
+| units a piece, mean / most (limit 480,000 / 720,000 for land 2) | land 1: 345,000 / 601,000; land 2: 405,400 / 680,477 |
 
 ### 4.6 Caves
 
@@ -334,12 +336,21 @@ Wave 4 gives each a sign that can be read **from outside**:
 
 SHINE MOSS grows only on the way to a hall: whoever notices needs no marks.
 
+**As built (2026-12-29, land 2).** `long_caves2.ember` makes them, `long_keeper.ember` is the game's side.
+
+- A lot of 64 x 64 blocks holds at most one site, wholly inside it, so no border of a region (512) ever cuts one. Sites keep clear of fires, villages, roads, the huts of home, rule 1's places and open water below. The nearest signed mouth lies 35 to 212 blocks from home's fire on 60 lands, 89 in the middle; 252 of 320 marches have one at least, 82 of 320 a keeper's stair.
+- A mouth is an outcrop 13 wide with a hole that goes down at once; each sign has a shape and a colour of its own. The hall is round, 13 across, up to 6 high.
+- **The door opens at light 8, not 12:** slag gives 11 beside the stone, a burning block 10, the ember pot 9. It stands open for whoever is about in the room and shuts behind one who sits down there for the night. It rises through running water; no keg breaks it.
+- **By night** a hall with a light in it and a keeper's room are safe places in the words of the goal, and one may sit down there. The way down is none.
+- The far map knows no outcrops and no towers (far cells of land 2 are those of land 1), so they appear at about 96 blocks.
+- **An old world** is of land 1 and stays so, also where nobody has been yet, until its player chooses GROW. Then every region of 512 blocks in which nothing was ever changed takes land 2. Whoever stood where a rock stands now stands beside it.
+
 ### 4.7 Small places
 
 Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or village, never the kind of its eight neighbours. A straight walk meets one every 29 seconds on average [PC]. Each has something to take, to use or to know.
 
 - **Wave 1 (4):** hut with a cache; ring of standing stones, bronze in its middle; star crater with sky-iron; watch post with a far view.
-- **Wave 4 (12):** stub of old track with a cart that still rolls; broken bridge without a road; sunken boat; charcoal stack; shadow tower (at the hour on its stone the tip of its shadow lies on the cache); well into a cave; sluice with a dry lake; frozen ship; salt pan; keeper's grave with a page; Mossback's nest; an arch, and nothing but an arch.
+- **Wave 4 (12), built with land 2:** stub of old track with a cart that still rolls (the land cannot hold a cart: the game puts it there once, when one first comes near); broken bridge without a road; sunken boat; charcoal stack; shadow tower (at the hour on its stone the tip of its shadow lies on the cache); well into a cave; sluice with a dry lake; frozen ship; salt pan; keeper's grave with a page; Mossback's nest; an arch, and nothing but an arch.
 - **Wave 6 (8, land number 3):** old belt works; bell frame without its bell; bee tree; lightning tree; kite mast; orchard; a kiln still warm; a camp of two Wicks who got lost.
 
 ### 4.8 The Wicks, loads and orders (waves 2 and 3)
