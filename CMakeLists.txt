@@ -2562,6 +2562,9 @@ if(NOT WIN32)
         # control: a deliberately broken block must make the guide test fail
         set_tests_properties(guide_blocks_broken_block PROPERTIES WILL_FAIL TRUE)
         set_tests_properties(guide_blocks guide_blocks_broken_block PROPERTIES TIMEOUT 120)
+        add_test(NAME cli_helpers_e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_helpers_e2e_test.py
+                 ${EMBER_TEST_CLI} $<TARGET_FILE:sema_check> ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(cli_helpers_e2e PROPERTIES TIMEOUT 120)
     endif()
     if(EMBER_TEST_EMULATOR)
         # Bundled exes are foreign ELFs: the test prefixes them with this.

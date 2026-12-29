@@ -330,8 +330,9 @@ static void usage(FILE* out) {
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
         "  ember natives [--md|--json] [--include-internal]\n"
         "                       export the CLI's live NativeSig table as Markdown or JSON\n"
-        "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
-        "                       run every .ember file in <dir> (default tests/lang/);\n"
+        "  ember test [dir|file.ember] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
+        "                       run every .ember file in <dir> (default tests/lang/),\n"
+        "                       or discover and run @test functions in <file.ember> (TAP v13);\n"
         "                       each file runs in a forked child for state isolation\n"
         "                       (--in-process runs them in one process for debugging;\n"
         "                       --strict-expect compares the entry's full return value\n"
@@ -2499,17 +2500,17 @@ static int run_annotated_tests_file(const std::string& path, bool force_debug) {
         std::string captured;
         bool captured_ok = false;
         RunResult r = run_capturing_stderr(path, opts, captured, captured_ok);
-        const bool is_bool = dt.fn && dt.fn->ret && dt.fn->ret->prim == ember::Prim::Bool;
-        const bool ok = is_bool ? (r.exit_code == 1) : (r.exit_code == 0);
+        const bool is_bool = dt.fn && dt.fn->ret && dt.fn->ret->is_bool();
+        const bool ok = (r.status == RunStatus::Ran) && (is_bool ? (r.entry_ret != 0) : (r.entry_ret == 0));
         ember::test_discovery::TestOutcome o;
         o.name = dt.display_name;
         o.ok = ok;
         if (!ok) {
             ++failed;
-            if (r.exit_code == 70) o.detail = "trapped (exit 70)";
-            else if (r.exit_code == 2) o.detail = "compile error (exit 2)";
+            if (r.status == RunStatus::Trapped) o.detail = "trapped (exit 70)";
+            else if (r.status == RunStatus::NotRun) o.detail = "compile error (exit 2)";
             else if (is_bool) o.detail = "returned false";
-            else o.detail = "returned " + std::to_string(r.exit_code);
+            else o.detail = "returned " + std::to_string(r.entry_ret);
         }
         outcomes.push_back(std::move(o));
     }
