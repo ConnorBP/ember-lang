@@ -252,6 +252,12 @@
             <button type="button" class="tb-btn" id="btnSavesClear" disabled>Clear this cart's saves</button>
             <input type="file" id="savesFile" class="sr" tabindex="-1" aria-hidden="true">
           </div>
+          <div class="saves-row" id="worldsRow" hidden>
+            <button type="button" class="tb-btn" id="btnWorldsExport">Export this cart's worlds</button>
+            <button type="button" class="tb-btn" id="btnWorldsImport">Import worlds</button>
+            <input type="file" id="worldsFile" class="sr" tabindex="-1" aria-hidden="true">
+            <span class="saves-note" id="worldsNote">Worlds you built are too large for the save file: they go in a file of their own, one for each cart.</span>
+          </div>
           <div class="saves-row" id="savesPrevRow" hidden>
             <button type="button" class="tb-btn" id="btnSavesPrev">Put back previous saves</button>
             <span class="saves-note" id="savesPrevNote"></span>
@@ -383,6 +389,7 @@
 <script src="ide_find.js"></script>
 <script src="ide_sprite.js"></script>
 <script src="saves.js"></script>
+<script src="world_file.js"></script>
 <script src="cart_bundle.js"></script>
 <script src="cart_fetch.js"></script>
 <script src="one_version.js"></script>

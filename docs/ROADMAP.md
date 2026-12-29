@@ -4074,3 +4074,7 @@ Open points: `TODO.md`, "Glass and Ice One Sees Through".
 - **Next:** faster land (`ll-fast`), then the limit goes to 10 blocks a second; orders and loads; stations as links between villages.
 
 Open points: `TODO.md`, "Track and Rail Carts".
+
+## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
+
+- Several endless worlds side by side, each with its own save and the version of the land it was made with; new worlds get the newest land, old ones grow only when their player asks for it. Before the caves.

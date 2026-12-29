@@ -217,6 +217,9 @@ wave1_music_wasm_and_fast() {
   # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
   node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
   grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }
+  # world_file_test: the worlds of a cart as a file (Saves > Export the worlds): what a stranger's file may hold, and in and out of the store whole or not at all; node only
+  node "$ROOT/console/tests/world_file_test.cjs" "$ROOT" > "$LOGDIR/world_file.log" 2>&1 || { show_log 40 "$LOGDIR/world_file.log"; echo "::error::world_file_test failed"; sub_rc=1; }
+  grep -q '^world_file_test: PASS$' "$LOGDIR/world_file.log" || { show_log 20 "$LOGDIR/world_file.log"; echo "::error::world_file_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
@@ -540,6 +543,9 @@ wave2_cairnlight_long() {
   node "$ROOT/console/tests/cairnlight_long_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_long.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test failed"; sub_rc=1; }
   grep -q '^cairnlight_long_test: PASS' "$LOGDIR/cairnlight_long.log" || { show_log 20 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_long_test: $((SECONDS - t_cl)) s (time is information only)"
+  # cairnlight_worlds_test: many worlds in the Long Land (the list, seeds of the player's choice and their one rule, each world with its land, a land that grows only on GROW, kills while worlds are made, saved, switched and erased, saves of every version, the game as it was against many worlds, no room, the pad and the D-pad alone, 200 seeds with a way to the first fire)
+  node "$ROOT/console/tests/cairnlight_worlds_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_worlds.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_worlds_test: PASS' "$LOGDIR/cairnlight_worlds.log" || { show_log 20 "$LOGDIR/cairnlight_worlds.log"; echo "::error::cairnlight_worlds_test printed no PASS line"; sub_rc=1; }
   # the village that wakes (ll-folk): sleeps, wakes with its fire, restart and a walk away and back, Wicks never in blocks, lines fit, gift once, light lost and found
   node "$ROOT/console/tests/cairnlight_folk_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_folk.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test failed"; sub_rc=1; }
   grep -q '^cairnlight_folk_test: PASS' "$LOGDIR/cairnlight_folk.log" || { show_log 20 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test printed no PASS line"; sub_rc=1; }

@@ -422,11 +422,12 @@ async function keptSection() {
   control(!r.seed, 'a damaged block takes a new seed: the old regions lie on another land');
   const left = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.flush();
-    for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 3); let n = 0; while (b.st.mode !== 1 && n++ < 4000) await b.idle(1); await b.idle(40); await b.flush(); saves(b);
-    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);
+    await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.DOWN, 4); await b.idle(6); await b.press(BTN.A, 4); await b.idle(8); await b.press(BTN.A, 4);       // the list: NEW WORLD, START (a world of its own, HOME stays)
+    let n = 0; while (b.st.mode !== 2 && n++ < 4000) await b.idle(1); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.idle(10); await b.flush(); saves(b);
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 4); await b.idle(6); await b.press(BTN.A, 4); await b.idle(6); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);       // the list on the world played last, PLAY
   };
-  check((await left(CART)) === 0, 'a new world is begun and left at the title: the next start does not find the old satchel');
-  control((await left(mutate(CART, 'if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }', ''))) === 9, 'the old block left in the store');
+  check((await left(CART)) === 0, 'a new world from the list is begun and left at the title: the next start plays it, with none of the old satchel');
+  control((await left(mutate(mutate(CART, 'let i: i64 = wd_create(g_wd_nn[0..g_wd_nnl], g_wd_ns, g_wd_ntl > 0 ? g_wd_nt[0..g_wd_ntl] : "", g_wd_nv);', 'let i: i64 = 0;'), 'g_wd_cur = i;\n            wd_write();\n            wd_load_world(1, 1);', 'g_wd_cur = i;\n            wd_load_world(1, 0);'))) === 9, 'a new world that is the old one, loaded as it was: its satchel is found');
   // the store never writes over a damaged world: without a way out nothing would ever be saved again. HOLD B at the title is that way: the damaged block leaves the store, the next save is kept
   const wayOut = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); host.bs.slots[3] = { a: { counter: 5, bytes: new Uint8Array(64), torn: true }, b: { counter: 4, bytes: new Uint8Array(64), torn: true } }; host.bs.damaged[3] = true;
@@ -438,9 +439,9 @@ async function keptSection() {
   };
   let w = await wayOut(CART);
   check(w.stuck && w.laid && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
-  w = await wayOut(mutate(CART, '(g_have_save != 0 || save_bad()) && btn(5)', 'g_have_save != 0 && btn(5)'));
+  w = await wayOut(mutate(CART, '(save_bad() && g_wd_cur == 0)', '(g_have_save != 0 && g_wd_cur == 0)'));
   control(!w.laid && w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
-  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
+  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? sl + 16 * 8 : sl)', 'blob_save(g_sv[..], sl + 16 * 8)'));
   control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
   // the same way out on the island (its world lies in slot 1): whoever has a damaged island stays there, is told, and HOLD B lays a new one that is saved
   const isle = async (src) => {

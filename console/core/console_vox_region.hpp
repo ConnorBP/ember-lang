@@ -60,6 +60,8 @@ int64_t reg_erase_world(int64_t id);
 int64_t reg_saved();
 void reg_set_newest(int n);                                // the cart's newest land rule (@land(2)); 1 without a number
 int reg_newest();
+void reg_set_cap(int n);                                  // vox_land(n): the next vox_endless world uses rule n (at most the newest) for all land nobody has changed; 0 or none: the newest
+int reg_cap();                                            // the same for the world in play
 int reg_rule_of_piece(int64_t cx, int64_t cz);             // the rule the piece is made with: its region's number (a region that was never changed takes the newest; one above the newest gets the newest)
 int reg_rule_of_cell(int64_t fx, int64_t fz);              // the same for far cell (fx, fz)
 int reg_land_of_region(int64_t rx, int64_t rz);            // for the tests: the number the region holds (0 none yet)

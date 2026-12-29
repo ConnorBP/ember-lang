@@ -1,6 +1,6 @@
 ---
 name: ember-console
-description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 158 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
+description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 159 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
 ---
 
 # Ember Pocket Game Console & Engine Skill (Runtime `1.3.0`)
@@ -19,7 +19,7 @@ Reference for creating games ("carts") for **Ember Pocket (`EP-16`)** and **Embe
 | Cost guides | Handheld ANS13 JIT: ~`5.4 ns/unit`; web WASM: ~`1.3 ns/unit`; web interpreter: ~`22 ns/unit` |
 | Sprites | `64` slots (`0..63`), max `32×32` px |
 | Audio queue | `32` SFX records + `12` music records per tick (`kMusicEvents = 12`, max 9/tick with pad triad) |
-| Saves | `64` `i32` slots (`save`/`load`) + `4` big blob slots up to `128 KiB` each (`blob_*`) + endless world regions (`2 MiB` / region, `64 MiB` total) |
+| Saves | `64` `i32` slots (`save`/`load`) + `16` big blob slots up to `128 KiB` each (`blob_*`) + endless world regions (`2 MiB` / region, `64 MiB` total) |
 | Max source / globals | `1,048,576` bytes (`1 MiB`) each |
 | Runtime version | `1.3.0` (`runtime_version()` returns `10300`) |
 | Shells | `pocket` (`EP-16`: D-pad, A/B, Start/Select) or `plus` (`EP-16+`: adds dual analog sticks, X/Y, L/R shoulders) |
@@ -117,7 +117,7 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 
 ---
 
-## 3. Complete Console Native Reference (158 natives + `ext_math`)
+## 3. Complete Console Native Reference (159 natives + `ext_math`)
 
 ### Screen, Drawing & Palettes
 ```ember
@@ -322,6 +322,7 @@ vox_flow(source, running, how, meets) -> i64   // source: the still block you wr
 //        | largest pond of the land that runs dry << 28 | 1 << 40: flow_next tells every place it comes to
 //   meets: the other liquid's source | the still block both make << 8 (0: none)
 vox_level(x, y, z) -> i64           // 0 nothing, else height 1..8 | 16 falls | 32 a source | way it runs << 8 (1..8: +z, +z+x, +x, ...)
+vox_land(n) -> i64                 // before vox_endless: this world uses land rule n (at most @land's newest) for land nobody changed; 0 the newest
 vox_dip(x, y, z) -> i64             // a bucket: the source's block or 0; takes a lone source, running water without loss
 flow_next() -> i64; flow_was() -> i64   // next place washed away, set or (bit 40) come to, -1 none; what stood there
 // All that runs is worked out from sources and solid blocks: same blocks, same water. Never write the running block yourself.

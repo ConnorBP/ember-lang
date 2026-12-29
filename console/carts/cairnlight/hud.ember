@@ -330,8 +330,8 @@ fn draw_loading() {
     rect(42, 84, (min_i64(g_gen, gen_total()) * 76) / gen_total(), 4);
 }
 
-fn draw_title() {
-    // the island turns slowly behind the title
+// the island (or the Long Land) turning slowly behind the title and behind the list of worlds
+fn title_view() {
     let a: i64 = (g_mt * 3) & 4095;
     let far: bool = g_world == 3 && g_have_save == 0;      // a new Long Land: round the cold tower, over the trees; one that was begun: round the place where one left it
     let rr: i64 = far ? 21 * 256 : 9 * 256;
@@ -339,6 +339,9 @@ fn draw_title() {
     let ez: i64 = g_world == 3 ? g_pz - (far ? 1024 : 0) + (icos(a) * rr) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
     view_setup(ex, g_world == 3 ? g_py + (far ? 11 * 256 : 6 * 256) : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
+}
+fn draw_title() {
+    title_view();
     // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
     title_logo_draw(3, 2, g_mt);
     panel(8, 61, 144, 18);
@@ -371,8 +374,12 @@ fn draw_title() {
     let bad: bool = g_have_save == 0 && save_bad();      // the stored world cannot be read and is never written over: say so, and say the way out
     cursor(12, 123);
     if (bad) { color(C_FLAME); text("THE SAVE IS DAMAGED"); color(C_DIM); } else { text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS"); }
-    if (g_have_save != 0 || bad) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
-    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
+    let many: bool = g_world == 3 && wd_count() > 1;       // more than one world: the name of the one that A goes on with, and the way to the others
+    if (many) { color(C_AMBER); cursor(92, 123); wd_name_text(g_wd_cur); color(C_DIM); }
+    if (bad && (!many || g_wd_cur == 0)) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
+    else if (g_world == 3) { if (many || g_have_save != 0) { cursor(12, 131); } else { cursor(88, 123); } text("UP DOWN: WORLDS"); }
+    else if (g_have_save != 0) { cursor(12, 131); text(kb() ? "HOLD X: A NEW WORLD" : "HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(kb() ? 92 : 108, 131); text(kb() ? "SPACE: CONTINUE" : "A: CONTINUE"); } else if (bad || many) { cursor(kb() ? 100 : 116, 131); text(kb() ? "SPACE: BEGIN" : "A: BEGIN"); } else { ctext(131, C_GOOD, kb() ? "PRESS SPACE TO BEGIN" : "PRESS A TO BEGIN"); } }
 }
 
 

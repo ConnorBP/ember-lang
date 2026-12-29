@@ -236,7 +236,7 @@ const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'p
 // What the host keeps between runs of a cart: the two copies of each big-save slot (the files of the native host, the records of the
 // web one). `torn` marks a copy that a kill left half written: it fails its check, as the host's CRC would show.
 class BlobStore {
-  constructor() { this.slots = [0, 1, 2, 3].map(() => ({ a: null, b: null })); this.damaged = [false, false, false, false]; }
+  constructor() { this.slots = Array.from({ length: 16 }, () => ({ a: null, b: null })); this.damaged = Array(16).fill(false); }
   best(slot) {
     const { a, b } = this.slots[slot];
     const ok = (c) => c && !c.torn;
@@ -258,7 +258,7 @@ class Sess {
   // the host's side of the big saves: hand the stored world over (after the cart is loaded), and after each tick take what the cart saved
   attach(store, delay) {
     this.store = store; this.delay = delay === undefined ? 1 : delay;
-    for (let slot = 0; slot < 4; slot++) {
+    for (let slot = 0; slot < 16; slot++) {
       const best = store.damaged[slot] ? null : store.best(slot);
       if (best) { this.M.HEAPU8.set(best.bytes, this.M._ec_blob_buffer(slot)); this.M._ec_blob_provide(slot, best.bytes.length, 2, best.counter); }
       else this.M._ec_blob_provide(slot, 0, store.damaged[slot] ? 4 : 0, 0);
@@ -266,10 +266,10 @@ class Sess {
   }
   blobPoll() {
     const M = this.M;
-    for (let slot = 0; slot < 4; slot++) {
+    for (let slot = 0; slot < 16; slot++) {
       if (!M._ec_blob_pending(slot)) continue;
       const n = M._ec_blob_len(slot), ctr = M._ec_blob_counter(slot), p = M._ec_blob_data(slot);
-      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.delay });
+      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.slotDelay ? this.slotDelay(slot) : this.delay });
       M._ec_blob_taken(slot);
     }
     for (const q of this.queue.slice()) {

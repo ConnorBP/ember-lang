@@ -1908,3 +1908,18 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [ ] No person has sat through a night yet: whether twelve seconds are right, and whether one finds the workstone without being told.
 - [ ] The three older islands have none of this: their first night is as hard as it was, and only a bedroll skips it.
 - [ ] Sitting is told by a prompt and by the goal of the first night; in later nights only by the prompt.
+
+## Many Worlds in Cairnlight, Each With Its Version (2026-12-28)
+
+- [x] A menu of worlds in the Long Land: UP, DOWN or X on the title opens the list; a new one (name, seed, land), play, rename, erase (asked twice, the second time with a hold); each line shows a sign, the name, the seed, the land's version, the day and the fires that burn; the world played last stands on top. Up to twelve worlds. A on the title goes on in the world named there.
+- [x] Custom seeds: a number up to 1,073,741,823 or a word, picked in a letter field with a pad, a D-pad alone or the keys; every world shows its seed and its land's version, and the version can be chosen when a world is made. The rule stands in the guide and is pinned.
+- [x] Every world has its own save beside its own regions; the world of today is HOME, untouched in its slot, with nothing lost, and is land 1. Saves of every published version load. Each block names its world, so a lost or damaged list is made anew from them.
+- [x] A world keeps the version of the land it was made with, everywhere, until its player says GROW (`vox_land`).
+- [x] The page writes the worlds of a cart into a file and takes them back out of it, whole or not at all.
+- [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
+- [ ] The same menu for the three older worlds: they have one save each.
+- [ ] Typing a seed or a name on the keyboard: the console has no word for a typed character yet.
+- [ ] A button that copies the seed on the page.
+- [ ] Two windows that make a world in the same moment can take the same slot; the later save wins.
+- [ ] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more.
+- [ ] One world out of a file: an import takes the place of all of them.
