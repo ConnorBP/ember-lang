@@ -130,8 +130,9 @@ fn lm_held() -> i64 {          // the strength of the light you carry: 0 none (l
 fn lm_eye_dark(ex: i64, ey: i64, ez: i64) {
     let l: i64 = vox_light(ex >> 8, ey >> 8, ez >> 8);
     if (l < 0) { return; }
-    let to: f32 = clamp(1.4 - ((l >> 4) & 7) as f32 * 0.25, 0.0, 1.0);
-    lm_dark = lm_dark + clamp(to - lm_dark, 0.0 - 0.04, lm_held() > 0 ? 0.04 : 0.0125);
+    let sky: f32 = ((l >> 4) & 7) as f32;
+    let to: f32 = lm_held() > 0 ? clamp((7.0 - sky) * 0.4, 0.0, 1.0) : clamp(1.4 - sky * 0.25, 0.0, 1.0);          // (a lamp is of use from the first step out of the open)
+    lm_dark = lm_dark + clamp(to - lm_dark, 0.0 - 0.04, lm_held() > 0 ? 0.05 : 0.0125);
 }
 fn lm_lantern(now: i64, ex: i64, ey: i64, ez: i64, yaw16: i64, night: f32) {
     let a: f32 = yaw16 as f32 * 0.0000958738;          // 65536 to a turn
