@@ -291,8 +291,8 @@ fn ld_carry_tick() {
     // glass sand runs out on a bumpy way: a jump, a landing, a step up of a block
     if (ld_good == 5) {
         let mut bump: i64 = 0;
-        if (g_jumps != ld_jumps0) { bump += 130; }
-        if (g_ground != 0 && (g_py - ld_py0) >= 200 && (g_py - ld_py0) < 600) { bump += 90; }
+        if (g_jumps != ld_jumps0) { bump += 360; }
+        if (g_ground != 0 && (g_py - ld_py0) >= 200 && (g_py - ld_py0) < 600) { bump += 240; }
         if (bump > 0) { ld_state -= bump; if (ld_state <= 0) { let g: i64 = ld_good; ld_good = 0 - 1; ld_state = 0; ld_gone(g, 0, x, y, z, false); return; } }
     }
     ld_jumps0 = g_jumps; ld_py0 = g_py;

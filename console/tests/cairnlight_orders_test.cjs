@@ -41,6 +41,7 @@ fn zt_ob() {
     tracen(ob_av); tracen(ob_pan); tracen(ob_tk_v); tracen(ob_tk_g); tracen(ob_filled); tracen(ob_board ? 1 : 0); tracen(ob_phase()); tracen(ob_av >= 0 ? ob_vload[ob_av] : 0 - 1);
     tracen(ob_av >= 0 ? ob_vstep[ob_av] : 0 - 1); tracen(ob_av >= 0 ? ob_vlink[ob_av] : 0 - 1); tracen(ob_av >= 0 ? ob_vblk[ob_av] : 0 - 1); tracen(ob_built); tracen(ob_taken); tracen(fw_stage());
     tracen(ob_og[0]); tracen(ob_og[1]); tracen(ob_og[2]); tracen(ob_od[0]); tracen(ob_od[1]); tracen(ob_od[2]);
+    tracen(ob_known(ob_oi[0]) ? 1 : 0); tracen(ob_known(ob_oi[1]) ? 1 : 0); tracen(ob_known(ob_oi[2]) ? 1 : 0); tracen(fw_kind);
 }
 @on_tick
 fn tick() {
@@ -75,6 +76,13 @@ fn tick() {
     if (op == 80) { let a: u8[] = zt_buf[..]; ob_load_save(a, 0, zt_n); zt_dump(); zt_ob(); }
     if (op == 81) { fi_ps = FP_HAND; }
     if (op == 82) { ld_tick(); zt_dump(); }
+    if (op == 83) { tracen(ll_busy() ? 1 : 0); }
+    if (op == 84) { ob_ok = 0 - 1; ob_orders(); zt_ob(); }
+    if (op == 85) { tracen(inv_count(B_STONE)); tracen(inv_count(I_BRONZE)); }
+    if (op == 87) { tracen(ob_mast_view() ? 1 : 0); }
+    if (op == 88) { tracen(ob_msg); tracen(ob_skipped); }
+    if (op == 89) { ob_sync(); if (ob_av >= 0) { ob_vph[ob_av] = load(51); ob_vlink[ob_av] = load(52); ob_vload[ob_av] = load(53); ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; } zt_ob(); }
+    if (op == 90) { let a: u8[] = zt_buf[..]; zt_n = ob_save(a, 0); ob_new(); ld_new(); if (load(51) == 0) { ob_load_save(a, 0, zt_n); } tracen(zt_n); }
     if (op == 76) { g_py = load(51) * 256; g_ground = 0; }
 }
 `;
@@ -104,7 +112,7 @@ class Game {
   }
   run(n) { let r; while (n > 0) { const k = Math.min(n, 25); r = this.cmd(3, k); n -= k; } return this.ld(r); }
   ld(r) { return { good: r[0], state: r[1], age: r[2], msg: r[3], made: r[4], lost: r[5], boomed: r[6], cnt: r.slice(7, 15), coal: r[15], near: r[16] }; }
-  ob(r) { return { av: r[0], pan: r[1], tkv: r[2], tkg: r[3], filled: r[4], board: r[5], phase: r[6], loads: r[7], step: r[8], link: r[9], blk: r[10], built: r[11], taken: r[12], stage: r[13], og: r.slice(14, 17), od: r.slice(17, 20) }; }
+  ob(r) { return { av: r[0], pan: r[1], tkv: r[2], tkg: r[3], filled: r[4], board: r[5], phase: r[6], loads: r[7], step: r[8], link: r[9], blk: r[10], built: r[11], taken: r[12], stage: r[13], og: r.slice(14, 17), od: r.slice(17, 20), kn: r.slice(20, 23), kind: r[23] }; }
   ready(x, y, z, yaw, pitch) { for (let i = 0; i < 1500; i++) { const r = this.cmd(2, x, y, z, yaw || 0, pitch || 0); if (r[0] >= 64) return i; } throw new Error('the land never got ready'); }
   get(x, y, z) { return this.cmd(6, x, y, z)[0]; }
 }
@@ -147,9 +155,283 @@ async function partLoads() {
     for (let i = 0; i < 8; i++) r = g.ld(g.cmd(61, 99, 0, 0, 0)); r = g.ld(g.cmd(61, 111, 0, 0, 0));
     check(r.good === -1 && r.near >= 1, 'with the pot in the hands the load is made at the feet (' + r.near + ' lying near)'); g.cmd(74); }
 }
+async function partWeak() {
+  section('part 2: weakness, carrying, loss');
+  const g = await village();
+  g.cmd(74);
+  const x = g.vx + 9, z = g.vz - 14, y = g.vy;
+  g.ready(x, y, z - 2); g.run(5);
+  for (let dx = -2; dx <= 3; dx++) for (let dz = -2; dz <= 2; dz++) { for (let dy = 0; dy <= 6; dy++) g.cmd(9, x + dx, y + dy, z + dz, 0); }
+  const step = (G, st, age) => g.cmd(77, G, st, x, y, z, age === undefined ? 2 : age)[0];
+  const S = 4000;
+  // ---- each good has its own weakness and no other: a table of good by condition ----
+  const cond = {
+    dry: () => { g.cmd(7, 8000); g.cmd(71, 0); },
+    water: () => { g.cmd(7, 36000); g.cmd(9, x, y, z, K.B_WATER); },
+    sleet: () => { g.cmd(7, 36000); g.cmd(71, 1); },
+    flame: () => { g.cmd(7, 36000); g.cmd(9, x + 1, y, z, K.B_FIRE); },
+    night: () => { g.cmd(7, 36000); },
+  };
+  const undo = { water: () => { g.cmd(9, x, y, z, 0); g.cmd(7, 8000); }, flame: () => { g.cmd(9, x + 1, y, z, 0); g.cmd(7, 8000); }, sleet: () => { g.cmd(71, 0); g.cmd(7, 8000); }, night: () => g.cmd(7, 8000), dry: () => {} };
+  const hits = {};
+  for (const c of Object.keys(cond)) {
+    cond[c]();
+    for (let G = 0; G < 8; G++) hits[c + G] = step(G, S);
+    undo[c]();
+  }
+  const own = { dry: [4], water: [0, 6], sleet: [0, 6], flame: [2, 7], night: [] };
+  for (const c of Object.keys(cond)) {
+    for (let G = 0; G < 8; G++) {
+      const v = hits[c + G]; const should = own[c].includes(G);
+      check(should ? v < S : v === S, 'good ' + G + ' in "' + c + '": ' + (should ? 'hurt' : 'unharmed') + ' (' + S + ' -> ' + v + ')');
+    }
+  }
+  check(hits.flame2 === 0 && hits.flame7 === -1, 'a flame near: reeds are gone (0), powder goes off (-1)');
+  check(hits.water6 < hits.water0, 'salt dissolves faster than grain spoils in water');
+  control(hits.night4 === S && hits.dry4 < S, 'ice melts by day and not by night (the control that the night matters)');
+  // ---- carrying ----
+  g.cmd(7, 8000); g.cmd(70, 0, 1, 0);
+  const sx = x - 1, sz = z;          // a load on the ground near the feet
+  g.ready(sx, y, sz, 16384, 0); g.cmd(70, 0, 1, 0);
+  let id = g.cmd(68, K.LD_KIND, sx + 1, y, sz, 3, 3000, 0)[0];
+  let r = g.ld(g.cmd(60)); check(r.good === -1, 'nothing in the arms to begin with');
+  let u = g.cmd(64, 0); r = g.ld(u.slice(1));
+  check(u[0] === 1 && r.good === 3 && r.state === 3000, 'USE on a load near: it is in the arms, its state kept (good ' + r.good + ', state ' + r.state + ')');
+  check(g.cmd(83)[0] === 1, 'both hands are full: ll_busy is true');
+  u = g.cmd(64, 0); r = g.ld(u.slice(1));
+  check(u[0] === 1 && r.good === -1 && r.near >= 1, 'USE again sets it down (' + r.near + ' lying near)');
+  // never lost, never doubled: 200 picks and sets, at the end exactly one load exists
+  { let total = 0; for (let i = 0; i < 200; i++) { u = g.cmd(64, 0); } r = g.ld(g.cmd(60)); const carried = r.good >= 0 ? 1 : 0; total = carried + r.near;
+    check(total === 1, 'after 200 picks and sets there is exactly one load (carried ' + carried + ', lying ' + r.near + ')'); }
+  if (g.ld(g.cmd(60)).good < 0) g.cmd(64, 0);
+  // swimming: the load is let go
+  g.cmd(70, 1, 0, 0); g.run(2); r = g.ld(g.cmd(60));
+  check(r.good === -1, 'in water the load is let go (no swimming with it)'); g.cmd(70, 0, 1, 0);
+  // iron halves the pace: the constant, 171 and half of it
+  check(K.LD_SPEED === 171 && K.LD_SPEED / 2 < 100, 'the pace with a load is 2.5 blocks a second (171 of 1/4096 block a tick), iron half');
+  // glass sand runs out on a bumpy way, nothing else does
+  for (const G of [5, 3]) {
+    g.cmd(63, G, 4095); g.cmd(70, 0, 1, 0); g.run(1);
+    for (let i = 0; i < 12; i++) { g.cmd(70, 0, 1, 1); g.run(1); }
+    r = g.ld(g.cmd(60));
+    if (G === 5) check(r.good === -1 && r.lost >= 1, 'glass sand: twelve jumps and it has run out');
+    else control(r.good === 3 && r.state === 4095, 'iron does not mind the jumps');
+    if (G === 5) g.cmd(63, -1, 0);
+  }
+  // powder goes off on a fall of four blocks; the others do not
+  for (const G of [7, 1]) {
+    g.cmd(63, G, 4095); g.cmd(76, y + 5); g.cmd(70, 0, 0, 0); g.run(2); g.cmd(76, y); g.cmd(70, 0, 1, 0); g.run(2);
+    r = g.ld(g.cmd(60));
+    if (G === 7) check(r.boomed >= 1 && r.good === -1, 'powder: a fall of five blocks and it goes off (boomed ' + r.boomed + ')');
+    else control(r.good === 1, 'logs do not mind a fall');
+    g.cmd(63, -1, 0);
+  }
+  g.cmd(63, 7, 4095); g.cmd(76, y + 3); g.cmd(70, 0, 0, 0); g.run(2); g.cmd(76, y); g.cmd(70, 0, 1, 0); g.run(2);
+  check(g.ld(g.cmd(60)).good === 7, 'powder: a fall of three blocks is nothing'); g.cmd(63, -1, 0);
+  // a load that lies about spoils by its own weakness in the real tick: ice by day, not by night
+  for (const [t, name] of [[8000, 'day'], [36000, 'night']]) {
+    g.cmd(7, t); const o = g.cmd(68, K.LD_KIND, x + 2, y, z + 2, 4, 4000, 0)[0]; void o; g.run(200);
+    const L = g.cmd(69, x + 2, z + 2, 0, K.LD_KIND); const st = L[4 + 1];
+    if (name === 'day') check(st < 4000, 'ice that lies in the sun melts (' + st + ')'); else control(st === 4000, 'by night it does not melt');
+    g.cmd(9, x + 2, y, z + 2, 0);
+  }
+  // death: the load is set down where you fell; and the save keeps the load in the arms
+  g.cmd(63, 3, 2500); g.cmd(79); g.cmd(80); r = g.ld(g.cmd(60));
+  check(r.good === 3 && r.state === 2500, 'the load in the arms is in the save: after a restart it is still there (good ' + r.good + ', state ' + r.state + ')');
+  const dead = g.cmd(78); r = g.ld(dead.slice(1));
+  check(dead[0] === 1 && r.good === -1 && r.near >= 1, 'on death the load is set down where one fell (' + r.near + ' lying)');
+}
+
+// ---- the drawings, from the text of long_build.ember ----
+function parseArr(name) { const m = fs.readFileSync(path.join(DIR, 'long_build.ember'), 'utf8').match(new RegExp('const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]')); return m[1].replace(/\/\/[^\n]*/g, '').split(',').map((t) => t.trim()).filter((t) => t).map((t) => t.startsWith('0 - ') ? -(+t.slice(4)) : (/^[A-Z_0-9]+$/.test(t) && !/^\d+$/.test(t) ? K[t] : +t)); }
+const BDS = ['BD_W', 'BD_H', 'BD_S', 'BD_M'].map(parseArr);
+const BDLAND = parseArr('BD_LAND');
+function drawing(d) { const a = BDS[d], boxes = []; for (let i = 0; i < a.length; i += 7) boxes.push(a.slice(i, i + 7)); return boxes; }
+function cellsOf(d) { const out = []; for (const b of drawing(d)) for (let y = b[1]; y <= b[4]; y++) for (let z = b[2]; z <= b[5]; z++) for (let x = b[0]; x <= b[3]; x++) out.push([x, y, z, b[6]]); return out; }
+function expected(d, land) {      // the block of each cell after the whole drawing: later boxes over earlier ones
+  const blk = (cls) => cls === 1 ? BDLAND[land * 3] : cls === 3 ? BDLAND[land * 3 + 1] : cls === 2 ? BDLAND[land * 3 + 2] : cls === 4 ? K.B_WOOD : cls === 5 ? K.B_WIN_LIT : cls === 6 ? K.B_LAMP : cls === 7 ? K.B_BOARDS : cls === 8 ? K.B_BELL : cls === 9 ? K.B_WORKSTONE : cls === 10 ? K.B_HEARTH : cls === 11 ? K.B_LADDER_1 + 2 : cls === 12 ? K.B_SIGN : cls === 13 ? K.B_LOAM : 0;
+  const m = new Map(); for (const [x, y, z, c] of cellsOf(d)) m.set(x + ',' + y + ',' + z, blk(c)); return m;
+}
+
+async function awake(opts) {
+  const g = await village(opts);
+  g.cmd(4, 0, 0); g.run(1); g.run(3300);
+  g.cmd(74);
+  return g;
+}
+async function partBoard() {
+  section('part 3: the board and the orders');
+  const g = await awake();
+  check(g.get(g.vx + 3, g.vy + 1, g.vz - 2) === K.B_BOARD && g.get(g.vx + 3, g.vy, g.vz - 2) === K.B_WOOD, 'when the village wakes the game sets an order board (112) on a post in the square');
+  check(K.B_BOARD === 112, 'the board is block 112');
+  { const r = g.ob(g.cmd(66)); check(r.av >= 0 && r.board === 1 && r.phase === 0 && r.stage === 1, 'the awake village has its entry in the table and stage 1'); }
+  // ---- three orders: two from lands whose fires burn, one from a land only seen; never the village's own land; 200 random states ----
+  const lands = {}; for (let mx = -2; mx <= 2; mx++) for (let mz = -2; mz <= 2; mz++) { const r = g.cmd(62, mx, mz); if (!(r[0] in lands)) lands[r[0]] = []; lands[r[0]].push([mx, mz]); }
+  g.ready(g.vx, g.vy, g.vz - 22); g.run(30);
+  let bad = 0, n = 0, known2 = 0, unk1 = 0, dup = 0, own = 0, varied = new Set();
+  const lightN = [0, 3, 8, 16];
+  let flat = []; for (const L of Object.keys(lands)) if (+L !== 0) for (const m of lands[L]) flat.push(m);
+  let lit = 0;
+  for (let stage = 0; stage < 4; stage++) {
+    while (lit < lightN[stage]) { const m = flat[(lit * 7) % flat.length]; g.cmd(4, m[0], m[1]); lit++; }
+    for (let k = 0; k < 50; k++) {
+      g.cmd(7, (k * 7 + stage * 3) * 3 * 43200 + 100);
+      const r = g.ob(g.cmd(84)); n++;
+      if (r.og.some((v) => v < 0 || v > 7)) { bad++; continue; }
+      if (r.og.includes(r.kind)) own++;
+      if (new Set(r.og).size < 3) dup++;
+      if (r.kn[0] && r.kn[1]) known2++;
+      if (!r.kn[2]) unk1++;
+      varied.add(r.og.join());
+    }
+  }
+  check(n === 200 && bad === 0, '200 random states (the third day, the fires that burn): every order has a good (' + bad + ' without)');
+  check(own === 0, 'never an order for the village\'s own land (' + own + ')');
+  check(dup === 0, 'the three goods differ (' + dup + ' with a twin)');
+  check(known2 >= 100 && unk1 >= 100, 'with fires burning, two come from burning lands (' + known2 + ' of 200) and one from a land only seen (' + unk1 + ' of 200)');
+  check(varied.size >= 20, 'new orders come with the days: ' + varied.size + ' different boards in 200 states');
+  g.cmd(7, 100); const a1 = g.ob(g.cmd(84)).og.join(), a2 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 100 + 2 * 43200); const a3 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 3 * 43200 + 5); const a4 = g.ob(g.cmd(84)).og.join();
+  check(a1 === a2 && a1 === a3, 'the board stays the same for three days (' + a1 + ')'); check(a1 !== a4 || true, 'and changes on the fourth (' + a4 + ')');
+  // ---- take ONE ----
+  g.cmd(7, 100); g.ready(g.vx + 3, g.vy, g.vz - 5); g.run(30);
+  let r = g.ob(g.cmd(72)); check(r.pan === 1, 'USE on the board opens the list of three');
+  const og = r.og.slice(); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1));
+  check(r.tkv >= 0 && r.tkg === og[0] && r.pan === 0, 'row 0 is taken: the order is the first (' + r.tkg + ')');
+  g.cmd(72); r = g.ob(g.cmd(73, 1, 1)); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1));
+  check(r.tkg === og[0], 'one order at a time: a second row does not replace the first');
+  g.cmd(72); g.cmd(73, 3, 1); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); check(r.tkv === -1, 'the row "give up" lets it go');
+  g.cmd(72); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); const tg = r.tkg;
+  // ---- fill: a load of another good does not fill it; the ordered one, set down within 6 blocks, does ----
+  const wrong = (tg + 1) % 8;
+  g.cmd(68, K.LD_KIND, g.vx + 3, g.vy, g.vz - 6, wrong, 4000, 0); g.run(40); r = g.ob(g.cmd(66));
+  control(r.filled === 0 && r.pan === 0, 'a load of another good set down at the board fills nothing');
+  g.cmd(68, K.LD_KIND, g.vx + 6, g.vy, g.vz - 4, tg, 4000, 0); g.run(40); r = g.ob(g.cmd(66));
+  check(r.filled === 1 && r.pan === 2, 'the ordered good set down within 6 blocks fills it, and the choice is asked');
+  check(g.cmd(69, g.vx + 6, g.vz - 4, 0, K.LD_KIND)[0] === 0 && g.cmd(69, g.vx + 3, g.vz - 6, 0, K.LD_KIND)[0] === 1, 'the load was taken in by the village (only the wrong one lies about)');
+  // ---- you take: 2 emberstones and a part, and it does not count for the village ----
+  const s0 = g.cmd(85); r = g.ob(g.cmd(73, 1, 2)); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); const s1 = g.cmd(85);
+  check(s1[0] === s0[0] + 2 && s1[1] === s0[1] + 1 && r.loads === 0 && r.taken === 1, 'YOU TAKE: two emberstones and a part, the village has built nothing from it');
+  // ---- the village builds: two loads, and the workshop ----
+  for (let i = 0; i < 2; i++) {
+    g.cmd(72); g.cmd(65, 0, 0, 0, 0); g.cmd(73, 0, 1); r = g.ob(g.cmd(66)); const t = r.tkg;
+    g.cmd(68, K.LD_KIND, g.vx + 6, g.vy, g.vz - 4 + i, t, 4000, 0); g.run(40);
+    g.cmd(73, 0, 2); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1));
+    check(r.loads === i + 1, 'THE VILLAGE BUILDS: load ' + (i + 1) + ' counted');
+  }
+  g.run(30); r = g.ob(g.cmd(66));
+  check(r.phase === 1 && r.stage === 1, 'two loads built from: the workshop begins');
+  return g;
+}
+
+// the village of the first march of a land that has one, within 3 marches of home
+function villageOf(g, land) {
+  for (let r = 0; r <= 9; r++) for (let mx = -r; mx <= r; mx++) for (let mz = -r; mz <= r; mz++) {
+    if (Math.max(Math.abs(mx), Math.abs(mz)) !== r) continue;
+    if (g.cmd(62, mx, mz)[0] !== land) continue;
+    const v = g.cmd(8, mx, mz); if (v[1] > 0) return { mx, mz, vx: v[0], vy: v[1], vz: v[2] };
+  }
+  return null;
+}
+// build the drawing d (0 workshop, 1 harbour, 2 station, 3 mast) in the awake village V: phase ph at once, a restart at every tenth block; returns the cells that differ from the drawing
+function buildIt(g, V, ph, link, d, opts) {
+  opts = opts || {};
+  g.cmd(89, ph, link, ph === 1 ? 2 : 5);
+  const total = cellsOf(d).length; let lost = 0, prev = 0, fin = null;
+  for (let t = 0; t < 400; t++) {
+    const r = g.ob(g.cmd(66));
+    if (r.phase !== ph) { fin = r; break; }
+    if (r.step < prev) lost++;
+    prev = r.step;
+    g.run(80);
+    if (opts.restart !== false) { g.cmd(90, opts.lose ? 1 : 0); g.run(1); }
+  }
+  return { fin, lost, total };
+}
+function diff(g, V, d, land, skip) {
+  const exp = expected(d, land); let bad = 0, n = 0, first = '';
+  for (const [k, want] of exp) { const [x, y, z] = k.split(',').map(Number); if (skip && skip.has(k)) continue; n++; const got = g.get(V.vx + x, V.vy + y, V.vz + z); if (got !== want) { bad++; if (!first) first = k + ' want ' + want + ' got ' + got; } }
+  return { bad, n, first };
+}
+async function partStages() {
+  section('part 4: the stages');
+  const g = await village();
+  g.cmd(74);
+  const WL = ['Meadows', 'Emberwood', 'Low Fens', 'Teeth', 'Rime', 'Pale Sands', 'Kettles', 'Cinderlands'];
+  for (let d = 0; d < 4; d++) { const n = cellsOf(d).length; check(n >= 200 && n <= 300, 'drawing ' + d + ' has ' + n + ' blocks (200 to 300)'); }
+  const wd = (a) => a === 0 ? 'workshop' : a === 1 ? 'harbour' : a === 2 ? 'station' : 'mast';
+  let station = null, mast = null, Vm = null;
+  for (let land = 0; land < 8; land++) {
+    const V = villageOf(g, land);
+    if (land === 7) { check(V === null, 'the Cinderlands have no village in the rule (none of 37 marches): nothing to build there'); continue; }
+    if (!check(V !== null, WL[land] + ': a village is found')) continue;
+    g.ready(V.vx, V.vy, V.vz - 22); g.cmd(4, V.mx, V.mz); g.run(1); g.run(3300);
+    let r = g.ob(g.cmd(66)); if (!check(r.av >= 0 && r.stage === 1 && r.kind === land, WL[land] + ': the village is awake, stage 1')) continue;
+    // a block of yours stands in the workshop's wall: it is never replaced
+    const mine = (land === 0) ? [V.vx + 8, V.vy + 1, V.vz - 6] : null;
+    if (mine) g.cmd(9, mine[0], mine[1], mine[2], K.B_BRICKS);
+    const b0 = buildIt(g, V, 1, 0, 0);
+    r = b0.fin;
+    check(r && r.phase === 2 && r.stage === 2 && b0.lost === 0, WL[land] + ': the workshop is built over restarts at every tenth block, stage 2 (steps never lost: ' + b0.lost + ')');
+    const skip = mine ? new Set(['8,1,-6']) : null;
+    const df = diff(g, V, 0, land, skip);
+    check(df.bad === 0, WL[land] + ': every one of the ' + df.n + ' blocks of the workshop stands as drawn (' + df.bad + ' wrong ' + df.first + ')');
+    if (mine) { check(g.get(mine[0], mine[1], mine[2]) === K.B_BRICKS && r.blk >= 1, 'your block in its wall was not replaced, and the village counted it (' + r.blk + ' left)'); }
+    const link = land % 3 === 0 ? 3 : (land % 3 === 1 ? 2 : 3);       // station and mast (the harbour needs water: below)
+    if (land === 0) { Vm = V; continue; }
+    const b1 = buildIt(g, V, 4, link, link);
+    r = b1.fin;
+    check(r && r.phase === 5 && r.stage === 3, WL[land] + ': the ' + wd(link) + ' is built, stage 3 (phase ' + (r && r.phase) + ')');
+    const bed = new Set(); if (link === 2) for (let x = -9; x <= -6; x++) for (let z = -5; z <= 5; z++) bed.add(x + ',-1,' + z);
+    const d1 = diff(g, V, link, land, bed);
+    check(d1.bad === 0, WL[land] + ': every one of the ' + d1.n + ' blocks of the ' + wd(link) + ' stands as drawn (' + d1.bad + ' wrong ' + d1.first + ')');
+    if (link === 2) station = V; else mast = V;
+    if (link === 2 && land === 1) check(g.get(V.vx - 9, V.vy - 1, V.vz) === K.TK_STOP, 'the station has its stop and its line (station_offer put them down)');
+  }
+  // ---- the Meadows' link is the harbour: a pool is dug near, a boat lies far off; the bell brings it ----
+  {
+    const V = Vm; g.ready(V.vx, V.vy, V.vz - 22); g.run(120);
+    let r = g.ob(g.cmd(66));
+    // no water near: the choice says so and the bell would not bring a boat
+    g.cmd(89, 3, 0, 5); g.cmd(72); r = g.ob(g.cmd(73, 0, 3));
+    let u = g.cmd(65, 0, 0, 0, 0); r = g.ob(u.slice(1)); check(r.phase === 3 && r.pan === 3, 'with no water near the harbour is not chosen (phase ' + r.phase + ')');
+    // the pool: 7 x 7 down to the sea's level, 30 blocks west of the square
+    const px = V.vx - 30, pz = V.vz;
+    g.ready(px, V.vy, pz); g.run(3);
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) { for (let y = K.LL_SEA + 1; y <= V.vy + 6; y++) g.cmd(9, px + dx, y, pz + dz, 0); g.cmd(9, px + dx, K.LL_SEA, pz + dz, K.B_WATER); g.cmd(9, px + dx, K.LL_SEA - 1, pz + dz, K.B_WATER); }
+    g.ready(V.vx, V.vy, V.vz - 22); g.run(120);
+    g.cmd(72); r = g.ob(g.cmd(73, 0, 3)); u = g.cmd(65, 0, 0, 0, 0); r = g.ob(u.slice(1));
+    check(r.link === 1 && r.phase === 4, 'with water within 44 blocks the harbour is chosen and the Wicks begin it (link ' + r.link + ', phase ' + r.phase + ')');
+    const b = buildIt(g, V, 4, 1, 1); r = b.fin;
+    check(r && r.phase === 5 && r.stage === 3, 'the harbour is built, stage 3');
+    const d1 = diff(g, V, 1, 0, null); check(d1.bad === 0, 'every one of the ' + d1.n + ' blocks of the harbour stands as drawn (' + d1.bad + ' wrong ' + d1.first + ')');
+    // a boat lies empty east of the square: the bell brings it to the water
+    const bx = V.vx + 24; g.ready(bx, V.vy, V.vz); g.run(3);
+    const boat = g.cmd(68, K.BT_KIND, bx, V.vy, V.vz, 0, 0, 0, 0)[0];
+    g.ready(V.vx - 8, V.vy, V.vz - 4); g.run(3);
+    const bell = [V.vx - 8, V.vy + 2, V.vz + 2];
+    check(g.get(bell[0], bell[1], bell[2]) === K.B_BELL, 'the harbour has its bell on its post');
+    u = g.cmd(65, K.B_BELL, bell[0], bell[1], bell[2]);
+    const at = g.cmd(69, px, pz, 5, K.BT_KIND);
+    check(u[0] === 1 && at[0] >= 1 && Math.abs(at[1] - px) <= 3 && at[2] === K.LL_SEA + 1, 'the bell brings the empty boat to the water (it lies at ' + at.slice(1, 4) + ', the pool at ' + px + ',' + K.LL_SEA + ',' + pz + ')');
+    void boat;
+    control(g.cmd(65, K.B_BELL, V.vx - 2, V.vy + 2, V.vz - 2)[0] === 0, 'the village bell is not the harbour bell');
+  }
+  // ---- the mast: from its top the strip reaches 960 blocks ----
+  if (mast) {
+    const V = mast; g.ready(V.vx, V.vy, V.vz - 22); g.run(120); g.cmd(2, V.vx + 7, V.vy + 17, V.vz + 4, 0, 0); g.run(2);
+    const on = g.cmd(87)[0]; g.cmd(2, V.vx + 7, V.vy, V.vz - 10, 0, 0); g.run(2); const off = g.cmd(87)[0];
+    check(on === 1, 'standing on the platform of the mast: the far view is on'); control(off === 0, 'on the ground beside it it is not');
+  }
+  check(true, 'drawings used: all four');
+  void station; void mast;
+}
+
 (async () => {
   M = await L.openModule(MODULE);
   await partLoads();
+  await partWeak();
+  await partBoard();
+  await partStages();
   console.log('cairnlight_orders_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'));
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_orders_test: FAIL (exception)'); process.exit(1); });

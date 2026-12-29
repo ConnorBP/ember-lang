@@ -42,7 +42,7 @@ fn ob_phase() -> i64 { return ob_av >= 0 ? ob_vph[ob_av] : 0 - 1; }
 
 // ---- the three orders of this village in this period ----
 fn ob_period() -> i64 { return day_index() / 3; }
-fn ob_known(i: i64) -> bool { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e >= 0 && (fi_es[e] & 8) != 0; }
+fn ob_known(i: i64) -> bool { return ft_b[i] != 0; }          // the fire of the march burns (lit by you or answered)
 // slot s: a land of the table that is not the village's own, not the good of an earlier slot; slots 0 and 1 from lands whose fires burn, slot 2 from a land that is only seen (the groups give way to each other when empty)
 fn ob_pick(s: i64, key: i64) {
     let mut cand: i64[25]; let mut n: i64 = 0;
@@ -158,8 +158,8 @@ fn ob_build_cell(d: i64, k: i64) {
     let land: i64 = fw_kind; let x: i64 = fw_vx + bd_cx; let y: i64 = fw_vy + bd_cy; let z: i64 = fw_vz + bd_cz;
     let v: i64 = vox_get(x, y, z); let want: i64 = bd_block(land, bd_cls);
     if (v == want) { return; }
-    if (bd_cls == BD_AIR) { if (bd_free(v) || v == bd_block(land, BD_WALL) || v == bd_block(land, BD_BEAM)) { vox_set(x, y, z, 0); } return; }
-    if (bd_free(v)) { vox_set(x, y, z, want); } else { ob_vblk[ob_av] += 1; ob_skipped += 1; }
+    if (bd_may(d, land, v)) { vox_set(x, y, z, want); }
+    else if (bd_cls != BD_AIR) { ob_vblk[ob_av] += 1; ob_skipped += 1; }
 }
 fn ob_build_end(d: i64) {
     let vi: i64 = ob_av;
