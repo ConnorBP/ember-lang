@@ -1,0 +1,20 @@
+// expect: 1
+// R2-3: passing a global struct by value copies it into a pooled value temp
+// whose GC words are roots. Those words are cleared right after the call (same
+// rule as the local struct-arg copy), so overwriting the global field and
+// collecting frees the old object immediately.
+struct Box { n: i64; }
+struct H { p: *Box; x: i64; }
+global g: H;
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn rh(h: H, y: i64) -> i64 { return h.p.n * 10 + y; }
+fn run() -> i64 {
+    let z: i64 = gc_collect();
+    g = H { p: mk(3), x: 0 };
+    let r = rh(g, (g.p = mk(5)).n);
+    let fr: i64 = gc_collect();
+    g.p = null;
+    let z2: i64 = gc_collect();
+    return (r == 35 ? 1 : 0) * fr;
+}
+fn main() -> i64 { return run(); }
