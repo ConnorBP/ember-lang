@@ -33,59 +33,60 @@ fn water_tick(x: i64, z: i64) {
     gl_wind = g_set_light != 0 ? 0.0 : 0.4 + 0.6 * min(gl_wide, 1.0); gl_swell = g_set_light != 0 ? 0.0 : max(gl_wide - 1.0, 0.0);      // (PLAIN: nearly a flat mirror)
 }
 
-struct Wave { dir: vec3; tone: f32; crest: f32; }      // where the look goes from the water; how much of the sky is seen in it (0 to 1); the crests of the ripples (-1.3 to 1.3; 2: a line of foam)
+struct Wave { dir: vec3; tone: f32; crest: f32; sway: f32; }      // where the look goes from the water; how much of the sky is seen in it (0 to 1); the crests of the ripples (-1.3 to 1.3; 2: a line of foam); how far (in blocks) the waves pull what lies under them
 
-// x, z: the true place modulo 4,096. Every wave has a whole number of turns there, so nothing jumps when the window of the endless land moves
+// x, z: the true place modulo 4,096. Every wave has a whole number of turns there, so nothing jumps when the window of the endless land moves.
+// (The order is the price: as few numbers as possible live at once here, one more has cost the chip half a millisecond a picture.)
 fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let t: f32 = frame() as f32 * 0.0167;
-    let dy: f32 = 0.0 - d.y;
-    let row: f32 = far * 0.009 / max(dy, 0.01);      // how many blocks of water a row of the picture covers here
+    let row: f32 = far * 0.009 / max(0.0 - d.y, 0.01);      // how many blocks of water a row of the picture covers here
     let s: f32 = sin(z * 0.196350 - x * 0.073631 + t * 0.1);
-    let gust: f32 = clamp(0.5 + 2.0 * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
-    // the swell and the waves of the wind; each is gone where a row covers a quarter of its length
-    let a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s) * clamp(1.4 - row * 0.376, 0.0, 1.0);
-    let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * clamp(1.4 - row * 0.858, 0.0, 1.0);
-    // the ripples: two waves, the second half as long as the first
-    let lg: f32 = clamp(2.75 - log(row) * 1.442695, 0.0 - 3.0, 7.0);
-    let o: f32 = floor(lg);
+    let l0: f32 = 2.75 - log(row) * 1.442695;
+    let fa: f32 = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);      // where a row covers a whole patch of wind there are none
+    let gust: f32 = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
+    // the swell and the waves of the wind; each is gone where it is seven rows of the picture long: finer than that it would only tear the ripples
+    let a: f32 = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s) * clamp(1.4 - row * 0.73, 0.0, 1.0);
+    let nb: f32 = clamp(1.4 - row * 1.7, 0.0, 1.0);
+    let b: f32 = sin(x * 1.055379 - z * 0.220893 - t * 1.2 + 1.2 * a) * nb;
+    let am: f32 = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
+    // the ripples: two waves, the second half as long as the first, and a third across them where they change over
+    let o: f32 = clamp(floor(l0), 0.0 - 3.0, 6.0);
+    let f: f32 = clamp(l0 - o, 0.0, 1.0);
     let odd: bool = (o as i64 & 1) == 1;
     let k: f32 = (1 << (o as i64 + 3)) as f32 * 0.0030679616;
-    let ux: f32 = odd ? 2.0 : 3.0;
-    let uz: f32 = odd ? 2.5 : 0.5;
-    let vx: f32 = odd ? 6.0 : 4.0;
-    let vz: f32 = odd ? 1.0 : 5.0;
-    let be: f32 = 1.6 * b + a - t * 0.24 * (o + 4.0);
-    let p: f32 = sin((x * ux + z * uz) * k + be) * (1.0 - lg + o);
-    let q: f32 = sin((x * vx + z * vz) * k + be - t * 0.24) * (lg - o);
-    let r: f32 = sin((odd ? x * 3.0 - z * 4.0 : x * 5.0 - z * 2.0) * k + 1.3 * p + b - t * 0.3 * (o + 4.0)) * (lg - o) * (1.0 - lg + o) * 2.4;      // and a third across them, where they change over
-    let am: f32 = gl_wind * (0.05 + 0.16 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * sin(x * 0.564505 + z * 0.957204 - t * 0.7 + 1.5 * b));
-    let hi: f32 = 0.03 + 0.08 * gl_swell;
-    let sx: f32 = a * hi * 0.88 + b * 0.05 + am * ((p * ux + q * vx * 0.5) * 0.32 + r * 0.8);
-    let sz: f32 = a * hi * 0.47 - b * 0.01 + am * ((p * uz + q * vz * 0.5) * 0.32 - r * 0.5);
-    let ws: f32 = d.x * sx + d.z * sz;
+    let u: f32 = x * k;
+    let v: f32 = z * k;
+    let be: f32 = 1.2 * b + a - t * 0.24 * (o + 4.0);
+    let p: f32 = sin((odd ? u * 2.0 + v * 2.5 : u * 3.0 + v * 0.5) + be) * (1.0 - f);
+    let r: f32 = sin((odd ? u * 3.0 - v * 4.0 : u * 5.0 - v * 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
+    let q: f32 = sin((odd ? u * 6.0 + v : u * 4.0 + v * 5.0) + be - t * 0.24) * f;
+    let mut g: f32 = p + q + r;
+    let side: f32 = (odd ? p - q : q - p) * 0.31 - r * 0.7;      // (they do not run the same way: the part of their slopes across the wind)
     let mut w: Wave;
-    w.dir = vec3(d.x + 3.0 * dy * sx, abs(dy + 3.0 * ws) + 0.07, d.z + 3.0 * dy * sz);
-    let f: f32 = 1.0 - clamp(dy - ws * 1.5, 0.0, 1.0);
-    let fr: f32 = f * f * f;
-    w.crest = p + q + 0.35 * b;
-    w.tone = fr + (ws * 1.6 + (a * hi + b * 0.05 + am * (p + q + r)) * 0.5 + (0.5 - gust) * 0.26 * gl_wind) * (1.0 - fr);
-    // lines of foam on the crests of the swell, broken by the ripples: a pale edge, a white middle, two rows or more of the picture wide
-    let fo: f32 = a + gl_swell * 0.15 - 1.14 + min(row * 0.06, 0.06);
-    if (fo > 0.0 && p + q > 0.0) { w.crest = fo + 0.02 * (p + q) > 0.012 ? 2.0 : 1.6; }
+    w.crest = min(g + 0.35 * b, 1.4);
+    w.sway = 0.7 * b + 0.6 * g;
+    // lines of foam on the crests of the swell, two rows or more of the picture wide: the wind's patches begin and end them, so they taper
+    let fo: f32 = a + 0.15 * gl_swell + min(row * 0.09, 0.09) + 0.04 * gust + 0.004 * w.crest - 1.191;
+    if (fo > 0.0) { w.crest = 2.0; }
+    g = g * am;
+    let hi: f32 = a * (0.03 + 0.11 * gl_swell);
+    let sx: f32 = hi * 0.88 + b * 0.05 + g * 0.8 - side * am * 0.5;
+    let sz: f32 = hi * 0.47 - b * 0.01 + g * 0.47 + side * am;
+    let ws: f32 = d.x * sx + d.z * sz;
+    w.dir = vec3(d.x - 2.0 * d.y * sx, abs(2.0 * ws - d.y) + 0.07, d.z - 2.0 * d.y * sz);
+    let e: f32 = 1.0 - clamp(0.0 - d.y - ws * 1.5, 0.0, 1.0);
+    w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + (0.5 - gust) * 0.36 * gl_wind, 1.0, e * e * e);
     return w;
 }
 
-// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks), packed as m * 64 + the ground's block id. The reads are independent of each other, so the chip issues them together; each costs about 0.45 ms on the handheld in a view of water.
+// how light the water is by its depth: four looks along the bent ray, a block deeper each, and every one that meets the ground adds a small step (in hundredths, times 128): so a bed of
+// uneven blocks is a soft tint and no pattern of cells. With it the ground's block id where it lies one block under the surface (it shows through there), else 0. The reads are independent of each other, so the chip issues them together.
 fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
-    if (gl_floor(i1)) { return 64 + i1; }
     let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
     let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
     let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
-    if (gl_floor(i2)) { return 128 + i2; }
-    if (gl_floor(i3)) { return 192 + i3; }
-    if (gl_floor(i4)) { return 256 + i4; }
-    return 320;
+    return (gl_floor(i1) ? 1024 + i1 : 0) + (gl_floor(i2) ? 896 : 0) + (gl_floor(i3) ? 512 : 0) + (gl_floor(i4) ? 384 : 0);
 }
 fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_RUN && !gl_plant(id); }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)

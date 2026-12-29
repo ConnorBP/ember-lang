@@ -107,6 +107,7 @@ fn gl_sky_setup() {
     gl_cloud = clamp(0.3f + 0.22f * sin(day_index() as f32 * 2.1f) + (g_ashfall != 0 ? 0.35f : 0.0f), 0.1f, 0.95f);
     gl_lantern = 6.0f + 5.0f * n;
     gl_shine = gl_sun.y > 0.0f - 0.03f ? gl_sun : gl_moon;
+    if (gl_shine.y > 0.75f) { gl_shine = vec3(0.0f, 0.0f - 1.0f, 0.0f); }      // (high overhead it would only be dots at one's feet)
 }
 
 // how far you see by the setting VIEW DISTANCE: the shaders 64, 128 or 160 blocks (the CPU renderer always 20, hud.ember view_dist). Distance costs the chip next to nothing (0.2 ms
@@ -415,7 +416,9 @@ fn land(x: f32, y: f32) -> i64 {
         let w: Wave = water_waves(ax, az, d, h.far);
         tone = w.tone; crest = w.crest;
         if (side == 0) { sd = w.dir; }
-        if (sk < 0.3) { tone = tone * 0.3 - 0.06; sd = vec3(0.0, 0.0 - 1.0, 0.0); }      // no sky over it (a cave): no sky in it
+        let roof: f32 = clamp(1.2 - sk * 4.0, 0.0, 1.0);      // no sky over it (a cave): no sky in it
+        tone = tone - roof * (0.7 * tone + 0.06);
+        sd = sd - vec3(0.0, 2.0 * roof, 0.0);
         if (side == 0) {
             let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: the foam's noise fades to flat with distance, so a walk does not make it blink
             // the foam: the nearest land of the cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count
@@ -429,27 +432,26 @@ fn land(x: f32, y: f32) -> i64 {
             if (h.land == 0 && gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
             if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
             if (run > 0) { e = e * 2.0; }          // (a brook has narrow foam)
-            if (e > 0.5 && h.land == 0 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
-            // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour. Nobody asks where the water is all sky.
-            // PLAIN reads nothing more: the half cell next to land is the shallow step, the rest deep
-            let mut fl: i64 = plain && e < 0.5 ? 64 : 320;
+            if (e > 0.5 && h.land == 0 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+            // how much water lies below the hit, along the ray bent downward by the water (water_floor). The waves pull the place about, so the edge of the shallows is bent and broken by
+            // them and never the straight border of a block. Nobody asks where the water is all sky. PLAIN reads nothing: the half cell next to land is the shallow step, the rest deep
+            let mut fl: i64 = plain && e < 0.5 ? 3456 : 0;
             let kk: f32 = 0.75 / max(0.0 - d.y, 0.08);
-            let sx: f32 = clamp(d.x * kk + crest * 0.08, 0.0 - 1.5, 1.5);
-            let sz: f32 = clamp(d.z * kk + crest * 0.06, 0.0 - 1.5, 1.5);
-            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); if (run > 0 && (run & 15) < 6 && fl > 127) { fl -= 64; } }
-            let m: i64 = fl / 64;
+            let sx: f32 = clamp(d.x * kk, 0.0 - 1.5, 1.5) + w.sway * 0.8;
+            let sz: f32 = clamp(d.z * kk, 0.0 - 1.5, 1.5) + w.sway * 0.6;
+            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); }
+            let bed: i64 = fl & 127;
             // one noise for two things: it cuts the foam into two flat steps, and close by it lets the ground show through in patches that lie still on it
             let mut ns: f32 = 0.5;
-            if (!plain && (e < 0.6 || (m <= 1 && h.far < 9.0))) { ns = gl_noise(e < 0.6 ? ax * 3.0 + t * 0.5 : (ax + sx * 0.5) * 1.75, e < 0.6 ? az * 3.5 - t * 0.3 : (az + sz * 0.5) * 1.75); }
+            if (!plain && (e < 0.6 || (bed != 0 && h.far < 9.0))) { ns = gl_noise(e < 0.6 ? ax * 3.0 + t * 0.5 : (ax + sx * 0.5) * 1.75, e < 0.6 ? az * 3.5 - t * 0.3 : (az + sz * 0.5) * 1.75); }
             let foam: f32 = 1.3 - e * 2.1667 - mix(0.5, ns, near) * 0.75 + 0.07 * crest;
             if (foam > 0.24) {
                 col = foam > 0.45 ? C_FROST : C_MIST; tone = 0.1; crest = 0.0;
                 b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
             } else {
-                // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
-                b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 + 0.08 * gl_day : 0.72 + 0.2 * gl_day));
-                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
-                if (m < 3) { crest = min(crest, 1.0); }
+                // the depth only tints the water, TIDE, lighter where it is shallow: the waves run through every step of it
+                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
+                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
             }
         }
     } else if (slag) {
@@ -508,14 +510,14 @@ fn land(x: f32, y: f32) -> i64 {
         if (side == 0) {
             // the mirror in flat steps: all sky, light, half light, the water's own depth, the troughs
             if (tone > 0.62) { col = fc; b = fb * 0.0088; }
-            else if (tone > 0.40) { b = max(b, fb * 0.0084); }
-            else if (tone > 0.20) { b = mix(b, fb * 0.0085, 0.45); }
+            else if (tone > 0.40) { b = max(b * 1.16, fb * 0.0084); }
+            else if (tone > 0.20) { b = max(b * 1.08, mix(b, fb * 0.0085, 0.45)); }
             else if (tone < 0.0) { b = b * 0.8; }
             // running water has streaks of its own (gl_streak); foam on the open sea; the path of the sun or the moon; a lamp's light on the crests near it
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
-            if (crest > 1.5) { col = crest > 1.9 ? C_FROST : C_MIST; b = min(b * 1.8, 1.0); }
+            if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
-            if (shine > 0.996) { col = C_FROST; b = 1.0; } else if (shine > 0.98 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
+            if (shine > 0.995) { col = C_FROST; b = 1.0; } else if (shine > 0.976 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
             if (lamp > 0.2 && gl_day < 0.7 && crest > 0.95) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
         } else {
             // water seen from the side or from under the surface: ripples, the sky's colour at a low angle

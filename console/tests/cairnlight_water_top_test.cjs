@@ -104,7 +104,7 @@ const count = (f, cs, x0, x1) => { let n = 0; for (let y = 62; y < 100; y++) for
   check(r < 0.65, 'lattice: the pattern does not lie on itself 3 to 24 blocks away (' + r.toFixed(2) + ' at the best, 1 is the same)');
   check(!(r0 < 0.65), 'control: the two crossed waves of before FAIL (' + r0.toFixed(2) + ')');
   // shapes
-  const FIXED = WAVES.replace('clamp(2.75 - log(row) * 1.442695, 0.0 - 3.0, 7.0)', '5.0'); if (FIXED === WAVES) throw new Error('control');
+  const FIXED = WAVES.replace('let l0: f32 = 2.75 - log(row) * 1.442695;', 'let l0: f32 = 5.0;'); if (FIXED === WAVES) throw new Error('control');
   for (const high of [1.7, 17]) { const n = lone(await draw(WAVES, { high })); check(n < 230, 'shapes: from ' + high + ' blocks above the water ' + n + ' pixels of 23040 stand alone'); }
   const n0 = lone(await draw(FIXED, { high: 17 })); check(!(n0 < 230), 'control: ripples of one length FAIL from 17 blocks (' + n0 + ')');
   // wide
