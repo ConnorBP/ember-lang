@@ -184,7 +184,7 @@ fn ld_boxes2(g: i64, st: i64, h: i64) {
 }
 
 // ---- loads as things ----
-fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || v == B_REEDS || v == B_CURTAIN || is_water(v); }
+fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
 fn ld_put(x: i64, y: i64, z: i64, g: i64, st: i64) -> i64 { return thing_put(LD_KIND, x, y, z, g, clamp(st, 1, LD_FULL), 0, 0); }
 // a cell for a load down at (x, z) near y: the first free one in the column, up to two cells down or up
 fn ld_spot(x: i64, y: i64, z: i64) -> i64 {
