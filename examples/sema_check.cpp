@@ -46,18 +46,21 @@
 #include <unordered_set>
 
 int main(int argc, char** argv) {
-    // usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>
-    //   --ffi  grant PERM_FFI (the I/O natives print/file/path), as
-    //          `ember_cli --ffi` does. tests/run_lang_tests.sh passes it for a
-    //          fixture whose header says `// flags: --ffi` (TC85); without it
-    //          sema runs with no permissions, so an I/O call is a permission
-    //          error before any rule the fixture is named for can fire.
+    // usage: sema_check [--ffi|--allow-io] [--allow-native-code] [--strict-globals] [--debug] <file.ember>
+    //   --ffi                grant PERM_FFI (all capability bits), as `ember_cli --ffi` does.
+    //   --allow-io           deprecated alias of --ffi (warns on call_raw/make_executable).
+    //   --allow-native-code  grant PERM_NATIVE_CODE only.
     uint32_t permissions = 0;
+    bool ffi_mode = false;
+    bool allow_io_mode = false;
+    bool allow_native_code = false;
     ember::SemaLimits limits;   // --strict-globals (GA-SAFE-02)
     const char* path = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--ffi" || a == "--allow-io") { permissions |= ember::PERM_FFI; continue; }
+        if (a == "--ffi") { ffi_mode = true; permissions |= ember::PERM_FFI; continue; }
+        if (a == "--allow-io") { allow_io_mode = true; permissions |= ember::PERM_FFI; continue; }
+        if (a == "--allow-native-code") { allow_native_code = true; permissions |= ember::PERM_NATIVE_CODE; continue; }
         if (a == "--strict-globals") { limits.strict_globals = true; continue; }
         if (a == "--debug") { limits.checked_arith = true; continue; }   // checked signed arithmetic
         if (!a.empty() && a[0] == '-') {
@@ -65,13 +68,13 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (path) {
-            std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>\n");
+            std::fprintf(stderr, "usage: sema_check [--ffi|--allow-io] [--allow-native-code] [--strict-globals] [--debug] <file.ember>\n");
             return 2;
         }
         path = argv[i];
     }
     if (!path) {
-        std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>\n");
+        std::fprintf(stderr, "usage: sema_check [--ffi|--allow-io] [--allow-native-code] [--strict-globals] [--debug] <file.ember>\n");
         return 2;
     }
 
@@ -213,6 +216,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (allow_io_mode && !ffi_mode && !allow_native_code &&
+        !sr.first_native_code_call.empty()) {
+        std::fprintf(stderr,
+                     "sema_check: warning: --allow-io is deprecated for native code ('%s'); "
+                     "pass --allow-native-code (or --ffi) instead\n",
+                     sr.first_native_code_call.c_str());
+    }
     std::printf("OK: %zu funcs type-checked\n", pr.program.funcs.size());
     return 0;
 }

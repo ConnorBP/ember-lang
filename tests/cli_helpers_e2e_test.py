@@ -213,6 +213,113 @@ def main():
                 rel_bytes = f.read()
             check(b"BDME" not in rel_bytes, "release .em unexpectedly contains EMDB magic")
 
+        # 13. GA-SAFE-04: rawcode.ember probe (--allow-native-code vs --allow-io vs --ffi)
+        raw_src = os.path.join(td, "rawcode.ember")
+        with open(raw_src, "w", encoding="utf-8") as f:
+            f.write(
+                "fn main() -> i64 {\n"
+                "    let p: i64 = call_raw(0, 0);\n"
+                "    return p;\n"
+                "}\n"
+            )
+        # Note: call_raw(0, 0) would crash if actually executed; use an executable
+        # ret-42 stub on x86_64 POSIX, or a sema-failing FS check alongside.
+        if os.name == "posix" and os.uname().machine in ("x86_64", "AMD64"):
+            with open(raw_src, "w", encoding="utf-8") as f:
+                # x86_64 SysV: mov eax, 42; ret -> b8 2a 00 00 00 c3
+                f.write(
+                    "fn main() -> i64 {\n"
+                    "    let code: i64 = array_new(1, 0);\n"
+                    "    array_push_u8(code, 184);\n"
+                    "    array_push_u8(code, 42);\n"
+                    "    array_push_u8(code, 0);\n"
+                    "    array_push_u8(code, 0);\n"
+                    "    array_push_u8(code, 0);\n"
+                    "    array_push_u8(code, 195);\n"
+                    "    let p: i64 = make_executable(code);\n"
+                    "    return call_raw(p, 0);\n"
+                    "}\n"
+                )
+            # Without flags: rejected with PERM_NATIVE_CODE
+            rn_no = run([cli, "run", raw_src])
+            check(
+                rn_no.returncode == 2 and "requires PERM_NATIVE_CODE" in rn_no.stderr,
+                f"rawcode.ember without flags expected rc=2 + PERM_NATIVE_CODE, got rc={rn_no.returncode}: {rn_no.stderr}",
+            )
+            # --allow-native-code: runs cleanly, no warning
+            rn_ok = run([cli, "--allow-native-code", "run", raw_src])
+            check(
+                rn_ok.returncode == 42 and "deprecated" not in rn_ok.stderr,
+                f"rawcode.ember --allow-native-code expected rc=42, no warn, got rc={rn_ok.returncode}: {rn_ok.stderr}",
+            )
+            # --allow-io: still runs (one-release compat), emits deprecation warning
+            rn_io = run([cli, "--allow-io", "run", raw_src])
+            check(
+                rn_io.returncode == 42 and "--allow-io is deprecated for native code" in rn_io.stderr
+                and "--allow-native-code" in rn_io.stderr,
+                f"rawcode.ember --allow-io expected rc=42 + warning, got rc={rn_io.returncode}: {rn_io.stderr}",
+            )
+            # --ffi: runs cleanly, no deprecation warning
+            rn_ffi = run([cli, "--ffi", "run", raw_src])
+            check(
+                rn_ffi.returncode == 42 and "deprecated" not in rn_ffi.stderr,
+                f"rawcode.ember --ffi expected rc=42, no warn, got rc={rn_ffi.returncode}: {rn_ffi.stderr}",
+            )
+            # --allow-io --allow-native-code: runs cleanly, no deprecation warning
+            rn_both = run([cli, "--allow-io", "--allow-native-code", "run", raw_src])
+            check(
+                rn_both.returncode == 42 and "deprecated" not in rn_both.stderr,
+                f"rawcode.ember --allow-io --allow-native-code expected rc=42, no warn, got rc={rn_both.returncode}: {rn_both.stderr}",
+            )
+        # --allow-native-code must NOT grant FS or process natives
+        fs_src = os.path.join(td, "fs_probe.ember")
+        with open(fs_src, "w", encoding="utf-8") as f:
+            f.write(f"fn main() -> i64 {{ return file_exists(\"{bad_src}\"); }}\n")
+        rfs_nc = run([cli, "--allow-native-code", "run", fs_src])
+        check(
+            rfs_nc.returncode == 2 and "PERM_FS_READ" in rfs_nc.stderr and "PERM_FS_WRITE" in rfs_nc.stderr,
+            f"fs_probe --allow-native-code expected rc=2 + missing PERM_FS_READ|PERM_FS_WRITE, got rc={rfs_nc.returncode}: {rfs_nc.stderr}",
+        )
+        rfs_io = run([cli, "--allow-io", "run", fs_src])
+        check(
+            rfs_io.returncode == 1 and "deprecated" not in rfs_io.stderr,
+            f"fs_probe --allow-io expected rc=1, no warn, got rc={rfs_io.returncode}: {rfs_io.stderr}",
+        )
+        proc_src = os.path.join(td, "proc_probe.ember")
+        with open(proc_src, "w", encoding="utf-8") as f:
+            f.write("fn main() -> i64 { return exec(\"true\", 0); }\n")
+        rproc_nc = run([cli, "--allow-native-code", "run", proc_src])
+        check(
+            rproc_nc.returncode == 2 and ("PERM_PROCESS" in rproc_nc.stderr or "unknown function 'exec'" in rproc_nc.stderr),
+            f"proc_probe --allow-native-code expected rc=2 (unregistered or missing PERM_PROCESS), got rc={rproc_nc.returncode}: {rproc_nc.stderr}",
+        )
+        # Also verify stdin (read_line) is NOT granted by --allow-native-code
+        rstdin_nc = run([cli, "--allow-native-code", "run", bad_io])
+        check(
+            rstdin_nc.returncode == 2 and "PERM_FFI" not in rstdin_nc.stderr and "PERM_CONSOLE" in rstdin_nc.stderr,
+            f"bad_read --allow-native-code expected rc=2 + missing PERM_CONSOLE, got rc={rstdin_nc.returncode}: {rstdin_nc.stderr}",
+        )
+        # Verify // flags: --allow-native-code and --allow-io still require --trust-test-flags
+        untrusted_dir = os.path.join(td, "untrusted_perms")
+        os.makedirs(untrusted_dir)
+        with open(os.path.join(untrusted_dir, "valid_nc.ember"), "w", encoding="utf-8") as f:
+            f.write("// flags: --allow-native-code\nfn main() -> i64 { return 0; }\n")
+        with open(os.path.join(untrusted_dir, "valid_aio.ember"), "w", encoding="utf-8") as f:
+            f.write("// flags: --allow-io\nfn main() -> i64 { return 0; }\n")
+        rut = run([cli, "test", untrusted_dir])
+        check(
+            rut.returncode == 1
+            and "`// flags: --allow-native-code` grants PERM_NATIVE_CODE" in rut.stdout
+            and "`// flags: --allow-io` grants PERM_FFI" in rut.stdout,
+            f"untrusted test flags should be rejected without --trust-test-flags: {rut.stdout}",
+        )
+        # sema_check accepts --allow-native-code and still rejects read_line
+        rs_nc = run([sema_check, "--allow-native-code", bad_io])
+        check(
+            rs_nc.returncode != 0 and "requires " in rs_nc.stderr,
+            f"sema_check --allow-native-code should still reject read_line, got rc={rs_nc.returncode}: {rs_nc.stderr}",
+        )
+
     print("cli_helpers_e2e: PASS")
     return 0
 

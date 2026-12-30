@@ -420,6 +420,10 @@ static void usage(FILE* out) {
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable files, folders, processes, read_line\n"
         "                     and native code (print/println need no flag)\n"
+        "  --allow-io         deprecated alias of --ffi (warns on call_raw/make_executable;\n"
+        "                     pass --allow-native-code for raw native code)\n"
+        "  --allow-native-code grant PERM_NATIVE_CODE only (call_raw, make_executable)\n"
+        "                     without granting file, folder, process, or read_line access\n"
         "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
         "                     (default: release, wraps); .em modules are mode-checked on load.\n"
         "                     A runtime trap also reports 'file:line:col in fn', the operands\n"
@@ -1051,6 +1055,12 @@ struct RunOptions {
     int bench_iters = 20;
     int bench_warmup = 5;
     bool ffi_mode = false;
+    bool allow_io_mode = false;      // --allow-io (alias of --ffi; warns on call_raw/make_executable)
+    bool allow_native_code = false;  // --allow-native-code (grants PERM_NATIVE_CODE only)
+    uint32_t effective_perms() const {
+        return ((ffi_mode || allow_io_mode) ? ember::PERM_FFI : 0u) |
+               (allow_native_code ? ember::PERM_NATIVE_CODE : 0u);
+    }
     bool sema_only = false;   // ember test: stop after sema, return 0=OK / 2=fail
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
@@ -1241,7 +1251,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             }
             linked_ems.emplace_back();
             std::string lerr;
-            EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
+            EmLoadPolicy em_policy = cli_em_policy(opts.effective_perms(),
                                                    g_em_policy.allow_raw_script_links, opts.debug);
             if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                 if (!report_em_arith_mismatch(path, lerr))
@@ -1262,7 +1272,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                 if (!g.ok()) { std::fprintf(stderr, "ember: link '%s' rejected: circular link\n", ld.target.c_str()); do_cleanup(); return {2}; }
                 linked_ems.emplace_back();
                 std::string lerr;
-                EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
+                EmLoadPolicy em_policy = cli_em_policy(opts.effective_perms(),
                                                        g_em_policy.allow_raw_script_links, opts.debug);
                 if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                     if (!report_em_arith_mismatch(path, lerr))
@@ -1281,7 +1291,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     sema_limits.strict_globals = opts.strict_globals;
     sema_limits.checked_arith = opts.debug;
     try {
-        sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
+        sr = sema(pr.program, natives, slots, opts.effective_perms(),
                   &overloads, &struct_layouts, &module_exports, &sema_limits);
     } catch (const safety::DepthLimitExceeded& e) {
         std::fprintf(stderr, "ember: fatal: %s\n", e.what());
@@ -1305,6 +1315,19 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         } else {
             std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
             for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
+        }
+    }
+    // GA-SAFE-04: one-release deprecation warning before --allow-io narrows
+    // off native code (call_raw / make_executable).
+    if (opts.allow_io_mode && !opts.ffi_mode && !opts.allow_native_code &&
+        !sr.first_native_code_call.empty()) {
+        std::string msg = "--allow-io is deprecated for native code ('" +
+                          sr.first_native_code_call +
+                          "'); pass --allow-native-code (or --ffi) instead";
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            emit_structured_diag(ember::diag::Severity::Warning, "perms", smap, 0, 0, msg);
+        } else {
+            std::fprintf(stderr, "ember: warning: %s\n", msg.c_str());
         }
     }
 
@@ -1830,7 +1853,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             for (auto& r : mod.functions) r.ir_blob.clear();
             std::string lerr;
             LoadedModule trial;
-            EmLoadPolicy trial_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u, /*allow_raw=*/true, opts.debug);
+            EmLoadPolicy trial_policy = cli_em_policy(opts.effective_perms(), /*allow_raw=*/true, opts.debug);
             if (!write_em_bytes_v5(mod_v5, v5_bytes, &lerr)) {
                 write_v5 = false;
             } else if (!load_em_bytes(v5_bytes.data(), v5_bytes.size(), trial, &lerr, nullptr,
@@ -2361,6 +2384,8 @@ struct TestClassifier {
     bool flag_debug = false;                  // `// flags: --debug` (widens nothing: honoured without --trust-test-flags)
     bool release_only = false;                // `// release-only`: skipped by `ember test --debug` (tests release wrap)
     bool flag_ffi = false;                    // `// flags: --ffi`
+    bool flag_allow_io = false;               // `// flags: --allow-io`
+    bool flag_allow_native_code = false;      // `// flags: --allow-native-code`
     std::string flag_mem_limit;               // `// flags: --mem-limit=N` (raw SIZE text)
     std::string flag_budget, flag_max_depth;  // `// flags: --budget=N` / `--max-depth=N` (lower only)
     std::string flags_error;                  // an unknown `// flags:` token
@@ -2397,7 +2422,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false, release_only = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_allow_io = false, flag_allow_native_code = false, flag_strict_globals = false, flag_debug = false, release_only = false;
     std::string flag_mem_limit, flag_budget, flag_max_depth;
     std::string flags_error;
     while (std::getline(f, line)) {
@@ -2444,7 +2469,9 @@ static TestClassifier classify_test(const fs::path& filepath) {
                     if (tok == "--gc-env") flag_gc_env = true;
                     else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--debug") flag_debug = true;
-                    else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
+                    else if (tok == "--ffi") flag_ffi = true;
+                    else if (tok == "--allow-io") flag_allow_io = true;
+                    else if (tok == "--allow-native-code") flag_allow_native_code = true;
                     else if (tok.rfind("--mem-limit=", 0) == 0) {
                         if (tok.size() == 12) { if (flags_error.empty()) flags_error = tok; }
                         else flag_mem_limit = tok.substr(12);
@@ -2494,7 +2521,9 @@ static TestClassifier classify_test(const fs::path& filepath) {
         tc.expected_exit = int(n & 0xFF);
 #endif
         tc.expect_traps = std::move(expect_traps);
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+        tc.flag_allow_io = flag_allow_io; tc.flag_allow_native_code = flag_allow_native_code;
+        tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
         tc.release_only = release_only;
         tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
         tc.flags_error = std::move(flags_error);
@@ -2503,7 +2532,9 @@ static TestClassifier classify_test(const fs::path& filepath) {
 
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
-    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+    tc.flag_allow_io = flag_allow_io; tc.flag_allow_native_code = flag_allow_native_code;
+    tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
     tc.release_only = release_only;
     tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
     tc.flags_error = std::move(flags_error);
@@ -2822,15 +2853,22 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         // make_executable). A file must not grant itself that: honour it only
         // under the operator's `--trust-test-flags`, otherwise fail the test
         // without running it (never run it silently without the flag either).
-        if (tc.flag_ffi && !trust_test_flags) {
-            std::printf("not ok %d - %s (`// flags: --ffi` grants PERM_FFI; a test file cannot "
+        if ((tc.flag_ffi || tc.flag_allow_io || tc.flag_allow_native_code) && !trust_test_flags) {
+            const char* flag_label = tc.flag_ffi ? "--ffi"
+                                   : tc.flag_allow_io ? "--allow-io"
+                                                      : "--allow-native-code";
+            const char* perm_label = (tc.flag_ffi || tc.flag_allow_io) ? "PERM_FFI"
+                                                                       : "PERM_NATIVE_CODE";
+            std::printf("not ok %d - %s (`// flags: %s` grants %s; a test file cannot "
                         "grant itself permissions: rerun with `ember test --trust-test-flags` "
                         "if you trust this directory)\n",
-                        test_num, name.c_str());
+                        test_num, name.c_str(), flag_label, perm_label);
             ++failed;
             continue;
         }
         opts.ffi_mode = tc.flag_ffi;       // `// flags: --ffi` (TC85), operator-trusted
+        opts.allow_io_mode = tc.flag_allow_io;
+        opts.allow_native_code = tc.flag_allow_native_code;
         // `ember test --mem-limit SIZE` applies to every file; a file may ask
         // for its own `// flags: --mem-limit=N`: a value at or below the default
         // is always honoured (it only tightens), a larger one or 0 (unlimited)
@@ -3894,6 +3932,8 @@ static int cli_main(int argc, char** argv) {
     int bench_iters = 20;       // --iters N (measured iterations)
     int bench_warmup = 5;       // --warmup N (untimed warmup iterations)
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
+    bool allow_io_mode = false; // --allow-io: deprecated alias of --ffi (warns on call_raw/make_executable)
+    bool allow_native_code = false; // --allow-native-code: grant PERM_NATIVE_CODE only
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
     bool natives_md = false;
     bool natives_json = false;
@@ -4030,13 +4070,21 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--warmup") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --warmup needs N\n"); return 2; }
             bench_warmup = std::atoi(argv[i]); if (bench_warmup < 0) bench_warmup = 0;
-        } else if (a == "--ffi" || a == "--allow-io") {
+        } else if (a == "--ffi") {
             // Grant PERM_FFI to sema so the ext_io natives (print/println/
-            // file_read_bytes/path_*/...) registered in register_standard_bindings
-            // are callable. Without --ffi, sema is called with 0 and every I/O
-            // call site is rejected at compile time (security by default -- the
-            // ext_io natives are registered but not callable).
+            // file_read_bytes/path_*/...) and ext_call_raw registered in
+            // register_standard_bindings are callable. Without --ffi, sema is
+            // called with 0 and privileged call sites are rejected at compile
+            // time (security by default).
             ffi_mode = true;
+        } else if (a == "--allow-io") {
+            // Deprecated alias of --ffi: still grants PERM_FFI for now, but
+            // warns on stderr if the script calls call_raw / make_executable.
+            allow_io_mode = true;
+        } else if (a == "--allow-native-code") {
+            // Grant only PERM_NATIVE_CODE (call_raw / make_executable) without
+            // granting file, folder, process, or stdin permissions.
+            allow_native_code = true;
         } else if (a == "--allow-unsigned-em") {
             // D1(d): let a script's `link "x.em"` load unsigned v5/v6 IR
             // modules. Off by default because the loader's IR validator does
@@ -4201,7 +4249,9 @@ static int cli_main(int argc, char** argv) {
         LoadedModule loaded; std::string lerr;
         // Operator-chosen artifact: raw native .em stays the back-compat
         // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
-        EmLoadPolicy em_policy = cli_em_policy(ffi_mode ? PERM_FFI : 0u, !g_em_policy.deny_raw_operator, debug);
+        uint32_t load_perms = ((ffi_mode || allow_io_mode) ? PERM_FFI : 0u) |
+                              (allow_native_code ? PERM_NATIVE_CODE : 0u);
+        EmLoadPolicy em_policy = cli_em_policy(load_perms, !g_em_policy.deny_raw_operator, debug);
         if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_arith_mismatch(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
         // Entry selection (K5 / RC59). The pointer that is CALLED and the slot
         // whose recorded signature is CHECKED come from one decision:
@@ -4345,6 +4395,8 @@ static int cli_main(int argc, char** argv) {
     opts.bench_iters = bench_iters;
     opts.bench_warmup = bench_warmup;
     opts.ffi_mode = ffi_mode;
+    opts.allow_io_mode = allow_io_mode;
+    opts.allow_native_code = allow_native_code;
     opts.gc_env = gc_env;
     opts.strict_globals = strict_globals;
     opts.debug = debug;

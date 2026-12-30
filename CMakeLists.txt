@@ -871,6 +871,10 @@ add_executable(ext_runtime_test examples/ext_runtime_test.cpp)
 target_link_libraries(ext_runtime_test PRIVATE ember ember_frontend ember_ext_math)
 add_test(NAME ext_runtime COMMAND ext_runtime_test)
 
+add_executable(permissions_test examples/permissions_test.cpp)
+target_link_libraries(permissions_test PRIVATE ember ember_frontend)
+add_test(NAME permissions COMMAND permissions_test)
+
 # call_raw_test: runtime coverage for the call_raw native (extensions/call_raw,
 # the self-hosting Stage 4 gap from plan_SELF_HOSTING.md). Exercises call_raw
 # through the full lex->parse->sema->codegen->JIT->call path AND directly at
