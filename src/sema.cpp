@@ -10572,7 +10572,7 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
     }
     if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         lower_constexpr_calls_block(tc->try_body);
-        lower_constexpr_calls_block(tc->catch_body);
+        for (auto& cc : tc->catches) lower_constexpr_calls_block(cc.body);
         return;
     }
     if (auto* th = ast_as<ThrowStmt*>(&s)) {
