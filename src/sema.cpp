@@ -2433,7 +2433,7 @@ struct Checker {
                     sema_err("enum '" + e.name + "' has duplicate value " + std::to_string(next) +
                         " (variant '" + v.name + "')", v.loc.line, v.loc.col);
                 enum_values[e.name][v.name] = next;
-                ++next;
+                next = static_cast<int64_t>(static_cast<uint64_t>(next) + 1u);
             }
         }
     }
