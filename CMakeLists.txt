@@ -4322,3 +4322,25 @@ foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)
 endforeach()
 endif()
+
+# ---- Stable C ABI (GA-EMBED-02: include/ember/ember.h) ----
+if(NOT EMBER_WASM_INTERP)
+    add_library(ember_c_api STATIC src/ember_c_api.cpp)
+    target_include_directories(ember_c_api PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(ember_c_api PUBLIC ember ember_frontend)
+
+    add_executable(ember_c_api_test tests/ember_c_api_test.c)
+    set_target_properties(ember_c_api_test PROPERTIES
+        C_STANDARD 99
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF)
+    if(NOT MSVC)
+        target_compile_options(ember_c_api_test PRIVATE -Wall -Wextra -Werror -pedantic)
+    endif()
+    target_link_libraries(ember_c_api_test PRIVATE ember_c_api)
+    if(EMBER_NO_JIT)
+        target_compile_definitions(ember_c_api_test PRIVATE EMBER_TEST_EXPECT_NO_JIT=1)
+    endif()
+    add_test(NAME ember_c_api COMMAND ember_c_api_test)
+    set_tests_properties(ember_c_api PROPERTIES TIMEOUT 60)
+endif()
