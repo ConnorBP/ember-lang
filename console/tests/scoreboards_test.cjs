@@ -20,6 +20,7 @@ const ONLY = process.env.SCOREBOARDS_ONLY || '';
 const PARTIAL = process.env.SCOREBOARDS_PARTIAL === '1';
 
 const CONSOLE_CARTS = ['last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
+  'ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
   'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'steamworks', 'glasskey_hall'];   // the six before the last set their own palette: overlay v3; glasskey_hall is Romi's: the overlay without colour 15
 const MARKET_CARTS = ['glacier_slide', 'star_hopper', 'ember_spark'];
 const TAG0 = { homefire: 57, warmlings: 57 };   // slot 63 is their checksum

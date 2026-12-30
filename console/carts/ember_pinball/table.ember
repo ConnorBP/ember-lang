@@ -213,6 +213,7 @@ fn table_setup() {
 }
 
 fn reset_new_game() {
+    lb_ui_run_begin();
     table_setup();
     g_score = 0;
     g_ball_num = 1;

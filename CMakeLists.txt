@@ -45,6 +45,19 @@ endif()
 # so the native build is byte-identical (the #ifdef branches are inactive).
 # Build: emcmake cmake -G Ninja -DCMAKE_CXX_COMPILER=em++ -DEMBER_WASM_INTERP=ON -B buildwasm ..
 option(EMBER_WASM_INTERP "Build the WebAssembly ThinIR-interpreter target (Emscripten)" OFF)
+# ---- iOS / No-JIT mode (GA-IOS-01) ----
+# When ON, builds with EMBER_NO_JIT (no executable memory, no JIT thunks, no
+# call_raw; interpreter execution). EMBER_TARGET_IOS or CMAKE_SYSTEM_NAME=iOS
+# forces EMBER_NO_JIT ON; EMBER_WASM_INTERP also implies EMBER_NO_JIT.
+option(EMBER_TARGET_IOS "Target iOS (forces EMBER_NO_JIT)" OFF)
+option(EMBER_NO_JIT "Build without executable memory / JIT (interpreter only)" OFF)
+if(EMBER_TARGET_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(EMBER_TARGET_IOS ON CACHE BOOL "Target iOS (forces EMBER_NO_JIT)" FORCE)
+    set(EMBER_NO_JIT ON CACHE BOOL "Build without executable memory / JIT (interpreter only)" FORCE)
+endif()
+if(EMBER_WASM_INTERP)
+    set(EMBER_NO_JIT ON)
+endif()
 
 # What code the native JIT writes for the console when nobody says otherwise (docs/planning/plan_ARM_SPEED.md section 4.1):
 # 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It stays 0 until the list in
@@ -119,7 +132,7 @@ int main() { return 0; }" EMBER_TARGET_IS_LINUX_ARM64)
     endif()
 endif()
 
-if(EMBER_REQUIRE_JIT_HOST AND NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT EMBER_APPLE_ARM64 AND NOT EMBER_LINUX_X64 AND NOT EMBER_LINUX_ARM64)
+if(EMBER_REQUIRE_JIT_HOST AND NOT EMBER_NO_JIT AND NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT EMBER_APPLE_ARM64 AND NOT EMBER_LINUX_X64 AND NOT EMBER_LINUX_ARM64)
     message(FATAL_ERROR "ember: ${CMAKE_SYSTEM_NAME} (${CMAKE_SYSTEM_PROCESSOR}) is not a supported native JIT host")
 endif()
 
@@ -294,6 +307,10 @@ endif()
 # Darwin ARM64 host->JIT ABI thunks (out-of-line AAPCS64 assembly). Installs
 # x19 = context_t* + marshals the script arg + blr the entry. plan_MACOS_ARM64.md
 # Phase 4 — replaces the engine.cpp inline-asm approach (which is x86-only).
+if(EMBER_NO_JIT)
+    target_compile_definitions(ember PUBLIC EMBER_NO_JIT)
+endif()
+if(NOT EMBER_NO_JIT)
 if(EMBER_APPLE_ARM64 OR EMBER_LINUX_ARM64)
     target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S PROPERTIES LANGUAGE ASM)
@@ -301,6 +318,7 @@ elseif(EMBER_LINUX_X64)
     target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_thunks.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_thunks.S PROPERTIES LANGUAGE ASM)
 endif()
+endif() # NOT EMBER_NO_JIT
 
 # ---- frontend lib: lexer, types, parser, sema, codegen ----
 # ---- frontend lib: lexer, types, parser, sema, codegen ----
@@ -548,10 +566,12 @@ target_link_libraries(ember_ext_io PUBLIC ember_ext_array ember_ext_string)
 # surface — gated the same way ext_io is).
 # WASM W1: NOT built under EMBER_WASM_INTERP (no executable memory in WASM;
 # call_raw cannot invoke native bytes). See the thread/coroutine gate above.
-if(NOT EMBER_WASM_INTERP)
+set(EMBER_CALL_RAW_LIB "")
+if(NOT EMBER_NO_JIT AND NOT EMBER_WASM_INTERP)
 ember_add_extension(call_raw extensions/call_raw/ext_call_raw.cpp)
 target_link_libraries(ember_ext_call_raw PUBLIC ember_ext_array ember_ext_string ember_ext_coroutine)
-endif() # NOT EMBER_WASM_INTERP (call_raw)
+set(EMBER_CALL_RAW_LIB ember_ext_call_raw)
+endif() # NOT EMBER_NO_JIT && NOT EMBER_WASM_INTERP (call_raw)
 # ext_audio: allocation-free raw access to host-owned f32/f64/i32 DSP buffers.
 # The six bindings are PERM_FFI-gated because scripts supply raw pointers.
 ember_add_extension(audio extensions/audio/ext_audio.cpp)
@@ -855,9 +875,11 @@ add_test(NAME ext_runtime COMMAND ext_runtime_test)
 # the C++ level (compile a simple fn via the C++ codegen, get its entry pointer,
 # call it via call_raw, verify the result), plus the PERM_FFI gating check.
 # Links ember_ext_call_raw directly (no prism) to prove the extension is reusable.
+if(NOT EMBER_NO_JIT AND NOT EMBER_WASM_INTERP)
 add_executable(call_raw_test examples/call_raw_test.cpp)
 target_link_libraries(call_raw_test PRIVATE ember ember_frontend ember_ext_call_raw)
 add_test(NAME call_raw COMMAND call_raw_test)
+endif()
 
 # @realtime sema contract gate: positive DAG helpers + all 8 rejection classes.
 add_executable(realtime_sema_test tests/realtime_sema_test.cpp)
@@ -865,7 +887,7 @@ target_link_libraries(realtime_sema_test PRIVATE
     ember ember_frontend
     ember_ext_audio ember_ext_math ember_ext_array ember_ext_map
     ember_ext_string ember_ext_io ember_ext_gc ember_ext_sync
-    ember_ext_thread ember_ext_coroutine ember_ext_call_raw)
+    ember_ext_thread ember_ext_coroutine ${EMBER_CALL_RAW_LIB})
 add_test(NAME realtime_sema COMMAND realtime_sema_test)
 set_tests_properties(realtime_sema PROPERTIES TIMEOUT 30)
 
@@ -1548,7 +1570,7 @@ target_link_libraries(ember_cli PRIVATE ember_wasm_build
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math
     ember_ext_sync ember_ext_lifecycle ember_ext_opt ember_ext_obf ember_ext_map
-    ember_ext_io ember_ext_coroutine ember_ext_call_raw ember_ext_audio ember_ext_thread ember_ext_gc)
+    ember_ext_io ember_ext_coroutine ${EMBER_CALL_RAW_LIB} ember_ext_audio ember_ext_thread ember_ext_gc)
 
 # Self-hosted compiler stages. Each ember test returns 0 on success and a
 # stage-specific nonzero code on failure. Use absolute source paths so ctest
@@ -1588,7 +1610,7 @@ target_link_libraries(ember_stub_main PRIVATE
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math
     ember_ext_sync ember_ext_lifecycle ember_ext_map
-    ember_ext_io ember_ext_coroutine ember_ext_call_raw ember_ext_gc)
+    ember_ext_io ember_ext_coroutine ${EMBER_CALL_RAW_LIB} ember_ext_gc)
 
 # Shared bundler implementation. Both `ember bundle` and ember_bundle.exe call
 # this one implementation, so compile/validation/footer policy cannot drift.
@@ -1599,7 +1621,7 @@ target_link_libraries(ember_bundler PUBLIC
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math
     ember_ext_sync ember_ext_lifecycle ember_ext_map
-    ember_ext_io ember_ext_coroutine ember_ext_call_raw ember_ext_gc)
+    ember_ext_io ember_ext_coroutine ${EMBER_CALL_RAW_LIB} ember_ext_gc)
 target_link_libraries(ember_cli PRIVATE ember_bundler)
 
 # Thin compatibility front-end for scripts that invoke ember_bundle directly.
@@ -3284,6 +3306,12 @@ add_test(NAME fuzz_batch
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus
             ${CMAKE_CURRENT_BINARY_DIR}/fuzz_em_seeds)
 set_tests_properties(fuzz_batch PROPERTIES FIXTURES_REQUIRED fuzz_em_seeds TIMEOUT 120)
+# GA-IOS-01: build-level proof that an EMBER_NO_JIT libember archive carries no
+# exec-memory, W^X, icache, or JIT-thunk symbol references.
+if(EMBER_NO_JIT AND NOT EMBER_WASM_INTERP AND UNIX)
+    add_test(NAME no_jit_symbols
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/ci/check_no_jit.sh $<TARGET_FILE:ember>)
+endif()
 if(EMBER_TEST_EMULATOR)
     set_tests_properties(fuzz_batch PROPERTIES TIMEOUT 900)  # ~5-6 min under qemu-user
 endif()
@@ -4047,7 +4075,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
             add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(web_shader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+            set_tests_properties(web_shader PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77
+                ENVIRONMENT "WEB_SHADER_PAGE_SECONDS=480")
             # the endless worlds' pages and the one with running water: heavy for a software GPU, so with a limit of their own
             add_test(NAME web_shader_endless COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77

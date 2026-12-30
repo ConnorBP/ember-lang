@@ -411,7 +411,7 @@ ExtensionResult<uint64_t> keyed_dispatch_route_word(const DispatchKeyAdapter& ad
 // zeroes xmm0..xmm7): all nine Win64 thunks below scrub xmm0..xmm3 before
 // entering script code so a host that bypasses K5 cannot leak FP/SIMD arg
 // state into f32/f64 entry parameters.
-#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
@@ -1388,8 +1388,8 @@ CallResult ember_call_keyed_i64_i64_by_slot(ModuleInstance& inst, uint32_t logic
                                             const DispatchKeyAdapter& adapter) {
     return keyed_call_driver(inst, logical_slot, ctx, a, b, 2, adapter);
 }
-#elif defined(EMBER_WASM_INTERP)
-// ─── WebAssembly stub (plan_WASM.md W1) ────────────────────────────────────
+#elif defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+// ─── No-JIT / WebAssembly stub (GA-IOS-01 / plan_WASM.md W1) ───────────────
 // WASM has NO JIT (no user-allocated executable memory, no native thunks). The
 // WASM backend is the ThinIR interpreter (src/thin_interp.cpp), which is called
 // DIRECTLY as a C++ function (interpret_thin_i64) — NOT via a JIT'd-entry

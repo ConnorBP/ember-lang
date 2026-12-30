@@ -23,8 +23,8 @@
   },
   {
    "id": "ridge_run",
-   "len": 167380,
-   "sha256": "106bd96c6925e4419610ad5231e629e4a30da06b58a57ee3ee3fcc8c0fe2b04d"
+   "len": 171405,
+   "sha256": "29384024e0558de836d8fa27db6b9d97f411ea66a161bd70adf962904f8badcf"
   },
   {
    "id": "mosskeep",
@@ -43,18 +43,18 @@
   },
   {
    "id": "cinder_run",
-   "len": 115399,
-   "sha256": "492e0b6d20374a979b4278f3e3d5d1153a125d03b336515e2b4ba4ba2f557c6d"
+   "len": 119424,
+   "sha256": "e8a0029abd55adb2ac7a6a9fcc79b7bf25835e3a4360eee631ba77b5cc0b7754"
   },
   {
    "id": "ember_pinball",
-   "len": 115712,
-   "sha256": "21d8107e86d5a0f809f9fb12244d3f38daf1fd52b6a110e6cfd54af91c137536"
+   "len": 119704,
+   "sha256": "c74b1f1a39a589b172a14dd120960f486031c20b06db581d88c38b839d24f39c"
   },
   {
    "id": "blaze_maze",
-   "len": 91683,
-   "sha256": "ecfdf94c0aa1ed26f5684dbc6d188b7e4d99d929fec58831c944437abb49cf92"
+   "len": 95720,
+   "sha256": "d64b40b113cdf8e779e4b8211d099d957c66dd72f09700d147db682726f78ed1"
   },
   {
    "id": "steamworks",
@@ -73,8 +73,8 @@
   },
   {
    "id": "updraft",
-   "len": 90678,
-   "sha256": "847be5e90d1ce9c50a2b4baec08893f11bc77aac92b5f758571c3d3fa2d13ae0"
+   "len": 94707,
+   "sha256": "8612348e67cd4d44e40da3f8c73093e98fda6ea39875d8f8ec7dd4f7fc7b50aa"
   },
   {
    "id": "cairnlight",

@@ -87,6 +87,7 @@ fn start_demo() {
 }
 
 fn start_play() {
+    lb_ui_run_begin();
     g_demo = false;
     g_run_seed = 1 + rnd(1000000);
     reset_run(g_run_seed);
@@ -158,6 +159,7 @@ fn tick_dying() {
     if (g_dying_t <= 0) {
         g_mode = M_OVER;
         g_over_t = 0;
+        lb_ui_run_end(g_score, 0);
         sync_music();
         if (g_new_best && g_height > 0) { play_jingle(4); }
     }
@@ -215,7 +217,7 @@ fn tick() {
         draw_title_overlay();
         lb_ui_draw_hint(131);
         if (btnp(SELECT) && lb_available() != 0) {
-            lb_ui_open(0, false);
+            lb_ui_open_browse(0);
             return;
         }
         if (btnp(BTN_A) || btnp(START)) { start_play(); }
@@ -242,7 +244,7 @@ fn tick() {
         particles_update();
         if (g_over_t > 30) {
             if (btnp(SELECT) && lb_available() != 0) {
-                lb_ui_open(g_score, true);
+                lb_ui_open_run();
                 return;
             }
             if (btnp(BTN_A) || btnp(START)) { start_play(); return; }

@@ -139,6 +139,19 @@ def main():
         rs_bad = run([sema_check, bad_io])
         check(rs_bad.returncode != 0, "sema_check should still reject read_line without --ffi")
 
+        # 10. --backend interp / EMBER_BACKEND=interp / invalid --backend (GA-IOS-02)
+        interp_src = os.path.join(td, "interp_ok.ember")
+        with open(interp_src, "w", encoding="utf-8") as f:
+            f.write("fn main() -> i64 { return 19 + 23; }\n")
+        ri = run([cli, "--backend", "interp", "run", interp_src])
+        check(ri.returncode == 42, f"--backend interp should return 42, got rc={ri.returncode}: {ri.stderr}")
+        env = dict(os.environ)
+        env["EMBER_BACKEND"] = "interp"
+        rie = subprocess.run([cli, "run", interp_src], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        check(rie.returncode == 42, f"EMBER_BACKEND=interp should return 42, got rc={rie.returncode}: {rie.stderr}")
+        rib = run([cli, "--backend", "bogus", "run", interp_src])
+        check(rib.returncode == 2, f"--backend bogus should fail with exit 2, got rc={rib.returncode}")
+
     print("cli_helpers_e2e: PASS")
     return 0
 

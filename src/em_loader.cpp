@@ -45,7 +45,7 @@ extern "C" {
 // on Win64 x86-64 hosts (the same hosts that have the keyed re-entry thunks).
 // Everywhere else a keyed V6 module whose IR makes intra-module calls is
 // rejected at load instead of being miscompiled against the permuted table.
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
 #define EMBER_LOADER_KEYED_CALLS 1
 #else
 #define EMBER_LOADER_KEYED_CALLS 0

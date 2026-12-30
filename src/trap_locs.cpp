@@ -95,7 +95,7 @@ TrapFrame make_trap_frame(const FnDebugLocs& t, uint32_t line, uint32_t col) {
 }
 
 // ---------------------------------------------------------------- capture
-#if defined(EMBER_WASM_INTERP) || defined(__EMSCRIPTEN__)
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP) || defined(__EMSCRIPTEN__)
 const void* debug_trap_capture_fn(TrapCaptureAbi, bool) { return nullptr; }
 #else
 namespace {

@@ -14,7 +14,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -231,8 +233,18 @@ bool leaving_ok(bool hold) {
   {
     vox::reg_test_knob(0, 0);
     vox::reg_test_knob(12, hold ? 1 : 0);
+    std::mutex gate_m;
+    std::condition_variable gate_cv;
+    bool block_wr = false;
     ls::BlobHost host;
     host.min_gap_ms = 0;
+    host.regions.writer = [&](const fs::path& dest, const uint8_t* d, size_t n) {
+      {
+        std::unique_lock<std::mutex> lk(gate_m);
+        gate_cv.wait(lk, [&] { return !block_wr; });
+      }
+      return staged_writer(dest, d, n);
+    };
     ls::SaveTarget target;
     target.cart_id = "world";
     target.script_path = (fs::path(dir) / "world.ember").string();
@@ -247,11 +259,27 @@ bool leaving_ok(bool hold) {
       for (int i = 0; i < 20; ++i) tick();
       cmd(2, 100, 40, 100, 7); tick();             // a change that is not flushed yet
       int n = 0;
-      host.leave([&] { if (n++ == 0) cmd(12, 77, 101, 40, 100); ec_tick(0); });   // the cart's last save, with another change, in the first tick of leaving
+      host.leave([&] {
+        if (n++ == 0) {
+          if (hold) { std::lock_guard<std::mutex> lk(gate_m); block_wr = true; }   // keep the region write in flight so the control cannot race ahead and release the blob
+          cmd(12, 77, 101, 40, 100);
+        }
+        ec_tick(0);
+      });   // the cart's last save, with another change, in the first tick of leaving
       const ls::BlobRead b = ls::blob_read_best(fs::path(dir) / "world.epsav", 3);
       good = b.state == 2 && b.data.size() >= 1 && b.data[0] == 77;
+      {
+        std::lock_guard<std::mutex> lk(gate_m);
+        block_wr = false;
+      }
+      gate_cv.notify_all();
       host.unbind();
     }
+    {
+      std::lock_guard<std::mutex> lk(gate_m);
+      block_wr = false;
+    }
+    gate_cv.notify_all();
     vox::reg_test_knob(12, 0);
   }
   for (const char* n : {"world.epsav.b3a", "world.epsav.b3b"}) { std::error_code ec; fs::remove(fs::path(dir) / n, ec); }

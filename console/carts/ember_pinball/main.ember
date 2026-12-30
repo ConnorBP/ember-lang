@@ -23,6 +23,7 @@ fn advance_after_ball() {
     if (g_balls_left <= 0) {
         g_mode = M_OVER;
         g_t = 0;
+        lb_ui_run_end(g_score, 0);
         record_final_score(g_score);
         music_for_mode();
         return;
@@ -162,7 +163,7 @@ fn tick() {
         lb_ui_draw_hint(86);
 
         if (btnp(SELECT) && lb_available() != 0) {
-            lb_ui_open(0, false);
+            lb_ui_open_browse(0);
             return;
         }
         if (btnp(BTN_A) || btnp(START)) {
@@ -258,7 +259,7 @@ fn tick() {
 
     if (g_t > 24) {
         if (btnp(SELECT) && lb_available() != 0) {
-            lb_ui_open(g_score, true);
+            lb_ui_open_run();
         } else if (btnp(BTN_A) || btnp(START)) {
             g_mode = M_PLAY;
             g_t = 0;

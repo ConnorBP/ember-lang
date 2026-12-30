@@ -17,3 +17,5 @@ qemu:re:^diff_fuzz_ label backend_conf: the differential fuzzer's fixed set, con
 # Modes of the Romi's Castle tests that the default run in console-romis-castle leaves out (each test file is run; these are options inside them):
 #   ROMI_SWEEP=full (hub test and the core test): the whole lag/offset sweep (80 cells instead of 6), the finer knock-back search and the long mash runs; hours; the closing ritual.
 #   ROMI_UC=walk (undercroft test): left out of the default run of that test, but the console-romis-castle job runs it as its own part ("undercroft:walk" in the job's matrix), so nothing is left out of CI (whether that part passes is the job's business and TODO.md's, not this file's).
+no_jit_symbols registers only in -DEMBER_NO_JIT=ON / -DEMBER_TARGET_IOS=ON builds (GA-IOS-01); verified with tools/ci/check_no_jit.sh until a dedicated no-JIT/iOS-simulator CI job is added
+tools/ci/check_no_jit.sh invoked only by the no_jit_symbols ctest in -DEMBER_NO_JIT=ON / -DEMBER_TARGET_IOS=ON builds (GA-IOS-01) until a dedicated no-JIT/iOS-simulator CI job is added

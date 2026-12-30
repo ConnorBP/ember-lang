@@ -256,7 +256,16 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 #elif defined(__linux__)
 #define EMBER_EM_OS "os=linux;"
 #elif defined(__APPLE__)
+#if defined(__has_include)
+#if __has_include(<TargetConditionals.h>)
+#include <TargetConditionals.h>
+#endif
+#endif
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+#define EMBER_EM_OS "os=ios;"
+#else
 #define EMBER_EM_OS "os=darwin;"
+#endif
 #elif defined(__FreeBSD__)
 #define EMBER_EM_OS "os=freebsd;"
 #else

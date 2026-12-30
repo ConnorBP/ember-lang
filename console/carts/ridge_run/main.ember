@@ -66,6 +66,7 @@ fn reset_run(consume_gear: bool) {
 }
 
 fn launch_play_run() {
+    lb_ui_run_begin();
     reset_run(true);
     g_mode = M_PLAY;
     g_t = 0;
@@ -76,6 +77,7 @@ fn launch_play_run() {
 fn trigger_game_over(why: i64) {
     if (g_mode == M_OVER) { return; }
     g_mode = M_OVER;
+    lb_ui_run_end(g_score, 0);
     g_over_why = why;
     g_t = 0;
     g_shake = (why == OVER_FLIP) ? 10 : 4;
@@ -197,7 +199,7 @@ fn tick() {
         lb_ui_draw_hint(132);
 
         if (btnp(SELECT) && lb_available() != 0) {
-            lb_ui_open(0, false);
+            lb_ui_open_browse(0);
             return;
         }
         if (btnp(BTN_A) || btnp(START)) {
@@ -262,7 +264,7 @@ fn tick() {
         if (g_pop_t > 0) { g_pop_t -= 1; }
         if (g_t > 20) {
             if (btnp(SELECT) && lb_available() != 0) {
-                lb_ui_open(g_score, true);
+                lb_ui_open_run();
                 return;
             }
             if (btnp(BTN_A) || btnp(START)) {
