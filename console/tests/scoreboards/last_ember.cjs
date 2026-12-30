@@ -101,7 +101,7 @@ module.exports = async function run(ctx) {
     const c = load(s0, true);
     // a scripted play segment of 700+ ticks (A jumps, START pauses and resumes) that includes a run end
     c.tick(0);
-    let deaths = 0, prev = M_TITLE, reqs = 0, lastScore = 0;
+    let deaths = 0, prev = M_TITLE, playReqs = 0, submitReqs = 0, lastScore = 0;
     for (let i = 0; i < 720; i++) {
       let m = 0;
       if (i % 24 === 0) m |= A;
@@ -109,11 +109,13 @@ module.exports = async function run(ctx) {
       const s = c.tick(m);
       if (s.mode === M_OVER && prev !== M_OVER) deaths++;
       prev = s.mode;
-      if (c.takeRequest().type !== 0) reqs++;
+      const rq = c.takeRequest();
+      if (rq.type === 2) submitReqs++;
+      else if (rq.type !== 0 && deaths === 0) playReqs++;
       lastScore = s.score;
     }
     say(deaths >= 1, 'the play segment included a run end (' + deaths + ')');
-    say(reqs === 0, 'a 720-tick play segment with A and START presses queued no request');
+    say(playReqs === 0 && submitReqs === 0, 'a 720-tick play segment with A and START presses queued no request before death and no accidental submit');
 
     // a fresh online run to its end
     const c2 = load(s0, true);
@@ -216,12 +218,53 @@ module.exports = async function run(ctx) {
     { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
     { name: 'calling lb_ui_run_end from the per-tick run-end branch', patches: ['    if (g_mode == M_OVER) {\n        color(VOID); rect(22, 34, 116, 64);', '    if (g_mode == M_OVER) {\n        lb_ui_run_end(g_score, 0);\n        color(VOID); rect(22, 34, 116, 64);'] },
-    { name: 'submitting g_hi instead of g_score', patches: ['lb_ui_run_end(g_score, 0);', 'lb_ui_run_end(g_hi + 1, 0);'] },
+    { name: 'submitting g_hi instead of g_score', patches: ['lb_ui_run_end_best(g_score, 0, is_new_best);', 'lb_ui_run_end_best(g_hi + 1, 0, is_new_best);'] },
     { name: 'removing the new-run latch reset', patches: ['    lb_ui_run_begin();\n}', '}'] },
   ]);
   H.verify(check, 'the metric: idle runs end soon, pause adds nothing', chkMetric, src, [
     { name: 'a flame that never dies (no hit)', patches: ['    g_heat -= 1;\n    g_shake = 8; g_hflash = 2;', '    g_shake = 8; g_hflash = 2;'] },
     { name: 'score that grows while paused', patches: ['        if (!g_paused) {\n            update_play();', '        if (g_paused) { g_score += 1; }\n        if (!g_paused) {\n            update_play();'] },
   ]);
+  // (e) auto-submit on new personal best: 45-tick countdown, A jumps straight to submit, B mash guard, non-best stays quiet
+  function chkAutoSubmit(s0, say) {
+    // 1. Auto-open after countdown on new best
+    const c1 = load(s0, true);
+    startRun(c1);
+    let s = idleToOver(c1);
+    say(s.lb.runOpen && !s.lb.open, 'new best: still showing over screen before countdown ends');
+    let opened = false;
+    for (let i = 0; i < 60; i++) { s = c1.tick(0); if (s.lb.open) { opened = true; break; } }
+    say(opened && s.lb.runMode && s.lb.runOpen, 'new best: submit overlay auto-opens after countdown');
+    const r1 = c1.takeRequest();
+    say(r1.type === 1 && r1.board === 'main', 'auto-open fetches "main"');
+    // B within 24-tick mash guard is ignored
+    s = c1.tick(B);
+    say(s.lb.open, 'auto-open: early B is ignored by mash guard');
+    // A within 24-tick mash guard does not submit
+    s = c1.tick(A);
+    say(noReq(c1) && s.lb.runOpen, 'auto-open: early A is ignored by mash guard');
+    c1.run(25, 0);
+    s = c1.tick(B);
+    say(!s.lb.open && s.lb.runOpen, 'auto-open: B after guard dismisses while keeping latch open');
+    // 2. Pressing A during countdown (> 15 elapsed) jumps straight into submit instead of restarting
+    const c2 = load(s0, true);
+    startRun(c2);
+    s = idleToOver(c2);
+    say(!s.lb.open && s.mode === M_OVER, 'jump test: over screen reached');
+    s = c2.tick(A);
+    say(s.lb.open && s.lb.runOpen && s.mode === M_OVER, 'pressing A on new-best end screen jumps into submit instead of wiping score');
+    // 3. Non-best run does NOT auto-open
+    const c3 = load(s0, true);
+    c3.setSave(0, 9999999);
+    startRun(c3);
+    s = idleToOver(c3);
+    for (let i = 0; i < 60; i++) s = c3.tick(0);
+    say(!s.lb.open && s.lb.runOpen, 'non-best run does not auto-open (latch stays open for SELECT)');
+  }
+
+  H.verify(check, 'auto-submit opens on new personal best with mash guard', chkAutoSubmit, src, [
+    { name: 'passing false as is_new_best', patches: ['lb_ui_run_end_best(g_score, 0, is_new_best);', 'lb_ui_run_end_best(g_score, 0, false);'] },
+  ]);
+
   console.log('   idle flame: worst run-start-to-out ' + ctx.idleWorst + ' ticks (bound ' + IDLE_DEATH_BOUND + ')');
 };

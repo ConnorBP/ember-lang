@@ -113,6 +113,7 @@ fn tick() {
     draw_fx();
     draw_hud();
     draw_end_overlay();
+    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
     if (g_t > 24) {
         if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint
         if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {

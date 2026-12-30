@@ -383,6 +383,7 @@ fn gl_bolt(bx: i64, by: i64) -> bool {
 
 // ---- the finale ----
 fn hub_ending() {
+    g_end_new_best = (g_sv[SAV_FIN_BEST] == 0) || (g_sv[SAV_TIME] > 0 && g_sv[SAV_TIME] < g_sv[SAV_FIN_BEST]);
     sv_set_field(SAV_PROGRESS, 9, 1, 1);
     pol_record_finish();
     sv_commit();

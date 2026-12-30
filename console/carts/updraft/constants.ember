@@ -149,6 +149,7 @@ global g_over_t: i64 = 0;
 global g_dying_t: i64 = 0;
 global g_die_why: i64 = 0;           // 1 fell, 2 doused
 global g_new_best: bool = false;
+global g_new_score_best: bool = false;
 global g_demo: bool = false;         // the title's attract run: quiet and never saved
 global g_demo_t: i64 = 0;
 global g_shake: i64 = 0;

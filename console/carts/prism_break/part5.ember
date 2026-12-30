@@ -365,6 +365,7 @@ fn tick() {
         _ => {
             // GameOver / Victory
             update_effects();
+            if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
             if (btnp(BTN_A) || btnp(BTN_START)) {
                 start_new_game();
             }

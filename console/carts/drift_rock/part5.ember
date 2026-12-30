@@ -147,6 +147,10 @@ fn tick() {
         3 => { update_pause(); },
         _ => { update_over(); }
     }
+    if (g_lb_open) {
+        lb_ui_draw();
+        return;
+    }
 
     // Smooth camera shake & warp pulse decay
     let mut sx: i64 = 0;

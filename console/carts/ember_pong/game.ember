@@ -402,7 +402,10 @@ fn finish_match() {
     g_mode = M_END;
     g_t = 0;
     g_winner = (g_score0 >= WIN_SCORE) ? 0 : 1;
-    lb_ui_run_end(lb_match_points(), 0);
+    let pts: i64 = lb_match_points();
+    let is_new_best: bool = pts > 0 && pts > g_best_match;
+    lb_ui_run_end_best(pts, 0, is_new_best);
+    if (is_new_best) { g_best_match = pts; }
     if (g_opt != OPT_2P) {
         if (g_winner == 0) {
             g_career_wins += 1;

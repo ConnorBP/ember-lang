@@ -68,6 +68,7 @@ fn reset_run(seed: i64) {
     g_banner_t = 0;
     g_banner_tier = 0;
     g_new_best = false;
+    g_new_score_best = false;
     g_dying_t = 0;
     g_die_why = 0;
     g_over_t = 0;
@@ -116,6 +117,7 @@ fn start_dying(why: i64) {
         sfx_fall();
     }
     g_new_best = false;
+    g_new_score_best = false;
     if (g_height > g_best_h) {
         g_best_h = g_height;
         g_new_best = true;
@@ -123,6 +125,7 @@ fn start_dying(why: i64) {
     }
     if (g_score > g_best_score) {
         g_best_score = g_score;
+        g_new_score_best = true;
         save(SAV_BEST_SCORE, g_best_score);
     }
     g_life_sparks += g_sparks;
@@ -159,7 +162,7 @@ fn tick_dying() {
     if (g_dying_t <= 0) {
         g_mode = M_OVER;
         g_over_t = 0;
-        lb_ui_run_end(g_score, 0);
+        lb_ui_run_end_best(g_score, 0, g_new_score_best);
         sync_music();
         if (g_new_best && g_height > 0) { play_jingle(4); }
     }
@@ -242,6 +245,7 @@ fn tick() {
     } else {
         g_over_t += 1;
         particles_update();
+        if (lb_ui_auto_tick()) { return; }
         if (g_over_t > 30) {
             if (btnp(SELECT) && lb_available() != 0) {
                 lb_ui_open_run();

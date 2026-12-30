@@ -43,7 +43,8 @@ fn slow_scale_cr(t: i64) -> i64 {
 fn trigger_game_over(why: i64) {
     if (g_mode == M_OVER) { return; }
     g_mode = M_OVER;
-    lb_ui_run_end(g_score, 0);
+    let is_new_score_best: bool = g_score > g_best_score;
+    lb_ui_run_end_best(g_score, 0, is_new_score_best);
     g_slow_t = 0;
     g_slow_tps = 0;
     g_over_why = why;

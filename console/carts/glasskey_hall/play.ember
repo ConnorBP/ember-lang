@@ -371,7 +371,7 @@ fn kp_finish() {
     if (g_k_acc >= 95 && g_k_crack == 0 && g_k_drop == 0) { st = 3; }
     g_k_stars = st;
     kp_save_result();
-    lb_ui_run_end(g_k_score, g_song);
+    lb_ui_run_end_best(g_k_score, g_song, g_k_newbest);
     tune_keys_fanfare();
 }
 
@@ -499,6 +499,7 @@ fn kp_pause_tick() {
 // the result or fall card: A is the first choice, B goes back to the list
 fn kp_result_tick() {
     g_k_res_t += 1;
+    if (g_k_ph == KP_CLEAR && lb_ui_auto_tick()) { return; }
     if (g_k_ph == KP_CLEAR && g_k_res_t >= 20 && in_press(SELECT) && lb_available() != 0) {
         lb_ui_open_run();
         return;

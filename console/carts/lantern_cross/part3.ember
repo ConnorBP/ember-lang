@@ -524,7 +524,7 @@ fn update_play() {
         if (g_die_t == 0) {
             if (g_lives <= 0) {
                 g_scene = Marsh::Scene::GameOver as i64;
-                lb_ui_run_end(g_score, 0);
+                lb_ui_run_end_best(g_score, 0, g_new_best != 0);
                 music_pause(0);
                 music_section("main", 0);
                 music_tempo(12);

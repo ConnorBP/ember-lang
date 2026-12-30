@@ -316,7 +316,7 @@ fn advance_turn() {
             g_newbest = true;
             save(0, g_hi);
         }
-        lb_ui_run_end(g_vs_p2 ? 0 : g_score, 0);   // a 2P game is never scored
+        lb_ui_run_end_best(g_vs_p2 ? 0 : g_score, 0, !g_vs_p2 && g_newbest);   // a 2P game is never scored
         g_mode = M_OVER;
         g_t = 0;
         music_for_mode();
@@ -341,7 +341,7 @@ fn advance_turn() {
             save(0, g_hi);
         }
         if (g_stage >= MAX_STAGES) {
-            lb_ui_run_end(g_score, 0);
+            lb_ui_run_end_best(g_score, 0, !g_vs_p2 && g_newbest);
             g_winner = 0;
             g_mode = M_VICTORY;
             g_t = 0;

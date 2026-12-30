@@ -111,6 +111,7 @@ fn update_game_over() {
         g_end_timer -= 1;
         return;
     }
+    if (lb_ui_auto_tick()) { return; }
     if (btnp(BTN_SELECT) && lb_available() != 0) {
         lb_ui_open_run();
         return;

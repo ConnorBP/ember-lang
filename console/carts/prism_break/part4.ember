@@ -181,7 +181,7 @@ fn update_balls() {
         if (g_lives <= 0) {
             update_save();
             g_mode = prism::GameMode::GameOver as i64;
-            lb_ui_run_end(g_score, 0);
+            lb_ui_run_end_best(g_score, 0, g_score > g_run_prev_best);
         } else {
             spawn_ball_on_paddle();
         }

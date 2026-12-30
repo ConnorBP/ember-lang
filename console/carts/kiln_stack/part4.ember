@@ -251,6 +251,7 @@ fn update_over() {
     g_sh_danger = g_sh_danger * 0.96;
     g_sh_heat = g_sh_heat * 0.95;
     update_fx();
+    if (lb_ui_auto_tick()) { return; }
     if (btnp(BTN_SELECT) && lb_available() != 0) {
         lb_ui_open_run();
         return;

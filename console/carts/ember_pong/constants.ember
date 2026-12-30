@@ -114,6 +114,7 @@ const SL_BEST_RALLY: i64 = 1;
 const SL_WINS: i64 = 2;
 const SL_MAX_TIER: i64 = 3;
 const SL_STREAK: i64 = 4;
+const SL_BEST_MATCH: i64 = 5;
 
 // ---- Global Scoreboard (the overlay itself is scoreboard.ember) ----
 const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
@@ -166,6 +167,7 @@ global g_best_rally: i64 = 0;
 global g_career_wins: i64 = 0;
 global g_max_tier: i64 = 0;     // 0=none, 1=SPARK, 2=FLAME, 3=INFERNO
 global g_best_streak: i64 = 0;
+global g_best_match: i64 = 0;
 
 // ---- court rail flash indicators ----
 global g_rail_top_t: i64 = 0;

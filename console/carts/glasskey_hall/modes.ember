@@ -109,6 +109,7 @@ fn tick() {
     else if (g_mode == M_SONGS) { list_tick(); }
     else if (g_mode == M_PLAY) { kp_tick(); }
     else { ending_tick(); }
+    if (g_lb_open) { lb_ui_draw(); return; }
     camera(0, 0);
     draw_current();
     ui_fade_draw();

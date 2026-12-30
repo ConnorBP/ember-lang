@@ -183,13 +183,13 @@ module.exports = async function run(ctx) {
   H.verify(check, 'one submit per finished campaign, at the end only, with the retry', chkSubmit, src, [
     { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
-    { name: 'calling lb_ui_run_end from the per-tick end-screen branch', patches: ['    draw_end_screen();\n    if (g_t > 36) {', '    draw_end_screen();\n    lb_ui_run_end(g_score, 0);\n    if (g_t > 36) {'] },
+    { name: 'calling lb_ui_run_end from the per-tick end-screen branch', patches: ['    draw_end_screen();\n    if (lb_ui_auto_tick())', '    draw_end_screen();\n    lb_ui_run_end(g_score, 0);\n    if (lb_ui_auto_tick())'] },
     { name: 'removing the new-game latch reset', patches: ['    lb_ui_run_begin();\n    start_stage(1);', '    start_stage(1);'] },
-    { name: 'not scoring the stage 5 victory', patches: ['            lb_ui_run_end(g_score, 0);\n            g_winner = 0;', '            g_winner = 0;'] },
+    { name: 'not scoring the stage 5 victory', patches: ['            lb_ui_run_end_best(g_score, 0, !g_vs_p2 && g_newbest);\n            g_winner = 0;', '            g_winner = 0;'] },
   ]);
   H.verify(check, 'the metric: g_score of a 1P campaign; 2P is never scored', chkMetric, src, [
-    { name: 'letting 2P losses submit', patches: ['lb_ui_run_end(g_vs_p2 ? 0 : g_score, 0);', 'lb_ui_run_end(g_vs_p2 ? 5 : g_score, 0);'] },
+    { name: 'letting 2P losses submit', patches: ['lb_ui_run_end_best(g_vs_p2 ? 0 : g_score, 0, !g_vs_p2 && g_newbest);', 'lb_ui_run_end_best(g_vs_p2 ? 5 : g_score, 0, !g_vs_p2 && g_newbest);'] },
     { name: 'letting 2P wins submit', patches: ['lb_ui_run_end(0, 0);   // a 2P game is never scored', 'lb_ui_run_end(5, 0);'] },
-    { name: 'submitting the best score instead of the run score', patches: ['lb_ui_run_end(g_vs_p2 ? 0 : g_score, 0);', 'lb_ui_run_end(g_vs_p2 ? 0 : g_hi + 1, 0);'] },
+    { name: 'submitting the best score instead of the run score', patches: ['lb_ui_run_end_best(g_vs_p2 ? 0 : g_score, 0, !g_vs_p2 && g_newbest);', 'lb_ui_run_end_best(g_vs_p2 ? 0 : g_hi + 1, 0, !g_vs_p2 && g_newbest);'] },
   ]);
 };

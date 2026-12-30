@@ -280,6 +280,7 @@ fn tick() {
         // the Global Scoreboard is open: the game does not step, the screen stays as it was
         if (lb_ui_tick()) { tick_seq(); lb_ui_draw(); return; }
     }
+    if (g_mode == M_OVER && lb_ui_auto_tick()) { tick_seq(); lb_ui_draw(); return; }
     let mut lb_opened: bool = false;
     if (btnp(SELECT)) {
         // online, SELECT opens the board on the title and on the snuffed-out screen; otherwise it is the hitbox key

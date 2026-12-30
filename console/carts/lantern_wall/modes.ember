@@ -109,5 +109,6 @@ fn tick() {
     mode_tick();
     camera(0, 0);
     draw_current();
+    if (g_lb_open) { lb_ui_draw(); }
     ui_fade_draw();
 }

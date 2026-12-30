@@ -272,6 +272,7 @@ global g_mode: i64 = 0;         // prism::GameMode as i64
 global g_ticks: i64 = 0;
 global g_score: i64 = 0;
 global g_best: i64 = 0;
+global g_run_prev_best: i64 = 0;
 global g_best_stage: i64 = 1;
 global g_saved_best: i64 = 0;
 global g_saved_stage: i64 = 1;

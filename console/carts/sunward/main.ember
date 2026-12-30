@@ -259,7 +259,8 @@ fn finish_battle_victory() {
         g_medal_mask = g_medal_mask | (1 << (base_bit + 2));
         new_m += 1;
     }
-    if (g_stage_score > g_stage_win[g_stage]) { g_stage_win[g_stage] = g_stage_score; }
+    let improved_total: bool = g_stage_score > g_stage_win[g_stage];
+    if (improved_total) { g_stage_win[g_stage] = g_stage_score; }
     g_stage_medals_new = new_m;
     g_crests += new_m;
     if (g_stage + 2 > g_stage_unlock && g_stage + 1 < MAX_STAGES) {
@@ -267,7 +268,7 @@ fn finish_battle_victory() {
     }
     commit_score_live();
     save_progress();
-    lb_ui_run_end(sw_board_total(), 0);
+    lb_ui_run_end_best(sw_board_total(), 0, improved_total);
     g_mode = MODE_VICTORY;
     g_mode_t = 0;
     cue_victory_fanfare();

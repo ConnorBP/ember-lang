@@ -414,6 +414,7 @@ fn draw_camp() {
 
 fn tick_summary() {
     g_mode_t += 1;
+    if (g_mode == MODE_VICTORY && lb_ui_auto_tick()) { return; }
     if (g_mode_t < 15) { return; }
     if (g_mode == MODE_VICTORY && btnp(BTN_SELECT) && lb_available() != 0) {
         lb_ui_open_run();

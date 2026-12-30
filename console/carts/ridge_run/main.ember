@@ -77,7 +77,8 @@ fn launch_play_run() {
 fn trigger_game_over(why: i64) {
     if (g_mode == M_OVER) { return; }
     g_mode = M_OVER;
-    lb_ui_run_end(g_score, 0);
+    let is_new_score_best: bool = g_score > g_best_score;
+    lb_ui_run_end_best(g_score, 0, is_new_score_best);
     g_over_why = why;
     g_t = 0;
     g_shake = (why == OVER_FLIP) ? 10 : 4;
@@ -262,6 +263,7 @@ fn tick() {
         // ---- GAME OVER ----
         update_parts();
         if (g_pop_t > 0) { g_pop_t -= 1; }
+        if (lb_ui_auto_tick()) { return; }
         if (g_t > 20) {
             if (btnp(SELECT) && lb_available() != 0) {
                 lb_ui_open_run();

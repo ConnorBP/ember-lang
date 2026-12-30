@@ -6,15 +6,18 @@ fn load_records() {
         g_career_wins = load(SL_WINS);
         g_max_tier = load(SL_MAX_TIER);
         g_best_streak = load(SL_STREAK);
+        g_best_match = load(SL_BEST_MATCH);
         if (g_best_rally < 0) { g_best_rally = 0; }
         if (g_career_wins < 0) { g_career_wins = 0; }
         if (g_max_tier < 0 || g_max_tier > 3) { g_max_tier = 0; }
         if (g_best_streak < 0) { g_best_streak = 0; }
+        if (g_best_match < 0) { g_best_match = 0; }
     } else {
         g_best_rally = 0;
         g_career_wins = 0;
         g_max_tier = 0;
         g_best_streak = 0;
+        g_best_match = 0;
     }
 }
 
@@ -24,6 +27,7 @@ fn save_records() {
     save(SL_WINS, g_career_wins);
     save(SL_MAX_TIER, g_max_tier);
     save(SL_STREAK, g_best_streak);
+    save(SL_BEST_MATCH, g_best_match);
 }
 
 // ---- particles, rings & floating callouts ----

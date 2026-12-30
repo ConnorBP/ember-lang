@@ -416,7 +416,9 @@ module.exports = async function run(ctx) {
     const w = load(s0, true);
     toDive(w);
     s = toVictory(w, T, MASK);
-    w.tick(A); w.tick(0);
+    s = w.tick(A);
+    if (s.lb.open) { w.run(25, 0); w.tick(B); w.tick(A); }
+    w.tick(0);
     s = w.tick(START);
     say(s.mode === M_DIVE && !s.lb.runOpen, 'a new dive closes the latch');
     cmd(w, 2, 600, 0xf);
@@ -895,7 +897,7 @@ module.exports = async function run(ctx) {
   ]);
   H.verify(check, 'the Warden\'s score is saved at the kill and made final when the dive ends', chkKill, src, [
     { name: 'no save at the kill', patches: ['        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it\n', ''] },
-    { name: 'the end of the dive keeping the kill-time value', patches: ['    lb_ui_run_end(wd_score, 0);\n    tw_wd_keep(wd_score);\n', '    lb_ui_run_end(wd_score, 0);\n    if (g_wd_post <= 0) { tw_wd_keep(wd_score); }\n'] },
+    { name: 'the end of the dive keeping the kill-time value', patches: ['    lb_ui_run_end_best(wd_score, 0, g_dive_warden && g_wd_own && wd_score > 0 && !g_wd_wait);\n    tw_wd_keep(wd_score);\n', '    lb_ui_run_end_best(wd_score, 0, g_dive_warden && g_wd_own && wd_score > 0 && !g_wd_wait);\n    if (g_wd_post <= 0) { tw_wd_keep(wd_score); }\n'] },
     { name: 'a dive end that overwrites the kill-time score with the later, lower one', patches: ['    if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }\n', ''] },
     { name: 'saving the Warden score before the relics are counted', patches: ['        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it\n', '        tw_wd_keep(1000);\n'] },
   ]);

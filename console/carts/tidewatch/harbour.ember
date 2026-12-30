@@ -498,6 +498,7 @@ fn draw_harbour() {
 
 // ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
 fn tick_summary() {
+    if (g_dive_warden && TW_PAR_MEASURED != 0 && lb_ui_auto_tick()) { return; }
     if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
         lb_ui_open_run();
         return;
