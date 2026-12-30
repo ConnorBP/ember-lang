@@ -30,10 +30,10 @@ n=0
 for f in "$REPO"/console/tests/shaders/*.ember; do
     c="$(basename "$f" .ember)"
     g="$(run "$c" "$T/$c.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the GPU run failed: $g"
-    echo "$g" | grep -q 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
-    echo "$g" | grep -q '^SHADER gpu on' || { echo "$g" | grep -q 'shader: the GPU path is off' && fail "$c: $g"; skip "the context has no ES 3.0 ($(echo "$g" | grep '^DISPLAY' | head -1))"; }
+    grep -q 'OpenGL ES 2.0 unavailable' <<< "$g" && skip "no offscreen OpenGL ES context"
+    grep -q '^SHADER gpu on' <<< "$g" || { grep -q 'shader: the GPU path is off' <<< "$g" && fail "$c: $g"; skip "the context has no ES 3.0 ($(grep -m 1 '^DISPLAY' <<< "$g" || true))"; }
     p="$(run "$c" "$T/$c.cpu.ppm" EMBER_GL_ES2=1)" || fail "$c: the CPU run failed: $p"
-    echo "$p" | grep -q '^SHADER gpu on' && fail "$c: EMBER_GL_ES2=1 still used the GPU path"
+    grep -q '^SHADER gpu on' <<< "$p" && fail "$c: EMBER_GL_ES2=1 still used the GPU path"
     if ! cmp -s "$T/$c.gpu.ppm" "$T/$c.cpu.ppm"; then
         case "$c" in
             vox*)   # the block world: the chip fuses multiply-adds and the CPU twin does not, so a few pixels differ by a little (a few of 255 at worst): at most 4 of 255, in at most 1% of the pixels
@@ -53,7 +53,7 @@ done
 # be there when the game goes on. grid_heat holds heat from its first tick.
 NT=110 MORE="--messages on --input 20:192,25:0,45:192,50:0"
 g="$(run grid_heat "$T/pause.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "pause: the GPU run failed: $g"
-echo "$g" | grep -q '^SHADER gpu on' || fail "pause: the GPU path was not used: $g"
+grep -q '^SHADER gpu on' <<< "$g" || fail "pause: the GPU path was not used: $g"
 p="$(run grid_heat "$T/pause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run failed: $p"
 MORE=""
 q="$(run grid_heat "$T/nopause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run without a pause failed: $q"
@@ -70,7 +70,7 @@ for c in grid_water last_halves last_drift return_neg leave_moving leave_flat; d
     NT=30; L=12; [ "$c" = grid_water ] && { NT=70; L=50; }   # (the water's first drop falls at tick 40)
     export NT
     g="$(run "$c" "$T/$c.lost.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the run that loses its context failed: $g"
-    echo "$g" | grep -q '^DISPLAY context back' || fail "$c: no new context after the loss: $g"
+    grep -q '^DISPLAY context back' <<< "$g" || fail "$c: no new context after the loss: $g"
     p="$(run "$c" "$T/$c.lost.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the CPU run with a forget failed: $p"
     cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.lost.cpu.ppm" || fail "$c: after a lost context the chip's window differs from the CPU's"
     if [ "$c" = grid_water ] || [ "$c" = last_drift ]; then
@@ -84,8 +84,8 @@ done
 NT=40
 g="$(run last_drift "$T/twice.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1 EMBER_TEST_LOSE_CONTEXT=12,20)" || fail "lost twice: the run failed: $g"
 [ "$(echo "$g" | grep -c '^DISPLAY context back')" = 2 ] || fail "lost twice: want two new contexts: $g"
-echo "$g" | grep -q '^DISPLAY context lost 2 times (2 in this run): the CPU draws the shaders' || fail "lost twice: the cart's shaders stayed on the chip: $g"
-echo "$g" | grep -q 'shaders on the processor\|shaders on the chip' || fail "lost twice: no line about the new context: $g"
+grep -q '^DISPLAY context lost 2 times (2 in this run): the CPU draws the shaders' <<< "$g" || fail "lost twice: the cart's shaders stayed on the chip: $g"
+grep -q 'shaders on the processor\|shaders on the chip' <<< "$g" || fail "lost twice: no line about the new context: $g"
 p="$(run last_drift "$T/twice.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=12,20)" || fail "lost twice: the CPU run failed: $p"
 cmp -s "$T/twice.gpu.ppm" "$T/twice.cpu.ppm" || fail "lost twice: the window differs from the CPU's"
 echo "  [ok] a context lost twice in one cart: its shaders are drawn by the processor from then on, the window == the CPU's"
@@ -107,8 +107,8 @@ sw() {  # sw <out.ppm> [env...]
         --dump-window-ppm "$out" 2>&1
 }
 g="$(sw "$T/switch.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "cart switch: the GPU run failed: $g"
-echo "$g" | grep -q '^SHADER gpu on' || fail "cart switch: the GPU path was not used: $g"
-echo "$g" | grep -q '^DONE cart=bb ticks=150 launches=2' || fail "cart switch: the run did not end in the second cart: $(echo "$g" | grep -E 'LAUNCH|DONE')"
+grep -q '^SHADER gpu on' <<< "$g" || fail "cart switch: the GPU path was not used: $g"
+grep -q '^DONE cart=bb ticks=150 launches=2' <<< "$g" || fail "cart switch: the run did not end in the second cart: $(grep -E 'LAUNCH|DONE' <<< "$g")"
 p="$(sw "$T/switch.cpu.ppm" EMBER_GL_ES2=1)" || fail "cart switch: the CPU run failed: $p"
 cmp -s "$T/switch.gpu.ppm" "$T/switch.cpu.ppm" || fail "cart switch: the second cart's window on the GPU differs from the CPU's (its grid was filled by another shader)"
 echo "  [ok] cart switch: the second cart's grid is filled by its own shader (GPU window == CPU window)"
