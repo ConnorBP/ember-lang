@@ -78,8 +78,8 @@
   },
   {
    "id": "cairnlight",
-   "len": 745701,
-   "sha256": "a6c1b72f2a9e26b048b184173db98477ff7b39368d08f42a7445cf2e809eed13"
+   "len": 811661,
+   "sha256": "edc994abef30964e20d15243afe0c6b8717a98062d723c44bcc1016e7d3cf8a8"
   },
   {
    "id": "glasskey_hall",
@@ -128,8 +128,8 @@
   },
   {
    "id": "room_404",
-   "len": 177179,
-   "sha256": "23216e82f938a764b191638a1bc9aaf4e650d89e26c90d5136ee05d1228ee53b"
+   "len": 178534,
+   "sha256": "4e4e2cf6b671cbb4631c9688d0fc45e91178b8f40ff6a7974dabfdc9b0dcc8b1"
   },
   {
    "id": "wildfire_karts",

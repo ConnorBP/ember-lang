@@ -172,10 +172,15 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
     static const std::regex re(R"re(^\s*import\s+"([^"]+)"\s*;\s*$)re");
     auto append = [&](const std::string& s) {
         total += s.size();
-        if (total > MAX_IMPORT_TOTAL_BYTES)
+        if (total > MAX_IMPORT_TOTAL_BYTES) {
+            if (mc.map && mc.map->err_line == 0 && src_line > 0) {
+                mc.map->err_file = display;
+                mc.map->err_line = src_line;
+            }
             throw std::runtime_error("inlined source exceeds the " +
                                      std::to_string(MAX_IMPORT_TOTAL_BYTES / (1024 * 1024)) +
                                      " MiB limit");
+        }
         out += s;
     };
     while (std::getline(in, line)) {

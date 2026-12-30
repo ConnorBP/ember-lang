@@ -105,7 +105,7 @@ const char kLastGlsl[] =
 // vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
 // vox_run (running liquid, console_vox_flow.hpp): how high it stands in the cell, 1 to 8 eighths, | the way it runs << 4 (0 none, 1 to 8 in eighths of a turn from +z toward +x); 8 where the map says nothing
 const char kVoxRunGlsl[] =
-    "int e_vrun(int x, int y, int z) { uvec4 t = texelFetch(u_vh, ivec2(E_RC(z, 1), 320 + E_RC(x, 0)), 0); int a = int(t.r | t.g << 8), b = int(t.b | t.a << 8), k = 32768 | y;\n"
+    "int e_vrun(int x, int y, int z) { if (!E_VR_OK(x, z)) return 8; uvec4 t = texelFetch(u_vh, ivec2(E_RC(z, 1), 320 + E_RC(x, 0)), 0); int a = int(t.r | t.g << 8), b = int(t.b | t.a << 8), k = 32768 | y;\n"
     "  if ((a & 32831) != k) { a = b; if ((a & 32831) != k) return 8; } return ((a >> 6) & 7) + 1 | ((a >> 9) & 15) << 4; }\n";
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
@@ -740,7 +740,11 @@ public:
         if (out_.uses_behind) g += "uniform highp usampler2D u_hitb;                  // vox_see with panes: what the pass with clear blocks did to each ray: the pane and the place (RGBA32UI)\n";
         if (uses_skin_) { g += kVoxBuiltGlsl; g += kVoxSkinGlsl; }
         if (uses_sun_) g += sun_glsl(out_.endless);
-        if (uses_vox_run_) { g += out_.endless ? "#define E_RC(v, i) (((v) + u_ve[i]) & 255)\n" : "#define E_RC(v, i) (v)\n"; g += kVoxRunGlsl; }
+        if (uses_vox_run_) {
+            g += out_.endless ? "#define E_RC(v, i) (((v) + u_ve[i]) & 255)\n#define E_VR_OK(x, z) (true)\n"
+                              : "#define E_RC(v, i) (v)\n#define E_VR_OK(x, z) ((x) >= 0 && (z) >= 0 && (x) < u_vdx && (z) < u_vdz)\n";
+            g += kVoxRunGlsl;
+        }
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
         for (unsigned k = 0; k < 8; ++k)
@@ -2476,12 +2480,12 @@ std::string clear_seek(int kind) {
         rep("@FAR@", ""); rep("@NEWFAR@", ""); rep("@LESS@", "");
         rep("@CELL@", "    int j = (c.x * u_vdz + c.z) * u_vdy + c.y, id = e_vox_cell(j);\n"); rep("@TRY@", "j");
         rep("@COL@", "c.zx"); rep("@GRP@", "ivec2(g.y, 256 + g.x)");
-        rep("@END@", "t > reach || c.x < 0 || c.z < 0 || c.x >= u_vdx || c.z >= u_vdz || c.y < 0 || (c.y >= u_vdt && d.y >= 0.0 && gin == 0)"); rep("@TOP@", "u_vdy - 1");
+        rep("@END@", "t > reach || c.x < 0 || c.z < 0 || c.x >= u_vdx || c.z >= u_vdz || c.y < 0 || (c.y >= u_vdt && d.y >= 0.0 && gin == 0) || (c.y >= u_vdy && d.y >= 0.0)"); rep("@TOP@", "u_vdy - 1");
     } else {
         rep("@FAR@", "  float far = min(reach, e_vox_sq(f, q.xz, v.xz));\n  ivec2 w0 = ivec2(u_ve[0], u_ve[1]), ge = w0 >> 2;\n"); rep("@NEWFAR@", "        far = min(reach, e_vox_sq(f, q.xz, v.xz));\n"); rep("@LESS@", "far = min(far, reach); ");
         rep("@CELL@", "    ivec2 pp = (c.xz + w0) & 255, base = e_vox_tx(pp.x, pp.y);\n    int id = int(texelFetch(u_vox, ivec2(base.x + c.y, base.y), 0).r);\n"); rep("@TRY@", "base");
         rep("@COL@", "pp.yx"); rep("@GRP@", "ivec2(((g + ge) & 63).y, 256 + ((g + ge) & 63).x)");
-        rep("@END@", "t > far || c.y < 0 || (c.y >= 64 && d.y >= 0.0 && gin == 0)"); rep("@TOP@", "63");
+        rep("@END@", "t > far || c.y < 0 || (c.y >= 64 && d.y >= 0.0)"); rep("@TOP@", "63");
     }
     return t;
 }

@@ -26,7 +26,7 @@ inline int64_t now(void* u) { auto* c = static_cast<Clock*>(u); c->t += c->step;
 // glue multiplies by (1 - 0.5 * env) where env is a kick envelope (a counter change sets it to 1; it decays by `decay` per sample).
 struct Hook : ember::pocket::LaneHook {
     bool lanes_ok = true;
-    float rev_const = 0.0f;
+    float rev_const = 0.0f, glue_gain = 1.0f;
     double env = 0.0, decay = 0.9996;
     uint32_t seen_trig = 0;
     int resets = 0, glue_resets = 0, lane_calls = 0, rev_calls = 0, glue_calls = 0, starts = 0;
@@ -39,7 +39,7 @@ struct Hook : ember::pocket::LaneHook {
     void glue_process(float* b, int n, int, int, int duck, int, uint32_t trig) override {
         ++glue_calls;
         if (trig != seen_trig) { seen_trig = trig; if (trig > 0 && duck > 0) env = 1.0; }   // as bus_glue.ember: a change to 0 is learned, it is no hit
-        for (int i = 0; i < n; ++i) { b[i] *= float(1.0 - 0.5 * env); env *= decay; }
+        for (int i = 0; i < n; ++i) { b[i] *= float(glue_gain * (1.0 - 0.5 * env)); env *= decay; }
     }
     void reset() override { ++resets; env = 0.0; seen_trig = 0; }
     void glue_reset() override { ++glue_resets; env = 0.0; seen_trig = 0; }
@@ -292,27 +292,62 @@ inline int run_mix_fix_tests(int sr) {
         int w = -1; for (int i = 0; i < 8; ++i) if (s.voice_for_test(i).active) w = s.voice_for_test(i).wave;
         check(w == 2, "M6: a lead with no lane does not play its fallback wave", w, 2);
     }
-    // M7: while a music voice sounds with the reverb on, the re-armed cut does not lift (and when it does, the filters start fresh)
+    // M7: under music that never pauses with reverb/glue on, the re-armed cut lifts and fades the shared effects back in (resets first);
+    // an active filtered lane voice still holds the cut until the lane voice ends.
     {
-        Hook h; Clock c; c.step = 100000000; h.rev_const = 0.0f;
+        Hook h; Clock c; c.step = 100000000; h.rev_const = 0.8f; h.glue_gain = 0.5f;
         AudioScheduler s(sr); s.set_master_stage(false); s.even = false;
         s.set_lane_hook(&h, 3, 0.6, 1); s.set_clock_for_test(now, &c);
-        int32_t m[16]; mixrow(1, 0, 0, 0, m);
-        bool cut_at_7s = false; bool cut_end = true;
-        std::vector<float> a;
+        int32_t m[16]; mixrow(1, 1, 0, 0, m);
+        bool cut_at_7s = true, saw_cut = false;
+        float max_lift_jump = 0.0f, prev_s = 0.0f;
+        bool was_cut = false; int after_lift = -1;
         const int total = int(11.0 * sr / 512);
         for (int b = 0; b < total; ++b) {
             const double t = double(b) * 512.0 / sr;
-            if (t < 9.0 && b % int(sr / 512) == 0) { std::vector<int32_t> n; rec(n, 0, 2 << 5, 220, 2000, 15); s.queue(n.data(), 1, 0, b, 0, nullptr, m); }
+            if (b % int(sr / 512) == 0) { std::vector<int32_t> n; rec(n, 2, 2 << 5, 220, 2000, 15); s.queue(n.data(), 1, 0, b, 0, nullptr, m); }
+            if (t > 1.0) c.step = 1;
+            std::vector<float> x; render(s, 512, x);
+            const bool now_cut = s.filters_cut();
+            if (now_cut) saw_cut = true;
+            if (was_cut && !now_cut) after_lift = 0;
+            if (after_lift >= 0 && after_lift < 1024) {
+                for (float v : x) { max_lift_jump = std::max(max_lift_jump, std::fabs(v - prev_s)); prev_s = v; ++after_lift; }
+            } else if (!x.empty()) {
+                prev_s = x.back();
+            }
+            was_cut = now_cut;
+            if (b == int(7.0 * sr / 512)) cut_at_7s = now_cut;
+        }
+        check(saw_cut && s.filter_trips() >= 1, "M7: the cut did not trip", s.filter_trips());
+        check(!cut_at_7s, "M7: the cut did not lift under continuous music with reverb/glue on");
+        check(h.resets >= 1, "M7: the filters are not reset before the cut lifts", h.resets);
+        check(after_lift >= 256 && max_lift_jump < 0.05f, "M7: lifting under continuous music stepped instead of fading in", max_lift_jump, 0.05);
+    }
+    // M7b: an active filtered lane voice (extended by legato kSlide) still holds the cut until it ends
+    {
+        Hook h; Clock c; c.step = 100000000;
+        AudioScheduler s(sr); s.set_master_stage(false); s.even = false;
+        s.set_lane_hook(&h, 3, 0.6, 1); s.set_clock_for_test(now, &c);
+        bool cut_at_7s = false, cut_end = true;
+        const int total = int(12.0 * sr / 512);
+        for (int b = 0; b < total; ++b) {
+            const double t = double(b) * 512.0 / sr;
+            if (b == 0) {
+                std::vector<int32_t> n; rec(n, 0, kLaneBit | AudioScheduler::kHold | (2 << 5), 220, 2000, 15);
+                s.queue(n.data(), 1, 0, b, 0, filt);
+            } else if (t < 8.5 && b % int(sr / 512) == 0) {
+                std::vector<int32_t> n; rec(n, 0, kLaneBit | AudioScheduler::kHold | AudioScheduler::kSlide | (2 << 5), 220, 2000, 15);
+                s.queue(n.data(), 1, 0, b, 0, filt);
+            }
             if (t > 1.0) c.step = 1;
             std::vector<float> x; render(s, 512, x);
             if (b == int(7.0 * sr / 512)) cut_at_7s = s.filters_cut();
         }
         cut_end = s.filters_cut();
-        check(s.filter_trips() >= 1, "M7: the cut did not trip", s.filter_trips());
-        check(cut_at_7s, "M7: the cut lifts under a sounding music voice with the reverb on");
-        check(!cut_end, "M7: the cut does not lift after the music is over");
-        check(h.resets >= 1, "M7: the filters are not reset before the cut lifts", h.resets);
+        check(s.filter_trips() >= 1, "M7b: the cut did not trip", s.filter_trips());
+        check(cut_at_7s, "M7b: the cut lifted under a sounding filtered lane voice");
+        check(!cut_end, "M7b: the cut did not lift after the lane voice ended");
     }
     // M8: a reverb that is on but has nothing to say does not keep the compressor from skipping silence
     {

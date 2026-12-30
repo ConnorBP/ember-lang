@@ -1,0 +1,504 @@
+// NOIR DUSK - Painterly neo-noir sunset background shader in pure Ember Lang.
+// Draws from Cairnlight's palette-locked luminance pipeline, clouds.ember's
+// layered noise skies, and lagoon.ember's bent water reflections and crest glints.
+//
+// Works in two places from this exact source file:
+//   1. Ember Pocket (160x144): D-pad/stick moves the sunset & glow, A triggers
+//      a water ripple + shooting star, B cycles the four mood palettes.
+//   2. Portfolio website background (any responsive resolution): build_glsl.cjs
+//      compiles this @shader via Ember's real shader_glsl.cpp translator into
+//      neo_noir_shader.generated.js for noir_bg_runtime.js.
+
+// Viewport dimensions in painterly pixels (overridden live by noir_bg_runtime.js).
+global sw: f32 = 160.0;
+global sh: f32 = 144.0;
+global t: f32 = 0.0;
+
+// Interactive state (normalized 0..1 coordinates; eased smoothly by the host).
+global px: f32 = 0.5;
+global py: f32 = 0.42;
+global pwarm: f32 = 0.0;
+global scroll_y: f32 = 0.0;
+global calm: f32 = 0.0;
+
+// Four ring-buffered click/tap water ripples (x, y normalized; age in seconds, < 0 = off).
+global r1x: f32 = 0.5; global r1y: f32 = 0.78; global r1t: f32 = -1.0;
+global r2x: f32 = 0.5; global r2y: f32 = 0.78; global r2t: f32 = -1.0;
+global r3x: f32 = 0.5; global r3y: f32 = 0.78; global r3t: f32 = -1.0;
+global r4x: f32 = 0.5; global r4y: f32 = 0.78; global r4t: f32 = -1.0;
+
+// Interactive shooting star / dusk comet (origin normalized; age in seconds, < 0 = off).
+global star_x: f32 = 0.25;
+global star_y: f32 = 0.14;
+global star_t: f32 = -1.0;
+
+// Ember Pocket local state (unused by the WebGL background runtime).
+global ep_mood: i64 = 0;
+global ep_rslot: i64 = 0;
+
+// Deterministic hash in [0, 1). Keeps indices safely positive on all chips.
+fn h01(a: i64, b: i64, c: i64) -> f32 {
+    return hash(a + 8192, b + 8192, c + 8192) as f32 / 65535.0;
+}
+
+// Fine 2x2 ordered checker (0.125, 0.375, 0.625, 0.875) for soft oil-paint grain
+// without large blocky 8x8 patches across water or mist.
+fn fine_dth(x: f32, y: f32) -> f32 {
+    let xi: i64 = (floor(x) as i64 + 16384) & 1;
+    let yi: i64 = (floor(y) as i64 + 16384) & 1;
+    let v: i64 = (xi ^ yi) * 2 + yi;
+    return (v as f32 + 0.5) * 0.25;
+}
+
+// Smooth height of the distant misty ridge in virtual units (fraction of sh).
+fn ridge_h(u: f32, parallax: f32) -> f32 {
+    let x: f32 = u * 3.6 + parallax * 0.45 + 11.3;
+    let a: f32 = noise(x, 2.7);
+    let b: f32 = noise(x * 2.25 + 4.1, 7.3) * 0.42;
+    let dip: f32 = 1.0 - 0.58 * exp(-((u - 0.5) * (u - 0.5)) * 8.0);
+    return (0.04 + (a + b) * 0.085) * (0.62 + 0.58 * dip);
+}
+
+// Skyline building height (0..0.34 of sh) for a given tower cell index.
+// Leaves a natural harbour opening around the center so sunset and typography breathe.
+fn tower_h(cell: i64, span: f32, sun_u: f32) -> f32 {
+    let cu: f32 = (cell as f32 + 0.5) / span;
+    let edge: f32 = abs(cu - 0.5) * 2.0;
+    let sgap: f32 = 1.0 - smoothstep(0.10, 0.36, abs(cu - sun_u));
+    let n1: f32 = h01(cell, 17, 3);
+    let n2: f32 = h01(cell, 53, 9);
+    if (n1 < 0.18 && edge < 0.85) { return 0.014; }
+    let base: f32 = 0.036 + n2 * (0.11 + edge * 0.16);
+    let spire_boost: f32 = n1 > 0.86 ? 0.072 : (n1 > 0.72 ? 0.032 : 0.0);
+    return max(0.016, (base + spire_boost) * (1.0 - sgap * 0.70));
+}
+
+// Sky palette index at normalized sky height v (0 = zenith, 1 = horizon).
+fn sky_band_col(v: f32, dth: f32) -> i64 {
+    let bv: f32 = clamp(v, 0.0, 1.0) * 6.8 + (dth - 0.5) * 0.55;
+    let i: i64 = clamp(floor(bv), 0.0, 7.0) as i64;
+    if (i <= 0) { return 1; }
+    if (i == 1) { return 2; }
+    if (i == 2) { return 3; }
+    if (i == 3) { return 4; }
+    if (i == 4) { return 5; }
+    if (i == 5) { return 6; }
+    if (i == 6) { return 7; }
+    return 8;
+}
+
+// Evaluates the sky (bands, sun disk, stars, clouds, shooting star) at virtual (u, y).
+// Returns packed lit(col, bright). `refl` suppresses stars/grain for silkier water bounce.
+fn eval_sky(u: f32, y: f32, hz: f32, sc: f32, aspect: f32, fd: f32, dth: f32, sun_u: f32, sun_y: f32, refl: bool) -> i64 {
+    let v: f32 = clamp(y / max(hz, 1.0), 0.0, 1.0);
+    let mut col: i64 = sky_band_col(v * v * 0.30 + v * 0.70, refl ? 0.5 : fd);
+    let mut br: f32 = 52.0 + v * 46.0;
+
+    // Wide atmospheric horizon glow radiating from the low sun.
+    let sdx: f32 = (u - sun_u) * aspect;
+    let sdy: f32 = (y - sun_y) / max(sc, 1.0);
+    let sdist: f32 = sqrt(sdx * sdx + sdy * sdy);
+    let halo: f32 = exp(-sdist * 2.6);
+    let glow_wide: f32 = exp(-sdist * 1.05);
+    br += glow_wide * 16.0 + halo * 24.0;
+
+    // Twinkling upper-sky stars in crisp world coordinates.
+    if (!refl && v < 0.50) {
+        let sx: i64 = floor(u * 96.0 * aspect + 200.0) as i64;
+        let sy: i64 = floor(y / max(sc, 1.0) * 96.0 + 200.0) as i64;
+        let st: f32 = h01(sx, sy, 71);
+        if (st > 0.992) {
+            let fade: f32 = (1.0 - v / 0.50) * clamp(1.0 - halo * 2.1, 0.0, 1.0);
+            let rate: f32 = calm > 0.5 ? 0.35 : 1.9;
+            let tw: f32 = 0.62 + 0.38 * sin(t * rate + st * 417.0);
+            if (fade * tw > 0.30) {
+                col = st > 0.9965 ? 10 : 14;
+                br = 70.0 + fade * tw * 30.0;
+            }
+        }
+    }
+
+    // Painterly low sun disk with crisp dusk cloud-rib cuts in the lower half.
+    let sun_r: f32 = 0.165;
+    if (sdist < sun_r * 1.55) {
+        let h_edge: f32 = smoothstep(sun_r * 1.55, sun_r, sdist);
+        let thr: f32 = refl ? 0.35 : (0.38 + (fd - 0.5) * 0.35);
+        if (h_edge > thr) {
+            col = sdist < sun_r * 1.22 ? 7 : 6;
+            br = max(br, 84.0 + h_edge * 12.0);
+        }
+    }
+    if (sdist < sun_r) {
+        let sy_rel: f32 = (y - sun_y) / max(sun_r * sc, 0.001);
+        let stripe_phase: f32 = fract((sy_rel + 0.03 * sin(t * 0.6 + sdx * 3.5)) * 4.8);
+        let cut_zone: bool = sy_rel > 0.22 && sy_rel < 0.98;
+        let cut_gap: bool = cut_zone && stripe_phase < clamp((sy_rel - 0.20) * 0.44, 0.0, 0.44);
+        if (!cut_gap) {
+            let core: f32 = 1.0 - clamp(sdist / sun_r, 0.0, 1.0);
+            if (sy_rel > 0.52) { col = 7; br = 95.0; }
+            else if (sy_rel > 0.08) { col = 8; br = 99.0; }
+            else if (core > 0.38) { col = 10; br = 100.0; }
+            else { col = 9; br = 100.0; }
+        }
+    }
+
+    // Subtle cursor lantern warmth in the sky (soft luminance halo + atmospheric lift,
+    // never an opaque flat disc).
+    let cdx: f32 = (u - px) * aspect;
+    let cdy: f32 = (y - py * sh) / max(sc, 1.0);
+    let cglow: f32 = pwarm * exp(-(cdx * cdx + cdy * cdy) * 7.0);
+    if (!refl && cglow > 0.04) {
+        br += cglow * 20.0;
+    }
+
+    // High wispy dusk clouds drifting gently behind the sun's top rim.
+    let drift: f32 = t * (calm > 0.5 ? 0.012 : 0.048);
+    let cu1: f32 = u * 2.1 * aspect + (px - 0.5) * 0.10 + drift;
+    let cv1: f32 = v * 3.9;
+    let wisp: f32 = layers(2, perlin(cu1, cv1 + 2.3, t * 0.010));
+    let w_thr: f32 = 0.60 + (refl ? 0.0 : (dth - 0.5) * 0.05);
+    if (v > 0.08 && v < 0.84 && wisp > w_thr) {
+        let rim: f32 = clamp((wisp - w_thr) * 3.8, 0.0, 1.0);
+        let lit_by_sun: f32 = clamp(halo * 1.35 + (v - 0.25) * 0.60, 0.0, 1.0);
+        if (lit_by_sun > 0.64) { col = rim > 0.55 ? 8 : 7; br = 80.0 + rim * 16.0; }
+        else if (lit_by_sun > 0.30) { col = 6; br = 66.0 + rim * 14.0; }
+        else { col = 5; br = 50.0 + rim * 14.0; }
+    }
+
+    // Lower billowing painterly clouds (cool plum tops, warm amber bellies).
+    // Softly parted around the upper sun center so the sun disk shines unobstructed.
+    let cu2: f32 = u * 1.65 * aspect + (px - 0.5) * 0.20 + drift * 1.45;
+    let cv2: f32 = v * 5.2 + 7.1;
+    let puff: f32 = layers(3, perlin(cu2, cv2, t * 0.016));
+    let sun_part: f32 = exp(-sdist * 4.5) * 0.18;
+    let p_thr: f32 = 0.58 + sun_part + (refl ? 0.0 : (fd - 0.5) * 0.04);
+    let belly_line: f32 = v + (puff - 0.55) * 0.42;
+    if (v > 0.20 && v < 0.96 && puff > p_thr) {
+        let thick: f32 = clamp((puff - p_thr) * 4.2, 0.0, 1.0);
+        let belly: f32 = clamp((belly_line - 0.50) * 2.2, 0.0, 1.0);
+        let sun_kiss: f32 = clamp(halo * 1.15 + glow_wide * 0.42, 0.0, 1.0);
+        let warm: f32 = belly * 0.65 + sun_kiss * 0.52 + cglow * 0.72;
+        if (warm > 0.94) { col = 9; br = 94.0; }
+        else if (warm > 0.68) { col = 8; br = 86.0 + thick * 10.0; }
+        else if (warm > 0.44) { col = 6; br = 68.0 + thick * 12.0; }
+        else if (thick > 0.55) { col = 3; br = 44.0 + warm * 22.0; }
+        else { col = 4; br = 54.0 + warm * 20.0; }
+    }
+
+    // Soft floating ember/firefly spark near cursor (tiny delicate accents, never a blob).
+    if (!refl && cglow > 0.18) {
+        let spark_h: f32 = h01(floor(u * 64.0 * aspect) as i64, floor(y * 0.5 + t * 2.5) as i64, 99);
+        if (spark_h > 0.985) {
+            col = spark_h > 0.993 ? 10 : 9;
+            br = clamp(76.0 + cglow * 24.0, 0.0, 100.0);
+        }
+    }
+
+    // Interactive shooting star launched on click/tap.
+    if (!refl && star_t >= 0.0 && star_t < 1.35) {
+        let prog: f32 = star_t / 1.35;
+        let head_u: f32 = star_x + prog * 0.34;
+        let head_y: f32 = (star_y + prog * 0.21) * hz;
+        let vx: f32 = 0.34 * aspect;
+        let vy: f32 = 0.21 * hz / max(sc, 1.0);
+        let qx: f32 = (u - head_u) * aspect;
+        let qy: f32 = (y - head_y) / max(sc, 1.0);
+        let vl: f32 = max(vx * vx + vy * vy, 0.0001);
+        let along: f32 = (qx * vx + qy * vy) / vl;
+        if (along < 0.02 && along > -0.42) {
+            let perp: f32 = abs(qx * vy - qy * vx) / sqrt(vl);
+            let tail: f32 = clamp(1.0 + along / 0.42, 0.0, 1.0);
+            let env: f32 = sin(prog * 3.14159265) * tail;
+            if (perp < 0.003 + env * 0.0075) {
+                col = along > -0.06 ? 10 : (env > 0.52 ? 9 : (env > 0.25 ? 6 : 14));
+                br = 78.0 + env * 22.0;
+            }
+        }
+    }
+
+    return lit(col, clamp(br, 10.0, 100.0) as i64);
+}
+
+// Single water ripple contribution (returns radial height/slope impulse).
+fn one_ripple(ux: f32, uy: f32, rx: f32, ry: f32, rt: f32, aspect: f32) -> f32 {
+    if (rt < 0.0 || rt > 3.2) { return 0.0; }
+    let dx: f32 = (ux - rx) * aspect;
+    let dy: f32 = (uy - ry) * 3.2;
+    let d: f32 = sqrt(dx * dx + dy * dy);
+    let ring: f32 = rt * 0.22;
+    let env: f32 = exp(-abs(d - ring) * 28.0) * (1.0 - rt / 3.2);
+    return sin((d - ring) * 72.0) * env;
+}
+
+// Skyline + ridge occlusion + window lights for a given sample above the horizon.
+// Returns -1 when open sky; otherwise returns lit(col, bright).
+fn eval_city(u: f32, y: f32, hz: f32, sc: f32, aspect: f32, sun_u: f32, refl: bool) -> i64 {
+    let dist_up: f32 = hz - y;
+    if (dist_up < 0.0) { return -1; }
+
+    // Layer 1: Midground neo-noir skyscrapers with glowing windows & beacon spires.
+    let span: f32 = max(floor(26.0 * aspect), 18.0);
+    let gx: f32 = (u + (px - 0.5) * 0.06) * span;
+    let cell: i64 = floor(gx + 512.0) as i64 - 512;
+    let fx: f32 = gx - floor(gx);
+    let th_px: f32 = tower_h(cell, span, sun_u) * sh;
+    let roof_type: f32 = h01(cell, 97, 5);
+
+    let mut top_px: f32 = th_px;
+    let mut in_spire: bool = false;
+    if (roof_type > 0.72 && fx > 0.22 && fx < 0.78) {
+        top_px = th_px * 1.14;
+    }
+    let spire_x: bool = abs(fx - 0.5) < (refl ? 0.075 : 0.042);
+    if (roof_type > 0.80 && th_px > sh * 0.14 && spire_x && dist_up >= top_px && dist_up < top_px + sh * 0.065) {
+        in_spire = true;
+    }
+
+    if (dist_up < top_px || in_spire) {
+        let mut col: i64 = 1;
+        let mut br: f32 = 38.0;
+        let sun_left: bool = (cell as f32 + 0.5) / span > sun_u;
+        let on_rim: bool = (sun_left && fx < 0.12) || (!sun_left && fx > 0.88);
+        if (in_spire) {
+            col = 2; br = 44.0;
+            if (dist_up > top_px + sh * 0.052) {
+                let bphase: f32 = sin(t * (calm > 0.5 ? 0.9 : 2.8) + h01(cell, 11, 2) * 20.0);
+                if (bphase > 0.25) { col = 15; br = 98.0; }
+            }
+        } else {
+            let depth_tone: f32 = h01(cell, 31, 4);
+            col = depth_tone > 0.55 ? 2 : (depth_tone > 0.22 ? 11 : 1);
+            // Smooth dusk mist lifting the base of the skyline continuously (no blocky squares).
+            let mist: f32 = clamp(1.0 - dist_up / max(sh * 0.09, 1.0), 0.0, 1.0);
+            br = 30.0 + (1.0 - dist_up / max(top_px, 1.0)) * 22.0 + depth_tone * 14.0 + mist * 14.0;
+            if (on_rim) { col = 6; br = 68.0 + (dist_up / max(top_px, 1.0)) * 26.0; }
+
+            // Crisp neon roofline strip on select towers.
+            if (dist_up > top_px - max(sc * 0.012, 1.1) && h01(cell, 61, 8) > 0.68) {
+                col = h01(cell, 73, 1) > 0.5 ? 15 : 13;
+                br = 94.0;
+            }
+
+            // Sparse painterly window specks (warm amber, cool cyan, rare rose).
+            if (fx > 0.16 && fx < 0.84 && dist_up > 2.0 && dist_up < top_px - 2.0) {
+                let wx: i64 = floor(fx * 5.0) as i64;
+                let wy: i64 = floor(dist_up / max(sh * 0.020, 2.2)) as i64;
+                let wh: f32 = h01(cell * 7 + wx, wy, 43);
+                if (wh > 0.79) {
+                    let flicker: f32 = calm > 0.5 ? 1.0 : (0.90 + 0.10 * sin(t * 1.9 + wh * 97.0));
+                    if (wh > 0.96) { col = 15; br = 90.0 * flicker; }
+                    else if (wh > 0.90) { col = 14; br = 86.0 * flicker; }
+                    else if (wh > 0.84) { col = 9; br = 92.0 * flicker; }
+                    else { col = 8; br = 76.0 * flicker; }
+                }
+            }
+        }
+        return lit(col, clamp(br, 14.0, 100.0) as i64);
+    }
+
+    // Layer 2: Far misty ridge silhouette washed in violet-rose haze.
+    let rh_px: f32 = ridge_h(u, px - 0.5) * sh;
+    if (dist_up < rh_px) {
+        let rf: f32 = dist_up / max(rh_px, 1.0);
+        let col: i64 = rf > 0.82 ? 5 : (rf > 0.35 ? 3 : 4);
+        let br: f32 = 44.0 + (1.0 - rf) * 24.0;
+        return lit(col, clamp(br, 18.0, 90.0) as i64);
+    }
+
+    return -1;
+}
+
+@shader
+fn noir_dusk(x: f32, y: f32) -> i64 {
+    let w: f32 = max(sw, 1.0);
+    let h: f32 = max(sh, 1.0);
+    let sc: f32 = min(w, h);
+    let aspect: f32 = w / h;
+    let u: f32 = x / w;
+    let dth: f32 = dither(x, y);
+    let fd: f32 = fine_dth(x, y);
+
+    // Subtle interactive sun and horizon shift from pointer & page scroll.
+    let hz: f32 = h * clamp(0.66 + (py - 0.5) * 0.045 + scroll_y * 0.055, 0.52, 0.78);
+    let sun_u: f32 = clamp(0.5 + (0.5 - px) * 0.14, 0.24, 0.76);
+    let sun_y: f32 = hz - sc * clamp(0.14 + (0.5 - py) * 0.10, 0.06, 0.26);
+
+    if (y <= hz) {
+        let city: i64 = eval_city(u, y, hz, sc, aspect, sun_u, false);
+        let mut out_c: i64 = city >= 0 ? city : eval_sky(u, y, hz, sc, aspect, fd, dth, sun_u, sun_y, false);
+
+        // Delicate 1-pixel diagonal dusk rain hairlines (catching warm light near cursor).
+        if (calm < 0.5) {
+            let slant: f32 = x + y * 0.18;
+            let col_id: i64 = floor(slant + 200.0) as i64;
+            let cell_h: f32 = 22.0;
+            let drop_pos: f32 = y + t * 52.0 + h01(col_id, 3, 21) * cell_h * 4.0;
+            let row_id: i64 = floor(drop_pos / cell_h) as i64;
+            let local_y: f32 = fract(drop_pos / cell_h);
+            let rh: f32 = h01(col_id, row_id, 131);
+            if (rh > 0.968 && local_y < 0.24 && fract(slant) < 0.45) {
+                let cdx: f32 = (u - px) * aspect;
+                let cdy: f32 = (y - py * h) / max(sc, 1.0);
+                let near_p: f32 = pwarm * exp(-(cdx * cdx + cdy * cdy) * 8.0);
+                if (near_p > 0.18 || rh > 0.986) {
+                    out_c = lit(near_p > 0.18 ? 14 : 10, clamp(52.0 + near_p * 42.0, 0.0, 100.0) as i64);
+                }
+            }
+        }
+        return out_c;
+    }
+
+    // Below the horizon: silky mirror-wet harbour water with organic wave ripples.
+    let v_water: f32 = clamp((y - hz) / max(h - hz, 1.0), 0.0, 1.0);
+    let persp: f32 = 1.0 / (v_water + 0.13);
+    let wt: f32 = t * (calm > 0.5 ? 0.32 : 1.05);
+    let wx: f32 = (u - 0.5) * aspect * persp * 2.1;
+    let wy: f32 = persp * 1.45;
+
+    // Dual bent ripples (adapted from lagoon.ember & Cairnlight's water).
+    let w1: f32 = sin(wy * 3.4 - wt * 1.55 + 1.25 * sin(wx * 1.3 + wt * 0.45));
+    let w2: f32 = sin(wx * 2.5 + wt * 1.05 + 1.05 * sin(wy * 2.4 - wt * 0.72));
+    let mut wave: f32 = w1 * 0.60 + w2 * 0.40;
+
+    // Interactive click/tap expanding ripple rings.
+    let uv_y: f32 = y / h;
+    let imp: f32 =
+        one_ripple(u, uv_y, r1x, r1y, r1t, aspect) +
+        one_ripple(u, uv_y, r2x, r2y, r2t, aspect) +
+        one_ripple(u, uv_y, r3x, r3y, r3t, aspect) +
+        one_ripple(u, uv_y, r4x, r4y, r4t, aspect);
+
+    // Gentle wake trailing the cursor across the water.
+    let wdx: f32 = (u - px) * aspect;
+    let wdy: f32 = (uv_y - py) * 3.2;
+    let wd: f32 = sqrt(wdx * wdx + wdy * wdy);
+    let wake: f32 = pwarm * exp(-wd * 9.0) * sin(wd * 58.0 - t * 4.8);
+    wave += imp * 1.55 + wake * 0.80;
+
+    // Reflected sample above the horizon, bent smoothly sideways by waves & perspective.
+    let bend: f32 = wave * (0.005 + v_water * 0.022);
+    let ry: f32 = hz - (y - hz) * (0.90 + wave * 0.025);
+    let ru: f32 = u + bend;
+    let r_city: i64 = eval_city(ru, ry, hz, sc, aspect, sun_u, true);
+    let r_px: i64 = r_city >= 0 ? r_city : eval_sky(ru, ry, hz, sc, aspect, fd, dth, sun_u, sun_y, true);
+
+    let r_col: i64 = r_px & 15;
+    let r_br: f32 = (((r_px >> 8) & 127) - 1) as f32;
+
+    // Smooth atmospheric harbour tint (no blocky 8x8 square dither bands):
+    // wave crests catch the reflected dusk hue; troughs deepen softly in luminance.
+    let refl_strength: f32 = clamp(0.84 - v_water * 0.24 + wave * 0.14, 0.36, 0.96);
+    let trough_dip: f32 = clamp(0.82 + wave * 0.18, 0.56, 1.08);
+    let mut col: i64 = refl_strength > 0.42 ? r_col : (wave < -0.15 ? 12 : 11);
+    let mut br: f32 = mix(22.0 + (1.0 - v_water) * 24.0, r_br * 0.88, refl_strength) * trough_dip;
+
+    // Delicate horizontal crest ribbons of sunlight across the water path (no checkerboard wedge).
+    let sun_col_d: f32 = abs(u - sun_u) * aspect;
+    let spread: f32 = 0.08 + v_water * 0.28;
+    let in_col: f32 = exp(-(sun_col_d * sun_col_d) / max(spread * spread * 0.55, 0.001));
+    let sparkle_n: f32 = noise(wx * 2.2 + t * 0.4, wy * 3.8 - t * 0.7);
+    let crest_line: f32 = in_col * (0.45 + wave * 0.65) * (0.55 + sparkle_n * 0.75);
+    if (crest_line > 0.52) {
+        let ribbon: f32 = fract(wy * 1.4 - t * 0.6);
+        if (v_water < 0.22 || ribbon < 0.52 + (crest_line - 0.52) * 0.4) {
+            col = crest_line > 0.94 ? 10 : (crest_line > 0.72 ? 9 : 8);
+            br = clamp(76.0 + crest_line * 24.0, 0.0, 100.0);
+        }
+    }
+
+    // Crisp neon cyan/cream shimmer on active click ripple rings & cursor wake.
+    let ring_glow: f32 = abs(imp) * 0.92 + abs(wake) * 0.48;
+    if (ring_glow > 0.32) {
+        col = ring_glow > 0.68 ? 10 : 14;
+        br = clamp(64.0 + ring_glow * 36.0, 0.0, 100.0);
+    }
+
+    // Gentle breathing shoreline mist right under the skyline.
+    let shore_h: f32 = 0.016 + 0.006 * sin(t * 1.0 + u * 16.0);
+    if (v_water < shore_h) {
+        col = v_water < shore_h * 0.42 ? 14 : 13;
+        br = 50.0 + (1.0 - v_water / max(shore_h, 0.001)) * 22.0;
+    }
+
+    // Grounded dark vignette fade at the very bottom edge for crisp portfolio typography.
+    if (v_water > 0.80) {
+        let bf: f32 = (v_water - 0.80) / 0.20;
+        br = br * (1.0 - bf * 0.42);
+    }
+
+    return lit(col, clamp(br, 10.0, 100.0) as i64);
+}
+
+// Mood palette switcher (matches noir_bg_runtime.js moods 0..3).
+fn apply_mood(m: i64) {
+    if (m == 0) {
+        palette(r"""
+            070614:VOID  110e29:NIGHT  211746:INDIGO 3e1e58:PLUM
+            6b2768:MAUVE a93870:ROSE   df565e:CORAL  f48148:EMBER
+            ffb952:AMBER ffe38d:GOLD   fff6da:CREAM  1a243d:SLATE
+            184a63:TEAL  2896a8:CYAN   7ae4e8:ICE    ff5c9e:NEON
+        """);
+    } else if (m == 1) {
+        palette(r"""
+            040812:VOID  091324:NIGHT  12233d:INDIGO 1d3557:PLUM
+            2d4a6e:MAUVE 4c4c7a:ROSE   7a3e7a:CORAL  b04d82:EMBER
+            e07aa0:AMBER f5c2d1:GOLD   f0fbff:CREAM  0f1e2e:SLATE
+            124257:TEAL  1f9eb5:CYAN   7cf5ff:ICE    ff4d9a:NEON
+        """);
+    } else if (m == 2) {
+        palette(r"""
+            12091c:VOID  231233:NIGHT  3b1d52:INDIGO 5e2a66:PLUM
+            8a3d72:MAUVE bd5578:ROSE   e3787a:CORAL  f5a182:EMBER
+            ffc996:AMBER ffe7c2:GOLD   fff9ed:CREAM  241d38:SLATE
+            2e3d5c:TEAL  4d8ca8:CYAN   a6e4f2:ICE    ff7eb6:NEON
+        """);
+    } else {
+        palette(r"""
+            0a0d17:VOID  151e30:NIGHT  24344d:INDIGO 3e475e:PLUM
+            6e4a52:MAUVE a65544:ROSE   d46e3b:CORAL  f09446:EMBER
+            ffc25e:AMBER ffe89e:GOLD   fff8de:CREAM  162430:SLATE
+            234752:TEAL  458c94:CYAN   9be0d8:ICE    ff8e52:NEON
+        """);
+    }
+}
+
+fn drop_ripple(nx: f32, ny: f32) {
+    let slot: i64 = ep_rslot % 4;
+    ep_rslot += 1;
+    if (slot == 0) { r1x = nx; r1y = ny; r1t = 0.0; }
+    else if (slot == 1) { r2x = nx; r2y = ny; r2t = 0.0; }
+    else if (slot == 2) { r3x = nx; r3y = ny; r3t = 0.0; }
+    else { r4x = nx; r4y = ny; r4t = 0.0; }
+    star_x = 0.12 + h01(ep_rslot, (t * 60.0) as i64, 5) * 0.48;
+    star_y = 0.08 + h01(ep_rslot, (t * 60.0) as i64, 19) * 0.20;
+    star_t = 0.0;
+}
+
+@entry
+fn boot() -> i64 {
+    apply_mood(0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    let dt: f32 = 0.0167;
+    t += dt;
+    if (r1t >= 0.0) { r1t += dt; if (r1t > 3.2) { r1t = -1.0; } }
+    if (r2t >= 0.0) { r2t += dt; if (r2t > 3.2) { r2t = -1.0; } }
+    if (r3t >= 0.0) { r3t += dt; if (r3t > 3.2) { r3t = -1.0; } }
+    if (r4t >= 0.0) { r4t += dt; if (r4t > 3.2) { r4t = -1.0; } }
+    if (star_t >= 0.0) { star_t += dt; if (star_t > 1.35) { star_t = -1.0; } }
+
+    // Ember Pocket controls: D-pad steers pointer glow, A triggers ripple + star, B cycles mood.
+    let mut moved: bool = false;
+    if (btn(0)) { px = max(0.05, px - 0.012); moved = true; }
+    if (btn(1)) { px = min(0.95, px + 0.012); moved = true; }
+    if (btn(2)) { py = max(0.08, py - 0.012); moved = true; }
+    if (btn(3)) { py = min(0.95, py + 0.012); moved = true; }
+    pwarm = clamp(moved ? pwarm + 0.08 : pwarm - 0.015, 0.0, 1.0);
+    if (btnp(4)) { drop_ripple(px, max(0.68, py)); }
+    if (btnp(5)) { ep_mood = (ep_mood + 1) % 4; apply_mood(ep_mood); }
+
+    shade(noir_dusk);
+}

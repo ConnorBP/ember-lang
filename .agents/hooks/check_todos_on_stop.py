@@ -50,6 +50,45 @@ def extract_unchecked(text: str) -> list[str]:
     return items
 
 
+def has_non_timer_bg_task(transcript_path: str) -> bool:
+    """Return True if transcript shows a running non-schedule background task.
+
+    A recurring `schedule` timer keeps `fullyIdle` false even when the agent is
+    completely idle on real work. Only block the Stop hook when a real task
+    (run_command / run_workflow / invoke_subagent) appears unfinished.
+    """
+    if not transcript_path or not os.path.isfile(transcript_path):
+        return False
+    launched: dict[str, str] = {}
+    finished: set[str] = set()
+    last_tool_is_timer = False
+    try:
+        with open(transcript_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"name":"schedule"' in line or '"name": "schedule"' in line or '"toolName":"schedule"' in line or '"toolName": "schedule"' in line:
+                    last_tool_is_timer = True
+                elif '"name":"run_command"' in line or '"name": "run_command"' in line or '"name":"invoke_subagent"' in line or '"name": "invoke_subagent"' in line or '"name":"run_workflow"' in line or '"name": "run_workflow"' in line:
+                    last_tool_is_timer = False
+                m_start = re.findall(r'task id:\s*"?([A-Za-z0-9_/-]+task-\d+)"?', line)
+                if m_start:
+                    is_timer = last_tool_is_timer or "Timer:" in line or "Cron:" in line
+                    kind = "schedule" if is_timer else "work"
+                    for tid in m_start:
+                        launched[tid] = kind
+                m_done = re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', line)
+                for tid in m_done:
+                    finished.add(tid)
+                m_cancel = re.findall(r'Task "([A-Za-z0-9_/-]+task-\d+)" cancelled', line)
+                for tid in m_cancel:
+                    finished.add(tid)
+                m_killed = re.findall(r'([A-Za-z0-9_/-]+task-\d+)" was canceled', line)
+                for tid in m_killed:
+                    finished.add(tid)
+    except Exception:
+        return False
+    return any(kind != "schedule" and tid not in finished for tid, kind in launched.items())
+
+
 def main() -> int:
     try:
         hook_input = json.load(sys.stdin)
@@ -66,8 +105,9 @@ def main() -> int:
         return 0
 
     if hook_input.get("fullyIdle") is False:
-        emit({"decision": "stop"})
-        return 0
+        if has_non_timer_bg_task(str(hook_input.get("transcriptPath", ""))):
+            emit({"decision": "stop"})
+            return 0
 
     cwd = str(hook_input.get("cwd", ""))
     if "/worktrees/" in cwd:
@@ -78,7 +118,7 @@ def main() -> int:
         exec_num = int(hook_input.get("executionNum", 0))
     except Exception:
         exec_num = 0
-    if exec_num >= 10:
+    if exec_num >= 50:
         emit({"decision": "stop"})
         return 0
 
@@ -116,7 +156,8 @@ def main() -> int:
 
     git_head = git_bytes(repo_root, ["rev-parse", "HEAD"])
     git_stat = git_bytes(repo_root, ["status", "--porcelain"])
-    fp_parts.extend([git_head, git_stat])
+    git_refs = git_bytes(repo_root, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin/master"])
+    fp_parts.extend([git_head, git_stat, git_refs])
     fp = hashlib.sha256(b"\0".join(fp_parts)).hexdigest()
 
     artifact_dir = str(hook_input.get("artifactDirectoryPath", "")).strip()
@@ -138,7 +179,7 @@ def main() -> int:
     except Exception:
         state = {}
 
-    if state.get(conv_id) == fp:
+    if hook_input.get("continuationActive") is True and state.get(conv_id) == fp:
         emit({"decision": "stop"})
         return 0
 

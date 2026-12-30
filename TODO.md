@@ -1823,7 +1823,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] After a power cut a placed block can be there twice or a dug one be missing, one save at most: the hosts would have to hand back the older copy of a region.
   - [ ] Cairnlight: when the game is closed while the save before is still being written, the last moment before closing can be missing (`save_world` returns early).
   - [ ] A region file near 1 MB takes about 6 ms once when a save ends.
-- [ ] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load.
+- [x] Rule 2 (caves, light doors, small places) keeps rule 1's surface everywhere and only adds to it, so old and new land have no seam; the player's place, home and marks are put on the ground again after a load. See "Caves, Light Doors and Small Places".
 
 ## Track and Rail Carts (2026-12-28)
 
@@ -1918,7 +1918,7 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] Every world has its own save beside its own regions; the world of today is HOME, untouched in its slot, with nothing lost, and is land 1. Saves of every published version load. Each block names its world, so a lost or damaged list is made anew from them.
 - [x] A world keeps the version of the land it was made with, everywhere, until its player says GROW (`vox_land`).
 - [x] The page writes the worlds of a cart into a file and takes them back out of it, whole or not at all.
-- [ ] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
+- [x] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
 - [ ] The same menu for the three older worlds: they have one save each.
 - [ ] Typing a seed or a name on the keyboard: the console has no word for a typed character yet.
 - [ ] A button that copies the seed on the page.
@@ -1940,3 +1940,22 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
 - [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
 - [ ] The path of the sun lies on the water also where a hill hides the sun.
+
+## Caves, Light Doors and Small Places (2026-12-29)
+
+- [x] Land 2 of the Long Land: caves with five kinds of mouths that say what is inside, keeper's stairs with doors that open for any light, 24 pages, a part in each keeper's room, twelve kinds of small places. Land 1 is frozen: its pins have not changed by a byte.
+- [x] A world that exists stays land 1 everywhere, also where nobody has been; a new one gets land 2, and land 1 can be chosen for it. `cairnlight_grow_test`: saves of every published version, 200 pieces each, the same blocks as the game before gave, with a control.
+- [x] GROW is offered for the first time: the list says which world can grow, the question says what happens and that it cannot be undone, the first look afterwards says where to go. A square of 512 blocks that holds anything of the player's keeps land 1.
+- [x] After GROW nobody stands in stone, floats over a new hole, or finds a heap or a bundle in a rock: a hundred places on sites of all seventeen kinds. A bundle whose ground went sinks after it, also after a blast.
+- [x] The first minutes on sixty lands: every hut with its bench, the old line beside home's fire, and no site in their way. The nearest mouth lies 35 to 212 blocks from home, 89 in the middle.
+- [x] The cart that still rolls on the stub of an old line: put there once, when one first comes near.
+- [x] `cairnlight_caves_test`, each guard with a control. Repaired at the join: a keeper's room was no shelter by night; what prowled behind the stone woke the sleeper; the door never rose again while water ran through it; whoever stood in a blown hole of the room's floor was shut in; a boat's lantern was dark in a cave by day; the old line could run along the edge of a small place.
+- [x] The lake hall has a far side without a lamp: two soft lights wander where the island's light would fall.
+- [x] The keepers' pages were 96 calls with a text each, 90 kilobytes of machine code made at every start; one text now, 7 kilobytes.
+- [ ] The start on the handheld is @STARTMS@ later: the game's text grew by nine percent. No single thing is cheap any more. A `text("...")` costs some 900 bytes of machine code, 11 of them a letter; the game has 712 of them. A string laid down eight letters at a time, or kept once in the data of a program, would win back more than this package cost, in every game.
+- [ ] The far map does not know the mouths, masts and towers: they appear at about 96 blocks. Far cells of land 2 would have to say more than those of land 1.
+- [ ] A cart rolls down a mouth's way by itself, a block a step, and a pole does not bring it up again: it is carried out, or the line is laid flatter.
+- [ ] A hall flooded by a spring at its mouth takes a minute to fill and some two minutes to run dry.
+- [ ] Both the list of worlds and the block of a grown HOME lost at once: the game would take it for land 1 again (its built squares stay as they are).
+- [ ] A grown world shows its first caves some way off (squares of 512 blocks). Whether players find that disappointing nobody knows yet.
+- [ ] No person has walked down into a cave yet, or read a page.

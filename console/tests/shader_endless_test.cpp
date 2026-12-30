@@ -408,8 +408,8 @@ std::string home_cart(const std::string& repo, bool without_home, int axis, long
   std::string t;
   if (!read_file(repo + "/console/carts/cairnlight.ember", t)) return std::string();
   t = repl(t, "@on_tick\nfn tick() {", "fn cl_inner_tick() {");
-  t = repl(t, "@land\nfn ll_land(", "fn ll_land(");
-  t = repl(t, "@far\nfn ll_far(", "fn ll_far(");
+  t = repl(t, "@land(2)\nfn ll_land(", "fn ll_land(");
+  t = repl(t, "@far(2)\nfn ll_far(", "fn ll_far(");
   if (without_home) { t = repl(t, "let hx: i64 = vox_home(0);", "let hx: i64 = 0;"); t = repl(t, "let hz: i64 = vox_home(1);", "let hz: i64 = 0;"); }
   t += "const HJ_AXIS: i64 = " + std::to_string(axis) + ";\nconst HJ_START: i64 = " + std::to_string(start) + ";\n";
   t += R"EMBER(

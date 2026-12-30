@@ -351,7 +351,7 @@ fn bo_tick() {
     if (bt_hint_t > 0) { bt_hint_t -= 1; }
     if (bt_on) {
         bo_sync();
-        if (night_level() >= 3) {      // the lamp at the bow
+        if (night_level() >= 3 || ct_light(bt_px >> 8, bt_ys + 1, bt_pz >> 8) < 48) {      // the lamp at the bow: by night, and under the ground
             let a: i64 = (bt_h >> 4) & 4095;
             lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }

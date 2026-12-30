@@ -1133,7 +1133,7 @@ async function controls() {
     ['a point thrown by the look that lags in a bend', mutate(CART, 'ct_look_points(id, side);', 'ct_look_points(id, abs(ct_turn(g_yaw16 - ct_oh * 16)) > 1800 ? ct_turn(g_yaw16 - ct_oh * 16) : 0);'), 'ride'],
     ['a train that turns over when it rolls back', mutate(CART, 'v = 0 - v; back = !back; }', 'v = 0 - v; }'), 'keep'],
     ['a bell that takes the cart before it knows of room', mutate(CART, 'if (t <= 0) { tk_say(TK_MSG_NONE); return; }', 'if (t <= 0) { thing_del(o); return; }'), 'keep'],
-    ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))) { return false; }', ') { return false; }'), 'keep'],
+    ['an old line that goes over anything', mutate(CART, '|| !ck_wild(vox_get(x, y, z))', ''), 'keep'],
     ['B that gives back the piece only', mutate(CART, 'if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }', ''), 'give'],
     ['a step without room for the head', mutate(CART, 'if (c3 > 0) { if (yn > py)', 'if (c3 > 999) { if (yn > py)'), 'give'],
     ['a cart to which running water is a wall', mutate(CART, 'v == B_REEDS || v == B_CURTAIN || is_water(v); }', 'v == B_REEDS || v == B_CURTAIN || v == B_WATER; }'), 'water'],
