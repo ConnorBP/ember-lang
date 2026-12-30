@@ -49,7 +49,7 @@ struct AstVisitor {
             }
             return;
         }
-        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) { block(tc->try_body); block(tc->catch_body); return; }
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) { block(tc->try_body); for (const auto& cc : tc->catches) block(cc.body); return; }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) { opt(th->value); return; }
         if (auto* ys = ast_as<const YieldStmt*>(&s)) { opt(ys->value); return; }
     }
@@ -130,7 +130,7 @@ inline bool block_installs_unwind_pad(const Block& b) {
         else if (auto* bs = ast_as<const BlockStmt*>(&s)) sub(bs->block);
         else if (auto* sw = ast_as<const SwitchStmt*>(&s)) { for (auto& c : sw->cases) sub(c.body); }
         else if (auto* ms = ast_as<const MatchStmt*>(&s)) { for (auto& a : ms->arms) sub(a.body); }
-        else if (auto* tc = ast_as<const TryCatchStmt*>(&s)) { sub(tc->try_body); sub(tc->catch_body); }
+        else if (auto* tc = ast_as<const TryCatchStmt*>(&s)) { sub(tc->try_body); for (const auto& cc : tc->catches) sub(cc.body); }
     };
     v.block(b);
     if (unwind_pad_info(b).install_at) found = true;

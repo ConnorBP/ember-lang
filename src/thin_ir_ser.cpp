@@ -1901,6 +1901,8 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                         }
                         fo_ok = frame_ok(fo, sp);
                     }
+                    if (fo_ok && in.op == ThinOp::CatchEntry && in.meta.field_off != 0)
+                        fo_ok = frame_ok(in.meta.field_off, 8);
                     break;
                 }
                 if (!fo_ok) {

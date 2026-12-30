@@ -637,17 +637,32 @@ struct MatchStmt final : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
 // parse_stmt, checked in check_stmt) and at top level (parsed in parse_program,
 // stored on Program::static_asserts, checked in a dedicated sema pass). Produces
 // NO runtime code in either position.
-// Tier 4: in-language exceptions (try/catch/throw). A `try { ... } catch (name) { ... }`
-// establishes a catch handler for the try body; a `throw expr;` raises an exception
-// (i64 value for v1) that unwinds to the nearest enclosing catch. The catch_name is
-// bound as an i64 local in the catch block (sema), holding the thrown value (codegen
-// reads it from context_t::thrown_value after the longjmp-to-catch resumes).
+// Tier 4: in-language exceptions (try/catch/throw). A
+// `try { ... } catch (name[: ErrKind]) { ... } ...` establishes one or more
+// catch handlers for the try body; a `throw expr;` raises an exception (an
+// integer value with tag 0, or a typed-enum value with its non-zero runtime
+// enum tag) that unwinds to the nearest matching catch. Untyped `catch (name)`
+// is a catch-all binding `name` as i64; filtered `catch (name: ErrKind)` matches
+// only throws carrying ErrKind's tag and binds `name` as ErrKind. Unmatched
+// errors re-throw (preserving value and tag) after running enclosing defers.
 // The unwind is a JIT-emitted setjmp/longjmp over a per-context stack of save buffers
 // (context_t::catch_bufs); a throw with no enclosing try falls through to the host
 // checkpoint as a TrapReason::UnhandledThrow (a recoverable runtime trap, not a sema
 // error — the script may legitimately throw from a function with no try, expecting a
 // host-level caller to handle it, exactly like a runtime_error).
-struct TryCatchStmt final : Stmt { Block try_body; std::string catch_name; Block catch_body; };
+struct CatchClause { std::string name; std::shared_ptr<Type> type; Block body; Loc loc; };
+struct TryCatchStmt final : Stmt { Block try_body; std::vector<CatchClause> catches; };
+// GA-LANG-15: non-zero runtime type tag for a typed enum used in throw/catch.
+// FNV-1a 64-bit hash of the enum's canonical (namespace-qualified) name.
+// Tag 0 is reserved for plain integer throws (matched only by untyped catch).
+inline int64_t enum_error_tag(const std::string& enum_name) {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : enum_name) {
+        h ^= uint64_t(c);
+        h *= 1099511628211ULL;
+    }
+    return (h == 0) ? 1 : static_cast<int64_t>(h);
+}
 struct ThrowStmt final    : Stmt { ExprPtr value;
     // GA-LANG-08: sema's rewrite of `assert(cond[, "text"])` is `if (!(cond)) { <this> }`: a ThrowStmt with no
     // value that traps (TrapReason::AssertFailed, never caught by try/catch) with `assert_detail`.

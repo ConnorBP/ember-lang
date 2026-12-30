@@ -1879,7 +1879,7 @@ struct EmitCtx {
             if (in.dst == 0 && !(global && in.src1 != 0)) add(in.meta.frame_off, in.meta.len);
             return;
         }
-        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); return;
+        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); if (in.meta.field_off != 0) add(in.meta.field_off, 8); return;
         case ThinOp::StringDecrypt:
             add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
             add(in.meta.frame_off, 16);
@@ -2219,8 +2219,10 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
+            case ThinOp::StoreGlobal: case ThinOp::GcDerefCheck:
                 return nx.src1 == v;
+            case ThinOp::Throw:
+                return nx.src2 == 0 ? nx.src1 == v : (nx.src2 == v && nx.src1 != v);
             default: return false;
             }
         };
@@ -4519,6 +4521,10 @@ struct EmitCtx {
                 // frame_store64 range-checks the slot and uses x10 only.
                 frame_store64(XReg::x9, in.meta.frame_off);
             }
+            if (in.meta.field_off != 0) {
+                ld_ctx64(XReg::x9, context_offsets::thrown_type_id());
+                frame_store64(XReg::x9, in.meta.field_off);
+            }
             break;
         }
         case ThinOp::GcDerefCheck: {
@@ -4542,7 +4548,11 @@ struct EmitCtx {
                           "throw requires a context register (use_context_reg)");
                 break;
             }
+            // eval optional tag (src2) -> x9, store into thrown_type_id; then
             // eval thrown i64 (src1) -> x9, store into context_t::thrown_value.
+            if (in.src2 != 0) load_int_vreg(in.src2);
+            else e.mov_reg_imm64(XReg::x9, 0);
+            st_ctx64(XReg::x9, context_offsets::thrown_type_id());
             load_int_vreg(in.src1);  // -> x9
             st_ctx64(XReg::x9, context_offsets::thrown_value());
             // if catch_depth == 0 -> no handler: trap UnhandledThrow.

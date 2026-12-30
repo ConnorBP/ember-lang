@@ -1,0 +1,57 @@
+// expect: 42
+// GA-LANG-15: two different typed enums sharing the same discriminant value (1)
+// and a plain integer 1 must be distinguished by runtime type tag in catch.
+enum ErrA : i32 { One = 1, Two = 2 }
+enum ErrB : i32 { One = 1, Two = 2 }
+enum ErrU8 : u8 { Code = 7 }
+enum ErrI64 : i64 { Code = 7 }
+
+fn throw_b() -> i64 { throw ErrB::One; }
+fn throw_a() -> i64 { throw ErrA::One; }
+fn throw_i64() -> i64 { throw ErrI64::Code; }
+
+fn main() -> i64 {
+    let mut r: i64 = 0;
+
+    // ErrB::One skips catch (e: ErrA) and hits catch (e: ErrB).
+    try {
+        throw_b();
+    } catch (e: ErrA) {
+        return 101;
+    } catch (e: ErrB) {
+        if (e == ErrB::One) { r = r + 10; }
+    } catch (x) {
+        return 102;
+    }
+
+    // ErrA::One hits catch (e: ErrA).
+    try {
+        throw_a();
+    } catch (e: ErrA) {
+        if (e == ErrA::One) { r = r + 12; }
+    } catch (e: ErrB) {
+        return 103;
+    }
+
+    // Plain integer 1 skips BOTH ErrA and ErrB and hits catch-all.
+    try {
+        throw 1;
+    } catch (e: ErrA) {
+        return 104;
+    } catch (e: ErrB) {
+        return 105;
+    } catch (x) {
+        r = r + x; // +1
+    }
+
+    // Distinct backing integer widths with the same numeric value (7).
+    try {
+        throw_i64();
+    } catch (e: ErrU8) {
+        return 106;
+    } catch (e: ErrI64) {
+        if (e == ErrI64::Code) { r = r + 19; }
+    }
+
+    return r; // 10 + 12 + 1 + 19 = 42
+}

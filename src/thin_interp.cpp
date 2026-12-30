@@ -2433,12 +2433,17 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             }
             case ThinOp::CatchEntry: {
                 // load thrown_value into the catch_name slot (meta.frame_off)
+                // and, when requested (filtered catch / unwind pad), load
+                // thrown_type_id into meta.field_off.
                 if (!ic.ectx) break;
                 int64_t tv = ic.ectx->thrown_value;
                 if (in.meta.frame_off != 0) {
                     ic.frame.store64(in.meta.frame_off, tv);
                     // record the catch_name vreg (dst) at the slot
                     if (in.dst != 0) ic.vw(in.dst) = {in.meta.frame_off, &type_i64()};
+                }
+                if (in.meta.field_off != 0) {
+                    ic.frame.store64(in.meta.field_off, ic.ectx->thrown_type_id);
                 }
                 break;
             }
@@ -2474,7 +2479,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         "throw requires a context");
                 }
                 int64_t tv = ic.read_int_vreg(in.src1);
+                int64_t tag = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : 0;
                 ic.ectx->thrown_value = tv;
+                ic.ectx->thrown_type_id = tag;
                 if (ic.ectx->catch_depth == 0 || ic.catch_stack.empty()) {
                     // no handler: trap (unhandled throw -> host checkpoint)
                     EMBER_INTERP_TRAP_THROW(TrapReason::UnhandledThrow,

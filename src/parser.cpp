@@ -2016,21 +2016,30 @@ struct P {
         case Tk::Kw_return: { adv(); auto s=std::make_unique<ReturnStmt>(); s->loc=loc(t); if (!at(Tk::Semicolon)) s->value=parse_expr(); expect(Tk::Semicolon,"';'"); return s; }
         case Tk::Kw_break: { adv(); expect(Tk::Semicolon,"';'"); auto s=std::make_unique<BreakStmt>(); s->loc=loc(t); return s; }
         case Tk::Kw_continue: { adv(); expect(Tk::Semicolon,"';'"); auto s=std::make_unique<ContinueStmt>(); s->loc=loc(t); return s; }
-        // Tier 4: try { ... } catch (name) { ... } + throw expr;
+        // Tier 4 / GA-LANG-15: try { ... } catch (name[: ErrKind]) { ... } ... + throw expr;
         case Tk::Kw_try: {
             adv();
             auto s = std::make_unique<TryCatchStmt>();
             s->loc = loc(t);
             s->try_body = parse_block();
-            expect(Tk::Kw_catch, "'catch' after try block");
-            expect(Tk::LParen, "'(' after catch");
-            s->catch_name = expect(Tk::Ident, "catch variable name").text;
-            expect(Tk::RParen, "')'");
-            {
-                ScopeGuard catch_scope(local_scopes_);
-                record_local(s->catch_name);
-                s->catch_body = parse_block();
-            }
+            do {
+                expect(Tk::Kw_catch, "'catch' after try block");
+                expect(Tk::LParen, "'(' after catch");
+                CatchClause cc;
+                const Token& id = expect(Tk::Ident, "catch variable name");
+                cc.name = id.text;
+                cc.loc = loc(id);
+                if (accept(Tk::Colon)) {
+                    cc.type = parse_type();
+                }
+                expect(Tk::RParen, "')'");
+                {
+                    ScopeGuard catch_scope(local_scopes_);
+                    record_local(cc.name);
+                    cc.body = parse_block();
+                }
+                s->catches.push_back(std::move(cc));
+            } while (at(Tk::Kw_catch));
             return s;
         }
         case Tk::Kw_throw: {

@@ -1559,6 +1559,7 @@ struct EmitCtx {
                 }
                 case ThinOp::CatchEntry:
                     write(in.meta.frame_off, 8, 0);
+                    if (in.meta.field_off != 0) write(in.meta.field_off, 8, 0);
                     break;
                 case ThinOp::StringDecrypt:
                     write(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off,
@@ -3455,6 +3456,10 @@ struct EmitCtx {
             if (in.meta.frame_off != 0) {
                 store_rax_to_rbp(e, in.meta.frame_off);
             }
+            if (in.meta.field_off != 0) {
+                e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
+                store_rax_to_rbp(e, in.meta.field_off);
+            }
             rax_vreg = 0;
             break;
         }
@@ -3486,6 +3491,9 @@ struct EmitCtx {
                           "throw requires a context register (use_context_reg)");
                 break;
             }
+            if (in.src2 != 0) load_int_vreg(in.src2);
+            else { mov_imm64(Reg::rax, 0); rax_vreg = 0; }
+            e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::rax);
             load_int_vreg(in.src1);
             e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
             e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());

@@ -99,6 +99,7 @@ runtime_trap_subslice_loop.ember	refused:aggregate_slot
 runtime_trap_subslice_loop_hi.ember	refused:aggregate_slot
 runtime_trap_subslice_negative.ember	refused:aggregate_slot
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_typed_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_values_quota_local.ember	refused:aggregate_slot
 runtime_trap_wasm_move_pair_clobber.ember	refused:aggregate_slot
 valid_array_clear.ember	refused:native:array_clear,native:array_get_i64,native:array_length,native:array_new,native:array_push_i64
@@ -486,6 +487,9 @@ valid_throw_value.ember	refused:CatchCleanup,Throw,TryCatch
 valid_try_catch.ember	refused:Throw,TryCatch
 valid_try_return.ember	refused:CatchCleanup,TryCatch
 valid_typed_enum_array_elem_global_struct.ember	refused:aggregate_param,aggregate_slot
+valid_typed_error_basic.ember	refused:Throw,TryCatch
+valid_typed_error_distinct_enums.ember	refused:CatchCleanup,Throw,TryCatch
+valid_typed_error_propagate_defer.ember	refused:CatchCleanup,Throw,TryCatch
 valid_view_index_fastpath.ember	native-skip:gc-heap
 valid_walk_pair_copy_and_growth.ember	refused:aggregate_slot
 valid_walk_pair_list_kinds.ember	refused:aggregate_slot

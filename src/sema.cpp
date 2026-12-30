@@ -3880,8 +3880,10 @@ struct Checker {
         // F65: try/catch bodies, throw and yield values.
         if (auto* tc = ast_as<const TryCatchStmt*>(s)) {
             scan_body_for_escapes(tc->try_body, out);
-            if (!tc->catch_name.empty()) out.names.push_back(tc->catch_name);
-            scan_body_for_escapes(tc->catch_body, out);
+            for (const auto& cc : tc->catches) {
+                if (!cc.name.empty()) out.names.push_back(cc.name);
+                scan_body_for_escapes(cc.body, out);
+            }
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(s)) {
@@ -5118,8 +5120,11 @@ struct Checker {
             return hit;
         }
         if (auto* bs = ast_as<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
-        if (auto* tc = ast_as<const TryCatchStmt*>(&st))
-            return block_breaks_out(tc->try_body) || block_breaks_out(tc->catch_body);
+        if (auto* tc = ast_as<const TryCatchStmt*>(&st)) {
+            if (block_breaks_out(tc->try_body)) return true;
+            for (const auto& cc : tc->catches) if (block_breaks_out(cc.body)) return true;
+            return false;
+        }
         if (auto* ms = ast_as<const MatchStmt*>(&st)) {
             for (const auto& arm : ms->arms) if (block_breaks_out(arm.body)) return true;
             return false;
@@ -8495,41 +8500,69 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         return;
     }
-    // Tier 4: try { ... } catch (name) { ... } — in-language exceptions.
-    // The try body + catch body are each checked in their own scope. The
-    // catch_name is bound as an i64 local in the catch block's scope (the
-    // thrown value is always i64 in v1). A throw is a terminator (sets
-    // `returns`), so `returns` for the whole try/catch is true only if BOTH
-    // the try body and the catch body always terminate — conservative but
-    // correct (if the try can complete normally, the try/catch can fall
-    // through; if the try throws and the catch completes normally, the
-    // try/catch also falls through). A throw outside any try/catch is NOT a
-    // sema error — it's a valid runtime behavior (unwinds to the host as a
-    // TrapReason::UnhandledThrow, mirroring runtime_error), so no enclosing-
-    // try check is performed here.
+    // Tier 4 / GA-LANG-15: try { ... } catch (name[: ErrKind]) { ... } ...
+    // The try body and each catch body are checked in their own scope. An
+    // untyped `catch (name)` is a catch-all binding `name` as i64; a filtered
+    // `catch (name: ErrKind)` requires a typed enum and binds `name` as that
+    // enum. A throw is a terminator (sets `returns`), so `returns` for the
+    // whole try/catch is true if the try body and every catch clause always
+    // terminate (if no clause matches, the error is re-thrown, which also
+    // terminates).
     if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         push_scope();
         bool try_ret = false;
         check_block(tc->try_body, ret_ty, try_ret);
         pop_scope();
-        push_scope();
-        declare(tc->catch_name, &type_i64(), false, false, tc->loc);
-        bool catch_ret = false;
-        check_block(tc->catch_body, ret_ty, catch_ret);
-        pop_scope();
-        returns = try_ret && catch_ret;
+        bool all_catches_ret = true;
+        bool seen_catch_all = false;
+        std::unordered_set<std::string> seen_enum_catches;
+        for (auto& cc : tc->catches) {
+            if (seen_catch_all) {
+                sema_err("unreachable catch clause after untyped catch-all",
+                    cc.loc.line, cc.loc.col);
+            }
+            push_scope();
+            if (!cc.type) {
+                seen_catch_all = true;
+                declare(cc.name, &type_i64(), false, false, cc.loc);
+            } else if (cc.type->enum_name.empty()) {
+                if (!cc.type->struct_name.empty() && is_enum_name(cc.type->struct_name)) {
+                    sema_err("catch type '" + cc.type->struct_name +
+                             "' must be a typed enum (declare it with a backing integer type, e.g. 'enum " +
+                             cc.type->struct_name + " : i32')",
+                             cc.loc.line, cc.loc.col);
+                } else {
+                    sema_err("catch type must be a typed enum (got " + cc.type->to_string() + ")",
+                             cc.loc.line, cc.loc.col);
+                }
+                declare(cc.name, &type_i64(), false, false, cc.loc);
+            } else {
+                if (!seen_enum_catches.insert(cc.type->enum_name).second) {
+                    sema_err("duplicate catch clause for enum '" + cc.type->enum_name + "'",
+                             cc.loc.line, cc.loc.col);
+                }
+                auto tit = typed_enum_types.find(cc.type->enum_name);
+                const Type* et = (tit != typed_enum_types.end()) ? tit->second : intern(*cc.type);
+                declare(cc.name, et, false, false, cc.loc);
+            }
+            bool catch_ret = false;
+            check_block(cc.body, ret_ty, catch_ret);
+            pop_scope();
+            all_catches_ret = all_catches_ret && catch_ret;
+        }
+        returns = try_ret && all_catches_ret;
         return;
     }
-    // Tier 4: throw expr; — raises an exception (i64 value for v1) that
-    // unwinds to the nearest enclosing catch, or to the host if none. The
-    // throw expr must be i64. throw is a terminator (like return), so it
-    // sets `returns=true` — check_block's unreachable-code guard flags any
-    // statement after a throw in the same block.
+    // Tier 4 / GA-LANG-15: throw expr; — raises an exception (plain integer
+    // or typed enum) that unwinds to the nearest matching catch, or to the host
+    // if none. throw is a terminator (like return), so it sets `returns=true`.
     if (auto* th = ast_as<ThrowStmt*>(&s)) {
         if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
         const Type* vt = check_expr(*th->value);
-        if (!is_num_int(vt) || !is_plain_integer(vt))
-            sema_err("throw value must be an i64 integer (got " + vt->to_string() + ")",
+        const bool ok_int = is_num_int(vt) && is_plain_integer(vt);
+        const bool ok_enum = vt && !vt->enum_name.empty();
+        if (!ok_int && !ok_enum)
+            sema_err("throw value must be an integer or typed enum (got " + vt->to_string() + ")",
                 th->loc.line, th->loc.col);
         returns = true;
         return;
@@ -9000,7 +9033,7 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         sema_err("@realtime violation: try/catch statement (forbidden in realtime functions)",
             tc->loc.line, tc->loc.col);
         validate_realtime_block(tc->try_body);
-        validate_realtime_block(tc->catch_body);
+        for (const auto& cc : tc->catches) validate_realtime_block(cc.body);
         return;
     }
     if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -9272,10 +9305,12 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
     }
     if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
         collect_captures_block(tc->try_body, lambda_scope_start, out);
-        cap_shadow.emplace_back();
-        cap_declare(tc->catch_name);
-        collect_captures_block(tc->catch_body, lambda_scope_start, out);
-        cap_shadow.pop_back();
+        for (const auto& cc : tc->catches) {
+            cap_shadow.emplace_back();
+            cap_declare(cc.name);
+            collect_captures_block(cc.body, lambda_scope_start, out);
+            cap_shadow.pop_back();
+        }
         return;
     }
     if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -9643,7 +9678,7 @@ void Checker::upgrade_lambda_params_stmt(Stmt& s, std::unordered_set<std::string
         }
         return;
     }
-    if (auto* tc = ast_as<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); upgrade_lambda_params_block(tc->catch_body, lam_locals); return; }
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); for (auto& cc : tc->catches) upgrade_lambda_params_block(cc.body, lam_locals); return; }
     if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) upgrade_lambda_params_expr(*th->value, lam_locals); return; }
     if (auto* ys = ast_as<YieldStmt*>(&s)) { if (ys->value) upgrade_lambda_params_expr(*ys->value, lam_locals); return; }
 }
@@ -10652,7 +10687,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     }
     if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         lower_enum_access_block(tc->try_body);
-        lower_enum_access_block(tc->catch_body);
+        for (auto& cc : tc->catches) lower_enum_access_block(cc.body);
         return;
     }
     if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
@@ -11571,7 +11606,10 @@ SemaResult sema(Program& prog,
                     }
                     if (auto* tc = ast_as<TryCatchStmt*>(s.get())) {
                         resolve_block(tc->try_body);
-                        resolve_block(tc->catch_body);
+                        for (auto& cc : tc->catches) {
+                            if (cc.type) resolve_type(*cc.type);
+                            resolve_block(cc.body);
+                        }
                     }
                     if (auto* ds = ast_as<DoWhileStmt*>(s.get())) resolve_block(ds->body);
                     if (auto* fe = ast_as<ForEachStmt*>(s.get())) resolve_block(fe->body);
@@ -12435,7 +12473,7 @@ void Checker::tc_warn_changing_walked(const Block& body, const std::string& walk
         } else if (auto* fe2 = ast_as<const ForEachStmt*>(&s0)) { blk(fe2->body);
         } else if (auto* sw = ast_as<const SwitchStmt*>(&s0)) { for (auto& cs : sw->cases) blk(cs.body);
         } else if (auto* ms = ast_as<const MatchStmt*>(&s0)) { for (auto& arm : ms->arms) blk(arm.body);
-        } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); blk(tc2->catch_body); }
+        } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); for (const auto& cc : tc2->catches) blk(cc.body); }
     };
     blk = [&](const Block& b) { for (auto& sp : b.stmts) st(*sp); };
     blk(body);
