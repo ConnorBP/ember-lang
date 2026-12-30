@@ -786,8 +786,8 @@ fn tick() -> void {
     t_count = t_count + 1;
 }
 EOF
-aud_out1="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.wav")"
-aud_out2="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud2.wav")"
+aud_out1="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE=48000 run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.wav")"
+aud_out2="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE=48000 run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud2.wav")"
 aud_line1="$(echo "$aud_out1" | grep '^AUDIO_DUMP ')"
 aud_line2="$(echo "$aud_out2" | grep '^AUDIO_DUMP ')"
 [ -n "$aud_line1" ] || { echo "$aud_out1" >&2; echo "error: 17: missing AUDIO_DUMP line" >&2; exit 1; }
@@ -798,15 +798,50 @@ echo "$aud_line1" | grep -q '^AUDIO_DUMP frames=9600 rate=48000 fnv32=0x[0-9a-f]
 [ "$(head -c 4 "$TMP_DIR/aud1.wav")" = "RIFF" ] || { echo "error: 17: WAV missing RIFF header" >&2; exit 1; }
 [ "$(dd if="$TMP_DIR/aud1.wav" bs=1 skip=8 count=4 2>/dev/null)" = "WAVE" ] || { echo "error: 17: WAV missing WAVE tag" >&2; exit 1; }
 
+# Bundled cart PCM16 FNV-32 goldens (console/tests/audio_dump_golden.txt).
+# Pinned to EMBER_POCKET_AUDIO_RATE=48000 with EMBER_POCKET_FILTERS unset so host env vars cannot drift them.
+AUDIO_GOLDEN_FILE="$REPO_ROOT/console/tests/audio_dump_golden.txt"
+[ -f "$AUDIO_GOLDEN_FILE" ] || { echo "error: 17: missing $AUDIO_GOLDEN_FILE" >&2; exit 1; }
+AUDIO_GOLDEN_COUNT=0
+while read -r g_cart g_ticks g_frames g_rate g_fnv _rest; do
+    case "$g_cart" in ""|\#*) continue ;; esac
+    [ -n "$g_ticks" ] && [ -n "$g_frames" ] && [ -n "$g_rate" ] && [ -n "$g_fnv" ] || {
+        echo "error: 17: malformed golden row in $AUDIO_GOLDEN_FILE: '$g_cart $g_ticks $g_frames $g_rate $g_fnv'" >&2
+        exit 1
+    }
+    g_src="$REPO_ROOT/console/carts/${g_cart}.ember"
+    [ -f "$g_src" ] || { echo "error: 17: missing bundled cart $g_src" >&2; exit 1; }
+    g_scripts="$TMP_DIR/audio_gold_scripts_${g_cart}"
+    g_saves="$TMP_DIR/audio_gold_saves_${g_cart}"
+    mkdir -p "$g_scripts" "$g_saves"
+    cp "$g_src" "$g_scripts/"
+    g_wav="$TMP_DIR/audio_gold_${g_cart}.wav"
+    g_out="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE="$g_rate" run_bin "$BIN" --headless \
+        --scripts-dir "$g_scripts" --saves-dir "$g_saves" --cart "$g_cart" \
+        --seed 42 --ticks "$g_ticks" --dump-audio "$g_wav")"
+    g_line="$(echo "$g_out" | grep '^AUDIO_DUMP ')"
+    g_want="AUDIO_DUMP frames=$g_frames rate=$g_rate fnv32=$g_fnv"
+    if [ "$g_line" != "$g_want" ]; then
+        echo "error: 17: audio golden $g_cart (ticks=$g_ticks): got '$g_line', want '$g_want'" >&2
+        exit 1
+    fi
+    g_want_sz=$((g_frames * 2 + 44))
+    g_got_sz="$(wc -c < "$g_wav" | tr -d ' ')"
+    [ "$g_got_sz" = "$g_want_sz" ] || { echo "error: 17: audio golden $g_cart WAV size $g_got_sz, want $g_want_sz" >&2; exit 1; }
+    echo "audio golden $g_cart: ok ($g_line)"
+    AUDIO_GOLDEN_COUNT=$((AUDIO_GOLDEN_COUNT + 1))
+done < "$AUDIO_GOLDEN_FILE"
+[ "$AUDIO_GOLDEN_COUNT" -ge 1 ] || { echo "error: 17: no golden rows found in $AUDIO_GOLDEN_FILE" >&2; exit 1; }
+
 # .pcm writes raw LE PCM16 matching WAV payload and exact same AUDIO_DUMP fnv32.
-aud_pcm_out="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.pcm")"
+aud_pcm_out="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE=48000 run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.pcm")"
 aud_pcm_line="$(echo "$aud_pcm_out" | grep '^AUDIO_DUMP ')"
 [ "$aud_pcm_line" = "$aud_line1" ] || { echo "error: 17: PCM vs WAV AUDIO_DUMP mismatch: '$aud_pcm_line' vs '$aud_line1'" >&2; exit 1; }
 [ "$(wc -c < "$TMP_DIR/aud1.pcm")" = 19200 ] || { echo "error: 17: PCM size $(wc -c < "$TMP_DIR/aud1.pcm"), want 19200" >&2; exit 1; }
 cmp -s "$TMP_DIR/aud1.pcm" <(tail -c +45 "$TMP_DIR/aud1.wav") || { echo "error: 17: PCM payload differs from WAV data chunk" >&2; exit 1; }
 
 # --no-audio produces exact silence (different hash from the tone cart).
-aud_mute_out="$(run_bin "$BIN" --headless --no-audio --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_mute.pcm")"
+aud_mute_out="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE=48000 run_bin "$BIN" --headless --no-audio --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_mute.pcm")"
 aud_mute_line="$(echo "$aud_mute_out" | grep '^AUDIO_DUMP ')"
 [ "$aud_mute_line" != "$aud_line1" ] || { echo "error: 17: audio dump was silent (matched --no-audio)" >&2; exit 1; }
 cmp -s "$TMP_DIR/aud_mute.pcm" <(head -c 19200 /dev/zero) || { echo "error: 17: --no-audio dump is not exact silence" >&2; exit 1; }
