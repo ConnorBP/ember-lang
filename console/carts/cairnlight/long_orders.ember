@@ -1,0 +1,425 @@
+// THE LONG LAND, package ll-orders, part 1: LOADS (plan_LONG_LAND.md 4.3 and 4.8). A load is a bundle of goods one block in size, never in the satchel: a thing of kind 20, words a the good (0 to 7: their own
+// numbers, never a satchel number), b its state (0 to 4,095: whole to lost), c the ticks it has lain (steps of ten), d 0. In your arms it is globals (ld_good, ld_state): 2.5 blocks a second, no digging,
+// no swimming (water takes it from your arms and keeps it), no ladder. In a boat there are two (the boat's word b: good + 1 in 4 bits and state in 12, twice), in a cart the cart's own tubs (cart_load) and
+// ld_cg (what the cart holds), and a Mossback or a Wick carries one (wave 4's creatures: left). Each good has its own weakness and no other (ld_step), and its way to be got by work in its own land (ld_dug):
+//   0 GRAIN   MEADOWS  8 sods of the meadow cut        spoils in water (fast) and in sleet when it lies open
+//   1 LOGS    EMBERWOOD 8 cinderwood                   float; nothing spoils them
+//   2 REEDS   LOW FENS 12 reeds                        any flame within two blocks, and they are gone
+//   3 IRON    TEETH    8 ore                           halves your pace (a cart: twice the weight)
+//   4 ICE     RIME     4 blocks of ice cut             melts in six minutes, not by night
+//   5 SAND    PALE SANDS 12 sand                       runs out on a bumpy way: a jump, a landing, a step up
+//   6 SALT    KETTLES  8 crust                         dissolves in water, spoils in sleet
+//   7 POWDER  CINDERLANDS 8 ash and 1 blaze put out    a fall of 4 blocks or a flame near: it goes off
+// A load that is lost is a story, never a punishment: the line says what happened and where to get another, and the work counts again from nothing.
+// Hung in by long_hooks.ember: ld_load ld_new ld_tick ld_draw ld_hud ld_busy ld_use ld_dug ld_wake; saved in the ORDR section (long_board.ember). What a village asks for is long_board.ember.
+
+const LD_KIND: i64 = 20;
+const LD_MODEL: i64 = 2;
+const LD_FULL: i64 = 4095;
+const LD_NEED: i64[8] = [8, 8, 12, 8, 4, 12, 8, 8];
+const LD_W: i64[8] = [2, 2, 2, 4, 2, 2, 2, 2];                  // a load's weight in a cart, in halves (iron twice)
+const LD_T: i64[8] = [68, 69, 70, 71, 72, 73, 74, 75];              // texture slots 68..75 (free below T_TOP0=80; avoids T_LL collisions)
+const LD_BAR: i64 = 76;                                           // 76 to 78: the bar of its state: green, amber, red
+const LD_T_BOARD: i64 = 79;                                       // the order board face (avoids TK_T_SIDE at T_LL + 29)
+const LD_SPEED: i64 = 171;                                        // 2.5 blocks a second (WALK16 is 4.2)
+global ld_good: i64 = 0 - 1; global ld_state: i64 = 0; global ld_age: i64 = 0;          // what is in your arms
+global ld_cnt: i64[8]; global ld_coal: i64 = 0;                    // the work done towards each good
+global ld_msg: i64 = 0; global ld_msg_t: i64 = 0; global ld_mg: i64 = 0; global ld_mn: i64 = 0;
+global ld_pot_t: i64 = 0; global ld_lastg: i64 = 0 - 1;
+global ld_air_y: i64 = 0; global ld_air: bool = false; global ld_was_boat: bool = false; global ld_py0: i64 = 0; global ld_jumps0: i64 = 0;
+global ld_cg: i64[8]; global ld_cs: i64[8]; global ld_cn: i64[8]; global ld_cid: i64[8];       // the cargo of up to eight carts: the thing, the good, the state, how many loads
+global ld_cl: i64[8]; global ld_cln: i64 = 0; global ld_cb: i64[4]; global ld_cbn: i64 = 0; global ld_ct: i64 = 0 - 99;
+global ld_lost: i64 = 0; global ld_made: i64 = 0; global ld_boomed: i64 = 0;                  // counters (the test reads them)
+const LD_M_GOT: i64 = 1; const LD_M_LOST: i64 = 2; const LD_M_WORK: i64 = 3; const LD_M_POT: i64 = 4; const LD_M_FULL: i64 = 5; const LD_M_WET: i64 = 6; const LD_M_LADDER: i64 = 7; const LD_M_BOAT: i64 = 8; const LD_M_CART: i64 = 9;
+const LD_M_BOOM: i64 = 10; const LD_M_SET: i64 = 11; const LD_M_UNLOAD: i64 = 12; const LD_M_NOROOM: i64 = 13;
+
+fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn = n; }
+fn ld_good_name(g: i64) -> i64 {
+    if (g == 0) { return text("GRAIN"); } if (g == 1) { return text("LOGS"); } if (g == 2) { return text("REED BALES"); } if (g == 3) { return text("IRON"); }
+    if (g == 4) { return text("ICE"); } if (g == 5) { return text("GLASS SAND"); } if (g == 6) { return text("SALT"); } return text("BLACK POWDER");
+}
+fn ld_work_name(g: i64) -> i64 {
+    if (g == 0) { return text("SODS"); } if (g == 1) { return text("CINDERWOOD"); } if (g == 2) { return text("REEDS"); } if (g == 3) { return text("ORE"); }
+    if (g == 4) { return text("ICE"); } if (g == 5) { return text("SAND"); } if (g == 6) { return text("CRUST"); } return text("ASH");
+}
+// what each good fears, in the words of the order's board and of the first message
+fn ld_fear(g: i64) -> i64 {
+    if (g == 0) { return text("WET SPOILS IT"); } if (g == 1) { return text("IT FLOATS"); } if (g == 2) { return text("A SPARK EATS IT"); } if (g == 3) { return text("IT IS HEAVY"); }
+    if (g == 4) { return text("IT MELTS BY DAY"); } if (g == 5) { return text("BUMPS SPILL IT"); } if (g == 6) { return text("WATER DISSOLVES IT"); } return text("A FALL OR A FLAME");
+}
+
+// ---- loads as things ----
+fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
+fn ld_put(x: i64, y: i64, z: i64, g: i64, st: i64) -> i64 { return thing_put(LD_KIND, x, y, z, g, clamp(st, 1, LD_FULL), 0, 0); }
+// a cell for a load down at (x, z) near y: the first free one in the column, up to two cells down or up
+fn ld_spot(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut d: i64 = 0; d <= 3; d += 1) {
+        let yy: i64 = y - d; if (ld_free(x, yy, z) && vox_get(x, yy - 1, z) != 0) { return yy; }
+    }
+    for (let mut d: i64 = 1; d <= 2; d += 1) { let yy: i64 = y + d; if (ld_free(x, yy, z) && vox_get(x, yy - 1, z) != 0) { return yy; } }
+    return 0 - 1;
+}
+fn ld_at(x: i64, y: i64, z: i64) -> i64 {          // the load whose block it is (a thing id), or 0
+    let n: i64 = thing_near(x, z, 0, LD_KIND);
+    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
+    return 0;
+}
+fn ld_holding() -> bool { return ld_good >= 0; }
+fn ld_busy() -> bool { return ld_good >= 0; }
+// the load in your arms is set down: where you look, a block away, else at your feet. false: it will not go anywhere (water: it floats there)
+fn ld_down(feet: bool) -> bool { ld_ct = 0 - 99;
+    if (ld_good < 0) { return false; }
+    let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8; let by: i64 = g_py >> 8;
+    let fx: i64 = (isin(g_yaw16 >> 4) * 3 + 8192) >> 14; let fz: i64 = (icos(g_yaw16 >> 4) * 3 + 8192) >> 14;       // (the cell in front: 0 or 1 block each way)
+    let mut x: i64 = bx; let mut z: i64 = bz; let mut y: i64 = 0 - 1;
+    if (!feet) { x = bx + fx; z = bz + fz; if (ld_at(x, by, z) == 0) { y = ld_spot(x, by, z); } }
+    if (y < 0 || ld_at(x, y, z) != 0) { x = bx; z = bz; y = ld_spot(x, by, z); if (y >= 0 && ld_at(x, y, z) != 0) { y = 0 - 1; } }
+    if (y < 0) { for (let mut d: i64 = 0; d < 8 && y < 0; d += 1) { x = bx + ((d & 1) == 0 ? 0 - 1 : 1) * (1 + (d >> 2)); z = bz + ((d & 2) == 0 ? 0 - 1 : 1) * (1 + (d >> 2)) * (d & 1); y = ld_spot(x, by, z); if (y >= 0 && ld_at(x, y, z) != 0) { y = 0 - 1; } } }
+    if (y < 0) { ld_say(LD_M_NOROOM, 0, 0); return false; }
+    let o: i64 = ld_put(x, y, z, ld_good, ld_state);
+    if (o <= 0) { ld_say(LD_M_NOROOM, 0, 0); return false; }
+    thing_set(o, 6, ld_age);
+    ld_good = 0 - 1; ld_state = 0; ld_age = 0; sfx_place(); save_soon();
+    return true;
+}
+fn ld_take(o: i64) {
+    ld_good = thing_get(o, 4); ld_state = thing_get(o, 5); ld_age = thing_get(o, 6); thing_del(o);
+    sfx_pickup(); ld_say(LD_M_GOT, ld_good, 0); save_soon();
+}
+// a new load made by work: in your arms when they are free, else at your feet
+fn ld_make(g: i64) { ld_ct = 0 - 99;
+    ld_made += 1; ld_cnt[g] = 0; if (g == 7) { ld_coal = 0; }
+    if (ld_good < 0 && !lf_busy()) { ld_good = g; ld_state = LD_FULL; ld_age = 0; sfx_pickup(); ld_say(LD_M_GOT, g, 0); save_soon(); return; }
+    let by: i64 = g_py >> 8; let y: i64 = ld_spot(g_px >> 8, by, g_pz >> 8);
+    if (y >= 0 && ld_at(g_px >> 8, y, g_pz >> 8) == 0 && ld_put(g_px >> 8, y, g_pz >> 8, g, LD_FULL) > 0) { sfx_pickup(); ld_say(lf_busy() ? LD_M_POT : LD_M_GOT, g, 0); return; }
+    ld_say(LD_M_NOROOM, 0, 0);
+}
+fn ld_death() { if (ld_good >= 0) { ld_down(true); } }       // the load is set down where you fell
+// the work: the block dug counts towards the good of the land you stand in
+fn ld_ordered(g: i64) -> bool { return ob_tk_v >= 0 && ob_tk_g == g && ob_filled == 0; }
+fn ld_dug(id: i64, x: i64, y: i64, z: i64) {
+    let l: i64 = fi_land_here(); let mut g: i64 = 0 - 1;
+    if (l == LL_MEADOW && id == B_TURF) { g = 0; }
+    else if (l == LL_WOOD && id == B_WOOD) { g = 1; }
+    else if (l == LL_FEN && id == B_REEDS) { g = 2; }
+    else if (l == LL_TEETH && (id == B_TINSTONE || id == B_COPPERSTONE || id == B_SKYIRON)) { g = 3; }
+    else if (l == LL_RIME && id == B_ICE) { g = 4; }
+    else if (l == LL_SANDS && id == B_SAND) { g = 5; }
+    else if (l == LL_KETTLE && id == B_CRUST) { g = 6; }
+    else if (l == LL_CINDER && id == B_ASH) { g = 7; }
+    else if (l == LL_CINDER && id == B_BLAZE) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
+    if (g < 0 || !ld_ordered(g)) { return; }          // only the good that a taken order asks for is worked at: a bridge of reeds or a pit in the fen is nobody's load
+    ld_cnt[g] += 1;
+    if (g == 7) { if (ld_cnt[7] >= LD_NEED[7] && ld_coal > 0) { ld_make(7); return; } ld_cnt[7] = min(ld_cnt[7], LD_NEED[7]); }
+    else if (ld_cnt[g] >= LD_NEED[g]) { ld_make(g); return; }
+    ld_say(LD_M_WORK, g, ld_cnt[g]);
+}
+
+// ---- weakness: ten ticks have passed for a load of good g at (x, y, z) in state st; the new state (0: lost) ----
+fn ld_open(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 1; d <= 6; d += 1) { if (vox_get(x, y + d, z) != 0) { return false; } } return true; }
+fn ld_flame_near(x: i64, y: i64, z: i64) -> bool {
+    for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) { for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) { for (let mut dy: i64 = 0 - 1; dy <= 2; dy += 1) {
+        let v: i64 = vox_get(x + dx, y + dy, z + dz);
+        if (lk_flame(v) || v == B_HEARTH_LIT || v == B_KILN_LIT) { return true; }
+    } } }
+    return false;
+}
+fn ld_wet(x: i64, y: i64, z: i64) -> bool { return is_water(vox_get(x, y, z)) || is_water(vox_get(x, y - 1, z)); }
+fn ld_step(g: i64, st: i64, x: i64, y: i64, z: i64, age: i64) -> i64 {
+    if (g == 0 || g == 6) {
+        if (ld_wet(x, y, z)) { return st - (g == 6 ? 140 : 80); }
+        if (g_sleet != 0 && (age & 1) == 0 && ld_open(x, y, z)) { return st - 12; }
+    } else if (g == 4) { if (night_level() < 3) { return st - 2; } }
+    else if (g == 2) { if (ld_flame_near(x, y, z)) { return 0; } }
+    else if (g == 7) { if (ld_flame_near(x, y, z)) { return 0 - 1; } }           // -1: it goes off
+    return st;
+}
+// a load is lost (state 0) or goes off (-1) where it was: the story
+fn ld_gone(g: i64, st: i64, x: i64, y: i64, z: i64, bursts: bool) {
+    ld_lost += 1; ld_say(st < 0 ? LD_M_BOOM : LD_M_LOST, g, 0);
+    if (st < 0 && bursts) { ld_boomed += 1; keg_blast(x, y + 1, z); }
+    else if (g == 2) { blaze_start(x, y, z); }
+}
+// the loads that lie about within 48 blocks, once in ten ticks (each is looked at once)
+fn ld_lie_tick() {
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 48, LD_KIND);
+    let mut ids: i64[24]; let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < n && m < 24; i += 1) { ids[m] = thing_nth(i); m += 1; }
+    for (let mut i: i64 = 0; i < m; i += 1) {
+        let o: i64 = ids[i]; let g: i64 = thing_get(o, 4); let st: i64 = thing_get(o, 5); let x: i64 = thing_get(o, 1); let y: i64 = thing_get(o, 2); let z: i64 = thing_get(o, 3);
+        if (g < 0 || g > 7) { continue; }
+        let a: i64 = thing_get(o, 6) + 1;
+        let ns: i64 = ld_step(g, st, x, y, z, a);
+        if (ns <= 0) { thing_del(o); ld_gone(g, ns, x, y, z, true); }
+        else if (ns != st) { thing_set(o, 5, ns); thing_set(o, 6, a); } else { thing_set(o, 6, a); }
+    }
+}
+// what the weeks asleep did to a load: a land that wakes (the hook of @wake): water and flame did not come by themselves, the ice melted by day (ten ticks of the day for each ten asleep)
+fn ld_wake(id: i64, kind: i64, slept: i64) {
+    if (kind != LD_KIND) { return; }
+    let g: i64 = thing_get(id, 4); let mut st: i64 = thing_get(id, 5);
+    if (g == 4) { let day: i64 = (slept * 3) >> 2; st -= day / 5; if (st <= 0) { thing_del(id); ld_lost += 1; return; } thing_set(id, 5, st); }
+}
+
+// ---- what happens to the one in your arms ----
+fn ld_carry_tick() {
+    if (ld_good < 0) { return; }
+    let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
+    if (g_wet > 0) { ld_say(LD_M_WET, ld_good, 0); ld_down(true); return; }
+    if (ladder_contact()) { ld_say(LD_M_LADDER, 0, 0); ld_down(true); return; }
+    // glass sand runs out on a bumpy way: a jump, a landing, a step up of a block
+    if (ld_good == 5) {
+        let mut bump: i64 = 0;
+        if (g_jumps != ld_jumps0) { bump += 360; }
+        if (g_ground != 0 && (g_py - ld_py0) >= 200 && (g_py - ld_py0) < 600) { bump += 240; }
+        if (bump > 0) { ld_state -= bump; if (ld_state <= 0) { let g: i64 = ld_good; ld_good = 0 - 1; ld_state = 0; ld_gone(g, 0, x, y, z, false); return; } }
+    }
+    ld_jumps0 = g_jumps; ld_py0 = g_py;
+    // a fall: the highest point since the feet left the ground; powder goes off on four blocks
+    if (g_ground != 0) {
+        if (ld_air && ld_good == 7 && ld_air_y - (g_py >> 8) >= 4) { let g: i64 = ld_good; ld_good = 0 - 1; ld_state = 0; ld_gone(g, 0 - 1, x, y, z, true); return; }
+        ld_air = false; ld_air_y = g_py >> 8;
+    } else { if (!ld_air) { ld_air = true; ld_air_y = g_py >> 8; } if ((g_py >> 8) > ld_air_y) { ld_air_y = g_py >> 8; } }
+    if ((g_play_t % 10) == 5) {
+        ld_age += 1;
+        let ns: i64 = ld_step(ld_good, ld_state, x, y, z, ld_age);
+        if (ns <= 0) { let g: i64 = ld_good; ld_good = 0 - 1; ld_state = 0; ld_gone(g, ns, x, y, z, true); return; }
+        if (ns != ld_state) { ld_state = ns; }
+    }
+}
+
+// ---- boats: two loads in the boat's word b (good + 1 in 4 bits, state in 12), and where they are set ashore when you leave it ----
+fn ld_bslot(b: i64, s: i64) -> i64 { return (b >> (s * 16)) & 65535; }
+fn ld_bgood(w: i64) -> i64 { return (w & 15) - 1; }
+fn ld_bstate(w: i64) -> i64 { return w >> 4; }
+fn ld_bpack(g: i64, st: i64) -> i64 { return (g + 1) | (clamp(st, 1, LD_FULL) << 4); }
+fn ld_boat_load(boat: i64) -> bool {
+    if (ld_good < 0 || thing_get(boat, 0) != BT_KIND) { return false; }
+    let b: i64 = thing_get(boat, 5);
+    for (let mut s: i64 = 0; s < 2; s += 1) {
+        if (ld_bslot(b, s) == 0) { thing_set(boat, 5, b | (ld_bpack(ld_good, ld_state) << (s * 16))); ld_good = 0 - 1; ld_state = 0; sfx_place(); ld_say(LD_M_BOAT, 0, 0); save_soon(); return true; }
+    }
+    ld_say(LD_M_FULL, 0, 0); return true;
+}
+fn ld_boat_n(boat: i64) -> i64 { let b: i64 = thing_get(boat, 5); return (ld_bslot(b, 0) != 0 ? 1 : 0) + (ld_bslot(b, 1) != 0 ? 1 : 0); }
+// the loads of a boat are set ashore round the place where you stand (the boat is left)
+fn ld_boat_unload(boat: i64) {
+    let b: i64 = thing_get(boat, 5); if (b == 0) { return; }
+    thing_set(boat, 5, 0);
+    for (let mut s: i64 = 0; s < 2; s += 1) {
+        let w: i64 = ld_bslot(b, s); if (w == 0) { continue; }
+        let g: i64 = ld_bgood(w); let st: i64 = ld_bstate(w);
+        if (g < 0 || g > 7) { continue; }
+        let mut done: bool = false;
+        for (let mut d: i64 = 0; d < 9 && !done; d += 1) {
+            let x: i64 = (g_px >> 8) + (d % 3) - 1; let z: i64 = (g_pz >> 8) + (d / 3) - 1; let y: i64 = ld_spot(x, g_py >> 8, z);
+            if (y >= 0 && ld_at(x, y, z) == 0 && ld_put(x, y, z, g, st) > 0) { done = true; }
+        }
+        if (!done && ld_put(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8, g, st) > 0) { done = true; }
+    }
+    ld_say(LD_M_UNLOAD, 0, 0); save_soon();
+}
+// the cargo of the boats that float within 48 blocks ages too (ice melts in the sun, grain gets wet from the spray only when the boat is swamped: it does not)
+fn ld_boats_tick() {
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 48, BT_KIND);
+    let mut ids: i64[8]; let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < n && m < 8; i += 1) { ids[m] = thing_nth(i); m += 1; }
+    for (let mut i: i64 = 0; i < m; i += 1) {
+        let o: i64 = ids[i]; let b: i64 = thing_get(o, 5); if (b == 0) { continue; }
+        let mut nb: i64 = 0; let x: i64 = thing_get(o, 1); let y: i64 = thing_get(o, 2); let z: i64 = thing_get(o, 3);
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            let w: i64 = ld_bslot(b, s); if (w == 0) { continue; }
+            let g: i64 = ld_bgood(w); let ns: i64 = g == 0 || g == 6 || g == 1 ? ld_bstate(w) : ld_step(g, ld_bstate(w), x, y, z, 1);
+            if (ns <= 0) { ld_gone(g, ns, x, y, z, true); } else { nb |= ld_bpack(g, ns) << (s * 16); }
+        }
+        if (nb != b) { thing_set(o, 5, nb); }
+    }
+}
+
+// ---- carts: a load into a tub (cart_load), the cart's good remembered here; a tub out again when your arms are free ----
+fn ld_cslot(id: i64) -> i64 { for (let mut i: i64 = 0; i < 8; i += 1) { if (ld_cn[i] > 0 && ld_cid[i] == id) { return i; } } return 0 - 1; }
+fn ld_cart_load(c: i64) -> bool {
+    if (ld_good < 0 || thing_get(c, 0) != CT_KIND) { return false; }
+    let i: i64 = ld_cslot(c);
+    if (i >= 0 && ld_cg[i] != ld_good) { ld_say(LD_M_CART, 0, 0); return true; }
+    if (!cart_load(c, LD_W[ld_good])) { ld_say(LD_M_FULL, 0, 0); return true; }
+    let mut s: i64 = i;
+    if (s < 0) { for (let mut k: i64 = 0; k < 8 && s < 0; k += 1) { if (ld_cn[k] == 0) { s = k; } } if (s < 0) { cart_load(c, 0 - LD_W[ld_good]); ld_say(LD_M_FULL, 0, 0); return true; } ld_cid[s] = c; ld_cg[s] = ld_good; ld_cs[s] = ld_state; ld_cn[s] = 0; }
+    ld_cs[s] = min(ld_cs[s], ld_state); ld_cn[s] += 1;
+    ld_good = 0 - 1; ld_state = 0; sfx_place(); ld_say(LD_M_CART, 0, 1); save_soon();
+    return true;
+}
+fn ld_cart_unload(c: i64) -> bool {
+    let s: i64 = ld_cslot(c); if (s < 0 || ld_good >= 0 || lf_busy()) { return false; }
+    if (!cart_load(c, 0 - LD_W[ld_cg[s]])) { return false; }
+    ld_good = ld_cg[s]; ld_state = ld_cs[s]; ld_age = 0; ld_cn[s] -= 1; sfx_pickup(); ld_say(LD_M_GOT, ld_good, 0); save_soon();
+    return true;
+}
+fn ld_carts_tick() {
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (ld_cn[i] == 0) { continue; }
+        if (thing_get(ld_cid[i], 0) != CT_KIND) { ld_cn[i] = 0; continue; }          // (the cart is gone: its loads with it; the cart's weight is the cart's own)
+        let g: i64 = ld_cg[i]; if (g == 0 || g == 6 || g == 1) { continue; }
+        let ns: i64 = ld_step(g, ld_cs[i], thing_get(ld_cid[i], 1), thing_get(ld_cid[i], 2), thing_get(ld_cid[i], 3), 1);
+        if (ns <= 0) { cart_load(ld_cid[i], 0 - LD_W[g] * ld_cn[i]); ld_cn[i] = 0; ld_gone(g, ns, thing_get(ld_cid[i], 1), thing_get(ld_cid[i], 2), thing_get(ld_cid[i], 3), true); } else { ld_cs[i] = ns; }
+    }
+}
+
+// ---- USE ----
+fn ld_reach() -> i64 {              // the load within reach of your hands (two blocks, a block up or down), the nearest, or 0
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, LD_KIND); let mut best: i64 = 0; let mut bd: i64 = 1 << 40;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let o: i64 = thing_nth(i); let dx: i64 = thing_get(o, 1) * 256 + 128 - g_px; let dz: i64 = thing_get(o, 3) * 256 + 128 - g_pz;
+        if (abs(thing_get(o, 2) - (g_py >> 8)) > 2) { continue; }
+        let d: i64 = dx * dx + dz * dz; if (d < bd && d <= 640 * 640) { bd = d; best = o; }
+    }
+    return best;
+}
+fn ld_aim_thing(kind: i64, r: i64) -> i64 {             // a boat or cart within r blocks, the nearest to where you look
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, r, kind); let mut best: i64 = 0; let mut bd: i64 = 1 << 40;
+    let fx: i64 = isin(g_yaw16 >> 4); let fz: i64 = icos(g_yaw16 >> 4);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let o: i64 = thing_nth(i); let dx: i64 = thing_get(o, 1) * 256 + 128 - g_px; let dz: i64 = thing_get(o, 3) * 256 + 128 - g_pz;
+        if (abs(thing_get(o, 2) - (g_py >> 8)) > 3) { continue; }
+        let d: i64 = dx * dx + dz * dz; let ahead: i64 = dx * fx + dz * fz;
+        if (ahead < 0 && d > 400 * 400) { continue; }
+        if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+}
+fn ld_use_pressed() -> bool { return btnp(8) || (g_stk == 0 && btnp(5)) || (g_stk != 0 && btnp(12)); }
+fn ld_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ld_use_pressed() && !bt_on && ld_act(id); }
+fn ld_act(id: i64) -> bool { ld_ct = 0 - 99;
+    if (ld_good >= 0) {
+        if (id == B_BOARD || id == B_BELL) { return false; }         // the board takes it (ob_use)
+        let b: i64 = ld_aim_thing(BT_KIND, 6);
+        if (b > 0 && ld_boat_n(b) < 2 && !ob_pan_open()) { return ld_boat_load(b); }
+        let c: i64 = ld_aim_thing(CT_KIND, 6);
+        if (c > 0 && !ob_pan_open()) { return ld_cart_load(c); }
+        if (b > 0 && ld_boat_n(b) >= 2) { ld_say(LD_M_FULL, 0, 0); return true; }
+        ld_down(false); return true;
+    }
+    let o: i64 = ld_reach();
+    if (o > 0) { if (lf_busy()) { ld_say(LD_M_POT, 0, 0); return true; } ld_take(o); return true; }
+    if (!lf_busy()) { let c: i64 = ld_aim_thing(CT_KIND, 5); if (c > 0 && ld_cslot(c) >= 0 && ld_cart_unload(c)) { return true; } }
+    return false;
+}
+
+// ---- each tick ----
+fn ld_new() { ld_good = 0 - 1; ld_state = 0; ld_age = 0; ld_msg = 0; ld_msg_t = 0; ld_coal = 0; for (let mut i: i64 = 0; i < 8; i += 1) { ld_cnt[i] = 0; ld_cn[i] = 0; } ld_was_boat = false; ld_air = false; ld_cln = 0; ld_cbn = 0; ld_ct = 0 - 99; }
+fn ld_tick() {
+    if (ld_msg_t > 0) { ld_msg_t -= 1; }
+    ld_carry_tick();
+    if (bt_on != ld_was_boat) {          // you left the boat: its loads are set ashore (getting in changes nothing: they stay in it)
+        if (!bt_on) { ld_boat_unload(bt_id); }
+        ld_was_boat = bt_on;
+    }
+    if ((g_play_t % 10) == 2) { ld_lie_tick(); }
+    if ((g_play_t % 10) == 7) { ld_boats_tick(); ld_carts_tick(); }
+}
+
+// ---- drawing: the one in your arms (low in front of you, a little to the right), the ones that lie about and the ones in boats ----
+fn ld_light(x: i64, y: i64, z: i64) -> i64 { return clamp(bt_light(x, y, z), 20, 100); }
+// what lies near, looked up every eight ticks only (a search of the things costs more than the pictures of a few loads)
+fn ld_cache() {
+    if (g_play_t - ld_ct < 8 && g_play_t >= ld_ct) { return; }
+    ld_ct = g_play_t; ld_cln = 0; ld_cbn = 0;
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, LD_KIND);
+    for (let mut i: i64 = 0; i < n && ld_cln < 8; i += 1) { ld_cl[ld_cln] = thing_nth(i); ld_cln += 1; }
+    let nb: i64 = thing_near(g_px >> 8, g_pz >> 8, 40, BT_KIND);
+    for (let mut i: i64 = 0; i < nb && ld_cbn < 4; i += 1) { ld_cb[ld_cbn] = thing_nth(i); ld_cbn += 1; }
+}
+fn ld_draw() {
+    if (ld_good >= 0 && !bt_on && g_mode == M_PLAY) {
+        // in the arms: held lower & slightly forward so the way ahead stays clear; iron hangs heavier with slower bob
+        let yw: i64 = g_yaw16 >> 4; let pt: i64 = g_pitch16 >> 4;
+        let s: i64 = isin(yw); let c: i64 = icos(yw); let sp: i64 = isin(pt); let cp: i64 = icos(pt);
+        let spd: i64 = ld_good == 3 ? 42 : 70;
+        let amp: i64 = ld_good == 3 ? 8 : 9;
+        let bob: i64 = (g_ground != 0 && (abs(g_vx) + abs(g_vz)) > 20) ? (isin((g_play_t * spd) & 4095) >> amp) : 0;
+        let fwd: i64 = 325; let low: i64 = (ld_good == 3 ? 114 : 102) - bob;
+        let fx: i64 = (((s * cp) >> 14) * fwd) >> 14; let fy: i64 = (sp * fwd) >> 14; let fz: i64 = (((c * cp) >> 14) * fwd) >> 14;
+        let ux: i64 = (((0 - s) * sp) >> 14); let uy: i64 = cp; let uz: i64 = (((0 - c) * sp) >> 14);
+        ld_boxes2(ld_good, ld_state, 4);
+        vox_at(eye_x() + fx - ((ux * low) >> 14), eye_y() + fy - ((uy * low) >> 14), eye_z() + fz - ((uz * low) >> 14));
+        vox_body(LD_MODEL, yw, 100);
+    }
+    ld_cache();
+    let mut shown: i64 = 0;
+    for (let mut i: i64 = 0; i < ld_cln && shown < 8; i += 1) {
+        let o: i64 = ld_cl[i]; if (thing_get(o, 0) != LD_KIND) { continue; } let g: i64 = thing_get(o, 4); if (g < 0 || g > 7) { continue; }
+        let x: i64 = thing_get(o, 1); let y: i64 = thing_get(o, 2); let z: i64 = thing_get(o, 3);
+        ld_boxes(g, thing_get(o, 5));
+        let float: i64 = (is_water(vox_get(x, y - 1, z)) ? 0 - 100 : 0) + (is_water(vox_get(x, y, z)) ? 0 - 40 : 0);
+        vox_at(x * 256 + 128, y * 256 + float, z * 256 + 128); vox_body(LD_MODEL, (o * 611) & 4095, ld_light(x, y, z)); shown += 1;
+    }
+    // loads in the boats near (the boat you sit in is drawn at its own place)
+    for (let mut i: i64 = 0; i < ld_cbn && shown < 8; i += 1) {
+        let o: i64 = ld_cb[i]; if (thing_get(o, 0) != BT_KIND) { continue; } let b: i64 = thing_get(o, 5); if (b == 0) { continue; }
+        let h: i64 = thing_get(o, 4) & 4095; let sx: i64 = isin(h); let cz: i64 = icos(h);
+        let mut px: i64 = bt_x(o); let mut pz: i64 = bt_z(o); let mut py: i64 = thing_get(o, 2) * 256;
+        if (bt_on && o == bt_id) { px = bt_px; pz = bt_pz; }
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            let w: i64 = ld_bslot(b, s); if (w == 0) { continue; }
+            let off: i64 = s == 0 ? 0 - 80 : 90;
+            ld_boxes(ld_bgood(w), ld_bstate(w));
+            vox_at(px + ((sx * off) >> 14), py + 60, pz + ((cz * off) >> 14)); vox_body(LD_MODEL, h, ld_light(px >> 8, py >> 8, pz >> 8)); shown += 1;
+        }
+    }
+    ld_carts_draw(shown);
+}
+
+// the loads in the tubs of the carts near (one on the floor of the tub, the second on it)
+fn ld_carts_draw(shown: i64) {
+    for (let mut s: i64 = 0; s < 8 && shown < 8; s += 1) {
+        if (ld_cn[s] == 0) { continue; }
+        let id: i64 = ld_cid[s]; if (thing_get(id, 0) != CT_KIND) { continue; }
+        if (abs(thing_get(id, 1) - (g_px >> 8)) > 24 || abs(thing_get(id, 3) - (g_pz >> 8)) > 24) { continue; }
+        let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0;
+        if ((a & (1 << 21)) != 0) { continue; }
+        ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+        let px: i64 = ct_ox; let py: i64 = ct_oy; let pz: i64 = ct_oz; let h: i64 = ct_turn4(back, 0);
+        for (let mut k: i64 = 0; k < ld_cn[s] && k < 2; k += 1) {
+            ld_boxes(ld_cg[s], ld_cs[s]); vox_at(px, py + 52 + k * 168, pz); vox_body(LD_MODEL, h, ld_light(px >> 8, py >> 8, pz >> 8)); shown += 1;
+        }
+    }
+}
+
+// ---- the lines on the screen ----
+fn ld_plate(y: i64, c: i64, m: i64) {
+    cursor(0 - 400, 0); let w: i64 = ld_msg_text(m) + 400;
+    color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9);
+    cursor((160 - w) / 2, y); color(c); ld_msg_text(m);
+}
+fn ld_msg_text(m: i64) -> i64 {
+    let g: i64 = ld_mg;
+    if (m == LD_M_GOT) { text("A LOAD OF "); ld_good_name(g); text(": "); return ld_fear(g); }
+    if (m == LD_M_LOST) {
+        if (g == 0) { text("THE GRAIN IS SPOILED. CUT "); num(LD_NEED[g]); return text(" MORE SODS"); }
+        if (g == 4) { return text("THE ICE HAS MELTED. CUT MORE, AND CARRY IT BY NIGHT"); }
+        if (g == 2) { return text("THE BALES BURNED. CUT 12 MORE REEDS"); }
+        if (g == 5) { return text("THE SAND RAN OUT. SHOVEL 12 MORE, AND WALK SMOOTH"); }
+        if (g == 6) { return text("THE SALT DISSOLVED. SCRAPE 8 MORE CRUST"); }
+        return text("THE LOAD IS LOST. WORK ANOTHER");
+    }
+    if (m == LD_M_BOOM) { return text("THE POWDER WENT OFF. 8 MORE ASH AND A BLAZE"); }
+    if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
+    if (m == LD_M_POT) { return text("SET THE POT DOWN FIRST: BOTH ARMS FOR A LOAD"); }
+    if (m == LD_M_FULL) { return text("NO ROOM FOR IT"); }
+    if (m == LD_M_WET) { return text("YOU LET GO OF IT TO SWIM"); }
+    if (m == LD_M_LADDER) { return text("A LOAD CANNOT CLIMB. YOU SET IT DOWN"); }
+    if (m == LD_M_BOAT) { return text("IT RIDES IN THE BOAT"); }
+    if (m == LD_M_CART) { return ld_mn > 0 ? text("IT RIDES IN THE CART") : text("A CART CARRIES ONE KIND AT A TIME"); }
+    if (m == LD_M_UNLOAD) { return text("THE LOADS ARE SET ASHORE"); }
+    if (m == LD_M_NOROOM) { return text("NO ROOM TO SET IT DOWN HERE"); }
+    return text("");
+}
+fn ld_hud() {
+    if (g_mode != M_PLAY) { return; }
+    if (ld_msg_t > 0 && ld_msg != 0 && g_msg_t == 0) { g_ll_said = g_play_t; ld_plate(80, ld_msg == LD_M_LOST || ld_msg == LD_M_BOOM ? C_FLAME : C_SAND, ld_msg); return; }
+    if (ld_good >= 0 && g_msg_t == 0 && !ob_pan_open()) {          // what is in your arms: the bar of its state beside its name
+        let y: i64 = 130; color(C_PANEL); rect(50, y - 2, 60, 9);
+        let len: i64 = clamp((ld_state * 36) >> 12, 0, 36) + 1;
+        color(ld_state > 2048 ? C_LICHEN : (ld_state > 1024 ? C_AMBER : C_EMBER)); rect(62, y, len, 5);
+    }
+}

@@ -162,8 +162,8 @@ fn fi_plume(i: i64, twin: bool) {              // one column of smoke, six stack
     for (let mut s: i64 = 1; s <= 6; s += 1) {
         let sy: i64 = y0 + (ey * s) / 6; let w: i64 = max(2, (k * (w0 + w1 * s)) >> 4); let h: i64 = py - sy + 1;
         let e: i64 = max(1, w / 3); let xa: i64 = px - w / 2;
-        color(c1); rect(xa, sy, w, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w, h); }
         color(c2); rect(xa + w - e, sy, e, h); if (twin) { rect(xa + w + max(2, w / 2) + w - e, sy, e, h); }
+        color(c1); rect(xa, sy, w - e, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w - e, h); }
         px = x0 + (ex * s) / 6 + ((fi_ln * s * s * k) >> 4) / 36; py = sy;
     }
     away(0 - 1);
@@ -257,6 +257,7 @@ fn fi_msg1(m: i64, p: i64) -> i64 {            // why
     if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
     if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
     if (m == FM_DAWN) { return text("THE SUN RISES"); }
+    if (m == FM_GROWN) { return text("THE LAND HAS GROWN"); }
     if (m == FM_FILLED) { return text("THE POT IS FULL"); }
     if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
     if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
@@ -283,6 +284,7 @@ fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
     if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
     if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
     if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
+    if (m == FM_GROWN) { return text("LOOK FOR CAVES FAR FROM WHAT YOU BUILT"); }
     if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
     if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
@@ -397,9 +399,10 @@ fn fires_line1(y: i64) -> i64 {
     cursor(fi_lx, y);
     if (st_on) { return nt_line1(); }
     let g: i64 = fi_g;
-    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_CARRY) { return ll_carry1(); }      // (long_first.ember: what the way up the first tower waits for)
     if (g == G_NIGHT) { return nt_line1(); }
+    if (ob_goal(g)) { return ob_goal1(); }
+    if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame1(); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
     if (g == G_CHOOSE) { if (fi_rv_n > 0) { return text("IT BURNS. LOOK ROUND"); } fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
@@ -414,6 +417,7 @@ fn fires_line2(y: i64) -> i64 {
     if (st_on) { return nt_line2(); }
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
+    if (g != G_NIGHT && ob_goal(g)) { return ob_goal2(); }
     if (g == G_OUT || (fi_gfill != 0 && !fi_reward())) { return fi_flame2(); }
     if (fi_gfill != 0) { text("FILL YOUR POT AGAIN AT THE FIRE: "); return hint_place(); }
     if (fi_hut >= 0 && (fi_tk / 300) % 2 == 0 && (g == G_CHOOSE || g == G_NEAR || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }      // (in turn with the way: who carries a flame has no time to lose)

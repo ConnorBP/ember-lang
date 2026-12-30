@@ -85,7 +85,7 @@ fn tick() {
     if (op == 30) {          // the far map round the village, cell by cell: how many cells carry a light, how many of them hold the high window of a house, a hash of all the rest of what the rule says, lights asked for by the coarse pass
         let mut n: i64 = 0; let mut on: i64 = 0; let mut h: i64 = 7; let mut co: i64 = 0; let x0: i64 = ((fw_vx - 28) >> 2) * 4; let z0: i64 = ((fw_vz - 28) >> 2) * 4;
         for (let mut a: i64 = 0; a < 14; a += 1) { for (let mut b: i64 = 0; b < 14; b += 1) {
-            let v: i64 = ll_far(x0 + a * 4 + 2, z0 + b * 4 + 2); h = (h * 31 + (v & 65535)) & 0xFFFFFFF; co += ll_far(x0 + a * 4, z0 + b * 4) >> 16;
+            let v: i64 = ll_far(x0 + a * 4 + 2, z0 + b * 4 + 2, 2); h = (h * 31 + (v & 65535)) & 0xFFFFFFF; co += ll_far(x0 + a * 4, z0 + b * 4, 2) >> 16;
             if ((v >> 16) != 0) { n += 1; for (let mut k: i64 = 0; k < fw_wn; k += 1) { if (k % FW_WINS == 6 && (fw_wx[k] >> 2) == ((x0 >> 2) + a) && (fw_wz[k] >> 2) == ((z0 >> 2) + b)) { on += 1; } } }
         } }
         tracen(n); tracen(on); tracen(h); tracen(co); tracen(fw_hn);
@@ -126,8 +126,8 @@ class Game {
     for (const l of text.split('\n')) { if (l && /^-?\d+$/.test(l)) nums.push(+l); }
     return nums;
   }
-  // n ticks of the hooks, in steps of 100 (a tick of the console may hold 1,000,000 units)
-  run(n) { let r; while (n > 0) { const k = Math.min(n, 40); r = this.cmd(3, k); n -= k; } return this.st(r); }
+  // n ticks of the hooks, in steps of 25 (a tick of the console may hold 1,000,000 units)
+  run(n) { let r; while (n > 0) { const k = Math.min(n, 25); r = this.cmd(3, k); n -= k; } return this.st(r); }
   st(r) { return { on: r[0], ws: r[1], lit: r[2], n: r[3], stage: r[4], wn: r[5], hn: r[6], gd: r[7], viol: r[8], enter: r[9] }; }
   ready(x, y, z, yaw, pitch) { for (let i = 0; i < 1500; i++) { const r = this.cmd(2, x, y, z, yaw || 0, pitch || 0); if (r[0] >= 64) return i; } throw new Error('the land never got ready'); }
   get(x, y, z) { return this.cmd(6, x, y, z)[0]; }

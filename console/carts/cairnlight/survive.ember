@@ -52,7 +52,7 @@ fn warmth_rate() -> i64 {
     if (near_fire) { g_where = 4; r = 12; }
     else if (roof && lamp >= 0 && (lamp & 15) >= 6) { g_where = 5; r = 3; }
     else if (night) {
-        if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
+        if (roof && (walled_in(x, y, z) || (g_world == 3 && kp_room()))) { g_where = 2; r = 0 - 1; }
         else { g_where = roof ? 1 : 0; r = 0 - 2; }
     }
     if (g_world == 3 && r < 0 && night) { r = nt_cold(r, ll_fire_dist(x, z) <= 160); }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside (less in the first one: long_night.ember)
@@ -198,6 +198,7 @@ fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
         if ((g_time & 31) == 0) {
             let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
             if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); }
+            else if (g_world == 3 && g_bd_y[b] > 1 && vox_get(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b]) == B_AIR) { g_bd_y[b] -= 1; }          // ... and it hangs in no air: where the ground under it went it sinks after it
         }
         let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
         let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
@@ -233,6 +234,7 @@ fn die(why: i64) {
     if (g_world == 2) { g_breath = 600; return; }
     if (g_mode == M_DEAD) { return; }
     g_death_why = why;
+    if (g_world == 3) { ld_death(); }
     bundle_drop_all();
     g_mode = M_DEAD;
     g_mt = 0;

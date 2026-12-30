@@ -1,3 +1,4 @@
+// expect-error: cannot pass a slice derived from a stack local to native 'test_retain_slice' (arg 1); the native retains the pointer past the call
 // sema_invalid_local_slice_native_retain_alias.ember — C3 reject via a
 // localview ALIAS (slice-escape safety Stage 2). The stack-backed slice is
 // first aliased into a local (`let s = a[..]` — the AssignExpr/LetStmt

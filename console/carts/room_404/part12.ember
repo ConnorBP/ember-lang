@@ -112,13 +112,13 @@ fn draw_pause_menu() {
             0 => { text("RESUME"); },
             1 => { text(g_calm ? "CALM MODE: ON" : "CALM MODE: OFF"); },
             2 => { text(g_muted ? "AUDIO: MUTED" : "AUDIO: ON"); },
-            3 => { text("RESTART"); },
-            _ => { text("TITLE"); }
+            3 => { text(g_pause_confirm == 3 ? "RESTART? [A] YES" : "RESTART"); },
+            _ => { text(g_pause_confirm == 4 ? "TITLE? [A] YES" : "TITLE"); }
         }
     }
     color(C_FOG);
     cursor(28, 112);
-    text("HOLD B: 3-BEAT BREATH");
+    text(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
 }
 
 fn draw_pipe_rhythm() {

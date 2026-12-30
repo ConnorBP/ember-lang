@@ -225,7 +225,7 @@ public:
         for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
         tie_ = -1;
         pend_n_ = 0;
-        cut_ = false; over_run_ = 0; fade_left_ = 0; overrun_score_ = 0.0; retried_ = false;
+        cut_ = false; over_run_ = 0; fade_left_ = 0; fade_in_left_ = 0; overrun_score_ = 0.0; retried_ = false;
         for (int l = 0; l < 3; ++l) { ringing_[l] = false; idle_[l] = 0; }
         std::memset(mix_, 0, sizeof mix_);
         rev_on_ = false; glue_on_ = false; duck_on_ = false;
@@ -426,25 +426,30 @@ public:
                 // the whole callback matters too: one that takes longer than its buffer is an underrun on a device
                 overrun_score_ = overrun_score_ * 0.99 + (double(total_ns) > double(nsamples) * 1e9 / double(sr_) ? 1.0 : 0.0);
                 if (!cut_ && (over_run_ >= cut_calls_ || overrun_score_ >= 1.9)) {
-                    cut_ = true; fade_left_ = kFadeFrames; cut_pos_ = pos_; ++trips_;
+                    cut_ = true; fade_left_ = kFadeFrames; fade_in_left_ = 0; cut_pos_ = pos_; ++trips_;
                     if (first_trip_pos_ < 0) first_trip_pos_ = pos_;
                 }
             } else {
                 load_ewma_ *= 0.8;
                 over_run_ = 0;
             }
-            // lift the cut once, when it has been on a while and no filtered voice is left (a voice that joined its lane before
-            // the cut must not switch back to a bus whose filter state is stale)
+            // lift the cut once, when it has been on a while and no filtered lane voice is left (a voice that joined its lane before
+            // the cut must not switch back to a bus whose filter state is stale). When shared reverb, glue or ducking is on under
+            // sounding music or pad voices, lift anyway and fade the shared effects back in over kFadeFrames instead of waiting for a pause.
             if (cut_ && !retried_ && fade_left_ == 0 && double(pos_ - cut_pos_) >= kRearmSeconds * double(sr_)) {
                 bool lane_voice = false;
                 for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active && voices_[v].lane > 0) { lane_voice = true; break; }
-                // M7: while the reverb, the glue or the ducking is on, a music or pad voice that sounds also holds the cut: the shared
-                // effects would join in the middle of its note
-                if (!lane_voice && (rev_on_ || glue_on_ || duck_on_)) {
-                    for (int v = 0; v < kMaxVoices && !lane_voice; ++v) if (voices_[v].active && voices_[v].is_music) lane_voice = true;
-                    for (int v = 0; v < kMaxPadVoices && !lane_voice; ++v) if (pad_voices_[v].active) lane_voice = true;
+                if (!lane_voice) {
+                    bool music_sounding = false;
+                    if (rev_on_ || glue_on_ || duck_on_) {
+                        for (int v = 0; v < kMaxVoices && !music_sounding; ++v) if (voices_[v].active && voices_[v].is_music) music_sounding = true;
+                        for (int v = 0; v < kMaxPadVoices && !music_sounding; ++v) if (pad_voices_[v].active) music_sounding = true;
+                    }
+                    if (hook_) hook_->reset();
+                    glue_learn_ = true; glue_learn_trig_ = last_kick_trig_;
+                    cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0;
+                    if (music_sounding) fade_in_left_ = kFadeFrames;
                 }
-                if (!lane_voice) { if (hook_) hook_->reset(); glue_learn_ = true; glue_learn_trig_ = last_kick_trig_; cut_ = false; retried_ = true; over_run_ = 0; overrun_score_ = 0.0; load_ewma_ = 0.0; }
             }
         }
     }
@@ -458,6 +463,7 @@ private:
         for (int l = 0; l < 3; ++l) { ringing_[l] = false; idle_[l] = 0; }
         rev_ringing_ = false; rev_idle_ = 0;
         glue_ringing_ = false; glue_idle_ = 0;
+        fade_in_left_ = 0;
         if (hook_) hook_->reset();
         comp_.rest();
     }
@@ -855,6 +861,7 @@ private:
         }
         const double w_step = 1.0 / double(kFadeFrames);
         const int fade0 = fade_left_;
+        const int fade_in0 = fade_in_left_;
         for (int l = 0; l < 3; ++l) {
             if (!ringing_[l] || !hook_) continue;
             if (!to_bus) { ringing_[l] = false; continue; }
@@ -882,6 +889,7 @@ private:
         // Merge filtered lane outputs (or crossfade during safety cut) into music_bus_.
         // The weight of the filtered signal at sample i of this chunk: 1 with no cut, 256 steps down to 0 over the fade, 0 after it.
         auto wt = [&](int i) { return cut_ ? (i < fade0 ? double(fade0 - i) * w_step : 0.0) : 1.0; };
+        auto win = [&](int i) { return i < fade_in0 ? (1.0 - double(fade_in0 - i) * w_step) : 1.0; };
         for (int i = 0; i < n; ++i) {
             float mb = music_bus_[i];
             const double w = wt(i);
@@ -894,6 +902,7 @@ private:
             music_bus_[i] = mb;
         }
         if (cut_) fade_left_ = std::max(0, fade0 - n);
+        else if (fade_in0 > 0) fade_in_left_ = std::max(0, fade_in0 - n);
         // Shared reverb tank (runs only when sending or tail ringing, and not safety-cut).
         if (any_rev_send) { rev_ringing_ = true; rev_idle_ = 0; }
         if (rev_ringing_ && hook_ && hook_->reverb_available() && to_bus) {
@@ -910,8 +919,10 @@ private:
             } else {
                 rev_idle_ = 0;   // a send, or a tail that is still above the floor: the idle time starts again
             }
-            if (!cut_) {
+            if (!cut_ && fade_in0 == 0) {
                 for (int i = 0; i < n; ++i) music_bus_[i] += rev_out_[i] * rev_ret;
+            } else if (!cut_) {   // fade the returning reverb tank in smoothly when the cut lifts under sounding music
+                for (int i = 0; i < n; ++i) { const double w = win(i); if (w > 0.0) music_bus_[i] += float(double(rev_out_[i] * rev_ret) * w); }
             } else {   // H4: the tail goes out with the same crossfade as the lanes, not with a step
                 for (int i = 0; i < n; ++i) { const double w = wt(i); if (w > 0.0) music_bus_[i] += float(double(rev_out_[i] * rev_ret) * w); }
             }
@@ -923,7 +934,7 @@ private:
         const bool want_glue = (glue_on_ || duck_on_) && hook_ && hook_->glue_available() && to_bus;
         if (any_music && want_glue) { glue_ringing_ = true; glue_idle_ = 0; }
         if (want_glue && glue_ringing_) {
-            if (cut_) std::memcpy(glue_dry_, music_bus_, size_t(n) * sizeof(float));
+            if (cut_ || fade_in0 > 0) std::memcpy(glue_dry_, music_bus_, size_t(n) * sizeof(float));
             const int64_t t0 = now_ns();
             if (glue_learn_) {
                 // a counter that is no kick (see apply_mix_locked; also the one a reset in the middle of a tune left behind): one silent
@@ -938,6 +949,8 @@ private:
             filter_ns_ += dt;
             if (cut_) {   // H4: the glued sum gives way to the dry one over the fade (the dry one is what plays from the next chunk)
                 for (int i = 0; i < n; ++i) { const double w = wt(i); music_bus_[i] = float(double(music_bus_[i]) * w + double(glue_dry_[i]) * (1.0 - w)); }
+            } else if (fade_in0 > 0) {   // fade the returning glue back in smoothly when the cut lifts under sounding music
+                for (int i = 0; i < n; ++i) { const double w = win(i); music_bus_[i] = float(double(music_bus_[i]) * w + double(glue_dry_[i]) * (1.0 - w)); }
             }
             if (!any_music) {
                 // H7: the glue is multiplicative, so silence in is silence out at once, but its ducking and compressor envelopes are
@@ -974,6 +987,7 @@ private:
             for (int c = from; c < to; c += kChunk) mix_lanes(out, c, std::min(kChunk, to - c));
             return;
         }
+        fade_in_left_ = 0;
         if (!any && idle_skip_ && (!master_stage_ || comp_.idle())) {
             if (master_stage_) comp_.skip(to - from);
             return;   // out[from, to) stays +0.0f, which is what the per-sample path produces
@@ -1007,7 +1021,7 @@ private:
     bool cut_ = false, retried_ = false;
     int trips_ = 0;
     int64_t cut_pos_ = 0, first_trip_pos_ = -1;
-    int over_run_ = 0, fade_left_ = 0;
+    int over_run_ = 0, fade_left_ = 0, fade_in_left_ = 0;
     int64_t filter_ns_ = 0;       // all filter time since the start, for the tools
     int64_t call_ns_ = 0;         // filter time inside the current render() call
     bool ringing_[3] = {false, false, false};   // the lane's filter may still sound (a voice, or a tail above 1e-5)

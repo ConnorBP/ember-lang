@@ -221,7 +221,7 @@ fn test_while_loop() -> i64 {
 // 1 + 4 + 16 + 32 + 64 = 117.
 // ---------------------------------------------------------------------------
 fn test_comparisons() -> i64 {
-    let r: i64 = compile_and_run(string_from_slice("fn main() -> i64 { let a: i64 = 0; if (5 < 10) { a = 1; } let b: i64 = 0; if (10 < 5) { b = 1; } let c: i64 = 0; if (5 <= 5) { c = 1; } let d: i64 = 0; if (5 > 10) { d = 1; } let e: i64 = 0; if (10 >= 10) { e = 1; } let f: i64 = 0; if (5 == 5) { f = 1; } let g: i64 = 0; if (5 != 6) { g = 1; } return a + b*2 + c*4 + d*8 + e*16 + f*32 + g*64; }"));
+    let r: i64 = compile_and_run(string_from_slice("fn main() -> i64 { let mut a: i64 = 0; if (5 < 10) { a = 1; } let mut b: i64 = 0; if (10 < 5) { b = 1; } let mut c: i64 = 0; if (5 <= 5) { c = 1; } let mut d: i64 = 0; if (5 > 10) { d = 1; } let mut e: i64 = 0; if (10 >= 10) { e = 1; } let mut f: i64 = 0; if (5 == 5) { f = 1; } let mut g: i64 = 0; if (5 != 6) { g = 1; } return a + b*2 + c*4 + d*8 + e*16 + f*32 + g*64; }"));
     return ck(r, 117, 1160);
 }
 
@@ -344,12 +344,12 @@ fn test_compound_and_incdec() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Switch (fallthrough, break, default, nested inside loop with continue),
+// Switch (break, default, nested inside loop with continue),
 // do-while, ternary ?:, as casts, sizeof/offsetof.
 // ---------------------------------------------------------------------------
 fn test_switch_dowhile_ternary_casts_sizeof() -> i64 {
-    let r1: i64 = compile_and_run(string_from_slice("struct S { a: i64; b: f32; c: bool; } fn main() -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0; while (i < 5) { i += 1; switch (i) { case 1: acc += 1; case 2: acc += 2; break; case 3: continue; default: acc += 10; break; } acc += 100; } let mut dw: i64 = 0; do { dw += 7; } while (false); let t: i64 = (dw == 7) ? (3.9 as i64) : 0; let f: f64 = (2.5f as f64) + 1.5; let sz: i64 = sizeof(S) + offsetof(S, b) + sizeof(i64[2]); return acc + dw + t + (f as i64) + sz; }"));
-    // i=1: case1(+1)->fallthrough case2(+2)->break -> +100 => 103
+    let r1: i64 = compile_and_run(string_from_slice("struct S { a: i64; b: f32; c: bool; } fn main() -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0; while (i < 5) { i += 1; switch (i) { case 1: acc += 3; break; case 2: acc += 2; break; case 3: continue; default: acc += 10; break; } acc += 100; } let mut dw: i64 = 0; do { dw += 7; } while (false); let t: i64 = (dw == 7) ? (3.9 as i64) : 0; let f: f64 = (2.5f as f64) + 1.5; let sz: i64 = sizeof(S) + offsetof(S, b) + sizeof(i64[2]); return acc + dw + t + (f as i64) + sz; }"));
+    // i=1: case1(+3)->break -> +100 => 103
     // i=2: case2(+2)->break -> +100 => 205
     // i=3: case3 -> continue (skips +100!) => 205
     // i=4: default(+10)->break -> +100 => 315
@@ -447,6 +447,34 @@ fn test_try_catch_throw() -> i64 {
 // ---------------------------------------------------------------------------
 // Test N1 (negative) — a sema error: returning bool from an i64 fn.
 //   fn main() -> i64 { return true; }
+fn test_float_to_int_sat() -> i64 {
+    let mut r: i64 = 0;
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (z / z) as i64; }")), 0, 3701);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (id(1.0) / z) as i64; }")), ~(1 << 63), 3702);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let z: f64 = id(0.0); return (id(-1.0) / z) as i64; }")), (1 << 63), 3703);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return (id(10000000000.0) * id(10000000000.0) * id(10000000000.0)) as i64; }")), ~(1 << 63), 3704);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return (id(-10000000000.0) * id(10000000000.0) * id(10000000000.0)) as i64; }")), (1 << 63), 3705);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let k: f64 = id(1048576.0); return (k * k * k * id(8.0)) as i64; }")), ~(1 << 63), 3706);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { let k: f64 = id(1048576.0); return (-k * k * k * id(8.0)) as i64; }")), (1 << 63), 3707);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f64) -> f64 { return x; } fn main() -> i64 { return id(-3.9) as i64; }")), -3, 3708);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return (z / z) as i64; }")), 0, 3709);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return ((1.0 as f32) / z) as i64; }")), ~(1 << 63), 3710);
+    if (r != 0) { return r; }
+    r = ck(compile_and_run(string_from_slice("fn id(x: f32) -> f32 { return x; } fn main() -> i64 { let z: f32 = id(0.0 as f32); return ((-1.0 as f32) / z) as i64; }")), (1 << 63), 3711);
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// Test N1 (negative) — a sema error: returning a bool where i64 is expected.
 // compile_and_run must return a NEGATIVE code (the sema stage fails), not 0
 // or 1. This confirms the pipeline reports stage failures rather than
 // silently executing garbage.
@@ -584,6 +612,7 @@ fn run_all_checks() -> i64 {
     r = test_annotations_and_realtime();          if (r != 0) { return r; }
     r = test_cross_module_linking();              if (r != 0) { return r; }
     r = test_thin_ir_pipeline();                  if (r != 0) { return r; }
+    r = test_float_to_int_sat();                  if (r != 0) { return r; }
 
     // negative (error-path) checks
     r = test_neg_sema_error();  if (r != 0) { return r; }

@@ -202,7 +202,7 @@ fn drain_tick() {
 // ---- thin ice: a long stand on it cracks it ----
 fn ice_tick() {
     let x: i64 = cx(g_px); let y: i64 = cx(g_py) - 1; let z: i64 = cx(g_pz);
-    if (g_ground != 0 && vox_get(x, y, z) == B_ICE) {
+    if (g_ground != 0 && vox_get(x, y, z) == B_ICE && (g_world != 3 || is_water(vox_get(x, y - 1, z)))) {          // (in the Long Land there is ice that lies on no lake: it is as thick as stone)
         if (x == g_ice_x && z == g_ice_z) { g_ice_t += 1; } else { g_ice_x = x; g_ice_z = z; g_ice_t = 1; }
         if (g_ice_t == 20) { say(M_ICE); }
         if (g_ice_t >= 45) {

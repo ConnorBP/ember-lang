@@ -51,6 +51,7 @@
 #include "../src/hot_reload.hpp"        // round 2: TC50 (reload_function)
 #include "../src/keyed_hot_reload.hpp"  // round 2: TC50, TC63 (reload_keyed_function)
 #include "../src/keyed_dispatch.hpp"    // round 2: TC63 (keyed_dispatch_permute)
+#include "../src/store_context.hpp"     // GA-SAFE-12: tls_store_context + pending OutOfMemory
 
 #include <algorithm>
 #include <array>
@@ -78,6 +79,16 @@ static void ck(bool c, const char* m) {
 #  define FE_TRAP_ABI __attribute__((ms_abi))
 #else
 #  define FE_TRAP_ABI
+#endif
+
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
+static context_t* g_keyed_oom_expect_ctx = nullptr;
+static int g_keyed_oom_saw_ctx = 0;
+static FE_TRAP_ABI int64_t fe_keyed_oom_native() {
+    g_keyed_oom_saw_ctx = (tls_store_context != nullptr && tls_store_context == g_keyed_oom_expect_ctx) ? 1 : 0;
+    raise_pending_trap(tls_store_context, TrapReason::OutOfMemory, "keyed oom");
+    return 123;
+}
 #endif
 
 extern "C" FE_TRAP_ABI void fe_trap(context_t* ctx, int reason, const char* detail) {
@@ -116,8 +127,10 @@ struct Compiled {
 // keys the slot map the way hosts do (assign_script_slots: `Ns::name` for a
 // namespaced fn); the default keys every fn by its bare name.
 static std::unique_ptr<Compiled> build(const std::string& src, bool compile, void* trap_stub = nullptr,
-                                       bool qualified = false) {
+                                       bool qualified = false,
+                                       const std::unordered_map<std::string, NativeSig>* extra_natives = nullptr) {
     auto m = std::make_unique<Compiled>();
+    if (extra_natives) m->natives = *extra_natives;
     auto lr = tokenize(src, "<fix-engine>"); if (!lr.ok) return nullptr;
     auto pr = parse(std::move(lr.toks)); if (!pr.ok) return nullptr;
     if (qualified) {
@@ -1317,6 +1330,66 @@ int main() {
                        "TC63: a safe-API-planned record is refused, never corrupted, by a mismatched reload");
                 }
             }
+        }
+    }
+#endif
+
+    // -------------------------------------------------------------------
+    // GA-SAFE-12 (3): TrapReason::OutOfMemory raised inside a keyed safe
+    // call (both the normal-return pending-trap exit and the budget-check
+    // longjmp exit), plus tls_store_context save/restore on both exits.
+    // Guarded to match keyed execution (src/engine.cpp:417, same as line 680).
+    // -------------------------------------------------------------------
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
+    {
+        std::unordered_map<std::string, NativeSig> extra;
+        NativeSig sig;
+        sig.name = "n_keyed_oom";
+        sig.fn_ptr = reinterpret_cast<void*>(&fe_keyed_oom_native);
+        sig.ret = type_i64();
+        sig.permission = 0;
+        extra[sig.name] = std::move(sig);
+
+        auto m = build(
+            "fn oom_ret() -> i64 { return n_keyed_oom(); }\n"
+            "fn oom_loop() -> i64 { let x: i64 = n_keyed_oom(); let mut i: i64 = 0; while (i < 10) { i = i + 1; } return x + i; }\n",
+            true, reinterpret_cast<void*>(&fe_trap), /*qualified=*/false, &extra);
+        ck(m != nullptr, "GA-SAFE-12: compile keyed OOM module");
+        if (m) {
+            auto prov = std::make_shared<FixedProvider>(0x55);
+            DispatchKeyAdapter adapter(prov);
+            auto inst = make_identity(*m, "fe.oom", prov);
+            ck(record_entry_shapes(inst, m->prog.funcs), "GA-SAFE-12: record_entry_shapes");
+
+            context_t sentinel;
+            // Exit 1: normal return with pending OutOfMemory trap (no budget check hit).
+            context_t c1; c1.budget_remaining = 1'000'000'000LL;
+            g_keyed_oom_expect_ctx = &c1; g_keyed_oom_saw_ctx = 0;
+            tls_store_context = &sentinel;
+            auto r1 = ember_call_keyed_void(inst, "oom_ret", c1, adapter);
+            ck(tls_store_context == &sentinel, "GA-SAFE-12: normal-exit OOM restores tls_store_context");
+            ck(g_keyed_oom_saw_ctx == 1, "GA-SAFE-12: normal-exit OOM charged active context");
+            ck(!r1.ok && r1.trapped && r1.trap == TrapReason::OutOfMemory &&
+               r1.reason.find("keyed oom") != std::string::npos,
+               "GA-SAFE-12: normal-exit pending OutOfMemory reported by keyed safe call");
+            ck(c1.pending_trap == TrapReason::None && c1.call_depth == 0 && !c1.has_checkpoint,
+               "GA-SAFE-12: normal-exit OOM resets ctx");
+
+            // Exit 2: budget-check longjmp trap inside the keyed safe call.
+            context_t c2; c2.budget_remaining = 1'000'000'000LL;
+            g_keyed_oom_expect_ctx = &c2; g_keyed_oom_saw_ctx = 0;
+            tls_store_context = &sentinel;
+            auto r2 = ember_call_keyed_void(inst, "oom_loop", c2, adapter);
+            ck(tls_store_context == &sentinel, "GA-SAFE-12: longjmp-exit OOM restores tls_store_context");
+            ck(g_keyed_oom_saw_ctx == 1, "GA-SAFE-12: longjmp-exit OOM charged active context");
+            ck(!r2.ok && r2.trapped && r2.trap == TrapReason::OutOfMemory &&
+               r2.reason.find("keyed oom") != std::string::npos,
+               "GA-SAFE-12: longjmp OutOfMemory reported by keyed safe call");
+            ck(c2.pending_trap == TrapReason::None && c2.call_depth == 0 && !c2.has_checkpoint &&
+               ember_current_keyed_runtime() == nullptr,
+               "GA-SAFE-12: longjmp-exit OOM resets ctx and clears TLS runtime");
+            tls_store_context = nullptr;
+            g_keyed_oom_expect_ctx = nullptr;
         }
     }
 #endif

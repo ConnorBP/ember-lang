@@ -63,7 +63,7 @@ fn open_choice(ctx: i64) {
 }
 
 fn queue_room_swap(room: i64, wx: i64, wz: i64) {
-    if (g_fade_phase != 0) { return; }
+    if (g_fade_phase != 0 || g_door_cd > 0) { return; }
     g_pending_room = room;
     g_pending_wx = wx;
     g_pending_wz = wz;
@@ -74,6 +74,7 @@ fn queue_room_swap(room: i64, wx: i64, wz: i64) {
 
 fn enter_room_now() {
     g_room = g_pending_room;
+    g_door_cd = 30;
     g_px = g_pending_wx * 16;
     g_pz = g_pending_wz * 16;
     g_ego_x = g_px;

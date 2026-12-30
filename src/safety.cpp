@@ -198,7 +198,19 @@ StackBounds query_stack_bounds() {
 #endif
     if (b.known) {
         size_t total = b.high - b.low;
+        // ASan inflates recursive frontend frames (e.g. Checker::check_expr)
+        // several-fold, so double the unwinding reserve under ASan.
+#if defined(__SANITIZE_ADDRESS__)
+        constexpr size_t kReserve = 256 * 1024;
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+        constexpr size_t kReserve = 256 * 1024;
+#  else
         constexpr size_t kReserve = 128 * 1024;
+#  endif
+#else
+        constexpr size_t kReserve = 128 * 1024;
+#endif
         b.reserve = total >= 4 * kReserve ? kReserve : total / 4;
     }
     return b;
