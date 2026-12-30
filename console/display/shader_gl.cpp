@@ -605,6 +605,7 @@ void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
   by_hash_.clear(); see_box_[0] = see_box_[1] = see_box_[2] = -1; see_clr_[0] = see_clr_[1] = see_clr_[2] = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; for (int k = 0; k < 3; ++k) aimc_prog_[k] = aimed_prog_[k] = -1; see_key_valid_ = false;
+  pend_valid_ = false; pend_plane_ = false; pend_away_ = false; pend_snap_ = false; pend_snap_tex_ = 0;
 }
 
 void ShaderGl::free_all() {
