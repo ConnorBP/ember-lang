@@ -423,26 +423,26 @@ static int64_t n_native_symbol_addr(int64_t name_handle) {
     return reinterpret_cast<int64_t>(it->second);
 }
 
-// Register the natives, all PERM_FFI-gated (raw execution is a security
-// surface — a script that can mint + call executable pages can branch to
-// arbitrary host code). Mirrors ext_io/ext_array's BindingBuilder shape.
+// Register the natives, all PERM_NATIVE_CODE-gated (raw execution is a
+// security surface — a script that can mint + call executable pages can branch
+// to arbitrary host code). Mirrors ext_io/ext_array's BindingBuilder shape.
 void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    // GA-SAFE-04: call_raw and make_executable require PERM_NATIVE_CODE
+    // GA-SAFE-04: all ext_call_raw natives require PERM_NATIVE_CODE
     // (PERM_FFI is the all-bits alias so --ffi continues to grant them).
     b.add("call_raw",            type_i64(), {type_i64(), type_i64()},
           (void*)&n_call_raw,            PERM_NATIVE_CODE);
     b.add("make_executable",     type_i64(), {type_i64()},
           (void*)&n_make_executable,     PERM_NATIVE_CODE);
     b.add("free_executable_ptr", type_void(), {type_i64()},
-          (void*)&n_free_executable_ptr, PERM_FFI);
+          (void*)&n_free_executable_ptr, PERM_NATIVE_CODE);
     b.add("native_target_arch",  type_i64(), {},
-          (void*)&n_native_target_arch,  PERM_FFI);
+          (void*)&n_native_target_arch,  PERM_NATIVE_CODE);
     b.add("array_data_ptr",      type_i64(), {type_i64()},
-          (void*)&n_array_data_ptr,      PERM_FFI);
+          (void*)&n_array_data_ptr,      PERM_NATIVE_CODE);
     b.add("native_symbol_addr",  type_i64(), {Str},
-          (void*)&n_native_symbol_addr,  PERM_FFI);
+          (void*)&n_native_symbol_addr,  PERM_NATIVE_CODE);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
 }

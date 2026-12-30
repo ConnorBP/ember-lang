@@ -1,0 +1,23 @@
+// expect: 39
+// A bare array size or repeat count resolves to the global/namespace const even
+// when a parameter or local of the same name is in scope. This warns (non-fatal)
+// and still compiles and runs using the global const sizes.
+const N: i64 = 4;
+const M: i64 = 2;
+
+fn with_param(N: i64) -> i64 {
+    let a: i64[N] = [1; N];
+    let mut sum: i64 = N;
+    sum += a[0] + a[1] + a[2] + a[3];
+    return sum;
+}
+
+fn with_local() -> i64 {
+    let M: i64 = 20;
+    let b: i64[M] = [2; M];
+    return M + b[0] + b[1];
+}
+
+fn main() -> i64 {
+    return with_param(10) + with_local() + 1;
+}

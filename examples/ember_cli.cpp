@@ -334,7 +334,7 @@ static void usage(FILE* out) {
         "                          [--pass-seed <u64>]\n"
         "  ember emit-em <input.ember> <output.em>\n"
         "  ember bundle <input.ember> <output.exe> [--stub PATH] [--fn NAME]\n"
-        "               [--permissions none|ffi]\n"
+        "               [--permissions none|native-code|ffi]\n"
         "               [--output-permissions stub|preserve]\n"
         "  ember run --load-em <input.em> [--fn NAME]\n"
         "  ember emit-wasm <input.ember> <output.wasm> [--profile script|audio]\n"

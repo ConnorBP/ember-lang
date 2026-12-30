@@ -1,7 +1,7 @@
 // ember_bundle - standalone exe bundler (docs/planning/plan_STANDALONE_BUNDLER.md).
 //
 // `ember_bundle <input.ember> <output.exe> [--stub <stub.exe>] [--fn NAME]
-//               [--permissions none|ffi]
+//               [--permissions none|native-code|ffi]
 //               [--output-permissions stub|preserve]`
 //
 // This file is also the implementation of the ember_bundler library used by
@@ -212,7 +212,7 @@ static void usage(FILE* out) {
         "ember_bundle - compile a .ember script + the ember runtime into one .exe\n"
         "usage:\n"
         "  ember_bundle <input.ember> <output.exe> [--stub <stub.exe>] [--fn NAME]\n"
-        "               [--permissions none|ffi]\n"
+        "               [--permissions none|native-code|ffi]\n"
         "               [--output-permissions stub|preserve] [--debug]\n"
         "               [--mem-limit SIZE]\n"
         "\n"
@@ -229,7 +229,9 @@ static void usage(FILE* out) {
         "                module in the mode it was built\n"
         "  --permissions POLICY\n"
         "                source capability policy: 'none' (default) rejects FFI/IO\n"
-        "                natives; 'ffi' permits them. The trusted runtime stub has\n"
+        "                and native-code natives; 'native-code' grants PERM_NATIVE_CODE\n"
+        "                only (raw executable-memory helpers); 'ffi' permits all\n"
+        "                FFI/IO/native-code natives. The trusted runtime stub has\n"
         "                the FFI host bindings needed to load explicitly permitted\n"
         "                bundles. This option does not alter filesystem ACLs.\n"
         "  --output-permissions POLICY\n"
@@ -545,6 +547,7 @@ int command(int argc, char** argv) {
     fs::path stub_path;
     std::string fn_name = "main";
     uint32_t permissions = 0u;
+    std::string permission_policy = "none";
     bool preserve_output_permissions = false;
     bool debug = false;   // --debug: checked (trapping) signed arithmetic
     bool mem_limit_set = false;
@@ -559,11 +562,13 @@ int command(int argc, char** argv) {
             if (++i >= argc) { std::fprintf(stderr, "ember_bundle: --fn needs a name\n"); return 2; }
             fn_name = argv[i];
         } else if (a == "--permissions") {
-            if (++i >= argc) { std::fprintf(stderr, "ember_bundle: --permissions needs none or ffi\n"); return 2; }
+            if (++i >= argc) { std::fprintf(stderr, "ember_bundle: --permissions needs none, native-code, or ffi\n"); return 2; }
             const std::string policy = argv[i];
             if (policy == "none") permissions = 0u;
+            else if (policy == "native-code") permissions = ember::PERM_NATIVE_CODE;
             else if (policy == "ffi") permissions = ember::PERM_FFI;
-            else { std::fprintf(stderr, "ember_bundle: invalid permission policy '%s' (expected none or ffi)\n", policy.c_str()); return 2; }
+            else { std::fprintf(stderr, "ember_bundle: invalid permission policy '%s' (expected none, native-code, or ffi)\n", policy.c_str()); return 2; }
+            permission_policy = policy;
         } else if (a == "--debug") {
             debug = true;
         } else if (a == "--output-permissions") {
@@ -828,7 +833,7 @@ int command(int argc, char** argv) {
 
     std::printf("ember_bundle: wrote %s (%zu .em bytes, %zu fns, entry slot %u, fn=%s, permissions=%s, output-permissions=%s)\n",
                 output_file.u8string().c_str(), em_bytes.size(), emod.functions.size(),
-                emod.entry_slot, fn_name.c_str(), permissions ? "ffi" : "none",
+                emod.entry_slot, fn_name.c_str(), permission_policy.c_str(),
                 preserve_output_permissions ? "preserve" : "stub");
     return 0;
 }

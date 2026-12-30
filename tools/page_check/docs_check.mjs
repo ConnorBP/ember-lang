@@ -766,10 +766,6 @@ async function phone(label) {
     check(/inserted at line/.test(said1), T('the status line says where'));
     await ev("document.getElementById('btnUndo').click()"); await wait("EP.App.editor().getValue() === " + JSON.stringify(t0), 5000);
     check((await editorText()) === t0, T('Undo takes it back'));
-    // Let at least two frames render while Docs is hidden (dfa357b7 dropped the sleep):
-    // ide_docs_ui.js only notices the hide/reopen transition via ResizeObserver, and a
-    // same-frame close+reopen lets the clamped scroll event overwrite reading[tab] with 0.
-    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     await ev("EP.App.phone.open('docs')"); await wait("EP.App.phone.stack().slice(-1)[0] === 'docs' && Math.abs(document.querySelector('.ph-pbody').scrollTop - " + Math.round(placed) + ") < 40", 5000);
     const back = await ev("document.querySelector('.ph-pbody').scrollTop");
     check(Math.abs(back - placed) < 40, T('the Docs sheet comes back where it was (' + placed + ' then ' + back + ')'));

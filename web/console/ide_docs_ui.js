@@ -1084,13 +1084,13 @@
       if (!t) return;
       var sc = scrollsItself() ? null : sheetScroller();
       if (scrollsItself()) ui.view.scrollTop += t.getBoundingClientRect().top - ui.view.getBoundingClientRect().top - 6;
-      else if (sc) sc.scrollTop += t.getBoundingClientRect().top - pinnedBottom() - 8;
+      else if (sc) { sc.scrollTop += t.getBoundingClientRect().top - pinnedBottom() - 8; rememberReading(); }
       else if (t.scrollIntoView) t.scrollIntoView({ block: 'start' });
     }
     function scrollToTop() {
       if (scrollsItself()) { ui.view.scrollTop = 0; return; }
       var sc = sheetScroller();
-      if (sc) sc.scrollTop = 0;
+      if (sc) { sc.scrollTop = 0; rememberReading(); }
     }
     function scrollToId(id) {
       var t = id && ui.view.querySelector('[id="' + id + '"]');
@@ -1143,11 +1143,38 @@
       wireEvents();
     }
     // On a phone the sheet around the docs scrolls, and it forgets its place when it closes: each tab's place is kept here and put back when the sheet shows again.
-    var reading = {}, wasShown = false;
-    function rememberReading() { if (ui.root.clientHeight > 0 && ui.sheet) reading[state.tab] = ui.sheet.scrollTop; }
+    var reading = {}, wasShown = false, panelWatch = null;
+    function hasClassToken(val, name) { return !!val && (' ' + val + ' ').indexOf(' ' + name + ' ') >= 0; }
+    function rememberReading() {
+      if (ui.root.clientHeight > 0 && ui.sheet) {
+        if (panel && (!panel.open || !hasClassToken(panel.className, 'on'))) return;
+        reading[state.tab] = ui.sheet.scrollTop;
+      }
+    }
     function watchSheet() {
       var sc = ui.root.closest('.ph-pbody');
       if (sc && sc !== ui.sheet) { if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading); ui.sheet = sc; sc.addEventListener('scroll', rememberReading, { passive: true }); }
+    }
+    function onPanelHide() {
+      watchSheet();
+      rememberReading();
+      closeToast();
+      wasShown = false;
+    }
+    function onPanelShow() {
+      if (panelWatch) panelWatch.takeRecords();
+      measure();
+    }
+    function onPanelMutate(records) {
+      var blinked = false;
+      if (ui.sheet) {
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i];
+          if ((r.attributeName === 'class' && !hasClassToken(r.oldValue, 'on')) || (r.attributeName === 'open' && r.oldValue === null)) { blinked = true; break; }
+        }
+      }
+      if (blinked && wasShown) wasShown = false;
+      measure();
     }
     function measure() {
       watchSheet();
@@ -1640,7 +1667,12 @@
     var panel = null;
     function onPanelToggle() { if (!panel.open) closeToast(); }
     function destroy() {
-      if (panel) panel.removeEventListener('toggle', onPanelToggle);
+      if (panel) {
+        panel.removeEventListener('toggle', onPanelToggle);
+        panel.removeEventListener('ep-panel-hide', onPanelHide);
+        panel.removeEventListener('ep-panel-show', onPanelShow);
+      }
+      if (panelWatch) { panelWatch.disconnect(); panelWatch = null; }
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
       if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
@@ -1668,7 +1700,12 @@
       });
       ui.view.addEventListener('scroll', followTerm, { passive: true });
       panel = root.closest ? root.closest('details') : null;
-      if (panel) panel.addEventListener('toggle', onPanelToggle);
+      if (panel) {
+        panel.addEventListener('toggle', onPanelToggle);
+        panel.addEventListener('ep-panel-hide', onPanelHide);
+        panel.addEventListener('ep-panel-show', onPanelShow);
+        if (win.MutationObserver) { panelWatch = new win.MutationObserver(onPanelMutate); panelWatch.observe(panel, { attributes: true, attributeFilter: ['class', 'open'], attributeOldValue: true }); }
+      }
       doc.addEventListener('pointerdown', onOutsidePointer, true);
       // a pointer that can hover opens a card after a short rest; a tap opens it on touch. The card holds buttons, so it stays while the pointer is on it.
       root.addEventListener('mouseover', function (e) {

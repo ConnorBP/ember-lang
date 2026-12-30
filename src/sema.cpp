@@ -139,7 +139,8 @@ static int64_t frame_byte_width(const Type& t, const StructLayoutTable* structs)
     if (t.array_len > 0) {
         if (int64_t(t.array_len) > MAX_ARRAY_LEN || !t.elem) return INT64_MAX;
         int64_t eb = frame_byte_width(*t.elem, structs);
-        if (eb <= 0 || eb > INT64_MAX / int64_t(t.array_len)) return INT64_MAX;
+        if (eb < 0) return -1;
+        if (eb == 0 || eb > INT64_MAX / int64_t(t.array_len)) return INT64_MAX;
         return int64_t(t.array_len) * eb;
     }
     if (!t.struct_name.empty()) {
@@ -11246,6 +11247,18 @@ SemaResult sema(Program& prog,
     for (const auto& hc : prog.hidden_name_calls) {
         c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);
         c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
+    }
+
+    // Warn when a bare array/list/repeat size name resolved to a global/namespace `const`
+    // while a local or parameter of the same name was already in scope.
+    for (const auto& sr : prog.size_shadow_refs) {
+        const std::string advice = sr.const_key.find("::") != std::string::npos
+            ? "; write '" + sr.const_key + "' to silence this warning"
+            : "; rename the local/parameter or the const to avoid confusion";
+        c.sema_warn("size '" + sr.name + "' resolves to global const '" + sr.const_key +
+                    "' (" + std::to_string(sr.value) + "), not the local or parameter '" +
+                    sr.name + "' in scope" + advice,
+                    sr.loc.line, sr.loc.col);
     }
 
     // Resolve named types: the parser sets prim=Void for all named types.

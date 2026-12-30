@@ -468,10 +468,17 @@
       ui.panel.classList.toggle('ph-open', !!panelName);
       ui.scrim.classList.toggle('ph-open', isMenu(t));
       Object.keys(PANELS).forEach(function (n) {
-        const d = $(PANELS[n].id), on = n === panelName;
-        d.classList.toggle('on', on);
-        if (d.open !== on) d.open = on;
+        if (n === panelName) return;
+        const d = $(PANELS[n].id);
+        if (d.classList.contains('on')) { d.dispatchEvent(new Event('ep-panel-hide')); d.classList.remove('on'); }
+        if (d.open) d.open = false;
       });
+      if (panelName) {
+        const d = $(PANELS[panelName].id), wasOn = d.classList.contains('on');
+        d.classList.add('on');
+        if (!d.open) d.open = true;
+        if (!wasOn) d.dispatchEvent(new Event('ep-panel-show'));
+      }
       if (panelName) ui.panelTitle.textContent = PANELS[panelName].title;
       const topEl = t ? sheetOf(t) : null;
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = n !== topEl; });

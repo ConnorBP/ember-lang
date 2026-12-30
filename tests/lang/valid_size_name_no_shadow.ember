@@ -1,0 +1,24 @@
+// expect: 0
+// Non-shadowed const sizes (and a local of the same name declared only after
+// the size use, or inside an inner block that has ended) emit no warning.
+const K: i64 = 3;
+
+fn before_shadow() -> i64 {
+    let a: i64[K] = [2; K];
+    let K: i64 = 1;
+    return a[0] + a[1] + a[2] + K;
+}
+
+fn after_inner_block() -> i64 {
+    {
+        let K: i64 = 100;
+        let _x: i64 = K;
+    }
+    let b: i64[K] = [1; K];
+    return b[0] + b[1] + b[2];
+}
+
+fn main() -> i64 {
+    if (before_shadow() + after_inner_block() != 10) { return 1; }
+    return 0;
+}
