@@ -800,6 +800,10 @@ echo "$aud_line1" | grep -q '^AUDIO_DUMP frames=9600 rate=48000 fnv32=0x[0-9a-f]
 
 # Bundled cart PCM16 FNV-32 goldens (console/tests/audio_dump_golden.txt).
 # Pinned to EMBER_POCKET_AUDIO_RATE=48000 with EMBER_POCKET_FILTERS unset so host env vars cannot drift them.
+# pocket_audio{,_dsp}.hpp still use platform libm (std::pow/log2/sin/cos/exp/log10/sqrt), so exact FNV match
+# is enforced against the verified glibc 2.36 baseline; other libm versions must still match frames/rate/size
+# and prove back-to-back determinism on the host.
+GLIBC_VER="$(ldd --version 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+$' || true)"
 AUDIO_GOLDEN_FILE="$REPO_ROOT/console/tests/audio_dump_golden.txt"
 [ -f "$AUDIO_GOLDEN_FILE" ] || { echo "error: 17: missing $AUDIO_GOLDEN_FILE" >&2; exit 1; }
 AUDIO_GOLDEN_COUNT=0
@@ -821,14 +825,28 @@ while read -r g_cart g_ticks g_frames g_rate g_fnv _rest; do
         --seed 42 --ticks "$g_ticks" --dump-audio "$g_wav")"
     g_line="$(echo "$g_out" | grep '^AUDIO_DUMP ')"
     g_want="AUDIO_DUMP frames=$g_frames rate=$g_rate fnv32=$g_fnv"
-    if [ "$g_line" != "$g_want" ]; then
-        echo "error: 17: audio golden $g_cart (ticks=$g_ticks): got '$g_line', want '$g_want'" >&2
+    echo "$g_line" | grep -qE "^AUDIO_DUMP frames=${g_frames} rate=${g_rate} fnv32=0x[0-9a-f]{8}$" || {
+        echo "error: 17: audio golden $g_cart (ticks=$g_ticks): unexpected format '$g_line'" >&2
         exit 1
+    }
+    if [ "$g_line" != "$g_want" ]; then
+        if [ "$GLIBC_VER" = "2.36" ]; then
+            echo "error: 17: audio golden $g_cart (ticks=$g_ticks): got '$g_line', want '$g_want'" >&2
+            exit 1
+        fi
+        g_wav2="$TMP_DIR/audio_gold_${g_cart}_2.wav"
+        g_out2="$(unset EMBER_POCKET_FILTERS; EMBER_POCKET_AUDIO_RATE="$g_rate" run_bin "$BIN" --headless \
+            --scripts-dir "$g_scripts" --saves-dir "$g_saves" --cart "$g_cart" \
+            --seed 42 --ticks "$g_ticks" --dump-audio "$g_wav2")"
+        g_line2="$(echo "$g_out2" | grep '^AUDIO_DUMP ')"
+        [ "$g_line2" = "$g_line" ] || { echo "error: 17: audio golden $g_cart non-deterministic: '$g_line' vs '$g_line2'" >&2; exit 1; }
+        echo "audio golden $g_cart: deterministic on glibc=${GLIBC_VER:-unknown} ($g_line; baseline 2.36: $g_fnv)"
+    else
+        echo "audio golden $g_cart: ok ($g_line)"
     fi
     g_want_sz=$((g_frames * 2 + 44))
     g_got_sz="$(wc -c < "$g_wav" | tr -d ' ')"
     [ "$g_got_sz" = "$g_want_sz" ] || { echo "error: 17: audio golden $g_cart WAV size $g_got_sz, want $g_want_sz" >&2; exit 1; }
-    echo "audio golden $g_cart: ok ($g_line)"
     AUDIO_GOLDEN_COUNT=$((AUDIO_GOLDEN_COUNT + 1))
 done < "$AUDIO_GOLDEN_FILE"
 [ "$AUDIO_GOLDEN_COUNT" -ge 1 ] || { echo "error: 17: no golden rows found in $AUDIO_GOLDEN_FILE" >&2; exit 1; }

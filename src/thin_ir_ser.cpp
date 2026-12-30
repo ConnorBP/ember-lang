@@ -2604,10 +2604,16 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
     const int64_t save_off = int64_t(thf.frame.rbx_save_offset);
     // Size provenance vectors from the actually referenced VRegs rather than
     // the attacker-controlled declared_max_vreg header field (which can be up
-    // to IR_MAX_VREGS = 16M on a tiny blob). Also cap nblocks * max_vreg to
-    // prevent OOM on fuzzed/pathological CFGs.
+    // to IR_MAX_VREGS = 16M on a tiny blob). Also bound max_vreg and
+    // nblocks * max_vreg so sizeof(Prov) (~112 B) * 2 vectors stays well under
+    // libFuzzer's RSS limit on fuzzed/pathological CFGs.
+    constexpr uint32_t kMaxProvVRegs = 65536u;
     uint32_t max_vreg = 1;
-    auto bump_vreg = [&](uint32_t v) { if (v >= max_vreg && v < IR_MAX_VREGS) max_vreg = v + 1; };
+    bool vreg_overflow = false;
+    auto bump_vreg = [&](uint32_t v) {
+        if (v >= kMaxProvVRegs) { vreg_overflow = true; return; }
+        if (v >= max_vreg) max_vreg = v + 1;
+    };
     for (const auto& blk : thf.blocks) {
         for (const auto& in : blk.instrs) {
             bump_vreg(in.dst); bump_vreg(in.src1); bump_vreg(in.src2);
@@ -2619,7 +2625,11 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
         bump_vreg(blk.term.cond);
         bump_vreg(blk.term.ret);
     }
-    constexpr uint64_t kMaxProvStateCells = 4ull * 1024 * 1024;
+    if (vreg_overflow || max_vreg > kMaxProvVRegs) {
+        if (err) *err = "thin_ir_ser: provenance: vreg index exceeds verifier limit";
+        return false;
+    }
+    constexpr uint64_t kMaxProvStateCells = 262144ull;
     if (uint64_t(nblocks) > kMaxProvStateCells / uint64_t(max_vreg)) {
         if (err) *err = "thin_ir_ser: provenance: state size exceeds verifier limit";
         return false;
@@ -4125,12 +4135,18 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
     work.push_back(0);
     in_work[0] = 1;
 
+    size_t work_iters = 0;
+    constexpr size_t kMaxProvWorkIters = 50000;
     while (!work.empty()) {
+        if (++work_iters > kMaxProvWorkIters)
+            return fail("dataflow iteration limit exceeded");
         size_t bi = work.front();
         work.pop_front();
         in_work[bi] = 0;
 
         ProvState st = in_states[bi];
+        if (st.slots.size() > 4096)
+            return fail("slot provenance map exceeds verifier limit");
         std::vector<SymInfo> syms(max_vreg);
         std::vector<BoundFact> facts;
         for (size_t ii = 0; ii < thf.blocks[bi].instrs.size(); ++ii) {
