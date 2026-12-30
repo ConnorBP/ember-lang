@@ -1034,6 +1034,78 @@ int main() {
     }
 #endif
 
+    // ---- EP-16+ console shell selection precedence: CLI > EMBER_POCKET_CONSOLE > // @cart.shell: > Pocket ----
+    {
+        using ember::shell::Border;
+        using ember::shell::ShellKind;
+        using ember::shell::WindowSize;
+
+        ShellKind k = ShellKind::Plus;
+        check(parse_shell_kind("pocket", k) && k == ShellKind::Pocket, "parse_shell_kind pocket");
+        check(parse_shell_kind("plus", k) && k == ShellKind::Plus, "parse_shell_kind plus");
+        check(!parse_shell_kind("bogus", k) && !parse_shell_kind("", k) && !parse_shell_kind("PLUS", k),
+              "parse_shell_kind rejects invalid values");
+        check(std::strcmp(shell_kind_name(ShellKind::Pocket), "pocket") == 0, "shell_kind_name pocket");
+        check(std::strcmp(shell_kind_name(ShellKind::Plus), "plus") == 0, "shell_kind_name plus");
+
+        // Precedence matrix for resolve_shell_kind
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "") == ShellKind::Pocket, "default shell is pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "plus") == ShellKind::Plus, "cart header plus selects plus");
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "pocket") == ShellKind::Pocket, "cart header pocket selects pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "invalid", "plus") == ShellKind::Plus, "invalid env ignored, falls back to cart header");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "invalid", "") == ShellKind::Pocket, "invalid env ignored, falls back to pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "pocket", "plus") == ShellKind::Pocket, "env pocket beats cart header plus");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "plus", "pocket") == ShellKind::Plus, "env plus beats cart header pocket");
+        check(resolve_shell_kind(true, ShellKind::Pocket, "plus", "plus") == ShellKind::Pocket, "CLI pocket beats env plus and cart header plus");
+        check(resolve_shell_kind(true, ShellKind::Plus, "pocket", "pocket") == ShellKind::Plus, "CLI plus beats env pocket and cart header pocket");
+
+        // active_shell_for_cart parsing // @cart.shell: from cart source
+        CartSource cart_plus;
+        cart_plus.src = "// @cart.shell: plus\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_plus_caps;
+        cart_plus_caps.src = "// @cart.shell: PLUS\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_pocket;
+        cart_pocket.src = "// @cart.shell: pocket\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_plain;
+        cart_plain.src = "@on_tick\nfn tick() { cls(0); }\n";
+
+        check(cart_preferred_shell(cart_plus) == "plus", "cart_preferred_shell parses plus");
+        check(cart_preferred_shell(cart_plus_caps) == "plus", "cart_preferred_shell parses PLUS case-insensitively");
+        check(cart_preferred_shell(cart_pocket) == "pocket", "cart_preferred_shell parses pocket");
+        check(cart_preferred_shell(cart_plain).empty(), "cart_preferred_shell empty when omitted");
+
+        Options opt_auto;
+        check(active_shell_for_cart(opt_auto, cart_plus) == ShellKind::Plus, "auto mode honors // @cart.shell: plus");
+        check(active_shell_for_cart(opt_auto, cart_plus_caps) == ShellKind::Plus, "auto mode honors // @cart.shell: PLUS");
+        check(active_shell_for_cart(opt_auto, cart_pocket) == ShellKind::Pocket, "auto mode honors // @cart.shell: pocket");
+        check(active_shell_for_cart(opt_auto, cart_plain) == ShellKind::Pocket, "auto mode defaults to pocket");
+
+        Options opt_env_plus;
+        opt_env_plus.console_shell = ShellKind::Plus;
+        opt_env_plus.console_shell_env = true;
+        check(active_shell_for_cart(opt_env_plus, cart_pocket) == ShellKind::Plus, "env plus overrides cart pocket");
+
+        Options opt_cli_pocket;
+        opt_cli_pocket.console_shell = ShellKind::Pocket;
+        opt_cli_pocket.console_shell_explicit = true;
+        opt_cli_pocket.console_shell_env = true;
+        check(active_shell_for_cart(opt_cli_pocket, cart_plus) == ShellKind::Pocket, "CLI pocket overrides env and cart plus");
+
+        // initial_window_size honors console_shell for full border
+        Options sz_pocket;
+        sz_pocket.border = Border::Full;
+        sz_pocket.console_shell = ShellKind::Pocket;
+        Options sz_plus = sz_pocket;
+        sz_plus.console_shell = ShellKind::Plus;
+        const WindowSize wp = initial_window_size(sz_pocket, 3);
+        const WindowSize wpl = initial_window_size(sz_plus, 3);
+        const WindowSize exp_p = ember::shell::full_window_for_scale(3, ShellKind::Pocket);
+        const WindowSize exp_pl = ember::shell::full_window_for_scale(3, ShellKind::Plus);
+        check(wp.w == exp_p.w && wp.h == exp_p.h, "initial_window_size pocket matches full_window_for_scale(3, Pocket)");
+        check(wpl.w == exp_pl.w && wpl.h == exp_pl.h, "initial_window_size plus matches full_window_for_scale(3, Plus)");
+        check(wpl.w != wp.w || wpl.h != wp.h, "plus full window dimensions differ from pocket");
+    }
+
     std::printf("pocket_backend_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

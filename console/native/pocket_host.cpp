@@ -106,6 +106,7 @@ void print_usage(const char* argv0) {
         "  --scale N            Integer window scale multiplier (e.g. 3 or 4)\n"
         "  --fullscreen         Start in fullscreen desktop mode\n"
         "  --border MODE        Virtual console border: handheld or full (env EMBER_POCKET_BORDER; default per platform)\n"
+        "  --console SHELL      Virtual console shell: pocket or plus (env EMBER_POCKET_CONSOLE; default: cart // @cart.shell:, else pocket)\n"
         "  --display LOOK       Screen look: off, crisp, soft or glow (env EMBER_POCKET_DISPLAY; default soft). off = the flat picture; F3 (or L1+R1) cycles it\n"
         "  --status on|off      The handheld status bar above the picture: time, Wi-Fi, battery (env EMBER_POCKET_STATUS; default on).\n"
         "                       Only with --border handheld. off = the plain handheld border (env EMBER_POCKET_CLOCK=12|24 sets the clock)\n"
@@ -762,11 +763,49 @@ void render_fb_rgba(uint32_t* dst_rgba, int w, int h) {
     }
 }
 
+bool parse_shell_kind(const std::string& v, ember::shell::ShellKind& out) {
+    if (v == "pocket") { out = ember::shell::ShellKind::Pocket; return true; }
+    if (v == "plus")   { out = ember::shell::ShellKind::Plus;   return true; }
+    return false;
+}
+
+const char* shell_kind_name(ember::shell::ShellKind kind) {
+    return kind == ember::shell::ShellKind::Plus ? "plus" : "pocket";
+}
+
+std::string cart_preferred_shell(const CartSource& cart) {
+    if (cart.src.empty()) return std::string();
+    return ember::console::parse_cart_header_meta(cart.src.data(), cart.src.size()).preferred_shell;
+}
+
+ember::shell::ShellKind resolve_shell_kind(bool cli_explicit, ember::shell::ShellKind cli_kind,
+                                           const char* env_console,
+                                           const std::string& cart_preferred) {
+    if (cli_explicit) return cli_kind;
+    if (env_console && *env_console) {
+        ember::shell::ShellKind ek = ember::shell::ShellKind::Pocket;
+        if (parse_shell_kind(env_console, ek)) return ek;
+    }
+    if (!cart_preferred.empty()) {
+        ember::shell::ShellKind ck = ember::shell::ShellKind::Pocket;
+        if (parse_shell_kind(cart_preferred, ck)) return ck;
+    }
+    return ember::shell::ShellKind::Pocket;
+}
+
+ember::shell::ShellKind active_shell_for_cart(const Options& opt, const CartSource& cart) {
+    if (opt.console_shell_explicit || opt.console_shell_env) return opt.console_shell;
+    ember::shell::ShellKind ck = ember::shell::ShellKind::Pocket;
+    const std::string pref = cart_preferred_shell(cart);
+    if (!pref.empty() && parse_shell_kind(pref, ck)) return ck;
+    return ember::shell::ShellKind::Pocket;
+}
+
 ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale) {
     using ember::shell::Border;
     if (opt.border == Border::Full) {
-        if (opt.scale > 0) return ember::shell::full_window_for_scale(opt.scale);
-        if (!opt.explicit_size) return ember::shell::full_window_for_scale(full_scale);
+        if (opt.scale > 0) return ember::shell::full_window_for_scale(opt.scale, opt.console_shell);
+        if (!opt.explicit_size) return ember::shell::full_window_for_scale(full_scale, opt.console_shell);
     }
     if (opt.scale > 0) return {ember::shell::kSrcW * opt.scale, ember::shell::kSrcH * opt.scale};
     return {opt.win_w, opt.win_h};
@@ -1004,6 +1043,7 @@ void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, c
                 opt.border == ember::shell::Border::Full ? "full" : "handheld", mode, L.w, L.h, L.cells,
                 L.screen.x, L.screen.y, L.screen.w, L.screen.h, L.shell_x, L.shell_y, L.shell_w, renderer, ember::display::look_name(opt.look), win_fnv);
     if (L.bar) std::printf(" bar=%d,%d,%d,%d", L.row.x0, L.row.y0, L.row.x1 - L.row.x0, L.row.y1 - L.row.y0);   // the row rect: the only pixels the bar paints over the bezel
+    if (L.kind == ember::shell::ShellKind::Plus) std::printf(" console=plus");
     std::printf("\n");
 }
 
@@ -1051,10 +1091,24 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         return 2;
     }
     // Pointers hit-test the same layout the --dump-window-ppm compositor uses; they act in full mode only.
-    const ember::shell::WindowSize ptr_ws = initial_window_size(opt, 3);
-    const ember::shell::ShellLayout ptr_layout = ember::shell::layout_shell(opt.border, ptr_ws.w, ptr_ws.h, opt.fit_scale, opt.status);
+    ember::shell::ShellKind shell_now = active_shell_for_cart(opt, current);
+    auto make_ptr_layout = [&](ember::shell::ShellKind sk) {
+        Options p_opt = opt;
+        p_opt.console_shell = sk;
+        const ember::shell::WindowSize ws = initial_window_size(p_opt, 3);
+        return ember::shell::layout_shell(p_opt.border, ws.w, ws.h, p_opt.fit_scale, p_opt.status, sk);
+    };
+    ember::shell::ShellLayout ptr_layout = make_ptr_layout(shell_now);
     ember::shell::PointerSet pointers;
     size_t next_pointer_event = 0;
+    auto sync_shell = [&]() {
+        const ember::shell::ShellKind next_shell = active_shell_for_cart(opt, current);
+        if (next_shell != shell_now) {
+            shell_now = next_shell;
+            ptr_layout = make_ptr_layout(shell_now);
+            pointers.clear();
+        }
+    };
 
     ember::console::ScriptFrame held;   // persistent --input state only; pointer bits never go in here
     int tick_buttons = 0;   // what the last tick actually saw (input | pointers)
@@ -1089,7 +1143,11 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
 
         const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
         if (const char* pc = std::getenv("EMBER_POCKET_PAD_CAPS")) ec_set_pad_caps(int(std::strtol(pc, nullptr, 0)));
-        const int trc = ec_tick_ex(tick_buttons, held.axes[0], held.axes[1], held.axes[2], held.axes[3]);
+        int tick_axes[4] = {held.axes[0], held.axes[1], held.axes[2], held.axes[3]};
+        if (shell_now == ember::shell::ShellKind::Plus) {
+            for (int i = 0; i < 4; ++i) tick_axes[i] = std::clamp(tick_axes[i] + pointers.axis(i), -127, 127);
+        }
+        const int trc = ec_tick_ex(tick_buttons, tick_axes[0], tick_axes[1], tick_axes[2], tick_axes[3]);
         ember::linux_save::blob_host().poll();
         if (audio_dump && trc == 0) {
             audio_dump->step_tick(t, ec_audio_ptr(), ec_audio_count(), ec_audio_music(),
@@ -1120,6 +1178,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                     if (audio_dump) audio_dump->clear_voices();
                     if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet, &market)) {
                         current = std::move(fallback);
+                        sync_shell();
                         completed_ticks = t + 1;
                         continue;
                     }
@@ -1139,6 +1198,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), next_boot, opt.quiet)) {
                 if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                     current = std::move(next_boot);
+                    sync_shell();
                 }
             }
         }
@@ -1166,6 +1226,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
                 if (audio_dump) audio_dump->clear_voices();
                 current = std::move(next);
+                sync_shell();
             }
             cart_launch_over();
         }
@@ -1184,13 +1245,16 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     // --dump-window-ppm: the SDL-free reference compositor (border + nearest-neighbour screen), the same pixels the windowed path draws.
     ember::shell::ShellLayout win_layout;
     uint32_t win_fnv = 0;
+    Options win_opt = opt;
+    win_opt.console_shell = shell_now;
     if (!opt.dump_window_ppm.empty()) {
-        const ember::shell::WindowSize ws = initial_window_size(opt, 3);
-        win_layout = ember::shell::layout_shell(opt.border, ws.w, ws.h, opt.fit_scale, opt.status);
+        const ember::shell::WindowSize ws = initial_window_size(win_opt, 3);
+        win_layout = ember::shell::layout_shell(win_opt.border, ws.w, ws.h, win_opt.fit_scale, win_opt.status, shell_now);
         std::vector<uint32_t> border(size_t(ws.w) * size_t(ws.h), 0u);
         ember::shell::Canvas cv = ember::shell::make_canvas(border.data(), ws.w, ws.h);
         ember::shell::State st;
         st.pressed_bits = tick_buttons;
+        if (shell_now == ember::shell::ShellKind::Plus) pointers.stick_axes_out(st.axes);
         ember::shell::draw_border(win_layout, ember::shell::spec::kPaletteDark, st, cv);
         if (win_layout.bar) {
             // Headless without EMBER_POCKET_STATUS_ROOT has no readings (LED, name and stripe only), so a dump never depends on the machine or the hour.
@@ -1234,7 +1298,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     if (!opt.quiet) {
         std::printf("DONE cart=%s ticks=%d launches=%d catalog=%d fb_fnv=%08x\n",
                     current.id.c_str(), completed_ticks, launch_count, ec_catalog_count(), fb_hash);
-        if (!opt.dump_window_ppm.empty()) print_window_line(opt, win_layout, "cpu", win_fnv);
+        if (!opt.dump_window_ppm.empty()) print_window_line(win_opt, win_layout, "cpu", win_fnv);
         if (audio_dump) {
             std::printf("AUDIO_DUMP frames=%zu rate=%d fnv32=0x%08x\n",
                         audio_dump->frames(), audio_dump->rate(), audio_dump->fnv32());
@@ -1323,6 +1387,13 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 return 2;
             }
             opt.border_explicit = true;
+        } else if (a == "--console") {
+            const std::string v = need("--console");
+            if (!parse_shell_kind(v, opt.console_shell)) {
+                std::fprintf(stderr, "error: --console must be pocket or plus\n");
+                return 2;
+            }
+            opt.console_shell_explicit = true;
         } else if (a == "--volume") {
             int v = 0;
             if (!parse_int_arg(need("--volume"), v) || v < 0 || v > 10) {
@@ -1429,6 +1500,19 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             if (v == "handheld") opt.border = ember::shell::Border::Handheld;
             else if (v == "full") opt.border = ember::shell::Border::Full;
             else std::fprintf(stderr, "warning: ignoring EMBER_POCKET_BORDER='%s' (expected handheld or full)\n", env_border);
+        }
+    }
+
+    if (!opt.console_shell_explicit) {
+        const char* env_console = std::getenv("EMBER_POCKET_CONSOLE");
+        if (env_console && *env_console) {
+            ember::shell::ShellKind env_kind = ember::shell::ShellKind::Pocket;
+            if (parse_shell_kind(env_console, env_kind)) {
+                opt.console_shell = env_kind;
+                opt.console_shell_env = true;
+            } else {
+                std::fprintf(stderr, "warning: ignoring EMBER_POCKET_CONSOLE='%s' (expected pocket or plus)\n", env_console);
+            }
         }
     }
 
@@ -1588,6 +1672,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                      opt.cart_id.empty() ? "launcher" : opt.cart_id.c_str());
         return 2;
     }
+    opt.console_shell = active_shell_for_cart(opt, initial);
 
     lt_event("cart_resolved");
     bool watchdog_armed = false;

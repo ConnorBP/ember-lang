@@ -621,17 +621,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     // Full without an explicit size: the largest of 4x/3x/2x whose shell fits the usable desktop, else 2x.
+    ember::shell::ShellKind shell_now = active_shell_for_cart(opt, current);
     int full_k = 2;
     {
         SDL_Rect usable{};
         if (SDL_GetDisplayUsableBounds(0, &usable) == 0) {
             for (int k : {4, 3, 2}) {
-                const ember::shell::WindowSize ws = ember::shell::full_window_for_scale(k);
+                const ember::shell::WindowSize ws = ember::shell::full_window_for_scale(k, shell_now);
                 if (ws.w <= usable.w && ws.h <= usable.h) { full_k = k; break; }
             }
         }
     }
-    const ember::shell::WindowSize init_size = initial_window_size(opt, full_k);
+    Options init_opt = opt;
+    init_opt.console_shell = shell_now;
+    const ember::shell::WindowSize init_size = initial_window_size(init_opt, full_k);
     const int init_w = init_size.w;
     const int init_h = init_size.h;
     Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
@@ -658,7 +661,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int dw = 0, dh = 0;
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
-            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status, shell_now));
             ember::lt_event("gl_window_open");
             if (ember::lt_on()) std::fprintf(stderr, "LTCACHE display loaded=%d built=%d stored=%d refused=%d load_ms=%.1f build_ms=%.1f; shader init loaded=%d built=%d\n", glp.dg.cache_stats().loaded, glp.dg.cache_stats().built, glp.dg.cache_stats().stored, glp.dg.cache_stats().refused, glp.dg.cache_stats().load_ms, glp.dg.cache_stats().build_ms, glp.sg.cache_stats().loaded, glp.sg.cache_stats().built);
             use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
@@ -948,7 +951,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         relaid = true;
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         if (use_gl) glp.dg.clear_border();
-        lay = sh::layout_shell(border_now, w, h, opt.fit_scale, opt.status);
+        lay = sh::layout_shell(border_now, w, h, opt.fit_scale, opt.status, shell_now);
         if (lay.mode != sh::Mode::Bare) {
             bool got = false;
             if (use_gl) {
@@ -981,7 +984,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
                 }
             }
-            if (!got) lay = sh::layout_bare(border_now, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
+            if (!got) lay = sh::layout_bare(border_now, w, h, opt.fit_scale, shell_now);  // Bare (same viewport as without a border) until the next relayout
         }
         if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
@@ -1478,6 +1481,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto cart_loaded = [&]() {
         last_start_tick = total_ticks;
         if (status) status->set_title(ember::pocket::cart_display_title(current));
+        const sh::ShellKind next_shell = active_shell_for_cart(opt, current);
+        if (next_shell != shell_now) {
+            shell_now = next_shell;
+            if (lay_w > 0 && lay_h > 0) relayout(lay_w, lay_h);
+        }
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
@@ -2503,6 +2511,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             } else if (!opt.quiet) {
                 Options shown = opt;
                 shown.look = model.look();   // the look it ended with (F3 may have changed it)
+                shown.console_shell = shell_now;
                 print_window_line(shown, lay, renderer_name, sh::fnv_rgb_bytes(rgb.data(), rgb.size()));
             }
         }
