@@ -25,6 +25,7 @@ runtime_trap_gc_delete_global_callee.ember	native-skip:gc-heap
 runtime_trap_gc_forin_collect.ember	frontend
 runtime_trap_gc_forin_field_delete.ember	frontend
 runtime_trap_gc_null_deref.ember	native-skip:gc-heap
+runtime_trap_gc_quota.ember	native-skip:gc-heap
 runtime_trap_gc_uaf_delete.ember	frontend
 runtime_trap_math_div_min_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_divassign_min_rt.ember	refused:CatchCleanup,TryCatch
@@ -55,6 +56,7 @@ valid_blist_resize_gc_box.ember	native-skip:gc-heap
 valid_catch_return.ember	refused:Throw,TryCatch
 valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length
+valid_fstring_lambda.ember	frontend
 valid_fstring_spec_align_width.ember	refused:native:string_format_i64,native:string_length
 valid_list_local_beside_coroutine.ember	frontend
 valid_coroutine_arg.ember	frontend
