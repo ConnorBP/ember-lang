@@ -449,7 +449,10 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
 static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
     if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
-    if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = int64_t(sz->resolved); return true; }   // set by sema when the type is known
+    if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) {
+        if (e.ty && e.ty->is_error) return false;
+        out = int64_t(sz->resolved); return true;   // set by sema when the type is known
+    }
     if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
         if (!try_eval_const_i64(*u->operand, v, checked)) return false;
@@ -7253,16 +7256,26 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lt; return e.ty;
     }
     if (auto* s = ast_as<SizeofExpr*>(&e)) {
-        if (s->ty->prim == Prim::Void && !s->ty->struct_name.empty() && s->ty->array_len == 0 && !s->ty->is_slice) {
-            auto teit = typed_enum_backing.find(s->ty->struct_name);   // sizeof(E): the size of E's backing number
-            if (teit != typed_enum_backing.end()) { s->ty->prim = teit->second; s->ty->enum_name = s->ty->struct_name; s->ty->struct_name.clear(); }
-        }
-        int64_t size = frame_byte_width(*s->ty, structs);
-        if (!s->ty->struct_name.empty() && (!structs || !structs->count(s->ty->struct_name)))
-            sema_err("unknown type '" + s->ty->struct_name + "' in sizeof", s->loc.line, s->loc.col);
-        else if (size < 0 || size == INT64_MAX)
+        std::function<void(Type&)> resolve_sizeof_enum = [&](Type& t) {
+            if (t.array_len > 0 && t.elem) { resolve_sizeof_enum(*t.elem); return; }
+            if (t.prim == Prim::Void && !t.struct_name.empty() && !t.is_slice && !t.is_gc_ref) {
+                auto teit = typed_enum_backing.find(t.struct_name);   // sizeof(E) / sizeof(E[N]): the size of E's backing number
+                if (teit != typed_enum_backing.end()) { t.prim = teit->second; t.enum_name = t.struct_name; t.struct_name.clear(); }
+            }
+        };
+        if (s->ty) resolve_sizeof_enum(*s->ty);
+        const Type* base = s->ty.get();
+        while (base && base->array_len > 0 && base->elem) base = base->elem.get();
+        int64_t size = s->ty ? frame_byte_width(*s->ty, structs) : -1;
+        if (base && !base->struct_name.empty() && !base->is_slice && !base->is_gc_ref &&
+            (!structs || !structs->count(base->struct_name))) {
+            sema_err("unknown type '" + base->struct_name + "' in sizeof", s->loc.line, s->loc.col);
+            e.ty = err_type(); return e.ty;
+        } else if (size < 0 || size == INT64_MAX) {
             sema_err("invalid type in sizeof", s->loc.line, s->loc.col);
-        else s->resolved = uint64_t(size);
+            e.ty = err_type(); return e.ty;
+        }
+        s->resolved = uint64_t(size);
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
     if (auto* o = ast_as<OffsetofExpr*>(&e)) {
@@ -7815,9 +7828,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
 // The cond is still type-checked first (it must be bool) so a type error
 // surfaces with its own diagnostic instead of being masked as "non-const".
 void Checker::check_static_assert(StaticAssertStmt& sa) {
+    const size_t errs_before = errs.size();
     const Type* ct = check_expr(*sa.cond);
     tc_resolve_slot(sa.cond);   // GA-LANG-14: `cap(list)` folds
-    if (!ct->is_bool() && !is_err_ty(ct)) {
+    if (is_err_ty(ct) || errs.size() > errs_before) return;
+    if (!ct->is_bool()) {
         sema_err("static_assert condition must be bool (got " + ct->to_string() + ")",
             sa.cond->loc.line, sa.cond->loc.col);
         return;
