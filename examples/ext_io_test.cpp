@@ -175,22 +175,53 @@ int main() {
         ext_array::register_natives(m_all);
         ext_string::register_natives(m_all);
         ext_io::register_all(m_all);
-        bool all_ffi = true;
-        const char* all_io_names[] = {
-            "print", "println", "print_i64", "print_f64", "read_line",
-            "file_read_bytes", "file_write_bytes", "file_exists",
-            "path_exists", "path_basename", "path_dirname",
-            "dir_open", "dir_next", "dir_close", "dir_create", "dir_exists",
-            "exec", "exec_read_bytes", "spawn", "spawn_detach", "proc_status", "proc_wait"
+        struct ExpectedPerm { const char* name; uint32_t perm; };
+        const ExpectedPerm expected_perms[] = {
+            {"print",            PERM_CONSOLE},
+            {"println",          PERM_CONSOLE},
+            {"print_i64",        PERM_CONSOLE},
+            {"print_f64",        PERM_CONSOLE},
+            {"read_line",        PERM_CONSOLE},
+            {"file_read_bytes",  PERM_FS_READ},
+            {"file_write_bytes", PERM_FS_WRITE},
+            {"file_exists",      PERM_FS_READ},
+            {"path_exists",      PERM_FS_READ},
+            {"path_basename",    PERM_FS_READ},
+            {"path_dirname",     PERM_FS_READ},
+            {"dir_open",         PERM_FS_READ},
+            {"dir_next",         PERM_FS_READ},
+            {"dir_close",        PERM_FS_READ},
+            {"dir_create",       PERM_FS_WRITE},
+            {"dir_exists",       PERM_FS_READ},
+            {"exec",             PERM_PROCESS},
+            {"exec_read_bytes",  PERM_PROCESS},
+            {"spawn",            PERM_PROCESS},
+            {"spawn_detach",     PERM_PROCESS},
+            {"proc_status",      PERM_PROCESS},
+            {"proc_wait",        PERM_PROCESS},
         };
         bool all_present = true;
-        for (const char* name : all_io_names) {
-            auto it = m_all.find(name);
+        bool exact_perms = true;
+        for (const auto& ep : expected_perms) {
+            auto it = m_all.find(ep.name);
             if (it == m_all.end()) { all_present = false; break; }
-            if ((it->second.permission & PERM_FFI) == 0) all_ffi = false;
+            if (it->second.permission != ep.perm) {
+                std::fprintf(stderr, "  perm mismatch for %s: got 0x%x, expected 0x%x\n",
+                             ep.name, it->second.permission, ep.perm);
+                exact_perms = false;
+            }
         }
         ck(all_present, "register_all exposes all 22 OS I/O natives");
-        ck(all_ffi, "every OS I/O native has PERM_FFI permission bit set");
+        ck(exact_perms, "every OS I/O native has its exact fine-grained PERM_* bit");
+
+        std::unordered_map<std::string, NativeSig> m_cf;
+        ext_io::register_console(m_cf, /*console_free=*/true);
+        ck(m_cf.at("print").permission == 0u &&
+           m_cf.at("println").permission == 0u &&
+           m_cf.at("print_i64").permission == 0u &&
+           m_cf.at("print_f64").permission == 0u &&
+           m_cf.at("read_line").permission == PERM_CONSOLE,
+           "console_free=true leaves print* ungated while keeping read_line on PERM_CONSOLE");
 
         // Layer 1 check via sema: unregistered dir_open is unknown function even with PERM_FFI.
         auto sr_unreg = check_sema(
@@ -199,13 +230,20 @@ int main() {
         ck(!sr_unreg.ok, "Layer 1: dir_open rejected as unknown when only register_natives() called");
     }
 
-    // ─── (2) Layer 2: PERM_FFI Compile-Time Gating & @realtime Rejection ───
-    std::printf("\n(2) PERM_FFI compile-time gating and @realtime rejection\n");
+    // ─── (2) Layer 2: Fine-Grained Permission Gating & @realtime Rejection ───
+    std::printf("\n(2) Fine-grained permission gating and @realtime rejection\n");
     std::unordered_map<std::string, NativeSig> m_all;
     ext_array::register_natives(m_all);
     ext_string::register_natives(m_all);
     ext_io::register_all(m_all);
     {
+        auto has_err = [](const SemaResult& sr, const std::string& needle) {
+            for (const auto& e : sr.errors) {
+                if (e.msg.find(needle) != std::string::npos) return true;
+            }
+            return false;
+        };
+
         const char* gated_cases[] = {
             "fn main() -> i64 { return dir_exists(string_from_slice(\".\")); }\n",
             "fn main() -> i64 { return dir_create(string_from_slice(\".\")); }\n",
@@ -221,8 +259,94 @@ int main() {
             if (check_sema(src, m_all, 0).ok) all_denied_without_ffi = false;
             if (!check_sema(src, m_all, PERM_FFI).ok) all_allowed_with_ffi = false;
         }
-        ck(all_denied_without_ffi, "Layer 2: all dir_*/exec*/spawn*/proc_* denied without PERM_FFI");
-        ck(all_allowed_with_ffi, "Layer 2: all dir_*/exec*/spawn*/proc_* accepted with PERM_FFI");
+        ck(all_denied_without_ffi, "Layer 2: all dir_*/exec*/spawn*/proc_* denied with 0 perms");
+        ck(all_allowed_with_ffi, "Layer 2: all dir_*/exec*/spawn*/proc_* accepted with PERM_FFI alias");
+
+        // Least-privilege positive/negative matrix per capability bit.
+        ck(check_sema("fn main() -> i64 { println(string_from_slice(\"hi\")); let _ = read_line(); return 0; }\n",
+                      m_all, PERM_CONSOLE).ok,
+           "PERM_CONSOLE grants println and read_line");
+        {
+            auto sr = check_sema("fn main() -> i64 { return file_exists(string_from_slice(\".\")); }\n",
+                                 m_all, PERM_CONSOLE);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_READ permission"),
+               "PERM_CONSOLE alone rejects file_exists with PERM_FS_READ");
+        }
+        ck(check_sema("fn main() -> i64 { let a = file_read_bytes(string_from_slice(\"a\")); "
+                      "let b = file_exists(string_from_slice(\"a\")); "
+                      "let c = path_exists(string_from_slice(\"a\")); "
+                      "let e = path_basename(string_from_slice(\"a/b\")); "
+                      "let f = path_dirname(string_from_slice(\"a/b\")); "
+                      "let d = dir_open(string_from_slice(\".\")); let g = dir_next(d); dir_close(d); "
+                      "return a + b + c + string_length(e) + string_length(f) + string_length(g) + dir_exists(string_from_slice(\".\")); }\n",
+                      m_all, PERM_FS_READ).ok,
+           "PERM_FS_READ grants file_read_bytes/file_exists/path_*/dir_open/dir_next/dir_close/dir_exists");
+        {
+            auto sr = check_sema("fn main() -> i64 { return file_write_bytes(string_from_slice(\"a\"), 0); }\n",
+                                 m_all, PERM_FS_READ);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_WRITE permission"),
+               "PERM_FS_READ alone rejects file_write_bytes with PERM_FS_WRITE");
+        }
+        {
+            auto sr = check_sema("fn main() -> i64 { return dir_create(string_from_slice(\"a\")); }\n",
+                                 m_all, PERM_FS_READ);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_WRITE permission"),
+               "PERM_FS_READ alone rejects dir_create with PERM_FS_WRITE");
+        }
+        {
+            auto sr = check_sema("fn main() -> i64 { let _ = read_line(); return 0; }\n",
+                                 m_all, PERM_FS_READ);
+            ck(!sr.ok && has_err(sr, "requires PERM_CONSOLE permission"),
+               "PERM_FS_READ alone rejects read_line with PERM_CONSOLE");
+        }
+        {
+            auto sr = check_sema("fn main() -> i64 { return exec(string_from_slice(\"true\"), 0); }\n",
+                                 m_all, PERM_FS_READ);
+            ck(!sr.ok && has_err(sr, "requires PERM_PROCESS permission"),
+               "PERM_FS_READ alone rejects exec with PERM_PROCESS");
+        }
+        ck(check_sema("fn main() -> i64 { return file_write_bytes(string_from_slice(\"a\"), 0) + "
+                      "dir_create(string_from_slice(\"d\")); }\n",
+                      m_all, PERM_FS_WRITE).ok,
+           "PERM_FS_WRITE grants file_write_bytes and dir_create");
+        {
+            auto sr = check_sema("fn main() -> i64 { return file_read_bytes(string_from_slice(\"a\")); }\n",
+                                 m_all, PERM_FS_WRITE);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_READ permission"),
+               "PERM_FS_WRITE alone rejects file_read_bytes with PERM_FS_READ");
+        }
+        ck(check_sema("fn main() -> i64 { let a = exec(string_from_slice(\"true\"), 0); "
+                      "let b = exec_read_bytes(string_from_slice(\"true\")); "
+                      "let p = spawn(string_from_slice(\"true\")); let st = proc_status(p); "
+                      "let rc = proc_wait(p); return a + b + st + rc + spawn_detach(string_from_slice(\"true\")); }\n",
+                      m_all, PERM_PROCESS).ok,
+           "PERM_PROCESS grants exec*/spawn*/proc_*");
+        {
+            auto sr = check_sema("fn main() -> i64 { return file_exists(string_from_slice(\".\")); }\n",
+                                 m_all, PERM_PROCESS);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_READ permission"),
+               "PERM_PROCESS alone rejects file_exists with PERM_FS_READ");
+        }
+        {
+            auto sr = check_sema("fn main() -> i64 { return file_write_bytes(string_from_slice(\"a\"), 0); }\n",
+                                 m_all, PERM_PROCESS);
+            ck(!sr.ok && has_err(sr, "requires PERM_FS_WRITE permission"),
+               "PERM_PROCESS alone rejects file_write_bytes with PERM_FS_WRITE");
+        }
+
+        // console_free=true: print* succeeds with 0 perms while read_line still needs PERM_CONSOLE.
+        {
+            std::unordered_map<std::string, NativeSig> m_cf;
+            ext_string::register_natives(m_cf);
+            ext_io::register_console(m_cf, /*console_free=*/true);
+            ck(check_sema("fn main() -> i64 { println(string_from_slice(\"ok\")); print_i64(1); print_f64(1.0); return 0; }\n",
+                          m_cf, 0u).ok,
+               "console_free=true allows print* with 0 perms");
+            auto sr = check_sema("fn main() -> i64 { let _ = read_line(); return 0; }\n",
+                                 m_cf, 0u);
+            ck(!sr.ok && has_err(sr, "requires PERM_CONSOLE permission"),
+               "console_free=true still rejects read_line with PERM_CONSOLE under 0 perms");
+        }
 
         // Type safety: dir and proc handles are distinct nominal types (cannot swap).
         auto sr_mismatch = check_sema(

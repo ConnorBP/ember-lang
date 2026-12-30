@@ -5,12 +5,14 @@
 // register_dir, register_exec, register_spawn, register_process, register_natives
 // (core subset), and register_all.
 //
-// Every native is PERM_FFI-gated (security by default). Handles ("dir", "proc")
-// are 1-based integers into host-heap vectors guarded by a mutex; reset() closes
-// and releases all live OS handles.
+// Every native is gated behind a fine-grained capability bit (security by
+// default): PERM_CONSOLE, PERM_FS_READ, PERM_FS_WRITE, or PERM_PROCESS.
+// PERM_FFI remains the all-bits alias so `--ffi` and existing hosts continue
+// to work. Handles ("dir", "proc") are 1-based integers into host-heap vectors
+// guarded by a mutex; reset() closes and releases all live OS handles.
 #include "ext_io.hpp"
 #include "ast.hpp"                  // type_i64/void/f64, bind_handle
-#include "binding_builder.hpp"      // BindingBuilder, PERM_FFI
+#include "binding_builder.hpp"      // BindingBuilder, PERM_*
 #include "../string/ext_string.hpp" // slot(), alloc()
 #include "../array/ext_array.hpp"   // copy_bytes(), with_bytes(), alloc_bytes()
 #include "handle_table.hpp"           // generation-tagged handles (GA-SAFE-03)
@@ -737,7 +739,7 @@ static int64_t n_proc_wait(int64_t proc_h) {
 }  // extern "C"
 
 // ---------------------------------------------------------------------------
-// Granular sub-registration functions (ALL PERM_FFI-gated)
+// Granular sub-registration functions (fine-grained PERM_* capability bits)
 // ---------------------------------------------------------------------------
 static void merge_builder(BindingBuilder& b, std::unordered_map<std::string, NativeSig>& m) {
     NativeTable t = b.build();
@@ -747,31 +749,32 @@ static void merge_builder(BindingBuilder& b, std::unordered_map<std::string, Nat
 void register_console(std::unordered_map<std::string, NativeSig>& m, bool console_free) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    // console_free: output (print*) needs no permission; reading stdin still does.
-    const uint32_t out_perm = console_free ? 0u : PERM_FFI;
+    // console_free: output (print*) needs no permission; reading stdin still
+    // requires PERM_CONSOLE.
+    const uint32_t out_perm = console_free ? 0u : PERM_CONSOLE;
     b.add("print",     type_void(), {Str},        (void*)&n_print,     out_perm);
     b.add("println",   type_void(), {Str},        (void*)&n_println,   out_perm);
     b.add("print_i64", type_void(), {type_i64()}, (void*)&n_print_i64, out_perm);
     b.add("print_f64", type_void(), {type_f64()}, (void*)&n_print_f64, out_perm);
-    b.add("read_line", Str,         {},           (void*)&n_read_line, PERM_FFI);
+    b.add("read_line", Str,         {},           (void*)&n_read_line, PERM_CONSOLE);
     merge_builder(b, m);
 }
 
 void register_file(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    b.add("file_read_bytes",  type_i64(), {Str},             (void*)&n_file_read_bytes,  PERM_FFI);
-    b.add("file_write_bytes", type_i64(), {Str, type_i64()}, (void*)&n_file_write_bytes, PERM_FFI);
-    b.add("file_exists",      type_i64(), {Str},             (void*)&n_file_exists,      PERM_FFI);
+    b.add("file_read_bytes",  type_i64(), {Str},             (void*)&n_file_read_bytes,  PERM_FS_READ);
+    b.add("file_write_bytes", type_i64(), {Str, type_i64()}, (void*)&n_file_write_bytes, PERM_FS_WRITE);
+    b.add("file_exists",      type_i64(), {Str},             (void*)&n_file_exists,      PERM_FS_READ);
     merge_builder(b, m);
 }
 
 void register_path(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    b.add("path_exists",   type_i64(), {Str}, (void*)&n_path_exists,   PERM_FFI);
-    b.add("path_basename", Str,        {Str}, (void*)&n_path_basename, PERM_FFI);
-    b.add("path_dirname",  Str,        {Str}, (void*)&n_path_dirname,  PERM_FFI);
+    b.add("path_exists",   type_i64(), {Str}, (void*)&n_path_exists,   PERM_FS_READ);
+    b.add("path_basename", Str,        {Str}, (void*)&n_path_basename, PERM_FS_READ);
+    b.add("path_dirname",  Str,        {Str}, (void*)&n_path_dirname,  PERM_FS_READ);
     merge_builder(b, m);
 }
 
@@ -779,19 +782,19 @@ void register_dir(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
     const auto Dir = bind_handle("dir");
-    b.add("dir_open",   Dir,         {Str}, (void*)&n_dir_open,   PERM_FFI);
-    b.add("dir_next",   Str,         {Dir}, (void*)&n_dir_next,   PERM_FFI);
-    b.add("dir_close",  type_void(), {Dir}, (void*)&n_dir_close,  PERM_FFI);
-    b.add("dir_create", type_i64(),  {Str}, (void*)&n_dir_create, PERM_FFI);
-    b.add("dir_exists", type_i64(),  {Str}, (void*)&n_dir_exists, PERM_FFI);
+    b.add("dir_open",   Dir,         {Str}, (void*)&n_dir_open,   PERM_FS_READ);
+    b.add("dir_next",   Str,         {Dir}, (void*)&n_dir_next,   PERM_FS_READ);
+    b.add("dir_close",  type_void(), {Dir}, (void*)&n_dir_close,  PERM_FS_READ);
+    b.add("dir_create", type_i64(),  {Str}, (void*)&n_dir_create, PERM_FS_WRITE);
+    b.add("dir_exists", type_i64(),  {Str}, (void*)&n_dir_exists, PERM_FS_READ);
     merge_builder(b, m);
 }
 
 void register_exec(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    b.add("exec",            type_i64(), {Str, type_i64()}, (void*)&n_exec,            PERM_FFI);
-    b.add("exec_read_bytes", type_i64(), {Str},             (void*)&n_exec_read_bytes, PERM_FFI);
+    b.add("exec",            type_i64(), {Str, type_i64()}, (void*)&n_exec,            PERM_PROCESS);
+    b.add("exec_read_bytes", type_i64(), {Str},             (void*)&n_exec_read_bytes, PERM_PROCESS);
     merge_builder(b, m);
 }
 
@@ -799,10 +802,10 @@ void register_spawn(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
     const auto Proc = bind_handle("proc");
-    b.add("spawn",        Proc,       {Str},  (void*)&n_spawn,        PERM_FFI);
-    b.add("spawn_detach", type_i64(), {Str},  (void*)&n_spawn_detach, PERM_FFI);
-    b.add("proc_status",  type_i64(), {Proc}, (void*)&n_proc_status,  PERM_FFI);
-    b.add("proc_wait",    type_i64(), {Proc}, (void*)&n_proc_wait,    PERM_FFI);
+    b.add("spawn",        Proc,       {Str},  (void*)&n_spawn,        PERM_PROCESS);
+    b.add("spawn_detach", type_i64(), {Str},  (void*)&n_spawn_detach, PERM_PROCESS);
+    b.add("proc_status",  type_i64(), {Proc}, (void*)&n_proc_status,  PERM_PROCESS);
+    b.add("proc_wait",    type_i64(), {Proc}, (void*)&n_proc_wait,    PERM_PROCESS);
     merge_builder(b, m);
 }
 

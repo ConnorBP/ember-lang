@@ -1,11 +1,12 @@
 // invalid for sema: the io-extension natives for files, paths and stdin are
-// PERM_FFI-gated (console OUTPUT -- print, println -- is free in the CLI). A script compiled WITHOUT the FFI grant (the default for the
-// lang runners) must be rejected with one permission error per call - and
+// gated behind fine-grained capability bits (console OUTPUT -- print, println --
+// is free in the CLI). A script compiled WITHOUT those grants (the default for
+// the lang runners) must be rejected with one permission error per call - and
 // nothing else (the argument types are all correct).
-// expect-error: function 'read_line' requires PERM_FFI permission
-// expect-error: function 'file_read_bytes' requires PERM_FFI permission
-// expect-error: function 'file_write_bytes' requires PERM_FFI permission
-// expect-error: function 'path_exists' requires PERM_FFI permission
+// expect-error: function 'read_line' requires PERM_CONSOLE permission
+// expect-error: function 'file_read_bytes' requires PERM_FS_READ permission
+// expect-error: function 'file_write_bytes' requires PERM_FS_WRITE permission
+// expect-error: function 'path_exists' requires PERM_FS_READ permission
 // expect-error-count: 4
 fn main() -> i64 {
     let l: string = read_line();
