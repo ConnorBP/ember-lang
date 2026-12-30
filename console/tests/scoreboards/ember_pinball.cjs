@@ -1,5 +1,5 @@
 'use strict';
-// Global Scoreboard v2 spec for EMBER PINBALL (board "main": g_score at game over).
+// Global Scoreboard v2 spec for EMBER PINBALL (board "table2": g_score at game over).
 const A = 16, B = 32, SELECT = 128;
 const M_TITLE = 0, M_OVER = 3;
 const FIELDS = { mode: 'g_mode', t: 'g_t', score: 'g_score' };
@@ -37,7 +37,7 @@ module.exports = async function run(ctx) {
     let s = c.tick(SELECT);
     say(s.lb.open && !s.lb.runMode, 'title: SELECT opens browse board');
     const r = c.takeRequest();
-    say(r.type === 1 && r.board === 'main', 'title: SELECT queues lb_fetch("main")');
+    say(r.type === 1 && r.board === 'table2', 'title: SELECT queues lb_fetch("table2")');
     c.setStatus(2);
     s = c.run(10, 0);
     say(s.lb.open && s.mode === M_TITLE && s.score === 0, 'board stays open on title with game unstarted');
@@ -55,11 +55,11 @@ module.exports = async function run(ctx) {
     s = c.tick(SELECT);
     say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'end-screen SELECT opens initials entry');
     const rf = c.takeRequest();
-    say(rf.type === 1 && rf.board === 'main', 'opening fetches main');
+    say(rf.type === 1 && rf.board === 'table2', 'opening fetches table2');
     c.setStatus(2); c.run(9, 0);
     c.tick(A);
     const r = c.takeRequest();
-    say(r.type === 2 && r.board === 'main' && r.score === 5400 && r.tag === 'EMB', 'A posts score once');
+    say(r.type === 2 && r.board === 'table2' && r.score === 5400 && r.tag === 'EMB', 'A posts score once');
     say(noReq(c), 'one press, one request');
     c.setStatus(3); s = c.tick(0);
     say(s.lb.runOpen && s.lb.failed, 'failed post reopens latch');

@@ -19,8 +19,8 @@ ember_pong x64 3fbd0b152c9aae7c fns=89 bytes=535631 hash=cd28f645aa546fc0
 ember_pong arm64 3fbd0b152c9aae7c fns=89 bytes=476594 hash=49f0d5021f40ca0b
 cinder_run x64 f728923ddd3ba876 fns=107 bytes=796944 hash=825855c92ebd3b27
 cinder_run arm64 f728923ddd3ba876 fns=107 bytes=734391 hash=8057d9f5100c171c
-ember_pinball x64 5521109cbf25cc5c fns=118 bytes=771751 hash=84c275f41766181b
-ember_pinball arm64 5521109cbf25cc5c fns=118 bytes=709018 hash=ea1bc3c24e691639
+ember_pinball x64 531be63b2329ea30 fns=118 bytes=771775 hash=f0f086008afa0013
+ember_pinball arm64 531be63b2329ea30 fns=118 bytes=709038 hash=9aeee316d45dcfe4
 blaze_maze x64 eed33c790ba46d07 fns=93 bytes=537601 hash=3e582cea45642f69
 blaze_maze arm64 eed33c790ba46d07 fns=93 bytes=483408 hash=49060e9bffdbd147
 steamworks x64 da3c73af7c359b73 fns=289 bytes=1791381 hash=f3e8e97dc36ba38c
