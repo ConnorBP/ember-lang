@@ -177,6 +177,7 @@ valid_lambda_as_arg.ember	refused:lambda
 valid_lambda_nested.ember	refused:lambda
 valid_lambda_no_capture.ember	refused:lambda
 valid_len_inner_block_shadow.ember	refused:lambda
+valid_len_shadow_sibling_and_lambda.ember	refused:lambda
 valid_len_shadowing.ember	refused:lambda
 valid_len_slices.ember	refused:Throw,TryCatch,lambda
 valid_map_get_missing.ember	refused:native:map_get,native:map_new,native:map_set

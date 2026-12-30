@@ -135,6 +135,8 @@ valid_const_capacity.ember	refused:CopyBytes
 valid_const_float_mod.ember	refused:FMod
 valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length
+valid_constexpr_slice_len.ember	refused:MakeSlice,StringDecrypt
+valid_constexpr_slice_len_fallback.ember	refused:MakeSlice
 valid_coroutine_arg.ember	frontend
 valid_coroutine_basic.ember	frontend
 valid_coroutine_control_flow.ember	frontend
@@ -336,6 +338,7 @@ valid_len_global_noncallable.ember	refused:MakeSlice,undefined_vreg
 valid_len_inner_block_shadow.ember	refused:aggregate_param,aggregate_slot
 valid_len_matchdefer.ember	refused:aggregate_slot
 valid_len_method_with_user_fn.ember	refused:aggregate_param,aggregate_slot
+valid_len_shadow_sibling_and_lambda.ember	refused:aggregate_param,aggregate_slot
 valid_len_shadowing.ember	refused:aggregate_param,aggregate_slot
 valid_len_slices.ember	refused:MakeSlice,aggregate_param,aggregate_slot,undefined_vreg
 valid_len_struct_fn_field.ember	refused:aggregate_slot
