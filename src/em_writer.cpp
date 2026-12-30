@@ -47,6 +47,11 @@
 #include <vector>
 
 #include "../thirdparty/ed25519/ed25519_ember.hpp"  // F82: key_pair_ok + checked sign
+// F138: group-element decoding for public-key validation (vendored orlp C;
+// ge.h carries no extern "C" guard of its own).
+extern "C" {
+#include "../thirdparty/ed25519/ge.h"
+}
 
 namespace ember {
 
@@ -631,6 +636,203 @@ bool write_em_bytes_v6(const EmModule& mod, std::vector<uint8_t>& out, std::stri
     std::string s = ofs.str();
     out.assign(s.begin(), s.end());
     return true;
+}
+
+namespace {
+uint32_t read_u32_le_buf(const uint8_t* p, size_t off) {
+    return static_cast<uint32_t>(p[off]) |
+           (static_cast<uint32_t>(p[off + 1]) << 8) |
+           (static_cast<uint32_t>(p[off + 2]) << 16) |
+           (static_cast<uint32_t>(p[off + 3]) << 24);
+}
+bool write_all_bytes(const char* path, const std::vector<uint8_t>& bytes, std::string* err) {
+    std::ofstream ofs(path, std::ios::binary | std::ios::out | std::ios::trunc);
+    if (!ofs) {
+        if (err) *err = std::string("em_writer: could not open output file: ") + path;
+        return false;
+    }
+    if (!bytes.empty()) {
+        ofs.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+    ofs.flush();
+    if (!ofs) {
+        if (err) *err = "em_writer: I/O error during write/flush";
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+bool em_pubkey_is_valid(const std::array<uint8_t, EM_SIG_PUBKEY_SIZE>& k) {
+    // Canonical y: y (the low 255 bits) must be < p = 2^255 - 19, i.e. NOT
+    // (k[31] & 0x7f) == 0x7f, k[30..1] == 0xff, k[0] >= 0xed.
+    bool y_ge_p = (k[31] & 0x7fu) == 0x7fu && k[0] >= 0xedu;
+    for (size_t i = 1; y_ge_p && i < 31; ++i) y_ge_p = (k[i] == 0xffu);
+    if (y_ge_p) return false;
+    ge_p3 a;
+    if (ge_frombytes_negate_vartime(&a, k.data()) != 0) return false;  // not on the curve
+    // Small order (identity / order 2 / 4 / 8): [8]A is the identity.
+    ge_p1p1 t;
+    for (int i = 0; i < 3; ++i) {
+        ge_p3_dbl(&t, &a);
+        ge_p1p1_to_p3(&a, &t);
+    }
+    uint8_t enc[32];
+    ge_p3_tobytes(enc, &a);
+    static const uint8_t kIdentity[32] = {1};
+    return std::memcmp(enc, kIdentity, sizeof(kIdentity)) != 0;
+}
+
+bool em_sign_bytes(const std::vector<uint8_t>& unsigned_em,
+                   const std::array<uint8_t, EM_SIG_PUBKEY_SIZE>& pub,
+                   const std::array<uint8_t, 64>& priv,
+                   std::vector<uint8_t>& out,
+                   std::string* err) {
+    if (unsigned_em.size() < EM_HEADER_SIZE) {
+        if (err) *err = "em_writer: cannot sign buffer shorter than .em header";
+        return false;
+    }
+    if (unsigned_em.size() > MAX_FILE_SIZE - EM_SIG_BLOCK_SIZE) {
+        if (err) *err = "em_writer: signed module content exceeds file size limit";
+        return false;
+    }
+    if (read_u32_le_buf(unsigned_em.data(), 0) != EM_MAGIC) {
+        if (err) *err = "em_writer: cannot sign buffer with invalid .em magic";
+        return false;
+    }
+    const uint32_t ver = read_u32_le_buf(unsigned_em.data(), 4);
+    if (ver == EM_VERSION) {
+        if (err) *err = "em_writer: v4 modules carry a mandatory signature block (use write_em_file_signed)";
+        return false;
+    }
+    if (unsigned_em.size() >= uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
+        const size_t maybe_blk = unsigned_em.size() - EM_SIG_BLOCK_SIZE;
+        if (read_u32_le_buf(unsigned_em.data(), maybe_blk) == EM_SIG_MAGIC &&
+            read_u32_le_buf(unsigned_em.data(), maybe_blk + 4) == maybe_blk) {
+            if (err) *err = "em_writer: module already carries a trailing EMSG signature block";
+            return false;
+        }
+    }
+    if (!signing_pair_ok(pub, priv)) {
+        if (err) *err = "em_writer: signing key mismatch: `priv` is not a clamped orlp expanded key "
+                        "or `pub` is not its public key (refusing to sign; derive both with "
+                        "ed25519::keypair_from_seed)";
+        return false;
+    }
+    const uint64_t payload_len = unsigned_em.size();
+    ed25519::Sig signature{};
+    if (!ed25519::sign(unsigned_em.data(), payload_len, pub, priv, signature)) {
+        if (err) *err = "em_writer: signing failed (key pair check or self-verify; refusing to sign)";
+        return false;
+    }
+    if (!ed25519::verify(signature, unsigned_em.data(), payload_len, pub)) {
+        if (err) *err = "em_writer: produced signature does not verify under `pub` (refusing to sign)";
+        return false;
+    }
+    std::vector<uint8_t> signed_buf;
+    signed_buf.reserve(unsigned_em.size() + EM_SIG_BLOCK_SIZE);
+    signed_buf.insert(signed_buf.end(), unsigned_em.begin(), unsigned_em.end());
+    auto push_u32 = [&](uint32_t v) {
+        signed_buf.push_back(static_cast<uint8_t>(v & 0xFFu));
+        signed_buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        signed_buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        signed_buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    };
+    push_u32(EM_SIG_MAGIC);
+    push_u32(static_cast<uint32_t>(payload_len));
+    signed_buf.insert(signed_buf.end(), pub.begin(), pub.end());
+    signed_buf.insert(signed_buf.end(), signature.begin(), signature.end());
+    out = std::move(signed_buf);
+    return true;
+}
+
+bool em_verify_signature(const uint8_t* data, size_t len,
+                         const uint8_t* required_pubkey,
+                         std::string* err,
+                         std::array<uint8_t, EM_SIG_PUBKEY_SIZE>* out_pubkey) {
+    if (!data) {
+        if (err) *err = "em_sig: null data buffer";
+        return false;
+    }
+    if (len > MAX_FILE_SIZE) {
+        if (err) *err = "em_sig: buffer exceeds MAX_FILE_SIZE";
+        return false;
+    }
+    if (len < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
+        if (err) *err = "em_sig: buffer too short to hold header and EMSG trailer";
+        return false;
+    }
+    const size_t blk = len - EM_SIG_BLOCK_SIZE;
+    if (read_u32_le_buf(data, blk) != EM_SIG_MAGIC) {
+        if (err) *err = "em_sig: missing or bad EMSG sentinel";
+        return false;
+    }
+    if (read_u32_le_buf(data, blk + 4) != blk) {
+        if (err) *err = "em_sig: signature payload length does not match content length";
+        return false;
+    }
+    ed25519::PubKey pk{};
+    ed25519::Sig sig{};
+    std::memcpy(pk.data(), data + blk + 8, EM_SIG_PUBKEY_SIZE);
+    std::memcpy(sig.data(), data + blk + 8 + EM_SIG_PUBKEY_SIZE, EM_SIG_SIGNATURE_SIZE);
+    if (required_pubkey) {
+        ed25519::PubKey req{};
+        std::memcpy(req.data(), required_pubkey, EM_SIG_PUBKEY_SIZE);
+        if (!em_pubkey_is_valid(req)) {
+            if (err) *err = "em_sig: invalid required_pubkey (non-canonical, off-curve, or small order)";
+            return false;
+        }
+        if (std::memcmp(req.data(), pk.data(), EM_SIG_PUBKEY_SIZE) != 0) {
+            if (err) *err = "em_sig: module signed by a different key than required_pubkey";
+            return false;
+        }
+    } else if (!em_pubkey_is_valid(pk)) {
+        if (err) *err = "em_sig: invalid signature public key (non-canonical, off-curve, or small order)";
+        return false;
+    }
+    if (!ed25519::verify(sig, data, blk, pk)) {
+        if (err) *err = "em_sig: Ed25519 verification FAILED (content does not match signature)";
+        return false;
+    }
+    if (out_pubkey) *out_pubkey = pk;
+    return true;
+}
+
+bool write_em_bytes_v5_signed(const EmModule& mod, std::vector<uint8_t>& out,
+                              const std::array<uint8_t, 32>& pub,
+                              const std::array<uint8_t, 64>& priv,
+                              std::string* err) {
+    std::vector<uint8_t> unsigned_buf;
+    if (!write_em_bytes_v5(mod, unsigned_buf, err)) return false;
+    return em_sign_bytes(unsigned_buf, pub, priv, out, err);
+}
+
+bool write_em_file_v5_signed(const EmModule& mod, const char* path,
+                             const std::array<uint8_t, 32>& pub,
+                             const std::array<uint8_t, 64>& priv,
+                             std::string* err) {
+    std::vector<uint8_t> signed_buf;
+    if (!write_em_bytes_v5_signed(mod, signed_buf, pub, priv, err)) return false;
+    return write_all_bytes(path, signed_buf, err);
+}
+
+bool write_em_bytes_v6_signed(const EmModule& mod, std::vector<uint8_t>& out,
+                              const std::array<uint8_t, 32>& pub,
+                              const std::array<uint8_t, 64>& priv,
+                              std::string* err) {
+    std::vector<uint8_t> unsigned_buf;
+    if (!write_em_bytes_v6(mod, unsigned_buf, err)) return false;
+    return em_sign_bytes(unsigned_buf, pub, priv, out, err);
+}
+
+bool write_em_file_v6_signed(const EmModule& mod, const char* path,
+                             const std::array<uint8_t, 32>& pub,
+                             const std::array<uint8_t, 64>& priv,
+                             std::string* err) {
+    std::vector<uint8_t> signed_buf;
+    if (!write_em_bytes_v6_signed(mod, signed_buf, pub, priv, err)) return false;
+    return write_all_bytes(path, signed_buf, err);
 }
 
 } // namespace ember

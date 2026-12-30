@@ -1,9 +1,17 @@
-// Malformed `.em` boundary regressions for C1/C2/D8.
+// Malformed `.em` boundary regressions for C1/C2/D8 + EMDB + EMSG (v5/v6).
+#include "codegen.hpp"
 #include "em_file.hpp"
 #include "em_loader.hpp"
 #include "em_writer.hpp"
+#include "lexer.hpp"
+#include "parser.hpp"
+#include "sema.hpp"
+#include "thin_ir_ser.hpp"
+#include "thin_lower.hpp"
 #include "trap_locs.hpp"
+#include "../thirdparty/ed25519/ed25519_ember.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +19,7 @@
 #include <fstream>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -343,6 +352,365 @@ int main() {
         }
         // Non-EMDB trailing bytes still rejected
         { auto b = base_rel; u32(b, 0x12345678u); expect_reject("non-emdb trailing", b); }
+    }
+
+    // ---- EMSG Ed25519 signature block for v5/v6 (+ optional EMDB) ----
+    {
+        auto expect = [&](const char* tag, bool got, bool want) {
+            if (got != want) { std::printf("FAIL emsg %s: got %d want %d\n", tag, int(got), int(want)); ++failures; }
+        };
+        auto seed_of = [](uint8_t s) {
+            std::array<uint8_t, 32> seed{};
+            for (size_t i = 0; i < seed.size(); ++i) seed[i] = uint8_t(s + i * 7u);
+            return seed;
+        };
+        ed25519::PubKey pub_a{}, pub_b{};
+        ed25519::PrivKey priv_a{}, priv_b{};
+        ed25519::keypair_from_seed(seed_of(0x11), pub_a, priv_a);
+        ed25519::keypair_from_seed(seed_of(0x42), pub_b, priv_b);
+
+        // Compile a minimal pure IR function for v5/v6 tests.
+        std::unordered_map<std::string, NativeSig> natives;
+        std::unordered_map<std::string, int> slots;
+        EmModule v5_mod;
+        bool compiled = false;
+        {
+            const std::string src = "fn answer() -> i64 { return 42; }\n";
+            auto lr = tokenize(src, "<emsg_test>");
+            auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+            if (!lr.ok) std::printf("  lex failed\n");
+            else if (!pr.ok) std::printf("  parse failed: %s\n", pr.error.c_str());
+            if (lr.ok && pr.ok) {
+                int si = 0;
+                for (auto& fn : pr.program.funcs) { slots[fn.name] = si++; fn.slot = slots[fn.name]; }
+                auto layouts = build_struct_layouts(pr.program);
+                auto sr = sema(pr.program, natives, slots, 0u, nullptr, &layouts);
+                if (!sr.ok) {
+                    for (const auto& e : sr.errors) std::printf("  sema line %u: %s\n", e.line, e.msg.c_str());
+                } else {
+                    CodeGenCtx ctx;
+                    ctx.natives = &natives;
+                    ctx.script_slots = &slots;
+                    ctx.structs = &layouts;
+                    ctx.enable_ir_backend = true;
+                    ThinFunction thf = lower_function(pr.program.funcs[0], ctx);
+                    std::vector<uint8_t> blob;
+                    std::string serr;
+                    if (thf.blocks.empty()) {
+                        std::printf("  lower failed\n");
+                    } else if (!serialize_thin_function(thf, blob, &serr)) {
+                        std::printf("  serialize failed: %s\n", serr.c_str());
+                    } else {
+                        EmFunctionRecord rec;
+                        rec.name = "answer";
+                        rec.slot_index = 0;
+                        rec.signature.ret.prim = Prim::I64;
+                        rec.ir_blob = std::move(blob);
+                        v5_mod.functions.push_back(std::move(rec));
+                        v5_mod.entry_slot = 0;
+                        v5_mod.name_table = {{"answer", 0}};
+                        compiled = true;
+                    }
+                }
+            }
+        }
+        expect("compile v5 IR fixture", compiled, true);
+        if (compiled) {
+            std::vector<uint8_t> unsigned_v5;
+            std::string err;
+            expect("write unsigned v5", write_em_bytes_v5(v5_mod, unsigned_v5, &err), true);
+
+            // Release unsigned v5 must contain no EMSG trailer.
+            const bool has_emsg = unsigned_v5.size() >= EM_SIG_BLOCK_SIZE &&
+                (uint32_t(unsigned_v5[unsigned_v5.size() - EM_SIG_BLOCK_SIZE]) |
+                 (uint32_t(unsigned_v5[unsigned_v5.size() - EM_SIG_BLOCK_SIZE + 1]) << 8) |
+                 (uint32_t(unsigned_v5[unsigned_v5.size() - EM_SIG_BLOCK_SIZE + 2]) << 16) |
+                 (uint32_t(unsigned_v5[unsigned_v5.size() - EM_SIG_BLOCK_SIZE + 3]) << 24)) == EM_SIG_MAGIC;
+            expect("unsigned v5 has no EMSG", has_emsg, false);
+
+            // Unsigned v5 still loads when require_signature=false (default).
+            {
+                LoadedModule lm; err.clear();
+                EmLoadPolicy pol;
+                expect("unsigned v5 loads default policy",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), true);
+            }
+
+            // Missing signature rejected when require_signature=true (with key or without key).
+            {
+                LoadedModule lm; err.clear();
+                EmLoadPolicy pol; pol.require_signature = true;
+                expect("unsigned v5 rejected require_sig no key",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), false);
+                err.clear();
+                pol.required_pubkey = pub_a.data();
+                expect("unsigned v5 rejected require_sig+pubkey",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), false);
+                err.clear();
+                EmLoadPolicy pol_pin; pol_pin.required_pubkey = pub_a.data();
+                expect("unsigned v5 rejected required_pubkey alone",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol_pin), false);
+            }
+
+            // Valid sign + verify round-trip (em_sign_bytes + em_verify_signature + load_em_bytes).
+            std::vector<uint8_t> signed_v5;
+            expect("em_sign_bytes v5", em_sign_bytes(unsigned_v5, pub_a, priv_a, signed_v5, &err), true);
+            expect("signed v5 size = unsigned + 104", signed_v5.size() == unsigned_v5.size() + EM_SIG_BLOCK_SIZE, true);
+            std::array<uint8_t, 32> out_pk{};
+            expect("em_verify_signature v5",
+                   em_verify_signature(signed_v5.data(), signed_v5.size(), pub_a.data(), &err, &out_pk), true);
+            expect("em_verify_signature out_pk matches", out_pk == pub_a, true);
+            expect("em_verify_signature v5 null req_pk",
+                   em_verify_signature(signed_v5.data(), signed_v5.size(), nullptr, &err), true);
+
+            // write_em_bytes_v5_signed matches em_sign_bytes byte-for-byte.
+            std::vector<uint8_t> signed_v5_w;
+            expect("write_em_bytes_v5_signed",
+                   write_em_bytes_v5_signed(v5_mod, signed_v5_w, pub_a, priv_a, &err), true);
+            expect("write_em_bytes_v5_signed matches em_sign_bytes", signed_v5_w == signed_v5, true);
+
+            // write_em_file_v5_signed round-trip with EmVerifyPolicy keyring.
+            {
+                const auto p = temp_path("v5_signed");
+                expect("write_em_file_v5_signed",
+                       write_em_file_v5_signed(v5_mod, p.string().c_str(), pub_a, priv_a, &err), true);
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                LoadedModule lm; err.clear();
+                expect("load_em_file signed v5 with keyring",
+                       load_em_file(p.string().c_str(), lm, &err, nullptr, &natives, &vp, nullptr), true);
+                std::filesystem::remove(p);
+            }
+
+            // load_em_bytes signed v5 with EmLoadPolicy::require_signature + required_pubkey.
+            {
+                EmLoadPolicy pol; pol.require_signature = true; pol.required_pubkey = pub_a.data();
+                LoadedModule lm; err.clear();
+                expect("load_em_bytes signed v5 with required_pubkey",
+                       load_em_bytes(signed_v5.data(), signed_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), true);
+            }
+
+            // Signed v5 rejected in dev mode (no verification key provided).
+            {
+                LoadedModule lm; err.clear();
+                expect("signed v5 rejected without verification key",
+                       load_em_bytes(signed_v5.data(), signed_v5.size(), lm, &err, nullptr, &natives, nullptr, nullptr), false);
+            }
+
+            // Wrong pubkey / untrusted keyring rejected.
+            {
+                err.clear();
+                expect("em_verify_signature wrong pubkey",
+                       em_verify_signature(signed_v5.data(), signed_v5.size(), pub_b.data(), &err), false);
+                EmLoadPolicy pol; pol.require_signature = true; pol.required_pubkey = pub_b.data();
+                LoadedModule lm; err.clear();
+                expect("load_em_bytes wrong required_pubkey",
+                       load_em_bytes(signed_v5.data(), signed_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), false);
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_b);
+                err.clear();
+                expect("load_em_bytes untrusted keyring",
+                       load_em_bytes(signed_v5.data(), signed_v5.size(), lm, &err, nullptr, &natives, &vp, nullptr), false);
+            }
+
+            // Tampered body byte rejected.
+            {
+                auto t = signed_v5;
+                t[EM_HEADER_SIZE] ^= 0x01;
+                err.clear();
+                expect("em_verify_signature tampered body",
+                       em_verify_signature(t.data(), t.size(), pub_a.data(), &err), false);
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                LoadedModule lm; err.clear();
+                expect("load_em_bytes tampered body",
+                       load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, nullptr), false);
+            }
+
+            // Tampered signature byte rejected.
+            {
+                auto t = signed_v5;
+                t[t.size() - 1] ^= 0x80;
+                err.clear();
+                expect("em_verify_signature tampered sig",
+                       em_verify_signature(t.data(), t.size(), pub_a.data(), &err), false);
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                LoadedModule lm; err.clear();
+                expect("load_em_bytes tampered sig",
+                       load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, nullptr), false);
+            }
+
+            // Corrupt / truncated EMSG trailers rejected.
+            {
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                auto expect_bad = [&](const char* tag, const std::vector<uint8_t>& buf) {
+                    err.clear();
+                    expect((std::string("verify reject ") + tag).c_str(),
+                           em_verify_signature(buf.data(), buf.size(), pub_a.data(), &err), false);
+                    LoadedModule lm; err.clear();
+                    expect((std::string("load(signed) reject ") + tag).c_str(),
+                           load_em_bytes(buf.data(), buf.size(), lm, &err, nullptr, &natives, &vp, nullptr), false);
+                    LoadedModule lm2; err.clear();
+                    expect((std::string("load(dev) reject ") + tag).c_str(),
+                           load_em_bytes(buf.data(), buf.size(), lm2, &err, nullptr, &natives, nullptr, nullptr), false);
+                };
+                // Truncated trailer (magic + 8 bytes only)
+                { auto b = unsigned_v5; u32(b, EM_SIG_MAGIC); u32(b, uint32_t(unsigned_v5.size())); u32(b, 0); expect_bad("truncated trailer", b); }
+                // Lying payload_len (+4 and -4)
+                { auto b = signed_v5; size_t off = unsigned_v5.size() + 4; b[off] = uint8_t(b[off] + 4); expect_bad("payload_len +4", b); }
+                { auto b = signed_v5; size_t off = unsigned_v5.size() + 4; b[off] = uint8_t(b[off] - 4); expect_bad("payload_len -4", b); }
+                // Extra trailing garbage byte after valid EMSG
+                { auto b = signed_v5; b.push_back(0xEE); expect_bad("trailing byte after EMSG", b); }
+                // Bad magic in EMSG header
+                { auto b = signed_v5; b[unsigned_v5.size()] ^= 0xFF; expect_bad("bad EMSG magic", b); }
+            }
+
+            // em_sign_bytes / em_verify_signature defensive checks.
+            {
+                std::vector<uint8_t> tmp;
+                err.clear();
+                expect("em_sign_bytes rejects double sign",
+                       em_sign_bytes(signed_v5, pub_a, priv_a, tmp, &err), false);
+                expect("em_sign_bytes rejects key mismatch",
+                       em_sign_bytes(unsigned_v5, pub_b, priv_a, tmp, &err), false);
+                expect("em_sign_bytes rejects short buf",
+                       em_sign_bytes(std::vector<uint8_t>(10, 0), pub_a, priv_a, tmp, &err), false);
+                expect("em_verify_signature rejects null",
+                       em_verify_signature(nullptr, 200, nullptr, &err), false);
+                std::array<uint8_t, 32> zero_pk{};
+                expect("em_verify_signature rejects zero required_pubkey",
+                       em_verify_signature(signed_v5.data(), signed_v5.size(), zero_pk.data(), &err), false);
+                EmLoadPolicy bad_pol; bad_pol.required_pubkey = zero_pk.data();
+                LoadedModule lm; err.clear();
+                expect("load_em_bytes rejects zero required_pubkey",
+                       load_em_bytes(signed_v5.data(), signed_v5.size(), lm, &err, nullptr, &natives, nullptr, &bad_pol), false);
+            }
+
+            // Combined EMDB + EMSG round-trip on v5.
+            {
+                EmModule v5_dbg = v5_mod;
+                v5_dbg.checked_arith = true;
+                auto di = std::make_shared<EmDebugInfo>();
+                auto sm = std::make_shared<SourceMap>();
+                sm->files = {"signed.ember"};
+                sm->segs = {{1, 4, 0, 1}};
+                di->smap = sm;
+                di->fns.push_back({0u, {{0u, 1u, 1u}}});
+                v5_dbg.debug_info = di;
+
+                std::vector<uint8_t> v5_dbg_unsigned;
+                std::vector<uint8_t> v5_dbg_signed;
+                expect("write unsigned v5+EMDB", write_em_bytes_v5(v5_dbg, v5_dbg_unsigned, &err), true);
+                expect("write signed v5+EMDB",
+                       write_em_bytes_v5_signed(v5_dbg, v5_dbg_signed, pub_a, priv_a, &err), true);
+                expect("v5+EMDB+EMSG size", v5_dbg_signed.size() == v5_dbg_unsigned.size() + EM_SIG_BLOCK_SIZE, true);
+
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                EmLoadPolicy pol; pol.arith_mode = EmArithMode::DebugOnly;
+                {
+                    LoadedModule lm; err.clear();
+                    expect("load signed v5+EMDB",
+                           load_em_bytes(v5_dbg_signed.data(), v5_dbg_signed.size(), lm, &err, nullptr, &natives, &vp, &pol), true);
+                    expect("signed v5+EMDB checked_arith", lm.checked_arith, true);
+                }
+
+                // Flipping a byte inside EMDB breaks the EMSG signature.
+                {
+                    auto t = v5_dbg_signed;
+                    // Last byte before EMSG is inside EMDB payload.
+                    t[v5_dbg_unsigned.size() - 1] ^= 0x01;
+                    LoadedModule lm; err.clear();
+                    expect("tampered EMDB byte rejected",
+                           load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, &pol), false);
+                }
+
+                // Extra byte after EMDB+EMSG rejected.
+                {
+                    auto t = v5_dbg_signed;
+                    t.push_back(0xAA);
+                    LoadedModule lm; err.clear();
+                    expect("trailing byte after EMDB+EMSG rejected(signed)",
+                           load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, &pol), false);
+                    LoadedModule lm2; err.clear();
+                    expect("trailing byte after EMDB+EMSG rejected(dev)",
+                           load_em_bytes(t.data(), t.size(), lm2, &err, nullptr, &natives, nullptr, &pol), false);
+                }
+
+                // Truncated EMSG after EMDB rejected.
+                {
+                    auto t = v5_dbg_unsigned;
+                    u32(t, EM_SIG_MAGIC);
+                    u32(t, uint32_t(v5_dbg_unsigned.size()));
+                    LoadedModule lm; err.clear();
+                    expect("truncated EMSG after EMDB rejected(signed)",
+                           load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, &pol), false);
+                    LoadedModule lm2; err.clear();
+                    expect("truncated EMSG after EMDB rejected(dev)",
+                           load_em_bytes(t.data(), t.size(), lm2, &err, nullptr, &natives, nullptr, &pol), false);
+                }
+            }
+
+            // Valid signed v6 identity module round-trip.
+            {
+                EmModule v6_mod = v5_mod;
+                v6_mod.has_v6 = true;
+                auto m = std::make_shared<EmV6Metadata>();
+                m->strategy_id = "implicit-keyed-v1";
+                m->strategy_version = 1u;
+                m->dispatch_mode = EM_V6_DISPATCH_IDENTITY;
+                m->logical_slot_count = 1u;
+                m->physical_slot_count = 1u;
+                m->capabilities = {
+                    {EM_V6_CAP_BLOB_V2_RE_EMIT, 1u},
+                    {EM_V6_CAP_DISPATCH_STRATEGY, 1u},
+                    {EM_V6_CAP_DISPATCH_MODE, EM_V6_DISPATCH_IDENTITY},
+                    {EM_V6_CAP_ABI_DOMAIN_SET, 1u},
+                };
+                EmV6DomainDescriptor dom;
+                dom.abi_fingerprint = 0x123456789abcdef0ull;
+                dom.dispatch_domain = "default";
+                dom.physical_base = 0; dom.physical_count = 1;
+                dom.logical_count = 1; dom.logical_slots = {0};
+                m->domains.push_back(dom);
+                EmV6LogicalRoute lr;
+                lr.logical_slot = 0; lr.domain_index = 0; lr.ordinal = 0;
+                lr.abi_fingerprint = dom.abi_fingerprint; lr.dispatch_domain = dom.dispatch_domain;
+                m->logical_routes.push_back(lr);
+                EmV6PhysicalEntry pe;
+                pe.physical_slot = 0; pe.abi_fingerprint = dom.abi_fingerprint;
+                pe.dispatch_domain = dom.dispatch_domain; pe.name = "answer";
+                pe.is_padding = false; pe.logical_slot = 0; pe.domain_index = 0; pe.ordinal = 0;
+                m->physical_entries.push_back(pe);
+                v6_mod.v6 = m;
+
+                std::vector<uint8_t> signed_v6;
+                err.clear();
+                expect("write_em_bytes_v6_signed",
+                       write_em_bytes_v6_signed(v6_mod, signed_v6, pub_a, priv_a, &err), true);
+                EmV6HostCaps caps;
+                caps.blob_v2_re_emit = true;
+                caps.registered_strategies.push_back({"implicit-keyed-v1", 1u});
+                caps.allow_identity_mode = true;
+                caps.supports_all_abi_domains = true;
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub_a);
+                {
+                    LoadedModule lm; err.clear();
+                    expect("load signed v6 with keyring",
+                           load_em_bytes(signed_v6.data(), signed_v6.size(), lm, &err, nullptr, &natives, &vp, nullptr, &caps), true);
+                    expect("signed v6 format_version", lm.format_version == EM_VERSION_V6, true);
+                }
+                {
+                    EmLoadPolicy pol; pol.require_signature = true; pol.required_pubkey = pub_a.data();
+                    LoadedModule lm; err.clear();
+                    expect("load signed v6 with required_pubkey",
+                           load_em_bytes(signed_v6.data(), signed_v6.size(), lm, &err, nullptr, &natives, nullptr, &pol, &caps), true);
+                }
+                {
+                    auto t = signed_v6;
+                    t[EM_HEADER_SIZE] ^= 0x01; // flip v6 metadata magic
+                    LoadedModule lm; err.clear();
+                    expect("tampered signed v6 metadata rejected",
+                           load_em_bytes(t.data(), t.size(), lm, &err, nullptr, &natives, &vp, nullptr, &caps), false);
+                }
+            }
+        }
     }
 
     std::printf("em loader hardening: %s\n", failures ? "FAIL" : "PASS");

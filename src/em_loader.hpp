@@ -187,6 +187,17 @@ struct EmLoadPolicy {
     bool context_reg_guards = false;
     void* trap_stub = nullptr;
     EmArithMode arith_mode = EmArithMode::ReleaseOnly;
+    // Optional signature enforcement (defaults keep all existing unsigned
+    // callers compatible):
+    //   - require_signature: reject any unsigned module (even if no keyring
+    //     was passed; fails closed if neither EmVerifyPolicy::trusted_keys nor
+    //     required_pubkey is supplied).
+    //   - required_pubkey: optional 32-byte Ed25519 public key pinning. When
+    //     non-null, the module must carry a valid EMSG trailer signed by this
+    //     exact key (and, if EmVerifyPolicy::trusted_keys is also non-empty,
+    //     the key must be present in that keyring).
+    bool require_signature = false;
+    const uint8_t* required_pubkey = nullptr;
 };
 
 struct EmV6HostCaps {

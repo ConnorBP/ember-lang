@@ -34,11 +34,6 @@
 #include <vector>
 
 #include "../thirdparty/ed25519/ed25519_ember.hpp"
-// F138: group-element decoding for trusted-key validation (vendored orlp C;
-// ge.h / fe.h carry no extern "C" guard of their own).
-extern "C" {
-#include "../thirdparty/ed25519/ge.h"
-}
 
 // F67: keyed same-module call lowering (ember_resolve_keyed_dispatch called
 // from JIT code with the route word in r15) exists only in the x86-64 IR
@@ -163,31 +158,41 @@ uint64_t read_u64_le_at(const std::vector<uint8_t>& b, size_t off) {
     return v;
 }
 
-// F138: a trusted key must be a canonical encoding of a point of large order.
-// orlp's ed25519_verify accepts small-order public keys; under such a key
-// [h]A takes at most 8 values, so anyone can forge a signature for any
-// message (under the identity key, (R = enc(B), S = 1) verifies everything).
-// A keyring entry that is all-zero (order 4) or 01 00..00 (identity) — e.g.
-// left by an unchecked failed key-file read — must fail the load instead of
-// silently enabling a forgeable "signed-only" mode.
+// F138: delegate to the shared canonical/on-curve/large-order check in em_writer.cpp.
 bool trusted_key_valid(const std::array<uint8_t, 32>& k) {
-    // Canonical y: y (the low 255 bits) must be < p = 2^255 - 19, i.e. NOT
-    // (k[31] & 0x7f) == 0x7f, k[30..1] == 0xff, k[0] >= 0xed.
-    bool y_ge_p = (k[31] & 0x7fu) == 0x7fu && k[0] >= 0xedu;
-    for (size_t i = 1; y_ge_p && i < 31; ++i) y_ge_p = (k[i] == 0xffu);
-    if (y_ge_p) return false;
-    ge_p3 a;
-    if (ge_frombytes_negate_vartime(&a, k.data()) != 0) return false;  // not on the curve
-    // Small order (identity / order 2 / 4 / 8): [8]A is the identity.
-    ge_p1p1 t;
-    for (int i = 0; i < 3; ++i) {
-        ge_p3_dbl(&t, &a);
-        ge_p1p1_to_p3(&a, &t);
+    return em_pubkey_is_valid(k);
+}
+
+bool file_has_trailing_emsg(const std::vector<uint8_t>& file) {
+    if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) return false;
+    return read_u32_le_at(file, file.size() - EM_SIG_BLOCK_SIZE) == EM_SIG_MAGIC;
+}
+
+const ed25519::PubKey* match_trusted_key(const ed25519::PubKey& pk,
+                                         const EmVerifyPolicy* verify,
+                                         const ed25519::PubKey* required_pk,
+                                         std::string* err) {
+    if (required_pk) {
+        if (std::memcmp(required_pk->data(), pk.data(), EM_SIG_PUBKEY_SIZE) != 0) {
+            set_error(err, "em_loader: signature: module signed by a different key than required_pubkey");
+            return nullptr;
+        }
+        if (verify && verify->signed_only()) {
+            for (const auto& k : verify->trusted_keys) {
+                if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) return &k;
+            }
+            set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
+            return nullptr;
+        }
+        return required_pk;
     }
-    uint8_t enc[32];
-    ge_p3_tobytes(enc, &a);
-    static const uint8_t kIdentity[32] = {1};
-    return std::memcmp(enc, kIdentity, sizeof(kIdentity)) != 0;
+    if (verify && verify->signed_only()) {
+        for (const auto& k : verify->trusted_keys) {
+            if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) return &k;
+        }
+    }
+    set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
+    return nullptr;
 }
 
 std::string raw_x86_rejection_message(uint32_t version) {
@@ -201,10 +206,11 @@ std::string raw_x86_rejection_message(uint32_t version) {
 // read here; parse_file (header, V6 metadata, function records, relocations,
 // native-binding resolution) and the V6 capability/topology validation never
 // see unauthenticated bytes. Returns false + *err when the module must be
-// rejected; true when parsing may proceed (a verified v4 module, or a header
-// too malformed to classify, which parse_file then rejects with its own
+// rejected; true when parsing may proceed (a verified v4/v5/v6 module, or a
+// header too malformed to classify, which parse_file then rejects with its own
 // format error before touching anything else).
-bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy& verify,
+bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy* verify,
+                          const ed25519::PubKey* required_pk,
                           bool allow_raw_x86, std::string* err) {
     if (file.size() < 8) return true;                 // parse_file: truncated header
     const uint32_t magic = read_u32_le_at(file, 0);
@@ -221,13 +227,21 @@ bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy
         set_error(err, raw_x86_rejection_message(version));
         return false;
     }
-    if (version != EM_VERSION) {
-        // Every non-v4 version (v1/v2/v3/v5/v6) is unsigned.
+    const bool version_may_be_signed =
+        (version == EM_VERSION || version == EM_VERSION_V5 || version == EM_VERSION_V6);
+    if (!version_may_be_signed) {
+        // v1/v2/v3 are unsigned legacy formats.
         set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                        std::to_string(version) + " module");
         return false;
     }
-    if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
+    if (version == EM_VERSION_V5 || version == EM_VERSION_V6) {
+        if (!file_has_trailing_emsg(file)) {
+            set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
+                           std::to_string(version) + " module");
+            return false;
+        }
+    } else if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
         set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
         return false;
     }
@@ -244,14 +258,8 @@ bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy
     ed25519::Sig sig{};
     std::memcpy(pk.data(), file.data() + blk + 8, EM_SIG_PUBKEY_SIZE);
     std::memcpy(sig.data(), file.data() + blk + 8 + EM_SIG_PUBKEY_SIZE, EM_SIG_SIGNATURE_SIZE);
-    const ed25519::PubKey* trusted = nullptr;
-    for (const auto& k : verify.trusted_keys) {
-        if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) { trusted = &k; break; }
-    }
-    if (!trusted) {
-        set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
-        return false;
-    }
+    const ed25519::PubKey* trusted = match_trusted_key(pk, verify, required_pk, err);
+    if (!trusted) return false;
     if (!ed25519::verify(sig, file.data(), blk, *trusted)) {
         set_error(err, "em_loader: signature: Ed25519 verification FAILED (module content does not match its signature; possible tampering)");
         return false;
@@ -1454,21 +1462,14 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
     }
 
     // Optional trailing debug section ("EMDB"), emitted only under --debug.
-    // For v4 it sits immediately before the 104-byte signature block; for all
-    // other versions it runs to EOF. The signed payload covers everything
-    // before the signature block, including any debug section.
-    if (version == EM_VERSION) {
-        if (rd.remaining() > EM_SIG_BLOCK_SIZE) {
-            uint32_t next_magic = 0;
-            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
-                set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
-                return false;
-            }
-            if (!parse_debug_section(rd, uint64_t(file.size()) - EM_SIG_BLOCK_SIZE, slot_seen, mod.debug_info, err))
-                return false;
-        }
+    // For v4, an EMSG signature block is mandatory at EOF (after any EMDB).
+    // For v5/v6, an EMSG signature block is optional at EOF (after any EMDB).
+    // In all cases, the signed payload covers bytes[0 .. sig_block_start),
+    // including any EMDB debug section.
+    auto parse_emsg_trailer = [&]() -> bool {
         if (rd.remaining() != EM_SIG_BLOCK_SIZE) {
-            set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+            set_error(err, "em_loader: format: v" + std::to_string(version) +
+                           " module has a malformed signature block (wrong trailing size)");
             return false;
         }
         const uint64_t payload_end = rd.pos;
@@ -1487,7 +1488,7 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         // signed range is a lie — a truncated or padded file would verify
         // against a different byte range than the loader actually parsed). This
         // is a structural cross-check; cryptographic verification happens in
-        // load_em_file_impl.
+        // load_em_bytes_impl.
         if (sig_payload_len != payload_end) {
             set_error(err, "em_loader: format: signature payload length does not match content length");
             return false;
@@ -1502,6 +1503,56 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         std::memcpy(mod.signature.data(), sg, EM_SIG_SIGNATURE_SIZE);
         mod.sig_payload_len = sig_payload_len;
         mod.has_signature_block = true;
+        return true;
+    };
+    if (version == EM_VERSION) {
+        if (rd.remaining() > EM_SIG_BLOCK_SIZE) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
+                set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+                return false;
+            }
+            if (!parse_debug_section(rd, uint64_t(file.size()) - EM_SIG_BLOCK_SIZE, slot_seen, mod.debug_info, err))
+                return false;
+        }
+        if (!parse_emsg_trailer()) return false;
+    } else if (version == EM_VERSION_V5 || version == EM_VERSION_V6) {
+        if (rd.remaining() > 0) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic)) {
+                set_error(err, "em_loader: format: trailing bytes after name directory");
+                return false;
+            }
+            if (next_magic == EM_DEBUG_MAGIC) {
+                if (rd.remaining() < 12) {
+                    set_error(err, "em_loader: debug: truncated debug section header");
+                    return false;
+                }
+                const uint32_t debug_len = read_u32_le_at(file, static_cast<size_t>(rd.pos) + 8);
+                uint64_t dbg_hdr_end = 0, dbg_end = 0;
+                if (!checked_add(rd.pos, 12u, dbg_hdr_end) ||
+                    !checked_add(dbg_hdr_end, debug_len, dbg_end) ||
+                    dbg_end > uint64_t(file.size())) {
+                    set_error(err, "em_loader: debug: debug_len does not match remaining section bytes");
+                    return false;
+                }
+                const bool has_sig_after = dbg_end < uint64_t(file.size());
+                if (has_sig_after && uint64_t(file.size()) - dbg_end != EM_SIG_BLOCK_SIZE) {
+                    set_error(err, "em_loader: format: v" + std::to_string(version) +
+                                   " module has a malformed signature block (wrong trailing size)");
+                    return false;
+                }
+                if (!parse_debug_section(rd, dbg_end, slot_seen, mod.debug_info, err))
+                    return false;
+                if (has_sig_after && !parse_emsg_trailer())
+                    return false;
+            } else if (next_magic == EM_SIG_MAGIC) {
+                if (!parse_emsg_trailer()) return false;
+            } else {
+                set_error(err, "em_loader: format: trailing bytes after name directory");
+                return false;
+            }
+        }
     } else {
         if (rd.remaining() > 0) {
             uint32_t next_magic = 0;
@@ -1626,6 +1677,19 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     }
 
     const bool signed_only = verify && verify->signed_only();
+    const bool has_required_pubkey = load_policy && load_policy->required_pubkey != nullptr;
+    const bool require_sig_flag = load_policy && load_policy->require_signature;
+    ed25519::PubKey required_pk_val{};
+    const ed25519::PubKey* required_pk = nullptr;
+    if (has_required_pubkey) {
+        std::memcpy(required_pk_val.data(), load_policy->required_pubkey, EM_SIG_PUBKEY_SIZE);
+        if (!trusted_key_valid(required_pk_val)) {
+            set_error(err, "em_loader: signature: invalid required_pubkey "
+                           "(non-canonical, not on the curve, or of small order)");
+            return false;
+        }
+        required_pk = &required_pk_val;
+    }
     if (signed_only) {
         // F138: every trusted key must be a canonical, large-order point. A
         // small-order key (all-zero, identity, ...) makes signatures forgeable
@@ -1638,8 +1702,28 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 return false;
             }
         }
+        if (required_pk) {
+            bool found = false;
+            for (const auto& k : verify->trusted_keys) {
+                if (std::memcmp(k.data(), required_pk->data(), EM_SIG_PUBKEY_SIZE) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                set_error(err, "em_loader: signature: required_pubkey is not in the host's trusted keyring");
+                return false;
+            }
+        }
+    }
+    const bool need_sig = signed_only || has_required_pubkey;
+    if (require_sig_flag && !need_sig) {
+        set_error(err, "em_loader: signature: require_signature is set but no verification key was provided");
+        return false;
+    }
+    if (need_sig) {
         // F141: authenticate before parsing (see signed_only_precheck).
-        if (!signed_only_precheck(file, *verify, allow_raw_x86, err)) return false;
+        if (!signed_only_precheck(file, verify, required_pk, allow_raw_x86, err)) return false;
     }
 
     ParsedModule parsed;
@@ -1880,43 +1964,31 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // In signed-only mode signed_only_precheck already authenticated the raw
     // bytes BEFORE parse_file (F141); this post-parse check is kept as a
     // backstop (it also re-binds the verified range to the parsed payload_end).
-    if (parsed.version == EM_VERSION) {
-        // v4: signed module. Requires a verification key.
-        if (!signed_only) {
-            set_error(err, "em_loader: signature: v4 module requires a verification key; host provided none (dev mode cannot run signed code unverified)");
+    if (parsed.version == EM_VERSION || parsed.has_signature_block) {
+        // Signed module (mandatory v4, or optional EMSG on v5/v6). Requires a
+        // verification key.
+        if (!need_sig) {
+            set_error(err, "em_loader: signature: v" + std::to_string(parsed.version) +
+                           " module requires a verification key; host provided none (dev mode cannot run signed code unverified)");
             return false;
         }
-        // Find the trusted key matching the module's pubkey_id. A v4 module
-        // with an untrusted key is rejected with a clear error rather than a
-        // generic verify-failed (so a host can tell "wrong keychain" from
-        // "tampered content").
-        const ed25519::PubKey* trusted = nullptr;
-        for (const auto& k : verify->trusted_keys) {
-            if (std::memcmp(k.data(), parsed.pubkey_id.data(), EM_SIG_PUBKEY_SIZE) == 0) {
-                trusted = &k;
-                break;
-            }
-        }
-        if (!trusted) {
-            set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
-            return false;
-        }
+        const ed25519::PubKey* trusted = match_trusted_key(parsed.pubkey_id, verify, required_pk, err);
+        if (!trusted) return false;
         // Verify the Ed25519 signature over the content bytes (0 .. payload_len).
         // `file` holds the full file; the signed payload is the leading
-        // `sig_payload_len` bytes (header -> name directory), which parse_file
-        // cross-checked against the parser position.
+        // `sig_payload_len` bytes (header -> name directory / optional EMDB),
+        // which parse_file cross-checked against the parser position.
         if (!ed25519::verify(parsed.signature, file.data(), parsed.sig_payload_len, *trusted)) {
             set_error(err, "em_loader: signature: Ed25519 verification FAILED (module content does not match its signature; possible tampering)");
             return false;
         }
     } else {
-        // Every non-v4 version — v1/v2/v3 AND the IR formats v5/v6 — is
-        // unsigned. In signed-only mode the host mandated signed modules, so
-        // reject (signed_only_precheck already did, before parsing; this is
-        // the backstop). In dev mode (no keys) accept (the development
-        // convenience the audit names). INVARIANT: no version-specific
-        // staging/publish path may be added above this gate.
-        if (signed_only) {
+        // Unsigned module (v1/v2/v3 or unsigned v5/v6). In signed-only /
+        // required_pubkey mode the host mandated signed modules, so reject
+        // (signed_only_precheck already did, before parsing; this is the
+        // backstop). In dev mode (no keys) accept. INVARIANT: no
+        // version-specific staging/publish path may be added above this gate.
+        if (need_sig) {
             set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                            std::to_string(parsed.version) + " module");
             return false;

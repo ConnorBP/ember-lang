@@ -87,4 +87,24 @@ bool write_em_bytes_v5(const EmModule& mod, std::vector<uint8_t>& out, std::stri
 bool write_em_file_v6(const EmModule& mod, const char* path, std::string* err);
 bool write_em_bytes_v6(const EmModule& mod, std::vector<uint8_t>& out, std::string* err);
 
+// Signed v5/v6 variants: emit the exact unsigned v5/v6 bytes (including any
+// optional EMDB debug section) and append an additive EMSG Ed25519 trailer
+// covering the entire preceding byte range via `em_sign_bytes`.
+bool write_em_bytes_v5_signed(const EmModule& mod, std::vector<uint8_t>& out,
+                              const std::array<uint8_t, 32>& pub,
+                              const std::array<uint8_t, 64>& priv,
+                              std::string* err);
+bool write_em_file_v5_signed(const EmModule& mod, const char* path,
+                             const std::array<uint8_t, 32>& pub,
+                             const std::array<uint8_t, 64>& priv,
+                             std::string* err);
+bool write_em_bytes_v6_signed(const EmModule& mod, std::vector<uint8_t>& out,
+                              const std::array<uint8_t, 32>& pub,
+                              const std::array<uint8_t, 64>& priv,
+                              std::string* err);
+bool write_em_file_v6_signed(const EmModule& mod, const char* path,
+                             const std::array<uint8_t, 32>& pub,
+                             const std::array<uint8_t, 64>& priv,
+                             std::string* err);
+
 } // namespace ember
