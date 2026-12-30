@@ -219,6 +219,7 @@ static void restore_state(context_t* ctx, const SavedState& s) {
 // clamped to what its own stack can hold (F125).
 static void coro_enter_fresh(Coroutine* co, context_t* ctx) {
     ctx->catch_depth = 0;
+    ctx->stack_limit = 0;
     ctx->gc_frame_head = &co->gc_bridge;
     const int64_t lim = int64_t(ctx->call_depth) + int64_t(co->depth_budget);
     if (lim < int64_t(ctx->max_call_depth)) ctx->max_call_depth = int32_t(lim);
@@ -275,9 +276,9 @@ static void WINAPI coro_trampoline(PVOID lpParameter) {
     save_state(ctx, saved);
     coro_enter_fresh(co, ctx);
 
-    int64_t result  = 0;
-    bool    trapped = false;
-    int     reason  = 0;
+    volatile int64_t result  = 0;
+    volatile bool    trapped = false;
+    volatile int     reason  = 0;
 
     ctx->has_checkpoint = true;
     // EMBER_SETJMP (not raw setjmp): the JIT'd trap stub longjmps via
@@ -470,6 +471,7 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
 }
 
 static int64_t n_coroutine_next(int64_t handle) {
+    if (current_keyed_state()) return 0;   // keyed mode fail-closed (matches n_coroutine_start)
     // F93/F96: refuse from any thread but the owner BEFORE touching the mutex.
     // The owner holds g_setup_mutex across the switch below (so a host reset
     // from another thread cannot unmap a running coroutine stack); with every
@@ -527,6 +529,7 @@ static int64_t n_coroutine_next(int64_t handle) {
 }
 
 static int64_t n_coroutine_done(int64_t handle) {
+    if (current_keyed_state()) return 0;   // keyed mode fail-closed (matches n_coroutine_start)
     if (!on_owner_thread()) return 0;   // F93: never block on the owner's mutex
     std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
     Coroutine* co = raw_slot(handle);
@@ -580,6 +583,9 @@ bool coroutine_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_cou
 
 void coroutine_reset() {
     std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
+    // Refuse re-entrant reset while a coroutine is executing: deleting or
+    // unmapping the live stack is immediate UB / thread termination.
+    if (g_current_coro != nullptr) return;
     // Drop every parked GC chain BEFORE the stacks holding those records go.
     g_parked_head = nullptr;
     g_live_coros = 0;
@@ -600,7 +606,15 @@ void coroutine_reset() {
 #endif
         }
     });
-    g_current_coro = nullptr;
+    g_current_coro  = nullptr;
+    g_ctx           = nullptr;
+    g_dispatch_base = nullptr;
+    g_slot_count    = 0;
+#if defined(_WIN32)
+    g_main_fiber    = nullptr;
+#elif defined(EMBER_CORO_POSIX_CTX)
+    g_initialized   = false;
+#endif
 }
 
 bool coroutine_init_keyed(ember::ModuleInstance& inst) {
