@@ -38,6 +38,24 @@ struct P {
     // (necessarily later): checked once the whole file is parsed (TYPE_SYSTEM 16.9: forward reference).
     struct ShadowRef { std::string key, name; uint32_t line, col; };
     std::shared_ptr<std::vector<ShadowRef>> shadow_refs_ = std::make_shared<std::vector<ShadowRef>>();
+    // Lexical local/parameter names in scope while parsing function/block/lambda bodies, so
+    // `parse_size` can warn when a bare size identifier silently resolves to a global/namespace
+    // `const` despite a shadowing local or parameter.
+    std::vector<std::set<std::string>> local_scopes_;
+    struct ScopeGuard {
+        std::vector<std::set<std::string>>& scopes;
+        explicit ScopeGuard(std::vector<std::set<std::string>>& s) : scopes(s) { scopes.emplace_back(); }
+        ~ScopeGuard() { scopes.pop_back(); }
+    };
+    bool is_local_in_scope(const std::string& name) const {
+        for (const auto& sc : local_scopes_)
+            if (sc.count(name)) return true;
+        return false;
+    }
+    void record_local(const std::string& name) {
+        if (!local_scopes_.empty() && !name.empty() && name != "_")
+            local_scopes_.back().insert(name);
+    }
     // GA-LANG-14 phase 2: a growable list global starts empty. `= []` is the same as nothing; anything
     // else, and `const`, is refused here with what to write instead.
     void fix_list_global(GlobalDecl& g, bool is_const) {
@@ -186,6 +204,10 @@ struct P {
             if (uint64_t(v) > 0xFFFFFFFFull)
                 throw ParseError("array size " + std::to_string(v) + " overflows the uint32 element count (max " +
                                  std::to_string(uint64_t(0xFFFFFFFFu)) + ")", nt.line, nt.col);
+            if (q.find("::") == std::string::npos && is_local_in_scope(q)) {
+                const std::string const_key = c->ns.empty() ? q : (c->ns + "::" + q);
+                prog.size_shadow_refs.push_back({q, const_key, uint32_t(v), loc(nt)});
+            }
             return uint32_t(v);
         }
         const Token& n = expect(Tk::IntLit, what);
@@ -618,9 +640,14 @@ struct P {
         f->name = expect(Tk::Ident, "function name").text;
         f->annotations = std::move(anns);
         f->loc = loc(toks[i - 1]); // the name token just consumed; refined below
+        ScopeGuard fn_scope(local_scopes_);
         expect(Tk::LParen, "'('");
         if (!at(Tk::RParen)) {
-            do { f->params.push_back(parse_param()); } while (accept(Tk::Comma));
+            do {
+                Param p = parse_param();
+                record_local(p.name);
+                f->params.push_back(std::move(p));
+            } while (accept(Tk::Comma));
         }
         expect(Tk::RParen, "')'");
         // trailing-defaults-only (once a defaulted param appears, every
@@ -1285,6 +1312,7 @@ struct P {
             sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_;
             sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
             sub_p.const_sizes_ = const_sizes_; sub_p.shadow_refs_ = shadow_refs_;
+            sub_p.local_scopes_ = local_scopes_;
             // F113: the nested parse continues the parent's nesting budgets.
             sub_p.lambda_counter = lambda_counter;
             sub_p.expr_depth = expr_depth;
@@ -1303,6 +1331,8 @@ struct P {
                 prog.qualified_type_refs.push_back({qr.name, qr.loc});
             for (auto& hc : sub_p.prog.hidden_name_calls)
                 prog.hidden_name_calls.push_back({hc.name, hc.loc, hc.call});
+            for (auto& ss : sub_p.prog.size_shadow_refs)
+                prog.size_shadow_refs.push_back(std::move(ss));
             if (sub_p.i != sub_p.toks.size() - 1) {
                 const Token& trailing = sub_p.peek();
                 Loc rl{trailing.line, trailing.col};
@@ -1541,10 +1571,15 @@ struct P {
                 }
                 expect(Tk::RBracket, "']' to close lambda capture list");
             }
+            ScopeGuard lam_scope(local_scopes_);
             expect(Tk::LParen, "'(' after 'fn'");
             std::vector<Param> params;
             if (!at(Tk::RParen)) {
-                do { params.push_back(parse_param()); } while (accept(Tk::Comma));
+                do {
+                    Param p = parse_param();
+                    record_local(p.name);
+                    params.push_back(std::move(p));
+                } while (accept(Tk::Comma));
             }
             expect(Tk::RParen, "')'");
             std::shared_ptr<Type> ret;
@@ -1625,6 +1660,7 @@ struct P {
                 "to infer from (add ': TYPE' or an initializer)", t.line, t.col);
         }
         expect(Tk::Semicolon, "';'");
+        record_local(s->name);
         return s;
     }
 
@@ -1676,7 +1712,12 @@ struct P {
         if (at(Tk::DotDot))
             throw ParseError("a for range has two ends: write `for (i in lo..hi)`", peek().line, peek().col);
         expect(Tk::RParen, "')'");
-        Block body = parse_block();
+        Block body;
+        {
+            ScopeGuard fr_scope(local_scopes_);
+            record_local(var);
+            body = parse_block();
+        }
         const Loc fl = loc(for_tok);
         const int n = for_range_counter++;
         const std::string hname = std::string("__tc$f") + std::to_string(n) + "h";
@@ -1822,7 +1863,12 @@ struct P {
                 if (at(Tk::DotDot))
                     throw ParseError("a range has one variable: write `for (" + s->var + " in a..b)`", peek().line, peek().col);
                 expect(Tk::RParen, "')'");
-                s->body = parse_block();
+                {
+                    ScopeGuard fe_scope(local_scopes_);
+                    record_local(s->var);
+                    record_local(s->var2);
+                    s->body = parse_block();
+                }
                 return s;
             }
             // Detect for-each: IDENT 'in' ...
@@ -1835,10 +1881,15 @@ struct P {
                 s->iter = parse_expr();
                 if (at(Tk::DotDot)) return finish_for_range(t, std::move(s->var), std::move(s->iter));
                 expect(Tk::RParen, "')'");
-                s->body = parse_block();
+                {
+                    ScopeGuard fe_scope(local_scopes_);
+                    record_local(s->var);
+                    s->body = parse_block();
+                }
                 return s;
             }
             // C-style for
+            ScopeGuard for_scope(local_scopes_);
             auto s = std::make_unique<ForStmt>();
             s->loc = loc(t);
             if (at(Tk::Kw_auto)) {
@@ -1936,6 +1987,11 @@ struct P {
                     parse_pat_items(arm.pattern, arm.pattern_hi, arm.alts);
                 }
                 // Tier 1 match guards: optional `if guard_expr` before =>
+                ScopeGuard arm_scope(local_scopes_);
+                if (arm.has_struct_pat) {
+                    for (const auto& spf : arm.struct_pat.fields)
+                        if (!spf.literal) record_local(spf.name);
+                }
                 if (at(Tk::Kw_if)) {
                     adv();
                     arm.guard = parse_expr();
@@ -1965,7 +2021,11 @@ struct P {
             expect(Tk::LParen, "'(' after catch");
             s->catch_name = expect(Tk::Ident, "catch variable name").text;
             expect(Tk::RParen, "')'");
-            s->catch_body = parse_block();
+            {
+                ScopeGuard catch_scope(local_scopes_);
+                record_local(s->catch_name);
+                s->catch_body = parse_block();
+            }
             return s;
         }
         case Tk::Kw_throw: {
@@ -2000,6 +2060,7 @@ struct P {
     }
 
     Block parse_block() {
+        ScopeGuard blk_scope(local_scopes_);
         Block b;
         expect(Tk::LBrace, "'{'");
         while (!at(Tk::RBrace) && !at(Tk::Eof)) {

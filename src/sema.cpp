@@ -11248,6 +11248,18 @@ SemaResult sema(Program& prog,
         c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
     }
 
+    // Warn when a bare array/list/repeat size name resolved to a global/namespace `const`
+    // while a local or parameter of the same name was already in scope.
+    for (const auto& sr : prog.size_shadow_refs) {
+        const std::string advice = sr.const_key.find("::") != std::string::npos
+            ? "; write '" + sr.const_key + "' to silence this warning"
+            : "; rename the local/parameter or the const to avoid confusion";
+        c.sema_warn("size '" + sr.name + "' resolves to global const '" + sr.const_key +
+                    "' (" + std::to_string(sr.value) + "), not the local or parameter '" +
+                    sr.name + "' in scope" + advice,
+                    sr.loc.line, sr.loc.col);
+    }
+
     // Resolve named types: the parser sets prim=Void for all named types.
     // A named type that IS in the StructLayoutTable is a by-value struct
     // (prim stays Void). A named type that is NOT in the table is an opaque

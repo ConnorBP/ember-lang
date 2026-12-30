@@ -879,6 +879,10 @@ struct Program {
     // Calls the author wrote to a compiler-internal `__ember_*` name: the script cannot call them (sema reports "unknown function").
     struct HiddenNameCall { std::string name; Loc loc; const CallExpr* call; };
     std::vector<HiddenNameCall> hidden_name_calls;
+    // Bare array/list/repeat size names that resolved to a global/namespace `const` while a local
+    // or parameter of the same name was already in scope. Sema reports each as a warning.
+    struct SizeShadowRef { std::string name; std::string const_key; uint32_t value; Loc loc; };
+    std::vector<SizeShadowRef> size_shadow_refs;
     // The name a list is called at an index position, for the message of an index out of range: key (line << 32 | col) of the index
     // expression, value "nums" or "level.walls"; "" when two lists are indexed at one position (the old text stays). Only growable and
     // bounded lists are noted; arrays and slices keep the plain message.

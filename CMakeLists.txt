@@ -2493,6 +2493,16 @@ add_test(NAME foreach_remove_no_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_after_walk.ember)
 set_tests_properties(foreach_remove_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
 
+# Phase 1 follow-up: a bare array/list/repeat size name that resolves to a global/namespace const
+# while a local or parameter of the same name is in scope warns (non-fatal) instead of staying silent.
+add_test(NAME size_name_shadow_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_size_name_shadow_warns.ember)
+set_tests_properties(size_name_shadow_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION ":9:16: size 'N' resolves to global const 'N' \\(4\\), not the local or parameter 'N' in scope")
+add_test(NAME size_name_no_shadow
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_size_name_no_shadow.ember)
+set_tests_properties(size_name_no_shadow PROPERTIES FAIL_REGULAR_EXPRESSION "resolves to global const")
+
 # GA-DIAG: inside a namespace `f()` means M::f first; the warning names both (the fixture's result is the exit code 111)
 add_test(NAME ns_inner_function_first_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_ns_inner_function_first.ember)
