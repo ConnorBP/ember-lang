@@ -130,7 +130,11 @@
 #  include <fcntl.h>     // open(O_EXCL, 0600): `ember test` stderr capture file
 #  include <csignal>     // GA-DIAG-04: --debug SIGSEGV/SIGILL crash handler
 #  if !defined(EMBER_WASM_INTERP) && !defined(__EMSCRIPTEN__)
-#    include <ucontext.h>
+#    if defined(__APPLE__)
+#      include <sys/ucontext.h>
+#    else
+#      include <ucontext.h>
+#    endif
 #  endif
 #  include <sys/wait.h>
 #  include <sys/types.h>
