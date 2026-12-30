@@ -433,6 +433,7 @@ valid_ns_struct_qualified.ember	refused:CallIndirect,CallTargetGuard,aggregate_p
 valid_ns_types_fstring.ember	frontend
 valid_ns_types_import.ember	refused:aggregate_param,struct_arg,struct_return
 valid_obf_str_encrypt.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
+valid_prepass_fixed_array_view.ember	refused:aggregate_param,aggregate_return,aggregate_slot
 valid_repeat_local.ember	refused:CopyBytes
 valid_resize_lists.ember	refused:aggregate_param,aggregate_slot
 valid_resize_user_fn.ember	refused:aggregate_param,aggregate_slot
@@ -470,6 +471,7 @@ valid_subslice_escape_ok.ember	refused:aggregate_param,aggregate_return,aggregat
 valid_subslice_loop_hi_inrange.ember	refused:aggregate_slot
 valid_subslice_loop_inrange.ember	refused:aggregate_slot
 valid_subslice_matchdefer.ember	refused:aggregate_slot
+valid_subslice_named_const_bounds.ember	refused:aggregate_slot
 valid_subslice_order.ember	refused:aggregate_param,aggregate_slot
 valid_subslice_order_leaf.ember	refused:aggregate_slot
 valid_threads.ember	frontend

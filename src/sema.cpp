@@ -561,16 +561,22 @@ static int int_type_bits(const Type* t) {
     default: return 64;
     }
 }
-static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
+struct ConstIndexLookup {
+    const void* ctx = nullptr;
+    bool (*fn)(const void* ctx, const Ident& id, int64_t& out) = nullptr;
+};
+static bool try_eval_const_index_exact(const Expr& e, int64_t& out, ConstIndexLookup lookup = {}) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_index_exact");
     int64_t lo, hi;
     if (!int_type_range(e.ty, lo, hi)) return false;
     int64_t v = 0;
     if (auto* lit = ast_as<const IntLit*>(&e)) {
         v = lit->v;
+    } else if (auto* id = ast_as<const Ident*>(&e)) {
+        if (!lookup.fn || !lookup.fn(lookup.ctx, *id, v)) return false;
     } else if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t x;
-        if (!try_eval_const_index_exact(*u->operand, x)) return false;
+        if (!try_eval_const_index_exact(*u->operand, x, lookup)) return false;
         if (u->op == UnaryExpr::Op::Neg) {
             if (x == INT64_MIN) return false;
             v = -x;
@@ -581,8 +587,8 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
         }
     } else if (auto* b = ast_as<const BinExpr*>(&e)) {
         int64_t l, r;
-        if (!try_eval_const_index_exact(*b->lhs, l)) return false;
-        if (!try_eval_const_index_exact(*b->rhs, r)) return false;
+        if (!try_eval_const_index_exact(*b->lhs, l, lookup)) return false;
+        if (!try_eval_const_index_exact(*b->rhs, r, lookup)) return false;
         switch (b->op) {
         case BinExpr::Op::Add: if (__builtin_add_overflow(l, r, &v)) return false; break;
         case BinExpr::Op::Sub: if (__builtin_sub_overflow(l, r, &v)) return false; break;
@@ -606,7 +612,7 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
         default: return false;   // Div/Mod/compare: never folded for elision
         }
     } else if (auto* c = ast_as<const CastExpr*>(&e)) {
-        if (!try_eval_const_index_exact(*c->operand, v)) return false;
+        if (!try_eval_const_index_exact(*c->operand, v, lookup)) return false;
     } else {
         return false;
     }
@@ -795,7 +801,11 @@ struct Checker {
         // (`let a = V { v: C[..], n: 1 }`, `let xs = [C[..]]`, `a.v = C[..]`, `xs[0] = C[..]`).
         // Paths are dot-joined field names with "[]" for array indexing (e.g. "v", "b.v", "[].v").
         std::unordered_map<std::string, std::string> const_view_fields;
-        std::string const_view_elem; };
+        std::string const_view_elem;
+        // Exact integer value of a local declared with `const`, when its initializer folded
+        // strictly within its type's range (used by try_eval_const_index for bounds/cast checks).
+        bool has_const_int = false;
+        int64_t const_int_val = 0; };
     std::vector<std::vector<Var>> scopes;
 
     // #20 nested-lambda capture: a snapshot of the ENCLOSING scope chain at
@@ -811,6 +821,8 @@ struct Checker {
 
     struct GlobalVar { const Type* ty; bool is_const; };
     std::unordered_map<std::string, GlobalVar> globals;
+    // Exact folded integer values of `const` globals (keyed by g.key()), populated by ConstInitPass.
+    std::unordered_map<std::string, int64_t> const_global_ints;
     int loop_depth = 0;
     int switch_depth = 0;
     // V6-DoS: running total of local frame bytes in the function being
@@ -3638,6 +3650,34 @@ struct Checker {
     static size_t br_call_name_bytes(const CallExpr& c, const std::string& ns) {
         return c.name.size() + c.module_alias.size() + ns.size();
     }
+    bool resolve_const_index_ident(const Ident& id, int64_t& out) const {
+        if (const Var* v = lookup_local_var(id.name)) {
+            if (v->from_outer_frame || !v->has_const_int) return false;
+            out = v->const_int_val;
+            return true;
+        }
+        const std::string gk = global_key_in(id.name, current_gns);
+        if (gk.empty()) return false;
+        auto it = const_global_ints.find(gk);
+        if (it == const_global_ints.end()) return false;
+        out = it->second;
+        return true;
+    }
+    bool try_eval_const_index(const Expr& e, int64_t& out) const {
+        ConstIndexLookup lookup{this, [](const void* ctx, const Ident& id, int64_t& v) {
+            return static_cast<const Checker*>(ctx)->resolve_const_index_ident(id, v);
+        }};
+        return try_eval_const_index_exact(e, out, lookup);
+    }
+    mutable std::unordered_map<const Type*, const Type*> prepass_slice_cache;
+    const Type* prepass_slice_of(const std::shared_ptr<Type>& elem) const {
+        auto it = prepass_slice_cache.find(elem.get());
+        if (it != prepass_slice_cache.end()) return it->second;
+        prog->type_store.push_back(std::make_shared<Type>(make_slice(elem)));
+        const Type* res = prog->type_store.back().get();
+        prepass_slice_cache.emplace(elem.get(), res);
+        return res;
+    }
     // The statically known type of a path expression (Ident / field / element
     // chain), or nullptr. (Each level charges the step meter: a path read
     // walks up to 64 levels per node an expression walk visits.)
@@ -3666,9 +3706,14 @@ struct Checker {
         }
         if (auto* vw = ast_as<const ViewExpr*>(&e)) {
             br_tick();
-            // a view of a slice is that same slice type (array bases stay unknown here)
+            // A view of a slice is that same slice type; a view of a fixed
+            // array is its interned (cached) slice type.
             const Type* bt = prepass_path_type(*vw->base, env, depth + 1);
-            return (bt && bt->is_slice) ? bt : nullptr;
+            if (!bt) return nullptr;
+            if (bt->is_slice) return bt;
+            if (!bt->is_gc_ref && bt->array_len > 0 && bt->elem)
+                return prepass_slice_of(bt->elem);
+            return nullptr;
         }
         if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             br_tick();
@@ -6912,7 +6957,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
             // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
             int64_t cv = 0;
-            const bool cv_known = try_eval_const_index_exact(*c->operand, cv);
+            const bool cv_known = try_eval_const_index(*c->operand, cv);
             if (cv_known) {
                 const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
                 if (!ok && !is_err_ty(from))
@@ -7403,7 +7448,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // F6: only an EXACT (type-faithful, no-wrap) fold may elide the
             // runtime check; a narrow-typed index whose i64 fold differs from
             // its runtime value keeps the check (and gets no compile error).
-            if (try_eval_const_index_exact(*ix->index, idx_val)) {
+            if (try_eval_const_index(*ix->index, idx_val)) {
                 ix->index_is_const = true;
                 ix->index_const_value = idx_val;
                 if (!bt->is_slice && bt->array_len > 0) {
@@ -7496,8 +7541,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (sub) {
                 const int64_t n = int64_t(bt->array_len);
                 int64_t lo = 0, hi = n;
-                const bool lo_ok = !v->lo || try_eval_const_index_exact(*v->lo, lo);
-                const bool hi_ok = !v->hi || try_eval_const_index_exact(*v->hi, hi);
+                const bool lo_ok = !v->lo || try_eval_const_index(*v->lo, lo);
+                const bool hi_ok = !v->hi || try_eval_const_index(*v->hi, hi);
                 // every written bound folds: a statically known range
                 if (lo_ok && hi_ok) {
                     if (lo < 0 || hi < 0 || lo > hi || hi > n) {
@@ -7997,12 +8042,23 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             sema_err("a list parameter cannot be stored in '" + ls->name + "' (it would be a second name for the same list): use the list by "
                 "its own name, or write the type to make a copy of the elements (`let " + ls->name + ": " + decl_ty->to_string() + " = ...;`)",
                 ls->loc.line, ls->loc.col);
+        bool has_const_int = false;
+        int64_t const_int_val = 0;
+        if (ls->const_kw && ls->init) {
+            int64_t lo = 0, hi = 0;
+            if (int_type_range(decl_ty, lo, hi) && try_eval_const_index(*ls->init, const_int_val) &&
+                const_int_val >= lo && const_int_val <= hi) {
+                has_const_int = true;
+            }
+        }
         const std::string let_cv = (decl_ty && decl_ty->is_slice) ? const_view_source(*ls->init) : std::string();
         declare(ls->name, decl_ty, ls->is_const,
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
                 arr_elem, decl_ty && decl_ty->is_lambda &&
                           is_by_ref_capturing_lambda(*ls->init), ls, nullptr);
         if (Var* nv = lookup_local_var(ls->name)) {
+            nv->has_const_int = has_const_int;
+            nv->const_int_val = const_int_val;
             if (!let_cv.empty()) nv->const_view_of = let_cv;
             else if (ls->init) collect_const_view_agg(*nv, *ls->init);
         }
@@ -11186,6 +11242,16 @@ struct ConstInitPass {
         for (size_t i = 0; i < prog.globals.size(); ++i)
             if (!folded[i]) { state[i] = 0; failed[i] = false; }
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+        for (size_t i = 0; i < prog.globals.size(); ++i) {
+            const GlobalDecl& g = prog.globals[i];
+            if (!g.is_const || !folded[i] || failed[i] || !value[i]) continue;
+            if (value[i]->kind != ConstValue::Kind::Int) continue;
+            const Type* want = declared_type(g);
+            int64_t lo = 0, hi = 0;
+            if (!int_type_range(want, lo, hi)) continue;
+            if (value[i]->i < lo || value[i]->i > hi) continue;
+            c.const_global_ints[g.key()] = value[i]->i;
+        }
         diagnose_unfoldable_globals();
     }
 };
