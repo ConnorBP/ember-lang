@@ -1,0 +1,31 @@
+// expect: 42
+// Nested calls with and without AssignExpr in operands, plus a view-exposed
+// struct arg mutated by a later call (no AssignExpr) and lambda calls with
+// and without an assigning operand (operand-snapshot fast path, follow-up (g)).
+struct Box { n: i64; }
+struct N { a: i64; arr: i64[2]; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn inc(x: i64) -> i64 { return x + 1; }
+fn pair(a: *Box, b: *Box) -> i64 { return a.n * 10 + b.n; }
+fn add3(a: i64, b: i64, c: i64) -> i64 { return a + b + c; }
+fn poke(s: i64[]) -> i64 { s[0] = 9; return 1; }
+fn read_n(n: N, y: i64) -> i64 { return n.arr[0] * 10 + y; }
+fn main() -> i64 {
+    // 1. Nested calls with no assigns (fast path).
+    let a = inc(inc(inc(inc(inc(0))))); // 5
+    // 2. Nested call where an inner arg assigns a GC local (slow path).
+    let mut p = mk(1);
+    let b = pair(p, mk(inc((p = mk(2)).n))); // 1*10 + 3 = 13, p.n = 2
+    // 3. View-exposed struct arg with a later call and no AssignExpr.
+    let mut n: N;
+    n.arr[0] = 2;
+    let s = n.arr[..];
+    let c = read_n(n, poke(s)); // 2*10 + 1 = 21, n.arr[0] = 9
+    // 4. Lambda call without assign (fast path) and with assign (slow path).
+    let mut f = fn(x: i64) -> i64 { return x; };
+    let d = f(0); // 0
+    let mut g = fn(x: i64) -> i64 { return x + 1; };
+    let e = g(add3(0, 0, (g = fn(y: i64) -> i64 { return y + 99; })(0) - 99)); // 1
+    // 5 + 13 + 21 + 0 + 1 + p.n(2) == 42
+    return a + b + c + d + e + p.n;
+}
