@@ -116,7 +116,7 @@ struct Music {
     FilterSpec cur[3];                        // the filter each lane has now (the sequenced line or the override)
     MixSpec cur_mix;                          // active section's mix settings (reverb, sends, glue, duck)
     bool mix_active = false;                  // true when cur_mix has reverb/glue/duck active
-    uint32_t kick_trig = 0;                   // monotonic 1..8388608 counter incremented on drum kicks when ducking is active
+    uint32_t kick_trig = 0;                   // monotonic 1..8388608 counter incremented on drum kicks while mix is active
     int tps_ovr = 0;                      // 0 = section default; 2..30 = live tempo override
     int key_shift = 0;                    // -24..+24 semitone transpose
     int mode_ovr = -1;                    // -1 = section default; 0..7 = live mode remap

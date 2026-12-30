@@ -835,7 +835,7 @@ void mu_cue_step() {
         const int dr = sv_at(sv, 3, i) - '0';
         if (dr > 0 && dr < 8) {
             if (dr & 1) {
-                if (m.mix_active && m.cur_mix.duck_amt > 0) {
+                if (m.mix_active) {
                     m.kick_trig = (m.kick_trig >= 8388608u) ? 1u : (m.kick_trig + 1u);
                 }
                 mu_emit_lane(3, 2, 12, 140, 45, 80, -1, 0, 5);
@@ -947,7 +947,7 @@ void mu_step() {
         const int dr = active_at(m, sv, 3, i, st, hv) - '0';
         if (dr > 0 && dr < 8) {
             if (dr & 1) {
-                if (m.mix_active && m.cur_mix.duck_amt > 0) {
+                if (m.mix_active) {
                     m.kick_trig = (m.kick_trig >= 8388608u) ? 1u : (m.kick_trig + 1u);
                 }
                 mu_emit_lane(3, 2, 12, 140, 45, 80, -1, 0, 5);
@@ -1827,7 +1827,7 @@ void device_music_tick() {
         d.mixtab[10] = 0;
         d.mixtab[11] = mx.duck_amt;
         d.mixtab[12] = mx.duck_amt > 0 ? mx.duck_rel : 0;
-        d.mixtab[13] = mx.duck_amt > 0 ? int32_t(m.kick_trig) : 0;
+        d.mixtab[13] = int32_t(m.kick_trig);
     }
 }
 namespace {
