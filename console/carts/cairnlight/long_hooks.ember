@@ -11,20 +11,24 @@ import "long_lay.ember";
 import "long_station.ember";
 import "long_cart.ember";
 import "long_ride.ember";
+import "long_orders.ember";
+import "long_orders_art.ember";
+import "long_board.ember";
+import "long_build.ember";
 import "long_keeper.ember";
 
-fn ll_load() { lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); }                       // once, after load_looks(): pictures, blocks, models
-fn ll_new() { nt_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); }                            // a world begins from nothing: a new one, and each one before its save is read (ll_load_all), so that nothing of the world before goes into the next
-fn ll_tick() { nt_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); kp_tick(); }                       // each tick of play, after the creatures, before the camera
-fn ll_draw() { lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
-fn ll_hud() { lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); kp_hud(); }                            // last
-fn ll_busy() -> bool { return lf_busy() || bo_busy() || ct_busy() || kp_busy(); }                            // both hands are full: no digging, no placing, no blow
-fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || hb_use(id, x, y, z) || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered (in a cart, and in the press that let one out of it, always)
+fn ll_load() { ld_load(); lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); }                       // once, after load_looks(): pictures, blocks, models
+fn ll_new() { nt_new(); ld_new(); ob_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); }                            // a world begins from nothing: a new one, and each one before its save is read (ll_load_all), so that nothing of the world before goes into the next
+fn ll_tick() { nt_tick(); ld_tick(); ob_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); kp_tick(); }                       // each tick of play, after the creatures, before the camera
+fn ll_draw() { ld_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_hud() { ld_hud(); ob_hud(); lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); kp_hud(); }                            // last
+fn ll_busy() -> bool { return ld_busy() || lf_busy() || bo_busy() || ct_busy() || kp_busy(); }                            // both hands are full: no digging, no placing, no blow
+fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || ob_use(id, x, y, z) || ld_use(id, x, y, z) || hb_use(id, x, y, z) || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered (in a cart, and in the press that let one out of it, always)
 fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); }           // a block was put down
-fn ll_dug(id: i64, x: i64, y: i64, z: i64) { lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); hb_dug(id, x, y, z); kp_dug(id, x, y, z); }           // a block was broken or blown away
-fn ll_wake(id: i64, kind: i64, slept: i64) { lf_wake(id, kind, slept); ct_wake(id, kind, slept); }           // from @wake (kind 40, a cache that was emptied, needs nothing)
-fn ll_save(a: u8[], at: i64) -> i64 { return ct_save(a, fl_save(a, lk_save(a, bo_save(a, lf_save(a, at))))); }             // writes the sections, returns the next word
-fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); fl_load_save(a, at, end); ct_load_save(a, at, end); }          // reads them (tags it does not know are skipped by the caller's loop; here each package finds its own)
+fn ll_dug(id: i64, x: i64, y: i64, z: i64) { ld_dug(id, x, y, z); lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); hb_dug(id, x, y, z); kp_dug(id, x, y, z); }           // a block was broken or blown away
+fn ll_wake(id: i64, kind: i64, slept: i64) { ld_wake(id, kind, slept); lf_wake(id, kind, slept); ct_wake(id, kind, slept); }           // from @wake (kind 40, a cache that was emptied, needs nothing)
+fn ll_save(a: u8[], at: i64) -> i64 { return ct_save(a, fl_save(a, lk_save(a, bo_save(a, ob_save(a, lf_save(a, at)))))); }             // writes the sections, returns the next word
+fn ll_load_save(a: u8[], at: i64, end: i64) { lf_load_save(a, at, end); ob_load_save(a, at, end); bo_load_save(a, at, end); lk_load_save(a, at, end); fl_load_save(a, at, end); ct_load_save(a, at, end); }          // reads them (tags it does not know are skipped by the caller's loop; here each package finds its own)
 
 // a cart has one @wake: this one, which passes the thing on
 @wake

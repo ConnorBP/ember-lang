@@ -559,6 +559,9 @@ wave2_cairnlight_long() {
   # the village that wakes (ll-folk): sleeps, wakes with its fire, restart and a walk away and back, Wicks never in blocks, lines fit, gift once, light lost and found
   node "$ROOT/console/tests/cairnlight_folk_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_folk.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test failed"; sub_rc=1; }
   grep -q '^cairnlight_folk_test: PASS' "$LOGDIR/cairnlight_folk.log" || { show_log 20 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test printed no PASS line"; sub_rc=1; }
+  # loads, the order board, and village build stages (ll-orders): gather, weaknesses, carry, board orders, workshop/harbour/station/mast over restarts, boat and cart cargo
+  node "$ROOT/console/tests/cairnlight_orders_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_orders.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_orders.log"; echo "::error::cairnlight_orders_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_orders_test: PASS' "$LOGDIR/cairnlight_orders.log" || { show_log 20 "$LOGDIR/cairnlight_orders.log"; echo "::error::cairnlight_orders_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 

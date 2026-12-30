@@ -138,6 +138,7 @@ fn player_tick() {
     let mut full: i64 = WALK16;
     if (g_run != 0 && wet == 0) { full = (WALK16 * 8) / 5; }
     if (wet > 0) { full = WALK16 / 2; }
+    if (g_world == 3 && ld_good >= 0) { full = ld_good == 3 ? LD_SPEED / 2 : LD_SPEED; }      // a load in the arms: 2.5 blocks a second, iron half of that (long_orders.ember)
     let tx: i64 = ((fwd * sy + strafe * cy) * full) / 2080768;
     let tz: i64 = ((fwd * cy - strafe * sy) * full) / 2080768;
     let moving: bool = tx != 0 || tz != 0;

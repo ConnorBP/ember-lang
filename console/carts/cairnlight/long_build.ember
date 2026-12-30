@@ -1,0 +1,93 @@
+// THE LONG LAND, package ll-orders, part 3: what a village builds (plan_LONG_LAND.md 4.8). ONE drawing for each stage for every land: 0 WORKSHOP, 1 HARBOUR, 2 STATION, 3 MAST (four drawings, not thirty-two).
+// A drawing is a list of boxes (x0, y0, z0, x1, y1, z1, class) in blocks from the middle of the village's square (x east, z south, y from the ground of its flat: the floor lies at -1), put down in the
+// order of the list, y by y inside a box: the cell number k is the step. The class says what it is made of; the walls, the roof and the floor take the land's own blocks by a table of eight rows (BD_LAND).
+// Each is drawn on the free ground of the square (the lots lie round it), its door turned to the square's middle. One block is put down every 8 ticks (long_board.ember ob_build_tick), so a stage of 200 blocks
+// is 27 seconds of the Wicks' work; the step is kept with the village (ORDR), so it goes on where it stopped after sleeping or a restart. A cell that holds something that is not the land's own ground,
+// air, a leaf, a reed or a curtain (a block of yours) is skipped, and the count of the skipped is said at the end. Classes:
+const BD_AIR: i64 = 0; const BD_WALL: i64 = 1; const BD_FLOOR: i64 = 2; const BD_ROOF: i64 = 3; const BD_BEAM: i64 = 4; const BD_WIN: i64 = 5; const BD_LAMP: i64 = 6; const BD_BOARDS: i64 = 7;
+const BD_BELL: i64 = 8; const BD_STONE: i64 = 9; const BD_HEARTH: i64 = 10; const BD_LADDER: i64 = 11; const BD_SIGN: i64 = 12; const BD_BED: i64 = 13;
+// the land's own blocks: wall, roof, floor
+const BD_LAND: i64[24] = [
+    B_PLASTER, B_THATCH, B_BOARDS,         // Meadows
+    B_WOOD, B_ROOF, B_BOARDS,              // Emberwood
+    B_BOARDS, B_THATCH, B_BOARDS,          // Low Fens
+    B_SLATEBRICK, B_SLATE, B_STONE,        // The Teeth
+    B_BRICKS, B_SNOW, B_SLATE,             // The Rime
+    B_PLASTER, B_ROOF, B_CRUST,            // Pale Sands (sand falls: no sand in a wall)
+    B_CRUST, B_PLASTER, B_CRUST,           // The Kettles
+    B_CLINKER, B_SLATE, B_CLINKER];        // Cinderlands
+// 0 WORKSHOP: x 5 to 11, z -6 to -1; tall brick chimney + protruding side mill wheel + door in west wall
+const BD_W: i64[161] = [
+    5, 0 - 1, 0 - 6, 11, 0 - 1, 0 - 1, 2,        5, 0, 0 - 6, 11, 3, 0 - 6, 1,             5, 0, 0 - 1, 11, 3, 0 - 1, 1,            5, 0, 0 - 5, 5, 3, 0 - 2, 1,           11, 0, 0 - 5, 11, 3, 0 - 2, 1,
+    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            9, 6, 0 - 4, 9, 10, 0 - 4, 1,            5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
+    5, 0, 0 - 1, 5, 3, 0 - 1, 4,                 11, 0, 0 - 1, 11, 3, 0 - 1, 4,           5, 0, 0 - 4, 5, 1, 0 - 3, 0,            5, 2, 0 - 5, 5, 2, 0 - 5, 5,           5, 2, 0 - 2, 5, 2, 0 - 2, 5,
+    11, 2, 0 - 4, 11, 2, 0 - 3, 5,               8, 2, 0 - 6, 8, 2, 0 - 6, 5,             8, 2, 0 - 1, 8, 2, 0 - 1, 5,             10, 0, 0 - 5, 10, 0, 0 - 5, 9,         10, 0, 0 - 2, 10, 0, 0 - 2, 10,
+    6, 3, 0 - 3, 6, 3, 0 - 3, 6,                 9, 10, 0 - 4, 9, 10, 0 - 4, 6,           7, 0, 0, 9, 2, 0, 4];
+// 1 HARBOUR: x -12 to -4, z 2 to 7; open shed, tall timber crane jib over jetty, bell on post at (-8, 2, 2), hanging lamp
+const BD_H: i64[126] = [
+    0 - 12, 0 - 1, 2, 0 - 4, 0 - 1, 7, 2,        0 - 12, 0, 7, 0 - 4, 2, 7, 1,            0 - 12, 0, 3, 0 - 12, 2, 6, 1,          0 - 4, 0, 3, 0 - 4, 2, 6, 1,            0 - 12, 3, 2, 0 - 4, 3, 7, 3,
+    0 - 11, 4, 3, 0 - 5, 4, 6, 3,                0 - 10, 5, 4, 0 - 6, 5, 5, 3,            0 - 12, 0, 2, 0 - 12, 2, 2, 4,          0 - 8, 0, 2, 0 - 8, 1, 2, 4,           0 - 4, 0, 2, 0 - 4, 2, 2, 4,
+    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6,
+    0 - 5, 0, 8, 0 - 5, 7, 8, 4,                 0 - 8, 7, 8, 0 - 5, 7, 8, 4,             0 - 8, 6, 8, 0 - 8, 6, 8, 6];
+// 2 STATION: the bed of the line (the land's own ground, laid first: the stop and the line go into it), the hall x -8 to -2, z 4 to 8; a canopy over the platform (x -8 to -6, z -3 to 3); the line and the platform themselves are station_offer's (long_station.ember), put down last
+const BD_S: i64[217] = [
+    0 - 9, 0 - 1, 0 - 5, 0 - 6, 0 - 1, 5, 13,   0 - 8, 0 - 1, 4, 0 - 2, 0 - 1, 8, 2,         0 - 8, 0, 4, 0 - 2, 2, 4, 1,             0 - 8, 0, 8, 0 - 2, 2, 8, 1,            0 - 8, 0, 5, 0 - 8, 2, 7, 1,            0 - 2, 0, 5, 0 - 2, 2, 7, 1,
+    0 - 8, 3, 4, 0 - 2, 3, 8, 3,                 0 - 7, 4, 5, 0 - 3, 4, 7, 3,             0 - 8, 0, 4, 0 - 8, 2, 4, 4,           0 - 2, 0, 4, 0 - 2, 2, 4, 4,           0 - 8, 0, 8, 0 - 8, 2, 8, 4,
+    0 - 2, 0, 8, 0 - 2, 2, 8, 4,                 0 - 5, 0, 4, 0 - 5, 1, 4, 0,             0 - 7, 1, 8, 0 - 7, 1, 8, 5,            0 - 5, 1, 8, 0 - 5, 1, 8, 5,           0 - 3, 1, 8, 0 - 3, 1, 8, 5,
+    0 - 8, 1, 6, 0 - 8, 1, 6, 5,                 0 - 2, 1, 6, 0 - 2, 1, 6, 5,             0 - 7, 0, 7, 0 - 3, 0, 7, 7,            0 - 6, 2, 7, 0 - 6, 2, 7, 6,           0 - 8, 3, 0 - 3, 0 - 5, 3, 3, 3,
+    0 - 5, 0, 0 - 3, 0 - 5, 2, 0 - 3, 4,         0 - 5, 0, 3, 0 - 5, 2, 3, 4,             0 - 5, 0, 0 - 1, 0 - 5, 2, 0 - 1, 4,    0 - 5, 0, 1, 0 - 5, 2, 1, 4,           0 - 5, 1, 4, 0 - 5, 1, 4, 12,
+    0 - 5, 2, 0, 0 - 5, 2, 0, 6,             0 - 7, 4, 0 - 2, 0 - 7, 4, 2, 3,         0 - 4, 0, 5, 0 - 4, 0, 5, 7,           0 - 6, 0, 5, 0 - 6, 0, 5, 7,           0 - 5, 4, 5, 0 - 5, 4, 5, 6];
+// 3 MAST: a tower of 3 x 3 at x 6 to 8, z 3 to 5, platform at y=17, wide cross-yards + glowing beacon cage above
+const BD_M: i64[154] = [
+    6, 0 - 1, 3, 8, 0 - 1, 5, 2,                 6, 0, 3, 8, 16, 3, 1,                    6, 0, 5, 8, 16, 5, 1,                   6, 0, 4, 6, 16, 4, 1,                   8, 0, 4, 8, 16, 4, 1,
+    6, 5, 3, 6, 5, 3, 5,                         8, 9, 5, 8, 9, 5, 5,                     6, 13, 4, 6, 13, 4, 5,                  8, 13, 3, 8, 13, 3, 5,                  5, 17, 2, 9, 17, 6, 2,
+    5, 18, 2, 9, 18, 2, 4,                       5, 18, 6, 9, 18, 6, 4,                   5, 18, 3, 5, 18, 5, 4,                  9, 18, 3, 9, 18, 5, 4,                  7, 18, 4, 7, 18, 4, 6,
+    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0,
+    3, 14, 4, 11, 14, 4, 4,                      7, 19, 4, 7, 21, 4, 4,                   7, 22, 4, 7, 22, 4, 6,                  6, 21, 4, 8, 21, 4, 4];
+const BD_NB: i64[4] = [23, 18, 31, 22];           // boxes in each drawing's list
+global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell)
+global bd_tot: i64[4]; global bd_ready: bool = false;
+fn bd_box(d: i64, b: i64) -> i64 { return b * 7; }
+fn bd_g(d: i64, i: i64) -> i64 { return d == 0 ? BD_W[i] : (d == 1 ? BD_H[i] : (d == 2 ? BD_S[i] : BD_M[i])); }
+fn bd_vol(d: i64, b: i64) -> i64 { let o: i64 = b * 7; return (bd_g(d, o + 3) - bd_g(d, o) + 1) * (bd_g(d, o + 4) - bd_g(d, o + 1) + 1) * (bd_g(d, o + 5) - bd_g(d, o + 2) + 1); }
+fn bd_count(d: i64) -> i64 { let mut n: i64 = 0; for (let mut b: i64 = 0; b < BD_NB[d]; b += 1) { n += bd_vol(d, b); } return n; }
+// the k-th cell of drawing d (0 to bd_count - 1): left in bd_cx.., false when k is past the end
+fn bd_cell(d: i64, k: i64) -> bool {
+    let mut r: i64 = k;
+    for (let mut b: i64 = 0; b < BD_NB[d]; b += 1) {
+        let v: i64 = bd_vol(d, b);
+        if (r >= v) { r -= v; continue; }
+        let o: i64 = b * 7; let x0: i64 = bd_g(d, o); let y0: i64 = bd_g(d, o + 1); let z0: i64 = bd_g(d, o + 2);
+        let w: i64 = bd_g(d, o + 3) - x0 + 1; let dd: i64 = bd_g(d, o + 5) - z0 + 1;
+        bd_cb = b; bd_cx = x0 + r % w; bd_cz = z0 + (r / w) % dd; bd_cy = y0 + r / (w * dd); bd_cls = bd_g(d, o + 6);
+        return true;
+    }
+    return false;
+}
+fn bd_block(land: i64, cls: i64) -> i64 {
+    let l: i64 = clamp(land, 0, 7) * 3;
+    if (cls == BD_WALL) { return BD_LAND[l]; } if (cls == BD_ROOF) { return BD_LAND[l + 1]; } if (cls == BD_FLOOR) { return BD_LAND[l + 2]; }
+    if (cls == BD_BEAM) { return B_WOOD; } if (cls == BD_WIN) { return B_WIN_LIT; } if (cls == BD_LAMP) { return B_LAMP; } if (cls == BD_BOARDS) { return B_BOARDS; }
+    if (cls == BD_BELL) { return B_BELL; } if (cls == BD_STONE) { return B_WORKSTONE; } if (cls == BD_HEARTH) { return B_HEARTH; } if (cls == BD_LADDER) { return B_LADDER_1 + 2; }
+    if (cls == BD_SIGN) { return B_SIGN; } if (cls == BD_BED) { return B_LOAM; }
+    return 0;
+}
+// the block that an EARLIER box of drawing d puts into the cell (x, y, z) of the one being built (the last box before bd_cb that holds it), or -1: what the drawing itself has put there
+fn bd_prev(d: i64, land: i64, x: i64, y: i64, z: i64) -> i64 {
+    let mut p: i64 = 0 - 1;
+    for (let mut b: i64 = 0; b < bd_cb; b += 1) {
+        let o: i64 = b * 7;
+        if (x >= bd_g(d, o) && x <= bd_g(d, o + 3) && y >= bd_g(d, o + 1) && y <= bd_g(d, o + 4) && z >= bd_g(d, o + 2) && z <= bd_g(d, o + 5)) { p = bd_block(land, bd_g(d, o + 6)); }
+    }
+    return p;
+}
+// the land's own ground of a village's flat (the floor's cell and the bed): trodden stone and what each land is made of
+fn bd_ground(v: i64) -> bool { return ck_wild(v) || v == B_ROAD || v == B_SLATE || v == B_CRUST || v == B_CLINKER || v == B_STONE; }
+// may the block of cell k be put into a cell that holds v? The land's own ground at floor level, air and what grows are the drawing's, and so is a block that the drawing itself put there before;
+// anything else is somebody's (a block of yours): it stays, and the village counts it
+fn bd_may(d: i64, land: i64, v: i64) -> bool {
+    if (v == 0 || v == B_LEAF || v == B_REEDS || v == B_CURTAIN || v == B_RLEAF || v == B_SPROUT || ck_wild(v)) { return bd_cy >= 0 - 1 || v == 0; }
+    if (bd_cy == 0 - 1 && bd_ground(v)) { return true; }
+    let p: i64 = bd_prev(d, land, bd_cx, bd_cy, bd_cz);
+    return p >= 0 && v == p;
+}

@@ -126,8 +126,8 @@ class Game {
     for (const l of text.split('\n')) { if (l && /^-?\d+$/.test(l)) nums.push(+l); }
     return nums;
   }
-  // n ticks of the hooks, in steps of 100 (a tick of the console may hold 1,000,000 units)
-  run(n) { let r; while (n > 0) { const k = Math.min(n, 40); r = this.cmd(3, k); n -= k; } return this.st(r); }
+  // n ticks of the hooks, in steps of 25 (a tick of the console may hold 1,000,000 units)
+  run(n) { let r; while (n > 0) { const k = Math.min(n, 25); r = this.cmd(3, k); n -= k; } return this.st(r); }
   st(r) { return { on: r[0], ws: r[1], lit: r[2], n: r[3], stage: r[4], wn: r[5], hn: r[6], gd: r[7], viol: r[8], enter: r[9] }; }
   ready(x, y, z, yaw, pitch) { for (let i = 0; i < 1500; i++) { const r = this.cmd(2, x, y, z, yaw || 0, pitch || 0); if (r[0] >= 64) return i; } throw new Error('the land never got ready'); }
   get(x, y, z) { return this.cmd(6, x, y, z)[0]; }

@@ -68,6 +68,11 @@ fn draw_prompt() {
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (g_world == 3 && id == B_BOARD) {
+            otext(58, 80, C_TEXT, "ORDER BOARD");
+            ctext(89, C_ACCENT, kb() ? "R: READ" : (g_stk != 0 ? "L2: READ" : "B: READ"));
+            return;
+        }
         if (g_world == 3 && kp_page_at(id, px_of(c), py_of(c), pz_of(c)) >= 0) { return; }          // (a keeper's page says itself what USE does: long_keeper.ember)
         if (usable(id)) {
             oname(id, 80, C_TEXT);

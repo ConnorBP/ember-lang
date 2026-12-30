@@ -319,9 +319,11 @@ fn ll_draw_hands() {
     let ox: i64 = g_hd_ox / 2; let oy: i64 = g_hd_oy / 2;
     let glow: bool = g_hd_st > 0;
     hd_pal(0, glow);
-    spr(20, 112 + ox, 101 + oy, 0); spr(20, 16 + ox, 101 + oy, 1);          // the arms
-    spr(24, 89 + ox, 89 + oy, 0); spr(24, 39 + ox, 89 + oy, 1);
+    let ld_dy: i64 = ld_good >= 0 ? (ld_good == 3 ? 18 : 11) : 0;
+    spr(20, 112 + ox, 101 + oy + ld_dy, 0); spr(20, 16 + ox, 101 + oy + ld_dy, 1);          // the arms
+    spr(24, 89 + ox, 89 + oy + ld_dy, 0); spr(24, 39 + ox, 89 + oy + ld_dy, 1);
     palreset();
+    if (ld_good >= 0) { return; }                                                  // (a load in the arms: the arms only, the load is drawn in the world: long_orders.ember)
     if (fi_jp > 0) { pal(C_AMBER, C_DUSK); pal(C_SAND, C_SLATE); pal(C_FLAME, C_NIGHT); spr(55, 64 + ox, 92 + oy, 0); palreset(); return; }          // empty until the flame that leaps back has landed
     spr(55, 64 + ox, 92 + oy, 0);
     let f: i64 = (g_play_t >> 3) & 3;                                             // sparks over the flame
