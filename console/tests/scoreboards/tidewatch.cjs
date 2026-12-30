@@ -5,7 +5,7 @@
 // See console/tests/scoreboards_test.cjs. Every check runs on the real cart and on patched carts (negative controls).
 const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, START = 64, SELECT = 128;
 const M_TITLE = 0, M_HARBOUR = 1, M_DIVE = 2, M_SUMMARY = 3, M_VICTORY = 4;
-const TW_PAR_SECS = 3600;
+const TW_PAR_SECS = 240;
 const SAVE_MAGIC_VAL = 1414095921;
 const FIELDS = {
   mode: 'g_mode', mt: 'g_mode_t', tick: 'g_tick', camp: 'g_camp_ticks', timed: 'sbx_b(g_camp_timed)',
@@ -61,10 +61,11 @@ const INJECT = `let sbx_c: i64 = load(${S_OP});
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
   const pristine = H.readCart(root, 'tidewatch');
-  // the cart ships with its par unmeasured (TW_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other check
-  // runs the scoring with the gate switched on, so the formula stays pinned for the day the par is measured
+  // the board is live (TW_PAR_MEASURED 1, TW_PAR_SECS 240 from pars.json). The gate stays in the cart as a switch:
+  // `dark` is the cart with it off (posts nothing, see chkUnmeasured), and GATE turns it on again.
   const GATE = ['const TW_PAR_MEASURED: i64 = 0;', 'const TW_PAR_MEASURED: i64 = 1;'];
-  const src = H.patchSource(pristine, GATE);
+  const src = pristine;
+  const dark = H.patchSource(pristine, [GATE[1], GATE[0]]);
   const load = (s, online, seed) => H.loadCart(M, { src: s, online, seed: seed || 42, fields: FIELDS, inject: INJECT });
   const noReq = (c) => c.takeRequest().type === 0;
   const cmd = (c, op, a, b) => { c.setSave(S_OP, op); c.setSave(S_A, a || 0); c.setSave(S_B, b || 0); return c.tick(0); };
@@ -209,7 +210,7 @@ module.exports = async function run(ctx) {
     c.tick(A); c.tick(0); c.tick(START);
 
     // a failed post opens the latch again and A sends the same score once more
-    const T2 = 60 * 2000, MASK2 = 0x00ff;
+    const T2 = 60 * 200, MASK2 = 0x00ff;
     cmd(c, 1, T2, MASK2);
     s = c.run(26, 0);
     const want2 = expected(T2, MASK2);
@@ -236,7 +237,7 @@ module.exports = async function run(ctx) {
     const c = load(s0, true);
     toDive(c);
     let s = toVictory(c, 60 * 100 + 59, 0);
-    say(s.lb.runScore === expected(60 * 100 + 59, 0) && s.lb.runScore === 1000 + 10 * 3500, 'no relics, 100 s: 1000 + 10 * 3500 = 36000 (' + s.lb.runScore + ')');
+    say(s.lb.runScore === expected(60 * 100 + 59, 0) && s.lb.runScore === 1000 + 10 * 140, 'no relics, 100 s: 1000 + 10 * 140 = 2400 (' + s.lb.runScore + ')');
     const c2 = load(s0, true);
     toDive(c2);
     s = toVictory(c2, 60 * 5000, 0xffff);
@@ -573,7 +574,7 @@ module.exports = async function run(ctx) {
   // (h) the Warden's score is saved at the kill, before the dive ends: a reload, a crash or a power-off in between
   // still offers it on the title; the end of the dive makes it final (relics picked up after the kill count)
   function chkKill(s0, say) {
-    const T = 60 * 1700 + 11, MASK = 0x00f3;
+    const T = 60 * 170 + 11, MASK = 0x00f3;
     const c = load(s0, true);
     toDive(c);
     let s = cmd(c, 6, T, MASK);
@@ -696,7 +697,7 @@ module.exports = async function run(ctx) {
   // its dive the clock and relics then (13, 14); nothing is posted or offered, and a build with the flag on makes the score
   // from those, never from the relics held later, and posts it as a flag-on build would have
   function chkMarker(s0, say) {
-    const T = 60 * 1700 + 11, MASK = 0x00f3, MASK2 = 0x0ff3;
+    const T = 60 * 170 + 11, MASK = 0x00f3, MASK2 = 0x0ff3;
     const c = load(s0, true);
     toDive(c);
     let s = cmd(c, 6, T, MASK);
@@ -781,7 +782,7 @@ module.exports = async function run(ctx) {
     cmd(o, 6, T, MASK);
     say(o.saves()[11] === 0, 'an untimed save keeps no kill marker');
   }
-  H.verify(check, 'the Warden\'s kill saves its clock while the par is unmeasured, and a measured par posts it', chkMarker, pristine, [
+  H.verify(check, 'the Warden\'s kill saves its clock while the par is unmeasured, and a measured par posts it', chkMarker, dark, [
     { name: 'no kill marker', patches: ['        tw_wd_mark();                   // the kill-time clock, saved even while the par is unmeasured\n', ''] },
     { name: 'the marker saved only when the par is measured', patches: ['fn tw_wd_mark() {\n    if (!g_camp_timed) { return; }', 'fn tw_wd_mark() {\n    if (!g_camp_timed || TW_PAR_MEASURED == 0) { return; }'] },
     { name: 'a dark boot that loads a stale slot 10', patches: ['g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;', 'g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);'] },
@@ -795,7 +796,7 @@ module.exports = async function run(ctx) {
     { name: 'the dive-end relics kept after an accepted post', patches: ['        g_wd_emask = 0;\n        save(SAV_WARDEN_EMASK, 0);\n', ''] },
     { name: 'a marker made from the later clock', patches: ['    g_wd_ticks = g_camp_ticks + 1;', '    g_wd_ticks = g_camp_ticks + 1 + 240;'] },
   ]);
-  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
+  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, dark, [
     { name: 'the par gate switched on', patches: GATE },
   ]);
   // (z3) dark: the title shows no board hint and SELECT opens no board; with the flag on both work
@@ -815,7 +816,7 @@ module.exports = async function run(ctx) {
     s = l.tick(SELECT);
     say(s.lb.open && l.takeRequest().type === 1, 'flag on: title SELECT opens the board');
   }
-  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, dark, [
     { name: 'the title SELECT ignoring the flag', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'if (btnp(SELECT) && lb_available() != 0) {'] },
     { name: 'the title hint ignoring the flag', patches: ['    if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint\n', ''] },
   ]);
@@ -837,7 +838,7 @@ module.exports = async function run(ctx) {
     say(darkOk, 'dark: victory SELECT opens no board and queues nothing');
     say(t.lb.open && t.lb.runMode, 'flag on: victory SELECT opens initials entry');
   }
-  H.verify(check, 'dark: no victory-screen hint and no victory-screen board', chkEndDark, pristine, [
+  H.verify(check, 'dark: no victory-screen hint and no victory-screen board', chkEndDark, dark, [
     { name: 'the victory SELECT ignoring the flag', patches: ['g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT) && lb_available() != 0) {'] },
     { name: 'the victory hint ignoring the flag', patches: ['g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }', 'g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }'] },
   ]);

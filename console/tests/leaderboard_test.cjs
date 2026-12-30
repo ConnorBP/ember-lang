@@ -511,7 +511,7 @@ async function main() {
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
           'glacier_slide', 'star_hopper', 'ember_spark', 'lantern_wall', 'romis_castle', 'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'glasskey_hall'];
         const shippedBoard = (slug) => (slug === 'ember_pinball' ? 'table2' : 'main');   // pinball moved to a fresh board with its real table model
-        const darkBoards = ['tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
+        const darkBoards = [];   // all shipped boards are live (tidewatch and mosskeep went live with pars.json)
         for (const slug of arcadeCarts) {
           const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
           const raw = fs.readFileSync(fs.existsSync(marketPath) ? marketPath : path.join(ROOT, 'console', 'carts', slug + '.ember'));
