@@ -5025,6 +5025,8 @@ struct EmitCtx {
         // to disambiguate the overload. NOTE: use std::fmod (overloaded) for
         // BOTH widths — std::fmodf is not guaranteed by <cmath> on all libstdc++
         // (g++ strict rejects it); std::fmod(float,float) is the portable float form.
+        if (non_serializable_reason.empty())
+            non_serializable_reason = "float % calls a process-local fmod helper";
         if (is_f32) {
             float (*fp)(float, float) = static_cast<float(*)(float, float)>(&std::fmod);
             e.mov_reg_imm64(XReg::x9, host_address(ctx, reinterpret_cast<const void*>(fp), "fmodf"));
@@ -5637,6 +5639,8 @@ struct EmitCtx {
             e.b_cond(ArmCond::cs, xtrap);        // mod_id >= count -> out of range
             // x11 = handle_records_base + mod_id*24 (record_ptr). mod_id*24 via
             // mul (mod_id * 24); add to the records base.
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "cross-module handle records table storage is process-local";
             e.mov_reg_imm64(XReg::x11, ctx.module_handle_records_base);
             e.mov_reg_imm64(XReg::x13, 24);
             e.mul_reg(XReg::x13, XReg::x12, XReg::x13);  // x13 = mod_id * 24
