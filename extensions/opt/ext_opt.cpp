@@ -3436,6 +3436,34 @@ bool load_slot_through_moves(const ThinBlock& blk, VReg v, size_t before,
     return false;
 }
 
+bool load_slot_plus_one(const ThinBlock& blk, VReg v, size_t before,
+                        int32_t* slot_out, int32_t* width_out = nullptr) {
+    for (unsigned depth = 0; depth < 8 && v != 0; ++depth) {
+        size_t def_index = 0;
+        const ThinInstr* def = last_def_before(blk, v, before, &def_index);
+        if (!def) return false;
+        if (def->op == ThinOp::Move && def->src1 != 0) {
+            v = def->src1;
+            before = def_index;
+            continue;
+        }
+        if (def->op != ThinOp::Add || def->meta.width != 8) return false;
+        int64_t c = 0;
+        if (def->src1 != 0 && def->src2 == 0) {
+            if (def->imm.i != 1) return false;
+            return load_slot_through_moves(blk, def->src1, def_index, slot_out, width_out);
+        }
+        if (def->src1 != 0 && def->src2 != 0) {
+            if (const_before(blk, def->src2, def_index, &c) && c == 1)
+                return load_slot_through_moves(blk, def->src1, def_index, slot_out, width_out);
+            if (const_before(blk, def->src1, def_index, &c) && c == 1)
+                return load_slot_through_moves(blk, def->src2, def_index, slot_out, width_out);
+        }
+        return false;
+    }
+    return false;
+}
+
 bool intervals_overlap(int64_t a_begin, int64_t a_size,
                        int64_t b_begin, int64_t b_size) {
     if (a_size <= 0 || b_size <= 0) return true;
@@ -3971,13 +3999,62 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
     // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
     // model (dominators / natural loops / induction proofs). Decline.
     if (function_has_exception_op(f)) return EmberPreserved::all();
-    if (f.blocks.size() < 4) return EmberPreserved::all();
+
+    bool changed = false;
+
+    // Eliminate straight-line sub-slice BoundsChecks (`range_check == 1`) whose
+    // index and limit are both local constants with 0 <= idx < limit (e.g.,
+    // after constprop/forward/inline). `range_check` tests uint64_t(idx) <
+    // uint64_t(limit), matching lowering's `0 <= lo <= hi <= len` checks.
+    for (ThinBlock& blk : f.blocks) {
+        std::vector<size_t> remove_const;
+        for (size_t i = 0; i < blk.instrs.size(); ++i) {
+            const ThinInstr& check = blk.instrs[i];
+            if (check.op != ThinOp::BoundsCheck || check.meta.range_check == 0)
+                continue;
+            int64_t idx_val = 0;
+            if (!const_before(blk, check.src1, i, &idx_val) || idx_val < 0)
+                continue;
+            int64_t lim_val = 0;
+            if (check.src2 == 0) {
+                lim_val = check.imm.i;
+            } else if (!const_before(blk, check.src2, i, &lim_val)) {
+                size_t add_idx = 0;
+                const ThinInstr* add = last_def_before(blk, check.src2, i, &add_idx);
+                if (!add || add->op != ThinOp::Add || add->meta.width != 8)
+                    continue;
+                int64_t base = 0, step = 0;
+                if (add->src1 != 0 && add->src2 == 0 &&
+                    const_before(blk, add->src1, add_idx, &base)) {
+                    step = add->imm.i;
+                } else if (add->src1 != 0 && add->src2 != 0 &&
+                           const_before(blk, add->src1, add_idx, &base) &&
+                           const_before(blk, add->src2, add_idx, &step)) {
+                } else {
+                    continue;
+                }
+                if (__builtin_add_overflow(base, step, &lim_val))
+                    continue;
+            }
+            if (lim_val > 0 &&
+                static_cast<uint64_t>(idx_val) < static_cast<uint64_t>(lim_val))
+                remove_const.push_back(i);
+        }
+        if (!remove_const.empty()) {
+            for (auto it = remove_const.rbegin(); it != remove_const.rend(); ++it)
+                blk.instrs.erase(blk.instrs.begin() + static_cast<ptrdiff_t>(*it));
+            changed = true;
+        }
+    }
+
+    if (f.blocks.size() < 4)
+        return changed ? EmberPreserved::none() : EmberPreserved::all();
 
     std::unordered_map<uint32_t, size_t> id_to_index;
     id_to_index.reserve(f.blocks.size());
     for (size_t i = 0; i < f.blocks.size(); ++i) {
         if (!id_to_index.emplace(f.blocks[i].id, i).second)
-            return EmberPreserved::all(); // malformed/ambiguous CFG: no transform
+            return changed ? EmberPreserved::none() : EmberPreserved::all(); // malformed/ambiguous CFG: no loop transform
     }
 
     std::vector<std::vector<size_t>> preds(f.blocks.size());
@@ -3990,14 +4067,13 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
     for (size_t i = 0; i < f.blocks.size(); ++i) {
         const ThinTerm& term = f.blocks[i].term;
         if (term.kind == TermKind::Jmp) {
-            if (!add_pred(i, term.target)) return EmberPreserved::all();
+            if (!add_pred(i, term.target))
+                return changed ? EmberPreserved::none() : EmberPreserved::all();
         } else if (term.kind == TermKind::Branch) {
             if (!add_pred(i, term.target) || !add_pred(i, term.false_target))
-                return EmberPreserved::all();
+                return changed ? EmberPreserved::none() : EmberPreserved::all();
         }
     }
-
-    bool changed = false;
 
     for (size_t hi = 0; hi < f.blocks.size(); ++hi) {
         ThinBlock& header = f.blocks[hi];
@@ -4243,8 +4319,58 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
         std::vector<size_t> remove;
         for (size_t i = 0; i < body_check_end; ++i) {
             const ThinInstr& check = body.instrs[i];
-            if (check.op != ThinOp::BoundsCheck ||
-                !load_of_slot_before(body, check.src1, i, iv_slot))
+            if (check.op != ThinOp::BoundsCheck)
+                continue;
+
+            // Sub-slice range checks (`range_check == 1`) encode 0 <= idx <= limit
+            // as uint64_t(idx) < uint64_t(limit + 1).
+            if (check.meta.range_check != 0) {
+                int32_t idx_slot = 0, idx_w = 0;
+                if (!load_slot_through_moves(body, check.src1, i, &idx_slot, &idx_w) ||
+                    idx_w != 8)
+                    continue;
+                const bool idx_is_iv = idx_slot == iv_slot;
+                const bool idx_is_bound = bound_slot != 0 && idx_slot == bound_slot;
+                if (!idx_is_iv && !idx_is_bound) continue;
+
+                if (bound_slot != 0) {
+                    // Inside `0 <= i < bound_slot` (signed 64-bit), we know
+                    // 1 <= bound_slot <= INT64_MAX, so bound_slot + 1 and i + 1
+                    // cannot wrap past UINT64_MAX: i < bound_slot + 1,
+                    // i < i + 1, and bound_slot < bound_slot + 1 all hold.
+                    int32_t check_bound_slot = 0;
+                    int32_t cbw = 0;
+                    if (check.src2 != 0 &&
+                        load_slot_plus_one(body, check.src2, i,
+                                           &check_bound_slot, &cbw) &&
+                        cbw == 8 &&
+                        ((idx_is_iv && (check_bound_slot == bound_slot ||
+                                        check_bound_slot == iv_slot)) ||
+                         (idx_is_bound && check_bound_slot == bound_slot))) {
+                        remove.push_back(i);
+                    }
+                    continue;
+                }
+
+                if (!idx_is_iv) continue;
+                if (check.src2 == 0) {
+                    if (check.imm.i > 0 &&
+                        static_cast<uint64_t>(bound) <= static_cast<uint64_t>(check.imm.i)) {
+                        remove.push_back(i);
+                    }
+                    continue;
+                }
+                int32_t check_bound_slot = 0;
+                int32_t cbw = 0;
+                if (load_slot_plus_one(body, check.src2, i, &check_bound_slot, &cbw) &&
+                    cbw == 8 && check_bound_slot == iv_slot &&
+                    compare->meta.width == 8) {
+                    remove.push_back(i);
+                }
+                continue;
+            }
+
+            if (!load_of_slot_before(body, check.src1, i, iv_slot))
                 continue;
 
             if (bound_slot != 0) {

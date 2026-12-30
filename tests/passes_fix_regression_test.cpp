@@ -3366,12 +3366,49 @@ int main() {
             "fn for_slice(s: i64[]) -> i64 { let mut acc: i64 = 0;"
             " for (let mut i: i64 = 0; i < s.len; i++) { acc = acc + s[i]; } return acc; }\n"
             "fn mut_slice(s0: i64[], short_s: i64[]) -> i64 { let mut s: i64[] = s0; let mut acc: i64 = 0; let mut i: i64 = 0;"
-            " while (i < s.len) { if (i == 1) { s = short_s; } acc = acc + s[i]; i = i + 1; } return acc; }\n");
+            " while (i < s.len) { if (i == 1) { s = short_s; } acc = acc + s[i]; i = i + 1; } return acc; }\n"
+            "fn neg_start_slice(s: i64[]) -> i64 { let mut acc: i64 = 0; let mut i: i64 = -1;"
+            " while (i < s.len) { acc = acc + s[i]; i = i + 1; } return acc; }\n"
+            "fn le_slice(s: i64[]) -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0;"
+            " while (i <= s.len) { acc = acc + s[i]; i = i + 1; } return acc; }\n"
+            "fn step2_slice(s: i64[]) -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0;"
+            " while (i < s.len) { acc = acc + s[i]; i = i + 2; } return acc; }\n"
+            "fn sub_arr_lo() -> i64 { let a: i64[5] = [1, 2, 3, 4, 5]; let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < 6) { let t: i64[] = a[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_arr_hi() -> i64 { let a: i64[5] = [1, 2, 3, 4, 5]; let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < 6) { let t: i64[] = a[..i]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_arr_over() -> i64 { let a: i64[5] = [1, 2, 3, 4, 5]; let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < 7) { let t: i64[] = a[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_arr_neg() -> i64 { let a: i64[5] = [1, 2, 3, 4, 5]; let mut i: i64 = -1; let mut acc: i64 = 0;"
+            " while (i < 5) { let t: i64[] = a[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_lo(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_hi(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[..i]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_full(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..s.len]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_self(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..i]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_mut(s0: i64[], short_s: i64[]) -> i64 { let mut s: i64[] = s0; let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { if (i == 1) { s = short_s; } let t: i64[] = s[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_le(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i <= s.len) { let t: i64[] = s[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_neg(s: i64[]) -> i64 { let mut i: i64 = -1; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..]; acc = acc + t.len; i = i + 1; } return acc; }\n"
+            "fn sub_slice_step2(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..]; acc = acc + t.len; i = i + 2; } return acc; }\n"
+            "fn sub_slice_dyn_hi(s: i64[], hi: i64) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0;"
+            " while (i < s.len) { let t: i64[] = s[i..hi]; acc = acc + t.len; i = i + 1; } return acc; }\n");
         ck(low != nullptr, "F105: lowered the bounds-elim workloads");
         if (low) {
             auto reg = std::make_unique<EmberPassRegistry>();
             ext_opt::register_passes(*reg);
-            for (const char* fn : {"main", "over", "sum_slice", "for_slice", "mut_slice"}) {
+            for (const char* fn : {"main", "over", "sum_slice", "for_slice", "mut_slice",
+                                   "neg_start_slice", "le_slice", "step2_slice",
+                                   "sub_arr_lo", "sub_arr_hi", "sub_arr_over", "sub_arr_neg",
+                                   "sub_slice_lo", "sub_slice_hi", "sub_slice_full", "sub_slice_self",
+                                   "sub_slice_mut", "sub_slice_le", "sub_slice_neg",
+                                   "sub_slice_step2", "sub_slice_dyn_hi"}) {
                 ThinFunction f = low->fns[fn];
                 const size_t before = count_op(f, ThinOp::BoundsCheck);
                 EmberPassManager pm;
@@ -3383,18 +3420,70 @@ int main() {
                 if (name == "main") {
                     ck(before > 0 && after < before && rep.stop_reason == PassStopReason::Completed,
                        "F105: bounds-elim removes the canonical loop's BoundsCheck under checked execution");
-                } else if (name == "sum_slice" || name == "for_slice") {
+                } else if (name == "sum_slice" || name == "for_slice" ||
+                           name == "sub_arr_lo" || name == "sub_arr_hi" ||
+                           name == "sub_slice_lo" || name == "sub_slice_hi" ||
+                           name == "sub_slice_full" || name == "sub_slice_self") {
                     ck(before > 0 && after == 0 && rep.stop_reason == PassStopReason::Completed,
-                       ("F105: bounds-elim removes i < s.len BoundsCheck in " + name +
+                       ("F105: bounds-elim removes proven BoundsCheck in " + name +
                         " (before=" + std::to_string(before) + " after=" + std::to_string(after) + ")").c_str());
-                } else if (name == "mut_slice") {
-                    ck(before > 0 && after == before,
-                       "F105: bounds-elim keeps BoundsCheck when slice s is reassigned in the loop");
                 } else {
-                    ck(before > 0 && after == before,
-                       "F105: bounds-elim keeps the BoundsCheck when the bound exceeds the length");
+                    ck(before > 0 && after == before && rep.stop_reason == PassStopReason::Completed,
+                       ("F105: bounds-elim keeps unsafe BoundsCheck in " + name +
+                        " (before=" + std::to_string(before) + " after=" + std::to_string(after) + ")").c_str());
                 }
             }
+        }
+        // Straight-line sub-slice range_check == 1 folding (positive & negative controls).
+        auto mk_rc = [](VReg idx, VReg lim_vreg, int64_t lim_imm) {
+            ThinInstr bc = mk(ThinOp::BoundsCheck, 0, idx, lim_vreg, 0);
+            bc.imm.i = lim_imm;
+            bc.meta.range_check = 1;
+            bc.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
+            return bc;
+        };
+        auto run_be = [](ThinFunction f) {
+            auto reg = std::make_unique<EmberPassRegistry>();
+            ext_opt::register_passes(*reg);
+            EmberPassManager pm;
+            pm.add_pass_concept(reg->create("bounds-elim"));
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(f, am);
+            return std::make_pair(rep.stop_reason == PassStopReason::Completed,
+                                  count_op(f, ThinOp::BoundsCheck));
+        };
+        {
+            ThinInstr c1 = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); c1.imm.i = 1;
+            auto [ok, left] = run_be(one_block({c1, mk_rc(1, 0, 4)}, 1));
+            ck(ok && left == 0, "bounds-elim removes straight-line range_check 0 <= 1 < 4");
+        }
+        {
+            ThinInstr c3 = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); c3.imm.i = 3;
+            ThinInstr ad = mk(ThinOp::Add, 2, 1, 0, 40, -24); ad.imm.i = 1; ad.meta.width = 8;
+            auto [ok, left] = run_be(one_block({c3, ad, mk_rc(1, 2, 0)}, 1));
+            ck(ok && left == 0, "bounds-elim removes straight-line range_check 0 <= 3 < (3+1)");
+        }
+        {
+            ThinInstr cn = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); cn.imm.i = -1;
+            auto [ok, left] = run_be(one_block({cn, mk_rc(1, 0, 4)}, 1));
+            ck(ok && left == 1, "bounds-elim keeps straight-line range_check for negative index");
+        }
+        {
+            ThinInstr c4 = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); c4.imm.i = 4;
+            auto [ok, left] = run_be(one_block({c4, mk_rc(1, 0, 4)}, 1));
+            ck(ok && left == 1, "bounds-elim keeps straight-line range_check when index == limit");
+        }
+        {
+            ThinInstr c0 = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); c0.imm.i = 0;
+            ThinInstr cm = mk(ThinOp::ConstInt, 2, 0, 0, 2, -24); cm.imm.i = INT64_MAX;
+            ThinInstr ad = mk(ThinOp::Add, 3, 2, 0, 40, -32); ad.imm.i = 1; ad.meta.width = 8;
+            auto [ok, left] = run_be(one_block({c0, cm, ad, mk_rc(1, 3, 0)}, 1));
+            ck(ok && left == 1, "bounds-elim keeps straight-line range_check on INT64_MAX + 1 overflow");
+        }
+        {
+            ThinInstr c0 = mk(ThinOp::ConstInt, 1, 0, 0, 2, -16); c0.imm.i = 0;
+            auto [ok, left] = run_be(one_block({c0, mk_rc(1, 0, 0)}, 1));
+            ck(ok && left == 1, "bounds-elim keeps straight-line range_check when limit == 0");
         }
     }
 
