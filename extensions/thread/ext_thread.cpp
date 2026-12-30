@@ -322,9 +322,9 @@ static void legacy_worker_body(void* p) {
     t_running_slot = slot.get();
     // ~17 KiB, on this (big) stack; std::string member allocates nothing yet.
     SavedState saved;
-    int64_t result = 0;
-    bool trapped = false;
-    int  reason  = 0;
+    volatile int64_t result = 0;
+    volatile bool trapped = false;
+    volatile int  reason  = 0;
     // Measure before taking the context: the bytes this stack can give script
     // frames below this point.
     const int32_t depth_budget = depth_budget_for(safety::stack_headroom_bytes());
@@ -528,7 +528,7 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
         inst_sp = rt->ext_state->thread.instance_wp.lock();
         if (!inst_sp) return 0;  // fail-closed: no shared ownership available
         if (!inst_sp->provider) return 0;
-        if (handle < 0 || uint32_t(handle) >= inst_sp->logical_slot_count) return 0;
+        if (handle < 0 || handle > int64_t(UINT32_MAX) || uint32_t(handle) >= inst_sp->logical_slot_count) return 0;
     } else {
         // Legacy path: resolve the entry now (the legacy worker caches it).
         if (!*st.ctx_pp || !*st.dispatch_base_pp || *st.slot_count_p <= 0) return 0;
@@ -722,13 +722,26 @@ bool thread_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_count)
 }
 
 void thread_reset() {
-    std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
-    g_threads.reset_with([](std::shared_ptr<ThreadSlot>& s) {
-        if (s && s->in_use && s->th.joinable()) s->th.detach();
-    });
-    g_ctx           = nullptr;
-    g_dispatch_base = nullptr;
-    g_slot_count    = 0;
+    std::vector<std::shared_ptr<ThreadSlot>> to_join;
+    {
+        std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
+        g_threads.reset_with([&](std::shared_ptr<ThreadSlot>& s) {
+            if (s && s->in_use && s->th.joinable() && !s->joining) {
+                s->joining = true;
+                to_join.push_back(s);
+            }
+        });
+        g_ctx           = nullptr;
+        g_dispatch_base = nullptr;
+        g_slot_count    = 0;
+    }
+    const auto self = std::this_thread::get_id();
+    for (auto& s : to_join) {
+        if (s->th.joinable()) {
+            if (s->th.get_id() == self) s->th.detach();
+            else s->th.join();
+        }
+    }
 }
 
 bool thread_init_keyed(ember::ModuleInstance& inst) {

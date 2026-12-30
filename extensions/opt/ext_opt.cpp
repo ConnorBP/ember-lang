@@ -3417,6 +3417,25 @@ bool load_of_slot_before(const ThinBlock& blk, VReg v, size_t before,
     return true;
 }
 
+bool load_slot_through_moves(const ThinBlock& blk, VReg v, size_t before,
+                             int32_t* slot_out, int32_t* width_out = nullptr) {
+    for (unsigned depth = 0; depth < 8 && v != 0; ++depth) {
+        size_t def_index = 0;
+        const ThinInstr* def = last_def_before(blk, v, before, &def_index);
+        if (!def) return false;
+        if (def->op == ThinOp::LoadFrame && def->src1 == 0 &&
+            def->meta.frame_off != 0) {
+            if (slot_out) *slot_out = def->meta.frame_off;
+            if (width_out) *width_out = def->meta.width;
+            return true;
+        }
+        if (def->op != ThinOp::Move || def->src1 == 0) return false;
+        v = def->src1;
+        before = def_index;
+    }
+    return false;
+}
+
 bool intervals_overlap(int64_t a_begin, int64_t a_size,
                        int64_t b_begin, int64_t b_size) {
     if (a_size <= 0 || b_size <= 0) return true;
@@ -4016,13 +4035,25 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
         if (iv_slot == 0) continue;
 
         int64_t bound = 0;
+        int32_t bound_slot = 0;
         const bool constant_bound = compare->src2 == 0
             ? (bound = compare->imm.i, true)
             : const_before(header, compare->src2, compare_index, &bound);
-        if (!constant_bound ||
-            !bound_fits_compare(bound, compare->meta.width,
-                                compare->meta.is_unsigned != 0))
-            continue;
+        if (constant_bound) {
+            if (!bound_fits_compare(bound, compare->meta.width,
+                                    compare->meta.is_unsigned != 0))
+                continue;
+        } else {
+            // Also handle canonical `i < s.len` (signed 64-bit compare against
+            // a frame-backed length slot unchanged across the loop).
+            int32_t bw = 0;
+            if (compare->src2 == 0 || compare->meta.width != 8 ||
+                compare->meta.is_unsigned != 0 ||
+                !load_slot_through_moves(header, compare->src2, compare_index,
+                                         &bound_slot, &bw) ||
+                bw != 8 || intervals_overlap(bound_slot, 8, iv_slot, 8))
+                continue;
+        }
 
         auto body_found = id_to_index.find(header.term.false_target);
         auto exit_found = id_to_index.find(header.term.target);
@@ -4091,11 +4122,13 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
         }
         if (unsafe_after_init) continue;
 
-        // Find the sole IV update and prove it is `slot = load(slot) + 1`.
+        // Find the sole IV update (in body for `while`, or in latch for `for`)
+        // and prove it is `slot = load(slot) + 1`.
         size_t update_index = body.instrs.size();
+        bool update_in_latch = false;
         unsigned iv_stores = 0;
         bool unsafe_loop_write = false;
-        auto inspect_writes = [&](const ThinBlock& blk, bool is_body) {
+        auto inspect_writes = [&](const ThinBlock& blk, bool is_body, bool is_latch) {
             for (size_t i = 0; i < blk.instrs.size(); ++i) {
                 const ThinInstr& in = blk.instrs[i];
                 if (in.op == ThinOp::StoreFrame) {
@@ -4103,16 +4136,24 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
                     if (intervals_overlap(in.meta.frame_off, frame_store_bytes(in),
                                           iv_slot, 8)) {
                         ++iv_stores;
-                        if (is_body && in.meta.frame_off == iv_slot)
+                        if ((is_body || is_latch) && in.meta.frame_off == iv_slot) {
                             update_index = i;
-                        else
+                            update_in_latch = is_latch;
+                        } else {
                             unsafe_loop_write = true;
+                        }
+                    }
+                    if (bound_slot != 0 &&
+                        intervals_overlap(in.meta.frame_off, frame_store_bytes(in),
+                                          bound_slot, 8)) {
+                        unsafe_loop_write = true;
                     }
                 } else if (in.op == ThinOp::StoreAddr) {
-                    // Body stores are checked below against their IndexAddr
-                    // provenance. A header/latch indirect store has no such
-                    // canonical proof and may alias the induction slot.
-                    if (!is_body) unsafe_loop_write = true;
+                    // For a dynamic bound_slot, conservatively reject any
+                    // indirect store in the loop since it could alias the slot.
+                    // For a constant bound, body stores are checked below against
+                    // their IndexAddr provenance.
+                    if (!is_body || bound_slot != 0) unsafe_loop_write = true;
                 } else if (in.op == ThinOp::CopyBytes ||
                            in.op == ThinOp::StructLitInit ||
                            in.op == ThinOp::ArrayLitInit ||
@@ -4125,32 +4166,35 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
                 }
             }
         };
-        inspect_writes(header, false);
-        inspect_writes(body, true);
-        inspect_writes(latch, false);
+        inspect_writes(header, false, false);
+        inspect_writes(body, true, false);
+        inspect_writes(latch, false, true);
+        const ThinBlock& update_blk = update_in_latch ? latch : body;
         if (unsafe_loop_write || iv_stores != 1 ||
-            update_index == body.instrs.size())
+            update_index >= update_blk.instrs.size())
             continue;
 
-        const ThinInstr& update_store = body.instrs[update_index];
+        const ThinInstr& update_store = update_blk.instrs[update_index];
         size_t add_index = 0;
         const ThinInstr* add = last_def_before(
-            body, update_store.src1, update_index, &add_index);
+            update_blk, update_store.src1, update_index, &add_index);
         if (!add || add->op != ThinOp::Add || add->meta.width != compare->meta.width)
             continue;
         bool update_ok = false;
-        if (load_of_slot_before(body, add->src1, add_index, iv_slot)) {
+        if (load_of_slot_before(update_blk, add->src1, add_index, iv_slot)) {
             if (add->src2 == 0)
                 update_ok = add->imm.i == 1;
             else {
                 int64_t step = 0;
-                update_ok = const_before(body, add->src2, add_index, &step) && step == 1;
+                update_ok = const_before(update_blk, add->src2, add_index, &step) && step == 1;
             }
-        } else if (load_of_slot_before(body, add->src2, add_index, iv_slot)) {
+        } else if (load_of_slot_before(update_blk, add->src2, add_index, iv_slot)) {
             int64_t step = 0;
-            update_ok = const_before(body, add->src1, add_index, &step) && step == 1;
+            update_ok = const_before(update_blk, add->src1, add_index, &step) && step == 1;
         }
         if (!update_ok) continue;
+
+        const size_t body_check_end = update_in_latch ? body.instrs.size() : update_index;
 
         // Prove every indirect store in the loop targets a fixed-base indexed
         // range disjoint from the IV slot. This permits the common a[i]=...
@@ -4161,7 +4205,7 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
             // The proof ranges i over [0, bound). After the update i may equal
             // bound, so reject indirect stores at/after the update even when a
             // later retained check would make source-lowered code safe.
-            if (i >= update_index) {
+            if (i >= body_check_end) {
                 unsafe_loop_write = true;
                 break;
             }
@@ -4193,19 +4237,33 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
         }
         if (unsafe_loop_write) continue;
 
-        // Select only checks before the update, with the same immediate bound,
-        // whose index is a fresh load of the IV slot and feeds a fixed-base
-        // IndexAddr later in this block.
+        // Select only checks before the update, with the same immediate bound
+        // (or the same immutable frame-backed length slot for `i < s.len`),
+        // whose index is a fresh load of the IV slot.
         std::vector<size_t> remove;
-        for (size_t i = 0; i < update_index; ++i) {
+        for (size_t i = 0; i < body_check_end; ++i) {
             const ThinInstr& check = body.instrs[i];
-            if (check.op != ThinOp::BoundsCheck || check.src2 != 0 ||
-                check.imm.i != bound ||
+            if (check.op != ThinOp::BoundsCheck ||
                 !load_of_slot_before(body, check.src1, i, iv_slot))
                 continue;
 
+            if (bound_slot != 0) {
+                int32_t check_bound_slot = 0;
+                int32_t cbw = 0;
+                if (check.src2 == 0 ||
+                    !load_slot_through_moves(body, check.src2, i,
+                                             &check_bound_slot, &cbw) ||
+                    check_bound_slot != bound_slot || cbw != 8)
+                    continue;
+                remove.push_back(i);
+                continue;
+            }
+
+            if (check.src2 != 0 || check.imm.i != bound)
+                continue;
+
             bool matching_index = false;
-            for (size_t j = i + 1; j < update_index; ++j) {
+            for (size_t j = i + 1; j < body_check_end; ++j) {
                 const ThinInstr& candidate = body.instrs[j];
                 if (candidate.dst == check.src1) break; // index value redefined
                 if (candidate.op == ThinOp::IndexAddr && candidate.src1 == 0 &&

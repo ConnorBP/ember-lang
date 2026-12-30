@@ -235,7 +235,7 @@ async function frame(name, kind, o) {
   if (o.layout !== 'game') {
     const at = await evj(`(function () { const r = document.getElementById('f').getBoundingClientRect(), b = ${inFrame("const r = this.document.getElementById('btnSound').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };")}; return { x: r.left + b.x * ${o.scale || 1}, y: r.top + b.y * ${o.scale || 1} }; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await g.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-    await sleep(200);
+    await wait(inFrame("const a = this.document.activeElement; return a && a.id === 'shell';"), 5000);
     const innerActive = await evj(inFrame("const a = this.document.activeElement; return a && (a.id || a.tagName);"));
     check(innerActive === 'shell', name + ': after clicking Sound the keys go to the console, not the page around it (' + innerActive + ')');
   }
@@ -266,12 +266,13 @@ async function emptyStorageLoad(name, o) {
   await ev('localStorage.clear()');
   await g.nav(ORIGIN + '/__parent?kind=project&w=' + o.w + '&h=' + o.h + '&scale=1&src=' + encodeURIComponent(PAGE + '?embed=1' + o.query));
   const up = await wait(inFrame('return !!(this.EP && this.EP.App && this.EP.App.state.loaded);'));
-  await sleep(700);
+  await wait(inFrame('return !!this.document.getElementById("btnSound") && !!this.document.getElementById("shell");'), 5000);
   if (o.shell) {
     for (let i = 0; i < 2; i++) {
+      const prevMuted = await evj(inFrame('return this.EP.App.state.muted;'));
       const at = await framePoint('#btnSound', 0.5, 0.5, 1);
       for (const type of ['mousePressed', 'mouseReleased']) await g.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-      await sleep(150);
+      await wait(inFrame('return this.EP.App.state.muted !== ' + JSON.stringify(prevMuted) + ';'), 5000);
     }
     await pressButtons(name, { scale: 1 });
   }
@@ -306,7 +307,7 @@ async function soundSection(first, second) {
       for (let t = 0; t < 90000 && !up; t += 100) { up = context() !== null && (await inside('!!(window.EP && EP.App && EP.App.state.loaded)')) === true; if (!up) await sleep(100); }
       check(up, 'sound ' + label + ': the page loads in the cross-origin frame');
       if (!up) continue;
-      await sleep(400);
+      await inside('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
       const before = await state();
       check(before.top === 'blocked' && before.origin === ORIGIN, 'sound ' + label + ': the frame really is another origin than its parent (' + before.top + ')');
       check(before.audio !== 'running', 'sound ' + label + ': nothing is running before a click (audio ' + before.audio + ')');
@@ -322,11 +323,11 @@ async function soundSection(first, second) {
       check(after.keys.length === 0, 'sound ' + label + ': nothing was written to localStorage (' + after.keys.join(',') + ')');
       if (!muted) {
         await inside("document.getElementById('btnSound').click()");
-        await sleep(200);
+        for (let t = 0; t < 50 && !(await inside("EP.App.state.muted === true")); t++) await sleep(50);
         const off = await state();
         check(off.muted === true && off.text === 'Muted' && off.keys.length === 0, 'sound ' + label + ': the sound button mutes it and still writes nothing (' + off.text + ', keys ' + off.keys.length + ')');
         await inside("document.getElementById('btnSound').click()");
-        await sleep(200);
+        for (let t = 0; t < 50 && !(await inside("EP.App.state.muted === false")); t++) await sleep(50);
         const on = await state();
         check(on.muted === false && on.text === 'Sound' && on.keys.length === 0, 'sound ' + label + ': the sound button turns it back on (' + on.text + ')');
       }
@@ -340,9 +341,14 @@ async function soundSection(first, second) {
       let up = false;
       for (let t = 0; t < 90000 && !up; t += 100) { up = context() !== null && (await inside('!!(window.EP && EP.App && EP.App.state.loaded)')) === true; if (!up) await sleep(100); }
       check(up, 'sound pill: the handheld loads in the cross-origin frame');
-      await sleep(400);
+      await inside('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
       const spot = JSON.parse(await inside("JSON.stringify((function () { const r = document.getElementById('btnSound').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())"));
-      const press = async () => { for (const type of ['mousePressed', 'mouseReleased']) await g2.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 }); await sleep(300); return state(); };
+      const press = async () => {
+        const prev = await inside('EP.App.state.muted');
+        for (const type of ['mousePressed', 'mouseReleased']) await g2.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+        for (let t = 0; t < 50 && (await inside('EP.App.state.muted')) === prev; t++) await sleep(50);
+        return state();
+      };
       const first = await press();
       check(first.muted === true && first.text === 'Muted' && first.keys === 0, 'sound pill: a real press on the pill in the handheld mutes it (' + first.text + ')');
       const second = await press();

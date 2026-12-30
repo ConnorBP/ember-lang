@@ -24,7 +24,6 @@ async function openGuide(phone) {
   if (!(await wait('!!' + row, 5000))) { await S.pressSel('#dxTab-guide'); await wait('!!' + row, 15000); }
   if (phone) await ev('(' + row + ').click()'); else await S.pressEl(row, 'the page GPU Shaders in the list');
   check(await wait("document.querySelectorAll('.dx-openex').length >= 5", 20000), 'one click on the page GPU Shaders shows it with its buttons');
-  await sleep(300);
 }
 
 for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 390, 844, true]]) {
@@ -40,7 +39,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const idx = names.indexOf('shader_mist');
     await S.pressSel('.dx-openex', idx);
     check(await wait("document.getElementById('cartPick').value !== 'hello'", 15000), T('a click opens a new cart'));
-    await sleep(800);
+    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
     const val = await pickValue();
     check(/^[a-z0-9_-]+$/.test(val) && (await userCarts()) !== before, T('the cart picker lists it (' + val + ')'));
     check((await editorText()) === exFile('shader_mist'), T('its text is the example, byte for byte'));
@@ -51,17 +50,16 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await openGuide(mobile);
     await S.pressSel('.dx-openex', idx);
     check(await wait("document.getElementById('cartPick').value !== " + JSON.stringify(val), 15000), T('a second click makes a second cart'));
-    await sleep(500);
+    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
     const t = await userCarts(); const first = t.split('|').filter((x) => /mist/i.test(x));
     check(first.length === 2 && first[0] !== first[1], T('with another name: ' + first.join(' / ')));
     check(fs.readFileSync(path.join(S.root, 'console', 'examples', 'shaders', 'mist.ember'), 'utf8') === exFile('shader_mist'), T('the example file is untouched'));
   });
   await section(T('menu'), async () => {
     check(await S.boot(w, h, mobile), T('the page loads again'));
-    if (mobile) { await ev("EP.App.phone.open('menu')"); await sleep(700); }
+    if (mobile) { await ev("EP.App.phone.open('menu')"); await wait("document.getElementById('btnShare') && document.getElementById('btnShare').getClientRects().length > 0", 10000); }
     await S.pressSel('#btnShare');
-    await sleep(400);
-    check(await ev("!!Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0]"), T('the Share menu has Examples'));
+    check(await wait("!!Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0]", 10000), T('the Share menu has Examples'));
     await ev("Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0].scrollIntoView({ block: 'center' })");
     const pos = await evj("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0], r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; })()");
     check(pos.h >= (mobile ? 40 : 20), T('the button is a real target (' + Math.round(pos.h) + ' px)'));
@@ -82,7 +80,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     }
     await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0]", 'Open as a game');
     check(await wait("document.getElementById('cartPick').value !== 'hello'", 15000), T('the pick opens as a cart'));
-    await sleep(800);
+    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
     check((await editorText()) === exFile('shader_plasma'), T('its text is the plasma example, byte for byte'));
     check(await ev("EP.App.state.errCount === 0"), T('it compiles'));
     await S.shot(label + '_menu_opened');
@@ -94,9 +92,9 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await ev("window.__f = window.fetch; window.fetch = function (u, o) { return /examples\\//.test(String(u)) ? Promise.resolve({ ok: false, status: 404 }) : window.__f(u, o); }");
     await ev("document.getElementById('apiPanel') && (document.getElementById('apiPanel').open = false)");
     await openGuide(mobile);
-    await S.pressSel('.dx-openex', 0); await sleep(1500);
+    await S.pressSel('.dx-openex', 0);
+    check(await wait("/could not be opened/.test(document.body.innerText + ' ' + (document.getElementById('status') ? document.getElementById('status').textContent : ''))", 10000), T('the page says the example could not be opened'));
     check((await userCarts()) === before, T('no cart is made when the example cannot be fetched'));
-    check(/could not be opened/.test(await ev("document.body.innerText + ' ' + (document.getElementById('status') ? document.getElementById('status').textContent : '')")), T('the page says the example could not be opened'));
   });
   check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
 }

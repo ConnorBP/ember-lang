@@ -68,7 +68,6 @@ async function runModule(tag, hash) {
     const loaded = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     const st0 = await evj('EP.App.state');
     check(loaded && st0.usingJS === (hash === '#js'), T('console boots on ' + (hash === '#js' ? 'wasm2js' : 'wasm EH') + ' (load ' + load() + ')'));
-    await sleep(400);
 
     // Lazy-load check before opening Map panel
     const pre = await evj(`({
@@ -81,12 +80,10 @@ async function runModule(tag, hash) {
     check(pre.btn && pre.panel && !pre.open && !pre.tm && !pre.ui, T('boot: #btnMap and closed #tilemapPanel present, EP.Tilemap/EP.TilemapUI not loaded yet'));
 
     check(await pickCart('tidewatch'), T('switched to tidewatch cart'));
-    await sleep(400);
 
     // ---- 2. open via #btnMap, verify 4 Tidewatch maps ----
     await clickSel('#btnMap');
     check(await wait('document.getElementById("tilemapPanel").open && EP.Tilemap && EP.TilemapUI && !!document.querySelector("#tilemapBody .tm-canvas")', 10000), T('#btnMap opens #tilemapPanel and lazy-loads EP.Tilemap + EP.TilemapUI'));
-    await sleep(300);
 
     const mapOpts = await evj(`Array.prototype.map.call(document.querySelectorAll('#tilemapBody select[aria-label="Map"] option'), function (o) { return o.textContent; })`);
     const wantNames = ['kelp_shelf', 'sunken_locks', 'thermal_rift', 'hadal_vault'];
@@ -96,12 +93,17 @@ async function runModule(tag, hash) {
 
     // Select kelp_shelf (opens zones.ember in multi-file cart)
     await ev(`(function () { const s = document.querySelector('#tilemapBody select[aria-label="Map"]'); s.value = '0'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    check(await wait('EP.App.session().active === "zones.ember"', 8000), T('selecting kelp_shelf opens zones.ember in editor'));
-    await sleep(400);
+    check(await wait('EP.App.session().active === "zones.ember" && !!document.querySelector("#tilemapBody .tm-badge") && !!document.querySelector("#tilemapBody .tm-canvas")', 8000), T('selecting kelp_shelf opens zones.ember in editor'));
 
+    const nonBlank = await wait(`(function () {
+      const c = document.querySelector('#tilemapBody .tm-canvas');
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) return true;
+      return false;
+    })()`, 8000);
     const badge = await ev("document.querySelector('#tilemapBody .tm-badge').textContent");
     const chipsN = await ev("document.querySelectorAll('#tilemapBody .tm-chip').length");
-    const nonBlank = await ev(`(function () { const c = document.querySelector('#tilemapBody .tm-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`);
     check(badge === '32x24 (10px)' && chipsN >= 10 && nonBlank, T('kelp_shelf renders on canvas (' + badge + ', ' + chipsN + ' legend tiles, non-blank pixels)'));
     await shot('tidewatch_open');
 
@@ -143,9 +145,7 @@ async function runModule(tag, hash) {
 
     // Switch to another map (hadal_vault) and verify canvas/badge update
     await ev(`(function () { const s = document.querySelector('#tilemapBody select[aria-label="Map"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await sleep(200);
-    const ariaAfter = await ev("document.querySelector('#tilemapBody .tm-canvas').getAttribute('aria-label')");
-    check(/^Tilemap hadal_vault, 32 by 24 tiles/.test(ariaAfter || ''), T('switching map selector loads hadal_vault (' + ariaAfter + ')'));
+    check(await wait("/^Tilemap hadal_vault, 32 by 24 tiles/.test(document.querySelector('#tilemapBody .tm-canvas').getAttribute('aria-label') || '')", 5000), T('switching map selector loads hadal_vault (' + (await ev("document.querySelector('#tilemapBody .tm-canvas').getAttribute('aria-label')")) + ')'));
 
     // ---- 4. close cleanly & reopen with Alt+M ----
     const clickShut = async () => { await clickSel('#tilemapPanel > summary'); await wait("!document.getElementById('tilemapPanel').open", 10000); };

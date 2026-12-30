@@ -297,11 +297,14 @@ struct ThreadRuntimeState {
     // this, every std::thread in `threads` is non-joinable, so the vector's
     // destruction does not terminate.
     ~ThreadRuntimeState() {
-        std::lock_guard<std::recursive_mutex> guard(setup_mutex);
-        // Snapshot the slots (shared_ptr copies) so the joins run outside the
-        // table lock (lock rule a: no thread join under the table mutex).
+        // Snapshot the slots (shared_ptr copies) under setup_mutex, then
+        // release the lock before joining so workers calling thread_* natives
+        // cannot deadlock against this destructor.
         std::vector<std::shared_ptr<ThreadSlot>> all;
-        threads.for_each([&](int64_t, std::shared_ptr<ThreadSlot>& s) { all.push_back(s); });
+        {
+            std::lock_guard<std::recursive_mutex> guard(setup_mutex);
+            threads.for_each([&](int64_t, std::shared_ptr<ThreadSlot>& s) { all.push_back(s); });
+        }
         for (auto& s : all) {
             if (s && s->th.joinable() && s->th.get_id() != std::this_thread::get_id())
                 s->th.join();

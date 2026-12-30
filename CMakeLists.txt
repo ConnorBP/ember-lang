@@ -2540,8 +2540,7 @@ if(NOT WIN32)
                  ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR})
         add_test(NAME guide_blocks_broken_block COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide_blocks_test.py
                  ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR} --break)
-        # control: a deliberately broken block must make the guide test fail
-        set_tests_properties(guide_blocks_broken_block PROPERTIES WILL_FAIL TRUE)
+        # control: verifies the broken first block fails specifically with a printlnx error while the other blocks pass
         set_tests_properties(guide_blocks guide_blocks_broken_block PROPERTIES TIMEOUT 120)
     endif()
     if(EMBER_TEST_EMULATOR)

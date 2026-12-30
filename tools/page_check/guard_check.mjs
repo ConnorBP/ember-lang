@@ -14,8 +14,10 @@ const { check, ev, evj, wait, section } = S;
 const PLASMA = fs.readFileSync(path.join(S.root, 'console', 'examples', 'shaders', 'plasma.ember'), 'utf8');
 const loadPlasma = async () => {
   await ev('EP.App.editor().setValue(' + JSON.stringify(PLASMA) + ')');
+  const t0 = await ev('EP.App.M ? EP.App.M._ec_stat(0) : 0');
   await ev("EP.App.compile('edit')");
-  await sleep(1500);
+  await wait('EP.App.state.loaded && EP.App.state.errCount === 0 && EP.App.M._ec_stat(0) >= ' + (t0 > 10 ? 1 : t0 + 3), 20000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 };
 const note = () => evj("(function () { const n = document.getElementById('gpuNote'); return { hidden: n.hidden, kind: n.dataset.kind || '', msg: document.getElementById('gpuMsg').textContent }; })()");
 const texts = () => evj('EPS.notices');
@@ -48,8 +50,8 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await S.shot(label + '_guard_stopped');
     const m = await evj("(function () { const r = document.getElementById('gpuTry').getBoundingClientRect(), b = document.getElementById('gpuNote').getBoundingClientRect(); return { h: r.height, right: b.right, iw: innerWidth, vis: r.width > 0 }; })()");
     check(m.vis && m.h >= (mobile ? 44 : 38) && m.right <= m.iw, T('TRY AGAIN is a real target inside the page (' + Math.round(m.h) + ' px)'));
-    await S.pressSel('#gpuTry'); await sleep(2500);
-    check((await note()).hidden === true && !(await ev("localStorage.getItem('ember.shader.quarantine') || ''")).includes(key), T('stopped: TRY AGAIN lifts the lock and the note goes'));
+    await S.pressSel('#gpuTry');
+    check(await wait("document.getElementById('gpuNote').hidden === true", 10000) && !(await ev("localStorage.getItem('ember.shader.quarantine') || ''")).includes(key), T('stopped: TRY AGAIN lifts the lock and the note goes'));
     check(await ev("(EP.App.renderer().shadeInfo().pace || {}).locked === false"), T('stopped: the cart is drawn by the chip again'));
 
     // -- slow: every picture counts as slow
@@ -61,7 +63,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     check(n.kind === 'slow' && n.msg === N.slow, T('slow: in plain words (' + n.msg.slice(0, 60) + '...)'));
     await S.shot(label + '_guard_slow');
     // the device stays slow: TRY AGAIN brings the note back (it is true again), CARRY ON closes it for good, and the Log holds the text once
-    await S.pressSel('#gpuTry'); await sleep(300);
+    await S.pressSel('#gpuTry');
     check(await wait("!document.getElementById('gpuNote').hidden", 10000), T('slow: after TRY AGAIN on a device that is still slow the page says it again'));
     const cb = await evj("(function () { const r = document.getElementById('gpuCarry').getBoundingClientRect(), b = document.getElementById('gpuNote').getBoundingClientRect(); return { h: r.height, in: r.right <= b.right + 1 && r.bottom <= b.bottom + 1, text: document.getElementById('gpuCarry').textContent }; })()");
     check(cb.text === 'CARRY ON' && cb.h >= (mobile ? 44 : 38) && cb.in, T('slow: CARRY ON is a real target inside the note (' + Math.round(cb.h) + ' px)'));
@@ -80,7 +82,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await S.shot(label + '_guard_refused');
     await ev("WebGL2RenderingContext.prototype.getShaderParameter = window.__gsp");
     await S.pressSel('#gpuTry');
-    await sleep(3000);
+    await wait("document.getElementById('gpuNote').hidden || document.getElementById('gpuNote').dataset.kind !== 'refused'", 10000);
     const nr = await note();
     check((nr.hidden || nr.kind !== 'refused') && (await ev("EP.App.renderer().shadeNotice()")) !== 'refused', T('refused: TRY AGAIN builds it again, the refusal is gone' + (nr.hidden ? '' : ' (the software chip of this machine may say "slow" now: ' + nr.kind + ')')));
     check(await ev("!EP.App.renderer().shadeInfo().error"), T('refused: no error is left'));

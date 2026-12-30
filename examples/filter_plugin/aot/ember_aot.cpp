@@ -238,6 +238,10 @@ bool build(const std::string& src, int variant, Built& out, std::string& err) {
         ctx.inline_funcs = &program.funcs;
         ctx.inline_assume_static_module = true;
         ctx.enable_regalloc = true;
+        // Security note: inline_samples bypasses ScopedContextGuard for inlined
+        // audio_load_sample/audio_store_sample. Safe here because ember_aot only
+        // compiles the built-in filter scripts; disable inline_samples if ever
+        // used on untrusted scripts.
         ctx.audio.inline_samples = ctx.audio.forward = ctx.audio.operands = ctx.audio.cmp_branch = true;
         ctx.audio.index = ctx.audio.layout = ctx.audio.frame_sp = true;
         // level 2 of the generator (plan_ARM_SPEED 4): the words of kDefaultAudioJitSpec. EMBER_AOT_JIT (a spec as EMBER_JIT_LEVEL takes:

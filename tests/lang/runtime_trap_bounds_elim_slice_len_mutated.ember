@@ -1,0 +1,16 @@
+// expect-trap: bounds check
+fn main() -> i64 {
+    let a: i64[5] = [1, 2, 3, 4, 5];
+    let short_s: i64[] = a[0..1];
+    let mut s: i64[] = a[..];
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < s.len) {
+        if (i == 1) {
+            s = short_s;
+        }
+        acc = acc + s[i];
+        i = i + 1;
+    }
+    return acc;
+}

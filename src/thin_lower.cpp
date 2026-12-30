@@ -5364,10 +5364,15 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                     // copy global -> temp, use temp as the source
                     int32_t temp_off = acquire_value_temp(op.ty);  // RC30
                     copy_global_frame(temp_off, goff, struct_size(op.ty), op.e->loc);
+                    arg_value_temps.push_back(temp_off);
+                    if (ctx.use_gc_env) {
+                        // R2-3: clear the pooled copy's GC words right after the call
+                        // (same rule as the local struct-arg copy above).
+                        collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, copy_gc_words);
+                    }
                     in.args.push_back(0);
                     in.arg_frame_offs.push_back(temp_off);
                     in.arg_types.push_back(op.ty);
-                    arg_value_temps.push_back(temp_off);
                     continue;
                 }
             }
@@ -6048,6 +6053,12 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         Loc arm_loc = loc;
         for (;;) {
             LoweredValue cond = lower_expr(*is->cond);
+            std::vector<int32_t> cond_gc = std::move(stmt_gc_temps);
+            stmt_gc_temps.clear();
+            auto flush_cond_gc = [&]() {
+                if (!ctx.use_gc_env || cond_gc.empty()) return;
+                for (int32_t off : cond_gc) emit_zero_gc_slot(off, arm_loc);
+            };
             VReg zero = new_vreg(is->cond->ty);
             ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, arm_loc); z.imm.i = 0; z.meta.type = is->cond->ty; z.meta.width = value_bytes(is->cond->ty, ctx.structs);
             VReg cbool = new_vreg(&type_bool());
@@ -6058,17 +6069,20 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             set_term_branch(cbool, else_bb, then_bb);  // cond==0 -> else, else then
             // then_bb
             enter_block(then_bb);
+            flush_cond_gc();
             lower_block(is->then_b);
             if (!is->has_else) {
                 if (cur_block().term.kind == TermKind::None) set_term_jmp(else_bb);
                 // else_bb falls through as the join
                 enter_block(else_bb);
+                flush_cond_gc();
                 break;
             }
             uint32_t end_bb = new_block();
             if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
             // else_bb
             enter_block(else_bb);
+            flush_cond_gc();
             const IfStmt* next = else_if_next(*is);
             if (!next) {
                 lower_block(is->else_b);
@@ -6102,8 +6116,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         if (cur_block().term.kind == TermKind::None) set_term_jmp(top);
         // top: cond
         enter_block(top);
+        std::vector<int32_t> cond_gc;
         {
             LoweredValue cond = lower_expr(*ws->cond);
+            cond_gc = std::move(stmt_gc_temps);
+            stmt_gc_temps.clear();
             VReg zero = new_vreg(ws->cond->ty);
             ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = ws->cond->ty; z.meta.width = value_bytes(ws->cond->ty, ctx.structs);
             VReg cbool = new_vreg(&type_bool());
@@ -6114,6 +6131,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         // body_bb: body, then latch
         enter_block(body_bb);
+        if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
         {
             loops.push_back({latch, exit_bb, false, cleanup_scopes.size(), active_try_depth});
             lower_block(ws->body);
@@ -6126,6 +6144,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         set_term_jmp(top);
         // exit_bb: continue
         enter_block(exit_bb);
+        if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
         return;
     }
     if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
@@ -6139,8 +6158,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             if (cur_block().term.kind == TermKind::None) set_term_jmp(cond_bb);
         }
         enter_block(cond_bb);
+        std::vector<int32_t> cond_gc;
         {
             LoweredValue cond = lower_expr(*ds->cond);
+            cond_gc = std::move(stmt_gc_temps);
+            stmt_gc_temps.clear();
             VReg zero = new_vreg(ds->cond->ty);
             ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = ds->cond->ty; z.meta.width = value_bytes(ds->cond->ty, ctx.structs);
             VReg cbool = new_vreg(&type_bool());
@@ -6153,10 +6175,12 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             uint32_t latch = new_block();
             set_term_branch(cbool, exit_bb, latch);
             enter_block(latch);
+            if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
             emit_budget_check(loop_latch_cost(ds->body, ds->cond.get(), nullptr), loc);
             set_term_jmp(body_bb);
         }
         enter_block(exit_bb);
+        if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
         return;
     }
     if (auto* fs = ast_as<const ForStmt*>(&s)) {
@@ -6166,9 +6190,12 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         uint32_t cond_top = new_block(), body_bb = new_block(), step_bb = new_block(), end_bb = new_block();
         if (cur_block().term.kind == TermKind::None) set_term_jmp(cond_top);
         enter_block(cond_top);
+        std::vector<int32_t> cond_gc;
         {
             if (fs->cond) {
                 LoweredValue cond = lower_expr(*fs->cond);
+                cond_gc = std::move(stmt_gc_temps);
+                stmt_gc_temps.clear();
                 VReg zero = new_vreg(fs->cond->ty);
                 ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = fs->cond->ty; z.meta.width = value_bytes(fs->cond->ty, ctx.structs);
                 VReg cbool = new_vreg(&type_bool());
@@ -6181,6 +6208,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             }
         }
         enter_block(body_bb);
+        if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
         {
             loops.push_back({step_bb, end_bb, false, cleanup_scopes.size(), active_try_depth});
             lower_block(fs->body);
@@ -6189,11 +6217,15 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         enter_block(step_bb);
         {
-            if (fs->step) lower_expr(*fs->step);
+            if (fs->step) {
+                lower_expr(*fs->step);
+                flush_stmt_gc_temps(loc);
+            }
             emit_budget_check(loop_latch_cost(fs->body, fs->cond.get(), fs->step.get()), loc);
             set_term_jmp(cond_top);
         }
         enter_block(end_bb);
+        if (ctx.use_gc_env) for (int32_t off : cond_gc) emit_zero_gc_slot(off, loc);
         locals = std::move(saved_locals);
         local_types = std::move(saved_types);
         return;

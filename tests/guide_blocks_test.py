@@ -9,10 +9,12 @@ usage: guide_blocks_test.py EMBER_CLI REPO [--break]
   standard output exactly.
 * README.md: every ```rs block must compile and run (exit code neither 2, a
   compile error, nor 70, a trap); the README example returns a computed value.
-* --break: a control. It damages the first guide block on purpose; the run
-  must then FAIL (ctest runs it with WILL_FAIL).
+* --break: a control. It damages the first guide block on purpose (`println` ->
+  `printlnx`) and passes (exit 0) only when that exact block fails to compile
+  with `printlnx` in stderr while every other block still passes; missing CLI,
+  crashes, or other failures exit non-zero.
 """
-import os, re, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 def blocks(text):
     out, i, lines = [], 0, text.split("\n")
@@ -37,16 +39,31 @@ def run(cli, src, tmp, name):
 def main():
     cli, repo = sys.argv[1], sys.argv[2]
     do_break = "--break" in sys.argv
-    fails = 0
     tmp = tempfile.mkdtemp(prefix="guide_blocks.")
+    try:
+        return _run_checks(cli, repo, do_break, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+def _run_checks(cli, repo, do_break, tmp):
+    fails = 0
+    broken_caught = False
+    if not os.path.isfile(cli):
+        print("FAIL: CLI path not found: %s" % cli)
+        return 1
     page = open(os.path.join(repo, "docs/guide/01-getting-started.md")).read()
     bl = blocks(page)
     n_run = 0
     for k, (lang, src, line) in enumerate(bl):
         if lang != "ember":
             continue
-        if do_break and n_run == 0:
-            src = src.replace("println(", "printlnx(", 1)
+        is_broken_target = do_break and n_run == 0
+        if is_broken_target:
+            damaged = src.replace("println(", "printlnx(", 1)
+            if damaged == src:
+                print("FAIL: --break could not find println( in first guide block at line %d" % line)
+                fails += 1
+            src = damaged
         n_run += 1
         want, name = None, "block%d.ember" % n_run
         if k + 1 < len(bl) and bl[k + 1][0] == "text":
@@ -56,6 +73,14 @@ def main():
                 name = m.group(1)
                 want = "\n".join(t[1:]).rstrip("\n") + "\n"
         p = run(cli, src, tmp, name)
+        if is_broken_target:
+            ok = p.returncode != 0 and "printlnx" in (p.stderr + p.stdout)
+            broken_caught = ok
+            print("%s broken control block at line %d (%s)" % ("ok  " if ok else "FAIL", line, name))
+            if not ok:
+                fails += 1
+                print("  expected printlnx compile error; rc=%d stdout=%r stderr=%s" % (p.returncode, p.stdout, p.stderr[:200]))
+            continue
         ok = p.returncode == 0 and (want is None or p.stdout == want)
         print("%s guide block at line %d (%s)" % ("ok  " if ok else "FAIL", line, name))
         if not ok:
@@ -63,6 +88,8 @@ def main():
             print("  rc=%d stdout=%r want=%r stderr=%s" % (p.returncode, p.stdout, want, p.stderr[:200]))
     if n_run < 3:
         print("FAIL: expected at least 3 ember blocks in the guide page, found %d" % n_run)
+        fails += 1
+    if do_break and not broken_caught:
         fails += 1
     if not do_break:
         readme = open(os.path.join(repo, "README.md")).read()

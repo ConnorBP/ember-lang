@@ -1,0 +1,38 @@
+// expect: 26
+// Block-scoped `len` shadowing: a callable `let len` or `for (len in ...)`
+// shadows the builtin only within its lexical scope (and after its own
+// initializer), so outer blocks and unrelated lambdas keep builtin len().
+fn inner_block(s: i64[]) -> i64 {
+    let mut r = len(s);                              // 4 (before inner block)
+    if (true) {
+        let len = fn(x: i64) -> i64 { return x + 5; };
+        r = r + len(2);                              // 7 (inside inner block)
+    }
+    r = r + len(s);                                  // 4 (shadow ended at `}`)
+    return r;                                        // 15
+}
+
+fn foreach_shadow(s: i64[]) -> i64 {
+    let mut sum = 0;
+    for (len in s) {
+        sum = sum + len;                             // 2 + 3 = 5
+    }
+    return sum + len(s);                             // 5 + 2 = 7
+}
+
+fn lambda_unshadowed(s: i64[]) -> i64 {
+    let get = fn(a: i64[]) -> i64 { return len(a); };
+    if (true) {
+        let len = fn(x: i64) -> i64 { return 99; };
+        let _ = len(1);
+    }
+    return get(s);                                   // 4 (lambda outside shadow)
+}
+
+global ga: i64[4] = [1, 2, 3, 4];
+global gb: i64[2] = [2, 3];
+
+fn main() -> i64 {
+    // 15 + (5 + 2) + 4 = 26
+    return inner_block(ga[..]) + foreach_shadow(gb[..]) + lambda_unshadowed(ga[..]);
+}

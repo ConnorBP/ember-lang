@@ -1095,8 +1095,20 @@ struct EmitCtx {
     // src has none yet (K4 / F121). Moving an existing home onto the stored
     // local's mutable slot made the SSA value change when that local was
     // written later (`(a = 5) + (a = 7)` == 14; cse/gvn reusing a load).
+    bool slot_overlaps_gc_root(int32_t off, int64_t bytes) const {
+        if (!gc_active()) return false;
+        const int64_t lo = off, hi = int64_t(off) + bytes;
+        for (int32_t r : thf.frame.gc_ptr_frame_offs)
+            if (lo < int64_t(r) + 8 && int64_t(r) < hi) return true;
+        return false;
+    }
     void adopt_home_if_unhomed(VReg src, int32_t off, const Type* ty, bool two_word) {
         if (src == 0 || off == 0) return;
+        // R1 (docs/spec/MEMORY_AND_GC.md): never adopt a GC-rooted value or a
+        // GC-root frame slot as an SSA value's home.
+        if (gc_active() && ((ty && (ty->is_gc_ref || ty->is_lambda)) ||
+                            slot_overlaps_gc_root(off, two_word ? 16 : 8)))
+            return;
         auto it = vregs.find(src);
         if (it != vregs.end() && (it->second.frame_off != 0 || it->second.reg >= 0)) return;
         vregs[src] = VRegInfo{off, ty};

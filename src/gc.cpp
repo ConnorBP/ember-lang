@@ -324,7 +324,7 @@ const GcStats& GcHeap::collect() {
         Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
         for (uint32_t i = 0; i < hdr->ref_count; ++i) {
             uint32_t off = hdr->ref_offsets()[i];
-            if (off + 8 > hdr->size) continue;
+            if (uint64_t(off) + 8 > uint64_t(hdr->size)) continue;
             uint64_t raw = 0;
             std::memcpy(&raw, static_cast<char*>(obj) + off, sizeof(raw));
             void* child = reinterpret_cast<void*>(static_cast<uintptr_t>(raw));
