@@ -328,6 +328,65 @@ def main():
             f"sema_check --allow-native-code should still reject read_line, got rc={rs_nc.returncode}: {rs_nc.stderr}",
         )
 
+        # 15. GA-SAFE-04: remaining ext_call_raw helpers require PERM_NATIVE_CODE
+        arch_src = os.path.join(td, "native_arch.ember")
+        with open(arch_src, "w", encoding="utf-8") as f:
+            f.write("fn main() -> i64 { return native_target_arch(); }\n")
+        ra_no = run([cli, "run", arch_src])
+        check(
+            ra_no.returncode == 2 and "requires PERM_NATIVE_CODE" in ra_no.stderr,
+            f"native_target_arch without flags expected rc=2 + PERM_NATIVE_CODE, got rc={ra_no.returncode}: {ra_no.stderr}",
+        )
+        ra_ok = run([cli, "--allow-native-code", "run", arch_src])
+        expected_arch = 2 if arch == "x86_64" else (1 if arch == "aarch64" else None)
+        check(
+            (ra_ok.returncode == expected_arch if expected_arch is not None else ra_ok.returncode in (0, 1, 2))
+            and "deprecated" not in ra_ok.stderr,
+            f"native_target_arch --allow-native-code expected rc={expected_arch}, got rc={ra_ok.returncode}: {ra_ok.stderr}",
+        )
+        for helper_name, helper_call in [
+            ("free_executable_ptr", "free_executable_ptr(0); return 0;"),
+            ("array_data_ptr", "return array_data_ptr(0);"),
+            ("native_symbol_addr", 'return native_symbol_addr("abs_i64");'),
+        ]:
+            h_src = os.path.join(td, f"{helper_name}.ember")
+            with open(h_src, "w", encoding="utf-8") as f:
+                f.write(f"fn main() -> i64 {{ {helper_call} }}\n")
+            rh_no = run([cli, "run", h_src])
+            check(
+                rh_no.returncode == 2 and "requires PERM_NATIVE_CODE" in rh_no.stderr,
+                f"{helper_name} without flags expected rc=2 + PERM_NATIVE_CODE, got rc={rh_no.returncode}: {rh_no.stderr}",
+            )
+
+        # 16. GA-SAFE-04: ember bundle --permissions native-code
+        stub_name = "ember_stub_main.exe" if os.name == "nt" else "ember_stub_main"
+        stub_path = os.path.join(os.path.dirname(cli), stub_name)
+        if os.path.exists(stub_path):
+            b_nc_out = os.path.join(td, "native_arch_bundle")
+            rb_nc = run([cli, "bundle", arch_src, b_nc_out, "--stub", stub_path, "--permissions", "native-code"])
+            check(
+                rb_nc.returncode == 0 and "permissions=native-code" in rb_nc.stdout,
+                f"bundle --permissions native-code failed rc={rb_nc.returncode}: {rb_nc.stdout}\n{rb_nc.stderr}",
+            )
+            rb_run = run([b_nc_out])
+            check(
+                rb_run.returncode == expected_arch if expected_arch is not None else rb_run.returncode in (0, 1, 2),
+                f"bundled native_target_arch expected rc={expected_arch}, got rc={rb_run.returncode}: {rb_run.stderr}",
+            )
+            b_fs_out = os.path.join(td, "fs_probe_bundle")
+            rb_fs = run([cli, "bundle", fs_src, b_fs_out, "--stub", stub_path, "--permissions", "native-code"])
+            check(
+                rb_fs.returncode == 2
+                and "PERM_FS_READ" in rb_fs.stderr
+                and "PERM_FS_WRITE" in rb_fs.stderr,
+                f"bundle --permissions native-code should reject file_exists, got rc={rb_fs.returncode}: {rb_fs.stderr}",
+            )
+            rb_bad = run([cli, "bundle", arch_src, b_nc_out, "--stub", stub_path, "--permissions", "bogus"])
+            check(
+                rb_bad.returncode == 2 and "none, native-code, or ffi" in rb_bad.stderr,
+                f"bundle --permissions bogus expected rc=2 + usage error, got rc={rb_bad.returncode}: {rb_bad.stderr}",
+            )
+
     print("cli_helpers_e2e: PASS")
     return 0
 
