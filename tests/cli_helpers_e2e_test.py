@@ -213,30 +213,38 @@ def main():
                 rel_bytes = f.read()
             check(b"BDME" not in rel_bytes, "release .em unexpectedly contains EMDB magic")
 
-        # 13. GA-SAFE-04: rawcode.ember probe (--allow-native-code vs --allow-io vs --ffi)
+        # 14. GA-SAFE-04: rawcode.ember probe (--allow-native-code vs --allow-io vs --ffi)
+        def elf_arch(path):
+            try:
+                with open(path, "rb") as ef:
+                    hdr = ef.read(20)
+                if len(hdr) >= 20 and hdr[:4] == b"\x7fELF":
+                    em = int.from_bytes(hdr[18:20], "little" if hdr[5] == 1 else "big")
+                    if em == 62:
+                        return "x86_64"
+                    if em == 183:
+                        return "aarch64"
+            except OSError:
+                pass
+            return None
+
         raw_src = os.path.join(td, "rawcode.ember")
-        with open(raw_src, "w", encoding="utf-8") as f:
-            f.write(
-                "fn main() -> i64 {\n"
-                "    let p: i64 = call_raw(0, 0);\n"
-                "    return p;\n"
-                "}\n"
-            )
-        # Note: call_raw(0, 0) would crash if actually executed; use an executable
-        # ret-42 stub on x86_64 POSIX, or a sema-failing FS check alongside.
-        if os.name == "posix" and os.uname().machine in ("x86_64", "AMD64"):
+        arch = elf_arch(cli) if os.name == "posix" else None
+        stub_bytes = None
+        if arch == "x86_64":
+            # x86_64 SysV: mov eax, 42; ret -> b8 2a 00 00 00 c3
+            stub_bytes = [184, 42, 0, 0, 0, 195]
+        elif arch == "aarch64":
+            # AArch64: movz w0, #42 (0x52800540); ret (0xd65f03c0)
+            stub_bytes = [64, 5, 128, 82, 192, 3, 95, 214]
+        if stub_bytes is not None:
             with open(raw_src, "w", encoding="utf-8") as f:
-                # x86_64 SysV: mov eax, 42; ret -> b8 2a 00 00 00 c3
+                pushes = "".join(f"    array_push_u8(code, {b});\n" for b in stub_bytes)
                 f.write(
                     "fn main() -> i64 {\n"
                     "    let code: i64 = array_new(1, 0);\n"
-                    "    array_push_u8(code, 184);\n"
-                    "    array_push_u8(code, 42);\n"
-                    "    array_push_u8(code, 0);\n"
-                    "    array_push_u8(code, 0);\n"
-                    "    array_push_u8(code, 0);\n"
-                    "    array_push_u8(code, 195);\n"
-                    "    let p: i64 = make_executable(code);\n"
+                    + pushes
+                    + "    let p: i64 = make_executable(code);\n"
                     "    return call_raw(p, 0);\n"
                     "}\n"
                 )
