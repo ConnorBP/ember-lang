@@ -135,7 +135,7 @@ bool EmberLaneFilters::available(int lane, int type) const {
 }
 
 void EmberLaneFilters::start(int lane, const int32_t* st, double note_hz, bool retrigger) {
-    if (lane < 0 || lane >= kLanes || st[0] < 1 || st[0] > 8) return;
+    if (!st || lane < 0 || lane >= kLanes || st[0] < 1 || st[0] > 8) return;
     Impl::Lane& L = impl_->lane[lane];
     const TypeMap& tm = kTypes[st[0]];
     if (!impl_->inst[lane][tm.script].ready.load(std::memory_order_acquire)) return;
@@ -156,39 +156,45 @@ void EmberLaneFilters::start(int lane, const int32_t* st, double note_hz, bool r
     p[11] = float(std::clamp<int>(st[3], 0, 15)) * 6.0f / 15.0f;   // envelope depth, octaves
     p[12] = float(std::clamp<int>(st[4], 1, 5000));          // envelope decay, ms
     p[13] = float(std::clamp<int>(st[6], 0, 15)) / 15.0f;   // key tracking
-    p[14] = float(note_hz);
+    p[14] = (std::isfinite(note_hz) && note_hz > 0.0) ? float(note_hz) : 0.0f;
     if (retrigger) { L.trig += 1.0f; if (L.trig > 8388608.0f) L.trig = 1.0f; }
     p[15] = L.trig;
 }
 
 void EmberLaneFilters::process(int lane, float* buf, int n) {
-    if (lane < 0 || lane >= kLanes || n <= 0) return;
+    if (!buf || lane < 0 || lane >= kLanes || n <= 0) return;
     Impl::Lane& L = impl_->lane[lane];
+    if (!L.init || L.script < 0 || L.script >= kScripts) return;
     Impl::Inst& in = impl_->inst[lane][L.script];
     if (!in.ready.load(std::memory_order_acquire) || in.dead.load(std::memory_order_relaxed)) return;
-    if (n > Impl::PocketBlock) n = Impl::PocketBlock;
-    std::memcpy(impl_->scratch, buf, size_t(n) * sizeof(float));
-    float* inp[1] = {impl_->scratch};
-    float* outp[1] = {buf};
-    ember::ext_audio::AudioContext ctx;
-    ctx.sample_rate = impl_->rate;
-    ctx.block_size = n;
-    ctx.num_input_channels = 1;
-    ctx.num_output_channels = 1;
-    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
-    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
-    ctx.sample_precision = 32;
-    ctx.parameter_count = kParams;
-    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(L.params);
-    bool ok;
-    {
-        EmberVst3::ScopedDenormalDisabler ftz;
-        ok = in.run->process32(ctx, n, kBudget);
-    }
-    if (!ok) {
-        std::memcpy(buf, impl_->scratch, size_t(n) * sizeof(float));
-        in.dead.store(true, std::memory_order_relaxed);
-        dead_.fetch_add(1, std::memory_order_relaxed);
+    for (int off = 0; off < n; ) {
+        const int chunk = std::min(n - off, int(Impl::PocketBlock));
+        float* dst = buf + off;
+        std::memcpy(impl_->scratch, dst, size_t(chunk) * sizeof(float));
+        float* inp[1] = {impl_->scratch};
+        float* outp[1] = {dst};
+        ember::ext_audio::AudioContext ctx;
+        ctx.sample_rate = impl_->rate;
+        ctx.block_size = chunk;
+        ctx.num_input_channels = 1;
+        ctx.num_output_channels = 1;
+        ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
+        ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+        ctx.sample_precision = 32;
+        ctx.parameter_count = kParams;
+        ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(L.params);
+        bool ok;
+        {
+            EmberVst3::ScopedDenormalDisabler ftz;
+            ok = in.run->process32(ctx, chunk, kBudget);
+        }
+        if (!ok) {
+            std::memcpy(dst, impl_->scratch, size_t(chunk) * sizeof(float));
+            in.dead.store(true, std::memory_order_relaxed);
+            dead_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        off += chunk;
     }
 }
 
@@ -207,34 +213,38 @@ void EmberLaneFilters::reverb_process(const float* in, float* out, int n, int si
         std::memset(out, 0, size_t(n) * sizeof(float));
         return;
     }
-    if (n > Impl::PocketBlock) { std::memset(out + Impl::PocketBlock, 0, size_t(n - Impl::PocketBlock) * sizeof(float)); n = Impl::PocketBlock; }
     float* p = I.reverb_params;
     p[0] = float(std::clamp(size, 0, 15)) / 15.0f;   // Size
     p[1] = float(std::clamp(damp, 0, 15)) / 15.0f;   // Damp
     p[2] = 1.0f;                                     // Mix: 100% wet on the parallel send bus
     p[5] = float(I.quality);                         // Quality: 0 Eco mono (handheld), 1 Good (desktop)
     p[8] = 0.0f;                                     // Bypass
-    const float* inp[1] = {in};
-    float* outp[1] = {out};
-    ember::ext_audio::AudioContext ctx;
-    ctx.sample_rate = I.rate;
-    ctx.block_size = n;
-    ctx.num_input_channels = 1;
-    ctx.num_output_channels = 1;
-    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
-    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
-    ctx.sample_precision = 32;
-    ctx.parameter_count = 9;
-    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
-    bool ok;
-    {
-        EmberVst3::ScopedDenormalDisabler ftz;
-        ok = I.reverb.run->process32(ctx, n, kBudget);
-    }
-    if (!ok) {
-        std::memset(out, 0, size_t(n) * sizeof(float));
-        I.reverb.dead.store(true, std::memory_order_relaxed);
-        dead_.fetch_add(1, std::memory_order_relaxed);
+    for (int off = 0; off < n; ) {
+        const int chunk = std::min(n - off, int(Impl::PocketBlock));
+        const float* inp[1] = {in + off};
+        float* outp[1] = {out + off};
+        ember::ext_audio::AudioContext ctx;
+        ctx.sample_rate = I.rate;
+        ctx.block_size = chunk;
+        ctx.num_input_channels = 1;
+        ctx.num_output_channels = 1;
+        ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
+        ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+        ctx.sample_precision = 32;
+        ctx.parameter_count = 9;
+        ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
+        bool ok;
+        {
+            EmberVst3::ScopedDenormalDisabler ftz;
+            ok = I.reverb.run->process32(ctx, chunk, kBudget);
+        }
+        if (!ok) {
+            std::memset(out + off, 0, size_t(n - off) * sizeof(float));
+            I.reverb.dead.store(true, std::memory_order_relaxed);
+            dead_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        off += chunk;
     }
 }
 
@@ -242,7 +252,6 @@ void EmberLaneFilters::glue_process(float* buf, int n, int preset, int mix, int 
     if (!buf || n <= 0) return;
     Impl& I = *impl_;
     if (!I.glue.ready.load(std::memory_order_acquire) || I.glue.dead.load(std::memory_order_relaxed)) return;
-    if (n > Impl::PocketBlock) n = Impl::PocketBlock;
     const GluePreset& gp = kGluePresets[std::clamp(preset, 0, 3)];
     float* p = I.glue_params;
     p[0] = gp.thresh;
@@ -259,28 +268,34 @@ void EmberLaneFilters::glue_process(float* buf, int n, int preset, int mix, int 
     p[10] = (preset <= 0) ? 1.0f : (float(std::clamp(mix, 0, 15)) / 15.0f);
     p[11] = 0.0f;
     p[12] = float(I.quality);
-    std::memcpy(I.scratch, buf, size_t(n) * sizeof(float));
-    float* inp[1] = {I.scratch};
-    float* outp[1] = {buf};
-    ember::ext_audio::AudioContext ctx;
-    ctx.sample_rate = I.rate;
-    ctx.block_size = n;
-    ctx.num_input_channels = 1;
-    ctx.num_output_channels = 1;
-    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
-    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
-    ctx.sample_precision = 32;
-    ctx.parameter_count = 13;
-    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
-    bool ok;
-    {
-        EmberVst3::ScopedDenormalDisabler ftz;
-        ok = I.glue.run->process32(ctx, n, kBudget);
-    }
-    if (!ok) {
-        std::memcpy(buf, I.scratch, size_t(n) * sizeof(float));
-        I.glue.dead.store(true, std::memory_order_relaxed);
-        dead_.fetch_add(1, std::memory_order_relaxed);
+    for (int off = 0; off < n; ) {
+        const int chunk = std::min(n - off, int(Impl::PocketBlock));
+        float* dst = buf + off;
+        std::memcpy(I.scratch, dst, size_t(chunk) * sizeof(float));
+        float* inp[1] = {I.scratch};
+        float* outp[1] = {dst};
+        ember::ext_audio::AudioContext ctx;
+        ctx.sample_rate = I.rate;
+        ctx.block_size = chunk;
+        ctx.num_input_channels = 1;
+        ctx.num_output_channels = 1;
+        ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
+        ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+        ctx.sample_precision = 32;
+        ctx.parameter_count = 13;
+        ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
+        bool ok;
+        {
+            EmberVst3::ScopedDenormalDisabler ftz;
+            ok = I.glue.run->process32(ctx, chunk, kBudget);
+        }
+        if (!ok) {
+            std::memcpy(dst, I.scratch, size_t(chunk) * sizeof(float));
+            I.glue.dead.store(true, std::memory_order_relaxed);
+            dead_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        off += chunk;
     }
 }
 

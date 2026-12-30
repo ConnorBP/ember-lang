@@ -211,6 +211,7 @@ std::string pos_str(const TrapFrame& f) {
 
 std::string trap_detail_with_reason(const std::string& detail, TrapReason reason) {
     const std::string r = trap_reason_str(reason);
+    if (detail == r) return detail;
     if (reason == TrapReason::AssertFailed && detail.compare(0, r.size(), r) == 0) return detail;
     return detail + " (" + r + ")";
 }

@@ -71,13 +71,16 @@ skip() {
     exit 0
 }
 SRC="${EMBER_HANDHELD_RUNTIME_DIR:-}"
+DL_TMP=""
 if [ -z "$SRC" ]; then
     BASE="${EMBER_HANDHELD_RUNTIME_URL:-https://github.com/ConnorBP/ember-lang/releases/latest/download}"
     case "$BASE" in
         https://*) ;;
         *) skip "EMBER_HANDHELD_RUNTIME_URL must use https://" ;;
     esac
-    SRC="$(mktemp -d "${TMPDIR:-/tmp}/ember_handheld_rt.XXXXXX")"
+    DL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ember_handheld_rt.XXXXXX")"
+    trap 'rm -rf -- "$DL_TMP"' EXIT INT TERM
+    SRC="$DL_TMP"
     curl -fsSL --retry 3 --retry-delay 2 --max-time 120 -o "$SRC/runtime.json" "$BASE/runtime.json" || skip "no runtime.json at $BASE (no release carries it yet)"
     curl -fsSL --retry 3 --retry-delay 2 --max-time 300 --max-filesize 26214400 -o "$SRC/ember_pocket_arkos" "$BASE/ember_pocket_arkos" || skip "no ember_pocket_arkos at $BASE"
 fi

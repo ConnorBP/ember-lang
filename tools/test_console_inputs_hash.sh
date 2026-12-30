@@ -7,6 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/inputs_hash.XXXXXX")"
+trap 'rm -rf -- "$T"' EXIT INT TERM
 cd "$T"
 git init -q .
 mkdir -p src extensions/math thirdparty/ed25519 thirdparty/musl_libm console/core console/kern console/carts tools

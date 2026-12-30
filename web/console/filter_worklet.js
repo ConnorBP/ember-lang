@@ -203,13 +203,26 @@
       var o = options.processorOptions;
       this.rate = o.rate;
       this.quality = o.quality ? 1 : 0;
+      this.module = o.module;
+      this.defaults = o.defaults;
       this.inst = null;
       this.dead = false;
       this.trapped = false;
       this.silent = this.rate;
+      this.reset();
+      var self = this;
+      this.port.onmessage = function (ev) {
+        if (ev && ev.data && ev.data.type === 'reset') self.reset();
+      };
+    }
+    reset() {
+      this.dead = false;
+      this.trapped = false;
+      this.silent = this.rate;
       try {
-        this.inst = instantiateMixModule(o.module, o.defaults, this.rate, 9);
+        this.inst = instantiateMixModule(this.module, this.defaults, this.rate, 9);
       } catch (e) {
+        this.inst = null;
         this.dead = true;
         this.fail(e);
       }
@@ -273,6 +286,8 @@
       var o = options.processorOptions;
       this.rate = o.rate;
       this.quality = o.quality ? 1 : 0;
+      this.module = o.module;
+      this.defaults = o.defaults;
       this.inst = null;
       this.dead = false;
       this.trapped = false;
@@ -280,9 +295,22 @@
       this.lastKick = 0;
       this.byp = Infinity;                 // samples since the glue was last bypassed (a new one is at rest)
       this.tmp = new Float32Array(1024);
+      this.reset();
+      var self = this;
+      this.port.onmessage = function (ev) {
+        if (ev && ev.data && ev.data.type === 'reset') self.reset();
+      };
+    }
+    reset() {
+      this.dead = false;
+      this.trapped = false;
+      this.silent = this.rate;
+      this.lastKick = 0;
+      this.byp = Infinity;
       try {
-        this.inst = instantiateMixModule(o.module, o.defaults, this.rate, 13);
+        this.inst = instantiateMixModule(this.module, this.defaults, this.rate, 13);
       } catch (e) {
+        this.inst = null;
         this.dead = true;
         this.fail(e);
       }

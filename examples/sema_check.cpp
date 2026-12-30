@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
     ember::ext_math::register_natives(natives);
     // Realtime-negative language probes need the real forbidden bindings to
     // resolve before the post-type-check @realtime validator rejects them.
-    ember::ext_io::register_natives(natives);
+    ember::ext_io::register_natives(natives, /*console_free=*/true);
     ember::ext_gc::register_natives(natives);
     ember::register_list_natives(natives);   // growable lists T[..]
     // coroutine_start / thread_spawn and friends, as ember_cli registers them,

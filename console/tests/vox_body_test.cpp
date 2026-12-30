@@ -416,6 +416,66 @@ void bench() {
   }
   vox::body_test_mode(0);
 }
+
+void hostile_test() {
+  // Sanitizer probe for TODO: hostile numbers into vox_model and vox_body (normal and endless worlds).
+  const int64_t extremes[] = {
+      0, 1, -1, 16, -16, 255, 256, -256, 65536, -65536,
+      (1LL << 31) - 1, -(1LL << 31), (1LL << 50), -(1LL << 50),
+      INT64_MAX, INT64_MIN, INT64_MAX - 1, INT64_MIN + 1
+  };
+  const int angs[] = {0, 1, -1, 4096, -4096, 1000000, -1000000, INT32_MAX, INT32_MIN};
+  const int lits[] = {0, 100, -1, 101, -999999, 999999, INT32_MAX, INT32_MIN};
+
+  for (int endless : {0, 1}) {
+    const std::string src =
+        std::string(endless ? "@land\nfn land(x0: i64, z0: i64) { vox_box(at(x0, 0, z0), at(x0 + 15, 2, z0 + 15), 1, -1); }\n" : "") +
+        "@entry\nfn boot() -> i64 {\n" +
+        std::string(endless ? "    vox_endless(7);\n" : "    vox_new(16, 16, 16);\n") +
+        "    vox_block(1, 3, 3, 3);\n"
+        "    vox_tex(r\"\"\"\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n11111111\n\"\"\", 0);\n"
+        "    return 1;\n"
+        "}\n"
+        "@on_tick\nfn tick() {\n" +
+        std::string(endless ? "    vox_cam(100000 * 256, 10 * 256, 100000 * 256);\n" : "    vox_cam(8 * 256, 10 * 256, 8 * 256);\n") +
+        "    vox_look(0, 0, 32, 0);\n" +
+        std::string(endless ? "    vox_view();\n" : "    vox_draw();\n") +
+        "}\n";
+    ok(load(src), endless ? "hostile: endless cart loads" : "hostile: normal cart loads");
+    ec_tick(0);
+
+    // Hostile vox_model calls
+    vox::body_model(INT32_MIN, 0, 0, 0);
+    vox::body_model(INT32_MAX, -1, -1, -1);
+    vox::body_model(0, -1, -1, 0);
+    vox::body_model(0, -1, 0, -1);
+    vox::body_model(0, 0, -1, INT64_MIN);
+    vox::body_model(0, INT64_MIN, INT64_MAX, INT64_MAX);
+    vox::body_model(0, 0, 0, 0);  // degenerate zero-size box
+    vox::body_model(0, 128 | (128 << 8) | (128 << 16), 128 | (128 << 8) | (128 << 16), 0x10000);
+    vox::body_model(0, 0, 255 | (255 << 8) | (255 << 16), 0);  // giant 16x16x16 box wrapping eye
+    ok(vox::body_boxes(0) >= 1 && vox::body_boxes(0) <= vox::kBodyBoxes, "hostile: box count bounded");
+
+    // Hostile vox_body calls through the core sink
+    for (int64_t x : extremes) {
+      for (int64_t z : {int64_t(0), int64_t(8 * 256), int64_t(INT64_MIN), int64_t(INT64_MAX)}) {
+        int64_t u = 0;
+        draw(0, x, 10 * 256, z, angs[(x & 7) < 0 ? 0 : (x & 7)], angs[1], angs[8], lits[6], &u);
+        ok(u >= 1, "hostile: draw charges >= 1 unit");
+      }
+    }
+    for (int a : angs) {
+      for (int l : lits) {
+        int64_t u = 0;
+        draw(0, 8 * 256, 10 * 256, 8 * 256, a, a, a, l, &u);
+      }
+    }
+    // Giant box right around camera eye with extreme yaw/pitch/roll
+    draw(-1, 8 * 256, 10 * 256, 8 * 256, 0, 0, 0, 100);
+    draw(99, 8 * 256, 10 * 256, 8 * 256, 0, 0, 0, 100);
+    ok(true, endless ? "hostile: endless survived all extreme calls" : "hostile: normal survived all extreme calls");
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -428,6 +488,7 @@ int main(int argc, char** argv) {
   step("bank"); bank_test();
   step("pin"); pin_test();
   step("units"); units_test();
+  step("hostile"); hostile_test();
   for (int i = 1; i < argc; ++i) if (!std::strcmp(argv[i], "--bench")) bench();
   std::printf("vox_body_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;

@@ -63,6 +63,16 @@ controls)
   "$PY" "$here/fuzz.py" run --build "$tmp/no_such_build" --seed 1 --count 5 --jobs 1 --out "$tmp/o_nobuild" --min-compared 1 --no-shrink > "$tmp/c_nobuild.log" 2>&1
   rc=$?
   if [ $rc -eq 0 ]; then echo "run_fuzz_ci: FAIL a missing build passed"; fail=1; else echo "run_fuzz_ci: ok a missing build fails (exit $rc)"; fi
+  "$PY" "$here/fuzz.py" run --build "$build" --feature ints,loops,calls,charge --seed 1 --count 25 --jobs "$JOBS" --out "$tmp/o_charge" --no-shrink > "$tmp/c_charge.log" 2>&1
+  rc=$?
+  if [ $rc -ne 0 ]; then echo "run_fuzz_ci: FAIL charge clean run gave exit $rc"; tail -3 "$tmp/c_charge.log"; fail=1
+  else echo "run_fuzz_ci: ok charge clean run passes"; fi
+  if [ -x "$build/backend_conf_runner_mut" ]; then
+    "$PY" "$here/fuzz.py" run --build "$build" --feature ints,loops,calls,charge --mutant 13 --seed 1 --count 50 --jobs "$JOBS" --out "$tmp/o_m13" --no-shrink > "$tmp/c_m13.log" 2>&1
+    rc=$?
+    if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL mutant 13 gave exit $rc, wanted 1"; tail -3 "$tmp/c_m13.log"; fail=1
+    else echo "run_fuzz_ci: ok mutant 13 is killed"; fi
+  fi
   "$PY" "$here/gen.py" --seed 4242 > "$tmp/a.ember"
   "$PY" "$here/gen.py" --seed 4242 > "$tmp/b.ember"
   "$PY" "$here/gen.py" --seed 4243 > "$tmp/c.ember"

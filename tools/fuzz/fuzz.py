@@ -80,11 +80,11 @@ class Tools:
             except Exception:
                 w.kill()
 
-    def wasm_run(self, path, case, depth=0):
+    def wasm_run(self, path, case, depth=0, budget=0):
         import select
         w = self.worker()
         try:
-            w.stdin.write(f"{path}\t{case}\t{depth}\n")
+            w.stdin.write(f"{path}\t{case}\t{depth}\t{budget}\n")
             w.stdin.flush()
             ready, _, _ = select.select([w.stdout], [], [], TIMEOUT * 2)
             if not ready:                      # a module that never returns: a finding, and a fresh worker for the next program
@@ -128,12 +128,14 @@ def parse_native(text):
     return per, info
 
 
-def run_config(tools, path, passes, tmp, tag, depth=0, debug=False):
+def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     """One pass setting: interp, jit, wasm (and a64). Returns (dict backend -> text, info)."""
     wasm = os.path.join(tmp, f"{tag}.wasm")
     mut = ["--mutant", str(tools.mutant)] if tools.mutant else []
     if depth:
         mut += ["--depth", str(depth)]
+    if budget:
+        mut += ["--budget", str(budget)]
     if debug:
         mut += ["--debug"]
     rc, out, err = sh([tools.runner, "--imported", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
@@ -148,9 +150,9 @@ def run_config(tools, path, passes, tmp, tag, depth=0, debug=False):
         info["runner_failed"] = True
         return per, info
     if tools.use_wasm and not debug and not info["refused"] and os.path.exists(wasm):
-        per["wasm"] = tools.wasm_run(wasm, "main", depth)
+        per["wasm"] = tools.wasm_run(wasm, "main", depth, budget)
     if tools.a64:
-        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
+        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--budget", str(budget)] if budget else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
         p2, i2 = parse_native(out2)
         if rc2 != 0 and "jit" not in p2:
             per["a64-jit"] = f"RUNNER-EXIT {rc2}"
@@ -235,6 +237,19 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             del per["wasm"]
         cfgs[f"none@depth{D}"] = per
         res["lines"][f"none@depth{D}"] = per
+    # a lower instruction budget, the same on every back end: budget exhaustion must trap at the same place, units and globals hash
+    if "none" in cfgs and "interp" in cfgs["none"]:
+        n0 = split_line(cfgs["none"]["interp"])
+        try:
+            u0 = int(n0.get("units", 0))
+        except ValueError:
+            u0 = 0
+        if u0 >= 2:
+            B = [1, max(1, u0 // 3), max(1, u0 // 2), u0 - 1][zlib.crc32(open(path, "rb").read()) % 4]
+            perb, infob = run_config(tools, path, "none", tmp, "cb", budget=B)
+            if infob.get("compile_error") is None and not infob.get("timeout"):
+                cfgs[f"none@budget{B}"] = perb
+                res["lines"][f"none@budget{B}"] = perb
     # checked arithmetic (ember_cli --debug): a signed overflow traps. The wasm emitter refuses it (not compared); the interpreter, the JIT
     # and the tree-walker must trap in the same place, with the same operands
     per, info = run_config(tools, path, "none", tmp, "cdbg", debug=True)

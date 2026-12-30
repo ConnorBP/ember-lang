@@ -254,8 +254,8 @@ struct AudioSynth {
 #else
         quality = 1; lanes = 3;
 #endif
-        if (const char* q = std::getenv("EMBER_POCKET_FILTER_QUALITY")) quality = std::atoi(q) != 0;
-        if (const char* l = std::getenv("EMBER_POCKET_FILTER_LANES")) lanes = std::clamp(std::atoi(l), 1, 3);
+        if (const char* q = std::getenv("EMBER_POCKET_FILTER_QUALITY"); q && *q) quality = std::atoi(q) != 0;
+        if (const char* l = std::getenv("EMBER_POCKET_FILTER_LANES"); l && *l) lanes = std::clamp(std::atoi(l), 1, 3);
     }
     // What a thread of its own made while the cart loaded and the display came up (AudioWarm below): the lane filters for a rate, and the shared
     // wavetables of that rate (the scheduler's constructor finds them built). Used only when the device really gives that rate; else made here as before.
@@ -270,8 +270,9 @@ struct AudioSynth {
             filter_plan(quality, lanes);
             rate = 48000;   // what pick_audio_rate gives where SDL cannot name the device's rate (ALSA), the usual case on the handhelds
             if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
-                const long v = std::strtol(e, nullptr, 10);
-                if (v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) rate = int(v);
+                char* end = nullptr;
+                const long v = std::strtol(e, &end, 10);
+                if (end != e && *end == '\0' && v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) rate = int(v);
             }
             th = std::thread([this, lanes]() {
                 ember::lt_event("audio_warm_begin");
@@ -1531,7 +1532,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         msg_kind = 0;
         msg_cb = nullptr;
         pal_build = -1;   // the game's own colours snap back
-        synth.pause(false);
+        if (!bg_audio_paused) synth.pause(false);
         if (use_gl && !shade_off && glp.sg.ready()) ec_shade_host(1);
         model.mark_dirty();
         model.forgive("message");
@@ -2399,9 +2400,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             std::printf("\n");
             if (const char* dp = std::getenv("EMBER_DUMP_SHADER_PPM")) {
                 if (std::FILE* f = std::fopen(dp, "wb")) {
-                    const uint8_t* pal = ec_palette_rgba();
-                    std::fprintf(f, "P6\n160 144\n255\n");
-                    for (size_t i = 0; i < gi.size(); ++i) { const int c = gi[i] & 15; std::fputc(pal[c * 4], f); std::fputc(pal[c * 4 + 1], f); std::fputc(pal[c * 4 + 2], f); }
+                    if (const uint8_t* pal = ec_palette_rgba()) {
+                        std::fprintf(f, "P6\n160 144\n255\n");
+                        for (size_t i = 0; i < gi.size(); ++i) { const int c = gi[i] & 15; std::fputc(pal[c * 4], f); std::fputc(pal[c * 4 + 1], f); std::fputc(pal[c * 4 + 2], f); }
+                    }
                     std::fclose(f);
                 }
             }
