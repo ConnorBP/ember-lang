@@ -1,0 +1,7 @@
+// expect-error: array element type mismatch
+// GA-LANG-10 Slice A negative: wrong element type in StructLit fixed-array field.
+struct Packet { xs: i64[2]; }
+fn main() -> i64 {
+    let p: Packet = Packet { xs: [1, "bad"] };
+    return p.xs[0];
+}

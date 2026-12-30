@@ -1,0 +1,9 @@
+// expect-error: repeat literal
+// GA-LANG-10 Slice A negative: repeat literals `[v; N]` remain restricted to
+// top-level `let` statements and `global` initializers (not lowered inside
+// local StructLit fields by store_value_to_frame / materialize_into).
+struct Packet { xs: i64[4]; }
+fn main() -> i64 {
+    let p: Packet = Packet { xs: [0; 4] };
+    return p.xs[0];
+}
