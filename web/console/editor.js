@@ -195,7 +195,11 @@
     ['min_i64', 'min_i64(a: i64, b: i64) -> i64', 'the smaller of two integers'],
     ['max_i64', 'max_i64(a: i64, b: i64) -> i64', 'the larger of two integers'],
     ['clamp_i64', 'clamp_i64(x: i64, lo: i64, hi: i64) -> i64', 'x limited to lo..hi'],
-    ['sign_i64', 'sign_i64(x: i64) -> i64', 'sign of an integer (-1, 0, or 1)']
+    ['sign_i64', 'sign_i64(x: i64) -> i64', 'sign of an integer (-1, 0, or 1)'],
+    ['f64_bits', 'f64_bits(x: f64) -> u64', 'IEEE-754 bit pattern of an f64'],
+    ['f64_from_bits', 'f64_from_bits(b: u64) -> f64', 'f64 with the given IEEE-754 bit pattern'],
+    ['f32_bits', 'f32_bits(x: f32) -> u64', 'IEEE-754 bit pattern of an f32 (low 32 bits)'],
+    ['f32_from_bits', 'f32_from_bits(b: u64) -> f32', 'f32 with the given low 32 IEEE-754 bits']
   ];
 
   // The functions of a cart that has an @shader (docs/guide/40-console/20-gpu-shaders.md). Not in NATIVES: they need a shader function to mean anything.

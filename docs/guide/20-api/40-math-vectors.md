@@ -53,9 +53,9 @@ assert_eq_f32(mat4_get(scale6, 2, 2), 6.0f);
 
 ## Scalar Math
 
-> **NOTE:** `extensions/math/ext_math.cpp` registers 47 scalar natives:
-> `sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32` (`f32`),
-> `sqrt_f64`/`sin_f64`/`cos_f64`/`tan_f64`/`asin_f64`/`acos_f64`/`atan_f64`/`atan2_f64`/`exp_f64`/`log_f64`/`log2_f64`/`log10_f64`/`pow_f64`/`fmod_f64`/`floor_f64`/`ceil_f64`/`round_f64`/`trunc_f64`/`abs_f64`/`min_f64`/`max_f64`/`clamp_f64`/`hypot_f64`/`lerp_f64` (`f64`),
+> **NOTE:** `extensions/math/ext_math.cpp` registers 51 scalar natives:
+> `sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32`/`f32_bits`/`f32_from_bits` (`f32`),
+> `sqrt_f64`/`sin_f64`/`cos_f64`/`tan_f64`/`asin_f64`/`acos_f64`/`atan_f64`/`atan2_f64`/`exp_f64`/`log_f64`/`log2_f64`/`log10_f64`/`pow_f64`/`fmod_f64`/`floor_f64`/`ceil_f64`/`round_f64`/`trunc_f64`/`abs_f64`/`min_f64`/`max_f64`/`clamp_f64`/`hypot_f64`/`lerp_f64`/`f64_bits`/`f64_from_bits` (`f64`),
 > and `abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64` (`i64`).
 > `aim_atan2` and `clamp` below are **host-specific** (not in `ext_math`).
 

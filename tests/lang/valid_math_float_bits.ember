@@ -1,0 +1,31 @@
+// expect: 0
+// GA-LANG-11: IEEE-754 bit conversions for f64 and f32.
+fn main() -> i64 {
+    let one_f64: u64 = 0x3ff0000000000000 as u64;
+    let neg0_f64: u64 = 0x8000000000000000 as u64;
+    let two_half_f64: u64 = 0x4004000000000000 as u64;
+    let pinf_f64: u64 = 0x7ff0000000000000 as u64;
+    let ninf_f64: u64 = 0xfff0000000000000 as u64;
+    let sub_f64: u64 = 1 as u64;
+    if (f64_bits(1.0) != one_f64) { return 1; }
+    if (f64_bits(-0.0) != neg0_f64) { return 2; }
+    if (f64_from_bits(two_half_f64) != 2.5) { return 3; }
+    if (f64_bits(f64_from_bits(pinf_f64)) != pinf_f64) { return 4; }
+    if (f64_bits(f64_from_bits(ninf_f64)) != ninf_f64) { return 5; }
+    if (f64_bits(f64_from_bits(sub_f64)) != sub_f64) { return 6; }
+
+    let one_f32: u64 = 0x3f800000 as u64;
+    let neg0_f32: u64 = 0x80000000 as u64;
+    let two_half_f32: u64 = 0x40200000 as u64;
+    let pinf_f32: u64 = 0x7f800000 as u64;
+    let ninf_f32: u64 = 0xff800000 as u64;
+    let hi_dirty: u64 = 0xffffffff3f800000 as u64;
+    if (f32_bits(1.0f) != one_f32) { return 7; }
+    if (f32_bits(-0.0f) != neg0_f32) { return 8; }
+    if (f32_from_bits(two_half_f32) != 2.5f) { return 9; }
+    if (f32_bits(f32_from_bits(pinf_f32)) != pinf_f32) { return 10; }
+    if (f32_bits(f32_from_bits(ninf_f32)) != ninf_f32) { return 11; }
+    if (f32_bits(f32_from_bits(sub_f64)) != sub_f64) { return 12; }
+    if (f32_bits(f32_from_bits(hi_dirty)) != one_f32) { return 13; }
+    return 0;
+}

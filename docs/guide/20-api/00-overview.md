@@ -11,7 +11,7 @@ Each functional category has its own page. A script rarely needs the whole surfa
 - [I/O and Debug](10-io-debug.md): `print`, `println`, `print_i64`, `print_f64` (ungated in `ember_cli` via `console_free=true`), `read_line`, `file_*`, `path_*`, `dir_*`, `exec*`/`spawn*`/`proc_*` (`PERM_FFI`-gated)
 - [Assertions](20-assertions.md): built-in `assert(cond[, "msg"])`, plus host-specific `assert_eq_*`
 - [Strings](30-strings.md): 28 `ext_string` natives (`string_*`, `fmt1`..`fmt4`) plus `+` and `==` overloads (`!=` desugared). (`str_compare`/`str_length` are **host-specific**.)
-- [Math and Vectors](40-math-vectors.md): `vec2`/`vec3`/`vec4`/`quat`/`mat4` handle types and 47 `ext_math` scalar helpers (`sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32`, `*_f64`, `asin_f64`/`acos_f64`/`hypot_f64`/`lerp_f64`/`log2_f64`/`log10_f64`/`trunc_f64`, `abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64`). (`aim_atan2`/`clamp` are **host-specific**.)
+- [Math and Vectors](40-math-vectors.md): `vec2`/`vec3`/`vec4`/`quat`/`mat4` handle types and 51 `ext_math` scalar helpers (`sqrt`/`sin`/`cos`/`tan`/`atan`/`atan2`/`exp`/`log`/`floor`/`ceil`/`abs`/`round`/`pow`/`fmod`/`min_f32`/`max_f32`/`clamp_f32`/`lerp_f32`/`f32_bits`/`f32_from_bits`, `*_f64`, `asin_f64`/`acos_f64`/`hypot_f64`/`lerp_f64`/`log2_f64`/`log10_f64`/`trunc_f64`/`f64_bits`/`f64_from_bits`, `abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64`). (`aim_atan2`/`clamp` are **host-specific**.)
 - [Arrays](50-arrays.md): `array_*` handle functions for the `array of T` handle type
 - [Threads](60-threads.md): optional `thread_spawn` / `thread_join` / `thread_trap_reason` natives, legacy `call_mutex` serialization, and keyed mode
 

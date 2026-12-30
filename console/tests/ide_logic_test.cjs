@@ -1369,7 +1369,7 @@ section('editor tables');
     const nat = EP.Sym.natives ? EP.Sym.natives() : null;
     if (nat) check(nat.has('vox_sunlit') && nat.has('smoothstep') && nat.has('sget'), 'hover sees shader words');
   }
-  eq(Editor.MATH.length, 47, 'MATH has 47 rows');
+  eq(Editor.MATH.length, 51, 'MATH has 51 rows');
   const cpp = path.join(REPO, 'extensions', 'math', 'ext_math.cpp');
   if (fs.existsSync(cpp)) {
     const src = fs.readFileSync(cpp, 'utf8'), reg = {};
