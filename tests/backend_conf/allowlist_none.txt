@@ -137,6 +137,8 @@ valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length
 valid_constexpr_slice_len.ember	refused:aggregate_slot
 valid_constexpr_slice_len_fallback.ember	refused:aggregate_slot
+valid_constexpr_stmt_positions.ember	refused:CallIndirect,CallTargetGuard,CatchCleanup,Throw,TryCatch,aggregate_param,struct_arg
+valid_constexpr_yield.ember	frontend
 valid_coroutine_arg.ember	frontend
 valid_coroutine_basic.ember	frontend
 valid_coroutine_control_flow.ember	frontend

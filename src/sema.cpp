@@ -10397,6 +10397,8 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
         lower_constexpr_calls_expr(c->operand);
     } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
         if (c->receiver) lower_constexpr_calls_expr(c->receiver);
+        if (c->indirect_target) lower_constexpr_calls_expr(c->indirect_target);
+        if (c->lambda_target) lower_constexpr_calls_expr(c->lambda_target);
         for (auto& a : c->args) lower_constexpr_calls_expr(a);
     } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
         lower_constexpr_calls_expr(ix->base);
@@ -10491,8 +10493,24 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
         lower_constexpr_calls_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) { lower_constexpr_calls_expr(arm.pattern); lower_constexpr_calls_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
+            if (arm.guard) lower_constexpr_calls_expr(arm.guard);
+            for (auto& spf : arm.struct_pat.fields)
+                if (spf.literal) lower_constexpr_calls_expr(spf.literal);
             lower_constexpr_calls_block(arm.body);
         }
+        return;
+    }
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
+        lower_constexpr_calls_block(tc->try_body);
+        lower_constexpr_calls_block(tc->catch_body);
+        return;
+    }
+    if (auto* th = ast_as<ThrowStmt*>(&s)) {
+        if (th->value) lower_constexpr_calls_expr(th->value);
+        return;
+    }
+    if (auto* ys = ast_as<YieldStmt*>(&s)) {
+        if (ys->value) lower_constexpr_calls_expr(ys->value);
         return;
     }
 }

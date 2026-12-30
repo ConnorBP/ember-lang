@@ -1,0 +1,24 @@
+// expect: 42
+// Constexpr calls must fold inside coroutine yield expressions (matching Pass 1.7).
+constexpr fn dbl(n: i64) -> i64 {
+    return n * 2;
+}
+
+constexpr fn sq(n: i64) -> i64 {
+    return n * n;
+}
+
+fn gen(extra: i64) -> i64 {
+    yield dbl(8);
+    yield sq(5);
+    return dbl(0) + extra;
+}
+
+@entry
+fn main() -> i64 {
+    let c = coroutine_start(&gen, 1);
+    let a: i64 = coroutine_next(c);
+    let b: i64 = coroutine_next(c);
+    let d: i64 = coroutine_next(c);
+    return a + b + d; // 16 + 25 + 1 = 42
+}
