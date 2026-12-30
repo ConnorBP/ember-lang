@@ -1,0 +1,5 @@
+// A negated decimal literal below i64::MIN is rejected for an i64 enum backing type.
+// expect-error: 9223372036854775809 does not fit i64
+// expect-error-count: 1
+enum E : i64 { A = -9223372036854775809 }
+fn main() -> i64 { return E::A as i64; }

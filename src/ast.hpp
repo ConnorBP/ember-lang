@@ -683,6 +683,8 @@ struct DefaultValue {
     double      f = 0.0;         // Kind::Float
     bool        f_is_f32 = false;// Kind::Float - mirrors FloatLit::is_f32
     bool        b = false;       // Kind::Bool
+    bool        wide = false;    // Kind::Int - decimal literal > INT64_MAX (legal only as u64, or -INT64_MIN for i64)
+    bool        neg = false;     // Kind::Int - negated wide literal (for exact diagnostics)
     std::string s;                // Kind::String
 };
 struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };

@@ -1,0 +1,6 @@
+// expect: TRAP
+// expect-trap: the number is not a value of enum 'Big'
+// A negative signed integer must never match a high u64 enum variant via sign-extension.
+enum Big : u64 { Lo = 0, AllOnes = 0xFFFFFFFFFFFFFFFF }
+fn mk(n: i8) -> Big { return n as Big; }
+fn main() -> i64 { return mk(-1) == Big::AllOnes ? 1 : 2; }

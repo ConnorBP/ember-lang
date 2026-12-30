@@ -1308,7 +1308,7 @@ struct Checker {
             }
             ExprPtr lit;
             switch (dv.kind) {
-            case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; lit = std::move(l); break; }
+            case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; l->wide = dv.wide; lit = std::move(l); break; }
             case DefaultValue::Kind::Float:  { auto l = std::make_unique<FloatLit>(); l->loc = at; l->v = dv.f; l->is_f32 = dv.f_is_f32; lit = std::move(l); break; }
             case DefaultValue::Kind::Bool:   { auto l = std::make_unique<BoolLit>(); l->loc = at; l->v = dv.b; lit = std::move(l); break; }
             case DefaultValue::Kind::String: { auto l = std::make_unique<StringLit>(); l->loc = at; l->s = dv.s; lit = std::move(l); break; }
@@ -2330,6 +2330,30 @@ struct Checker {
     // Range (min,max) for a signed/unsigned integer Prim, used to range-check
     // enum variant values against the enum's backing type (i32 for untyped,
     // the declared backing for typed). Returns true iff `v` fits.
+    // A decimal literal above INT64_MAX (`wide`) holds its unsigned bits in `v`, so
+    // `try_eval_const_i64` alone would wrap it for non-u64 enum backing types.
+    // Permit `-9223372036854775808` (exact INT64_MIN) for `i64`, and bare wide
+    // literals for `u64`.
+    static const IntLit* find_bad_wide_lit(const Expr& e, Prim backing) {
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) {
+            if (u->op == UnaryExpr::Op::Neg) {
+                if (auto* il = ast_as<const IntLit*>(u->operand.get()); il && il->wide) {
+                    if (backing == Prim::I64 && il->v == INT64_MIN) return nullptr;
+                    return il;
+                }
+            }
+            return find_bad_wide_lit(*u->operand, backing);
+        }
+        if (auto* b = ast_as<const BinExpr*>(&e)) {
+            if (const IntLit* l = find_bad_wide_lit(*b->lhs, backing)) return l;
+            return find_bad_wide_lit(*b->rhs, backing);
+        }
+        if (auto* il = ast_as<const IntLit*>(&e)) {
+            if (il->wide && backing != Prim::U64) return il;
+            return nullptr;
+        }
+        return nullptr;
+    }
     static bool int_fits(Prim p, int64_t v) {
         switch (p) {
         case Prim::I8:  return v >= -128 && v <= 127;
@@ -2391,6 +2415,10 @@ struct Checker {
                         sema_err("enum variant '" + e.name + "::" + v.name +
                             "' explicit value must be a compile-time integer constant",
                             v.loc.line, v.loc.col);
+                    } else if (const IntLit* wl = find_bad_wide_lit(*v.explicit_value, backing)) {
+                        sema_err(std::to_string(uint64_t(wl->v)) + " does not fit " +
+                            prim_name(backing) + " (a decimal literal above 9223372036854775807 is only legal as u64)",
+                            wl->loc.line, wl->loc.col);
                     } else if (!int_fits(backing, ev)) {
                         sema_err("enum variant '" + e.name + "::" + v.name +
                             "' value " + std::to_string(ev) + " out of " +
@@ -2445,6 +2473,13 @@ struct Checker {
                         if (!ok) {
                             sema_err("default for field '" + fd.name + "' of '" + sd.name + "' does not match its type (" +
                                      t->to_string() + "): a field default is a literal of that type, like `x: i64 = 3;`", dl, dc);
+                            bad_defaults_.insert(sd.name + "." + fd.name);
+                        } else if (k == DefaultValue::Kind::Int && fd.default_val.wide &&
+                                   (t->prim != Prim::U64 || !t->enum_name.empty())) {
+                            const uint64_t mag = fd.default_val.neg ? (uint64_t(0) - uint64_t(fd.default_val.i)) : uint64_t(fd.default_val.i);
+                            sema_err("default for field '" + fd.name + "' of '" + sd.name + "': " +
+                                     (fd.default_val.neg ? "-" : "") + std::to_string(mag) +
+                                     " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)", dl, dc);
                             bad_defaults_.insert(sd.name + "." + fd.name);
                         } else if (k == DefaultValue::Kind::Int && t->enum_name.empty() && t->prim != Prim::U64 &&
                                    !int_value_fits(fd.default_val.i, t->prim)) {
@@ -11660,6 +11695,12 @@ SemaResult sema(Program& prog,
                 if (!ok) c.sema_err("default value for parameter '" + p.name + "' of '" + f.name +
                                 "' does not match its declared type (" + pty->to_string() + ")",
                                 p.loc.line, p.loc.col);
+                else if (p.default_val.kind == DefaultValue::Kind::Int && p.default_val.wide &&
+                         (pty->prim != Prim::U64 || !pty->enum_name.empty()))
+                    c.sema_err("default value for parameter '" + p.name + "' of '" + f.name + "': " +
+                               std::to_string(uint64_t(p.default_val.i)) +
+                               " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)",
+                               p.loc.line, p.loc.col);
             }
         }
         // Tier 1 namespaces: namespaced fns are registered under the

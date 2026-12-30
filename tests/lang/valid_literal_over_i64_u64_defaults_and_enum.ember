@@ -1,0 +1,18 @@
+// expect: 42
+// Valid twins for wide decimal literals in enums, struct defaults, and parameter defaults.
+enum MinI64 : i64 { Min = -9223372036854775808 }
+enum MaxU64 : u64 { Max = 18446744073709551615 }
+struct Defaults {
+    u: u64 = 18446744073709551615;
+    m: i64 = -9223372036854775808;
+}
+fn param_u64(x: u64 = 18446744073709551615) -> u64 { return x; }
+fn main() -> i64 {
+    let d = Defaults{};
+    if (MinI64::Min != -9223372036854775807 - 1) { return 1; }
+    if ((MaxU64::Max as u64) != 0xFFFFFFFFFFFFFFFF) { return 2; }
+    if (d.u != 0xFFFFFFFFFFFFFFFF) { return 3; }
+    if (d.m != -9223372036854775807 - 1) { return 4; }
+    if (param_u64() != 0xFFFFFFFFFFFFFFFF) { return 5; }
+    return 42;
+}

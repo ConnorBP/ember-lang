@@ -622,7 +622,7 @@ struct P {
         if (accept(Tk::Assign)) {
             const Token& lt = peek();
             switch (lt.kind) {
-            case Tk::IntLit:    p.default_val.kind = DefaultValue::Kind::Int;    p.default_val.i = lt.ivalue; adv(); break;
+            case Tk::IntLit:    p.default_val.kind = DefaultValue::Kind::Int;    p.default_val.i = lt.ivalue; p.default_val.wide = lt.wide; adv(); break;
             case Tk::FloatLit:  p.default_val.kind = DefaultValue::Kind::Float;  p.default_val.f = lt.fvalue; p.default_val.f_is_f32 = lt.f32_suffix; adv(); break;
             case Tk::BoolLit:   p.default_val.kind = DefaultValue::Kind::Bool;   p.default_val.b = lt.bvalue; adv(); break;
             case Tk::StringLit:
@@ -688,7 +688,12 @@ struct P {
                 if (at(Tk::Minus) && (peek(1).kind == Tk::IntLit || peek(1).kind == Tk::FloatLit)) { neg = true; adv(); }
                 const Token& lt = peek();
                 switch (lt.kind) {
-                case Tk::IntLit:   fd.default_val.kind = DefaultValue::Kind::Int;   fd.default_val.i = neg ? -lt.ivalue : lt.ivalue; adv(); break;
+                case Tk::IntLit:
+                    fd.default_val.kind = DefaultValue::Kind::Int;
+                    fd.default_val.i = neg ? int64_t(uint64_t(0) - uint64_t(lt.ivalue)) : lt.ivalue;
+                    fd.default_val.wide = lt.wide && !(neg && lt.ivalue == INT64_MIN);
+                    fd.default_val.neg = neg && fd.default_val.wide;
+                    adv(); break;
                 case Tk::FloatLit: fd.default_val.kind = DefaultValue::Kind::Float; fd.default_val.f = neg ? -lt.fvalue : lt.fvalue; fd.default_val.f_is_f32 = lt.f32_suffix; adv(); break;
                 case Tk::BoolLit:  fd.default_val.kind = DefaultValue::Kind::Bool;  fd.default_val.b = lt.bvalue; adv(); break;
                 case Tk::StringLit:

@@ -1,0 +1,5 @@
+// A negated decimal literal below i64::MIN is rejected in a signed struct field default.
+// expect-error: -9223372036854775809 does not fit i64
+// expect-error-count: 1
+struct S { x: i64 = -9223372036854775809; }
+fn main() -> i64 { let s = S{}; return s.x; }

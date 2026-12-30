@@ -1,0 +1,5 @@
+// A decimal literal above i64::MAX is rejected in a signed struct field default.
+// expect-error: 9999999999999999999 does not fit i64
+// expect-error-count: 1
+struct S { x: i64 = 9999999999999999999; }
+fn main() -> i64 { let s = S{}; return s.x; }
