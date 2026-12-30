@@ -11,6 +11,7 @@
 #include "ast.hpp"            // type_i64, NativeSig, NativeTable
 #include "binding_builder.hpp" // BindingBuilder
 #include "gc.hpp"             // ember::gc::GcHeap, RefMap, refmap_none
+#include "store_context.hpp"  // store_context() for GA-SAFE-12 (4) OOM trap
 
 #include <algorithm>
 #include <cstdint>
@@ -377,6 +378,21 @@ static int64_t alloc_impl(GcRuntime* r, int64_t size, bool script, bool pin,
         if (script) charge_collect_work(r);
     }
     void* obj = r->heap.alloc(size_t(size), rm);
+    if (!obj && r->heap.last_alloc_oom()) {
+        // Quota hit: collect once (reclaiming unreachable objects/zombies) and retry.
+        if (!script || (script_collect_allowed(r) && !collect_budget_exhausted(r))) {
+            r->heap.collect();
+            after_collect(r);
+            if (script) charge_collect_work(r);
+            obj = r->heap.alloc(size_t(size), rm);
+        }
+        if (!obj && r->heap.last_alloc_oom()) {
+            if (context_t* ctx = store_context()) {
+                raise_pending_trap(ctx, TrapReason::OutOfMemory, "gc heap quota exceeded");
+            }
+            return 0;
+        }
+    }
     if (!obj) return 0;
     if (pin && !pin_env(obj)) {
         // Cannot pin -> report allocation failure. The obj was never published

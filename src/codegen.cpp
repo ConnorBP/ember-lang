@@ -2121,6 +2121,11 @@ struct CG {
                 mov_imm64(Reg::rdx, int64_t(mask));
                 emit_counted_named_native(sig->fn_ptr, "__ember_gc_alloc_obj", "gc object alloc");
                 e.add_reg_imm32(Reg::rsp, af);
+                Label ok = e.alloc_label();
+                e.cmp_reg_imm32(Reg::rax, 0);
+                e.jcc(Cond::ne, ok);
+                emit_trap(int(TrapReason::OutOfMemory), "gc heap quota exceeded");
+                e.bind(ok);
                 return;
             }
         } else {
@@ -2138,6 +2143,11 @@ struct CG {
                 mov_imm64(Reg::rcx, size);
                 emit_counted_named_native(ss->fn_ptr, "__ember_gc_alloc_staged", "gc staged alloc");
                 e.add_reg_imm32(Reg::rsp, af);
+                Label ok = e.alloc_label();
+                e.cmp_reg_imm32(Reg::rax, 0);
+                e.jcc(Cond::ne, ok);
+                emit_trap(int(TrapReason::OutOfMemory), "gc heap quota exceeded");
+                e.bind(ok);
                 return;
             }
         }

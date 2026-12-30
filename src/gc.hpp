@@ -10,10 +10,13 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <memory>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
 #include <initializer_list>
+
+namespace ember { struct StoreQuota; }
 
 namespace ember::gc {
 
@@ -219,6 +222,10 @@ public:
     // Number of tombstoned (`delete_object`'d) objects awaiting final reclaim.
     size_t zombie_count() const { return m_zombies.size(); }
 
+    // True iff the most recent alloc() returned nullptr due to per-context
+    // StoreQuota exhaustion (as opposed to size cap / bad_alloc).
+    bool last_alloc_oom() const { return m_last_alloc_oom; }
+
     // Free ALL objects + clear roots + clear all trace-callback and barrier-
     // observer registrations (without touching any caller user_data). Test
     // teardown / full reset. After this, every previously-issued token is
@@ -239,6 +246,10 @@ private:
     };
     std::unordered_set<void*> m_live;     // user-byte pointers (live objects)
     std::unordered_set<void*> m_zombies;  // explicitly deleted; freed once unrooted
+    struct Charge { std::shared_ptr<ember::StoreQuota> quota; uint64_t bytes; };
+    std::unordered_map<void*, Charge> m_charges;
+    bool m_last_alloc_oom = false;
+    void release_charge(void* obj);
     // Root slot -> registration count (O(1) add/remove; iteration order is
     // irrelevant to marking).
     std::unordered_map<void**, size_t> m_roots;
