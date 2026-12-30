@@ -557,14 +557,15 @@
   // ('offer'), nothing is written: a save is answered NOT KEPT at once, a region of an endless world is neither written nor erased (region_store.js asks unread()). The store is looked at
   // again every few seconds, and when a question that was given up is answered after all. Nothing there for this game: saving goes on as if nothing had been. Something there: the running
   // game is not changed under the player's hands; the line offers to load it (the game starts again) or to keep the game that runs (its saves go over the old ones).
-  let storeState = 'ok', storeSeen = null, storeUsed = true, storeToldWrite = false, storeToldNone = false, storeNextLook = 0, storeLookMs = 0, storeLooking = false;
+  let storeState = 'ok', storeSeen = null, storeUsed = true, storeToldWrite = false, storeToldNone = false, storeToldNewer = false, storeNextLook = 0, storeLookMs = 0, storeLooking = false;
   let blobLift = blobSlotsOf(0);                    // what is added to the core's save numbers: the game that was kept counts from 1 again, and the store keeps the higher number
   const STORE_WORDS = /\b(?:blob_(?:save|load|info)|vox_endless)\b/;   // a game without these words has nothing in this store: it does not wait for it, and its player hears nothing of it
   const STORE_TEXT = {
     late: 'Your saves cannot be read right now. The game runs without them and leaves them as they are.',
     offer: 'Your saves can be read again. Load them (the game starts again), or keep this game and save over them?',
     write: 'This save did not get through. The next one tries again.',
-    none: 'This browser keeps no saves for this page (a private window?).'
+    none: 'This browser keeps no saves for this page (a private window?).',
+    newer: 'A newer save is in the store. Reload this page to load it; saving stays off to keep it safe.'
   };
   // one line over the page, never in it (nothing moves when it comes): what: a key of STORE_TEXT, or null to take it away
   let storeLineOff = 0;
@@ -677,7 +678,7 @@
     const gen = ++blobGen;
     clearTimeout(storeNextLook);
     storeLine(null);
-    storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeLooking = false;
+    storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeToldNewer = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
     blobWait = storeUsed;
     blobDamaged = blobSlotsOf(false);
@@ -775,7 +776,14 @@
       // a copy of this slot could not be read at the cart load: this is the next look. When the store holds just what the cart was given (nothing, or the world it loaded),
       // the write goes on. A save the cart never saw (it was told "none", or it got the older copy because the newer one did not read) is never written over,
       // and a store that does not answer takes no write: NOT SAVED.
-      if (r.damaged || (r.failed && !r.best) || (r.best ? r.best.counter : -1) !== blobGiven[slot]) return false;
+      const held = r.best ? r.best.counter : -1;
+      if (r.damaged || (r.failed && !r.best) || held !== blobGiven[slot]) {
+        if (!r.damaged && !(r.failed && !r.best) && held > blobGiven[slot] && !storeToldNewer) {
+          storeToldNewer = true;
+          storeLine('newer');
+        }
+        return false;
+      }
       // One copy is the world the cart loaded and the other one still does not read, after every try at the load and now: that copy is lost. It is the one written
       // over, so the slot can be saved again (and erased) instead of staying NOT SAVED for good.
       if (r.failed) {
