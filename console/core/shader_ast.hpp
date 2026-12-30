@@ -57,7 +57,7 @@ template <class F> inline void visit_stmt(Stmt& s, const F& f) {
         }
         return;
     }
-    if (auto* x = ast_as<TryCatchStmt*>(&s)) { visit_block(x->try_body, f); visit_block(x->catch_body, f); return; }
+    if (auto* x = ast_as<TryCatchStmt*>(&s)) { visit_block(x->try_body, f); for (auto& cc : x->catches) visit_block(cc.body, f); return; }
     if (auto* x = ast_as<ThrowStmt*>(&s)) { if (x->value) visit_expr(*x->value, f); return; }
     if (auto* x = ast_as<YieldStmt*>(&s)) { if (x->value) visit_expr(*x->value, f); return; }
     if (auto* x = ast_as<StaticAssertStmt*>(&s)) { if (x->cond) visit_expr(*x->cond, f); return; }
