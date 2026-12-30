@@ -46,7 +46,11 @@ int main(int argc, char** argv) { return ember_bundle::command(argc, argv); }
 #include "../src/module_registry.hpp"
 #include "../src/module_linker.hpp"   // link_em_file, build_em_exports, add_exports
 #include "../src/em_file.hpp"         // EmModule, EmFunctionRecord, EmReloc, EmNativeBinding
-#include "../src/em_writer.hpp"       // write_em_bytes
+#include "../src/em_writer.hpp"       // write_em_bytes / write_em_bytes_v5
+#include "../src/em_loader.hpp"       // load_em_bytes (trial-load v5 debug bundles)
+#include "../src/thin_lower.hpp"      // lower_function (--debug v5 IR)
+#include "../src/thin_ir_ser.hpp"     // serialize_thin_function (--debug v5 IR)
+#include "../src/trap_locs.hpp"       // FnDebugLocs
 #include "../src/lifecycle.hpp"       // assign_script_slots, compute_host_globals_layout, host_signature_ok
 #include "../src/platform.hpp"        // platform::executable_path
 
@@ -413,6 +417,8 @@ static bool compile_to_em_module(const fs::path& file,
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
     ctx.checked_arith = debug;   // --debug: signed arithmetic traps IntegerOverflow
+    ctx.debug_trap_locs = debug;
+    if (debug) ctx.debug_source_map = std::make_shared<SourceMap>(smap);
     ctx.globals_base = gb.base;
     ctx.globals_index = &gb.index;
     ctx.globals_types = &gb.types;
@@ -465,6 +471,10 @@ static bool compile_to_em_module(const fs::path& file,
     }
 
     // ---- build the EmModule ----
+    if (debug) {
+        mod.debug_info = std::make_shared<EmDebugInfo>();
+        mod.debug_info->smap = ctx.debug_source_map;
+    }
     mod.functions.reserve(fns_out.size());
     for (size_t fi = 0; fi < fns_out.size(); ++fi) {
         const auto& cf = fns_out[fi];
@@ -472,6 +482,18 @@ static bool compile_to_em_module(const fs::path& file,
         EmFunctionRecord rec;
         rec.name = cf.name;
         rec.slot_index = uint32_t(decl.slot);
+        if (debug) {
+            try {
+                ThinFunction thf = lower_function(decl, ctx);
+                std::string serr;
+                if (!thf.blocks.empty() && thf.non_serializable_reason.empty() &&
+                    !serialize_thin_function(thf, rec.ir_blob, &serr)) {
+                    rec.ir_blob.clear();
+                }
+            } catch (const std::exception&) {
+                rec.ir_blob.clear();
+            }
+        }
         rec.code = cf.bytes;
         rec.rodata = cf.rodata;
         rec.non_serializable_reason = cf.non_serializable_reason;
@@ -485,6 +507,13 @@ static bool compile_to_em_module(const fs::path& file,
             EmNativeBinding b; b.offset = nf.code_offset; b.name = nf.name;
             b.signature.ret = nf.ret; b.signature.params = nf.params;
             rec.native_bindings.push_back(std::move(b));
+        }
+        if (debug && mod.debug_info && cf.debug_locs && !cf.debug_locs->entries.empty()) {
+            EmFnDebugLocs dt;
+            dt.slot_index = rec.slot_index;
+            dt.entries.reserve(cf.debug_locs->entries.size());
+            for (const auto& e : cf.debug_locs->entries) dt.entries.push_back({e.off, e.line, e.col});
+            mod.debug_info->fns.push_back(std::move(dt));
         }
         mod.functions.push_back(std::move(rec));
     }
@@ -615,7 +644,48 @@ int command(int argc, char** argv) {
     // ---- serialize EmModule -> .em bytes (in memory, no temp file) ----
     std::vector<uint8_t> em_bytes;
     std::string werr;
-    if (!ember::write_em_bytes(emod, em_bytes, &werr)) {
+    bool wrote_ok = false;
+    if (debug) {
+        bool any_ir = false;
+        for (const auto& r : emod.functions) if (!r.ir_blob.empty()) { any_ir = true; break; }
+        if (any_ir) {
+            ember::EmModule mod_v5 = emod;
+            if (emod.debug_info) {
+                auto v5_dbg = std::make_shared<ember::EmDebugInfo>();
+                v5_dbg->smap = emod.debug_info->smap;
+                for (const auto& dt : emod.debug_info->fns) {
+                    for (const auto& r : mod_v5.functions) {
+                        if (r.slot_index == dt.slot_index && r.ir_blob.empty()) {
+                            v5_dbg->fns.push_back(dt);
+                            break;
+                        }
+                    }
+                }
+                mod_v5.debug_info = std::move(v5_dbg);
+            }
+            for (auto& r : mod_v5.functions) {
+                if (r.ir_blob.empty()) continue;
+                r.code.clear(); r.rodata.clear(); r.relocs.clear(); r.native_bindings.clear();
+                r.non_serializable_reason.clear();
+            }
+            std::unordered_map<std::string, ember::NativeSig> trial_natives;
+            register_standard_bindings(trial_natives);
+            ember::LoadedModule trial;
+            std::string lerr;
+            ember::EmLoadPolicy trial_policy{permissions, true};
+            trial_policy.arith_mode = ember::EmArithMode::DebugOnly;
+            if (ember::write_em_bytes_v5(mod_v5, em_bytes, &werr) &&
+                ember::load_em_bytes(em_bytes.data(), em_bytes.size(), trial, &lerr, nullptr,
+                                     &trial_natives, nullptr, &trial_policy)) {
+                wrote_ok = true;
+            } else {
+                em_bytes.clear();
+                werr.clear();
+            }
+        }
+        for (auto& r : emod.functions) r.ir_blob.clear();
+    }
+    if (!wrote_ok && !ember::write_em_bytes(emod, em_bytes, &werr)) {
         std::fprintf(stderr, "ember_bundle: write_em_bytes failed: %s\n", werr.c_str());
         for (auto& fn : fns) if (fn.exec) ember::free_executable(fn.exec);
         return 2;

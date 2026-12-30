@@ -191,6 +191,28 @@ def main():
             f"ember test (release) should not skip release-only: rc={rrel.returncode} out={rrel.stdout!r}",
         )
 
+        # 13. --debug emit-em -> run --load-em reports located trap & callers; release emit-em has no EMDB
+        em_src = os.path.join(repo, "tests", "lang", "runtime_trap_debugloc_import.ember")
+        if os.path.exists(em_src):
+            em_dbg = os.path.join(td, "import_dbg.em")
+            em_rel = os.path.join(td, "import_rel.em")
+            re_d = run([cli, "--debug", "emit-em", em_src, em_dbg])
+            check(re_d.returncode == 0, f"--debug emit-em failed rc={re_d.returncode}: {re_d.stderr}")
+            rl_d = run([cli, "--debug", "run", "--load-em", em_dbg])
+            check(rl_d.returncode == 70, f"--debug --load-em expected rc=70, got {rl_d.returncode}: {rl_d.stderr}")
+            check(
+                "debugloc_lib.ember:4:12 in lib_pick:" in rl_d.stderr
+                and "(bounds check) [index 5, length 3]" in rl_d.stderr
+                and "called from " in rl_d.stderr
+                and "runtime_trap_debugloc_import.ember:9:18 in main" in rl_d.stderr,
+                f"--debug --load-em missing located trap: {rl_d.stderr!r}",
+            )
+            re_r = run([cli, "emit-em", em_src, em_rel])
+            check(re_r.returncode == 0, f"release emit-em failed rc={re_r.returncode}: {re_r.stderr}")
+            with open(em_rel, "rb") as f:
+                rel_bytes = f.read()
+            check(b"BDME" not in rel_bytes, "release .em unexpectedly contains EMDB magic")
+
     print("cli_helpers_e2e: PASS")
     return 0
 

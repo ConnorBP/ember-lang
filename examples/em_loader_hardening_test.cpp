@@ -2,6 +2,7 @@
 #include "em_file.hpp"
 #include "em_loader.hpp"
 #include "em_writer.hpp"
+#include "trap_locs.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -186,6 +187,162 @@ int main() {
             expect(dbg ? "roundtrip debug loads" : "roundtrip release loads", ok, true);
             expect(dbg ? "roundtrip debug bit" : "roundtrip release bit", out.checked_arith, dbg);
         }
+    }
+
+    // ---- EMDB debug section round-trip + malformed/corrupt rejection ----
+    {
+        auto make_v3_with_dbg = [](std::shared_ptr<EmDebugInfo> di, bool checked = true) {
+            EmModule m;
+            EmFunctionRecord r; r.name = "f"; r.slot_index = 0; r.code = {0x90, 0x90, 0xc3};
+            m.functions.push_back(r); m.entry_slot = 0; m.name_table.push_back({"f", 0});
+            m.checked_arith = checked;
+            m.debug_info = std::move(di);
+            std::vector<uint8_t> bytes; std::string werr;
+            if (!write_em_bytes(m, bytes, &werr)) {
+                std::printf("FAIL emdb write: %s\n", werr.c_str());
+                return std::vector<uint8_t>{};
+            }
+            return bytes;
+        };
+        auto expect = [&](const char* tag, bool got, bool want) {
+            if (got != want) { std::printf("FAIL emdb %s: got %d want %d\n", tag, int(got), int(want)); ++failures; }
+        };
+        auto try_load_bytes = [&](const std::vector<uint8_t>& bytes, LoadedModule& out, std::string& err) {
+            EmLoadPolicy pol{0u, true}; pol.arith_mode = EmArithMode::Any;
+            return load_em_bytes(bytes.data(), bytes.size(), out, &err, nullptr, nullptr, nullptr, &pol);
+        };
+
+        // 1. Release module stays identical (no EMDB marker appended)
+        {
+            const auto rel = make_v3_with_dbg(nullptr, false);
+            expect("release write non-empty", !rel.empty(), true);
+            bool has_magic = false;
+            for (size_t i = 0; i + 4 <= rel.size(); ++i) {
+                uint32_t w = uint32_t(rel[i]) | (uint32_t(rel[i+1])<<8) | (uint32_t(rel[i+2])<<16) | (uint32_t(rel[i+3])<<24);
+                if (w == EM_DEBUG_MAGIC) has_magic = true;
+            }
+            expect("release has no EMDB", has_magic, false);
+        }
+
+        // 2. Valid debug section round-trip: registers relocated table + source map + cleans up on drop
+        {
+            auto di = std::make_shared<EmDebugInfo>();
+            auto sm = std::make_shared<SourceMap>();
+            sm->files = {"main.ember", "lib/helper.ember"};
+            sm->segs = {{1, 10, 0, 1}, {11, 5, 1, 2}};
+            di->smap = sm;
+            di->fns.push_back({0u, {{0u, 11u, 4u}, {2u, 12u, 9u}}});
+            const auto dbg_bytes = make_v3_with_dbg(di, true);
+            expect("valid debug write non-empty", !dbg_bytes.empty(), true);
+
+            const size_t before_cnt = debug_locs_count();
+            {
+                LoadedModule lm; std::string err;
+                const bool ok = try_load_bytes(dbg_bytes, lm, err);
+                expect("valid debug loads", ok, true);
+                if (ok) {
+                    expect("debug_locs registered", debug_locs_count() == before_cnt + 1, true);
+                    void* entry = lm.entry();
+                    uint32_t off = 0;
+                    auto tbl = debug_locs_find(static_cast<const uint8_t*>(entry) + 1, &off);
+                    expect("debug_locs_find hit", tbl != nullptr, true);
+                    if (tbl) {
+                        uint32_t line = 0, col = 0;
+                        expect("lookup ok", tbl->lookup(off, line, col), true);
+                        TrapFrame tf = make_trap_frame(*tbl, line, col);
+                        expect("mapped file", tf.file == "lib/helper.ember", true);
+                        expect("mapped line", tf.line == 2u, true);
+                        expect("mapped col", tf.col == 4u, true);
+                    }
+                } else {
+                    std::printf("  err=%s\n", err.c_str());
+                }
+            }
+            expect("debug_locs unregistered on drop", debug_locs_count() == before_cnt, true);
+        }
+
+        // 3. Base debug bytes for corruption mutations
+        const auto base_rel = make_v3_with_dbg(nullptr, true);
+        auto append_emdb = [&](const std::vector<uint8_t>& payload, uint32_t ver = EM_DEBUG_VERSION,
+                               int32_t len_delta = 0) {
+            std::vector<uint8_t> b = base_rel;
+            u32(b, EM_DEBUG_MAGIC);
+            u32(b, ver);
+            u32(b, uint32_t(int64_t(payload.size()) + len_delta));
+            b.insert(b.end(), payload.begin(), payload.end());
+            return b;
+        };
+        auto empty_payload = []() {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 0); // file_count, seg_count, fn_count
+            return p;
+        };
+        auto expect_reject = [&](const char* tag, const std::vector<uint8_t>& b) {
+            LoadedModule lm; std::string err;
+            const bool ok = try_load_bytes(b, lm, err);
+            if (ok) { std::printf("FAIL emdb reject %s: unexpectedly loaded\n", tag); ++failures; }
+            else if (err.rfind("em_loader:", 0) != 0) {
+                std::printf("FAIL emdb reject %s: bad err prefix: %s\n", tag, err.c_str()); ++failures;
+            }
+        };
+
+        // Truncated header
+        { auto b = base_rel; u32(b, EM_DEBUG_MAGIC); u32(b, EM_DEBUG_VERSION); expect_reject("truncated header", b); }
+        // Unsupported version
+        expect_reject("bad version", append_emdb(empty_payload(), EM_DEBUG_VERSION + 1));
+        // Lying debug_len (too large / too small)
+        expect_reject("len too large", append_emdb(empty_payload(), EM_DEBUG_VERSION, 4));
+        expect_reject("len too small", append_emdb(empty_payload(), EM_DEBUG_VERSION, -4));
+        // Trailing bytes after valid EMDB
+        { auto b = append_emdb(empty_payload()); b.push_back(0xAA); expect_reject("trailing byte", b); }
+        // Excessive file_count
+        { std::vector<uint8_t> p; u32(p, MAX_DEBUG_FILES + 1); u32(p, 0); u32(p, 0); expect_reject("file_count limit", append_emdb(p)); }
+        // Segment referencing out-of-range file (0 files)
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 1); u32(p, 1); u32(p, 1); u32(p, 0); u32(p, 1); u32(p, 0);
+            expect_reject("seg file oob", append_emdb(p));
+        }
+        // Invalid slot index
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 1); u32(p, 99); u32(p, 0);
+            expect_reject("bad fn slot", append_emdb(p));
+        }
+        // Duplicate slot index
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 2);
+            u32(p, 0); u32(p, 0);
+            u32(p, 0); u32(p, 0);
+            expect_reject("dup fn slot", append_emdb(p));
+        }
+        // Non-increasing entry offsets
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 1);
+            u32(p, 0); u32(p, 2);
+            u32(p, 1); u32(p, 1); u32(p, 1);
+            u32(p, 1); u32(p, 2); u32(p, 1);
+            expect_reject("non-increasing off", append_emdb(p));
+        }
+        // Entry offset past raw code size (code is 3 bytes)
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 1);
+            u32(p, 0); u32(p, 1);
+            u32(p, 4); u32(p, 1); u32(p, 1);
+            expect_reject("off past code size", append_emdb(p));
+        }
+        // Excessive entry_count
+        {
+            std::vector<uint8_t> p;
+            u32(p, 0); u32(p, 0); u32(p, 1);
+            u32(p, 0); u32(p, MAX_DEBUG_ENTRIES_PER_FN + 1);
+            expect_reject("entry_count limit", append_emdb(p));
+        }
+        // Non-EMDB trailing bytes still rejected
+        { auto b = base_rel; u32(b, 0x12345678u); expect_reject("non-emdb trailing", b); }
     }
 
     std::printf("em loader hardening: %s\n", failures ? "FAIL" : "PASS");

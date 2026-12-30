@@ -1705,6 +1705,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             }
         EmModule mod;
         mod.checked_arith = opts.debug;   // header flag EM_FLAG_CHECKED_ARITH
+        if (opts.debug) {
+            mod.debug_info = std::make_shared<EmDebugInfo>();
+            mod.debug_info->smap = ctx.debug_source_map;
+        }
         mod.functions.reserve(fns.size());
         const std::vector<uint8_t>& globals_bytes = gb_store;
         size_t raw_fns = 0;
@@ -1752,6 +1756,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             rec.non_serializable_reason = cf.non_serializable_reason;
             for (const auto& af : cf.abs_fixups) { EmReloc r; r.offset = af.code_offset; r.kind = uint8_t(af.kind); r.addend=af.addend; rec.relocs.push_back(r); }
             for(const auto& nf:cf.native_fixups){EmNativeBinding b;b.offset=nf.code_offset;b.name=nf.name;b.signature.ret=nf.ret;b.signature.params=nf.params;rec.native_bindings.push_back(std::move(b));}
+            if (opts.debug && mod.debug_info && cf.debug_locs && !cf.debug_locs->entries.empty()) {
+                EmFnDebugLocs dt;
+                dt.slot_index = rec.slot_index;
+                dt.entries.reserve(cf.debug_locs->entries.size());
+                for (const auto& e : cf.debug_locs->entries) dt.entries.push_back({e.off, e.line, e.col});
+                mod.debug_info->fns.push_back(std::move(dt));
+            }
             mod.functions.push_back(std::move(rec));
         }
         mod.globals = globals_bytes;
@@ -1796,6 +1807,21 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             // takes no code/rodata/relocs/bindings after an is_ir=1 record);
             // the v3 module (`mod`) keeps every raw body.
             EmModule mod_v5 = mod;
+            if (opts.debug && mod.debug_info) {
+                auto v5_dbg = std::make_shared<EmDebugInfo>();
+                v5_dbg->smap = mod.debug_info->smap;
+                // Keep per-fn tables only for raw fallback functions; IR
+                // functions re-emit fresh pc->line tables using smap on load.
+                for (const auto& dt : mod.debug_info->fns) {
+                    for (const auto& r : mod_v5.functions) {
+                        if (r.slot_index == dt.slot_index && r.ir_blob.empty()) {
+                            v5_dbg->fns.push_back(dt);
+                            break;
+                        }
+                    }
+                }
+                mod_v5.debug_info = std::move(v5_dbg);
+            }
             for (auto& r : mod_v5.functions) {
                 if (r.ir_blob.empty()) continue;
                 r.code.clear(); r.rodata.clear(); r.relocs.clear(); r.native_bindings.clear();
@@ -4274,17 +4300,24 @@ static int cli_main(int argc, char** argv) {
         if (EMBER_SETJMP(ectx.checkpoint)) {
             // Arrived via a trap longjmp — recoverable exit.
             ectx.has_checkpoint = false;
+            const ember::TrapReason r = ember::effective_trap(ectx);
+            const ember::TrapLocation loc = ember::effective_trap_loc(ectx);
             std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n",
-                         ember::effective_trap_detail(ectx).c_str(),
-                         cli_trap_hint(ember::effective_trap(ectx)));
+                         cli_loc_detail(ember::effective_trap_detail(ectx), r, loc).c_str(),
+                         cli_trap_hint(r));
+            cli_print_callers(loc);
             return 70;
         }
         safety::check_memory_limit();  // pre-flight RSS check before executing the .em
         int64_t result = ember::ember_call_void(entry, &ectx);
         ectx.has_checkpoint = false;
         if (ectx.pending_trap != ember::TrapReason::None) {
-            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n", ectx.pending_detail.c_str(),
-                         cli_trap_hint(ectx.pending_trap));
+            const ember::TrapReason r = ectx.pending_trap;
+            const ember::TrapLocation loc = ember::effective_trap_loc(ectx);
+            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n",
+                         cli_loc_detail(ectx.pending_detail, r, loc).c_str(),
+                         cli_trap_hint(r));
+            cli_print_callers(loc);
             return 70;
         }
         return is_void ? 0 : int(result);

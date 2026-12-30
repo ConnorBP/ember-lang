@@ -15,6 +15,7 @@
 #include "keyed_dispatch.hpp"  // Red 9: keyed_dispatch_permute_runtime (V6 keyed resolve)
 #include "module_layout.hpp"   // Red 9: ModuleDispatchRecord / validate_dispatch_record / ember_keyed_padding_trap_target / ember_resolve_keyed_dispatch
 #include "context.hpp"         // R1: context_t::MAX_CATCH_DEPTH (loaded try/catch balance)
+#include "trap_locs.hpp"       // GA-DIAG-04: FnDebugLocs / debug_locs_register
 
 #include <algorithm>
 #include <array>
@@ -751,6 +752,7 @@ struct ParsedFn {
     // secure-default rejection does not lean on an empty-blob side effect.
     bool is_ir = false;
     std::vector<uint8_t> ir_blob;
+    std::shared_ptr<const FnDebugLocs> debug_locs;
 };
 
 struct ParsedV6Meta {
@@ -787,6 +789,7 @@ struct ParsedModule {
     bool has_signature_block = false;
     bool present_v6 = false;
     std::shared_ptr<ParsedV6Meta> v6;
+    std::shared_ptr<EmDebugInfo> debug_info;
 };
 
 // Owns pages until the complete module has been sealed and committed to `out`.
@@ -988,6 +991,165 @@ bool parse_v6_metadata(Reader& rd, ParsedV6Meta& m, std::string* err) {
             !rd.u64(pd.abi_fingerprint) || !rd.u8(pd.visibility) || !rd.u8(pd.calling_mode)) { set_error(err, "em_loader: v6: truncated padding descriptor"); return false; }
         if (!v6_parse_name(rd, pd.dispatch_domain, "padding dispatch_domain", err)) return false;
     }
+    return true;
+}
+
+bool peek_u32_le(const Reader& rd, uint32_t& out) {
+    if (rd.remaining() < 4) return false;
+    out = read_u32_le_at(rd.bytes, static_cast<size_t>(rd.pos));
+    return true;
+}
+
+bool parse_debug_section(Reader& rd, uint64_t section_end,
+                         const std::vector<uint8_t>& slot_seen,
+                         std::shared_ptr<EmDebugInfo>& out,
+                         std::string* err) {
+    if (section_end < rd.pos || section_end > rd.bytes.size()) {
+        set_error(err, "em_loader: debug: invalid section boundary");
+        return false;
+    }
+    const uint64_t avail = section_end - rd.pos;
+    if (avail < 12) {
+        set_error(err, "em_loader: debug: truncated debug section header");
+        return false;
+    }
+    uint32_t magic = 0, version = 0, debug_len = 0;
+    if (!rd.u32(magic) || !rd.u32(version) || !rd.u32(debug_len)) {
+        set_error(err, "em_loader: debug: truncated debug section header");
+        return false;
+    }
+    if (magic != EM_DEBUG_MAGIC) {
+        set_error(err, "em_loader: debug: bad debug section magic");
+        return false;
+    }
+    if (version != EM_DEBUG_VERSION) {
+        set_error(err, "em_loader: debug: unsupported debug section version " + std::to_string(version));
+        return false;
+    }
+    if (debug_len > MAX_FILE_SIZE) {
+        set_error(err, "em_loader: debug: debug_len exceeds MAX_FILE_SIZE");
+        return false;
+    }
+    if (uint64_t(debug_len) != section_end - rd.pos) {
+        set_error(err, "em_loader: debug: debug_len does not match remaining section bytes");
+        return false;
+    }
+    auto sec_rem = [&]() -> uint64_t { return section_end - rd.pos; };
+    auto count_fits = [&](uint32_t count, uint64_t min_bytes, const char* what) -> bool {
+        uint64_t need = 0;
+        if (!checked_mul(count, min_bytes, need) || need > sec_rem()) {
+            set_error(err, std::string("em_loader: debug: ") + what + " cannot fit in debug section");
+            return false;
+        }
+        return true;
+    };
+
+    auto smap = std::make_shared<SourceMap>();
+    uint32_t file_count = 0;
+    if (sec_rem() < 4 || !rd.u32(file_count)) {
+        set_error(err, "em_loader: debug: truncated source-map file_count");
+        return false;
+    }
+    if (file_count > MAX_DEBUG_FILES) {
+        set_error(err, "em_loader: debug: file_count exceeds MAX_DEBUG_FILES");
+        return false;
+    }
+    if (!count_fits(file_count, 2u, "file entries")) return false;
+    smap->files.reserve(file_count);
+    for (uint32_t i = 0; i < file_count; ++i) {
+        std::string fname;
+        if (sec_rem() < 2 || !parse_name(rd, fname, "debug file name", err)) return false;
+        if (rd.pos > section_end) {
+            set_error(err, "em_loader: debug: file name overruns debug section");
+            return false;
+        }
+        smap->files.push_back(std::move(fname));
+    }
+
+    uint32_t seg_count = 0;
+    if (sec_rem() < 4 || !rd.u32(seg_count)) {
+        set_error(err, "em_loader: debug: truncated source-map seg_count");
+        return false;
+    }
+    if (seg_count > MAX_DEBUG_SEGS) {
+        set_error(err, "em_loader: debug: seg_count exceeds MAX_DEBUG_SEGS");
+        return false;
+    }
+    if (!count_fits(seg_count, 16u, "segment entries")) return false;
+    smap->segs.resize(seg_count);
+    for (auto& s : smap->segs) {
+        if (!rd.u32(s.out_first) || !rd.u32(s.count) || !rd.u32(s.file) || !rd.u32(s.src_first)) {
+            set_error(err, "em_loader: debug: truncated source-map segment");
+            return false;
+        }
+        if (file_count == 0 || s.file >= file_count) {
+            set_error(err, "em_loader: debug: source-map segment references out-of-range file");
+            return false;
+        }
+    }
+
+    uint32_t fn_count = 0;
+    if (sec_rem() < 4 || !rd.u32(fn_count)) {
+        set_error(err, "em_loader: debug: truncated debug fn_count");
+        return false;
+    }
+    if (fn_count > MAX_FUNCTIONS) {
+        set_error(err, "em_loader: debug: fn_count exceeds MAX_FUNCTIONS");
+        return false;
+    }
+    if (!count_fits(fn_count, 8u, "function debug tables")) return false;
+
+    auto di = std::make_shared<EmDebugInfo>();
+    di->smap = std::move(smap);
+    di->fns.reserve(fn_count);
+    std::vector<uint8_t> debug_slot_seen(MAX_SLOTS, 0);
+    uint64_t total_entries = 0;
+    for (uint32_t i = 0; i < fn_count; ++i) {
+        EmFnDebugLocs tbl;
+        uint32_t entry_count = 0;
+        if (sec_rem() < 8 || !rd.u32(tbl.slot_index) || !rd.u32(entry_count)) {
+            set_error(err, "em_loader: debug: truncated function debug header");
+            return false;
+        }
+        if (tbl.slot_index >= MAX_SLOTS || !slot_seen[tbl.slot_index]) {
+            set_error(err, "em_loader: debug: function debug table references invalid slot");
+            return false;
+        }
+        if (debug_slot_seen[tbl.slot_index]) {
+            set_error(err, "em_loader: debug: duplicate debug table for slot " + std::to_string(tbl.slot_index));
+            return false;
+        }
+        debug_slot_seen[tbl.slot_index] = 1;
+        if (entry_count > MAX_DEBUG_ENTRIES_PER_FN) {
+            set_error(err, "em_loader: debug: entry_count exceeds MAX_DEBUG_ENTRIES_PER_FN");
+            return false;
+        }
+        if (!checked_add(total_entries, entry_count, total_entries) ||
+            total_entries > MAX_DEBUG_ENTRIES_TOTAL) {
+            set_error(err, "em_loader: debug: total debug entries exceed MAX_DEBUG_ENTRIES_TOTAL");
+            return false;
+        }
+        if (!count_fits(entry_count, 12u, "debug loc entries")) return false;
+        tbl.entries.resize(entry_count);
+        for (uint32_t j = 0; j < entry_count; ++j) {
+            auto& e = tbl.entries[j];
+            if (!rd.u32(e.off) || !rd.u32(e.line) || !rd.u32(e.col)) {
+                set_error(err, "em_loader: debug: truncated debug loc entry");
+                return false;
+            }
+            if (j > 0 && e.off <= tbl.entries[j - 1].off) {
+                set_error(err, "em_loader: debug: debug loc offsets are not strictly increasing");
+                return false;
+            }
+        }
+        di->fns.push_back(std::move(tbl));
+    }
+
+    if (rd.pos != section_end) {
+        set_error(err, "em_loader: debug: trailing bytes inside debug section");
+        return false;
+    }
+    out = std::move(di);
     return true;
 }
 
@@ -1291,23 +1453,25 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         mod.names.emplace_back(std::move(name), slot);
     }
 
-    // F2 (docs/spec/SPEC_AUDIT_2026-07-10.md F2): the byte position reached here
-    // is the END of the v3 content (header -> name directory) — i.e. the start
-    // of the trailing bytes, which is exactly the signed PAYLOAD length for a
-    // v4 module. Capture it before handling the trailing bytes.
-    const uint64_t payload_end = rd.pos;
-
-    // Trailing bytes: v1/v2/v3 carry NO signature block -> the file MUST end
-    // here (the historical "trailing bytes == 0" check). v4 carries exactly
-    // one additive Ed25519 signature block (em_file.hpp EM_SIG_BLOCK_SIZE =
-    // 104 bytes) starting with the EMSG sentinel; parse it here. The
-    // signature is VERIFIED later in load_em_file_impl, BEFORE
-    // alloc_executable_rw — parse_file only captures the block.
+    // Optional trailing debug section ("EMDB"), emitted only under --debug.
+    // For v4 it sits immediately before the 104-byte signature block; for all
+    // other versions it runs to EOF. The signed payload covers everything
+    // before the signature block, including any debug section.
     if (version == EM_VERSION) {
+        if (rd.remaining() > EM_SIG_BLOCK_SIZE) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
+                set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+                return false;
+            }
+            if (!parse_debug_section(rd, uint64_t(file.size()) - EM_SIG_BLOCK_SIZE, slot_seen, mod.debug_info, err))
+                return false;
+        }
         if (rd.remaining() != EM_SIG_BLOCK_SIZE) {
             set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
             return false;
         }
+        const uint64_t payload_end = rd.pos;
         uint32_t sig_magic = 0;
         uint32_t sig_payload_len = 0;
         if (!rd.u32(sig_magic) || !rd.u32(sig_payload_len)) {
@@ -1319,10 +1483,11 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
             return false;
         }
         // The block's payload_len MUST equal the position the parser reached at
-        // the end of the name directory (otherwise the signed range is a lie —
-        // a truncated or padded file would verify against a different byte range
-        // than the loader actually parsed). This is a structural cross-check;
-        // cryptographic verification happens in load_em_file_impl.
+        // the end of the name directory / optional debug section (otherwise the
+        // signed range is a lie — a truncated or padded file would verify
+        // against a different byte range than the loader actually parsed). This
+        // is a structural cross-check; cryptographic verification happens in
+        // load_em_file_impl.
         if (sig_payload_len != payload_end) {
             set_error(err, "em_loader: format: signature payload length does not match content length");
             return false;
@@ -1338,9 +1503,14 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         mod.sig_payload_len = sig_payload_len;
         mod.has_signature_block = true;
     } else {
-        if (rd.remaining() != 0) {
-            set_error(err, "em_loader: format: trailing bytes after name directory");
-            return false;
+        if (rd.remaining() > 0) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
+                set_error(err, "em_loader: format: trailing bytes after name directory");
+                return false;
+            }
+            if (!parse_debug_section(rd, uint64_t(file.size()), slot_seen, mod.debug_info, err))
+                return false;
         }
     }
     if (rd.remaining() != 0) {
@@ -1873,6 +2043,10 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         if (context_guards) {
             ictx.use_context_reg = true;
             ictx.trap_stub = load_policy->trap_stub;
+            if (parsed.debug_info) {
+                ictx.debug_trap_locs = true;
+                ictx.debug_source_map = parsed.debug_info->smap;
+            }
         }
         if (call_slot_count != 0 && !staged.fn_allowlist.empty()) {
             ictx.fn_allowlist_base = reinterpret_cast<int64_t>(staged.fn_allowlist.data());
@@ -2396,6 +2570,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 b.signature.params = nf.params;
                 pf.native_bindings.push_back(std::move(b));
             }
+            pf.debug_locs = std::move(cf.debug_locs);
             // pf.ir_blob was already cleared after deserialize (efficiency);
             // no second clear needed. The IR itself is no longer needed either.
             ir_fns[fi] = ThinFunction();
@@ -2412,6 +2587,31 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         // check (an IndexAddr / StoreAddr / LoadFrame base must come from a
         // slice/pointer value, not from integer globals) — FINAL_EM_REDTEAM §8.
         if (!validate_global_pair_headers(staged.globals, global_pair_refs, err)) return false;
+    }
+
+    // Attach serialized debug location tables to raw-code functions (IR
+    // functions already received fresh relocated tables during re-emit above).
+    if (parsed.debug_info) {
+        std::unordered_map<uint32_t, const EmFnDebugLocs*> dbg_by_slot;
+        dbg_by_slot.reserve(parsed.debug_info->fns.size());
+        for (const auto& tbl : parsed.debug_info->fns)
+            dbg_by_slot.emplace(tbl.slot_index, &tbl);
+        for (auto& f : parsed.functions) {
+            if (f.is_ir) continue;
+            auto it = dbg_by_slot.find(f.slot_index);
+            if (it == dbg_by_slot.end()) continue;
+            const EmFnDebugLocs& src = *it->second;
+            if (!src.entries.empty() && src.entries.back().off > f.code.size()) {
+                set_error(err, "em_loader: debug: loc offset out of range for \"" + f.name + "\"");
+                return false;
+            }
+            auto tbl = std::make_shared<FnDebugLocs>();
+            tbl->fn = f.name;
+            tbl->smap = parsed.debug_info->smap;
+            tbl->entries.reserve(src.entries.size());
+            for (const auto& e : src.entries) tbl->entries.push_back({e.off, e.line, e.col});
+            f.debug_locs = std::move(tbl);
+        }
     }
 
     for (size_t i = 0; i < parsed.functions.size(); ++i) {
@@ -2462,6 +2662,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             set_error(err, "em_loader: allocation: executable page sealing failed");
             return false;
         }
+        if (f.debug_locs) debug_locs_register(page, f.code.size(), f.debug_locs);
         entries[i] = page;
     }
 
@@ -2482,7 +2683,32 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         std::unordered_map<uint32_t, uint32_t> logical_to_physical;
         logical_to_physical.reserve(parsed.functions.size());
         for (const auto& pe : m.physical_entries) { if (!pe.is_padding) logical_to_physical[pe.logical_slot] = pe.physical_slot; }
-        for (size_t i = 0; i < parsed.functions.size(); ++i) {
+        // Attach serialized debug location tables to raw-code functions (IR
+    // functions already received fresh relocated tables during re-emit above).
+    if (parsed.debug_info) {
+        std::unordered_map<uint32_t, const EmFnDebugLocs*> dbg_by_slot;
+        dbg_by_slot.reserve(parsed.debug_info->fns.size());
+        for (const auto& tbl : parsed.debug_info->fns)
+            dbg_by_slot.emplace(tbl.slot_index, &tbl);
+        for (auto& f : parsed.functions) {
+            if (f.is_ir) continue;
+            auto it = dbg_by_slot.find(f.slot_index);
+            if (it == dbg_by_slot.end()) continue;
+            const EmFnDebugLocs& src = *it->second;
+            if (!src.entries.empty() && src.entries.back().off > f.code.size()) {
+                set_error(err, "em_loader: debug: loc offset out of range for \"" + f.name + "\"");
+                return false;
+            }
+            auto tbl = std::make_shared<FnDebugLocs>();
+            tbl->fn = f.name;
+            tbl->smap = parsed.debug_info->smap;
+            tbl->entries.reserve(src.entries.size());
+            for (const auto& e : src.entries) tbl->entries.push_back({e.off, e.line, e.col});
+            f.debug_locs = std::move(tbl);
+        }
+    }
+
+    for (size_t i = 0; i < parsed.functions.size(); ++i) {
             auto it = logical_to_physical.find(parsed.functions[i].slot_index);
             if (it == logical_to_physical.end()) { set_error(err, "em_loader: v6: function \"" + parsed.functions[i].name + "\" has no physical placement"); return false; }
             uint32_t phys = it->second;

@@ -73,6 +73,20 @@
 //     name_table_count : u32
 //     entries: [ { name_len: u16, name: bytes, slot_index: u32 } ... ]
 //
+//   Debug section (optional, --debug ONLY — additive, after the name
+//   directory and before any v4 signature block; omitted in release so
+//   release .em output stays byte-identical):
+//     debug_magic     : u32 = 0x454D4442  ("EMDB")
+//     debug_version   : u32 = 1
+//     debug_len       : u32  (byte length of payload after debug_len)
+//     file_count      : u32
+//     files           : [ { len: u16, bytes: bytes[len] } ... ]
+//     seg_count       : u32
+//     segs            : [ { out_first, count, file, src_first } ... ]
+//     fn_count        : u32
+//     fns             : [ { slot_index: u32, entry_count: u32,
+//                           entries: [ { off, line, col } ... ] } ... ]
+//
 //   Signature block (v4 ONLY — additive, after the name directory):
 //     sig_magic       : u32 = 0x454D5347  ("EMSG" - ember signature sentinel)
 //     payload_len     : u32  (byte length of the SIGNED payload, i.e. the
@@ -165,6 +179,7 @@
 #include <vector>
 
 #include "ast.hpp"
+#include "source_map.hpp"
 
 namespace ember {
 
@@ -327,6 +342,16 @@ constexpr uint32_t MAX_SLOTS           = 64u * 1024u;
 constexpr uint32_t MAX_NAMES           = 64u * 1024u;
 constexpr uint32_t MAX_NAME_SIZE       = 4u * 1024u;
 
+// Optional trailing debug section ("EMDB"), emitted ONLY under --debug
+// immediately after the name directory (and before any v4 signature block).
+// Release .em files carry no debug section and stay byte-identical.
+constexpr uint32_t EM_DEBUG_MAGIC           = 0x454D4442u;
+constexpr uint32_t EM_DEBUG_VERSION         = 1u;
+constexpr uint32_t MAX_DEBUG_FILES          = 4u * 1024u;
+constexpr uint32_t MAX_DEBUG_SEGS           = 64u * 1024u;
+constexpr uint32_t MAX_DEBUG_ENTRIES_PER_FN = 256u * 1024u;
+constexpr uint32_t MAX_DEBUG_ENTRIES_TOTAL  = 1024u * 1024u;
+
 // ---- on-disk reloc (POD, mirrors x64_emitter.hpp::AbsFixup) ----
 //
 // `offset` is the byte offset within the function's `code` of the 8-byte
@@ -403,6 +428,22 @@ struct EmFunctionRecord {
 // also the module's EXPORT TABLE: the writer/host populates it from only the
 // `is_exported` (`pub fn` / bare `fn`) functions, so a `priv fn` is absent and
 // is not callable cross-module. v1/v2 directories listed every function.
+struct EmDebugLocEntry {
+    uint32_t off  = 0;
+    uint32_t line = 0;
+    uint32_t col  = 0;
+};
+
+struct EmFnDebugLocs {
+    uint32_t slot_index = 0;
+    std::vector<EmDebugLocEntry> entries;
+};
+
+struct EmDebugInfo {
+    std::shared_ptr<const SourceMap> smap;
+    std::vector<EmFnDebugLocs> fns;
+};
+
 struct EmV6Metadata;  // forward decl (defined below)
 struct EmModule {
     std::vector<EmFunctionRecord>                functions;
@@ -412,6 +453,7 @@ struct EmModule {
     bool                                          has_v6 = false;
     std::shared_ptr<EmV6Metadata>                v6;
     bool                                          checked_arith = false;  // header flag EM_FLAG_CHECKED_ARITH (--debug)
+    std::shared_ptr<EmDebugInfo>                 debug_info;             // optional EMDB section (--debug only; null in release)
 };
 
 // ─── V6 (Red 9, §11): target-specific keyed-dispatch metadata ───────────────
