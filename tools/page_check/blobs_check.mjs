@@ -167,7 +167,7 @@ await via('another cart and back', async () => {
 await via('a restart of the same cart', async () => {
   const prevTicks = await t.ev('EP.App.M._ec_stat(0)');
   await t.ev("EP.App.compile('reset')");
-  await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
+  await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) > 0 && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
 });
 await closeTab(t);
 
