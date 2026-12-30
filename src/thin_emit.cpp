@@ -3074,38 +3074,65 @@ struct EmitCtx {
             // r10 = rbp - data_off (frame slot address; data_off is negative)
             e.mov_reg_reg(Reg::r10, Reg::rbp);
             e.sub_reg_imm32(Reg::r10, -data_off);
-            // inline byte XOR (unrolled for len <= 256, loop for longer)
-            if (len <= 256) {
-                for (int64_t i = 0; i < len; ++i) {
-                    bool disp32 = i >= 128;
-                    if (!disp32) {
-                        e.byte(0x41); e.byte(0x8A); e.byte(0x43); e.byte(uint8_t(i));
-                    } else {
-                        e.byte(0x41); e.byte(0x8A); e.byte(0x83); e.imm32(int32_t(i));
-                    }
-                    e.byte(0x34); e.byte(key);
-                    if (!disp32) {
-                        e.byte(0x41); e.byte(0x88); e.byte(0x42); e.byte(uint8_t(i));
-                    } else {
-                        e.byte(0x41); e.byte(0x88); e.byte(0x82); e.imm32(int32_t(i));
-                    }
+            // inline copy/XOR (8 bytes at a time, unrolled for len <= 256, loop for longer)
+            const uint64_t key64 = uint64_t(key) * 0x0101010101010101ULL;
+            auto emit_mem_disp = [&](uint8_t rex_byte, uint8_t opcode, uint8_t rm_bits, int64_t off) {
+                e.byte(rex_byte); e.byte(opcode);
+                if (off == 0) {
+                    e.byte(rm_bits);
+                } else if (off >= -128 && off <= 127) {
+                    e.byte(uint8_t(0x40 | rm_bits)); e.byte(uint8_t(off));
+                } else {
+                    e.byte(uint8_t(0x80 | rm_bits)); e.imm32(int32_t(off));
                 }
+            };
+            auto emit_chunk = [&](int64_t off, int width) {
+                if (width == 8) {
+                    emit_mem_disp(0x49, 0x8B, 0x03, off);          // mov rax, [r11+off]
+                    if (key != 0) e.bytes({0x48, 0x31, 0xC8});     // xor rax, rcx
+                    emit_mem_disp(0x49, 0x89, 0x02, off);          // mov [r10+off], rax
+                } else if (width == 4) {
+                    emit_mem_disp(0x41, 0x8B, 0x03, off);          // mov eax, [r11+off]
+                    if (key != 0) e.bytes({0x31, 0xC8});           // xor eax, ecx
+                    emit_mem_disp(0x41, 0x89, 0x02, off);          // mov [r10+off], eax
+                } else if (width == 2) {
+                    e.byte(0x66); emit_mem_disp(0x41, 0x8B, 0x03, off); // mov ax, [r11+off]
+                    if (key != 0) e.bytes({0x66, 0x31, 0xC8});          // xor ax, cx
+                    e.byte(0x66); emit_mem_disp(0x41, 0x89, 0x02, off); // mov [r10+off], ax
+                } else {
+                    emit_mem_disp(0x41, 0x8A, 0x03, off);          // mov al, [r11+off]
+                    if (key != 0) { e.byte(0x34); e.byte(key); }   // xor al, key
+                    emit_mem_disp(0x41, 0x88, 0x02, off);          // mov [r10+off], al
+                }
+            };
+            if (len <= 256) {
+                if (key != 0 && len >= 2) mov_imm64(Reg::rcx, int64_t(key64));
+                int64_t i = 0;
+                for (; i + 8 <= len; i += 8) emit_chunk(i, 8);
+                if (i + 4 <= len) { emit_chunk(i, 4); i += 4; }
+                if (i + 2 <= len) { emit_chunk(i, 2); i += 2; }
+                if (i < len) emit_chunk(i, 1);
                 e.mov_reg_reg(Reg::rax, Reg::r10);
             } else {
-                mov_imm64(Reg::rcx, len);
+                const int64_t qwords = len / 8;
+                const int64_t tail = len & 7;
+                if (key != 0) mov_imm64(Reg::rcx, int64_t(key64));
+                mov_imm64(Reg::rdx, qwords);
                 Label loop = e.alloc_label();
-                e.bind(loop);
-                e.byte(0x41); e.byte(0x8A); e.byte(0x03);
-                e.byte(0x34); e.byte(key);
-                e.byte(0x41); e.byte(0x88); e.byte(0x02);
-                e.byte(0x49); e.byte(0xFF); e.byte(0xC3);
-                e.byte(0x49); e.byte(0xFF); e.byte(0xC2);
-                e.byte(0x48); e.byte(0xFF); e.byte(0xC9);
-                e.byte(0x48); e.byte(0x83); e.byte(0xF9); e.byte(0x00);
                 Label done = e.alloc_label();
+                e.bind(loop);
+                e.bytes({0x48, 0x85, 0xD2});                       // test rdx, rdx
                 e.jcc(Cond::e, done);
+                emit_chunk(0, 8);
+                e.bytes({0x49, 0x83, 0xC3, 0x08});                 // add r11, 8
+                e.bytes({0x49, 0x83, 0xC2, 0x08});                 // add r10, 8
+                e.bytes({0x48, 0xFF, 0xCA});                       // dec rdx
                 e.jmp(loop);
                 e.bind(done);
+                int64_t ti = 0;
+                if (tail >= 4) { emit_chunk(ti, 4); ti += 4; }
+                if (tail - ti >= 2) { emit_chunk(ti, 2); ti += 2; }
+                if (ti < tail) emit_chunk(ti, 1);
                 // re-derive slot base from rbp (r10 was incremented past the slot)
                 e.mov_reg_reg(Reg::rax, Reg::rbp);
                 e.sub_reg_imm32(Reg::rax, -data_off);

@@ -3695,39 +3695,44 @@ struct EmitCtx {
             e.ldr_literal_ptr(XReg::x11, AbsFixup::FunctionRodataBase, in.meta.addend);
             // x10 = x29 + data_off (the temp buffer address; data_off negative)
             materialize_frame_addr(XReg::x10, data_off);
-            // inline byte XOR: for each i in [0,len): x9 = [x11+i] ^ key; [x10+i] = x9.
-            // Use an unrolled loop for len <= 256 (ldurb/sturb with imm offsets;
-            // offsets > 255 need materialization, so for larger i use x12 as
-            // an index). For len > 256, a counted loop.
+            // inline copy/XOR (8 bytes at a time, unrolled for len <= 256, counted loop for longer).
+            // ldur/stur support unaligned Normal-memory accesses and signed imm9 offsets [-256, 255].
+            const uint64_t key64 = uint64_t(key) * 0x0101010101010101ULL;
+            auto emit_chunk = [&](int32_t io, int width) {
+                if (width == 8)      e.ldur64(XReg::x9, XReg::x11, io);
+                else if (width == 4) e.ldur32(XReg::x9, XReg::x11, io);
+                else if (width == 2) e.ldurh(XReg::x9, XReg::x11, io);
+                else                 e.ldurb(XReg::x9, XReg::x11, io);
+                if (key != 0) e.eor_reg(XReg::x9, XReg::x9, XReg::x12);
+                if (width == 8)      e.stur64(XReg::x9, XReg::x10, io);
+                else if (width == 4) e.stur32(XReg::x9, XReg::x10, io);
+                else if (width == 2) e.sturh(XReg::x9, XReg::x10, io);
+                else                 e.sturb(XReg::x9, XReg::x10, io);
+            };
+            if (key != 0 && len > 0) e.mov_reg_imm64(XReg::x12, int64_t(key64));
             if (len <= 256) {
-                for (int64_t i = 0; i < len; ++i) {
-                    int32_t io = int32_t(i);
-                    // x9 = [x11 + io]
-                    if (io >= -256 && io <= 255) e.ldurb(XReg::x9, XReg::x11, io);
-                    else { materialize_off(XReg::x12, XReg::x11, io); e.ldrb(XReg::x9, XReg::x12, 0); }
-                    // x9 ^= key  (eor_imm not exposed; use mov_reg_imm64 + eor_reg)
-                    e.mov_reg_imm64(XReg::x12, int64_t(key));
-                    e.eor_reg(XReg::x9, XReg::x9, XReg::x12);
-                    // [x10 + io] = x9
-                    if (io >= -256 && io <= 255) e.sturb(XReg::x9, XReg::x10, io);
-                    else { materialize_off(XReg::x12, XReg::x10, io); e.strb(XReg::x9, XReg::x12, 0); }
-                }
+                int32_t i = 0;
+                for (; i + 8 <= len; i += 8) emit_chunk(i, 8);
+                if (i + 4 <= len) { emit_chunk(i, 4); i += 4; }
+                if (i + 2 <= len) { emit_chunk(i, 2); i += 2; }
+                if (i < len) emit_chunk(i, 1);
             } else {
-                // counted loop: x12 = len (counter); x11=src, x10=dst (offset 0).
-                // x9 = byte scratch, x13 = key. Advance x11/x10 each iter.
-                e.mov_reg_imm64(XReg::x12, len);
-                e.mov_reg_imm64(XReg::x13, int64_t(key));
+                const int64_t qwords = len / 8;
+                const int64_t tail = len & 7;
+                e.mov_reg_imm64(XReg::x13, qwords);
                 Label loop = e.alloc_label(), done = e.alloc_label();
                 e.bind(loop);
-                e.cbz64(XReg::x12, done);
-                e.ldrb(XReg::x9, XReg::x11, 0);
-                e.eor_reg(XReg::x9, XReg::x9, XReg::x13);
-                e.strb(XReg::x9, XReg::x10, 0);
-                e.add_reg_imm(XReg::x11, XReg::x11, 1);
-                e.add_reg_imm(XReg::x10, XReg::x10, 1);
-                e.sub_reg_imm(XReg::x12, XReg::x12, 1);
+                e.cbz64(XReg::x13, done);
+                emit_chunk(0, 8);
+                e.add_reg_imm(XReg::x11, XReg::x11, 8);
+                e.add_reg_imm(XReg::x10, XReg::x10, 8);
+                e.sub_reg_imm(XReg::x13, XReg::x13, 1);
                 e.b(loop);
                 e.bind(done);
+                int32_t ti = 0;
+                if (tail >= 4) { emit_chunk(ti, 4); ti += 4; }
+                if (tail - ti >= 2) { emit_chunk(ti, 2); ti += 2; }
+                if (ti < tail) emit_chunk(ti, 1);
                 // re-derive the temp base (x10 was advanced): x10 = x29 + data_off
                 materialize_frame_addr(XReg::x10, data_off);
             }
