@@ -1714,8 +1714,8 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
 - [x] Sound and music: H3 to H9, M6 to M13. (repaired 2026-12-28, each with a test that fails without it; no shipped tune changes, 28 games compared bit for bit)
 - [ ] M20 (`pocket_sdl.cpp` cleanup on `parse_pointer_script()` error and clearing all 8 keyboard analog-axis flags on `FOCUS_LOST` are already fixed on master at lines 910-911 and 1744-1746; only documenting `inline_samples` bypassing `ScopedContextGuard` in `examples/filter_plugin/aot/ember_aot.cpp:241` remains), the rest of M21 (the arm64 job without the console, traps of helper scripts).
-- [ ] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player.
-- [ ] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses.
+- [x] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player. (Done in #211: `storeLine('newer')` fires once per cart load in `web/console/app.js`, tested in `console/tests/blob_idb_test.cjs`.)
+- [x] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses. (Done in #210/#211: linear-time `hasStrobeClsPattern` in both `tools/market/ai_reviewer.cjs` and `functions/api/v1/[[route]].js`, reserved author check in `web/console/auth_publish_ui.js`.)
 - [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.
 
 ## Two Games Repaired After the Owner Played Them (2026-12-27)
@@ -1740,9 +1740,9 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 
 ## Left After the Music Repairs (2026-12-28)
 
-- [ ] With reverb, glue or ducking on, the cut that protects a late processor lifts only in a pause of the tune: let the filters fade back in under music that never pauses.
-- [ ] The console sends kick counter 0 while a section has no ducking; send the counter always, then the scheduler and the page need no workaround, and the first kick after it ducks with a muted drum lane too.
-- [ ] A new game on the page does not reset the reverb and the glue; the last room rings out in real time (native starts fresh).
+- [x] With reverb, glue or ducking on, the cut that protects a late processor lifts only in a pause of the tune: let the filters fade back in under music that never pauses. (Done in #210: `fade_in_left_` in `console/native/pocket_audio.hpp`.)
+- [x] The console sends kick counter 0 while a section has no ducking; send the counter always, then the scheduler and the page need no workaround, and the first kick after it ducks with a muted drum lane too. (Done in #211: `console/core/console_music.inc`, verified by `console/tests/audio_mix_fix_test.cjs`.)
+- [x] A new game on the page does not reset the reverb and the glue; the last room rings out in real time (native starts fresh). (Done in #211: `web/console/audio.js` + `web/console/filter_worklet.js`, verified by `console/tests/filter_mix_worklet_test.cjs`.)
 - [ ] Cost of a block on the handheld for a tune with the whole mix.
 
 ## The Long Land, Wave Two (2026-12-28)
@@ -1763,7 +1763,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] The Pale Sands' buried tower: its bowl is free, so kegs open the stair only. The question of that land belongs to wave three.
 - [ ] A build of before this wave refuses regions saved by this one (the lamp of a far cell is stored).
 - [ ] Block pictures: 40 numbers are free for the 44 still planned.
-- [ ] Cairnlight has no row in the docs fuzz test; no sanitizer has run over `vox_model` and `vox_body` with hostile numbers.
+- [ ] Cairnlight has no row in the docs fuzz test. (`vox_model`/`vox_body` hostile-input sanitizer test landed in #211.)
 - [ ] The lamp light after the night tone is compared nowhere on the page (`cairnlight_lamps_test` holds it in node). The notice "graphics too slow" on a machine without a graphics chip was not compared with wave one.
 
 ## The Shaders' Run Time Limit Saw the Wrong Seconds (2026-12-28)
