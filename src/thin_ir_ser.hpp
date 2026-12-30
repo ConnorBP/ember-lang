@@ -313,6 +313,30 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                             uint64_t global_size = IR_GLOBALS_UNCHECKED,
                             bool save_slot_rules = true);
 
+// Typed provenance, displacement-bounds, and BoundsCheck dominance verifier
+// (GA-SAFE-07 / D1, closes KNOWN GAP RV10). Run by em_loader after
+// validate_thin_function on every loaded v5/v6 IR function before any
+// executable page is allocated. Checks:
+//   - Frame, global, slice-base, slice-element, and struct-return provenance
+//     for every address-forming / computed-memory op (FieldAddr, IndexAddr,
+//     MakeSlice, StoreAddr, LoadFrame src1!=0, StoreFrame src2!=0, CopyBytes
+//     dst!=0). Arbitrary integers and uninitialized/conflicting VRegs are
+//     rejected fail-closed.
+//   - Full displacement bounds: every derived frame access stays strictly
+//     within [-frame_size, 0) and disjoint from [rbx_save_offset, +8),
+//     closing RV10 (FieldAddr + StoreAddr reaching saved fp/lr/x20/rbx).
+//     Every derived globals access stays within [0, global_size). Every
+//     SliceElem access stays within its element size (and never writes a
+//     read-only ConstStringRef / StringDecrypt slice).
+//   - BoundsCheck dominance: every dynamic IndexAddr is dominated by a
+//     matching BoundsCheck or dominating unsigned/non-negative bounds Branch.
+//     Frame/global dynamic IndexAddr additionally requires a proven upper
+//     bound that keeps the full scaled range inside the frame/globals block.
+// Assumes validate_thin_function has already succeeded on `thf`.
+bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
+                               uint64_t global_size = IR_GLOBALS_UNCHECKED,
+                               bool save_slot_rules = true);
+
 // Canonical byte size of a value of type `t` without a struct layout table
 // (slice/lambda 16, scalars by prim, fixed arrays len*elem, saturating).
 // Returns 0 when the size is unknown (a by-value struct or an array of one).

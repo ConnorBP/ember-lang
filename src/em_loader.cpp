@@ -2396,6 +2396,14 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                     global_pair_refs.push_back(r);
                 }
             }
+            // GA-SAFE-07 / D1 / RV10: typed provenance, displacement-bounds,
+            // and BoundsCheck dominance verification on every loaded IR fn.
+            if (!verify_thin_ir_provenance(thf, &verr,
+                                           uint64_t(staged.globals.size()))) {
+                set_error(err, "em_loader: v5 IR: provenance verification failed for \"" +
+                               pf.name + "\": " + verr);
+                return false;
+            }
             if (coroutine_body) staged.coroutine_body_slots.push_back(pf.slot_index);
             // RX4: an IR lambda body (hidden `__env` first param, or the
             // synthetic `__lambda_N` name) dereferences its first argument as

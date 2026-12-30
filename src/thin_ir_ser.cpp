@@ -7,10 +7,13 @@
 #include "context.hpp"            // TRAP_REASON_LAST
 #include "thin_ir_mutation.hpp"   // compute_central_max_vreg (single source of truth)
 
+#include <algorithm>
 #include <cstdint>  // int64_t for overflow-safe span arithmetic
 #include <cstring>   // memcpy for f64 raw bytes
+#include <deque>
 #include <functional>
 #include <limits>
+#include <map>
 #include <sstream>   // put_type bridges emit_type(ostream&) -> bytes
 #include <string>
 #include <unordered_map>
@@ -2123,6 +2126,2142 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                                " jumps into a catch landing block";
                 return false;
             }
+        }
+    }
+    return true;
+}
+
+// ─── Typed provenance, displacement-bounds & BoundsCheck dominance verifier ───
+//
+// Closes GA-SAFE-07 / D1 / KNOWN GAP RV10 for loaded v5/v6 IR functions.
+// Runs in em_loader after validate_thin_function (so block IDs are a
+// permutation of [0, num_blocks), VRegs < max_vreg, frame_size >= 0,
+// rbx_save_offset valid, struct_layouts validated and acyclic).
+
+namespace {
+
+bool safe_add_i64(int64_t a, int64_t b, int64_t& out) {
+    return !__builtin_add_overflow(a, b, &out);
+}
+bool safe_sub_i64(int64_t a, int64_t b, int64_t& out) {
+    return !__builtin_sub_overflow(a, b, &out);
+}
+bool safe_mul_u64(uint64_t a, uint64_t b, uint64_t& out) {
+    return !__builtin_mul_overflow(a, b, &out);
+}
+
+// Compute a struct-aware byte size for `t` using validated `sl_map`.
+// Returns 0 if unknown (a by-value struct not in `sl_map` or void).
+uint64_t prov_type_bytes(const Type* t,
+                         const std::unordered_map<std::string, int64_t>& sl_sizes,
+                         int depth = 0) {
+    if (!t || depth > 64) return 0;
+    if (t->is_slice || t->is_lambda) return 16;
+    if (t->array_len > 0) {
+        const uint64_t e = prov_type_bytes(t->elem.get(), sl_sizes, depth + 1);
+        if (e == 0) return 0;
+        uint64_t total = 0;
+        if (!safe_mul_u64(uint64_t(t->array_len), e, total)) return 0;
+        return total;
+    }
+    if (!t->struct_name.empty() && !t->is_fn_handle && t->prim == Prim::Void) {
+        auto it = sl_sizes.find(t->struct_name);
+        if (it != sl_sizes.end() && it->second >= 0) return uint64_t(it->second);
+        return 0;
+    }
+    switch (t->prim) {
+    case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+    case Prim::I16: case Prim::U16: return 2;
+    case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+    case Prim::I64: case Prim::U64: case Prim::F64: return 8;
+    default: return 0;
+    }
+}
+
+uint64_t prov_access_span(const ThinInstr& in, bool is_load) {
+    const Type* mt = in.meta.type;
+    if (mt && (mt->is_slice || mt->is_lambda)) return 16;
+    if (mt && mt->is_float()) {
+        if (is_load) return mt->prim == Prim::F32 ? 4 : 8;
+        return (in.meta.is_f32 != 0 && mt->prim == Prim::F32) ? 4 : 8;
+    }
+    if (mt == nullptr) return is_load ? 8 : 16; // untyped StoreAddr/StoreFrame may store a pair
+    if (in.meta.width == 1 || in.meta.width == 2 || in.meta.width == 4 || in.meta.width == 8)
+        return uint64_t(in.meta.width);
+    return 8;
+}
+
+bool prov_frame_range_ok(int64_t lo, int64_t hi_excl,
+                         int32_t frame_size, int64_t save_off,
+                         bool save_slot_rules) {
+    if (lo < -int64_t(frame_size)) return false;
+    if (lo >= 0) return false;
+    if (hi_excl > 0) return false;
+    if (hi_excl < lo) return false;
+    if (save_slot_rules && overlaps_save_slot(lo, hi_excl - lo, save_off))
+        return false;
+    return true;
+}
+
+bool prov_global_range_ok(int64_t lo, int64_t hi_excl, uint64_t global_size) {
+    if (global_size == IR_GLOBALS_UNCHECKED) return lo >= 0 && hi_excl >= lo;
+    if (global_size == 0) return false;
+    if (lo < 0 || hi_excl < lo) return false;
+    if (uint64_t(hi_excl) > global_size) return false;
+    return true;
+}
+
+// Abstract provenance value for a VReg or 8-byte frame slot.
+struct Prov {
+    enum class Kind : uint8_t {
+        Bottom = 0,     // unreachable / uninitialized (identity for join)
+        Top,            // arbitrary int / conflicting provenances (NOT dereferenceable)
+        ConstInt,       // exact constant integer `imm`
+        FrameAddr,      // fp + [lo, hi] (inclusive offset range of base pointer)
+                        //   elem_sz > 0: known backing/element size at each base offset
+        GlobalAddr,     // globals_base + [lo, hi] (inclusive offset range)
+        SlicePtr,       // valid slice pointer word (mutable or readonly)
+        SliceElem,      // pointer returned by a checked IndexAddr on a SlicePtr
+        SliceLen,       // length word of a slice identified by `slice_id`
+        StructRetPtr,   // hidden struct return pointer from frame.struct_ret_ptr_offset
+        SubSlicePtr,    // np = base_ptr + lo * esz for a bounded sub-slice
+        SubSliceLen,    // nl = hi - lo for a bounded sub-slice
+    };
+
+    Kind kind = Kind::Bottom;
+    int64_t lo = 0;           // ConstInt: value; Frame/GlobalAddr: min off; SlicePtr(frame/global): backing base
+    int64_t hi = 0;           // Frame/GlobalAddr: max off; SlicePtr(frame/global): backing end (excl)
+    uint64_t elem_sz = 0;     // element/pointee size (0 = unknown)
+    uint32_t slice_id = 0;    // origin slice id (SlicePtr, SliceLen, SubSlicePtr)
+    int32_t len_slot = 0;     // negative frame slot holding slice len (0 = none)
+    uint32_t len_vreg = 0;    // vreg holding slice len (0 = none)
+    int64_t len_const = -1;   // >= 0 if slice length is statically known
+    bool readonly = false;    // true for ConstStringRef / StringDecrypt
+    bool has_backing = false; // SlicePtr: lo/hi holds backing frame or global range
+    bool backing_is_global = false;
+    bool backing_is_frame = false;
+    // SubSlice tracking: binds (np, nl) written to {tmp, tmp+8}
+    uint32_t sub_lo_v = 0;
+    uint32_t sub_hi_v = 0;
+    int64_t sub_lo_c = -1;
+    int64_t sub_hi_c = -1;
+    int32_t sub_lo_slot = 0;
+    int32_t sub_hi_slot = 0;
+    int64_t parent_len_c = -1;
+    uint32_t parent_len_v = 0;
+    int32_t parent_len_slot = 0;
+
+    bool operator==(const Prov& o) const {
+        if (kind != o.kind) return false;
+        switch (kind) {
+        case Kind::Bottom:
+        case Kind::Top:
+            return true;
+        case Kind::ConstInt:
+            return lo == o.lo;
+        case Kind::FrameAddr:
+        case Kind::GlobalAddr:
+            return lo == o.lo && hi == o.hi && elem_sz == o.elem_sz;
+        case Kind::SlicePtr:
+            return elem_sz == o.elem_sz && slice_id == o.slice_id &&
+                   len_slot == o.len_slot && len_vreg == o.len_vreg &&
+                   len_const == o.len_const && readonly == o.readonly &&
+                   has_backing == o.has_backing &&
+                   backing_is_global == o.backing_is_global &&
+                   backing_is_frame == o.backing_is_frame &&
+                   lo == o.lo && hi == o.hi;
+        case Kind::SliceElem:
+            return elem_sz == o.elem_sz && readonly == o.readonly;
+        case Kind::SliceLen:
+            return slice_id == o.slice_id;
+        case Kind::StructRetPtr:
+            return elem_sz == o.elem_sz;
+        case Kind::SubSlicePtr:
+            return slice_id == o.slice_id && elem_sz == o.elem_sz &&
+                   readonly == o.readonly && sub_lo_v == o.sub_lo_v &&
+                   sub_hi_v == o.sub_hi_v && sub_lo_c == o.sub_lo_c &&
+                   sub_hi_c == o.sub_hi_c && sub_lo_slot == o.sub_lo_slot &&
+                   sub_hi_slot == o.sub_hi_slot &&
+                   parent_len_c == o.parent_len_c &&
+                   parent_len_v == o.parent_len_v &&
+                   parent_len_slot == o.parent_len_slot;
+        case Kind::SubSliceLen:
+            return sub_lo_v == o.sub_lo_v && sub_hi_v == o.sub_hi_v &&
+                   sub_lo_c == o.sub_lo_c && sub_hi_c == o.sub_hi_c &&
+                   sub_lo_slot == o.sub_lo_slot && sub_hi_slot == o.sub_hi_slot;
+        }
+        return true;
+    }
+    bool operator!=(const Prov& o) const { return !(*this == o); }
+
+    static Prov bottom() { return Prov{}; }
+    static Prov top() { Prov p; p.kind = Kind::Top; return p; }
+    static Prov constant(int64_t v) { Prov p; p.kind = Kind::ConstInt; p.lo = v; return p; }
+    static Prov frame_addr(int64_t lo_, int64_t hi_, uint64_t esz = 0) {
+        Prov p; p.kind = Kind::FrameAddr; p.lo = lo_; p.hi = hi_; p.elem_sz = esz; return p;
+    }
+    static Prov global_addr(int64_t lo_, int64_t hi_, uint64_t esz = 0) {
+        Prov p; p.kind = Kind::GlobalAddr; p.lo = lo_; p.hi = hi_; p.elem_sz = esz; return p;
+    }
+};
+
+Prov join_prov(const Prov& a, const Prov& b) {
+    if (a.kind == Prov::Kind::Bottom) return b;
+    if (b.kind == Prov::Kind::Bottom) return a;
+    if (a.kind == Prov::Kind::Top || b.kind == Prov::Kind::Top) return Prov::top();
+    if (a.kind != b.kind) return Prov::top();
+    if (a == b) return a;
+    switch (a.kind) {
+    case Prov::Kind::ConstInt:
+        return a.lo == b.lo ? a : Prov::top();
+    case Prov::Kind::FrameAddr:
+    case Prov::Kind::GlobalAddr: {
+        Prov r = a;
+        r.lo = std::min(a.lo, b.lo);
+        r.hi = std::max(a.hi, b.hi);
+        r.elem_sz = (a.elem_sz == b.elem_sz) ? a.elem_sz :
+                    (a.elem_sz > 0 && b.elem_sz > 0 ? std::min(a.elem_sz, b.elem_sz) : 0);
+        return r;
+    }
+    case Prov::Kind::SlicePtr: {
+        Prov r;
+        r.kind = Prov::Kind::SlicePtr;
+        r.readonly = a.readonly || b.readonly;
+        r.elem_sz = (a.elem_sz == b.elem_sz) ? a.elem_sz : 0;
+        r.slice_id = (a.slice_id == b.slice_id) ? a.slice_id : 0;
+        r.len_slot = (a.len_slot == b.len_slot) ? a.len_slot : 0;
+        r.len_vreg = (a.len_vreg == b.len_vreg) ? a.len_vreg : 0;
+        r.len_const = (a.len_const == b.len_const) ? a.len_const : -1;
+        if (a.has_backing && b.has_backing &&
+            a.backing_is_frame == b.backing_is_frame &&
+            a.backing_is_global == b.backing_is_global) {
+            r.has_backing = true;
+            r.backing_is_frame = a.backing_is_frame;
+            r.backing_is_global = a.backing_is_global;
+            r.lo = std::min(a.lo, b.lo);
+            r.hi = std::max(a.hi, b.hi);
+        }
+        return r;
+    }
+    case Prov::Kind::SliceElem: {
+        Prov r;
+        r.kind = Prov::Kind::SliceElem;
+        r.readonly = a.readonly || b.readonly;
+        r.elem_sz = (a.elem_sz == b.elem_sz) ? a.elem_sz :
+                    (a.elem_sz > 0 && b.elem_sz > 0 ? std::min(a.elem_sz, b.elem_sz) : 0);
+        return r;
+    }
+    case Prov::Kind::SliceLen:
+        return a.slice_id == b.slice_id ? a : Prov::top();
+    case Prov::Kind::StructRetPtr: {
+        Prov r;
+        r.kind = Prov::Kind::StructRetPtr;
+        r.elem_sz = (a.elem_sz == b.elem_sz) ? a.elem_sz : 0;
+        return r;
+    }
+    case Prov::Kind::SubSlicePtr:
+    case Prov::Kind::SubSliceLen:
+        return Prov::top();
+    default:
+        return Prov::top();
+    }
+}
+
+struct ProvState {
+    std::vector<Prov> vregs;
+    std::map<int32_t, Prov> slots;
+
+    Prov get_vreg(uint32_t v) const {
+        if (v == 0 || v >= vregs.size()) return Prov::bottom();
+        return vregs[v];
+    }
+    void set_vreg(uint32_t v, const Prov& p) {
+        if (v == 0 || v >= vregs.size()) return;
+        vregs[v] = p;
+    }
+    Prov get_slot(int32_t off) const {
+        auto it = slots.find(off);
+        return it == slots.end() ? Prov::bottom() : it->second;
+    }
+    void set_slot(int32_t off, const Prov& p) {
+        if (p.kind == Prov::Kind::Bottom) { slots.erase(off); return; }
+        slots[off] = p;
+    }
+    void kill_overlapping_slots(int64_t lo, int64_t hi_excl) {
+        for (auto it = slots.begin(); it != slots.end(); ) {
+            const int64_t slo = int64_t(it->first);
+            const int64_t shi = slo + 8;
+            if (slo < hi_excl && lo < shi) {
+                it = slots.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    bool join_from(const ProvState& other,
+                   std::vector<uint8_t>& vreg_widen,
+                   std::map<int32_t, uint8_t>& slot_widen) {
+        bool changed = false;
+        const size_t nv = std::min(vregs.size(), other.vregs.size());
+        for (size_t i = 1; i < nv; ++i) {
+            if (other.vregs[i].kind == Prov::Kind::Bottom) continue;
+            Prov j = join_prov(vregs[i], other.vregs[i]);
+            if (j != vregs[i]) {
+                if (vregs[i].kind != Prov::Kind::Bottom && ++vreg_widen[i] > 4)
+                    j = Prov::top();
+                if (j != vregs[i]) {
+                    vregs[i] = j;
+                    changed = true;
+                }
+            }
+        }
+        // Any slot present in one state and absent (Bottom = uninit/killed) in
+        // the other becomes Top only if it was already initialized differently;
+        // killing absent slots keeps the lattice finite and conservative.
+        for (auto it = slots.begin(); it != slots.end(); ) {
+            auto oit = other.slots.find(it->first);
+            if (oit == other.slots.end()) {
+                it = slots.erase(it);
+                changed = true;
+            } else {
+                Prov j = join_prov(it->second, oit->second);
+                if (j != it->second) {
+                    if (++slot_widen[it->first] > 4) j = Prov::top();
+                    if (j.kind == Prov::Kind::Top) {
+                        it = slots.erase(it);
+                        changed = true;
+                    } else {
+                        it->second = j;
+                        changed = true;
+                        ++it;
+                    }
+                } else {
+                    ++it;
+                }
+            }
+        }
+        return changed;
+    }
+};
+
+// A dominating unsigned strict upper-bound fact: `lhs <u rhs` (i.e. 0 <= lhs < rhs).
+// Represents either a VReg (`slot == 0`) or a frame slot (`slot != 0`), paired
+// with either a constant limit (`rhs_is_const == true`) or a VReg / frame slot /
+// slice id.
+struct BoundTerm {
+    uint32_t vreg = 0;
+    int32_t slot = 0;      // negative frame offset if backed by a slot
+    int64_t imm = -1;      // >= 0 when constant
+    uint32_t slice_id = 0; // non-zero if this term equals slice.len
+    bool is_const = false;
+    bool matches_idx(uint32_t idx_v, int32_t idx_slot) const {
+        if (is_const) return false;
+        if (idx_v != 0 && vreg == idx_v) return true;
+        if (idx_slot != 0 && slot == idx_slot) return true;
+        return false;
+    }
+};
+
+struct BoundFact {
+    BoundTerm lhs;
+    BoundTerm rhs;
+    bool inclusive = false; // false: lhs <u rhs; true: lhs <=u rhs (from BoundsCheck(lhs, rhs+1))
+};
+
+struct DomInfo {
+    std::vector<int32_t> idom;        // block index -> idom index (-1 for unreachable/entry)
+    std::vector<std::vector<size_t>> children;
+    std::vector<uint32_t> tin, tout;
+    std::vector<uint8_t> reachable;
+    bool dominates(size_t a, size_t b) const {
+        if (a >= reachable.size() || b >= reachable.size()) return false;
+        if (!reachable[a] || !reachable[b]) return false;
+        return tin[a] <= tin[b] && tout[b] <= tout[a];
+    }
+};
+
+DomInfo compute_dominators(size_t n,
+                           const std::vector<std::vector<size_t>>& preds,
+                           const std::vector<std::vector<size_t>>& succs) {
+    DomInfo d;
+    d.idom.assign(n, -1);
+    d.reachable.assign(n, 0);
+    d.children.resize(n);
+    d.tin.assign(n, 0);
+    d.tout.assign(n, 0);
+    if (n == 0) return d;
+
+    // RPO from entry block 0.
+    std::vector<size_t> postorder;
+    std::vector<uint8_t> seen(n, 0);
+    // Iterative RPO DFS to avoid overflowing host stack on 65k blocks.
+    {
+        struct Frame { size_t u; size_t si; };
+        std::vector<Frame> st;
+        seen[0] = 1;
+        d.reachable[0] = 1;
+        st.push_back({0, 0});
+        while (!st.empty()) {
+            Frame& top = st.back();
+            if (top.si < succs[top.u].size()) {
+                size_t v = succs[top.u][top.si++];
+                if (!seen[v]) {
+                    seen[v] = 1;
+                    d.reachable[v] = 1;
+                    st.push_back({v, 0});
+                }
+            } else {
+                postorder.push_back(top.u);
+                st.pop_back();
+            }
+        }
+    }
+    std::vector<int32_t> rpo_num(n, -1);
+    std::vector<size_t> rpo;
+    rpo.reserve(postorder.size());
+    for (size_t i = postorder.size(); i-- > 0;) {
+        rpo_num[postorder[i]] = int32_t(rpo.size());
+        rpo.push_back(postorder[i]);
+    }
+
+    auto intersect = [&](int32_t b1, int32_t b2) -> int32_t {
+        while (b1 != b2) {
+            while (rpo_num[b1] > rpo_num[b2]) b1 = d.idom[b1];
+            while (rpo_num[b2] > rpo_num[b1]) b2 = d.idom[b2];
+        }
+        return b1;
+    };
+
+    d.idom[0] = 0;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (size_t idx = 1; idx < rpo.size(); ++idx) {
+            size_t b = rpo[idx];
+            int32_t new_idom = -1;
+            for (size_t p : preds[b]) {
+                if (!d.reachable[p] || d.idom[p] == -1) continue;
+                if (new_idom == -1) new_idom = int32_t(p);
+                else new_idom = intersect(int32_t(p), new_idom);
+            }
+            if (new_idom != -1 && new_idom != d.idom[b]) {
+                d.idom[b] = new_idom;
+                changed = true;
+            }
+        }
+    }
+    for (size_t i = 1; i < n; ++i) {
+        if (d.reachable[i] && d.idom[i] >= 0 && size_t(d.idom[i]) != i)
+            d.children[size_t(d.idom[i])].push_back(i);
+    }
+    // Iterative Euler tour for O(1) dominance queries.
+    uint32_t timer = 0;
+    struct DFrame { size_t u; size_t ci; };
+    std::vector<DFrame> dt;
+    dt.push_back({0, 0});
+    d.tin[0] = timer++;
+    while (!dt.empty()) {
+        DFrame& top = dt.back();
+        if (top.ci < d.children[top.u].size()) {
+            size_t c = d.children[top.u][top.ci++];
+            d.tin[c] = timer++;
+            dt.push_back({c, 0});
+        } else {
+            d.tout[top.u] = timer++;
+            dt.pop_back();
+        }
+    }
+    return d;
+}
+
+// Track VReg -> originating frame slot (when loaded via LoadFrame(src1==0)) and
+// copy/Move equivalence within a block, plus simple scaled/sub arithmetic.
+struct SymInfo {
+    int32_t slot = 0;        // negative frame slot this VReg was loaded from (0 = none)
+    uint32_t slice_id = 0;   // slice_id if this VReg holds a slice's len
+    // For sub-slice offset: off = lo_v * esz (or lo_v when esz == 1)
+    uint32_t scale_src = 0;
+    uint64_t scale_factor = 0;
+    // For sub-slice len: nl = hi - lo
+    uint32_t sub_hi = 0;
+    uint32_t sub_lo = 0;
+    // For BoundsCheck(idx, lp1) where lp1 = lim + 1 (sub-slice range check)
+    uint32_t plus1_src = 0;
+    int32_t plus1_slot = 0;
+    bool is_plus1 = false;
+    // Non-negative tracking for signed loop compares (bounds-elim)
+    bool nonneg = false;
+};
+
+} // namespace
+
+bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
+                               uint64_t global_size, bool save_slot_rules) {
+    const size_t nblocks = thf.blocks.size();
+    if (nblocks == 0) return true;
+
+    const int32_t frame_size = thf.frame.frame_size;
+    const int64_t save_off = int64_t(thf.frame.rbx_save_offset);
+    const uint32_t max_vreg = thf.declared_max_vreg != 0
+                                  ? thf.declared_max_vreg
+                                  : compute_central_max_vreg(thf);
+
+    // Precompute validated struct layout sizes and lookup map.
+    std::unordered_map<std::string, int64_t> sl_sizes;
+    std::unordered_map<std::string, const ThinStructLayout*> sl_map;
+    sl_sizes.reserve(thf.struct_layouts.size());
+    sl_map.reserve(thf.struct_layouts.size());
+    for (const auto& sl : thf.struct_layouts) {
+        sl_sizes.emplace(sl.name, int64_t(sl.size));
+        sl_map.emplace(sl.name, &sl);
+    }
+
+    // Build block-id -> block-index map + CFG edges.
+    std::vector<size_t> id_to_idx(nblocks, 0);
+    for (size_t i = 0; i < nblocks; ++i) id_to_idx[thf.blocks[i].id] = i;
+
+    std::vector<std::vector<size_t>> succs(nblocks), preds(nblocks);
+    auto add_edge = [&](size_t u, size_t v) {
+        for (size_t ex : succs[u]) if (ex == v) return;
+        succs[u].push_back(v);
+        preds[v].push_back(u);
+    };
+    for (size_t bi = 0; bi < nblocks; ++bi) {
+        const ThinBlock& blk = thf.blocks[bi];
+        for (const auto& in : blk.instrs) {
+            if (in.op == ThinOp::TryCatch && in.meta.slot >= 0 &&
+                size_t(in.meta.slot) < nblocks) {
+                add_edge(bi, id_to_idx[size_t(in.meta.slot)]);
+            }
+        }
+        if (blk.term.kind == TermKind::Jmp) {
+            add_edge(bi, id_to_idx[blk.term.target]);
+        } else if (blk.term.kind == TermKind::Branch) {
+            add_edge(bi, id_to_idx[blk.term.target]);
+            add_edge(bi, id_to_idx[blk.term.false_target]);
+        }
+    }
+
+    const DomInfo dom = compute_dominators(nblocks, preds, succs);
+
+    // Assign deterministic slice IDs to each slice-producing site.
+    uint32_t next_slice_id = 1;
+    std::vector<uint32_t> param_slice_ids(thf.frame.params.size(), 0);
+    for (size_t i = 0; i < thf.frame.params.size(); ++i) {
+        if (thf.frame.params[i].ty && thf.frame.params[i].ty->is_slice)
+            param_slice_ids[i] = next_slice_id++;
+    }
+    std::vector<std::vector<uint32_t>> instr_slice_ids(nblocks);
+    for (size_t bi = 0; bi < nblocks; ++bi) {
+        const auto& ins = thf.blocks[bi].instrs;
+        instr_slice_ids[bi].assign(ins.size(), 0);
+        for (size_t ii = 0; ii < ins.size(); ++ii) {
+            const ThinInstr& in = ins[ii];
+            const bool call = in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                              in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+            if (in.op == ThinOp::MakeSlice ||
+                in.op == ThinOp::ConstStringRef ||
+                in.op == ThinOp::StringDecrypt ||
+                (in.op == ThinOp::LoadGlobal && in.meta.type && in.meta.type->is_slice) ||
+                (call && in.ret_type && in.ret_type->is_slice)) {
+                instr_slice_ids[bi][ii] = next_slice_id++;
+            }
+        }
+    }
+
+    // Recursively seed slice fields inside a validated by-value struct/array
+    // slot (used for incoming struct params and hidden struct-return slots).
+    std::function<void(ProvState&, int32_t, const Type*, int)> seed_aggregate_slices;
+    seed_aggregate_slices = [&](ProvState& st, int32_t base_off, const Type* t, int depth) {
+        if (!t || depth > 32) return;
+        if (t->is_slice) {
+            Prov sp;
+            sp.kind = Prov::Kind::SlicePtr;
+            sp.elem_sz = prov_type_bytes(t->elem.get(), sl_sizes);
+            sp.slice_id = next_slice_id++;
+            sp.len_slot = base_off + 8;
+            st.set_slot(base_off, sp);
+            Prov sl;
+            sl.kind = Prov::Kind::SliceLen;
+            sl.slice_id = sp.slice_id;
+            st.set_slot(base_off + 8, sl);
+            return;
+        }
+        if (t->array_len > 0 && t->elem) {
+            // Only recurse when the element type could contain a slice.
+            if (t->elem->is_slice || (!t->elem->struct_name.empty() && t->elem->prim == Prim::Void)) {
+                const uint64_t esz = prov_type_bytes(t->elem.get(), sl_sizes);
+                if (esz > 0 && t->array_len <= 1024) {
+                    for (uint32_t k = 0; k < t->array_len; ++k) {
+                        int64_t off = 0;
+                        if (!safe_add_i64(int64_t(base_off), int64_t(k) * int64_t(esz), off)) break;
+                        if (off < -int64_t(frame_size) || off >= 0) break;
+                        seed_aggregate_slices(st, int32_t(off), t->elem.get(), depth + 1);
+                    }
+                }
+            }
+            return;
+        }
+        if (t->prim == Prim::Void && !t->struct_name.empty() && !t->is_fn_handle && !t->is_lambda) {
+            auto it = sl_map.find(t->struct_name);
+            if (it == sl_map.end()) return;
+            for (const auto& fld : it->second->fields) {
+                int64_t off = 0;
+                if (!safe_add_i64(int64_t(base_off), int64_t(fld.offset), off)) continue;
+                if (off < -int64_t(frame_size) || off >= 0) continue;
+                seed_aggregate_slices(st, int32_t(off), fld.ty, depth + 1);
+            }
+        }
+    };
+
+    // Build initial entry state from frame plan.
+    ProvState entry;
+    entry.vregs.assign(max_vreg, Prov::bottom());
+    for (size_t i = 0; i < thf.frame.params.size(); ++i) {
+        const auto& p = thf.frame.params[i];
+        if (!p.ty) continue;
+        if (p.ty->is_slice) {
+            Prov sp;
+            sp.kind = Prov::Kind::SlicePtr;
+            sp.elem_sz = prov_type_bytes(p.ty->elem.get(), sl_sizes);
+            sp.slice_id = param_slice_ids[i];
+            sp.len_slot = p.off + 8;
+            entry.set_slot(p.off, sp);
+            Prov sl;
+            sl.kind = Prov::Kind::SliceLen;
+            sl.slice_id = param_slice_ids[i];
+            entry.set_slot(p.off + 8, sl);
+        } else if (p.ty->prim == Prim::Void && !p.ty->struct_name.empty() && !p.ty->is_fn_handle) {
+            seed_aggregate_slices(entry, p.off, p.ty, 0);
+        } else if (p.ty->array_len > 0) {
+            seed_aggregate_slices(entry, p.off, p.ty, 0);
+        }
+    }
+    if (thf.frame.returns_struct_by_ptr) {
+        Prov sr;
+        sr.kind = Prov::Kind::StructRetPtr;
+        sr.elem_sz = prov_type_bytes(thf.ret_type, sl_sizes);
+        entry.set_slot(thf.frame.struct_ret_ptr_offset, sr);
+    }
+
+    // Identify non-negative frame slots (simple loop induction proof for
+    // bounds-elim: initialized to ConstInt >= 0, every StoreFrame is either
+    // ConstInt >= 0 or load(slot) + ConstInt >= 0 with no aliasing write).
+    std::unordered_set<int32_t> nonneg_slots;
+    {
+        std::unordered_map<int32_t, bool> ok;
+        std::unordered_set<int32_t> seen_init;
+        auto is_nonneg_expr = [&](size_t bi, size_t ii, uint32_t v, int32_t target_slot) -> bool {
+            if (v == 0) return false;
+            const auto& ins = thf.blocks[bi].instrs;
+            for (size_t k = ii; k-- > 0;) {
+                const ThinInstr& d = ins[k];
+                if (d.dst != v) continue;
+                if (d.op == ThinOp::ConstInt) return d.imm.i >= 0;
+                if (d.op == ThinOp::Add) {
+                    int64_t step = -1;
+                    uint32_t base_v = 0;
+                    if (d.src1 != 0 && d.src2 == 0) { base_v = d.src1; step = d.imm.i; }
+                    else if (d.src1 != 0 && d.src2 != 0) {
+                        for (size_t m = k; m-- > 0;) {
+                            if (ins[m].dst == d.src2 && ins[m].op == ThinOp::ConstInt) {
+                                step = ins[m].imm.i; base_v = d.src1; break;
+                            }
+                            if (ins[m].dst == d.src1 && ins[m].op == ThinOp::ConstInt) {
+                                step = ins[m].imm.i; base_v = d.src2; break;
+                            }
+                        }
+                    }
+                    if (step < 0 || step > 16 || base_v == 0) return false;
+                    for (size_t m = k; m-- > 0;) {
+                        if (ins[m].dst == base_v)
+                            return ins[m].op == ThinOp::LoadFrame && ins[m].src1 == 0 &&
+                                   ins[m].meta.frame_off == target_slot;
+                    }
+                }
+                return false;
+            }
+            return false;
+        };
+        for (size_t bi = 0; bi < nblocks; ++bi) {
+            if (!dom.reachable[bi]) continue;
+            const auto& ins = thf.blocks[bi].instrs;
+            for (size_t ii = 0; ii < ins.size(); ++ii) {
+                const ThinInstr& in = ins[ii];
+                if (in.op == ThinOp::StoreFrame && in.src2 == 0 && in.meta.field_off == 0) {
+                    int32_t so = in.meta.frame_off;
+                    if (!seen_init.count(so)) { seen_init.insert(so); ok[so] = true; }
+                    if (!is_nonneg_expr(bi, ii, in.src1, so)) ok[so] = false;
+                } else if (in.op == ThinOp::CopyBytes && in.dst == 0 &&
+                           !(in.meta.base_kind == AbsFixup::GlobalsBase && in.src1 != 0)) {
+                    int64_t lo = int64_t(in.meta.frame_off);
+                    int64_t hi = lo + std::max<int64_t>(in.meta.len, 0);
+                    for (auto& kv : ok)
+                        if (int64_t(kv.first) < hi && lo < int64_t(kv.first) + 8)
+                            kv.second = false;
+                } else if (in.dst != 0 && in.meta.frame_off != 0 &&
+                           in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice) {
+                    // Implicit spill write to a local slot invalidates nonneg proof
+                    int64_t lo = int64_t(in.meta.frame_off);
+                    int64_t hi = lo + 16;
+                    for (auto& kv : ok)
+                        if (int64_t(kv.first) < hi && lo < int64_t(kv.first) + 8)
+                            kv.second = false;
+                }
+            }
+        }
+        // Only treat a slot as proven non-negative if it's a pure induction
+        // slot (no indirect StoreAddr/StoreFrame(src2!=0) in the same function).
+        bool has_indirect_write = false;
+        for (size_t bi = 0; bi < nblocks && !has_indirect_write; ++bi) {
+            if (!dom.reachable[bi]) continue;
+            for (const auto& in : thf.blocks[bi].instrs) {
+                if (in.op == ThinOp::StoreAddr ||
+                    (in.op == ThinOp::StoreFrame && in.src2 != 0) ||
+                    (in.op == ThinOp::CopyBytes && in.dst != 0)) {
+                    has_indirect_write = true;
+                    break;
+                }
+            }
+        }
+        if (!has_indirect_write) {
+            for (const auto& kv : ok)
+                if (kv.second) nonneg_slots.insert(kv.first);
+        }
+    }
+
+    auto fail = [&](const std::string& msg) -> bool {
+        if (err) *err = "thin_ir_ser: provenance: " + msg;
+        return false;
+    };
+
+    // Helper: check a bounds fact list for whether `(idx_v, idx_slot)` has a
+    // dominating strict upper bound `idx <u limit`. Returns true if found,
+    // filling `out_const_lim` (>= 0) when a constant upper bound is known,
+    // and checking `req_slice_id` / `req_len_slot` / `req_len_vreg` / `req_len_const`
+    // when indexing a SlicePtr.
+    auto check_bound_facts = [&](const std::vector<BoundFact>& facts,
+                                 uint32_t idx_v, int32_t idx_slot,
+                                 const std::vector<SymInfo>& syms,
+                                 const ProvState& st,
+                                 bool need_slice_match,
+                                 const Prov& base_prov,
+                                 int64_t& out_const_lim) -> bool {
+        out_const_lim = -1;
+        // Direct upper-bound resolution with transitive chain depth <= 6
+        // (handles view-index fast path: hi <u N+1, i <u hi => i <u N).
+        // Returns the EXCLUSIVE upper bound `ub` such that `t <u ub`.
+        // Therefore, for any `x <u t` where `t` is non-constant, `t <= ub - 1`,
+        // so `x <u ub - 1` (exact off-by-one tightening!).
+        std::function<int64_t(const BoundTerm&, int)> resolve_const_ub =
+            [&](const BoundTerm& t, int depth) -> int64_t {
+                if (t.is_const) return t.imm;
+                if (depth > 6) return -1;
+                if (t.vreg != 0) {
+                    Prov pv = st.get_vreg(t.vreg);
+                    if (pv.kind == Prov::Kind::ConstInt && pv.lo >= 0) return pv.lo;
+                }
+                if (t.slot != 0) {
+                    Prov ps = st.get_slot(t.slot);
+                    if (ps.kind == Prov::Kind::ConstInt && ps.lo >= 0) return ps.lo;
+                }
+                int64_t best = -1;
+                for (const auto& f : facts) {
+                    if ((t.vreg != 0 && f.lhs.vreg == t.vreg) ||
+                        (t.slot != 0 && f.lhs.slot == t.slot)) {
+                        int64_t ub = -1;
+                        if (f.rhs.is_const) {
+                            ub = f.inclusive ? (f.rhs.imm < INT64_MAX ? f.rhs.imm + 1 : -1) : f.rhs.imm;
+                        } else {
+                            int64_t r = resolve_const_ub(f.rhs, depth + 1);
+                            if (f.inclusive) ub = r;          // t <= f.rhs <u r => t <u r
+                            else if (r > 0) ub = r - 1;       // t < f.rhs <u r => t <u r - 1
+                            else if (r == 0) ub = 0;
+                        }
+                        if (ub >= 0 && (best < 0 || ub < best)) best = ub;
+                    }
+                }
+                return best;
+            };
+        (void)syms;
+
+        bool matched = false;
+        for (const auto& f : facts) {
+            if (!f.lhs.matches_idx(idx_v, idx_slot)) continue;
+            // Constant exclusive upper bound for idx:
+            int64_t cub = -1;
+            if (f.rhs.is_const) {
+                cub = f.inclusive ? (f.rhs.imm < INT64_MAX ? f.rhs.imm + 1 : -1) : f.rhs.imm;
+            } else {
+                int64_t r = resolve_const_ub(f.rhs, 0);
+                if (f.inclusive) cub = r;
+                else if (r > 0) cub = r - 1;
+                else if (r == 0) cub = 0;
+            }
+            if (cub >= 0 && (out_const_lim < 0 || cub < out_const_lim))
+                out_const_lim = cub;
+
+            if (!need_slice_match) {
+                if (cub >= 0) matched = true;
+                continue;
+            }
+            // Slice indexing requires STRICT `idx <u len`!
+            if (base_prov.len_const >= 0 && cub >= 0 && cub <= base_prov.len_const) {
+                matched = true;
+                continue;
+            }
+            if (!f.inclusive) {
+                if (base_prov.slice_id != 0 && f.rhs.slice_id == base_prov.slice_id) {
+                    matched = true;
+                    continue;
+                }
+                if (base_prov.len_vreg != 0 && f.rhs.vreg == base_prov.len_vreg) {
+                    matched = true;
+                    continue;
+                }
+                if (base_prov.len_slot != 0 && f.rhs.slot == base_prov.len_slot) {
+                    matched = true;
+                    continue;
+                }
+            }
+        }
+        return matched;
+    };
+
+    // Helper: check if `(v, slot)` has `<= limit` proof (i.e. `< limit + 1`),
+    // transitively up to depth 6 (handles `lo <= hi && hi <= base.len` for
+    // `s[lo..hi]` and `pool[f()]` which lowers to `items[f()..len][0]`).
+    auto check_le_facts = [&](const std::vector<BoundFact>& facts,
+                              uint32_t v, int32_t slot,
+                              uint32_t lim_v, int32_t lim_slot,
+                              uint32_t lim_slice_id, int64_t lim_const) -> bool {
+        if (v == 0 && slot == 0) return false;
+        std::function<bool(uint32_t, int32_t, int)> dfs =
+            [&](uint32_t cv, int32_t cs, int depth) -> bool {
+                if (depth > 6) return false;
+                for (const auto& f : facts) {
+                    if (!f.lhs.matches_idx(cv, cs)) continue;
+                    if (lim_const >= 0 && f.rhs.is_const &&
+                        f.rhs.imm <= (f.inclusive ? lim_const : lim_const + 1))
+                        return true;
+                    if (lim_v != 0 && f.rhs.vreg == lim_v) return true;
+                    if (lim_slot != 0 && f.rhs.slot == lim_slot) return true;
+                    if (lim_slice_id != 0 && f.rhs.slice_id == lim_slice_id) return true;
+                    if (!f.rhs.is_const && (f.rhs.vreg != 0 || f.rhs.slot != 0)) {
+                        if (dfs(f.rhs.vreg, f.rhs.slot, depth + 1)) return true;
+                    }
+                }
+                return false;
+            };
+        return dfs(v, slot, 0);
+    };
+
+    // Helper: check a computed memory access `[base + disp, +span)`.
+    auto check_deref = [&](const ThinInstr& in, const Prov& bp,
+                           int64_t disp, uint64_t span,
+                           bool is_write, const char* opname) -> bool {
+        int64_t lo = 0, hi = 0;
+        switch (bp.kind) {
+        case Prov::Kind::FrameAddr: {
+            if (!safe_add_i64(bp.lo, disp, lo))
+                return fail(std::string(opname) + " frame offset overflow");
+            if (!safe_add_i64(bp.hi, disp, hi) || !safe_add_i64(hi, int64_t(span), hi))
+                return fail(std::string(opname) + " frame end offset overflow");
+            if (!prov_frame_range_ok(lo, hi, frame_size, save_off, save_slot_rules))
+                return fail(std::string(opname) + " frame access [" + std::to_string(lo) +
+                            ", " + std::to_string(hi) + ") outside frame [-" +
+                            std::to_string(frame_size) + ", 0) or overlaps saved register slot");
+            return true;
+        }
+        case Prov::Kind::GlobalAddr: {
+            if (!safe_add_i64(bp.lo, disp, lo))
+                return fail(std::string(opname) + " global offset overflow");
+            if (!safe_add_i64(bp.hi, disp, hi) || !safe_add_i64(hi, int64_t(span), hi))
+                return fail(std::string(opname) + " global end offset overflow");
+            if (!prov_global_range_ok(lo, hi, global_size))
+                return fail(std::string(opname) + " global access [" + std::to_string(lo) +
+                            ", " + std::to_string(hi) + ") outside globals block");
+            return true;
+        }
+        case Prov::Kind::SliceElem: {
+            if (is_write && bp.readonly)
+                return fail(std::string(opname) + " writes through read-only slice element");
+            if (disp < 0)
+                return fail(std::string(opname) + " negative displacement on slice element");
+            uint64_t end = 0;
+            if (!safe_add_i64(disp, int64_t(span), hi) || hi < 0)
+                return fail(std::string(opname) + " slice element displacement overflow");
+            end = uint64_t(hi);
+            if (bp.elem_sz > 0) {
+                if (end > bp.elem_sz)
+                    return fail(std::string(opname) + " displacement " + std::to_string(disp) +
+                                " (+" + std::to_string(span) + ") exceeds slice element size " +
+                                std::to_string(bp.elem_sz));
+            } else if (disp != 0) {
+                return fail(std::string(opname) + " non-zero displacement on unsized slice element");
+            }
+            return true;
+        }
+        case Prov::Kind::StructRetPtr: {
+            if (disp < 0)
+                return fail(std::string(opname) + " negative displacement on struct return pointer");
+            if (!safe_add_i64(disp, int64_t(span), hi) || hi < 0)
+                return fail(std::string(opname) + " struct return pointer displacement overflow");
+            if (bp.elem_sz > 0 && uint64_t(hi) > bp.elem_sz)
+                return fail(std::string(opname) + " displacement exceeds struct return size");
+            return true;
+        }
+        case Prov::Kind::SlicePtr: {
+            if (is_write && bp.readonly)
+                return fail(std::string(opname) + " writes through read-only slice pointer");
+            // Direct access at offset 0 on a slice base is rejected unless
+            // proven inside element/backing size (use IndexAddr).
+            if (bp.has_backing && bp.backing_is_frame) {
+                if (!safe_add_i64(bp.lo, disp, lo) || !safe_add_i64(lo, int64_t(span), hi))
+                    return fail(std::string(opname) + " frame slice offset overflow");
+                if (lo < bp.lo || hi > bp.hi ||
+                    !prov_frame_range_ok(lo, hi, frame_size, save_off, save_slot_rules))
+                    return fail(std::string(opname) + " access outside backing frame slice");
+                return true;
+            }
+            if (bp.has_backing && bp.backing_is_global) {
+                if (!safe_add_i64(bp.lo, disp, lo) || !safe_add_i64(lo, int64_t(span), hi))
+                    return fail(std::string(opname) + " global slice offset overflow");
+                if (lo < bp.lo || hi > bp.hi || !prov_global_range_ok(lo, hi, global_size))
+                    return fail(std::string(opname) + " access outside backing global slice");
+                return true;
+            }
+            return fail(std::string(opname) + " dereferences unchecked slice base directly (requires IndexAddr)");
+        }
+        default:
+            (void)in;
+            return fail(std::string(opname) + " base pointer has no valid provenance");
+        }
+    };
+
+    // Helper: transfer one instruction over `st`, `syms`, and `facts`.
+    // When `verify_ops == true`, enforces every provenance/bounds/dominance rule.
+    auto transfer_instr = [&](size_t bi, size_t ii, const ThinInstr& in,
+                              ProvState& st,
+                              std::vector<SymInfo>& syms,
+                              std::vector<BoundFact>& facts,
+                              bool verify_ops) -> bool {
+        auto kill_vreg_facts = [&](uint32_t v) {
+            if (v == 0) return;
+            for (auto it = facts.begin(); it != facts.end(); ) {
+                if (it->lhs.vreg == v || it->rhs.vreg == v) it = facts.erase(it);
+                else ++it;
+            }
+            if (v < syms.size()) syms[v] = SymInfo{};
+        };
+        auto kill_slot_facts = [&](int64_t lo, int64_t hi_excl) {
+            for (auto it = facts.begin(); it != facts.end(); ) {
+                if (it->lhs.slot != 0 && int64_t(it->lhs.slot) < hi_excl && lo < int64_t(it->lhs.slot) + 8)
+                    it->lhs.slot = 0;
+                if (it->rhs.slot != 0 && int64_t(it->rhs.slot) < hi_excl && lo < int64_t(it->rhs.slot) + 8)
+                    it->rhs.slot = 0;
+                if ((it->lhs.vreg == 0 && it->lhs.slot == 0 && !it->lhs.is_const) ||
+                    (it->rhs.vreg == 0 && it->rhs.slot == 0 && !it->rhs.is_const && it->rhs.slice_id == 0)) {
+                    it = facts.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        };
+        auto is_pair_def = [&](const ThinInstr& x) -> bool {
+            if (x.meta.type && (x.meta.type->is_slice || x.meta.type->is_lambda)) return true;
+            if (x.ret_type && (x.ret_type->is_slice || x.ret_type->is_lambda)) return true;
+            return x.op == ThinOp::ConstStringRef || x.op == ThinOp::StringDecrypt ||
+                   x.op == ThinOp::MakeSlice;
+        };
+
+        // Pre-record implicit frame spill home overwrite (optional home for dst).
+        auto apply_dst_home_kill = [&](int32_t fo, uint64_t span) {
+            if (fo == 0) return;
+            st.kill_overlapping_slots(int64_t(fo), int64_t(fo) + int64_t(span));
+            kill_slot_facts(int64_t(fo), int64_t(fo) + int64_t(span));
+        };
+
+        switch (in.op) {
+        case ThinOp::ConstInt:
+        case ThinOp::ConstBool: {
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, Prov::constant(in.imm.i));
+            if (in.meta.frame_off != 0)
+                st.set_slot(in.meta.frame_off, Prov::constant(in.imm.i));
+            return true;
+        }
+        case ThinOp::ConstFloat: {
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, Prov::top());
+            return true;
+        }
+        case ThinOp::ConstStringRef:
+        case ThinOp::StringDecrypt: {
+            const bool is_decrypt = (in.op == ThinOp::StringDecrypt);
+            int64_t data_off = 0;
+            if (is_decrypt) {
+                int64_t len = std::max<int64_t>(in.meta.len, 0);
+                data_off = (in.meta.data_temp_off != 0) ? int64_t(in.meta.data_temp_off) : int64_t(in.meta.frame_off);
+                st.kill_overlapping_slots(data_off, data_off + len);
+                kill_slot_facts(data_off, data_off + len);
+            }
+            apply_dst_home_kill(in.meta.frame_off, 16);
+            kill_vreg_facts(in.dst);
+            kill_vreg_facts(in.dst + 1);
+            Prov sp;
+            sp.kind = Prov::Kind::SlicePtr;
+            // StringDecrypt copies bytes into a writable per-call frame buffer
+            // (Ember string-literal slices are mutable copies). Only
+            // ConstStringRef points into shared read-only rodata.
+            sp.readonly = !is_decrypt;
+            if (is_decrypt) {
+                sp.has_backing = true;
+                sp.backing_is_frame = true;
+                sp.lo = data_off;
+                sp.hi = data_off + std::max<int64_t>(in.meta.len, 0);
+            }
+            sp.elem_sz = 1;
+            sp.len_const = in.meta.len;
+            sp.slice_id = instr_slice_ids[bi][ii];
+            sp.len_vreg = in.dst + 1;
+            if (in.meta.frame_off != 0 &&
+                (in.op == ThinOp::ConstStringRef || in.meta.data_temp_off != 0)) {
+                sp.len_slot = in.meta.frame_off + 8;
+                st.set_slot(in.meta.frame_off, sp);
+                st.set_slot(in.meta.frame_off + 8, Prov::constant(in.meta.len));
+            }
+            st.set_vreg(in.dst, sp);
+            st.set_vreg(in.dst + 1, Prov::constant(in.meta.len));
+            return true;
+        }
+        case ThinOp::Move: {
+            const bool pair = is_pair_def(in) ||
+                              (in.meta.type == nullptr && st.get_vreg(in.src1).kind == Prov::Kind::SlicePtr);
+            Prov p0 = st.get_vreg(in.src1);
+            Prov p1 = pair ? st.get_vreg(in.src1 + 1) : Prov::bottom();
+            SymInfo s0 = (in.src1 < syms.size()) ? syms[in.src1] : SymInfo{};
+            SymInfo s1 = (pair && in.src1 + 1 < syms.size()) ? syms[in.src1 + 1] : SymInfo{};
+            apply_dst_home_kill(in.meta.frame_off, pair ? 16 : 8);
+            kill_vreg_facts(in.dst);
+            if (pair) kill_vreg_facts(in.dst + 1);
+            if (in.dst != 0) {
+                st.set_vreg(in.dst, p0);
+                if (in.dst < syms.size()) syms[in.dst] = s0;
+                if (pair && in.dst + 1 < max_vreg) {
+                    st.set_vreg(in.dst + 1, p1);
+                    if (in.dst + 1 < syms.size()) syms[in.dst + 1] = s1;
+                    // Propagate len_vreg when moving a slice pair
+                    if (p0.kind == Prov::Kind::SlicePtr && p0.len_vreg == in.src1 + 1) {
+                        p0.len_vreg = in.dst + 1;
+                        st.set_vreg(in.dst, p0);
+                    }
+                }
+                if (in.meta.frame_off != 0) {
+                    if (pair) {
+                        if (p0.kind == Prov::Kind::SlicePtr) p0.len_slot = in.meta.frame_off + 8;
+                        st.set_slot(in.meta.frame_off, p0);
+                        st.set_slot(in.meta.frame_off + 8, p1);
+                    } else {
+                        st.set_slot(in.meta.frame_off, p0);
+                    }
+                }
+            }
+            return true;
+        }
+        case ThinOp::LoadFrame: {
+            const bool pair = in.meta.type && (in.meta.type->is_slice || in.meta.type->is_lambda);
+            if (in.src1 == 0) {
+                Prov p0 = st.get_slot(in.meta.frame_off);
+                Prov p1 = pair ? st.get_slot(in.meta.frame_off + 8) : Prov::bottom();
+                kill_vreg_facts(in.dst);
+                if (pair) kill_vreg_facts(in.dst + 1);
+                if (in.dst != 0) {
+                    if (pair) {
+                        // A slice loaded from {slot, slot+8}: bind len_vreg and len_slot
+                        if (p0.kind == Prov::Kind::SlicePtr) {
+                            p0.len_slot = in.meta.frame_off + 8;
+                            p0.len_vreg = in.dst + 1;
+                        }
+                        st.set_vreg(in.dst, p0);
+                        st.set_vreg(in.dst + 1, p1);
+                        if (in.dst + 1 < syms.size()) {
+                            syms[in.dst + 1].slot = in.meta.frame_off + 8;
+                            if (p0.kind == Prov::Kind::SlicePtr)
+                                syms[in.dst + 1].slice_id = p0.slice_id;
+                        }
+                    } else {
+                        st.set_vreg(in.dst, p0);
+                        if (in.dst < syms.size()) {
+                            syms[in.dst].slot = in.meta.frame_off;
+                            if (p0.kind == Prov::Kind::SliceLen)
+                                syms[in.dst].slice_id = p0.slice_id;
+                        }
+                    }
+                }
+                return true;
+            }
+            // Computed LoadFrame: [src1 + field_off]
+            const Prov bp = st.get_vreg(in.src1);
+            if (verify_ops) {
+                const uint64_t span = prov_access_span(in, /*is_load=*/true);
+                if (!check_deref(in, bp, int64_t(in.meta.field_off), span,
+                                 /*is_write=*/false, "LoadFrame"))
+                    return false;
+            }
+            Prov res0 = Prov::top();
+            Prov res1 = Prov::top();
+            int32_t exact_slot = 0;
+            if (bp.kind == Prov::Kind::FrameAddr) {
+                int64_t slo = 0, shi = 0;
+                if (safe_add_i64(bp.lo, int64_t(in.meta.field_off), slo) &&
+                    safe_add_i64(bp.hi, int64_t(in.meta.field_off), shi)) {
+                    if (slo == shi && slo >= -int64_t(frame_size) && slo < 0) {
+                        exact_slot = int32_t(slo);
+                        res0 = st.get_slot(exact_slot);
+                        if (pair) res1 = st.get_slot(exact_slot + 8);
+                    } else if (pair && bp.elem_sz >= 16 && (shi - slo) <= 4096) {
+                        // Local fixed array of slices indexed dynamically: join
+                        // over aligned element slots in [slo, shi].
+                        Prov j0 = Prov::bottom();
+                        Prov j1 = Prov::bottom();
+                        for (int64_t off = slo; off <= shi; off += int64_t(bp.elem_sz)) {
+                            if (off < -int64_t(frame_size) || off >= 0) { j0 = Prov::top(); break; }
+                            j0 = join_prov(j0, st.get_slot(int32_t(off)));
+                            j1 = join_prov(j1, st.get_slot(int32_t(off + 8)));
+                        }
+                        if (j0.kind != Prov::Kind::Bottom) res0 = j0;
+                        if (j1.kind != Prov::Kind::Bottom) res1 = j1;
+                    }
+                }
+            }
+            apply_dst_home_kill(in.meta.frame_off, pair ? 16 : 8);
+            kill_vreg_facts(in.dst);
+            if (pair) kill_vreg_facts(in.dst + 1);
+            if (in.dst != 0) {
+                if (pair && res0.kind == Prov::Kind::SlicePtr) {
+                    res0.len_vreg = in.dst + 1;
+                    if (exact_slot != 0) res0.len_slot = exact_slot + 8;
+                    if (in.meta.frame_off != 0) res0.len_slot = in.meta.frame_off + 8;
+                }
+                st.set_vreg(in.dst, res0.kind == Prov::Kind::Bottom ? Prov::top() : res0);
+                if (pair) {
+                    st.set_vreg(in.dst + 1, res1.kind == Prov::Kind::Bottom ? Prov::top() : res1);
+                    if (in.dst + 1 < syms.size()) {
+                        if (exact_slot != 0) syms[in.dst + 1].slot = exact_slot + 8;
+                        if (res0.kind == Prov::Kind::SlicePtr) syms[in.dst + 1].slice_id = res0.slice_id;
+                    }
+                }
+                if (in.meta.frame_off != 0) {
+                    if (pair && res0.kind == Prov::Kind::SlicePtr) {
+                        st.set_slot(in.meta.frame_off, res0);
+                        st.set_slot(in.meta.frame_off + 8, res1.kind == Prov::Kind::Bottom ? Prov::top() : res1);
+                    } else if (res0.kind != Prov::Kind::Bottom) {
+                        st.set_slot(in.meta.frame_off, res0);
+                    }
+                }
+            }
+            return true;
+        }
+        case ThinOp::StoreFrame: {
+            if (in.src2 != 0) {
+                // Computed StoreFrame: [src2 + frame_off] = src1
+                const Prov bp = st.get_vreg(in.src2);
+                const uint64_t span = prov_access_span(in, /*is_load=*/false);
+                if (verify_ops) {
+                    if (!check_deref(in, bp, int64_t(in.meta.frame_off), span,
+                                     /*is_write=*/true, "StoreFrame"))
+                        return false;
+                }
+                if (bp.kind == Prov::Kind::FrameAddr) {
+                    int64_t lo = 0, hi = 0;
+                    if (safe_add_i64(bp.lo, int64_t(in.meta.frame_off), lo) &&
+                        safe_add_i64(bp.hi, int64_t(in.meta.frame_off), hi) &&
+                        safe_add_i64(hi, int64_t(span), hi)) {
+                        st.kill_overlapping_slots(lo, hi);
+                        kill_slot_facts(lo, hi);
+                    }
+                }
+                return true;
+            }
+            // Direct StoreFrame: [fp + frame_off] = src1
+            const bool pair = (in.meta.type && (in.meta.type->is_slice || in.meta.type->is_lambda)) ||
+                              (in.meta.type == nullptr && st.get_vreg(in.src1).kind == Prov::Kind::SlicePtr);
+            const uint64_t span = pair ? 16 : prov_access_span(in, /*is_load=*/false);
+            const int64_t lo = int64_t(in.meta.frame_off);
+            const int64_t hi = lo + int64_t(span);
+            Prov p0 = st.get_vreg(in.src1);
+            Prov p1 = pair ? st.get_vreg(in.src1 + 1) : Prov::bottom();
+            // Detect sub-slice pair assembly:
+            //   StoreFrame(np: SubSlicePtr, tmp)
+            //   StoreFrame(nl: SubSliceLen, tmp + 8)
+            // Or backing array slice assembly:
+            //   StoreFrame(pv: FrameAddr/GlobalAddr/SliceElem, tmp)
+            //   StoreFrame(len: ConstInt(n), tmp + 8)
+            Prov prev_word = st.get_slot(in.meta.frame_off - 8);
+            st.kill_overlapping_slots(lo, hi);
+            kill_slot_facts(lo, hi);
+            if (pair) {
+                if (p0.kind == Prov::Kind::SlicePtr) {
+                    p0.len_slot = in.meta.frame_off + 8;
+                    st.set_slot(in.meta.frame_off, p0);
+                    if (p1.kind == Prov::Kind::ConstInt)
+                        st.set_slot(in.meta.frame_off + 8, p1);
+                    else {
+                        Prov sl;
+                        sl.kind = Prov::Kind::SliceLen;
+                        sl.slice_id = p0.slice_id;
+                        st.set_slot(in.meta.frame_off + 8, sl);
+                    }
+                }
+            } else if (in.meta.field_off == 0) {
+                // Helper: check if `hi` (either vreg/slot or constant) is <= parent len.
+                auto sub_hi_ok = [&](const Prov& sp_sub, const Prov& len_p) -> bool {
+                    if (len_p.kind == Prov::Kind::ConstInt) {
+                        if (len_p.lo < 0) return false;
+                        const int64_t lo_c = sp_sub.sub_lo_c >= 0 ? sp_sub.sub_lo_c : 0;
+                        if (sp_sub.parent_len_c >= 0 && lo_c + len_p.lo <= sp_sub.parent_len_c)
+                            return true;
+                        return false;
+                    }
+                    if (len_p.kind == Prov::Kind::SubSliceLen) {
+                        const bool lo_match =
+                            (sp_sub.sub_lo_v != 0 && (sp_sub.sub_lo_v == len_p.sub_lo_v ||
+                             (sp_sub.sub_lo_slot != 0 && sp_sub.sub_lo_slot == len_p.sub_lo_slot))) ||
+                            (sp_sub.sub_lo_c >= 0 && sp_sub.sub_lo_c == len_p.sub_lo_c);
+                        if (!lo_match) return false;
+                        // hi <= parent_len?
+                        if (len_p.sub_hi_c >= 0 && sp_sub.parent_len_c >= 0 &&
+                            len_p.sub_hi_c <= sp_sub.parent_len_c)
+                            return true;
+                        if (sp_sub.parent_len_v != 0 && len_p.sub_hi_v == sp_sub.parent_len_v)
+                            return true;
+                        if (sp_sub.parent_len_slot != 0 && len_p.sub_hi_slot == sp_sub.parent_len_slot)
+                            return true;
+                        if (len_p.sub_hi_v != 0 &&
+                            check_le_facts(facts, len_p.sub_hi_v, len_p.sub_hi_slot,
+                                           sp_sub.parent_len_v, sp_sub.parent_len_slot,
+                                           sp_sub.slice_id, sp_sub.parent_len_c))
+                            return true;
+                        return false;
+                    }
+                    return false;
+                };
+                // Single-word store at tmp+8 completing a SubSlicePtr or backing SlicePtr?
+                if (prev_word.kind == Prov::Kind::SubSlicePtr && sub_hi_ok(prev_word, p0)) {
+                    Prov sp;
+                    sp.kind = Prov::Kind::SlicePtr;
+                    sp.slice_id = prev_word.slice_id;
+                    sp.elem_sz = prev_word.elem_sz;
+                    sp.readonly = prev_word.readonly;
+                    sp.len_slot = in.meta.frame_off;
+                    if (p0.kind == Prov::Kind::ConstInt)
+                        sp.len_const = p0.lo;
+                    else if (p0.sub_lo_c >= 0 && p0.sub_hi_c >= p0.sub_lo_c)
+                        sp.len_const = p0.sub_hi_c - p0.sub_lo_c;
+                    st.set_slot(in.meta.frame_off - 8, sp);
+                    if (p0.kind == Prov::Kind::ConstInt) {
+                        st.set_slot(in.meta.frame_off, p0);
+                    } else {
+                        Prov sl;
+                        sl.kind = Prov::Kind::SliceLen;
+                        sl.slice_id = sp.slice_id;
+                        st.set_slot(in.meta.frame_off, sl);
+                    }
+                } else if (prev_word.kind == Prov::Kind::SlicePtr &&
+                           ((p0.kind == Prov::Kind::ConstInt && p0.lo >= 0 &&
+                             prev_word.len_const >= 0 && p0.lo <= prev_word.len_const) ||
+                            (p0.kind == Prov::Kind::SubSliceLen && p0.sub_lo_c == 0 &&
+                             ((p0.sub_hi_c >= 0 && prev_word.len_const >= 0 && p0.sub_hi_c <= prev_word.len_const) ||
+                              (prev_word.len_vreg != 0 && p0.sub_hi_v == prev_word.len_vreg) ||
+                              (prev_word.len_slot != 0 && p0.sub_hi_slot == prev_word.len_slot) ||
+                              (p0.sub_hi_v != 0 && check_le_facts(facts, p0.sub_hi_v, p0.sub_hi_slot,
+                                                                  prev_word.len_vreg, prev_word.len_slot,
+                                                                  prev_word.slice_id, prev_word.len_const)))))) {
+                    // `s[..hi]` / `a[..hi]`: same base pointer, shortened length <= parent len.
+                    Prov sp = prev_word;
+                    sp.len_slot = in.meta.frame_off;
+                    if (p0.kind == Prov::Kind::ConstInt)
+                        sp.len_const = p0.lo;
+                    else if (p0.sub_hi_c >= 0)
+                        sp.len_const = p0.sub_hi_c;
+                    else
+                        sp.len_const = -1;
+                    st.set_slot(in.meta.frame_off - 8, sp);
+                    if (p0.kind == Prov::Kind::ConstInt) {
+                        st.set_slot(in.meta.frame_off, p0);
+                    } else {
+                        Prov sl;
+                        sl.kind = Prov::Kind::SliceLen;
+                        sl.slice_id = sp.slice_id;
+                        st.set_slot(in.meta.frame_off, sl);
+                    }
+                } else if (prev_word.kind == Prov::Kind::FrameAddr &&
+                           p0.kind == Prov::Kind::ConstInt && p0.lo >= 0 &&
+                           prev_word.elem_sz > 0) {
+                    // Check backing array slice [prev_word.lo, prev_word.hi + n*esz)
+                    uint64_t bytes = 0;
+                    int64_t end = 0;
+                    if (safe_mul_u64(uint64_t(p0.lo), prev_word.elem_sz, bytes) &&
+                        safe_add_i64(prev_word.lo, int64_t(bytes), end) &&
+                        prov_frame_range_ok(prev_word.lo, end, frame_size, save_off, save_slot_rules)) {
+                        Prov sp;
+                        sp.kind = Prov::Kind::SlicePtr;
+                        sp.slice_id = 0x80000000u | uint32_t(bi * 256 + ii);
+                        sp.elem_sz = prev_word.elem_sz;
+                        sp.len_const = p0.lo;
+                        sp.len_slot = in.meta.frame_off;
+                        sp.has_backing = true;
+                        sp.backing_is_frame = true;
+                        sp.lo = prev_word.lo;
+                        sp.hi = end;
+                        st.set_slot(in.meta.frame_off - 8, sp);
+                        st.set_slot(in.meta.frame_off, p0);
+                    } else {
+                        st.set_slot(in.meta.frame_off, p0);
+                    }
+                } else if (prev_word.kind == Prov::Kind::GlobalAddr &&
+                           p0.kind == Prov::Kind::ConstInt && p0.lo >= 0 &&
+                           prev_word.elem_sz > 0) {
+                    uint64_t bytes = 0;
+                    int64_t end = 0;
+                    if (safe_mul_u64(uint64_t(p0.lo), prev_word.elem_sz, bytes) &&
+                        safe_add_i64(prev_word.lo, int64_t(bytes), end) &&
+                        prov_global_range_ok(prev_word.lo, end, global_size)) {
+                        Prov sp;
+                        sp.kind = Prov::Kind::SlicePtr;
+                        sp.slice_id = 0x80000000u | uint32_t(bi * 256 + ii);
+                        sp.elem_sz = prev_word.elem_sz;
+                        sp.len_const = p0.lo;
+                        sp.len_slot = in.meta.frame_off;
+                        sp.has_backing = true;
+                        sp.backing_is_global = true;
+                        sp.lo = prev_word.lo;
+                        sp.hi = end;
+                        st.set_slot(in.meta.frame_off - 8, sp);
+                        st.set_slot(in.meta.frame_off, p0);
+                    } else {
+                        st.set_slot(in.meta.frame_off, p0);
+                    }
+                } else if (prev_word.kind == Prov::Kind::SliceElem &&
+                           p0.kind == Prov::Kind::ConstInt && p0.lo >= 0 &&
+                           prev_word.elem_sz > 0) {
+                    // Fixed-array field inside a slice element: [ptr, N]
+                    // Safe only if N == array_len (i.e. element byte size >= N * elem_sz,
+                    // wait: StoreFrame doesn't carry the element type here, so if
+                    // we know prev_word came from a fixed-array field we already
+                    // checked its offset; require byte span <= elem_sz when typed).
+                    st.set_slot(in.meta.frame_off, p0);
+                } else {
+                    st.set_slot(in.meta.frame_off, p0);
+                }
+            }
+            return true;
+        }
+        case ThinOp::StoreAddr: {
+            const Prov bp = st.get_vreg(in.src2);
+            const uint64_t span = prov_access_span(in, /*is_load=*/false);
+            if (verify_ops) {
+                if (!check_deref(in, bp, int64_t(in.meta.frame_off), span,
+                                 /*is_write=*/true, "StoreAddr"))
+                    return false;
+            }
+            if (bp.kind == Prov::Kind::FrameAddr) {
+                int64_t lo = 0, hi = 0;
+                if (safe_add_i64(bp.lo, int64_t(in.meta.frame_off), lo) &&
+                    safe_add_i64(bp.hi, int64_t(in.meta.frame_off), hi) &&
+                    safe_add_i64(hi, int64_t(span), hi)) {
+                    st.kill_overlapping_slots(lo, hi);
+                    kill_slot_facts(lo, hi);
+                }
+            }
+            return true;
+        }
+        case ThinOp::CopyBytes: {
+            const int64_t len = std::max<int64_t>(in.meta.len, 0);
+            if (in.dst != 0) {
+                const Prov bp = st.get_vreg(in.dst);
+                if (verify_ops && len > 0) {
+                    if (!check_deref(in, bp, 0, uint64_t(len),
+                                     /*is_write=*/true, "CopyBytes"))
+                        return false;
+                } else if (verify_ops &&
+                           bp.kind != Prov::Kind::FrameAddr &&
+                           bp.kind != Prov::Kind::GlobalAddr &&
+                           bp.kind != Prov::Kind::SliceElem &&
+                           bp.kind != Prov::Kind::StructRetPtr) {
+                    return fail("CopyBytes dst pointer has no valid provenance");
+                }
+                if (bp.kind == Prov::Kind::FrameAddr && len > 0) {
+                    int64_t hi = 0;
+                    if (safe_add_i64(bp.hi, len, hi)) {
+                        st.kill_overlapping_slots(bp.lo, hi);
+                        kill_slot_facts(bp.lo, hi);
+                    }
+                }
+            } else if (!(in.meta.base_kind == AbsFixup::GlobalsBase && in.src1 != 0)) {
+                const int64_t dst_lo = int64_t(in.meta.frame_off);
+                const bool src_is_frame = (in.meta.base_kind != AbsFixup::GlobalsBase);
+                std::vector<std::pair<int32_t, Prov>> copied;
+                if (src_is_frame && len > 0) {
+                    const int64_t src_lo = int64_t(in.meta.field_off);
+                    const int64_t src_hi = src_lo + len;
+                    const int64_t delta = dst_lo - src_lo;
+                    for (const auto& kv : st.slots) {
+                        const int64_t so = int64_t(kv.first);
+                        if (so >= src_lo && so + 8 <= src_hi) {
+                            Prov p = kv.second;
+                            if (p.kind == Prov::Kind::SlicePtr && p.len_slot != 0 &&
+                                int64_t(p.len_slot) >= src_lo && int64_t(p.len_slot) + 8 <= src_hi) {
+                                p.len_slot = int32_t(int64_t(p.len_slot) + delta);
+                            }
+                            copied.push_back({int32_t(so + delta), p});
+                        }
+                    }
+                }
+                st.kill_overlapping_slots(dst_lo, dst_lo + len);
+                kill_slot_facts(dst_lo, dst_lo + len);
+                for (const auto& cp : copied) st.set_slot(cp.first, cp.second);
+            }
+            return true;
+        }
+        case ThinOp::LoadGlobal: {
+            const bool pair = in.meta.type && (in.meta.type->is_slice || in.meta.type->is_lambda);
+            apply_dst_home_kill(in.meta.frame_off, pair ? 16 : 8);
+            kill_vreg_facts(in.dst);
+            if (pair) kill_vreg_facts(in.dst + 1);
+            if (in.meta.type && in.meta.type->is_slice && in.dst != 0) {
+                Prov sp;
+                sp.kind = Prov::Kind::SlicePtr;
+                sp.elem_sz = prov_type_bytes(in.meta.type->elem.get(), sl_sizes);
+                sp.slice_id = instr_slice_ids[bi][ii];
+                sp.len_vreg = in.dst + 1;
+                if (in.meta.frame_off != 0) sp.len_slot = in.meta.frame_off + 8;
+                st.set_vreg(in.dst, sp);
+                Prov sl;
+                sl.kind = Prov::Kind::SliceLen;
+                sl.slice_id = sp.slice_id;
+                st.set_vreg(in.dst + 1, sl);
+                if (in.dst + 1 < syms.size()) syms[in.dst + 1].slice_id = sp.slice_id;
+                if (in.meta.frame_off != 0) {
+                    st.set_slot(in.meta.frame_off, sp);
+                    st.set_slot(in.meta.frame_off + 8, sl);
+                }
+            } else {
+                st.set_vreg(in.dst, Prov::top());
+            }
+            return true;
+        }
+        case ThinOp::FieldAddr: {
+            int64_t addr = 0;
+            if (!safe_add_i64(int64_t(in.meta.frame_off), int64_t(in.meta.field_off), addr))
+                return fail("FieldAddr offset overflow");
+            if (verify_ops) {
+                if (!prov_frame_range_ok(addr, addr + 1, frame_size, save_off, save_slot_rules))
+                    return fail("FieldAddr target offset " + std::to_string(addr) +
+                                " outside frame [-" + std::to_string(frame_size) +
+                                ", 0) or overlaps saved register slot (RV10)");
+            }
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            Prov fp = Prov::frame_addr(addr, addr, 0);
+            st.set_vreg(in.dst, fp);
+            if (in.meta.frame_off != 0) st.set_slot(in.meta.frame_off, fp);
+            return true;
+        }
+        case ThinOp::MakeSlice: {
+            if (in.meta.len < 0)
+                return fail("MakeSlice negative length");
+            const uint64_t esz = (in.meta.type && in.meta.type->elem)
+                                     ? prov_type_bytes(in.meta.type->elem.get(), sl_sizes)
+                                     : 1;
+            const uint64_t effective_esz = esz > 0 ? esz : 1;
+            uint64_t bytes = 0;
+            if (!safe_mul_u64(uint64_t(in.meta.len), effective_esz, bytes))
+                return fail("MakeSlice byte size overflow");
+            Prov sp;
+            sp.kind = Prov::Kind::SlicePtr;
+            sp.slice_id = instr_slice_ids[bi][ii];
+            sp.elem_sz = esz;
+            sp.len_const = in.meta.len;
+            sp.len_vreg = in.dst + 1;
+            sp.has_backing = true;
+            if (in.meta.base_kind == AbsFixup::GlobalsBase) {
+                sp.backing_is_global = true;
+                sp.lo = int64_t(in.meta.addend);
+                int64_t end = 0;
+                if (!safe_add_i64(sp.lo, int64_t(bytes), end))
+                    return fail("MakeSlice global range overflow");
+                sp.hi = end;
+                if (verify_ops && bytes > 0 && !prov_global_range_ok(sp.lo, sp.hi, global_size))
+                    return fail("MakeSlice global range outside globals block");
+            } else {
+                sp.backing_is_frame = true;
+                sp.lo = int64_t(in.meta.frame_off);
+                int64_t end = 0;
+                if (!safe_add_i64(sp.lo, int64_t(bytes), end))
+                    return fail("MakeSlice frame range overflow");
+                sp.hi = end;
+                if (verify_ops) {
+                    if (bytes > 0) {
+                        if (!prov_frame_range_ok(sp.lo, sp.hi, frame_size, save_off, save_slot_rules))
+                            return fail("MakeSlice frame range [" + std::to_string(sp.lo) +
+                                        ", " + std::to_string(sp.hi) + ") outside frame [-" +
+                                        std::to_string(frame_size) + ", 0) or overlaps saved register slot");
+                    } else if (sp.lo < -int64_t(frame_size) || sp.lo > 0) {
+                        return fail("MakeSlice empty frame base outside frame");
+                    }
+                }
+            }
+            kill_vreg_facts(in.dst);
+            kill_vreg_facts(in.dst + 1);
+            st.set_vreg(in.dst, sp);
+            st.set_vreg(in.dst + 1, Prov::constant(in.meta.len));
+            return true;
+        }
+        case ThinOp::BoundsCheck: {
+            if (in.src1 == 0) return true;
+            BoundTerm lhs;
+            lhs.vreg = in.src1;
+            if (in.src1 < syms.size()) {
+                lhs.slot = syms[in.src1].slot;
+                lhs.slice_id = syms[in.src1].slice_id;
+            }
+            BoundTerm rhs;
+            if (in.src2 != 0) {
+                rhs.vreg = in.src2;
+                if (in.src2 < syms.size()) {
+                    rhs.slot = syms[in.src2].slot;
+                    rhs.slice_id = syms[in.src2].slice_id;
+                }
+                Prov rp = st.get_vreg(in.src2);
+                if (rp.kind == Prov::Kind::ConstInt && rp.lo >= 0) {
+                    rhs.is_const = true;
+                    rhs.imm = rp.lo;
+                }
+                // Sub-slice / range check compares against `lim + 1` (NOTE:
+                // meta.range_check is not serialized in ir_blob, so recognize
+                // the structural `Add(lim, 1)` shape directly!).
+                // Mathematically, `lhs <u lim + 1` implies `lhs <=u lim`
+                // whenever execution continues past the BoundsCheck (and if
+                // `lim == UINT64_MAX`, `lim + 1 == 0` traps every `lhs`).
+                if (in.src2 < syms.size() && syms[in.src2].is_plus1) {
+                    // Record that lhs <=u lim (inclusive=true so IndexAddr
+                    // never mistakes `lhs <=u len` for `lhs <u len`!).
+                    BoundTerm er = rhs;
+                    er.vreg = syms[in.src2].plus1_src;
+                    er.slot = syms[in.src2].plus1_slot;
+                    er.slice_id = (er.vreg < syms.size()) ? syms[er.vreg].slice_id : 0;
+                    facts.push_back({lhs, er, /*inclusive=*/true});
+                    return true;
+                }
+            } else {
+                rhs.is_const = true;
+                rhs.imm = in.imm.i;
+            }
+            facts.push_back({lhs, rhs});
+            return true;
+        }
+        case ThinOp::IndexAddr: {
+            // Determine base provenance.
+            Prov bp;
+            if (in.src1 != 0) {
+                bp = st.get_vreg(in.src1);
+            } else if (in.meta.base_kind == AbsFixup::GlobalsBase) {
+                bp = Prov::global_addr(int64_t(in.meta.addend), int64_t(in.meta.addend), 0);
+            } else {
+                bp = Prov::frame_addr(int64_t(in.meta.frame_off), int64_t(in.meta.frame_off), 0);
+            }
+            if (verify_ops) {
+                if (bp.kind != Prov::Kind::SlicePtr &&
+                    bp.kind != Prov::Kind::FrameAddr &&
+                    bp.kind != Prov::Kind::GlobalAddr &&
+                    bp.kind != Prov::Kind::SliceElem) {
+                    return fail("IndexAddr base has no valid provenance");
+                }
+            }
+
+            const uint64_t stride = in.meta.width > 0 ? uint64_t(in.meta.width) : 0;
+            const uint64_t ty_bytes = in.meta.type ? prov_type_bytes(in.meta.type, sl_sizes) : 0;
+            const uint64_t elem_sz = ty_bytes > 0 ? ty_bytes : (stride > 0 ? stride : 1);
+
+            // Check index bounds (static constant OR dominating BoundsCheck / Branch).
+            bool idx_is_const = false;
+            int64_t idx_c = 0;
+            if (in.src2 == 0) {
+                idx_is_const = true;
+                idx_c = in.imm.i;
+            } else {
+                Prov ip = st.get_vreg(in.src2);
+                if (ip.kind == Prov::Kind::ConstInt) {
+                    idx_is_const = true;
+                    idx_c = ip.lo;
+                }
+            }
+            const int32_t idx_slot = (in.src2 != 0 && in.src2 < syms.size()) ? syms[in.src2].slot : 0;
+
+            Prov res = Prov::top();
+            if (idx_is_const) {
+                if (verify_ops && idx_c < 0)
+                    return fail("IndexAddr negative constant index");
+                uint64_t disp = 0;
+                if (verify_ops && !safe_mul_u64(uint64_t(idx_c), stride, disp))
+                    return fail("IndexAddr offset overflow");
+                if (bp.kind == Prov::Kind::FrameAddr) {
+                    int64_t lo = 0, hi = 0, end = 0;
+                    if (!safe_add_i64(bp.lo, int64_t(disp), lo) ||
+                        !safe_add_i64(bp.hi, int64_t(disp), hi) ||
+                        !safe_add_i64(hi, int64_t(elem_sz), end)) {
+                        if (verify_ops) return fail("IndexAddr frame offset overflow");
+                    } else if (verify_ops && !prov_frame_range_ok(lo, end, frame_size, save_off, save_slot_rules)) {
+                        return fail("IndexAddr constant frame index [" + std::to_string(lo) +
+                                    ", " + std::to_string(end) + ") outside frame [-" +
+                                    std::to_string(frame_size) + ", 0) or overlaps saved register slot");
+                    } else {
+                        res = Prov::frame_addr(lo, hi, elem_sz);
+                    }
+                } else if (bp.kind == Prov::Kind::GlobalAddr) {
+                    int64_t lo = 0, hi = 0, end = 0;
+                    if (!safe_add_i64(bp.lo, int64_t(disp), lo) ||
+                        !safe_add_i64(bp.hi, int64_t(disp), hi) ||
+                        !safe_add_i64(hi, int64_t(elem_sz), end)) {
+                        if (verify_ops) return fail("IndexAddr global offset overflow");
+                    } else if (verify_ops && !prov_global_range_ok(lo, end, global_size)) {
+                        return fail("IndexAddr constant global index outside globals block");
+                    } else {
+                        res = Prov::global_addr(lo, hi, elem_sz);
+                    }
+                } else if (bp.kind == Prov::Kind::SlicePtr) {
+                    if (verify_ops) {
+                        if (bp.elem_sz > 0 && stride > bp.elem_sz)
+                            return fail("IndexAddr stride exceeds slice element size");
+                        int64_t dummy_lim = -1;
+                        const bool const_in_slice = bp.len_const >= 0 && idx_c < bp.len_const;
+                        if (!const_in_slice &&
+                            !check_bound_facts(facts, in.src2, idx_slot, syms, st,
+                                               /*need_slice_match=*/true, bp, dummy_lim)) {
+                            return fail("IndexAddr on slice lacks dominating BoundsCheck");
+                        }
+                    }
+                    res.kind = Prov::Kind::SliceElem;
+                    res.elem_sz = elem_sz;
+                    res.readonly = bp.readonly;
+                } else if (bp.kind == Prov::Kind::SliceElem) {
+                    int64_t end_i64 = 0;
+                    if (verify_ops &&
+                        (bp.elem_sz == 0 || !safe_add_i64(int64_t(disp), int64_t(elem_sz), end_i64) ||
+                         end_i64 < 0 || uint64_t(end_i64) > bp.elem_sz)) {
+                        return fail("IndexAddr nested index exceeds slice element size");
+                    }
+                    res.kind = Prov::Kind::SliceElem;
+                    res.elem_sz = elem_sz;
+                    res.readonly = bp.readonly;
+                }
+            } else {
+                // Dynamic index: MUST be dominated by a matching BoundsCheck (or bounds Branch).
+                int64_t const_lim = -1;
+                if (bp.kind == Prov::Kind::FrameAddr || bp.kind == Prov::Kind::GlobalAddr ||
+                    bp.kind == Prov::Kind::SliceElem) {
+                    const bool ok = check_bound_facts(facts, in.src2, idx_slot, syms, st,
+                                                      /*need_slice_match=*/false, bp, const_lim);
+                    if (verify_ops && (!ok || const_lim < 0))
+                        return fail("IndexAddr dynamic index on " +
+                                    std::string(bp.kind == Prov::Kind::FrameAddr ? "frame" :
+                                                bp.kind == Prov::Kind::GlobalAddr ? "global" : "slice-element") +
+                                    " array lacks dominating constant BoundsCheck");
+                    if (const_lim == 0) {
+                        // Dead path (0 <=u idx < 0 is impossible).
+                        res = (bp.kind == Prov::Kind::FrameAddr) ? Prov::frame_addr(bp.lo, bp.hi, elem_sz)
+                            : (bp.kind == Prov::Kind::GlobalAddr) ? Prov::global_addr(bp.lo, bp.hi, elem_sz)
+                            : bp;
+                    } else if (const_lim > 0) {
+                        uint64_t max_disp = 0;
+                        if (!safe_mul_u64(uint64_t(const_lim - 1), stride, max_disp)) {
+                            if (verify_ops) return fail("IndexAddr scaled bound overflow");
+                        } else if (bp.kind == Prov::Kind::FrameAddr) {
+                            int64_t hi = 0, end = 0;
+                            if (!safe_add_i64(bp.hi, int64_t(max_disp), hi) ||
+                                !safe_add_i64(hi, int64_t(elem_sz), end)) {
+                                if (verify_ops) return fail("IndexAddr frame bound overflow");
+                            } else if (verify_ops && !prov_frame_range_ok(bp.lo, end, frame_size, save_off, save_slot_rules)) {
+                                return fail("IndexAddr bounded frame range [" + std::to_string(bp.lo) +
+                                            ", " + std::to_string(end) + ") outside frame [-" +
+                                            std::to_string(frame_size) + ", 0) or overlaps saved register slot");
+                            } else {
+                                res = Prov::frame_addr(bp.lo, hi, elem_sz);
+                            }
+                        } else if (bp.kind == Prov::Kind::GlobalAddr) {
+                            int64_t hi = 0, end = 0;
+                            if (!safe_add_i64(bp.hi, int64_t(max_disp), hi) ||
+                                !safe_add_i64(hi, int64_t(elem_sz), end)) {
+                                if (verify_ops) return fail("IndexAddr global bound overflow");
+                            } else if (verify_ops && !prov_global_range_ok(bp.lo, end, global_size)) {
+                                return fail("IndexAddr bounded global range outside globals block");
+                            } else {
+                                res = Prov::global_addr(bp.lo, hi, elem_sz);
+                            }
+                        } else {
+                            // SliceElem nested dynamic index
+                            int64_t end_i64 = 0;
+                            if (verify_ops && (bp.elem_sz == 0 || !safe_add_i64(int64_t(max_disp), int64_t(elem_sz), end_i64) ||
+                                               end_i64 < 0 || uint64_t(end_i64) > bp.elem_sz))
+                                return fail("IndexAddr bounded nested index exceeds slice element size");
+                            res.kind = Prov::Kind::SliceElem;
+                            res.elem_sz = elem_sz;
+                            res.readonly = bp.readonly;
+                        }
+                    }
+                } else if (bp.kind == Prov::Kind::SlicePtr) {
+                    const bool ok = check_bound_facts(facts, in.src2, idx_slot, syms, st,
+                                                      /*need_slice_match=*/true, bp, const_lim);
+                    if (verify_ops) {
+                        if (bp.elem_sz > 0 && stride > bp.elem_sz)
+                            return fail("IndexAddr stride exceeds slice element size");
+                        if (!ok)
+                            return fail("IndexAddr on slice lacks dominating BoundsCheck");
+                    }
+                    res.kind = Prov::Kind::SliceElem;
+                    res.elem_sz = elem_sz;
+                    res.readonly = bp.readonly;
+                }
+            }
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, res);
+            return true;
+        }
+        case ThinOp::Add: {
+            Prov p1 = st.get_vreg(in.src1);
+            int64_t c2 = 0;
+            bool has_c2 = false;
+            if (in.src2 == 0) { has_c2 = true; c2 = in.imm.i; }
+            else {
+                Prov p2 = st.get_vreg(in.src2);
+                if (p2.kind == Prov::Kind::ConstInt) { has_c2 = true; c2 = p2.lo; }
+            }
+            SymInfo new_sym;
+            if (has_c2 && c2 == 1 && in.src1 != 0) {
+                new_sym.is_plus1 = true;
+                new_sym.plus1_src = in.src1;
+                if (in.src1 < syms.size()) new_sym.plus1_slot = syms[in.src1].slot;
+            }
+            Prov res = Prov::top();
+            if (p1.kind == Prov::Kind::ConstInt && has_c2) {
+                int64_t sum = 0;
+                if (safe_add_i64(p1.lo, c2, sum)) res = Prov::constant(sum);
+            } else if (p1.kind == Prov::Kind::FrameAddr && has_c2) {
+                int64_t lo = 0, hi = 0;
+                if (safe_add_i64(p1.lo, c2, lo) && safe_add_i64(p1.hi, c2, hi))
+                    res = Prov::frame_addr(lo, hi, 0);
+            } else if (p1.kind == Prov::Kind::GlobalAddr && has_c2) {
+                int64_t lo = 0, hi = 0;
+                if (safe_add_i64(p1.lo, c2, lo) && safe_add_i64(p1.hi, c2, hi))
+                    res = Prov::global_addr(lo, hi, 0);
+            } else if (p1.kind == Prov::Kind::SlicePtr) {
+                if (has_c2 && c2 == 0) {
+                    // Preserve as SubSlicePtr(lo=0) so `s[..hi]` and `a[..hi]`
+                    // can shorten tmp+8 with `nl = Sub(hi, 0)` or `hi` directly,
+                    // while keeping `SlicePtr` usable if never shortened.
+                    res = p1;
+                } else {
+                    // Check for sub-slice pattern: np = Add(base_ptr, lo * esz)
+                    uint32_t lo_v = in.src2;
+                    uint64_t scale = 1;
+                    if (in.src2 != 0 && in.src2 < syms.size() && syms[in.src2].scale_src != 0) {
+                        lo_v = syms[in.src2].scale_src;
+                        scale = syms[in.src2].scale_factor;
+                    }
+                    const int32_t lo_slot = (lo_v != 0 && lo_v < syms.size()) ? syms[lo_v].slot : 0;
+                    const bool scale_ok = (p1.elem_sz == 0) ? (scale == 1) : (scale == p1.elem_sz);
+                    if (scale_ok && has_c2 && p1.len_const >= 0 && p1.elem_sz > 0 && c2 >= 0 &&
+                        uint64_t(c2) % p1.elem_sz == 0 &&
+                        int64_t(uint64_t(c2) / p1.elem_sz) <= p1.len_const) {
+                        res.kind = Prov::Kind::SubSlicePtr;
+                        res.slice_id = p1.slice_id;
+                        res.elem_sz = p1.elem_sz;
+                        res.readonly = p1.readonly;
+                        res.sub_lo_c = int64_t(uint64_t(c2) / p1.elem_sz);
+                        res.parent_len_c = p1.len_const;
+                        res.parent_len_v = p1.len_vreg;
+                        res.parent_len_slot = p1.len_slot;
+                    } else if (scale_ok && has_c2 && p1.elem_sz > 0 && c2 >= 0 &&
+                               uint64_t(c2) % p1.elem_sz == 0 &&
+                               lo_v != 0 &&
+                               check_le_facts(facts, lo_v, lo_slot, p1.len_vreg, p1.len_slot,
+                                              p1.slice_id, p1.len_const)) {
+                        res.kind = Prov::Kind::SubSlicePtr;
+                        res.slice_id = p1.slice_id;
+                        res.elem_sz = p1.elem_sz;
+                        res.readonly = p1.readonly;
+                        res.sub_lo_c = int64_t(uint64_t(c2) / p1.elem_sz);
+                        res.parent_len_c = p1.len_const;
+                        res.parent_len_v = p1.len_vreg;
+                        res.parent_len_slot = p1.len_slot;
+                    } else if (scale_ok && has_c2 && p1.elem_sz > 0 && c2 >= 0 &&
+                               uint64_t(c2) % p1.elem_sz == 0 &&
+                               in.src2 != 0 &&
+                               check_le_facts(facts, in.src2, 0, p1.len_vreg, p1.len_slot,
+                                              p1.slice_id, p1.len_const)) {
+                        res.kind = Prov::Kind::SubSlicePtr;
+                        res.slice_id = p1.slice_id;
+                        res.elem_sz = p1.elem_sz;
+                        res.readonly = p1.readonly;
+                        res.sub_lo_c = int64_t(uint64_t(c2) / p1.elem_sz);
+                        res.parent_len_c = p1.len_const;
+                        res.parent_len_v = p1.len_vreg;
+                        res.parent_len_slot = p1.len_slot;
+                    } else if (scale_ok && lo_v != 0 &&
+                               check_le_facts(facts, lo_v, lo_slot, p1.len_vreg, p1.len_slot,
+                                              p1.slice_id, p1.len_const)) {
+                        res.kind = Prov::Kind::SubSlicePtr;
+                        res.slice_id = p1.slice_id;
+                        res.elem_sz = p1.elem_sz;
+                        res.readonly = p1.readonly;
+                        res.sub_lo_v = lo_v;
+                        res.sub_lo_slot = lo_slot;
+                        res.parent_len_c = p1.len_const;
+                        res.parent_len_v = p1.len_vreg;
+                        res.parent_len_slot = p1.len_slot;
+                    }
+                }
+            } else if (p1.kind == Prov::Kind::SliceElem && has_c2 && c2 == 0) {
+                res = p1;
+            }
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, res);
+            if (in.dst < syms.size()) syms[in.dst] = new_sym;
+            return true;
+        }
+        case ThinOp::Sub: {
+            Prov p1 = st.get_vreg(in.src1);
+            int64_t c2 = 0;
+            bool has_c2 = false;
+            if (in.src2 == 0) { has_c2 = true; c2 = in.imm.i; }
+            else {
+                Prov p2 = st.get_vreg(in.src2);
+                if (p2.kind == Prov::Kind::ConstInt) { has_c2 = true; c2 = p2.lo; }
+            }
+            Prov res = Prov::top();
+            if (p1.kind == Prov::Kind::ConstInt && has_c2) {
+                int64_t diff = 0;
+                if (safe_sub_i64(p1.lo, c2, diff)) res = Prov::constant(diff);
+            } else if (p1.kind == Prov::Kind::FrameAddr && has_c2) {
+                int64_t lo = 0, hi = 0;
+                if (safe_sub_i64(p1.lo, c2, lo) && safe_sub_i64(p1.hi, c2, hi))
+                    res = Prov::frame_addr(lo, hi, 0);
+            } else if (p1.kind == Prov::Kind::GlobalAddr && has_c2) {
+                int64_t lo = 0, hi = 0;
+                if (safe_sub_i64(p1.lo, c2, lo) && safe_sub_i64(p1.hi, c2, hi))
+                    res = Prov::global_addr(lo, hi, 0);
+            } else if (in.src1 != 0 && in.src2 != 0) {
+                // SubSliceLen: nl = hi - lo where lo <= hi
+                const int32_t lo_s = in.src2 < syms.size() ? syms[in.src2].slot : 0;
+                const int32_t hi_s = in.src1 < syms.size() ? syms[in.src1].slot : 0;
+                const Prov p2 = st.get_vreg(in.src2);
+                const bool lo_is_zero = (p2.kind == Prov::Kind::ConstInt && p2.lo == 0);
+                const int64_t hi_c = (p1.kind == Prov::Kind::ConstInt && p1.lo >= 0) ? p1.lo : -1;
+                const uint32_t hi_slice_id = (in.src1 < syms.size()) ? syms[in.src1].slice_id : 0;
+                // Also handle `s[4..]` where lo is a constant checked via `BoundsCheck(lo, lp1)`.
+                uint32_t lo_check_v = in.src2;
+                int32_t lo_check_s = lo_s;
+                const bool le_ok = lo_is_zero ||
+                                   check_le_facts(facts, lo_check_v, lo_check_s,
+                                                  in.src1, hi_s, hi_slice_id, hi_c);
+                if (le_ok) {
+                    res.kind = Prov::Kind::SubSliceLen;
+                    res.sub_lo_v = in.src2;
+                    res.sub_lo_slot = lo_s;
+                    res.sub_lo_c = (p2.kind == Prov::Kind::ConstInt) ? p2.lo : -1;
+                    res.sub_hi_v = in.src1;
+                    res.sub_hi_slot = hi_s;
+                    res.sub_hi_c = hi_c;
+                }
+            }
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, res);
+            return true;
+        }
+        case ThinOp::Mul: {
+            Prov p1 = st.get_vreg(in.src1);
+            Prov p2 = in.src2 != 0 ? st.get_vreg(in.src2) : Prov::constant(in.imm.i);
+            SymInfo new_sym;
+            if (p2.kind == Prov::Kind::ConstInt && p2.lo > 0 && in.src1 != 0) {
+                new_sym.scale_src = in.src1;
+                new_sym.scale_factor = uint64_t(p2.lo);
+            } else if (p1.kind == Prov::Kind::ConstInt && p1.lo > 0 && in.src2 != 0) {
+                new_sym.scale_src = in.src2;
+                new_sym.scale_factor = uint64_t(p1.lo);
+            }
+            Prov res = Prov::top();
+            if (p1.kind == Prov::Kind::ConstInt && p2.kind == Prov::Kind::ConstInt) {
+                int64_t prod = 0;
+                if (!__builtin_mul_overflow(p1.lo, p2.lo, &prod)) res = Prov::constant(prod);
+            }
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            st.set_vreg(in.dst, res);
+            if (in.dst < syms.size()) syms[in.dst] = new_sym;
+            return true;
+        }
+        case ThinOp::StructLitInit:
+        case ThinOp::ArrayLitInit: {
+            int64_t addr = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
+            const bool is_slice_fld = in.meta.type && in.meta.type->is_slice;
+            const uint64_t span = (in.meta.type && (in.meta.type->is_slice || in.meta.type->is_lambda)) ? 16 : 8;
+            Prov p0 = st.get_vreg(in.src1);
+            Prov p1 = is_slice_fld ? st.get_vreg(in.src1 + 1) : Prov::bottom();
+            st.kill_overlapping_slots(addr, addr + int64_t(span));
+            kill_slot_facts(addr, addr + int64_t(span));
+            if (is_slice_fld && p0.kind == Prov::Kind::SlicePtr) {
+                p0.len_slot = int32_t(addr + 8);
+                st.set_slot(int32_t(addr), p0);
+                if (p1.kind == Prov::Kind::ConstInt)
+                    st.set_slot(int32_t(addr + 8), p1);
+                else {
+                    Prov sl;
+                    sl.kind = Prov::Kind::SliceLen;
+                    sl.slice_id = p0.slice_id;
+                    st.set_slot(int32_t(addr + 8), sl);
+                }
+            }
+            return true;
+        }
+        case ThinOp::CallNative:
+        case ThinOp::CallScript:
+        case ThinOp::CallIndirect:
+        case ThinOp::CallCrossModule: {
+            // Struct-return hidden destination slot is overwritten.
+            if (!in.arg_frame_offs.empty() && in.arg_frame_offs[0] != -1 &&
+                (in.args.empty() || in.args[0] == 0) && in.ret_type != nullptr) {
+                uint64_t sz = prov_type_bytes(in.ret_type, sl_sizes);
+                if (sz == 0) sz = 8;
+                int64_t afo = int64_t(in.arg_frame_offs[0]);
+                st.kill_overlapping_slots(afo, afo + int64_t(sz));
+                kill_slot_facts(afo, afo + int64_t(sz));
+                seed_aggregate_slices(st, int32_t(afo), in.ret_type, 0);
+            }
+            const bool pair = in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda);
+            apply_dst_home_kill(in.meta.frame_off, pair ? 16 : 8);
+            kill_vreg_facts(in.dst);
+            if (pair) kill_vreg_facts(in.dst + 1);
+            if (in.dst != 0 && in.ret_type && in.ret_type->is_slice) {
+                Prov sp;
+                sp.kind = Prov::Kind::SlicePtr;
+                sp.elem_sz = prov_type_bytes(in.ret_type->elem.get(), sl_sizes);
+                sp.slice_id = instr_slice_ids[bi][ii];
+                sp.len_vreg = in.dst + 1;
+                if (in.meta.frame_off != 0) sp.len_slot = in.meta.frame_off + 8;
+                st.set_vreg(in.dst, sp);
+                Prov sl;
+                sl.kind = Prov::Kind::SliceLen;
+                sl.slice_id = sp.slice_id;
+                st.set_vreg(in.dst + 1, sl);
+                if (in.dst + 1 < syms.size()) syms[in.dst + 1].slice_id = sp.slice_id;
+                if (in.meta.frame_off != 0) {
+                    st.set_slot(in.meta.frame_off, sp);
+                    st.set_slot(in.meta.frame_off + 8, sl);
+                }
+            } else if (in.dst != 0) {
+                st.set_vreg(in.dst, Prov::top());
+            }
+            return true;
+        }
+        case ThinOp::StoreGlobal:
+        case ThinOp::DivOverflowCheck:
+        case ThinOp::DepthCheck:
+        case ThinOp::BudgetCheck:
+        case ThinOp::CallTargetGuard:
+        case ThinOp::TryCatch:
+        case ThinOp::CatchCleanup:
+        case ThinOp::Throw:
+        case ThinOp::GcDerefCheck:
+        case ThinOp::IntOverflowCheck:
+            return true;
+        case ThinOp::CatchEntry:
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            return true;
+        default: {
+            // All other ops (arithmetic, float, cmp, cast, etc.) produce Top (non-pointer).
+            apply_dst_home_kill(in.meta.frame_off, 8);
+            kill_vreg_facts(in.dst);
+            if (in.dst != 0) st.set_vreg(in.dst, Prov::top());
+            return true;
+        }
+        }
+    };
+
+    // Pass 1: Fixed-point forward dataflow for VReg + slot provenance.
+    std::vector<ProvState> in_states(nblocks), out_states(nblocks);
+    std::vector<uint8_t> has_in(nblocks, 0);
+    std::vector<std::vector<uint8_t>> vreg_widen(nblocks, std::vector<uint8_t>(max_vreg, 0));
+    std::vector<std::map<int32_t, uint8_t>> slot_widen(nblocks);
+
+    in_states[0] = entry;
+    has_in[0] = 1;
+    std::deque<size_t> work;
+    std::vector<uint8_t> in_work(nblocks, 0);
+    work.push_back(0);
+    in_work[0] = 1;
+
+    while (!work.empty()) {
+        size_t bi = work.front();
+        work.pop_front();
+        in_work[bi] = 0;
+
+        ProvState st = in_states[bi];
+        std::vector<SymInfo> syms(max_vreg);
+        std::vector<BoundFact> facts;
+        for (size_t ii = 0; ii < thf.blocks[bi].instrs.size(); ++ii) {
+            if (!transfer_instr(bi, ii, thf.blocks[bi].instrs[ii], st, syms, facts, /*verify_ops=*/false))
+                return false;
+        }
+        out_states[bi] = std::move(st);
+
+        for (size_t si : succs[bi]) {
+            if (!has_in[si]) {
+                in_states[si] = out_states[bi];
+                has_in[si] = 1;
+                if (!in_work[si]) { work.push_back(si); in_work[si] = 1; }
+            } else {
+                if (in_states[si].join_from(out_states[bi], vreg_widen[si], slot_widen[si])) {
+                    if (!in_work[si]) { work.push_back(si); in_work[si] = 1; }
+                }
+            }
+        }
+    }
+
+    // Pass 2: Dominator-tree preorder walk collecting dominating BoundsCheck
+    // and conditional Branch edge facts, verifying EVERY instruction.
+    // For each block `bi`, compute `branch_fact[bi]` if `bi` has a single
+    // reachable predecessor whose Branch proves `idx <u limit` on the edge into `bi`.
+    std::vector<std::vector<BoundFact>> edge_facts(nblocks);
+    for (size_t bi = 0; bi < nblocks; ++bi) {
+        if (!dom.reachable[bi]) continue;
+        const ThinBlock& blk = thf.blocks[bi];
+        if (blk.term.kind != TermKind::Branch || blk.term.cond == 0) continue;
+        // Find the last def of `cond` in `bi`.
+        const ThinInstr* cmp = nullptr;
+        size_t cmp_ii = 0;
+        for (size_t ii = blk.instrs.size(); ii-- > 0;) {
+            if (blk.instrs[ii].dst == blk.term.cond) {
+                if (blk.instrs[ii].op == ThinOp::Cmp) { cmp = &blk.instrs[ii]; cmp_ii = ii; }
+                break;
+            }
+        }
+        if (!cmp || cmp->src1 == 0) continue;
+        // Recompute local syms/consts in `bi` up to `cmp_ii`.
+        ProvState st = in_states[bi];
+        std::vector<SymInfo> syms(max_vreg);
+        std::vector<BoundFact> tmp_facts;
+        for (size_t ii = 0; ii < cmp_ii; ++ii)
+            transfer_instr(bi, ii, blk.instrs[ii], st, syms, tmp_facts, false);
+
+        // Extract `lhs <u rhs` (true edge for Lt=2, false edge for Ge=5).
+        bool is_true_edge = false;
+        if (cmp->meta.cmp == 2) is_true_edge = true;       // Lt
+        else if (cmp->meta.cmp == 5) is_true_edge = false; // Ge
+        else continue;
+
+        const bool is_uns = cmp->meta.is_unsigned != 0;
+        const int32_t lhs_slot = cmp->src1 < syms.size() ? syms[cmp->src1].slot : 0;
+        if (!is_uns && (lhs_slot == 0 || !nonneg_slots.count(lhs_slot)))
+            continue;
+
+        // Check that `lhs` (and `rhs` if slot) weren't overwritten after `cmp_ii`.
+        int32_t rhs_slot = (cmp->src2 != 0 && cmp->src2 < syms.size()) ? syms[cmp->src2].slot : 0;
+        bool clobbered = false;
+        for (size_t ii = cmp_ii + 1; ii < blk.instrs.size(); ++ii) {
+            const ThinInstr& x = blk.instrs[ii];
+            if (x.op == ThinOp::StoreFrame && x.src2 == 0) {
+                if (lhs_slot != 0 && x.meta.frame_off == lhs_slot) clobbered = true;
+                if (rhs_slot != 0 && x.meta.frame_off == rhs_slot) clobbered = true;
+            }
+        }
+        if (clobbered) continue;
+
+        BoundTerm lhs;
+        lhs.vreg = cmp->src1;
+        lhs.slot = lhs_slot;
+        if (cmp->src1 < syms.size()) lhs.slice_id = syms[cmp->src1].slice_id;
+        BoundTerm rhs;
+        if (cmp->src2 != 0) {
+            rhs.vreg = cmp->src2;
+            rhs.slot = rhs_slot;
+            if (cmp->src2 < syms.size()) rhs.slice_id = syms[cmp->src2].slice_id;
+            Prov rp = st.get_vreg(cmp->src2);
+            if (rp.kind == Prov::Kind::ConstInt && rp.lo >= 0) {
+                rhs.is_const = true;
+                rhs.imm = rp.lo;
+            }
+        } else {
+            rhs.is_const = true;
+            rhs.imm = cmp->imm.i;
+        }
+        size_t target_bi = id_to_idx[is_true_edge ? blk.term.target : blk.term.false_target];
+        // Edge fact applies cleanly when target_bi has `bi` as its sole reachable predecessor.
+        size_t rpreds = 0;
+        for (size_t p : preds[target_bi]) if (dom.reachable[p]) ++rpreds;
+        if (rpreds == 1) {
+            edge_facts[target_bi].push_back({lhs, rhs});
+        }
+    }
+
+    // Iterative DFS over dominator tree so inherited BoundsFacts flow strictly
+    // along dominance edges (never from a non-dominating sibling branch!).
+    // Each block stores its own post-transfer fact list so a mutation in one
+    // child subtree never erases a dominating fact needed by a sibling.
+    struct VerifyFrame {
+        size_t bi;
+        size_t ci;
+        std::vector<BoundFact> out_facts;
+    };
+    std::vector<VerifyFrame> vstack;
+    auto enter_dom_block = [&](size_t bi, const std::vector<BoundFact>& parent_facts) -> bool {
+        std::vector<BoundFact> facts = parent_facts;
+        for (const auto& ef : edge_facts[bi]) facts.push_back(ef);
+        // At a multi-predecessor join point, drop slot aliases on inherited
+        // facts (a non-dominating predecessor may have written the slot), but
+        // KEEP the VReg-level fact itself (dominance guarantees the VReg was
+        // checked on every path reaching this block!).
+        size_t rpreds = 0;
+        for (size_t p : preds[bi]) if (dom.reachable[p]) ++rpreds;
+        if (rpreds > 1) {
+            for (auto it = facts.begin(); it != facts.end(); ) {
+                it->lhs.slot = 0;
+                it->rhs.slot = 0;
+                if (it->lhs.vreg == 0 && !it->lhs.is_const) {
+                    it = facts.erase(it);
+                } else if (it->rhs.vreg == 0 && !it->rhs.is_const && it->rhs.slice_id == 0) {
+                    it = facts.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        ProvState st = in_states[bi];
+        std::vector<SymInfo> syms(max_vreg);
+        for (size_t ii = 0; ii < thf.blocks[bi].instrs.size(); ++ii) {
+            if (!transfer_instr(bi, ii, thf.blocks[bi].instrs[ii], st, syms, facts, /*verify_ops=*/true))
+                return false;
+        }
+        vstack.push_back({bi, 0, std::move(facts)});
+        return true;
+    };
+
+    std::vector<BoundFact> empty_facts;
+    if (!enter_dom_block(0, empty_facts)) return false;
+    while (!vstack.empty()) {
+        VerifyFrame& top = vstack.back();
+        if (top.ci < dom.children[top.bi].size()) {
+            size_t c = dom.children[top.bi][top.ci++];
+            // Copy out_facts because enter_dom_block may reallocate vstack.
+            std::vector<BoundFact> pf = top.out_facts;
+            if (!enter_dom_block(c, pf)) return false;
+        } else {
+            vstack.pop_back();
         }
     }
     return true;

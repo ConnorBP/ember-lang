@@ -713,6 +713,325 @@ int main() {
         }
     }
 
+    // ── GA-SAFE-07 / D1 / RV10: typed provenance, displacement-bounds &
+    //    BoundsCheck dominance verifier run by load_em_bytes / load_em_file ──
+    {
+        auto make_v5_ir_bytes = [](const ThinFunction& thf, std::vector<uint8_t> globals = {}) -> std::vector<uint8_t> {
+            std::vector<uint8_t> blob;
+            std::string serr;
+            if (!serialize_thin_function(thf, blob, &serr)) {
+                std::printf("FAIL serialize %s: %s\n", thf.name.c_str(), serr.c_str());
+                ++failures;
+                return {};
+            }
+            EmModule mod;
+            EmFunctionRecord rec;
+            rec.name = thf.name;
+            rec.slot_index = 0;
+            rec.ir_blob = std::move(blob);
+            if (thf.ret_type) rec.signature.ret = *thf.ret_type;
+            else rec.signature.ret = make_prim(Prim::Void);
+            for (const auto& p : thf.frame.params) {
+                if (p.ty) rec.signature.params.push_back(*p.ty);
+            }
+            mod.functions.push_back(std::move(rec));
+            mod.entry_slot = 0;
+            mod.name_table = {{thf.name, 0}};
+            mod.globals = std::move(globals);
+            std::vector<uint8_t> out;
+            std::string werr;
+            if (!write_em_bytes_v5(mod, out, &werr)) {
+                std::printf("FAIL write_em_bytes_v5 %s: %s\n", thf.name.c_str(), werr.c_str());
+                ++failures;
+                return {};
+            }
+            return out;
+        };
+
+        auto expect_v5_reject = [&](const char* tag, const ThinFunction& thf,
+                                    const char* needle = "provenance",
+                                    std::vector<uint8_t> globals = {}) {
+            auto bytes = make_v5_ir_bytes(thf, std::move(globals));
+            if (bytes.empty()) return;
+            LoadedModule out;
+            std::string err;
+            const EmLoadPolicy policy{0u, false};  // strict v5-only IR load
+            bool ok = load_em_bytes(bytes.data(), bytes.size(), out, &err,
+                                    nullptr, nullptr, nullptr, &policy);
+            if (ok || !out.pages.empty() || err.find(needle) == std::string::npos) {
+                std::printf("FAIL v5_reject %s: ok=%d pages=%zu err=%s (want '%s')\n",
+                            tag, int(ok), out.pages.size(), err.c_str(), needle);
+                ++failures;
+            }
+        };
+
+        auto expect_v5_accept = [&](const char* tag, const ThinFunction& thf,
+                                    std::vector<uint8_t> globals = {}) {
+            auto bytes = make_v5_ir_bytes(thf, std::move(globals));
+            if (bytes.empty()) return;
+            LoadedModule out;
+            std::string err;
+            const EmLoadPolicy policy{0u, false};
+            bool ok = load_em_bytes(bytes.data(), bytes.size(), out, &err,
+                                    nullptr, nullptr, nullptr, &policy);
+            if (!ok || out.pages.empty()) {
+                std::printf("FAIL v5_accept %s: ok=%d pages=%zu err=%s\n",
+                            tag, int(ok), out.pages.size(), err.c_str());
+                ++failures;
+            }
+        };
+
+        auto base_fn = [](const char* name, int32_t fsz = 64) {
+            ThinFunction f;
+            f.name = name;
+            f.slot = 0;
+            f.frame.frame_size = fsz;
+            f.frame.rbx_save_offset = -8;
+            f.frame.next_local_off = fsz;
+            auto i64_ty = std::make_shared<Type>();
+            i64_ty->prim = Prim::I64;
+            f.ret_type = i64_ty.get();
+            f.owned_types.push_back(i64_ty);
+            ThinBlock b;
+            b.id = 0;
+            b.term.kind = TermKind::Return;
+            b.term.ret = 0;
+            f.blocks.push_back(std::move(b));
+            return f;
+        };
+
+        auto mk_slice_type = [](ThinFunction& f, Prim elem_p = Prim::I64) -> const Type* {
+            auto et = std::make_shared<Type>();
+            et->prim = elem_p;
+            auto st = std::make_shared<Type>();
+            st->is_slice = true;
+            st->elem = et;
+            f.owned_types.push_back(et);
+            f.owned_types.push_back(st);
+            return st.get();
+        };
+
+        auto add_slice_param = [&](ThinFunction& f, int32_t off) -> const Type* {
+            const Type* st = mk_slice_type(f);
+            ThinFramePlan::ParamSpill p;
+            p.name = "s"; p.ty = st; p.off = off; p.word0 = 0; p.nwords = 2;
+            f.frame.params.push_back(p);
+            return st;
+        };
+
+        // 1. RV10 direct exploit: FieldAddr(-24 + 32 = +8, saved lr/ret) + StoreAddr.
+        {
+            ThinFunction f = base_fn("rv10_direct");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = -24; fa.meta.field_off = 32; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 0x4141414142424242LL; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ci, sa};
+            expect_v5_reject("rv10_fieldaddr_plus_storeaddr_lr", f, "RV10");
+        }
+        // 2. RV10 split displacement: FieldAddr(-24, 0) (in-frame) + StoreAddr(+32) -> [fp+8].
+        {
+            ThinFunction f = base_fn("rv10_split");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -24; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 0x4141414142424242LL; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = 32; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ci, sa};
+            expect_v5_reject("rv10_split_disp_lr", f, "outside frame");
+        }
+        // 3. RV10 targeting saved fp ([fp+0]).
+        {
+            ThinFunction f = base_fn("rv10_fp");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -24; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 0; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = 24; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ci, sa};
+            expect_v5_reject("rv10_split_disp_fp", f, "outside frame");
+        }
+        // 4. RV10 targeting callee-saved rbx/x20 save slot ([fp-8]).
+        {
+            ThinFunction f = base_fn("rv10_save_slot");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -24; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 0x41414141; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = 16; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ci, sa};
+            expect_v5_reject("rv10_save_slot", f, "saved register slot");
+        }
+        // 5. RV10 laundered through Add(addr, 32).
+        {
+            ThinFunction f = base_fn("rv10_add_launder");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -24; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ad; ad.op = ThinOp::Add; ad.dst = 2; ad.src1 = 1; ad.imm.i = 32; ad.meta.width = 8; ad.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 3; ci.imm.i = 1; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 3; sa.src2 = 2; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ad, ci, sa};
+            expect_v5_reject("rv10_add_launder", f, "outside frame");
+        }
+        // 6. RV10 laundered across blocks via StoreFrame / LoadFrame.
+        {
+            ThinFunction f = base_fn("rv10_cross_block", 64);
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -24; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr sf; sf.op = ThinOp::StoreFrame; sf.src1 = 1; sf.meta.frame_off = -32; sf.meta.width = 8; sf.meta.type = i64;
+            f.blocks[0].instrs = {fa, sf};
+            f.blocks[0].term.kind = TermKind::Jmp; f.blocks[0].term.target = 1;
+            ThinBlock b1; b1.id = 1;
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 2; lf.meta.frame_off = -32; lf.meta.width = 8; lf.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 3; ci.imm.i = 99; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 3; sa.src2 = 2; sa.meta.frame_off = 32; sa.meta.width = 8; sa.meta.type = i64;
+            b1.instrs = {lf, ci, sa};
+            b1.term.kind = TermKind::Return; b1.term.ret = 0;
+            f.blocks.push_back(std::move(b1));
+            expect_v5_reject("rv10_cross_block_spill", f, "outside frame");
+        }
+        // 7. Below-frame negative StoreAddr displacement.
+        {
+            ThinFunction f = base_fn("neg_disp", 64);
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = 0; fa.meta.field_off = -64; fa.meta.width = 8; fa.meta.type = i64;
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 1; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = -16; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {fa, ci, sa};
+            expect_v5_reject("below_frame_neg_disp", f, "outside frame");
+        }
+        // 8. Arbitrary integer base pointer for StoreAddr.
+        {
+            ThinFunction f = base_fn("arb_int_store");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 1; ci.imm.i = 0x41414141; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 1; sa.src2 = 1; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {ci, sa};
+            expect_v5_reject("arb_int_storeaddr", f, "no valid provenance");
+        }
+        // 9. Arbitrary integer base pointer for computed LoadFrame.
+        {
+            ThinFunction f = base_fn("arb_int_load");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 1; ci.imm.i = 0x41414141; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 2; lf.src1 = 1; lf.meta.field_off = 0; lf.meta.width = 8; lf.meta.type = i64;
+            f.blocks[0].instrs = {ci, lf};
+            expect_v5_reject("arb_int_loadframe", f, "no valid provenance");
+        }
+        // 10. Arbitrary integer base pointer for IndexAddr.
+        {
+            ThinFunction f = base_fn("arb_int_idx");
+            const Type* i64 = f.owned_types[0].get();
+            ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 1; ci.imm.i = 0x41414141; ci.meta.width = 8; ci.meta.type = i64;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 2; ia.src1 = 1; ia.src2 = 0; ia.imm.i = 0; ia.meta.width = 8; ia.meta.type = i64;
+            f.blocks[0].instrs = {ci, ia};
+            expect_v5_reject("arb_int_indexaddr", f, "no valid provenance");
+        }
+        // 11. Slice IndexAddr without any BoundsCheck.
+        {
+            ThinFunction f = base_fn("no_bcheck", 64);
+            const Type* i64 = f.owned_types[0].get();
+            const Type* st = add_slice_param(f, -32);
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 1; lf.meta.frame_off = -32; lf.meta.type = st; lf.meta.width = 8;
+            ThinInstr ix; ix.op = ThinOp::ConstInt; ix.dst = 3; ix.imm.i = 0; ix.meta.width = 8; ix.meta.type = i64;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 4; ia.src1 = 1; ia.src2 = 3; ia.meta.width = 8; ia.meta.type = i64;
+            f.blocks[0].instrs = {lf, ix, ia};
+            expect_v5_reject("slice_index_no_bcheck", f, "BoundsCheck");
+        }
+        // 12. Slice IndexAddr with BoundsCheck in non-dominating sibling branch.
+        {
+            ThinFunction f = base_fn("nondom_bcheck", 64);
+            const Type* i64 = f.owned_types[0].get();
+            const Type* st = add_slice_param(f, -32);
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 1; lf.meta.frame_off = -32; lf.meta.type = st; lf.meta.width = 8;
+            ThinInstr ix; ix.op = ThinOp::ConstInt; ix.dst = 3; ix.imm.i = 5; ix.meta.width = 8; ix.meta.type = i64;
+            ThinInstr c; c.op = ThinOp::ConstBool; c.dst = 4; c.imm.i = 1; c.meta.width = 1;
+            f.blocks[0].instrs = {lf, ix, c};
+            f.blocks[0].term.kind = TermKind::Branch; f.blocks[0].term.cond = 4; f.blocks[0].term.target = 1; f.blocks[0].term.false_target = 2;
+            ThinBlock b1; b1.id = 1;
+            ThinInstr bc; bc.op = ThinOp::BoundsCheck; bc.src1 = 3; bc.src2 = 2; bc.meta.width = 8;
+            b1.instrs = {bc}; b1.term.kind = TermKind::Jmp; b1.term.target = 2;
+            ThinBlock b2; b2.id = 2;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 5; ia.src1 = 1; ia.src2 = 3; ia.meta.width = 8; ia.meta.type = i64;
+            b2.instrs = {ia}; b2.term.kind = TermKind::Return; b2.term.ret = 0;
+            f.blocks.push_back(std::move(b1));
+            f.blocks.push_back(std::move(b2));
+            expect_v5_reject("slice_index_nondom_bcheck", f, "BoundsCheck");
+        }
+        // 13. Out-of-frame MakeSlice reaching saved fp/lr.
+        {
+            ThinFunction f = base_fn("oob_makeslice", 64);
+            const Type* st = mk_slice_type(f, Prim::I64);
+            ThinInstr ms; ms.op = ThinOp::MakeSlice; ms.dst = 1; ms.meta.frame_off = -16; ms.meta.len = 10; ms.meta.type = st; ms.meta.width = 8;
+            f.blocks[0].instrs = {ms};
+            expect_v5_reject("oob_frame_makeslice", f, "outside frame");
+        }
+        // 14. Out-of-bounds displacement on a checked SliceElem.
+        {
+            ThinFunction f = base_fn("oob_slice_elem_disp", 64);
+            const Type* i64 = f.owned_types[0].get();
+            const Type* st = add_slice_param(f, -32);
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 1; lf.meta.frame_off = -32; lf.meta.type = st; lf.meta.width = 8;
+            ThinInstr ix; ix.op = ThinOp::ConstInt; ix.dst = 3; ix.imm.i = 0; ix.meta.width = 8; ix.meta.type = i64;
+            ThinInstr bc; bc.op = ThinOp::BoundsCheck; bc.src1 = 3; bc.src2 = 2; bc.meta.width = 8;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 4; ia.src1 = 1; ia.src2 = 3; ia.meta.width = 8; ia.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 3; sa.src2 = 4; sa.meta.frame_off = 8; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {lf, ix, bc, ia, sa};
+            expect_v5_reject("oob_slice_elem_disp", f, "exceeds slice element size");
+        }
+        // 15. Write through read-only ConstStringRef slice.
+        {
+            ThinFunction f = base_fn("ro_conststr_write", 64);
+            const Type* i64 = f.owned_types[0].get();
+            const Type* st = mk_slice_type(f, Prim::U8);
+            f.rodata = {'a', 'b', 'c', 'd'};
+            ThinInstr cs; cs.op = ThinOp::ConstStringRef; cs.dst = 1; cs.meta.base_kind = AbsFixup::FunctionRodataBase; cs.meta.addend = 0; cs.meta.len = 4; cs.meta.type = st; cs.meta.width = 8;
+            ThinInstr ix; ix.op = ThinOp::ConstInt; ix.dst = 3; ix.imm.i = 0; ix.meta.width = 8; ix.meta.type = i64;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 4; ia.src1 = 1; ia.src2 = 3; ia.meta.width = 1; ia.meta.type = st->elem.get();
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 3; sa.src2 = 4; sa.meta.frame_off = 0; sa.meta.width = 1; sa.meta.type = st->elem.get();
+            f.blocks[0].instrs = {cs, ix, ia, sa};
+            expect_v5_reject("ro_conststr_write", f, "read-only");
+        }
+        // 16. Dynamic frame IndexAddr with out-of-frame BoundsCheck limit.
+        {
+            ThinFunction f = base_fn("oob_frame_idx_bcheck", 64);
+            const Type* i64 = f.owned_types[0].get();
+            ThinFramePlan::ParamSpill p; p.name = "k"; p.ty = i64; p.off = -16; p.word0 = 0; p.nwords = 1;
+            f.frame.params.push_back(p);
+            ThinInstr lk; lk.op = ThinOp::LoadFrame; lk.dst = 1; lk.meta.frame_off = -16; lk.meta.width = 8; lk.meta.type = i64;
+            ThinInstr bc; bc.op = ThinOp::BoundsCheck; bc.src1 = 1; bc.imm.i = 10; bc.meta.width = 8;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 2; ia.src1 = 0; ia.src2 = 1; ia.meta.frame_off = -64; ia.meta.width = 8; ia.meta.type = i64;
+            f.blocks[0].instrs = {lk, bc, ia};
+            expect_v5_reject("oob_frame_idx_bcheck", f, "outside frame");
+        }
+        // 17. Positive control: valid BoundsCheck-dominated slice IndexAddr + StoreAddr.
+        {
+            ThinFunction f = base_fn("ok_slice_store", 64);
+            const Type* i64 = f.owned_types[0].get();
+            const Type* st = add_slice_param(f, -32);
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 1; lf.meta.frame_off = -32; lf.meta.type = st; lf.meta.width = 8;
+            ThinInstr ix; ix.op = ThinOp::ConstInt; ix.dst = 3; ix.imm.i = 0; ix.meta.width = 8; ix.meta.type = i64;
+            ThinInstr bc; bc.op = ThinOp::BoundsCheck; bc.src1 = 3; bc.src2 = 2; bc.meta.width = 8;
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 4; ia.src1 = 1; ia.src2 = 3; ia.meta.width = 8; ia.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 3; sa.src2 = 4; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {lf, ix, bc, ia, sa};
+            expect_v5_accept("ok_slice_index_store", f);
+        }
+        // 18. Positive control: valid view-index fast path (hi < N+1, i < hi -> i < N).
+        {
+            ThinFunction f = base_fn("ok_view_idx", 64);
+            const Type* i64 = f.owned_types[0].get();
+            ThinFramePlan::ParamSpill p; p.name = "n"; p.ty = i64; p.off = -16; p.word0 = 0; p.nwords = 1;
+            f.frame.params.push_back(p);
+            ThinInstr lh; lh.op = ThinOp::LoadFrame; lh.dst = 1; lh.meta.frame_off = -16; lh.meta.width = 8; lh.meta.type = i64;
+            ThinInstr bch; bch.op = ThinOp::BoundsCheck; bch.src1 = 1; bch.imm.i = 6; bch.meta.width = 8; // hi <= 5
+            ThinInstr li; li.op = ThinOp::LoadFrame; li.dst = 2; li.meta.frame_off = -16; li.meta.width = 8; li.meta.type = i64;
+            ThinInstr bci; bci.op = ThinOp::BoundsCheck; bci.src1 = 2; bci.src2 = 1; bci.meta.width = 8; // i < hi => i < 5
+            // 5 * 8 = 40 bytes at [-64, -24) — strictly below save slot [-8, 0) and within [-64, 0)
+            ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 3; ia.src1 = 0; ia.src2 = 2; ia.meta.frame_off = -64; ia.meta.width = 8; ia.meta.type = i64;
+            ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 3; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
+            f.blocks[0].instrs = {lh, bch, li, bci, ia, sa};
+            expect_v5_accept("ok_view_index_fast_path", f);
+        }
+    }
+
     std::printf("em loader hardening: %s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }
