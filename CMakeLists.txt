@@ -2516,6 +2516,8 @@ add_test(NAME num_convert COMMAND num_convert_test)
 add_executable(passes_fix_regression_test tests/passes_fix_regression_test.cpp)
 target_link_libraries(passes_fix_regression_test PRIVATE
     ember ember_frontend ember_ext_opt ember_ext_obf)
+target_compile_definitions(passes_fix_regression_test PRIVATE
+    EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME passes_fix_regression COMMAND passes_fix_regression_test)
 
 # the gvn pass on a function of thousands of ifs: bounded memory (no copy of its tables for every block of the dominator chain)
