@@ -38,8 +38,8 @@
 #                  runtime_ scripts once more on the ThinIR interpreter (compiled
 #                  C++, so the sanitizers see what it does for a script); a leak
 #                  or a sanitizer report fails it (tools/ci/lsan_suppressions.txt
-#                  lists accepted leaks, empty today), plus the .em loader
-#                  hardening test.
+#                  lists accepted leaks, empty today), plus the .em loader and
+#                  IR (de)serializer ctests.
 #   cppcheck     — static analysis (Linux for speed); fails on error/portability
 #   clang-tidy   — ADVISORY static bug-finding via compile_commands.json (Linux);
 #                  prints findings, never fails the workflow
@@ -538,13 +538,10 @@ jobs:
           ctest -R '^(em_roundtrip|em_bytes|em_loader_hardening|em_signed|em_redteam_audit|em_v5_ir|em_v5_mixed|thin_ir_ser)$' \
             --timeout 120 --output-on-failure
 
-  # ---- Sanitizer (frontend): ASAN + UBSAN on Linux, LSan advisory ----
-  # Nothing here executes JIT code (see sanitizer-macos): parse + sema over
-  # the whole lang corpus and the .em loader's malformed-input rejections.
-  # The gating steps run with detect_leaks=0: ember_check / sema_check have
-  # never been leak-checked, and one exit-time leak would fail every fixture.
-  # A separate continue-on-error step reports LeakSanitizer findings until a
-  # clean baseline lets it become a gate.
+  # ---- Sanitizer (execution + leak gates): ASAN + UBSAN + LSAN on Linux ----
+  # Executes the language suite (JIT), the ThinIR interpreter, the array-bounds
+  # probe, and the .em loader / IR (de)serializer ctests with detect_leaks=1
+  # (tools/ci/lsan_suppressions.txt is empty).
   sanitizer-linux:
     runs-on: ubuntu-latest
     # The build of ember_cli under ASan+UBSan is the long part (about 30 minutes of one loaded core here, 153 steps); the run of the whole language suite
@@ -609,13 +606,19 @@ jobs:
           # and on the interpreter (checked with the same broken native: this line went red, the interpreter step above stayed green)
           ./build_asan/backend_conf_runner --no-jit tests/sanitizer/array_reads_past_end.ember | tee tooth_interp.log
           grep -q '^interp main RESULT 0x0000000000000000 ' tooth_interp.log
-      - name: .em loader hardening (no execution) under ASAN+UBSAN
+      - name: .em loader / IR (de)serializer tests under ASAN+UBSAN+LSAN
         env:
-          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/ci/lsan_suppressions.txt:print_suppressions=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
+          cmake --build build_asan -j "$(nproc)" --target \
+            em_roundtrip_test em_bytes_test em_loader_hardening_test em_signed_test \
+            em_redteam_audit_test em_v5_ir_test em_v5_mixed_test thin_ir_ser_test \
+            em_v6_keyed
           cd build_asan
-          ctest -R '^em_loader_hardening$' --timeout 120 --output-on-failure
+          ctest -R '^(em_roundtrip|em_bytes|em_loader_hardening|em_signed|em_redteam_audit|em_v5_ir|em_v5_mixed|thin_ir_ser|em_v6_keyed)$' \
+            --timeout 120 --output-on-failure
 
   # ---- Static analysis: cppcheck (Linux) ----
   cppcheck:
