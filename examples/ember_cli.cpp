@@ -128,6 +128,14 @@
 // _exit+waitpid pattern proven in em_cli_emit_test.cpp.
 #  include <unistd.h>
 #  include <fcntl.h>     // open(O_EXCL, 0600): `ember test` stderr capture file
+#  include <csignal>     // GA-DIAG-04: --debug SIGSEGV/SIGILL crash handler
+#  if !defined(EMBER_WASM_INTERP) && !defined(__EMSCRIPTEN__)
+#    if defined(__APPLE__)
+#      include <sys/ucontext.h>
+#    else
+#      include <ucontext.h>
+#    endif
+#  endif
 #  include <sys/wait.h>
 #  include <sys/types.h>
 #  include <cerrno>
@@ -581,6 +589,103 @@ static void cli_print_trap(const std::string& detail, ember::TrapReason r,
                  ember::format_trap_message(detail, r, loc).c_str(), cli_trap_hint(r));
     cli_print_callers(loc);
 }
+
+// GA-DIAG-04 follow-up: POSIX --debug crash handler for SIGSEGV/SIGILL that do
+// not go through the trap stub (e.g. a real crash in call_raw or a ud2/udf).
+// Uses write() + _exit(128 + sig) with a re-entrancy guard.
+#if !defined(_WIN32) && !defined(EMBER_WASM_INTERP) && !defined(__EMSCRIPTEN__)
+namespace {
+volatile sig_atomic_t g_crash_in_handler = 0;
+bool g_crash_installed = false;
+struct sigaction g_prev_segv{};
+struct sigaction g_prev_ill{};
+
+static void crash_write_str(const char* s) {
+    if (!s) return;
+    size_t n = 0;
+    while (s[n]) ++n;
+    ssize_t r = ::write(STDERR_FILENO, s, n);
+    (void)r;
+}
+static void crash_write_u64(uint64_t v, unsigned base) {
+    char buf[32];
+    int pos = 0;
+    if (v == 0) buf[pos++] = '0';
+    while (v != 0 && pos < 30) {
+        uint64_t d = v % base;
+        buf[pos++] = char(d < 10 ? ('0' + d) : ('a' + (d - 10)));
+        v /= base;
+    }
+    char out[32];
+    for (int i = 0; i < pos; ++i) out[i] = buf[pos - 1 - i];
+    ssize_t r = ::write(STDERR_FILENO, out, size_t(pos));
+    (void)r;
+}
+static uintptr_t crash_extract_pc(void* uctx) {
+    if (!uctx) return 0;
+    auto* uc = static_cast<ucontext_t*>(uctx);
+#if defined(__linux__) && defined(__x86_64__)
+    return uintptr_t(uc->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__linux__) && defined(__aarch64__)
+    return uintptr_t(uc->uc_mcontext.pc);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    return uintptr_t(uc->uc_mcontext->__ss.__pc);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return uintptr_t(uc->uc_mcontext->__ss.__rip);
+#else
+    (void)uc;
+    return 0;
+#endif
+}
+static void cli_debug_crash_handler(int sig, siginfo_t* /*info*/, void* uctx) {
+    if (g_crash_in_handler) _exit(128 + sig);
+    g_crash_in_handler = 1;
+    const uintptr_t pc = crash_extract_pc(uctx);
+    crash_write_str("ember: CRASH (");
+    crash_write_str(sig == SIGILL ? "SIGILL" : (sig == SIGSEGV ? "SIGSEGV" : "SIGNAL"));
+    crash_write_str(")");
+    uint32_t off = 0;
+    auto tbl = pc ? ember::debug_locs_find(reinterpret_cast<const void*>(pc), &off) : nullptr;
+    uint32_t line = 0, col = 0;
+    if (tbl && tbl->lookup(off, line, col)) {
+        ember::TrapFrame f = ember::make_trap_frame(*tbl, line, col);
+        crash_write_str(" at ");
+        crash_write_str(f.file.c_str());
+        crash_write_str(":");
+        crash_write_u64(f.line, 10);
+        crash_write_str(":");
+        crash_write_u64(f.col, 10);
+        crash_write_str(" in ");
+        crash_write_str(f.fn.c_str());
+    } else if (pc) {
+        crash_write_str(" at pc=0x");
+        crash_write_u64(uint64_t(pc), 16);
+    }
+    crash_write_str("\n");
+    _exit(128 + sig);
+}
+static void cli_install_debug_crash_handler(bool enable) {
+    if (!enable || g_crash_installed) return;
+    struct sigaction sa{};
+    sa.sa_sigaction = &cli_debug_crash_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO;
+    if (sigaction(SIGSEGV, &sa, &g_prev_segv) == 0 &&
+        sigaction(SIGILL, &sa, &g_prev_ill) == 0) {
+        g_crash_installed = true;
+    }
+}
+static void cli_restore_debug_crash_handler() {
+    if (!g_crash_installed) return;
+    sigaction(SIGSEGV, &g_prev_segv, nullptr);
+    sigaction(SIGILL, &g_prev_ill, nullptr);
+    g_crash_installed = false;
+}
+} // namespace
+#else
+static void cli_install_debug_crash_handler(bool) {}
+static void cli_restore_debug_crash_handler() {}
+#endif
 
 // Reset the per-call context state before an outer host -> script call.
 static void prepare_outer_call(ember::context_t& c) {
@@ -1967,6 +2072,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         }
     }
     RunStatus run_status = RunStatus::Ran;
+    cli_install_debug_crash_handler(opts.debug);
     ember::ext_gc::gc_attach_context(&ectx, gc_global_roots.empty() ? nullptr : &gc_global_roots);
     ectx.call_mutex.lock();
     prepare_outer_call(ectx);
@@ -1982,6 +2088,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         cli_join_script_workers();    // RC54: still under call_mutex, before any teardown
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
+        cli_restore_debug_crash_handler();
         cli_print_trap(trap_detail, trap_reason, trap_loc);
         exit_code = 70;
         run_status = RunStatus::Trapped;
@@ -1998,6 +2105,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         if (pending_after_run) ectx.reset_for_call();
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
+        cli_restore_debug_crash_handler();
         if (pending_after_run) {
             cli_print_trap(pending_detail, pending_reason, ember::TrapLocation{});
             exit_code = 70;
