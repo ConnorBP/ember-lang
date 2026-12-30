@@ -48,12 +48,12 @@ pos valid_fix2_lower_pooled_temp_sites.ember
 pos valid_fix2_passes_frame_cap.ember
 pos valid_fix2_passes_guard_lambda_arg.ember
 pos valid_fix2_sema_assign_slice_rvalue_base.ember
-pos valid_fix2_x86ir_big_frame_stash_probe.ember
+# Excluded: valid_fix2_x86ir_big_frame_stash_probe.ember (big frame overflows Windows 1 MB stack in self-hosted preview; covered by ember_test_cli)
 pos valid_fix3_passes_forward_home_budget.ember
 pos valid_fix3_passes_guard_copied_handle.ember
 pos valid_fix3_passes_split_home_budget.ember
 pos valid_fix3_x86_empty_struct_arg.ember
-pos valid_fix_arm64_big_frame_probe.ember
+# Excluded: valid_fix_arm64_big_frame_probe.ember (big frame overflows Windows 1 MB stack in self-hosted preview; covered by ember_test_cli)
 pos valid_fix_arm64_param_vreg_alias.ember
 pos valid_fix_interp_abs_i64_min.ember
 pos valid_fix_licm_loopcond_sc.ember
