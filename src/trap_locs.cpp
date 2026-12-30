@@ -97,6 +97,7 @@ TrapFrame make_trap_frame(const FnDebugLocs& t, uint32_t line, uint32_t col) {
 // ---------------------------------------------------------------- capture
 #if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP) || defined(__EMSCRIPTEN__)
 const void* debug_trap_capture_fn(TrapCaptureAbi, bool) { return nullptr; }
+const void* debug_trap_capture_ex_fn(TrapCaptureAbi) { return nullptr; }
 #else
 namespace {
 
@@ -114,7 +115,7 @@ namespace {
 // Reads JIT frames (no unwind info, not ASan-instrumented memory): swallows
 // every exception, never throws across the JIT frame.
 EMBER_NOINLINE EMBER_NO_ASAN void capture_impl(context_t* ctx, void* fp, const void* pc,
-                                              bool with_ops, int64_t op0, int64_t op1) noexcept {
+                                              TrapOpMode mode, int64_t op0, int64_t op1, int64_t op2) noexcept {
     if (!ctx) return;
     try {
         uint32_t off = 0;
@@ -125,7 +126,18 @@ EMBER_NOINLINE EMBER_NO_ASAN void capture_impl(context_t* ctx, void* fp, const v
         t->lookup(off, line, col);
         L.known = true;
         L.site = make_trap_frame(*t, line, col);
-        if (with_ops) { L.operand_count = 2; L.operands[0] = op0; L.operands[1] = op1; }
+        switch (mode) {
+            case TrapOpMode::Pair:
+                L.operand_count = 2; L.operands[0] = op0; L.operands[1] = op1; break;
+            case TrapOpMode::PairUnsigned:
+                L.operand_count = 2; L.operands_unsigned = true;
+                L.operands[0] = op0; L.operands[1] = op1; break;
+            case TrapOpMode::Single:
+                L.operand_count = 1; L.operands[0] = op0; break;
+            case TrapOpMode::Triple:
+                L.operand_count = 3; L.operands[0] = op0; L.operands[1] = op1; L.operands[2] = op2; break;
+            default: break;
+        }
         L.thrown_value = ctx->thrown_value;
         // Frame-pointer walk: only frames whose return address lies in
         // registered JIT code are followed, so a non-JIT frame is never read.
@@ -156,19 +168,29 @@ EMBER_NOINLINE EMBER_NO_ASAN void capture_impl(context_t* ctx, void* fp, const v
 
 } // namespace
 
+inline TrapOpMode sanitize_trap_op_mode(uint64_t m) {
+    return (m <= uint64_t(TrapOpMode::Triple)) ? TrapOpMode(m) : TrapOpMode::None;
+}
+
 extern "C" {
 EMBER_NOINLINE void ember_debug_trap_capture(context_t* ctx, void* fp) {
-    capture_impl(ctx, fp, EMBER_RETADDR(), false, 0, 0);
+    capture_impl(ctx, fp, EMBER_RETADDR(), TrapOpMode::None, 0, 0, 0);
 }
 EMBER_NOINLINE void ember_debug_trap_capture_ops(context_t* ctx, void* fp, int64_t a, int64_t b) {
-    capture_impl(ctx, fp, EMBER_RETADDR(), true, a, b);
+    capture_impl(ctx, fp, EMBER_RETADDR(), TrapOpMode::Pair, a, b, 0);
+}
+EMBER_NOINLINE void ember_debug_trap_capture_ex(context_t* ctx, void* fp, int64_t a, int64_t b, int64_t c, uint64_t mode) {
+    capture_impl(ctx, fp, EMBER_RETADDR(), sanitize_trap_op_mode(mode), a, b, c);
 }
 #if defined(__x86_64__) && !defined(_WIN32)
 __attribute__((ms_abi, noinline)) void ember_debug_trap_capture_w64(context_t* ctx, void* fp) {
-    capture_impl(ctx, fp, EMBER_RETADDR(), false, 0, 0);
+    capture_impl(ctx, fp, EMBER_RETADDR(), TrapOpMode::None, 0, 0, 0);
 }
 __attribute__((ms_abi, noinline)) void ember_debug_trap_capture_ops_w64(context_t* ctx, void* fp, int64_t a, int64_t b) {
-    capture_impl(ctx, fp, EMBER_RETADDR(), true, a, b);
+    capture_impl(ctx, fp, EMBER_RETADDR(), TrapOpMode::Pair, a, b, 0);
+}
+__attribute__((ms_abi, noinline)) void ember_debug_trap_capture_ex_w64(context_t* ctx, void* fp, int64_t a, int64_t b, int64_t c, uint64_t mode) {
+    capture_impl(ctx, fp, EMBER_RETADDR(), sanitize_trap_op_mode(mode), a, b, c);
 }
 #endif
 }
@@ -190,6 +212,20 @@ const void* debug_trap_capture_fn(TrapCaptureAbi abi, bool with_ops) {
     if (abi != TrapCaptureAbi::Native) return nullptr;
     return with_ops ? reinterpret_cast<const void*>(&ember_debug_trap_capture_ops)
                     : reinterpret_cast<const void*>(&ember_debug_trap_capture);
+#endif
+}
+
+const void* debug_trap_capture_ex_fn(TrapCaptureAbi abi) {
+#if defined(_WIN32)
+    if (abi != TrapCaptureAbi::Win64) return nullptr;
+    return reinterpret_cast<const void*>(&ember_debug_trap_capture_ex);
+#elif defined(__x86_64__)
+    return (abi == TrapCaptureAbi::Native)
+        ? reinterpret_cast<const void*>(&ember_debug_trap_capture_ex)
+        : reinterpret_cast<const void*>(&ember_debug_trap_capture_ex_w64);
+#else
+    if (abi != TrapCaptureAbi::Native) return nullptr;
+    return reinterpret_cast<const void*>(&ember_debug_trap_capture_ex);
 #endif
 }
 #endif  // native capture
@@ -225,8 +261,19 @@ std::string format_trap_message(const std::string& detail, TrapReason reason, co
         : pos_str(loc.site) + ": " + msg;
     if (reason == TrapReason::BoundsCheck && loc.operand_count == 2)
         out += " [index " + std::to_string(loc.operands[0]) + ", length " + std::to_string(loc.operands[1]) + "]";
-    else if ((reason == TrapReason::DivByZero || reason == TrapReason::DivOverflow) && loc.operand_count == 2)
-        out += " [dividend " + std::to_string(loc.operands[0]) + ", divisor " + std::to_string(loc.operands[1]) + "]";
+    else if (reason == TrapReason::BoundsCheck && loc.operand_count == 3)
+        out += " [range " + std::to_string(loc.operands[0]) + ".." + std::to_string(loc.operands[1]) + ", length " + std::to_string(loc.operands[2]) + "]";
+    else if ((reason == TrapReason::DivByZero || reason == TrapReason::DivOverflow) && loc.operand_count == 2) {
+        if (loc.operands_unsigned)
+            out += " [dividend " + std::to_string(static_cast<uint64_t>(loc.operands[0])) +
+                   ", divisor " + std::to_string(static_cast<uint64_t>(loc.operands[1])) + "]";
+        else
+            out += " [dividend " + std::to_string(loc.operands[0]) +
+                   ", divisor " + std::to_string(loc.operands[1]) + "]";
+    } else if (reason == TrapReason::IntegerOverflow && loc.operand_count == 2)
+        out += " [lhs " + std::to_string(loc.operands[0]) + ", rhs " + std::to_string(loc.operands[1]) + "]";
+    else if (reason == TrapReason::IntegerOverflow && loc.operand_count == 1)
+        out += " [operand " + std::to_string(loc.operands[0]) + "]";
     else if (reason == TrapReason::UnhandledThrow)
         out += " [thrown " + std::to_string(loc.thrown_value) + "]";
     return out;

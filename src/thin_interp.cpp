@@ -1769,6 +1769,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (b == 0) {
                     InterpTrap dt(TrapReason::DivByZero, "integer division by zero");
                     dt.n_ops = 2; dt.ops[0] = a; dt.ops[1] = b;   // GA-DIAG-04
+                    dt.ops_unsigned = is_unsigned;
                     throw dt;
                 }
                 // signed overflow guard: MIN_w / -1 and MIN_w % -1 (every width)
@@ -2275,7 +2276,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t len = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : in.imm.i;
                 if (uint64_t(idx) >= uint64_t(len)) {
                     InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
-                    if (!in.meta.range_check) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }   // GA-DIAG-04
+                    if (in.args.size() == 3) {
+                        bt.n_ops = 3;
+                        bt.ops[0] = ic.read_int_vreg(in.args[0]);
+                        bt.ops[1] = ic.read_int_vreg(in.args[1]);
+                        bt.ops[2] = ic.read_int_vreg(in.args[2]);
+                    } else if (!in.meta.range_check) {
+                        bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len;   // GA-DIAG-04
+                    }
                     throw bt;
                 }
                 break;
@@ -2439,7 +2447,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 const int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
                 const int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
                 if (checked::signed_overflows(checked::Op(in.meta.cmp), a, b, bits)) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IntegerOverflow, "signed integer overflow");
+                    InterpTrap ot(TrapReason::IntegerOverflow, "signed integer overflow");
+                    ot.n_ops = (checked::Op(in.meta.cmp) == checked::Op::Neg) ? 1 : 2;
+                    ot.ops[0] = checked::sext(a, bits);
+                    ot.ops[1] = (ot.n_ops == 2) ? checked::sext(b, bits) : 0;
+                    throw ot;
                 }
                 break;
             }
@@ -2593,7 +2605,8 @@ void record_interp_trap(context_t* ectx, const CodeGenCtx& ctx, const InterpTrap
                     L.callers.push_back(make_trap_frame(sm, c.second->report_name(), c.first.line, c.first.col));
                 L.callers_truncated = t.callers_truncated;
                 L.operand_count = t.n_ops;
-                L.operands[0] = t.ops[0]; L.operands[1] = t.ops[1];
+                L.operands_unsigned = t.ops_unsigned;
+                L.operands[0] = t.ops[0]; L.operands[1] = t.ops[1]; L.operands[2] = t.ops[2];
                 L.thrown_value = ectx->thrown_value;
             }
             ectx->last_trap_loc = std::move(L);

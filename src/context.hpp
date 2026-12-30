@@ -170,8 +170,10 @@ struct TrapLocation {
     TrapFrame site;
     std::vector<TrapFrame> callers;   // innermost first, at most kMaxTrapCallers
     bool callers_truncated = false;
-    uint8_t operand_count = 0;        // 2 for a bounds check: {index, length}
-    int64_t operands[2] = {0, 0};
+    uint8_t operand_count = 0;        // 2: bounds {index, length}, div {dividend, divisor}, overflow {lhs, rhs};
+                                      // 1: overflow neg {operand}; 3: slice range {lo, hi, length}
+    bool operands_unsigned = false;   // true for unsigned div/rem traps (display as uint64_t)
+    int64_t operands[3] = {0, 0, 0};
     int64_t thrown_value = 0;         // context_t::thrown_value at the trap
     // D7: the effective trap was a PENDING trap (raise_pending_trap) that the JIT only
     // noticed at its next budget check; `site` is where it was noticed, not where the

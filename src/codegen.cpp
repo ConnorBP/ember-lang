@@ -406,8 +406,12 @@ struct CG {
         DbgLocScope(const DbgLocScope&) = delete;
         DbgLocScope& operator=(const DbgLocScope&) = delete;
     };
-    // Bounds-check operands for the capture call.
-    struct TrapOps { Reg idx; bool len_imm; Reg len; int64_t len_v; };
+    // Bounds-check / div / overflow / slice-range operands for the capture call.
+    struct TrapOps {
+        Reg idx; bool len_imm; Reg len; int64_t len_v;
+        TrapOpMode mode = TrapOpMode::Pair;
+        Reg op2 = Reg::rax;
+    };
 
     CG(const CodeGenCtx& c, const FuncDecl& fn) : ctx(c), f(fn) {
         enable_local_regalloc = c.enable_local_regalloc;
@@ -600,12 +604,13 @@ struct CG {
     // "RUNTIME: array bounds exceeded" - a less specific description, but a
     // script-crashing bounds violation either way, with the process staying
     // alive exactly as required.
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true, const TrapOps* override_ops = nullptr) {
         e.cmp_reg_reg(idx_reg, len_reg); // sets flags from idx-len
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok); // idx < len (unsigned) -> in bounds, continue
         { TrapOps o{idx_reg, false, len_reg, 0};
-          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &o : nullptr); }
+          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range",
+                    override_ops ? override_ops : (report_ops ? &o : nullptr)); }
         e.bind(ok);
     }
     // Same idea, but against a compile-time-known length (a fixed array's N).
@@ -645,19 +650,32 @@ struct CG {
             // before every Win64 call.  Reserve exactly the mandatory 32-byte
             // shadow space plus only the padding required by the tracked
             // parity (normally 0; 8 while a temporary value is pushed).
-            const int32_t call_frame = e.win64_call_frame_size(32);
+            const int32_t frame_need = (ops && trap_op_mode_is_ex(ops->mode)) ? 48 : 32;
+            const int32_t call_frame = e.win64_call_frame_size(frame_need);
             e.sub_reg_imm32(Reg::rsp, call_frame);
-            // GA-DIAG-04: under --debug, record the trap site (and bounds operands)
+            // GA-DIAG-04: under --debug, record the trap site (and operands)
             // before the unchanged stub sequence below.
             if (dbg) {
-                if (const void* cap = debug_trap_capture_fn(TrapCaptureAbi::Win64, ops != nullptr)) {
+                const bool is_ex = ops && trap_op_mode_is_ex(ops->mode);
+                const void* cap = is_ex
+                    ? debug_trap_capture_ex_fn(TrapCaptureAbi::Win64)
+                    : debug_trap_capture_fn(TrapCaptureAbi::Win64, ops != nullptr);
+                if (cap) {
                     if (ops) {
                         auto staging = [](Reg r) { return r == Reg::r10 || r == Reg::r11; };
-                        if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
-                            throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+                        if (staging(ops->idx) || (!ops->len_imm && ops->mode != TrapOpMode::Single && staging(ops->len)) ||
+                            (ops->mode == TrapOpMode::Triple && staging(ops->op2)))
+                            throw std::logic_error("emit_trap: trap operand lives in a capture staging register");
+                        if (ops->mode == TrapOpMode::Triple) e.store_reg_mem(Reg::rsp, 32, ops->op2);
                         e.mov_reg_reg(Reg::r10, ops->idx);
-                        if (ops->len_imm) mov_imm64(Reg::r11, ops->len_v);
-                        else              e.mov_reg_reg(Reg::r11, ops->len);
+                        if (ops->mode == TrapOpMode::Single) mov_imm64(Reg::r11, 0);
+                        else if (ops->len_imm)               mov_imm64(Reg::r11, ops->len_v);
+                        else                                 e.mov_reg_reg(Reg::r11, ops->len);
+                        if (is_ex) {
+                            if (ops->mode != TrapOpMode::Triple) { mov_imm64(Reg::rax, 0); e.store_reg_mem(Reg::rsp, 32, Reg::rax); }
+                            mov_imm64(Reg::rax, int64_t(ops->mode));
+                            e.store_reg_mem(Reg::rsp, 40, Reg::rax);
+                        }
                     }
                     if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
                     else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
@@ -1869,6 +1887,7 @@ struct CG {
             e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xF9 : 0xF8); e.byte(uint8_t(64 - bits));
         };
         sx(false); sx(true);
+        if (dbg) e.mov_reg_reg(Reg::r9, Reg::rax);   // preserve lhs for trap operands
         switch (op) {
             case BinExpr::Op::Sub: e.sub_reg_reg(Reg::rax, Reg::rcx); break;
             case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
@@ -1884,7 +1903,8 @@ struct CG {
             e.cmp_reg_reg(Reg::r11, Reg::rax);
             e.jcc(Cond::e, ok);
         }
-        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        { const TrapOps oops{Reg::r9, false, Reg::rcx, 0, TrapOpMode::Pair};
+          emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &oops); }
         e.bind(ok);
     }
     // D2: checked signed negate of rax at `bits` (traps on MIN_w).
@@ -1898,7 +1918,8 @@ struct CG {
         mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
         e.cmp_reg_reg(Reg::rax, Reg::r11);
         e.jcc(Cond::ne, ok);
-        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        { const TrapOps nops{Reg::rax, true, Reg::rax, 0, TrapOpMode::Single};
+          emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &nops); }
         e.bind(ok);
         e.byte(0x48); e.byte(0xF7); e.byte(0xD8);   // neg rax
     }
@@ -1916,7 +1937,7 @@ struct CG {
         }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
-        { const TrapOps zops{Reg::rax, true, Reg::rcx, 0};
+        { const TrapOps zops{Reg::rax, true, Reg::rcx, 0, is_unsigned ? TrapOpMode::PairUnsigned : TrapOpMode::Pair};
           emit_trap(int(TrapReason::DivByZero), "integer division by zero", &zops); }
         e.bind(nonzero);
         if (!is_unsigned) {
@@ -5071,13 +5092,14 @@ void CG::eval(const Expr& ex) {
             e.load_reg_mem(Reg::rcx, Reg::rsp, 24);   // hi
             e.add_reg_imm32(Reg::rsp, 32);
             if (!proven) {
+                const TrapOps rops{Reg::r8, false, Reg::rcx, 0, TrapOpMode::Triple, Reg::r9};
                 if (v->hi) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
-                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, false);  // hi (unsigned) <= len
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, true, &rops);  // hi (unsigned) <= len
                 }
                 if (v->lo) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
-                    emit_bounds_check_reg(Reg::r8, Reg::rdx, false);   // lo (unsigned) <= hi
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx, true, &rops);   // lo (unsigned) <= hi
                 }
             }
             const int32_t width = value_bytes(bt->elem.get(), ctx.structs);

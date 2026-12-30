@@ -47,10 +47,26 @@ std::shared_ptr<const FnDebugLocs> debug_locs_find(const void* pc, uint32_t* off
 
 // ---- capture entry points the emitters call ----
 enum class TrapCaptureAbi { Native, Win64 };
+// Operand encoding for debug trap capture (GA-DIAG-04).
+// None / Pair keep the original 0-arg and 2-arg capture entry points so
+// existing call sites keep identical codegen.
+enum class TrapOpMode : uint8_t {
+    None = 0,
+    Pair = 1,          // 2 signed operands: (op0, op1)
+    PairUnsigned = 2,  // 2 unsigned operands: (op0, op1)
+    Single = 3,        // 1 signed operand: (op0)
+    Triple = 4,        // 3 signed operands: (op0, op1, op2) — sub-slice lo, hi, len
+};
+inline bool trap_op_mode_is_ex(TrapOpMode m) {
+    return m == TrapOpMode::PairUnsigned || m == TrapOpMode::Single || m == TrapOpMode::Triple;
+}
 // The function to `call`: (context_t*, void* fp) or, with_ops,
 // (context_t*, void* fp, int64_t op0, int64_t op1), in the given ABI.
 // nullptr when unsupported (WASM / no such ABI on this host): emitters then emit nothing.
 const void* debug_trap_capture_fn(TrapCaptureAbi abi, bool with_ops);
+// Extended entry point for PairUnsigned, Single, and Triple:
+// (context_t*, void* fp, int64_t op0, int64_t op1, int64_t op2, uint64_t mode).
+const void* debug_trap_capture_ex_fn(TrapCaptureAbi abi);
 
 // ---- report ----
 TrapFrame make_trap_frame(const FnDebugLocs& t, uint32_t line, uint32_t col);

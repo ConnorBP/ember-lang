@@ -7,8 +7,8 @@ hello x64 e671c68ba804ef78 fns=4 bytes=13803 hash=97afdc746437a83d
 hello arm64 e671c68ba804ef78 fns=4 bytes=12239 hash=b4b6ad4052256adc
 homefire x64 1924ee184185933a fns=423 bytes=1865297 hash=eb24ea6c60bbaa06
 homefire arm64 1924ee184185933a fns=423 bytes=1685027 hash=d03fb2ef0a78d304
-warmlings x64 bc7ede1f71b51ca3 fns=350 bytes=1315317 hash=3521da488b5cf6a5
-warmlings arm64 bc7ede1f71b51ca3 fns=350 bytes=1170215 hash=604a6263fde9549a
+warmlings x64 bc7ede1f71b51ca3 fns=350 bytes=1315337 hash=94ad860e04c7d07f
+warmlings arm64 bc7ede1f71b51ca3 fns=350 bytes=1170223 hash=5b28f7f6bb2f982a
 ridge_run x64 ea3e602af07fd1f4 fns=203 bytes=1198030 hash=d92e8af59ede059f
 ridge_run arm64 ea3e602af07fd1f4 fns=203 bytes=1081366 hash=27a7e8b16ccf53b7
 mosskeep x64 8133c3cec8cb1e2d fns=212 bytes=1179116 hash=d9080454087cf73c
