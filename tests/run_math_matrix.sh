@@ -35,7 +35,7 @@ shopt -s nullglob
 FILES=()
 # valid_math_* also names the pre-existing native-library tests (they call the
 # math extension natives, which the runner does not register): not matrix fixtures.
-LEGACY=" valid_math_abs_i64_negative.ember valid_math_addons.ember valid_math_extended.ember valid_math_pow_f64.ember valid_math_sqrt_f64.ember "
+LEGACY=" valid_math_abs_i64_negative.ember valid_math_addons.ember valid_math_extended.ember valid_math_float_bits.ember valid_math_pow_f64.ember valid_math_sqrt_f64.ember "
 for f in "$LANGDIR"/valid_math_*.ember "$LANGDIR"/runtime_trap_math_*.ember; do
     case "$LEGACY" in *" $(basename "$f") "*) continue ;; esac
     FILES+=("$f")
