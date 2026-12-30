@@ -253,11 +253,11 @@ module.exports = async function run(ctx) {
     say(!s.lb.open && s.mode === M_OVER, 'jump test: over screen reached');
     s = c2.tick(A);
     say(s.lb.open && s.lb.runOpen && s.mode === M_OVER, 'pressing A on new-best end screen jumps into submit instead of wiping score');
-    // 3. Non-best run does NOT auto-open
-    const c3 = load(s0, true);
-    c3.setSave(0, 9999999);
+    // 3. Non-best run does NOT auto-open (pre-seeded high score > run score)
+    const c3 = H.loadCart(M, { src: s0, online: true, seed: 42, fields: FIELDS, inject: 'if (g_hi < 999999) { g_hi = 999999; }' });
     startRun(c3);
     s = idleToOver(c3);
+    say(s.score < s.hi, 'non-best test: run score (' + s.score + ') is below g_hi (' + s.hi + ')');
     for (let i = 0; i < 60; i++) s = c3.tick(0);
     say(!s.lb.open && s.lb.runOpen, 'non-best run does not auto-open (latch stays open for SELECT)');
   }
