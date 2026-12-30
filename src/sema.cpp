@@ -540,7 +540,8 @@ static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
 // operand width, and an unsigned right shift needs a non-negative operand.
 // Anything else returns false and the index keeps its runtime check.
 static bool int_type_range(const Type* t, int64_t& lo, int64_t& hi) {
-    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda || t->is_gc_ref) return false;
+    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda || t->is_gc_ref ||
+        t->is_slice || t->array_len > 0 || !t->struct_name.empty()) return false;
     switch (t->prim) {
     case Prim::I8:  lo = INT8_MIN;  hi = INT8_MAX;  return true;
     case Prim::I16: lo = INT16_MIN; hi = INT16_MAX; return true;
@@ -5199,6 +5200,10 @@ struct Checker {
     }
     struct ConstEvalCtx {
         std::vector<std::unordered_map<std::string, int64_t>> scopes;
+        // Compile-time lengths of local fixed arrays and tracked slices in each
+        // block scope (parallel to `scopes`; -1 = scalar/unknown binding
+        // shadowing any outer binding of the same name).
+        std::vector<std::unordered_map<std::string, int64_t>> len_scopes;
         int64_t result = 0;
         bool returned = false;
         bool broke = false;
@@ -5219,6 +5224,7 @@ struct Checker {
                            int64_t& result_out, std::string& err, int depth = 0);
     bool ce_eval_expr(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
+    bool ce_eval_len(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_block(const Block& b, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_stmt(const Stmt& s, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& err);
@@ -9737,6 +9743,63 @@ bool Checker::ce_charge(std::string& err) {
 }
 namespace { struct CeDepthScope { int& d; explicit CeDepthScope(int& x) : d(x) { ++d; } ~CeDepthScope() { --d; } }; }
 
+bool Checker::ce_eval_len(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
+    CeDepthScope scope(ce_eval_depth);
+    if (!ce_charge(err)) return false;
+    if (auto* slit = ast_as<const StringLit*>(&e)) {
+        out = int64_t(slit->s.size());
+        return true;
+    }
+    if (auto* al = ast_as<const ArrayLit*>(&e)) {
+        if (al->repeat > 0) {
+            if (al->elements.size() != 1 || !al->elements[0]) return false;
+            int64_t tmp = 0;
+            if (!ce_eval_expr(*al->elements[0], tmp, ctx, err)) return false;
+            out = int64_t(al->repeat);
+            return true;
+        }
+        for (const auto& el : al->elements) {
+            int64_t tmp = 0;
+            if (!el || !ce_eval_expr(*el, tmp, ctx, err)) return false;
+        }
+        out = int64_t(al->elements.size());
+        return true;
+    }
+    if (auto* v = ast_as<const ViewExpr*>(&e)) {
+        if (!v->base) return false;
+        int64_t base_len = 0;
+        if (!ce_eval_len(*v->base, base_len, ctx, err)) return false;
+        int64_t lo = 0, hi = base_len;
+        if (v->lo && !ce_eval_expr(*v->lo, lo, ctx, err)) return false;
+        if (v->hi && !ce_eval_expr(*v->hi, hi, ctx, err)) return false;
+        if (lo < 0 || hi < lo || hi > base_len) {
+            err = "constexpr: slice bounds out of range";
+            return false;
+        }
+        out = hi - lo;
+        return true;
+    }
+    if (auto* id = ast_as<const Ident*>(&e)) {
+        for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end()) {
+                if (lit->second < 0) return false;
+                out = lit->second;
+                return true;
+            }
+            if (ctx.scopes[size_t(i)].count(id->name)) return false;
+        }
+        if (const GlobalVar* gi = find_global_in(id->name, ctx.ns)) {
+            if (gi->ty && !gi->ty->is_slice && gi->ty->array_len > 0 && !gi->ty->is_gc_ref) {
+                out = int64_t(gi->ty->array_len);
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
 bool Checker::ce_eval_expr(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
     CeDepthScope scope(ce_eval_depth);
     if (!ce_charge(err)) return false;
@@ -9849,8 +9912,20 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         default: return false;
         }
     }
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
+        if (fl->field == "len" && fl->base) {
+            if (fl->is_len && fl->len_const >= 0) { out = fl->len_const; return true; }
+            return ce_eval_len(*fl->base, out, ctx, err);
+        }
+        return false;
+    }
     if (auto* id = ast_as<const Ident*>(&e)) {
         for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) {
+                err = "constexpr: '" + id->name + "' is a slice/array, not a scalar";
+                return false;
+            }
             auto it = ctx.scopes[size_t(i)].find(id->name);
             if (it != ctx.scopes[size_t(i)].end()) { out = it->second; return true; }
         }
@@ -9904,6 +9979,8 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             bool found = false;
             int64_t cur = 0;
             for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+                auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+                if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) break;
                 auto it = ctx.scopes[size_t(i)].find(id->name);
                 if (it != ctx.scopes[size_t(i)].end()) { cur = it->second; found = true; break; }
             }
@@ -9952,6 +10029,8 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             }
         }
         for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) break;
             auto it = ctx.scopes[size_t(i)].find(id->name);
             if (it != ctx.scopes[size_t(i)].end()) { it->second = rhs; out = rhs; return true; }
         }
@@ -9966,11 +10045,17 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
 
 bool Checker::ce_eval_block(const Block& b, ConstEvalCtx& ctx, std::string& err) {
     ctx.scopes.emplace_back();
+    ctx.len_scopes.emplace_back();
     for (auto& s : b.stmts) {
-        if (!ce_eval_stmt(*s, ctx, err)) return false;
+        if (!ce_eval_stmt(*s, ctx, err)) {
+            ctx.scopes.pop_back();
+            ctx.len_scopes.pop_back();
+            return false;
+        }
         if (ctx.returned || ctx.broke || ctx.continued) break;
     }
     ctx.scopes.pop_back();
+    ctx.len_scopes.pop_back();
     return true;
 }
 
@@ -9980,12 +10065,39 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         return ce_eval_expr(*es->expr, v, ctx, err);
     }
     if (auto* ls = ast_as<const LetStmt*>(&s)) {
+        if (ctx.scopes.empty()) { ctx.scopes.emplace_back(); ctx.len_scopes.emplace_back(); }
+        const bool is_fixed_arr = ls->ty && !ls->ty->is_slice && ls->ty->array_len > 0 && !ls->ty->is_gc_ref;
+        const bool is_slice_decl = ls->ty && ls->ty->is_slice && !ls->ty->is_gc_ref;
+        if (is_fixed_arr) {
+            if (ls->init) {
+                int64_t init_len = -1;
+                if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+                if (init_len != int64_t(ls->ty->array_len)) return false;
+            }
+            ctx.len_scopes.back()[ls->name] = int64_t(ls->ty->array_len);
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
+        if (is_slice_decl && ls->init) {
+            int64_t init_len = -1;
+            if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+            ctx.len_scopes.back()[ls->name] = init_len;
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
+        if (ls->is_auto && ls->init && ast_as<const ViewExpr*>(ls->init.get())) {
+            int64_t init_len = -1;
+            if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+            ctx.len_scopes.back()[ls->name] = init_len;
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
         int64_t v = 0;
         if (ls->init) {
             if (!ce_eval_expr(*ls->init, v, ctx, err)) return false;
         }
-        if (ctx.scopes.empty()) ctx.scopes.emplace_back();
         ctx.scopes.back()[ls->name] = v;
+        ctx.len_scopes.back()[ls->name] = -1;
         return true;
     }
     if (auto* is = ast_as<const IfStmt*>(&s)) {
@@ -10027,30 +10139,32 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         // for-init runs in a scope that wraps the whole loop (the loop var
         // persists across iterations, same as runtime semantics)
         ctx.scopes.emplace_back();
+        ctx.len_scopes.emplace_back();
         if (fs->init) {
-            if (!ce_eval_stmt(*fs->init, ctx, err)) { ctx.scopes.pop_back(); return false; }
+            if (!ce_eval_stmt(*fs->init, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
         }
         while (true) {
             if (fs->cond) {
                 int64_t c;
-                if (!ce_eval_expr(*fs->cond, c, ctx, err)) { ctx.scopes.pop_back(); return false; }
+                if (!ce_eval_expr(*fs->cond, c, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
                 if (!c) break;
             }
             // Shared TOTAL iteration budget (see WhileStmt above): nested
             // loops cannot multiply past this single per-eval budget.
             if (++ctx.total_iters > CE_MAX_TOTAL_ITERS) {
-                err = "constexpr loop exceeded iteration limit"; ctx.scopes.pop_back(); return false;
+                err = "constexpr loop exceeded iteration limit"; ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false;
             }
             ctx.broke = false; ctx.continued = false;
-            if (!ce_eval_block(fs->body, ctx, err)) { ctx.scopes.pop_back(); return false; }
+            if (!ce_eval_block(fs->body, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
             if (ctx.returned) break;
             if (ctx.broke) { ctx.broke = false; break; }
             if (fs->step) {
                 int64_t v;
-                if (!ce_eval_expr(*fs->step, v, ctx, err)) { ctx.scopes.pop_back(); return false; }
+                if (!ce_eval_expr(*fs->step, v, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
             }
         }
         ctx.scopes.pop_back();
+        ctx.len_scopes.pop_back();
         return true;
     }
     if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
@@ -10105,6 +10219,7 @@ bool Checker::eval_constexpr_fn(const FuncDecl& fn, const std::vector<int64_t>& 
     ctx.ns = gns_of(fn);
     ce_fn_value_range(fn, ctx.lo, ctx.hi);
     ctx.scopes.emplace_back();
+    ctx.len_scopes.emplace_back();
     // bind params (F6: an argument outside the fn's value range - e.g. 200
     // for an i8 param - would be narrowed at runtime: refuse to fold)
     for (size_t i = 0; i < fn.params.size() && i < arg_values.size(); ++i) {

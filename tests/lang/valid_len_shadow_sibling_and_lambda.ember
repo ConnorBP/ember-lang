@@ -1,0 +1,55 @@
+// expect: 62
+// Block-scoped `len` shadowing:
+// - A callable `let len` or `for (len in ...)` in an inner block only shadows
+//   builtin len() inside that block.
+// - Sibling blocks (else branch, second block) and outer code keep builtin len().
+// - A lambda in an unrelated function keeps builtin len() even when other
+//   functions shadow `len` (both function-wide and inside inner blocks).
+
+fn fn_wide_shadow(x: i64) -> i64 {
+    let len = fn(n: i64) -> i64 { return n + 10; };
+    return len(x);                                   // 13 for x=3
+}
+
+fn inner_if_else(cond: bool, s: i64[]) -> i64 {
+    let mut r = len(s);                              // 4 (outer before)
+    if (cond) {
+        let len = fn(n: i64) -> i64 { return n * 3; };
+        r = r + len(2);                              // 6 (shadowed in then)
+    } else {
+        r = r + len(s) + s.len;                      // 4 + 4 = 8 (sibling else)
+    }
+    return r + len(s);                               // outer after: +4
+}
+
+fn inner_foreach_sibling(s: i64[], t: i64[]) -> i64 {
+    let mut r = 0;
+    if (true) {
+        for (len in t) {
+            r = r + len;                             // 2 + 3 = 5
+        }
+    }
+    if (true) {
+        r = r + len(s);                              // 4 (sibling block)
+    }
+    return r + len(t);                               // 5 + 4 + 2 = 11
+}
+
+fn unrelated_lambda_len(s: i64[]) -> i64 {
+    let get = fn(a: i64[]) -> i64 { return len(a) + a.len(); };
+    return get(s);                                   // 4 + 4 = 8
+}
+
+global ga: i64[4] = [1, 2, 3, 4];
+global gb: i64[2] = [2, 3];
+
+fn main() -> i64 {
+    let a = ga[..];
+    let b = gb[..];
+    // 13 + 14 + 16 + 11 + 8 = 62
+    return fn_wide_shadow(3)
+         + inner_if_else(true, a)
+         + inner_if_else(false, a)
+         + inner_foreach_sibling(a, b)
+         + unrelated_lambda_len(a);
+}
