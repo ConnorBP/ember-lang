@@ -1,0 +1,60 @@
+// expect: 42
+// Constexpr calls must fold inside match guards, struct-pattern field literals,
+// try/catch bodies, throw expressions, and indirect call targets — matching the
+// statement walk of Pass 1.7 (lower_enum_access_stmt).
+struct Pair {
+    a: i64;
+    b: i64;
+}
+
+constexpr fn dbl(n: i64) -> i64 {
+    return n * 2;
+}
+
+constexpr fn sq(n: i64) -> i64 {
+    return n * n;
+}
+
+fn check_match(p: Pair, extra: i64) -> i64 {
+    match (p) {
+        Pair{a: dbl(3), b} if b == sq(2) + extra => { return 10; },
+        Pair{a: dbl(3), b} => { return b; },
+        _ => { return 0; }
+    }
+}
+
+fn check_try_throw(flag: bool) -> i64 {
+    try {
+        static_assert(dbl(4) == 8, "constexpr folds in try");
+        if (flag) {
+            throw sq(3);
+        }
+        return dbl(5);
+    } catch (e) {
+        static_assert(sq(5) == 25, "constexpr folds in catch");
+        return e + dbl(1);
+    }
+}
+
+fn inc(x: i64) -> i64 {
+    return x + 1;
+}
+
+fn pick_fn(k: i64) -> fn(i64) -> i64 {
+    if (k == 0) {
+        return &inc;
+    }
+    return &inc;
+}
+
+@entry
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    t += check_match(Pair { a: 6, b: 5 }, 1);   // 10
+    t += check_try_throw(true);                  // 9 + 2 = 11
+    t += check_try_throw(false);                 // 10
+    t += check_match(Pair { a: 6, b: 6 }, 1);   // 6
+    let f = pick_fn(dbl(0));
+    t += f(dbl(2));                              // inc(4) = 5
+    return t;                                    // 10 + 11 + 10 + 6 + 5 = 42
+}

@@ -456,9 +456,9 @@ static bool test_permission_policy(const std::string& bundler, const std::string
     std::string args = quote(src.string()) + " " + quote(out.string()) + " --stub " + quote(stub);
     int rc = run_captured(bundler, args, log);
     const std::string denied = read_text(log);
-    if (rc != 2 || (denied.find("PERM_FFI permission") == std::string::npos &&
+    if (rc != 2 || (denied.find("PERM_FS_READ permission") == std::string::npos &&
                     denied.find("unknown function") == std::string::npos)) {
-        std::fprintf(stderr, "  permissions: default policy did not reject FFI\n"); return false;
+        std::fprintf(stderr, "  permissions: default policy did not reject file_exists\n"); return false;
     }
     rc = bundle(bundler, stub, src.string(), out.string(), "--permissions ffi");
     if (rc != 0 || run_bundled(out.string()) != 0) {

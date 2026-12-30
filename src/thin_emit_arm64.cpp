@@ -207,8 +207,12 @@ struct EmitCtx {
     // GA-DIAG-04: the pc -> (line, col) table, only under --debug
     // (CodeGenCtx::debug_trap_locs); null keeps release output untouched.
     std::shared_ptr<FnDebugLocs> dbg;
-    // Bounds-check operands for the debug capture call.
-    struct TrapOpsA64 { XReg idx; bool len_imm; XReg len; int64_t len_v; };
+    // Bounds-check / div / overflow / slice-range operands for the debug capture call.
+    struct TrapOpsA64 {
+        XReg idx; bool len_imm; XReg len; int64_t len_v;
+        TrapOpMode mode = TrapOpMode::Pair;
+        XReg op2 = XReg::x9;
+    };
 
     // VReg -> storage info. Frame-only: every used VReg has a frame slot
     // (frame_off != 0). The "live in x9" track is a best-effort fallback for
@@ -1176,17 +1180,28 @@ struct EmitCtx {
     // address (mov_reg_imm64).
     void emit_debug_capture(const TrapOpsA64* ops) {
         if (!dbg) return;
-        const void* cap = debug_trap_capture_fn(TrapCaptureAbi::Native, ops != nullptr);
+        const bool is_ex = ops && trap_op_mode_is_ex(ops->mode);
+        const void* cap = is_ex
+            ? debug_trap_capture_ex_fn(TrapCaptureAbi::Native)
+            : debug_trap_capture_fn(TrapCaptureAbi::Native, ops != nullptr);
         if (!cap) return;
         if (ops) {
-            auto staging = [](XReg r) {
-                return r == XReg::x0 || r == XReg::x1 || r == XReg::x2 || r == XReg::x3 || r == XReg::x11;
+            auto staging = [&](XReg r) {
+                return r == XReg::x0 || r == XReg::x1 || r == XReg::x2 || r == XReg::x3 || r == XReg::x11 ||
+                       (is_ex && (r == XReg::x4 || r == XReg::x5));
             };
-            if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
-                throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+            if (staging(ops->idx) || (!ops->len_imm && ops->mode != TrapOpMode::Single && staging(ops->len)) ||
+                (ops->mode == TrapOpMode::Triple && staging(ops->op2)))
+                throw std::logic_error("emit_trap: trap operand lives in a capture staging register");
             e.mov_reg(XReg::x2, ops->idx);
-            if (ops->len_imm) e.mov_reg_imm64(XReg::x3, ops->len_v);
-            else              e.mov_reg(XReg::x3, ops->len);
+            if (ops->mode == TrapOpMode::Single) e.mov_reg_imm64(XReg::x3, 0);
+            else if (ops->len_imm)               e.mov_reg_imm64(XReg::x3, ops->len_v);
+            else                                 e.mov_reg(XReg::x3, ops->len);
+            if (is_ex) {
+                if (ops->mode == TrapOpMode::Triple) e.mov_reg(XReg::x4, ops->op2);
+                else                                 e.mov_reg_imm64(XReg::x4, 0);
+                e.mov_reg_imm64(XReg::x5, int64_t(ops->mode));
+            }
         }
         if (ctx.use_context_reg) e.mov_reg(XReg::x0, XReg::x19);
         else                     e.mov_reg_imm64(XReg::x0, int64_t(ctx.trap_ctx));
@@ -1864,7 +1879,7 @@ struct EmitCtx {
             if (in.dst == 0 && !(global && in.src1 != 0)) add(in.meta.frame_off, in.meta.len);
             return;
         }
-        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); return;
+        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); if (in.meta.field_off != 0) add(in.meta.field_off, 8); return;
         case ThinOp::StringDecrypt:
             add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
             add(in.meta.frame_off, 16);
@@ -2204,8 +2219,10 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
+            case ThinOp::StoreGlobal: case ThinOp::GcDerefCheck:
                 return nx.src1 == v;
+            case ThinOp::Throw:
+                return nx.src2 == 0 ? nx.src1 == v : (nx.src2 == v && nx.src1 != v);
             default: return false;
             }
         };
@@ -4504,6 +4521,10 @@ struct EmitCtx {
                 // frame_store64 range-checks the slot and uses x10 only.
                 frame_store64(XReg::x9, in.meta.frame_off);
             }
+            if (in.meta.field_off != 0) {
+                ld_ctx64(XReg::x9, context_offsets::thrown_type_id());
+                frame_store64(XReg::x9, in.meta.field_off);
+            }
             break;
         }
         case ThinOp::GcDerefCheck: {
@@ -4527,7 +4548,11 @@ struct EmitCtx {
                           "throw requires a context register (use_context_reg)");
                 break;
             }
+            // eval optional tag (src2) -> x9, store into thrown_type_id; then
             // eval thrown i64 (src1) -> x9, store into context_t::thrown_value.
+            if (in.src2 != 0) load_int_vreg(in.src2);
+            else e.mov_reg_imm64(XReg::x9, 0);
+            st_ctx64(XReg::x9, context_offsets::thrown_type_id());
             load_int_vreg(in.src1);  // -> x9
             st_ctx64(XReg::x9, context_offsets::thrown_value());
             // if catch_depth == 0 -> no handler: trap UnhandledThrow.
@@ -4596,6 +4621,14 @@ struct EmitCtx {
     // BoundsCheck: idx (src1) into x9, len (src2 vreg or imm) into x10.
     void emit_bounds_check_instr(const ThinInstr& in) {
         if (in.src1 != 0) load_int_vreg_first(in.src1, true);   // x9 = idx
+        const bool has_range_ops = dbg && in.args.size() == 3 && in.args[0] && in.args[1] && in.args[2];
+        auto emit_range_trap = [&]() {
+            load_int_vreg_into(XReg::x12, in.args[0]);
+            load_int_vreg_into(XReg::x13, in.args[1]);
+            load_int_vreg_into(XReg::x14, in.args[2]);
+            const TrapOpsA64 rops{XReg::x12, false, XReg::x13, 0, TrapOpMode::Triple, XReg::x14};
+            emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &rops);
+        };
         if (in.src2 != 0) {
             // load len into x10 (without disturbing x9). load_int_vreg writes
             // x9, so save idx to x11 first.
@@ -4603,9 +4636,30 @@ struct EmitCtx {
             load_int_vreg(in.src2);                   // x9 = len
             e.mov_reg(XReg::x10, XReg::x9);           // x10 = len
             e.mov_reg(XReg::x9, XReg::x11);           // x9 = idx
-            emit_bounds_check_reg(XReg::x9, XReg::x10, !in.meta.range_check);
+            if (has_range_ops) {
+                Label ok = e.alloc_label();
+                e.cmp_reg(XReg::x9, XReg::x10);
+                e.b_cond(ArmCond::cc, ok);
+                emit_range_trap();
+                e.bind(ok);
+            } else {
+                emit_bounds_check_reg(XReg::x9, XReg::x10, !in.meta.range_check);
+            }
         } else {
-            emit_bounds_check_imm(XReg::x9, in.imm.i, !in.meta.range_check);
+            if (has_range_ops) {
+                Label ok = e.alloc_label();
+                if (in.imm.i >= 0 && in.imm.i <= 4095) {
+                    e.cmp_reg_imm(XReg::x9, uint32_t(in.imm.i));
+                } else {
+                    e.mov_reg_imm64(XReg::x10, in.imm.i);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                }
+                e.b_cond(ArmCond::cc, ok);
+                emit_range_trap();
+                e.bind(ok);
+            } else {
+                emit_bounds_check_imm(XReg::x9, in.imm.i, !in.meta.range_check);
+            }
         }
     }
 
@@ -4655,7 +4709,13 @@ struct EmitCtx {
                 e.b_cond(ArmCond::eq, ok);
             }
         }
-        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        if (op == checked::Op::Neg) {
+            const TrapOpsA64 nops{XReg::x9, true, XReg::x9, 0, TrapOpMode::Single};
+            emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &nops);
+        } else {
+            const TrapOpsA64 oops{XReg::x9, false, XReg::x10, 0, TrapOpMode::Pair};
+            emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &oops);
+        }
         e.bind(ok);
     }
 
@@ -4841,7 +4901,7 @@ struct EmitCtx {
         // For Mod, we need the dividend AFTER the divide; save it in x11.
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
-        const TrapOpsA64 zops{XReg::x9, true, XReg::x10, 0};
+        const TrapOpsA64 zops{XReg::x9, true, XReg::x10, 0, is_unsigned ? TrapOpMode::PairUnsigned : TrapOpMode::Pair};
         const TrapOpsA64 oops{XReg::x9, true, XReg::x10, -1};
         Label nonzero = e.alloc_label();
         if (ctx.audio.cold) e.cbz64(XReg::x10, cold_trap(int(TrapReason::DivByZero), "integer division by zero", &zops));

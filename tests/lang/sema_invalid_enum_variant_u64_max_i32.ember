@@ -1,0 +1,5 @@
+// u64::MAX in decimal must not wrap to -1 for an i32 enum backing type.
+// expect-error: 18446744073709551615 does not fit i32
+// expect-error-count: 1
+enum E : i32 { A = 18446744073709551615 }
+fn main() -> i64 { return E::A as i64; }

@@ -1,0 +1,12 @@
+// expect: SEMA ERROR
+// GA-LANG-15: filtered catch after untyped catch-all is unreachable.
+enum Err : i32 { A = 1 }
+fn main() -> i64 {
+    try {
+        throw Err::A;
+    } catch (e) {
+        return e;
+    } catch (x: Err) {
+        return 1;
+    }
+}

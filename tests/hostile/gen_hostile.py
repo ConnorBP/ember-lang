@@ -1156,7 +1156,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
                 "r = mix(r, %s::f(t) + %s::f(t, 2) + %s::f(t, 3, 4 as u8) + %s::Z);" % (ns, ns, ns, ns),
                 "r = mix(r, %s::g(x) as i64);" % ns,
                 "%s[%s - 1] = (r as i32);" % (arr, cn),
-                "if (t >= %d) { r = mix(r, %s[%s] as i64); }" % (arm, arr, cn),
+                "if (t >= %d) { r = mix(r, %s[%s + (ZERO as u64)] as i64); }" % (arm, arr, cn),
                 "r = mix(r, %s.len);" % arr,
                 "return r;"]
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))

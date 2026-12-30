@@ -170,8 +170,10 @@ struct TrapLocation {
     TrapFrame site;
     std::vector<TrapFrame> callers;   // innermost first, at most kMaxTrapCallers
     bool callers_truncated = false;
-    uint8_t operand_count = 0;        // 2 for a bounds check: {index, length}
-    int64_t operands[2] = {0, 0};
+    uint8_t operand_count = 0;        // 2: bounds {index, length}, div {dividend, divisor}, overflow {lhs, rhs};
+                                      // 1: overflow neg {operand}; 3: slice range {lo, hi, length}
+    bool operands_unsigned = false;   // true for unsigned div/rem traps (display as uint64_t)
+    int64_t operands[3] = {0, 0, 0};
     int64_t thrown_value = 0;         // context_t::thrown_value at the trap
     // D7: the effective trap was a PENDING trap (raise_pending_trap) that the JIT only
     // noticed at its next budget check; `site` is where it was noticed, not where the
@@ -324,6 +326,12 @@ struct context_t {
     // AFTER every field JIT code reads at a baked offset; keep it last.
     TrapLocation last_trap_loc;
 
+    // GA-LANG-15: runtime type tag of the most recently thrown value (0 for
+    // plain integers; non-zero FNV-1a 64-bit hash of the typed-enum name for
+    // typed-enum throws). Appended AFTER every existing field so no baked
+    // offset moves.
+    int64_t thrown_type_id = 0;
+
     void reset_for_call() {
         if (last_trap_loc.known) last_trap_loc = TrapLocation{};   // guarded: release stays free
         pending_trap = TrapReason::None;
@@ -342,6 +350,7 @@ struct context_t {
         // to the host, not to a stale buffer from the previous call).
         catch_depth = 0;
         thrown_value = 0;
+        thrown_type_id = 0;
         // Precise GC: a host-level trap recovery (longjmp to the host
         // checkpoint) abandons the entire JIT call stack. The abandoned frames'
         // balanced epilogues never executed, so their GcFrameRecords are still
@@ -368,6 +377,7 @@ struct context_offsets {
     static int32_t pending_trap_flag() { return int32_t(offsetof(context_t, pending_trap_flag)); }
     static int32_t catch_depth()     { return int32_t(offsetof(context_t, catch_depth)); }
     static int32_t thrown_value()    { return int32_t(offsetof(context_t, thrown_value)); }
+    static int32_t thrown_type_id()  { return int32_t(offsetof(context_t, thrown_type_id)); }
     static int32_t catch_bufs()      { return int32_t(offsetof(context_t, catch_bufs)); }
     static int32_t catch_saved_depths() { return int32_t(offsetof(context_t, catch_saved_call_depths)); }
     static int32_t catch_buf_stride()   { return int32_t(sizeof(context_t::catch_bufs[0])); }

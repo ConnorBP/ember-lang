@@ -1,0 +1,15 @@
+// flags: --debug
+// GA-DIAG-04: a checked unary negate of MIN_w overflows; reports the single operand.
+// expect-trap: runtime_trap_debugloc_overflow_neg.ember:9:13 in negate:
+// expect-trap: (integer overflow) [operand -2147483648]
+// expect-trap: runtime_trap_debugloc_overflow_neg.ember:13:18 in main
+// expect-trap-callers: 1
+// trap-loc-skip: cli-release signed i32 unary minus wraps in a release build, so nothing traps
+@noinline fn negate(x: i32) -> i32 {
+    return -x;
+}
+fn main() -> i64 {
+    let min: i32 = -2147483647 - 1;
+    let r: i32 = negate(min);
+    return r as i64;
+}

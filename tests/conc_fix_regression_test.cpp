@@ -536,7 +536,30 @@ static void part_d() {
         ck(g_pins_seen_in_worker.load() >= int64_t(base_pins) + 1,
            "D2 F68: a legacy worker holds an external pin while it runs");
         ck(pins.active_count() == base_pins, "D2 F68: the pin is released when the worker finishes");
+
+        // D4 B-R7: thread_quiesce() joins unjoined legacy workers without
+        // clearing the registered context/dispatch table, so subsequent
+        // spawns keep working until thread_reset().
+        auto trap_reason = reinterpret_cast<NativeI64>(tm.at("thread_trap_reason").fn_ptr);
+        g_pins_seen_in_worker.store(-1);
+        int64_t qh = spawn(1, 0);
+        ck(qh != 0, "D4 B-R7: spawned unjoined worker for thread_quiesce");
+        ext_thread::thread_quiesce();
+        ck(g_pins_seen_in_worker.load() >= int64_t(base_pins) + 1,
+           "D4 B-R7: thread_quiesce joined the unjoined worker");
+        ck(pins.active_count() == base_pins, "D4 B-R7: pin released after thread_quiesce");
+        ck(trap_reason(qh) == 0, "D4 B-R7: thread_trap_reason remains valid after thread_quiesce");
+        ext_thread::thread_quiesce();  // idempotent no-op
+
+        // Store remains initialized after thread_quiesce(): spawn another
+        // unjoined worker and let thread_reset() join it.
+        g_pins_seen_in_worker.store(-1);
+        int64_t rh = spawn(1, 0);
+        ck(rh != 0, "D4 B-R7: store remains usable after thread_quiesce");
         ext_thread::thread_reset();
+        ck(g_pins_seen_in_worker.load() >= int64_t(base_pins) + 1,
+           "D4 B-R7: thread_reset joined the remaining worker");
+        ck(pins.active_count() == base_pins, "D4 B-R7: pin released after thread_reset");
     }
 }
 

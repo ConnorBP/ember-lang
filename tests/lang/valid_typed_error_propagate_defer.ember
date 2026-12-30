@@ -1,0 +1,52 @@
+// expect: 42
+// GA-LANG-15: non-matching filtered catch propagates to outer matching/untyped
+// catch while running defers in LIFO order and preserving the thrown type tag
+// even if a defer internally catches a different typed error.
+enum ErrA : i32 { X = 1 }
+enum ErrB : i32 { Y = 2 }
+
+global TRACE: i64 = 0;
+fn push(v: i64) -> i64 { TRACE = TRACE * 10 + v; return 0; }
+
+fn defer_inner_catch() -> i64 {
+    // An internal try/catch inside defer must not clobber ErrB::Y's tag.
+    try {
+        throw ErrA::X;
+    } catch (xa: ErrA) {
+        push(2);
+    }
+    push(3);
+    return 0;
+}
+
+fn callee_throws_b() -> i64 {
+    defer defer_inner_catch();
+    defer push(1);
+    throw ErrB::Y;
+}
+
+fn inner_rethrows() -> i64 {
+    defer push(6);
+    try {
+        defer push(5);
+        try {
+            defer push(4);
+            callee_throws_b();
+        } catch (a: ErrA) {
+            // Does not match ErrB::Y -> must re-throw with ErrB tag intact.
+            return 999;
+        }
+    } catch (b: ErrB) {
+        if (b == ErrB::Y) { push(7); }
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    TRACE = 0;
+    inner_rethrows();
+    // Order: callee defer(1), callee defer(try->2, then 3), inner try defer(4),
+    // outer try defer(5), outer catch(b: ErrB -> 7), inner_rethrows defer(6).
+    if (TRACE != 1234576) { return 100 + (TRACE % 100); }
+    return 42;
+}

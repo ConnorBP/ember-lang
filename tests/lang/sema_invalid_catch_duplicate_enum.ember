@@ -1,0 +1,12 @@
+// expect: SEMA ERROR
+// GA-LANG-15: duplicate filtered catch clause for the same typed enum.
+enum Err : i32 { A = 1 }
+fn main() -> i64 {
+    try {
+        throw Err::A;
+    } catch (e: Err) {
+        return 1;
+    } catch (e2: Err) {
+        return 2;
+    }
+}

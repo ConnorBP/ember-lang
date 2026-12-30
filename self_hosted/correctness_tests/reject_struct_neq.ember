@@ -1,0 +1,9 @@
+// Boundary rejection: by-value struct `!=` must fail (parity with native).
+// selfhost-reject: negative
+struct Pair { a: i64; b: i64; }
+fn main() -> i64 {
+    let p: Pair = Pair { a: 1, b: 2 };
+    let q: Pair = Pair { a: 1, b: 3 };
+    if (p != q) { return 1; }
+    return 0;
+}

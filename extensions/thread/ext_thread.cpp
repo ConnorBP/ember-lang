@@ -541,6 +541,10 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
     }
 
     std::unique_lock<std::recursive_mutex> guard(*st.setup_mutex);
+    if (!st.keyed && (!*st.ctx_pp || !*st.dispatch_base_pp || *st.slot_count_p <= 0)) {
+        hot_reload_external_unpin(reload_pin);
+        return 0;
+    }
     // Bound concurrently-unfinished workers (threads + reserved stacks).
     if (st.live_workers->load(std::memory_order_acquire) >= kMaxLiveWorkers) {
         hot_reload_external_unpin(reload_pin);
@@ -719,6 +723,48 @@ bool thread_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_count)
     g_dispatch_base = dispatch_base;
     g_slot_count    = slot_count;
     return true;
+}
+
+void thread_quiesce() {
+    const auto self = std::this_thread::get_id();
+    std::vector<const ThreadSlot*> waited;
+    auto already_waited = [&](const ThreadSlot* p) {
+        for (const ThreadSlot* w : waited)
+            if (w == p) return true;
+        return false;
+    };
+    for (;;) {
+        std::vector<std::shared_ptr<ThreadSlot>> to_join;
+        std::vector<std::shared_ptr<ThreadSlot>> in_flight;
+        {
+            std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
+            g_threads.for_each([&](int64_t /*h*/, std::shared_ptr<ThreadSlot>& s) {
+                if (!s || !s->in_use || s->joined) return;
+                if (s.get() == t_running_slot || s->th.get_id() == self) return;
+                if (!s->joining) {
+                    if (s->th.joinable()) {
+                        s->joining = true;
+                        to_join.push_back(s);
+                    }
+                } else if (!already_waited(s.get())) {
+                    in_flight.push_back(s);
+                }
+            });
+        }
+        if (to_join.empty() && in_flight.empty()) return;
+        for (auto& s : to_join) {
+            if (s->th.joinable()) s->th.join();
+        }
+        if (!to_join.empty()) {
+            std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
+            for (auto& s : to_join) s->joined = true;
+        }
+        for (auto& s : in_flight) {
+            std::unique_lock<std::mutex> dlk(s->done_lock);
+            s->done_cv.wait(dlk, [&] { return s->done; });
+            waited.push_back(s.get());
+        }
+    }
 }
 
 void thread_reset() {

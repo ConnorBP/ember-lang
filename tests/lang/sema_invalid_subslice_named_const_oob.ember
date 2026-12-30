@@ -1,0 +1,8 @@
+// expect-error: sub-slice bounds [7..10] out of range for i64[8]
+// Named global const bounds fold statically and reject out-of-range sub-slices.
+const N: i64 = 10;
+fn main() -> i64 {
+    let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let s: i64[] = a[N - 3..N];
+    return s.len;
+}

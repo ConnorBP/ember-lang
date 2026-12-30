@@ -100,7 +100,8 @@ struct InterpTrap {
     std::vector<std::pair<Loc, const ThinFunction*>> callers;
     bool callers_truncated = false;
     uint8_t n_ops = 0;
-    int64_t ops[2] = {0, 0};
+    bool ops_unsigned = false;
+    int64_t ops[3] = {0, 0, 0};
     InterpTrap() = default;
     InterpTrap(TrapReason r, std::string d = {}) : reason(r), detail(std::move(d)) {}
 };

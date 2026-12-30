@@ -247,6 +247,7 @@ struct ThinLowerer {
     // scopes at or above handler_marks.back() before its Throw op.
     std::vector<size_t> handler_marks;
     int32_t unwind_off = 0;   // hidden i64 frame slot "__unwind$" (lazy)
+    int32_t unwind_tag_off = 0; // GA-LANG-15: hidden i64 frame slot for thrown_type_id (lazy)
     struct PendingPad {
         uint32_t bb; std::vector<size_t> sites; bool repush; int32_t depth;
         std::unordered_set<std::string> byref;
@@ -791,7 +792,7 @@ struct ThinLowerer {
         // Tier 4: try/catch recurses both bodies; throw prescans its expr.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             prescan_block(tc->try_body);
-            prescan_block(tc->catch_body);
+            for (const auto& cc : tc->catches) prescan_block(cc.body);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -869,7 +870,7 @@ struct ThinLowerer {
         }
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_struct_temps_block(tc->try_body, total);
-            count_struct_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_struct_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_struct_temps_expr(*th->value, total); return; }
@@ -961,7 +962,7 @@ struct ThinLowerer {
         }
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_arr_temps_block(tc->try_body, total);
-            count_arr_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_arr_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_arr_temps_expr(*th->value, total); return; }
@@ -1033,7 +1034,7 @@ struct ThinLowerer {
         }
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_str_temps_block(tc->try_body, total);
-            count_str_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_str_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_str_temps_expr(*th->value, total); return; }
@@ -1123,7 +1124,7 @@ struct ThinLowerer {
         }
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_logical_temps_block(tc->try_body, total);
-            count_logical_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_logical_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_logical_temps_expr(*th->value, total); return; }
@@ -1167,7 +1168,7 @@ struct ThinLowerer {
             if (auto* fs = ast_as<const ForStmt*>(s.get())) collect_defers(fs->body);
             if (auto* sw = ast_as<const SwitchStmt*>(s.get())) for (auto& c : sw->cases) collect_defers(c.body);
             if (auto* ms = ast_as<const MatchStmt*>(s.get())) for (auto& arm : ms->arms) collect_defers(arm.body);
-            if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); collect_defers(tc->catch_body); }
+            if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); for (const auto& cc : tc->catches) collect_defers(cc.body); }
         }
     }
 
@@ -1340,8 +1341,11 @@ struct ThinLowerer {
         // F77: try/catch, throw and yield mirror CG::stmt_cost exactly. Before
         // this they fell to `return 1`, so a loop body wrapped in a try block
         // was charged ~2 units per iteration however much it executed.
-        if (auto* tc = ast_as<const TryCatchStmt*>(&s))
-            return cost_add(cost_add(20, block_cost(tc->try_body)), block_cost(tc->catch_body));
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
+            int64_t cost = cost_add(20, block_cost(tc->try_body));
+            for (const auto& cc : tc->catches) cost = cost_add(cost, block_cost(cc.body));
+            return cost;
+        }
         if (auto* th = ast_as<const ThrowStmt*>(&s))
             return cost_add(15, th->value ? expr_cost(*th->value) : 0);
         if (auto* ys = ast_as<const YieldStmt*>(&s))
@@ -1449,10 +1453,16 @@ struct ThinLowerer {
         in.meta.type = &type_i64(); in.meta.width = 8;
     }
     // BoundsCheck: src1 = idx vreg, src2 = len vreg (0 if imm len), imm.i = imm len (when src2==0).
-    void emit_bounds_check(VReg idx, VReg len_vreg, int64_t imm_len, Loc loc, bool range = false) {
+    void emit_bounds_check(VReg idx, VReg len_vreg, int64_t imm_len, Loc loc, bool range = false,
+                           VReg rlo = 0, VReg rhi = 0, VReg rlen = 0) {
         ThinInstr& in = emit(ThinOp::BoundsCheck, 0, idx, len_vreg, loc);
         in.meta.range_check = range ? 1 : 0;
         if (len_vreg == 0) in.imm.i = imm_len;
+        if (range && ctx.debug_trap_locs && rlo && rhi && rlen) {
+            in.args.push_back(rlo);
+            in.args.push_back(rhi);
+            in.args.push_back(rlen);
+        }
         in.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
     }
     // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor
@@ -2206,6 +2216,15 @@ struct ThinLowerer {
         }
         return unwind_off;
     }
+    // GA-LANG-15: preserve thrown_type_id across unwind-pad defers.
+    int32_t unwind_tag_slot() {
+        if (unwind_tag_off == 0) {
+            auto saved_locals = locals; auto saved_types = local_types;
+            unwind_tag_off = alloc_temp(&type_i64());
+            locals = std::move(saved_locals); local_types = std::move(saved_types);
+        }
+        return unwind_tag_off;
+    }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
             if (!cleanup_scopes[i].reached_sites.empty()) return true;
@@ -2469,9 +2488,9 @@ struct ThinLowerer {
                 // both try + catch bodies for nested locals (mirrors CG's
                 // sum_bytes).
                 if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) {
-                    locals_area += 8;  // catch_name (i64)
+                    locals_area += 8 * (int32_t(tc->catches.size()) + 1);  // catch var(s) + optional tag slot
                     sum_bytes(tc->try_body);
-                    sum_bytes(tc->catch_body);
+                    for (const auto& cc : tc->catches) sum_bytes(cc.body);
                 }
             }
         };
@@ -2642,7 +2661,8 @@ struct ThinLowerer {
             const Loc ploc = f.loc;
             {
                 ThinInstr& ce = emit(ThinOp::CatchEntry, 0, 0, 0, ploc);
-                ce.meta.frame_off = unwind_slot(); ce.meta.type = &type_i64(); ce.meta.width = 8;
+                ce.meta.frame_off = unwind_slot(); ce.meta.field_off = unwind_tag_slot();
+                ce.meta.type = &type_i64(); ce.meta.width = 8;
             }
             active_try_depth = p.depth;
             if (p.repush) {
@@ -2662,7 +2682,12 @@ struct ThinLowerer {
             }
             VReg v = new_vreg(&type_i64());
             emit_unwind_frame(ThinOp::LoadFrame, v, 0, ploc);
-            ThinInstr& th = emit(ThinOp::Throw, 0, v, 0, ploc);
+            VReg tag = new_vreg(&type_i64());
+            {
+                ThinInstr& lt = emit(ThinOp::LoadFrame, tag, 0, 0, ploc);
+                lt.meta.frame_off = unwind_tag_slot(); lt.meta.type = &type_i64(); lt.meta.width = 8;
+            }
+            ThinInstr& th = emit(ThinOp::Throw, 0, v, tag, ploc);
             th.meta.type = &type_i64(); th.meta.width = 8;
             set_term_trap(uint8_t(TrapReason::None));
             stmt_gc_temps.clear();
@@ -5025,11 +5050,11 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // 0 <= hi <= len, then 0 <= lo <= hi: unsigned compares against limit+1
             // (len and hi are <= INT64_MAX here, so +1 cannot wrap)
             auto check_le = [&](VReg idx, VReg limit_vreg, int64_t limit_imm) {
-                if (limit_vreg == 0) { emit_bounds_check(idx, 0, limit_imm + 1, loc, true); return; }
+                if (limit_vreg == 0) { emit_bounds_check(idx, 0, limit_imm + 1, loc, true, lo, hi, base_len); return; }
                 VReg lp1 = new_vreg(&type_i64());
                 ThinInstr& ad = emit(ThinOp::Add, lp1, limit_vreg, 0, loc);
                 ad.imm.i = 1; ad.meta.type = &type_i64(); ad.meta.width = 8;
-                emit_bounds_check(idx, lp1, 0, loc, true);
+                emit_bounds_check(idx, lp1, 0, loc, true, lo, hi, base_len);
             };
             if (v->hi) check_le(hi, base_slice ? base_len : 0, n);
             if (v->lo) check_le(lo, v->hi ? hi : (base_slice ? base_len : 0), n);
@@ -6836,21 +6861,17 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 "falling back to tree-walker";
             return;
         }
+        bool any_filtered = false;
+        for (const auto& cc : tc->catches) if (cc.type) { any_filtered = true; break; }
         uint32_t catch_bb = new_block();   // pre-allocate the catch target
         uint32_t end_bb   = new_block();   // pre-allocate the continuation
-        // Bind the catch_name i64 slot up front (the CatchEntry op loads
-        // thrown_value here; the catch body references it as a local). Sema
-        // declared catch_name as i64 in the catch block's scope.
-        // R5: reserve the slot under a HIDDEN name. alloc_local binds the name
-        // in the current (enclosing) scope; binding `catch_name` there made a
-        // same-named outer variable resolve to this slot in the try body (an
-        // uninitialized frame read: stale host stack) and after the statement
-        // (the last thrown value). The name is bound only inside the catch
-        // block below.
+        // Bind the catch value i64 slot up front (the CatchEntry op loads
+        // thrown_value here). Reserved under a hidden temp name so a same-named
+        // outer variable stays untouched in the try body and after the statement.
         int32_t catch_off = alloc_temp(&type_i64());
-        // TryCatch: inline setjmp. meta.slot = catch block id (the catch-entry
-        // rip saved into catch_bufs is block_labels[catch_bb]); meta.frame_off =
-        // the catch_name slot (carried for the CatchEntry op's reference).
+        int32_t tag_off = any_filtered ? alloc_temp(&type_i64()) : 0;
+        // TryCatch: inline setjmp. meta.slot = catch block id; meta.frame_off =
+        // the catch value slot (carried for the CatchEntry op's reference).
         ThinInstr& tcop = emit(ThinOp::TryCatch, 0, 0, 0, loc);
         tcop.meta.slot = int32_t(catch_bb);
         tcop.meta.frame_off = catch_off;
@@ -6869,22 +6890,100 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             set_term_jmp(end_bb);
         }
         // Catch block: a throw's longjmp restored registers + rsp + rip to
-        // land at block_labels[catch_bb]. Load thrown_value into the catch_name
-        // slot, then run the catch body with catch_name visible as a local.
+        // land at block_labels[catch_bb]. Load thrown_value into catch_off
+        // (and thrown_type_id into tag_off if any clause is filtered).
         enter_block(catch_bb);
         ThinInstr& centry = emit(ThinOp::CatchEntry, 0, 0, 0, loc);
         centry.meta.frame_off = catch_off;
+        centry.meta.field_off = tag_off;
         centry.meta.type = &type_i64(); centry.meta.width = 8;
-        {
+        if (tc->catches.size() == 1 && !tc->catches[0].type) {
+            const auto& cc = tc->catches[0];
             auto saved_locals = locals;
             auto saved_types = local_types;
-            locals.set(tc->catch_name, catch_off);
-            local_types.set(tc->catch_name, &type_i64());
-            lower_block(tc->catch_body);
+            locals.set(cc.name, catch_off);
+            local_types.set(cc.name, &type_i64());
+            lower_block(cc.body);
             locals = std::move(saved_locals);
             local_types = std::move(saved_types);
+            if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+        } else {
+            bool has_catch_all = false;
+            for (const auto& cc : tc->catches) {
+                if (!cc.type) {
+                    auto saved_locals = locals;
+                    auto saved_types = local_types;
+                    locals.set(cc.name, catch_off);
+                    local_types.set(cc.name, &type_i64());
+                    lower_block(cc.body);
+                    locals = std::move(saved_locals);
+                    local_types = std::move(saved_types);
+                    if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+                    has_catch_all = true;
+                    break;
+                }
+                const Type* et = cc.type.get();
+                const int64_t want_tag = enum_error_tag(et->enum_name);
+                uint32_t body_bb = new_block();
+                uint32_t next_bb = new_block();
+                VReg tag_v = new_vreg(&type_i64());
+                {
+                    ThinInstr& lt = emit(ThinOp::LoadFrame, tag_v, 0, 0, loc);
+                    lt.meta.frame_off = tag_off; lt.meta.type = &type_i64(); lt.meta.width = 8;
+                }
+                VReg want_v = new_vreg(&type_i64());
+                {
+                    ThinInstr& wc = emit(ThinOp::ConstInt, want_v, 0, 0, loc);
+                    wc.imm.i = want_tag; wc.meta.type = &type_i64(); wc.meta.width = 8;
+                }
+                VReg cond = new_vreg(&type_bool());
+                {
+                    ThinInstr& cmp = emit(ThinOp::Cmp, cond, tag_v, want_v, loc);
+                    cmp.meta.cmp = 0; /* Eq */ cmp.meta.type = &type_i64(); cmp.meta.width = 8;
+                }
+                set_term_branch(cond, body_bb, next_bb);
+                enter_block(body_bb);
+                int32_t var_off = alloc_temp(et);
+                {
+                    VReg val_v = new_vreg(&type_i64());
+                    ThinInstr& lv = emit(ThinOp::LoadFrame, val_v, 0, 0, loc);
+                    lv.meta.frame_off = catch_off; lv.meta.type = &type_i64(); lv.meta.width = 8;
+                    ThinInstr& sv = emit(ThinOp::StoreFrame, 0, val_v, 0, loc);
+                    sv.meta.frame_off = var_off; sv.meta.type = et;
+                    sv.meta.width = value_bytes(et, ctx.structs);
+                }
+                {
+                    auto saved_locals = locals;
+                    auto saved_types = local_types;
+                    locals.set(cc.name, var_off);
+                    local_types.set(cc.name, et);
+                    lower_block(cc.body);
+                    locals = std::move(saved_locals);
+                    local_types = std::move(saved_types);
+                }
+                if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+                enter_block(next_bb);
+            }
+            if (!has_catch_all) {
+                // No clause matched: run enclosing defers, then re-throw with
+                // the original (value, tag).
+                const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+                if (scopes_have_sites_from(mark)) emit_cleanups_to(mark, loc);
+                VReg val_v = new_vreg(&type_i64());
+                {
+                    ThinInstr& lv = emit(ThinOp::LoadFrame, val_v, 0, 0, loc);
+                    lv.meta.frame_off = catch_off; lv.meta.type = &type_i64(); lv.meta.width = 8;
+                }
+                VReg tag_v = new_vreg(&type_i64());
+                {
+                    ThinInstr& lt = emit(ThinOp::LoadFrame, tag_v, 0, 0, loc);
+                    lt.meta.frame_off = tag_off; lt.meta.type = &type_i64(); lt.meta.width = 8;
+                }
+                ThinInstr& rth = emit(ThinOp::Throw, 0, val_v, tag_v, loc);
+                rth.meta.type = &type_i64(); rth.meta.width = 8;
+                set_term_trap(uint8_t(TrapReason::None));
+            }
         }
-        if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
         // Continuation end block.
         enter_block(end_bb);
         return;
@@ -6914,6 +7013,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             ThinInstr& z = emit(ThinOp::ConstInt, val, 0, 0, loc);
             z.imm.i = 0; z.meta.type = &type_i64(); z.meta.width = 8;
         }
+        // GA-LANG-15: tag 0 for plain integers, non-zero hash for typed enums.
+        int64_t err_tag = 0;
+        if (th->value && th->value->ty && !th->value->ty->enum_name.empty())
+            err_tag = enum_error_tag(th->value->ty->enum_name);
         // GA-LANG-01: run the pending defers of every scope between here and the
         // innermost in-function handler before leaving. The value is parked in
         // a frame slot across the cleanup blocks (vregs are not durable there).
@@ -6926,7 +7029,13 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 emit_unwind_frame(ThinOp::LoadFrame, val, 0, loc);
             }
         }
-        ThinInstr& top = emit(ThinOp::Throw, 0, val, 0, loc);
+        VReg tag_v = 0;
+        if (err_tag != 0) {
+            tag_v = new_vreg(&type_i64());
+            ThinInstr& tc_i = emit(ThinOp::ConstInt, tag_v, 0, 0, loc);
+            tc_i.imm.i = err_tag; tc_i.meta.type = &type_i64(); tc_i.meta.width = 8;
+        }
+        ThinInstr& top = emit(ThinOp::Throw, 0, val, tag_v, loc);
         top.meta.type = &type_i64(); top.meta.width = 8;
         // A throw never falls through. Seal this block with a Trap terminator
         // (unreachable: the emit either longjmps or traps) + start a fresh

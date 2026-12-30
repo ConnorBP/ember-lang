@@ -1,0 +1,12 @@
+// expect: TRAP
+// GA-LANG-15: non-matching filtered catch re-throws and traps UnhandledThrow.
+enum ErrA : i32 { X = 1 }
+enum ErrB : i32 { Y = 1 }
+
+fn main() -> i64 {
+    try {
+        throw ErrB::Y;
+    } catch (e: ErrA) {
+        return 1;
+    }
+}

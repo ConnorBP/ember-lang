@@ -1,0 +1,84 @@
+// expect: 42
+// GA-LANG-15: throwing typed-enum values and catching with filtered
+// `catch (e: ErrKind)`, chained catches, untyped catch-all, and namespaced enums.
+enum Err : i32 {
+    NotFound = 1,
+    Io = 2,
+    Timeout = 3
+}
+
+enum Warn : u8 {
+    Slow = 1,
+    Retry = 2
+}
+
+namespace Net {
+    enum Failure : i64 {
+        Reset = 5,
+        Closed = 9
+    }
+}
+
+fn make_timeout() -> Err {
+    return Err::Timeout;
+}
+
+fn main() -> i64 {
+    let mut sum: i64 = 0;
+
+    // 1. Direct variant throw + matching filtered catch.
+    try {
+        throw Err::Io;
+    } catch (e: Err) {
+        if (e == Err::Io) { sum = sum + 10; }
+    }
+
+    // 2. Local enum variable throw + chained catches.
+    let local_err: Err = Err::NotFound;
+    try {
+        throw local_err;
+    } catch (w: Warn) {
+        return 101;
+    } catch (e: Err) {
+        if (e == Err::NotFound) { sum = sum + 5; }
+    } catch (other) {
+        return 102;
+    }
+
+    // 3. Function return enum throw.
+    try {
+        throw make_timeout();
+    } catch (e: Err) {
+        match (e) {
+            Err::Timeout => { sum = sum + 7; }
+            _ => { return 103; }
+        }
+    }
+
+    // 4. Untyped catch-all still catches a typed enum as i64.
+    try {
+        throw Err::Io;
+    } catch (any) {
+        sum = sum + any; // +2
+    }
+
+    // 5. Plain integer throw does NOT match a filtered catch; falls through to catch-all.
+    try {
+        throw 4;
+    } catch (e: Err) {
+        return 104;
+    } catch (any) {
+        sum = sum + any; // +4
+    }
+
+    // 6. Namespaced typed enum throw + qualified filtered catch.
+    try {
+        throw Net::Failure::Reset;
+    } catch (e: Err) {
+        return 105;
+    } catch (ne: Net::Failure) {
+        if (ne == Net::Failure::Reset) { sum = sum + 14; }
+    }
+
+    return sum; // 10 + 5 + 7 + 2 + 4 + 14 = 42
+}

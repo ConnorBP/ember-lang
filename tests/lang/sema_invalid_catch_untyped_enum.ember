@@ -1,0 +1,10 @@
+// expect: SEMA ERROR
+// GA-LANG-15: untyped enums have no runtime type tag and cannot filter catch.
+enum Untyped { A = 1, B = 2 }
+fn main() -> i64 {
+    try {
+        throw Untyped::A;
+    } catch (e: Untyped) {
+        return 1;
+    }
+}

@@ -1,0 +1,10 @@
+// expect: 42
+// Runtime checked casts to a u64-backed enum whose variants span the signed/unsigned boundary.
+enum Big : u64 { Lo = 0, Mid1 = 0x7FFFFFFFFFFFFFFF, Mid2 = 0x8000000000000000, Hi = 0xFFFFFFFFFFFFFFFF }
+fn mk(n: u64) -> Big { return n as Big; }
+fn main() -> i64 {
+    let a: u64 = 0x7FFFFFFFFFFFFFFF;
+    let b: u64 = 0x8000000000000000;
+    let c: u64 = 0xFFFFFFFFFFFFFFFF;
+    return (mk(0) == Big::Lo && mk(a) == Big::Mid1 && mk(b) == Big::Mid2 && mk(c) == Big::Hi) ? 42 : 1;
+}

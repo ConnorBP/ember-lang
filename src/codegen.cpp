@@ -406,8 +406,12 @@ struct CG {
         DbgLocScope(const DbgLocScope&) = delete;
         DbgLocScope& operator=(const DbgLocScope&) = delete;
     };
-    // Bounds-check operands for the capture call.
-    struct TrapOps { Reg idx; bool len_imm; Reg len; int64_t len_v; };
+    // Bounds-check / div / overflow / slice-range operands for the capture call.
+    struct TrapOps {
+        Reg idx; bool len_imm; Reg len; int64_t len_v;
+        TrapOpMode mode = TrapOpMode::Pair;
+        Reg op2 = Reg::rax;
+    };
 
     CG(const CodeGenCtx& c, const FuncDecl& fn) : ctx(c), f(fn) {
         enable_local_regalloc = c.enable_local_regalloc;
@@ -600,12 +604,13 @@ struct CG {
     // "RUNTIME: array bounds exceeded" - a less specific description, but a
     // script-crashing bounds violation either way, with the process staying
     // alive exactly as required.
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true, const TrapOps* override_ops = nullptr) {
         e.cmp_reg_reg(idx_reg, len_reg); // sets flags from idx-len
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok); // idx < len (unsigned) -> in bounds, continue
         { TrapOps o{idx_reg, false, len_reg, 0};
-          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &o : nullptr); }
+          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range",
+                    override_ops ? override_ops : (report_ops ? &o : nullptr)); }
         e.bind(ok);
     }
     // Same idea, but against a compile-time-known length (a fixed array's N).
@@ -645,19 +650,32 @@ struct CG {
             // before every Win64 call.  Reserve exactly the mandatory 32-byte
             // shadow space plus only the padding required by the tracked
             // parity (normally 0; 8 while a temporary value is pushed).
-            const int32_t call_frame = e.win64_call_frame_size(32);
+            const int32_t frame_need = (ops && trap_op_mode_is_ex(ops->mode)) ? 48 : 32;
+            const int32_t call_frame = e.win64_call_frame_size(frame_need);
             e.sub_reg_imm32(Reg::rsp, call_frame);
-            // GA-DIAG-04: under --debug, record the trap site (and bounds operands)
+            // GA-DIAG-04: under --debug, record the trap site (and operands)
             // before the unchanged stub sequence below.
             if (dbg) {
-                if (const void* cap = debug_trap_capture_fn(TrapCaptureAbi::Win64, ops != nullptr)) {
+                const bool is_ex = ops && trap_op_mode_is_ex(ops->mode);
+                const void* cap = is_ex
+                    ? debug_trap_capture_ex_fn(TrapCaptureAbi::Win64)
+                    : debug_trap_capture_fn(TrapCaptureAbi::Win64, ops != nullptr);
+                if (cap) {
                     if (ops) {
                         auto staging = [](Reg r) { return r == Reg::r10 || r == Reg::r11; };
-                        if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
-                            throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+                        if (staging(ops->idx) || (!ops->len_imm && ops->mode != TrapOpMode::Single && staging(ops->len)) ||
+                            (ops->mode == TrapOpMode::Triple && staging(ops->op2)))
+                            throw std::logic_error("emit_trap: trap operand lives in a capture staging register");
+                        if (ops->mode == TrapOpMode::Triple) e.store_reg_mem(Reg::rsp, 32, ops->op2);
                         e.mov_reg_reg(Reg::r10, ops->idx);
-                        if (ops->len_imm) mov_imm64(Reg::r11, ops->len_v);
-                        else              e.mov_reg_reg(Reg::r11, ops->len);
+                        if (ops->mode == TrapOpMode::Single) mov_imm64(Reg::r11, 0);
+                        else if (ops->len_imm)               mov_imm64(Reg::r11, ops->len_v);
+                        else                                 e.mov_reg_reg(Reg::r11, ops->len);
+                        if (is_ex) {
+                            if (ops->mode != TrapOpMode::Triple) { mov_imm64(Reg::rax, 0); e.store_reg_mem(Reg::rsp, 32, Reg::rax); }
+                            mov_imm64(Reg::rax, int64_t(ops->mode));
+                            e.store_reg_mem(Reg::rsp, 40, Reg::rax);
+                        }
                     }
                     if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
                     else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
@@ -1336,7 +1354,7 @@ struct CG {
         // Tier 4: recurse into try/catch bodies; prescan the throw expr.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             prescan_block(tc->try_body);
-            prescan_block(tc->catch_body);
+            for (const auto& cc : tc->catches) prescan_block(cc.body);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -1433,7 +1451,7 @@ struct CG {
         // Tier 4: recurse into try/catch bodies for struct-temp counting.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_struct_temps_block(tc->try_body, total);
-            count_struct_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_struct_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -1550,7 +1568,7 @@ struct CG {
         // Tier 4: recurse into try/catch bodies for array-temp counting.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_arr_temps_block(tc->try_body, total);
-            count_arr_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_arr_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -1635,7 +1653,7 @@ struct CG {
         // Tier 4: recurse into try/catch bodies for string-temp counting.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_str_temps_block(tc->try_body, total);
-            count_str_temps_block(tc->catch_body, total);
+            for (const auto& cc : tc->catches) count_str_temps_block(cc.body, total);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -1710,7 +1728,7 @@ struct CG {
         // Tier 4: recurse into try/catch bodies for pin-ref counting.
         if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_pin_refs_block(tc->try_body, counts);
-            count_pin_refs_block(tc->catch_body, counts);
+            for (const auto& cc : tc->catches) count_pin_refs_block(cc.body, counts);
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -1869,6 +1887,7 @@ struct CG {
             e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xF9 : 0xF8); e.byte(uint8_t(64 - bits));
         };
         sx(false); sx(true);
+        if (dbg) e.mov_reg_reg(Reg::r9, Reg::rax);   // preserve lhs for trap operands
         switch (op) {
             case BinExpr::Op::Sub: e.sub_reg_reg(Reg::rax, Reg::rcx); break;
             case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
@@ -1884,7 +1903,8 @@ struct CG {
             e.cmp_reg_reg(Reg::r11, Reg::rax);
             e.jcc(Cond::e, ok);
         }
-        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        { const TrapOps oops{Reg::r9, false, Reg::rcx, 0, TrapOpMode::Pair};
+          emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &oops); }
         e.bind(ok);
     }
     // D2: checked signed negate of rax at `bits` (traps on MIN_w).
@@ -1898,7 +1918,8 @@ struct CG {
         mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
         e.cmp_reg_reg(Reg::rax, Reg::r11);
         e.jcc(Cond::ne, ok);
-        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        { const TrapOps nops{Reg::rax, true, Reg::rax, 0, TrapOpMode::Single};
+          emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &nops); }
         e.bind(ok);
         e.byte(0x48); e.byte(0xF7); e.byte(0xD8);   // neg rax
     }
@@ -1916,7 +1937,7 @@ struct CG {
         }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
-        { const TrapOps zops{Reg::rax, true, Reg::rcx, 0};
+        { const TrapOps zops{Reg::rax, true, Reg::rcx, 0, is_unsigned ? TrapOpMode::PairUnsigned : TrapOpMode::Pair};
           emit_trap(int(TrapReason::DivByZero), "integer division by zero", &zops); }
         e.bind(nonzero);
         if (!is_unsigned) {
@@ -2472,6 +2493,7 @@ struct CG {
     // ---- GA-LANG-01: unwind pads + throw-site cleanup (mirrors ThinLowerer) ----
     std::vector<size_t> handler_marks;   // cleanup_scopes.size() at each in-function handler
     int32_t unwind_off = 0;
+    int32_t unwind_tag_off = 0;
     int32_t unwind_slot() {
         if (unwind_off == 0) {
             auto sl = locals; auto st = local_types;
@@ -2479,6 +2501,14 @@ struct CG {
             locals = std::move(sl); local_types = std::move(st);
         }
         return unwind_off;
+    }
+    int32_t unwind_tag_slot() {
+        if (unwind_tag_off == 0) {
+            auto sl = locals; auto st = local_types;
+            unwind_tag_off = alloc_local("__unwind_tag$", &type_i64());
+            locals = std::move(sl); local_types = std::move(st);
+        }
+        return unwind_tag_off;
     }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
@@ -2575,8 +2605,11 @@ struct CG {
             emit_store_gc_head(Reg::rax);
         }
     }
-    // rax = thrown value: store it, then longjmp to the innermost handler or trap.
-    void emit_throw_rax() {
+    // rax = thrown value (r10 = type tag if has_tag_in_r10, else 0): store
+    // both, then longjmp to the innermost handler or trap.
+    void emit_throw_rax(bool has_tag_in_r10 = false) {
+        if (!has_tag_in_r10) mov_imm64(Reg::r10, 0);
+        e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::r10);
         // store the thrown value in context_t::thrown_value
         e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
         // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
@@ -5071,13 +5104,14 @@ void CG::eval(const Expr& ex) {
             e.load_reg_mem(Reg::rcx, Reg::rsp, 24);   // hi
             e.add_reg_imm32(Reg::rsp, 32);
             if (!proven) {
+                const TrapOps rops{Reg::r8, false, Reg::rcx, 0, TrapOpMode::Triple, Reg::r9};
                 if (v->hi) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
-                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, false);  // hi (unsigned) <= len
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, true, &rops);  // hi (unsigned) <= len
                 }
                 if (v->lo) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
-                    emit_bounds_check_reg(Reg::r8, Reg::rdx, false);   // lo (unsigned) <= hi
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx, true, &rops);   // lo (unsigned) <= hi
                 }
             }
             const int32_t width = value_bytes(bt->elem.get(), ctx.structs);
@@ -5234,6 +5268,8 @@ void CG::exec_block(const Block& b) {
         emit_catch_landing_gc_restore();
         e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
         e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+        e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
+        e.store_reg_mem(Reg::rbp, unwind_tag_slot(), Reg::rax);
         if (sc.repush) { emit_try_push(sc.pad_label); ++active_try_depth; }
         {
             auto saved_byref = byref_cell_locals;
@@ -5243,7 +5279,8 @@ void CG::exec_block(const Block& b) {
         }
         if (sc.repush) { emit_try_pop(); --active_try_depth; }
         e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
-        emit_throw_rax();
+        e.load_reg_mem(Reg::r10, Reg::rbp, unwind_tag_slot());
+        emit_throw_rax(/*has_tag_in_r10=*/true);
         e.bind(after);
     }
     cleanup_scopes.pop_back();
@@ -6189,17 +6226,70 @@ void CG::exec_stmt_body(const Stmt& s) {
         // catch_name slot here, then exec_block(catch_body) runs in a scope
         // that includes it. exec_block snapshots/restores locals, so we set
         // up catch_name in `locals` before exec_block and it's visible inside.
-        {
+        if (tc->catches.size() == 1 && !tc->catches[0].type) {
+            const auto& cc = tc->catches[0];
             auto saved_locals = locals;
             auto saved_types = local_types;
-            int32_t catch_off = alloc_local(tc->catch_name, &type_i64());
+            int32_t catch_off = alloc_local(cc.name, &type_i64());
             // load thrown_value into the catch variable's slot
             e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
             store_rax_to_rbp(*this, catch_off);
             // run the catch body (catch_name is now a visible local)
-            exec_block(tc->catch_body);
+            exec_block(cc.body);
             locals = std::move(saved_locals);
             local_types = std::move(saved_types);
+        } else {
+            auto saved_slot_locals = locals;
+            auto saved_slot_types = local_types;
+            int32_t val_off = alloc_local("__catch_val$", &type_i64());
+            int32_t tag_off = alloc_local("__catch_tag$", &type_i64());
+            locals = std::move(saved_slot_locals);
+            local_types = std::move(saved_slot_types);
+            e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
+            store_rax_to_rbp(*this, val_off);
+            e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
+            store_rax_to_rbp(*this, tag_off);
+            bool has_catch_all = false;
+            for (const auto& cc : tc->catches) {
+                if (!cc.type) {
+                    auto saved_locals = locals;
+                    auto saved_types = local_types;
+                    int32_t catch_off = alloc_local(cc.name, &type_i64());
+                    e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
+                    store_rax_to_rbp(*this, catch_off);
+                    exec_block(cc.body);
+                    locals = std::move(saved_locals);
+                    local_types = std::move(saved_types);
+                    e.jmp(end_label);
+                    has_catch_all = true;
+                    break;
+                }
+                Label next_label = e.alloc_label();
+                const Type* et = cc.type.get();
+                e.load_reg_mem(Reg::rax, Reg::rbp, tag_off);
+                mov_imm64(Reg::r11, enum_error_tag(et->enum_name));
+                e.cmp_reg_reg(Reg::rax, Reg::r11);
+                e.jcc(Cond::ne, next_label);
+                {
+                    auto saved_locals = locals;
+                    auto saved_types = local_types;
+                    int32_t catch_off = alloc_local(cc.name, et);
+                    e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
+                    store_rax_to_rbp(*this, catch_off);
+                    exec_block(cc.body);
+                    locals = std::move(saved_locals);
+                    local_types = std::move(saved_types);
+                }
+                e.jmp(end_label);
+                e.bind(next_label);
+            }
+            if (!has_catch_all) {
+                const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+                if (scopes_have_sites_from(mark)) emit_cleanups_to(mark);
+                e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
+                e.load_reg_mem(Reg::r10, Reg::rbp, tag_off);
+                emit_throw_rax(/*has_tag_in_r10=*/true);
+            }
         }
         e.bind(end_label);
         return;
@@ -6220,8 +6310,11 @@ void CG::exec_stmt_body(const Stmt& s) {
                       "throw requires a context register (use_context_reg)");
             return;
         }
-        // eval the throw expression (i64 result in rax)
+        // eval the throw expression (i64/enum result in rax)
         eval(*th->value);
+        int64_t err_tag = 0;
+        if (th->value && th->value->ty && !th->value->ty->enum_name.empty())
+            err_tag = enum_error_tag(th->value->ty->enum_name);
         // GA-LANG-01: run the pending defers of every scope between here and
         // the innermost in-function handler before leaving (value parked in
         // the hidden frame slot across the cleanup code).
@@ -6233,7 +6326,12 @@ void CG::exec_stmt_body(const Stmt& s) {
                 e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
             }
         }
-        emit_throw_rax();
+        if (err_tag != 0) {
+            mov_imm64(Reg::r10, err_tag);
+            emit_throw_rax(/*has_tag_in_r10=*/true);
+        } else {
+            emit_throw_rax();
+        }
         return;
     }
     // #21 coroutine yield: `yield expr;` suspends the coroutine + hands `expr`
@@ -6504,8 +6602,11 @@ int64_t CG::stmt_cost(const Stmt& s) {
     if (auto* ds = ast_as<const DeferStmt*>(&s))
         return ds->expr ? cost_add(1, expr_cost(*ds->expr)) : 1;
     // Tier 4: try/catch setjmp/longjmp overhead + both body blocks.
-    if (auto* tc = ast_as<const TryCatchStmt*>(&s))
-        return cost_add(cost_add(20, block_cost(tc->try_body)), block_cost(tc->catch_body));
+    if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
+        int64_t cost = cost_add(20, block_cost(tc->try_body));
+        for (const auto& cc : tc->catches) cost = cost_add(cost, block_cost(cc.body));
+        return cost;
+    }
     // Tier 4: throw — expr eval + longjmp sequence (~15 instructions).
     if (auto* th = ast_as<const ThrowStmt*>(&s))
         return cost_add(15, th->value ? expr_cost(*th->value) : 0);
@@ -6726,9 +6827,9 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // (alloc_local in exec_stmt's TryCatchStmt case). Recurse into
             // both try + catch bodies for nested locals.
             if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) {
-                locals_area += 8;  // catch_name (i64)
+                locals_area += 8 * (int32_t(tc->catches.size()) + 2);  // catch var(s) + val/tag temps
                 sum_bytes(tc->try_body);
-                sum_bytes(tc->catch_body);
+                for (const auto& cc : tc->catches) sum_bytes(cc.body);
             }
         }
     };
@@ -6779,7 +6880,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             if (auto* sw = ast_as<const SwitchStmt*>(s.get())) for (auto& c : sw->cases) collect_defers(c.body);
             if (auto* ms = ast_as<const MatchStmt*>(s.get())) for (auto& arm : ms->arms) collect_defers(arm.body);
             // Tier 4: recurse into try/catch bodies for defer collection.
-            if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); collect_defers(tc->catch_body); }
+            if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); for (const auto& cc : tc->catches) collect_defers(cc.body); }
         }
     };
     collect_defers(f.body);

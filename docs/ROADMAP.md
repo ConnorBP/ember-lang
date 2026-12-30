@@ -1465,6 +1465,69 @@ AArch64 (Apple Clang + Ninja, AAPCS64). The tree-walker codegen is Win64-only;
 the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm64`). See
 `docs/spec/CODEGEN_SPEC.md` (x86-64) + `docs/spec/CODEGEN_SPEC_ARM64.md` (ARM64).
 
+**Feature x platform matrix (`GA-PLAT-03`):**
+
+Audited against `CMakeLists.txt`, `.github/workflows/{ci,release,filter-plugin}.yml`,
+`src/`, `extensions/`, `examples/`, `console/`, and `web/console/`.
+
+Legend: `Yes` = implemented and exercised in CI; `Yes (QEMU)` = implemented and
+exercised under `qemu-aarch64` (real-hardware icache / 16K-64K page checks still
+pending); `Partial` = subset, arch-neutral code without platform CI/tests, or
+missing packaging/runtime pieces (see footnotes); `No` = unsupported, stubbed
+fail-closed, or excluded from the build.
+
+| Feature | Linux x86-64 | Linux ARM64 | Windows x86-64 | macOS ARM64 | macOS x86-64 | Web / WASM | iOS (`EMBER_NO_JIT`) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| JIT | Yes [^1] | Yes (QEMU) [^2] | Yes [^3] | Yes [^4] | No [^5] | Partial [^6] | No [^7] |
+| Tree-walker | No [^8] | No [^8] | Yes [^8] | No [^8] | No [^5] | No [^8] | No [^8] |
+| Regalloc | Yes [^9] | Yes (QEMU) [^10] | Yes [^11] | Yes [^10] | No [^5] | No [^12] | No [^12] |
+| Coroutines | Yes [^13] | Yes (QEMU) [^14] | Yes [^15] | Yes [^14] | No [^16] | No [^17] | No [^17] |
+| Threads | Yes [^18] | Yes (QEMU) [^18] | Yes [^18] | Yes [^18] | No [^5] | No [^17] | No [^17] |
+| Keyed dispatch | No [^19] | No [^19] | Yes [^19] | No [^19] | No [^19] | No [^19] | No [^19] |
+| `@obf_keyed` | No [^20] | No [^20] | Yes [^20] | No [^20] | No [^5] | No [^20] | No [^20] |
+| Polymorphic | Partial [^21] | Partial [^21] | Yes [^21] | Partial [^21] | No [^5] | Partial [^21] | Partial [^21] |
+| `.em` v5 | Yes [^22] | Yes (QEMU) [^22] | Yes [^22] | Yes [^22] | No [^23] | No [^24] | No [^24] |
+| Bundler | Yes [^25] | Yes (QEMU) [^25] | Yes [^25] | Partial [^25] | No [^5] | No [^26] | No [^26] |
+| VST3 | Partial [^27] | No [^28] | Partial [^27] | Partial [^27] | No [^28] | No [^29] | No [^29] |
+| Console | Yes [^30] | Yes (QEMU) [^30] | No [^31] | Partial [^32] | No [^31] | Yes [^33] | No [^34] |
+
+Footnotes:
+
+- [^1]: ThinIR `emit_x64` in SysV AMD64 mode (`src/dispatch_abi.hpp:239`, `src/thin_emit.cpp:226`), `mmap`/`mprotect` W^X (`src/platform.cpp:254`), `-fcf-protection=branch` (CET-IBT, `CMakeLists.txt:173`). Tested in `linux-x64` and `sanitizer-linux` CI; shipped in `release.yml`.
+- [^2]: ThinIR `emit_arm64` AAPCS64 (`src/platform.cpp:263` calls `__builtin___clear_cache`). Exercised by required (non-advisory) `linux-arm64-qemu` and `linux-arm64-bti` CI jobs and `release.yml`; real-hardware icache and 16K/64K-page validation remain pending.
+- [^3]: Win64 `emit_x64` plus tree-walker fallback, `VirtualAlloc`/`VirtualProtect` W^X (`src/platform.cpp:62`). Tested in `build-test` CI; shipped in `release.yml`.
+- [^4]: ThinIR `emit_arm64` AAPCS64, `MAP_JIT` with `pthread_jit_write_protect_np` and `sys_icache_invalidate` (`src/platform.cpp:153`). Tested in `macos-arm64` and `sanitizer-macos` CI; shipped in `release.yml`.
+- [^5]: Unsupported host: `kDefaultTargetArch` falls through to `X64_Win64` (`src/dispatch_abi.hpp:242`), `src/em_file.hpp:296` tags `cc=unsupported-win64-on-sysv;`, and no Darwin SysV thunks exist. `filter-plugin.yml` `macos-intel` is manual (`workflow_dispatch`) with `continue-on-error: true`.
+- [^6]: No native JIT (`EMBER_WASM_INTERP` forces `EMBER_NO_JIT`, `CMakeLists.txt:58`). Browser console carts compile ThinIR to WebAssembly via `src/thin_emit_wasm.cpp` and `console/core/console_wasm.cpp`, falling back to `src/thin_interp.cpp`. `ember_wasm` CLI is interpreter-only, and wasm2js disables WASM carts (`EMBER_CONSOLE_NO_WASM_CARTS`).
+- [^7]: `EMBER_TARGET_IOS` / `CMAKE_SYSTEM_NAME=iOS` forces `EMBER_NO_JIT` (`CMakeLists.txt:52-56`); `src/platform.cpp:10` and `src/jit_memory.cpp:14` stub executable memory. Interpreter-only target; no CI build yet (`GA-IOS-01`).
+- [^8]: `src/codegen.cpp:7458` fails closed at runtime on ARM64 and Linux x86-64 (ThinIR-only); only Win64 x86-64 uses the tree-walker fallback (for `for-each`, `match`, `defer`, `@obf*`, or when the IR backend is disabled). WASM and iOS use `src/thin_interp.cpp` (plus `thin_emit_wasm.cpp` for browser console carts).
+- [^9]: `src/regalloc.cpp:284` X64 pool excludes `rsi`/`rdi` on Linux SysV AMD64 because they are caller-saved argument registers, leaving `rbx`, `r12`, `r13`, `r15`.
+- [^10]: `src/regalloc.cpp:73` AAPCS64 pool uses `x20..x24` (catch-saved) plus `x25..x28` (leaf-only when `!may_unwind`), avoiding `x19` (context register).
+- [^11]: `src/regalloc.cpp:47` X64 pool uses `rbx`, `r12`, `r13`, `r15`, `rsi`, `rdi` (`r15` excluded in keyed mode; `rsi`/`rdi` dropped when `may_unwind`).
+- [^12]: `src/thin_interp.cpp` executes over virtual frames and `src/thin_emit_wasm.cpp` emits WASM locals; `run_regalloc` is not used.
+- [^13]: `src/linux_x64_ctx_switch.S` with `extensions/coroutine/ext_coroutine.cpp` and `mmap` guard-paged stacks (`CMakeLists.txt:530`).
+- [^14]: Dual Mach-O/ELF `src/darwin_arm64_ctx_switch.S` (with `bti c` landing pads on Linux) and `extensions/coroutine/ext_coroutine.cpp` (`CMakeLists.txt:523`).
+- [^15]: Win32 fibers (`CreateFiber`/`SwitchToFiber`) in `extensions/coroutine/ext_coroutine.cpp` (`CMakeLists.txt:521`); keyed mode rejects `coroutine_start` fail-closed.
+- [^16]: `CMakeLists.txt:535` selects `extensions/coroutine/ext_coroutine_stub.cpp` (no Darwin x86-64 ctx-switch `.S`).
+- [^17]: Excluded from the build when `EMBER_WASM_INTERP` is ON (`CMakeLists.txt:512`). Note: `CMakeLists.txt:512` does not gate on `EMBER_NO_JIT`, so iOS still compiles `ext_thread`/`ext_coroutine`, though `thin_interp.cpp` has no coroutine or thread execution support (`GA-IOS-02`).
+- [^18]: `extensions/thread/ext_thread.cpp` (`std::thread`, per-thread `context_t`). `in_context_threads` runs on `build-test` (Windows) and `macos-arm64` (real Apple Silicon); `linux-arm64-qemu` skips it (`tools/ci/ci_coverage_exceptions.txt:12`).
+- [^19]: Win64-only today: keyed asm thunks live in `src/engine.cpp:414-1390` (`r15` route word) and `EMBER_LOADER_KEYED_CALLS=1` only on `_WIN32` x86-64 without `EMBER_NO_JIT`/`EMBER_WASM_INTERP` (`src/em_loader.cpp:49-53`). Linux x86-64, ARM64, WASM, and `EMBER_NO_JIT` take fail-closed stubs (`src/engine.cpp:1391-1645`); `src/thin_emit_arm64.cpp:5643` rejects keyed cross-module calls. Note: `src/engine.cpp:414` excludes `__linux__` without excluding `__APPLE__`, though `EMBER_LOADER_KEYED_CALLS=0` on macOS.
+- [^20]: `src/thin_lower.cpp:2365` marks `@obf_keyed` as `non_serializable` (no ThinOp representation), forcing tree-walker fallback, which fails closed on ThinIR-only targets. `emit_cpuid_gate()` (`src/codegen.cpp:3421`) uses x86 `CPUID.1:EAX`; `current_cpuid_signature()` returns 0 on non-x86.
+- [^21]: The polymorphic IR transforms (`extensions/obf/ext_obf.cpp`, `src/polymorphic_options.cpp`, `src/seed_derivation.cpp`, `src/thin_ir_mutation.cpp`) are arch-neutral C++ with no platform `#if` guards and are wired into `ember_cli --profile` (`examples/ember_cli.cpp:90,102-103`). However, the `polymorphic_pass` and `polymorphic_cli` ctest harnesses are `WIN32`-only (`CMakeLists.txt:3061,3079`), so non-Windows targets lack automated test coverage here.
+- [^22]: `src/em_writer.cpp:397` / `src/em_loader.cpp`. Linux x86-64 (`os=linux;cc=sysv-x64;code=x64-v2`), Linux ARM64 (`os=linux;cc=aapcs64;code=arm64-v1`), and macOS ARM64 (`os=darwin;cc=aapcs64;code=arm64-v1`) support all-IR v5; Windows x86-64 (`os=windows;cc=win64-x64;code=x64-v1`) also supports explicit `allow_raw_x86=true` mixed v5. Tested across `build-test`, `linux-x64`, `linux-arm64-qemu`, `macos-arm64`, and sanitizer CI jobs.
+- [^23]: `src/em_file.hpp:296` emits `cc=unsupported-win64-on-sysv;` with no supported native loader/execution host.
+- [^24]: `src/em_loader.cpp` still requires native re-emit + `alloc_executable` (stubbed under `EMBER_NO_JIT` / `EMBER_WASM_INTERP`); there is no interpreter `.em` v5 load path yet (`GA-IOS-04`). `src/em_file.hpp:280` already defines `os=ios;`.
+- [^25]: `ember_bundle` + `ember_stub_main` (`CMakeLists.txt:1613-1636`) are built and packaged in `release.yml` on Linux x86-64, Linux ARM64, Windows x86-64, and macOS ARM64. `bundler_test` is `WIN32`-only (`CMakeLists.txt:1696`); `bundle_stack_overflow` and `ember_selfhost_preview` skip `APPLE` (`CMakeLists.txt:1645,1704`).
+- [^26]: Excluded under `EMBER_WASM_INTERP` (`CMakeLists.txt:584`); `ember_stub_main` relies on `load_em_bytes` + executable memory, unavailable under `EMBER_NO_JIT`.
+- [^27]: `examples/vst3_wrapper/CMakeLists.txt` builds self-contained with MIT-compatible `vst3_abi.hpp` (no external SDK required) and optionally with `-DEMBER_VST3_SDK_DIR=...`. Built in `linux-x64` (`EMBER_BUILD_VST3=ON` default), `vst3-windows` (skips `vst3_abi_validator` and `vst3_soak`), and `filter-plugin.yml` (Windows, macOS ARM64, Linux x86-64). `release.yml` currently sets `-DEMBER_BUILD_VST3=OFF` on all desktop release jobs (`GA-PLAT-04`).
+- [^28]: Linux ARM64 CI and release pass `-DEMBER_BUILD_VST3=OFF`, and `examples/vst3_wrapper/CMakeLists.txt:94` hardcodes `Contents/x86_64-linux` for non-Windows/non-Apple targets. macOS x86-64 `filter-plugin.yml` job is manual `continue-on-error: true`.
+- [^29]: Excluded under `EMBER_WASM_INTERP` (`CMakeLists.txt:584`); desktop VST3 bundles are not built for Web/WASM or iOS.
+- [^30]: `ember_pocket_native` (SDL2 + OpenGL ES 2.0 display shaders) + `console_run` with native JIT (`console/core/console_jit.hpp:19`) and interpreter fallback. Tested in `linux-console` (plus `handheld-export` for the glibc 2.28 ArkOS/EmuELEC binary) and packaged in `release.yml`.
+- [^31]: Excluded by `CMakeLists.txt:3494` (`EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON`) and `console/core/console_jit.hpp:19` (Windows tracked by `GA-POCKET-03`; macOS x86-64 unsupported).
+- [^32]: `ember_console_core` + `console_run` with AArch64 JIT build and run in `macos-arm64` CI and `release.yml`; no `ember_pocket_native` `.app` bundle yet (`GA-POCKET-04`).
+- [^33]: Shipped in `web/console/` (`ember_console.js` + `ember_console_js.js` wasm2js fallback) using the interpreter plus background `thin_emit_wasm.cpp` compilation (except wasm2js). Tested by `wasm`, `console-web-modules`, `console-docs-insert-fuzz`, `console-romis-castle`, and `page-checks` CI jobs.
+- [^34]: No native iOS app build yet, and the web PWA is unvalidated on WebKit (`GA-IOS-03`).
+
 **Shipped platform ports:**
 - **Windows x64 (Win64)** — the original target. Tree-walker + ThinIR
   backends; Win64 ABI, shadow space, `r14 = context_t*`.

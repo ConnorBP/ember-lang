@@ -1,0 +1,46 @@
+// expect: 20
+// Safety checks for `.len` inside `constexpr fn`:
+// - Reassigning a mutable slice falls back cleanly instead of folding a stale length.
+// - A struct with a real `.len` field keeps its runtime field value.
+// - A scalar local shadowing an outer array/slice does not inherit the outer length.
+// - A slice/array local shadowing an outer scalar does not read the outer scalar.
+
+struct Box { len: i64; }
+
+constexpr fn reassigned_slice() -> i64 {
+    let t: i64[5] = [1, 2, 3, 4, 5];
+    let mut s: i64[] = t[1..3];                      // len 2
+    s = t[0..4];                                     // len 4
+    return s.len;
+}
+
+constexpr fn struct_len_field(x: i64) -> i64 {
+    let b: Box = Box { len: 7 };
+    return b.len + x;                                // 7 + x
+}
+
+constexpr fn shadow_outer_scalar() -> i64 {
+    let mut n: i64 = 100;
+    if (true) {
+        let a: i64[3] = [1, 2, 3];
+        let mut s: i64 = n;
+        s = s + a.len;                               // 103
+        n = s;
+    }
+    return n - 98;                                   // 5
+}
+
+constexpr fn shadow_outer_array_with_mut() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let mut r = a.len;                               // 4
+    if (true) {
+        let a: i64 = 10;
+        r = r + a;                                   // 14
+    }
+    return r - 11;                                   // 3
+}
+
+fn main() -> i64 {
+    // 4 + 8 + 5 + 3 = 20
+    return reassigned_slice() + struct_len_field(1) + shadow_outer_scalar() + shadow_outer_array_with_mut();
+}

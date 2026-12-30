@@ -1,0 +1,26 @@
+// expect: 0
+// prepass_path_type returns the interned slice type for a view of a fixed array:
+// global nested sub-slices stay global, and `.len` / element / for-each paths resolve cleanly.
+global G: i64[5] = [10, 20, 30, 40, 50];
+struct Holder { arr: i64[4]; }
+fn global_nested() -> i64[] {
+    return G[..][1..4];
+}
+fn check_local_views(p: i64[]) -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let v = a[..];
+    let mut sum: i64 = 0;
+    for (x in v) { sum += x; }
+    let h_arr: i64[4] = [5, 6, 7, 8];
+    let h: Holder = Holder { arr: h_arr };
+    let n1: i64 = a[..].len;
+    let n2: i64 = h.arr[..].len;
+    let e: i64 = h.arr[..][1..3][0];
+    return sum + n1 + n2 + e + p.len - p.len;
+}
+fn main() -> i64 {
+    let g: i64[] = global_nested();
+    if (g.len != 3 || g[0] != 20 || g[2] != 40) { return 1; }
+    if (check_local_views(g) != 24) { return 2; }
+    return 0;
+}

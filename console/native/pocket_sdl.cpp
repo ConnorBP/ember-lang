@@ -958,6 +958,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 border_state.pressed_bits = last_buttons;
                 border_state.hints_on = hints_on;
                 border_state.menu_down = ps.menu_held();
+                ps.stick_axes_out(border_state.axes);
                 sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
                 if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                 got = glp.dg.set_border(border_buf.data(), w, h);
@@ -974,6 +975,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     border_state.pressed_bits = last_buttons;
                     border_state.hints_on = hints_on;
                     border_state.menu_down = ps.menu_held();
+                    ps.stick_axes_out(border_state.axes);
                     sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
                     if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
@@ -2005,7 +2007,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             for (int i = 0; i < 4; ++i) frame.axes[i] = std::clamp(padf.axes[i] + keyf.axes[i] + scripted.axes[i], -127, 127);
             const int raw_buttons = frame.bits | ps.game_bits() | ps.take_latched();
             const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
-            last_buttons = raw_buttons & 0xFF;   // the shell art has no X, Y, shoulder or trigger parts
+            if (lay.kind == sh::ShellKind::Plus) {
+                for (int i = 0; i < 4; ++i) frame.axes[i] = std::clamp(frame.axes[i] + ps.axis(i), -127, 127);
+            }
+            last_buttons = raw_buttons & (lay.kind == sh::ShellKind::Plus ? 0xFFFFF : 0xFF);
             held_mask &= raw_buttons;
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
@@ -2266,11 +2271,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
         const bool menu_now = ps.menu_held();
+        bool axes_changed = false;
+        if (lay.kind == sh::ShellKind::Plus) {
+            for (int i = 0; i < 4; ++i) if (border_state.axes[i] != ps.axis(i)) axes_changed = true;
+        }
         if (has_border() && lay.mode == sh::Mode::Full &&
-            (border_state.pressed_bits != last_buttons || border_state.menu_down != menu_now || border_state.hints_on != hints_on)) {
+            (border_state.pressed_bits != last_buttons || border_state.menu_down != menu_now || border_state.hints_on != hints_on || axes_changed)) {
             border_state.pressed_bits = last_buttons;
             border_state.menu_down = menu_now;
             border_state.hints_on = hints_on;
+            if (lay.kind == sh::ShellKind::Plus) ps.stick_axes_out(border_state.axes);
             sh::Canvas cv = sh::make_canvas(border_buf.data(), lay_w, lay_h);
             sh::draw_border_region(lay, sh::spec::kPaletteDark, border_state, cv, lay.controls);
             const sh::IRect& c = lay.controls;

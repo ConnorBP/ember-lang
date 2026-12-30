@@ -65,5 +65,112 @@
       { "for": "screen", "text": "F3 SCREEN", "at": [4450, 9318], "cap": 140, "color": "label" }
     ]
   },
-  "hit_order": ["dpad", "a", "b", "start", "select", "menu", "hints"]
+  "hit_order": ["dpad", "a", "b", "start", "select", "menu", "hints"],
+  "plus": {
+    "_doc": [
+      "Ember Pocket Plus (EP-16+) upright shell geometry, derived from web/console/console.css .shell.shell-plus rules.",
+      "Total shell width = 10000 cu with two flanking wings of 1000 cu (10% each) and an 8000 cu body (1 CSS body u = 80 shell cu)."
+    ],
+    "model": "EP-16+",
+    "name_sub": "PLUS",
+    "wing_w": 1000,
+    "body_rect": [1000, 0, 9000, 14280],
+    "body_radii": [400, 400, 1280, 1280],
+    "web": { "screen_share": 0.704, "fit_aspect": 1.43, "margin_px": 12, "min_screen_w": 160 },
+    "colors": {
+      "wing_hi": "#3c4352",
+      "wing_lo": "#1c2029",
+      "wing_edge": "#0b0d12",
+      "wing_text": "#edf1f7",
+      "xy_hi": "#4d5568",
+      "xy_lo": "#272c38",
+      "xy_text": "#f5efe3",
+      "stick_rim": "#2a2e36",
+      "stick_well": "#0d1016",
+      "stick_puck": "#1d212b",
+      "stick_puck_hi": "#313746",
+      "stick_ring": "#a5b2c4"
+    },
+    "shell": { "w": 10000, "h": 14280 },
+    "bezel": { "rect": [1272, 352, 8728, 7584], "radii": [208, 208, 520, 208], "color": "bezel" },
+    "handheld_crop_y": 7584,
+    "stripe": {
+      "rect": [1480, 528, 8520, 928],
+      "gap": 128,
+      "led": { "d": 120, "color": "led_on" },
+      "name": [
+        { "text": "EMBER", "cap": 256, "color": "name_hi", "track": 0 },
+        { "gap": 96 },
+        { "text": "PLUS", "cap": 120, "color": "stripe_2", "track": 38 }
+      ],
+      "lines": { "thick": 40, "gap": 60, "radius": 20, "colors": ["stripe_1", "stripe_2"] }
+    },
+    "well": { "rect": [1480, 976, 8520, 7312], "radius": 80, "color": "well" },
+    "controls_rect": [1168, 7760, 8832, 13840],
+    "wing_pad_under": 256,
+    "wing_ridge_w": 60,
+    "wings": [
+      { "id": "l2", "bit": 12, "side": 0, "rect": [0, 920, 1000, 3898], "hit_rect": [0, 920, 1256, 3898], "radii": [336, 0, 0, 224], "text": "L2", "cap": 200, "trigger": 1 },
+      { "id": "l1", "bit": 10, "side": 0, "rect": [0, 4074, 1000, 6520], "hit_rect": [0, 4074, 1256, 6520], "radii": [208, 0, 0, 352], "text": "L1", "cap": 200, "trigger": 0 },
+      { "id": "r2", "bit": 13, "side": 1, "rect": [9000, 920, 10000, 3898], "hit_rect": [8744, 920, 10000, 3898], "radii": [0, 336, 224, 0], "text": "R2", "cap": 200, "trigger": 1 },
+      { "id": "r1", "bit": 11, "side": 1, "rect": [9000, 4074, 10000, 6520], "hit_rect": [8744, 4074, 10000, 6520], "radii": [0, 208, 352, 0], "text": "R1", "cap": 200, "trigger": 0 }
+    ],
+    "sticks": [
+      { "id": "stick_l", "axis_base": 0, "circle": [2448, 9120, 1000], "well_r": 904, "ring_r": 650, "puck_r": 524, "travel_r": 580, "deadzone_raw": 4096 },
+      { "id": "stick_r", "axis_base": 2, "circle": [6888, 12200, 1000], "well_r": 904, "ring_r": 650, "puck_r": 524, "travel_r": 580, "deadzone_raw": 4096 }
+    ],
+    "stick_clicks": [
+      { "id": "l3", "bit": 18, "rect": [3688, 8320, 4408, 8736], "radius": 208, "hit_pad": [120, 160], "text": "L3", "cap": 150, "shadow_dy": 40 },
+      { "id": "r3", "bit": 19, "rect": [4888, 11480, 5608, 11896], "radius": 208, "hit_pad": [120, 160], "text": "R3", "cap": 150, "shadow_dy": 40 }
+    ],
+    "dpad": {
+      "rect": [1448, 11200, 3448, 13200],
+      "bit_l": 0, "bit_r": 1, "bit_u": 2, "bit_d": 3, "deadzone_den": 4,
+      "color": "dpad", "bar_lo": 666, "bar_hi": 1334, "bar_radius": 112, "arm_radius": 96, "shadow_dy": 40,
+      "hub": [2448, 12200, 220],
+      "arrow": { "len": 104, "half": 104, "shift": 48 }
+    },
+    "buttons": [
+      { "id": "x", "bit": 8, "circle": [6888, 8440, 448], "style": "xy", "text": "X", "cap": 240, "shadow_dy": 50 },
+      { "id": "y", "bit": 9, "circle": [6088, 9240, 448], "style": "xy", "text": "Y", "cap": 240, "shadow_dy": 50 },
+      { "id": "b", "bit": 5, "circle": [6888, 10040, 448], "style": "ab", "text": "B", "cap": 240, "shadow_dy": 50 },
+      { "id": "a", "bit": 4, "circle": [7688, 9240, 448], "style": "ab", "text": "A", "cap": 240, "shadow_dy": 50 }
+    ],
+    "pills": [
+      { "id": "select", "bit": 7, "c": [4016, 10520], "half": [488, 176], "rot_deg": -24, "cos_q16": 59870, "sin_q16": -26656,
+        "color": "pill", "label": "SELECT", "label_at": [0, 352], "label_cap": 120, "label_track": 20, "label_color": "sub",
+        "hit_pad": [60, 120], "shadow_dy": 40 },
+      { "id": "start", "bit": 6, "c": [5328, 10520], "half": [488, 176], "rot_deg": -24, "cos_q16": 59870, "sin_q16": -26656,
+        "color": "pill", "label": "START", "label_at": [0, 352], "label_cap": 120, "label_track": 20, "label_color": "sub",
+        "hit_pad": [60, 120], "shadow_dy": 40 }
+    ],
+    "grille": {
+      "c": [5000, 13344], "rot_deg": -28, "cos_q16": 57865, "sin_q16": -30767,
+      "slot_half": [46, 320], "slot_x": [-460, -276, -92, 92, 276, 460], "color": "dpad", "alpha": "grille"
+    },
+    "native_only": {
+      "menu": { "rect": [7640, 7840, 8760, 8320], "radius": 240, "color": "dpad", "label": "MENU", "cap": 160,
+                "text_color": "label", "hit_pad": 40, "bits": 192 },
+      "hints": { "circle": [4950, 8080, 240], "color": "dpad", "glyph": "?", "cap": 240, "text_color": "label", "hit_pad": 160 },
+      "hint_labels": [
+        { "for": "a", "text": "Z", "at": [7688, 9560], "cap": 110, "color": "white", "alpha": "ab_text" },
+        { "for": "b", "text": "X", "at": [6888, 10360], "cap": 110, "color": "white", "alpha": "ab_text" },
+        { "for": "x", "text": "C", "at": [6888, 8760], "cap": 110, "color": "white", "alpha": "ab_text" },
+        { "for": "y", "text": "V", "at": [6088, 9560], "cap": 110, "color": "white", "alpha": "ab_text" },
+        { "for": "l2", "text": "R", "at": [500, 2860], "cap": 120, "color": "label" },
+        { "for": "l1", "text": "Q", "at": [500, 5740], "cap": 120, "color": "label" },
+        { "for": "r2", "text": "F", "at": [9500, 2860], "cap": 120, "color": "label" },
+        { "for": "r1", "text": "E", "at": [9500, 5740], "cap": 120, "color": "label" },
+        { "for": "l3", "text": "G", "at": [4048, 8920], "cap": 110, "color": "label" },
+        { "for": "r3", "text": "H", "at": [5248, 12080], "cap": 110, "color": "label" },
+        { "for": "start", "text": "ENTER", "pill_local": [0, 572], "cap": 110, "color": "label" },
+        { "for": "select", "text": "SHIFT", "pill_local": [0, 572], "cap": 110, "color": "label" },
+        { "for": "dpad", "text": "ARROWS", "at": [2448, 13440], "cap": 110, "color": "label" },
+        { "for": "stick_l", "text": "L-STICK", "at": [2448, 10360], "cap": 110, "color": "label" },
+        { "for": "stick_r", "text": "R-STICK", "at": [6888, 13440], "cap": 110, "color": "label" },
+        { "for": "menu", "text": "F1", "at": [7360, 8080], "cap": 110, "color": "label" }
+      ]
+    },
+    "hit_order": ["dpad", "stick_l", "stick_r", "a", "b", "x", "y", "l3", "r3", "start", "select", "l2", "l1", "r2", "r1", "menu", "hints"]
+  }
 }

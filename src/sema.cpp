@@ -540,7 +540,8 @@ static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
 // operand width, and an unsigned right shift needs a non-negative operand.
 // Anything else returns false and the index keeps its runtime check.
 static bool int_type_range(const Type* t, int64_t& lo, int64_t& hi) {
-    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda || t->is_gc_ref) return false;
+    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda || t->is_gc_ref ||
+        t->is_slice || t->array_len > 0 || !t->struct_name.empty()) return false;
     switch (t->prim) {
     case Prim::I8:  lo = INT8_MIN;  hi = INT8_MAX;  return true;
     case Prim::I16: lo = INT16_MIN; hi = INT16_MAX; return true;
@@ -561,16 +562,22 @@ static int int_type_bits(const Type* t) {
     default: return 64;
     }
 }
-static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
+struct ConstIndexLookup {
+    const void* ctx = nullptr;
+    bool (*fn)(const void* ctx, const Ident& id, int64_t& out) = nullptr;
+};
+static bool try_eval_const_index_exact(const Expr& e, int64_t& out, ConstIndexLookup lookup = {}) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_index_exact");
     int64_t lo, hi;
     if (!int_type_range(e.ty, lo, hi)) return false;
     int64_t v = 0;
     if (auto* lit = ast_as<const IntLit*>(&e)) {
         v = lit->v;
+    } else if (auto* id = ast_as<const Ident*>(&e)) {
+        if (!lookup.fn || !lookup.fn(lookup.ctx, *id, v)) return false;
     } else if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t x;
-        if (!try_eval_const_index_exact(*u->operand, x)) return false;
+        if (!try_eval_const_index_exact(*u->operand, x, lookup)) return false;
         if (u->op == UnaryExpr::Op::Neg) {
             if (x == INT64_MIN) return false;
             v = -x;
@@ -581,8 +588,8 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
         }
     } else if (auto* b = ast_as<const BinExpr*>(&e)) {
         int64_t l, r;
-        if (!try_eval_const_index_exact(*b->lhs, l)) return false;
-        if (!try_eval_const_index_exact(*b->rhs, r)) return false;
+        if (!try_eval_const_index_exact(*b->lhs, l, lookup)) return false;
+        if (!try_eval_const_index_exact(*b->rhs, r, lookup)) return false;
         switch (b->op) {
         case BinExpr::Op::Add: if (__builtin_add_overflow(l, r, &v)) return false; break;
         case BinExpr::Op::Sub: if (__builtin_sub_overflow(l, r, &v)) return false; break;
@@ -606,7 +613,7 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
         default: return false;   // Div/Mod/compare: never folded for elision
         }
     } else if (auto* c = ast_as<const CastExpr*>(&e)) {
-        if (!try_eval_const_index_exact(*c->operand, v)) return false;
+        if (!try_eval_const_index_exact(*c->operand, v, lookup)) return false;
     } else {
         return false;
     }
@@ -795,7 +802,11 @@ struct Checker {
         // (`let a = V { v: C[..], n: 1 }`, `let xs = [C[..]]`, `a.v = C[..]`, `xs[0] = C[..]`).
         // Paths are dot-joined field names with "[]" for array indexing (e.g. "v", "b.v", "[].v").
         std::unordered_map<std::string, std::string> const_view_fields;
-        std::string const_view_elem; };
+        std::string const_view_elem;
+        // Exact integer value of a local declared with `const`, when its initializer folded
+        // strictly within its type's range (used by try_eval_const_index for bounds/cast checks).
+        bool has_const_int = false;
+        int64_t const_int_val = 0; };
     std::vector<std::vector<Var>> scopes;
 
     // #20 nested-lambda capture: a snapshot of the ENCLOSING scope chain at
@@ -811,6 +822,8 @@ struct Checker {
 
     struct GlobalVar { const Type* ty; bool is_const; };
     std::unordered_map<std::string, GlobalVar> globals;
+    // Exact folded integer values of `const` globals (keyed by g.key()), populated by ConstInitPass.
+    std::unordered_map<std::string, int64_t> const_global_ints;
     int loop_depth = 0;
     int switch_depth = 0;
     // V6-DoS: running total of local frame bytes in the function being
@@ -1295,7 +1308,7 @@ struct Checker {
             }
             ExprPtr lit;
             switch (dv.kind) {
-            case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; lit = std::move(l); break; }
+            case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; l->wide = dv.wide; lit = std::move(l); break; }
             case DefaultValue::Kind::Float:  { auto l = std::make_unique<FloatLit>(); l->loc = at; l->v = dv.f; l->is_f32 = dv.f_is_f32; lit = std::move(l); break; }
             case DefaultValue::Kind::Bool:   { auto l = std::make_unique<BoolLit>(); l->loc = at; l->v = dv.b; lit = std::move(l); break; }
             case DefaultValue::Kind::String: { auto l = std::make_unique<StringLit>(); l->loc = at; l->s = dv.s; lit = std::move(l); break; }
@@ -2317,6 +2330,30 @@ struct Checker {
     // Range (min,max) for a signed/unsigned integer Prim, used to range-check
     // enum variant values against the enum's backing type (i32 for untyped,
     // the declared backing for typed). Returns true iff `v` fits.
+    // A decimal literal above INT64_MAX (`wide`) holds its unsigned bits in `v`, so
+    // `try_eval_const_i64` alone would wrap it for non-u64 enum backing types.
+    // Permit `-9223372036854775808` (exact INT64_MIN) for `i64`, and bare wide
+    // literals for `u64`.
+    static const IntLit* find_bad_wide_lit(const Expr& e, Prim backing) {
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) {
+            if (u->op == UnaryExpr::Op::Neg) {
+                if (auto* il = ast_as<const IntLit*>(u->operand.get()); il && il->wide) {
+                    if (backing == Prim::I64 && il->v == INT64_MIN) return nullptr;
+                    return il;
+                }
+            }
+            return find_bad_wide_lit(*u->operand, backing);
+        }
+        if (auto* b = ast_as<const BinExpr*>(&e)) {
+            if (const IntLit* l = find_bad_wide_lit(*b->lhs, backing)) return l;
+            return find_bad_wide_lit(*b->rhs, backing);
+        }
+        if (auto* il = ast_as<const IntLit*>(&e)) {
+            if (il->wide && backing != Prim::U64) return il;
+            return nullptr;
+        }
+        return nullptr;
+    }
     static bool int_fits(Prim p, int64_t v) {
         switch (p) {
         case Prim::I8:  return v >= -128 && v <= 127;
@@ -2378,6 +2415,10 @@ struct Checker {
                         sema_err("enum variant '" + e.name + "::" + v.name +
                             "' explicit value must be a compile-time integer constant",
                             v.loc.line, v.loc.col);
+                    } else if (const IntLit* wl = find_bad_wide_lit(*v.explicit_value, backing)) {
+                        sema_err(std::to_string(uint64_t(wl->v)) + " does not fit " +
+                            prim_name(backing) + " (a decimal literal above 9223372036854775807 is only legal as u64)",
+                            wl->loc.line, wl->loc.col);
                     } else if (!int_fits(backing, ev)) {
                         sema_err("enum variant '" + e.name + "::" + v.name +
                             "' value " + std::to_string(ev) + " out of " +
@@ -2392,7 +2433,7 @@ struct Checker {
                     sema_err("enum '" + e.name + "' has duplicate value " + std::to_string(next) +
                         " (variant '" + v.name + "')", v.loc.line, v.loc.col);
                 enum_values[e.name][v.name] = next;
-                ++next;
+                next = static_cast<int64_t>(static_cast<uint64_t>(next) + 1u);
             }
         }
     }
@@ -2432,6 +2473,13 @@ struct Checker {
                         if (!ok) {
                             sema_err("default for field '" + fd.name + "' of '" + sd.name + "' does not match its type (" +
                                      t->to_string() + "): a field default is a literal of that type, like `x: i64 = 3;`", dl, dc);
+                            bad_defaults_.insert(sd.name + "." + fd.name);
+                        } else if (k == DefaultValue::Kind::Int && fd.default_val.wide &&
+                                   (t->prim != Prim::U64 || !t->enum_name.empty())) {
+                            const uint64_t mag = fd.default_val.neg ? (uint64_t(0) - uint64_t(fd.default_val.i)) : uint64_t(fd.default_val.i);
+                            sema_err("default for field '" + fd.name + "' of '" + sd.name + "': " +
+                                     (fd.default_val.neg ? "-" : "") + std::to_string(mag) +
+                                     " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)", dl, dc);
                             bad_defaults_.insert(sd.name + "." + fd.name);
                         } else if (k == DefaultValue::Kind::Int && t->enum_name.empty() && t->prim != Prim::U64 &&
                                    !int_value_fits(fd.default_val.i, t->prim)) {
@@ -3638,6 +3686,34 @@ struct Checker {
     static size_t br_call_name_bytes(const CallExpr& c, const std::string& ns) {
         return c.name.size() + c.module_alias.size() + ns.size();
     }
+    bool resolve_const_index_ident(const Ident& id, int64_t& out) const {
+        if (const Var* v = lookup_local_var(id.name)) {
+            if (v->from_outer_frame || !v->has_const_int) return false;
+            out = v->const_int_val;
+            return true;
+        }
+        const std::string gk = global_key_in(id.name, current_gns);
+        if (gk.empty()) return false;
+        auto it = const_global_ints.find(gk);
+        if (it == const_global_ints.end()) return false;
+        out = it->second;
+        return true;
+    }
+    bool try_eval_const_index(const Expr& e, int64_t& out) const {
+        ConstIndexLookup lookup{this, [](const void* ctx, const Ident& id, int64_t& v) {
+            return static_cast<const Checker*>(ctx)->resolve_const_index_ident(id, v);
+        }};
+        return try_eval_const_index_exact(e, out, lookup);
+    }
+    mutable std::unordered_map<const Type*, const Type*> prepass_slice_cache;
+    const Type* prepass_slice_of(const std::shared_ptr<Type>& elem) const {
+        auto it = prepass_slice_cache.find(elem.get());
+        if (it != prepass_slice_cache.end()) return it->second;
+        prog->type_store.push_back(std::make_shared<Type>(make_slice(elem)));
+        const Type* res = prog->type_store.back().get();
+        prepass_slice_cache.emplace(elem.get(), res);
+        return res;
+    }
     // The statically known type of a path expression (Ident / field / element
     // chain), or nullptr. (Each level charges the step meter: a path read
     // walks up to 64 levels per node an expression walk visits.)
@@ -3666,9 +3742,14 @@ struct Checker {
         }
         if (auto* vw = ast_as<const ViewExpr*>(&e)) {
             br_tick();
-            // a view of a slice is that same slice type (array bases stay unknown here)
+            // A view of a slice is that same slice type; a view of a fixed
+            // array is its interned (cached) slice type.
             const Type* bt = prepass_path_type(*vw->base, env, depth + 1);
-            return (bt && bt->is_slice) ? bt : nullptr;
+            if (!bt) return nullptr;
+            if (bt->is_slice) return bt;
+            if (!bt->is_gc_ref && bt->array_len > 0 && bt->elem)
+                return prepass_slice_of(bt->elem);
+            return nullptr;
         }
         if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             br_tick();
@@ -3799,8 +3880,10 @@ struct Checker {
         // F65: try/catch bodies, throw and yield values.
         if (auto* tc = ast_as<const TryCatchStmt*>(s)) {
             scan_body_for_escapes(tc->try_body, out);
-            if (!tc->catch_name.empty()) out.names.push_back(tc->catch_name);
-            scan_body_for_escapes(tc->catch_body, out);
+            for (const auto& cc : tc->catches) {
+                if (!cc.name.empty()) out.names.push_back(cc.name);
+                scan_body_for_escapes(cc.body, out);
+            }
             return;
         }
         if (auto* th = ast_as<const ThrowStmt*>(s)) {
@@ -5037,8 +5120,11 @@ struct Checker {
             return hit;
         }
         if (auto* bs = ast_as<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
-        if (auto* tc = ast_as<const TryCatchStmt*>(&st))
-            return block_breaks_out(tc->try_body) || block_breaks_out(tc->catch_body);
+        if (auto* tc = ast_as<const TryCatchStmt*>(&st)) {
+            if (block_breaks_out(tc->try_body)) return true;
+            for (const auto& cc : tc->catches) if (block_breaks_out(cc.body)) return true;
+            return false;
+        }
         if (auto* ms = ast_as<const MatchStmt*>(&st)) {
             for (const auto& arm : ms->arms) if (block_breaks_out(arm.body)) return true;
             return false;
@@ -5154,6 +5240,10 @@ struct Checker {
     }
     struct ConstEvalCtx {
         std::vector<std::unordered_map<std::string, int64_t>> scopes;
+        // Compile-time lengths of local fixed arrays and tracked slices in each
+        // block scope (parallel to `scopes`; -1 = scalar/unknown binding
+        // shadowing any outer binding of the same name).
+        std::vector<std::unordered_map<std::string, int64_t>> len_scopes;
         int64_t result = 0;
         bool returned = false;
         bool broke = false;
@@ -5174,6 +5264,7 @@ struct Checker {
                            int64_t& result_out, std::string& err, int depth = 0);
     bool ce_eval_expr(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
+    bool ce_eval_len(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_block(const Block& b, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_stmt(const Stmt& s, ConstEvalCtx& ctx, std::string& err);
     bool ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& err);
@@ -5505,7 +5596,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (script_slots && (script_slots->count(id->name) ||
                 (!current_ns.empty() && script_slots->count(current_ns + "::" + id->name))))
                 why = "; '" + id->name + "' is a function: call it as " + id->name + "(...), or write &" + id->name + " for a handle to it";
-            else if (natives && natives->count(id->name))
+            else if (natives && natives->count(id->name) && id->name.compare(0, 8, "__ember_") != 0)
                 why = "; '" + id->name + "' is a built-in function: call it as " + id->name + "(...)";
             else why = did_you_mean(id->name, var_candidates());
             sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);   // repeats are dropped per function (dedupe_unknown_errors)
@@ -6912,7 +7003,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
             // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
             int64_t cv = 0;
-            const bool cv_known = try_eval_const_index_exact(*c->operand, cv);
+            const bool cv_known = try_eval_const_index(*c->operand, cv);
             if (cv_known) {
                 const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
                 if (!ok && !is_err_ty(from))
@@ -7403,7 +7494,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // F6: only an EXACT (type-faithful, no-wrap) fold may elide the
             // runtime check; a narrow-typed index whose i64 fold differs from
             // its runtime value keeps the check (and gets no compile error).
-            if (try_eval_const_index_exact(*ix->index, idx_val)) {
+            if (try_eval_const_index(*ix->index, idx_val)) {
                 ix->index_is_const = true;
                 ix->index_const_value = idx_val;
                 if (!bt->is_slice && bt->array_len > 0) {
@@ -7496,8 +7587,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (sub) {
                 const int64_t n = int64_t(bt->array_len);
                 int64_t lo = 0, hi = n;
-                const bool lo_ok = !v->lo || try_eval_const_index_exact(*v->lo, lo);
-                const bool hi_ok = !v->hi || try_eval_const_index_exact(*v->hi, hi);
+                const bool lo_ok = !v->lo || try_eval_const_index(*v->lo, lo);
+                const bool hi_ok = !v->hi || try_eval_const_index(*v->hi, hi);
                 // every written bound folds: a statically known range
                 if (lo_ok && hi_ok) {
                     if (lo < 0 || hi < 0 || lo > hi || hi > n) {
@@ -7997,12 +8088,23 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             sema_err("a list parameter cannot be stored in '" + ls->name + "' (it would be a second name for the same list): use the list by "
                 "its own name, or write the type to make a copy of the elements (`let " + ls->name + ": " + decl_ty->to_string() + " = ...;`)",
                 ls->loc.line, ls->loc.col);
+        bool has_const_int = false;
+        int64_t const_int_val = 0;
+        if (ls->const_kw && ls->init) {
+            int64_t lo = 0, hi = 0;
+            if (int_type_range(decl_ty, lo, hi) && try_eval_const_index(*ls->init, const_int_val) &&
+                const_int_val >= lo && const_int_val <= hi) {
+                has_const_int = true;
+            }
+        }
         const std::string let_cv = (decl_ty && decl_ty->is_slice) ? const_view_source(*ls->init) : std::string();
         declare(ls->name, decl_ty, ls->is_const,
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
                 arr_elem, decl_ty && decl_ty->is_lambda &&
                           is_by_ref_capturing_lambda(*ls->init), ls, nullptr);
         if (Var* nv = lookup_local_var(ls->name)) {
+            nv->has_const_int = has_const_int;
+            nv->const_int_val = const_int_val;
             if (!let_cv.empty()) nv->const_view_of = let_cv;
             else if (ls->init) collect_const_view_agg(*nv, *ls->init);
         }
@@ -8398,41 +8500,69 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         return;
     }
-    // Tier 4: try { ... } catch (name) { ... } — in-language exceptions.
-    // The try body + catch body are each checked in their own scope. The
-    // catch_name is bound as an i64 local in the catch block's scope (the
-    // thrown value is always i64 in v1). A throw is a terminator (sets
-    // `returns`), so `returns` for the whole try/catch is true only if BOTH
-    // the try body and the catch body always terminate — conservative but
-    // correct (if the try can complete normally, the try/catch can fall
-    // through; if the try throws and the catch completes normally, the
-    // try/catch also falls through). A throw outside any try/catch is NOT a
-    // sema error — it's a valid runtime behavior (unwinds to the host as a
-    // TrapReason::UnhandledThrow, mirroring runtime_error), so no enclosing-
-    // try check is performed here.
+    // Tier 4 / GA-LANG-15: try { ... } catch (name[: ErrKind]) { ... } ...
+    // The try body and each catch body are checked in their own scope. An
+    // untyped `catch (name)` is a catch-all binding `name` as i64; a filtered
+    // `catch (name: ErrKind)` requires a typed enum and binds `name` as that
+    // enum. A throw is a terminator (sets `returns`), so `returns` for the
+    // whole try/catch is true if the try body and every catch clause always
+    // terminate (if no clause matches, the error is re-thrown, which also
+    // terminates).
     if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         push_scope();
         bool try_ret = false;
         check_block(tc->try_body, ret_ty, try_ret);
         pop_scope();
-        push_scope();
-        declare(tc->catch_name, &type_i64(), false, false, tc->loc);
-        bool catch_ret = false;
-        check_block(tc->catch_body, ret_ty, catch_ret);
-        pop_scope();
-        returns = try_ret && catch_ret;
+        bool all_catches_ret = true;
+        bool seen_catch_all = false;
+        std::unordered_set<std::string> seen_enum_catches;
+        for (auto& cc : tc->catches) {
+            if (seen_catch_all) {
+                sema_err("unreachable catch clause after untyped catch-all",
+                    cc.loc.line, cc.loc.col);
+            }
+            push_scope();
+            if (!cc.type) {
+                seen_catch_all = true;
+                declare(cc.name, &type_i64(), false, false, cc.loc);
+            } else if (cc.type->enum_name.empty()) {
+                if (!cc.type->struct_name.empty() && is_enum_name(cc.type->struct_name)) {
+                    sema_err("catch type '" + cc.type->struct_name +
+                             "' must be a typed enum (declare it with a backing integer type, e.g. 'enum " +
+                             cc.type->struct_name + " : i32')",
+                             cc.loc.line, cc.loc.col);
+                } else {
+                    sema_err("catch type must be a typed enum (got " + cc.type->to_string() + ")",
+                             cc.loc.line, cc.loc.col);
+                }
+                declare(cc.name, &type_i64(), false, false, cc.loc);
+            } else {
+                if (!seen_enum_catches.insert(cc.type->enum_name).second) {
+                    sema_err("duplicate catch clause for enum '" + cc.type->enum_name + "'",
+                             cc.loc.line, cc.loc.col);
+                }
+                auto tit = typed_enum_types.find(cc.type->enum_name);
+                const Type* et = (tit != typed_enum_types.end()) ? tit->second : intern(*cc.type);
+                declare(cc.name, et, false, false, cc.loc);
+            }
+            bool catch_ret = false;
+            check_block(cc.body, ret_ty, catch_ret);
+            pop_scope();
+            all_catches_ret = all_catches_ret && catch_ret;
+        }
+        returns = try_ret && all_catches_ret;
         return;
     }
-    // Tier 4: throw expr; — raises an exception (i64 value for v1) that
-    // unwinds to the nearest enclosing catch, or to the host if none. The
-    // throw expr must be i64. throw is a terminator (like return), so it
-    // sets `returns=true` — check_block's unreachable-code guard flags any
-    // statement after a throw in the same block.
+    // Tier 4 / GA-LANG-15: throw expr; — raises an exception (plain integer
+    // or typed enum) that unwinds to the nearest matching catch, or to the host
+    // if none. throw is a terminator (like return), so it sets `returns=true`.
     if (auto* th = ast_as<ThrowStmt*>(&s)) {
         if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
         const Type* vt = check_expr(*th->value);
-        if (!is_num_int(vt) || !is_plain_integer(vt))
-            sema_err("throw value must be an i64 integer (got " + vt->to_string() + ")",
+        const bool ok_int = is_num_int(vt) && is_plain_integer(vt);
+        const bool ok_enum = vt && !vt->enum_name.empty();
+        if (!ok_int && !ok_enum)
+            sema_err("throw value must be an integer or typed enum (got " + vt->to_string() + ")",
                 th->loc.line, th->loc.col);
         returns = true;
         return;
@@ -8903,7 +9033,7 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         sema_err("@realtime violation: try/catch statement (forbidden in realtime functions)",
             tc->loc.line, tc->loc.col);
         validate_realtime_block(tc->try_body);
-        validate_realtime_block(tc->catch_body);
+        for (const auto& cc : tc->catches) validate_realtime_block(cc.body);
         return;
     }
     if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -9175,10 +9305,12 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
     }
     if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
         collect_captures_block(tc->try_body, lambda_scope_start, out);
-        cap_shadow.emplace_back();
-        cap_declare(tc->catch_name);
-        collect_captures_block(tc->catch_body, lambda_scope_start, out);
-        cap_shadow.pop_back();
+        for (const auto& cc : tc->catches) {
+            cap_shadow.emplace_back();
+            cap_declare(cc.name);
+            collect_captures_block(cc.body, lambda_scope_start, out);
+            cap_shadow.pop_back();
+        }
         return;
     }
     if (auto* th = ast_as<const ThrowStmt*>(&s)) {
@@ -9546,7 +9678,7 @@ void Checker::upgrade_lambda_params_stmt(Stmt& s, std::unordered_set<std::string
         }
         return;
     }
-    if (auto* tc = ast_as<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); upgrade_lambda_params_block(tc->catch_body, lam_locals); return; }
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); for (auto& cc : tc->catches) upgrade_lambda_params_block(cc.body, lam_locals); return; }
     if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) upgrade_lambda_params_expr(*th->value, lam_locals); return; }
     if (auto* ys = ast_as<YieldStmt*>(&s)) { if (ys->value) upgrade_lambda_params_expr(*ys->value, lam_locals); return; }
 }
@@ -9681,6 +9813,63 @@ bool Checker::ce_charge(std::string& err) {
 }
 namespace { struct CeDepthScope { int& d; explicit CeDepthScope(int& x) : d(x) { ++d; } ~CeDepthScope() { --d; } }; }
 
+bool Checker::ce_eval_len(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
+    CeDepthScope scope(ce_eval_depth);
+    if (!ce_charge(err)) return false;
+    if (auto* slit = ast_as<const StringLit*>(&e)) {
+        out = int64_t(slit->s.size());
+        return true;
+    }
+    if (auto* al = ast_as<const ArrayLit*>(&e)) {
+        if (al->repeat > 0) {
+            if (al->elements.size() != 1 || !al->elements[0]) return false;
+            int64_t tmp = 0;
+            if (!ce_eval_expr(*al->elements[0], tmp, ctx, err)) return false;
+            out = int64_t(al->repeat);
+            return true;
+        }
+        for (const auto& el : al->elements) {
+            int64_t tmp = 0;
+            if (!el || !ce_eval_expr(*el, tmp, ctx, err)) return false;
+        }
+        out = int64_t(al->elements.size());
+        return true;
+    }
+    if (auto* v = ast_as<const ViewExpr*>(&e)) {
+        if (!v->base) return false;
+        int64_t base_len = 0;
+        if (!ce_eval_len(*v->base, base_len, ctx, err)) return false;
+        int64_t lo = 0, hi = base_len;
+        if (v->lo && !ce_eval_expr(*v->lo, lo, ctx, err)) return false;
+        if (v->hi && !ce_eval_expr(*v->hi, hi, ctx, err)) return false;
+        if (lo < 0 || hi < lo || hi > base_len) {
+            err = "constexpr: slice bounds out of range";
+            return false;
+        }
+        out = hi - lo;
+        return true;
+    }
+    if (auto* id = ast_as<const Ident*>(&e)) {
+        for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end()) {
+                if (lit->second < 0) return false;
+                out = lit->second;
+                return true;
+            }
+            if (ctx.scopes[size_t(i)].count(id->name)) return false;
+        }
+        if (const GlobalVar* gi = find_global_in(id->name, ctx.ns)) {
+            if (gi->ty && !gi->ty->is_slice && gi->ty->array_len > 0 && !gi->ty->is_gc_ref) {
+                out = int64_t(gi->ty->array_len);
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
 bool Checker::ce_eval_expr(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
     CeDepthScope scope(ce_eval_depth);
     if (!ce_charge(err)) return false;
@@ -9793,8 +9982,20 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         default: return false;
         }
     }
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
+        if (fl->field == "len" && fl->base) {
+            if (fl->is_len && fl->len_const >= 0) { out = fl->len_const; return true; }
+            return ce_eval_len(*fl->base, out, ctx, err);
+        }
+        return false;
+    }
     if (auto* id = ast_as<const Ident*>(&e)) {
         for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) {
+                err = "constexpr: '" + id->name + "' is a slice/array, not a scalar";
+                return false;
+            }
             auto it = ctx.scopes[size_t(i)].find(id->name);
             if (it != ctx.scopes[size_t(i)].end()) { out = it->second; return true; }
         }
@@ -9848,6 +10049,8 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             bool found = false;
             int64_t cur = 0;
             for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+                auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+                if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) break;
                 auto it = ctx.scopes[size_t(i)].find(id->name);
                 if (it != ctx.scopes[size_t(i)].end()) { cur = it->second; found = true; break; }
             }
@@ -9896,6 +10099,8 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             }
         }
         for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
+            auto lit = ctx.len_scopes[size_t(i)].find(id->name);
+            if (lit != ctx.len_scopes[size_t(i)].end() && lit->second >= 0) break;
             auto it = ctx.scopes[size_t(i)].find(id->name);
             if (it != ctx.scopes[size_t(i)].end()) { it->second = rhs; out = rhs; return true; }
         }
@@ -9910,11 +10115,17 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
 
 bool Checker::ce_eval_block(const Block& b, ConstEvalCtx& ctx, std::string& err) {
     ctx.scopes.emplace_back();
+    ctx.len_scopes.emplace_back();
     for (auto& s : b.stmts) {
-        if (!ce_eval_stmt(*s, ctx, err)) return false;
+        if (!ce_eval_stmt(*s, ctx, err)) {
+            ctx.scopes.pop_back();
+            ctx.len_scopes.pop_back();
+            return false;
+        }
         if (ctx.returned || ctx.broke || ctx.continued) break;
     }
     ctx.scopes.pop_back();
+    ctx.len_scopes.pop_back();
     return true;
 }
 
@@ -9924,12 +10135,39 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         return ce_eval_expr(*es->expr, v, ctx, err);
     }
     if (auto* ls = ast_as<const LetStmt*>(&s)) {
+        if (ctx.scopes.empty()) { ctx.scopes.emplace_back(); ctx.len_scopes.emplace_back(); }
+        const bool is_fixed_arr = ls->ty && !ls->ty->is_slice && ls->ty->array_len > 0 && !ls->ty->is_gc_ref;
+        const bool is_slice_decl = ls->ty && ls->ty->is_slice && !ls->ty->is_gc_ref;
+        if (is_fixed_arr) {
+            if (ls->init) {
+                int64_t init_len = -1;
+                if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+                if (init_len != int64_t(ls->ty->array_len)) return false;
+            }
+            ctx.len_scopes.back()[ls->name] = int64_t(ls->ty->array_len);
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
+        if (is_slice_decl && ls->init) {
+            int64_t init_len = -1;
+            if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+            ctx.len_scopes.back()[ls->name] = init_len;
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
+        if (ls->is_auto && ls->init && ast_as<const ViewExpr*>(ls->init.get())) {
+            int64_t init_len = -1;
+            if (!ce_eval_len(*ls->init, init_len, ctx, err)) return false;
+            ctx.len_scopes.back()[ls->name] = init_len;
+            ctx.scopes.back().erase(ls->name);
+            return true;
+        }
         int64_t v = 0;
         if (ls->init) {
             if (!ce_eval_expr(*ls->init, v, ctx, err)) return false;
         }
-        if (ctx.scopes.empty()) ctx.scopes.emplace_back();
         ctx.scopes.back()[ls->name] = v;
+        ctx.len_scopes.back()[ls->name] = -1;
         return true;
     }
     if (auto* is = ast_as<const IfStmt*>(&s)) {
@@ -9971,30 +10209,32 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         // for-init runs in a scope that wraps the whole loop (the loop var
         // persists across iterations, same as runtime semantics)
         ctx.scopes.emplace_back();
+        ctx.len_scopes.emplace_back();
         if (fs->init) {
-            if (!ce_eval_stmt(*fs->init, ctx, err)) { ctx.scopes.pop_back(); return false; }
+            if (!ce_eval_stmt(*fs->init, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
         }
         while (true) {
             if (fs->cond) {
                 int64_t c;
-                if (!ce_eval_expr(*fs->cond, c, ctx, err)) { ctx.scopes.pop_back(); return false; }
+                if (!ce_eval_expr(*fs->cond, c, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
                 if (!c) break;
             }
             // Shared TOTAL iteration budget (see WhileStmt above): nested
             // loops cannot multiply past this single per-eval budget.
             if (++ctx.total_iters > CE_MAX_TOTAL_ITERS) {
-                err = "constexpr loop exceeded iteration limit"; ctx.scopes.pop_back(); return false;
+                err = "constexpr loop exceeded iteration limit"; ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false;
             }
             ctx.broke = false; ctx.continued = false;
-            if (!ce_eval_block(fs->body, ctx, err)) { ctx.scopes.pop_back(); return false; }
+            if (!ce_eval_block(fs->body, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
             if (ctx.returned) break;
             if (ctx.broke) { ctx.broke = false; break; }
             if (fs->step) {
                 int64_t v;
-                if (!ce_eval_expr(*fs->step, v, ctx, err)) { ctx.scopes.pop_back(); return false; }
+                if (!ce_eval_expr(*fs->step, v, ctx, err)) { ctx.scopes.pop_back(); ctx.len_scopes.pop_back(); return false; }
             }
         }
         ctx.scopes.pop_back();
+        ctx.len_scopes.pop_back();
         return true;
     }
     if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
@@ -10049,6 +10289,7 @@ bool Checker::eval_constexpr_fn(const FuncDecl& fn, const std::vector<int64_t>& 
     ctx.ns = gns_of(fn);
     ce_fn_value_range(fn, ctx.lo, ctx.hi);
     ctx.scopes.emplace_back();
+    ctx.len_scopes.emplace_back();
     // bind params (F6: an argument outside the fn's value range - e.g. 200
     // for an i8 param - would be narrowed at runtime: refuse to fold)
     for (size_t i = 0; i < fn.params.size() && i < arg_values.size(); ++i) {
@@ -10226,6 +10467,8 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
         lower_constexpr_calls_expr(c->operand);
     } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
         if (c->receiver) lower_constexpr_calls_expr(c->receiver);
+        if (c->indirect_target) lower_constexpr_calls_expr(c->indirect_target);
+        if (c->lambda_target) lower_constexpr_calls_expr(c->lambda_target);
         for (auto& a : c->args) lower_constexpr_calls_expr(a);
     } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
         lower_constexpr_calls_expr(ix->base);
@@ -10320,8 +10563,24 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
         lower_constexpr_calls_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) { lower_constexpr_calls_expr(arm.pattern); lower_constexpr_calls_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
+            if (arm.guard) lower_constexpr_calls_expr(arm.guard);
+            for (auto& spf : arm.struct_pat.fields)
+                if (spf.literal) lower_constexpr_calls_expr(spf.literal);
             lower_constexpr_calls_block(arm.body);
         }
+        return;
+    }
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
+        lower_constexpr_calls_block(tc->try_body);
+        for (auto& cc : tc->catches) lower_constexpr_calls_block(cc.body);
+        return;
+    }
+    if (auto* th = ast_as<ThrowStmt*>(&s)) {
+        if (th->value) lower_constexpr_calls_expr(th->value);
+        return;
+    }
+    if (auto* ys = ast_as<YieldStmt*>(&s)) {
+        if (ys->value) lower_constexpr_calls_expr(ys->value);
         return;
     }
 }
@@ -10428,7 +10687,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     }
     if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         lower_enum_access_block(tc->try_body);
-        lower_enum_access_block(tc->catch_body);
+        for (auto& cc : tc->catches) lower_enum_access_block(cc.body);
         return;
     }
     if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
@@ -11186,6 +11445,16 @@ struct ConstInitPass {
         for (size_t i = 0; i < prog.globals.size(); ++i)
             if (!folded[i]) { state[i] = 0; failed[i] = false; }
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+        for (size_t i = 0; i < prog.globals.size(); ++i) {
+            const GlobalDecl& g = prog.globals[i];
+            if (!g.is_const || !folded[i] || failed[i] || !value[i]) continue;
+            if (value[i]->kind != ConstValue::Kind::Int) continue;
+            const Type* want = declared_type(g);
+            int64_t lo = 0, hi = 0;
+            if (!int_type_range(want, lo, hi)) continue;
+            if (value[i]->i < lo || value[i]->i > hi) continue;
+            c.const_global_ints[g.key()] = value[i]->i;
+        }
         diagnose_unfoldable_globals();
     }
 };
@@ -11337,7 +11606,10 @@ SemaResult sema(Program& prog,
                     }
                     if (auto* tc = ast_as<TryCatchStmt*>(s.get())) {
                         resolve_block(tc->try_body);
-                        resolve_block(tc->catch_body);
+                        for (auto& cc : tc->catches) {
+                            if (cc.type) resolve_type(*cc.type);
+                            resolve_block(cc.body);
+                        }
                     }
                     if (auto* ds = ast_as<DoWhileStmt*>(s.get())) resolve_block(ds->body);
                     if (auto* fe = ast_as<ForEachStmt*>(s.get())) resolve_block(fe->body);
@@ -11461,6 +11733,12 @@ SemaResult sema(Program& prog,
                 if (!ok) c.sema_err("default value for parameter '" + p.name + "' of '" + f.name +
                                 "' does not match its declared type (" + pty->to_string() + ")",
                                 p.loc.line, p.loc.col);
+                else if (p.default_val.kind == DefaultValue::Kind::Int && p.default_val.wide &&
+                         (pty->prim != Prim::U64 || !pty->enum_name.empty()))
+                    c.sema_err("default value for parameter '" + p.name + "' of '" + f.name + "': " +
+                               std::to_string(uint64_t(p.default_val.i)) +
+                               " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)",
+                               p.loc.line, p.loc.col);
             }
         }
         // Tier 1 namespaces: namespaced fns are registered under the
@@ -12195,7 +12473,7 @@ void Checker::tc_warn_changing_walked(const Block& body, const std::string& walk
         } else if (auto* fe2 = ast_as<const ForEachStmt*>(&s0)) { blk(fe2->body);
         } else if (auto* sw = ast_as<const SwitchStmt*>(&s0)) { for (auto& cs : sw->cases) blk(cs.body);
         } else if (auto* ms = ast_as<const MatchStmt*>(&s0)) { for (auto& arm : ms->arms) blk(arm.body);
-        } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); blk(tc2->catch_body); }
+        } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); for (const auto& cc : tc2->catches) blk(cc.body); }
     };
     blk = [&](const Block& b) { for (auto& sp : b.stmts) st(*sp); };
     blk(body);

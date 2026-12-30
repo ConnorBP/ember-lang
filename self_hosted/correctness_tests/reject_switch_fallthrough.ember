@@ -1,0 +1,16 @@
+// Boundary rejection: implicit switch fallthrough must fail (parity with native).
+// selfhost-reject: negative
+fn main() -> i64 {
+    let mut y: i64 = 0;
+    switch (1) {
+        case 1:
+            y = 10;
+        case 2:
+            y = 20;
+            break;
+        default:
+            y = 30;
+            break;
+    }
+    return y;
+}

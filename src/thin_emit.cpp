@@ -231,9 +231,12 @@ struct EmitCtx {
         }
     }
 
-    // Bounds-check operands for the debug capture call: the index register and
-    // the length (register or immediate).
-    struct TrapOps { Reg idx; bool len_imm; Reg len; int64_t len_v; };
+    // Bounds-check / div / overflow / slice-range operands for the debug capture call.
+    struct TrapOps {
+        Reg idx; bool len_imm; Reg len; int64_t len_v;
+        TrapOpMode mode = TrapOpMode::Pair;
+        Reg op2 = Reg::rax;
+    };
 
     // Every literal `mov r64, imm64` goes through here so its instruction
     // START is recorded: the Stage-1 SmartImm peephole may rewrite ONLY at
@@ -367,26 +370,51 @@ struct EmitCtx {
     // Emits nothing when no capture function exists for the ABI (WASM / aarch64).
     void emit_debug_capture(bool sysv_style, const TrapOps* ops) {
         if (!dbg) return;
-        const void* cap = debug_trap_capture_fn(sysv_style ? TrapCaptureAbi::Native : TrapCaptureAbi::Win64,
-                                                ops != nullptr);
+        const bool is_ex = ops && trap_op_mode_is_ex(ops->mode);
+        const void* cap = is_ex
+            ? debug_trap_capture_ex_fn(sysv_style ? TrapCaptureAbi::Native : TrapCaptureAbi::Win64)
+            : debug_trap_capture_fn(sysv_style ? TrapCaptureAbi::Native : TrapCaptureAbi::Win64,
+                                    ops != nullptr);
         if (!cap) return;
         if (ops) {
             auto staging = [](Reg r) { return r == Reg::r10 || r == Reg::r11; };
-            if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
-                throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
-            e.mov_reg_reg(Reg::r10, ops->idx);
-            if (ops->len_imm) mov_imm64(Reg::r11, ops->len_v);
-            else              e.mov_reg_reg(Reg::r11, ops->len);
+            if (staging(ops->idx) || (!ops->len_imm && ops->mode != TrapOpMode::Single && staging(ops->len)) ||
+                (ops->mode == TrapOpMode::Triple && staging(ops->op2)))
+                throw std::logic_error("emit_trap: trap operand lives in a capture staging register");
+            if (sysv_style && ops->mode == TrapOpMode::Triple) {
+                e.push(ops->op2);
+                e.mov_reg_reg(Reg::r10, ops->idx);
+                e.mov_reg_reg(Reg::r11, ops->len);
+                e.pop(Reg::r8);
+            } else if (!sysv_style && ops->mode == TrapOpMode::Triple) {
+                e.store_reg_mem(Reg::rsp, 32, ops->op2);
+                e.mov_reg_reg(Reg::r10, ops->idx);
+                e.mov_reg_reg(Reg::r11, ops->len);
+            } else {
+                e.mov_reg_reg(Reg::r10, ops->idx);
+                if (ops->mode == TrapOpMode::Single) mov_imm64(Reg::r11, 0);
+                else if (ops->len_imm)               mov_imm64(Reg::r11, ops->len_v);
+                else                                 e.mov_reg_reg(Reg::r11, ops->len);
+                if (is_ex) {
+                    if (sysv_style) mov_imm64(Reg::r8, 0);
+                    else { mov_imm64(Reg::rax, 0); e.store_reg_mem(Reg::rsp, 32, Reg::rax); }
+                }
+            }
         }
         if (sysv_style) {
             if (ctx.use_context_reg) e.mov_reg_reg(Reg::rdi, Reg::r14);
             else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
             e.mov_reg_reg(Reg::rsi, Reg::rbp);
             if (ops) { e.mov_reg_reg(Reg::rdx, Reg::r10); e.mov_reg_reg(Reg::rcx, Reg::r11); }
+            if (is_ex) mov_imm64(Reg::r9, int64_t(ops->mode));
             mov_imm64(Reg::r11, host_address(ctx, cap, "debug_trap_capture"));
             e.require_win64_call_alignment();
             e.call_reg(Reg::r11);
         } else {
+            if (is_ex) {
+                mov_imm64(Reg::rax, int64_t(ops->mode));
+                e.store_reg_mem(Reg::rsp, 40, Reg::rax);
+            }
             if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
             else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
             e.mov_reg_reg(Reg::rdx, Reg::rbp);
@@ -418,7 +446,8 @@ struct EmitCtx {
                 e.byte(0x0F); e.byte(0x0B); // ud2
                 if (call_frame > 0) e.add_reg_imm32(Reg::rsp, call_frame);
             } else {
-                const int32_t call_frame = e.win64_call_frame_size(32);
+                const int32_t frame_need = (ops && trap_op_mode_is_ex(ops->mode)) ? 48 : 32;
+                const int32_t call_frame = e.win64_call_frame_size(frame_need);
                 e.sub_reg_imm32(Reg::rsp, call_frame);
                 emit_debug_capture(false, ops);
                 if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
@@ -899,7 +928,7 @@ struct EmitCtx {
         if (!is_unsigned) { sext_rax(bits); sext_rcx(bits); }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
-        const TrapOps zops{Reg::rax, true, Reg::rcx, 0};
+        const TrapOps zops{Reg::rax, true, Reg::rcx, 0, is_unsigned ? TrapOpMode::PairUnsigned : TrapOpMode::Pair};
         emit_trap(int(TrapReason::DivByZero), "integer division by zero", &zops); e.bind(nonzero);
         if (!is_unsigned) {
             emit_min_over_neg1_trap(bits);
@@ -1530,6 +1559,7 @@ struct EmitCtx {
                 }
                 case ThinOp::CatchEntry:
                     write(in.meta.frame_off, 8, 0);
+                    if (in.meta.field_off != 0) write(in.meta.field_off, 8, 0);
                     break;
                 case ThinOp::StringDecrypt:
                     write(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off,
@@ -3426,6 +3456,10 @@ struct EmitCtx {
             if (in.meta.frame_off != 0) {
                 store_rax_to_rbp(e, in.meta.frame_off);
             }
+            if (in.meta.field_off != 0) {
+                e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
+                store_rax_to_rbp(e, in.meta.field_off);
+            }
             rax_vreg = 0;
             break;
         }
@@ -3457,6 +3491,9 @@ struct EmitCtx {
                           "throw requires a context register (use_context_reg)");
                 break;
             }
+            if (in.src2 != 0) load_int_vreg(in.src2);
+            else { mov_imm64(Reg::rax, 0); rax_vreg = 0; }
+            e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::rax);
             load_int_vreg(in.src1);
             e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
             e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
@@ -3785,12 +3822,39 @@ struct EmitCtx {
             // materialize index into rcx; check against len (vreg or imm)
             if (in.src1 != 0) load_int_vreg(in.src1);
             e.mov_reg_reg(Reg::rcx, Reg::rax);
+            const bool has_range_ops = dbg && in.args.size() == 3 && in.args[0] && in.args[1] && in.args[2];
+            auto emit_range_trap = [&]() {
+                rax_vreg = 0;
+                load_int_vreg(in.args[0]); e.push(Reg::rax);
+                load_int_vreg(in.args[1]); e.push(Reg::rax);
+                load_int_vreg(in.args[2]); e.mov_reg_reg(Reg::r9, Reg::rax);
+                e.pop(Reg::rcx);
+                e.pop(Reg::r8);
+                const TrapOps rops{Reg::r8, false, Reg::rcx, 0, TrapOpMode::Triple, Reg::r9};
+                emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &rops);
+            };
             if (in.src2 != 0) {
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
-                emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
+                if (has_range_ops) {
+                    e.cmp_reg_reg(Reg::rcx, Reg::r9);
+                    Label ok = e.alloc_label();
+                    e.jcc(Cond::b, ok);
+                    emit_range_trap();
+                    e.bind(ok);
+                } else {
+                    emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
+                }
             } else {
-                emit_bounds_check_imm(Reg::rcx, in.imm.i, !in.meta.range_check);
+                if (has_range_ops) {
+                    e.cmp_reg_imm32(Reg::rcx, int32_t(in.imm.i));
+                    Label ok = e.alloc_label();
+                    e.jcc(Cond::b, ok);
+                    emit_range_trap();
+                    e.bind(ok);
+                } else {
+                    emit_bounds_check_imm(Reg::rcx, in.imm.i, !in.meta.range_check);
+                }
             }
             // Loading a vreg length into rax (and a taken trap call) means rax
             // no longer reliably contains the previously tracked value.
@@ -3845,6 +3909,8 @@ struct EmitCtx {
                 mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
                 e.cmp_reg_reg(Reg::rax, Reg::r11);
                 e.jcc(Cond::ne, ok);
+                const TrapOps nops{Reg::rax, true, Reg::rax, 0, TrapOpMode::Single};
+                emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &nops);
             } else {
                 if (in.src2 == 0) {
                     mov_imm64(Reg::rcx, in.imm.i);
@@ -3869,8 +3935,18 @@ struct EmitCtx {
                     e.cmp_reg_reg(Reg::r11, Reg::rax);
                     e.jcc(Cond::e, ok);
                 }
+                if (dbg) {
+                    e.push(Reg::rcx);
+                    rax_vreg = 0;
+                    if (in.src1 != 0) load_int_vreg(in.src1);
+                    sext_rax(bits);
+                    e.pop(Reg::rcx);
+                    const TrapOps oops{Reg::rax, false, Reg::rcx, 0, TrapOpMode::Pair};
+                    emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow", &oops);
+                } else {
+                    emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+                }
             }
-            emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
             e.bind(ok);
             rax_vreg = 0;
             break;

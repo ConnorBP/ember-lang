@@ -285,8 +285,11 @@ def main():
             f.write(f"fn main() -> i64 {{ return file_exists(\"{bad_src}\"); }}\n")
         rfs_nc = run([cli, "--allow-native-code", "run", fs_src])
         check(
-            rfs_nc.returncode == 2 and "PERM_FS_READ" in rfs_nc.stderr and "PERM_FS_WRITE" in rfs_nc.stderr,
-            f"fs_probe --allow-native-code expected rc=2 + missing PERM_FS_READ|PERM_FS_WRITE, got rc={rfs_nc.returncode}: {rfs_nc.stderr}",
+            rfs_nc.returncode == 2
+            and "requires PERM_FS_READ permission" in rfs_nc.stderr
+            and "PERM_FS_WRITE" not in rfs_nc.stderr
+            and "PERM_FFI" not in rfs_nc.stderr,
+            f"fs_probe --allow-native-code expected rc=2 + missing PERM_FS_READ only, got rc={rfs_nc.returncode}: {rfs_nc.stderr}",
         )
         rfs_io = run([cli, "--allow-io", "run", fs_src])
         check(
@@ -377,9 +380,10 @@ def main():
             rb_fs = run([cli, "bundle", fs_src, b_fs_out, "--stub", stub_path, "--permissions", "native-code"])
             check(
                 rb_fs.returncode == 2
-                and "PERM_FS_READ" in rb_fs.stderr
-                and "PERM_FS_WRITE" in rb_fs.stderr,
-                f"bundle --permissions native-code should reject file_exists, got rc={rb_fs.returncode}: {rb_fs.stderr}",
+                and "requires PERM_FS_READ permission" in rb_fs.stderr
+                and "PERM_FS_WRITE" not in rb_fs.stderr
+                and "PERM_FFI" not in rb_fs.stderr,
+                f"bundle --permissions native-code should reject file_exists with PERM_FS_READ only, got rc={rb_fs.returncode}: {rb_fs.stderr}",
             )
             rb_bad = run([cli, "bundle", arch_src, b_nc_out, "--stub", stub_path, "--permissions", "bogus"])
             check(

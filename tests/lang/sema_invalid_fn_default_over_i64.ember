@@ -1,0 +1,5 @@
+// A decimal literal above i64::MAX is rejected in a signed parameter default.
+// expect-error: 9999999999999999999 does not fit i64
+// expect-error-count: 1
+fn f(x: i64 = 9999999999999999999) -> i64 { return x; }
+fn main() -> i64 { return f(); }

@@ -106,6 +106,7 @@ struct ContextSwitchState {
     int32_t catch_pad;
     TrapReason last_trap;
     int64_t thrown_value;
+    int64_t thrown_type_id;
     gc::GcFrameRecord* gc_frame_head;
     bool    has_checkpoint;
     jmp_buf checkpoint;
@@ -121,6 +122,7 @@ struct ContextSwitchState {
         catch_pad      = ctx->_catch_pad;
         last_trap      = ctx->last_trap;
         thrown_value   = ctx->thrown_value;
+        thrown_type_id = ctx->thrown_type_id;
         gc_frame_head  = ctx->gc_frame_head;
         has_checkpoint = ctx->has_checkpoint;
         std::memcpy(checkpoint, ctx->checkpoint, sizeof(jmp_buf));
@@ -141,6 +143,7 @@ struct ContextSwitchState {
         ctx->_catch_pad     = catch_pad;
         ctx->last_trap      = last_trap;
         ctx->thrown_value   = thrown_value;
+        ctx->thrown_type_id = thrown_type_id;
         ctx->gc_frame_head  = gc_frame_head;
         ctx->has_checkpoint = has_checkpoint;
         std::memcpy(ctx->checkpoint, checkpoint, sizeof(jmp_buf));

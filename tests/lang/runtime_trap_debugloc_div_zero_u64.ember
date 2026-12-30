@@ -1,0 +1,14 @@
+// flags: --debug
+// GA-DIAG-04: unsigned u64 division by zero displays the unsigned dividend (not negative signed).
+// expect-trap: runtime_trap_debugloc_div_zero_u64.ember:8:12 in udiv:
+// expect-trap: (divide by zero) [dividend 18446744073709551615, divisor 0]
+// expect-trap: runtime_trap_debugloc_div_zero_u64.ember:12:18 in main
+// expect-trap-callers: 1
+@noinline fn udiv(a: u64, b: u64) -> u64 {
+    return a / b;
+}
+fn main() -> i64 {
+    let top: u64 = 0 - 1 as u64;
+    let r: u64 = udiv(top, 0 as u64);
+    return r as i64;
+}

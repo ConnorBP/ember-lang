@@ -78,7 +78,7 @@ template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
     if (auto* x = exact_as<BlockStmt>(s)) { blk(x->block); return; }
     if (auto* x = exact_as<SwitchStmt>(s)) { go(x->subject); for (auto& c : x->cases) { go(c.value); blk(c.body); } return; }
     if (auto* x = exact_as<MatchStmt>(s)) { go(x->subject); for (auto& a : x->arms) { go(a.pattern); go(a.guard); blk(a.body); } return; }
-    if (auto* x = exact_as<TryCatchStmt>(s)) { blk(x->try_body); blk(x->catch_body); return; }
+    if (auto* x = exact_as<TryCatchStmt>(s)) { blk(x->try_body); for (auto& cc : x->catches) blk(cc.body); return; }
     if (auto* x = exact_as<ThrowStmt>(s)) { go(x->value); return; }
     if (auto* x = exact_as<YieldStmt>(s)) { go(x->value); return; }
 }

@@ -1,0 +1,6 @@
+// expect-error: '__ember_gc_alloc_env' is not a script function
+// M1: scripts must not take a function handle to compiler-internal __ember_* natives.
+fn main() -> i64 {
+    let h = &__ember_gc_alloc_env;
+    return 0;
+}

@@ -1,0 +1,61 @@
+// expect: 1050
+// Compile-time folding of array / slice / string-literal `.len` and `len(...)`
+// inside `constexpr fn` (verified in `static_assert` and global initializers).
+
+global ga: i64[4] = [10, 20, 30, 40];
+
+constexpr fn fixed_arr_len(x: i64) -> i64 {
+    let t: i64[3] = [1, 2, 3];
+    return len(t) + t.len + x;                       // 3 + 3 + x
+}
+
+constexpr fn view_slice_len(lo: i64, hi: i64) -> i64 {
+    let t: i64[5] = [1, 2, 3, 4, 5];
+    let s: i64[] = t[lo..hi];
+    return s.len;                                    // hi - lo
+}
+
+constexpr fn chained_view_len() -> i64 {
+    let t: i64[6] = [1, 2, 3, 4, 5, 6];
+    let s = t[1..5];                                 // len 4
+    let u = s[1..];                                  // len 3
+    let v = u[..2];                                  // len 2
+    return len(s) + len(u) + v.len;                  // 4 + 3 + 2 = 9
+}
+
+constexpr fn literal_and_repeat_len() -> i64 {
+    let s: i64[] = [10, 20, 30, 40];
+    let r: i64[8] = [0; 8];
+    let b: u8[] = "hello";
+    return s.len + len(r) + b.len + "ab".len + len("xyz"); // 4 + 8 + 5 + 2 + 3 = 22
+}
+
+constexpr fn global_arr_view_len() -> i64 {
+    let s = ga[1..];                                 // len 3
+    return ga.len + len(s);                          // 4 + 3 = 7
+}
+
+// A `u8[]` slice local must not narrow the constexpr fn's integer value range
+// to [0, 255].
+constexpr fn wide_with_u8_slice(x: i64) -> i64 {
+    let b: u8[] = "hi";
+    return b.len + x;
+}
+
+static_assert(fixed_arr_len(1) == 7, "fixed array len folded");
+static_assert(view_slice_len(1, 4) == 3, "slice view len folded");
+static_assert(chained_view_len() == 9, "chained slice view len folded");
+static_assert(literal_and_repeat_len() == 22, "literal and repeat len folded");
+static_assert(global_arr_view_len() == 7, "global array view len folded");
+static_assert(wide_with_u8_slice(1000) == 1002, "u8[] does not narrow constexpr range");
+
+global g_res: i64 = fixed_arr_len(1)
+                  + view_slice_len(1, 4)
+                  + chained_view_len()
+                  + literal_and_repeat_len()
+                  + global_arr_view_len()
+                  + wide_with_u8_slice(1000);          // 7+3+9+22+7+1002 = 1050
+
+fn main() -> i64 {
+    return g_res;
+}

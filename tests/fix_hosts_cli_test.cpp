@@ -1006,7 +1006,7 @@ static void first_run_tests(const std::string& cli, const std::string& stub, con
           "first run: `ember run` prints without --ffi");
     write(P("fr_file.ember"), "fn main() -> i64 { return file_exists(\"/\"); }\n");
     c = run({cli, "run", P("fr_file.ember")});
-    check(c.rc == 2 && has(c, "requires PERM_FFI"), "first run control: a file native still needs --ffi");
+    check(c.rc == 2 && has(c, "requires PERM_FS_READ") && !has(c, "PERM_FFI"), "first run control: a file native requires PERM_FS_READ");
     write(P("fr_dir.ember"), "fn main() -> i64 { return dir_exists(\"/\"); }\n");
     c = run({cli, "run", P("fr_dir.ember")});
     check(c.rc == 2 && !has(c, "Hello"), "first run control: a folder native is still refused without --ffi");
@@ -1015,7 +1015,7 @@ static void first_run_tests(const std::string& cli, const std::string& stub, con
     check(c.rc == 2 && !has(c, "Hello"), "first run control: a process native is still refused without --ffi");
     write(P("fr_read.ember"), "fn main() -> i64 { let s = read_line(); return 0; }\n");
     c = run({cli, "run", P("fr_read.ember")});
-    check(c.rc == 2 && has(c, "requires PERM_FFI"), "first run control: read_line still needs --ffi");
+    check(c.rc == 2 && has(c, "requires PERM_CONSOLE") && !has(c, "PERM_FFI"), "first run control: read_line requires PERM_CONSOLE");
 
     const fs::path td = dir / "fr_test";
     write((td / "valid_a_print.ember").string(), "// expect: 3\nfn main() -> i64 { println(\"hi\"); return 3; }\n");
