@@ -651,8 +651,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::string stage, reason;
         {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
-            if (!(sc0 && std::string(sc0) == "off") && !opt.saves_dir.empty()) {
-                const std::string dir = (std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string();
+            const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+            if (!(sc0 && std::string(sc0) == "off") && !cache_root.empty()) {
+                const std::string dir = (std::filesystem::path(cache_root) / "shader_programs").string();
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
@@ -690,8 +692,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
               if (!(aim && (aim[0] == '0' || aim[0] == '1'))) glp.sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed); else glp.sg.set_chip_aim(nullptr, nullptr); }
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
-            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string());
+            const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !cache_root.empty())
+                glp.sg.set_program_cache((std::filesystem::path(cache_root) / "shader_programs").string());
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -1224,11 +1228,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
                 shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;   // (a cart that lost the context twice, or any cart after the fourth loss of the run, stays on the processor)
-                if (!pace_env_off && !opt.saves_dir.empty()) {
+                const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                    : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+                if (!pace_env_off && !cache_root.empty()) {
                     ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_BAD_MS")) lim.bad_ms = std::atof(e);
-                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk, lim);
+                    glp.sg.pace_start((std::filesystem::path(cache_root) / "shader_pace").string(), pk, lim);
                     if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked && !opt.quiet)
                         std::fprintf(stderr, "shader: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM\n");
                     if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked) shader_notice(0, pk);

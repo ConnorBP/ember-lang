@@ -222,15 +222,7 @@ uint32_t fnv1a_32(const uint8_t* data, size_t len) {
 }
 
 std::string default_saves_dir() {
-    const char* xdg = std::getenv("XDG_DATA_HOME");
-    if (xdg && *xdg) {
-        return (fs::path(xdg) / "ember-pocket" / "saves").string();
-    }
-    const char* home = std::getenv("HOME");
-    if (home && *home) {
-        return (fs::path(home) / ".local" / "share" / "ember-pocket" / "saves").string();
-    }
-    return "./saves";
+    return posix_default_paths().saves_dir();
 }
 
 std::vector<std::string> candidate_default_scripts_dirs(const char* argv0) {
@@ -265,14 +257,9 @@ bool is_embedded_builtin_cart(const std::string& id) {
 }
 
 ember::linux_save::SaveTarget make_save_target(const CartSource& cart, const std::string& saves_dir) {
-    ember::linux_save::SaveTarget t;
-    t.cart_id = cart.id;
-    t.script_path = cart.script_path;
-    t.saves_dir = saves_dir;
-    t.is_embedded_builtin = is_embedded_builtin_cart(cart.id);
-    t.is_official_market = cart.is_official_market;
-    t.allow_legacy_fallback = true;
-    return t;
+    const Paths paths = posix_default_paths(saves_dir);
+    return paths.make_save_target(cart.id, cart.script_path, is_embedded_builtin_cart(cart.id),
+                                  cart.is_official_market, true);
 }
 
 // ---- Per-cart binary .epsav saves (sibling to disk scripts, builtin/ for embedded carts, legacy .sav migration) ----
@@ -1544,7 +1531,11 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         }
     }
 
-    if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
+    {
+        const Paths paths = posix_default_paths(opt.saves_dir, opt.scripts_dir, opt.cache_dir, defaults.pref_path);
+        opt.saves_dir = paths.saves_dir();
+        opt.cache_dir = paths.cache_dir();
+    }
     if (const char* wm = std::getenv("EMBER_POCKET_WATCH_MS"); wm && *wm) opt.watch_ms = std::clamp(std::atoi(wm), 20, 5000);
 
     {   // The choices kept by the settings screen (pocket_settings.hpp): the command line wins, then the environment, then the file, then the default.

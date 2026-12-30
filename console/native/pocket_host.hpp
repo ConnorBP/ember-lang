@@ -16,6 +16,7 @@
 
 #include "ember_console.hpp"
 #include "input_script.hpp"
+#include "pocket_paths.hpp"
 #include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
@@ -42,6 +43,7 @@ void install_signal_handlers();
 struct Options {
     std::string scripts_dir;
     std::string saves_dir;
+    std::string cache_dir;
     std::string cart_id;
     std::string input_spec;
     std::string dump_ppm;
@@ -258,6 +260,7 @@ using RunWindowed = int (*)(const Options&, CartSource&, ember::linux_market::Ma
 
 struct PlatformDefaults {
     RunWindowed run_windowed = nullptr;
+    PrefPathFn pref_path = nullptr;  // optional platform pref-path hook (empty/null = XDG/HOME fallback)
     ember::shell::Border border = ember::shell::Border::Full;  // default virtual console border of this platform
     const char* display = "soft";   // default look: off, crisp, soft or glow
 };
