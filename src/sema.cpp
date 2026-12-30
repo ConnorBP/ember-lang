@@ -139,7 +139,8 @@ static int64_t frame_byte_width(const Type& t, const StructLayoutTable* structs)
     if (t.array_len > 0) {
         if (int64_t(t.array_len) > MAX_ARRAY_LEN || !t.elem) return INT64_MAX;
         int64_t eb = frame_byte_width(*t.elem, structs);
-        if (eb <= 0 || eb > INT64_MAX / int64_t(t.array_len)) return INT64_MAX;
+        if (eb < 0) return -1;
+        if (eb == 0 || eb > INT64_MAX / int64_t(t.array_len)) return INT64_MAX;
         return int64_t(t.array_len) * eb;
     }
     if (!t.struct_name.empty()) {
