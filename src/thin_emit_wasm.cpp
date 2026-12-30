@@ -1497,14 +1497,20 @@ void FnEmit::emit_divmod(const ThinInstr& in) {
     }
     if (!b_const || bc == 0) {
         code.local_get(tb); code.op(op::i64_eqz);
-        code.if_void(); trap_plain(site_for(in, TrapReason::DivByZero, "integer division by zero", false)); code.end();
+        code.if_void();
+        code.i32c(int32_t(site_for(in, TrapReason::DivByZero, "integer division by zero", true)));
+        code.local_get(ta); code.local_get(tb); code.call(M.trap_helper);
+        code.end();
     }
     if (!uns && (!b_const || bc == -1) && !(MUT(1) && !is_div)) {
         const int bits = (dty && is_plain_int(dty)) ? int_bits(dty) : 64;
         const int64_t minw = bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1));
         code.local_get(tb); code.i64c(-1); code.op(op::i64_eq);
         code.local_get(ta); code.i64c(minw); code.op(op::i64_eq); code.op(op::i32_and);
-        code.if_void(); trap_plain(site_for(in, TrapReason::DivOverflow, "signed division overflow", false)); code.end();
+        code.if_void();
+        code.i32c(int32_t(site_for(in, TrapReason::DivOverflow, "signed division overflow", true)));
+        code.local_get(ta); code.local_get(tb); code.call(M.trap_helper);
+        code.end();
     }
     code.local_get(ta); code.local_get(tb);
     if (is_div) code.op(uns ? op::i64_div_u : op::i64_div_s);

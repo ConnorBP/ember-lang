@@ -158,6 +158,7 @@ valid_gc_root_index_view.ember	frontend
 valid_gc_root_lambda_env.ember	frontend
 valid_gc_root_lambda_operand_snapshot.ember	frontend
 valid_gc_root_licm_gvn_forin.ember	native-skip:gc-heap
+valid_gc_root_nested_call_fastpath.ember	native-skip:gc-heap
 valid_gc_root_operand_snapshot.ember	frontend
 valid_gc_root_plain_word_after_ptr.ember	native-skip:gc-heap
 valid_gc_root_pool_reuse.ember	native-skip:gc-heap
