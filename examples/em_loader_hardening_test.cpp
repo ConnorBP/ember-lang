@@ -6,6 +6,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
+#include "thin_interp.hpp"
 #include "thin_ir_ser.hpp"
 #include "thin_lower.hpp"
 #include "trap_locs.hpp"
@@ -1029,6 +1030,352 @@ int main() {
             ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 3; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64;
             f.blocks[0].instrs = {lh, bch, li, bci, ia, sa};
             expect_v5_accept("ok_view_index_fast_path", f);
+        }
+    }
+
+    // ── GA-IOS-04: abi=ir-portable tag + interpreter load path (zero exec pages) ──
+    {
+        auto expect = [&](const char* tag, bool got, bool want) {
+            if (got != want) {
+                std::printf("FAIL %s: got %d want %d\n", tag, int(got), int(want));
+                ++failures;
+            }
+        };
+        auto compile_ir_module = [&](const char* src, bool portable_ir, bool checked_arith = false) -> EmModule {
+            EmModule mod;
+            mod.portable_ir = portable_ir;
+            mod.checked_arith = checked_arith;
+            std::unordered_map<std::string, NativeSig> natives;
+            std::unordered_map<std::string, int> slots;
+            auto lr = tokenize(src, "<portable_test>");
+            auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+            if (!lr.ok || !pr.ok) {
+                std::printf("FAIL GA-IOS-04 lex/parse: %s\n",
+                            !lr.ok ? "lex failed" : pr.error.c_str());
+                ++failures;
+                return {};
+            }
+            for (size_t i = 0; i < pr.program.funcs.size(); ++i) {
+                pr.program.funcs[i].slot = int(i);
+                slots[pr.program.funcs[i].name] = int(i);
+            }
+            auto layouts = build_struct_layouts(pr.program);
+            auto sr = sema(pr.program, natives, slots, 0u, nullptr, &layouts);
+            if (!sr.ok) {
+                std::printf("FAIL GA-IOS-04 sema: %s\n",
+                            sr.errors.empty() ? "unknown" : sr.errors[0].msg.c_str());
+                ++failures;
+                return {};
+            }
+            CodeGenCtx ctx;
+            ctx.natives = &natives;
+            ctx.structs = &layouts;
+            ctx.script_slots = &slots;
+            ctx.enable_ir_backend = true;
+            ctx.checked_arith = checked_arith;
+            ctx.safe_defaults();
+            for (size_t i = 0; i < pr.program.funcs.size(); ++i) {
+                ThinFunction thf = lower_function(pr.program.funcs[i], ctx);
+                std::vector<uint8_t> blob;
+                std::string serr;
+                if (!serialize_thin_function(thf, blob, &serr)) {
+                    std::printf("FAIL GA-IOS-04 serialize %s: %s\n",
+                                pr.program.funcs[i].name.c_str(), serr.c_str());
+                    ++failures;
+                    return {};
+                }
+                EmFunctionRecord rec;
+                rec.name = pr.program.funcs[i].name;
+                rec.slot_index = uint32_t(i);
+                rec.ir_blob = std::move(blob);
+                rec.signature.ret = pr.program.funcs[i].ret ? *pr.program.funcs[i].ret : make_prim(Prim::Void);
+                for (const auto& p : pr.program.funcs[i].params) rec.signature.params.push_back(*p.ty);
+                mod.functions.push_back(std::move(rec));
+                mod.name_table.emplace_back(pr.program.funcs[i].name, uint32_t(i));
+                if (pr.program.funcs[i].name == "main") mod.entry_slot = uint32_t(i);
+            }
+            return mod;
+        };
+
+        auto read_u32_le = [](const std::vector<uint8_t>& b, size_t off) -> uint32_t {
+            return uint32_t(b[off]) | (uint32_t(b[off + 1]) << 8) |
+                   (uint32_t(b[off + 2]) << 16) | (uint32_t(b[off + 3]) << 24);
+        };
+
+        const char* kSrc = R"(
+            fn helper(x: i64) -> i64 { return x * 3 + 6; }
+            fn main() -> i64 { return helper(12); }
+            fn test_oob(i: i64) -> i64 {
+                let a: i64[3] = [10, 20, 30];
+                return a[i];
+            }
+            fn test_div0(d: i64) -> i64 { return 100 / d; }
+        )";
+        EmModule pmod = compile_ir_module(kSrc, /*portable_ir=*/true);
+        if (!pmod.functions.empty()) {
+            // 1. Writer encodes EM_ABI_IR_PORTABLE in header reserved[2].
+            std::vector<uint8_t> portable_bytes;
+            std::string err;
+            expect("GA-IOS-04 write_em_bytes_v5 portable_ir",
+                   write_em_bytes_v5(pmod, portable_bytes, &err), true);
+            expect("GA-IOS-04 header has EM_ABI_IR_PORTABLE",
+                   read_u32_le(portable_bytes, 36) == EM_ABI_IR_PORTABLE, true);
+            expect("GA-IOS-04 EM_ABI_IR_PORTABLE != EM_TARGET_ABI_HASH",
+                   EM_ABI_IR_PORTABLE != EM_TARGET_ABI_HASH, true);
+
+            // Writer rejects portable_ir on v3/v4 and on raw-x86 fallback.
+            {
+                std::vector<uint8_t> tmp;
+                err.clear();
+                expect("GA-IOS-04 writer rejects portable_ir v3",
+                       write_em_bytes(pmod, tmp, &err), false);
+                EmModule mixed = pmod;
+                mixed.functions[0].ir_blob.clear();
+                mixed.functions[0].code = {0xC3};
+                err.clear();
+                expect("GA-IOS-04 writer rejects portable_ir raw fallback",
+                       write_em_bytes_v5(mixed, tmp, &err), false);
+            }
+
+            // 2. Unsigned dev round-trip + execute via thin_interp (incl. move safety).
+            {
+                LoadedPortableModule tmp;
+                err.clear();
+                expect("GA-IOS-04 load_em_bytes_portable unsigned",
+                       load_em_bytes_portable(portable_bytes.data(), portable_bytes.size(), tmp, &err), true);
+                expect("GA-IOS-04 portable_ir flag set", tmp.portable_ir, true);
+                LoadedPortableModule pm = std::move(tmp);
+                CodeGenCtx ictx;
+                pm.fill_interp_ctx(ictx, nullptr);
+                context_t ectx;
+                bool trapped = false;
+                const ThinFunction* main_fn = pm.entry_fn_by_name("main");
+                expect("GA-IOS-04 main_fn non-null", main_fn != nullptr, true);
+                if (main_fn) {
+                    int64_t r = interpret_thin_i64_safe(*main_fn, pm.dispatch, ictx, &ectx,
+                                                        nullptr, 0, &trapped);
+                    expect("GA-IOS-04 main() no trap", trapped, false);
+                    expect("GA-IOS-04 main() == 42", r == 42, true);
+                }
+                const ThinFunction* oob_fn = pm.entry_fn_by_name("test_oob");
+                expect("GA-IOS-04 oob_fn non-null", oob_fn != nullptr, true);
+                if (oob_fn) {
+                    int64_t idx = 1;
+                    trapped = false;
+                    int64_t r = interpret_thin_i64_safe(*oob_fn, pm.dispatch, ictx, &ectx,
+                                                        &idx, 1, &trapped);
+                    expect("GA-IOS-04 test_oob(1) == 20", !trapped && r == 20, true);
+                    idx = 5;
+                    trapped = false;
+                    (void)interpret_thin_i64_safe(*oob_fn, pm.dispatch, ictx, &ectx,
+                                                  &idx, 1, &trapped);
+                    expect("GA-IOS-04 test_oob(5) traps", trapped, true);
+                    expect("GA-IOS-04 test_oob(5) BoundsCheck",
+                           ectx.last_trap == TrapReason::BoundsCheck, true);
+                }
+                const ThinFunction* div_fn = pm.entry_fn_by_name("test_div0");
+                expect("GA-IOS-04 div_fn non-null", div_fn != nullptr, true);
+                if (div_fn) {
+                    int64_t d = 0;
+                    trapped = false;
+                    (void)interpret_thin_i64_safe(*div_fn, pm.dispatch, ictx, &ectx,
+                                                  &d, 1, &trapped);
+                    expect("GA-IOS-04 test_div0(0) traps", trapped, true);
+                    expect("GA-IOS-04 test_div0(0) DivByZero",
+                           ectx.last_trap == TrapReason::DivByZero, true);
+                }
+            }
+
+            // 3. Cross-build-id compatibility: different EM_BUILD_ID still loads for EM_ABI_IR_PORTABLE.
+            {
+                auto other_build = portable_bytes;
+                other_build[28] ^= 0x5A; // flip low byte of EM_BUILD_ID
+                other_build[32] ^= 0xA5; // flip low byte of EM_BUILD_ID high word
+                LoadedPortableModule pm;
+                err.clear();
+                expect("GA-IOS-04 portable loads across different EM_BUILD_ID",
+                       load_em_bytes_portable(other_build.data(), other_build.size(), pm, &err), true);
+            }
+
+            // 4. Signed EMSG + EMDB debug trailer round-trip.
+            {
+                std::array<uint8_t, 32> seed{};
+                seed[0] = 0x42; seed[1] = 0x13;
+                std::array<uint8_t, 32> pub{};
+                std::array<uint8_t, 64> priv{};
+                ed25519::keypair_from_seed(seed, pub, priv);
+
+                EmModule pdbg = pmod;
+                pdbg.checked_arith = true;
+                auto di = std::make_shared<EmDebugInfo>();
+                auto sm = std::make_shared<SourceMap>();
+                sm->files = {"portable.ember"};
+                sm->segs = {{1, 4, 0, 1}};
+                di->smap = sm;
+                di->fns.push_back({0u, {{0u, 2u, 13u}}});
+                pdbg.debug_info = di;
+
+                std::vector<uint8_t> signed_bytes;
+                expect("GA-IOS-04 write_em_bytes_v5_signed portable+EMDB",
+                       write_em_bytes_v5_signed(pdbg, signed_bytes, pub, priv, &err), true);
+
+                // File round-trip via load_em_file_portable.
+                const auto ppath = temp_path("portable_signed_dbg");
+                expect("GA-IOS-04 write_em_file_v5_signed portable+EMDB",
+                       write_em_file_v5_signed(pdbg, ppath.string().c_str(), pub, priv, &err), true);
+
+                EmVerifyPolicy vp; vp.trusted_keys.push_back(pub);
+                EmLoadPolicy pol;
+                pol.arith_mode = EmArithMode::DebugOnly;
+                pol.require_signature = true;
+                pol.required_pubkey = pub.data();
+                LoadedPortableModule pm;
+                err.clear();
+                expect("GA-IOS-04 load_em_file_portable signed+EMDB",
+                       load_em_file_portable(ppath.string().c_str(), pm, &err, nullptr, nullptr, &vp, &pol), true);
+                expect("GA-IOS-04 signed+EMDB preserves debug_info", pm.debug_info != nullptr, true);
+                expect("GA-IOS-04 signed+EMDB checked_arith", pm.checked_arith, true);
+                CodeGenCtx ictx;
+                pm.fill_interp_ctx(ictx, nullptr);
+                expect("GA-IOS-04 fill_interp_ctx enables debug_trap_locs", ictx.debug_trap_locs, true);
+                if (const ThinFunction* main_fn = pm.entry_fn_by_name("main")) {
+                    context_t ectx; bool trapped = false;
+                    int64_t r = interpret_thin_i64_safe(*main_fn, pm.dispatch, ictx, &ectx,
+                                                        nullptr, 0, &trapped);
+                    expect("GA-IOS-04 signed portable main() == 42", !trapped && r == 42, true);
+                }
+                std::filesystem::remove(ppath);
+
+                // Missing signature rejected when require_signature=true.
+                {
+                    LoadedPortableModule bad;
+                    EmLoadPolicy req; req.require_signature = true; req.required_pubkey = pub.data();
+                    err.clear();
+                    expect("GA-IOS-04 unsigned rejected under require_signature=true",
+                           load_em_bytes_portable(portable_bytes.data(), portable_bytes.size(), bad, &err,
+                                                  nullptr, nullptr, nullptr, &req), false);
+                    expect("GA-IOS-04 failed load leaves out unchanged", bad.functions.empty(), true);
+                }
+                // Signed rejected in dev mode (no verification key).
+                {
+                    LoadedPortableModule bad;
+                    EmLoadPolicy dev; dev.arith_mode = EmArithMode::DebugOnly;
+                    err.clear();
+                    expect("GA-IOS-04 signed rejected without verification key",
+                           load_em_bytes_portable(signed_bytes.data(), signed_bytes.size(), bad, &err,
+                                                  nullptr, nullptr, nullptr, &dev), false);
+                }
+                // Tampered IR byte inside signed portable module rejected.
+                {
+                    auto t = signed_bytes;
+                    t[EM_HEADER_SIZE + 12] ^= 0x01;
+                    LoadedPortableModule bad;
+                    err.clear();
+                    expect("GA-IOS-04 tampered signed portable rejected",
+                           load_em_bytes_portable(t.data(), t.size(), bad, &err,
+                                                  nullptr, nullptr, &vp, &pol), false);
+                }
+                // Truncated EMDB trailer rejected.
+                {
+                    std::vector<uint8_t> dbg_unsigned;
+                    expect("GA-IOS-04 write unsigned portable+EMDB",
+                           write_em_bytes_v5(pdbg, dbg_unsigned, &err), true);
+                    dbg_unsigned.pop_back();
+                    LoadedPortableModule bad;
+                    EmLoadPolicy dev; dev.arith_mode = EmArithMode::DebugOnly;
+                    err.clear();
+                    expect("GA-IOS-04 truncated EMDB rejected on portable",
+                           load_em_bytes_portable(dbg_unsigned.data(), dbg_unsigned.size(), bad, &err,
+                                                  nullptr, nullptr, nullptr, &dev), false);
+                }
+            }
+
+            // 5. Native-tagged all-IR v5 module also loads via load_em_bytes_portable (back-compat).
+            {
+                EmModule nmod = pmod;
+                nmod.portable_ir = false;
+                std::vector<uint8_t> nbytes;
+                expect("GA-IOS-04 write native-tagged v5", write_em_bytes_v5(nmod, nbytes, &err), true);
+                expect("GA-IOS-04 native header has EM_TARGET_ABI_HASH",
+                       read_u32_le(nbytes, 36) == EM_TARGET_ABI_HASH, true);
+                LoadedPortableModule pm;
+                err.clear();
+                expect("GA-IOS-04 native-tagged v5 loads via portable",
+                       load_em_bytes_portable(nbytes.data(), nbytes.size(), pm, &err), true);
+                expect("GA-IOS-04 native-tagged portable_ir flag false", pm.portable_ir, false);
+            }
+
+            // 6. Reject raw x86 v3 and mixed v5 (is_ir=0) on portable path even with allow_raw_x86=true.
+            {
+                EmModule v3_raw;
+                EmFunctionRecord r; r.name = "f"; r.slot_index = 0; r.code = {0xC3};
+                r.signature.ret = make_prim(Prim::Void);
+                v3_raw.functions.push_back(r);
+                v3_raw.entry_slot = 0;
+                v3_raw.name_table = {{"f", 0}};
+                std::vector<uint8_t> v3_bytes;
+                expect("GA-IOS-04 write v3 raw", write_em_bytes(v3_raw, v3_bytes, &err), true);
+                LoadedPortableModule bad;
+                err.clear();
+                expect("GA-IOS-04 portable rejects v3 raw even with allow_raw_x86",
+                       load_em_bytes_portable(v3_bytes.data(), v3_bytes.size(), bad, &err,
+                                              nullptr, nullptr, nullptr, &RAW_X86_POLICY), false);
+
+                EmModule mixed = pmod;
+                mixed.portable_ir = false;
+                mixed.functions[0].ir_blob.clear();
+                mixed.functions[0].code = {0xC3};
+                std::vector<uint8_t> mbytes;
+                expect("GA-IOS-04 write mixed v5", write_em_bytes_v5(mixed, mbytes, &err), true);
+                err.clear();
+                expect("GA-IOS-04 portable rejects mixed v5 even with allow_raw_x86",
+                       load_em_bytes_portable(mbytes.data(), mbytes.size(), bad, &err,
+                                              nullptr, nullptr, nullptr, &RAW_X86_POLICY), false);
+            }
+
+            // 7. Reject EM_ABI_IR_PORTABLE on v3 header and RV10 FieldAddr+StoreAddr on portable path.
+            {
+                EmModule v3_bad;
+                EmFunctionRecord r; r.name = "f"; r.slot_index = 0; r.code = {0xC3};
+                r.signature.ret = make_prim(Prim::Void);
+                v3_bad.functions.push_back(r);
+                std::vector<uint8_t> v3b;
+                expect("GA-IOS-04 write v3 for ABI spoof", write_em_bytes(v3_bad, v3b, &err), true);
+                v3b[36] = uint8_t(EM_ABI_IR_PORTABLE);
+                v3b[37] = uint8_t(EM_ABI_IR_PORTABLE >> 8);
+                v3b[38] = uint8_t(EM_ABI_IR_PORTABLE >> 16);
+                v3b[39] = uint8_t(EM_ABI_IR_PORTABLE >> 24);
+                LoadedPortableModule bad;
+                err.clear();
+                expect("GA-IOS-04 rejects EM_ABI_IR_PORTABLE on v3",
+                       load_em_bytes_portable(v3b.data(), v3b.size(), bad, &err), false);
+
+                // RV10 exploit through portable path.
+                ThinFunction rf;
+                rf.name = "rv10_p"; rf.slot = 0;
+                rf.frame.frame_size = 64; rf.frame.rbx_save_offset = -8; rf.frame.next_local_off = 64;
+                auto i64_ty = std::make_shared<Type>(); i64_ty->prim = Prim::I64;
+                rf.ret_type = i64_ty.get(); rf.owned_types.push_back(i64_ty);
+                ThinBlock b; b.id = 0; b.term.kind = TermKind::Return; b.term.ret = 0;
+                ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1; fa.meta.frame_off = -24; fa.meta.field_off = 32; fa.meta.width = 8; fa.meta.type = i64_ty.get();
+                ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 0x41414141; ci.meta.width = 8; ci.meta.type = i64_ty.get();
+                ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = 0; sa.meta.width = 8; sa.meta.type = i64_ty.get();
+                b.instrs = {fa, ci, sa};
+                rf.blocks.push_back(std::move(b));
+                std::vector<uint8_t> rblob;
+                expect("GA-IOS-04 serialize RV10 fn", serialize_thin_function(rf, rblob, &err), true);
+                EmModule rmod; rmod.portable_ir = true; rmod.entry_slot = 0;
+                EmFunctionRecord rrec; rrec.name = rf.name; rrec.slot_index = 0; rrec.ir_blob = std::move(rblob);
+                rrec.signature.ret = *i64_ty;
+                rmod.functions.push_back(std::move(rrec));
+                rmod.name_table = {{rf.name, 0}};
+                std::vector<uint8_t> rbytes;
+                expect("GA-IOS-04 write RV10 portable v5", write_em_bytes_v5(rmod, rbytes, &err), true);
+                err.clear();
+                bool ok = load_em_bytes_portable(rbytes.data(), rbytes.size(), bad, &err);
+                expect("GA-IOS-04 portable rejects RV10 FieldAddr+StoreAddr",
+                       !ok && err.find("RV10") != std::string::npos, true);
+            }
         }
     }
 

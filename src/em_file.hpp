@@ -354,6 +354,14 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 constexpr uint32_t EM_TARGET_ABI_HASH = static_cast<uint32_t>(em_fnv1a64(
     EMBER_EM_ARCH EMBER_EM_PTR EMBER_EM_OS EMBER_EM_CC EMBER_EM_CODE
     "type=ember-type-v1;reloc=em-v2"));
+// Portable ThinIR ABI tag (GA-IOS-04): identifies a target-independent all-IR
+// v5/v6 `.em` module intended for interpreter loading (deserialize + validate +
+// thin_interp, zero executable pages). Stored in header `v2_target_abi`
+// (`reserved[2]`) in place of the host-specific `EM_TARGET_ABI_HASH`.
+constexpr const char* EM_ABI_IR_PORTABLE_TAG =
+    "abi=ir-portable;type=ember-type-v1;ir=thin-ir-v1";
+constexpr uint32_t EM_ABI_IR_PORTABLE = static_cast<uint32_t>(em_fnv1a64(
+    EM_ABI_IR_PORTABLE_TAG));
 #undef EMBER_EM_ARCH
 #undef EMBER_EM_PTR
 #undef EMBER_EM_OS
@@ -489,6 +497,7 @@ struct EmModule {
     bool                                          has_v6 = false;
     std::shared_ptr<EmV6Metadata>                v6;
     bool                                          checked_arith = false;  // header flag EM_FLAG_CHECKED_ARITH (--debug)
+    bool                                          portable_ir = false;    // header v2_target_abi = EM_ABI_IR_PORTABLE (all-IR, target-independent)
     std::shared_ptr<EmDebugInfo>                 debug_info;             // optional EMDB section (--debug only; null in release)
 };
 

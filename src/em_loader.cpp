@@ -784,6 +784,7 @@ struct ParsedModule {
     size_t dispatch_size = 0;
     uint32_t version = EM_VERSION_V1;
     bool checked_arith = false;   // header EM_FLAG_CHECKED_ARITH
+    bool portable_ir = false;     // header v2_target_abi == EM_ABI_IR_PORTABLE
     // F2 v4 signature block (parsed but NOT yet verified; verification runs in
     // load_em_file_impl BEFORE alloc_executable_rw). `sig_payload_len` is the
     // byte length of the SIGNED payload (offset 0 .. sig block start); it is
@@ -1194,7 +1195,16 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         if(reserved[0]||reserved[1]||reserved[2]){set_error(err,"em_loader: format: unsupported v1 reserved fields");return false;}
     } else {
         uint64_t build=uint64_t(reserved[0])|(uint64_t(reserved[1])<<32);
-        if(build!=EM_BUILD_ID||reserved[2]!=EM_TARGET_ABI_HASH){set_error(err,"em_loader: compatibility: compiler/build ID or target ABI hash mismatch");return false;}
+        if (reserved[2] == EM_ABI_IR_PORTABLE) {
+            if (version != EM_VERSION_V5 && version != EM_VERSION_V6) {
+                set_error(err, "em_loader: compatibility: EM_ABI_IR_PORTABLE is only valid for v5/v6 IR modules");
+                return false;
+            }
+            mod.portable_ir = true;
+        } else if (build != EM_BUILD_ID || reserved[2] != EM_TARGET_ABI_HASH) {
+            set_error(err, "em_loader: compatibility: compiler/build ID or target ABI hash mismatch");
+            return false;
+        }
     }
     if (function_count > MAX_FUNCTIONS) {
         set_error(err, "em_loader: limit: function_count exceeds MAX_FUNCTIONS");
@@ -1267,6 +1277,11 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
             // raw-x86 v5 function, is_ir=0, is rejected under the secure
             // default before any executable allocation).
             f.is_ir = (is_ir != 0);
+            if (mod.portable_ir && !f.is_ir) {
+                set_error(err, "em_loader: format: EM_ABI_IR_PORTABLE module cannot contain raw x86 function \"" +
+                               f.name + "\"");
+                return false;
+            }
             if (!parse_signature(rd, f.signature, err)) return false;
             if (is_ir) {
                 // IR function: read the opaque ir_blob. parse_file does NOT
@@ -1662,15 +1677,19 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                         const std::unordered_map<std::string, NativeSig>* natives,
                         const EmVerifyPolicy* verify,
                         const EmLoadPolicy* load_policy,
-                        const EmV6HostCaps* v6_caps) {
+                        const EmV6HostCaps* v6_caps,
+                        LoadedPortableModule* portable_out = nullptr) {
     // EmLoadPolicy: null == the SECURE DEFAULT (module_permissions = 0,
     // allow_raw_x86 = false). Resolve the effective values once so every
     // check below uses the same policy.
+    const bool portable_mode = (portable_out != nullptr);
     const uint32_t module_permissions = load_policy ? load_policy->module_permissions : 0u;
-    const bool allow_raw_x86 = load_policy ? load_policy->allow_raw_x86 : false;
+    const bool allow_raw_x86 = (!portable_mode && load_policy) ? load_policy->allow_raw_x86 : false;
     // F124: runtime guard storage for re-emitted IR (opt-in; see EmLoadPolicy).
-    const bool context_guards = load_policy && load_policy->context_reg_guards;
-    if (context_guards && !load_policy->trap_stub) {
+    // On the portable interpreter path traps raise InterpTrap, so trap_stub
+    // is not required and guards are always canonicalized.
+    const bool context_guards = portable_mode || (load_policy && load_policy->context_reg_guards);
+    if (context_guards && !portable_mode && !load_policy->trap_stub) {
         set_error(err, "em_loader: policy: context_reg_guards requires a trap_stub "
                        "(a guard trap without one would kill the host process)");
         return false;
@@ -1753,7 +1772,26 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // existing v1-v4 artifacts passes EmLoadPolicy{allow_raw_x86=true} for
     // back-compat. This check runs BEFORE the signature/dev-mode policy so a
     // raw-x86 module is rejected regardless of its signature status.
-    if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6 &&
+    if (portable_mode) {
+        if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6) {
+            set_error(err, "em_loader: portable: raw x86 format v" +
+                           std::to_string(parsed.version) +
+                           " cannot be loaded by the interpreter (only all-IR v5/v6 accepted)");
+            return false;
+        }
+        for (const auto& pf : parsed.functions) {
+            if (!pf.is_ir) {
+                set_error(err, "em_loader: portable: function \"" + pf.name +
+                               "\" ships raw x86 (is_ir=0); interpreter load requires all-IR");
+                return false;
+            }
+        }
+        if (parsed.version == EM_VERSION_V6 && parsed.present_v6 && parsed.v6 &&
+            parsed.v6->dispatch_mode == EM_V6_DISPATCH_KEYED) {
+            set_error(err, "em_loader: portable: keyed V6 modules are not supported on the interpreter path");
+            return false;
+        }
+    } else if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6 &&
         !allow_raw_x86) {
         set_error(err, raw_x86_rejection_message(parsed.version));
         return false;
@@ -1995,6 +2033,14 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         }
     }
 
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+    if (!portable_mode) {
+        set_error(err, "em_loader: policy: executable memory unavailable in EMBER_NO_JIT build; "
+                       "use load_em_bytes_portable");
+        return false;
+    }
+#endif
+
     // All structure, all functions, and all relocations are validated above.
     // Only now establish the stable dispatch/globals backing stores and begin
     // executable allocation. They never resize after an address is patched.
@@ -2114,7 +2160,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         ictx.safe_defaults();
         if (context_guards) {
             ictx.use_context_reg = true;
-            ictx.trap_stub = load_policy->trap_stub;
+            ictx.trap_stub = load_policy ? load_policy->trap_stub : nullptr;
             if (parsed.debug_info) {
                 ictx.debug_trap_locs = true;
                 ictx.debug_source_map = parsed.debug_info->smap;
@@ -2608,6 +2654,49 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
 #endif
         }
 
+        // Phase 3 (portable interpreter path, GA-IOS-04): commit validated
+        // ThinFunctions directly without calling JIT emitters or
+        // alloc_executable / seal_executable.
+        if (portable_mode) {
+            if (!validate_global_pair_headers(staged.globals, global_pair_refs, err)) return false;
+            LoadedPortableModule p;
+            p.functions = std::move(ir_fns);
+            p.dispatch.assign(parsed.dispatch_size, nullptr);
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+                p.dispatch[parsed.functions[fi].slot_index] = &p.functions[fi];
+            }
+            p.globals = std::move(staged.globals);
+            p.name_table = std::move(staged.names);
+            p.signatures_by_slot = std::move(staged.signatures_by_slot);
+            p.structs = std::move(loaded_structs);
+            p.slot_map = std::move(slot_map);
+            p.fn_allowlist = std::move(staged.fn_allowlist);
+            p.indirect_allowlists = std::move(staged.indirect_allowlists);
+            p.coroutine_body_slots = std::move(staged.coroutine_body_slots);
+            p.lambda_body_slots = std::move(staged.lambda_body_slots);
+            std::sort(p.coroutine_body_slots.begin(), p.coroutine_body_slots.end());
+            p.coroutine_body_slots.erase(std::unique(p.coroutine_body_slots.begin(),
+                                                     p.coroutine_body_slots.end()),
+                                         p.coroutine_body_slots.end());
+            std::sort(p.lambda_body_slots.begin(), p.lambda_body_slots.end());
+            p.lambda_body_slots.erase(std::unique(p.lambda_body_slots.begin(),
+                                                  p.lambda_body_slots.end()),
+                                      p.lambda_body_slots.end());
+            p.debug_info = std::move(parsed.debug_info);
+            p.entry_slot = staged.entry_slot;
+            p.format_version = staged.version;
+            p.portable_ir = parsed.portable_ir;
+            p.checked_arith = staged.checked_arith;
+            p.is_v6 = staged.is_v6;
+            p.v6_keyed = staged.v6_keyed;
+            p.v6_dispatch_mode = staged.v6_dispatch_mode;
+            p.v6_logical_slot_count = staged.v6_logical_slot_count;
+            p.v6_physical_slot_count = staged.v6_physical_slot_count;
+            p.v6_metadata = std::move(staged.v6_metadata);
+            *portable_out = std::move(p);
+            return true;
+        }
+
         // Phase 3: re-emit. Each CallIndirect carries its per-site-class
         // allowlist bitmap address in call_allowlist_base; ictx.fn_allowlist_base
         // remains the module-wide allowlist for CallTargetGuard.
@@ -2848,7 +2937,8 @@ bool load_em_file_impl(const char* path, LoadedModule& out, std::string* err,
                        const std::unordered_map<std::string, NativeSig>* natives,
                        const EmVerifyPolicy* verify,
                        const EmLoadPolicy* load_policy,
-                       const EmV6HostCaps* v6_caps) {
+                       const EmV6HostCaps* v6_caps,
+                       LoadedPortableModule* portable_out = nullptr) {
     if (!path) {
         set_error(err, "em_loader: argument: null path");
         return false;
@@ -2884,7 +2974,7 @@ bool load_em_file_impl(const char* path, LoadedModule& out, std::string* err,
         set_error(err, "em_loader: io: short file read");
         return false;
     }
-    return load_em_bytes_impl(file, out, err, registry, natives, verify, load_policy, v6_caps);
+    return load_em_bytes_impl(file, out, err, registry, natives, verify, load_policy, v6_caps, portable_out);
 }
 
 LoadedModule::~LoadedModule() {
@@ -3040,6 +3130,117 @@ bool load_em_bytes(const uint8_t* data, size_t len, LoadedModule& out,
         set_error(err, "em_loader: allocation: std::length_error");
     } catch (const std::exception& e) {
         // e.g. an emitter refusing an IR shape it cannot lower at load time
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
+    } catch (...) {
+        set_error(err, "em_loader: exception: unknown failure");
+    }
+    return false;
+}
+
+bool LoadedPortableModule::is_coroutine_body(uint32_t slot) const {
+    return std::binary_search(coroutine_body_slots.begin(), coroutine_body_slots.end(), slot);
+}
+
+bool LoadedPortableModule::is_lambda_body(uint32_t slot) const {
+    return std::binary_search(lambda_body_slots.begin(), lambda_body_slots.end(), slot);
+}
+
+bool LoadedPortableModule::is_host_entry_refused(uint32_t slot) const {
+    return is_coroutine_body(slot) || is_lambda_body(slot);
+}
+
+const ThinFunction* LoadedPortableModule::entry_fn_by_name(const char* name) const {
+    if (!name) return nullptr;
+    if (is_v6 && v6_keyed) return nullptr;
+    for (const auto& item : name_table) {
+        if (item.first == name) {
+            if (is_host_entry_refused(item.second)) return nullptr;
+            return item.second < dispatch.size() ? dispatch[item.second] : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+const ThinFunction* LoadedPortableModule::entry_fn() const {
+    if (is_v6 && v6_keyed) return nullptr;
+    if (entry_slot == EM_NO_ENTRY || entry_slot >= dispatch.size()) return nullptr;
+    if (is_host_entry_refused(entry_slot)) return nullptr;
+    return dispatch[entry_slot];
+}
+
+void LoadedPortableModule::fill_interp_ctx(CodeGenCtx& ctx,
+                                           const std::unordered_map<std::string, NativeSig>* natives) const {
+    ctx.dispatch_base = 0;
+    ctx.globals_base = globals.empty() ? 0 : reinterpret_cast<int64_t>(globals.data());
+    ctx.natives = natives;
+    ctx.script_slots = &slot_map;
+    ctx.structs = &structs;
+    ctx.enable_ir_backend = true;
+    ctx.safe_defaults();
+    ctx.fn_allowlist_base = fn_allowlist.empty() ? 0 : reinterpret_cast<int64_t>(fn_allowlist.data());
+    ctx.fn_slot_count = int64_t(dispatch.size());
+    if (debug_info) {
+        ctx.debug_trap_locs = true;
+        ctx.debug_source_map = debug_info->smap;
+    }
+}
+
+bool load_em_bytes_portable(const uint8_t* data, size_t len,
+                            LoadedPortableModule& out,
+                            std::string* err,
+                            ModuleRegistry* registry,
+                            const std::unordered_map<std::string, NativeSig>* native_bindings,
+                            const EmVerifyPolicy* verify,
+                            const EmLoadPolicy* load_policy,
+                            const EmV6HostCaps* v6_caps) {
+    try {
+        if (!data) {
+            set_error(err, "em_loader: argument: null data");
+            return false;
+        }
+        if (len < EM_HEADER_SIZE) {
+            set_error(err, "em_loader: format: buffer shorter than header");
+            return false;
+        }
+        if (len > MAX_FILE_SIZE) {
+            set_error(err, "em_loader: limit: buffer exceeds MAX_FILE_SIZE");
+            return false;
+        }
+        std::vector<uint8_t> file(data, data + len);
+        LoadedModule unused_native;
+        return load_em_bytes_impl(file, unused_native, err, registry, native_bindings,
+                                  verify, load_policy, v6_caps, &out);
+    } catch (const std::bad_alloc&) {
+        set_error(err, "em_loader: allocation: std::bad_alloc");
+    } catch (const std::length_error&) {
+        set_error(err, "em_loader: allocation: std::length_error");
+    } catch (const std::exception& e) {
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
+    } catch (...) {
+        set_error(err, "em_loader: exception: unknown failure");
+    }
+    return false;
+}
+
+bool load_em_file_portable(const char* path,
+                           LoadedPortableModule& out,
+                           std::string* err,
+                           ModuleRegistry* registry,
+                           const std::unordered_map<std::string, NativeSig>* native_bindings,
+                           const EmVerifyPolicy* verify,
+                           const EmLoadPolicy* load_policy,
+                           const EmV6HostCaps* v6_caps) {
+    try {
+        LoadedModule unused_native;
+        return load_em_file_impl(path, unused_native, err, registry, native_bindings,
+                                 verify, load_policy, v6_caps, &out);
+    } catch (const std::bad_alloc&) {
+        set_error(err, "em_loader: allocation: std::bad_alloc");
+    } catch (const std::length_error&) {
+        set_error(err, "em_loader: allocation: std::length_error");
+    } catch (const std::exception& e) {
         try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
         catch (...) { set_error(err, "em_loader: exception: std::exception"); }
     } catch (...) {

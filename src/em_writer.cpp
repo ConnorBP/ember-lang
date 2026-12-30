@@ -239,6 +239,10 @@ bool emit_debug_section(std::ostream& ofs, const EmDebugInfo& di, std::string* e
 // never write a truncated header or a corrupt record. Pure validation — no I/O.
 bool preflight_em_module(const EmModule& mod, std::string* err, uint64_t& rodata_total_out,
                          uint32_t version = EM_VERSION_V3) {
+    if (mod.portable_ir && version != EM_VERSION_V5) {
+        if (err) *err = "em_writer: portable_ir requires v5 or v6 IR module format";
+        return false;
+    }
     if (!count_fits_u32(mod.functions.size(), err, "function_count")) return false;
     if (!count_fits_u32(mod.globals.size(),  err, "global_size"))      return false;
     if (!count_fits_u32(mod.name_table.size(), err, "name_table_count")) return false;
@@ -246,6 +250,10 @@ bool preflight_em_module(const EmModule& mod, std::string* err, uint64_t& rodata
     uint64_t rodata_total_acc = 0;
     for (const auto& f : mod.functions) {
         const bool is_ir_fn = (version == EM_VERSION_V5) && !f.ir_blob.empty();
+        if (mod.portable_ir && !is_ir_fn) {
+            if (err) *err = "em_writer: portable_ir module requires every function to carry IR (no raw fallback for \"" + f.name + "\")";
+            return false;
+        }
         // IR functions ship IR (portable by construction — the IR has no
         // process-local ptrs). Raw-x86 fallback functions (ir_blob empty) must
         // have portable raw-x86 (non_serializable_reason empty), same as v3/v4.
@@ -295,7 +303,7 @@ bool emit_em_content(std::ostream& ofs, const EmModule& mod, uint32_t version,
     emit_u32_le(ofs, mod.entry_slot);
     emit_u32_le(ofs, static_cast<uint32_t>(EM_BUILD_ID));
     emit_u32_le(ofs, static_cast<uint32_t>(EM_BUILD_ID >> 32));
-    emit_u32_le(ofs, EM_TARGET_ABI_HASH);
+    emit_u32_le(ofs, mod.portable_ir ? EM_ABI_IR_PORTABLE : EM_TARGET_ABI_HASH);
 
     for (const auto& f : mod.functions) {
         emit_u16_le(ofs, static_cast<uint16_t>(f.name.size()));
@@ -604,7 +612,7 @@ bool emit_v6_content(std::ostream& ofs, const EmModule& mod, uint64_t rodata_tot
     emit_u32_le(ofs, mod.entry_slot);
     emit_u32_le(ofs, static_cast<uint32_t>(EM_BUILD_ID));
     emit_u32_le(ofs, static_cast<uint32_t>(EM_BUILD_ID >> 32));
-    emit_u32_le(ofs, EM_TARGET_ABI_HASH);
+    emit_u32_le(ofs, mod.portable_ir ? EM_ABI_IR_PORTABLE : EM_TARGET_ABI_HASH);
     if (!emit_v6_metadata(ofs, *mod.v6, err)) return false;
     std::ostringstream body(std::ios::binary | std::ios::out);
     if (!emit_em_content(body, mod, EM_VERSION_V5, rodata_total, err)) return false;
