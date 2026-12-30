@@ -772,4 +772,57 @@ for bad in "x" "1:2,3" "1:2,3,z" "1:a,3,d" "-1:2,3,d" "1:2,3,dd" "1:2,3,d;;2:1,1
     [ "$rc" = 2 ] || { echo "error: --pointer-script '$bad' exit $rc, want 2" >&2; exit 1; }
 done
 
+# 17. --dump-audio: deterministic offline PCM16 WAV/raw dump and AUDIO_DUMP FNV line.
+AUDIO_SCRIPTS="$TMP_DIR/audio_scripts"
+AUDIO_SAVES="$TMP_DIR/audio_saves"
+mkdir -p "$AUDIO_SCRIPTS" "$AUDIO_SAVES"
+cat > "$AUDIO_SCRIPTS/audio_cart.ember" << 'EOF'
+global t_count: i64 = 0;
+@on_tick
+fn tick() -> void {
+    if (t_count == 0) {
+        tone(440, 440, 120);
+    }
+    t_count = t_count + 1;
+}
+EOF
+aud_out1="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.wav")"
+aud_out2="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud2.wav")"
+aud_line1="$(echo "$aud_out1" | grep '^AUDIO_DUMP ')"
+aud_line2="$(echo "$aud_out2" | grep '^AUDIO_DUMP ')"
+[ -n "$aud_line1" ] || { echo "$aud_out1" >&2; echo "error: 17: missing AUDIO_DUMP line" >&2; exit 1; }
+[ "$aud_line1" = "$aud_line2" ] || { echo "error: 17: AUDIO_DUMP mismatch: '$aud_line1' vs '$aud_line2'" >&2; exit 1; }
+cmp -s "$TMP_DIR/aud1.wav" "$TMP_DIR/aud2.wav" || { echo "error: 17: WAV dumps are not byte-identical" >&2; exit 1; }
+echo "$aud_line1" | grep -q '^AUDIO_DUMP frames=9600 rate=48000 fnv32=0x[0-9a-f]\{8\}$' || { echo "error: 17: unexpected AUDIO_DUMP format: $aud_line1" >&2; exit 1; }
+[ "$(wc -c < "$TMP_DIR/aud1.wav")" = 19244 ] || { echo "error: 17: WAV size $(wc -c < "$TMP_DIR/aud1.wav"), want 19244" >&2; exit 1; }
+[ "$(head -c 4 "$TMP_DIR/aud1.wav")" = "RIFF" ] || { echo "error: 17: WAV missing RIFF header" >&2; exit 1; }
+[ "$(dd if="$TMP_DIR/aud1.wav" bs=1 skip=8 count=4 2>/dev/null)" = "WAVE" ] || { echo "error: 17: WAV missing WAVE tag" >&2; exit 1; }
+
+# .pcm writes raw LE PCM16 matching WAV payload and exact same AUDIO_DUMP fnv32.
+aud_pcm_out="$(run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud1.pcm")"
+aud_pcm_line="$(echo "$aud_pcm_out" | grep '^AUDIO_DUMP ')"
+[ "$aud_pcm_line" = "$aud_line1" ] || { echo "error: 17: PCM vs WAV AUDIO_DUMP mismatch: '$aud_pcm_line' vs '$aud_line1'" >&2; exit 1; }
+[ "$(wc -c < "$TMP_DIR/aud1.pcm")" = 19200 ] || { echo "error: 17: PCM size $(wc -c < "$TMP_DIR/aud1.pcm"), want 19200" >&2; exit 1; }
+cmp -s "$TMP_DIR/aud1.pcm" <(tail -c +45 "$TMP_DIR/aud1.wav") || { echo "error: 17: PCM payload differs from WAV data chunk" >&2; exit 1; }
+
+# --no-audio produces exact silence (different hash from the tone cart).
+aud_mute_out="$(run_bin "$BIN" --headless --no-audio --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_mute.pcm")"
+aud_mute_line="$(echo "$aud_mute_out" | grep '^AUDIO_DUMP ')"
+[ "$aud_mute_line" != "$aud_line1" ] || { echo "error: 17: audio dump was silent (matched --no-audio)" >&2; exit 1; }
+cmp -s "$TMP_DIR/aud_mute.pcm" <(head -c 19200 /dev/zero) || { echo "error: 17: --no-audio dump is not exact silence" >&2; exit 1; }
+
+# EMBER_POCKET_AUDIO_RATE=44100 scales frames deterministically (12 * 735 = 8820).
+aud_44k_out="$(EMBER_POCKET_AUDIO_RATE=44100 run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_44k.wav")"
+aud_44k_line="$(echo "$aud_44k_out" | grep '^AUDIO_DUMP ')"
+echo "$aud_44k_line" | grep -q '^AUDIO_DUMP frames=8820 rate=44100 fnv32=0x[0-9a-f]\{8\}$' || { echo "error: 17: unexpected 44.1k AUDIO_DUMP line: $aud_44k_line" >&2; exit 1; }
+
+# --quiet suppresses AUDIO_DUMP line; --dump-audio without --headless exits 2.
+aud_quiet_out="$(run_bin "$BIN" --headless --quiet --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_q.pcm")"
+if echo "$aud_quiet_out" | grep -q '^AUDIO_DUMP '; then echo "error: 17: --quiet must suppress AUDIO_DUMP" >&2; exit 1; fi
+set +e
+run_bin "$BIN" --ticks 1 --dump-audio "$TMP_DIR/aud_bad.wav" >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" = 2 ] || { echo "error: 17: --dump-audio without --headless exit $rc, want 2" >&2; exit 1; }
+
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"

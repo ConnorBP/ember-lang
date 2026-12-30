@@ -11,7 +11,9 @@
 #include "input_script.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
+#include "pocket_audio.hpp"
 #include "pocket_backend.hpp"
+#include "pocket_filters.hpp"
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_settings.hpp"
@@ -115,6 +117,7 @@ void print_usage(const char* argv0) {
         "  --watch FILE.ember   Run FILE and swap it into the running game, state kept, whenever it changes (an error leaves the old game running)\n"
         "                       The choices of the settings screen are kept in settings.txt in the saves folder; the command line and the environment win over it\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
+        "  --dump-audio PATH    Headless: render deterministic mono PCM16 audio (.pcm raw, else WAV) and print AUDIO_DUMP\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
         "                       Needs --border full. MENU has no effect in --headless (headless has no chord).\n"
         "  --dump-window-ppm PATH  Write the composed window (border + screen) as a P6 PPM and print a WINDOW line\n"
@@ -846,6 +849,154 @@ bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb)
     return written == n && closed_ok;
 }
 
+namespace {
+
+int dump_audio_rate() {
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
+        int v = 0;
+        if (parse_int_arg(e, v) && v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) return v;
+        std::fprintf(stderr, "warning: ignoring EMBER_POCKET_AUDIO_RATE='%s' (expected auto or %d to %d)\n",
+                     e, AudioScheduler::kMinRate, AudioScheduler::kMaxRate);
+    }
+    return 48000;
+}
+
+bool is_raw_pcm_path(const std::string& path) {
+    if (path.size() < 4) return false;
+    const char* s = path.c_str() + path.size() - 4;
+    return s[0] == '.' &&
+           (s[1] == 'p' || s[1] == 'P') &&
+           (s[2] == 'c' || s[2] == 'C') &&
+           (s[3] == 'm' || s[3] == 'M');
+}
+
+bool any_non_zero(const int32_t* ptr, int count) {
+    if (!ptr) return false;
+    for (int i = 0; i < count; ++i) {
+        if (ptr[i] != 0) return true;
+    }
+    return false;
+}
+
+void push_le16(std::vector<uint8_t>& out, uint16_t v) {
+    out.push_back(uint8_t(v & 0xFFu));
+    out.push_back(uint8_t((v >> 8) & 0xFFu));
+}
+
+void push_le32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(uint8_t(v & 0xFFu));
+    out.push_back(uint8_t((v >> 8) & 0xFFu));
+    out.push_back(uint8_t((v >> 16) & 0xFFu));
+    out.push_back(uint8_t((v >> 24) & 0xFFu));
+}
+
+bool write_audio_dump_file(const std::string& path, const std::vector<uint8_t>& pcm_bytes, int rate) {
+    const bool raw_pcm = is_raw_pcm_path(path);
+    if (!raw_pcm && pcm_bytes.size() > size_t(UINT32_MAX - 36u)) {
+        return false;
+    }
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    bool ok = true;
+    if (!raw_pcm) {
+        const uint32_t data_bytes = uint32_t(pcm_bytes.size());
+        const uint32_t sr = uint32_t(rate);
+        std::vector<uint8_t> hdr;
+        hdr.reserve(44);
+        hdr.insert(hdr.end(), {'R', 'I', 'F', 'F'});
+        push_le32(hdr, 36u + data_bytes);
+        hdr.insert(hdr.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+        push_le32(hdr, 16u);        // PCM fmt chunk size
+        push_le16(hdr, 1u);         // PCM linear integer
+        push_le16(hdr, 1u);         // mono
+        push_le32(hdr, sr);         // sample rate
+        push_le32(hdr, sr * 2u);    // byte rate (mono * 16-bit)
+        push_le16(hdr, 2u);         // block align
+        push_le16(hdr, 16u);        // bits per sample
+        hdr.insert(hdr.end(), {'d', 'a', 't', 'a'});
+        push_le32(hdr, data_bytes);
+        ok = (std::fwrite(hdr.data(), 1, hdr.size(), f) == hdr.size());
+    }
+    if (ok && !pcm_bytes.empty()) {
+        ok = (std::fwrite(pcm_bytes.data(), 1, pcm_bytes.size(), f) == pcm_bytes.size());
+    }
+    const bool closed_ok = (std::fclose(f) == 0);
+    return ok && closed_ok;
+}
+
+class OfflineAudioDump {
+public:
+    OfflineAudioDump(int rate, bool muted) : rate_(rate), sch_(rate) {
+        sch_.even = false;  // tick t starts directly at tick_offset(t) with zero device-buffer offset
+        sch_.muted.store(muted, std::memory_order_relaxed);
+    }
+
+    int rate() const { return rate_; }
+    size_t frames() const { return frames_; }
+    uint32_t fnv32() const { return fnv1a_32(pcm_bytes_.data(), pcm_bytes_.size()); }
+
+    void clear_voices() { sch_.clear_voices(); }
+
+    void step_tick(int64_t tick, const int32_t* aq, int count, int music_from,
+                   const int32_t* filters, const int32_t* mix) {
+        const bool need_filters = any_non_zero(filters, AudioScheduler::kFilterFields * 3) ||
+                                  any_non_zero(mix, AudioScheduler::kMixFields);
+        if (need_filters && !filters_tried_) {
+            filters_tried_ = true;
+            const char* env_off = std::getenv("EMBER_POCKET_FILTERS");
+            if (!(env_off && std::strcmp(env_off, "0") == 0)) {
+                auto f = std::make_unique<EmberLaneFilters>();
+                std::string err;
+                if (f->init(rate_, 1, err)) {
+                    filters_ = std::move(f);
+                    sch_.set_lane_hook(filters_.get(), 3);
+                    sch_.set_clock_for_test(&DetClock::next, &clock_);
+                }
+            }
+        }
+        const int clamped_music = count > 0 ? std::clamp(music_from, 0, count) : 0;
+        sch_.queue(aq, count, clamped_music, tick, 0, filters, mix);
+
+        const int64_t start = AudioScheduler::tick_offset(tick, rate_);
+        const int64_t end = AudioScheduler::tick_offset(tick + 1, rate_);
+        int64_t remaining = std::max<int64_t>(0, end - start);
+        float buf[AudioScheduler::kChunk];
+        while (remaining > 0) {
+            const int n = int(std::min<int64_t>(remaining, AudioScheduler::kChunk));
+            sch_.render(buf, n);
+            for (int i = 0; i < n; ++i) {
+                const float s = std::isfinite(buf[i]) ? std::clamp(buf[i], -1.0f, 1.0f) : 0.0f;
+                const int32_t scaled = int32_t(std::lround(double(s) * 32767.0));
+                const uint16_t u = uint16_t(int16_t(std::clamp(scaled, -32768, 32767)));
+                pcm_bytes_.push_back(uint8_t(u & 0xFFu));
+                pcm_bytes_.push_back(uint8_t((u >> 8) & 0xFFu));
+            }
+            frames_ += size_t(n);
+            remaining -= n;
+        }
+    }
+
+    bool write(const std::string& path) const {
+        return write_audio_dump_file(path, pcm_bytes_, rate_);
+    }
+
+private:
+    struct DetClock {
+        int64_t ticks = 0;
+        static int64_t next(void* user) { return ++static_cast<DetClock*>(user)->ticks; }
+    };
+
+    int rate_ = 48000;
+    AudioScheduler sch_;
+    std::unique_ptr<EmberLaneFilters> filters_;
+    DetClock clock_;
+    bool filters_tried_ = false;
+    std::vector<uint8_t> pcm_bytes_;
+    size_t frames_ = 0;
+};
+
+}  // namespace
+
 void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, const char* renderer, uint32_t win_fnv) {
     using ember::shell::Mode;
     const char* mode = L.mode == Mode::Full ? "full" : (L.mode == Mode::Handheld ? "handheld" : "bare");
@@ -909,6 +1060,10 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     int tick_buttons = 0;   // what the last tick actually saw (input | pointers)
     int launch_count = 0;
     int completed_ticks = 0;
+    std::unique_ptr<OfflineAudioDump> audio_dump;
+    if (!opt.dump_audio.empty()) {
+        audio_dump = std::make_unique<OfflineAudioDump>(dump_audio_rate(), opt.no_audio);
+    }
 
     // EMBER_POCKET_PERF=1: PERF per wall second of this loop and PERF_SUMMARY per minute and at exit, on stderr (draw/present 0, one step a frame).
     const char* perf_env = std::getenv("EMBER_POCKET_PERF");
@@ -936,6 +1091,10 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         if (const char* pc = std::getenv("EMBER_POCKET_PAD_CAPS")) ec_set_pad_caps(int(std::strtol(pc, nullptr, 0)));
         const int trc = ec_tick_ex(tick_buttons, held.axes[0], held.axes[1], held.axes[2], held.axes[3]);
         ember::linux_save::blob_host().poll();
+        if (audio_dump && trc == 0) {
+            audio_dump->step_tick(t, ec_audio_ptr(), ec_audio_count(), ec_audio_music(),
+                                  ec_audio_filters(), ec_audio_mix());
+        }
         if (perf_on) {
             const double t1 = perf_now_ms();
             perf.add_tick(t1 - perf_t0, ec_stat(1));
@@ -958,6 +1117,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 watchdog_armed = false;
                 CartSource fallback;
                 if (find_embedded_cart("launcher", fallback) || find_embedded_cart("bootloader", fallback)) {
+                    if (audio_dump) audio_dump->clear_voices();
                     if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet, &market)) {
                         current = std::move(fallback);
                         completed_ticks = t + 1;
@@ -1004,6 +1164,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                     std::printf("LAUNCH t=%d target=%s idx=%d\n", t, next.id.c_str(), idx);
                 }
                 if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
+                if (audio_dump) audio_dump->clear_voices();
                 current = std::move(next);
             }
             cart_launch_over();
@@ -1063,12 +1224,21 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         }
     }
 
+    if (audio_dump && !audio_dump->write(opt.dump_audio)) {
+        std::fprintf(stderr, "error: failed to write audio dump '%s'\n", opt.dump_audio.c_str());
+        return 1;
+    }
+
     const uint8_t* fb = ec_framebuffer();
     const uint32_t fb_hash = fb ? fnv1a_32(fb, size_t(ec_width()) * size_t(ec_height())) : 0u;
     if (!opt.quiet) {
         std::printf("DONE cart=%s ticks=%d launches=%d catalog=%d fb_fnv=%08x\n",
                     current.id.c_str(), completed_ticks, launch_count, ec_catalog_count(), fb_hash);
         if (!opt.dump_window_ppm.empty()) print_window_line(opt, win_layout, "cpu", win_fnv);
+        if (audio_dump) {
+            std::printf("AUDIO_DUMP frames=%zu rate=%d fnv32=0x%08x\n",
+                        audio_dump->frames(), audio_dump->rate(), audio_dump->fnv32());
+        }
     }
     return 0;
 }
@@ -1207,6 +1377,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.calm_explicit = true;
         } else if (a == "--dump-screen-state") {
             opt.dump_screen_state = need("--dump-screen-state");
+        } else if (a == "--dump-audio") {
+            opt.dump_audio = need("--dump-audio");
         } else if (a == "--width") {
             if (!parse_int_arg(need("--width"), opt.win_w) || opt.win_w <= 0) {
                 std::fprintf(stderr, "error: --width must be positive\n");
@@ -1480,6 +1652,10 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     }
 
     if (!overlap) lt_event("cart_loaded");
+    if (!opt.headless && !opt.dump_audio.empty()) {
+        std::fprintf(stderr, "error: --dump-audio requires --headless\n");
+        return 2;
+    }
     if (!opt.headless) {
         if (defaults.run_windowed) {
             const int rc = defaults.run_windowed(opt, initial, market, watchdog_armed);
