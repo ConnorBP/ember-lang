@@ -54,35 +54,51 @@ def has_non_timer_bg_task(transcript_path: str) -> bool:
     """Return True if transcript shows a running non-schedule background task.
 
     A recurring `schedule` timer keeps `fullyIdle` false even when the agent is
-    completely idle on real work. Only block the Stop hook when a real task
-    (run_command / run_workflow / invoke_subagent) appears unfinished.
+    completely idle on real work. Only let the Stop hook pause when a real work
+    task (such as `tools/ci/wait_pr_ci.py`, a build/test run, or a subagent)
+    is still running.
     """
     if not transcript_path or not os.path.isfile(transcript_path):
         return False
     launched: dict[str, str] = {}
     finished: set[str] = set()
-    last_tool_is_timer = False
+    step_tool: dict[int, str] = {}
     try:
         with open(transcript_path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                if '"name":"schedule"' in line or '"name": "schedule"' in line or '"toolName":"schedule"' in line or '"toolName": "schedule"' in line:
-                    last_tool_is_timer = True
-                elif '"name":"run_command"' in line or '"name": "run_command"' in line or '"name":"invoke_subagent"' in line or '"name": "invoke_subagent"' in line or '"name":"run_workflow"' in line or '"name": "run_workflow"' in line:
-                    last_tool_is_timer = False
-                m_start = re.findall(r'task id:\s*"?([A-Za-z0-9_/-]+task-\d+)"?', line)
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                if obj.get("type") == "PLANNER_RESPONSE" and isinstance(obj.get("tool_calls"), list):
+                    p_idx = obj.get("step_index")
+                    if isinstance(p_idx, int):
+                        for offset, tc in enumerate(obj["tool_calls"], 1):
+                            if isinstance(tc, dict) and tc.get("name"):
+                                step_tool[p_idx + offset] = str(tc["name"])
+                    continue
+                content = str(obj.get("content") or "")
+                s_idx = obj.get("step_index")
+                m_start = re.findall(r'task id:\s*"?([A-Za-z0-9_/-]+task-\d+)"?', content)
                 if m_start:
-                    is_timer = last_tool_is_timer or "Timer:" in line or "Cron:" in line
-                    kind = "schedule" if is_timer else "work"
+                    tname = step_tool.get(s_idx, "") if isinstance(s_idx, int) else ""
+                    if tname == "schedule":
+                        kind = "schedule"
+                    elif tname in ("run_command", "run_workflow", "invoke_subagent"):
+                        kind = "work"
+                    else:
+                        kind = "schedule" if ("Timer:" in content or "Cron:" in content) else "work"
                     for tid in m_start:
                         launched[tid] = kind
-                m_done = re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', line)
-                for tid in m_done:
+                # Also learn exact toolName from `manage_task` list JSON snapshots.
+                for m_obj in re.finditer(r'\{"taskId":"([^"]+)"[^}]*"toolName":"([^"]+)"', content):
+                    tid, tn = m_obj.group(1), m_obj.group(2)
+                    launched[tid] = "schedule" if tn == "schedule" else "work"
+                for tid in re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', content):
                     finished.add(tid)
-                m_cancel = re.findall(r'Task "([A-Za-z0-9_/-]+task-\d+)" cancelled', line)
-                for tid in m_cancel:
+                for tid in re.findall(r'Task "([A-Za-z0-9_/-]+task-\d+)" cancelled', content):
                     finished.add(tid)
-                m_killed = re.findall(r'([A-Za-z0-9_/-]+task-\d+)" was canceled', line)
-                for tid in m_killed:
+                for tid in re.findall(r'([A-Za-z0-9_/-]+task-\d+)" was canceled', content):
                     finished.add(tid)
     except Exception:
         return False
@@ -201,7 +217,9 @@ def main() -> int:
         f"Outstanding work remains in {summary}. "
         f"Next ({first_file}): {first_item}. Pick up and implement the next open "
         f"item on a clean branch, verify end-to-end, and mark it [x] in "
-        f"{first_file} (or stop without edits if blocked)."
+        f"{first_file} (or stop without edits if blocked). "
+        f"When waiting on GitHub Actions CI, run `python3 tools/ci/wait_pr_ci.py <PR...>` "
+        f"in the background instead of scheduling repeated prompt timers."
     )
     emit({"decision": "continue", "reason": reason})
     return 0
