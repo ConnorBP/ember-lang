@@ -11,8 +11,8 @@
 
 namespace ember {
 
-#if defined(EMBER_WASM_INTERP)
-// ---- WebAssembly: the interpreter backend has no executable memory ----
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+// ---- No-JIT / WebAssembly: the interpreter backend has no executable memory ----
 // WASM (plan_WASM.md) has no user-allocated executable memory (no PROT_EXEC,
 // no JIT). The ThinIR interpreter (src/thin_interp.cpp) never calls these —
 // it walks a lowered ThinFunction in pure C++. These stubs exist only so the
@@ -31,7 +31,7 @@ void free_executable(void* /*ptr*/) { /* no-op (never allocated) */ }
 
 } // namespace ember
 
-#else // !EMBER_WASM_INTERP — the native JIT memory path
+#else // !EMBER_NO_JIT && !EMBER_WASM_INTERP — the native JIT memory path
 
 // Track the rounded allocation size for each executable page so free_executable
 // can munmap the exact mapped length (POSIX munmap with size 0 is a no-op — a
@@ -168,4 +168,4 @@ void free_executable(void* ptr) {
 
 } // namespace ember
 
-#endif // EMBER_WASM_INTERP (native JIT memory path)
+#endif // EMBER_NO_JIT / EMBER_WASM_INTERP (native JIT memory path)

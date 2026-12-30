@@ -60,7 +60,9 @@ int main(int argc, char** argv) { return ember_bundle::command(argc, argv); }
 #include "ext_sync.hpp"
 #include "ext_lifecycle.hpp"
 #include "ext_io.hpp"
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
 #include "ext_call_raw.hpp"     // self-hosting Stage 4 gap: call_raw(fn_ptr,arg)->i64
+#endif
 
 #include <cstdio>
 #include <cstdint>
@@ -152,7 +154,9 @@ static void register_standard_bindings(
     ext_map::register_natives(natives);
     ext_sync::register_natives(natives); ext_lifecycle::register_natives(natives);
     ext_io::register_natives(natives, /*console_free=*/true);
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
     ext_call_raw::register_natives(natives);
+#endif
     OpOverloadTable overloads;
     ext_vec::register_overloads(overloads); ext_quat::register_overloads(overloads);
     ext_mat::register_overloads(overloads); ext_string::register_overloads(overloads);

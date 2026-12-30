@@ -90,7 +90,9 @@
 #include "ext_io.hpp"          // OS I/O (console + file + path), core subset
 #include "ext_thread.hpp"      // Tier 4: in-context threads (thread_spawn/join + atomics)
 #include "ext_coroutine.hpp"     // #21 coroutines with yield (Windows fibers)
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
 #include "ext_call_raw.hpp"     // self-hosting Stage 4 gap: call_raw(fn_ptr,arg)->i64
+#endif
 #include "ext_audio.hpp"        // realtime-safe raw f32/f64/i32 audio buffer access
 #include "ext_gc.hpp"          // tracing GC runtime: lambda env heap management (#20)
 #include "../src/ember_pass.hpp"       // Stage C: EmberPassManager
@@ -290,7 +292,9 @@ static void register_standard_bindings(
     ember::ext_sync::register_natives(natives); ember::ext_lifecycle::register_natives(natives);
     ember::ext_io::register_natives(natives, /*console_free=*/true);
     ember::ext_coroutine::register_natives(natives);
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
     ember::ext_call_raw::register_natives(natives);
+#endif
     ember::ext_audio::register_natives(natives);
     ember::ext_thread::register_natives(natives);
     cli_track_thread_spawns(natives);           // RC54: the host joins unjoined workers
@@ -993,7 +997,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         ember::ext_coroutine::coroutine_reset();
         ember::ext_thread::thread_reset();
         cli_forget_script_workers();   // RC54: every exit path joined them already
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
         ember::ext_call_raw::reset();  // stateless (no-op), for symmetry
+#endif
         ember::ext_gc::gc_reset();     // clear the GC heap + roots (lambda envs)
         // ext_math is stateless (no reset()).
     };

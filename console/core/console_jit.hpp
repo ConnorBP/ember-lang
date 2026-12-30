@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#if !defined(EMBER_WASM_INTERP) && (defined(__aarch64__) || (defined(__linux__) && defined(__x86_64__)))
+#if !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP) && (defined(__aarch64__) || (defined(__linux__) && defined(__x86_64__)))
 #define EMBER_CONSOLE_HAS_JIT 1
 #endif
 
