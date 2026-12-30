@@ -225,6 +225,8 @@ std::string format_trap_message(const std::string& detail, TrapReason reason, co
         : pos_str(loc.site) + ": " + msg;
     if (reason == TrapReason::BoundsCheck && loc.operand_count == 2)
         out += " [index " + std::to_string(loc.operands[0]) + ", length " + std::to_string(loc.operands[1]) + "]";
+    else if ((reason == TrapReason::DivByZero || reason == TrapReason::DivOverflow) && loc.operand_count == 2)
+        out += " [dividend " + std::to_string(loc.operands[0]) + ", divisor " + std::to_string(loc.operands[1]) + "]";
     else if (reason == TrapReason::UnhandledThrow)
         out += " [thrown " + std::to_string(loc.thrown_value) + "]";
     return out;

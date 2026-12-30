@@ -1767,16 +1767,18 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (!is_unsigned) { a = normalize_int(a, dty); b = normalize_int(b, dty); }
                 // div-by-zero guard (mirrors emit_arm64's emit_int_divmod_instr)
                 if (b == 0) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::DivByZero,
-                        "integer division by zero");
+                    InterpTrap dt(TrapReason::DivByZero, "integer division by zero");
+                    dt.n_ops = 2; dt.ops[0] = a; dt.ops[1] = b;   // GA-DIAG-04
+                    throw dt;
                 }
                 // signed overflow guard: MIN_w / -1 and MIN_w % -1 (every width)
                 if (!is_unsigned && b == -1) {
                     const int dbits = (dty && dty->is_int()) ? int_bits(dty) : 64;
                     const int64_t minw = dbits >= 64 ? INT64_MIN : -(int64_t(1) << (dbits - 1));
                     if (a == minw) {
-                        EMBER_INTERP_TRAP_THROW(TrapReason::DivOverflow,
-                            "signed division overflow");
+                        InterpTrap dt(TrapReason::DivOverflow, "signed division overflow");
+                        dt.n_ops = 2; dt.ops[0] = a; dt.ops[1] = b;   // GA-DIAG-04
+                        throw dt;
                     }
                 }
                 int64_t r;

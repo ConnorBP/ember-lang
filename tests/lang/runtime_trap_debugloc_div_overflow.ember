@@ -1,0 +1,14 @@
+// flags: --debug
+// GA-DIAG-04: signed MIN_w / -1 reports the dividend and divisor operands on every backend.
+// expect-trap: runtime_trap_debugloc_div_overflow.ember:8:12 in div:
+// expect-trap: (division overflow) [dividend -2147483648, divisor -1]
+// expect-trap: runtime_trap_debugloc_div_overflow.ember:12:18 in main
+// expect-trap-callers: 1
+@noinline fn div(a: i32, b: i32) -> i32 {
+    return a / b;
+}
+fn main() -> i64 {
+    let min: i32 = -2147483647 - 1;
+    let r: i32 = div(min, -1);
+    return r as i64;
+}
