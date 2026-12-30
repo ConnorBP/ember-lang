@@ -21,6 +21,7 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "thin_interp_bc.hpp"
 #include "native_call_generic.hpp"
 #include "trap_locs.hpp"    // GA-DIAG-04: make_trap_frame
 #include "checked_arith.hpp"
@@ -302,12 +303,8 @@ struct VRegInfo {
     int32_t frame_off = 0;
     const Type* type = nullptr;
 };
-// The fallback value for a frame_off==0 vreg (a tagged union: int or float).
-struct VRegValue {
-    enum class K { None, Int, Float } kind = K::None;
-    int64_t i = 0;
-    double f = 0.0;
-};
+// The fallback value for a frame_off==0 vreg is stored in InterpCtx::vraw[]
+// (uint64_t bits: int64 or double) + InterpCtx::vtag[] (interp_bc::VT_*).
 
 // A catch-stack entry (intra-interpreter try/catch = pc-restore, NOT longjmp).
 struct CatchEntry {
@@ -358,9 +355,11 @@ struct ThinFunction::InterpSide {
     uint32_t nv = 0;                         // VReg table size: max VReg + 2
     size_t n_instrs = 0;                     // fingerprint of the function the tables were made for
     int32_t frame_size = 0;
+    bool use_gc_env = false;
     std::shared_ptr<gc::GcFrameMap> gc_map;  // null when the function has no GC roots
     bool entry_has_budget_check = false;     // block 0 holds an explicit BudgetCheck
     int64_t entry_cost = 0;                  // the coarse entry charge: instructions + blocks
+    interp_bc::BcFunction bc;                // pre-decoded compact 16-byte bytecode
 };
 namespace {
 constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
@@ -377,17 +376,21 @@ size_t interp_side_fingerprint(const ThinFunction& f) {
     return n;
 }
 std::mutex g_interp_side_mu;   // building the tables (not reading them): two threads running the same function for the first time
-const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
+const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f, bool use_gc_env) {
     const size_t n = interp_side_fingerprint(f);
     ThinFunction::InterpSide* sd = f.interp_side.hot.load(std::memory_order_acquire);
-    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) return *sd;
+    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size && sd->use_gc_env == use_gc_env) return *sd;
     std::lock_guard<std::mutex> lk(g_interp_side_mu);
     sd = f.interp_side.p.get();
-    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) { f.interp_side.hot.store(sd, std::memory_order_release); return *sd; }
+    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size && sd->use_gc_env == use_gc_env) {
+        f.interp_side.hot.store(sd, std::memory_order_release);
+        return *sd;
+    }
     if (f.interp_side.p) f.interp_side.retired.push_back(f.interp_side.p);   // (a reader on another thread may still hold the old one)
     auto ns = std::make_shared<ThinFunction::InterpSide>();
     ns->n_instrs = n;
     ns->frame_size = f.frame.frame_size;
+    ns->use_gc_env = use_gc_env;
     VReg mx = 0;
     auto see = [&](VReg v) { if (v > mx) mx = v; };
     for (const ThinBlock& b : f.blocks) {
@@ -413,6 +416,7 @@ const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
     } else if (f.frame.gc_rec_off != 0) {
         ns->gc_map = std::make_shared<gc::GcFrameMap>();
     }
+    ns->bc = interp_bc::predecode_function(f, ns->nv, use_gc_env);
     f.interp_side.p = ns;
     f.interp_side.hot.store(ns.get(), std::memory_order_release);
     return *ns;
@@ -428,20 +432,22 @@ struct InterpCtx {
     const InterpHandleRecords* handle_records;
 
     InterpFrame frame;
-    // Dense per-invocation tables indexed by VReg (zeroed block from the
-    // arena; an all-zero entry is exactly what an absent map entry was).
+    // Dense per-invocation tables indexed by VReg (zeroed block from the arena).
+    // vraw[v] holds normalized int64 or double bits when vtag[v] is VT_INT/VT_FLT;
+    // vinfo[v] holds {frame_off, type} for VT_HOMED and type-queried VRegs.
     VRegInfo* vinfo = nullptr;
-    VRegValue* vval = nullptr;
+    uint64_t* vraw = nullptr;
+    uint8_t* vtag = nullptr;
     uint32_t nv = 0;
+    const interp_bc::BcFunction* bc = nullptr;
     const VRegInfo& vi(VReg v) const { static const VRegInfo z{}; return v < nv ? vinfo[v] : z; }
     VRegInfo& vw(VReg v) {
         if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
         return vinfo[v];
     }
-    const VRegValue& vv(VReg v) const { static const VRegValue z{}; return v < nv ? vval[v] : z; }
-    VRegValue& vvw(VReg v) {
-        if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
-        return vval[v];
+    void set_homed(VReg v, int32_t off, const Type* ty) {
+        vw(v) = {off, ty};
+        vtag[v] = (off != 0) ? interp_bc::VT_HOMED : interp_bc::VT_NONE;
     }
 
     // The catch stack for THIS invocation. A Throw restores to the top entry.
@@ -476,7 +482,8 @@ struct InterpCtx {
               const InterpHandleRecords* hr, void* srd)
         : thf(f), dispatch(d), ctx(c), ectx(e), cross_module_tables(cm),
           handle_records(hr), struct_ret_dest(srd) {
-        const ThinFunction::InterpSide& sd = interp_side_of(f);
+        const ThinFunction::InterpSide& sd = interp_side_of(f, c.use_gc_env);
+        bc = &sd.bc;
         arena_mark = t_interp_arena.mark();
         const int32_t fs = f.frame.frame_size;
         if (fs > THIN_MAX_FRAME_BYTES)
@@ -486,7 +493,8 @@ struct InterpCtx {
             frame.buf_ = static_cast<uint8_t*>(t_interp_arena.alloc_zero(size_t(fs > 0 ? fs : 0)));
             nv = sd.nv;
             vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
-            vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
+            vraw = static_cast<uint64_t*>(t_interp_arena.alloc_zero(sizeof(uint64_t) * nv));
+            vtag = static_cast<uint8_t*>(t_interp_arena.alloc_zero(sizeof(uint8_t) * nv));
         } catch (...) {
             t_interp_arena.rewind(arena_mark);
             throw;
@@ -515,84 +523,83 @@ struct InterpCtx {
     }
 
     // ─── vreg read/write (mirror emit_arm64's load_int_vreg / pin_int_dst) ───
-    // Read a scalar int vreg's value (normalized to its type width).
+    // Read a scalar int vreg's value (already normalized when VT_INT).
     int64_t read_int_vreg(VReg v) {
-        const VRegInfo& vr = vi(v);
-        if (vr.frame_off != 0) {
-            int64_t raw = frame.load64(vr.frame_off);
-            return normalize_int(raw, vr.type);
+        if (__builtin_expect(v < nv, 1)) {
+            const uint8_t t = vtag[v];
+            if (__builtin_expect(t == interp_bc::VT_INT, 1))
+                return int64_t(vraw[v]);
+            if (t == interp_bc::VT_HOMED) {
+                const VRegInfo& vr = vinfo[v];
+                return normalize_int(frame.load64(vr.frame_off), vr.type);
+            }
         }
-        // fallback: the value table (emit_arm64's "in x9" case)
-        const VRegValue& vl = vv(v);
-        if (vl.kind == VRegValue::K::Int)
-            return normalize_int(vl.i, vr.type);
         return undefined_read(v);
     }
     // Read a float vreg's value (f32 or f64 per its type).
     double read_float_vreg(VReg v) {
-        const VRegInfo& vr = vi(v);
-        if (vr.frame_off != 0) {
-            bool is_f32 = vr.type && vr.type->prim == Prim::F32;
-            return is_f32 ? double(frame.load_f32(vr.frame_off))
-                          : frame.load_f64(vr.frame_off);
+        if (__builtin_expect(v < nv, 1)) {
+            const uint8_t t = vtag[v];
+            if (__builtin_expect(t == interp_bc::VT_FLT, 1)) {
+                double d; std::memcpy(&d, &vraw[v], 8); return d;
+            }
+            if (t == interp_bc::VT_HOMED) {
+                const VRegInfo& vr = vinfo[v];
+                bool is_f32 = vr.type && vr.type->prim == Prim::F32;
+                return is_f32 ? double(frame.load_f32(vr.frame_off))
+                              : frame.load_f64(vr.frame_off);
+            }
         }
-        const VRegValue& vl = vv(v);
-        if (vl.kind == VRegValue::K::Float)
-            return vl.f;
         return double(undefined_read(v));
     }
     // Read a slice/lambda vreg's {ptr, len} (two consecutive frame words).
-    // v is the ptr vreg; the len lives at the same frame_off + 8 (emit_arm64's
-    // pin_slice_dst convention) OR in v+1's frame slot.
     void read_slice_vreg(VReg v, int64_t& ptr, int64_t& len) {
-        const VRegInfo& vr = vi(v);
-        if (vr.frame_off != 0) {
-            ptr = frame.load64(vr.frame_off);
-            len = frame.load64(vr.frame_off + 8);
-            return;
-        }
-        const VRegValue& vl = vv(v);
-        if (vl.kind == VRegValue::K::Int) {
-            ptr = vl.i;
-            len = vv(v + 1).i;
-            return;
+        if (__builtin_expect(v < nv, 1)) {
+            const uint8_t t = vtag[v];
+            if (t == interp_bc::VT_HOMED) {
+                const int32_t off = vinfo[v].frame_off;
+                ptr = frame.load64(off);
+                len = frame.load64(off + 8);
+                return;
+            }
+            if (t == interp_bc::VT_INT) {
+                ptr = int64_t(vraw[v]);
+                len = (v + 1 < nv) ? int64_t(vraw[v + 1]) : 0;
+                return;
+            }
         }
         ptr = undefined_read(v); len = 0;
     }
 
-    // Write a scalar int dst vreg (mirrors pin_int_dst). If meta.frame_off != 0,
-    // store to the frame slot + record; else store to the value table.
+    // Write a scalar int dst vreg (mirrors pin_int_dst).
     void write_int_dst(VReg dst, int32_t off, const Type* ty, int64_t val) {
         if (dst == 0) return;
         int64_t norm = normalize_int(val, ty);
         if (off != 0) {
             frame.store64(off, norm);
             vw(dst) = {off, ty};
+            vtag[dst] = interp_bc::VT_HOMED;
         } else {
             vw(dst) = {0, ty};
-            VRegValue& vl = vvw(dst);
-            vl.kind = VRegValue::K::Int;
-            vl.i = norm;
+            vtag[dst] = interp_bc::VT_INT;
+            vraw[dst] = uint64_t(norm);
         }
     }
     // Write a float dst vreg (mirrors pin_float_dst).
     void write_float_dst(VReg dst, int32_t off, const Type* ty, double val) {
         if (dst == 0) return;
         const bool is_f32 = ty && ty->prim == Prim::F32;
-        // An f32 vreg never carries extra precision: the frame path stores a
-        // float, and the value-table path must hold the same rounded value
-        // (otherwise an f64->f32 cast kept in the value table read back as
-        // the unrounded double, unlike the JIT's s-register).
         if (is_f32) val = double(float(val));
         if (off != 0) {
             if (is_f32) frame.store_f32(off, float(val));
             else        frame.store_f64(off, val);
             vw(dst) = {off, ty};
+            vtag[dst] = interp_bc::VT_HOMED;
         } else {
             vw(dst) = {0, ty};
-            VRegValue& vl = vvw(dst);
-            vl.kind = VRegValue::K::Float;
-            vl.f = val;
+            vtag[dst] = interp_bc::VT_FLT;
+            uint64_t bits; std::memcpy(&bits, &val, 8);
+            vraw[dst] = bits;
         }
     }
     // Write a slice/lambda dst vreg {ptr, len} (mirrors pin_slice_dst).
@@ -605,18 +612,17 @@ struct InterpCtx {
             frame.store64(off, ptr);
             frame.store64(off + 8, len);
             vw(dst).frame_off = off;
+            vtag[dst] = interp_bc::VT_HOMED;
             vw(dst + 1).frame_off = off + 8;
             vw(dst + 1).type = ty;
+            vtag[dst + 1] = interp_bc::VT_HOMED;
         } else {
             vw(dst).frame_off = 0;
-            // the len word's entry too: a stale frame_off left on dst+1 (a
-            // param seed, an earlier homed def) would win over the value
-            // table in read_int_vreg(dst + 1) — the word a BoundsCheck reads
             vw(dst + 1) = {0, ty};
-            vvw(dst).kind = VRegValue::K::Int;
-            vvw(dst).i = ptr;
-            vvw(dst + 1).kind = VRegValue::K::Int;
-            vvw(dst + 1).i = len;
+            vtag[dst] = interp_bc::VT_INT;
+            vraw[dst] = uint64_t(ptr);
+            vtag[dst + 1] = interp_bc::VT_INT;
+            vraw[dst + 1] = uint64_t(len);
         }
     }
 
@@ -1331,61 +1337,11 @@ static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
     }
 }
 
-// ─── the main interpreter loop ───
-static InterpResult interpret_thin_impl(InterpCtx& ic) {
+// ─── canonical single-instruction & terminator fallback handlers ───
+static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
+                                uint32_t& catch_target, bool& have_catch_target) {
     const ThinFunction& thf = ic.thf;
-
-    // GC: link the frame record on entry (the hook — full GC testing is W2).
-    ic.gc_link_frame();
-
-    // Fail-safe coarse entry budget charge (mirrors emit_arm64's prologue
-    // budget check). Charges the fn's total instr+block count unless block 0
-    // has an explicit BudgetCheck.
-    if (ic.ectx && ic.ctx.emit_budget_checks) {
-        if (!ic.entry_has_budget_check) {
-            const int64_t cost = ic.entry_cost;
-            if (cost > 0 && ic.ectx->budget_remaining <= cost) {
-                ic.gc_unlink_frame();
-                EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
-                    "budget exceeded at function entry");
-            }
-            ic.ectx->budget_remaining -= cost;
-        }
-    }
-
-    // RAII unlink on any exit path (normal return, trap, or cross-frame throw).
-    struct GcUnlinkGuard {
-        InterpCtx& ic;
-        bool armed = true;
-        explicit GcUnlinkGuard(InterpCtx& c) : ic(c) {}
-        ~GcUnlinkGuard() { if (armed) ic.gc_unlink_frame(); }
-    } gc_guard(ic);
-
-    InterpResult result;
-
-    uint32_t cur_block = 0;  // start at the entry block
-    // The block walk: follow the terminator to the next block. A Trap term
-    // throws; a Return term sets the result + returns; Jmp/Branch set cur_block.
-    // `catch_target` is set by Throw (or a propagated catch) to redirect to a
-    // catch-entry block (pc-restore, NOT longjmp). When set, we skip the rest
-    // of the current block's instrs + the terminator + jump to that block.
-    uint32_t catch_target = 0;
-    bool have_catch_target = false;
-    const ThinInstr* cur_instr = nullptr;  // for the trap's source location
-    try {
-    while (true) {
-        if (have_catch_target) {
-            cur_block = catch_target;
-            have_catch_target = false;
-        }
-        cur_instr = nullptr;
-        const ThinBlock& blk = thf.blocks[cur_block];
-        size_t instr_count = blk.instrs.size();
-        for (size_t ii = 0; ii < instr_count; ++ii) {
-            if (have_catch_target) break;  // a Throw redirected; skip to catch
-            const ThinInstr& in = blk.instrs[ii];
-            cur_instr = &in;
-            switch (in.op) {
+    switch (in.op) {
 
             // ── constants ──
             case ThinOp::ConstInt:
@@ -1539,8 +1495,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.gc_root_slot(in.meta.frame_off);
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
-                    ic.vw(in.dst) = {in.meta.frame_off, ty};
-                    // keep val_vals[dst]: a pair consumer of dst-1 reads its second
+                    ic.set_homed(in.dst, in.meta.frame_off, ty);
+                    // keep vraw[dst]: a pair consumer of dst-1 reads its second
                     // word from the pair's own snapshot here (the emitters read both
                     // words from the pair home); scalar reads use the home first.
                     break;
@@ -2224,9 +2180,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
                     VReg a0 = in.args.empty() ? 0 : in.args[0];
                     if (a0 == 0 && afo0 != -1) {
-                        ic.vw(in.dst) = {afo0, in.ret_type};
+                        ic.set_homed(in.dst, afo0, in.ret_type);
                     } else {
-                        ic.vw(in.dst) = {0, in.ret_type};
+                        ic.set_homed(in.dst, 0, in.ret_type);
                     }
                 }
                 break;
@@ -2440,7 +2396,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (in.meta.frame_off != 0) {
                     ic.frame.store64(in.meta.frame_off, tv);
                     // record the catch_name vreg (dst) at the slot
-                    if (in.dst != 0) ic.vw(in.dst) = {in.meta.frame_off, &type_i64()};
+                    if (in.dst != 0) ic.set_homed(in.dst, in.meta.frame_off, &type_i64());
                 }
                 if (in.meta.field_off != 0) {
                     ic.frame.store64(in.meta.field_off, ic.ectx->thrown_type_id);
@@ -2508,87 +2464,627 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     "interpret_thin: unhandled ThinOp");
                 break;
             }
-        }
-        cur_instr = nullptr;
+}
 
-        // A Throw (or a propagated catch) set catch_target — skip this
-        // block's terminator (it may be an unreachable Trap the lowerer emits
-        // after a Throw) + let the while-loop top redirect to the catch entry.
-        if (have_catch_target) continue;
-
-        // ── terminator ──
-        const ThinTerm& term = blk.term;
-        switch (term.kind) {
-        case TermKind::None:
-            // fall through to the next block (shouldn't happen in well-formed IR)
-            cur_block = uint32_t(cur_block + 1);
-            if (cur_block >= thf.blocks.size()) {
-                // no terminator + no more blocks: void return
-                result.kind = InterpResult::K::Void;
-                return result;
-            }
-            break;
-        case TermKind::Jmp:
-            cur_block = term.target;
-            break;
-        case TermKind::Branch: {
-            bool cond = ic.read_int_vreg(term.cond) != 0;
-            cur_block = cond ? term.target : term.false_target;
-            break;
+static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
+                               uint32_t cur_block, uint32_t& next_block,
+                               InterpResult& result) {
+    const ThinFunction& thf = ic.thf;
+    switch (term.kind) {
+    case TermKind::None:
+        next_block = uint32_t(cur_block + 1);
+        if (next_block >= thf.blocks.size()) {
+            result.kind = InterpResult::K::Void;
+            return true;
         }
-        case TermKind::Return:
-            if (thf.frame.returns_struct_by_ptr) {
-                // struct-by-ptr return: the struct was written through the
-                // hidden dest ptr (ic.struct_ret_dest). The result is the
-                // dest ptr itself (emit_arm64 returns x0 = dest ptr).
-                result.kind = InterpResult::K::Int;
-                result.i = intptr_t(ic.struct_ret_dest);
-                return result;
-            }
-            if (term.ret == 0 || thf.ret_type == nullptr || thf.ret_type->is_void()) {
-                result.kind = InterpResult::K::Void;
-                return result;
-            }
-            if (thf.ret_type->is_float()) {
-                result.kind = InterpResult::K::Float;
-                result.f = ic.read_float_vreg(term.ret);
-                return result;
-            }
-            if (thf.ret_type->is_slice || thf.ret_type->is_lambda) {
-                int64_t ptr, len; ic.read_slice_vreg(term.ret, ptr, len);
-                result.kind = InterpResult::K::Slice;
-                result.slice_ptr = ptr;
-                result.slice_len = len;
-                return result;
-            }
+        return false;
+    case TermKind::Jmp:
+        next_block = term.target;
+        return false;
+    case TermKind::Branch: {
+        bool cond = ic.read_int_vreg(term.cond) != 0;
+        next_block = cond ? term.target : term.false_target;
+        return false;
+    }
+    case TermKind::Return:
+        if (thf.frame.returns_struct_by_ptr) {
             result.kind = InterpResult::K::Int;
-            result.i = normalize_int(ic.read_int_vreg(term.ret), thf.ret_type);
+            result.i = intptr_t(ic.struct_ret_dest);
+            return true;
+        }
+        if (term.ret == 0 || thf.ret_type == nullptr || thf.ret_type->is_void()) {
+            result.kind = InterpResult::K::Void;
+            return true;
+        }
+        if (thf.ret_type->is_float()) {
+            result.kind = InterpResult::K::Float;
+            result.f = ic.read_float_vreg(term.ret);
+            return true;
+        }
+        if (thf.ret_type->is_slice || thf.ret_type->is_lambda) {
+            int64_t ptr, len; ic.read_slice_vreg(term.ret, ptr, len);
+            result.kind = InterpResult::K::Slice;
+            result.slice_ptr = ptr;
+            result.slice_len = len;
+            return true;
+        }
+        result.kind = InterpResult::K::Int;
+        result.i = normalize_int(ic.read_int_vreg(term.ret), thf.ret_type);
+        return true;
+    case TermKind::Trap:
+        if (term.loc.line != 0 || term.trap_text) {
+            InterpTrap tt(TrapReason(term.trap_reason),
+                          term.trap_text ? trap_text_of(term.trap_text).c_str()
+                          : term.trap_reason == uint8_t(TrapReason::MissingReturn)
+                              ? trap_term_detail(term.trap_reason, thf.name).c_str()
+                              : "trap terminator");
+            tt.loc = term.loc; tt.fn = &thf;
+            throw tt;
+        }
+        EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason),
+                                term.trap_reason == uint8_t(TrapReason::MissingReturn)
+                                    ? trap_term_detail(term.trap_reason, thf.name).c_str()
+                                    : "trap terminator");
+    }
+    return false;
+}
+
+static inline bool eval_int_cmp(int64_t a, int64_t b, uint8_t pred, bool is_unsigned) {
+    if (is_unsigned) {
+        const uint64_t ua = uint64_t(a), ub = uint64_t(b);
+        switch (pred) {
+        case 0: return ua == ub;
+        case 1: return ua != ub;
+        case 2: return ua <  ub;
+        case 3: return ua <= ub;
+        case 4: return ua >  ub;
+        case 5: return ua >= ub;
+        default: return false;
+        }
+    }
+    switch (pred) {
+    case 0: return a == b;
+    case 1: return a != b;
+    case 2: return a <  b;
+    case 3: return a <= b;
+    case 4: return a >  b;
+    case 5: return a >= b;
+    default: return false;
+    }
+}
+
+static inline bool eval_flt_cmp(double a, double b, uint8_t pred) {
+    if (std::isnan(a) || std::isnan(b)) return pred == 1;
+    switch (pred) {
+    case 0: return a == b;
+    case 1: return a != b;
+    case 2: return a <  b;
+    case 3: return a <= b;
+    case 4: return a >  b;
+    case 5: return a >= b;
+    default: return false;
+    }
+}
+
+static inline int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
+                                      uint16_t bits, bool is_mod) {
+    const bool is_unsigned = (flags & 0x80u) != 0;
+    const uint8_t nk = uint8_t(flags & 0x7Fu);
+    if (!is_unsigned) {
+        a = interp_bc::apply_norm(a, nk);
+        b = interp_bc::apply_norm(b, nk);
+    }
+    if (__builtin_expect(b == 0, 0)) {
+        InterpTrap dt(TrapReason::DivByZero, "integer division by zero");
+        dt.n_ops = 2; dt.ops[0] = a; dt.ops[1] = b;
+        dt.ops_unsigned = is_unsigned;
+        throw dt;
+    }
+    if (!is_unsigned && __builtin_expect(b == -1, 0)) {
+        const int64_t minw = bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1));
+        if (a == minw) {
+            InterpTrap dt(TrapReason::DivOverflow, "signed division overflow");
+            dt.n_ops = 2; dt.ops[0] = a; dt.ops[1] = b;
+            throw dt;
+        }
+    }
+    if (!is_mod)
+        return is_unsigned ? int64_t(uint64_t(a) / uint64_t(b)) : (a / b);
+    return is_unsigned ? int64_t(uint64_t(a) % uint64_t(b)) : (a % b);
+}
+
+// ─── the main compact bytecode interpreter loop ───
+#if defined(__GNUC__) && !defined(__EMSCRIPTEN__) && !defined(_MSC_VER)
+#define EMBER_BC_COMPUTED_GOTO 1
+#else
+#define EMBER_BC_COMPUTED_GOTO 0
+#endif
+
+static InterpResult interpret_thin_impl(InterpCtx& ic) {
+    const ThinFunction& thf = ic.thf;
+    const interp_bc::BcFunction& bc = *ic.bc;
+
+    ic.gc_link_frame();
+
+    // Fail-safe coarse entry budget charge (mirrors emit_arm64's prologue check).
+    context_t* const ectx = ic.ectx;
+    const bool check_budget = ectx && ic.ctx.emit_budget_checks;
+    if (check_budget && !ic.entry_has_budget_check) {
+        const int64_t cost = ic.entry_cost;
+        if (cost > 0 && ectx->budget_remaining <= cost) {
+            ic.gc_unlink_frame();
+            EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
+                "budget exceeded at function entry");
+        }
+        ectx->budget_remaining -= cost;
+    }
+
+    struct GcUnlinkGuard {
+        InterpCtx& ic;
+        explicit GcUnlinkGuard(InterpCtx& c) : ic(c) {}
+        ~GcUnlinkGuard() { ic.gc_unlink_frame(); }
+    } gc_guard(ic);
+
+    using namespace interp_bc;
+    const BcInstr* const code = bc.code.data();
+    const BcInstr* pc = code;
+    const BcInstr* trap_pc = nullptr;
+    uint64_t* const vraw = ic.vraw;
+    uint8_t* const vtag = ic.vtag;
+    uint8_t* const frame_top = ic.frame.addr(0);
+    const size_t n_blocks = thf.blocks.size();
+
+    auto r_int = [&](uint32_t v) -> int64_t {
+        if (__builtin_expect(vtag[v] == VT_INT, 1)) return int64_t(vraw[v]);
+        return ic.read_int_vreg(v);
+    };
+    auto r_flt = [&](uint32_t v) -> double {
+        if (__builtin_expect(vtag[v] == VT_FLT, 1)) {
+            double d; std::memcpy(&d, &vraw[v], 8); return d;
+        }
+        return ic.read_float_vreg(v);
+    };
+    auto w_int = [&](uint32_t dst, int64_t val) {
+        vraw[dst] = uint64_t(val);
+        vtag[dst] = VT_INT;
+    };
+    auto w_flt = [&](uint32_t dst, double val) {
+        uint64_t bits; std::memcpy(&bits, &val, 8);
+        vraw[dst] = bits;
+        vtag[dst] = VT_FLT;
+    };
+
+    InterpResult result;
+    uint32_t catch_target = 0;
+    bool have_catch_target = false;
+
+#if EMBER_BC_COMPUTED_GOTO
+    static const void* const dispatch_tbl[OP_COUNT] = {
+        &&L_OP_FALLBACK,
+        &&L_OP_TERM_FALLBACK,
+        &&L_OP_SET_TYPE,
+        &&L_OP_CONST_INT_IMM32,
+        &&L_OP_CONST_INT_POOL,
+        &&L_OP_CONST_BOOL,
+        &&L_OP_CONST_FLOAT,
+        &&L_OP_MOVE_INT,
+        &&L_OP_MOVE_FLT,
+        &&L_OP_LOAD_FRAME_INT,
+        &&L_OP_LOAD_FRAME_FLT,
+        &&L_OP_STORE_FRAME_INT,
+        &&L_OP_STORE_FRAME_FLT,
+        &&L_OP_LOAD_GLOBAL_INT,
+        &&L_OP_LOAD_GLOBAL_FLT,
+        &&L_OP_STORE_GLOBAL_INT,
+        &&L_OP_STORE_GLOBAL_FLT,
+        &&L_OP_ADD_RR, &&L_OP_SUB_RR, &&L_OP_MUL_RR,
+        &&L_OP_AND_RR, &&L_OP_OR_RR,  &&L_OP_XOR_RR,
+        &&L_OP_SHL_RR, &&L_OP_SHR_RR,
+        &&L_OP_ADD_RI, &&L_OP_SUB_RI, &&L_OP_MUL_RI,
+        &&L_OP_AND_RI, &&L_OP_OR_RI,  &&L_OP_XOR_RI,
+        &&L_OP_SHL_RI, &&L_OP_SHR_RI,
+        &&L_OP_DIV_RR, &&L_OP_MOD_RR,
+        &&L_OP_DIV_RI, &&L_OP_MOD_RI,
+        &&L_OP_NEG_I,  &&L_OP_NOT_B,  &&L_OP_BITNOT_I,
+        &&L_OP_FADD_RR, &&L_OP_FSUB_RR, &&L_OP_FMUL_RR, &&L_OP_FDIV_RR, &&L_OP_FMOD_RR,
+        &&L_OP_FADD_RI, &&L_OP_FSUB_RI, &&L_OP_FMUL_RI, &&L_OP_FDIV_RI, &&L_OP_FMOD_RI,
+        &&L_OP_CMP_RR, &&L_OP_CMP_RI, &&L_OP_FCMP_RR, &&L_OP_FCMP_RI,
+        &&L_OP_LAND, &&L_OP_LOR,
+        &&L_OP_BUDGET_CHECK,
+        &&L_OP_BUDGET_JMP,
+        &&L_OP_BOUNDS_CHECK_RR, &&L_OP_BOUNDS_CHECK_RI,
+        &&L_OP_INC_FRAME_I64,
+        &&L_OP_ADD_FF_I64, &&L_OP_SUB_FF_I64, &&L_OP_MUL_FF_I64,
+        &&L_OP_CMP_BR_RR, &&L_OP_CMP_BR_RI, &&L_OP_CMP_FF_BR, &&L_OP_CMP_FI_BR,
+        &&L_OP_JMP, &&L_OP_BR, &&L_OP_RET_VOID, &&L_OP_RET_INT, &&L_OP_RET_FLT, &&L_OP_TERM_TRAP,
+    };
+    #define BC_CASE(name) L_##name:
+    #define BC_NEXT() do { ins = *pc++; goto *dispatch_tbl[ins.op]; } while (0)
+#else
+    #define BC_CASE(name) case name:
+    #define BC_NEXT() break
+#endif
+
+    try {
+        BcInstr ins;
+#if EMBER_BC_COMPUTED_GOTO
+        BC_NEXT();
+#else
+        for (;;) {
+            ins = *pc++;
+            switch (ins.op) {
+#endif
+
+        BC_CASE(OP_FALLBACK) {
+            trap_pc = pc - 1;
+            exec_fallback_instr(ic, thf.blocks[ins.dst].instrs[ins.src1],
+                                catch_target, have_catch_target);
+            if (__builtin_expect(have_catch_target, 0)) {
+                have_catch_target = false;
+                if (catch_target >= n_blocks)
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                        "interpret_thin: catch target out of range");
+                pc = code + bc.block_pc[catch_target];
+            }
+            BC_NEXT();
+        }
+        BC_CASE(OP_TERM_FALLBACK) {
+            trap_pc = pc - 1;
+            uint32_t next_blk = 0;
+            if (exec_fallback_term(ic, thf.blocks[ins.dst].term, ins.dst, next_blk, result))
+                return result;
+            pc = code + bc.block_pc[next_blk];
+            BC_NEXT();
+        }
+        BC_CASE(OP_SET_TYPE) {
+            ic.vinfo[ins.dst] = {0, bc.type_pool[ins.src1]};
+            BC_NEXT();
+        }
+
+        // ── constants ──
+        BC_CASE(OP_CONST_INT_IMM32) {
+            w_int(ins.dst, int64_t(int32_t(ins.src1)));
+            BC_NEXT();
+        }
+        BC_CASE(OP_CONST_INT_POOL) {
+            w_int(ins.dst, bc.const_i64[ins.src1]);
+            BC_NEXT();
+        }
+        BC_CASE(OP_CONST_BOOL) {
+            w_int(ins.dst, int64_t(ins.src1));
+            BC_NEXT();
+        }
+        BC_CASE(OP_CONST_FLOAT) {
+            w_flt(ins.dst, bc.const_f64[ins.src1]);
+            BC_NEXT();
+        }
+
+        // ── moves & frame ──
+        BC_CASE(OP_MOVE_INT) {
+            trap_pc = pc - 1;
+            w_int(ins.dst, apply_norm(r_int(ins.src1), ins.flags));
+            BC_NEXT();
+        }
+        BC_CASE(OP_MOVE_FLT) {
+            trap_pc = pc - 1;
+            double d = r_flt(ins.src1);
+            if (ins.flags) d = double(float(d));
+            w_flt(ins.dst, d);
+            BC_NEXT();
+        }
+        BC_CASE(OP_LOAD_FRAME_INT) {
+            uint64_t u;
+            std::memcpy(&u, frame_top + int32_t(ins.src2), 8);
+            w_int(ins.dst, apply_norm(int64_t(u), ins.flags));
+            BC_NEXT();
+        }
+        BC_CASE(OP_LOAD_FRAME_FLT) {
+            const uint8_t* p = frame_top + int32_t(ins.src2);
+            double d;
+            if (ins.flags) { float f; std::memcpy(&f, p, 4); d = double(f); }
+            else           { std::memcpy(&d, p, 8); }
+            w_flt(ins.dst, d);
+            BC_NEXT();
+        }
+        BC_CASE(OP_STORE_FRAME_INT) {
+            trap_pc = pc - 1;
+            const int64_t v = apply_norm(r_int(ins.src1), ins.flags);
+            uint8_t* p = frame_top + int32_t(ins.src2);
+            const uint64_t u = uint64_t(v);
+            switch (ins.aux) {
+            case 0: case 8: std::memcpy(p, &u, 8); break;
+            case 4: { uint32_t w = uint32_t(u); std::memcpy(p, &w, 4); break; }
+            case 2: { uint16_t w = uint16_t(u); std::memcpy(p, &w, 2); break; }
+            case 1: p[0] = uint8_t(u); break;
+            default: std::memcpy(p, &u, 8); break;
+            }
+            BC_NEXT();
+        }
+        BC_CASE(OP_STORE_FRAME_FLT) {
+            trap_pc = pc - 1;
+            const double d = r_flt(ins.src1);
+            uint8_t* p = frame_top + int32_t(ins.src2);
+            if (ins.flags) { float f = float(d); std::memcpy(p, &f, 4); }
+            else           { std::memcpy(p, &d, 8); }
+            BC_NEXT();
+        }
+
+        // ── globals ──
+        BC_CASE(OP_LOAD_GLOBAL_INT) {
+            const uint8_t* gp = reinterpret_cast<const uint8_t*>(intptr_t(ic.ctx.globals_base)) + ins.src2;
+            uint64_t u = 0;
+            for (uint16_t b = 0; b < ins.aux; ++b) u |= uint64_t(gp[b]) << (8 * b);
+            w_int(ins.dst, apply_norm(int64_t(u), ins.flags));
+            BC_NEXT();
+        }
+        BC_CASE(OP_LOAD_GLOBAL_FLT) {
+            const uint8_t* gp = reinterpret_cast<const uint8_t*>(intptr_t(ic.ctx.globals_base)) + ins.src2;
+            double d;
+            if (ins.flags) { float f; std::memcpy(&f, gp, 4); d = double(f); }
+            else           { std::memcpy(&d, gp, 8); }
+            w_flt(ins.dst, d);
+            BC_NEXT();
+        }
+        BC_CASE(OP_STORE_GLOBAL_INT) {
+            trap_pc = pc - 1;
+            const int64_t v = apply_norm(r_int(ins.src1), ins.flags);
+            uint8_t* gp = reinterpret_cast<uint8_t*>(intptr_t(ic.ctx.globals_base)) + ins.src2;
+            for (uint16_t b = 0; b < ins.aux; ++b) gp[b] = uint8_t(uint64_t(v) >> (8 * b));
+            BC_NEXT();
+        }
+        BC_CASE(OP_STORE_GLOBAL_FLT) {
+            trap_pc = pc - 1;
+            const double d = r_flt(ins.src1);
+            uint8_t* gp = reinterpret_cast<uint8_t*>(intptr_t(ic.ctx.globals_base)) + ins.src2;
+            if (ins.flags) { float f = float(d); std::memcpy(gp, &f, 4); }
+            else           { std::memcpy(gp, &d, 8); }
+            BC_NEXT();
+        }
+
+        // ── integer ALU (reg-reg) ──
+        BC_CASE(OP_ADD_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) + uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SUB_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) - uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_MUL_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) * uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_AND_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(a & b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_OR_RR)  { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(a | b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_XOR_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(a ^ b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SHL_RR) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = r_int(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) << (b & 63)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SHR_RR) {
+            trap_pc = pc - 1;
+            int64_t a = r_int(ins.src1), b = r_int(ins.src2);
+            int64_t r = (ins.flags & 0x80u) ? int64_t(uint64_t(a) >> (b & 63)) : (a >> (b & 63));
+            w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu)));
+            BC_NEXT();
+        }
+
+        // ── integer ALU (reg-imm32) ──
+        BC_CASE(OP_ADD_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) + uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SUB_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) - uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_MUL_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) * uint64_t(b)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_AND_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(a & b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_OR_RI)  { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(a | b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_XOR_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(a ^ b, ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SHL_RI) { trap_pc = pc - 1; int64_t a = r_int(ins.src1), b = int32_t(ins.src2); w_int(ins.dst, apply_norm(int64_t(uint64_t(a) << (b & 63)), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_SHR_RI) {
+            trap_pc = pc - 1;
+            int64_t a = r_int(ins.src1), b = int32_t(ins.src2);
+            int64_t r = (ins.flags & 0x80u) ? int64_t(uint64_t(a) >> (b & 63)) : (a >> (b & 63));
+            w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu)));
+            BC_NEXT();
+        }
+
+        // ── div / mod ──
+        BC_CASE(OP_DIV_RR) { trap_pc = pc - 1; int64_t r = exec_int_divmod(r_int(ins.src1), r_int(ins.src2), ins.flags, ins.aux, false); w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+        BC_CASE(OP_MOD_RR) { trap_pc = pc - 1; int64_t r = exec_int_divmod(r_int(ins.src1), r_int(ins.src2), ins.flags, ins.aux, true);  w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+        BC_CASE(OP_DIV_RI) { trap_pc = pc - 1; int64_t r = exec_int_divmod(r_int(ins.src1), int32_t(ins.src2), ins.flags, ins.aux, false); w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+        BC_CASE(OP_MOD_RI) { trap_pc = pc - 1; int64_t r = exec_int_divmod(r_int(ins.src1), int32_t(ins.src2), ins.flags, ins.aux, true);  w_int(ins.dst, apply_norm(r, uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+
+        // ── unary int ──
+        BC_CASE(OP_NEG_I)    { trap_pc = pc - 1; w_int(ins.dst, apply_norm(int64_t(uint64_t(0) - uint64_t(r_int(ins.src1))), ins.flags)); BC_NEXT(); }
+        BC_CASE(OP_NOT_B)    { trap_pc = pc - 1; w_int(ins.dst, (r_int(ins.src1) == 0) ? 1 : 0); BC_NEXT(); }
+        BC_CASE(OP_BITNOT_I) { trap_pc = pc - 1; w_int(ins.dst, apply_norm(~r_int(ins.src1), ins.flags)); BC_NEXT(); }
+
+        // ── float ALU ──
+        BC_CASE(OP_FADD_RR) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = r_flt(ins.src2); if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a + b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FSUB_RR) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = r_flt(ins.src2); if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a - b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FMUL_RR) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = r_flt(ins.src2); if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a * b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FDIV_RR) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = r_flt(ins.src2); if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a / b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FMOD_RR) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = r_flt(ins.src2); if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = std::fmod(a, b); if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FADD_RI) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = bc.const_f64[ins.src2]; if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a + b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FSUB_RI) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = bc.const_f64[ins.src2]; if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a - b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FMUL_RI) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = bc.const_f64[ins.src2]; if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a * b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FDIV_RI) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = bc.const_f64[ins.src2]; if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = a / b; if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+        BC_CASE(OP_FMOD_RI) { trap_pc = pc - 1; double a = r_flt(ins.src1), b = bc.const_f64[ins.src2]; if (ins.flags) { a = double(float(a)); b = double(float(b)); } double r = std::fmod(a, b); if (ins.flags) r = double(float(r)); w_flt(ins.dst, r); BC_NEXT(); }
+
+        // ── compare ──
+        BC_CASE(OP_CMP_RR)  { trap_pc = pc - 1; w_int(ins.dst, eval_int_cmp(r_int(ins.src1), r_int(ins.src2), ins.flags & 7u, (ins.flags & 8u) != 0) ? 1 : 0); BC_NEXT(); }
+        BC_CASE(OP_CMP_RI)  { trap_pc = pc - 1; w_int(ins.dst, eval_int_cmp(r_int(ins.src1), int32_t(ins.src2), ins.flags & 7u, (ins.flags & 8u) != 0) ? 1 : 0); BC_NEXT(); }
+        BC_CASE(OP_FCMP_RR) { trap_pc = pc - 1; w_int(ins.dst, eval_flt_cmp(r_flt(ins.src1), r_flt(ins.src2), ins.flags & 7u) ? 1 : 0); BC_NEXT(); }
+        BC_CASE(OP_FCMP_RI) { trap_pc = pc - 1; w_int(ins.dst, eval_flt_cmp(r_flt(ins.src1), bc.const_f64[ins.src2], ins.flags & 7u) ? 1 : 0); BC_NEXT(); }
+
+        // ── logical ──
+        BC_CASE(OP_LAND) { trap_pc = pc - 1; w_int(ins.dst, (r_int(ins.src1) != 0 && r_int(ins.src2) != 0) ? 1 : 0); BC_NEXT(); }
+        BC_CASE(OP_LOR)  { trap_pc = pc - 1; w_int(ins.dst, (r_int(ins.src1) != 0 || r_int(ins.src2) != 0) ? 1 : 0); BC_NEXT(); }
+
+        // ── guards ──
+        BC_CASE(OP_BUDGET_CHECK) {
+            if (check_budget) {
+                const int64_t cost = int32_t(ins.src1);
+                const int64_t rem = ectx->budget_remaining;
+                if (__builtin_expect(rem <= cost, 0)) {
+                    trap_pc = pc - 1;
+                    EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded, "budget exceeded");
+                }
+                ectx->budget_remaining = rem - cost;
+            }
+            BC_NEXT();
+        }
+        BC_CASE(OP_BUDGET_JMP) {
+            if (check_budget) {
+                const int64_t cost = int32_t(ins.src1);
+                const int64_t rem = ectx->budget_remaining;
+                if (__builtin_expect(rem <= cost, 0)) {
+                    trap_pc = pc - 1;
+                    EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded, "budget exceeded");
+                }
+                ectx->budget_remaining = rem - cost;
+            }
+            pc = code + ins.dst;
+            BC_NEXT();
+        }
+        BC_CASE(OP_BOUNDS_CHECK_RR) {
+            trap_pc = pc - 1;
+            const int64_t idx = r_int(ins.src1);
+            const int64_t len = r_int(ins.src2);
+            if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) {
+                InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
+                if (!ins.flags) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }
+                throw bt;
+            }
+            BC_NEXT();
+        }
+        BC_CASE(OP_BOUNDS_CHECK_RI) {
+            trap_pc = pc - 1;
+            const int64_t idx = r_int(ins.src1);
+            const int64_t len = int32_t(ins.src2);
+            if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) {
+                InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
+                if (!ins.flags) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }
+                throw bt;
+            }
+            BC_NEXT();
+        }
+
+        // ── superinstructions ──
+        BC_CASE(OP_INC_FRAME_I64) {
+            uint64_t v;
+            std::memcpy(&v, frame_top + int32_t(ins.dst), 8);
+            v += uint64_t(int64_t(int32_t(ins.src2)));
+            std::memcpy(frame_top + int32_t(ins.src1), &v, 8);
+            BC_NEXT();
+        }
+        BC_CASE(OP_ADD_FF_I64) {
+            uint64_t a, b;
+            std::memcpy(&a, frame_top + int32_t(ins.src1), 8);
+            std::memcpy(&b, frame_top + int32_t(ins.src2), 8);
+            a += b;
+            std::memcpy(frame_top + int32_t(ins.dst), &a, 8);
+            BC_NEXT();
+        }
+        BC_CASE(OP_SUB_FF_I64) {
+            uint64_t a, b;
+            std::memcpy(&a, frame_top + int32_t(ins.src1), 8);
+            std::memcpy(&b, frame_top + int32_t(ins.src2), 8);
+            a -= b;
+            std::memcpy(frame_top + int32_t(ins.dst), &a, 8);
+            BC_NEXT();
+        }
+        BC_CASE(OP_MUL_FF_I64) {
+            uint64_t a, b;
+            std::memcpy(&a, frame_top + int32_t(ins.src1), 8);
+            std::memcpy(&b, frame_top + int32_t(ins.src2), 8);
+            a *= b;
+            std::memcpy(frame_top + int32_t(ins.dst), &a, 8);
+            BC_NEXT();
+        }
+        BC_CASE(OP_CMP_BR_RR) {
+            trap_pc = pc - 1;
+            if (eval_int_cmp(r_int(ins.src1), r_int(ins.src2), ins.flags & 7u, (ins.flags & 8u) != 0))
+                pc = code + ins.dst;
+            BC_NEXT();
+        }
+        BC_CASE(OP_CMP_BR_RI) {
+            trap_pc = pc - 1;
+            if (eval_int_cmp(r_int(ins.src1), int32_t(ins.src2), ins.flags & 7u, (ins.flags & 8u) != 0))
+                pc = code + ins.dst;
+            BC_NEXT();
+        }
+        BC_CASE(OP_CMP_FF_BR) {
+            int64_t a, b;
+            std::memcpy(&a, frame_top + int32_t(ins.src1), 8);
+            std::memcpy(&b, frame_top + int32_t(ins.src2), 8);
+            if (eval_int_cmp(a, b, ins.flags & 7u, (ins.flags & 8u) != 0))
+                pc = code + ins.dst;
+            BC_NEXT();
+        }
+        BC_CASE(OP_CMP_FI_BR) {
+            int64_t a;
+            std::memcpy(&a, frame_top + int32_t(ins.src1), 8);
+            if (eval_int_cmp(a, int32_t(ins.src2), ins.flags & 7u, (ins.flags & 8u) != 0))
+                pc = code + ins.dst;
+            BC_NEXT();
+        }
+
+        // ── terminators ──
+        BC_CASE(OP_JMP) {
+            pc = code + ins.dst;
+            BC_NEXT();
+        }
+        BC_CASE(OP_BR) {
+            trap_pc = pc - 1;
+            pc = code + (r_int(ins.src1) != 0 ? ins.dst : ins.src2);
+            BC_NEXT();
+        }
+        BC_CASE(OP_RET_VOID) {
+            result.kind = InterpResult::K::Void;
             return result;
-        case TermKind::Trap:
+        }
+        BC_CASE(OP_RET_INT) {
+            trap_pc = pc - 1;
+            result.kind = InterpResult::K::Int;
+            result.i = apply_norm(r_int(ins.src1), ins.flags);
+            return result;
+        }
+        BC_CASE(OP_RET_FLT) {
+            trap_pc = pc - 1;
+            result.kind = InterpResult::K::Float;
+            result.f = r_flt(ins.src1);
+            return result;
+        }
+        BC_CASE(OP_TERM_TRAP) {
+            trap_pc = pc - 1;
+            const ThinTerm& term = thf.blocks[ins.dst].term;
             if (term.loc.line != 0 || term.trap_text) {
-                InterpTrap tt(TrapReason(term.trap_reason), term.trap_text ? trap_text_of(term.trap_text).c_str() : term.trap_reason == uint8_t(TrapReason::MissingReturn) ? trap_term_detail(term.trap_reason, thf.name).c_str() : "trap terminator");
+                InterpTrap tt(TrapReason(term.trap_reason),
+                              term.trap_text ? trap_text_of(term.trap_text).c_str()
+                              : term.trap_reason == uint8_t(TrapReason::MissingReturn)
+                                  ? trap_term_detail(term.trap_reason, thf.name).c_str()
+                                  : "trap terminator");
                 tt.loc = term.loc; tt.fn = &thf;
                 throw tt;
             }
-            EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason), term.trap_reason == uint8_t(TrapReason::MissingReturn) ? trap_term_detail(term.trap_reason, thf.name).c_str() : "trap terminator");
-            break;
+            EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason),
+                                    term.trap_reason == uint8_t(TrapReason::MissingReturn)
+                                        ? trap_term_detail(term.trap_reason, thf.name).c_str()
+                                        : "trap terminator");
         }
-        // loop back: if have_catch_target, the next iteration resets cur_block.
-    }
+
+#if !EMBER_BC_COMPUTED_GOTO
+            default:
+                trap_pc = pc - 1;
+                EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                    "interpret_thin: invalid bytecode opcode");
+            }
+        }
+#endif
     } catch (InterpTrap& t) {
-        // The innermost frame whose instruction has a known location stamps it;
-        // frames further out keep it.
-        if (t.loc.line == 0 && cur_instr) {
-            t.loc = cur_instr->loc;
-            if (t.loc.line != 0) t.fn = &thf;     // GA-DIAG-04: the stamping frame
-        } else if (t.fn && ic.ctx.debug_trap_locs && cur_instr) {
-            // GA-DIAG-04: a frame further out; cur_instr is its call instruction.
-            if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(cur_instr->loc, &thf);
-            else t.callers_truncated = true;
+        if (trap_pc) {
+            const BcSrc& s = bc.src_map[size_t(trap_pc - code)];
+            if (s.instr != kSrcTerm) {
+                const ThinInstr& orig = thf.blocks[s.block].instrs[s.instr];
+                if (t.loc.line == 0) {
+                    t.loc = orig.loc;
+                    if (t.loc.line != 0) t.fn = &thf;
+                } else if (t.fn && ic.ctx.debug_trap_locs) {
+                    if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(orig.loc, &thf);
+                    else t.callers_truncated = true;
+                }
+            }
         }
         throw;
     }
-    // unreachable
+    #undef BC_CASE
+    #undef BC_NEXT
 }
 
 } // anon namespace
