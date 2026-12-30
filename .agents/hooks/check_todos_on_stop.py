@@ -94,8 +94,9 @@ def has_non_timer_bg_task(transcript_path: str) -> bool:
                 for m_obj in re.finditer(r'\{"taskId":"([^"]+)"[^}]*"toolName":"([^"]+)"', content):
                     tid, tn = m_obj.group(1), m_obj.group(2)
                     launched[tid] = "schedule" if tn == "schedule" else "work"
-                for tid in re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', content):
-                    finished.add(tid)
+                if "Background command is still running after" not in content:
+                    for tid in re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', content):
+                        finished.add(tid)
                 for tid in re.findall(r'Task "([A-Za-z0-9_/-]+task-\d+)" cancelled', content):
                     finished.add(tid)
                 for tid in re.findall(r'([A-Za-z0-9_/-]+task-\d+)" was canceled', content):
