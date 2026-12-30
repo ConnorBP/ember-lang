@@ -1004,4 +1004,5 @@ module.exports = async function run(ctx) {
     { name: 'a dive end above the waiting score that is not kept in the markers', patches: ['    if (!g_wd_own) { tw_wd_mark(); return; }', '    if (!g_wd_own) { return; }'] },
     { name: 'a question shown on a fresh save', patches: ['if (btnp(BTN_B) && tw_has_campaign()) {', 'if (btnp(BTN_B)) {'] },
   ]);
+  require('./pars/pin.cjs').tidewatch({ root, M, H, check, src });
 };

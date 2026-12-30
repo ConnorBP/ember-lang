@@ -71,4 +71,25 @@ function pong(ctx) {
   ]);
 }
 
-module.exports = { pong, load, REDO, same };
+function campaign(cart, constName, botFile, ctx) {
+  const { root, H, check, src } = ctx;
+  const bot = require(botFile);
+  const rec = load(root, cart);
+  const re = new RegExp('^const ' + constName + ': i64 = (\\d+);', 'm');
+
+  function chkRows(s0, say) {
+    const m = re.exec(s0);
+    say(!!m && +m[1] === rec.par, 'the constant ' + constName + ' in the cart is the measured par ' + rec.par + ' (' + (m ? m[0] : 'not found') + '); ' + REDO(cart));
+    say(Hm.parOf(cart, rec.rows) === rec.par, 'the par recomputed from the ' + rec.rows.length + ' committed rows is ' + rec.par + '; ' + REDO(cart));
+    say(same(rec.PARAMS, JSON.parse(JSON.stringify(bot.PARAMS))) && same(rec.MODELS, JSON.parse(JSON.stringify(Hm.MODELS))), 'the recorded PARAMS and MODELS are the bot\'s and human.cjs\'s now; ' + REDO(cart));
+    say(rec.rows.length >= 12 && rec.rows.every((r) => r[1] === 1), 'all ' + rec.rows.length + ' recorded runs completed');
+  }
+  H.verify(check, 'the ' + cart + ' par is the measured one (from the committed runs)', chkRows, src, [
+    { name: constName + ' off by 60 s', patches: ['const ' + constName + ': i64 = ' + rec.par + ';', 'const ' + constName + ': i64 = ' + (rec.par + 60) + ';'] },
+  ]);
+}
+
+const tidewatch = (ctx) => campaign('tidewatch', 'TW_PAR_SECS', './tidewatch_bot.cjs', ctx);
+const mosskeep = (ctx) => campaign('mosskeep', 'MK_PAR_SECS', './mosskeep_bot.cjs', ctx);
+
+module.exports = { pong, tidewatch, mosskeep, load, REDO, same };

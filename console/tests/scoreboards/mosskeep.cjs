@@ -439,4 +439,5 @@ module.exports = async function run(ctx) {
     { name: 'a clear bonus that ignores the par', patches: ['let under: i64 = MK_PAR_SECS - g_play_ticks / 60;', 'let under: i64 = MK_PAR_SECS;'] },
     { name: 'paying a lit brazier twice', patches: ['s += mk_bits4(rm_braz_mask[r]) * 100;', 's += mk_bits4(rm_braz_mask[r]) * 200;'] },
   ]);
+  require('./pars/pin.cjs').mosskeep({ root, M, H, check, src });
 };
