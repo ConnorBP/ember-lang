@@ -2602,9 +2602,28 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
 
     const int32_t frame_size = thf.frame.frame_size;
     const int64_t save_off = int64_t(thf.frame.rbx_save_offset);
-    const uint32_t max_vreg = thf.declared_max_vreg != 0
-                                  ? thf.declared_max_vreg
-                                  : compute_central_max_vreg(thf);
+    // Size provenance vectors from the actually referenced VRegs rather than
+    // the attacker-controlled declared_max_vreg header field (which can be up
+    // to IR_MAX_VREGS = 16M on a tiny blob). Also cap nblocks * max_vreg to
+    // prevent OOM on fuzzed/pathological CFGs.
+    uint32_t max_vreg = 1;
+    auto bump_vreg = [&](uint32_t v) { if (v >= max_vreg && v < IR_MAX_VREGS) max_vreg = v + 1; };
+    for (const auto& blk : thf.blocks) {
+        for (const auto& in : blk.instrs) {
+            bump_vreg(in.dst); bump_vreg(in.src1); bump_vreg(in.src2);
+            if (in.dst != 0 && in.meta.type &&
+                (in.meta.type->is_slice || in.meta.type->is_lambda))
+                bump_vreg(in.dst + 1);
+            for (uint32_t a : in.args) bump_vreg(a);
+        }
+        bump_vreg(blk.term.cond);
+        bump_vreg(blk.term.ret);
+    }
+    constexpr uint64_t kMaxProvStateCells = 4ull * 1024 * 1024;
+    if (uint64_t(nblocks) > kMaxProvStateCells / uint64_t(max_vreg)) {
+        if (err) *err = "thin_ir_ser: provenance: state size exceeds verifier limit";
+        return false;
+    }
 
     // Precompute validated struct layout sizes and lookup map.
     std::unordered_map<std::string, int64_t> sl_sizes;
