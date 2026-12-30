@@ -12,6 +12,7 @@ import "long_station.ember";
 import "long_cart.ember";
 import "long_ride.ember";
 import "long_orders.ember";
+import "long_orders_art.ember";
 import "long_board.ember";
 import "long_build.ember";
 import "long_keeper.ember";
