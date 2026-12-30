@@ -1684,6 +1684,15 @@ add_test(NAME self_hosted_preview_defer_on_throw_same_fn
             -DEXPECT=15 -DCHECK_BANNER=OFF
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
 set_tests_properties(self_hosted_preview_defer_on_throw_same_fn PROPERTIES TIMEOUT 60)
+# GA-LANG-09: run the in-subset tests/lang/ allowlist through both native
+# ember_cli and the bundled self-hosted preview.
+add_test(NAME self_hosted_lang_allowlist
+    COMMAND "${BASH_EXE}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/correctness_tests/run_lang_allowlist.sh
+            ${EMBER_TEST_CLI}
+            ${EMBER_SELFHOST_PREVIEW}
+            "${EMBER_TEST_EMULATOR}")
+set_tests_properties(self_hosted_lang_allowlist PROPERTIES TIMEOUT 300)
 endif()
 
 # End-to-end bundler test: bundle .ember scripts into standalone exes, run

@@ -1,0 +1,137 @@
+# In-subset tests/lang/ allowlist for differential checks against the bundled
+# self-hosted preview (`ember_selfhost_preview.exe`).
+#
+# Format: <kind> <filename-under-tests/lang>
+#   pos  both native `ember_cli` and `ember_selfhost_preview.exe` must exit with
+#        `// expect: N` (mod 256), and the preview must not report a compile error.
+#   neg  native `ember_cli check` must exit nonzero, and the preview must fail
+#        with a sema rejection (-3xx, never a -60x file/ASCII read error).
+#
+# Excluded on purpose: non-ASCII inputs (-603 in preview), `flags:` permission
+# tests, `runtime_trap_*` (preview omits runtime guards), and slow constexpr
+# budget stress tests.
+
+pos runtime_ns_inner_function_first.ember
+pos runtime_ns_inner_handle_lambda.ember
+pos runtime_switch_case_ends_in_if_else.ember
+pos valid_arith.ember
+pos valid_assert_user_fn.ember
+pos valid_bounds_elim_forms.ember
+pos valid_catch_return.ember
+pos valid_const_aggregate_const_from_const.ember
+pos valid_const_constexpr_after_body_fold.ember
+pos valid_const_constexpr_arg_ops.ember
+pos valid_const_constexpr_folds_before_constexpr_bodies.ember
+pos valid_const_constexpr_folds_before_fn_bodies.ember
+pos valid_const_constexpr_namespace_call.ember
+pos valid_const_constexpr_nested_call.ember
+pos valid_const_constexpr_of_const.ember
+pos valid_const_f32_cast_single_rounding.ember
+pos valid_const_float_mod.ember
+pos valid_const_from_const.ember
+pos valid_const_global_and_aggregate_from_const.ember
+pos valid_const_long_chain.ember
+pos valid_const_namespace.ember
+pos valid_const_nested_call_namespace.ember
+pos valid_const_struct_empty_string_field.ember
+pos valid_constexpr_in_expr.ember
+pos valid_constexpr_recursive.ember
+pos valid_control.ember
+pos valid_coroutine_self_resume.ember
+pos valid_deep_nested_blocks.ember
+pos valid_defer_below_early_exit.ember
+pos valid_defer_on_throw_same_fn.ember
+pos valid_enum_cast_64_runs.ember
+pos valid_enum_cast_constexpr.ember
+pos valid_fix2_lower_match_literal_guard.ember
+pos valid_fix2_lower_pooled_temp_sites.ember
+pos valid_fix2_passes_frame_cap.ember
+pos valid_fix2_passes_guard_lambda_arg.ember
+pos valid_fix2_sema_assign_slice_rvalue_base.ember
+pos valid_fix2_x86ir_big_frame_stash_probe.ember
+pos valid_fix3_passes_forward_home_budget.ember
+pos valid_fix3_passes_guard_copied_handle.ember
+pos valid_fix3_passes_split_home_budget.ember
+pos valid_fix3_x86_empty_struct_arg.ember
+pos valid_fix_arm64_big_frame_probe.ember
+pos valid_fix_arm64_param_vreg_alias.ember
+pos valid_fix_interp_abs_i64_min.ember
+pos valid_fix_licm_loopcond_sc.ember
+pos valid_fix_licm_multidef_loops.ember
+pos valid_fix_lower_catch_shadow.ember
+pos valid_fix_lower_void_ternary.ember
+pos valid_fix_passes_forward_home.ember
+pos valid_fix_passes_gvn_slice_loops.ember
+pos valid_fix_sema_alias_controls.ember
+pos valid_fix_sema_bare_fn_scalar.ember
+pos valid_fix_sema_constexpr_deep_body.ember
+pos valid_fix_sema_constexpr_fanout_budget.ember
+pos valid_fix_sema_constexpr_loop_budget.ember
+pos valid_fix_sema_global_fn_handles.ember
+pos valid_fix_sema_lambda_capture_fn_handle_call.ember
+pos valid_fix_sema_lambda_forward.ember
+pos valid_fix_sema_lambda_shadow_local.ember
+pos valid_fix_sema_ns_constexpr_target.ember
+pos valid_fix_sema_ns_handle_target.ember
+pos valid_fix_sema_ns_qualified_upgrade.ember
+pos valid_fix_sema_ns_upgrade_target.ember
+pos valid_fix_sema_struct_slice_sync.ember
+pos valid_fix_x64_divcheck_literal_divisor.ember
+pos valid_fix_x86ir_assign_value_alias.ember
+pos valid_fix_x86ir_bool_field_width.ember
+pos valid_fix_x86ir_float_index_load.ember
+pos valid_fix_x86ir_licm_regalloc.ember
+pos valid_fix_x86ir_nan_compare.ember
+pos valid_fix_x86ir_try_regalloc.ember
+pos valid_float_neg_zero.ember
+pos valid_fstruct_abi_s16m.ember
+pos valid_fstruct_abi_s24.ember
+pos valid_fstruct_abi_s64.ember
+pos valid_gc_by_ref.ember
+pos valid_gc_by_ref_write.ember
+pos valid_global_init_from_const_array.ember
+pos valid_global_init_from_const_array_field.ember
+pos valid_global_init_from_const_chain.ember
+pos valid_global_init_from_const_struct.ember
+pos valid_global_init_from_const_struct_field.ember
+pos valid_global_view_mutate.ember
+pos valid_global_view_return.ember
+pos valid_global_view_struct_field.ember
+pos valid_global_view_two_levels.ember
+pos valid_ir_array.ember
+pos valid_lambda.ember
+pos valid_lambda_as_arg.ember
+pos valid_lambda_no_capture.ember
+pos valid_len_global_noncallable.ember
+pos valid_len_inner_block_shadow.ember
+pos valid_len_shadowing.ember
+pos valid_len_user_fn.ember
+pos valid_lsr_after_forward.ember
+pos valid_lsr_mod_pow2.ember
+pos valid_match_all_return.ember
+pos valid_match_missing_variant_warns.ember
+pos valid_ns_globals_k6_size_mismatch.ember
+pos valid_ns_globals_shadow_toplevel.ember
+pos valid_parse_recovery_twin.ember
+pos valid_slice_bounds_passes.ember
+pos valid_store_stale_after_free_array.ember
+pos valid_string_decrypt_passes.ember
+pos valid_struct_arg_field_expr.ember
+pos valid_struct_ret_call_member_access.ember
+pos valid_struct_value_args.ember
+pos valid_struct_value_nested.ember
+pos valid_struct_value_return.ember
+pos valid_switch_all_return.ember
+pos valid_switch_all_return_dead_return.ember
+pos valid_switch_case_braces.ember
+pos valid_throw_in_catch.ember
+pos valid_throw_nested.ember
+pos valid_throw_value.ember
+pos valid_typed_enum_array_elem_global_struct.ember
+pos valid_zero_local_loop_reentry.ember
+
+neg sema_invalid_fix2_sema_array_compare.ember
+neg sema_invalid_fix2_sema_struct_compare.ember
+neg sema_invalid_let_assign_hint.ember
+neg sema_invalid_switch_case_if_without_else.ember
+neg sema_invalid_switch_fallthrough.ember

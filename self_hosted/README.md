@@ -51,6 +51,8 @@ Method-call OOP syntax (`s.foo()`) remains outside Ember's C-style procedural su
 
 `correctness_tests/` is the native-vs-self-hosted differential corpus. On
 macOS ARM64 and Linux x64 it runs as the `self_hosted_correctness` ctest through
-`correctness_tests/run_correctness.sh <ember_cli>` (60 positive + 14 reject, 0 skipped);
+`correctness_tests/run_correctness.sh <ember_cli>` (60 positive + 20 reject, 0 skipped);
 on Windows `correctness_tests/run_correctness_audit.ps1` covers the same corpus
-with full 64-bit results.
+with full 64-bit results. `correctness_tests/run_lang_allowlist.sh` additionally
+runs the in-subset `tests/lang/` allowlist (`correctness_tests/lang_allowlist.txt`)
+through `ember_selfhost_preview.exe` as the `self_hosted_lang_allowlist` ctest.

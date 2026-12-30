@@ -1,0 +1,7 @@
+// Boundary rejection: compound assignment to a non-mut `let` binding must fail (parity with native).
+// selfhost-reject: negative
+fn main() -> i64 {
+    let x: i64 = 1;
+    x += 2;
+    return x;
+}
