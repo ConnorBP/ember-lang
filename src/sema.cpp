@@ -1102,7 +1102,26 @@ struct Checker {
         if (auto* fe = ast_as<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return MAP_VIEW;
         // a text value read from a map (`m[k]`, `get(m, k, d)`) is a view of the same letters, built by sema and not swapped in yet
         if (auto* ix = ast_as<const IndexExpr*>(&e); ix && ix->tc_lowered) return const_view_source(*ix->tc_lowered);
-        if (auto* c = ast_as<const CallExpr*>(&e); c && c->tc_lowered) return const_view_source(*c->tc_lowered);
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
+            if (c->tc_lowered) return const_view_source(*c->tc_lowered);
+            // GA-SAFE-11: call-result provenance — a slice returned by a known
+            // script function that borrows parameter i views the caller's arg i.
+            if (c->ty && c->ty->is_slice) {
+                const std::string key = resolve_script_call_key(*c, current_ns);
+                if (!key.empty()) {
+                    auto it = script_sigs.find(key);
+                    if (it != script_sigs.end()) {
+                        for (size_t idx : it->second.borrowed_params) {
+                            if (idx < c->args.size() && c->args[idx]) {
+                                const std::string r = const_view_source(*c->args[idx]);
+                                if (!r.empty()) return r;
+                            }
+                        }
+                    }
+                }
+            }
+            return "";
+        }
         if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             std::string a = t->then_e ? const_view_source(*t->then_e) : "";
             return !a.empty() ? a : (t->else_e ? const_view_source(*t->else_e) : "");
@@ -4682,6 +4701,22 @@ struct Checker {
         if (auto* id = ast_as<const Ident*>(&e)) {
             auto it = roots.find(id->name);
             return (it != roots.end() && env.locals.count(id->name)) ? it->second : "";
+        }
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
+            if (c->tc_lowered) return prepass_const_view_root(*c->tc_lowered, roots, env, const_locals);
+            const std::string key = resolve_script_call_key(*c, prepass_ns);
+            if (!key.empty()) {
+                auto it = script_sigs.find(key);
+                if (it != script_sigs.end()) {
+                    for (size_t idx : it->second.borrowed_params) {
+                        if (idx < c->args.size() && c->args[idx]) {
+                            const std::string r = prepass_const_view_root(*c->args[idx], roots, env, const_locals);
+                            if (!r.empty()) return r;
+                        }
+                    }
+                }
+            }
+            return "";
         }
         if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             std::string a = t->then_e ? prepass_const_view_root(*t->then_e, roots, env, const_locals) : "";
@@ -9248,6 +9283,20 @@ void Checker::check_lambda_func(FuncDecl& f) {
         v.is_env_capture = true;
         v.env_offset = f.lambda_capture_offsets[i];
         v.env_capture_by_ref = by_ref;
+        // GA-SAFE-11: preserve const-view provenance across lambda captures.
+        if (v.ty && v.ty->is_slice) {
+            for (size_t si = scopes.size(); si > 1; --si) {
+                bool found = false;
+                for (const Var& ov : scopes[si - 2]) {
+                    if (ov.name == v.name) {
+                        v.const_view_of = ov.const_view_of;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+        }
         scopes.back().push_back(std::move(v));
     }
     // Bind the declared params (params[1..]) normally.
