@@ -786,7 +786,12 @@ struct Checker {
         // GA-SAFE-01b: non-empty when this slice local may hold a mutable VIEW of a const
         // aggregate (`let s = C[..]`, an alias of such a local, a ternary of these); holds the
         // const root's name for diagnostics. Flow-insensitive and sticky.
-        std::string const_view_of; };
+        std::string const_view_of;
+        // GA-SAFE-11: const views stored inside fields/elements of a local aggregate
+        // (`let a = V { v: C[..], n: 1 }`, `let xs = [C[..]]`, `a.v = C[..]`, `xs[0] = C[..]`).
+        // Paths are dot-joined field names with "[]" for array indexing (e.g. "v", "b.v", "[].v").
+        std::unordered_map<std::string, std::string> const_view_fields;
+        std::string const_view_elem; };
     std::vector<std::vector<Var>> scopes;
 
     // #20 nested-lambda capture: a snapshot of the ENCLOSING scope chain at
@@ -1098,6 +1103,20 @@ struct Checker {
             const Var* lv = lookup_local_var(id->name);
             return lv ? lv->const_view_of : "";
         }
+        // GA-SAFE-11: const view read back out of a local aggregate field/element (`a.v`, `xs[0]`, `a.b.v`).
+        {
+            std::string root_name, path;
+            if (extract_local_agg_path(e, root_name, path) && !path.empty()) {
+                if (const Var* lv = lookup_local_var(root_name)) {
+                    if (path == "[]") {
+                        if (!lv->const_view_elem.empty()) return lv->const_view_elem;
+                    } else {
+                        auto it = lv->const_view_fields.find(path);
+                        if (it != lv->const_view_fields.end()) return it->second;
+                    }
+                }
+            }
+        }
         // the letters of a map's keys: a key is read, never written (a write would make a lookup miss it)
         if (auto* fe = ast_as<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return MAP_VIEW;
         // a text value read from a map (`m[k]`, `get(m, k, d)`) is a view of the same letters, built by sema and not swapped in yet
@@ -1147,24 +1166,103 @@ struct Checker {
             sema_warn(label + " may write through parameter " + n + "; '" + root +
                 "' is const (cannot be proven read-only)", arg.loc.line, arg.loc.col);
     }
-    // A write through a local that holds a const view: `s[i] = v`, `s[i].f += v`, `s[i]++`.
-    bool const_view_write_root(const Expr& target, std::string& root) const {
-        const Expr* r = &target;
-        const Expr* last = r;   // the hop adjacent to the root
+    // GA-SAFE-11: extract (local_var_name, normalized_path) for FieldExpr/IndexExpr chains
+    // rooted at a local variable (`a.v` -> ("a","v"), `xs[0]` -> ("xs","[]"), `a.b.v` -> ("a","b.v")).
+    bool extract_local_agg_path(const Expr& e, std::string& root_name, std::string& path) const {
+        std::vector<std::string> parts;
+        const Expr* r = &e;
         while (true) {
-            if (auto* fe = ast_as<const FieldExpr*>(r)) { last = r; r = fe->base.get(); continue; }
-            if (auto* ix = ast_as<const IndexExpr*>(r)) { if (ix->tc_lowered) break; last = r; r = ix->base.get(); continue; }   // a text of a map is the root
+            if (auto* fe = ast_as<const FieldExpr*>(r)) {
+                if (fe->tc_internal) return false;
+                parts.push_back(fe->field);
+                r = fe->base.get();
+                continue;
+            }
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
+                if (ix->tc_lowered) return false;
+                parts.push_back("[]");
+                r = ix->base.get();
+                continue;
+            }
             break;
         }
-        if (last == r) return false;
-        auto* lix = ast_as<const IndexExpr*>(last);
-        if (!lix) return false;
-        // `r` is a local holding a const view, or a view expression of const storage
-        // written in place (`C[..][0] = v`, `C[1..][0] = v`, `s[1..][0] = v`).
-        const std::string src = const_view_source(*r);
-        if (src.empty()) return false;
-        root = src;
+        auto* id = ast_as<const Ident*>(r);
+        if (!id || !lookup_local_var(id->name)) return false;
+        root_name = id->name;
+        path.clear();
+        for (size_t i = parts.size(); i > 0; --i) {
+            if (!path.empty()) path.push_back('.');
+            path += parts[i - 1];
+        }
         return true;
+    }
+    void record_const_view_path(Var& v, const std::string& path, const std::string& cv) {
+        if (cv.empty() || (!path.empty() && cv == MAP_VIEW)) return;
+        if (path.empty()) {
+            if (v.ty && v.ty->is_slice) v.const_view_of = cv;
+        } else if (path == "[]") {
+            v.const_view_elem = cv;
+        } else {
+            v.const_view_fields[path] = cv;
+        }
+    }
+    void collect_const_view_agg(Var& v, const Expr& init, const std::string& prefix = "") {
+        if (auto* sl = ast_as<const StructLit*>(&init)) {
+            for (const auto& f : sl->fields) {
+                if (!f.second) continue;
+                const std::string p = prefix.empty() ? f.first : (prefix + "." + f.first);
+                if (f.second->ty && f.second->ty->is_slice) {
+                    record_const_view_path(v, p, const_view_source(*f.second));
+                } else {
+                    collect_const_view_agg(v, *f.second, p);
+                }
+            }
+            return;
+        }
+        if (auto* al = ast_as<const ArrayLit*>(&init)) {
+            const std::string p = prefix.empty() ? "[]" : (prefix + ".[]");
+            for (const auto& el : al->elements) {
+                if (!el) continue;
+                if (el->ty && el->ty->is_slice) {
+                    record_const_view_path(v, p, const_view_source(*el));
+                } else {
+                    collect_const_view_agg(v, *el, p);
+                }
+            }
+            return;
+        }
+        if (auto* id = ast_as<const Ident*>(&init)) {
+            const Var* src = lookup_local_var(id->name);
+            if (!src || src == &v) return;
+            if (!src->const_view_of.empty()) record_const_view_path(v, prefix, src->const_view_of);
+            if (!src->const_view_elem.empty()) {
+                const std::string p = prefix.empty() ? "[]" : (prefix + ".[]");
+                record_const_view_path(v, p, src->const_view_elem);
+            }
+            for (const auto& kv : src->const_view_fields) {
+                const std::string p = prefix.empty() ? kv.first : (prefix + "." + kv.first);
+                record_const_view_path(v, p, kv.second);
+            }
+        }
+    }
+    // A write through a local that holds a const view: `s[i] = v`, `s[i].f += v`, `s[i]++`,
+    // `a.v[i] = v`, `xs[0][i] = v`, `C[..][0] = v`, `C[1..][0] = v`, `s[1..][0] = v`.
+    bool const_view_write_root(const Expr& target, std::string& root) const {
+        const Expr* r = &target;
+        while (true) {
+            if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
+                if (ix->tc_lowered) break;   // a text of a map is the root (handled separately)
+                if (ix->base) {
+                    const std::string src = const_view_source(*ix->base);
+                    if (!src.empty()) { root = src; return true; }
+                }
+                r = ix->base.get();
+                continue;
+            }
+            break;
+        }
+        return false;
     }
 
     // GA-LANG-16: struct field defaults. Appends a synthesized literal for every field the literal leaves
@@ -7007,6 +7105,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 if (!a->compound && v->ty && type_contains_slice(v->ty))
                     v->local_array_view = v->local_array_view || local_view;
                 if (!cv_src.empty() && v->ty && v->ty->is_slice) v->const_view_of = cv_src;
+                else if (!a->compound && a->value) collect_const_view_agg(*v, *a->value);
                 if (!a->compound && v->ty && v->ty->is_lambda)
                     v->lambda_has_by_ref_capture =
                         v->lambda_has_by_ref_capture || by_ref_lambda;
@@ -7023,6 +7122,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     report_lambda_env_escape(*a->value, "stored in global '" + tid->name + "'");
             }
         } else if (rt && (type_contains_slice(rt) || rt->is_lambda)) {
+            // GA-SAFE-11: record const views assigned into fields/elements of a local aggregate.
+            if (!a->compound && a->target && a->value) {
+                std::string lr, lp;
+                if (extract_local_agg_path(*a->target, lr, lp) && !lp.empty()) {
+                    if (Var* lv = lookup_local_var(lr)) {
+                        if (!cv_src.empty()) record_const_view_path(*lv, lp, cv_src);
+                        else collect_const_view_agg(*lv, *a->value, lp);
+                    }
+                }
+            }
             // C2b: the target is a FieldExpr (gs.data = s;) or IndexExpr
             // (garr[0] = s;). Chase to the root base; if it is a GLOBAL, the
             // store escapes the frame (the slice ptr would dangle into the
@@ -7870,8 +7979,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
                 arr_elem, decl_ty && decl_ty->is_lambda &&
                           is_by_ref_capturing_lambda(*ls->init), ls, nullptr);
-        if (!let_cv.empty())
-            if (Var* nv = lookup_local_var(ls->name)) nv->const_view_of = let_cv;
+        if (Var* nv = lookup_local_var(ls->name)) {
+            if (!let_cv.empty()) nv->const_view_of = let_cv;
+            else if (ls->init) collect_const_view_agg(*nv, *ls->init);
+        }
         return;
     }
     if (auto* sa = ast_as<StaticAssertStmt*>(&s)) {
@@ -9284,12 +9395,14 @@ void Checker::check_lambda_func(FuncDecl& f) {
         v.env_offset = f.lambda_capture_offsets[i];
         v.env_capture_by_ref = by_ref;
         // GA-SAFE-11: preserve const-view provenance across lambda captures.
-        if (v.ty && v.ty->is_slice) {
+        if (v.ty && (v.ty->is_slice || type_contains_slice(v.ty))) {
             for (size_t si = scopes.size(); si > 1; --si) {
                 bool found = false;
                 for (const Var& ov : scopes[si - 2]) {
                     if (ov.name == v.name) {
                         v.const_view_of = ov.const_view_of;
+                        v.const_view_fields = ov.const_view_fields;
+                        v.const_view_elem = ov.const_view_elem;
                         found = true;
                         break;
                     }

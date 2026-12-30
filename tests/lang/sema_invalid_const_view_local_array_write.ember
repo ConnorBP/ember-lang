@@ -1,0 +1,8 @@
+// expect-error: is const
+// GA-SAFE-11: a const view stored in a local array literal element cannot be written through.
+const C: i64[4] = [1, 2, 3, 4];
+fn main() -> i64 {
+    let xs: i64[][1] = [C[..]];
+    xs[0][0] = 5;
+    return C[0];
+}

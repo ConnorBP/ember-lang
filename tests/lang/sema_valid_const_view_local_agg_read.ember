@@ -1,0 +1,9 @@
+// expect: 1
+// GA-SAFE-11: reading through a const view stored in a local struct field is allowed.
+const C: i64[4] = [1, 2, 3, 4];
+struct Box { v: i64[]; n: i64; }
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 {
+    let a: Box = Box { v: C[..], n: 1 };
+    return rd(a.v);
+}

@@ -1,0 +1,9 @@
+// expect-error: is const
+// GA-SAFE-11: a const view stored in a local struct literal field cannot be written through.
+const C: i64[4] = [1, 2, 3, 4];
+struct Box { v: i64[]; n: i64; }
+fn main() -> i64 {
+    let a: Box = Box { v: C[..], n: 1 };
+    a.v[0] = 5;
+    return C[0];
+}

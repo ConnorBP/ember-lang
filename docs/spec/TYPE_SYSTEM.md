@@ -722,16 +722,19 @@ pass 1, COMPILER_PIPELINE.md Section 4).
     `C[1..][0] = 5`) is a write through a const view: both follow the rules above.
   - **Struct and array literals:** a const view placed in a struct literal field or an
     array literal element (`V { v: C[..], n: 1 }`, `[v, v]`) gets the `const data
-    escapes as a mutable slice` warning; later writes through the aggregate are not
-    followed.
+    escapes as a mutable slice` warning; when bound to a local aggregate (or assigned
+    into one's field or element), later writes through that field or element
+    (`a.v[0] = 1`, `xs[0][0] = 1`) and calls to writing callees (`wr(a.v)`) are
+    also tracked and rejected.
   - **Borrowed call returns and lambda captures:** a const view passed to a
     borrowed parameter of a call that returns that parameter (`id(C[..])`) keeps
     its const-view taint on the return value, and a by-value lambda capture
-    inherits the taint of the enclosing local it captures.
-  - **Not tracked** (no error, no warning): a view stored into a local aggregate
-    and written through that aggregate after the warning above, and a shadowed
-    name (above). Writes by natives are assumed possible, not proven. Tracked in
-    TODO.md.
+    inherits the taint (including local-aggregate field/element taint) of the
+    enclosing local it captures.
+  - **Not tracked** (no error, no warning): flow-insensitive pre-pass tracking for
+    shadowed names declared more than once in one function (straight-line shadowing
+    after binding is tracked as above), and writes inside natives (assumed possible,
+    not proven).
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces

@@ -1,0 +1,12 @@
+// expect-error: is const
+// GA-SAFE-11: a const view assigned into a local struct field cannot be passed to a writing callee.
+const C: i64[4] = [1, 2, 3, 4];
+global M: i64[4] = [0, 0, 0, 0];
+struct Box { v: i64[]; n: i64; }
+fn wr(s: i64[]) { s[0] = 9; }
+fn main() -> i64 {
+    let mut a: Box = Box { v: M[..], n: 1 };
+    a.v = C[..];
+    wr(a.v);
+    return C[0];
+}
