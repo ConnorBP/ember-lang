@@ -398,7 +398,7 @@ jobs:
   # runs), skipped in the job above because it takes many minutes on a hosted runner.
   console-docs-insert-fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     # Every caret of every cart, in four parts (a different split from the five parts of the web gate). In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
     strategy:
       fail-fast: false
