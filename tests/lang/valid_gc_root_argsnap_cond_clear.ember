@@ -1,0 +1,51 @@
+// expect: 5
+// R2-2: an operand snapshot (__argsnap$) created in an if / while / do-while /
+// for condition is flushed on EVERY successor edge (both taken and not-taken),
+// so the old object is freed by gc_collect() instead of staying rooted until
+// the function returns. Each helper returns 1 when gc_collect() freed the old
+// *Box object (matching the tree-walker).
+struct Box { n: i64; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn chk(a: *Box, b: *Box) -> i64 { return a.n * 10 + b.n; }
+fn c_if_false() -> i64 {
+    let z: i64 = gc_collect();
+    let mut p: *Box = mk(3);
+    let mut q = 0;
+    if (chk(p, p = mk(5)) < 0) { q = 1; }
+    let fr: i64 = gc_collect();
+    return (q == 0 ? 1 : 0) * fr;
+}
+fn c_if_true() -> i64 {
+    let z: i64 = gc_collect();
+    let mut p: *Box = mk(3);
+    let mut q = 0;
+    if (chk(p, p = mk(5)) == 35) { q = gc_collect(); }
+    return q == 1 ? 1 : 0;
+}
+fn c_while_false() -> i64 {
+    let z: i64 = gc_collect();
+    let mut p: *Box = mk(3);
+    let mut q = 0;
+    while (chk(p, p = mk(5)) < 0) { q = 1; }
+    let fr: i64 = gc_collect();
+    return (q == 0 ? 1 : 0) * fr;
+}
+fn c_dowhile_false() -> i64 {
+    let z: i64 = gc_collect();
+    let mut p: *Box = mk(3);
+    let mut q = 0;
+    do { q = q + 1; } while (chk(p, p = mk(5)) < 0);
+    let fr: i64 = gc_collect();
+    return (q == 1 ? 1 : 0) * fr;
+}
+fn c_for_false() -> i64 {
+    let z: i64 = gc_collect();
+    let mut p: *Box = mk(3);
+    let mut q = 0;
+    for (let mut i = 0; chk(p, p = mk(5)) < 0; i = i + 1) { q = 1; }
+    let fr: i64 = gc_collect();
+    return (q == 0 ? 1 : 0) * fr;
+}
+fn main() -> i64 {
+    return c_if_false() + c_if_true() + c_while_false() + c_dowhile_false() + c_for_false();
+}

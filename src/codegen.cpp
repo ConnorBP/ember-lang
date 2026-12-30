@@ -174,6 +174,16 @@ struct CG {
         if (it == pooled_temp_size.end()) cg_fail("internal: release of a non-pooled temp");
         for (const auto& ft : free_temps)
             if (ft.first == off) cg_fail("internal: double release of a pooled temp");
+        if (gc_active() && gc_map) {
+            const int32_t lo = off, hi = off + it->second;
+            bool zeroed = false;
+            for (int32_t g : gc_map->offs) {
+                if (g >= lo && g < hi) {
+                    if (!zeroed) { mov_imm64(Reg::r11, 0); zeroed = true; }
+                    e.store_reg_mem(Reg::rbp, g, Reg::r11);
+                }
+            }
+        }
         free_temps.push_back({off, it->second});
     }
     // Chunk c2: compiler-hidden temp frame slots for array-literal backing
