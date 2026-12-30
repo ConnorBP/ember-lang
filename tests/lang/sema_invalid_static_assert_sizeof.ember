@@ -1,0 +1,10 @@
+// Wrong static_assert(sizeof(S) == 999) must fail sema cleanly with the
+// assertion message.
+
+struct S { a: i64; b: i32; }
+
+static_assert(sizeof(S) == 999, "wrong struct size");
+
+fn main() -> i64 {
+    return 0;
+}

@@ -3939,7 +3939,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_executable(${_pt}_test console/tests/${_pt}_test.cpp
                     console/native/pocket_host.cpp console/native/pocket_backend.cpp console/native/pocket_jit_guard.cpp
                     console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
-                target_link_libraries(${_pt}_test PRIVATE ember_console_core ember_console_carts ember_pocket_display Threads::Threads)
+                target_link_libraries(${_pt}_test PRIVATE ember_console_core ember_console_carts ember_pocket_display ember_pocket_filters Threads::Threads)
                 target_include_directories(${_pt}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                     ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
                 add_test(NAME ${_pt} COMMAND ${_pt}_test)
