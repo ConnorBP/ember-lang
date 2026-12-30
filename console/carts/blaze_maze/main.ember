@@ -92,7 +92,7 @@ fn draw_title_parade(t: i64) {
 
 fn tick_title() {
     if (btnp(BTN_SELECT) && lb_available() != 0) {
-        lb_ui_open(0, false);
+        lb_ui_open_browse(0);
         return;
     }
     if (btnp(BTN_A) || btnp(BTN_START)) {
@@ -256,6 +256,7 @@ fn tick() {
                 commit_progress();
                 g_mode = M_OVER;
                 g_mode_t = 0;
+                lb_ui_run_end(g_score, 0);
             } else {
                 reset_actors();
                 g_mode = M_READY;
@@ -283,7 +284,7 @@ fn tick() {
     lb_ui_draw_hint(131);
     if (g_mode_t > 24) {
         if (btnp(BTN_SELECT) && lb_available() != 0) {
-            lb_ui_open(g_score, true);
+            lb_ui_open_run();
         } else if (btnp(BTN_A) || btnp(BTN_START)) {
             start_new_game();
         }

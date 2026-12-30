@@ -16,6 +16,7 @@ import "hud.ember";
 import "scoreboard.ember";
 
 fn reset_run() {
+    lb_ui_run_begin();
     g_over_why = OVER_NONE;
     g_paused = false;
     g_lane = 0;
@@ -159,7 +160,7 @@ fn tick() {
         lb_ui_draw_hint(131);
 
         if (btnp(SELECT) && lb_available() != 0) {
-            lb_ui_open(0, false);
+            lb_ui_open_browse(0);
             return;
         }
         if (btnp(BTN_A) || btnp(START)) {
@@ -200,7 +201,7 @@ fn tick() {
         if (g_flash_t > 0) { g_flash_t -= 1; }
         if (g_t > 18) {
             if (btnp(SELECT) && lb_available() != 0) {
-                lb_ui_open(g_score, true);
+                lb_ui_open_run();
                 return;
             }
             if (btnp(BTN_A) || btnp(START)) {

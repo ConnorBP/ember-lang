@@ -189,6 +189,7 @@ fn begin_stage(stage: i64) {
 }
 
 fn start_new_game() {
+    lb_ui_run_begin();
     g_score = 0;
     g_lives = 3;
     g_extra_done = false;
