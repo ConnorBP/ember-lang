@@ -187,6 +187,7 @@ valid_mat4_mul_realloc.ember	frontend
 valid_math_addons.ember	refused:native:acos_f64,native:asin_f64,native:fmod,native:hypot_f64,native:pow
 valid_math_div_debug_same_rt.ember	refused:CatchCleanup,TryCatch
 valid_math_div_semantics_rt.ember	refused:CatchCleanup,TryCatch
+valid_math_float_bits.ember	refused:native:f32_bits,native:f32_from_bits,native:f64_bits,native:f64_from_bits
 valid_math_extended.ember	refused:native:atan,native:atan2_f64,native:exp_f64,native:fmod_f64,native:log10_f64,native:log2_f64
 valid_math_f2i_chain_rt.ember	refused:CatchCleanup,TryCatch
 valid_math_f2i_debug_same_f32.ember	refused:CatchCleanup,TryCatch
