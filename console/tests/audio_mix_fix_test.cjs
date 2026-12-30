@@ -164,7 +164,7 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
     assert(same === 1, 'a tune started in the tick of its first kick: expected one kick record with the counter unmoved at 1, got ' + same);
     // A mixed tune whose section 0 has glue but NO ducking must still advance and emit kick_trig continuously.
     const src3 = 'fn tune_noduck() {\n    music(r"""tune mxnd tps 5 key C mode major lead saw 7\nglue warm 12\n' +
-      'lead   4.......7.9.....\nbass   r.......f.......\narp    3...............\ndrums  1...2...1...2...\nchords 00\n    """);\n}\n' +
+      'lead   4.......7.9.....\nbass   r.......f.......\narp    3...............\ndrums  1...2...1...2...\nchords 0\n    """);\n}\n' +
       '@entry\nfn boot() -> i64 {\n    tune_noduck();\n    return 1;\n}\n@on_tick\nfn tick() {}\n';
     const b3 = new TextEncoder().encode(src3);
     const M3 = await require(path.join(repo, 'web/console/ember_console.js'))();
