@@ -803,7 +803,7 @@ bool em_verify_signature(const uint8_t* data, size_t len,
         if (err) *err = "em_sig: Ed25519 verification FAILED (content does not match signature)";
         return false;
     }
-    if (out_pubkey) *out_pubkey = pk;
+    if (out_pubkey) std::memcpy(out_pubkey->data(), pk.data(), EM_SIG_PUBKEY_SIZE);
     return true;
 }
 
