@@ -152,6 +152,25 @@ def main():
         rib = run([cli, "--backend", "bogus", "run", interp_src])
         check(rib.returncode == 2, f"--backend bogus should fail with exit 2, got rc={rib.returncode}")
 
+        # 11. --debug POSIX SIGILL crash handler via call_raw ud2 (GA-DIAG-04 follow-up)
+        if os.name == "posix" and os.uname().machine in ("x86_64", "AMD64"):
+            crash_src = os.path.join(td, "crash_ud2.ember")
+            with open(crash_src, "w", encoding="utf-8") as f:
+                f.write(
+                    "fn main() -> i64 {\n"
+                    "    let code: i64 = array_new(1, 0);\n"
+                    "    array_push_u8(code, 15);\n"
+                    "    array_push_u8(code, 11);\n"
+                    "    let p: i64 = make_executable(code);\n"
+                    "    return call_raw(p, 0);\n"
+                    "}\n"
+                )
+            rcr = run([cli, "--debug", "--ffi", "run", crash_src])
+            check(
+                rcr.returncode == 128 + 4 and "ember: CRASH (SIGILL) at pc=0x" in rcr.stderr,
+                f"--debug SIGILL crash handler expected rc=132 and CRASH line, got rc={rcr.returncode}: {rcr.stderr}",
+            )
+
     print("cli_helpers_e2e: PASS")
     return 0
 
