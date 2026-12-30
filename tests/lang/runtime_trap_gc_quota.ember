@@ -1,0 +1,13 @@
+// flags: --mem-limit=64K
+// expect-trap: gc heap quota exceeded
+// GA-SAFE-12 (4): GC heap allocations charge per-context StoreQuota and trap out of memory
+// instead of growing unboundedly to the 2 GiB RSS failsafe.
+struct Node { next: *Node; a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; }
+fn main() -> i64 {
+    let mut head: *Node = null;
+    for (let mut i: i64 = 0; i < 10000; i += 1) {
+        let n = new Node { next: head, a: i, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0 };
+        head = n;
+    }
+    return 0;
+}

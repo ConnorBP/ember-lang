@@ -52,6 +52,10 @@
 #include "../src/codegen.hpp"     // CodeGenCtx, compile_func, g_globals_for_codegen, GlobalsBlock
 #include "../src/import.hpp"      // resolve_imports
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
+#include "../src/opt_levels.hpp"     // speed-only -O0/-O1/-O2 level specs (GA-COMP-04)
+#include "../src/native_docs.hpp"    // deterministic native reference exporter (GA-TOOL-05)
+#include "../src/diagnostics.hpp"    // unified human/json/tsv diagnostic renderer (GA-DIAG-02)
+#include "../src/test_discovery.hpp" // @test discovery & TAP v13 formatter (GA-TOOL-02)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/typed_containers.hpp"
@@ -324,8 +328,11 @@ static void usage(FILE* out) {
         "                  [--passes default|none|LIST] [--export NAME]...\n"
         "                  [--print-sites] [--print-imports]\n"
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
-        "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
-        "                       run every .ember file in <dir> (default tests/lang/);\n"
+        "  ember natives [--md|--json] [--include-internal]\n"
+        "                       export the CLI's live NativeSig table as Markdown or JSON\n"
+        "  ember test [dir|file.ember] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
+        "                       run every .ember file in <dir> (default tests/lang/),\n"
+        "                       or discover and run @test functions in <file.ember> (TAP v13);\n"
         "                       each file runs in a forked child for state isolation\n"
         "                       (--in-process runs them in one process for debugging;\n"
         "                       --strict-expect compares the entry's full return value\n"
@@ -385,6 +392,9 @@ static void usage(FILE* out) {
         "  --tick              run @on_tick and dynamic routines on a tick thread\n"
         "  --tick-count N      stop automatically after N ticks (default: keypress)\n"
         "  --tick-interval MS  tick interval in milliseconds (default: 16)\n"
+        "  -O0 | -O1 | -O2    speed-only optimization level (separate from --profile;\n"
+        "                     cannot be combined with --passes or --profile)\n"
+        "  --diag-format FMT  diagnostic output format: human (default), json, or tsv\n"
         "  --passes SPEC      run IR optimization passes (e.g. constprop,cse,dce,licm,subst)\n"
         "  --profile NAME     ordinary pipeline profile: light, balanced, or heavy\n"
         "                     (a named recipe expanded through the pass registry;\n"
@@ -494,6 +504,41 @@ static bool parse_mem_size(const std::string& in, uint64_t* out) {
     return true;
 }
 // " (raise with --mem-limit)" after an out-of-memory trap report.
+static ember::diag::Format g_cli_diag_format = ember::diag::Format::Human;
+
+static void emit_structured_diag(ember::diag::Severity sev, const char* code,
+                                 const ember::SourceMap& smap, uint32_t line,
+                                 uint32_t col, const std::string& msg) {
+    ember::diag::Diagnostic d;
+    d.severity = sev;
+    if (code) d.code = code;
+    if (line > 0) {
+        ember::SourceMap::Pos p = smap.map(line);
+        d.path = smap.file_name(p.file);
+        d.line = p.line;
+    } else {
+        d.path = smap.file_name(0);
+    }
+    d.col = col;
+    d.message = msg;
+    const std::string out = ember::diag::format(d, g_cli_diag_format);
+    std::fwrite(out.data(), 1, out.size(), stderr);
+}
+
+static void emit_raw_diag(ember::diag::Severity sev, const char* code,
+                          const std::string& path, uint32_t line,
+                          uint32_t col, const std::string& msg) {
+    ember::diag::Diagnostic d;
+    d.severity = sev;
+    if (code) d.code = code;
+    d.path = path;
+    d.line = line;
+    d.col = col;
+    d.message = msg;
+    const std::string out = ember::diag::format(d, g_cli_diag_format);
+    std::fwrite(out.data(), 1, out.size(), stderr);
+}
+
 static const char* cli_trap_hint(ember::TrapReason r) {
     if (r == ember::TrapReason::BudgetExceeded) return " (raise with --budget)";
     // Only when the limit was lowered: the default is also the most there is.
@@ -975,7 +1020,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         seen.insert(canon);
         src = resolve_imports(raw, base_dir, seen, &smap, file);
     } catch (const std::exception& e) {
-        if (smap.err_line)
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            emit_raw_diag(ember::diag::Severity::Error, "import", smap.err_line ? smap.err_file : file, smap.err_line, 0, e.what());
+        } else if (smap.err_line)
             std::fprintf(stderr, "ember: import error: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
         else
             std::fprintf(stderr, "ember: import error: %s\n", e.what());
@@ -985,15 +1032,27 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- lex ----
     auto lr = tokenize(src, file.c_str());
     if (!lr.ok) {
-        std::fprintf(stderr, "ember: lex error: %s\n",
-                     format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human)
+            emit_structured_diag(ember::diag::Severity::Error, "lex", smap, lr.err_line, lr.err_col, lr.error);
+        else
+            std::fprintf(stderr, "ember: lex error: %s\n",
+                         format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         do_cleanup(); return {2};
     }
 
     // ---- parse ----
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            if (pr.errors.empty()) {
+                emit_structured_diag(ember::diag::Severity::Error, "parse", smap, pr.err_line, pr.err_col, pr.error);
+            } else {
+                for (const auto& e : pr.errors)
+                    emit_structured_diag(ember::diag::Severity::Error, "parse", smap, e.line, e.col, e.msg);
+            }
+        } else {
+            std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
+        }
         do_cleanup(); return {2};
     }
     if (pr.program.funcs.empty()) {
@@ -1113,14 +1172,24 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         do_cleanup(); return {2};
     }
     if (!sr.ok) {
-        std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            for (auto& e : sr.errors)
+                emit_structured_diag(ember::diag::Severity::Error, "sema", smap, e.line, e.col, e.msg);
+        } else {
+            std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
+            for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
+        }
         do_cleanup(); return {2};
     }
     // Non-fatal deprecation warnings (e.g. `auto` -> use `let x = expr;`).
     if (!sr.warnings.empty()) {
-        std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
-        for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
+        if (g_cli_diag_format != ember::diag::Format::Human) {
+            for (auto& w : sr.warnings)
+                emit_structured_diag(ember::diag::Severity::Warning, "sema", smap, w.line, w.col, w.msg);
+        } else {
+            std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
+            for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
+        }
     }
 
     // ---- sema-only mode: `ember test` sema-valid/sema-invalid classification ----
@@ -2153,9 +2222,18 @@ static TestClassifier classify_test(const fs::path& filepath) {
                     else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--debug") flag_debug = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
-                    else if (tok.rfind("--mem-limit=", 0) == 0) flag_mem_limit = tok.substr(12);
-                    else if (tok.rfind("--budget=", 0) == 0) flag_budget = tok.substr(9);
-                    else if (tok.rfind("--max-depth=", 0) == 0) flag_max_depth = tok.substr(12);
+                    else if (tok.rfind("--mem-limit=", 0) == 0) {
+                        if (tok.size() == 12) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_mem_limit = tok.substr(12);
+                    }
+                    else if (tok.rfind("--budget=", 0) == 0) {
+                        if (tok.size() == 9) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_budget = tok.substr(9);
+                    }
+                    else if (tok.rfind("--max-depth=", 0) == 0) {
+                        if (tok.size() == 12) { if (flags_error.empty()) flags_error = tok; }
+                        else flag_max_depth = tok.substr(12);
+                    }
                     else if (flags_error.empty()) flags_error = tok;
                 }
                 continue;
@@ -2377,9 +2455,76 @@ struct TestChildRecord {
     int64_t entry_ret = 0;   // RunResult::entry_ret
 };
 
+static int run_annotated_tests_file(const std::string& path, bool force_debug) {
+    std::string raw;
+    {
+        std::ifstream ifs(path);
+        if (!ifs) { std::fprintf(stderr, "ember test: cannot open '%s'\n", path.c_str()); return 2; }
+        std::ostringstream oss; oss << ifs.rdbuf(); raw = oss.str();
+    }
+    std::string base_dir = fs::path(path).parent_path().string();
+    std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
+    std::string src;
+    try {
+        std::error_code ec;
+        seen.insert(fs::weakly_canonical(fs::path(path), ec).string());
+        src = ember::resolve_imports(raw, base_dir, seen, &smap, path);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "ember test: import error: %s\n", e.what());
+        return 2;
+    }
+    auto lr = ember::tokenize(src, path.c_str());
+    if (!lr.ok) {
+        std::fprintf(stderr, "ember test: lex error: %s\n", ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
+        return 2;
+    }
+    auto pr = ember::parse(std::move(lr.toks));
+    if (!pr.ok) {
+        std::fprintf(stderr, "ember test: parse error: %s\n", ember::parse_diag_text(smap, pr).c_str());
+        return 2;
+    }
+    std::vector<std::string> errs;
+    auto tests = ember::test_discovery::discover_tests(pr.program, errs);
+    if (!errs.empty()) {
+        for (const auto& e : errs) std::fprintf(stderr, "ember test: %s\n", e.c_str());
+        return 2;
+    }
+    std::vector<ember::test_discovery::TestOutcome> outcomes;
+    outcomes.reserve(tests.size());
+    int failed = 0;
+    for (const auto& dt : tests) {
+        RunOptions opts;
+        opts.fn_name = dt.display_name;
+        opts.debug = force_debug;
+        std::string captured;
+        bool captured_ok = false;
+        RunResult r = run_capturing_stderr(path, opts, captured, captured_ok);
+        const bool is_bool = dt.fn && dt.fn->ret && dt.fn->ret->is_bool();
+        const bool ok = (r.status == RunStatus::Ran) && (is_bool ? (r.entry_ret != 0) : (r.entry_ret == 0));
+        ember::test_discovery::TestOutcome o;
+        o.name = dt.display_name;
+        o.ok = ok;
+        if (!ok) {
+            ++failed;
+            if (r.status == RunStatus::Trapped) o.detail = "trapped (exit 70)";
+            else if (r.status == RunStatus::NotRun) o.detail = "compile error (exit 2)";
+            else if (is_bool) o.detail = "returned false";
+            else o.detail = "returned " + std::to_string(r.entry_ret);
+        }
+        outcomes.push_back(std::move(o));
+    }
+    const std::string tap = ember::test_discovery::format_tap(outcomes);
+    std::fwrite(tap.data(), 1, tap.size(), stdout);
+    return failed ? 1 : 0;
+}
+
 static int run_test_command(const std::string& dir, bool in_process = false,
                             bool strict_expect = false, bool trust_test_flags = false,
                             bool force_debug = false) {
+    if (fs::exists(dir) && fs::is_regular_file(dir)) {
+        return run_annotated_tests_file(dir, force_debug);
+    }
     if (!fs::exists(dir) || !fs::is_directory(dir)) {
         std::fprintf(stderr, "ember test: no such directory: %s\n", dir.c_str());
         return 2;
@@ -3017,10 +3162,10 @@ static int run_pipe_command(const std::string& config_path) {
     if (modules.empty()) { std::fprintf(stderr, "ember pipe: no modules declared\n"); return 2; }
     if (stages.empty()) { std::fprintf(stderr, "ember pipe: no stages declared\n"); return 2; }
 
-    // resolve module paths relative to the config file's directory
+    // resolve module paths relative to the config file's directory (keep relative form for diagnostics; compile_script canonicalizes only for import dedup)
     for (auto& m : modules) {
         if (!m.path.empty() && !(m.path[0]=='/'||m.path[0]=='\\') && (m.path.size()<2||m.path[1]!=':')) {
-            m.path = fs::weakly_canonical(fs::path(config_dir) / m.path).string();
+            m.path = (fs::path(config_dir) / m.path).lexically_normal().string();
         }
     }
 
@@ -3517,8 +3662,14 @@ static int cli_main(int argc, char** argv) {
     int bench_warmup = 5;       // --warmup N (untimed warmup iterations)
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
+    bool natives_md = false;
+    bool natives_json = false;
+    bool natives_internal = false;
     bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
     bool debug = false;          // --debug: checked (trapping) signed arithmetic
+    bool opt_level_set = false;  // -O0 / -O1 / -O2 speed-only preset
+    bool passes_explicit = false;
+    std::string opt_passes_csv;
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -3568,6 +3719,12 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
+            passes_explicit = true;
+        } else if (a == "-O0" || a == "-O1" || a == "-O2") {
+            ember::OptLevel ol = ember::OptLevel::O0;
+            ember::parse_opt_level(a.c_str(), ol);
+            opt_passes_csv = ember::opt_level_spec(ol).passes_csv;
+            opt_level_set = true;
         } else if (a == "--profile" || a == "--pass-profile") {
             // Red 8: ordinary pipeline profile (light/balanced/heavy).
             // --pass-profile is a documented alias. Missing value -> exit 2;
@@ -3683,6 +3840,18 @@ static int cli_main(int argc, char** argv) {
             // on macOS where a coroutine test hit a dangling pointer leaked by
             // an earlier test. Windows has no fork() so it is always in-process.
             in_process = true;
+        } else if (a == "--diag-format") {
+            if (++i >= argc) { std::fprintf(stderr, "ember: --diag-format needs human, json, or tsv\n"); return 2; }
+            if (!ember::diag::parse_format(argv[i], g_cli_diag_format)) {
+                std::fprintf(stderr, "ember: unknown --diag-format '%s' (expected human, json, or tsv)\n", argv[i]);
+                return 2;
+            }
+        } else if (a == "--md") {
+            natives_md = true;
+        } else if (a == "--json") {
+            natives_json = true;
+        } else if (a == "--include-internal") {
+            natives_internal = true;
         } else if (a == "-h" || a == "--help") {
             usage(stdout); return 0;
         } else if (a.size() > 0 && a[0] == '-') {
@@ -3702,6 +3871,13 @@ static int cli_main(int argc, char** argv) {
         } else {
             std::fprintf(stderr, "ember: unexpected argument '%s'\n", a.c_str()); return 2;
         }
+    }
+    if (opt_level_set) {
+        if (passes_explicit || !profile.empty()) {
+            std::fprintf(stderr, "ember: -O0/-O1/-O2 cannot be combined with --passes or --profile\n");
+            return 2;
+        }
+        passes_spec = opt_passes_csv;
     }
     // F140: the seed only configures a --profile's obfuscation factories; with
     // bare --passes it was accepted and silently ignored (every seed produced
@@ -3736,6 +3912,23 @@ static int cli_main(int argc, char** argv) {
         if (file.empty()) { std::fprintf(stderr, "ember: live needs <file.ember>\n"); usage(stderr); return 2; }
         g_cli_debug = debug;
         return run_live_command(file, tick_interval_ms, tick_max, poll_ms);
+    }
+    if (action == "natives") {
+        if (natives_md && natives_json) {
+            std::fprintf(stderr, "ember: natives accepts at most one of --md or --json\n");
+            return 2;
+        }
+        std::unordered_map<std::string, ember::NativeSig> natives;
+        register_standard_bindings(natives);
+        const std::string out = natives_json
+            ? ember::native_docs::render_json(natives, nullptr, natives_internal)
+            : ember::native_docs::render_markdown(natives, nullptr, natives_internal);
+        std::fwrite(out.data(), 1, out.size(), stdout);
+        return 0;
+    }
+    if (natives_md || natives_json || natives_internal) {
+        std::fprintf(stderr, "ember: --md, --json, and --include-internal are only valid with `ember natives`\n");
+        return 2;
     }
     if (action != "run" && action != "emit-em" && action != "bench") { usage(stderr); return 2; }
     if (action == "bench") { bench_mode = true; tick_mode = false; }

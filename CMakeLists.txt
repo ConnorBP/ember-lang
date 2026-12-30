@@ -1734,6 +1734,25 @@ set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
 # Driver args: <ember_cli> <source.ember> <expected_exit> <passes_spec>.
 add_executable(ember_passes_exec_test examples/ember_passes_exec_test.cpp)
 target_link_libraries(ember_passes_exec_test PRIVATE ember)
+
+add_executable(diagnostics_test examples/diagnostics_test.cpp)
+target_include_directories(diagnostics_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME diagnostics COMMAND diagnostics_test)
+add_executable(test_discovery_test examples/test_discovery_test.cpp)
+target_link_libraries(test_discovery_test PRIVATE ember)
+add_test(NAME test_discovery COMMAND test_discovery_test)
+add_executable(budget_flags_test examples/budget_flags_test.cpp)
+target_include_directories(budget_flags_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME budget_flags COMMAND budget_flags_test)
+add_executable(lsp_framing_test examples/lsp_framing_test.cpp)
+target_include_directories(lsp_framing_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME lsp_framing COMMAND lsp_framing_test)
+add_executable(native_docs_test examples/native_docs_test.cpp)
+target_link_libraries(native_docs_test PRIVATE ember)
+add_test(NAME native_docs COMMAND native_docs_test)
+add_executable(opt_levels_test examples/opt_levels_test.cpp)
+target_include_directories(opt_levels_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME opt_levels COMMAND opt_levels_test)
 add_test(NAME ember_passes_unroll
     COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_unroll.ember 56 dce)
@@ -2542,6 +2561,9 @@ if(NOT WIN32)
                  ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR} --break)
         # control: verifies the broken first block fails specifically with a printlnx error while the other blocks pass
         set_tests_properties(guide_blocks guide_blocks_broken_block PROPERTIES TIMEOUT 120)
+        add_test(NAME cli_helpers_e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_helpers_e2e_test.py
+                 ${EMBER_TEST_CLI} "${EMBER_TEST_TOOL_DIR}/sema_check" ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(cli_helpers_e2e PROPERTIES TIMEOUT 120)
     endif()
     if(EMBER_TEST_EMULATOR)
         # Bundled exes are foreign ELFs: the test prefixes them with this.

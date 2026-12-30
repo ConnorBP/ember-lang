@@ -48,7 +48,7 @@ Instance::Instance(const FilterInfo& info) : info_(&info) {
     if (!mem_raw_ || !globals_ || !dispatch_) return;
     mem_ = reinterpret_cast<unsigned char*>((reinterpret_cast<std::uintptr_t>(mem_raw_) + 63) & ~std::uintptr_t(63));
     std::memset(mem_, 0, total);
-    std::memcpy(globals_, info.globals, info.globals_size);
+    if (info.globals_size > 0 && info.globals) std::memcpy(globals_, info.globals, info.globals_size);
     for (std::size_t i = 0; i < info.slot_count; ++i)
         dispatch_[i] = info.slot_offset[i] == 0xFFFFFFFFu ? nullptr : const_cast<unsigned char*>(info.code) + info.slot_offset[i];
     auto& nat = nativeTable();

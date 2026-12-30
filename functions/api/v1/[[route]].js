@@ -292,6 +292,57 @@ function findUnconditionalTickSubmit(code) {
   return false;
 }
 
+// Strictly linear-time check for /\bcls\s*\([^)]{0,200}(%|&)\s*[0-9]+[^)]{0,200}\)/.
+// Avoids regex backtracking on adversarial sources with many unmatched cls( calls.
+function hasStrobeClsPattern(src) {
+  const n = src.length;
+  const isIdent = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+  const isWs = (c) => c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  const isDigit = (c) => c >= 48 && c <= 57;
+  let scan = 0, opStart = -1, opEnd = -1;
+  const findNextOp = (from) => {
+    if (opStart >= from) return true;
+    let k = from > scan ? from : scan;
+    while (k < n) {
+      const c = src.charCodeAt(k);
+      if (c === 37 || c === 38) {
+        let q = k + 1;
+        while (q < n && isWs(src.charCodeAt(q))) q++;
+        if (q < n && isDigit(src.charCodeAt(q))) {
+          while (q < n && isDigit(src.charCodeAt(q))) q++;
+          opStart = k; opEnd = q; scan = q;
+          return true;
+        }
+      }
+      k++;
+    }
+    scan = n; opStart = -1; opEnd = -1;
+    return false;
+  };
+  let nextClose = -1, i = 0;
+  while (i + 4 <= n) {
+    const idx = src.indexOf('cls', i);
+    if (idx < 0) return false;
+    i = idx + 3;
+    if (idx > 0 && isIdent(src.charCodeAt(idx - 1))) continue;
+    if (i < n && isIdent(src.charCodeAt(i))) continue;
+    let p = i;
+    while (p < n && isWs(src.charCodeAt(p))) p++;
+    if (p >= n || src.charCodeAt(p) !== 40) continue;
+    p++;
+    if (nextClose < p) {
+      nextClose = src.indexOf(')', p);
+      if (nextClose < 0) return false;
+    }
+    if (!findNextOp(p)) return false;
+    while (opStart <= p + 200 && opEnd <= nextClose) {
+      if (nextClose - opEnd <= 200) return true;
+      if (!findNextOp(opEnd)) return false;
+    }
+  }
+  return false;
+}
+
 function runDeterministicPreGate(meta, sanitized) {
   const hardFlags = [], advisoryFlags = [], notes = [];
   if (sanitized.stats.stripped_bytes > MAX_AI_SOURCE_BYTES) {
@@ -319,7 +370,7 @@ function runDeterministicPreGate(meta, sanitized) {
   if (sanitized.natives.includes('lb_submit') && sanitized.stats.stripped_bytes <= MAX_AI_SOURCE_BYTES && findUnconditionalTickSubmit(sanitized.channelACode)) {
     hardFlags.push('lb_spam'); notes.push('Unconditional lb_submit() inside @on_tick.');
   }
-  if (sanitized.channelACode.length <= MAX_AI_SOURCE_BYTES && /\bcls\s*\([^)]{0,200}(%|&)\s*[0-9]+[^)]{0,200}\)/.test(sanitized.channelACode)) {
+  if (sanitized.channelACode.length <= MAX_AI_SOURCE_BYTES && hasStrobeClsPattern(sanitized.channelACode)) {
     advisoryFlags.push('strobe_risk'); notes.push('Possible frame-alternating cls() pattern.');
   }
   return { passed: hardFlags.length === 0, hard_flags: hardFlags, advisory_flags: advisoryFlags, notes };

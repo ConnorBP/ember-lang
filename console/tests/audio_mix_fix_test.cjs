@@ -162,7 +162,24 @@ const SLIDE = Int32Array.from([3 | 16 | 8 | (200 << 12) | (1 << 5), 220, 330, 20
       prev = kt;
     }
     assert(same === 1, 'a tune started in the tick of its first kick: expected one kick record with the counter unmoved at 1, got ' + same);
-    return steps + ' steps with their kick record, ' + fromZero + ' of them up from 0, ' + mutedSteps + ' with the drum lane muted, back to 0 at ticks ' + zeros.join(',');
+    // A mixed tune whose section 0 has glue but NO ducking must still advance and emit kick_trig continuously.
+    const src3 = 'fn tune_noduck() {\n    music(r"""tune mxnd tps 5 key C mode major lead saw 7\nglue warm 12\n' +
+      'lead   4.......7.9.....\nbass   r.......f.......\narp    3...............\ndrums  1...2...1...2...\nchords 0\n    """);\n}\n' +
+      '@entry\nfn boot() -> i64 {\n    tune_noduck();\n    return 1;\n}\n@on_tick\nfn tick() {}\n';
+    const b3 = new TextEncoder().encode(src3);
+    const M3 = await require(path.join(repo, 'web/console/ember_console.js'))();
+    M3.HEAPU8.set(b3, M3._ec_src_buffer(b3.length));
+    M3._ec_set_limits(2000000, 10000000, 256); M3._ec_set_seed(0xC0FFEE);
+    M3._ec_load(b3.length, 0);
+    let ndSteps = 0, ndPrev = 0;
+    for (let t = 1; t <= 120; t++) {
+      M3._ec_tick(0);
+      const mp = M3._ec_audio_mix() >> 2;
+      const kt = M3.HEAP32[mp + 13];
+      if (kt > ndPrev) { ndSteps++; ndPrev = kt; }
+    }
+    assert(ndSteps >= 2, 'non-ducking mixed tune must still advance kick_trig (got ' + ndSteps + ' steps)');
+    return steps + ' steps with their kick record, ' + fromZero + ' of them up from 0, ' + mutedSteps + ' with the drum lane muted, back to 0 at ticks ' + zeros.join(',') + '; noduck steps ' + ndSteps;
   });
   const sendId = async (mixOn) => {   // the node a plain lead note's send connects to (the reverb send)
     const p = page();

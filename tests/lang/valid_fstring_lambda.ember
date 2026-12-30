@@ -1,0 +1,26 @@
+// expect: 42
+// Lambdas inside f-string interpolations must keep their synthetic __lambda_N
+// function in the enclosing Program and share the parent lambda counter.
+fn call_it(f: lambda fn(i64) -> i64, v: i64) -> i64 {
+    return f(v);
+}
+
+fn check_42(s: string) -> bool {
+    return string_length(s) == 2 && string_char_at(s, 0) == 52 && string_char_at(s, 1) == 50;
+}
+
+@entry
+fn main() -> i64 {
+    let base: i64 = 40;
+    let outer = fn(x: i64) -> i64 { return x + 1; };
+    let s1: string = f"{call_it(fn(x: i64) -> i64 { return x + 1; }, 41)}";
+    if (!check_42(s1)) { return 1; }
+    let s2: string = f"{call_it(fn(x: i64) -> i64 { return x + base; }, 2)}";
+    if (!check_42(s2)) { return 2; }
+    let s3: string = f"{call_it(outer, 1)}:{call_it(fn(x: i64) -> i64 { return x * 2; }, 21)}";
+    if (string_length(s3) != 4 || string_char_at(s3, 0) != 50 || string_char_at(s3, 1) != 58 ||
+        string_char_at(s3, 2) != 52 || string_char_at(s3, 3) != 50) { return 3; }
+    let s4: string = f"{f"{call_it(fn(x: i64) -> i64 { return x + 10; }, 32)}"}";
+    if (!check_42(s4)) { return 4; }
+    return 42;
+}

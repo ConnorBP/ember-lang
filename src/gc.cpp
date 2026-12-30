@@ -1,6 +1,7 @@
 // gc.cpp — tracing mark-sweep garbage collector core implementation.
 #include "gc.hpp"
 #include "safety.hpp"
+#include "store_context.hpp"
 
 #include <cstring>
 #include <cstdlib>
@@ -34,7 +35,15 @@ struct GcHeap::Header {
 GcHeap::GcHeap() {}
 GcHeap::~GcHeap() { clear(); }
 
+void GcHeap::release_charge(void* obj) {
+    auto it = m_charges.find(obj);
+    if (it == m_charges.end()) return;
+    if (it->second.quota) store_credit(*it->second.quota, it->second.bytes, 1);
+    m_charges.erase(it);
+}
+
 void* GcHeap::alloc(size_t size, const RefMap& rm) {
+    m_last_alloc_oom = false;
     // SAFETY FAILSAFE: throttled RSS check. If an unbounded allocation loop is
     // filling the heap faster than collection reclaims it, this aborts the
     // process before host RAM is exhausted (the incident root cause). Throttled
@@ -57,8 +66,20 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
     size_t hdr_total = (sizeof(Header) + ref_bytes + 8 + (kGcUserAlign - 1)) & ~(kGcUserAlign - 1);
     if (size > SIZE_MAX - hdr_total) return nullptr;
     size_t total = hdr_total + size;
+    // Charge per-context StoreQuota (GA-SAFE-12 (4)) when a context is active.
+    std::shared_ptr<StoreQuota> quota;
+    const uint64_t charged_bytes = uint64_t(size) + STORE_HANDLE_OVERHEAD;
+    if (store_context() != nullptr) {
+        if (!store_charge(uint64_t(size), quota)) {
+            m_last_alloc_oom = true;
+            return nullptr;
+        }
+    }
     void* raw = std::malloc(total);
-    if (!raw) return nullptr;
+    if (!raw) {
+        if (quota) store_credit(*quota, charged_bytes, 1);
+        return nullptr;
+    }
     Header* hdr = static_cast<Header*>(raw);
     hdr->size = uint32_t(size);
     hdr->mark = 0;
@@ -75,7 +96,15 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
     std::memcpy(static_cast<char*>(user) - 8, &zero_deleted, 4);
     std::memcpy(static_cast<char*>(user) - 4, &hb32, 4);
     std::memset(user, 0, size);  // deterministic for tests
-    m_live.insert(user);
+    try {
+        m_live.insert(user);
+        if (quota) m_charges.emplace(user, Charge{std::move(quota), charged_bytes});
+    } catch (...) {
+        m_live.erase(user);
+        if (quota) store_credit(*quota, charged_bytes, 1);
+        std::free(raw);
+        return nullptr;
+    }
     m_stats.live_objects++;
     m_stats.live_bytes += size;
     m_stats.total_allocated++;
@@ -376,6 +405,7 @@ const GcStats& GcHeap::collect() {
         m_stats.live_objects--;
         m_stats.freed_objects++;
         m_live.erase(obj);
+        release_charge(obj);
         std::free(hdr);
     }
 
@@ -398,6 +428,7 @@ const GcStats& GcHeap::collect() {
             std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
             Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
             m_zombies.erase(obj);
+            release_charge(obj);
             std::free(hdr);
         }
     }
@@ -410,16 +441,19 @@ void GcHeap::clear() {
         uint32_t hb;
         std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
         Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
+        release_charge(obj);
         std::free(hdr);
     }
     for (void* obj : m_zombies) {
         uint32_t hb;
         std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
         Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
+        release_charge(obj);
         std::free(hdr);
     }
     m_live.clear();
     m_zombies.clear();
+    m_charges.clear();
     m_roots.clear();
     // Drop all trace-callback and barrier-observer registrations WITHOUT
     // touching any caller user_data: the heap held raw pointers into caller

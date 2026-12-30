@@ -12,10 +12,11 @@ if [ -z "$CLI" ]; then
 fi
 [ -n "$CLI" ] && [ -x "$CLI" ] || { echo "build_filter_modules: no ember_cli (build the ember_cli target, or pass its path)" >&2; exit 2; }
 TMP="$(mktemp -d)"
+trap 'rm -rf -- "$TMP"' EXIT INT TERM
 for f in howl cascade prism squelch; do
   "$CLI" emit-wasm "$ROOT/examples/filters/${f}_vst.ember" "$TMP/$f.wasm" --profile audio > "$TMP/$f.log" 2>&1 || { cat "$TMP/$f.log"; echo "build_filter_modules: emit-wasm failed for $f" >&2; exit 1; }
 done
 for f in reverb_room bus_glue; do
   "$CLI" emit-wasm "$ROOT/examples/filters/${f}.ember" "$TMP/$f.wasm" --profile audio > "$TMP/$f.log" 2>&1 || { cat "$TMP/$f.log"; echo "build_filter_modules: emit-wasm failed for $f" >&2; exit 1; }
 done
-exec node "$ROOT/tools/build_filter_modules.cjs" "$TMP" "$ROOT/web/console/filter_modules.js" $CHECK
+node "$ROOT/tools/build_filter_modules.cjs" "$TMP" "$ROOT/web/console/filter_modules.js" ${CHECK:+"$CHECK"}

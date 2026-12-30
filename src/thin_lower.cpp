@@ -1881,6 +1881,7 @@ struct ThinLowerer {
             in.meta.frame_off = home_slot;
             emit_depth_check(loc);
             { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
+            emit_gc_alloc_oom_check(dst, loc);
             return dst;
         }
         const NativeSig* sb = native_named("__ember_gc_ref_begin");
@@ -1923,7 +1924,24 @@ struct ThinLowerer {
         in.meta.frame_off = home_slot;
         emit_depth_check(loc);
         { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
+        emit_gc_alloc_oom_check(dst, loc);
         return dst;
+    }
+
+    void emit_gc_alloc_oom_check(VReg ptr_vreg, Loc loc) {
+        VReg zero = new_vreg(&type_i64());
+        ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc);
+        z.imm.i = 0; z.meta.type = &type_i64(); z.meta.width = 8;
+        VReg ok = new_vreg(&type_bool());
+        ThinInstr& c = emit(ThinOp::Cmp, ok, ptr_vreg, zero, loc);
+        c.meta.cmp = 1; // Neq
+        c.meta.type = &type_i64(); c.meta.width = 8;
+        const uint32_t ok_bb = new_block();
+        const uint32_t oom_bb = new_block();
+        set_term_branch(ok, ok_bb, oom_bb);
+        enter_block(oom_bb);
+        set_term_trap(uint8_t(TrapReason::OutOfMemory), loc);
+        enter_block(ok_bb);
     }
 
     void emit_gc_delete_obj(VReg ptr_vreg, Loc loc) {

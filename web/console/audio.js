@@ -553,8 +553,15 @@
 
     // Loads the filter modules and builds the three lane nodes now (a tune with filter lines is about to play); the promise settles when they are ready.
     function prepareFilters() { return ctx ? ensureFilters() : Promise.resolve(); }
+    // Resets the shared reverb tail and glue/ducking envelopes (matching native starting a new game fresh).
+    function resetMix() {
+      lastKickTrig = 0;
+      mixWasActive = false;
+      try { if (revNode && revNode.port) revNode.port.postMessage({ type: 'reset' }); } catch (e) { /* ignore */ }
+      try { if (glueNode && glueNode.port) glueNode.port.postMessage({ type: 'reset' }); } catch (e) { /* ignore */ }
+    }
 
-    return { unlock: unlock, play: play, prepareFilters: prepareFilters, setMuted: setMuted, setVolume: setVolume, suspend: suspend, resume: resume,
+    return { unlock: unlock, play: play, prepareFilters: prepareFilters, resetMix: resetMix, setMuted: setMuted, setVolume: setVolume, suspend: suspend, resume: resume,
              state: state, running: running, clock: clock };
   }
 

@@ -1,0 +1,9 @@
+// expect-error: cannot modify 'v[...]': 'C' is const
+// GA-SAFE-11: call-result provenance tracks const views returned by a helper function.
+const C: i64[3] = [1, 2, 3];
+fn id(s: i64[]) -> i64[] { return s; }
+fn main() -> i64 {
+    let v: i64[] = id(C[..]);
+    v[0] = 99;
+    return v[0];
+}

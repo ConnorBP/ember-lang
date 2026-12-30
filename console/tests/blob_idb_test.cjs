@@ -72,7 +72,7 @@ function load(world) {
   const src = fs.readFileSync(APP, 'utf8');
   const a = src.indexOf('const BLOB_DB'), b = src.indexOf('  function regionBind(id)');
   if (a < 0 || b < a) { console.log('FAIL app.js has no big-save layer to cut out'); process.exit(1); }
-  const provided = [];
+  const provided = [], notices = [];
   const M = {
     _ec_blob_provide(s, len, state, counter) { provided[s] = { len, state, counter }; },
     _ec_blob_buffer() { return 16; }, HEAPU8: new Uint8Array(200000),
@@ -81,10 +81,14 @@ function load(world) {
     _ec_blob_pending(s) { return M.pend[s]; }, _ec_blob_len() { return 3; }, _ec_blob_counter() { return 7; }, _ec_blob_data() { return 100; },
     _ec_blob_taken(s) { M.pend[s] = false; },
   };
-  const sb = { IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, indexedDB: world.indexedDB, window: {}, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, Date, setTimeout, clearTimeout, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, safe: (f) => f() };
+  const els = new Map();
+  const makeEl = (tag) => ({ tag, id: '', className: '', hidden: false, textContent: '', dataset: {}, children: [], setAttribute() {}, addEventListener() {}, appendChild(c) { this.children.push(c); } });
+  const document = { body: { appendChild(e) { if (e.id) els.set(e.id, e); } }, getElementById: (id) => els.get(id) || null, createElement: makeEl };
+  const addLog = (msg, kind) => notices.push({ msg, kind });
+  const sb = { IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, indexedDB: world.indexedDB, document, addLog, window: {}, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, Date, setTimeout, clearTimeout, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, safe: (f) => f() };
   vm.createContext(sb);
   const api = vm.runInContext(src.slice(a, b) + '\n({ blobBind, blobPoll, blobInvalidate: typeof blobInvalidate === \"function\" ? blobInvalidate : null, blobStore, regionBackend, blobOpen, blobReadSlot, blobKeyBase, state: () => ({ wait: blobWait, damaged: blobDamaged.slice() }) })', sb);
-  return { api, provided, M };
+  return { api, provided, M, notices, els };
 }
 const rec = (counter, bytes) => ({ counter, crc: crc32(bytes), bytes });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -157,7 +161,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   {
     // (ii) the read keeps failing during the load: the game gets the older world, and when the store answers again a save made from it does not go over the newer one
     const world = makeIdb();
-    const { api, provided } = load(world);
+    const { api, provided, notices, els } = load(world);
     const id = 'cartH', base = api.blobKeyBase(id);
     const newer = rec(6, Uint8Array.from([6, 6, 6]));
     world.data.set(base + '1a', rec(5, Uint8Array.from([5, 5])));
@@ -168,6 +172,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     world.failKey = null;
     const ok = await api.blobStore(id, 1, 6, Uint8Array.from([7]));
     check(ok === false, 'a save made from the older world is refused when the store turns out to hold a newer one (NOT SAVED)');
+    const newerBefore = notices.filter((n) => /newer save/i.test(n.msg)).length;
+    check(newerBefore === 1 && els.get('storeLine') && els.get('storeLine').dataset.what === 'newer', 'and the player is told a newer save is in the store');
+    await api.blobStore(id, 1, 7, Uint8Array.from([8]));
+    check(notices.filter((n) => /newer save/i.test(n.msg)).length === 1, 'and told only once per cart load');
     check(world.data.get(base + '1b') === newer && world.data.get(base + '1a').counter === 5, 'both stored copies are untouched');
     // and when the copy that failed was the older one, the save goes on as usual
     const w2 = makeIdb(); const c2 = load(w2);
