@@ -1,4 +1,5 @@
 // expect: 42
+// release-only
 // Group `passes` repair (PASSES R1): ConstProp / SCCP / InstCombine fold a
 // narrow Shr on the operand's canonical (extended) form, exactly as the
 // emitters shift it. The untyped i32 enum sum below is lowered as the raw

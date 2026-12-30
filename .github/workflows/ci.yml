@@ -956,6 +956,9 @@ jobs:
           for lvl in 2 0; do
             bash tools/perf/cart_cmp.sh -L "$lvl" build_linux_x64/console_run console/carts
           done
+      - name: Lang suite under --debug (release-only fixtures skipped)
+        run: |
+          build_linux_x64/ember_cli test tests/lang --trust-test-flags --debug
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and

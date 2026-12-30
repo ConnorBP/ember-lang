@@ -1,4 +1,5 @@
 // expect: 15
+// release-only
 const X8: u8 = 200;
 const Z8: u8 = X8 + X8;
 const N8: i8 = 100;

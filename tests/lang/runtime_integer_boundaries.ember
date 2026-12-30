@@ -1,4 +1,5 @@
 // expect: 79
+// release-only
 // Table-driven-equivalent boundary matrix for every signed/unsigned integer width.
 // Each width checks upper wrapping, lower/sign normalization, comparison, and shift.
 fn main() -> i64 {

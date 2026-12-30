@@ -1,4 +1,5 @@
 // expect: 42
+// release-only
 // Release keeps the wrap for typed-enum arithmetic (the --debug trap is pinned by
 // runtime_trap_math_ovf_enum_*_debug); an in-range sum is exact in both modes.
 enum E: i32 { Big = 2147483647, One = 1, Two = 2 }

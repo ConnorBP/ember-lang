@@ -171,6 +171,26 @@ def main():
                 f"--debug SIGILL crash handler expected rc=132 and CRASH line, got rc={rcr.returncode}: {rcr.stderr}",
             )
 
+        # 12. ember test --debug skips exact `// release-only` fixtures only
+        rdir = os.path.join(td, "relonly")
+        os.makedirs(rdir)
+        with open(os.path.join(rdir, "valid_rel_wrap.ember"), "w", encoding="utf-8") as f:
+            f.write("// expect: 0\n// release-only\nfn main() -> i64 { let x: i8 = 127; let y: i8 = x + 1; return 0; }\n")
+        with open(os.path.join(rdir, "valid_rel_comment.ember"), "w", encoding="utf-8") as f:
+            f.write("// expect: 0\n// release-only prose is not a directive\nfn main() -> i64 { return 0; }\n")
+        rdbg = run([cli, "test", "--debug", rdir])
+        check(
+            rdbg.returncode == 0
+            and "valid_rel_wrap.ember # SKIP release-only" in rdbg.stdout
+            and "valid_rel_comment.ember # SKIP" not in rdbg.stdout,
+            f"ember test --debug release-only handling wrong: rc={rdbg.returncode} out={rdbg.stdout!r}",
+        )
+        rrel = run([cli, "test", rdir])
+        check(
+            rrel.returncode == 0 and "# SKIP release-only" not in rrel.stdout,
+            f"ember test (release) should not skip release-only: rc={rrel.returncode} out={rrel.stdout!r}",
+        )
+
     print("cli_helpers_e2e: PASS")
     return 0
 

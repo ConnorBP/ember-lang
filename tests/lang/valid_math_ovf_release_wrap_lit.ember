@@ -1,4 +1,5 @@
 // expect: 42
+// release-only
 // matrix-case: add_max_i8 => 0
 // matrix-case: add_max_i8_d => 0
 // matrix-case: add_min_i8 => 0

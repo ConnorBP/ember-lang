@@ -2333,6 +2333,7 @@ struct TestClassifier {
     bool flag_gc_env = false;                 // `// flags: --gc-env`
     bool flag_strict_globals = false;         // `// flags: --strict-globals`
     bool flag_debug = false;                  // `// flags: --debug` (widens nothing: honoured without --trust-test-flags)
+    bool release_only = false;                // `// release-only`: skipped by `ember test --debug` (tests release wrap)
     bool flag_ffi = false;                    // `// flags: --ffi`
     std::string flag_mem_limit;               // `// flags: --mem-limit=N` (raw SIZE text)
     std::string flag_budget, flag_max_depth;  // `// flags: --budget=N` / `--max-depth=N` (lower only)
@@ -2370,7 +2371,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false, release_only = false;
     std::string flag_mem_limit, flag_budget, flag_max_depth;
     std::string flags_error;
     while (std::getline(f, line)) {
@@ -2402,6 +2403,10 @@ static TestClassifier classify_test(const fs::path& filepath) {
                 continue;
             }
             std::string v;
+            if (test_annotation(trimmed, k, "release-only", v) && v.empty()) {
+                release_only = true;
+                continue;
+            }
             if (test_annotation(trimmed, k, "expect-trap:", v)) {
                 if (!v.empty()) expect_traps.push_back(v);
                 continue;
@@ -2464,6 +2469,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
 #endif
         tc.expect_traps = std::move(expect_traps);
         tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+        tc.release_only = release_only;
         tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
         tc.flags_error = std::move(flags_error);
         return tc;
@@ -2472,6 +2478,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
     tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+    tc.release_only = release_only;
     tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
@@ -2763,6 +2770,12 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         // re-registers it (register_standard_bindings at the top of the call).
         TestClassifier tc = classify_test(filepath);
         ++test_num;
+
+        if (force_debug && tc.release_only) {
+            std::printf("ok %d - %s # SKIP release-only\n", test_num, name.c_str());
+            ++passed;
+            continue;
+        }
 
         RunOptions opts;
         opts.fn_name = "main";
