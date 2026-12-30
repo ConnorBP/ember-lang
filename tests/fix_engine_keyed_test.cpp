@@ -128,7 +128,8 @@ struct Compiled {
 // namespaced fn); the default keys every fn by its bare name.
 static std::unique_ptr<Compiled> build(const std::string& src, bool compile, void* trap_stub = nullptr,
                                        bool qualified = false,
-                                       const std::unordered_map<std::string, NativeSig>* extra_natives = nullptr) {
+                                       const std::unordered_map<std::string, NativeSig>* extra_natives = nullptr,
+                                       bool debug_locs = false) {
     auto m = std::make_unique<Compiled>();
     if (extra_natives) m->natives = *extra_natives;
     auto lr = tokenize(src, "<fix-engine>"); if (!lr.ok) return nullptr;
@@ -155,6 +156,7 @@ static std::unique_ptr<Compiled> build(const std::string& src, bool compile, voi
     ctx.emit_budget_checks = true;
     ctx.max_call_depth = 64;
     if (trap_stub) { ctx.trap_stub = trap_stub; ctx.trap_ctx = nullptr; }
+    ctx.debug_trap_locs = debug_locs;
     for (auto& fn : m->prog.funcs) {
         auto cf = compile_func(fn, ctx);
         if (!cf.exec && !finalize(cf)) return nullptr;
@@ -1390,6 +1392,34 @@ int main() {
                "GA-SAFE-12: longjmp-exit OOM resets ctx and clears TLS runtime");
             tls_store_context = nullptr;
             g_keyed_oom_expect_ctx = nullptr;
+        }
+    }
+
+    // GA-DIAG-04: --debug bounds-check trap through ember_call_keyed_void populates r.loc.
+    {
+        auto m = build(
+            "fn bad_idx() -> i64 {\n"
+            "    let a: i64[3] = [10, 20, 30];\n"
+            "    let i: i64 = 5;\n"
+            "    return a[i];\n"
+            "}\n",
+            true, reinterpret_cast<void*>(&fe_trap), /*qualified=*/false, nullptr, /*debug_locs=*/true);
+        ck(m != nullptr, "GA-DIAG-04: compile keyed debug bounds-check module");
+        if (m) {
+            auto prov = std::make_shared<FixedProvider>(0x66);
+            DispatchKeyAdapter adapter(prov);
+            auto inst = make_identity(*m, "fe.dbgloc", prov);
+            ck(record_entry_shapes(inst, m->prog.funcs), "GA-DIAG-04: record_entry_shapes");
+
+            context_t c; c.budget_remaining = 1'000'000'000LL;
+            auto r = ember_call_keyed_void(inst, "bad_idx", c, adapter);
+            ck(!r.ok && r.trapped && r.trap == TrapReason::BoundsCheck,
+               "GA-DIAG-04: keyed bounds-check trapped");
+            ck(r.loc.known && r.loc.site.line == 4 && r.loc.operand_count == 2 &&
+               r.loc.operands[0] == 5 && r.loc.operands[1] == 3,
+               "GA-DIAG-04: keyed r.loc records site line 4 and operands (5, 3)");
+            ck(c.pending_trap == TrapReason::None && !c.last_trap_loc.known,
+               "GA-DIAG-04: keyed call resets ctx.last_trap_loc after capturing r.loc");
         }
     }
 #endif
