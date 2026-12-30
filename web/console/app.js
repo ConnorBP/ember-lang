@@ -1519,6 +1519,80 @@
 
   // ---- log panel ----------------------------------------------------------------------------------------
   let logN = 0;
+  // ---- log hold: begin ----
+  function makeLogHold(ul, doc, win, maxRows, holdMax, onTrim) {
+    var down = false, hover = false, focused = false;
+    function isLink(t) { return !!(t && t.closest && t.closest('button.link')); }
+    function held() { return down || hover || focused; }
+    function atBottom() { return ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8; }
+    function trimTo(limit, preserve) {
+      var prevTop = ul.scrollTop, dropped = 0, before = ul.children.length;
+      while (ul.children.length > limit) {
+        var first = ul.firstChild;
+        if (!first) break;
+        if (preserve) dropped += first.offsetHeight || 0;
+        ul.removeChild(first);
+      }
+      if (preserve && dropped > 0) ul.scrollTop = Math.max(0, prevTop - dropped);
+      if (onTrim && ul.children.length !== before) onTrim(ul.children.length);
+    }
+    function trim(wasBottom) {
+      var isHeld = held();
+      var limit = isHeld ? holdMax : maxRows;
+      var stick = !isHeld && wasBottom;
+      trimTo(limit, !stick);
+      return stick;
+    }
+    function release() {
+      if (held()) return;
+      trimTo(maxRows, !atBottom());
+    }
+    function endDown() {
+      if (!down) return;
+      down = false;
+      release();
+    }
+    ul.addEventListener('pointerdown', function (e) {
+      if (isLink(e.target) || (ul.querySelector && ul.querySelector('button.link'))) { down = true; }
+    });
+    ul.addEventListener('pointerover', function (e) {
+      if (isLink(e.target)) { hover = true; }
+    });
+    ul.addEventListener('pointerout', function (e) {
+      if (!isLink(e.target)) return;
+      if (isLink(e.relatedTarget)) return;
+      hover = false;
+      release();
+    });
+    ul.addEventListener('focusin', function (e) {
+      if (isLink(e.target)) { focused = true; }
+    });
+    ul.addEventListener('focusout', function (e) {
+      if (!isLink(e.target)) return;
+      if (isLink(e.relatedTarget)) return;
+      focused = false;
+      release();
+    });
+    if (win) {
+      win.addEventListener('pointerup', endDown);
+      win.addEventListener('pointercancel', endDown);
+      win.addEventListener('blur', function () { down = false; hover = false; focused = false; release(); });
+    } else if (doc) {
+      doc.addEventListener('pointerup', endDown);
+      doc.addEventListener('pointercancel', endDown);
+    }
+    return {
+      held: held,
+      atBottom: atBottom,
+      trim: trim,
+      reset: function () { down = false; hover = false; focused = false; }
+    };
+  }
+  // ---- log hold: end ----
+  const logHold = makeLogHold(el.logList, document, window, 200, 600, function (n) {
+    logN = n;
+    el.logCount.textContent = n ? '(' + n + ')' : '';
+  });
   function addLog(text, cls, line, col, path, msg) {
     const li = document.createElement('li');
     if (cls) li.className = cls;
@@ -1530,9 +1604,10 @@
       li.appendChild(document.createTextNode(' ')); li.appendChild(b);
     }
     const ul = el.logList;
-    const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8;
+    const wasBottom = logHold.atBottom();
     ul.appendChild(li); logN++;
-    while (ul.children.length > 200) { ul.removeChild(ul.firstChild); logN--; }
+    const stick = logHold.trim(wasBottom);
+    logN = ul.children.length;
     el.logCount.textContent = '(' + ul.children.length + ')';
     if (stick) ul.scrollTop = ul.scrollHeight;
   }
@@ -1542,7 +1617,7 @@
     if (lines.length > 200) lines = lines.slice(lines.length - 200);
     if (!lines.length) return;
     const ul = el.logList;
-    const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8;
+    const wasBottom = logHold.atBottom();
     const frag = document.createDocumentFragment();
     lines.forEach(function (text) {
       const li = document.createElement('li');
@@ -1551,7 +1626,8 @@
       frag.appendChild(li);
     });
     ul.appendChild(frag);
-    while (ul.children.length > 200) ul.removeChild(ul.firstChild);
+    const stick = logHold.trim(wasBottom);
+    logN = ul.children.length;
     el.logCount.textContent = '(' + ul.children.length + ')';
     if (stick) ul.scrollTop = ul.scrollHeight;
   }
@@ -3644,7 +3720,7 @@
   });
   el.trapReset.addEventListener('click', function () { compile('reset'); });
   el.logClear.addEventListener('click', function () {
-    el.logList.textContent = ''; el.logCount.textContent = '';
+    el.logList.textContent = ''; el.logCount.textContent = ''; logN = 0; logHold.reset();
   });
   el.codeChip.addEventListener('click', function () {
     if (inApp()) { phone.open('code'); return; }

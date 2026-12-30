@@ -165,6 +165,9 @@ wave1_music_wasm_and_fast() {
   # audio_wake_test: the sleep-and-return rules of app.js's audio wake block against the real audio.js (spec 4.B.12)
   node "$ROOT/console/tests/audio_wake_test.cjs" "$ROOT" > "$LOGDIR/audio_wake.log" 2>&1 || { show_log 40 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test failed"; sub_rc=1; }
   grep -q '^audio_wake_test: PASS$' "$LOGDIR/audio_wake.log" || { show_log 20 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test printed no PASS line"; sub_rc=1; }
+  # log_hold_test: links in the Log do not scroll away or get evicted while pressed, hovered, or focused
+  node "$ROOT/console/tests/log_hold_test.cjs" > "$LOGDIR/log_hold.log" 2>&1 || { show_log 40 "$LOGDIR/log_hold.log"; echo "::error::log_hold_test failed"; sub_rc=1; }
+  grep -q '^log_hold_test: PASS$' "$LOGDIR/log_hold.log" || { show_log 20 "$LOGDIR/log_hold.log"; echo "::error::log_hold_test printed no PASS line"; sub_rc=1; }
   # audio_filters_test: the lane routing of audio.js for the music filters against a fake AudioContext with an AudioWorklet (plan_MUSIC_FILTERS 3)
   node "$ROOT/console/tests/audio_filters_test.cjs" "$ROOT" > "$LOGDIR/audio_filters.log" 2>&1 || { show_log 40 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test failed"; sub_rc=1; }
   grep -q '^audio_filters_test: PASS$' "$LOGDIR/audio_filters.log" || { show_log 20 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test printed no PASS line"; sub_rc=1; }
