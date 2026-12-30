@@ -5505,7 +5505,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (script_slots && (script_slots->count(id->name) ||
                 (!current_ns.empty() && script_slots->count(current_ns + "::" + id->name))))
                 why = "; '" + id->name + "' is a function: call it as " + id->name + "(...), or write &" + id->name + " for a handle to it";
-            else if (natives && natives->count(id->name))
+            else if (natives && natives->count(id->name) && id->name.compare(0, 8, "__ember_") != 0)
                 why = "; '" + id->name + "' is a built-in function: call it as " + id->name + "(...)";
             else why = did_you_mean(id->name, var_candidates());
             sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);   // repeats are dropped per function (dedupe_unknown_errors)

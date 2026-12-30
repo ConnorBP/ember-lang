@@ -1,0 +1,3 @@
+// expect-error: unknown function '__ember_gc_alloc_env'
+// M1: scripts must not call compiler-internal __ember_* GC natives directly.
+fn main() -> i64 { return __ember_gc_alloc_env(16); }

@@ -15,6 +15,13 @@ namespace ember::ext_thread {
 
 void register_natives(std::unordered_map<std::string, NativeSig>& m);
 bool thread_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_count);
+// Join all outstanding non-self legacy workers without clearing the registered
+// context/dispatch table (so subsequent calls and thread_trap_reason stay
+// valid). Loops until no unjoined non-self worker remains (catching child
+// workers spawned while draining). Precondition: the caller must NOT hold
+// ctx->call_mutex (legacy workers lock call_mutex to execute; holding it
+// across thread_quiesce() would deadlock).
+void thread_quiesce();
 void thread_reset();
 
 // ─── Red 8 (§6.6, §10.3, §12.4): per-runtime keyed threads ──────────────────

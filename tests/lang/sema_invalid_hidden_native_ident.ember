@@ -1,0 +1,6 @@
+// expect-error: undefined name '__ember_gc_alloc_env'
+// M1: bare references to compiler-internal __ember_* natives are rejected.
+fn main() -> i64 {
+    let x = __ember_gc_alloc_env;
+    return 0;
+}
