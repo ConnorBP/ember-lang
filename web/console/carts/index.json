@@ -28,8 +28,8 @@
   },
   {
    "id": "mosskeep",
-   "len": 223614,
-   "sha256": "cc283bffa09a45f32df77ce241dcd00b3a38db9beecfed1fead6731781c39a9a"
+   "len": 223583,
+   "sha256": "c018491d03ca45150fedc62ccb17aea3aeb9c0d33fb843b5c4d4bd4b11929cd8"
   },
   {
    "id": "iron_crater",
@@ -63,8 +63,8 @@
   },
   {
    "id": "tidewatch",
-   "len": 142031,
-   "sha256": "7c93bc01ffed6a2814157d73cf4ab318698a72d58d9b1b44dcb4ed2c0798a5a6"
+   "len": 141958,
+   "sha256": "24217715f4dc7730ddfe80fc44956f83b3e3f6e6dc0369d29e4301d149d929ce"
   },
   {
    "id": "sunward",

@@ -7,7 +7,7 @@ const { spawn } = require('child_process');
 const [bin, repo] = process.argv.slice(2).map((p) => path.resolve(p));
 // One game that had its board from the start (cinder_run) and the games whose boards came later: each is run the three ways.
 // HANDHELD_SCORES_GAMES=a,b narrows a development run. The title SELECT of each opens its board.
-const GAMES = (process.env.HANDHELD_SCORES_GAMES || 'cinder_run,ember_pong,glasskey_hall').split(',');
+const GAMES = (process.env.HANDHELD_SCORES_GAMES || 'cinder_run,ember_pong,glasskey_hall,tidewatch').split(',');
 let GAME = GAMES[0];
 let text = null;
 let asked = [];
@@ -44,7 +44,7 @@ server.listen(0, '127.0.0.1', async () => {
       check(await run(port, folder(Buffer.concat([text, Buffer.from('// changed\n')]))) === 0, GAME + ': a changed file under the same name has no scoreboard');
     }
     // the control: a game whose board is still dark (the par is not measured) asks for nothing, so the test can tell a board from none
-    GAME = 'tidewatch';
+    GAME = 'ember_brawl';
     text = fs.readFileSync(path.join(repo, 'console', 'carts', GAME + '.ember'));
     check(await run(port, null) === 0, GAME + ': control: a game with its board dark asks for no scoreboard');
   } catch (e) { console.log('FAIL  ' + e.message); bad++; }

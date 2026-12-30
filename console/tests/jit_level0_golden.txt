@@ -11,8 +11,8 @@ warmlings x64 bc7ede1f71b51ca3 fns=350 bytes=1304962 hash=6226b84d8a811f65
 warmlings arm64 bc7ede1f71b51ca3 fns=350 bytes=1163887 hash=5528a8526c2c7252
 ridge_run x64 ea3e602af07fd1f4 fns=203 bytes=1177396 hash=9a5a3e7a11e35f6b
 ridge_run arm64 ea3e602af07fd1f4 fns=203 bytes=1068658 hash=c3dd0c0979cd8e4e
-mosskeep x64 3b8cf98aa93a9afa fns=212 bytes=1167868 hash=ea9fb5c98cd07599
-mosskeep arm64 3b8cf98aa93a9afa fns=212 bytes=1052309 hash=630a98f3bd351ece
+mosskeep x64 8133c3cec8cb1e2d fns=212 bytes=1167868 hash=ea9fb5c98cd07599
+mosskeep arm64 8133c3cec8cb1e2d fns=212 bytes=1052309 hash=630a98f3bd351ece
 iron_crater x64 65ff0b6bdffe952f fns=108 bytes=608648 hash=71d3673eab0418e7
 iron_crater arm64 65ff0b6bdffe952f fns=108 bytes=534868 hash=41b8963c57266621
 ember_pong x64 3fbd0b152c9aae7c fns=89 bytes=535631 hash=cd28f645aa546fc0
@@ -25,8 +25,8 @@ blaze_maze x64 eed33c790ba46d07 fns=93 bytes=537601 hash=3e582cea45642f69
 blaze_maze arm64 eed33c790ba46d07 fns=93 bytes=483408 hash=49060e9bffdbd147
 steamworks x64 da3c73af7c359b73 fns=289 bytes=1791381 hash=f3e8e97dc36ba38c
 steamworks arm64 da3c73af7c359b73 fns=289 bytes=1591341 hash=3d85e8ee6b582b56
-tidewatch x64 ad674270a4168e61 fns=132 bytes=858111 hash=708d997b9dfbc835
-tidewatch arm64 ad674270a4168e61 fns=132 bytes=790253 hash=edb43b211d436fec
+tidewatch x64 2ed223384b3dfa3f fns=132 bytes=858111 hash=708d997b9dfbc835
+tidewatch arm64 2ed223384b3dfa3f fns=132 bytes=790253 hash=edb43b211d436fec
 sunward x64 63cf8176e8554824 fns=138 bytes=880682 hash=d506f31b63e01c1b
 sunward arm64 63cf8176e8554824 fns=138 bytes=792457 hash=e8beb82d50730478
 updraft x64 4ad8adaf1544f259 fns=123 bytes=560425 hash=59d867006bac3fcf

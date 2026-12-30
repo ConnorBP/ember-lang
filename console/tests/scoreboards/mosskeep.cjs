@@ -4,7 +4,7 @@
 // See console/tests/scoreboards_test.cjs. Every check runs on the real cart and on patched carts (negative controls).
 const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, START = 64, SELECT = 128;
 const M_TITLE = 0, M_INTRO = 1, M_PLAY = 2, M_VICTORY = 3, M_OVER = 4;
-const MK_PAR_SECS = 1800;
+const MK_PAR_SECS = 840;
 const FIELDS = {
   mode: 'g_mode', mt: 'g_mode_t', room: 'g_room', score: 'g_score', hp: 'g_hp', ticks: 'g_play_ticks',
   debug: 'sbx_b(g_debug)', paused: 'sbx_b(g_paused)', won: 'sbx_b(g_won)', dead: 'sbx_b(g_dead)',
@@ -56,10 +56,11 @@ const won = (base, hp, ticks) => base + 1000 + hp * 150 + 5 * Math.max(0, MK_PAR
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
   const pristine = H.readCart(root, 'mosskeep');
-  // the cart ships with its par unmeasured (MK_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other check
-  // runs the scoring with the gate switched on, so the formula stays pinned for the day the par is measured
+  // the board is live (MK_PAR_MEASURED 1, MK_PAR_SECS 840 from pars.json). The gate stays in the cart as a switch:
+  // `dark` is the cart with it off (posts nothing, see chkUnmeasured), and GATE turns it on again.
   const GATE = ['const MK_PAR_MEASURED: i64 = 0;', 'const MK_PAR_MEASURED: i64 = 1;'];
-  const src = H.patchSource(pristine, GATE);
+  const src = pristine;
+  const dark = H.patchSource(pristine, [GATE[1], GATE[0]]);
   const load = (s, online, seed) => H.loadCart(M, { src: s, online, seed: seed || 42, fields: FIELDS, inject: INJECT });
   const noReq = (c) => c.takeRequest().type === 0;
   const cmd = (c, op, a, b) => { c.setSave(S_OP, op); c.setSave(S_A, a || 0); c.setSave(S_B, b || 0); return c.tick(0); };
@@ -257,7 +258,7 @@ module.exports = async function run(ctx) {
     say(s.board1 === won(KNOWN, s.hp, s.ticks), 'and a sanctum clear adds 1000 + 150 per heart + 5 per second under par (' + s.board1 + ')');
 
     // the exact clear bonus, under par, at par and over it
-    for (const [hp, ticks] of [[5, 60 * 600], [1, 60 * 1800], [6, 60 * 1800 - 1], [3, 60 * 4000]]) {
+    for (const [hp, ticks] of [[5, 60 * 600], [1, 60 * 840], [6, 60 * 840 - 1], [3, 60 * 4000]]) {
       const d = load(s0, true);
       startRun(d);
       cmd(d, 3);
@@ -359,7 +360,7 @@ module.exports = async function run(ctx) {
     const t = l.tick(SELECT);
     say(t.lb.open && l.takeRequest().type === 1, 'gate on: title SELECT opens the board');
   }
-  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, dark, [
     { name: 'the title SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (lb_available() != 0 && g_mode == M_TITLE) {'] },
     { name: 'the title hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(125);'] },
   ]);
@@ -383,11 +384,11 @@ module.exports = async function run(ctx) {
     say(darkOk, 'dark: over-screen SELECT opens no board and queues nothing');
     say(t.lb.open, 'gate on: over-screen SELECT opens the board');
   }
-  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, pristine, [
+  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, dark, [
     { name: 'the end-screen SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && (g_mode == M_OVER', 'if (lb_available() != 0 && (g_mode == M_OVER'] },
     { name: 'the end-screen hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint', 'lb_end_hint(124);'] },
   ]);
-  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
+  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, dark, [
     { name: 'the par gate switched on', patches: GATE },
   ]);
   H.verify(check, 'offline: SELECT never opens the board; it stays the debug key everywhere', chkOffline, src, [
@@ -417,14 +418,14 @@ module.exports = async function run(ctx) {
       const t = toVictory(d, hp, ticks);
       return { score: t.lb.runScore, h: H.rectHash(d.fb(), 24, 124, 112, 9) };
     };
-    const a = strip(true, 5, 60 * 600), b = strip(true, 1, 60 * 1800), a2 = strip(true, 5, 60 * 600);
+    const a = strip(true, 5, 60 * 600), b = strip(true, 1, 60 * 840), a2 = strip(true, 5, 60 * 600);
     say(a.score !== b.score && a.score > 0 && b.score > 0, 'two clears with different board scores (' + a.score + ', ' + b.score + ')');
     say(a.h === a2.h, 'the same clear draws the same hint strip');
     say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two clears)');
     say(strip(false, 5, 60 * 600).h !== a.h, 'offline the end screen draws no hint');
     // the number is the formula's (the known state plus the clear bonus; the clear's own tick counts one play tick)
-    const wa = won(KNOWN, 5, 60 * 600 + 1), wb = won(KNOWN, 1, 60 * 1800 + 1);
-    const ra = strip(true, 5, 60 * 600, H.hintRef(src, wa)), rb = strip(true, 1, 60 * 1800, H.hintRef(src, wb));
+    const wa = won(KNOWN, 5, 60 * 600 + 1), wb = won(KNOWN, 1, 60 * 840 + 1);
+    const ra = strip(true, 5, 60 * 600, H.hintRef(src, wa)), rb = strip(true, 1, 60 * 840, H.hintRef(src, wb));
     say(a.h === ra.h && b.h === rb.h, 'the hint prints the formula\'s number (' + wa + ' and ' + wb + ')');
   }
 
@@ -438,4 +439,5 @@ module.exports = async function run(ctx) {
     { name: 'a clear bonus that ignores the par', patches: ['let under: i64 = MK_PAR_SECS - g_play_ticks / 60;', 'let under: i64 = MK_PAR_SECS;'] },
     { name: 'paying a lit brazier twice', patches: ['s += mk_bits4(rm_braz_mask[r]) * 100;', 's += mk_bits4(rm_braz_mask[r]) * 200;'] },
   ]);
+  require('./pars/pin.cjs').mosskeep({ root, M, H, check, src });
 };
