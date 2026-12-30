@@ -26,8 +26,10 @@
 #pragma once
 #include "ast.hpp"        // Type, Prim, BinExpr::Op, make_prim, make_struct
 #include "sema.hpp"        // NativeSig, OpOverload, OpOverloadTable, StructLayoutTable, StructLayout
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -284,5 +286,143 @@ private:
     std::unordered_map<std::string, NativeSig> natives_;
     OpOverloadTable overloads_;
 };
+
+// ─── Type-deduced native binding (GA-EMBED-03, docs/spec/BINDING_API.md §7) ───
+// Header-only C++ helper that deduces NativeSig::ret and NativeSig::params
+// directly from a free function pointer's C++ signature so the registered
+// signature cannot drift from the implementation. Adds no templates to Ember.
+namespace binding_detail {
+
+// Exact mapping of C++ scalar types to Ember Prim values (BINDING_API.md §4).
+// Raw pointers (including void*), references, bare `char` (platform-dependent
+// signedness), and aggregates are intentionally rejected: Ember has no pointer
+// type, and structs/handles require an explicit name via bind_struct()/
+// bind_handle() with BindingBuilder::add().
+template <typename T>
+struct native_type_traits {
+    static constexpr bool supported = false;
+    static constexpr bool is_void = false;
+};
+
+#define EMBER_BIND_SCALAR_TRAIT(CppType, PrimVal)              \
+    template <>                                                \
+    struct native_type_traits<CppType> {                       \
+        static constexpr bool supported = true;                \
+        static constexpr bool is_void = false;                 \
+        static constexpr Prim prim = PrimVal;                  \
+        static Type make() { return bind_prim(PrimVal); }      \
+    }
+
+EMBER_BIND_SCALAR_TRAIT(bool,     Prim::Bool);
+EMBER_BIND_SCALAR_TRAIT(int8_t,   Prim::I8);
+EMBER_BIND_SCALAR_TRAIT(int16_t,  Prim::I16);
+EMBER_BIND_SCALAR_TRAIT(int32_t,  Prim::I32);
+EMBER_BIND_SCALAR_TRAIT(int64_t,  Prim::I64);
+EMBER_BIND_SCALAR_TRAIT(uint8_t,  Prim::U8);
+EMBER_BIND_SCALAR_TRAIT(uint16_t, Prim::U16);
+EMBER_BIND_SCALAR_TRAIT(uint32_t, Prim::U32);
+EMBER_BIND_SCALAR_TRAIT(uint64_t, Prim::U64);
+EMBER_BIND_SCALAR_TRAIT(float,    Prim::F32);
+EMBER_BIND_SCALAR_TRAIT(double,   Prim::F64);
+#undef EMBER_BIND_SCALAR_TRAIT
+
+// void is valid as a return type only.
+template <>
+struct native_type_traits<void> {
+    static constexpr bool supported = true;
+    static constexpr bool is_void = true;
+    static constexpr Prim prim = Prim::Void;
+    static Type make() { return bind_prim(Prim::Void); }
+};
+
+template <typename T>
+struct native_param_traits {
+    using base_t = std::remove_cv_t<T>;
+    static constexpr bool supported =
+        native_type_traits<base_t>::supported &&
+        !native_type_traits<base_t>::is_void;
+};
+
+template <typename T>
+struct native_ret_traits {
+    using base_t = std::remove_cv_t<T>;
+    static constexpr bool supported = native_type_traits<base_t>::supported;
+};
+
+template <typename T>
+inline Type make_native_ret_type() {
+    using base_t = std::remove_cv_t<T>;
+    static_assert(native_ret_traits<base_t>::supported,
+                  "ember::bind: unsupported return type (supported: void, bool, "
+                  "int8_t..int64_t, uint8_t..uint64_t, float, double; pointers, "
+                  "references, aggregates, and bare char are rejected)");
+    return native_type_traits<base_t>::make();
+}
+
+template <typename T>
+inline Type make_native_param_type() {
+    using base_t = std::remove_cv_t<T>;
+    static_assert(!std::is_void_v<base_t>,
+                  "ember::bind: void cannot be used as a parameter type");
+    static_assert(native_param_traits<base_t>::supported,
+                  "ember::bind: unsupported parameter type (supported: bool, "
+                  "int8_t..int64_t, uint8_t..uint64_t, float, double; pointers, "
+                  "references, aggregates, and bare char are rejected)");
+    return native_type_traits<base_t>::make();
+}
+
+template <typename FnPtr>
+struct native_fn_traits {
+    static constexpr bool is_fn_ptr = false;
+};
+
+template <typename R, typename... Args>
+struct native_fn_traits<R(*)(Args...)> {
+    static constexpr bool is_fn_ptr = true;
+    static constexpr bool is_noexcept = false;
+    using ret_t = R;
+    static Type make_ret() { return make_native_ret_type<R>(); }
+    static std::vector<Type> make_params() {
+        return std::vector<Type>{make_native_param_type<Args>()...};
+    }
+};
+
+template <typename R, typename... Args>
+struct native_fn_traits<R(*)(Args...) noexcept> {
+    static constexpr bool is_fn_ptr = true;
+    static constexpr bool is_noexcept = true;
+    using ret_t = R;
+    static Type make_ret() { return make_native_ret_type<R>(); }
+    static std::vector<Type> make_params() {
+        return std::vector<Type>{make_native_param_type<Args>()...};
+    }
+};
+
+} // namespace binding_detail
+
+// Register a free function (regular or noexcept) with signature deduced from
+// `Fn`. Permission defaults to 0; pass PERM_* bits to gate calls in sema().
+//
+// Example:
+//   int64_t add_i64(int64_t a, int64_t b) { return a + b; }
+//   BindingBuilder b;
+//   ember::bind<&add_i64>(b, "add_i64");
+//   ember::bind<&my_io>(b, "my_io", PERM_FS_READ);
+template <auto Fn>
+inline BindingBuilder& bind(BindingBuilder& b, const char* name, uint32_t perm = 0) {
+    using fn_t = std::remove_cv_t<decltype(Fn)>;
+    using traits = binding_detail::native_fn_traits<fn_t>;
+    static_assert(traits::is_fn_ptr,
+                  "ember::bind: template argument must be a non-variadic free "
+                  "function pointer (R(*)(Args...) or noexcept variant)");
+    if constexpr (traits::is_fn_ptr) {
+        static_assert(Fn != nullptr,
+                      "ember::bind: function pointer must not be null");
+        return b.add(name, traits::make_ret(), traits::make_params(),
+                     reinterpret_cast<void*>(Fn), perm);
+    } else {
+        return b;
+    }
+}
 
 } // namespace ember
