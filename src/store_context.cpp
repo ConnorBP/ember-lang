@@ -75,7 +75,8 @@ static void note_growth(uint64_t bytes) {
 static bool try_add(StoreQuota& q, uint64_t bytes, uint64_t handles) {
     const uint64_t nb = q.bytes_used.fetch_add(bytes, std::memory_order_relaxed) + bytes;
     const uint64_t nh = q.handles_used.fetch_add(handles, std::memory_order_relaxed) + handles;
-    if ((q.bytes_limit != 0 && nb > q.bytes_limit) ||
+    if (nb < bytes || nh < handles ||
+        (q.bytes_limit != 0 && nb > q.bytes_limit) ||
         (q.handles_limit != 0 && nh > q.handles_limit)) {
         q.bytes_used.fetch_sub(bytes, std::memory_order_relaxed);
         q.handles_used.fetch_sub(handles, std::memory_order_relaxed);
@@ -87,6 +88,10 @@ static bool try_add(StoreQuota& q, uint64_t bytes, uint64_t handles) {
 }
 
 bool store_charge(uint64_t payload, std::shared_ptr<StoreQuota>& q) {
+    if (payload > UINT64_MAX - STORE_HANDLE_OVERHEAD) {
+        q.reset();
+        return false;
+    }
     q = store_current_quota();
     const uint64_t total = payload + STORE_HANDLE_OVERHEAD;
     if (!try_add(*q, total, 1)) {

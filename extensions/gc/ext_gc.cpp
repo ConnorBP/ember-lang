@@ -679,8 +679,11 @@ static int64_t n_gc_ref_begin() {
 
 static int64_t n_gc_ref_add(int64_t byte_off) {
     GcRuntime* r = rt();
-    if (r && byte_off >= 0 && uint64_t(byte_off) <= uint64_t(gc::kMaxGcObjectBytes)) {
-        r->staged_refmap.ptr_byte_offsets.push_back(uint32_t(byte_off));
+    if (r && byte_off >= 0 && uint64_t(byte_off) <= uint64_t(gc::kMaxGcObjectBytes) &&
+        r->staged_refmap.ptr_byte_offsets.size() < 65536u) {
+        try {
+            r->staged_refmap.ptr_byte_offsets.push_back(uint32_t(byte_off));
+        } catch (const std::bad_alloc&) {}
     }
     return 0;
 }
