@@ -724,11 +724,14 @@ pass 1, COMPILER_PIPELINE.md Section 4).
     array literal element (`V { v: C[..], n: 1 }`, `[v, v]`) gets the `const data
     escapes as a mutable slice` warning; later writes through the aggregate are not
     followed.
-  - **Not tracked** (no error, no warning): a view reaching a by-value lambda capture,
-    a view that comes back from a call (`id(C[..])` returns it with no marker), a
-    view stored into a local aggregate and written through that aggregate after the
-    warning above, and a shadowed name (above). Writes by natives are assumed
-    possible, not proven. Tracked in TODO.md.
+  - **Borrowed call returns and lambda captures:** a const view passed to a
+    borrowed parameter of a call that returns that parameter (`id(C[..])`) keeps
+    its const-view taint on the return value, and a by-value lambda capture
+    inherits the taint of the enclosing local it captures.
+  - **Not tracked** (no error, no warning): a view stored into a local aggregate
+    and written through that aggregate after the warning above, and a shadowed
+    name (above). Writes by natives are assumed possible, not proven. Tracked in
+    TODO.md.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces
