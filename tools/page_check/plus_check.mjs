@@ -72,10 +72,18 @@ async function setup(w, h, dpr, mobile, ins) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: !!mobile, maxTouchPoints: mobile ? 5 : 1 });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: mobile ? 'coarse' : 'fine' }, { name: 'hover', value: mobile ? 'none' : 'hover' }] });
 }
+async function waitFor(expr, ms = 10000) {
+  for (let t = 0; t < ms; t += 50) {
+    try { if (await ev(`!!(${expr})`)) return true; } catch (e) { /* loading */ }
+    await sleep(50);
+  }
+  return false;
+}
 async function open(query, wait) {
   await send('Page.navigate', { url: URL0 + '?' + query });
-  for (let i = 0; i < 120; i++) { await sleep(150); try { if (await ev('!!(window.EP && EP.App && EP.App.state.loaded)')) break; } catch (e) { /* loading */ } }
-  await sleep(wait || 900);
+  await waitFor("window.EP && EP.App && EP.App.state.loaded && document.getElementById('shell') && document.getElementById('screen')", 30000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  if (wait) await sleep(wait);
 }
 const ov2 = (a, c, tol) => Math.min(a[2], c[2]) - Math.max(a[0], c[0]) > (tol || 0.5) && Math.min(a[3], c[3]) - Math.max(a[1], c[1]) > (tol || 0.5);
 const FACE = ['btnA', 'btnB', 'btnX', 'btnY'], STICKS = ['stickL', 'stickR'], ROUND = new Set(FACE.concat(STICKS));
@@ -195,10 +203,10 @@ async function playSection() {
     p1.x = L.x + rad; await touch('touchMove', [p1]);
     await touch('touchStart', [p1, p2]);                        // right stick: down, then pushed up
     p2.y = R.y - rad; await touch('touchMove', [p1, p2]);
-    await sleep(150);
+    await tickWhere('t && t[1] >= 120 && t[4] <= -120', 5000);
     const a = { id: 3, x: A.x, y: A.y }, l3 = { id: 4, x: L3.x, y: L3.y };
     await touch('touchStart', [p1, p2, a]); await touch('touchStart', [p1, p2, a, l3]);   // A tapped and L3 pressed, the sticks still held
-    await sleep(250);
+    await tickWhere('t && ((t[0] >> 4) & 1) && ((t[0] >> 18) & 1) && t[1] >= 120 && t[4] <= -120', 5000);
     const held = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1] || []; return { last: t, n: window.__ticks.length, state: EP.App.state.buttons, ps: EP.App.plusShell.poll() }; })()`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}_held.png`));   // both sticks, A and L3 down
     await ev(`window.__pe = []; for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerdown']) addEventListener(t, (e) => __pe.push(t + ':' + e.pointerId), true);`);
@@ -231,11 +239,12 @@ async function rotateSection() {
   const A = centre(g0.z.btnA), L3 = centre(g0.z.btnL3), R = centre(g0.z.stickR);
   const pts = [{ id: 1, x: R.x, y: R.y }, { id: 2, x: A.x, y: A.y }, { id: 3, x: L3.x, y: L3.y }];
   await touch('touchStart', [pts[0]]); pts[0].x -= 30; await touch('touchMove', [pts[0]]); await touch('touchStart', [pts[0], pts[1]]); await touch('touchStart', pts);
-  await sleep(200);
+  await waitFor('((EP.App.state.buttons >> 4) & 1) === 1 && ((EP.App.state.buttons >> 18) & 1) === 1 && EP.App.plusShell.poll().axes[2] !== 0', 5000);
   const held = await ev('({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll() })');
   check(((held.b >> 4) & 1) === 1 && ((held.b >> 18) & 1) === 1 && held.ps.axes[2] !== 0, `rotate: A, L3 and the right stick are held (${held.b}, axes ${held.ps.axes.join(',')})`);
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await sleep(700);
+  await waitFor("innerWidth === 390 && innerHeight === 844 && !document.documentElement.classList.contains('plus-wide')", 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const g1 = await ev(GEO), st = await ev('({ s: EP.App.state, ps: EP.App.plusShell.poll() })');
   check(!/plus-wide/.test(g1.cls) && g1.mode === 'plus', 'rotate: turned upright, the Plus shell stays and leaves the wide layout (' + g1.cls + ')');
   check(st.s.cartId === cart && st.s.loaded && !st.s.crashed && !st.s.trapped, 'rotate: the game is still running (' + st.s.cartId + ')');
@@ -246,14 +255,19 @@ async function rotateSection() {
   for (const p of pts) await touch('touchEnd', [p]);   // one finger after the other: a touchEnd that lists several can be taken for the first only, and the others stay down
   await touch('touchEnd', []);
   await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
-  await sleep(700);
+  await waitFor("innerWidth === 844 && innerHeight === 390 && document.documentElement.classList.contains('plus-wide')", 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const g2 = await ev(GEO);
   check(/plus-wide/.test(g2.cls) && g2.screen[2] >= 399, 'rotate: back sideways, wide layout again with the screen ' + g2.screen[2].toFixed(0) + 'x' + g2.screen[3].toFixed(0));
   // the classic shell keeps its layout through a turn
   await open('cart=ridge_run&console=pocket');
   const c0 = await ev(GEO);
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500);
-  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await waitFor('innerWidth === 390 && innerHeight === 844', 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
+  await waitFor('innerWidth === 844 && innerHeight === 390', 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const c1 = await ev(GEO);
   check(c0.shell.join() === c1.shell.join() && !/plus-wide/.test(c1.cls) && c1.mode === 'pocket', 'rotate: the classic shell comes back to the same box (' + c1.shell.map((x) => x.toFixed(0)).join('x') + ')');
 }
@@ -298,14 +312,14 @@ async function keymapSection() {
   for (const [w, h, dpr, ins, standalone] of [[844, 390, 3, P(0, 47, 21, 47), false], [568, 320, 2, Z, false], [667, 375, 2, Z, false], [844, 390, 2, Z, true]]) {
     await setup(w, h, dpr, 1, ins);
     if (standalone) await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'display-mode', value: 'standalone' }] });
-    await open('cart=ridge_run&console=plus', 3000);
+    await open('cart=ridge_run&console=plus');
     const tag = `keymap ${w}x${h}${standalone ? ' standalone' : ''}`;
     const g = await ev(GEO);
     check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
     const c = centre(g.c.infoBtn || g.z.infoBtn);
     await ev(`window.__pe = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'click']) addEventListener(t, (e) => __pe.push(t + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ':' + (e.target.id || e.target.tagName)), true);`);
     await touch('touchStart', [{ x: c.x, y: c.y, id: ++tapId }]); await touch('touchEnd', []);
-    await sleep(500);
+    await waitFor("document.getElementById('keymap') && !document.getElementById('keymap').hidden", 5000);
     const km = await ev(`(() => { const e = document.getElementById('keymap'); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
     check(!!km, `${tag}: tapping ? opens the card`);
     if (km) {
@@ -339,10 +353,11 @@ async function sheetSection() {
     cells.map((c) => `<figure style="margin:0"><img src="/__sheet/${c.file}" style="width:820px;display:block;border-radius:6px"><figcaption style="padding:4px 0">${c.label}</figcaption></figure>`).join('') + `</div></body></html>`;
   await setup(1700, 2800, 1, 0, Z);
   await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/__sheet.html' });
-  await sleep(2500);
+  await waitFor("Array.prototype.every.call(document.querySelectorAll('img'), (i) => i.complete && i.naturalWidth > 0)", 15000);
   const hh = await ev('document.documentElement.scrollHeight');
   await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: hh, deviceScaleFactor: 1, mobile: false });
-  await sleep(500);
+  await waitFor('innerHeight === ' + hh, 5000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   await b.shot(path.join(OUT, 'sheet.png'));
 }
 

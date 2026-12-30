@@ -1,0 +1,29 @@
+// expect: 42
+fn sum_while(s: i64[]) -> i64 {
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < s.len) {
+        acc = acc + s[i];
+        i = i + 1;
+    }
+    return acc;
+}
+fn sum_for(s: i64[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < s.len; i++) {
+        acc = acc + s[i];
+    }
+    return acc;
+}
+fn main() -> i64 {
+    let a: i64[5] = [2, 4, 6, 8, 10];
+    let s: i64[] = a[..];
+    if (sum_while(s) != 30) { return 1; }
+    if (sum_for(s) != 30) { return 2; }
+    let empty: i64[] = a[3..3];
+    if (sum_while(empty) != 0) { return 3; }
+    if (sum_for(empty) != 0) { return 4; }
+    let sub: i64[] = a[1..4];
+    if (sum_while(sub) != 18) { return 5; }
+    return 42;
+}

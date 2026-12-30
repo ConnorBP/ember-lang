@@ -766,6 +766,12 @@ async function main() {
     slug: 'launcher', title: 'X', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
   }, 100) !== null, 'AuthPublishUi rejects reserved bootloader slug');
   check(AuthPublishUi.validatePublishForm({
+    slug: 'cool_game', title: 'Cool', author: 'Ember Team', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
+  }, 100) !== null, 'AuthPublishUi rejects reserved author name for non-admin');
+  check(AuthPublishUi.validatePublishForm({
+    slug: 'cool_game', title: 'Cool', author: 'Ember Team', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
+  }, 100, { isAdmin: true }) === null, 'AuthPublishUi allows reserved author name for admin');
+  check(AuthPublishUi.validatePublishForm({
     slug: 'cool_game', title: 'Cool', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: 'Hi', changelog: 'Init',
   }, 100) === null, 'AuthPublishUi accepts valid publish form');
 

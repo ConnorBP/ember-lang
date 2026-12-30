@@ -60,7 +60,10 @@ async function holdStore() {
     let n = 0; const pend = new Map();
     ws.onmessage = (m) => { const d = JSON.parse(m.data); if (pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
     holder = { ev: (expression) => new Promise((ok) => { pend.set(++n, (d) => ok(d.result && d.result.result && d.result.result.value)); ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } })); }) };
-    await sleep(500);
+    for (let i = 0; i < 50; i++) {
+      if ((await holder.ev('document.readyState')) === 'complete') break;
+      await sleep(100);
+    }
   }
   return holder.ev(`(async function () { const r = indexedDB.open('${DB}', 1); r.onupgradeneeded = function () { r.result.createObjectStore('b'); };
     window.held = await new Promise(function (ok) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { ok(null); }; });
@@ -105,16 +108,26 @@ for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', '
     check(up && (await lineIs('late', 2000)), name + ': the store is silent: the game starts without its saves after ' + (Date.now() - t0) + ' ms, and the line says so ' + JSON.stringify(await line()));
     await S.shot(name + '_late');
     check(await slotIs(42, '> 40', 60000) && (await slot(40)) !== there, name + ': it runs, as a new game (' + (await slot(40)) + ', ready ' + (await slot(42)) + ')');
-    await pressB(); await sleep(700);
-    if (name === 'saves') check((await slot(41)) === 3 && (await slot(40)) === 1, 'saves: a save is told NOT KEPT (state ' + (await slot(41)) + ')');
-    else check((await slot(40)) === 2 && ((await slot(41)) & 1) === 1, 'land: a house is built and stays unsaved (vox_saved ' + (await slot(41)) + ')');
+    await pressB();
+    if (name === 'saves') {
+      await slotIs(41, '=== 3', 5000);
+      await slotIs(40, '=== 1', 5000);
+      check((await slot(41)) === 3 && (await slot(40)) === 1, 'saves: a save is told NOT KEPT (state ' + (await slot(41)) + ')');
+    } else {
+      await slotIs(40, '=== 2', 5000);
+      await wait('(EP.App.M.HEAP32[(EP.App.M._ec_saves() >> 2) + 41] & 1) === 1', 5000);
+      check((await slot(40)) === 2 && ((await slot(41)) & 1) === 1, 'land: a house is built and stays unsaved (vox_saved ' + (await slot(41)) + ')');
+    }
     const before = await slot(40);
     await letGo();
     check(await lineIs('offer', 20000), name + ': the other tab lets go: the line offers the saves ' + JSON.stringify(await line()));
     await S.shot(name + '_offer');
-    const n0 = await ticks(); await sleep(400);
+    const n0 = await ticks(); await wait('EP.App.M._ec_stat(0) >= ' + (n0 + 10), 5000);
     check((await slot(40)) === before && (await ticks()) > n0, name + ': the running game is not touched');
-    await pressB(); await sleep(700); await ev("window.dispatchEvent(new Event('pagehide')); 1"); await sleep(300);
+    const n1 = await ticks(); await pressB();
+    if (name === 'saves') await slotIs(40, '=== 2', 5000);
+    else await wait('EP.App.M._ec_stat(0) >= ' + (n1 + 5), 5000);
+    await ev("window.dispatchEvent(new Event('pagehide')); 1"); await sleep(300);
     check((await recordsNow()) === was, name + ': the store is as it was, byte for byte, also after another save and after the page went away');
     await button('Load my saves');
     check(await slotIs(40, '=== ' + there, 60000) && (await line()).what === '', name + ': Load: the game starts again with what was stored (' + (await slot(40)) + ')');
@@ -123,28 +136,33 @@ for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', '
 }
 
 await section('keep', async () => {
-  await open('warmlings', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300);
+  await open('warmlings', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await slotIs(40, '=== 2'); await sleep(1300); await pressB(); await slotIs(40, '=== 3'); await slotIs(41, '=== 2');
   await open('warmlings', SAVES, true, [390, 844, true], '&console=plus'); check(await lineIs('late'), 'keep: on a phone the line comes, too');
   const over = (screen) => evj("(function () { const l = document.getElementById('storeLine').getBoundingClientRect(); return { in: l.left >= 0 && l.right <= innerWidth && l.top >= 0, small: Array.prototype.some.call(document.querySelectorAll('#storeLine button'), function (b) { return b.getBoundingClientRect().height < 44; }), over: Array.prototype.filter.call(document.querySelectorAll('#shell button, #dpad, #stickL, #stickR, .ph-bar-el, .ph-fab" + (screen ? ', #screen' : '') + "'), function (e) { if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') return false; const r = e.getBoundingClientRect(); return l.left < r.right && l.right > r.left && l.top < r.bottom && l.bottom > r.top; }).map(function (e) { return e.id || e.className; }) }; })()");
   const a = await over(true); await S.shot('phone_late');
   await pressB(); await letGo(); await lineIs('offer', 20000);
   const b = await over(true); await S.shot('phone_offer');
-  await S.setViewport(844, 390, true); await sleep(800); const c = await over(false); await S.shot('phone_offer_sideways'); await S.setViewport(390, 844, true); await sleep(500);
+  await S.setViewport(844, 390, true);
+  await wait('innerWidth === 844 && innerHeight === 390', 5000);
+  await g.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true });
+  const c = await over(false); await S.shot('phone_offer_sideways');
+  await S.setViewport(390, 844, true);
+  await wait('innerWidth === 390 && innerHeight === 844', 5000);
   check(c.in && !c.small && c.over.length === 0, 'keep: sideways it covers no button either ' + JSON.stringify(c));
   check(a.in && b.in && !a.small && !b.small && a.over.length === 0 && b.over.length === 0, 'keep: the line is on the screen, its buttons are 44 px or more, and it covers neither the picture nor a button of the console ' + JSON.stringify([a, b]));
   await button('Replace my old saves');
   check((await line()).what === '' && (await slot(40)) === 1, 'keep: the game runs on as it was (' + (await slot(40)) + ')');
   await sleep(1300); await pressB();
   check(await slotIs(41, '=== 2') && (await slot(40)) === 2, 'keep: its next save is kept');
-  await sleep(300); await g.nav(S.BASE + '?cart=warmlings&n=again'); await wait('window.EP && EP.App && EP.App.state.loaded', 60000);
+  await g.nav(S.BASE + '?cart=warmlings&n=again'); await wait('window.EP && EP.App && EP.App.state.loaded', 60000);
   check(await slotIs(40, '=== 2') , 'keep: and is the one the next start finds (' + (await slot(40)) + ')');
 });
 
 await section('reset', async () => {
-  await open('homefire', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(200);
+  await open('homefire', SAVES, false); await slotIs(42, '> 40'); await pressB(); await slotIs(41, '=== 2'); await sleep(1300); await pressB(); await slotIs(40, '=== 2'); await slotIs(41, '=== 2');
   await ev("EP.App.editor().ext.apply(0, 0, 'fn broken( {\\\\n', 0, 0, 'type'); EP.App.compile('reset'); 1".replace(/\\\\n/, '\\n'));
   check((await ev('EP.App.state.errCount')) > 0 && await slotIs(40, '=== 2') && await slotIs(41, '=== 2'), 'reset: with a text that does not compile the last good build starts again, with its save (' + (await slot(40)) + ', state ' + (await slot(41)) + ')');
-  await sleep(1300); await pressB(); await slotIs(41, '=== 2'); await sleep(300); await g.nav('about:blank'); await open('homefire', SAVES, false);
+  await sleep(1300); await pressB(); await slotIs(40, '=== 3'); await slotIs(41, '=== 2'); await g.nav('about:blank'); await open('homefire', SAVES, false);
   check(await slotIs(40, '=== 3'), 'reset: and what it saves after that is the newest at the next start (' + (await slot(40)) + ')');
 });
 check(S.errs().length === 0, 'no console error (' + S.errs().slice(0, 2).join(' ; ') + ')');

@@ -36,7 +36,6 @@ const root = path.resolve(args[0]);
 const modulePath = path.resolve(args[1]);
 const cart = args[2] || 'ember_pong';
 if (!BOTS[cart]) { console.error('unknown cart ' + cart); process.exit(2); }
-if (cart === 'mosskeep' || cart === 'tidewatch') { console.error('bot not built yet for ' + cart + ' (only the shared helpers in human.cjs exist; see TODO.md)'); process.exit(2); }
 const OUT = path.join(root, 'console/tests/scoreboards/pars.json');
 
 // a pool that runs tasks (in any order) and calls back with the results
@@ -141,6 +140,80 @@ async function pongMain() {
   log('wrote ' + path.relative(root, OUT) + ' (ember_pong par ' + JSON.stringify(parC) + ')');
 }
 
+async function tidewatchMain() {
+  const bot = require('./tidewatch_bot.cjs');
+  const N = +(process.env.TW_SEEDS || 12);
+  const tasks = [];
+  for (let s = 1; s <= N; s++) tasks.push({ model: 'first', seed: s });
+  const got = new Map();
+  await pool(WORKERS, tasks, (t, r) => {
+    if (r.error) { console.error(r.error); process.exit(1); }
+    got.set(t.seed, r.row);
+  });
+  const rows = [];
+  for (let s = 1; s <= N; s++) rows.push(got.get(s));
+  const doneN = rows.filter((x) => x[1] === 1).length;
+  const par = Hm.parOf('tidewatch', rows);
+  console.log('tidewatch first-time: ' + doneN + '/' + N + ' completed, P90 par = ' + fmt(par) + ' s');
+  if (par === null) { console.log('STOP: P90 landed on a failure: no par is written'); process.exitCode = 3; return; }
+  const replayRow = rows.filter((x) => x[1] === 1).sort((a, b) => a[3] - b[3] || a[0] - b[0])[0];
+  const store = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
+  store.tidewatch = {
+    constant: 'TW_PAR_SECS',
+    file: 'console/carts/tidewatch/constants.ember',
+    rule: 'first-time model across fixed seeds: par = ceilTo(P90, 60) over completion times in whole seconds (failed runs ranked slowest)',
+    PARAMS: bot.PARAMS,
+    MODELS: Hm.MODELS,
+    date: new Date().toISOString().slice(0, 10),
+    module: path.relative(root, modulePath),
+    moduleShaInformational: require('crypto').createHash('sha256').update(fs.readFileSync(modulePath)).digest('hex'),
+    replay: replayRow ? { seed: replayRow[0], secs: replayRow[2], ticks: replayRow[3], deaths: replayRow[5] } : null,
+    par,
+    rowsFormat: '[seed, done, secs, ticks, penalty, deaths, splits]',
+    rows,
+  };
+  fs.writeFileSync(OUT, JSON.stringify(store, null, 1) + '\n');
+  console.log('wrote ' + path.relative(root, OUT) + ' (tidewatch par ' + par + ')');
+}
+
+async function mosskeepMain() {
+  const bot = require('./mosskeep_bot.cjs');
+  const N = +(process.env.MK_SEEDS || 12);
+  const tasks = [];
+  for (let s = 1; s <= N; s++) tasks.push({ model: 'first', seed: s });
+  const got = new Map();
+  await pool(WORKERS, tasks, (t, r) => {
+    if (r.error) { console.error(r.error); process.exit(1); }
+    got.set(t.seed, r.row);
+  });
+  const rows = [];
+  for (let s = 1; s <= N; s++) rows.push(got.get(s));
+  const doneN = rows.filter((x) => x[1] === 1).length;
+  const par = Hm.parOf('mosskeep', rows);
+  console.log('mosskeep first-time: ' + doneN + '/' + N + ' completed, P90 par = ' + fmt(par) + ' s');
+  if (par === null) { console.log('STOP: P90 landed on a failure: no par is written'); process.exitCode = 3; return; }
+  const replayRow = rows.filter((x) => x[1] === 1).sort((a, b) => a[3] - b[3] || a[0] - b[0])[0];
+  const store = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
+  store.mosskeep = {
+    constant: 'MK_PAR_SECS',
+    file: 'console/carts/mosskeep/tiles_art.ember',
+    rule: 'first-time model across fixed seeds: par = ceilTo(P90, 60) over completion times in whole seconds (failed runs ranked slowest)',
+    PARAMS: bot.PARAMS,
+    MODELS: Hm.MODELS,
+    date: new Date().toISOString().slice(0, 10),
+    module: path.relative(root, modulePath),
+    moduleShaInformational: require('crypto').createHash('sha256').update(fs.readFileSync(modulePath)).digest('hex'),
+    replay: replayRow ? { seed: replayRow[0], secs: replayRow[2], ticks: replayRow[3], deaths: replayRow[5] } : null,
+    par,
+    rowsFormat: '[seed, done, secs, ticks, penalty, deaths, splits]',
+    rows,
+  };
+  fs.writeFileSync(OUT, JSON.stringify(store, null, 1) + '\n');
+  console.log('wrote ' + path.relative(root, OUT) + ' (mosskeep par ' + par + ')');
+}
+
 (async () => {
   if (cart === 'ember_pong') await pongMain();
+  else if (cart === 'tidewatch') await tidewatchMain();
+  else if (cart === 'mosskeep') await mosskeepMain();
 })();

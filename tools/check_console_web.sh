@@ -579,6 +579,9 @@ wave2_cairnlight_wide() {
   # the lamps that move (lamp_moving): the best eight, no flicker, the fade, the home jump, the lantern
   node "$ROOT/console/tests/cairnlight_lamps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_lamps.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_lamps.log"; echo "::error::cairnlight_lamps_test failed"; sub_rc=1; }
   grep -q '^cairnlight_lamps_test: PASS' "$LOGDIR/cairnlight_lamps.log" || { show_log 20 "$LOGDIR/cairnlight_lamps.log"; echo "::error::cairnlight_lamps_test printed no PASS line"; sub_rc=1; }
+  # far sprites (beacon smoke and lit cairn flame) end to end on both CPU and shader paths
+  node "$ROOT/console/tests/cairnlight_far_sprite_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_far_sprite.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_far_sprite.log"; echo "::error::cairnlight_far_sprite_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_far_sprite_test: PASS' "$LOGDIR/cairnlight_far_sprite.log" || { show_log 20 "$LOGDIR/cairnlight_far_sprite.log"; echo "::error::cairnlight_far_sprite_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 

@@ -53,16 +53,16 @@ const PAL = ['console', 'CAIRNLIGHT', 'HEATHLAND', 'PAPER', 'PASTEL'];
 
 async function openPage() {
   await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/web/console/index.html' });
-  await sleep(500);
   check(await wait('window.EP && EP.App && EP.App.M && EP.App.state.loaded', 30000), 'the page loads its module and a cart');
 }
 // the cart text goes in, with save slot 10 = the palette number, and the board is made online with nine scores
 async function runCart(pal, src) {
   await ev(`(function(){const M=EP.App.M; M.HEAP32[(M._ec_saves()>>2)+10]=${pal};})()`);
   await ev(`EP.App.editor().setValue(${JSON.stringify(src)})`);
-  await sleep(400);
+  await wait('EP.App.editor().getValue().indexOf("scoreboard") >= 0 || EP.App.editor().getValue().length === ' + src.length, 5000);
   await ev('EP.App.compile("reset")');
-  await sleep(500);
+  await wait('EP.App.state.loaded', 30000);
+  await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 }
 // The page's own market code switches the board off between ticks (there is no market here), so the fake board is put back after every tick.
 const FILL = `(function(){const M=EP.App.M, enc=new TextEncoder();
@@ -92,52 +92,57 @@ try {
     const col = await rectOf('#consoleCol');
     await shot(name + '_page_title');
     await shot(name + '_lit_title', await rectOf('#screen'));
-    await runCart(pal, probe); await board('browse'); await sleep(250);
+    await runCart(pal, probe); await board('browse');
+    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     await shot(name + '_lit_browse', await rectOf('#screen'));
-    await runCart(pal, probe); await board('entry'); await sleep(250);
+    await runCart(pal, probe); await board('entry');
+    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     await shot(name + '_lit_entry', await rectOf('#screen'));
     // pause (over the title and its hint)
     await board('title');
     await ev('document.getElementById("btnRun") && document.getElementById("btnRun").click()');
-    await sleep(300);
-    const paused = await ev('EP.App.state.paused');
+    const paused = await wait('EP.App.state.paused', 5000);
     check(paused, name + ': Pause pauses');
     await shot(name + '_pause', await rectOf('#ovPause'));
     await ev('document.getElementById("btnRun").click()');
     // trap: the game calls a bad function after a tick
     await runCart(pal, probe.replace('g_t += 1;', 'g_t += 1; if (g_t == 30) { let z: i64[2] = [1, 2]; let k: i64 = g_t; tracen(z[k + 40]); }'));
     await ev('EP.App.step(0, 40)');
-    await sleep(400);
-    const trapped = await ev('EP.App.state.trapped');
+    const trapped = await wait('EP.App.state.trapped', 5000);
     check(trapped, name + ': the trap panel shows (trapped = ' + trapped + ')');
     await shot(name + '_trap', await rectOf('#ovTrap'));
     // restore, then the editors
     await runCart(pal, probe);
-    await ev('EP.App.step(0, 5)'); await sleep(300);
+    await ev('EP.App.step(0, 5)');
     await ev("(function () { const ed = EP.App.editor(), t = ed.getValue(), b = EP.Sprite.scanAll(t)[0], p = b.body[0] + 3; ed.ext.ta.focus(); ed.ext.ta.setSelectionRange(p, p); })()");
     await ev('document.getElementById("btnSprite").click()');
     check(await wait('window.EP && EP.SpriteUI && EP.SpriteUI.isOpen()', 8000), name + ': the sprite editor opens on the sprite');
-    await sleep(500);
+    await wait('!!document.querySelector(".ide-spr-pal .sw-btn.pal-4")', 5000);
     const sw4 = await ev('getComputedStyle(document.querySelector(".ide-spr-pal .sw-btn.pal-4")).backgroundColor');
     check(sw4 !== 'rgb(75, 90, 112)', name + ': the sprite editor swatch for slot 4 is the game\'s colour (' + sw4 + ')');
     const lab = await ev('document.querySelector(".ide-spr-pal .sw-btn.pal-4").textContent');
     check(pal !== 1 || /MOSS/.test(lab), name + ': the swatch names come from the game\'s palette text (' + lab + ')');
     await shot(name + '_sprite_editor', await rectOf('#editorWrap') ? undefined : undefined);
-    await ev('EP.SpriteUI.close && EP.SpriteUI.close("user")'); await sleep(300);
+    await ev('EP.SpriteUI.close && EP.SpriteUI.close("user")');
+    await wait('!EP.SpriteUI.isOpen()', 5000);
     // leaving for the launcher (and so the Market pages it draws) puts the console palette back
     await runCart(pal, probe); await ev('EP.App.step(0, 5)');
     check(await ev('(function(){const p=EP.App.M._ec_palette_rgba(); return EP.App.M.HEAPU8[p+16]!==0x4b;})()'), name + ': before leaving, the game shows its own slot 4');
     await ev('(function(){const s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change"));})()');
-    await sleep(800); await ev('EP.App.step(0, 20)'); await sleep(300);
+    await wait('EP.App.state.loaded && EP.App.state.cartId === "launcher"', 15000);
+    await ev('EP.App.step(0, 20)');
+    await wait('(function(){const p=EP.App.M._ec_palette_rgba(); return EP.App.M.HEAPU8[p+16]===0x4b && EP.App.M.HEAPU8[p+17]===0x5a && EP.App.M.HEAPU8[p+18]===0x70;})()', 5000);
     check(await ev('(function(){const p=EP.App.M._ec_palette_rgba(); return EP.App.M.HEAPU8[p+16]===0x4b && EP.App.M.HEAPU8[p+17]===0x5a && EP.App.M.HEAPU8[p+18]===0x70;})()'), name + ': the launcher (the Market pages) is back in the console palette');
     if (pal === 1) await shot(name + '_launcher_after', await rectOf('#screen'));
     // the docs palette widget
-    await runCart(pal, probe); await ev('EP.App.step(0, 5)'); await sleep(300);
+    await runCart(pal, probe); await ev('EP.App.step(0, 5)');
     await ev("document.getElementById('apiPanel').open = true");
     check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), name + ': the docs open');
-    await ev("document.querySelector('#dxTab-ref').click()"); await sleep(400);
-    await ev("document.getElementById('dx-palette').scrollIntoView({ block: 'center' })"); await sleep(300);
-    await ev("document.getElementById('apiPanel').scrollIntoView({ block: 'start' })"); await sleep(300);
+    await ev("document.querySelector('#dxTab-ref').click()");
+    await wait("!!document.getElementById('dx-palette')", 10000);
+    await ev("document.getElementById('dx-palette').scrollIntoView({ block: 'center' })");
+    await ev("document.getElementById('apiPanel').scrollIntoView({ block: 'start' })");
+    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     const dl = await ev('document.querySelector("#dx-palette .dx-ramp-l").textContent');
     check(pal === 1 ? /own colours|game/.test(dl) : true, name + ': the docs palette widget has no console ramp labels (' + dl + ')');
     await shot(name + '_docs_palette', await rectOf('#dx-palette'));

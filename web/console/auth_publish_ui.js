@@ -418,11 +418,26 @@
     return !!(m && /\blb_submit\s*\(/.test(m[1]) && !/\bif\s*\(/.test(m[1]));
   }
 
-  function validatePublishForm(fields, sourceBytes) {
+  // Keep in sync with tools/market/crypto.cjs and functions/api/v1/[[route]].js.
+  var RESERVED_AUTHOR_NAMES = {
+    emberteam: true,
+    ember: true,
+    emberpocket: true,
+    emberlang: true,
+    emberofficial: true,
+    official: true,
+    embermarket: true,
+  };
+  function isReservedAuthorName(name) {
+    return !!RESERVED_AUTHOR_NAMES[String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
+  }
+
+  function validatePublishForm(fields, sourceBytes, opts) {
     if (!isValidSlug(fields.slug)) return 'Slug must match ^[a-z][a-z0-9_-]{0,31}$ (lowercase letters, digits, _ or -).';
     if (fields.slug === 'launcher' || fields.slug === 'bootloader') return 'Slugs "launcher" and "bootloader" are reserved.';
     if (!isPrintableAscii(fields.title, 1, 32)) return 'Title must be 1..32 printable ASCII characters.';
     if (!isPrintableAscii(fields.author, 1, 20)) return 'Author must be 1..20 printable ASCII characters.';
+    if (!(opts && opts.isAdmin) && isReservedAuthorName(fields.author)) return 'This author name is reserved.';
     if (!isValidTag(fields.tag)) return 'Tag must be 1..10 uppercase letters, digits, _ or -.';
     if (!isValidSemver(fields.version)) return 'Version must be MAJOR.MINOR.PATCH (e.g. 1.0.0).';
     if (!(typeof fields.version_code === 'number' && Number.isInteger(fields.version_code) && fields.version_code > 0)) {
@@ -1446,7 +1461,7 @@
             fields.icon_bmp_base64 = iconState.b64;
             fields.icon_sha256 = iconState.sha;
           }
-          var err = validatePublishForm(fields, srcBytes.length);
+          var err = validatePublishForm(fields, srcBytes.length, { isAdmin: !!(state.user && state.user.role === 'admin') });
           return { err: err, payload: fields };
         }
 

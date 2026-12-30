@@ -288,6 +288,24 @@ async function runUnitTests() {
   const strobeGate = AI.runDeterministicPreGate(makeCartPayload('strobe', strobeSrc), AI.sanitizeEmberSource(strobeSrc));
   check(strobeGate.passed && strobeGate.advisory_flags.includes('strobe_risk'), 'pre-gate attaches strobe_risk as advisory flag');
 
+  const strobeAmpSrc = '@on_tick\nfn tick() { cls(t & 1); }\n';
+  const strobeAmpGate = AI.runDeterministicPreGate(makeCartPayload('strobe_amp', strobeAmpSrc), AI.sanitizeEmberSource(strobeAmpSrc));
+  check(strobeAmpGate.advisory_flags.includes('strobe_risk'), 'pre-gate detects bitwise & strobe cls()');
+
+  const strobeWordSrc = '@on_tick\nfn tick() { mycls(t % 2); cls(1); let x = t % 2; }\n';
+  const strobeWordGate = AI.runDeterministicPreGate(makeCartPayload('strobe_word', strobeWordSrc), AI.sanitizeEmberSource(strobeWordSrc));
+  check(!strobeWordGate.advisory_flags.includes('strobe_risk'), 'pre-gate ignores mycls() and modulo outside cls()');
+
+  const strobeSecondOpSrc = `@on_tick\nfn tick() { cls(a % 2 + ${'x'.repeat(150)} + b % 2 + ${'y'.repeat(150)}); }\n`;
+  const strobeSecondOpGate = AI.runDeterministicPreGate(makeCartPayload('strobe_op2', strobeSecondOpSrc), AI.sanitizeEmberSource(strobeSecondOpSrc));
+  check(strobeSecondOpGate.advisory_flags.includes('strobe_risk'), 'pre-gate matches second modulo within 200 chars of closing paren');
+
+  const tStrobe0 = Date.now();
+  const strobeAdvSrc = '@on_tick\nfn tick() { ' + 'cls(1 '.repeat(10000) + '}\n';
+  const strobeAdvGate = AI.runDeterministicPreGate(makeCartPayload('strobe_adv', strobeAdvSrc), AI.sanitizeEmberSource(strobeAdvSrc));
+  check(!strobeAdvGate.advisory_flags.includes('strobe_risk') && (Date.now() - tStrobe0) < 250,
+    'pre-gate handles many unmatched cls( calls in linear time');
+
   const bigSrc = CLEAN_CART + 'fn pad_fn() { let a: i64 = 1; }\n'.repeat(2500);
   const bigRes = await AI.reviewSubmission(
     makeCartPayload('big', bigSrc), bigSrc,

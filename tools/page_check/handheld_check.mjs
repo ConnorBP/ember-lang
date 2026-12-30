@@ -55,14 +55,16 @@ const click = (sel) => A.ev('(function(){var e=document.querySelector(' + JSON.s
 const BASE = 'http://127.0.0.1:' + PORT + '/index.html';
 async function open() {
   await A.nav(BASE);
-  check(await wait('window.EP && EP.HandheldExport && document.querySelector(".tb-share button, .tb-share .tb-btn")'), 'the page is loaded with the export module');
-  await sleep(1500);
+  check(await wait('window.EP && EP.HandheldExport && EP.App && EP.App.state.loaded && document.querySelector(".tb-share button, .tb-share .tb-btn")'), 'the page is loaded with the export module');
   // a game is running: the picture of the export is its frame
   await A.ev('(function(){var s=document.getElementById("cartPick"); s.value="last_ember"; s.dispatchEvent(new Event("change"));})()');
-  await sleep(2500);
+  await wait('EP.App.state.loaded && EP.App.state.cartId === "last_ember" && EP.App.M._ec_stat(0) >= 5', 30000);
 }
 async function dialogTitle() { return A.ev('(document.querySelector(".ep-modal-card h3")||{}).textContent'); }
-async function openShare() { await A.ev('document.querySelector(".tb-share > button, .tb-share > .tb-btn").click()'); await sleep(300); }
+async function openShare() {
+  await A.ev('document.querySelector(".tb-share > button, .tb-share > .tb-btn").click()');
+  await wait('Array.prototype.some.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";})', 10000);
+}
 const rowButton = () => A.ev('(Array.prototype.find.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";})||{}).textContent');
 const clickRow = () => A.ev('(function(){var b=Array.prototype.find.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";}); if(!b) return false; b.click(); return true;})()');
 const clickModal = (label) => A.ev('(function(){var b=Array.prototype.find.call(document.querySelectorAll(".ep-modal-card button"), function(b){return b.textContent===' + JSON.stringify(label) + ';}); if(!b||b.disabled) return false; b.click(); return true;})()');

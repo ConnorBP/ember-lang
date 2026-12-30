@@ -34,8 +34,6 @@ async function open(view, o) {
 }
 const fb = (M) => M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
 const settle = (s, n) => { for (let i = 0; i < n; i++) s.tick(0); };
-// pixels that differ inside the middle of the picture (x 68..92, y 56..88): where a creature straight ahead stands, and not the edge marks of the HUD
-const diffMid = (a, b) => { let n = 0; for (let y = 56; y < 88; y++) for (let x = 68; x < 92; x++) if (a[y * 160 + x] !== b[y * 160 + x]) n++; return n; };
 const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 
 (async () => {
@@ -76,19 +74,29 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     for (let y = 60; y < 80; y++) for (let x = 65; x < 95; x++) { const i = y * 160 + x; if (fa[i] !== fbase[i] || Math.abs(la[i] - lb[i]) > 1) n++; }
     check(n > 20, 'reach: a wall 147 blocks away along the diagonal shows at reach 160 (' + n + ' pixels of colour or light changed round the middle)');
   }
-  // creatures: one on open ground straight ahead, changed pixels against none
+  // creatures: one on open ground straight ahead, colour and light compared against none after the exact same number of ticks
   for (const [view, ds] of [[0, [8, 22, 30]], [1, [26, 30]], [2, [30]]]) {
-    // the game removes a creature beyond 48 blocks, and one past about 34 is under a pixel wide at this size (the pictures do not change): so only the near ones are compared here; the sprite reach itself (up to 128 blocks) is checked in the core (console_vox_checks.inc)) {
+    // the game removes a creature beyond 48 blocks, and one past about 34 is under a pixel wide at this size (the pictures do not change): so only the near ones are compared here; the sprite reach itself (up to 128 blocks) is checked in the core (console_vox_checks.inc)
     const o = { x: 45.5, z: 66.5, yaw: 90, pitch: 2 };   // along +x over open turf (the land is flat for 100 blocks)
-    let base;
-    { const a = await open(view, o); settle(a.s, 6); base = fb(a.M); }
+    let baseFb, baseLp;
+    { const a = await open(view, o); settle(a.s, 8); baseFb = fb(a.M); baseLp = lpOf(a.M); }
     for (const D of ds) {
       const a = await open(view, o);
       a.s.cmd(8, 45 + D, 0, 66); const cy = a.s.tick(0).extra[1] + 1;
       a.s.cmd(22, 1, 45 + D, cy, 66); a.s.tick(0);
       settle(a.s, 6);
-      const n = diffMid(base, fb(a.M));
+      const n = mid(fb(a.M), lpOf(a.M), baseFb, baseLp);
       check(n > 0, 'creature: one ' + D + ' blocks away is drawn at VIEW ' + view + ' (' + n + ' pixels changed)');
+    }
+    // control: a creature behind the camera at the same tick count changes zero pixels in the middle
+    {
+      const D = ds[0];
+      const a = await open(view, o);
+      a.s.cmd(8, 45 - D, 0, 66); const cy = a.s.tick(0).extra[1] + 1;
+      a.s.cmd(22, 1, 45 - D, cy, 66); a.s.tick(0);
+      settle(a.s, 6);
+      const n = mid(fb(a.M), lpOf(a.M), baseFb, baseLp);
+      check(n === 0, 'creature, control: one ' + D + ' blocks behind changes nothing at VIEW ' + view + ' (' + n + ' pixels)');
     }
   }
   // water: the eye under the sea
