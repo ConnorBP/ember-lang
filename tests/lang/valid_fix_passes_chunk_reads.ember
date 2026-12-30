@@ -1,4 +1,5 @@
 // expect: 42
+// release-only
 // Group `passes` repair (PASSES R2/R3, K3 x dce/constprop/dse/cse/gvn).
 // The lowering writes aggregates with EXACT-WIDTH chunk stores whose offsets
 // need not match the field a later load reads: `let mut s: S;` zero-fills

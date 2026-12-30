@@ -30,6 +30,7 @@
 #include "../src/em_loader.hpp"       // load_em_bytes, LoadedModule
 #include "../src/em_file.hpp"         // EM_MAGIC etc. (for reference)
 #include "../src/context.hpp"         // context_t, EMBER_SETJMP
+#include "../src/trap_locs.hpp"       // GA-DIAG-04: format_trap_message / format_trap_callers
 #include "../src/lifecycle.hpp"       // host_signature_ok (K5)
 #include "../src/platform.hpp"        // platform::executable_path
 
@@ -379,9 +380,18 @@ int main(int argc, char** argv) {
     ember::StoreContextScope store_scope(&ectx);
     if (EMBER_SETJMP(ectx.checkpoint)) {
         ectx.has_checkpoint = false;
-        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n",
-                     ember::effective_trap_detail(ectx).c_str(),
-                     ember::effective_trap(ectx) == ember::TrapReason::OutOfMemory ? " (out of memory)" : "");
+        const ember::TrapReason reason = ember::effective_trap(ectx);
+        const ember::TrapLocation loc = ember::effective_trap_loc(ectx);
+        const std::string detail = ember::effective_trap_detail(ectx);
+        const char* oom = reason == ember::TrapReason::OutOfMemory ? " (out of memory)" : "";
+        if (loc.known) {
+            std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n",
+                         ember::format_trap_message(detail, reason, loc).c_str(), oom);
+            for (const std::string& l : ember::format_trap_callers(loc))
+                std::fprintf(stderr, "ember_stub:   %s\n", l.c_str());
+        } else {
+            std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n", detail.c_str(), oom);
+        }
         return 70;
     }
 #ifdef EMBER_STUB_STACK_GUARD
@@ -390,8 +400,17 @@ int main(int argc, char** argv) {
     int64_t result = ember::ember_call_void(entry, &ectx);
     ectx.has_checkpoint = false;
     if (ectx.pending_trap != ember::TrapReason::None) {
-        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n", ectx.pending_detail.c_str(),
-                     ectx.pending_trap == ember::TrapReason::OutOfMemory ? " (out of memory)" : "");
+        const ember::TrapReason reason = ectx.pending_trap;
+        const ember::TrapLocation loc = ember::effective_trap_loc(ectx);
+        const char* oom = reason == ember::TrapReason::OutOfMemory ? " (out of memory)" : "";
+        if (loc.known) {
+            std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n",
+                         ember::format_trap_message(ectx.pending_detail, reason, loc).c_str(), oom);
+            for (const std::string& l : ember::format_trap_callers(loc))
+                std::fprintf(stderr, "ember_stub:   %s\n", l.c_str());
+        } else {
+            std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n", ectx.pending_detail.c_str(), oom);
+        }
         return 70;
     }
     return is_void ? 0 : int(result);

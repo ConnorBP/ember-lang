@@ -234,6 +234,9 @@ struct SemaResult {
     // pre-pass spent, and the budget it ran under.
     uint64_t borrow_retain_steps = 0;
     uint64_t borrow_retain_budget = 0;
+    // First resolved call_raw / make_executable native binding name (if any),
+    // used by CLI hosts to emit the GA-SAFE-04 --allow-io deprecation warning.
+    std::string first_native_code_call;
 };
 
 // Run sema over a program. `natives` is the host-registered native table

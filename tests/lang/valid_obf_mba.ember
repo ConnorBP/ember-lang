@@ -1,4 +1,5 @@
 // valid_obf_mba.ember — MBA expansion value preservation across widths.
+// release-only
 // Run with: ember_cli run ../tests/lang/valid_obf_mba.ember --passes mba_expand
 // expect: 42
 

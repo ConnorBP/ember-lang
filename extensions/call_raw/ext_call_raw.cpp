@@ -429,10 +429,12 @@ static int64_t n_native_symbol_addr(int64_t name_handle) {
 void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
+    // GA-SAFE-04: call_raw and make_executable require PERM_NATIVE_CODE
+    // (PERM_FFI is the all-bits alias so --ffi continues to grant them).
     b.add("call_raw",            type_i64(), {type_i64(), type_i64()},
-          (void*)&n_call_raw,            PERM_FFI);
+          (void*)&n_call_raw,            PERM_NATIVE_CODE);
     b.add("make_executable",     type_i64(), {type_i64()},
-          (void*)&n_make_executable,     PERM_FFI);
+          (void*)&n_make_executable,     PERM_NATIVE_CODE);
     b.add("free_executable_ptr", type_void(), {type_i64()},
           (void*)&n_free_executable_ptr, PERM_FFI);
     b.add("native_target_arch",  type_i64(), {},

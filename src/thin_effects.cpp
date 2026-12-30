@@ -878,4 +878,323 @@ int64_t thin_max_pass_frame_depth(const ThinFunction& f) {
     return (room & ~int64_t(15)) - 16;
 }
 
+bool verify_gc_roothome_cfg(const ThinFunction& f, std::string* err) {
+    if (f.frame.gc_ptr_frame_offs.empty() || f.blocks.empty()) return true;
+
+    auto overlaps_gc_root = [&](int64_t lo, int64_t hi) {
+        for (int32_t g : f.frame.gc_ptr_frame_offs) {
+            const int64_t glo = int64_t(g), ghi = glo + 8;
+            if (lo < ghi && glo < hi) return true;
+        }
+        return false;
+    };
+
+    // Map struct name -> byte size so hidden struct-return destinations use
+    // their exact span when struct_layouts is populated.
+    std::unordered_map<std::string, int64_t> struct_sizes;
+    struct_sizes.reserve(f.struct_layouts.size());
+    for (const auto& sl : f.struct_layouts)
+        if (!sl.name.empty() && sl.size > 0)
+            struct_sizes[sl.name] = sl.size;
+
+    // Collect distinct tracked (vreg, [lo, hi)) entries for ordinary LoadFrames
+    // whose loaded range overlaps a GC-root slot.
+    struct TrackedKey {
+        VReg v = 0;
+        int64_t lo = 0;
+        int64_t hi = 0;
+        uint32_t def_blk = 0;
+        uint32_t def_idx = 0;
+    };
+    std::vector<TrackedKey> keys;
+    std::unordered_map<VReg, std::vector<uint32_t>> vreg_to_keys;
+    std::unordered_map<int64_t, std::vector<uint32_t>> gran_to_keys;
+    // Key identity: (vreg, lo, hi) -> key index.
+    struct KeyId {
+        VReg v;
+        int64_t lo;
+        int64_t hi;
+        bool operator==(const KeyId& o) const { return v == o.v && lo == o.lo && hi == o.hi; }
+    };
+    struct KeyIdHash {
+        size_t operator()(const KeyId& k) const {
+            size_t h = std::hash<VReg>{}(k.v);
+            h ^= std::hash<int64_t>{}(k.lo) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            h ^= std::hash<int64_t>{}(k.hi) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    std::unordered_map<KeyId, uint32_t, KeyIdHash> key_index;
+
+    auto intern_key = [&](VReg v, int64_t lo, int64_t hi, uint32_t b, uint32_t i) -> uint32_t {
+        KeyId id{v, lo, hi};
+        auto it = key_index.find(id);
+        if (it != key_index.end()) return it->second;
+        uint32_t idx = uint32_t(keys.size());
+        keys.push_back({v, lo, hi, b, i});
+        key_index.emplace(id, idx);
+        vreg_to_keys[v].push_back(idx);
+        for (int64_t g = fe_gran(lo); g <= fe_gran(hi - 1); ++g)
+            gran_to_keys[g].push_back(idx);
+        return idx;
+    };
+
+    // Per-instruction pre-matched tracked key indices (for ordinary LoadFrame).
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> load_gens(f.blocks.size());
+    for (uint32_t b = 0; b < f.blocks.size(); ++b) {
+        const auto& instrs = f.blocks[b].instrs;
+        for (uint32_t i = 0; i < instrs.size(); ++i) {
+            const ThinInstr& in = instrs[i];
+            if (in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0)
+                continue;
+            const bool two = fe_two_result(in);
+            const int64_t lo = int64_t(in.meta.frame_off);
+            const int64_t hi = lo + (two ? 16 : 8);
+            if (!overlaps_gc_root(lo, hi)) continue;
+            uint32_t k0 = intern_key(in.dst, lo, hi, b, i);
+            load_gens[b].push_back({i, k0});
+            if (two && overlaps_gc_root(lo + 8, lo + 16)) {
+                uint32_t k1 = intern_key(in.dst + 1, lo + 8, lo + 16, b, i);
+                load_gens[b].push_back({i, k1});
+            }
+        }
+    }
+    if (keys.empty()) return true;
+
+    const size_t nblocks = f.blocks.size();
+    const size_t nwords = (keys.size() + 63) / 64;
+    using Bits = std::vector<uint64_t>;
+
+    // Build block-id -> block-index map for successor resolution.
+    std::unordered_map<uint32_t, uint32_t> id_to_idx;
+    id_to_idx.reserve(nblocks);
+    for (uint32_t b = 0; b < nblocks; ++b) id_to_idx[f.blocks[b].id] = b;
+
+    auto rh_frame_writes = [&](const ThinInstr& in, std::vector<FeWrite>& out) {
+        auto add = [&](int64_t lo, int64_t len, VReg by = 0) {
+            if (lo != 0 && len > 0) out.push_back({lo, lo + len, by});
+        };
+        const Type* t = in.meta.type;
+        switch (in.op) {
+        case ThinOp::StoreFrame: {
+            if (in.src2 != 0) return;  // indirect/computed store
+            int64_t span = 8;
+            if (in.meta.field_off != 0) span = std::max<int64_t>(in.meta.width, 1);
+            else if (!t || is_pair_type(t)) span = 16;
+            else if (t->is_float()) span = (in.meta.is_f32 != 0) ? 4 : 8;
+            add(in.meta.frame_off, span);
+            return;
+        }
+        case ThinOp::StructLitInit:
+        case ThinOp::ArrayLitInit:
+            add(int64_t(in.meta.frame_off) + in.meta.field_off,
+                is_pair_type(t) ? 16 : std::max<int64_t>(in.meta.width, 1));
+            return;
+        case ThinOp::CopyBytes:
+            if (in.dst == 0 && !(in.meta.base_kind == AbsFixup::GlobalsBase && in.src1 != 0))
+                add(in.meta.frame_off, in.meta.len);
+            return;
+        case ThinOp::CatchEntry:
+            add(in.meta.frame_off, 8);
+            return;
+        case ThinOp::StringDecrypt:
+            if (in.meta.data_temp_off != 0)
+                add(in.meta.data_temp_off, in.meta.len);
+            add(in.meta.frame_off, 16);
+            return;
+        default:
+            break;
+        }
+        if (fe_is_call(in.op) && !fe_pins(in)) {
+            const int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+            const VReg a0 = in.args.empty() ? 0 : in.args[0];
+            if (a0 == 0 && afo0 != -1 && afo0 < 0) {
+                int64_t sz = -int64_t(afo0);  // conservative [afo0, 0) when size unknown
+                if (in.ret_type && !in.ret_type->struct_name.empty()) {
+                    auto sit = struct_sizes.find(in.ret_type->struct_name);
+                    if (sit != struct_sizes.end()) sz = sit->second;
+                }
+                add(afo0, sz);
+            }
+            return;
+        }
+        if (in.dst != 0 && fe_pins(in))
+            add(in.meta.frame_off, fe_two_result(in) ? 16 : 8, in.dst);
+    };
+
+    auto bit_get = [](const Bits& bs, uint32_t k) {
+        return (bs[k >> 6] & (uint64_t(1) << (k & 63))) != 0;
+    };
+    auto bit_set = [](Bits& bs, uint32_t k) {
+        bs[k >> 6] |= (uint64_t(1) << (k & 63));
+    };
+    auto bit_clr = [](Bits& bs, uint32_t k) {
+        bs[k >> 6] &= ~(uint64_t(1) << (k & 63));
+    };
+    auto union_into = [&](Bits& dst, const Bits& src) {
+        bool changed = false;
+        for (size_t w = 0; w < nwords; ++w) {
+            uint64_t prev = dst[w];
+            uint64_t next = prev | src[w];
+            if (next != prev) { dst[w] = next; changed = true; }
+        }
+        return changed;
+    };
+
+    auto format_err = [&](uint32_t use_blk, uint32_t use_idx, const char* where,
+                          const TrackedKey& tk) {
+        if (!err) return;
+        *err = "roothome violation in '" + f.name + "': v" + std::to_string(tk.v) +
+               " loaded from GC-root slot [" + std::to_string(tk.lo) + ", " +
+               std::to_string(tk.hi) + ") at bb" + std::to_string(f.blocks[tk.def_blk].id) +
+               ":" + std::to_string(tk.def_idx) + " is used after write at bb" +
+               std::to_string(f.blocks[use_blk].id) + ":" + std::to_string(use_idx) +
+               " (" + where + ")";
+    };
+
+    std::vector<Bits> in_live(nblocks, Bits(nwords, 0));
+    std::vector<Bits> in_stale(nblocks, Bits(nwords, 0));
+    std::vector<Bits> out_live(nblocks, Bits(nwords, 0));
+    std::vector<Bits> out_stale(nblocks, Bits(nwords, 0));
+    std::vector<uint8_t> visited(nblocks, 0);
+    std::vector<uint8_t> in_queue(nblocks, 0);
+    std::vector<uint32_t> worklist;
+    worklist.push_back(0);
+    visited[0] = 1;
+    in_queue[0] = 1;
+
+    Bits live(nwords, 0);
+    Bits stale(nwords, 0);
+    std::vector<FeWrite> wtmp;
+    const bool ret_is_pair = is_pair_type(f.ret_type);
+
+    auto check_use = [&](VReg u, uint32_t b, uint32_t i, const char* where) -> bool {
+        auto it = vreg_to_keys.find(u);
+        if (it == vreg_to_keys.end()) return true;
+        for (uint32_t k : it->second) {
+            if (bit_get(stale, k)) {
+                format_err(b, i, where, keys[k]);
+                return false;
+            }
+        }
+        return true;
+    };
+
+    auto kill_vreg = [&](VReg v) {
+        auto it = vreg_to_keys.find(v);
+        if (it == vreg_to_keys.end()) return;
+        for (uint32_t k : it->second) {
+            bit_clr(live, k);
+            bit_clr(stale, k);
+        }
+    };
+
+    // Monotone forward dataflow over reachable blocks from entry (block 0).
+    for (size_t qhead = 0; qhead < worklist.size(); ++qhead) {
+        uint32_t b = worklist[qhead];
+        in_queue[b] = 0;
+        live = in_live[b];
+        stale = in_stale[b];
+
+        const ThinBlock& blk = f.blocks[b];
+        const auto& gens = load_gens[b];
+        size_t gpos = 0;
+
+        for (uint32_t i = 0; i < blk.instrs.size(); ++i) {
+            const ThinInstr& in = blk.instrs[i];
+            // 1. Uses happen before defs/writes within one instruction.
+            bool ok = true;
+            fe_uses(in, [&](VReg u) {
+                if (ok && !check_use(u, b, i, "instr")) ok = false;
+            });
+            if (ok && in.op == ThinOp::CopyBytes && in.src1 != 0)
+                ok = check_use(in.src1, b, i, "CopyBytes src1");
+            if (!ok) return false;
+
+            // 2. Redefinition of dst (and dst+1 for a pair) kills prior facts.
+            if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
+                kill_vreg(in.dst);
+                if (fe_two_result(in)) kill_vreg(in.dst + 1);
+            }
+
+            // 3. Direct frame writes mark any overlapping live LoadFrame stale.
+            wtmp.clear();
+            rh_frame_writes(in, wtmp);
+            for (const FeWrite& w : wtmp) {
+                if (w.hi <= w.lo) continue;
+                const int64_t g0 = fe_gran(w.lo), g1 = fe_gran(w.hi - 1);
+                // If a write spans many granules (large aggregate copy), scan
+                // the live keys directly to avoid walking thousands of empty granules.
+                if (g1 - g0 >= 16) {
+                    for (size_t word = 0; word < nwords; ++word) {
+                        uint64_t bits = live[word];
+                        uint32_t bit = 0;
+                        while (bits) {
+                            if (bits & 1u) {
+                                uint32_t k = uint32_t(word * 64 + bit);
+                                if (w.lo < keys[k].hi && keys[k].lo < w.hi)
+                                    bit_set(stale, k);
+                            }
+                            bits >>= 1;
+                            ++bit;
+                        }
+                    }
+                } else {
+                    for (int64_t g = g0; g <= g1; ++g) {
+                        auto git = gran_to_keys.find(g);
+                        if (git == gran_to_keys.end()) continue;
+                        for (uint32_t k : git->second) {
+                            if (bit_get(live, k) && w.lo < keys[k].hi && keys[k].lo < w.hi)
+                                bit_set(stale, k);
+                        }
+                    }
+                }
+            }
+
+            // 4. Generate facts for tracked ordinary LoadFrames at (b, i).
+            while (gpos < gens.size() && gens[gpos].first == i) {
+                bit_set(live, gens[gpos].second);
+                ++gpos;
+            }
+        }
+
+        // Terminator uses.
+        const uint32_t tidx = uint32_t(blk.instrs.size());
+        if (blk.term.kind == TermKind::Branch && blk.term.cond != 0) {
+            if (!check_use(blk.term.cond, b, tidx, "term cond")) return false;
+        }
+        if (blk.term.kind == TermKind::Return && blk.term.ret != 0) {
+            if (!check_use(blk.term.ret, b, tidx, "term ret")) return false;
+            if (ret_is_pair && !check_use(blk.term.ret + 1, b, tidx, "term ret+1")) return false;
+        }
+
+        out_live[b] = live;
+        out_stale[b] = stale;
+
+        // Propagate to successors.
+        auto push_succ = [&](uint32_t target_id) {
+            auto sit = id_to_idx.find(target_id);
+            if (sit == id_to_idx.end()) return;
+            uint32_t s = sit->second;
+            bool ch = union_into(in_live[s], out_live[b]);
+            ch |= union_into(in_stale[s], out_stale[b]);
+            if (!visited[s] || ch) {
+                visited[s] = 1;
+                if (!in_queue[s]) {
+                    in_queue[s] = 1;
+                    worklist.push_back(s);
+                }
+            }
+        };
+        if (blk.term.kind == TermKind::Jmp) {
+            push_succ(blk.term.target);
+        } else if (blk.term.kind == TermKind::Branch) {
+            push_succ(blk.term.target);
+            push_succ(blk.term.false_target);
+        }
+    }
+
+    return true;
+}
+
 } // namespace ember

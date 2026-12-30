@@ -752,7 +752,7 @@ static void round3_cli_tests(const std::string& cli, const fs::path& dir) {
               "RV16: --trust-test-flags (operator opt-in) honours the header");
         write(P("nohdr_call_raw.ember"), "fn main() -> i64 { return call_raw(0x41414140, 7); }\n");
         c = run({cli, "run", P("nohdr_call_raw.ember")}, 60);
-        check(c.rc == 2 && has(c, "requires PERM_FFI"), "RV16: control - call_raw without --ffi is a sema error (2)");
+        check(c.rc == 2 && has(c, "requires PERM_NATIVE_CODE"), "RV16: control - call_raw without --ffi/--allow-native-code is a sema error (2)");
     }
 
     // ---- FX17: game_host clamps the depth to its (main-thread) stack ----

@@ -4298,6 +4298,7 @@ struct Checker {
     uint64_t br_budget_override = 0;   // SemaLimits::borrow_retain_steps (0 = default)
     uint64_t br_budget_used = 0;       // the budget the last run applied (SemaResult diagnostics)
     uint64_t br_steps_spent = 0;       // the steps the last run spent (SemaResult diagnostics)
+    std::string first_native_code_call; // GA-SAFE-04: first resolved call_raw/make_executable call
     void compute_borrow_retain() {
         std::vector<BorrowRetainInfo> infos;
         infos.reserve(prog->funcs.size());   // (large to move)
@@ -6226,11 +6227,17 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const std::vector<Type>* params;
         if (nit != natives->end()) {
             // permission gate (docs/spec/SAFETY_AND_SANDBOX.md Section 6): a native
-            // flagged PERM_FFI is only callable from a module compiled with the
-            // FFI permission bit. Compile-time check (zero runtime cost).
-            if ((nit->second.permission & PERM_FFI) && !(perms & PERM_FFI)) {
-                sema_err("function '" + c->name + "' requires PERM_FFI permission",
+            // requiring permission bits is only callable from a module compiled
+            // with every required bit. Compile-time check (zero runtime cost).
+            if (!has_required_perms(perms, nit->second.permission)) {
+                sema_err("function '" + c->name + "' requires " +
+                    missing_perms_name(perms, nit->second.permission) + " permission",
                     c->loc.line, c->loc.col);
+            }
+            if (first_native_code_call.empty() &&
+                nit->second.permission == PERM_NATIVE_CODE &&
+                (nit->first == "call_raw" || nit->first == "make_executable")) {
+                first_native_code_call = nit->first;
             }
             c->is_native = true; c->native_fn = nit->second.fn_ptr;
             c->native_binding_name = nit->first;
@@ -11716,6 +11723,7 @@ SemaResult sema(Program& prog,
     r.ok = r.errors.empty();
     r.borrow_retain_steps = c.br_steps_spent;
     r.borrow_retain_budget = c.br_budget_used;
+    r.first_native_code_call = std::move(c.first_native_code_call);
     return r;
 }
 

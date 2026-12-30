@@ -16,7 +16,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <fcntl.h>
 #include <string>
 #include <vector>
@@ -813,6 +815,222 @@ int main() {
         check(ember::linux_market::pipe_cloexec(fds) == 0 && (fcntl(fds[0], F_GETFD) & FD_CLOEXEC) && (fcntl(fds[1], F_GETFD) & FD_CLOEXEC),
               "the pipes of the curl helpers do not pass to other programs");
         close(fds[0]); close(fds[1]);
+    }
+
+    // ---- HttpTransport abstraction: deterministic mock transport for refresh, install, and leaderboard ----
+    {
+        namespace lm = ember::linux_market;
+        namespace ec = ember::console;
+        struct RecordedReq {
+            std::string method;
+            std::string base;
+            std::string path;
+            std::string body;
+            size_t max_bytes = 0;
+        };
+        struct MockTransport : lm::HttpTransport {
+            std::mutex mtx;
+            std::map<std::string, std::vector<uint8_t>> get_map;
+            std::map<std::string, std::vector<uint8_t>> post_map;
+            std::vector<RecordedReq> calls;
+            bool fail_get = false;
+            bool fail_post = false;
+            bool get(const lm::MarketUrl& base, const std::string& rel_path,
+                     size_t max_bytes, std::vector<uint8_t>& out) override {
+                std::lock_guard<std::mutex> lk(mtx);
+                calls.push_back({"GET", base.raw_base, rel_path, "", max_bytes});
+                if (fail_get) { out.clear(); return false; }
+                auto it = get_map.find(rel_path);
+                if (it == get_map.end() || it->second.size() > max_bytes) { out.clear(); return false; }
+                out = it->second;
+                return true;
+            }
+            bool post_json(const lm::MarketUrl& base, const std::string& rel_path,
+                           const std::string& json_body, size_t max_bytes,
+                           std::vector<uint8_t>& out) override {
+                std::lock_guard<std::mutex> lk(mtx);
+                calls.push_back({"POST", base.raw_base, rel_path, json_body, max_bytes});
+                if (fail_post) { out.clear(); return false; }
+                auto it = post_map.find(rel_path);
+                if (it == post_map.end() || it->second.size() > max_bytes) { out.clear(); return false; }
+                out = it->second;
+                return true;
+            }
+        };
+
+        check(lm::default_http_transport() != nullptr, "default_http_transport returns a transport");
+        {
+            lm::LoopbackHttpTransport lb;
+            lm::MarketUrl https_u;
+            std::vector<uint8_t> out;
+            check(lm::parse_market_base_url("https://example.invalid/api", https_u) &&
+                  !lb.get(https_u, "/index.json", 1024, out) &&
+                  !lb.post_json(https_u, "/leaderboards/g", "{}", 1024, out),
+                  "LoopbackHttpTransport refuses https:// URLs");
+        }
+
+        auto make_bmp = [] {
+            std::vector<uint8_t> bmp(54 + 72 * 24, 0);
+            bmp[0] = 'B'; bmp[1] = 'M';
+            const uint32_t total = uint32_t(bmp.size()), off = 54, hdr = 40, wh = 24, planes = 1, bpp = 24;
+            std::memcpy(&bmp[2], &total, 4); std::memcpy(&bmp[10], &off, 4); std::memcpy(&bmp[14], &hdr, 4);
+            std::memcpy(&bmp[18], &wh, 4); std::memcpy(&bmp[22], &wh, 4); std::memcpy(&bmp[26], &planes, 2); std::memcpy(&bmp[28], &bpp, 2);
+            for (size_t i = 54; i < bmp.size(); ++i) bmp[i] = uint8_t(i * 5 + 1);
+            return bmp;
+        };
+
+        Tmp t;
+        const std::string dir = t.mkdir("mock_market");
+        t.files.push_back(dir + "/good_game.ember");
+        t.files.push_back(dir + "/good_game.bmp");
+        t.files.push_back(dir + "/.market_meta.json");
+
+        const std::string src = kHelloSrc;
+        const std::string src_sha = ec::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size());
+        const std::vector<uint8_t> icon = make_bmp();
+        const std::string icon_sha = ec::sha256_hex(icon.data(), icon.size());
+        const std::string pub_hex = tk::hex(tk::g_pub.data(), 32);
+        const std::string sig_payload = ec::market_canonical_payload(0, "good_game", "1.0.0", 2, 10000, src_sha, icon_sha);
+        const std::string sig_hex = tk::sign(sig_payload);
+        const std::string index_json =
+            std::string("{\"latest_runtime\":{\"version_code\":10000},\"carts\":[") +
+            "{\"slug\":\"good_game\",\"kind\":\"game\",\"title\":\"Good Game\",\"author\":\"Tester\","
+            "\"tag\":\"ARCADE\",\"version\":\"1.0.0\",\"version_code\":2,\"min_runtime_version\":10000,"
+            "\"size_bytes\":" + std::to_string(src.size()) + ",\"sha256\":\"" + src_sha + "\","
+            "\"icon_sha256\":\"" + icon_sha + "\",\"pubkey\":\"" + pub_hex + "\","
+            "\"signature\":\"" + sig_hex + "\",\"has_icon\":true},"
+            "{\"slug\":\"comm_game\",\"kind\":\"game\",\"title\":\"Comm\",\"version\":\"1.0.0\","
+            "\"version_code\":1,\"size_bytes\":" + std::to_string(src.size()) + ",\"sha256\":\"" + src_sha + "\",\"has_icon\":false}"
+            "]}";
+
+        auto mock = std::make_shared<MockTransport>();
+        mock->get_map["/index.json"] = bytes_of(index_json);
+        mock->get_map["/carts/good_game/icon.bmp"] = icon;
+        mock->get_map["/carts/good_game/cart.ember"] = bytes_of(src);
+        mock->get_map["/leaderboards/good_game?board=main&limit=20"] =
+            bytes_of("{\"ok\":true,\"entries\":[{\"rank\":1,\"tag\":\"ACE\",\"score\":900},{\"rank\":2,\"tag\":\"bob\",\"score\":500}]}");
+        mock->post_map["/leaderboards/good_game"] =
+            bytes_of("{\"ok\":true,\"rank\":1,\"entries\":[{\"rank\":1,\"tag\":\"ZED\",\"score\":1234}]}");
+
+        // Refresh + icon fetch through injected transport (uses https:// URL to prove curl is never invoked)
+        ec_set_bootloader_mode(1);
+        lm::MarketHost host(mock);
+        check(host.init("https://market.example.invalid/api/v1", pub_hex, dir, /*sync_mode=*/true, /*quiet=*/true),
+              "mock MarketHost init succeeds");
+        check(ec::market_request_refresh() == 1, "mock refresh requested");
+        host.poll();
+        check(ec::market_get_state() == ec::kMarketReady && ec::market_entry_count() == 2,
+              "mock refresh ready with 2 entries");
+        check(ec::market_entry_at(0) && ec::market_entry_at(0)->official_verified && ec::market_entry_at(0)->has_icon,
+              "mock refresh verified official entry and decoded icon");
+        check(ec::market_entry_at(1) && !ec::market_entry_at(1)->official_verified,
+              "mock refresh kept community entry unverified");
+        check(mock->calls.size() == 2 &&
+              mock->calls[0].method == "GET" && mock->calls[0].path == "/index.json" &&
+              mock->calls[0].base == "https://market.example.invalid/api/v1" &&
+              mock->calls[1].method == "GET" && mock->calls[1].path == "/carts/good_game/icon.bmp",
+              "mock refresh routed /index.json and icon.bmp through HttpTransport");
+
+        // Install cart + optional icon through injected transport
+        mock->calls.clear();
+        check(ec::market_request_install(0) == 1, "mock install requested");
+        host.poll();
+        check(ec::market_get_state() == ec::kMarketReady, "mock install succeeded");
+        check(mock->calls.size() == 2 &&
+              mock->calls[0].method == "GET" && mock->calls[0].path == "/carts/good_game/cart.ember" &&
+              mock->calls[1].method == "GET" && mock->calls[1].path == "/carts/good_game/icon.bmp",
+              "mock install routed cart.ember and icon.bmp through HttpTransport");
+        check(market_record_for(dir, "good_game") == MarketRecord::Official &&
+              fs::exists(dir + "/good_game.ember") && fs::exists(dir + "/good_game.bmp"),
+              "mock install wrote official cart, icon, and record");
+
+        // Refresh and install network failure handling
+        mock->fail_get = true;
+        mock->calls.clear();
+        check(ec::market_request_refresh() == 1, "mock failing refresh requested");
+        host.poll();
+        check(ec::market_get_state() == ec::kMarketError && ec::market_get_last_error() == ec::kMarketErrNetwork,
+              "mock refresh network failure reports kMarketErrNetwork");
+        check(mock->calls.size() == 1 && mock->calls[0].path == "/index.json",
+              "mock failing refresh stopped after /index.json failure");
+        check(ec::market_request_install(1) == 1, "mock failing install requested");
+        host.poll();
+        check(ec::market_get_state() == ec::kMarketError && ec::market_get_last_error() == ec::kMarketErrNetwork,
+              "mock install network failure reports kMarketErrNetwork");
+        check(mock->calls.size() == 2 && mock->calls[1].path == "/carts/comm_game/cart.ember",
+              "mock failing install routed cart.ember through HttpTransport");
+        mock->fail_get = false;
+
+        // Leaderboard GET and POST JSON through injected transport (+ error handling)
+        ec_set_bootloader_mode(0);
+        check(ec::lb_set_cart("good_game", src_sha.c_str(), 2) == 1, "mock lb cart linked");
+        mock->calls.clear();
+        check(ec::lb_request_fetch("main", 4) == 1, "mock lb fetch requested");
+        host.poll();
+        check(ec::lb_get_status() == ec::kLbStatusReady && ec::lb_entry_count() == 2 &&
+              ec::lb_entry_at(0)->tag == "ACE" && ec::lb_entry_at(0)->score == 900 &&
+              ec::lb_entry_at(1)->tag == "BOB" && ec::lb_entry_at(1)->score == 500,
+              "mock lb fetch populated entries");
+        check(mock->calls.size() == 1 && mock->calls[0].method == "GET" &&
+              mock->calls[0].path == "/leaderboards/good_game?board=main&limit=20",
+              "mock lb fetch routed GET /leaderboards/<slug>?board=...&limit=20");
+
+        mock->calls.clear();
+        check(ec::lb_request_submit("zed", 3, 1234) == 1, "mock lb submit requested");
+        host.poll();
+        check(ec::lb_get_status() == ec::kLbStatusReady && ec::lb_get_my_rank() == 1 &&
+              ec::lb_entry_count() == 1 && ec::lb_entry_at(0)->tag == "ZED",
+              "mock lb submit updated rank and entries");
+        const std::string want_payload =
+            "{\"tag\":\"ZED\",\"score\":1234,\"board\":\"main\",\"cart_sha256\":\"" + src_sha + "\",\"version_code\":2}";
+        check(mock->calls.size() == 1 && mock->calls[0].method == "POST" &&
+              mock->calls[0].path == "/leaderboards/good_game" &&
+              mock->calls[0].body == want_payload,
+              "mock lb submit routed POST JSON with expected payload");
+
+        mock->fail_get = true;
+        check(ec::lb_request_fetch("main", 4) == 1, "mock failing lb fetch requested");
+        host.poll();
+        check(ec::lb_get_status() == ec::kLbStatusError, "mock lb fetch failure sets kLbStatusError");
+        mock->fail_get = false;
+
+        mock->fail_post = true;
+        check(ec::lb_request_submit("zed", 3, 1234) == 1, "mock failing lb submit requested");
+        host.poll();
+        check(ec::lb_get_status() == ec::kLbStatusError, "mock lb submit failure sets kLbStatusError");
+        mock->fail_post = false;
+
+        // set_http_transport swap + async worker capture safety
+        auto failing_mock = std::make_shared<MockTransport>();
+        failing_mock->fail_get = true;
+        lm::MarketHost async_host;
+        async_host.set_http_transport(failing_mock);
+        ec_set_bootloader_mode(1);
+        check(async_host.init("https://market.example.invalid/api/v1", pub_hex, dir, /*sync_mode=*/false, /*quiet=*/true),
+              "async mock MarketHost init succeeds");
+        check(ec::market_request_refresh() == 1, "async failing refresh requested");
+        async_host.poll();
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            while (async_host.busy() && since_ms(t0) < 5000) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        async_host.poll();
+        check(ec::market_get_state() == ec::kMarketError && ec::market_get_last_error() == ec::kMarketErrNetwork,
+              "async refresh via set_http_transport(failing_mock) fails cleanly");
+        async_host.set_http_transport(mock);
+        check(ec::market_request_refresh() == 1, "async succeeding refresh requested after swap");
+        async_host.poll();
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            while (async_host.busy() && since_ms(t0) < 5000) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        async_host.poll();
+        check(ec::market_get_state() == ec::kMarketReady && ec::market_entry_count() == 2,
+              "async refresh succeeds after swapping HttpTransport");
+
+        ec_lb_reset();
+        ec_market_clear_entries();
+        ec_set_bootloader_mode(0);
     }
 #endif
 

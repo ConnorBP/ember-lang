@@ -110,7 +110,7 @@ if (!isMainThread) {
   const fixtureDir = path.join(REPO, 'console', 'tests', 'fixtures', 'docs_insert');
   const fixtures = fs.readdirSync(fixtureDir).filter((f) => f.endsWith('.ember')).sort().map((f) => ({ file: path.join(fixtureDir, f), withBlock: true }));
   // carts too big for one worker are split into byte ranges, one worker per range: the stats merge by cart name below
-  const WORKERS = { 'homefire.ember': 4, 'romis_castle.ember': 8 };
+  const WORKERS = { 'cairnlight.ember': 8, 'ember_brawl.ember': 4, 'homefire.ember': 4, 'romis_castle.ember': 8, 'steamworks.ember': 4 };
   const split = [];
   shipped.forEach((c) => {
     const parts = WORKERS[path.basename(c.file)];

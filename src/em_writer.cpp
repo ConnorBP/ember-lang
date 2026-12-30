@@ -124,6 +124,110 @@ bool count_fits_u32(size_t n, std::string* err, const char* ctx) {
     return true;
 }
 
+bool preflight_debug_info(const EmModule& mod, std::string* err) {
+    if (!mod.debug_info) return true;
+    const EmDebugInfo& di = *mod.debug_info;
+    if (di.smap) {
+        if (di.smap->files.size() > MAX_DEBUG_FILES) {
+            if (err) *err = "em_writer: debug source-map file count exceeds limit";
+            return false;
+        }
+        for (const auto& f : di.smap->files) {
+            if (f.size() > MAX_NAME_SIZE) {
+                if (err) *err = "em_writer: debug source-map file name exceeds MAX_NAME_SIZE";
+                return false;
+            }
+            if (!name_fits_u16(f, err, "debug file name")) return false;
+        }
+        if (di.smap->segs.size() > MAX_DEBUG_SEGS) {
+            if (err) *err = "em_writer: debug source-map segment count exceeds limit";
+            return false;
+        }
+        for (const auto& s : di.smap->segs) {
+            if (di.smap->files.empty() || s.file >= di.smap->files.size()) {
+                if (err) *err = "em_writer: debug source-map segment references out-of-range file";
+                return false;
+            }
+        }
+    }
+    if (di.fns.size() > MAX_FUNCTIONS) {
+        if (err) *err = "em_writer: debug function count exceeds limit";
+        return false;
+    }
+    uint64_t total_entries = 0;
+    std::vector<uint8_t> seen(MAX_SLOTS, 0);
+    for (const auto& fn : di.fns) {
+        if (fn.slot_index >= MAX_SLOTS) {
+            if (err) *err = "em_writer: debug function slot_index exceeds MAX_SLOTS";
+            return false;
+        }
+        if (seen[fn.slot_index]) {
+            if (err) *err = "em_writer: duplicate debug table for slot " + std::to_string(fn.slot_index);
+            return false;
+        }
+        seen[fn.slot_index] = 1;
+        if (fn.entries.size() > MAX_DEBUG_ENTRIES_PER_FN) {
+            if (err) *err = "em_writer: debug entries exceed MAX_DEBUG_ENTRIES_PER_FN";
+            return false;
+        }
+        total_entries += fn.entries.size();
+        if (total_entries > MAX_DEBUG_ENTRIES_TOTAL) {
+            if (err) *err = "em_writer: total debug entries exceed MAX_DEBUG_ENTRIES_TOTAL";
+            return false;
+        }
+        for (size_t i = 1; i < fn.entries.size(); ++i) {
+            if (fn.entries[i].off <= fn.entries[i - 1].off) {
+                if (err) *err = "em_writer: debug entries must have strictly increasing offsets";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool emit_debug_section(std::ostream& ofs, const EmDebugInfo& di, std::string* err) {
+    std::ostringstream payload(std::ios::binary | std::ios::out);
+    if (di.smap) {
+        emit_u32_le(payload, static_cast<uint32_t>(di.smap->files.size()));
+        for (const auto& f : di.smap->files) {
+            emit_u16_le(payload, static_cast<uint16_t>(f.size()));
+            emit_string(payload, f);
+        }
+        emit_u32_le(payload, static_cast<uint32_t>(di.smap->segs.size()));
+        for (const auto& s : di.smap->segs) {
+            emit_u32_le(payload, s.out_first);
+            emit_u32_le(payload, s.count);
+            emit_u32_le(payload, s.file);
+            emit_u32_le(payload, s.src_first);
+        }
+    } else {
+        emit_u32_le(payload, 0u);  // file_count
+        emit_u32_le(payload, 0u);  // seg_count
+    }
+    emit_u32_le(payload, static_cast<uint32_t>(di.fns.size()));
+    for (const auto& fn : di.fns) {
+        emit_u32_le(payload, fn.slot_index);
+        emit_u32_le(payload, static_cast<uint32_t>(fn.entries.size()));
+        for (const auto& e : fn.entries) {
+            emit_u32_le(payload, e.off);
+            emit_u32_le(payload, e.line);
+            emit_u32_le(payload, e.col);
+        }
+    }
+    payload.flush();
+    const std::string bytes = payload.str();
+    if (!count_fits_u32(bytes.size(), err, "debug_len") || bytes.size() > MAX_FILE_SIZE) {
+        if (err) *err = "em_writer: debug section exceeds size limit";
+        return false;
+    }
+    emit_u32_le(ofs, EM_DEBUG_MAGIC);
+    emit_u32_le(ofs, EM_DEBUG_VERSION);
+    emit_u32_le(ofs, static_cast<uint32_t>(bytes.size()));
+    if (!bytes.empty())
+        ofs.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    return true;
+}
+
 } // namespace
 
 // ---- shared pre-flight: bounds-check every disk-controlled count/size so we
@@ -166,6 +270,7 @@ bool preflight_em_module(const EmModule& mod, std::string* err, uint64_t& rodata
     rodata_total_out = rodata_total_acc;
     for (const auto& [nm, slot] : mod.name_table)
         if (!name_fits_u16(nm, err, "name-table entry")) return false;
+    if (!preflight_debug_info(mod, err)) return false;
     return true;
 }
 
@@ -250,6 +355,9 @@ bool emit_em_content(std::ostream& ofs, const EmModule& mod, uint32_t version,
         emit_u16_le(ofs, static_cast<uint16_t>(nm.size()));
         emit_string(ofs, nm);
         emit_u32_le(ofs, slot);
+    }
+    if (mod.debug_info) {
+        if (!emit_debug_section(ofs, *mod.debug_info, err)) return false;
     }
     return true;
 }

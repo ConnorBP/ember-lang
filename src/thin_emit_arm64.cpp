@@ -4841,12 +4841,14 @@ struct EmitCtx {
         // For Mod, we need the dividend AFTER the divide; save it in x11.
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
+        const TrapOpsA64 zops{XReg::x9, true, XReg::x10, 0};
+        const TrapOpsA64 oops{XReg::x9, true, XReg::x10, -1};
         Label nonzero = e.alloc_label();
-        if (ctx.audio.cold) e.cbz64(XReg::x10, cold_trap(int(TrapReason::DivByZero), "integer division by zero"));
+        if (ctx.audio.cold) e.cbz64(XReg::x10, cold_trap(int(TrapReason::DivByZero), "integer division by zero", &zops));
         else {
         e.cmp_reg_imm(XReg::x10, 0);
         e.b_cond(ArmCond::ne, nonzero);
-        emit_trap(int(TrapReason::DivByZero), "integer division by zero");
+        emit_trap(int(TrapReason::DivByZero), "integer division by zero", &zops);
         }
         e.bind(nonzero);
         if (!is_unsigned && ctx.audio.cold) {
@@ -4856,7 +4858,7 @@ struct EmitCtx {
             e.b_cond(ArmCond::ne, safe);
             e.mov_reg_imm64(XReg::x12, dbits >= 64 ? int64_t(INT64_MIN) : -(int64_t(1) << (dbits - 1)));
             e.cmp_reg(XReg::x9, XReg::x12);
-            e.b_cond(ArmCond::eq, cold_trap(int(TrapReason::DivOverflow), "signed division overflow"));
+            e.b_cond(ArmCond::eq, cold_trap(int(TrapReason::DivOverflow), "signed division overflow", &oops));
             e.bind(safe);
             e.sdiv_reg(XReg::x12, XReg::x9, XReg::x10);
         } else if (!is_unsigned) {
@@ -4873,7 +4875,7 @@ struct EmitCtx {
             e.b_cond(ArmCond::eq, overflow);
             e.b(safe);
             e.bind(overflow);
-            emit_trap(int(TrapReason::DivOverflow), "signed division overflow");
+            emit_trap(int(TrapReason::DivOverflow), "signed division overflow", &oops);
             e.bind(not_minus1);
             e.bind(safe);
             // quotient = sdiv x12, x9, x10

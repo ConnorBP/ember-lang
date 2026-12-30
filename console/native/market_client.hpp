@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -603,6 +604,60 @@ inline bool http_post_json_bounded(const MarketUrl& base, const std::string& rel
                                    std::vector<uint8_t>& out) {
     if (base.is_https) return http_post_json_https_curl(base, rel_path, json_body, max_bytes, out);
     return http_post_json_loopback(base, rel_path, json_body, max_bytes, 8000, out);
+}
+
+// Pluggable HTTP transport for MarketHost (tests inject a deterministic mock;
+// Windows/macOS/iOS backends can plug in WinHTTP/NSURLSession without touching MarketHost).
+struct HttpTransport {
+    virtual ~HttpTransport() = default;
+    virtual bool get(const MarketUrl& base, const std::string& rel_path,
+                     size_t max_bytes, std::vector<uint8_t>& out) = 0;
+    virtual bool post_json(const MarketUrl& base, const std::string& rel_path,
+                           const std::string& json_body, size_t max_bytes,
+                           std::vector<uint8_t>& out) = 0;
+};
+
+struct LoopbackHttpTransport : HttpTransport {
+    explicit LoopbackHttpTransport(int timeout_ms = 8000) : timeout_ms_(timeout_ms) {}
+    bool get(const MarketUrl& base, const std::string& rel_path,
+             size_t max_bytes, std::vector<uint8_t>& out) override {
+        if (base.is_https) {
+            out.clear();
+            return false;
+        }
+        return http_get_loopback(base, rel_path, max_bytes, timeout_ms_, out);
+    }
+    bool post_json(const MarketUrl& base, const std::string& rel_path,
+                   const std::string& json_body, size_t max_bytes,
+                   std::vector<uint8_t>& out) override {
+        if (base.is_https) {
+            out.clear();
+            return false;
+        }
+        return http_post_json_loopback(base, rel_path, json_body, max_bytes, timeout_ms_, out);
+    }
+
+private:
+    int timeout_ms_;
+};
+
+struct CurlHttpTransport : HttpTransport {
+    bool get(const MarketUrl& base, const std::string& rel_path,
+             size_t max_bytes, std::vector<uint8_t>& out) override {
+        if (base.is_https) return http_get_https_curl(base, rel_path, max_bytes, out);
+        return http_get_loopback(base, rel_path, max_bytes, 8000, out);
+    }
+    bool post_json(const MarketUrl& base, const std::string& rel_path,
+                   const std::string& json_body, size_t max_bytes,
+                   std::vector<uint8_t>& out) override {
+        if (base.is_https) return http_post_json_https_curl(base, rel_path, json_body, max_bytes, out);
+        return http_post_json_loopback(base, rel_path, json_body, max_bytes, 8000, out);
+    }
+};
+
+inline std::shared_ptr<HttpTransport> default_http_transport() {
+    static const std::shared_ptr<HttpTransport> kDefault = std::make_shared<CurlHttpTransport>();
+    return kDefault;
 }
 
 // ------------------------------------------------------------------ Minimal strict JSON parser
@@ -1189,11 +1244,19 @@ struct LbAsyncResult {
 
 class MarketHost {
 public:
+    explicit MarketHost(std::shared_ptr<HttpTransport> transport = nullptr)
+        : transport_(transport ? std::move(transport) : default_http_transport()) {}
+
     ~MarketHost() {
         worker_cancel_.store(true);   // the program is leaving: the requests in flight end at once, not after their own timeouts
         lb_cancel_.store(true);
         join_worker();
         join_lb_worker();
+    }
+
+    void set_http_transport(std::shared_ptr<HttpTransport> transport) {
+        std::lock_guard<std::mutex> lk(transport_mtx_);
+        transport_ = transport ? std::move(transport) : default_http_transport();
     }
 
     bool init(const std::string& url_str, const std::string& dev_pubkey_hex,
@@ -1281,16 +1344,17 @@ public:
 
         // 2. Check for new refresh request from bootloader cart
         if (ec_market_take_refresh_request()) {
+            std::shared_ptr<HttpTransport> tr = current_transport();
             if (sync_mode_) {
-                RefreshResult r = do_refresh_work(url_);
+                RefreshResult r = do_refresh_work(url_, tr);
                 apply_refresh(r);
             } else {
                 join_worker();
                 MarketUrl u = url_;
                 busy_.store(true);
-                worker_ = std::thread([this, u]() {
+                worker_ = std::thread([this, u, tr]() {
                     NetScope scope(&worker_cancel_, 0);
-                    RefreshResult r = do_refresh_work(u);
+                    RefreshResult r = do_refresh_work(u, tr);
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
                         pending_refresh_ = std::move(r);
@@ -1314,18 +1378,19 @@ public:
             if (size_t(inst_idx) < cached_entries_.size()) {
                 want_icon = cached_entries_[size_t(inst_idx)].has_icon;
             }
+            std::shared_ptr<HttpTransport> tr = current_transport();
             if (sync_mode_) {
                 ec_market_set_progress(25);
-                InstallResult r = do_install_work(url_, inst_idx, slug, want_icon);
+                InstallResult r = do_install_work(url_, tr, inst_idx, slug, want_icon);
                 apply_install(r);
             } else {
                 join_worker();
                 ec_market_set_progress(20);
                 MarketUrl u = url_;
                 busy_.store(true);
-                worker_ = std::thread([this, u, inst_idx, slug, want_icon]() {
+                worker_ = std::thread([this, u, tr, inst_idx, slug, want_icon]() {
                     NetScope scope(&worker_cancel_, 0);
-                    InstallResult r = do_install_work(u, inst_idx, slug, want_icon);
+                    InstallResult r = do_install_work(u, tr, inst_idx, slug, want_icon);
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
                         pending_install_ = std::move(r);
@@ -1348,6 +1413,13 @@ private:
     MarketUrl url_;
     std::string install_dir_;
     std::vector<FetchedEntry> cached_entries_;
+
+    mutable std::mutex transport_mtx_;
+    std::shared_ptr<HttpTransport> transport_;
+    std::shared_ptr<HttpTransport> current_transport() const {
+        std::lock_guard<std::mutex> lk(transport_mtx_);
+        return transport_;
+    }
 
     std::mutex mtx_;
     std::thread worker_;
@@ -1406,7 +1478,9 @@ private:
         return true;
     }
 
-    static LbAsyncResult do_lb_work(const MarketUrl& u, int req_type, uint64_t epoch,
+    static LbAsyncResult do_lb_work(const MarketUrl& u,
+                                    const std::shared_ptr<HttpTransport>& transport,
+                                    int req_type, uint64_t epoch,
                                     const std::string& slug, const std::string& board,
                                     const std::string& tag, int score,
                                     const std::string& sha256, int version_code) {
@@ -1414,14 +1488,15 @@ private:
         res.done = true;
         res.epoch = epoch;
         res.is_submit = (req_type == ember::console::kLbReqSubmit);
-        if (!ember::console::lb_is_valid_game_slug(slug.c_str(), slug.size()) ||
+        if (!transport ||
+            !ember::console::lb_is_valid_game_slug(slug.c_str(), slug.size()) ||
             !ember::console::lb_is_valid_board(board.c_str(), board.size())) {
             return res;
         }
         std::vector<uint8_t> body;
         if (!res.is_submit) {
             const std::string path = "/leaderboards/" + slug + "?board=" + board + "&limit=20";
-            if (!http_get_bounded(u, path, 65536, body)) return res;
+            if (!transport->get(u, path, 65536, body)) return res;
         } else {
             std::string norm_tag;
             if (!ember::console::lb_validate_and_normalize_tag(tag.c_str(), tag.size(), norm_tag) ||
@@ -1433,7 +1508,7 @@ private:
             if (sha256.size() == 64) payload += ",\"cart_sha256\":\"" + sha256 + "\"";
             if (version_code > 0) payload += ",\"version_code\":" + std::to_string(version_code);
             payload += "}";
-            if (!http_post_json_bounded(u, "/leaderboards/" + slug, payload, 65536, body)) return res;
+            if (!transport->post_json(u, "/leaderboards/" + slug, payload, 65536, body)) return res;
         }
         std::string text(reinterpret_cast<const char*>(body.data()), body.size());
         JsonVal root;
@@ -1501,15 +1576,16 @@ private:
             epoch = lb_epoch_;
         }
 
+        std::shared_ptr<HttpTransport> tr = current_transport();
         if (sync_mode_) {
-            LbAsyncResult r = do_lb_work(url_, req_type, epoch, slug, board, tag, score, sha, vc);
+            LbAsyncResult r = do_lb_work(url_, tr, req_type, epoch, slug, board, tag, score, sha, vc);
             apply_lb_result(r);
         } else {
             lb_busy_.store(true);
             MarketUrl u = url_;
-            lb_worker_ = std::thread([this, u, req_type, epoch, slug, board, tag, score, sha, vc]() {
+            lb_worker_ = std::thread([this, u, tr, req_type, epoch, slug, board, tag, score, sha, vc]() {
                 NetScope scope(&lb_cancel_, 0);
-                LbAsyncResult r = do_lb_work(u, req_type, epoch, slug, board, tag, score, sha, vc);
+                LbAsyncResult r = do_lb_work(u, tr, req_type, epoch, slug, board, tag, score, sha, vc);
                 {
                     std::lock_guard<std::mutex> lk(lb_mtx_);
                     pending_lb_ = std::move(r);
@@ -1522,12 +1598,12 @@ private:
     // The whole refresh (the index and every picture) may take 30 seconds, and it stops asking for pictures after two that did not come.
     static constexpr int kRefreshDeadlineMs = 30000;
     static constexpr int kInstallDeadlineMs = 60000;
-    static RefreshResult do_refresh_work(const MarketUrl& u) {
+    static RefreshResult do_refresh_work(const MarketUrl& u, const std::shared_ptr<HttpTransport>& transport) {
         NetScope scope(nullptr, kRefreshDeadlineMs);
         RefreshResult res;
         res.done = true;
         std::vector<uint8_t> body;
-        if (!http_get_bounded(u, "/index.json", 512 * 1024, body)) {
+        if (!transport || !transport->get(u, "/index.json", 512 * 1024, body)) {
             res.err = ember::console::kMarketErrNetwork;
             return res;
         }
@@ -1553,7 +1629,7 @@ private:
             if (!ember::console::is_safe_cart_name(fe.slug.c_str(), fe.slug.size())) continue;
             if (fe.has_icon && icon_failures < 2) {
                 std::vector<uint8_t> ibuf;
-                if (http_get_bounded(u, "/carts/" + fe.slug + "/icon.bmp", ember::console::kMaxBmpBytes, ibuf)) {
+                if (transport->get(u, "/carts/" + fe.slug + "/icon.bmp", ember::console::kMaxBmpBytes, ibuf)) {
                     fe.icon_bytes = std::move(ibuf);
                     icon_failures = 0;
                 } else {
@@ -1566,7 +1642,8 @@ private:
         return res;
     }
 
-    static InstallResult do_install_work(const MarketUrl& u, int idx, const std::string& slug, bool want_icon) {
+    static InstallResult do_install_work(const MarketUrl& u, const std::shared_ptr<HttpTransport>& transport,
+                                         int idx, const std::string& slug, bool want_icon) {
         NetScope scope(nullptr, kInstallDeadlineMs);
         InstallResult res;
         res.done = true;
@@ -1575,12 +1652,12 @@ private:
             res.err = ember::console::kMarketErrBadJson;
             return res;
         }
-        if (!http_get_bounded(u, "/carts/" + slug + "/cart.ember", size_t(ember::console::kMaxSourceBytes), res.src_bytes)) {
+        if (!transport || !transport->get(u, "/carts/" + slug + "/cart.ember", size_t(ember::console::kMaxSourceBytes), res.src_bytes)) {
             res.err = ember::console::kMarketErrNetwork;
             return res;
         }
         if (want_icon) {
-            http_get_bounded(u, "/carts/" + slug + "/icon.bmp", ember::console::kMaxBmpBytes, res.icon_bytes);
+            transport->get(u, "/carts/" + slug + "/icon.bmp", ember::console::kMaxBmpBytes, res.icon_bytes);
         }
         return res;
     }

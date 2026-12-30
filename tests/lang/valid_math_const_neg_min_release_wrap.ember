@@ -1,4 +1,5 @@
 // expect: 42
+// release-only
 // Release keeps two's-complement wrap: -MIN folds to MIN at every width (see
 // sema_invalid_math_const_neg_min_*_debug for the --debug error).
 const X8: i8 = 127;

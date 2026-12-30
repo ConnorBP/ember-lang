@@ -214,4 +214,13 @@ inline constexpr int64_t THIN_PASS_BACKEND_FRAME_RESERVE = 256;
 // room). A pass that would go deeper must stop (or skip the site).
 int64_t thin_max_pass_frame_depth(const ThinFunction& f);
 
+// Verify the CFG-aware GC root-home invariant (follow-up (i)): no ordinary
+// LoadFrame (src1 == 0) of a GC-root slot (in f.frame.gc_ptr_frame_offs) has a
+// use reachable along a CFG path that writes that slot without redefining the
+// vreg. Uses forward bitset dataflow over the CFG so a write on one branch and
+// a use on a disjoint branch do not trigger a false positive. Returns true when
+// valid; on failure writes a concise diagnostic to `err` (if non-null) and
+// returns false.
+bool verify_gc_roothome_cfg(const ThinFunction& f, std::string* err = nullptr);
+
 } // namespace ember

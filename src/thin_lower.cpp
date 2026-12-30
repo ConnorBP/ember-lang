@@ -1751,6 +1751,14 @@ struct ThinLowerer {
         }
         return view_exposed.count(name) != 0;
     }
+    // (R2) Does e contain any AssignExpr (covers =, compound +=/..., ++/--)?
+    static bool expr_has_assign(const Expr& e) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) { if (!found && ast_as<const AssignExpr*>(&n)) found = true; };
+        v.expr(e);
+        return found;
+    }
     // (R2) Does e contain a non-elided call (which may write through a view)?
     static bool expr_has_call(const Expr& e) {
         bool found = false;
@@ -5274,6 +5282,47 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     }
     in.ret_type = ret_ty;
 
+    // Pre-scan operands once for AssignExpr and view-exposed struct-Ident args
+    // (follow-up (g)). When no relevant operand contains an AssignExpr, skip
+    // collect_local_writes and FrameRanges copying; when no non-final operand
+    // is a local view-exposed struct-Ident, skip later_calls as well.
+    bool need_writes = false;
+    bool need_calls = false;
+    if (ops.size() > 1 || (c.is_lambda_call && !ops.empty())) {
+        for (size_t i = c.is_lambda_call ? 0 : 1; i < ops.size(); ++i) {
+            if (expr_has_assign(*ops[i].e)) { need_writes = true; break; }
+        }
+        for (size_t i = 0; i + 1 < ops.size(); ++i) {
+            if (!ops[i].is_struct) continue;
+            if (auto* id = ast_as<const Ident*>(ops[i].e)) {
+                if (locals.count(id->name) && local_view_exposed(id->name)) {
+                    need_calls = true;
+                    break;
+                }
+            }
+        }
+    }
+    // later_writes[i]: frame ranges of the locals operands i.. assign (index 0
+    // is only populated for lambda calls, whose target runs before ops[0]).
+    std::vector<FrameRanges> later_writes;
+    if (need_writes) {
+        later_writes.resize(ops.size() + 1);
+        const size_t lo = c.is_lambda_call ? 0 : 1;
+        for (size_t i = ops.size(); i-- > lo;) {
+            later_writes[i] = later_writes[i + 1];
+            collect_local_writes(*ops[i].e, later_writes[i]);
+        }
+    }
+    std::vector<bool> later_calls;
+    if (need_calls) {
+        later_calls.assign(ops.size() + 1, false);
+        for (size_t i = ops.size(); i-- > 1;) {
+            later_calls[i] = later_calls[i + 1] || expr_has_call(*ops[i].e) ||
+                             (need_writes && expr_writes_via_slice(*ops[i].e));
+        }
+    }
+    const FrameRanges empty_ranges;
+
     // Red 6: lambda call (is_lambda_call). A lambda value is {slot, env_ptr};
     // the call prepends env_ptr as the hidden first arg (word 0) + dispatches
     // via the slot. Lower the lambda target → {slot_vreg, env_ptr_vreg}, then
@@ -5289,10 +5338,9 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         // K4: home the {slot, env} pair (a lambda-returning call target would
         // otherwise sit in x0:x1 while the arguments are evaluated).
         LoweredValue lv0 = lower_expr(*c.lambda_target);
-        {
-            FrameRanges later;
-            for (auto& op : ops) collect_local_writes(*op.e, later);
-            if (needs_root_snapshot(lv0, later)) { lambda_snap_tmp = snapshot_store(lv0, loc); lambda_snap_ty = lv0.ty; }
+        if (need_writes && needs_root_snapshot(lv0, later_writes[0])) {
+            lambda_snap_tmp = snapshot_store(lv0, loc);
+            lambda_snap_ty = lv0.ty;
         }
         LoweredValue lv = home_slice(lv0, loc);
         lambda_env_idx = ret_struct ? 1 : 0;
@@ -5334,21 +5382,14 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     // RC30: struct-argument value temps, released once the call (their sole
     // consumer: the callee gets a copy of the words) has been emitted.
     std::vector<int32_t> arg_value_temps;
-    // later_writes[i]: frame ranges of the locals operands i+1.. assign.
-    std::vector<FrameRanges> later_writes(ops.size() + 1);
-    std::vector<bool> later_calls(ops.size() + 1, false);
-    for (size_t i = ops.size(); i-- > 0;) {
-        later_writes[i] = later_writes[i + 1];
-        collect_local_writes(*ops[i].e, later_writes[i]);
-        later_calls[i] = later_calls[i + 1] || expr_has_call(*ops[i].e) || expr_writes_via_slice(*ops[i].e);
-    }
     struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
     std::vector<Snap> snaps;
     std::vector<int32_t> copy_gc_words;  // GC words of pooled struct-arg copies: zeroed right after the call
     size_t op_i = 0;
     // args
     for (auto& op : ops) {
-        const FrameRanges& later = later_writes[++op_i];
+        ++op_i;
+        const FrameRanges& later = later_writes.empty() ? empty_ranges : later_writes[op_i];
         if (op.is_struct) {
             // struct-by-value: bare Ident (local/global) / StructLit / struct-returning Call.
             if (auto* id = ast_as<const Ident*>(op.e)) {
@@ -5357,7 +5398,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                     int32_t src = it->second;
                     const int32_t n = struct_size(op.ty);
                     if (n > 0 && (ranges_overlap(later, src, int64_t(src) + n) ||
-                                  (later_calls[op_i] && local_view_exposed(id->name)))) {
+                                  (!later_calls.empty() && later_calls[op_i] && local_view_exposed(id->name)))) {
                         int32_t temp_off = acquire_value_temp(op.ty);
                         copy_frame_frame(temp_off, src, n, op.e->loc);
                         arg_value_temps.push_back(temp_off);

@@ -468,6 +468,112 @@ bool tw_debug_trap_leaf(const std::string& src, bool debug, bool& has_table, boo
     err = "no main";
     return false;
 }
+// Win64 tree-walker runner for multi-function scripts with use_context_reg = true
+// (needed for `throw` and cross-frame trap backtraces) and optional enable_peephole.
+struct TwDbgRun {
+    bool ok = false;
+    bool has_tables = false;
+    bool trapped = false;
+    TrapReason trap = TrapReason::None;
+    int64_t thrown_value = 0;
+    TrapLocation loc;
+    std::map<std::string, std::vector<uint8_t>> bytes;
+    std::map<std::string, std::vector<DebugLocEntry>> tables;
+    std::string err;
+};
+__attribute__((noinline)) bool tw_dbg_run_ctx(void* entry, context_t* c) {
+    c->has_checkpoint = true;
+    if (EMBER_SETJMP(c->checkpoint)) { c->has_checkpoint = false; return true; }
+    // Win64 callee-saved r14 holds context_t*; align rsp to 16 and reserve 32-byte shadow space.
+    void* fn = entry;
+    context_t* cp = c;
+    __asm__ __volatile__(
+        "push %%r14\n\t"
+        "push %%r15\n\t"
+        "mov %%rsp, %%r15\n\t"
+        "and $-16, %%rsp\n\t"
+        "sub $32, %%rsp\n\t"
+        "mov %%rcx, %%r14\n\t"
+        "call *%%rax\n\t"
+        "mov %%r15, %%rsp\n\t"
+        "pop %%r15\n\t"
+        "pop %%r14\n\t"
+        : "+a"(fn), "+c"(cp)
+        :
+        : "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "memory", "cc");
+    c->has_checkpoint = false;
+    return false;
+}
+TwDbgRun tw_debug_trap_module(const std::string& src, const char* file,
+                              bool debug, bool peephole, bool use_ctx_reg) {
+    TwDbgRun out;
+    auto lr = tokenize(src, file);
+    if (!lr.ok) { out.err = "lex: " + lr.error; return out; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { out.err = "parse: " + pr.error; return out; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    auto layouts = build_struct_layouts(prog);
+    NativeTable nt;
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) { out.err = "sema: " + (sr.errors.empty() ? std::string() : sr.errors[0].msg); return out; }
+    g_globals_for_codegen = nullptr;
+    auto ectx = std::make_unique<context_t>();
+    ectx->max_call_depth = 64;
+    ectx->budget_remaining = int64_t(1) << 40;
+    DispatchTable table(prog.funcs.size());
+    CodeGenCtx ctx;
+    ctx.globals_base = 0x10000000;
+    ctx.dispatch_base = int64_t(table.base());
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    ctx.use_context_reg = use_ctx_reg;
+    ctx.enable_peephole = peephole;
+    ctx.trap_stub = reinterpret_cast<void*>(&tw_dbg_trap);
+    ctx.trap_ctx = use_ctx_reg ? nullptr : ectx.get();
+    ctx.debug_trap_locs = debug;
+    if (debug) {
+        auto sm = std::make_shared<SourceMap>();
+        sm->files.push_back(file);
+        ctx.debug_source_map = sm;
+    }
+    std::vector<CompiledFn> fns;
+    fns.reserve(prog.funcs.size());
+    auto cleanup = [&]() {
+        for (auto& cf : fns) {
+            if (cf.debug_locs && cf.entry) debug_locs_unregister(cf.entry);
+            if (cf.exec) free_executable(cf.exec);
+        }
+    };
+    out.has_tables = !prog.funcs.empty();
+    for (auto& fn : prog.funcs) {
+        CompiledFn cf;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &out.err)) { cleanup(); return out; }
+        out.bytes[fn.name] = cf.bytes;
+        if (cf.debug_locs) out.tables[fn.name] = cf.debug_locs->entries;
+        else out.has_tables = false;
+        if (!finalize(cf) || !cf.entry) { out.err = fn.name + ": finalize failed"; cleanup(); return out; }
+        if (cf.debug_locs) debug_locs_register(cf.entry, cf.bytes.size(), cf.debug_locs);
+        table.set(fn.slot, cf.entry);
+        fns.push_back(std::move(cf));
+    }
+    auto it = slots.find("main");
+    if (it == slots.end()) { out.err = "no main"; cleanup(); return out; }
+    out.trapped = use_ctx_reg ? tw_dbg_run_ctx(table.get(it->second), ectx.get())
+                              : [&]() { g_tw_dbg_ctx.last_trap = TrapReason::None;
+                                        g_tw_dbg_ctx.last_trap_loc = TrapLocation();
+                                        return tw_dbg_run(table.get(it->second)); }();
+    context_t& res = use_ctx_reg ? *ectx : g_tw_dbg_ctx;
+    out.trap = res.last_trap;
+    out.thrown_value = res.thrown_value;
+    out.loc = res.last_trap_loc;
+    cleanup();
+    out.ok = true;
+    return out;
+}
 #endif
 // The `n` bytes right after the first `add rsp, imm32` (48 81 C4 imm32) that
 // follows the baked imm64 `target` (a native's call site), or {} if absent.
@@ -1214,6 +1320,63 @@ int main() {
             ok = tw_debug_trap_leaf(src, false, tab2, trapped2, tr2, loc2, e2);
             check(ok && !tab2 && trapped2 && tr2 == TrapReason::BoundsCheck && !loc2.known,
                   "[16] tw release: no debug table and no location", e2);
+            // GA-DIAG-04: enable_peephole + debug_trap_locs keeps code offsets and debug tables identical.
+            auto same_entries = [](const std::vector<DebugLocEntry>& a,
+                                   const std::vector<DebugLocEntry>& b) {
+                if (a.size() != b.size()) return false;
+                for (size_t i = 0; i < a.size(); ++i)
+                    if (a[i].off != b[i].off || a[i].line != b[i].line || a[i].col != b[i].col) return false;
+                return true;
+            };
+            TwDbgRun np = tw_debug_trap_module(src, "tw_case.ember", true, false, true);
+            TwDbgRun pp = tw_debug_trap_module(src, "tw_case.ember", true, true, true);
+            check(np.ok && pp.ok && np.has_tables && pp.has_tables &&
+                  np.bytes["main"] != pp.bytes["main"] &&
+                  np.bytes["main"].size() == pp.bytes["main"].size() &&
+                  same_entries(np.tables["main"], pp.tables["main"]),
+                  "[16] tw --debug + peephole: SmartImm rewrites bytes without shifting offsets or debug_locs",
+                  np.ok ? (pp.ok ? "" : pp.err) : np.err);
+            check(pp.trapped && pp.trap == TrapReason::BoundsCheck &&
+                  pp.loc.known && pp.loc.site.file == "tw_case.ember" &&
+                  pp.loc.site.fn == "main" && pp.loc.site.line == 4 && pp.loc.site.col == 12 &&
+                  pp.loc.operand_count == 2 && pp.loc.operands[0] == 5 && pp.loc.operands[1] == 3,
+                  "[16] tw --debug + peephole: bounds trap keeps exact location and operands", pp.err);
+            // GA-DIAG-04: runtime_trap_debugloc_throw.ember on the Win64 tree-walker (use_context_reg=true).
+            const std::string tsrc = slurp(std::string(EMBER_LANG_FIXTURES) + "/runtime_trap_debugloc_throw.ember");
+            TwDbgRun th0 = tw_debug_trap_module(tsrc, "runtime_trap_debugloc_throw.ember", true, false, true);
+            TwDbgRun thp = tw_debug_trap_module(tsrc, "runtime_trap_debugloc_throw.ember", true, true, true);
+            TwDbgRun thr = tw_debug_trap_module(tsrc, "runtime_trap_debugloc_throw.ember", false, false, true);
+            check(!tsrc.empty() && th0.ok && th0.has_tables && th0.trapped &&
+                  th0.trap == TrapReason::UnhandledThrow && th0.thrown_value == 42 &&
+                  th0.loc.known && th0.loc.site.file == "runtime_trap_debugloc_throw.ember" &&
+                  th0.loc.site.fn == "fail" && th0.loc.site.line == 8 && th0.loc.site.col == 5 &&
+                  th0.loc.callers.size() == 1 && th0.loc.callers[0].fn == "main" &&
+                  th0.loc.callers[0].file == "runtime_trap_debugloc_throw.ember" &&
+                  th0.loc.callers[0].line == 11 && th0.loc.callers[0].col == 18,
+                  "[16] tw --debug: runtime_trap_debugloc_throw reports fail:8:5, thrown 42, caller main:11:18",
+                  th0.ok ? (th0.loc.site.fn + ":" + std::to_string(th0.loc.site.line) + ":" +
+                            std::to_string(th0.loc.site.col) + " callers=" + std::to_string(th0.loc.callers.size()))
+                         : th0.err);
+            bool th_rewrote = false;
+            bool th_same_sz = th0.bytes.size() == thp.bytes.size() && th0.tables.size() == thp.tables.size();
+            for (const auto& kv : th0.bytes) {
+                auto bi = thp.bytes.find(kv.first);
+                if (bi == thp.bytes.end() || bi->second.size() != kv.second.size()) { th_same_sz = false; break; }
+                if (bi->second != kv.second) th_rewrote = true;
+                auto ti0 = th0.tables.find(kv.first), tip = thp.tables.find(kv.first);
+                if (ti0 == th0.tables.end() || tip == thp.tables.end() || !same_entries(ti0->second, tip->second))
+                    th_same_sz = false;
+            }
+            check(thp.ok && th_rewrote && th_same_sz && thp.trapped &&
+                  thp.trap == TrapReason::UnhandledThrow && thp.thrown_value == 42 &&
+                  thp.loc.known && thp.loc.site.fn == "fail" && thp.loc.site.line == 8 && thp.loc.site.col == 5 &&
+                  thp.loc.callers.size() == 1 && thp.loc.callers[0].fn == "main" &&
+                  thp.loc.callers[0].line == 11 && thp.loc.callers[0].col == 18,
+                  "[16] tw --debug + peephole: runtime_trap_debugloc_throw rewrites bytes with identical tables and report",
+                  thp.ok ? "" : thp.err);
+            check(thr.ok && !thr.has_tables && thr.trapped && thr.trap == TrapReason::UnhandledThrow &&
+                  thr.thrown_value == 42 && !thr.loc.known,
+                  "[16] tw release: runtime_trap_debugloc_throw has no debug table and no location", thr.err);
         }
         {
             std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_len_matchdefer.ember");

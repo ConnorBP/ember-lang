@@ -892,13 +892,15 @@ struct EmitCtx {
         mov_imm64(Reg::r10, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
         e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
         e.jmp(safe); e.bind(overflow);
-        emit_trap(int(TrapReason::DivOverflow), "signed division overflow"); e.bind(safe);
+        const TrapOps oops{Reg::rax, true, Reg::rcx, -1};
+        emit_trap(int(TrapReason::DivOverflow), "signed division overflow", &oops); e.bind(safe);
     }
     void emit_integer_divmod(bool want_mod, bool is_unsigned, int bits = 64) {
         if (!is_unsigned) { sext_rax(bits); sext_rcx(bits); }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
-        emit_trap(int(TrapReason::DivByZero), "integer division by zero"); e.bind(nonzero);
+        const TrapOps zops{Reg::rax, true, Reg::rcx, 0};
+        emit_trap(int(TrapReason::DivByZero), "integer division by zero", &zops); e.bind(nonzero);
         if (!is_unsigned) {
             emit_min_over_neg1_trap(bits);
             e.byte(0x48); e.byte(0x99);              // cqo

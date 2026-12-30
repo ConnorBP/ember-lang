@@ -111,7 +111,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -2678,6 +2681,325 @@ void run_forward_pair_split_checks() {
     ck(d && d->op == ThinOp::Move, "FWD-PAIR control: a plain store/load pair is still forwarded");
 }
 
+// ─── CFG-aware GC root-home verifier (follow-up (i)) ───
+void run_gc_roothome_cfg_checks() {
+    std::printf("\n--- verify_gc_roothome_cfg ---\n");
+    std::string err;
+
+    // 1. Valid: LoadFrame of GC-root slot used BEFORE any write in same block.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr use = mk(ThinOp::Add, 2, 1, 0, 8, -32);
+        ThinInstr z = mk(ThinOp::ConstInt, 3, 0, 0, 0, -40);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 3, 0, 0, -24);
+        ThinFunction f = one_block({ld, use, z, clr}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: use before slot clear in same block");
+    }
+
+    // 2. Valid: StoreFrame overwriting slot WITH the loaded vreg itself reads before write.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr st = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, -40);
+        ThinFunction f = one_block({ld, st, z}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: StoreFrame reads vreg before writing its own slot");
+    }
+
+    // 3. Valid (CFG-aware!): write on `then` branch, use on disjoint `else` branch.
+    //    A linear scanner produces a false positive here.
+    {
+        ThinFunction f;
+        f.name = "disjoint_branches";
+        f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+        f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+        f.frame.gc_ptr_frame_offs = {-24};
+        ThinBlock b0; b0.id = 0;
+        b0.instrs = {
+            mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24),
+            mk(ThinOp::ConstInt, 6, 0, 0, 1, -64)
+        };
+        b0.term.kind = TermKind::Branch; b0.term.cond = 6; b0.term.target = 1; b0.term.false_target = 2;
+        ThinBlock b1; b1.id = 1;
+        b1.instrs = {
+            mk(ThinOp::ConstInt, 5, 0, 0, 0, -56),
+            mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24)
+        };
+        b1.term.kind = TermKind::Jmp; b1.term.target = 3;
+        ThinBlock b2; b2.id = 2;
+        b2.instrs = {mk(ThinOp::Add, 2, 1, 0, 8, -48)};
+        b2.term.kind = TermKind::Return; b2.term.ret = 2;
+        ThinBlock b3; b3.id = 3;
+        b3.instrs = {mk(ThinOp::ConstInt, 7, 0, 0, 0, -40)};
+        b3.term.kind = TermKind::Return; b3.term.ret = 7;
+        f.blocks = {b0, b1, b2, b3};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: write on then branch, use on disjoint else branch");
+    }
+
+    // 4. Valid: vreg redefined after write before subsequent use.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+        ThinInstr redef = mk(ThinOp::ConstInt, 1, 0, 0, 99, -40);
+        ThinInstr use = mk(ThinOp::Add, 2, 1, 0, 1, -48);
+        ThinFunction f = one_block({ld, z, clr, redef, use}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: vreg redefined after slot write before use");
+    }
+
+    // 5. Valid: plain LoadFrame adjacent to an unrelated GC-root slot.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -32);
+        ThinInstr z = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+        ThinInstr use = mk(ThinOp::Add, 2, 1, 0, 1, -48);
+        ThinFunction f = one_block({ld, z, clr, use}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: plain word LoadFrame adjacent to unrelated GC root");
+    }
+
+    // 6. Valid: loop that reloads the root slot at the top before clearing it at the bottom.
+    {
+        ThinFunction f;
+        f.name = "loop_reload";
+        f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+        f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+        f.frame.gc_ptr_frame_offs = {-24};
+        ThinBlock b0; b0.id = 0;
+        b0.instrs = {mk(ThinOp::ConstInt, 6, 0, 0, 1, -64)};
+        b0.term.kind = TermKind::Jmp; b0.term.target = 1;
+        ThinBlock b1; b1.id = 1;
+        b1.instrs = {
+            mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24),
+            mk(ThinOp::Add, 2, 1, 0, 8, -48),
+            mk(ThinOp::ConstInt, 5, 0, 0, 0, -56),
+            mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24)
+        };
+        b1.term.kind = TermKind::Branch; b1.term.cond = 6; b1.term.target = 1; b1.term.false_target = 2;
+        ThinBlock b2; b2.id = 2;
+        b2.instrs = {mk(ThinOp::ConstInt, 7, 0, 0, 0, -40)};
+        b2.term.kind = TermKind::Return; b2.term.ret = 7;
+        f.blocks = {b0, b1, b2};
+        err.clear();
+        ck(verify_gc_roothome_cfg(f, &err), "ROOTHOME valid: loop reloads root slot before use on each iteration");
+    }
+
+    // 7. Invalid: LoadFrame followed by StoreFrame to that slot before use in same block.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+        ThinInstr use = mk(ThinOp::Add, 2, 1, 0, 8, -48);
+        ThinFunction f = one_block({ld, z, clr, use}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: StoreFrame before use in same block");
+    }
+
+    // 8. Invalid: LoadFrame followed by CopyBytes overlapping the GC-root slot before use.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr cb = mk(ThinOp::CopyBytes, 0, 0, 0, 0, -32);
+        cb.meta.len = 16; cb.meta.field_off = -80;
+        ThinInstr use = mk(ThinOp::Add, 2, 1, 0, 8, -48);
+        ThinFunction f = one_block({ld, cb, use}, 2);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: CopyBytes overlapping GC-root slot before use");
+    }
+
+    // 9. Invalid: write in predecessor branch reaching use in join successor.
+    {
+        ThinFunction f;
+        f.name = "pred_write_succ_use";
+        f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+        f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+        f.frame.gc_ptr_frame_offs = {-24};
+        ThinBlock b0; b0.id = 0;
+        b0.instrs = {
+            mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24),
+            mk(ThinOp::ConstInt, 6, 0, 0, 1, -64)
+        };
+        b0.term.kind = TermKind::Branch; b0.term.cond = 6; b0.term.target = 1; b0.term.false_target = 2;
+        ThinBlock b1; b1.id = 1;
+        b1.instrs = {
+            mk(ThinOp::ConstInt, 5, 0, 0, 0, -56),
+            mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24)
+        };
+        b1.term.kind = TermKind::Jmp; b1.term.target = 3;
+        ThinBlock b2; b2.id = 2;
+        b2.term.kind = TermKind::Jmp; b2.term.target = 3;
+        ThinBlock b3; b3.id = 3;
+        b3.instrs = {mk(ThinOp::Add, 2, 1, 0, 8, -48)};
+        b3.term.kind = TermKind::Return; b3.term.ret = 2;
+        f.blocks = {b0, b1, b2, b3};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: write in predecessor block reaching use in join successor");
+    }
+
+    // 10. Invalid: loop back-edge write reaching use in the loop body.
+    {
+        ThinFunction f;
+        f.name = "loop_backedge_write";
+        f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+        f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+        f.frame.gc_ptr_frame_offs = {-24};
+        ThinBlock b0; b0.id = 0;
+        b0.instrs = {
+            mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24),
+            mk(ThinOp::ConstInt, 6, 0, 0, 1, -64)
+        };
+        b0.term.kind = TermKind::Jmp; b0.term.target = 1;
+        ThinBlock b1; b1.id = 1;
+        b1.instrs = {
+            mk(ThinOp::Add, 2, 1, 0, 8, -48),
+            mk(ThinOp::ConstInt, 5, 0, 0, 0, -56),
+            mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24)
+        };
+        b1.term.kind = TermKind::Branch; b1.term.cond = 6; b1.term.target = 1; b1.term.false_target = 2;
+        ThinBlock b2; b2.id = 2;
+        b2.term.kind = TermKind::Return; b2.term.ret = 2;
+        f.blocks = {b0, b1, b2};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: loop back-edge write reaching use in loop body");
+    }
+
+    // 11. Invalid: return terminator uses a stale vreg.
+    {
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+        ThinFunction f = one_block({ld, z, clr}, 1);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: Return terminator uses stale GC-root LoadFrame");
+    }
+
+    // 11b. Invalid: lambda pair LoadFrame whose env word (off+8) is overwritten before use of dst+1.
+    {
+        static Type lam_ty = [] { Type t = type_i64(); t.is_lambda = true; return t; }();
+        ThinInstr ld = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -32);
+        ld.meta.type = &lam_ty;
+        ThinInstr z = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+        ThinInstr use = mk(ThinOp::Add, 3, 2, 0, 1, -48);
+        ThinFunction f = one_block({ld, z, clr, use}, 3);
+        f.frame.gc_ptr_frame_offs = {-24};
+        err.clear();
+        ck(!verify_gc_roothome_cfg(f, &err) && !err.empty(),
+           "ROOTHOME invalid: lambda pair env word used after write to env root slot");
+    }
+
+    // 12. Valid: lower every tests/lang/valid_gc_root_*.ember fixture with GC
+    //     enabled and confirm zero roothome violations across all lowered fns.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        namespace fs = std::filesystem;
+        std::vector<fs::path> fixtures;
+        for (const auto& ent : fs::directory_iterator(EMBER_LANG_FIXTURES)) {
+            if (!ent.is_regular_file()) continue;
+            std::string name = ent.path().filename().string();
+            if (name.rfind("valid_gc_root_", 0) == 0 &&
+                name.size() > 6 && name.compare(name.size() - 6, 6, ".ember") == 0)
+                fixtures.push_back(ent.path());
+        }
+        std::sort(fixtures.begin(), fixtures.end());
+        ck(!fixtures.empty(), "ROOTHOME fixtures: found valid_gc_root_*.ember fixtures");
+
+        auto register_gc_sigs = [](std::unordered_map<std::string, NativeSig>& natives) {
+            Type T = type_i64();
+            auto add = [&](const char* name, std::vector<Type> params) {
+                NativeSig sig; sig.name = name; sig.ret = T; sig.params = std::move(params); sig.fn_ptr = nullptr;
+                natives[name] = std::move(sig);
+            };
+            add("__ember_gc_alloc_env", {T});
+            add("__ember_gc_alloc_obj", {T, T});
+            add("__ember_gc_ref_begin", {});
+            add("__ember_gc_ref_add", {T});
+            add("__ember_gc_alloc_staged", {T});
+            add("__ember_gc_delete_obj", {T});
+            add("__ember_gc_collect", {});
+            add("__ember_gc_live", {});
+            add("__ember_gc_write_barrier", {T, T});
+            add("gc_collect", {});
+        };
+
+        size_t checked_fns = 0;
+        size_t rooted_fns = 0;
+        size_t failed_fixtures = 0;
+        for (const auto& p : fixtures) {
+            std::ifstream ifs(p);
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            std::string src = ss.str();
+
+            std::string fname = p.string();
+            auto lr = tokenize(src, fname.c_str());
+            if (!lr.ok) {
+                std::printf("  tokenize failed: %s\n", p.filename().string().c_str());
+                ++failed_fixtures;
+                continue;
+            }
+            auto pr = parse(std::move(lr.toks));
+            if (!pr.ok) {
+                std::printf("  parse failed: %s\n", p.filename().string().c_str());
+                ++failed_fixtures;
+                continue;
+            }
+            Program prog = std::move(pr.program);
+            std::unordered_map<std::string, int> slots;
+            int si = 0;
+            for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
+            std::unordered_map<std::string, NativeSig> natives;
+            register_gc_sigs(natives);
+            OpOverloadTable overloads;
+            StructLayoutTable layouts = build_struct_layouts(prog);
+            prog.string_xor_key = 0;
+            auto sr = sema(prog, natives, slots, 0, &overloads, &layouts);
+            if (!sr.ok) {
+                std::string msg = sr.errors.empty() ? "" : sr.errors[0].msg;
+                std::printf("  sema failed: %s (%s)\n", p.filename().string().c_str(), msg.c_str());
+                ++failed_fixtures;
+                continue;
+            }
+            CodeGenCtx ctx;
+            ctx.natives = &natives;
+            ctx.script_slots = &slots;
+            ctx.structs = &layouts;
+            ctx.use_context_reg = true;
+            ctx.use_gc_env = true;
+            ctx.enable_ir_backend = false;
+            for (auto& fn : prog.funcs) {
+                ThinFunction tf = lower_function(fn, ctx);
+                ++checked_fns;
+                if (!tf.frame.gc_ptr_frame_offs.empty()) ++rooted_fns;
+                err.clear();
+                if (!verify_gc_roothome_cfg(tf, &err)) {
+                    std::printf("  VIOLATION in %s: %s\n", p.filename().string().c_str(), err.c_str());
+                    ++failed_fixtures;
+                }
+            }
+        }
+        std::printf("  checked %zu fixtures (%zu functions, %zu with GC roots), %zu failures\n",
+                    fixtures.size(), checked_fns, rooted_fns, failed_fixtures);
+        ck(failed_fixtures == 0 && checked_fns > 0 && rooted_fns > 0,
+           "ROOTHOME fixtures: all lowered valid_gc_root_*.ember functions pass CFG check");
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -3268,6 +3590,7 @@ int main() {
     run_int_overflow_guard_checks();
     run_ssa_gc_root_home_checks();
     run_forward_pair_split_checks();
+    run_gc_roothome_cfg_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

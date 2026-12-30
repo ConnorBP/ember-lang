@@ -530,6 +530,71 @@ static bool test_mem_limit_bundle(const std::string& bundler, const std::string&
     return true;
 }
 
+static bool test_debug_bundle_trap_loc(const std::string& bundler, const std::string& stub,
+                                       const fs::path& tmp) {
+    const fs::path lib_dir = tmp / "dbg_lib";
+    std::error_code ec;
+    fs::create_directories(lib_dir, ec);
+    const fs::path lib_src = lib_dir / "helper.ember";
+    const fs::path main_src = tmp / "dbg_main.ember";
+    const fs::path out_dbg = tmp / "dbg_trap.exe";
+    const fs::path out_rel = tmp / "rel_trap.exe";
+    const fs::path cap_dbg = tmp / "dbg_trap.out";
+    const fs::path cap_rel = tmp / "rel_trap.out";
+
+    if (!write_source(lib_src,
+            "@noinline fn pick(i: i64) -> i64 {\n"
+            "    let a: i64[3] = [7, 8, 9];\n"
+            "    return a[i];\n"
+            "}\n") ||
+        !write_source(main_src,
+            "import \"dbg_lib/helper.ember\";\n"
+            "fn main() -> i64 {\n"
+            "    let r: i64 = pick(5);\n"
+            "    return r + 1;\n"
+            "}\n")) {
+        std::fprintf(stderr, "  debug_bundle: failed to write sources\n");
+        return false;
+    }
+
+    if (bundle(bundler, stub, main_src.string(), out_dbg.string(), "--debug") != 0) {
+        std::fprintf(stderr, "  debug_bundle: --debug bundle failed\n");
+        return false;
+    }
+    const int drc = run_captured(out_dbg.string(), "", cap_dbg);
+    const std::string dout = read_text(cap_dbg);
+    if (drc == 0) {
+        std::fprintf(stderr, "  debug_bundle: expected --debug bundle to trap, got exit 0\n");
+        return false;
+    }
+    if (dout.find("helper.ember:3:12 in pick:") == std::string::npos ||
+        dout.find("(bounds check) [index 5, length 3]") == std::string::npos ||
+        dout.find("called from ") == std::string::npos ||
+        dout.find("dbg_main.ember:3:18 in main") == std::string::npos) {
+        std::fprintf(stderr, "  debug_bundle: missing located trap in --debug output:\n%s\n", dout.c_str());
+        return false;
+    }
+
+    if (bundle(bundler, stub, main_src.string(), out_rel.string()) != 0) {
+        std::fprintf(stderr, "  debug_bundle: release bundle failed\n");
+        return false;
+    }
+    const int rrc = run_captured(out_rel.string(), "", cap_rel);
+    const std::string rout = read_text(cap_rel);
+    if (rrc == 0) {
+        std::fprintf(stderr, "  debug_bundle: expected release bundle to trap, got exit 0\n");
+        return false;
+    }
+    if (rout.find("helper.ember:") != std::string::npos ||
+        rout.find("called from ") != std::string::npos) {
+        std::fprintf(stderr, "  debug_bundle: release bundle leaked debug location:\n%s\n", rout.c_str());
+        return false;
+    }
+
+    std::printf("  debug_bundle: PASS (located --debug trap, clean release trap)\n");
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: bundler_test <ember_bundle_exe> <stub_exe> <ember_cli_exe>\n");
@@ -573,6 +638,7 @@ int main(int argc, char** argv) {
     all_ok &= test_bundle_failure_preserves_existing_output(bundler, stub, tmp);
     all_ok &= test_permission_policy(bundler, stub, tmp);
     all_ok &= test_mem_limit_bundle(bundler, stub, tmp);
+    all_ok &= test_debug_bundle_trap_loc(bundler, stub, tmp);
 
     // cleanup
     fs::remove_all(tmp, ec);

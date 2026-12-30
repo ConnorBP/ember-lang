@@ -680,7 +680,7 @@ if(APPLE)
     # arithmetic, control flow (if/while/for), calls + recursion, floats, casts,
     # structs (by-value arg/return), slices, for-each, match, try/catch/throw,
     # lambdas + GC (gc_full-style), coroutines (STUB), cross-module handles.
-    # Apple-gated for now (native validation; Emscripten/wasi-sdk is W1).
+    # Built on Apple, Linux x86-64, and Linux AArch64 (Emscripten/wasi-sdk is W1).
     # Links ember_frontend (lower_function + thin_interp) + the string/array/gc
     # extensions (for the slice/string/GC test probes).
     add_executable(thin_interp_test tests/thin_interp_test.cpp)
@@ -833,7 +833,9 @@ if(EMBER_LINUX_ARM64)
     add_executable(thin_interp_test tests/thin_interp_test.cpp)
     target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(thin_interp_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
     add_test(NAME thin_interp COMMAND thin_interp_test)
+    set_tests_properties(thin_interp PROPERTIES TIMEOUT 60)
     add_executable(jit_memory_linux_arm64_test tests/jit_memory_darwin_test.cpp)
     target_link_libraries(jit_memory_linux_arm64_test PRIVATE ember ember_ed25519)
     add_test(NAME jit_memory_linux_arm64 COMMAND jit_memory_linux_arm64_test)
@@ -868,6 +870,10 @@ endif()
 add_executable(ext_runtime_test examples/ext_runtime_test.cpp)
 target_link_libraries(ext_runtime_test PRIVATE ember ember_frontend ember_ext_math)
 add_test(NAME ext_runtime COMMAND ext_runtime_test)
+
+add_executable(permissions_test examples/permissions_test.cpp)
+target_link_libraries(permissions_test PRIVATE ember ember_frontend)
+add_test(NAME permissions COMMAND permissions_test)
 
 # call_raw_test: runtime coverage for the call_raw native (extensions/call_raw,
 # the self-hosting Stage 4 gap from plan_SELF_HOSTING.md). Exercises call_raw
@@ -2516,6 +2522,8 @@ add_test(NAME num_convert COMMAND num_convert_test)
 add_executable(passes_fix_regression_test tests/passes_fix_regression_test.cpp)
 target_link_libraries(passes_fix_regression_test PRIVATE
     ember ember_frontend ember_ext_opt ember_ext_obf)
+target_compile_definitions(passes_fix_regression_test PRIVATE
+    EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME passes_fix_regression COMMAND passes_fix_regression_test)
 
 # the gvn pass on a function of thousands of ifs: bounded memory (no copy of its tables for every block of the dominator chain)
@@ -3437,7 +3445,7 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 # ---- Ember Pocket retro console (docs/planning/plan_RETRO_CONSOLE.md) -----
 # ===========================================================================
 # The console runs carts through the ThinIR interpreter, which is validated
-# natively only on Apple (thin_interp_test is gated on APPLE above). Other
+# natively on Apple, Linux x86-64, and Linux AArch64 (thin_interp_test above). Other
 # native platforms build none of this, because the Windows MinGW CI job builds
 # every target and runs every ctest not on its exclude list. The WASM build
 # always has it; console_run is native-only.
