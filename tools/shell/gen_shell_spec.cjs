@@ -173,6 +173,89 @@ function checkCss() {
   eq(spec.web.fit_aspect, 1.33, 'web.fit_aspect');
 }
 
+function checkPlusCss() {
+  const ps = spec.plus;
+  need(ps && typeof ps === 'object', 'shell_spec.json has plus block');
+  if (!ps) return;
+  const P = '.shell.shell-plus ';
+  const U80 = (sel, prop) => uvals(cssProp(sel, prop)).map((v) => Math.round(v * 0.8));
+  const U80_1 = (sel, prop) => U80(sel, prop)[0];
+  // body, bezel, well, wing width
+  const wingPct = /calc\(var\(--plus-w\) \* ([0-9.]+)\)/.exec(cssProp('.shell.shell-plus', '--wing-w'));
+  need(!!wingPct, '.shell.shell-plus --wing-w percentage');
+  eq(ps.wing_w, Math.round(10000 * parseFloat(wingPct[1])), 'plus.wing_w');
+  const pad = U80(P + '.shell-body', 'padding');
+  need(pad.length === 3, '.shell.shell-plus .shell-body padding has 3 values');
+  const bx0 = ps.wing_w, bx1 = 10000 - ps.wing_w;
+  const bz = U80(P + '.bezel', 'padding');
+  const stH = U80_1('.stripe', 'height'), stMB = U80_1('.stripe', 'margin-bottom');
+  const wellW = (bx1 - bx0) - 2 * (pad[1] + bz[1]);
+  const wellH = wellW * 144 / 160;
+  need(Number.isInteger(wellH), 'plus well height is an integer');
+  const bzBot = pad[0] + bz[0] + stH + stMB + wellH + bz[2];
+  eq(ps.web.screen_share, wellW / 10000, 'plus.web.screen_share');
+  eq(ps.body_rect, [bx0, 0, bx1, ps.shell.h], 'plus.body_rect');
+  eq(ps.body_radii, U80(P + '.shell-body', 'border-radius'), 'plus.body_radii');
+  eq(ps.bezel.rect, [bx0 + pad[1], pad[0], bx1 - pad[1], bzBot], 'plus.bezel.rect');
+  eq(ps.bezel.radii, U80(P + '.bezel', 'border-radius'), 'plus.bezel.radii');
+  eq(ps.handheld_crop_y, bzBot, 'plus.handheld_crop_y');
+  eq(ps.well.rect, [bx0 + pad[1] + bz[1], pad[0] + bz[0] + stH + stMB, bx1 - pad[1] - bz[1], pad[0] + bz[0] + stH + stMB + wellH], 'plus.well.rect');
+  eq(ps.stripe.rect, [bx0 + pad[1] + bz[1], pad[0] + bz[0], bx1 - pad[1] - bz[1], pad[0] + bz[0] + stH], 'plus.stripe.rect');
+  const cMT = U80(P + '.controls', 'margin')[0], cMS = U80(P + '.controls', 'margin')[1], cH = U80_1(P + '.controls', 'height');
+  const cTop = bzBot + cMT, cBot = cTop + cH, cX = bx0 + cMS;
+  eq(ps.controls_rect, [cX, cTop, bx1 - cMS, cBot], 'plus.controls_rect');
+  eq(ps.shell.h, cBot + pad[2], 'plus.shell.h');
+  eq(ps.shell.w, 10000, 'plus.shell.w');
+  need(ps.shell.h / 10000 <= ps.web.fit_aspect, 'plus.shell.h/10000 <= plus.web.fit_aspect');
+  // sticks and dpad
+  const stS = U80_1(P + '.analog-stick', 'width');
+  eq(U80_1(P + '.analog-stick', 'height'), stS, 'plus square analog sticks');
+  eq(ps.sticks[0].circle, [cX + U80_1(P + '.stick-l', 'left') + stS / 2, cTop + U80_1(P + '.stick-l', 'top') + stS / 2, stS / 2], 'plus.sticks[0].circle');
+  eq(ps.sticks[1].circle, [cX + U80_1(P + '.stick-r', 'left') + stS / 2, cTop + U80_1(P + '.stick-r', 'top') + stS / 2, stS / 2], 'plus.sticks[1].circle');
+  const dpS = U80_1(P + '.dpad', 'width');
+  eq(U80_1(P + '.dpad', 'height'), dpS, 'plus square d-pad');
+  eq(ps.dpad.rect, [cX + U80_1(P + '.dpad', 'left'), cTop + U80_1(P + '.dpad', 'top'), cX + U80_1(P + '.dpad', 'left') + dpS, cTop + U80_1(P + '.dpad', 'top') + dpS], 'plus.dpad.rect');
+  // face diamond X Y A B
+  const abD = U80_1(P + '.abtn', 'width');
+  eq(U80_1(P + '.abtn', 'height'), abD, 'plus round face buttons');
+  const fcXMatch = /var\(--u\) \* ([0-9.]+)/.exec(cssProp(P + '.btn-x', 'left'));
+  const fcYMatch = /var\(--u\) \* ([0-9.]+)/.exec(cssProp(P + '.btn-y', 'top'));
+  need(!!fcXMatch && !!fcYMatch, 'plus face diamond center');
+  const fcX = cX + Math.round(parseFloat(fcXMatch[1]) * 100 * 0.8);
+  const fcY = cTop + Math.round(parseFloat(fcYMatch[1]) * 100 * 0.8);
+  const pBtn = (id) => ps.buttons.find((b) => b.id === id);
+  eq(pBtn('x').circle[0], fcX, 'plus.buttons x.cx');
+  eq(pBtn('a').circle[1], fcY, 'plus.buttons a.cy');
+  eq(pBtn('b').circle[0], fcX, 'plus.buttons b.cx');
+  eq(pBtn('y').circle[1], fcY, 'plus.buttons y.cy');
+  for (const b of ps.buttons) eq(b.circle[2], abD / 2, 'plus.buttons ' + b.id + '.r');
+  // wings (L2/L1 left, R2/R1 right)
+  const wingTop = U80_1(P + '.plus-wing', 'top'), wingH = U80_1(P + '.plus-wing', 'height');
+  const wingPad = U80(P + '.plus-wing', 'padding')[0], wingGap = U80_1(P + '.plus-wing', 'gap');
+  const usable = wingH - 2 * wingPad - wingGap;
+  const fT = parseFloat(cssProp(P + '.wing-trig', 'flex')), fS = parseFloat(cssProp(P + '.wing-shld', 'flex'));
+  const tH = Math.round(usable * fT / (fT + fS)), sH = usable - tH;
+  for (const w of ps.wings) {
+    const y0 = w.trigger ? wingTop + wingPad : wingTop + wingPad + tH + wingGap;
+    const y1 = w.trigger ? y0 + tH : y0 + sH;
+    eq([w.rect[1], w.rect[3]], [y0, y1], 'plus.wings ' + w.id + ' y');
+    eq([w.rect[0], w.rect[2]], w.side === 0 ? [0, ps.wing_w] : [10000 - ps.wing_w, 10000], 'plus.wings ' + w.id + ' x');
+  }
+  // pills trig check
+  const trig = (deg, what, c, s) => {
+    const r = deg * Math.PI / 180;
+    need(Math.abs(c - Math.round(Math.cos(r) * 65536)) <= 1 && Math.abs(s - Math.round(Math.sin(r) * 65536)) <= 1, what + ': cos_q16/sin_q16 mismatch');
+  };
+  for (const p of ps.pills) trig(p.rot_deg, 'plus.pills ' + p.id, p.cos_q16, p.sin_q16);
+  trig(ps.grille.rot_deg, 'plus.grille', ps.grille.cos_q16, ps.grille.sin_q16);
+  // ensure no classic button/pill bit collisions in Plus
+  const seen = new Set();
+  for (const e of ps.buttons.concat(ps.pills, ps.wings, ps.stick_clicks)) {
+    need(!seen.has(e.bit), 'plus duplicate bit ' + e.bit + ' on ' + e.id);
+    seen.add(e.bit);
+  }
+}
+
 // ---------------------------------------------------------------- outputs
 const ascii = (s, what) => { if (/[^\x09\x0a\x20-\x7e]/.test(s)) errors.push(what + ' is not ASCII'); return s; };
 
@@ -221,7 +304,7 @@ function genInc() {
   o.push('constexpr int kPressMul = ' + spec.press.mul + ';');
   o.push('');
 
-  const done = { format: 1, version: 1, _doc: 1, _omitted: 1, web: 1, palettes: 1, fixed_colors: 1, alpha: 1, press: 1, buttons: 1, pills: 1, hit_order: 1 };
+  const done = { format: 1, version: 1, _doc: 1, _omitted: 1, web: 1, palettes: 1, fixed_colors: 1, alpha: 1, press: 1, buttons: 1, pills: 1, hit_order: 1, plus: 1 };
   const flat = (prefix, obj) => {
     for (const k of Object.keys(obj)) {
       const v = obj[k], name = prefix + pascal(k), where = name;
@@ -260,6 +343,68 @@ function genInc() {
   }
   o.push('};');
   o.push('constexpr const char* kHitOrder[' + spec.hit_order.length + '] = {' + spec.hit_order.map(cstr).join(', ') + '};');
+  o.push('');
+  // ---- Ember Pocket Plus (EP-16+) upright spec ----
+  const ps = spec.plus;
+  o.push('namespace plus {');
+  o.push('');
+  o.push('constexpr const char* kModel = ' + cstr(ps.model) + ';');
+  o.push('constexpr const char* kNameSub = ' + cstr(ps.name_sub) + ';');
+  o.push('constexpr double kScreenShare = ' + ps.web.screen_share + ';');
+  o.push('constexpr double kFitAspect = ' + ps.web.fit_aspect + ';');
+  o.push('constexpr int kMarginPx = ' + intv(ps.web.margin_px, 'plus.web.margin_px') + ';');
+  o.push('constexpr int kMinScreenW = ' + intv(ps.web.min_screen_w, 'plus.web.min_screen_w') + ';');
+  for (const ck of Object.keys(ps.colors)) o.push('constexpr uint32_t kCol' + pascal(ck) + ' = ' + hex6(ps.colors[ck]) + ';');
+  const pDone = { _doc: 1, model: 1, name_sub: 1, web: 1, colors: 1, wings: 1, sticks: 1, stick_clicks: 1, buttons: 1, pills: 1, hit_order: 1 };
+  const pFlat = (prefix, obj) => {
+    for (const k of Object.keys(obj)) {
+      const v = obj[k], name = prefix + pascal(k);
+      if (prefix === 'k' && pDone[k]) continue;
+      if (name === 'kStripeName' || name === 'kNativeOnlyHintLabels') continue;
+      if (typeof v === 'number') o.push('constexpr int ' + name + ' = ' + intv(v, 'plus.' + name) + ';');
+      else if (typeof v === 'string') {
+        if (k === 'alpha') o.push('constexpr int ' + name + ' = ' + spec.alpha[v] + ';');
+        else if (isColorField(k)) o.push('constexpr Col ' + name + ' = ' + colRef(v) + ';');
+        else o.push('constexpr const char* ' + name + ' = ' + cstr(v) + ';');
+      } else if (Array.isArray(v) && v.every((e) => typeof e === 'number')) o.push('constexpr int ' + name + '[' + v.length + '] = {' + v.map((e) => intv(e, 'plus.' + name)).join(', ') + '};');
+      else if (Array.isArray(v) && v.every((e) => typeof e === 'string')) o.push('constexpr Col ' + name + '[' + v.length + '] = {' + v.map(colRef).join(', ') + '};');
+      else if (v && typeof v === 'object' && !Array.isArray(v)) pFlat(name, v);
+      else errors.push('shell_spec.json plus: cannot emit ' + name);
+    }
+  };
+  pFlat('k', ps);
+  o.push('');
+  o.push('struct Wing { const char* id; int bit; int side; int rect[4]; int hit_rect[4]; int radii[4]; const char* text; int cap; int trigger; };');
+  o.push('constexpr Wing kWings[' + ps.wings.length + '] = {');
+  for (const w of ps.wings) o.push('  {' + cstr(w.id) + ', ' + w.bit + ', ' + w.side + ', {' + w.rect.join(', ') + '}, {' + w.hit_rect.join(', ') + '}, {' + w.radii.join(', ') + '}, ' + cstr(w.text) + ', ' + w.cap + ', ' + w.trigger + '},');
+  o.push('};');
+  o.push('struct Stick { const char* id; int axis_base; int cx, cy, r; int well_r, ring_r, puck_r, travel_r, deadzone_raw; };');
+  o.push('constexpr Stick kSticks[' + ps.sticks.length + '] = {');
+  for (const s of ps.sticks) o.push('  {' + [cstr(s.id), s.axis_base, s.circle.join(', '), s.well_r, s.ring_r, s.puck_r, s.travel_r, s.deadzone_raw].join(', ') + '},');
+  o.push('};');
+  o.push('struct StickClick { const char* id; int bit; int rect[4]; int radius; int hit_pad_x, hit_pad_y; const char* text; int cap; int shadow_dy; };');
+  o.push('constexpr StickClick kStickClicks[' + ps.stick_clicks.length + '] = {');
+  for (const c of ps.stick_clicks) o.push('  {' + cstr(c.id) + ', ' + c.bit + ', {' + c.rect.join(', ') + '}, ' + c.radius + ', ' + c.hit_pad.join(', ') + ', ' + cstr(c.text) + ', ' + c.cap + ', ' + c.shadow_dy + '},');
+  o.push('};');
+  o.push('struct Button { const char* id; int bit; int cx, cy, r; bool xy_style; const char* text; int cap; int shadow_dy; };');
+  o.push('constexpr Button kButtons[' + ps.buttons.length + '] = {');
+  for (const b of ps.buttons) o.push('  {' + [cstr(b.id), b.bit, b.circle.join(', '), b.style === 'xy' ? 'true' : 'false', cstr(b.text), b.cap, b.shadow_dy].join(', ') + '},');
+  o.push('};');
+  o.push('constexpr Pill kPills[' + ps.pills.length + '] = {');
+  for (const p of ps.pills) o.push('  {' + [cstr(p.id), p.bit, p.c.join(', '), p.half.join(', '), p.rot_deg, p.cos_q16, p.sin_q16, colRef(p.color), cstr(p.label), p.label_at.join(', '), p.label_cap, p.label_track, colRef(p.label_color), p.hit_pad.join(', '), p.shadow_dy].join(', ') + '},');
+  o.push('};');
+  o.push('constexpr NameItem kStripeName[' + ps.stripe.name.length + '] = {');
+  for (const n of ps.stripe.name) o.push('  {' + (n.text ? [cstr(n.text), n.cap, colRef(n.color), n.track, 0] : ['nullptr', 0, 'Col::Page', 0, n.gap]).join(', ') + '},');
+  o.push('};');
+  o.push('constexpr HintLabel kHintLabels[' + ps.native_only.hint_labels.length + '] = {');
+  for (const h of ps.native_only.hint_labels) {
+    const at = h.at || h.pill_local;
+    o.push('  {' + [cstr(h.for), cstr(h.text), h.at ? 'false' : 'true', at.join(', '), h.cap, colRef(h.color), h.alpha ? spec.alpha[h.alpha] : 255].join(', ') + '},');
+  }
+  o.push('};');
+  o.push('constexpr const char* kHitOrder[' + ps.hit_order.length + '] = {' + ps.hit_order.map(cstr).join(', ') + '};');
+  o.push('');
+  o.push('}  // namespace plus');
   o.push('');
   o.push('}  // namespace ember::shell::spec');
   return ascii(o.join('\n') + '\n', 'shell_spec.inc');
@@ -324,13 +469,71 @@ function genVectors() {
   return ascii(o.join('\n') + '\n', 'shell_layout_vectors.json');
 }
 
+function genPlusVectors() {
+  const ps = spec.plus;
+  const lay = (b, w, h, fit) => oracle.layoutPlus(ps, b, w, h, fit);
+  const row = (L) => ({ border: L.border, w: L.w, h: L.h, fit: L.fit, mode: L.mode, cells: L.cells,
+    screen: [L.screen.x, L.screen.y, L.screen.w, L.screen.h], shell: [L.shell.x, L.shell.y, L.shell.w], crop_y: L.crop_y, stripe: L.stripe,
+    web: [L.web.cells, L.web.screenW, L.web.shellW], controls: [L.controls.x0, L.controls.y0, L.controls.x1, L.controls.y1] });
+  const cases = [];
+  for (const [w, h] of [[640, 480], [720, 720], [480, 320], [854, 480], [1280, 720], [1920, 1080], [160, 144], [300, 200]]) cases.push(['handheld', w, h, 0]);
+  cases.push(['handheld', 640, 480, 1]);
+  for (const [w, h] of [[1080, 1920], [1179, 2556], [720, 720], [1920, 1080], [480, 677], [479, 677], [640, 480], [707, 1001], [1162, 1652], [1366, 768], [390, 844], [1170, 2532]]) cases.push(['full', w, h, 0]);
+  cases.push(['full', 1080, 1920, 1]);
+  for (const [w, h] of [[1, 1], [0, 0], [159, 143], [161, 145]]) { cases.push(['handheld', w, h, 0]); cases.push(['full', w, h, 0]); }
+  const layouts = cases.map((c) => row(lay(c[0], c[1], c[2], c[3])));
+  const codeOf = (t) => ({ a: 'A', b: 'B', x: 'X', y: 'Y', l1: '1', l2: '2', r1: '3', r2: '4', l3: '5', r3: '6',
+    start: 'S', select: 'E', menu: 'M', hints: 'H', stick_l: 'L', stick_r: 'R' }[t] || '.');
+  const hits = [];
+  for (const [w, h, stride] of [[1080, 1920, 4], [707, 1001, 4]]) {
+    const L = lay('full', w, h, 0), c = L.controls;
+    const x0 = c.x0 - 4, y0 = c.y0 - 4, x1 = c.x1 + 4, y1 = c.y1 + 4, rows = [];
+    for (let y = y0; y < y1; y += stride) {
+      let s = '';
+      for (let x = x0; x < x1; x += stride) {
+        const t = oracle.hitTargetPlus(ps, L, x, y);
+        s += t === 'none' ? '.' : t === 'dpad' ? String.fromCharCode(97 + oracle.targetBitsPlus(ps, L, t, x, y)) : codeOf(t);
+      }
+      rows.push(s);
+    }
+    hits.push({ w: w, h: h, x0: x0, y0: y0, x1: x1, y1: y1, stride: stride, rows: rows });
+  }
+  const sticks = [];
+  const L = lay('full', 1080, 1920, 0);
+  const g = oracle.geometryPlus(ps, L);
+  for (const id of ['stick_l', 'stick_r']) {
+    const s = g[id];
+    const cx = Math.floor(s.cx / 8), cy = Math.floor(s.cy / 8), tr = Math.floor(s.travel / 8);
+    for (const [dx, dy] of [[0, 0], [tr, 0], [-tr, 0], [0, tr], [0, -tr], [Math.floor(tr / 2), 0], [tr * 2, tr * 2], [-tr, Math.floor(tr / 3)]]) {
+      const a = oracle.stickAxesPlus(ps, L, id, cx + dx, cy + dy);
+      sticks.push({ w: 1080, h: 1920, target: id, x: cx + dx, y: cy + dy, ax: a[0], ay: a[1] });
+    }
+  }
+  const o = ['{'];
+  o.push('"_doc": "Generated by tools/shell/gen_shell_spec.cjs from console/shell/shell_spec.json (plus) and tools/shell/shell_layout.cjs; do not edit. crop_y -1 = none. hits: . none, a..p d-pad bits, A B X Y, 1=L1 2=L2 3=R1 4=R2 5=L3 6=R3, S(tart) E(select) M(enu) H(ints) L(stick_l) R(stick_r).",');
+  o.push('"version": ' + spec.version + ',');
+  o.push('"layouts": [');
+  o.push(layouts.map((r) => JSON.stringify(r)).join(',\n'));
+  o.push('],');
+  o.push('"hits": [');
+  o.push(hits.map((r) => '{' + Object.keys(r).filter((k) => k !== 'rows').map((k) => '"' + k + '": ' + r[k]).join(', ') + ', "rows": [\n' + r.rows.map((s) => JSON.stringify(s)).join(',\n') + '\n]}').join(',\n'));
+  o.push('],');
+  o.push('"sticks": [');
+  o.push(sticks.map((r) => JSON.stringify(r)).join(',\n'));
+  o.push(']');
+  o.push('}');
+  return ascii(o.join('\n') + '\n', 'plus_shell_layout_vectors.json');
+}
+
 // ---------------------------------------------------------------- run
 checkCss();
+checkPlusCss();
 const outputs = {};
 outputs['console/shell/shell_spec.inc'] = genInc();
 outputs['web/console/embed.js'] = replaceLine(rd('web/console/embed.js'), /^\s*const SHELL_SCREEN_SHARE = .*$/m, EMBED_LINE, 'web/console/embed.js');
 outputs['web/console/phone_shell.js'] = replaceLine(rd('web/console/phone_shell.js'), /^\s*SHELL_RATIO: [0-9.]+,.*$/m, PHONE_LINE, 'web/console/phone_shell.js');
 outputs['console/tests/shell_layout_vectors.json'] = genVectors();
+outputs['console/tests/plus_shell_layout_vectors.json'] = genPlusVectors();
 
 if (errors.length) { for (const e of errors) console.error('gen_shell_spec: ' + e); process.exit(1); }
 let bad = 0;

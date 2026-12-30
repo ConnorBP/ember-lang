@@ -147,4 +147,141 @@ constexpr HintLabel kHintLabels[7] = {
 };
 constexpr const char* kHitOrder[7] = {"dpad", "a", "b", "start", "select", "menu", "hints"};
 
+namespace plus {
+
+constexpr const char* kModel = "EP-16+";
+constexpr const char* kNameSub = "PLUS";
+constexpr double kScreenShare = 0.704;
+constexpr double kFitAspect = 1.43;
+constexpr int kMarginPx = 12;
+constexpr int kMinScreenW = 160;
+constexpr uint32_t kColWingHi = 0x3C4352;
+constexpr uint32_t kColWingLo = 0x1C2029;
+constexpr uint32_t kColWingEdge = 0x0B0D12;
+constexpr uint32_t kColWingText = 0xEDF1F7;
+constexpr uint32_t kColXyHi = 0x4D5568;
+constexpr uint32_t kColXyLo = 0x272C38;
+constexpr uint32_t kColXyText = 0xF5EFE3;
+constexpr uint32_t kColStickRim = 0x2A2E36;
+constexpr uint32_t kColStickWell = 0x0D1016;
+constexpr uint32_t kColStickPuck = 0x1D212B;
+constexpr uint32_t kColStickPuckHi = 0x313746;
+constexpr uint32_t kColStickRing = 0xA5B2C4;
+constexpr int kWingW = 1000;
+constexpr int kBodyRect[4] = {1000, 0, 9000, 14280};
+constexpr int kBodyRadii[4] = {400, 400, 1280, 1280};
+constexpr int kShellW = 10000;
+constexpr int kShellH = 14280;
+constexpr int kBezelRect[4] = {1272, 352, 8728, 7584};
+constexpr int kBezelRadii[4] = {208, 208, 520, 208};
+constexpr Col kBezelColor = Col::Bezel;
+constexpr int kHandheldCropY = 7584;
+constexpr int kStripeRect[4] = {1480, 528, 8520, 928};
+constexpr int kStripeGap = 128;
+constexpr int kStripeLedD = 120;
+constexpr Col kStripeLedColor = Col::LedOn;
+constexpr int kStripeLinesThick = 40;
+constexpr int kStripeLinesGap = 60;
+constexpr int kStripeLinesRadius = 20;
+constexpr Col kStripeLinesColors[2] = {Col::Stripe1, Col::Stripe2};
+constexpr int kWellRect[4] = {1480, 976, 8520, 7312};
+constexpr int kWellRadius = 80;
+constexpr Col kWellColor = Col::Well;
+constexpr int kControlsRect[4] = {1168, 7760, 8832, 13840};
+constexpr int kWingPadUnder = 256;
+constexpr int kWingRidgeW = 60;
+constexpr int kDpadRect[4] = {1448, 11200, 3448, 13200};
+constexpr int kDpadBitL = 0;
+constexpr int kDpadBitR = 1;
+constexpr int kDpadBitU = 2;
+constexpr int kDpadBitD = 3;
+constexpr int kDpadDeadzoneDen = 4;
+constexpr Col kDpadColor = Col::Dpad;
+constexpr int kDpadBarLo = 666;
+constexpr int kDpadBarHi = 1334;
+constexpr int kDpadBarRadius = 112;
+constexpr int kDpadArmRadius = 96;
+constexpr int kDpadShadowDy = 40;
+constexpr int kDpadHub[3] = {2448, 12200, 220};
+constexpr int kDpadArrowLen = 104;
+constexpr int kDpadArrowHalf = 104;
+constexpr int kDpadArrowShift = 48;
+constexpr int kGrilleC[2] = {5000, 13344};
+constexpr int kGrilleRotDeg = -28;
+constexpr int kGrilleCosQ16 = 57865;
+constexpr int kGrilleSinQ16 = -30767;
+constexpr int kGrilleSlotHalf[2] = {46, 320};
+constexpr int kGrilleSlotX[6] = {-460, -276, -92, 92, 276, 460};
+constexpr Col kGrilleColor = Col::Dpad;
+constexpr int kGrilleAlpha = 191;
+constexpr int kNativeOnlyMenuRect[4] = {7640, 7840, 8760, 8320};
+constexpr int kNativeOnlyMenuRadius = 240;
+constexpr Col kNativeOnlyMenuColor = Col::Dpad;
+constexpr const char* kNativeOnlyMenuLabel = "MENU";
+constexpr int kNativeOnlyMenuCap = 160;
+constexpr Col kNativeOnlyMenuTextColor = Col::Label;
+constexpr int kNativeOnlyMenuHitPad = 40;
+constexpr int kNativeOnlyMenuBits = 192;
+constexpr int kNativeOnlyHintsCircle[3] = {4950, 8080, 240};
+constexpr Col kNativeOnlyHintsColor = Col::Dpad;
+constexpr const char* kNativeOnlyHintsGlyph = "?";
+constexpr int kNativeOnlyHintsCap = 240;
+constexpr Col kNativeOnlyHintsTextColor = Col::Label;
+constexpr int kNativeOnlyHintsHitPad = 160;
+
+struct Wing { const char* id; int bit; int side; int rect[4]; int hit_rect[4]; int radii[4]; const char* text; int cap; int trigger; };
+constexpr Wing kWings[4] = {
+  {"l2", 12, 0, {0, 920, 1000, 3898}, {0, 920, 1256, 3898}, {336, 0, 0, 224}, "L2", 200, 1},
+  {"l1", 10, 0, {0, 4074, 1000, 6520}, {0, 4074, 1256, 6520}, {208, 0, 0, 352}, "L1", 200, 0},
+  {"r2", 13, 1, {9000, 920, 10000, 3898}, {8744, 920, 10000, 3898}, {0, 336, 224, 0}, "R2", 200, 1},
+  {"r1", 11, 1, {9000, 4074, 10000, 6520}, {8744, 4074, 10000, 6520}, {0, 208, 352, 0}, "R1", 200, 0},
+};
+struct Stick { const char* id; int axis_base; int cx, cy, r; int well_r, ring_r, puck_r, travel_r, deadzone_raw; };
+constexpr Stick kSticks[2] = {
+  {"stick_l", 0, 2448, 9120, 1000, 904, 650, 524, 580, 4096},
+  {"stick_r", 2, 6888, 12200, 1000, 904, 650, 524, 580, 4096},
+};
+struct StickClick { const char* id; int bit; int rect[4]; int radius; int hit_pad_x, hit_pad_y; const char* text; int cap; int shadow_dy; };
+constexpr StickClick kStickClicks[2] = {
+  {"l3", 18, {3688, 8320, 4408, 8736}, 208, 120, 160, "L3", 150, 40},
+  {"r3", 19, {4888, 11480, 5608, 11896}, 208, 120, 160, "R3", 150, 40},
+};
+struct Button { const char* id; int bit; int cx, cy, r; bool xy_style; const char* text; int cap; int shadow_dy; };
+constexpr Button kButtons[4] = {
+  {"x", 8, 6888, 8440, 448, true, "X", 240, 50},
+  {"y", 9, 6088, 9240, 448, true, "Y", 240, 50},
+  {"b", 5, 6888, 10040, 448, false, "B", 240, 50},
+  {"a", 4, 7688, 9240, 448, false, "A", 240, 50},
+};
+constexpr Pill kPills[2] = {
+  {"select", 7, 4016, 10520, 488, 176, -24, 59870, -26656, Col::Pill, "SELECT", 0, 352, 120, 20, Col::Sub, 60, 120, 40},
+  {"start", 6, 5328, 10520, 488, 176, -24, 59870, -26656, Col::Pill, "START", 0, 352, 120, 20, Col::Sub, 60, 120, 40},
+};
+constexpr NameItem kStripeName[3] = {
+  {"EMBER", 256, Col::NameHi, 0, 0},
+  {nullptr, 0, Col::Page, 0, 96},
+  {"PLUS", 120, Col::Stripe2, 38, 0},
+};
+constexpr HintLabel kHintLabels[16] = {
+  {"a", "Z", false, 7688, 9560, 110, Col::White, 217},
+  {"b", "X", false, 6888, 10360, 110, Col::White, 217},
+  {"x", "C", false, 6888, 8760, 110, Col::White, 217},
+  {"y", "V", false, 6088, 9560, 110, Col::White, 217},
+  {"l2", "R", false, 500, 2860, 120, Col::Label, 255},
+  {"l1", "Q", false, 500, 5740, 120, Col::Label, 255},
+  {"r2", "F", false, 9500, 2860, 120, Col::Label, 255},
+  {"r1", "E", false, 9500, 5740, 120, Col::Label, 255},
+  {"l3", "G", false, 4048, 8920, 110, Col::Label, 255},
+  {"r3", "H", false, 5248, 12080, 110, Col::Label, 255},
+  {"start", "ENTER", true, 0, 572, 110, Col::Label, 255},
+  {"select", "SHIFT", true, 0, 572, 110, Col::Label, 255},
+  {"dpad", "ARROWS", false, 2448, 13440, 110, Col::Label, 255},
+  {"stick_l", "L-STICK", false, 2448, 10360, 110, Col::Label, 255},
+  {"stick_r", "R-STICK", false, 6888, 13440, 110, Col::Label, 255},
+  {"menu", "F1", false, 7360, 8080, 110, Col::Label, 255},
+};
+constexpr const char* kHitOrder[17] = {"dpad", "stick_l", "stick_r", "a", "b", "x", "y", "l3", "r3", "start", "select", "l2", "l1", "r2", "r1", "menu", "hints"};
+
+}  // namespace plus
+
 }  // namespace ember::shell::spec

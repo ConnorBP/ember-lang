@@ -34,9 +34,10 @@ inline Canvas make_canvas(uint32_t* px, int w, int h) {
 }
 
 struct State {
-  int pressed_bits = 0;     // button bits of the last tick (d-pad 0..3, A 4, B 5, START 6, SELECT 7)
+  int pressed_bits = 0;     // button bits of the last tick (d-pad 0..3, A 4, B 5, START 6, SELECT 7, X 8, Y 9, L1 10, R1 11, L2 12, R2 13, L3 18, R3 19)
   bool menu_down = false;
   bool hints_on = true;
+  int axes[4] = {0, 0, 0, 0};  // analog stick axes (lx, ly, rx, ry) in -127..127 (Plus shell only)
 };
 
 namespace detail {
@@ -240,11 +241,266 @@ inline void draw_bar_base(const ShellLayout& L, const spec::Palette& pal, Canvas
              Paint::flat(spec::kFixedWell), 255);
 }
 
+// Paint the Ember Pocket Plus (EP-16+) upright border (flanking L2/L1 and R2/R1 wings, dual analog sticks, L3/R3, D-pad, X/Y/A/B diamond, SELECT/START, grille).
+inline void draw_plus_border(const ShellLayout& L, const spec::Palette& pal, const State& st, Canvas& cv) {
+  using namespace detail;
+  using spec::Col;
+  namespace ps = spec::plus;
+  const uint32_t page = L.mode == Mode::Bare ? spec::kFixedBare : pal.page;
+  {
+    uint32_t pg = pack(page);
+    for (int64_t y = cv.cy0; y < cv.cy1; ++y) {
+      uint32_t* row = cv.px + y * cv.w;
+      for (int64_t x = cv.cx0; x < cv.cx1; ++x) row[x] = pg;
+    }
+  }
+  if (L.mode == Mode::Bare) return;
+  Canvas c = cv;
+  if (L.mode == Mode::Handheld && L.crop_y < c.cy1) c.cy1 = std::max(c.cy0, L.crop_y);
+
+  const int64_t shw = L.shell_w;
+  const int64_t ox = int64_t(L.shell_x) * 8, oy = int64_t(L.shell_y) * 8;
+  auto QX = [&](int cu) { return ox + q3(shw, cu); };
+  auto QY = [&](int cu) { return oy + q3(shw, cu); };
+  auto S = [&](int cu) { return q3(shw, cu); };
+  auto COL = [&](Col k) { return spec::color(pal, k); };
+
+  const int pressed = st.pressed_bits;
+  const uint32_t kBlack = spec::kFixedBlack;
+  const int64_t pdy = S(spec::kPressDy);
+  auto pressed_color = [&](uint32_t rgb, bool down) { return down ? mul_color(rgb, spec::kPressMul) : rgb; };
+
+  // flanking wings (drawn beneath the body edges in full mode only)
+  if (L.mode == Mode::Full) {
+    const int64_t rw = std::max<int64_t>(8, S(ps::kWingRidgeW));
+    for (const auto& w : ps::kWings) {
+      bool down = (static_cast<unsigned>(pressed) >> w.bit) & 1u;
+      int64_t dx = down ? (w.side == 0 ? pdy : -pdy) : 0;
+      int64_t dy = down ? pdy / 2 : 0;
+      int64_t x0 = QX(w.rect[0]) + dx, y0 = QY(w.rect[1]) + dy;
+      int64_t x1 = QX(w.rect[2]) + dx, y1 = QY(w.rect[3]) + dy;
+      int64_t r[4] = {S(w.radii[0]), S(w.radii[1]), S(w.radii[2]), S(w.radii[3])};
+      // shadow
+      fill_rrect(c, x0, y0 + S(40), x1, y1 + S(40), r, Paint::flat(kBlack), spec::kAlphaShadow);
+      // button body gradient
+      Paint p; p.grad = true;
+      p.c0 = pressed_color(ps::kColWingHi, down);
+      p.c1 = pressed_color(ps::kColWingLo, down);
+      p.top = y0; p.span = std::max<int64_t>(1, y1 - y0);
+      fill_rrect(c, x0, y0, x1, y1, r, p, 255);
+      // outer bumper ridge accent bar
+      int64_t rh = (y1 - y0) * 56 / 100;
+      int64_t ry0 = (y0 + y1 - rh) / 2;
+      int64_t rx0 = w.side == 0 ? x0 + S(60) : x1 - S(60) - rw;
+      uint32_t ridge_col = down ? COL(Col::Stripe2) : (w.trigger ? COL(Col::Stripe1) : COL(Col::Label));
+      fill_rrect(c, rx0, ry0, rx0 + rw, ry0 + rh, rw / 2, Paint::flat(ridge_col), down ? 255 : 160);
+      // label
+      uint32_t txt_col = down ? COL(Col::Stripe2) : ps::kColWingText;
+      draw_text(c, (x0 + x1) / 2, (y0 + y1) / 2, w.text, text_k(shw, w.cap), 0, txt_col, 255, false, 0, 0);
+    }
+  }
+
+  // body
+  {
+    Paint p; p.grad = true; p.c0 = COL(spec::kShellGradient[0]); p.c1 = COL(spec::kShellGradient[1]);
+    p.top = oy; p.span = std::max<int64_t>(1, int64_t(L.shell_h) * 8);
+    int64_t r[4] = {S(ps::kBodyRadii[0]), S(ps::kBodyRadii[1]), S(ps::kBodyRadii[2]), S(ps::kBodyRadii[3])};
+    fill_rrect(c, QX(ps::kBodyRect[0]), QY(ps::kBodyRect[1]), QX(ps::kBodyRect[2]), QY(ps::kBodyRect[3]), r, p, 255);
+  }
+  // bezel
+  {
+    int64_t r[4] = {S(ps::kBezelRadii[0]), S(ps::kBezelRadii[1]), S(ps::kBezelRadii[2]), S(ps::kBezelRadii[3])};
+    fill_rrect(c, QX(ps::kBezelRect[0]), QY(ps::kBezelRect[1]), QX(ps::kBezelRect[2]), QY(ps::kBezelRect[3]), r,
+               Paint::flat(COL(ps::kBezelColor)), 255);
+  }
+  // well
+  fill_rrect(c, QX(ps::kWellRect[0]), QY(ps::kWellRect[1]), QX(ps::kWellRect[2]), QY(ps::kWellRect[3]), S(ps::kWellRadius),
+             Paint::flat(COL(ps::kWellColor)), 255);
+
+  // stripe group (all-or-nothing)
+  if (L.mode == Mode::Full || L.stripe) {
+    int64_t sx0 = L.shell_x + px(shw, ps::kStripeRect[0]), sx1 = L.shell_x + px(shw, ps::kStripeRect[2]);
+    int64_t yc = (QY(ps::kStripeRect[1]) + QY(ps::kStripeRect[3])) / 2;
+    int64_t gap = px(shw, ps::kStripeGap);
+    int64_t x = sx0;
+    int64_t d = px(shw, ps::kStripeLedD);
+    fill_circle(c, x * 8 + d * 4, yc, d * 4, Paint::flat(COL(ps::kStripeLedColor)), 255);
+    x += d + gap;
+    for (const auto& it : ps::kStripeName) {
+      if (!it.text) { x += px(shw, it.gap); continue; }
+      int k = text_k(shw, it.cap), track = (int)px(shw, it.track);
+      TextS probe{0, 0, 65536, 0, (int)std::strlen(it.text), k, track, it.text};
+      int64_t w = probe.width_px();
+      draw_text(c, x * 8 + w * 4, yc, it.text, k, track, COL(it.color), 255, false, 0, 0);
+      x += w;
+    }
+    x += gap;
+    int64_t th = px(shw, ps::kStripeLinesThick), lg = px(shw, ps::kStripeLinesGap);
+    if (th >= 1 && x < sx1) {
+      int64_t top = yc - (2 * th + lg) * 4;
+      for (int i = 0; i < 2; ++i) {
+        int64_t y0 = top + i * (th + lg) * 8;
+        fill_rrect(c, x * 8, y0, sx1 * 8, y0 + th * 8, S(ps::kStripeLinesRadius), Paint::flat(COL(ps::kStripeLinesColors[i])), 255);
+      }
+    }
+  }
+  if (L.mode != Mode::Full) return;
+
+  // analog sticks: outer rim, recessed well, gate ring, thumbstick puck (offset by st.axes[axis_base..+1])
+  for (const auto& s : ps::kSticks) {
+    int64_t cx = QX(s.cx), cy = QY(s.cy);
+    int64_t r = S(s.r), wr = S(s.well_r), rr = S(s.ring_r), pr = S(s.puck_r), tr = S(s.travel_r);
+    int ax = std::max(-127, std::min(127, st.axes[s.axis_base]));
+    int ay = std::max(-127, std::min(127, st.axes[s.axis_base + 1]));
+    bool active = ax != 0 || ay != 0;
+    fill_circle(c, cx, cy, r, Paint::flat(ps::kColStickRim), 255);
+    fill_circle(c, cx, cy, wr, Paint::flat(ps::kColStickWell), 255);
+    // subtle gate ring (thin annulus approximated with fill + inner well punch)
+    fill_circle(c, cx, cy, rr, Paint::flat(active ? COL(Col::Stripe2) : ps::kColStickRing), active ? 120 : 48);
+    fill_circle(c, cx, cy, std::max<int64_t>(0, rr - std::max<int64_t>(8, S(18))), Paint::flat(ps::kColStickWell), 255);
+    int64_t pkx = cx + (int64_t)ax * tr / 127;
+    int64_t pky = cy + (int64_t)ay * tr / 127;
+    fill_circle(c, pkx, pky + S(40), pr, Paint::flat(kBlack), spec::kAlphaShadow);
+    if (active) fill_circle(c, pkx, pky, pr + std::max<int64_t>(8, S(24)), Paint::flat(COL(Col::Stripe2)), 210);
+    fill_circle(c, pkx, pky, pr, Paint::flat(ps::kColStickPuckHi), 255);
+    fill_circle(c, pkx, pky, pr * 82 / 100, Paint::flat(ps::kColStickPuck), 255);
+    fill_circle(c, pkx, pky, pr * 48 / 100, Paint::flat(ps::kColStickWell), 150);
+  }
+
+  // L3 / R3 compact tactile nubs
+  for (const auto& sc : ps::kStickClicks) {
+    bool down = (static_cast<unsigned>(pressed) >> sc.bit) & 1u;
+    int64_t dy = down ? pdy / 2 : 0;
+    int64_t r = S(sc.radius);
+    fill_rrect(c, QX(sc.rect[0]), QY(sc.rect[1]) + S(sc.shadow_dy), QX(sc.rect[2]), QY(sc.rect[3]) + S(sc.shadow_dy), r,
+               Paint::flat(kBlack), spec::kAlphaShadow);
+    fill_rrect(c, QX(sc.rect[0]), QY(sc.rect[1]) + dy, QX(sc.rect[2]), QY(sc.rect[3]) + dy, r,
+               Paint::flat(pressed_color(COL(Col::Dpad), down)), 255);
+    draw_text(c, (QX(sc.rect[0]) + QX(sc.rect[2])) / 2, (QY(sc.rect[1]) + QY(sc.rect[3])) / 2 + dy,
+              sc.text, text_k(shw, sc.cap), 0, down ? COL(Col::Stripe2) : COL(Col::Label), 255, false, 0, 0);
+  }
+
+  // d-pad beneath left stick
+  {
+    const int* R = ps::kDpadRect;
+    const int lo = ps::kDpadBarLo, hi = ps::kDpadBarHi;
+    const int64_t br = S(ps::kDpadBarRadius), ar = S(ps::kDpadArmRadius);
+    const int64_t rr[4] = {br, br, br, br};
+    const int64_t dy = S(ps::kDpadShadowDy);
+    auto bar_h = [&](int64_t d) { return RRectS(QX(R[0]), QY(R[1] + lo) + d, QX(R[2]), QY(R[1] + hi) + d, rr); };
+    auto bar_v = [&](int64_t d) { return RRectS(QX(R[0] + lo), QY(R[1]) + d, QX(R[0] + hi), QY(R[3]) + d, rr); };
+    for (int pass = 0; pass < 2; ++pass) {
+      int64_t d = pass == 0 ? dy : 0;
+      RRectS h = bar_h(d), v = bar_v(d);
+      auto both = [&](int64_t X, int64_t Y) { return h(X, Y) || v(X, Y); };
+      fill(c, QX(R[0]), QY(R[1]) + d, QX(R[2]), QY(R[3]) + d, both, Paint::flat(pass == 0 ? kBlack : COL(ps::kDpadColor)),
+           pass == 0 ? spec::kAlphaShadow : 255);
+    }
+    fill_circle(c, QX(ps::kDpadHub[0]), QY(ps::kDpadHub[1]), S(ps::kDpadHub[2]), Paint::flat(kBlack), spec::kAlphaHub);
+    const int64_t arm[4][4] = {
+        {QX(R[0]), QY(R[1] + lo), QX(R[0] + lo), QY(R[1] + hi)},
+        {QX(R[2] - lo), QY(R[1] + lo), QX(R[2]), QY(R[1] + hi)},
+        {QX(R[0] + lo), QY(R[1]), QX(R[0] + hi), QY(R[1] + lo)},
+        {QX(R[0] + lo), QY(R[3] - lo), QX(R[0] + hi), QY(R[3])},
+    };
+    for (int i = 0; i < 4; ++i)
+      if (pressed & (1 << i)) fill_rrect(c, arm[i][0], arm[i][1], arm[i][2], arm[i][3], ar, Paint::flat(spec::kFixedWhite), spec::kAlphaArmDown);
+    const int64_t len = S(ps::kDpadArrowLen), half = S(ps::kDpadArrowHalf), sh = S(ps::kDpadArrowShift);
+    for (int i = 0; i < 4; ++i) {
+      int64_t ax = (arm[i][0] + arm[i][2]) / 2, ay = (arm[i][1] + arm[i][3]) / 2;
+      if (i == 0) ax -= sh; else if (i == 1) ax += sh; else if (i == 2) ay -= sh; else ay += sh;
+      TriS t{ax, ay, len, half, i};
+      fill(c, std::min(ax, ax + (i == 1 ? -len : i == 0 ? len : 0)) - half, std::min(ay, ay + (i == 3 ? -len : i == 2 ? len : 0)) - half,
+           std::max(ax, ax + (i == 1 ? -len : i == 0 ? len : 0)) + half, std::max(ay, ay + (i == 3 ? -len : i == 2 ? len : 0)) + half, t,
+           Paint::flat(spec::kFixedArrow), spec::kAlphaArrow);
+    }
+  }
+
+  // face diamond: X, Y (dark slate), B, A (classic ab red)
+  for (const auto& b : ps::kButtons) {
+    bool down = (static_cast<unsigned>(pressed) >> b.bit) & 1u;
+    int64_t cx = QX(b.cx), cy = QY(b.cy) + (down ? pdy : 0), r = S(b.r);
+    fill_circle(c, cx, QY(b.cy) + S(b.shadow_dy), r, Paint::flat(kBlack), spec::kAlphaShadow);
+    uint32_t bg = b.xy_style ? ps::kColXyLo : COL(Col::Ab);
+    fill_circle(c, cx, cy, r, Paint::flat(pressed_color(bg, down)), 255);
+    if (b.xy_style && !down) fill_circle(c, cx, cy - r * 12 / 100, r * 72 / 100, Paint::flat(ps::kColXyHi), 110);
+    uint32_t fg = b.xy_style ? (down ? COL(Col::Stripe2) : ps::kColXyText) : spec::kFixedWhite;
+    draw_text(c, cx, cy, b.text, text_k(shw, b.cap), 0, fg, b.xy_style ? 255 : spec::kAlphaAbText, false, 0, 0);
+  }
+
+  // pills: SELECT, START
+  auto pill_shape = [&](const spec::Pill& p, int64_t dy) {
+    int64_t hx = S(p.hx), hy = S(p.hy);
+    return RotS{QX(p.cx), QY(p.cy) + dy, hx, hy, std::min(hx, hy), p.cos_q16, p.sin_q16};
+  };
+  auto pill_local = [&](const spec::Pill& p, int lx, int ly, int64_t& wx, int64_t& wy) {
+    int64_t a = S(lx), b = S(ly);
+    wx = QX(p.cx) + rdiv(a * p.cos_q16 - b * p.sin_q16, 65536);
+    wy = QY(p.cy) + rdiv(a * p.sin_q16 + b * p.cos_q16, 65536);
+  };
+  for (const auto& p : ps::kPills) {
+    bool down = (static_cast<unsigned>(pressed) >> p.bit) & 1u;
+    fill_rot(c, pill_shape(p, S(p.shadow_dy)), Paint::flat(kBlack), spec::kAlphaShadow);
+    fill_rot(c, pill_shape(p, down ? pdy : 0), Paint::flat(pressed_color(COL(p.color), down)), 255);
+    int64_t wx, wy;
+    pill_local(p, p.label_dx, p.label_dy, wx, wy);
+    draw_text(c, wx, wy, p.label, text_k(shw, p.label_cap), (int)px(shw, p.label_track), COL(p.label_color), 255, true, p.cos_q16, p.sin_q16);
+  }
+
+  // center speaker grille
+  {
+    int64_t hx = S(ps::kGrilleSlotHalf[0]), hy = S(ps::kGrilleSlotHalf[1]);
+    for (int i = 0; i < 6; ++i) {
+      int64_t a = S(ps::kGrilleSlotX[i]);
+      RotS s{QX(ps::kGrilleC[0]) + rdiv(a * ps::kGrilleCosQ16, 65536), QY(ps::kGrilleC[1]) + rdiv(a * ps::kGrilleSinQ16, 65536),
+             hx, hy, std::min(hx, hy), ps::kGrilleCosQ16, ps::kGrilleSinQ16};
+      fill_rot(c, s, Paint::flat(COL(ps::kGrilleColor)), ps::kGrilleAlpha);
+    }
+  }
+
+  // MENU (native-only)
+  {
+    const int* R = ps::kNativeOnlyMenuRect;
+    int64_t dy = st.menu_down ? pdy : 0;
+    int64_t r = S(ps::kNativeOnlyMenuRadius);
+    fill_rrect(c, QX(R[0]), QY(R[1]) + S(ps::kPills[0].shadow_dy), QX(R[2]), QY(R[3]) + S(ps::kPills[0].shadow_dy), r, Paint::flat(kBlack), spec::kAlphaShadow);
+    fill_rrect(c, QX(R[0]), QY(R[1]) + dy, QX(R[2]), QY(R[3]) + dy, r,
+               Paint::flat(pressed_color(COL(ps::kNativeOnlyMenuColor), st.menu_down)), 255);
+    draw_text(c, (QX(R[0]) + QX(R[2])) / 2, (QY(R[1]) + QY(R[3])) / 2 + dy, ps::kNativeOnlyMenuLabel, text_k(shw, ps::kNativeOnlyMenuCap),
+              0, COL(ps::kNativeOnlyMenuTextColor), 255, false, 0, 0);
+  }
+  // ? hints toggle (native-only)
+  {
+    const int* C = ps::kNativeOnlyHintsCircle;
+    fill_circle(c, QX(C[0]), QY(C[1]) + S(ps::kPills[0].shadow_dy), S(C[2]), Paint::flat(kBlack), spec::kAlphaShadow);
+    fill_circle(c, QX(C[0]), QY(C[1]), S(C[2]), Paint::flat(COL(ps::kNativeOnlyHintsColor)), 255);
+    draw_text(c, QX(C[0]), QY(C[1]), ps::kNativeOnlyHintsGlyph, text_k(shw, ps::kNativeOnlyHintsCap), 0,
+              COL(ps::kNativeOnlyHintsTextColor), 255, false, 0, 0);
+  }
+  // hint labels
+  if (st.hints_on) {
+    for (const auto& h : ps::kHintLabels) {
+      int64_t wx = QX(h.x), wy = QY(h.y);
+      bool rot = false;
+      int cs = 0, sn = 0;
+      if (h.pill_local) {
+        const spec::Pill* pp = nullptr;
+        for (const auto& p : ps::kPills) if (std::strcmp(p.id, h.target) == 0) pp = &p;
+        if (!pp) continue;
+        pill_local(*pp, h.x, h.y, wx, wy);
+        rot = true; cs = pp->cos_q16; sn = pp->sin_q16;
+      }
+      draw_text(c, wx, wy, h.text, text_k(shw, h.cap), 0, COL(h.color), h.alpha, rot, cs, sn);
+    }
+  }
+}
+
 // Paint the whole border into `canvas` (clipped to canvas.clip). A Bare layout is just the `bare` colour.
 inline void draw_border(const ShellLayout& L, const spec::Palette& pal, const State& st, Canvas& cv) {
   using namespace detail;
   using spec::Col;
   if (L.bar) { draw_bar_base(L, pal, cv); return; }
+  if (L.kind == ShellKind::Plus) { draw_plus_border(L, pal, st, cv); return; }
   const uint32_t page = L.mode == Mode::Bare ? spec::kFixedBare : pal.page;
   {
     uint32_t pg = pack(page);

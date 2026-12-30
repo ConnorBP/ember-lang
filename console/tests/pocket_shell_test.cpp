@@ -128,6 +128,16 @@ static char hit_char(const ShellLayout& L, int x, int y) {
     case Target::Dpad: return (char)('a' + target_bits(L, t, x, y));
     case Target::A: return 'A';
     case Target::B: return 'B';
+    case Target::X: return 'X';
+    case Target::Y: return 'Y';
+    case Target::L1: return '1';
+    case Target::L2: return '2';
+    case Target::R1: return '3';
+    case Target::R2: return '4';
+    case Target::L3: return '5';
+    case Target::R3: return '6';
+    case Target::StickL: return 'L';
+    case Target::StickR: return 'R';
     case Target::Start: return 'S';
     case Target::Select: return 'E';
     case Target::Menu: return 'M';
@@ -555,6 +565,223 @@ static void emit_ppms(const std::string& dir) {
   }
 }
 
+static void check_plus_vectors(const std::string& repo) {
+  std::string path = repo + "/console/tests/plus_shell_layout_vectors.json";
+  std::ifstream f(path, std::ios::binary);
+  check_true("plus vectors open", (bool)f);
+  if (!f) return;
+  std::stringstream ss;
+  ss << f.rdbuf();
+  std::string text = ss.str();
+  Parser p(text);
+  J root = p.value();
+  check_true("plus vectors valid JSON", !p.bad && root.type == J::Obj);
+  if (p.bad || root.type != J::Obj) return;
+  check_int("plus vectors version", num_of(root, "version"), spec::kVersion);
+
+  // Layouts
+  const J* rows = root.get("layouts");
+  check_true("plus layouts present", rows && rows->type == J::Arr && !rows->arr.empty());
+  if (rows) {
+    for (const J& r : rows->arr) {
+      const J* b = r.get("border");
+      Border border = b && b->str == "full" ? Border::Full : Border::Handheld;
+      int w = (int)num_of(r, "w"), h = (int)num_of(r, "h"), fit = (int)num_of(r, "fit");
+      ShellLayout L = layout_shell(border, w, h, fit != 0, false, ShellKind::Plus);
+      std::string tag = std::string("plus layout ") + (b ? b->str : "?") + " " + std::to_string(w) + "x" + std::to_string(h) + (fit ? " fit" : "");
+      const J* m = r.get("mode");
+      ++g_checks;
+      if (!m || m->str != mode_name(L.mode)) report(tag + " mode", mode_name(L.mode), m ? m->str : "?");
+      check_int(tag + " cells", L.cells, num_of(r, "cells"));
+      const J* sc = r.get("screen");
+      const J* sh = r.get("shell");
+      const J* wb = r.get("web");
+      const J* ct = r.get("controls");
+      if (sc && sc->arr.size() == 4) {
+        check_int(tag + " screen.x", L.screen.x, sc->arr[0].num);
+        check_int(tag + " screen.y", L.screen.y, sc->arr[1].num);
+        check_int(tag + " screen.w", L.screen.w, sc->arr[2].num);
+        check_int(tag + " screen.h", L.screen.h, sc->arr[3].num);
+      }
+      if (sh && sh->arr.size() == 3) {
+        check_int(tag + " shell.x", L.shell_x, sh->arr[0].num);
+        check_int(tag + " shell.y", L.shell_y, sh->arr[1].num);
+        check_int(tag + " shell.w", L.shell_w, sh->arr[2].num);
+      }
+      check_int(tag + " crop_y", L.crop_y == INT_MAX ? -1 : L.crop_y, num_of(r, "crop_y"));
+      check_int(tag + " stripe", L.stripe ? 1 : 0, num_of(r, "stripe"));
+      if (wb && wb->arr.size() == 3) {
+        check_int(tag + " web.cells", L.web.cells, wb->arr[0].num);
+        check_int(tag + " web.screenW", L.web.screen_w, wb->arr[1].num);
+        check_int(tag + " web.shellW", L.web.shell_w, wb->arr[2].num);
+      }
+      if (ct && ct->arr.size() == 4) {
+        check_int(tag + " controls.x0", L.controls.x0, ct->arr[0].num);
+        check_int(tag + " controls.y0", L.controls.y0, ct->arr[1].num);
+        check_int(tag + " controls.x1", L.controls.x1, ct->arr[2].num);
+        check_int(tag + " controls.y1", L.controls.y1, ct->arr[3].num);
+      }
+    }
+  }
+
+  // Hit maps
+  const J* hs = root.get("hits");
+  check_true("plus hits present", hs && hs->type == J::Arr && !hs->arr.empty());
+  if (hs) {
+    for (const J& m : hs->arr) {
+      int w = (int)num_of(m, "w"), h = (int)num_of(m, "h"), stride = (int)num_of(m, "stride");
+      int x0 = (int)num_of(m, "x0"), y0 = (int)num_of(m, "y0");
+      ShellLayout L = layout_shell(Border::Full, w, h, false, false, ShellKind::Plus);
+      check_true("plus hits layout is full", L.mode == Mode::Full);
+      const J* hrows = m.get("rows");
+      if (!hrows) continue;
+      for (size_t r = 0; r < hrows->arr.size(); ++r) {
+        const std::string& row = hrows->arr[r].str;
+        int y = y0 + (int)r * stride;
+        for (size_t c = 0; c < row.size(); ++c) {
+          int x = x0 + (int)c * stride;
+          char got = hit_char(L, x, y);
+          ++g_checks;
+          if (got != row[c]) report("plus hit " + std::to_string(w) + "x" + std::to_string(h) + " at " + std::to_string(x) + "," + std::to_string(y), std::string(1, got), std::string(1, row[c]));
+        }
+      }
+    }
+  }
+
+  // Analog stick vectors
+  const J* stks = root.get("sticks");
+  check_true("plus sticks present", stks && stks->type == J::Arr && !stks->arr.empty());
+  if (stks) {
+    for (const J& e : stks->arr) {
+      int w = (int)num_of(e, "w"), h = (int)num_of(e, "h");
+      int x = (int)num_of(e, "x"), y = (int)num_of(e, "y");
+      const J* tgt = e.get("target");
+      Target t = (tgt && tgt->str == "stick_l") ? Target::StickL : Target::StickR;
+      ShellLayout L = layout_shell(Border::Full, w, h, false, false, ShellKind::Plus);
+      int ax = 0, ay = 0;
+      stick_axes(L, t, x, y, ax, ay);
+      std::string tag = "plus stick " + (tgt ? tgt->str : "?") + " " + std::to_string(x) + "," + std::to_string(y);
+      check_int(tag + " ax", ax, num_of(e, "ax"));
+      check_int(tag + " ay", ay, num_of(e, "ay"));
+    }
+  }
+}
+
+static void check_plus_pointers_and_raster() {
+  ShellLayout L = layout_shell(Border::Full, 1080, 1920, false, false, ShellKind::Plus);
+  check_true("plus 1080x1920 is full", L.mode == Mode::Full);
+  check_true("plus 1080x1920 kind is Plus", L.kind == ShellKind::Plus);
+  auto W = [&](int cu) { return L.shell_x + (int)px(L.shell_w, cu); };
+  auto H = [&](int cu) { return L.shell_y + (int)px(L.shell_w, cu); };
+
+  // Minimal windows for scales 2..5
+  for (int k = 2; k <= 5; ++k) {
+    WindowSize ws = full_window_for_scale(k, ShellKind::Plus);
+    ShellLayout fk = layout_shell(Border::Full, ws.w, ws.h, false, false, ShellKind::Plus);
+    check_true("plus full_window k=" + std::to_string(k), fk.mode == Mode::Full && fk.cells == k);
+    ShellLayout sx = layout_shell(Border::Full, ws.w - 1, ws.h, false, false, ShellKind::Plus);
+    ShellLayout sy = layout_shell(Border::Full, ws.w, ws.h - 1, false, false, ShellKind::Plus);
+    if (k == 2) {
+      check_true("plus k=2 W-1 fallback", sx.mode != Mode::Full);
+      check_true("plus k=2 H-1 fallback", sy.mode != Mode::Full);
+    } else {
+      check_int("plus k=" + std::to_string(k) + " W-1 cells", sx.mode == Mode::Full ? sx.cells : -1, k - 1);
+      check_int("plus k=" + std::to_string(k) + " H-1 cells", sy.mode == Mode::Full ? sy.cells : -1, k - 1);
+    }
+  }
+
+  // Every control center hits itself and emits its expected bit
+  for (const auto& w : spec::plus::kWings) {
+    int cx = W((w.rect[0] + w.rect[2]) / 2), cy = H((w.rect[1] + w.rect[3]) / 2);
+    Target t = hit_target(L, cx, cy);
+    check_int(std::string("plus wing ") + w.id + " bit", target_bits(L, t, cx, cy), 1 << w.bit);
+  }
+  for (const auto& sc : spec::plus::kStickClicks) {
+    int cx = W((sc.rect[0] + sc.rect[2]) / 2), cy = H((sc.rect[1] + sc.rect[3]) / 2);
+    Target t = hit_target(L, cx, cy);
+    check_int(std::string("plus click ") + sc.id + " bit", target_bits(L, t, cx, cy), 1 << sc.bit);
+  }
+  for (const auto& b : spec::plus::kButtons) {
+    int cx = W(b.cx), cy = H(b.cy);
+    Target t = hit_target(L, cx, cy);
+    check_int(std::string("plus button ") + b.id + " bit", target_bits(L, t, cx, cy), 1 << b.bit);
+  }
+  for (const auto& p : spec::plus::kPills) {
+    int cx = W(p.cx), cy = H(p.cy);
+    Target t = hit_target(L, cx, cy);
+    check_int(std::string("plus pill ") + p.id + " bit", target_bits(L, t, cx, cy), 1 << p.bit);
+  }
+
+  // Multi-touch PointerSet: simultaneous L-stick drag + R-stick drag + X + L2 + R3
+  {
+    PointerSet ps;
+    int lx = W(spec::plus::kSticks[0].cx), ly = H(spec::plus::kSticks[0].cy);
+    int rx = W(spec::plus::kSticks[1].cx), ry = H(spec::plus::kSticks[1].cy);
+    int tr = (int)px(L.shell_w, spec::plus::kSticks[0].travel_r);
+    ps.down(L, 1, lx, ly);
+    check_int("plus stickL center ax", ps.axis(0), 0);
+    check_int("plus stickL center ay", ps.axis(1), 0);
+    ps.move(L, 1, lx + tr * 2, ly);  // clamped off-circle right
+    check_int("plus stickL clamped right ax", ps.axis(0), 127);
+    check_int("plus stickL clamped right ay", ps.axis(1), 0);
+    ps.down(L, 2, rx, ry);
+    ps.move(L, 2, rx, ry - tr * 2);  // clamped off-circle up
+    check_int("plus stickR clamped up ax", ps.axis(2), 0);
+    check_int("plus stickR clamped up ay", ps.axis(3), -127);
+    // Simultaneous X (bit 8) and L2 (bit 12)
+    int bx = W(spec::plus::kButtons[0].cx), by = H(spec::plus::kButtons[0].cy);
+    int w2x = W((spec::plus::kWings[0].rect[0] + spec::plus::kWings[0].rect[2]) / 2);
+    int w2y = H((spec::plus::kWings[0].rect[1] + spec::plus::kWings[0].rect[3]) / 2);
+    ps.down(L, 3, bx, by);
+    ps.down(L, 4, w2x, w2y);
+    check_int("plus multi-touch bits X+L2", ps.game_bits(), (1 << 8) | (1 << 12));
+    check_int("plus multi-touch latch X+L2", ps.take_latched(), (1 << 8) | (1 << 12));
+    ps.up(1);
+    check_int("plus stickL release resets axes 0..1", ps.axis(0), 0);
+    check_int("plus stickL release preserves stickR", ps.axis(3), -127);
+    ps.clear();
+    check_int("plus clear resets bits", ps.game_bits(), 0);
+    check_int("plus clear resets axes", ps.axis(3), 0);
+  }
+
+  // Plus raster region == full across idle, pressed, deflected sticks, menu_down, hints off
+  State st_idle{0, false, true, {0, 0, 0, 0}};
+  State st_active{0x000C3FFF, true, true, {127, -64, -96, 127}};
+  State st_nohints{0, false, false, {0, 0, 0, 0}};
+  auto full_idle = render_border(L, L.w, L.h, st_idle);
+  auto full_active = render_border(L, L.w, L.h, st_active);
+  auto full_nohints = render_border(L, L.w, L.h, st_nohints);
+  check_true("plus active differs from idle", full_active != full_idle);
+  check_true("plus nohints differs from idle", full_nohints != full_idle);
+  {
+    std::vector<uint32_t> buf = full_idle;
+    Canvas cv = make_canvas(buf.data(), L.w, L.h);
+    draw_border_region(L, spec::kPaletteDark, st_active, cv, L.controls);
+    check_true("plus draw_border_region matches full", buf == full_active);
+  }
+  // Handheld Plus crop invariant
+  {
+    const uint32_t page = pk(spec::kPaletteDark.page);
+    ShellLayout hh = layout_shell(Border::Handheld, 640, 480, false, false, ShellKind::Plus);
+    check_true("plus handheld 640x480 mode", hh.mode == Mode::Handheld);
+    auto b = render_border(hh, 640, 480, st_idle);
+    bool clean = true;
+    for (int y = std::max(0, hh.crop_y); y < 480; ++y)
+      for (int x = 0; x < 640; ++x) if (b[(size_t)y * 640 + x] != page) clean = false;
+    check_true("plus handheld page colour at y >= crop_y", clean);
+  }
+  // Tiny canvas bounds safety
+  {
+    const size_t n = 100 * 50, pad = 2048;
+    std::vector<uint32_t> buf(n + 2 * pad, 0xA5A5A5A5u);
+    Canvas cv = make_canvas(buf.data() + pad, 100, 50);
+    draw_border(L, spec::kPaletteDark, st_active, cv);
+    bool ok = true;
+    for (size_t i = 0; i < pad; ++i) if (buf[i] != 0xA5A5A5A5u || buf[pad + n + i] != 0xA5A5A5A5u) ok = false;
+    check_true("plus tiny canvas stays in bounds", ok);
+  }
+}
+
 #if defined(__unix__)
 #include "pocket_status_tests.hpp"
 #endif
@@ -589,6 +816,8 @@ int main(int argc, char** argv) {
   check_tiny_canvases();
   check_bare_fallback();
   check_goldens();
+  check_plus_vectors(repo);
+  check_plus_pointers_and_raster();
 #if defined(__unix__)
   status_tests::run_all(repo, print_status_goldens);
   if (print_status_goldens) return 0;
