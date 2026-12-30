@@ -1002,8 +1002,10 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
 static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const NativeArgVal* args, size_t nargs) {
     NativeCallResult r = call_native_typed(fn_ptr, sig, args, nargs);
     if (r.kind != NativeCallResult::K::Unsupported) return r;
-    // the general call returns one machine word or one float: a slice, a lambda, an array or a struct is not one (it would be read as a whole number)
-    const bool ret_is_aggregate = sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len != 0 || !sig.ret.struct_name.empty();
+    // the general call returns one machine word or one float: a slice, a lambda, an array or a by-value struct
+    // (prim Void + struct_name; opaque handles like string/array/map have prim I64) is not one
+    const bool ret_is_aggregate = sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len != 0 ||
+                                  (sig.ret.prim == Prim::Void && !sig.ret.struct_name.empty());
     if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs && !ret_is_aggregate) {
         GenArg ga[kGenericNativeMaxArgs];
         for (size_t i = 0; i < nargs; ++i) {

@@ -73,6 +73,7 @@
 #include "../src/em_writer.hpp"       // v0.5 --emit-em (write_em_file)
 #include "../src/thin_ir.hpp"         // THIN_MAX_FRAME_BYTES (RC54 stack sizing)
 #include "../src/thin_lower.hpp"      // RC68: emit-em lowers each fn to ThinIR
+#include "../src/thin_interp.hpp"     // GA-IOS-02: --backend interp host execution
 #include "../src/wasm_build.hpp"       // emit-wasm: ThinIR to WebAssembly (plan_WASM_BACKEND.md)
 #include "../src/thin_ir_ser.hpp"     // RC68: serialize_thin_function (v5 IR records)
 
@@ -418,7 +419,9 @@ static void usage(FILE* out) {
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
-        "  --budget N         per-call instruction budget (default 100000000; K/M/G\n"
+        "  --backend jit|interp execution backend (default: jit, or interp in EMBER_NO_JIT builds;\n"
+  "                     EMBER_BACKEND overrides the default)\n"
+  "  --budget N         per-call instruction budget (default 100000000; K/M/G\n"
         "                     suffixes are binary as for --mem-limit, so 100M is a little\n"
         "                     more; 0 = unlimited). Also `// flags: --budget=N` in\n"
         "                     ember test (a file may lower it, never raise it)\n"
@@ -913,6 +916,7 @@ static int checked_routine_slot(const ember::Program& prog, int64_t slot64,
 
 // The code generation level asked for by --jit-level or EMBER_JIT_LEVEL (empty: none, the tree-walking generator). Set once in cli_main.
 static std::string g_cli_jit_level;
+static std::string g_cli_backend;
 
 struct RunOptions {
     std::string fn_name = "main";
@@ -924,6 +928,7 @@ struct RunOptions {
     // uses. Empty (the default): the tree-walking generator, as ever. Given (even "0"): the ThinIR backend at that level, so a run of the language
     // suite at a level tests the emitter the console runs.
     std::string jit_level;
+    std::string backend;        // "jit" or "interp" (GA-IOS-02)
     // Red 8: ordinary pipeline profiles + fixed root seed. `profile` is the
     // selected built-in profile name ("light"/"balanced"/"heavy") or empty
     // (no profile). `pass_seed` is the fixed root seed for the profile's
@@ -1467,6 +1472,79 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // The no-profile / no-pass (legacy) path keeps the existing compile_func +
     // inline finalize + table.set loop (behavior unchanged; __main__ was
     // registered before compile in that path).
+    // GA-IOS-02: interpreter backend (`--backend interp` / EMBER_BACKEND=interp / EMBER_NO_JIT default).
+    if (opts.backend == "interp" && opts.emit_em_path.empty()) {
+        auto sit = slots.find(opts.fn_name);
+        if (sit == slots.end()) {
+            std::fprintf(stderr, "ember: entry function '%s' not found\n", opts.fn_name.c_str());
+            do_cleanup(); return {2};
+        }
+        const FuncDecl* entry_decl = find_func_by_slot(pr.program, sit->second);
+        {
+            std::string why;
+            if (!entry_decl || !host_signature_ok(*entry_decl, HostThunk::Void, &why)) {
+                std::fprintf(stderr, "ember: entry function '%s' cannot be called by the host: %s\n",
+                             opts.fn_name.c_str(), entry_decl ? why.c_str() : "no declaration");
+                do_cleanup(); return {2};
+            }
+        }
+        ctx.debug_trap_locs = opts.debug;
+        std::vector<ThinFunction> thfs(pr.program.funcs.size());
+        InterpDispatch idisp(slots.size(), nullptr);
+        EmberAnalysisManager am;
+        for (size_t fi = 0; fi < pr.program.funcs.size(); ++fi) {
+            auto& fn = pr.program.funcs[fi];
+            thfs[fi] = lower_function(fn, ctx);
+            if (thfs[fi].non_serializable && thfs[fi].blocks.empty()) {
+                std::fprintf(stderr, "ember: --backend interp: cannot lower '%s'\n", fn.name.c_str());
+                do_cleanup(); return {2};
+            }
+            if (ctx.pass_manager) {
+                PassRunReport st = ctx.pass_manager->run_checked(thfs[fi], am);
+                if (st.stop_reason != PassStopReason::Completed &&
+                    st.stop_reason != PassStopReason::Converged) {
+                    std::fprintf(stderr, "ember: --backend interp: pass failed for '%s': %s\n",
+                                 fn.name.c_str(), st.error.c_str());
+                    do_cleanup(); return {2};
+                }
+            }
+            if (size_t(fn.slot) < idisp.size()) idisp[size_t(fn.slot)] = &thfs[fi];
+        }
+        if (size_t(sit->second) >= idisp.size() || !idisp[size_t(sit->second)]) {
+            std::fprintf(stderr, "ember: entry '%s' did not lower\n", opts.fn_name.c_str());
+            do_cleanup(); return {2};
+        }
+        if (opts.gc_env) ectx.gc_frame_head = nullptr;
+        ember::ext_gc::gc_attach_context(&ectx, gc_global_roots.empty() ? nullptr : &gc_global_roots);
+        ectx.call_mutex.lock();
+        prepare_outer_call(ectx);
+        bool trapped = false;
+        int64_t entry_ret = interpret_thin_i64_safe(*idisp[size_t(sit->second)], idisp, ctx, &ectx, nullptr, 0, &trapped);
+        const bool pending_after = ectx.pending_trap != ember::TrapReason::None;
+        const std::string trap_detail = ember::effective_trap_detail(ectx);
+        const ember::TrapReason trap_reason = ember::effective_trap(ectx);
+        const ember::TrapLocation trap_loc = ember::effective_trap_loc(ectx);
+        if (trapped || pending_after) ectx.reset_for_call();
+        cli_join_script_workers();
+        ectx.call_mutex.unlock();
+        ember::ext_gc::gc_detach_context(&ectx);
+        ectx.has_checkpoint = false;
+        if (trapped || pending_after) {
+            cli_print_trap(trap_detail, trap_reason, trap_loc);
+            do_cleanup();
+            return {70, RunStatus::Trapped, 0};
+        }
+        const bool returns_void = !entry_decl->ret || entry_decl->ret->is_void();
+        int exit_code = 0;
+        if (returns_void) entry_ret = 0;
+        else {
+            exit_code = int(uint64_t(entry_ret) & 0x7fffffff);
+            entry_ret = normalize_entry_ret(entry_ret, *entry_decl->ret);
+        }
+        do_cleanup();
+        return {exit_code, RunStatus::Ran, entry_ret};
+    }
+
     fns.reserve(pr.program.funcs.size());
     if (needs_recipe) {
         std::string mb_err;
@@ -2581,6 +2659,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         RunOptions opts;
         opts.fn_name = "main";
         opts.jit_level = g_cli_jit_level;   // `ember test --jit-level N` / EMBER_JIT_LEVEL: the whole suite on the ThinIR backend at that level
+        opts.backend = g_cli_backend;       // `ember test --backend interp|jit` / EMBER_BACKEND
         opts.sema_only = (tc.kind == TestClassifier::Kind::SemaOk || tc.kind == TestClassifier::Kind::SemaFail);
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
@@ -3657,6 +3736,7 @@ static int cli_main(int argc, char** argv) {
     std::string load_em_path;
     std::string passes_spec;     // Stage C: --passes <spec> run IR optimization passes
     std::string jit_level;       // --jit-level <0|1|2|WORDS>: the ThinIR backend at that code generation level (EMBER_JIT_LEVEL is the default)
+    std::string backend;         // --backend <jit|interp> (EMBER_BACKEND overrides default; EMBER_NO_JIT defaults to interp)
     std::string profile;         // Red 8: --profile <name> (alias --pass-profile)
     uint64_t pass_seed = 0;      // Red 8: --pass-seed <u64> fixed root seed
     bool seed_set = false;       // Red 8: --pass-seed was given (requires --profile, F140)
@@ -3722,6 +3802,11 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--jit-level") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --jit-level needs a level\n"); return 2; }
             jit_level = argv[i];
+        } else if (a == "--backend" || a.rfind("--backend=", 0) == 0) {
+            if (a == "--backend") {
+                if (++i >= argc) { std::fprintf(stderr, "ember: --backend needs jit or interp\n"); return 2; }
+                backend = argv[i];
+            } else backend = a.substr(10);
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
@@ -3896,6 +3981,27 @@ static int cli_main(int argc, char** argv) {
     g_cli_jit_level = jit_level;
     if (g_cli_jit_level.empty())
         if (const char* env = std::getenv("EMBER_JIT_LEVEL")) g_cli_jit_level = env;
+    g_cli_backend = backend;
+    if (g_cli_backend.empty()) {
+        if (const char* env = std::getenv("EMBER_BACKEND")) g_cli_backend = env;
+    }
+    if (g_cli_backend.empty()) {
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+        g_cli_backend = "interp";
+#else
+        g_cli_backend = "jit";
+#endif
+    }
+    if (g_cli_backend != "jit" && g_cli_backend != "interp") {
+        std::fprintf(stderr, "ember: --backend must be 'jit' or 'interp' (got '%s')\n", g_cli_backend.c_str());
+        return 2;
+    }
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+    if (g_cli_backend == "jit") {
+        std::fprintf(stderr, "ember: --backend jit is unavailable in this EMBER_NO_JIT build (use --backend interp)\n");
+        return 2;
+    }
+#endif
     if (action == "test") {
         // EMBER_TEST_SHARD=K/N is the same as --shard K/N (CI sets it for the ctest ember_test_cli, whose command line is fixed in CMakeLists.txt).
         if (g_test_shard_n == 1) {
@@ -4075,6 +4181,7 @@ static int cli_main(int argc, char** argv) {
     opts.emit_em_path = emit_em_path;
     opts.passes_spec = passes_spec;
     opts.jit_level = g_cli_jit_level;
+    opts.backend = g_cli_backend;
     opts.profile = profile;
     opts.pass_seed = pass_seed;
     opts.tick_mode = tick_mode;
