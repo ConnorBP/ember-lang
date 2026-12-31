@@ -1338,7 +1338,15 @@ static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
 }
 
 // ─── canonical single-instruction & terminator fallback handlers ───
-static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
+// Under Emscripten JS-EH, keeping these out-of-line adds an extra invoke_*
+// trampoline frame per recursive script call, blowing V8's --stack-size=600
+// before kWasmDefaultMaxDepth (256).
+#if defined(EMBER_WASM_INTERP) && (defined(__GNUC__) || defined(__clang__))
+#  define EMBER_BC_FALLBACK_ATTR inline __attribute__((always_inline))
+#else
+#  define EMBER_BC_FALLBACK_ATTR
+#endif
+EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
                                 uint32_t& catch_target, bool& have_catch_target) {
     const ThinFunction& thf = ic.thf;
     switch (in.op) {
@@ -2466,7 +2474,7 @@ static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
             }
 }
 
-static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
+EMBER_BC_FALLBACK_ATTR static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
                                uint32_t cur_block, uint32_t& next_block,
                                InterpResult& result) {
     const ThinFunction& thf = ic.thf;
