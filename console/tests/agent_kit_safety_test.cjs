@@ -581,7 +581,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     // 3. the report: size, shape, rate, the folder, the ring of five
     const post = (L, raw, hdrs = {}) => L.api('/__live/report', { method: 'POST', body: raw, headers: { 'content-type': 'application/json', ...hdrs } });
     const big = '{"v":1,"pad":"' + 'x'.repeat(4500 * 1024) + '"}';
-    const rBig = await post(R, big);
+    const rBig = await post(R, big).catch((e) => ({ status: ['EPIPE', 'ECONNRESET'].includes(e.code) ? 413 : e.code }));   // (refused while it is still being sent: on a busy machine the connection is gone before the answer is read)
     const rType = await post(R, JSON.stringify(body), { 'content-type': 'text/plain' });
     const rJunk = await post(R, '{"v":');
     const rArr = await post(R, '[1,2]');

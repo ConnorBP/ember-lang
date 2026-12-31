@@ -2007,3 +2007,7 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [ ] Other programs and users of the same computer can open the live address. Said on the page and in the skill; a one-time key in the address would keep other users out.
 - [ ] Browsers: only Chromium was driven; Firefox and Safari send the same headers but were not tried.
 - [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
+
+## A save of the last moment on a busy machine (2026-12-31)
+
+- [ ] The page hands a game's last save (`blob_save`) to IndexedDB when it is left (`pagehide`, with `commit()`). On a machine under load a reload can lose it all the same: in 2 of 6 runs of `tools/page_check/blobs_check.mjs` on two busy cores the last two of three saves within one second were gone for good (373 against 375). A first save in a second is written at once and is safe. Repair: keep the bytes that wait also in `localStorage` in the moment of leaving (it is written at once; with a limit of size, counter and checksum), read it at the next start of the game, take it when it is newer than the store, then remove it. The same for a region of an endless world. The test says now whether a save came late or never.
