@@ -1968,6 +1968,10 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] There is no Mossback in the Long Land, so the third way of the plan does not exist yet.
 - [ ] Beyond some 96 blocks, where the far map begins, only the smoke and the lights of the landmarks are seen, not their walls.
 - [ ] No person has watched a village build yet: whether a minute for a workshop is right nobody knows.
-- [ ] Not measured on the handheld (a game was running there): the start, by the load on another machine 1.8 to 2.7 percent longer, which would be 30 to 45 milliseconds (30 were allowed); and a village that builds at dusk, by the cost model 2.1 milliseconds of game a tick against 2.0. Two bench folders lie ready.
-- [ ] The two texts of the hints (72 rows of `if ... return text(...)`) as row lists like the other messages now are: some 8 milliseconds less at every start.
+- [ ] Not measured on the handheld (a game was running there): the start, by the load on another machine 1.7 percent longer than before the landmarks, which would be 30 milliseconds (30 were allowed; it was 2.3 percent before the hints and the goal's lines became row lists); and a village that builds at dusk, by the cost model 2.0 milliseconds of game a tick against 1.8. Two bench folders lie ready.
+- [x] The two texts of the hints (72 rows of `if ... return text(...)`), the goal's lines, the creatures' names and where things come from are row lists like the other messages.
 - [ ] From 60 blocks the harbour is the weakest of the four: its crane is seen, its jetty is not.
+- [x] Reviewed: a pit of yours stays open under what a village builds (the workshop's floor closed over whoever stood in one); leaves of yours at the harbour stay; a lantern post waits for whoever stands there; smoke and lights no longer stay from one world to the next; Wicks that carry nothing go on with their day; the Teeth's workshop had a floor of 28 emberstones, now slate; old saves of ten stages and both land rules end block for block as the older game would have ended them.
+- [ ] A block of yours that is the very one the drawing had put into that cell a moment before is taken for the village's own (your plaster where its wall was plaster first and gets a window): nothing is lost but that one block.
+- [ ] Reeds of yours one block over the water, where they grow by themselves, give way to a jetty.
+- [ ] One village in 80 lies on an island without a bridge: without a boat its loads need a bridge of your own.
