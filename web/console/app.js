@@ -8,6 +8,10 @@
   const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing), ?mfirst=1 (music gives up voices first)
   const EVEN = QS.get('even') === '1', MFIRST = QS.get('mfirst') === '1';
   const EMBED = EP.Embed ? EP.Embed.parse(location.search) : null;   // ?embed=1: framed in another site (embed.js); nothing is read or kept in browser storage
+  // `node ember-kit.mjs live` (agent/live_page.js, which only that server hands out): the page plays the game of a project folder that a coding agent
+  // is writing, swaps to each version that compiles, and records what the player pressed so that a fault can be repeated. Its own address only:
+  // no Market, no sign-in, no shared games, no cart list, no launcher.
+  const LIVE = EP.Live && EP.Live.on && !EMBED ? EP.Live : null;
   const CONSOLE_PARAM = (function () {
     const raw = (QS.get('console') || (EMBED && EMBED.console) || '').trim().toLowerCase();
     return raw === 'plus' || raw === 'pocket' ? raw : '';
@@ -222,7 +226,7 @@
   function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
     return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
   }
-  const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
+  const PREVIEW_READ_ONLY = LIVE ? 'the game is edited in the project\'s files by your agent, not here.' : 'a shared preview. Save as my cart to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'launcher';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -2342,6 +2346,7 @@
     el.trapHint.hidden = !h;
     el.trapResume.hidden = !(phase === 2 || phase === 3);
     el.trap.hidden = false;
+    if (LIVE) LIVE.trap({ path: at.path, line: line, msg: msg, phase: phase });
     addLog('TRAP: ' + msg, 'err', line, 0, at.path);
     setStatus(['trapped ' + MID + ' ' + msg]);
     refreshChip();
@@ -2556,6 +2561,7 @@
     else if (coldShown) { coldShown = false; el.loading.hidden = true; }
   }
   function coldLoadCart(id) {
+    if (LIVE && id !== PREVIEW_ID) return;           // the live page plays one game: no launcher, no list of games
     if (coldWaitId !== null && coldWaitId === id) return;   // already on its way: the sign stays as it is
     const seq = ++coldSeq, c = cartById(id);
     coldWaiting(false); coldWaitId = null;
@@ -3337,7 +3343,7 @@
         if (waitChordRelease) {
           if ((rawB & MENU_CHORD) === 0) waitChordRelease = false;
           chordTicks = 0;
-        } else if (chordHeld && cartId !== 'launcher' && cartById('launcher')) {
+        } else if (chordHeld && !LIVE && cartId !== 'launcher' && cartById('launcher')) {
           chordTicks++;
           if (chordTicks >= CHORD_HOLD_TICKS) {
             chordTicks = 0;
@@ -4326,12 +4332,14 @@
     if (phone) phone.refreshTitle();
   }
   function refusePreviewEdit() {
+    if (LIVE) { setStatus(['The game is edited in the project\'s files by your agent, not here.']); return; }
     setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
     [$('previewBar'), $('previewBarMore')].forEach(function (bar) {
       bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
     });
   }
   function refreshPreviewBar() {
+    if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
     if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null);
     if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : '');
   }
@@ -4351,6 +4359,38 @@
     rebuildPicker();
     el.cart.value = PREVIEW_ID;
     coldLoadCart(PREVIEW_ID);
+  }
+  // ---- the live page (agent/live_page.js; `node ember-kit.mjs live`): the game of a project folder, swapped to every version that compiles ----
+  // The game is the shared-link cart (#link): its files and saves live in memory only (a page reload starts again with no saves), and the visitor's own carts are never touched.
+  function liveRecord(p) { return { check: 'live', project: { title: p.title, entry: EP.CartFiles.ENTRY, files: p.files, tabs: [], active: EP.CartFiles.ENTRY } }; }
+  function liveWrite(p) {                            // the project's files as the stored files of the cart; what was kept for files that are gone goes
+    const k = cartStore.keys, entry = EP.CartFiles.ENTRY, rest = Object.keys(p.files).filter(function (n) { return n !== entry; });
+    store.keys(k.fdraftPrefix(PREVIEW_ID)).forEach(function (key) { store.del(key); });
+    store.del(k.draft(PREVIEW_ID)); store.del(k.manifest(PREVIEW_ID));
+    previewCart.title = p.title;
+    cartStore.writeEntry(PREVIEW_ID, p.files[entry], '');
+    rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n], ''); });
+    if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: entry, files: [entry].concat(rest), tabs: openTabsOf(entry, rest), active: entry, view: {} }, '');
+  }
+  // how: 'hot' keeps the running game's state (the engine moves every global that is still there, by name and type, into the new build:
+  // the same swap as an edit in the editor with Keep on), 'restart' starts the game again from its first tick; its saves stay in both
+  function liveShow(p, how) {
+    if (!LIVE || !M || crashed) return false;
+    if (!previewCart) { startPreview(liveRecord(p)); return true; }   // the first version did not compile: this is the first one that does
+    if (cartId !== PREVIEW_ID) return false;
+    clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
+    liveWrite(p);
+    if (how === 'hot' && loaded) {
+      const stored = openStoredProject(previewCart);
+      applyShell(previewCart, p.files[EP.CartFiles.ENTRY]);
+      const r = ecLoad(cartStore.projectOf(PREVIEW_ID, stored), 0);
+      if (!r) return false;
+      handleLoad(r, 'edit');
+      return r.rc !== -1;
+    }
+    if (savesFresh()) safe(function () { persistSaves(); });
+    coldLoadCart(PREVIEW_ID);
+    return true;
   }
   // opens a decoded link after the cart on screen is saved, as a cart switch does
   function openPreview(r) {
@@ -4912,7 +4952,7 @@
   }
 
   async function boot() {
-    if (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
+    if (!EMBED && !LIVE && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
       await settleForeignMarket();                  // a ?market= link to another host is asked about before any request goes out
     }
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
@@ -4993,7 +5033,7 @@
     audioWake.start();
     installFilesUi();
     if (!EMBED) installShareUi();
-    if (!EMBED && EP.AuthPublishUi && EP.AuthPublishUi.create) {
+    if (!EMBED && !LIVE && EP.AuthPublishUi && EP.AuthPublishUi.create) {
       authUi = EP.AuthPublishUi.create({
         authBar: $('authBar'),
         publishBtn: $('btnPublish'),
@@ -5079,6 +5119,7 @@
       return;
     }
     if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
+    if (LIVE) LIVE.attach(M);                        // the live page records what goes into the module (seed, loads, ticks)
     const rv = safe(function () {
       palBuild = -1; palReset = -1;
       renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
@@ -5089,7 +5130,7 @@
         const text = M._ec_cart_src_len(i) > 0 ? M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)) : '';
         carts.push(text ? shippedCart(id, text) : lazyCart(id));
       }
-      if (carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
+      if (!LIVE && carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
         cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
         baselinesP = giveBaselines();
       }
@@ -5099,7 +5140,7 @@
     });
     if (rv === ABORT) return;
     if (myCarts) loadMyCarts();
-    if (!EMBED && EP.CartMarket && typeof M._ec_market_reset === 'function') {
+    if (!EMBED && !LIVE && EP.CartMarket && typeof M._ec_market_reset === 'function') {
       const upsertMarketCart = function (rec, silent) {
         let targetCart = null;
         if (EP.Saves && typeof EP.Saves.resolveMarketUpsert === 'function') {
@@ -5169,7 +5210,7 @@
     let stuck = bootFetchFailed && cartById(bootFetchFailed) && cartById(bootFetchFailed).lazy ? null : takeStuckDraft(cartById);
     let linkStuck = null;
     if (stuck && stuck.link) { linkStuck = stuck; stuck = null; }
-    const shared = Share ? Share.decodeHash(location.hash) : { none: true };
+    const shared = Share && !LIVE ? Share.decodeHash(location.hash) : { none: true };
     const bootLink = shared.ok ? shared : null;
     if (linkStuck) {                                  // a shared link that hung the compiler is not compiled again unless the visitor says so
       if (bootLink && !EMBED && markerMatches(linkStuck.mark, bundleTextOf(bootLink.project))) heldLinkMarker = linkStuck.marker;
@@ -5182,7 +5223,9 @@
       prefs.cart = carts.some(function (c) { return c.id === 'launcher'; }) ? 'launcher' : (carts.length ? carts[0].id : 'last_ember');
     }
     rebuildPicker();
-    if (bootLink && !heldLinkMarker) {
+    const liveFirst = LIVE ? await LIVE.first() : null;   // the game of the project, or null (the page then says why it waits)
+    if (liveFirst) startPreview(liveRecord(liveFirst));
+    else if (bootLink && !heldLinkMarker && !LIVE) {
       startPreview(bootLink);
       if (EMBED) el.embedOpen.href = Share.shareBase(location, false) + location.hash;
     } else coldLoadCart(prefs.cart);
@@ -5202,7 +5245,7 @@
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
     fetchRestQuietly();
-    handleMarketDeepLinks();
+    if (!LIVE) handleMarketDeepLinks();
     last = performance.now(); acc = 0;
     if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
@@ -5218,6 +5261,7 @@
       if (editor) texts[session.active] = editor.getValue();
       return { entry: session.entry, order: session.order.slice(), tabs: session.tabs.slice(), active: session.active, texts: texts };
     },
+    liveShow: liveShow,
     compile: compile, store: store, parseDiag: parseDiag, resetMoreText: resetMoreText, markerMatches: markerMatches, fnv1a: fnv1a, editor: function () { return editor; }, renderer: function () { return renderer; }
   };
 
