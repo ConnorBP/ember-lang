@@ -33,6 +33,10 @@ uint32_t address(const void* p) { return uint32_t(reinterpret_cast<uintptr_t>(p)
 
 int64_t game_globals(const EwGame& g) { return int64_t(reinterpret_cast<intptr_t>(g_area)) + g.globals_at; }
 
+bool game_is_of(const EwGame& g, const EwRun& r) {
+    return (g.globals_bytes == r.store.size() || faults().game_fits_all) && g.slots[0] == r.entry_slot && g.slots[1] == r.step_slot && g.slots[2] == r.draw_slot;
+}
+
 uint8_t* block(EwRun& r) {
     if (!r.game) return r.store.data();
     const EwGame& g = *r.game;

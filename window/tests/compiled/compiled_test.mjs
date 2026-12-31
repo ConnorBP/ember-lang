@@ -177,11 +177,14 @@ export async function wrongTests(s) {
   s.eq(say({ compiled: notes(a.wasm, 8, 1) }), 'compiled: compiled: this game.wasm was made for another build of the engine (ember_window.wasm)' + again, 'one of another build');
   s.eq(say({ compiled: notes(a.wasm, 4, 1) }), 'compiled: compiled: this game.wasm was made by another version of the engine' + again, 'one of another version');
   s.eq([say({ compiled: notes(a.wasm, 72, 16) }), say({ compiled: notes(a.wasm, 88, 255) })], new Array(2).fill('compiled: compiled: this game.wasm is damaged' + again), 'damaged notes');
+  const smaller = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 96; o.writeUInt32LE(o.readUInt32LE(at) - 16, at); return mod(o); }, moved = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 112; o.writeInt32LE(o.readInt32LE(at) + 1, at); return mod(o); };
+  s.eq([say({ compiled: smaller(a.wasm) }), say({ compiled: moved(a.wasm) })], new Array(2).fill('compiled: compiled: this game.wasm is damaged' + again), 'notes with another size of the globals, or another function');
   s.eq([say({ compiled: module }), say({ compiled: mod(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) })], new Array(2).fill('compiled: compiled: this module is no game that ember_window_compile.mjs has made'), 'another module');
   s.eq(['game.wasm', a.wasm, WebAssembly.compile(a.wasm), {}].map((v) => say({ compiled: v }).startsWith('use: compiled: a compiled WebAssembly.Module, the game.wasm')), new Array(4).fill(true), 'what is no module');
   s.eq(say({ Compiled: a.compiled }).slice(0, 4), 'use:', 'the option in other letters');
   const run = engine.start({ source: a.source, seed: 1 }); run.step(); const log = run.takeLog(); run.destroy();
   s.eq([code(() => engine.replay({ source: a.source, seed: 1, log, compiled: b.compiled })).slice(0, 9), engine.replay({ source: a.source, seed: 1, log, compiled: a.compiled }).reasonName], ['compiled:', 'NOT_FINISHED'], 'a replay throws for a wrong game.wasm: it is the server\'s mistake and never a verdict on the run');
+  s.eq(code(() => engine.replay({ source: a.source, seed: 1, log, compiled: smaller(a.wasm) })), 'compiled: compiled: this game.wasm is damaged' + again, 'also for one that is damaged where only the source tells');
   const stale = 'global n: i64;\n@on_step fn t() { n += 2; result(0, n); }', wasm = await made(stale.replace('+= 2', '+= 3')), before = engine.memoryBytes();
   for (let i = 0; i < 300; i++) code(() => engine.start({ source: stale, seed: 1, compiled: mod(wasm) })); s.eq(engine.memoryBytes(), before, '300 refusals of 300 modules take no memory');
   const f = await faulty(), old = mod(await f.made(stale.replace('+= 2', '+= 3'))), game = { source: stale, seed: 1, compiled: old, records: idle(3) };

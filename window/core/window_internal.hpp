@@ -290,6 +290,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
 // ---- the game compiled ahead of time (window_game.cpp)
 uint8_t* block(EwRun& r);                 // the globals block of the run, r.store.size() bytes; moves a compiled run into the area
 int64_t game_globals(const EwGame& g);    // the address its globals have while a run of it is in the area
+bool game_is_of(const EwGame& g, const EwRun& r);   // its notes say the same of the globals' size and the three functions as the source does
 CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget);
 void leave_area(EwRun& r);                // the run ends
 std::string trap_text(const context_t& ectx, const char* phase);

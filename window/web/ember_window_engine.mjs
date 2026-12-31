@@ -176,6 +176,12 @@ export async function createEngine(options) {
     return g;
   }
 
+  // a game.wasm whose notes do not fit what the engine reads in the source, though both hashes do: the caller's file again, and never a verdict on a run
+  function notDamaged(lines) {
+    const line = lines.find((d) => d.kind === 'compiled');
+    if (line !== undefined) throw new EmberWindowError('compiled', 'compiled: ' + line.text);
+  }
+
   function start(startOptions) {
     const { source, seed, limits, compiled } = checkedOptions(startOptions, 'start');
     const recorded = startOptions.record !== false, flags = (recorded ? FLAG.RECORD : 0) | (startOptions.sound === true ? FLAG.SOUND : 0);
@@ -187,6 +193,7 @@ export async function createEngine(options) {
     if (status === STATUS.NOT_STARTED || status === STATUS.TRAPPED) {
       const lines = c.diagnostics(run), first = lines.find((d) => d.kind !== 'warn');
       c.call('ew_destroy', run);
+      notDamaged(lines);
       const code = status === STATUS.NOT_STARTED ? 'compile' : lines.some((d) => d.kind === 'internal') ? 'memory' : 'trap';     // (in a run that has started, 'internal' is memory that ran out)
       throw new EmberWindowError(code, first ? `${first.line}:${first.column} ${first.text}` : 'the game did not start', lines);
     }
@@ -215,6 +222,7 @@ export async function createEngine(options) {
         diagnostics: c.diagnostics(run),
       };
       c.call('ew_destroy', run);
+      notDamaged(out.diagnostics);
       return out;
     } catch (e) {
       if (e instanceof EmberWindowError && e.code === 'crash') return noVerdict(REASON.ENGINE_STOPPED);

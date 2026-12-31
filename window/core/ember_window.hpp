@@ -276,7 +276,7 @@ struct EwRun;   // everything one run owns
 //   shadow stack, u32 place and u32 size of the texts, u32 place and u32 size of the globals (places from the start of the area), u32 least and u32 most
 //   limits.depth it is good for, 3 x i32 slots (@entry, @on_step, @on_draw; -1 none), u32 n and n texts (u32 length, bytes), u32 n and n places that can trap (u8 reason, u8 0, u16 text, u32
 //   line, u32 column), then the bytes of the texts of the game. Nothing behind it.
-// The area is a part of the engine's memory at a fixed address: 32 bytes for the trap, then the shadow stack, the texts, the globals. One run lies in it at
+// The area is a part of the engine's memory at a fixed address: 64 bytes for the trap, then the shadow stack, the texts, the globals. One run lies in it at
 // a time; the core moves another one in when that one is called (a copy of two globals blocks), so any number of runs may be played in turns.
 constexpr uint32_t kGameArea = 2097152;
 constexpr uint8_t  kGameVersion = 1;

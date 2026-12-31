@@ -315,6 +315,8 @@ bool compile_game(EwRun& r) {
     }
     if (!register_host_globals(r.prog, tgl, r.gb, &lerr)) { d.add("load", 0, 0, "globals layout: " + lerr); return false; }
     r.store.assign(size_t(tgl.total_size), 0);
+    // (the hashes in the notes were right, so only a damaged file gets here; a copy of the globals must not go past the area all the same)
+    if (r.game && !game_is_of(*r.game, r)) { d.add("compiled", 0, 0, "this game.wasm is damaged; make it again with ember_window_compile.mjs"); return false; }
     r.gb.base = r.game ? game_globals(*r.game) : int64_t(reinterpret_cast<intptr_t>(r.store.data()));
     GlobalsGuard guard;
     g_globals_for_codegen = &r.gb;
