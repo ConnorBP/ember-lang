@@ -24,6 +24,12 @@ else()
 endif()
 set(EMBER_BUILD_VST3 OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_BINARY_DIR}/ember EXCLUDE_FROM_ALL)
+# core/sema_guard.hpp stands in front of the language's sources in this build only: it bounds what unknown names cost (plan section 2.1).
+if(MSVC)
+    target_compile_options(ember_frontend PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/core/sema_guard.hpp")
+else()
+    target_compile_options(ember_frontend PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/core/sema_guard.hpp\">")
+endif()
 
 set(EW_CORE_SOURCES "" CACHE STRING "Other sources than core/*.cpp (experiments only)")
 if(NOT EW_CORE_SOURCES)
@@ -60,6 +66,9 @@ else()
         add_library(ember_window_core STATIC ${EW_CORE})
         target_include_directories(ember_window_core PUBLIC ${EW_INCLUDE})
         target_compile_options(ember_window_core PRIVATE ${EW_COMPILE})
+        # Natively the core is there for its tests only: with this it holds the faults they put in to see that they are found. The module that
+        # is given away is never built with it, and has no switch of that kind.
+        target_compile_definitions(ember_window_core PUBLIC EW_TEST_FAULTS=1)
         target_link_libraries(ember_window_core PUBLIC ember_frontend ember ember_ext_math Threads::Threads)
         file(GLOB EW_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/native/*.cpp)
         if(EW_TESTS)
