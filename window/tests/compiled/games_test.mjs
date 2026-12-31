@@ -70,6 +70,23 @@ export async function wordTests(s) {
   s.ok(floats.length === 1 && floats[0].startsWith("0 the function 'grow': ") && floats[0].includes('resize()'), 'a refusal without a line names the function and what to write instead: ' + floats[0], JSON.stringify(floats));
 }
 
+// ---- no address may be seen: two views or lambdas are never compared by the place where they lie, which is another one in every memory (interpreted or compiled)
+const VIEWS = (op) => ({ 'two literals': [`@on_step fn t() {\n  if ("b" ${op} "a") { result(0, 1); } if ("a" ${op} "b") { result(1, 1); }\n}`, 2], 'two texts': [`global a: u8[4]; global xs: u8[..];\n@on_step fn t() {\n  push(xs, 1); if (xs[..] ${op} a[..]) { result(0, 1); }\n}`, 3], 'two views': [`global a: i64[4]; global xs: i64[..];\n@on_step fn t() {\n  push(xs, 1); if (xs[..] ${op} a[..]) { result(0, 1); }\n}`, 3], 'in a function that nobody calls': [`fn f(a: u8[], b: u8[]) -> bool {\n  return a ${op} b;\n}\n@on_step fn t() { }`, 2] });
+export async function viewTests(s) {
+  const f = await faultyCompiler(), engine = await api.createEngine({ module }), wrong = [], found = []; let looked = 0;
+  for (const op of ['<', '<=', '>', '>=', '==', '!=']) for (const [name, [source, line]] of Object.entries(VIEWS(op))) {
+    const allowed = name !== 'two views' && /[!=]=/.test(op) && !/[<>]/.test(op), m = await make(source); let said = 'taken'; looked++;
+    try { engine.start({ source, seed: 1 }).destroy(); } catch (e) { const d = e.diagnostics.find((x) => x.kind !== 'warn'); said = `${e.code} ${d.kind} ${d.line} ${/ can(not| only) be compared /.test(d.text)}`; }
+    if (said !== (allowed ? 'taken' : `compile load ${line} true`) || (m.wasm !== null) !== allowed) wrong.push(`${name} ${op}: ${said}`);
+    if (allowed && playBoth([engine, engine], { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }).problem) wrong.push(`${name} ${op}: differ`);
+  }
+  s.eq(wrong, [], `two texts are compared with == and !=, by their letters; every other comparison of views is refused with its line, by start and by the compiler (${looked} looked at)`);
+  const lambdas = '@on_step fn t() {\n  let k = step(); let a = fn[k](x: i64) -> i64 { return x + k; }; let b = a;\n  if (a == b) { result(0, 1); }\n}'; let says = ''; try { engine.start({ source: lambdas, seed: 1 }).destroy(); } catch (e) { says = e.message; }
+  s.ok(/^3:\d+ two views or lambdas cannot be compared/.test(says), 'and of lambdas: ' + says);
+  f.fault('views_compare'); for (const op of ['<', '>']) { const [source] = VIEWS(op)['two literals'], r = playBoth([f.engine, f.engine], { source, seed: 1, compiled: await f.made(source, 'views_compare'), records: idle(2) }); if (r.problem) found.push(op); } f.fault(null);
+  s.control(found, 'the comparison let through: the interpreter and the compiled game see other addresses');
+}
+
 // ---- a chain of calls longer than the usual depth: the game keeps its depth checks, and is stopped where the interpreter stops it, or not at all when it does not go down
 const chain = (n, stop) => `${Array.from({ length: n }, (_, i) => `fn c${i}(n: i64) -> i64 { ${i === 0 ? 'return n;' : `${stop ? 'if (n > 40) { return n; } ' : ''}return c${i - 1}(n + 1);`} }`).join('\n')}\n@on_step fn t() { result(0, c${n - 1}(step())); }`;
 export async function chainTests(s) {

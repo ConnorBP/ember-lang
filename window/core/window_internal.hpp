@@ -52,6 +52,7 @@ struct Faults {
     bool texts_unseen = false;          // (compiling) a text inside a structure that is handed to a function which writes into it is not copied first
     bool long_chains = false;           // (compiling) a game with a very long chain of calls gets no depth checks either
     bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
+    bool views_compare = false;         // two views may be compared, by their addresses
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
 };
 #ifdef EW_TEST_FAULTS

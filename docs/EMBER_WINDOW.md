@@ -258,7 +258,8 @@ fn near(f: Foe, x: i64, y: i64, d: i64) -> bool {
   function as `fn f(xs: Foe[..])`: it is the caller's. There are no lists in lists; a struct with a `T[..N]` in it may be in a list.
 - `xs[i] = f();` is refused, because `f` might move the list: `let v = f(); xs[i] = v;`.
 - **Maps:** `m[k] = v` adds or changes; `m[k]`, `m[k] += 1` and `m[k].f` need the key and trap without it; `get(m, k, instead)`, `has(m, k)`, `remove(m, k)`.
-- **Text:** `"score "` where a native wants one; `r"""..."""` over several lines, taken as it stands. There is no text to put together: write `text("score "); num(score);`.
+- **Text:** `"score "` where a native wants one; `r"""..."""` over several lines, taken as it stands. There is no text to put together: write `text("score "); num(score);`. Two texts can be
+  compared with `==` and `!=`; for an order compare their letters (`t[i]` is a `u8`). `<` and `>` between texts, and any comparison of two other views, are refused.
 - **Structs** are values: an assignment, a parameter and `for (f in foes)` copy. To change one in a list, write to `foes[i].hp`.
 - **Not in a game that is compiled ahead of time** (README, "Compiled ahead of time"): `try`, `catch`, `throw`, lambdas, and `defer` in a block that also calls a function. The interpreter has them.
 - **Not there:** classes, pointers, `new`, files, time, threads. One file is the whole game. (`global` and `struct` may stand in any order, before or after they are used.)

@@ -1,12 +1,12 @@
 // node window/tests/compiled/run.mjs [NAME...] - games compiled ahead of time against the interpreter (docs/planning/plan_EMBER_WINDOW_COMPILED.md). EW_DIST names the folder of
-// the built files. Parts: made, proof, traps, limits, turns, wrong, memory, refused, texts, words, chains, random, stack, corpus, command, server, workers when EW_WRANGLER is set, browser when HS is. Exit code 0 or 1.
+// the built files. Parts: made, proof, traps, limits, turns, wrong, memory, refused, texts, words, views, chains, random, stack, corpus, command, server, workers when EW_WRANGLER is set, browser when HS is. Exit code 0 or 1.
 import { suite } from '../host/check.mjs';
 import { madeTests, proofTests, trapTests, limitTests, turnTests, wrongTests, memoryTests, refusedTests } from './compiled_test.mjs';
 import { serverCompiledTests } from './server_compiled_test.mjs';
-import { textTests, wordTests, chainTests, randomTests } from './games_test.mjs';
+import { textTests, wordTests, viewTests, chainTests, randomTests } from './games_test.mjs';
 import { stackTests, corpusTests, commandTests } from './outside_test.mjs';
 
-const parts = { made: madeTests, proof: proofTests, traps: trapTests, limits: limitTests, turns: turnTests, wrong: wrongTests, memory: memoryTests, refused: refusedTests, texts: textTests, words: wordTests, chains: chainTests, random: randomTests, stack: stackTests, corpus: corpusTests, command: commandTests, server: serverCompiledTests };
+const parts = { made: madeTests, proof: proofTests, traps: trapTests, limits: limitTests, turns: turnTests, wrong: wrongTests, memory: memoryTests, refused: refusedTests, texts: textTests, words: wordTests, views: viewTests, chains: chainTests, random: randomTests, stack: stackTests, corpus: corpusTests, command: commandTests, server: serverCompiledTests };
 if (process.env.EW_WRANGLER) parts.workers = async (s) => (await import('./workers_test.mjs')).workersTests(s);
 if (process.env.HS) { parts.browser = async (s) => (await import('./browser_test.mjs')).browserTests(s); parts.sample = async (s) => (await import('./browser_test.mjs')).sampleCompiledTests(s); }
 const missing = [['EW_WRANGLER', 'workerd'], ['HS', 'Chromium']].filter(([name]) => !process.env[name]).map(([name, what]) => `without ${what}: ${name} is not set`);
