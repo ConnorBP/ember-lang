@@ -20,8 +20,10 @@ export interface CompiledGame {
   diagnostics: Diagnostic[];
 }
 
-/** Throws EmberWindowError: 'module' (not these files, or not of one build), 'use', 'memory'. Never because of the source. */
+/** Throws EmberWindowError: 'module' (not these files, or not of one build), 'use', 'memory', and 'crash' for a source with a function of a thousand branches and more, for
+ *  which the stack of Node's first thread is too small: call it in a thread of node:worker_threads then, as the command does. Never because of an error in the source. */
 export declare function compileGame(options: CompileOptions): Promise<CompiledGame>;
 
-/** Plays the game both ways and gives a text that says where they part; '' when they are the same. Without a log: 600 steps with nothing held. */
+/** Plays the game both ways and gives a text that says where they part; '' when they are the same. Without a log: 600 steps with nothing held. Throws EmberWindowError 'use' for
+ *  a log that cannot be played at all (another source, no log), since that would show nothing. */
 export declare function sameBothWays(options: { engine: WebAssembly.Module; source: string | Uint8Array; compiled: WebAssembly.Module; log?: Uint8Array | null }): Promise<string>;

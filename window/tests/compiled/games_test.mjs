@@ -70,6 +70,19 @@ export async function wordTests(s) {
   s.ok(floats.length === 1 && floats[0].startsWith("0 the function 'grow': ") && floats[0].includes('resize()'), 'a refusal without a line names the function and what to write instead: ' + floats[0], JSON.stringify(floats));
 }
 
+// ---- a chain of calls longer than the usual depth: the game keeps its depth checks, and is stopped where the interpreter stops it, or not at all when it does not go down
+const chain = (n, stop) => `${Array.from({ length: n }, (_, i) => `fn c${i}(n: i64) -> i64 { ${i === 0 ? 'return n;' : `${stop ? 'if (n > 40) { return n; } ' : ''}return c${i - 1}(n + 1);`} }`).join('\n')}\n@on_step fn t() { result(0, c${n - 1}(step())); }`;
+export async function chainTests(s) {
+  const f = await faultyCompiler(), engine = await api.createEngine({ module }), bad = [], found = [], steps = [];
+  for (const [n, stop, depth] of [[300, true], [300, false], [600, true], [600, false], [300, false, 303], [300, false, 302], [600, false, 512], [252, false], [255, false], [256, false]]) {
+    const source = chain(n, stop), game = { source, seed: 1, records: idle(3), limits: depth ? { depth } : {} }, name = `${n} functions${stop ? ', not gone down' : ''}${depth ? ', limits.depth ' + depth : ''}`;
+    try { const r = playBoth([engine, engine], { ...game, compiled: mod((await make(source)).wasm) }); steps.push(r.steps); if (r.problem) bad.push(`${name}: ${r.problem}`); } catch (e) { bad.push(`${name}: ${e.message}`); }
+    try { if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'long_chains') }).problem) found.push(name); } catch (e) { found.push(name + ' ' + e.code); }
+  }
+  s.eq([bad, steps], [[], [3, 1, 3, 1, 3, 3, 1, 3, 3, 1]], 'chains of 252 to 600 functions: stopped at the same call, or not at all');
+  s.control(found, 'a game with a long chain of calls without its depth checks');
+}
+
 // ---- random games
 const LOW = /limits\.depth up to (\d+)/;
 /** Compiles one: null when it cannot be (counted), else what playBoth takes. */

@@ -67,17 +67,19 @@ export async function commandTests(s) {
   // --check with what cannot be played says so and makes nothing; a game that allows fewer levels of calls than usual is made; the source is never written over
   const small = '@on_step fn t() { result(0, rnd(9)); if (step() == 5) { finish(1); } }', deep = `fn f(n: i64) -> i64 { if (n <= 0) { return 0; } ${Array.from({ length: 60 }, (_, i) => `let v${i} = n * ${i + 3};`).join(' ')} return f(n - 1) ${Array.from({ length: 60 }, (_, i) => `^ v${i}`).join(' ')}; }\n@on_step fn t() { result(0, f(20) & 65535); }`;
   fs.writeFileSync(at('small.ember'), small); fs.writeFileSync(at('deep.ember'), deep); fs.writeFileSync(at('text.log'), 'no log at all, but longer than the ninety-six bytes that the head of one has; it is only a text, and nobody can play it.'); fs.writeFileSync(at('none.log'), '');
+  fs.writeFileSync(at('branches.ember'), `global a: i64;\n@on_step fn t() { let s = step();\n${Array.from({ length: 4000 }, (_, i) => `assert(s != ${i + 5000}, "number ${i}");`).join('\n')}\nresult(0, a); }`);
   const plain = fs.readFileSync(at('ember_window_compile.mjs'), 'utf8'), cases = () => {
     const wrong = [], eq = (what, r, status, words, file) => { if (r[0] !== status || !r[1].includes(words) || fs.existsSync(at(file)) !== (status === 0)) wrong.push(`${what}: ${JSON.stringify(r)}`); if (fs.existsSync(at(file)) && file !== 'small.ember') fs.unlinkSync(at(file)); };
     eq('a run of another source', run('small.ember', 'a.wasm', '--check', 'run.log'), 1, 'run.log: log: it could not be played, so it says nothing (SOURCE: it was recorded with another source)', 'a.wasm');
     eq('a text', run('small.ember', 'b.wasm', '--check', 'text.log'), 1, 'text.log: log: this is not what takeLog() gives', 'b.wasm');
     eq('an empty file', run('small.ember', 'c.wasm', '--check', 'none.log'), 1, 'none.log: log: this is not what takeLog() gives', 'c.wasm');
     eq('few levels', run('deep.ember', 'd.wasm'), 0, 'this game allows limits.depth up to 1', 'd.wasm');
+    eq('many branches', run('branches.ember', 'e.wasm'), 0, 'the same as the interpreter in 600 steps', 'e.wasm');
     const over = run('small.ember', 'small.ember'); if (over[0] !== 2 || !over[1].includes('written over the source') || fs.readFileSync(at('small.ember'), 'utf8') !== small) wrong.push('the source as the target: ' + JSON.stringify(over)); fs.writeFileSync(at('small.ember'), small);
     return wrong;
   };
-  s.eq(cases(), [], 'a log of another source, no log, few levels of calls, the source named as the target: each answered in words');
-  for (const [what, from, to] of [['any log is good', 'if (a === b && !PLAYED.includes(played.reason))', 'if (false)'], ['the usual depth for every game', 'at.getUint32(DEPTHS_AT + 4, true)', '256'], ['it writes where it is told', 'if (place(names[0]) === place(names[1]))', 'if (false)']]) {
+  s.eq(cases(), [], 'a log of another source, no log, few levels of calls, 4,000 branches in one function, the source named as the target: each answered in words');
+  for (const [what, from, to] of [['any log is good', 'if (a === b && !PLAYED.includes(played.reason))', 'if (false)'], ['the usual depth for every game', 'at.getUint32(DEPTHS_AT + 4, true)', '256'], ['it writes where it is told', 'if (place(names[0]) === place(names[1]))', 'if (false)'], ['the first thread only', "e.code !== 'crash') throw e", "e.code !== 'crash' || e) throw e"]]) {
     if (!plain.includes(from)) throw new Error('the control does not fit ember_window_compile.mjs any more: ' + what);
     fs.writeFileSync(at('ember_window_compile.mjs'), plain.replace(from, to)); s.control(cases(), 'the command without a guard: ' + what);
   }

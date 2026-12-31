@@ -255,6 +255,8 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     if (!copy_texts(r, calls)) { d.add("internal", 0, 0, "a function without a price at its start"); return false; }
     bool ok = emit(true);
     if (!ok && w.refused_ops.size() == 1 && w.refused_ops[0] == "stack_size") ok = emit(false);     // its largest frame at every level is too much: count for ourselves
+    // without its depth checks a game is good only for limits that its longest chain of calls never reaches: it keeps them when that would be more than the usual limit
+    if (ok && w.depth_elided && w.min_call_depth > int32_t(kDefaultLimits.depth) && !faults().long_chains) ok = emit(false);
     if (ok) {
         const std::vector<uint64_t> frames = native_frames(w.bytes, r.thfs);
         if (frames.empty()) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
