@@ -1130,7 +1130,9 @@ async function moduleChecks(modPath) {
 
   // ---- the literal cap rule (2.4 step 4) against the module: exactly 32,768 compiles, 32,769 fails with the lower record ----
   {
-    const row = '.'.repeat(32), BLK = (i, closer) => '    sprite(r"""\n' + (row + '\n').repeat(32) + closer + '""", ' + (i % 64) + ');\n';
+    // Bind each raw literal to a local so the test exercises the writable 32,768-byte per-function
+    // literal-buffer cap (direct unkeyed slice_readonly args use ConstStringRef with no frame buffer).
+    const row = '.'.repeat(32), BLK = (i, closer) => '    let s' + i + ' = r"""\n' + (row + '\n').repeat(32) + closer + '"""; sprite(s' + i + ', ' + (i % 64) + ');\n';
     const cap = (closerLast) => {
       let f = 'fn ls() {\n';
       for (let i = 0; i < 31; i++) f += BLK(i, i === 30 ? closerLast : '');
