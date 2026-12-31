@@ -50,7 +50,7 @@ hidden nothing steps and the hidden time is not made up.
   focus releases every key and button.
 * Kept from the browser while the canvas has the focus: arrows, Space, PageUp/PageDown, Home, End, Backspace, `/` and `'` (by what the key means, so also the number pad without
   NumLock and `/` on other layouts), but never with Ctrl, Alt or Meta. Tab, F1 to F12 and every Ctrl/Meta shortcut stay the browser's. Escape goes to the game; in full screen the browser takes it too.
-* Mouse: position in 1/8 view units from the middle of the view (clamped to the view's size times 4 in fit mode); `mouseIn` says whether it
+* Mouse: position in 1/8 view units from the middle of the view (in fit mode never beyond its edge, which is 4 times its width and height away); `mouseIn` says whether it
   is over the view itself. Buttons are left, right, middle, back and forward; while the canvas has the focus none of them leaves the page,
   scrolls it or opens a menu. A drag that leaves the canvas goes on until the button is up. A button that was down when the focus was lost, or the game was paused, counts when it is pressed anew, as a key does.
 * Wheel: whole notches, up is positive, with Shift held too. A mouse wheel gives one for each notch at every zoom; a touchpad one for 100 px. Kept from the browser unless Ctrl or Meta is held (page zoom).

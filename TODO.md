@@ -1977,8 +1977,12 @@ How to build and use it: `window/README.md`. What was measured: sections 1 and 7
 - [x] CI job `window`: native, ASan and UBSan, two equal builds, Node 22 and 20, workerd, Chromium; the built files are kept.
 - [ ] The first run of the job `window` on a runner (it was tried in a fresh clone here). Look at its time: the browser part takes 3.5 minutes on 16 threads with a software renderer.
 - [ ] Merge the newer `master` into the branch; then the console's hashes, the job and the coverage check once more.
-- [ ] A person plays the sample and hears it. A real graphics chip, Safari and Firefox.
+- [ ] A person plays the sample and hears it. A real graphics chip, Safari, and Firefox's pictures (its results and its input are tested).
 - [ ] A step costs 0.17 to 0.29 ms for 200 moving things in Node and workerd, the target was 0.1: the two "Later" points above.
 - [ ] When the types change next: a way for the host to ask for the core's font (`ew_font`), so that it needs no copy; and look at the greatest depth of 512, which leaves an old V8 (Node 20) a factor of 1.5 only.
 - [x] First review, safety and sameness (section 13 of the plan): six faults, all repaired with a test and a control. The two worst: an honest run was refused when the server's engine was full, and an input with a getter could write into memory that was no longer the run's.
+- [x] Second review, the user's side (section 14 of the plan): a page, a Worker and a test built from the six files and the documents alone; eleven faults of the host, the documents and the sample repaired, each with a test and a control. Engine hash unchanged.
+- [ ] When the types change next: `takeLog(): Uint8Array<ArrayBuffer>` (TypeScript 5.9 does not take a plain `Uint8Array` as the body of a `fetch`; the README says `.slice()`).
+- [ ] `window/tests/browser/firefox.mjs` is run by hand. Put it into the CI job once the job has run on a runner (which has a Firefox).
+- [ ] The wheel of a plain mouse on a Mac is known from other libraries only (`MAC_TICK` in `window/host/input.mjs`): turn one there.
 - [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.

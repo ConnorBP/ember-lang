@@ -197,6 +197,7 @@ node window/tests/wasm/run.mjs          # the module and its loader
 node window/tests/host/run.mjs          # the host without a browser
 EW_WRANGLER=.../node_modules/wrangler node window/tests/workers/run.mjs       # workerd; needs Node 22 (EW_WRANGLER_NODE)
 HS=/usr/bin/chromium node window/tests/browser/run.mjs                        # Chromium
+FIREFOX=/usr/bin/firefox node window/tests/browser/firefox.mjs                # Firefox, by hand: the engine, and the host's sizes and input
 ```
 
 `window/tests/sample_run.txt` is a run that was played in the sample's page with real events; the native core, Node, workerd and Chromium all play it again to the same

@@ -37,10 +37,10 @@ now in `window/`, natively and as WebAssembly, and run in Node 22 and in workerd
 
 | Question | Result |
 |---|---|
-| Same log, same result everywhere? | A run of 3,366 steps, played in the sample's page with real key, mouse and wheel events (`window/tests/sample_run.txt`), gives the same results and state hash natively, in Node 20 and 22, in workerd and in Chromium; with the same `.wasm` the same units too. So do both good logs of the contract with their pictures, 46 bad logs and 19 games with every type a global can have. |
+| Same log, same result everywhere? | A run of 3,266 steps, played in the sample's page with real key, mouse and wheel events (`window/tests/sample_run.txt`), gives the same results and state hash natively, in Node 20 and 22, in workerd, in Chromium and in Firefox 128; with the same `.wasm` the same units too. So do both good logs of the contract with their pictures, 46 bad logs and 19 games with every type a global can have. |
 | Does the window matter? | 320 x 240, 1920 x 1080 and 3440 x 1440, each at ratio 1, 1.5 and 2, at 30, 60 and 144 Hz (nine cases, each pair once), through the built host: always the hash of the run that was never drawn. |
 | Damaged logs | 200,000 through the module, about 20 s: each refused with the reason the second reader gives, or played and written again byte for byte. |
-| How large is a log? | 6.9 KB for that run of 56 seconds; 56 KB for three minutes with the mouse moving far at every step, with keys, clicks and wheel. |
+| How large is a log? | 4.8 KB for that run of 54 seconds (3 to 8 KB for others of the sample); 56 KB for three minutes with the mouse moving far at every step, with keys, clicks and wheel. |
 | Is a build repeatable? | Yes: two folders and a fresh clone in a third gave the same 1,980,133 bytes (611 KB compressed). |
 | How deep may calls go? | 512 levels need 410 KB of stack in Node 22 and **652 KB in Node 20**, whose V8 (11.3) takes 1.2 KB a level instead of 0.8. Both have 984 KB: a factor of 2.4 and 1.5; at the default of 256 it is 4.6 and 2.9. |
 | Hostile sources | 33 at 64 KiB: the slowest 0.5 s. Unknown names at 1 MiB: 0.4 s. |
@@ -494,7 +494,8 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
   the sounds is the console's, unchanged; that the sample's tune can be read and gives notes is tested, how it sounds is not.
 - **A real graphics chip.** Chromium was measured with a software renderer: 60 pictures a second at 1280 x 720, fewer at 3440 x 1440. The pictures' cost on a real chip, and
   WebGL2 of other drivers, are not looked at.
-- Safari and Firefox: the module uses nothing special, but only Chromium, Node and workerd are tested here. How deep their stacks go is not measured.
+- Safari: the module uses nothing special, but it is not tested there. Firefox 128 was asked by hand (`window/tests/browser/firefox.mjs`): the same results, the greatest depth ends in a
+  trap, sizes and input are right; its pictures were not seen, because a headless Firefox has no WebGL on this machine.
 - The number of units a real game may use a step is for its server to set (section 7).
 - **Depth on old engines:** at the most (512) a V8 as old as Node 20's keeps a factor of 1.5 instead of the 2.5 the limit was chosen for (section 1). If it is passed
   all the same, `replay` says `ENGINE_STOPPED` and the engine goes on. A lower limit would be a change of the contract; nobody needs 512 today.
@@ -537,3 +538,25 @@ natively, under the sanitizers, in Node 20 and 22, workerd and Chromium, alone, 
 
 Seen and left: a unit of work is not a fixed price. Most statements cost 1 to 45 ns a unit, `fmod_f64` of two numbers very far apart 150 (its loop runs over the exponents).
 That matters only for games of other people, who are to be stopped from outside anyway.
+
+## 14. What the second review found (the user's side), and what became of it
+
+Done as a stranger: a game, a page in TypeScript and a Worker of its own, with nothing but the six files, the README and `docs/EMBER_WINDOW.md`; then a list of what pages, mice, keyboards and screens do to
+a host, in Chromium and Firefox. The core was not touched: the engine hash is that of section 13.
+
+| Nr | Found | Answer |
+|---|---|---|
+| 1 | The documents sent their reader to files that a project does not get: no list of keys, no colours, nothing on sound, mathematics or the language; the server's example was not at hand | both stand alone now, and `tests/wasm/docs_test.mjs` compiles every game in the guide and compares its tables with the engine |
+| 2 | A canvas without a size in CSS doubled with every frame at a pixel ratio of 2, to millions of pixels, because its size came from the buffer that the host sets | its natural size is held (`window/host/place.mjs`) |
+| 3 | A border or padding on the canvas moved the mouse by their width and blurred the picture | the content box counts |
+| 4 | The back and forward buttons of the mouse, which are buttons of the game, left the page in the middle of a run | kept from the browser while the game has the focus, the middle button too |
+| 5 | A notch of the wheel was lost at every zoom but 100 %, and always with Shift held or slowly turned on a Mac | the mouse says itself what a notch is |
+| 6 | The pad without NumLock scrolled the page; `/` opened the search on layouts that have it elsewhere | the meaning of a key decides what the browser gets, its place what the game gets |
+| 7 | With Escape as the first key a game stayed silent to its end | sound is tried at every key and click until it runs; a page's "Play" button counts |
+| 8 | Every game that was over left a context of sound behind, and after sixteen canvases a game that was still being played lost its picture | `destroy()` closes the one and gives the other back |
+| 9 | A finished run mounted again was told as an error; a run that was gone was told sixty times a second | each once, as what it is |
+| 10 | `limit` for `limits`, `onfinish` for `onFinish` did nothing without a word | refused, with the right name; `createEngine` says what it was given instead of a module |
+| 11 | In the sample the four swarms never came, the lamp could hide under the row of weapons, the page's panels covered the game's in a small window | mended, its run played anew |
+
+For the contract, when it changes next: `takeLog(): Uint8Array<ArrayBuffer>` in the types, which TypeScript 5.9 needs to hand it to `fetch`; and the sentence that names no option may be written in other
+letters.

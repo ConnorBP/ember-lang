@@ -91,3 +91,14 @@ export function planProblems(plan) {
 export const noCap = (plan) => (carry, elapsed) => { const p = plan(carry, elapsed); const total = carry + (elapsed > 0 ? elapsed : 0); const steps = Math.floor(total / STEP + 0.0033); return { ...p, steps, carry: total - steps * STEP }; };
 export const noTolerance = (carry, elapsed) => { const total = Math.max(carry, 0) + Math.max(elapsed > 0 ? elapsed : 0, 0); let steps = Math.floor(total / STEP), left = total - steps * STEP; if (steps > 5) steps = 5; return { steps, carry: left, alpha: Math.round(left / STEP * 255) }; };
 export { viewBox, toLogical, planFrame };
+
+// The pace of a game on screens of every rate: a server compares the length of a run with the clock (sample/check_run.mjs allows 2 % and a second), so no screen may play a game faster than that.
+export function paceProblems(plan) {
+  const bad = [];
+  for (let hz = 20; hz <= 500; hz += 0.25) {
+    let carry = 0, steps = 0; const frames = Math.round(hz * 20);
+    for (let i = 0; i < frames; i++) { const p = plan(carry, 1 / hz); carry = p.carry; steps += p.steps; }
+    const pace = steps / 60 / (frames / hz); if (pace > 1.013 || pace < 0.998) bad.push(`${hz} pictures a second: the game runs ${pace.toFixed(4)} times as fast as the clock`);
+  }
+  return bad;
+}
