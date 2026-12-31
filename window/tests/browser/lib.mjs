@@ -12,15 +12,15 @@ export { sleep };
 export const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 
 /** routes of the unbundled host and the stand-in; dist = the folder of the built files (EW_DIST), when there is one. */
-export function routes(dist) {
+export function routes(dist, extra = {}) {
   const r = { '/host/': path.join(WINDOW, 'host'), '/web/': path.join(WINDOW, 'web'), '/tests/': path.join(WINDOW, 'tests'), '/sample/': path.join(WINDOW, 'sample') };
   if (dist) r['/dist/'] = dist;
-  return r;
+  return { ...r, ...extra };
 }
 
-export async function session({ dist, flags = [] } = {}) {
+export async function session({ dist, flags = [], extra = {} } = {}) {
   if (!process.env.HS) throw new Error('set HS to the browser (as for tools/page_check)');
-  const srv = await serve(routes(dist));
+  const srv = await serve(routes(dist, extra));
   const port = await freePort();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-browser-'));
   const g = await launch(path.join(profile, 'p'), port, ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...flags]);
@@ -28,6 +28,8 @@ export async function session({ dist, flags = [] } = {}) {
   const size = async (width, height, ratio = 1) => { await g.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: ratio, mobile: false }); };
   const shot = async (file) => { const r = await g.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
   const open = async (url) => { await g.nav(srv.url + url); await waitFor('window.TREADY === true'); };
+  const key = async (type, code, key, vk, extra = {}) => g.send('Input.dispatchKeyEvent', { type, code, key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...extra });
+  const mouse = async (type, x, y, extra = {}) => g.send('Input.dispatchMouseEvent', { type, x, y, ...extra });
   const close = async () => { try { g.close(); } catch (e) { /* gone */ } await endBrowser(port); await srv.close(); };
-  return { g, srv, waitFor, size, shot, open, close, ev: g.ev, send: g.send, port };
+  return { g, srv, waitFor, size, shot, open, close, key, mouse, ev: g.ev, send: g.send, port };
 }

@@ -462,7 +462,7 @@ fn update_fx() {
     let mut i: i64 = len(fxs) - 1;
     while (i >= 0) {
         fxs[i].age += 1;
-        let life: i64 = fxs[i].kind == 4 ? 50 : (fxs[i].kind == 0 ? 22 : (fxs[i].kind == 3 ? 30 : 8));
+        let life: i64 = fxs[i].kind == 4 ? 44 : (fxs[i].kind == 0 ? 16 : (fxs[i].kind == 3 ? 30 : 8));
         if (fxs[i].age > life) { remove_swap(fxs, i); }
         i -= 1;
     }
@@ -531,7 +531,7 @@ fn draw_floor() {
     cls(0x0c1218ff);
     unit(1);
     scale(512, 512);
-    tint(0xffffffff);
+    tint(0x8a96a6ff);                   // the floor sits back, so that what moves stands out
     for (let mut ty: i64 = -135; ty < 135; ty += 128) {
         for (let mut tx: i64 = -240; tx < 240; tx += 128) {
             spr(IMG_FLOOR, tx + 64, ty + 64, 0);
@@ -566,8 +566,8 @@ fn draw_enemy(i: i64, a: i64) {
     }
     unit(8);
     // the shadow
-    color(0x00000060);
-    circ(x, y + (e.kind == 0 ? 7 * E : 11 * E), e.kind == 0 ? 7 * E : 12 * E);
+    color(0x00000048);
+    circ(x, y + (e.kind == 0 ? 6 * E : 10 * E), e.kind == 0 ? 5 * E : 10 * E);
     tint(e.hurt > 0 ? 0xffffffff : (e.stun > 0 ? 0xa0a0ffff : 0xffffffff));
     scale(e.kind == 0 ? 512 : 560, e.kind == 0 ? 512 : 560);
     let flip: i64 = e.vx < 0 ? FLIP_X : 0;
@@ -597,21 +597,26 @@ fn draw_bullet(i: i64, a: i64) {
         color(0xffc857ff);
         circb(x, y, 4 * E);
     } else if (b.kind == W_PETAL) {
-        pen(2 * E);
+        pen(4 * E);
         color(0xff7aa8c0);
         line(x - b.vx * 3, y - b.vy * 3, x, y);
         color(0xffffffff);
-        circ(x, y, 2 * E);
+        circ(x, y, 3 * E);
     } else {
         // the lance: a long streak, white inside
-        pen(7 * E);
-        color(0xffc85760);
-        line(x - b.vx * 4, y - b.vy * 4, x, y);
-        pen(3 * E);
-        color(0xfff3c4ff);
-        line(x - b.vx * 4, y - b.vy * 4, x, y);
+        pen(11 * E);
+        color(0xffc85750);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        pen(6 * E);
+        color(0xfff3c4d8);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        pen(2 * E);
         color(0xffffffff);
-        circ(x, y, 5 * E);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        color(0xffffffff);
+        circ(x, y, 7 * E);
+        color(0xffc857ff);
+        circb(x, y, 9 * E);
     }
 }
 
@@ -621,7 +626,7 @@ fn draw_fx(i: i64) {
     if (f.kind == 0) {
         // a kill: rays fly out, a ring grows
         let n: i64 = f.a == 0 ? 8 : 16;
-        let reach: i64 = (f.a == 0 ? 3 : 5) * E * f.age;
+        let reach: i64 = (f.a == 0 ? 2 : 3) * E * f.age;
         pen(2 * E);
         for (let mut k: i64 = 0; k < n; k += 1) {
             let d: i64 = (k * 16 / n + f.x / 100) & 15;
@@ -634,7 +639,7 @@ fn draw_fx(i: i64) {
         }
         pen(E);
         color(0xffffffc0);
-        circb(f.x, f.y, f.age * 2 * E);
+        circb(f.x, f.y, f.age * E);
     } else if (f.kind == 1) {
         color(0xffffffff);
         circ(f.x, f.y, (5 - f.age / 2) * E);
@@ -651,9 +656,9 @@ fn draw_fx(i: i64) {
     } else {
         // the score that floats up and fades
         unit(1);
-        textsize(2);
+        textsize(3);
         color(0xfff3c4ff - ((f.age * 255 / 60) & 255));
-        cursor(f.x / E - 8, f.y / E - f.age / 2);
+        cursor(f.x / E - 14, f.y / E - f.age / 2);
         text("+");
         cursor(f.x / E - 2, f.y / E - f.age / 2);
         num(f.a);
@@ -736,24 +741,25 @@ fn draw_hud() {
 fn draw_weapons() {
     unit(1);
     for (let mut k: i64 = 0; k < 3; k += 1) {
-        let x: i64 = -93 + k * 64;
+        let x: i64 = -126 + k * 86;
         let sel: bool = pl_weapon == k;
-        color(sel ? 0x2a3a4af0 : 0x0b0e12b0);
-        rect(x, 112, 58, 20);
+        color(sel ? 0x2a3a4af0 : 0x0b0e12b8);
+        rect(x, 108, 80, 22);
         if (sel) {
             pen(2);
             color(0xffc857ff);
-            rectb(x, 112, 58, 20);
+            rectb(x, 108, 80, 22);
             // the time until it can fire again
-            color(0xffc85780);
-            rect(x, 130, 58 - 58 * pl_cool / max_i64(pl_cool_max, 1), 2);
+            color(0xffc857ff);
+            rect(x + 2, 127, 76 - 76 * pl_cool / max_i64(pl_cool_max, 1), 2);
         }
         textsize(2);
-        color(sel ? 0xfff3c4ff : 0x7a8a9aff);
-        cursor(x + 3, 114);
+        color(sel ? 0xffc857ff : 0x7a8a9aff);
+        cursor(x + 4, 115);
         num(k + 1);
         textsize(3);
-        cursor(x + 10, 116);
+        color(sel ? 0xfff3c4ff : 0x7a8a9aff);
+        cursor(x + 16, 112);
         if (k == 0) { text("SPARK"); }
         else if (k == 1) { text("PETAL"); }
         else { text("LANCE"); }
