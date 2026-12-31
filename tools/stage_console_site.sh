@@ -38,6 +38,10 @@ out=$(cd "$out" && pwd)
     cp "$src/$f" "$out/$f"
   done
 
+# The agent kit's manifest and skills (tools/agent_kit/): before the hash is taken, so the stamp covers them. The kit's files are
+# not part of the offline store (tools/pwa/stage_pwa.py leaves agent/ out of the precache list).
+python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_agent_kit.py" "$root" "$out"
+
 # The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
 pwa=$(cd "$(dirname "$0")/pwa" && pwd)
 python3 -I "$pwa/stage_pwa.py" before "$out"
