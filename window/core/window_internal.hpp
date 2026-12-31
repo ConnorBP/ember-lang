@@ -38,6 +38,7 @@ struct Faults {
     bool static_leak = false;           // step() adds a number that a previous run left behind in a static variable
     bool no_repeat_rule = false;        // the log reader accepts two repeats one after the other
     bool no_input_check = false;        // ew_step takes any record
+    bool hash_skip_last_field = false;  // the state hash leaves the last field of every struct out
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;

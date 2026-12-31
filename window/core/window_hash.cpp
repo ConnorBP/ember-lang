@@ -4,6 +4,12 @@
 
 namespace ember::window {
 
+#ifdef EW_TEST_FAULTS
+static bool skip_last_field() { return faults().hash_skip_last_field; }
+#else
+static constexpr bool skip_last_field() { return false; }
+#endif
+
 struct Hashing {
     struct Entry { uint32_t off; const Type* ty; };
     std::vector<Entry> globals;
@@ -151,7 +157,9 @@ struct Walk {
                 return;
             }
             if (plain(t)) { h.b(p, size_t(L.size)); return; }
+            size_t left = L.field_names.size();
             for (const auto& fn : L.field_names) {
+                if (--left == 0 && skip_last_field()) break;
                 auto f = L.fields.find(fn);
                 if (f == L.fields.end() || f->second.offset < 0) continue;
                 val(f->second.ty, p + f->second.offset, false);
