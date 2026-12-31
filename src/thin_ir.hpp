@@ -472,6 +472,24 @@ struct RegAllocResult {
     std::vector<int32_t> save_offsets;
     // The number of pool registers the allocator is allowed to use (<= pool size).
     int32_t num_regs = 0;
+
+    // GA-PERF-04: x64 float register allocation (caller-saved XMM pool,
+    // strictly behind audio.regs / L2). Kept separate from the GP maps so
+    // legacy callers and L0/L1 are completely unaffected.
+    bool fp_enabled = false;
+    struct FpAssign {
+        bool in_reg = false;       // true = lives in an XMM pool reg; false = frame slot
+        int32_t reg_id = -1;       // Xmm enum value (when in_reg)
+        int32_t frame_off = 0;     // spill frame slot (when !in_reg)
+        bool is_f64 = true;        // true = f64 (movsd), false = f32 (movss)
+    };
+    std::unordered_map<VReg, FpAssign> fp_map;
+    struct FpFrameSlot {
+        int32_t reg_id = -1;       // Xmm enum value
+        bool is_f64 = true;        // true = f64 (movsd), false = f32 (movss)
+    };
+    std::unordered_map<int32_t, FpFrameSlot> fp_frame_reg_map; // frame_off -> XMM slot
+    int32_t fp_num_regs = 0;
 };
 
 // Compact, ABI-complete layout descriptor for a by-value struct type referenced

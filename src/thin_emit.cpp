@@ -377,6 +377,150 @@ struct EmitCtx {
         return it != ra->frame_reg_map.end() ? Reg(it->second) : Reg::rax;
     }
 
+    // ─── GA-PERF-04: XMM float regalloc helpers (strictly behind audio.regs) ───
+    const RegAllocResult::FpAssign* ra_fp_get(VReg v) const {
+        if (!ctx.audio.regs || !ra || !ra->fp_enabled) return nullptr;
+        auto it = ra->fp_map.find(v);
+        return it != ra->fp_map.end() ? &it->second : nullptr;
+    }
+    bool ra_fp_in_reg(VReg v) const {
+        const auto* a = ra_fp_get(v);
+        return a && a->in_reg;
+    }
+    Xmm ra_fp_reg(VReg v) const {
+        const auto* a = ra_fp_get(v);
+        return (a && a->in_reg) ? Xmm(a->reg_id) : Xmm::xmm0;
+    }
+    bool ra_fp_is_f64(VReg v) const {
+        const auto* a = ra_fp_get(v);
+        return a ? a->is_f64 : true;
+    }
+    bool ra_fp_promoted_frame(int32_t off) const {
+        return ctx.audio.regs && ra && ra->fp_enabled &&
+               ra->fp_frame_reg_map.find(off) != ra->fp_frame_reg_map.end();
+    }
+    RegAllocResult::FpFrameSlot ra_fp_frame(int32_t off) const {
+        auto it = ra->fp_frame_reg_map.find(off);
+        return it != ra->fp_frame_reg_map.end() ? it->second : RegAllocResult::FpFrameSlot{int32_t(Xmm::xmm0), true};
+    }
+    void emit_fp_mov(bool f64, Xmm dst, Xmm src) {
+        if (dst == src) return;
+        if (f64) e.movsd_xmm_xmm(dst, src);
+        else     e.movss_xmm_xmm(dst, src);
+    }
+    void emit_sse_binop(ThinOp op, bool f64, Xmm dst, Xmm src) {
+        switch (op) {
+        case ThinOp::FAdd: if (f64) e.addsd_xmm(dst, src); else e.addss_xmm(dst, src); break;
+        case ThinOp::FSub: if (f64) e.subsd_xmm(dst, src); else e.subss_xmm(dst, src); break;
+        case ThinOp::FMul: if (f64) e.mulsd_xmm(dst, src); else e.mulss_xmm(dst, src); break;
+        case ThinOp::FDiv: if (f64) e.divsd_xmm(dst, src); else e.divss_xmm(dst, src); break;
+        default: break;
+        }
+    }
+    void emit_mov_xmm_rax(Xmm dst, bool f64) {
+        e.byte(0x66);
+        const bool ext = X64Emitter::is_extended(Reg(uint8_t(dst)));
+        if (f64 || ext) e.byte(X64Emitter::rex(f64, ext, false, false));
+        e.byte(0x0F); e.byte(0x6E);
+        e.byte(X64Emitter::modrm(0b11, Reg(uint8_t(dst)), Reg::rax));
+    }
+    void load_fp_imm(Xmm dst, bool f64, double val) {
+        if (f64) {
+            uint64_t bits; std::memcpy(&bits, &val, 8);
+            mov_imm64(Reg::rax, int64_t(bits));
+        } else {
+            float fv = float(val); uint32_t bits; std::memcpy(&bits, &fv, 4);
+            mov_imm64(Reg::rax, int64_t(int32_t(bits)));
+        }
+        emit_mov_xmm_rax(dst, f64);
+    }
+    void emit_cvt_fp(bool from_f64, Xmm dst, Xmm src) {
+        // cvtsd2ss: F2 [REX] 0F 5A /r; cvtss2sd: F3 [REX] 0F 5A /r
+        e.byte(from_f64 ? 0xF2 : 0xF3);
+        const bool rx = X64Emitter::is_extended(Reg(uint8_t(dst)));
+        const bool rb = X64Emitter::is_extended(Reg(uint8_t(src)));
+        if (rx || rb) e.byte(X64Emitter::rex(false, rx, false, rb));
+        e.byte(0x0F); e.byte(0x5A);
+        e.byte(X64Emitter::modrm(0b11, Reg(uint8_t(dst)), Reg(uint8_t(src))));
+    }
+    Xmm resolve_fp_operand(VReg v, Xmm scratch, bool f64) {
+        if (ra_fp_in_reg(v)) return ra_fp_reg(v);
+        auto it = vregs.find(v);
+        if (it != vregs.end() && it->second.frame_off != 0) {
+            const int32_t off = it->second.frame_off;
+            if (!is_emitter_slot(off) && ra_fp_promoted_frame(off)) {
+                return Xmm(ra_fp_frame(off).reg_id);
+            }
+            const bool is_f32 = it->second.type ? (it->second.type->prim == Prim::F32) : !f64;
+            require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
+            require_no_saved_reg_bytes(v, off, is_f32 ? 4 : 8, "float");
+            if (is_f32) e.movss_xmm_mem(scratch, Reg::rbp, off);
+            else        e.movsd_xmm_mem(scratch, Reg::rbp, off);
+            if (scratch == Xmm::xmm0) xmm0_vreg = v;
+            return scratch;
+        }
+        if (v != 0 && v == xmm0_vreg) {
+            if (scratch != Xmm::xmm0) emit_fp_mov(f64, scratch, Xmm::xmm0);
+            return scratch;
+        }
+        fail_unhomed("float", v);
+        return scratch;
+    }
+    void pin_fp_dst(VReg dst, const ThinMeta& meta, const Type* ty) {
+        if (dst == 0) return;
+        if (ra_fp_in_reg(dst)) {
+            emit_fp_mov(ra_fp_is_f64(dst), ra_fp_reg(dst), Xmm::xmm0);
+            vregs[dst].type = ty;
+            return;
+        }
+        if (meta.frame_off != 0) {
+            store_xmm0_to_rbp(e, meta.frame_off, ty);
+            vregs[dst].frame_off = meta.frame_off;
+        }
+    }
+    void emit_fp_binop_operands(const ThinInstr& in, Xmm target, bool skip_pin) {
+        const bool f64 = !in.meta.is_f32;
+        const bool is_comm = (in.op == ThinOp::FAdd || in.op == ThinOp::FMul);
+        Xmm lhs = resolve_fp_operand(in.src1, Xmm::xmm1, f64);
+        Xmm rhs = Xmm::xmm0;
+        if (in.src2 == 0) load_fp_imm(Xmm::xmm0, f64, in.imm.f);
+        else              rhs = resolve_fp_operand(in.src2, Xmm::xmm0, f64);
+
+        if (target == lhs) {
+            emit_sse_binop(in.op, f64, target, rhs);
+        } else if (is_comm && target == rhs) {
+            emit_sse_binop(in.op, f64, target, lhs);
+        } else if (target != rhs) {
+            emit_fp_mov(f64, target, lhs);
+            emit_sse_binop(in.op, f64, target, rhs);
+        } else {
+            // Non-commutative and target aliases rhs (e.g. target = lhs - target):
+            // stage lhs in xmm2 so rhs is not overwritten before the op.
+            emit_fp_mov(f64, Xmm::xmm2, lhs);
+            emit_sse_binop(in.op, f64, Xmm::xmm2, rhs);
+            emit_fp_mov(f64, target, Xmm::xmm2);
+        }
+
+        if (target == Xmm::xmm0) xmm0_vreg = in.dst;
+        else                     xmm0_vreg = 0;
+
+        if (!skip_pin) {
+            if (in.dst != 0) {
+                VRegInfo info;
+                info.type = in.meta.type;
+                vregs[in.dst] = info;
+            }
+            if (ra_fp_in_reg(in.dst)) {
+                if (target != ra_fp_reg(in.dst))
+                    emit_fp_mov(f64, ra_fp_reg(in.dst), target);
+            } else if (in.meta.frame_off != 0 && in.dst != 0) {
+                if (target != Xmm::xmm0) emit_fp_mov(f64, Xmm::xmm0, target);
+                store_xmm0_to_rbp(e, in.meta.frame_off, in.meta.type);
+                vregs[in.dst].frame_off = in.meta.frame_off;
+            }
+        }
+    }
+
     // ALU helpers for operand-aware ISel (audio.operands / audio.cold).
     // ext: 0=add, 1=or, 4=and, 5=sub, 6=xor, 7=cmp.
     void emit_alu_reg_imm(Reg dst, uint8_t ext, int32_t imm) {
@@ -1334,15 +1478,27 @@ struct EmitCtx {
     // Load a float VReg's value into xmm0 (frame home, else the value the
     // previous instruction produced into xmm0; otherwise fail closed).
     void load_float_vreg(VReg v) {
+        if (ra_fp_in_reg(v)) {
+            emit_fp_mov(ra_fp_is_f64(v), Xmm::xmm0, ra_fp_reg(v));
+            xmm0_vreg = v;
+            return;
+        }
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
+            const int32_t off = it->second.frame_off;
+            if (!is_emitter_slot(off) && ra_fp_promoted_frame(off)) {
+                const auto fp = ra_fp_frame(off);
+                emit_fp_mov(fp.is_f64, Xmm::xmm0, Xmm(fp.reg_id));
+                xmm0_vreg = v;
+                return;
+            }
             const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
             require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
-            require_no_saved_reg_bytes(v, it->second.frame_off, is_f32 ? 4 : 8, "float");
+            require_no_saved_reg_bytes(v, off, is_f32 ? 4 : 8, "float");
             if (is_f32)
-                e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
+                e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, off);
             else
-                e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
+                e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, off);
             xmm0_vreg = v;
         } else if (v != 0 && v == xmm0_vreg) {
             // already in xmm0
@@ -2094,7 +2250,7 @@ struct EmitCtx {
         if (auto pit = private_home.find(d); pit != private_home.end()) home = pit->second;
         else if (auto sit = scalar_home_slot.find(d); sit != scalar_home_slot.end()) home = sit->second;
         if (home == 0) return;
-        if (ra_in_reg(d)) return;   // register-resident: no frame slot to alias
+        if (ra_in_reg(d) || ra_fp_in_reg(d)) return;   // register-resident: no frame slot to alias
         auto vit = vregs.find(d);
         if (vit == vregs.end()) return;
         const Type* ty = vit->second.type;
@@ -2347,6 +2503,12 @@ struct EmitCtx {
                     e.mov_reg_reg(Reg(reg_id), Reg::rax);
                 }
             }
+            if (ctx.audio.regs && ra && ra->fp_enabled) {
+                for (const auto& [off, slot] : ra->fp_frame_reg_map) {
+                    if (slot.is_f64) e.movsd_xmm_mem(Xmm(slot.reg_id), Reg::rbp, off);
+                    else             e.movss_xmm_mem(Xmm(slot.reg_id), Reg::rbp, off);
+                }
+            }
             rax_vreg = 0;
             xmm0_vreg = 0;
             return;
@@ -2442,6 +2604,12 @@ struct EmitCtx {
                 e.mov_reg_reg(Reg(reg_id), Reg::rax);
             }
             rax_vreg = 0;
+        }
+        if (ctx.audio.regs && ra && ra->fp_enabled) {
+            for (const auto& [off, slot] : ra->fp_frame_reg_map) {
+                if (slot.is_f64) e.movsd_xmm_mem(Xmm(slot.reg_id), Reg::rbp, off);
+                else             e.movss_xmm_mem(Xmm(slot.reg_id), Reg::rbp, off);
+            }
         }
     }
 
@@ -3140,7 +3308,7 @@ struct EmitCtx {
             }
         }
 
-        if (ctx.audio.cmp_branch || ctx.audio.boolbr || ctx.audio.operands || ctx.audio.direct)
+        if (ctx.audio.cmp_branch || ctx.audio.boolbr || ctx.audio.operands || ctx.audio.direct || ctx.audio.regs)
             compute_use_counts();
         if (dbg && !thf.blocks.empty()) {
             for (const auto& blk : thf.blocks) {
@@ -3212,6 +3380,13 @@ struct EmitCtx {
                     rax_fwd_type = prev_rax_fwd_type;
                     continue;
                 }
+                // audio.regs (GA-PERF-04): skip single-use local float LoadFrame
+                // whose slot (promoted XMM reg or frame slot) is unmodified before its use.
+                if (ctx.audio.regs && try_skip_direct_fp_load(blk, ii)) {
+                    rax_fwd_vreg = prev_rax_fwd_vreg;
+                    rax_fwd_type = prev_rax_fwd_type;
+                    continue;
+                }
                 // audio.boolbr: fuse integer Cmp [+ ConstInt/ConstBool 0] + Not/Cmp(==0|!=0) + Branch
                 if (ctx.audio.boolbr && in.op == ThinOp::Cmp && blk.term.kind == TermKind::Branch &&
                     try_fuse_bool_branch(blk, ii, next_id)) {
@@ -3231,6 +3406,12 @@ struct EmitCtx {
                 // audio.operands / audio.direct: fuse single-use i64 binop + immediate StoreFrame
                 if ((ctx.audio.operands || ctx.audio.direct) && ii + 1 < blk.instrs.size() &&
                     try_fuse_int_binop_store(in, blk.instrs[ii + 1])) {
+                    ++ii;
+                    continue;
+                }
+                // audio.regs (GA-PERF-04): fuse single-use float binop + immediate StoreFrame
+                if (ctx.audio.regs && ii + 1 < blk.instrs.size() &&
+                    try_fuse_fp_binop_store(in, blk.instrs[ii + 1])) {
                     ++ii;
                     continue;
                 }
@@ -3402,6 +3583,13 @@ struct EmitCtx {
             if (in.dst != 0 && !needs_int_norm(in.meta.type)) set_rax_fwd(in.dst, in.meta.type);
             break;
         case ThinOp::ConstFloat: {
+            if (ra_fp_in_reg(in.dst)) {
+                load_fp_imm(ra_fp_reg(in.dst), !in.meta.is_f32, in.imm.f);
+                VRegInfo info; info.type = in.meta.type;
+                vregs[in.dst] = info;
+                xmm0_vreg = 0;
+                break;
+            }
             if (in.meta.is_f32) {
                 float fv = float(in.imm.f);
                 uint32_t bits; std::memcpy(&bits, &fv, 4);
@@ -3528,11 +3716,21 @@ struct EmitCtx {
             // dst = src1. Materialize src1 into rax/xmm0/{rax,rdx}, record dst.
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
             if (ty && ty->is_float()) {
-                load_float_vreg(in.src1);
-                record_dst_rax(in.dst, ty);
-                if (in.meta.frame_off != 0 && in.dst != 0) {
-                    store_xmm0_to_rbp(e, in.meta.frame_off, ty);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
+                if (ra_fp_in_reg(in.dst)) {
+                    const bool f64 = ra_fp_is_f64(in.dst);
+                    const Xmm dst_r = ra_fp_reg(in.dst);
+                    const Xmm src_r = resolve_fp_operand(in.src1, Xmm::xmm0, f64);
+                    emit_fp_mov(f64, dst_r, src_r);
+                    VRegInfo info; info.type = ty;
+                    vregs[in.dst] = info;
+                    xmm0_vreg = 0;
+                } else {
+                    load_float_vreg(in.src1);
+                    record_dst_rax(in.dst, ty);
+                    if (in.meta.frame_off != 0 && in.dst != 0) {
+                        store_xmm0_to_rbp(e, in.meta.frame_off, ty);
+                        vregs[in.dst].frame_off = in.meta.frame_off;
+                    }
                 }
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 load_slice_vreg(in.src1);
@@ -3567,19 +3765,25 @@ struct EmitCtx {
                 base_reg = Reg::r11;
             }
             if (ty && ty->is_float()) {
-                // movss/movsd xmm0, [base + disp32] via the emitter helpers
-                // (sse_mem: REX.B for r11 + ModRM mod=10 + disp32). The former
-                // hand-rolled bytes used ModRM 0x43 (mod=01, disp8) followed by a
-                // full imm32, so only the low displacement byte was used and the
-                // remaining three bytes executed as `add [rax], al` (mutating
-                // the loaded object / a lambda env's by-ref pointer) and
-                // swallowed the next instruction's prefix (16-byte movups spill).
-                if (ty->prim == Prim::F32) e.movss_xmm_mem(Xmm::xmm0, base_reg, load_off);
-                else e.movsd_xmm_mem(Xmm::xmm0, base_reg, load_off);
-                record_dst_rax(in.dst, ty);
-                if (in.src1 != 0 && in.meta.frame_off != 0) {
-                    store_xmm0_to_rbp(e, in.meta.frame_off, ty);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
+                if (in.src1 != 0 && ra_fp_in_reg(in.dst)) {
+                    const Xmm dst_r = ra_fp_reg(in.dst);
+                    if (ty->prim == Prim::F32) e.movss_xmm_mem(dst_r, base_reg, load_off);
+                    else                       e.movsd_xmm_mem(dst_r, base_reg, load_off);
+                    VRegInfo info; info.type = ty;
+                    vregs[in.dst] = info;
+                    xmm0_vreg = 0;
+                } else if (base_reg == Reg::rbp && ra_fp_promoted_frame(load_off)) {
+                    const auto fp = ra_fp_frame(load_off);
+                    emit_fp_mov(fp.is_f64, Xmm::xmm0, Xmm(fp.reg_id));
+                    record_dst_rax(in.dst, ty);
+                } else {
+                    if (ty->prim == Prim::F32) e.movss_xmm_mem(Xmm::xmm0, base_reg, load_off);
+                    else e.movsd_xmm_mem(Xmm::xmm0, base_reg, load_off);
+                    record_dst_rax(in.dst, ty);
+                    if (in.src1 != 0 && in.meta.frame_off != 0) {
+                        store_xmm0_to_rbp(e, in.meta.frame_off, ty);
+                        vregs[in.dst].frame_off = in.meta.frame_off;
+                    }
                 }
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 e.load_reg_mem(Reg::rax, base_reg, load_off);
@@ -3625,12 +3829,18 @@ struct EmitCtx {
                 e.mov_reg_reg(Reg::r10, Reg::rax);
             }
             if (ty && ty->is_float()) {
-                load_float_vreg(in.src1);
-                if (in.src2 != 0) {
-                    if (ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::r10, in.meta.frame_off, Xmm::xmm0);
-                    else e.movss_mem_xmm(Reg::r10, in.meta.frame_off, Xmm::xmm0);
+                if (in.src2 == 0 && in.meta.field_off == 0 && ra_fp_promoted_frame(in.meta.frame_off)) {
+                    const auto fp = ra_fp_frame(in.meta.frame_off);
+                    const Xmm src_r = resolve_fp_operand(in.src1, Xmm::xmm0, fp.is_f64);
+                    emit_fp_mov(fp.is_f64, Xmm(fp.reg_id), src_r);
                 } else {
-                    store_xmm0_to_rbp(e, in.meta.frame_off, ty);
+                    load_float_vreg(in.src1);
+                    if (in.src2 != 0) {
+                        if (ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::r10, in.meta.frame_off, Xmm::xmm0);
+                        else e.movss_mem_xmm(Reg::r10, in.meta.frame_off, Xmm::xmm0);
+                    } else {
+                        store_xmm0_to_rbp(e, in.meta.frame_off, ty);
+                    }
                 }
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 load_slice_vreg(in.src1);
@@ -4637,6 +4847,11 @@ struct EmitCtx {
     // ─── float binary op (sub rsp,8 / movsd + SSE op, matching the tree-walker) ───
     void emit_float_binop(const ThinInstr& in) {
         bool f64 = !in.meta.is_f32;
+        if (ctx.audio.regs && in.op != ThinOp::FMod) {
+            const Xmm target = ra_fp_in_reg(in.dst) ? ra_fp_reg(in.dst) : Xmm::xmm0;
+            emit_fp_binop_operands(in, target, /*skip_pin=*/false);
+            return;
+        }
         // eval lhs (src1) -> xmm0; sub rsp,8; save xmm0; eval rhs (src2) -> xmm0; reload lhs to xmm1
         load_float_vreg(in.src1);
         e.sub_reg_imm32(Reg::rsp, 8);
@@ -4715,10 +4930,7 @@ struct EmitCtx {
         default: break;
         }
         record_dst_rax(in.dst, in.meta.type);
-        if (in.meta.frame_off != 0 && in.dst != 0) {
-            store_xmm0_to_rbp(e, in.meta.frame_off, in.meta.type);
-            vregs[in.dst].frame_off = in.meta.frame_off;
-        }
+        pin_fp_dst(in.dst, in.meta, in.meta.type);
     }
 
     // ─── compare (cmp + setcc + movzx) ───
@@ -4780,6 +4992,86 @@ struct EmitCtx {
         require_no_saved_reg_bytes(in.dst, in.meta.frame_off, home_value_bytes(ty), "load");
         vregs[in.dst].frame_off = in.meta.frame_off;
         vregs[in.dst].type = ty;
+        return true;
+    }
+    // audio.regs (GA-PERF-04): skip a single-use local float LoadFrame when no
+    // intervening instruction in the same block can overwrite its slot.
+    bool try_skip_direct_fp_load(const ThinBlock& blk, size_t ii) {
+        const ThinInstr& in = blk.instrs[ii];
+        if (in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 ||
+            in.meta.frame_off == 0 || in.meta.field_off != 0) return false;
+        const Type* ty = in.meta.type;
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 ||
+            !ty->struct_name.empty() || ty->is_fn_handle) return false;
+        if (ty->prim != Prim::F32 && ty->prim != Prim::F64) return false;
+        if (ra_fp_in_reg(in.dst) || is_emitter_slot(in.meta.frame_off)) return false;
+        if (private_home.count(in.dst) || scalar_home_slot.count(in.dst)) return false;
+        if (use_count(in.dst) != 1) return false;
+        const bool promoted = ra_fp_promoted_frame(in.meta.frame_off);
+        if (promoted && ra_fp_frame(in.meta.frame_off).is_f64 != (ty->prim == Prim::F64))
+            return false;
+        auto uses_vreg = [](const ThinInstr& x, VReg v) {
+            if (x.src1 == v || x.src2 == v) return true;
+            if (x.op == ThinOp::CopyBytes && x.dst == v) return true;
+            for (VReg a : x.args) if (a == v) return true;
+            return false;
+        };
+        auto safe_intervening = [&](const ThinInstr& x) {
+            if (promoted)
+                return !(x.op == ThinOp::StoreFrame && x.src2 == 0 && x.meta.field_off == 0 &&
+                         x.meta.frame_off == in.meta.frame_off);
+            switch (x.op) {
+            case ThinOp::LoadFrame: case ThinOp::ConstInt: case ThinOp::ConstBool:
+            case ThinOp::ConstFloat: case ThinOp::Move: case ThinOp::LoadGlobal:
+            case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:
+            case ThinOp::And: case ThinOp::Or:  case ThinOp::Xor:
+            case ThinOp::Shl: case ThinOp::Shr:
+            case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv:
+            case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+            case ThinOp::Cmp: case ThinOp::Cast:
+                return true;
+            default:
+                return false;
+            }
+        };
+        bool found = false;
+        for (size_t j = ii + 1; j < blk.instrs.size(); ++j) {
+            const ThinInstr& nx = blk.instrs[j];
+            if (uses_vreg(nx, in.dst)) { found = true; break; }
+            if (!safe_intervening(nx)) return false;
+        }
+        if (!found) {
+            if (blk.term.cond == in.dst || blk.term.ret == in.dst) found = true;
+        }
+        if (!found) return false;
+        if (!promoted)
+            require_no_saved_reg_bytes(in.dst, in.meta.frame_off, ty->prim == Prim::F32 ? 4 : 8, "float");
+        vregs[in.dst].frame_off = in.meta.frame_off;
+        vregs[in.dst].type = ty;
+        return true;
+    }
+    // audio.regs (GA-PERF-04): fuse a single-use float binop directly into an
+    // immediately following plain scalar float StoreFrame.
+    bool try_fuse_fp_binop_store(const ThinInstr& in, const ThinInstr& st) {
+        if (in.op != ThinOp::FAdd && in.op != ThinOp::FSub &&
+            in.op != ThinOp::FMul && in.op != ThinOp::FDiv) return false;
+        if (in.dst == 0 || use_count(in.dst) != 1) return false;
+        if (st.op != ThinOp::StoreFrame || st.src1 != in.dst || st.src2 != 0 ||
+            st.meta.field_off != 0 || st.meta.frame_off == 0) return false;
+        if (private_home.count(in.dst) || scalar_home_slot.count(in.dst)) return false;
+        const bool f64 = !in.meta.is_f32;
+        const Type* sty = st.meta.type ? st.meta.type : in.meta.type;
+        if (!sty || !sty->is_float() || (sty->prim == Prim::F64) != f64) return false;
+        if (ra_fp_promoted_frame(st.meta.frame_off)) {
+            const auto fp = ra_fp_frame(st.meta.frame_off);
+            if (fp.is_f64 != f64) return false;
+            emit_fp_binop_operands(in, Xmm(fp.reg_id), /*skip_pin=*/true);
+            xmm0_vreg = 0;
+            return true;
+        }
+        emit_fp_binop_operands(in, Xmm::xmm0, /*skip_pin=*/true);
+        store_xmm0_to_rbp(e, st.meta.frame_off, sty);
+        xmm0_vreg = 0;
         return true;
     }
     // audio.operands / audio.direct: fuse a single-use 64-bit integer binop
@@ -4932,10 +5224,7 @@ struct EmitCtx {
         xmm0_vreg = 0;
         if (!store && in.dst != 0) {
             record_dst_rax(in.dst, in.ret_type);
-            if (in.meta.frame_off != 0) {
-                store_xmm0_to_rbp(e, in.meta.frame_off, in.ret_type);
-                vregs[in.dst].frame_off = in.meta.frame_off;
-            }
+            pin_fp_dst(in.dst, in.meta, in.ret_type);
         }
     }
 
@@ -4998,40 +5287,53 @@ struct EmitCtx {
 
         if (is_float) {
             bool f64 = !in.meta.is_f32;
-            load_float_vreg(in.src1);
-            e.sub_reg_imm32(Reg::rsp, 8);
-            if (f64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0);
-            if (in.src2 == 0) {
-                if (f64) {
-                    uint64_t bits; std::memcpy(&bits, &in.imm.f, 8);
-                    mov_imm64(Reg::rax, int64_t(bits));
-                    e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
-                } else {
-                    float fv = float(in.imm.f); uint32_t bits; std::memcpy(&bits, &fv, 4);
-                    mov_imm64(Reg::rax, int64_t(int32_t(bits)));
-                    e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
-                }
-            } else {
-                load_float_vreg(in.src2);
-            }
-            if (f64) e.movsd_xmm_mem(Xmm::xmm1, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
-            e.add_reg_imm32(Reg::rsp, 8);
-            // IEEE-754 ordered semantics: an unordered compare (either operand
-            // NaN) sets ZF=PF=CF=1, so a bare sete/setb/setbe would report NaN
-            // as ==, <, <= and setne as NOT !=. Use only predicates that are
-            // false when unordered (seta/setae after ordering the operands so
-            // the wanted relation is "above"), and fold PF in for ==/!=.
-            //   Lt: ucomi rhs, lhs; seta      Le: ucomi rhs, lhs; setae
-            //   Gt: ucomi lhs, rhs; seta      Ge: ucomi lhs, rhs; setae
-            //   Eq: ucomi lhs, rhs; sete al; setnp cl; and al, cl
-            //   Ne: ucomi lhs, rhs; setne al; setp cl; or al, cl
-            // rcx is a scratch here (the integer path clobbers it too; it is
-            // not a regalloc pool register). xmm1 = lhs, xmm0 = rhs.
             const bool swap = (cmp_pred == 2 || cmp_pred == 3);
-            if (swap) {
-                if (f64) e.ucomisd_xmm(Xmm::xmm0, Xmm::xmm1); else e.ucomiss_xmm(Xmm::xmm0, Xmm::xmm1);
+            if (ctx.audio.regs) {
+                Xmm lhs = resolve_fp_operand(in.src1, Xmm::xmm1, f64);
+                Xmm rhs = Xmm::xmm0;
+                if (in.src2 == 0) load_fp_imm(Xmm::xmm0, f64, in.imm.f);
+                else              rhs = resolve_fp_operand(in.src2, Xmm::xmm0, f64);
+                if (swap) {
+                    if (f64) e.ucomisd_xmm(rhs, lhs); else e.ucomiss_xmm(rhs, lhs);
+                } else {
+                    if (f64) e.ucomisd_xmm(lhs, rhs); else e.ucomiss_xmm(lhs, rhs);
+                }
+                xmm0_vreg = 0;
             } else {
-                if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
+                load_float_vreg(in.src1);
+                e.sub_reg_imm32(Reg::rsp, 8);
+                if (f64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0);
+                if (in.src2 == 0) {
+                    if (f64) {
+                        uint64_t bits; std::memcpy(&bits, &in.imm.f, 8);
+                        mov_imm64(Reg::rax, int64_t(bits));
+                        e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
+                    } else {
+                        float fv = float(in.imm.f); uint32_t bits; std::memcpy(&bits, &fv, 4);
+                        mov_imm64(Reg::rax, int64_t(int32_t(bits)));
+                        e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
+                    }
+                } else {
+                    load_float_vreg(in.src2);
+                }
+                if (f64) e.movsd_xmm_mem(Xmm::xmm1, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
+                e.add_reg_imm32(Reg::rsp, 8);
+                // IEEE-754 ordered semantics: an unordered compare (either operand
+                // NaN) sets ZF=PF=CF=1, so a bare sete/setb/setbe would report NaN
+                // as ==, <, <= and setne as NOT !=. Use only predicates that are
+                // false when unordered (seta/setae after ordering the operands so
+                // the wanted relation is "above"), and fold PF in for ==/!=.
+                //   Lt: ucomi rhs, lhs; seta      Le: ucomi rhs, lhs; setae
+                //   Gt: ucomi lhs, rhs; seta      Ge: ucomi lhs, rhs; setae
+                //   Eq: ucomi lhs, rhs; sete al; setnp cl; and al, cl
+                //   Ne: ucomi lhs, rhs; setne al; setp cl; or al, cl
+                // rcx is a scratch here (the integer path clobbers it too; it is
+                // not a regalloc pool register). xmm1 = lhs, xmm0 = rhs.
+                if (swap) {
+                    if (f64) e.ucomisd_xmm(Xmm::xmm0, Xmm::xmm1); else e.ucomiss_xmm(Xmm::xmm0, Xmm::xmm1);
+                } else {
+                    if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
+                }
             }
             switch (cmp_pred) {
             case 0:  // Eq: ZF=1 && PF=0
@@ -5100,10 +5402,7 @@ struct EmitCtx {
             if (to->is_float()) {
                 load_float_vreg(in.src1);
                 record_dst_rax(in.dst, to);
-                if (in.meta.frame_off != 0 && in.dst != 0) {
-                    store_xmm0_to_rbp(e, in.meta.frame_off, to);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                }
+                pin_fp_dst(in.dst, in.meta, to);
                 return;
             }
             load_int_vreg(in.src1);
@@ -5119,6 +5418,16 @@ struct EmitCtx {
             return;
         }
         if (from && to && from->is_float() && to->is_float()) {
+            if (ra_fp_in_reg(in.dst)) {
+                const bool from_f64 = (from->prim == Prim::F64);
+                const Xmm src_r = resolve_fp_operand(in.src1, Xmm::xmm0, from_f64);
+                const Xmm dst_r = ra_fp_reg(in.dst);
+                emit_cvt_fp(from_f64, dst_r, src_r);
+                VRegInfo info; info.type = to;
+                vregs[in.dst] = info;
+                xmm0_vreg = 0;
+                return;
+            }
             load_float_vreg(in.src1);
             if (from->prim == Prim::F32 && to->prim == Prim::F64)
                 { e.byte(0xF3); e.byte(0x0F); e.byte(0x5A); e.byte(0xC0); } // cvtss2sd
@@ -5136,10 +5445,7 @@ struct EmitCtx {
             normalize_rax(from);
             x64conv::emit_i2f(e, from->is_uint() && int_bits(from) == 64, to->prim == Prim::F64);
             record_dst_rax(in.dst, to);
-            if (in.meta.frame_off != 0 && in.dst != 0) {
-                store_xmm0_to_rbp(e, in.meta.frame_off, to);
-                vregs[in.dst].frame_off = in.meta.frame_off;
-            }
+            pin_fp_dst(in.dst, in.meta, to);
             return;
         }
         if (from && from->is_float() && plain_to_int) {
@@ -5291,11 +5597,7 @@ struct EmitCtx {
             if (in.ret_type && in.ret_type->is_int()) normalize_rax(in.ret_type);
             record_dst_rax(in.dst, in.ret_type);
             if (in.ret_type && in.ret_type->is_float()) {
-                // float result: frame-slot path (regalloc v1: floats not register candidates)
-                if (in.meta.frame_off != 0) {
-                    store_xmm0_to_rbp(e, in.meta.frame_off, in.ret_type);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                }
+                pin_fp_dst(in.dst, in.meta, in.ret_type);
             } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
                 // pair result {rax, rdx}: home it immediately (K4). A slice
                 // call's meta.frame_off is a lowering 16-byte home; a lambda
