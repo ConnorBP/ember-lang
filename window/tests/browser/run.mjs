@@ -4,6 +4,7 @@
 import { suite } from '../host/check.mjs';
 import { session } from './lib.mjs';
 import { renderTests } from './render_test.mjs';
+import { hostTests, contextTests } from './host_test.mjs';
 
 const s = await session({ dist: process.env.EW_DIST });
 const t = suite('host (Chromium)');
@@ -11,5 +12,7 @@ try {
   await s.open('/tests/browser/page.html?engine=none');
   t.ok((await s.ev('(() => { const c = document.createElement("canvas"); return !!c.getContext("webgl2"); })()')), 'WebGL2 is there: ' + await s.ev('(() => { const gl = document.createElement("canvas").getContext("webgl2"); const e = gl.getExtension("WEBGL_debug_renderer_info"); return gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER); })()'));
   await renderTests(s, t);
+  await hostTests(s, t);
+  await contextTests(s, t);
 } finally { await s.close(); }
 process.exit(t.done(process.env.EW_DIST ? 'real engine' : 'stand-in run') ? 0 : 1);

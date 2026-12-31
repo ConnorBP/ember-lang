@@ -22,7 +22,7 @@
   T.mount = (config = {}) => {
     if (T.mounted) { T.mounted.destroy(); T.mounted = null; }
     T.errors = []; T.hidden = []; T.focus = []; T.finished = null;
-    const scene = typeof config.scene === 'string' ? scenes[config.scene] : config.scene;
+    const scene = config.sceneSrc ? (0, eval)(config.sceneSrc) : typeof config.scene === 'string' ? scenes[config.scene] : config.scene;
     T.run = config.run || createFakeRun({ view: config.view, scene, sprites: config.sprites === 'standin' ? scenes.STAND_IN_SPRITES : config.sprites, finishAt: config.finishAt, drawTraps: config.drawTraps, sounds: config.sounds });
     const opts = { sound: false, onError: (e) => T.errors.push(e), onHidden: (h) => T.hidden.push(h), onFocus: (f) => T.focus.push(f), onFinish: (e) => { T.finished = e; },
       ...(config.manual ? { clock, pixelRatio: () => T.ratio } : {}), ...(config.host || {}) };
