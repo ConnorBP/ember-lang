@@ -1842,7 +1842,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] A point and a stop look the same from all four sides: their number holds no direction.
 - [ ] Looking aside or down while riding draws the whole tub: some 4 ms a tick more on the handheld for those moments.
 - [ ] The old line stands beside home's fire, not at a workshop's door.
-- [ ] Shallow water hides the rails under it: they are not seen through it as the ground is.
+- [x] Shallow water hides the rails under it: they are not seen through it as the ground is. (Submerged `B_TRACK..TK_STOP` refracted lookup in `console/carts/cairnlight/gpu.ember`: 395 rail / 365 tie px day, 698 rail / 346 tie px night, deep 2-block water unchanged; verified in `cairnlight_water_seam_test.cjs`.)
 
 ## Where Is My Second Flame (2026-12-28)
 
