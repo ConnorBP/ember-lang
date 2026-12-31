@@ -37,7 +37,7 @@ fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn
 fn ld_good_name(g: i64) -> i64 { return fw_pad("GRAIN|||||||LOGS||||||||REED BALES||IRON||||||||ICE|||||||||GLASS SAND||SALT||||||||BLACK POWDER", 12, g); }
 fn ld_work_name(g: i64) -> i64 { return fw_pad("SODS||||||CINDERWOODREEDS|||||ORE|||||||ICE|||||||SAND||||||CRUST|||||ASH|||||||", 10, g); }
 // what each good fears, in the words of the order's board and of the first message
-fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR A FLAME|", 18, g); }
+fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR FLAME|||", 18, g); }
 
 // ---- loads as things ----
 fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
