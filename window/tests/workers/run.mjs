@@ -12,7 +12,14 @@ try {
   s.control((await w.get('/fault')).problems, 'T1 one byte of the seed in a log changed');
   s.eq(await w.get('/depth'), { status: 2, steps: 401, text: ['@on_step: stack overflow: call depth exceeded'] }, 'the greatest depth (512 calls) ends in a trap of the game, not in a stop of the engine');
 
-  // the Worker of the README, asked as a page would ask it
+  // the server of the README, asked as a page would ask it (all it refuses and why: tests/wasm/server_test.mjs)
+  const ticket = await w.get('/begin'), again = await w.get('/begin'), page = await api.createEngine({ module }), mine = page.start({ source: proofData().sampleSource, seed: ticket.seed, limits: { steps: 3800, workStep: 1000000 } });
+  for (let i = 0; i < 120; i++) mine.step({ mouseX: i, focused: true });
+  const send = (id, log) => w.post('/check?id=' + id, log);
+  s.eq([await send(ticket.id, mine.takeLog()), await send(ticket.id, mine.takeLog()), await send(again.id, mine.takeLog())].map((a) => a.why), ['NOT_FINISHED', 'no such run, or it was answered already', 'SEED'], 'the server gives out the seed, plays the log again, and answers a ticket once');
+  s.ok((await fetch(w.url + '/check?id=x', { method: 'POST', body: new Uint8Array(65537) })).status === 413, 'and does not read what is larger than a log may be');
+
+  // the engine alone, behind an address of the tests
   const run = readSample(proofData().sample), ask = (log, seed = run.seed, more = '&any') => w.post(`/replay?seed=${seed}${more}`, log);
   const good = await ask(run.log);
   s.eq([good.ok, good.score, good.stateHash], [true, run.results[0], run.stateHash], 'a log is sent to the Worker, and it answers with the score it worked out itself');

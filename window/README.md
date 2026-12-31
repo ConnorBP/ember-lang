@@ -39,7 +39,7 @@ const LIMITS = { steps: 3800, workStep: 1000000 };
 const run = engine.start({ source, seed, limits: LIMITS, sound: true });       // throws EmberWindowError with diagnostics
 const host = mountHost(canvas, run, {
   images: { 'floor.png': picture },
-  onFinish: () => send({ seed, log: run.takeLog() }),                          // the seed should come from the server
+  onFinish: () => send(id, run.takeLog()),                                     // id and seed come from the server, see below; the seed is not sent back
   onError: (e) => console.warn(e.kind, e.text, e.line),
 });
 ```
@@ -51,29 +51,51 @@ const host = mountHost(canvas, run, {
 **For games you trust.** The log may come from anyone: a bad one is refused with a reason and cannot crash or hang the engine. The *source* must be your own.
 Compiling is one call that nothing can interrupt, and a source of 1 MiB made for it takes many seconds. For games of other people see the last section.
 
+`window/sample/check_run.mjs` is a whole server's part, 50 lines to copy (Node and Workers); its tests attack it. In use:
+
 ```js
-import { createEngine, REASON } from './ember_window.mjs';
+import { createEngine } from './ember_window.mjs';
 import wasm from './ember_window.wasm';                          // Workers; in Node: await WebAssembly.compile(await readFile('ember_window.wasm'))
+import { runChecker } from './check_run.mjs';
 
 const engine = await createEngine({ module: wasm });             // once; any number of runs, one after another
-const LIMITS = { steps: 3800, workStep: 1000000, workRun: 400000000 };
-const r = engine.replay({ source, seed, limits: LIMITS, log });
+const limits = { steps: 3800, logBytes: 65536, workStep: 1000000, workRun: 400000000 };
+const server = runChecker({ engine, source, limits });
 
-if (r.reason === REASON.ENGINE_STOPPED || r.reason === REASON.MEMORY) tryAgain();     // no verdict on the player
-else if (r.ok) save(r.results[0]);                               // the score the server worked out itself
-else refuse(r.reasonName);
+// GET /begin                      the page starts its run with this seed and { limits: { steps: 3800, workStep: 1000000 } }
+return Response.json(server.begin());                            // { id, seed }
+// POST /check?id=...              the body is run.takeLog(); refuse what is longer than limits.logBytes before you read it
+const a = server.check(id, new Uint8Array(await request.arrayBuffer()));
+if (a.verdict === 'counts') save(a.score);                       // the score the server worked out itself
 ```
 
-What the server has to bring itself: the source, the seed it gave out (each one once) and the limits. It must not believe a score, a hash or a seed that the page
-sends. `ok` is true only for a run that reached `finish()`; a trap, a run that was broken off and steps after the end are not ok.
+**What `engine.replay` checks for you**, whatever bytes come in: the log is whole and written in the one allowed way, it belongs to this build, this source, this seed and
+these limits, every record is one a page can make, and playing it reaches `finish()` exactly at its end without a trap. Only then `ok` is true, and only then
+do `results` count. A log cannot lie about steps, seed, limits or build and be `ok`.
+
+**What you have to do yourself**, because the engine cannot know it:
+
+| Do | Else |
+|---|---|
+| Use your own source, limits and seed. Read no score, hash, seed or limit that the page sends. | the page chooses its luck, or the price of your check |
+| Give out the seed yourself, just before the run, and take one answer to it (take the ticket out before you play the log, so that two at once count once). | one good run is sent a hundred times, by a hundred players |
+| Compare the clock: a page plays 60 steps a second at most, so `steps / 60` seconds must have passed since you gave out the seed; and set an end to how long you wait. | a program tries inputs for a day and sends the best |
+| Look at `ok`. `steps`, `results` and `stateHash` are filled in for runs that do not count, too. | a run that was broken off, or trapped, counts |
+| Treat `MEMORY` and `ENGINE_STOPPED` as "not checked": once more, then put it aside. Every other reason comes out the same each time. | an honest player is called a cheat, or a log keeps you busy for ever |
+| Set `logBytes` and `workRun`, and limit how often one address may ask. | a small log asks for hours of work |
+| Never pass `anyEngine`. | a log of another build is played by other rules |
+
+**What a replay does not prove:** that a person gave the input. It proves that this input, played by your rules with your seed, gives this score. A program that plays
+well is a good player to the engine; the clock and a fresh seed for each run only make it work in real time.
 
 - `workStep`, `workEntry` and `depth` can change a result, so they stand in the log and must be the same on both sides.
 - `steps`, `logBytes` and `workRun` can only end a run early. `workRun` is the price of a replay: 100 bytes of log can ask for every step there is. Take a little more
   than the longest honest run uses (`run.unitsRun()`, `result.units`). A unit took 5 to 6 ns in Node and workerd.
 - One call at a time in one instance. An engine that the JavaScript engine stops (its stack was full) replaces itself; the runs it held are lost.
+- A server needs `replay` alone. Runs of `start` that are held and not destroyed take the memory (96 MiB for all) from the replays, which then say `MEMORY`.
 - `depth` at its most (512) leaves a factor of 2.4 to the end of the stack in Node 22 and 1.5 in Node 20; the default (256) about twice that.
 
-Workers: import the `.wasm` as a module (`"rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"] }]`); `window/tests/workers/worker.mjs` is a whole one. The engine
+Workers: import the `.wasm` as a module (`"rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"] }]`); `window/tests/workers/worker.mjs` has the two addresses above in it. The engine
 starts with 16 MiB and never takes more than 96.
 
 ## Speed
@@ -96,6 +118,8 @@ HS=/usr/bin/chromium node window/tests/browser/run.mjs                        # 
 
 `window/tests/sample_run.txt` is a run that was played in the sample's page with real events; the native core, Node, workerd and Chromium all play it again to the same
 state hash. When `arena.ember` changes, make it anew: `HS=... node window/tests/browser/play_sample.mjs window/tests/sample_run.txt`.
+`window/tests/steps.txt` is stricter: two games made of everything the language has, compared in the same places after every step, alone, drawn and heard beside
+another run, after a trap, and in a memory that has grown. When one of them changes: `node window/tests/wasm/make_steps.mjs`.
 
 ## Games of other people
 

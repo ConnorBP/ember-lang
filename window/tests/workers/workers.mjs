@@ -19,6 +19,7 @@ export async function startWorker() {
   for (const f of ['ember_window.mjs', 'ember_window.wasm']) fs.copyFileSync(path.join(DIST, f), path.join(dir, f));
   fs.copyFileSync(path.join(WINDOW, 'tests/workers/worker.mjs'), path.join(dir, 'worker.mjs'));
   fs.copyFileSync(path.join(WINDOW, 'tests/wasm/proof.mjs'), path.join(dir, 'proof.mjs'));
+  fs.copyFileSync(path.join(WINDOW, 'sample/check_run.mjs'), path.join(dir, 'check_run.mjs'));
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(proofData()));
   fs.writeFileSync(path.join(dir, 'wrangler.json'), JSON.stringify({ name: 'ew-test', main: 'worker.mjs', compatibility_date: '2026-12-01', rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: true }] }));
   const port = await freePort(), inspector = await freePort();

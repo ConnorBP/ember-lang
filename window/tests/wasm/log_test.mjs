@@ -66,6 +66,21 @@ export async function logTests(s) {
   console.log('     ' + Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ' ' + v).join(', '));
   s.ok(['OK', 'SHORT', 'MAGIC', 'VERSION', 'HEAD', 'LENGTH', 'STEP_LIMIT', 'LIMITS', 'SOURCE', 'SEED', 'CUT', 'CODING', 'RANGE', 'STEP_COUNT', 'AFTER_FINISH', 'NOT_FINISHED'].every((k) => seen[k] > 0), 'and every reason a log can have by itself came up');
   s.ok(engine.memoryBytes() - m0 < 8 * 1048576, 'and the engine did not grow with them', `${m0} -> ${engine.memoryBytes()}`);
+  // A log of this very build that is ok, and then every bit of it turned over once: nothing the head claims (version, steps, length, seed, limits, build, source) can be untrue
+  // in a log that is ok. In the body it can only be another run, and that one is written so.
+  const mine = engine.start({ source: GAME, seed: 9 }); for (let i = 0; i < 90; i++) mine.step({ mouseX: i % 3 ? 5 * i : 0, keys: i === 89 ? [api.KEYS.Escape] : i % 5 ? [4] : [], wheel: i % 40 === 0 ? 1 : 0, focused: i > 3 });
+  const truth = mine.takeLog(), untrue = [], reasons = new Set(); mine.destroy();
+  const flipped = (at, bit, o = {}) => { const l = truth.slice(); l[at] ^= 1 << bit; return engine.replay({ source: GAME, seed: 9, log: l, ...o }); };
+  for (let at = 0; at < 96; at++) for (let bit = 0; bit < 8; bit++) { const r = flipped(at, bit); reasons.add(r.reasonName); if (r.ok || r.steps !== 0) untrue.push(`byte ${at}, bit ${bit}: ${r.reasonName}`); }
+  s.eq([engine.replay({ source: GAME, seed: 9, log: truth }).ok, untrue, reasons.size >= 8], [true, [], true], 'every bit of the head of a good log turned over: refused before a step is played (' + [...reasons].join(', ') + ')');
+  s.control(Array.from({ length: 256 }, (_, i) => flipped(32 + (i >> 3), i & 7, { anyEngine: true })).filter((r) => r.ok), 'with anyEngine a log may name another build');
+  let others = 0; const lies = [];
+  for (let at = 96; at < truth.length; at++) for (let bit = 0; bit < 8; bit++) {
+    if (!flipped(at, bit).ok) continue;
+    const l = truth.slice(); l[at] ^= 1 << bit; const again = engine.start({ source: GAME, seed: 9 }); for (const r of stepsOfLog(l)) again.step(r); others++;
+    if (Buffer.compare(again.takeLog(), l) !== 0 || again.status() !== api.STATUS.FINISHED) lies.push(`byte ${at}, bit ${bit}`); again.destroy();
+  }
+  s.ok(lies.length === 0 && others > 10, `and of its body: ${others} are other finished runs, each written just so, the rest are refused`, lies.join('; '));
   // how large a log gets: three minutes in which the mouse moves at every step, as fast as a hand can, with keys, clicks and the wheel
   const hand = new Random(7), run = engine.start({ source: '@entry fn e() { view(1920, 1080, VIEW_FIT); }\n@on_step fn t() { }', seed: 1 }); let x = 0, y = 0;
   for (let i = 0; i < 10800; i++) {
