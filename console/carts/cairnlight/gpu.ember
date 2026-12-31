@@ -544,7 +544,15 @@ fn land(x: f32, y: f32) -> i64 {
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
             if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
-            if (shine > 0.995) { col = C_FROST; b = 1.0; } else if (shine > 0.976 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
+            if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
+                // Gate the sun path with the existing sun shadow map (hills, cliffs, overhangs); leave the moon path untouched.
+                // vox_sun clamps low-sun slope to 0.4, so very distant low hills beyond 2.5x height remain unshadowed without a per-pixel raymarch.
+                let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;
+                if (svis > 0.0) {
+                    if (shine > 0.995) { if (svis > 0.5) { col = C_FROST; } b = mix(b, 1.0, svis); }
+                    else { if (svis > 0.5) { col = C_SAND; } b = mix(b, 0.95, svis); }
+                }
+            }
             if (night_w > 0.2 && !plain && crest > 0.9 && tone <= 0.62) { col = C_MIST; b = max(b, 0.42 * night_w); }
             if (lamp > 0.2 && gl_day < 0.7 && abs(crest) > 1.1) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
         } else {
