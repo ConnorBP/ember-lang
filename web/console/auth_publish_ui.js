@@ -552,8 +552,68 @@
       if (first) try { first.focus(); } catch (e) { /* ignore */ }
     }
 
+    var lastAuthSig = null;
+    var authBarDown = false;
+    var authBarPending = false;
+    var authBarTimer = 0;
+
+    function authBarSig() {
+      var u = state.authenticated && state.user ? (String(state.user.handle || '') + '|' + String(state.user.role || 'author')) : '';
+      return (state.marketOnline ? '1' : '0') + '|' + (state.online ? '1' : '0') + '|' + (state.providers.length > 0 ? '1' : '0') + '|' + u;
+    }
+
+    function clearAuthBarTimer() {
+      if (authBarTimer && typeof clearTimeout === 'function') clearTimeout(authBarTimer);
+      authBarTimer = 0;
+    }
+
+    function endAuthBarPress(defer) {
+      if (!authBarDown) return;
+      authBarDown = false;
+      if (!authBarPending) return;
+      if (defer && typeof setTimeout === 'function') {
+        clearAuthBarTimer();
+        authBarTimer = setTimeout(function () {
+          authBarTimer = 0;
+          if (!authBarDown && authBarPending) {
+            authBarPending = false;
+            renderAuthBar();
+          }
+        }, 0);
+        return;
+      }
+      authBarPending = false;
+      renderAuthBar();
+    }
+
+    if (authBar && typeof authBar.addEventListener === 'function') {
+      authBar.addEventListener('pointerdown', function () { authBarDown = true; clearAuthBarTimer(); });
+      authBar.addEventListener('click', function () {
+        if (!authBarDown && authBarPending) {
+          clearAuthBarTimer();
+          authBarPending = false;
+          renderAuthBar();
+        }
+      });
+      var upTarget = (typeof window !== 'undefined' && typeof window.addEventListener === 'function') ? window : ((typeof document !== 'undefined' && typeof document.addEventListener === 'function') ? document : null);
+      if (upTarget) {
+        upTarget.addEventListener('pointerup', function () { endAuthBarPress(true); });
+        upTarget.addEventListener('pointercancel', function () { endAuthBarPress(false); });
+        if (typeof window !== 'undefined' && upTarget === window) {
+          window.addEventListener('blur', function () { endAuthBarPress(false); });
+        }
+      }
+    }
+
     function renderAuthBar() {
       if (!authBar) return;
+      var sig = authBarSig();
+      if (sig === lastAuthSig) return;
+      if (authBarDown) {
+        authBarPending = true;
+        return;
+      }
+      lastAuthSig = sig;
       authBar.textContent = '';
       if (state.marketOnline) {
         authBar.appendChild(btn('Market', 'auth-btn auth-market-btn', openMarketModal));
@@ -613,7 +673,12 @@
           state.authenticated = !!mDoc.authenticated && !!mDoc.user;
           state.user = state.authenticated ? mDoc.user : null;
           state.csrfToken = mDoc.csrf_token || '';
+        } else if (mRes.status === 401 || mRes.status === 403) {
+          state.authenticated = false;
+          state.user = null;
+          state.csrfToken = '';
         }
+        renderAuthBar();
         if (state.authenticated) {
           await fetchMyCarts();
         } else {

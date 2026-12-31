@@ -1530,70 +1530,132 @@
   // ---- log hold: begin ----
   function makeLogHold(ul, doc, win, maxRows, holdMax, onTrim) {
     var down = false, hover = false, focused = false;
+    var downRow = null, hoverRow = null, focusRow = null, pendingRow = null, pendingTimer = 0;
     function isLink(t) { return !!(t && t.closest && t.closest('button.link')); }
+    function rowOf(t) { return (t && t.closest && t.closest('li')) || null; }
     function held() { return down || hover || focused; }
+    function isProtected(row) {
+      if (!row) return false;
+      return row === downRow || row === hoverRow || row === focusRow || row === pendingRow;
+    }
     function atBottom() { return ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8; }
     function trimTo(limit, preserve) {
       var prevTop = ul.scrollTop, dropped = 0, before = ul.children.length;
-      while (ul.children.length > limit) {
-        var first = ul.firstChild;
-        if (!first) break;
-        if (preserve) dropped += first.offsetHeight || 0;
-        ul.removeChild(first);
+      var idx = 0, seenHeld = false;
+      while (ul.children.length > limit && idx < ul.children.length) {
+        var cur = ul.children[idx];
+        if (!cur) break;
+        if (isProtected(cur)) {
+          seenHeld = true;
+          idx++;
+          continue;
+        }
+        if (preserve && !seenHeld) dropped += cur.offsetHeight || 0;
+        ul.removeChild(cur);
       }
       if (preserve && dropped > 0) ul.scrollTop = Math.max(0, prevTop - dropped);
       if (onTrim && ul.children.length !== before) onTrim(ul.children.length);
     }
+    function cancelPendingTimer() {
+      var ct = (win && win.clearTimeout) || (typeof clearTimeout === 'function' ? clearTimeout : null);
+      if (pendingTimer && ct) ct(pendingTimer);
+      pendingTimer = 0;
+    }
+    function clearPending() {
+      cancelPendingTimer();
+      if (!pendingRow) return;
+      pendingRow = null;
+      release();
+    }
+    function inTrimPrefix(row) {
+      var dropCount = ul.children.length - maxRows;
+      if (dropCount <= 0 || !row) return false;
+      for (var i = 0; i < dropCount && i < ul.children.length; i++) {
+        if (ul.children[i] === row) return true;
+      }
+      return false;
+    }
     function trim(wasBottom) {
-      var isHeld = held();
+      var isHeld = held() || !!pendingRow;
       var limit = isHeld ? holdMax : maxRows;
       var stick = !isHeld && wasBottom;
       trimTo(limit, !stick);
       return stick;
     }
     function release() {
-      if (held()) return;
+      if (held() || pendingRow) return;
       trimTo(maxRows, !atBottom());
     }
-    function endDown() {
+    function endDown(keepForClick) {
       if (!down) return;
       down = false;
+      var row = downRow;
+      downRow = null;
+      if (keepForClick && inTrimPrefix(row)) {
+        // Keep a just-released row connected until its click event dispatches (e.g. touch).
+        cancelPendingTimer();
+        pendingRow = row;
+        var st = (win && win.setTimeout) || (typeof setTimeout === 'function' ? setTimeout : null);
+        if (st) pendingTimer = st(clearPending, 120);
+      }
       release();
     }
     ul.addEventListener('pointerdown', function (e) {
-      if (isLink(e.target) || (ul.querySelector && ul.querySelector('button.link'))) { down = true; }
+      if (isLink(e.target) || (ul.querySelector && ul.querySelector('button.link'))) {
+        down = true;
+        downRow = isLink(e.target) ? rowOf(e.target) : null;
+      }
     });
     ul.addEventListener('pointerover', function (e) {
-      if (isLink(e.target)) { hover = true; }
+      if (isLink(e.target)) { hover = true; hoverRow = rowOf(e.target); }
     });
     ul.addEventListener('pointerout', function (e) {
       if (!isLink(e.target)) return;
-      if (isLink(e.relatedTarget)) return;
+      if (isLink(e.relatedTarget)) { hoverRow = rowOf(e.relatedTarget); return; }
       hover = false;
+      hoverRow = null;
       release();
     });
     ul.addEventListener('focusin', function (e) {
-      if (isLink(e.target)) { focused = true; }
+      if (isLink(e.target)) { focused = true; focusRow = rowOf(e.target); }
     });
     ul.addEventListener('focusout', function (e) {
       if (!isLink(e.target)) return;
-      if (isLink(e.relatedTarget)) return;
+      if (isLink(e.relatedTarget)) { focusRow = rowOf(e.relatedTarget); return; }
       focused = false;
+      focusRow = null;
       release();
     });
+    ul.addEventListener('click', function () {
+      if (pendingRow) clearPending();
+    });
+    function onUp() { endDown(true); }
+    function onCancel() { endDown(false); }
+    function onBlur() {
+      down = false; hover = false; focused = false;
+      downRow = null; hoverRow = null; focusRow = null;
+      cancelPendingTimer();
+      pendingRow = null;
+      release();
+    }
     if (win) {
-      win.addEventListener('pointerup', endDown);
-      win.addEventListener('pointercancel', endDown);
-      win.addEventListener('blur', function () { down = false; hover = false; focused = false; release(); });
+      win.addEventListener('pointerup', onUp);
+      win.addEventListener('pointercancel', onCancel);
+      win.addEventListener('blur', onBlur);
     } else if (doc) {
-      doc.addEventListener('pointerup', endDown);
-      doc.addEventListener('pointercancel', endDown);
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onCancel);
     }
     return {
       held: held,
       atBottom: atBottom,
       trim: trim,
-      reset: function () { down = false; hover = false; focused = false; }
+      reset: function () {
+        down = false; hover = false; focused = false;
+        downRow = null; hoverRow = null; focusRow = null;
+        cancelPendingTimer();
+        pendingRow = null;
+      }
     };
   }
   // ---- log hold: end ----

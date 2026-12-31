@@ -463,7 +463,7 @@ html:not(.ph):not(.embed) .statusbar .perf { grid-area: 2 / 1 / 3 / 4; align-sel
 .panel > summary { cursor: pointer; padding: 10px 14px; font: 800 14px var(--sans); letter-spacing: .04em; }
 .panel .count { color: var(--muted); font-weight: 400; }
 .panel-bar { padding: 0 14px 6px; }
-.log { list-style: none; margin: 0; padding: 4px 14px 12px; height: 240px; overflow: auto; font: 400 12px/1.5 var(--mono); }   /* one height from the first line on: a line more at every compile moved the panels under the open Log */
+.log { list-style: none; margin: 0; padding: 4px 14px 12px; height: 240px; overflow: auto; overflow-anchor: none; font: 400 12px/1.5 var(--mono); }   /* one height from the first line on: a line more at every compile moved the panels under the open Log */
 .log li { overflow-wrap: anywhere; }
 .log li.err { color: var(--accent); }
 .log li.warn { color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
