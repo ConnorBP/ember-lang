@@ -234,21 +234,18 @@ music_filter(lane: i64, cut: i64, res: i64) // lane 0..2 (-1 all); cut 20..20000
 Ember compiles `@shader` functions to **GLSL ES 3.00** (WebGL2 in browser, OpenGL ES 3 on native/handheld) with an automatic **CPU fallback** that runs the exact same function when no GPU is present.
 
 ```ember
-global g_time: f32 = 0.0f;
+global t: f32 = 0.0;
 
-@shader(2, 2)   // optional coarse pixel size 1..4 (faster on handhelds!)
-fn plasma(x: i64, y: i64) -> i64 {
-    let fx: f32 = x as f32 * 0.08f;
-    let fy: f32 = y as f32 * 0.08f;
-    let v: f32 = sin(fx + g_time) + cos(fy - g_time * 0.7f);
-    let c: i64 = ((v + 2.0f) * 3.5f) as i64;
-    return dither(x, y, clamp_i64(c, 0, 15));
+@shader                       // or @shader(2, 2): a coarse pixel block 1..4, faster on handhelds
+fn plasma(x: f32, y: f32) -> i64 {      // the pixel comes in as f32 x, y; the result is a palette colour 0..15
+    return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 + t) + sin((x + y) * 0.05 - t)) as i64;
 }
 
 @on_tick
 fn tick() {
-    g_time += 0.06f;
-    shade(plasma, 0, 0, 160, 144);
+    t += 0.05;
+    shade(plasma);              // the whole screen; shade(x, y, w, h, plasma) fills a rectangle
+    color(7); cursor(4, 4); text("PLASMA");   // drawn after: on top
 }
 ```
 
