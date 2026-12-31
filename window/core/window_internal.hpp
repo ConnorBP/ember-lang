@@ -40,6 +40,8 @@ struct Faults {
     bool no_input_check = false;        // ew_step takes any record
     bool hash_skip_last_field = false;  // the state hash leaves the last field of every struct out
     bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
+    bool no_list_memory = false;        // no fault but a state: the engine has no memory for a block of a list or map
+    bool no_memory_note = false;        // that such a block was refused is not noted
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -112,6 +114,14 @@ struct InCode {
 
 struct Hashing;   // window_hash.cpp: the walk of the types, made once
 
+// Where the lists and maps of a run get their memory. The language says the same words for "the game has used up its 16 MiB" (the same on every machine, a trap)
+// and "the engine has no memory" (it depends on what else this instance holds). The second is noted here: it is EW_R_MEMORY, no verdict on the run.
+struct ListMemory : ember::ListBlockAllocator {
+    bool ran_out = false;
+    void* alloc(size_t bytes) override;
+    void release(void* p, size_t bytes) override;
+};
+
 struct EwRun {
     using Limits = ember::window::EwLimits;
     // ---- what the caller gave
@@ -126,6 +136,7 @@ struct EwRun {
     ember::GlobalsBlock gb;
     std::vector<uint8_t> store;                   // the globals block
     std::shared_ptr<ember::StoreQuota> quota;
+    ember::window::ListMemory list_memory;        // before `lists`, which gives its blocks back to it at the end
     std::unique_ptr<ember::ListStore> lists;
     ember::StructLayoutTable layouts;
     ember::Program prog;

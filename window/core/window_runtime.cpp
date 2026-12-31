@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <new>
@@ -30,7 +31,8 @@ bool ew_test_fault(const char* name, bool on) {
                               {"no_name_scope", &Faults::no_name_scope}, {"no_work_run", &Faults::no_work_run},
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
                               {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
-                              {"sound_charges", &Faults::sound_charges}};
+                              {"sound_charges", &Faults::sound_charges}, {"no_list_memory", &Faults::no_list_memory},
+                              {"no_memory_note", &Faults::no_memory_note}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
 #else
@@ -56,6 +58,13 @@ void charge(int64_t units) {
     int64_t& b = r->active->budget_remaining;
     b = b > units ? b - units : 0;
 }
+
+void* ListMemory::alloc(size_t bytes) {
+    void* p = faults().no_list_memory ? nullptr : std::calloc(1, bytes ? bytes : 1);
+    if (!p && !faults().no_memory_note) ran_out = true;
+    return p;
+}
+void ListMemory::release(void* p, size_t) { std::free(p); }
 
 void Diag::add(const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
     if (std::strcmp(kind, "warn") != 0 && std::strcmp(kind, "trap") != 0 && std::strcmp(kind, "draw") != 0) failed = true;
@@ -315,7 +324,7 @@ bool compile_game(EwRun& r) {
     if (!r.places.empty()) {
         r.quota = std::make_shared<StoreQuota>();
         r.quota->set_mem_limit(uint64_t(kMaxListBytes));
-        r.lists = std::make_unique<ListStore>(r.store.data(), r.store.size(), std::vector<ListPlace>(r.places), r.quota);
+        r.lists = std::make_unique<ListStore>(r.store.data(), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
     }
 
     // lowering
@@ -425,6 +434,7 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     out.used = uint64_t(std::max<int64_t>(0, budget - std::max<int64_t>(left, 0)));
     if (trapped) {
         out.trapped = true;
+        out.memory = out.memory || r.list_memory.ran_out;
         out.loc = interp_last_trap_loc();
         out.message = trap_text(ectx, phase_name);
         if (out.memory) out.message = std::string(phase_name) + ": out of memory";
@@ -450,7 +460,7 @@ void run_entry(EwRun& r) {
             r.entry_trap = true;
             r.memory_trap = o.memory;
             r.status = EW_TRAPPED;
-            r.diag.add("trap", o.loc.line, o.loc.col, o.message);
+            r.diag.add(o.memory ? "internal" : "trap", o.loc.line, o.loc.col, o.message);
             return;
         }
     }
@@ -487,7 +497,7 @@ void play_step(EwRun& r) {
     if (o.trapped) {
         r.status = EW_TRAPPED;
         r.memory_trap = o.memory;
-        r.diag.add("trap", o.loc.line, o.loc.col, o.message);
+        r.diag.add(o.memory ? "internal" : "trap", o.loc.line, o.loc.col, o.message);
         return;
     }
     sound_end_step(r);

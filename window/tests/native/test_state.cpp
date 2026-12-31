@@ -103,6 +103,43 @@ EW_TEST(control_a_static_variable_is_found) {
     CHECK(probe(7) == probe(7));
 }
 
+// The memory of the engine and the allowance of the game are two things. A list that needs more than its 16 MiB is a trap, the same on every machine; a list for which
+// the engine has no memory (it holds other runs, say) is EW_R_MEMORY, "no verdict": an honest run must not be refused because the server was full.
+EW_TEST(a_full_engine_is_no_verdict_on_a_run) {
+    const std::string games[3] = {
+        "global xs: i64[..];\n@on_step fn s() { push(xs, 1); if (step() == 3) { finish(0); } }",
+        "global m: map[i64]i64;\n@on_step fn s() { m[step()] = 1; if (step() == 3) { finish(0); } }",
+        "global m: map[i64]string;\n@entry fn e() { m[1] = \"text\"; }\n@on_step fn s() { if (step() == 3) { finish(0); } }"};
+    for (const std::string& src : games) {
+        Game g(src, 1, EW_RECORD);
+        CHECK_EQ(g.steps(3), (int)EW_FINISHED);
+        uint32_t n = 0; const uint8_t* p = ew_log(g.run, &n); const std::vector<uint8_t> log(p, p + n);
+        auto again = [&](std::string* diag) {
+            EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(src.data()), uint32_t(src.size()), 1, nullptr, log.data(), n, 0);
+            uint32_t len = 0; const char* d = ew_diag(r, &len); if (diag) diag->assign(d, len);
+            const int why = ew_reason(r); ew_destroy(r); return why;
+        };
+        std::string diag;
+        CHECK_EQ(again(nullptr), (int)EW_OK);
+        ew_test_fault("no_list_memory", true);
+        CHECK_EQ(again(&diag), (int)EW_R_MEMORY);
+        CHECK_MSG(diag.find("internal\t") != std::string::npos && diag.find("out of memory") != std::string::npos && diag.find("may use") == std::string::npos, diag);
+        ew_test_fault("no_memory_note", true);                      // the control: not noted, it looks like the game's own fault
+        CHECK_EQ(again(nullptr), (int)EW_R_TRAP);
+        ew_test_fault_clear();
+        CHECK_EQ(again(nullptr), (int)EW_OK);
+    }
+    // the allowance itself stays a trap of the game
+    const std::string greedy = "global xs: i64[..];\n@on_step fn s() { reserve(xs, 3000000); finish(0); }";
+    Game g(greedy, 1, EW_RECORD);
+    CHECK_EQ(g.step(), (int)EW_TRAPPED);
+    CHECK_MSG(g.diag().find("trap\t") == 0 && g.diag().find("16777216 bytes") != std::string::npos, g.diag());
+    uint32_t n = 0; const uint8_t* p = ew_log(g.run, &n);
+    EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(greedy.data()), uint32_t(greedy.size()), 1, nullptr, p, n, 0);
+    CHECK_EQ(ew_reason(r), (int)EW_R_TRAP);
+    ew_destroy(r);
+}
+
 namespace {
 // recursion of five kinds, to the depth `n`
 std::string recursion(int kind, int n) {

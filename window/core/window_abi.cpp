@@ -43,7 +43,7 @@ EW_API int32_t ew_step(EwRun* run) {
     } catch (...) {
         run->status = EW_TRAPPED;
         run->memory_trap = true;
-        run->diag.add("trap", 0, 0, "@on_step: out of memory");
+        run->diag.add("internal", 0, 0, "@on_step: out of memory");
     }
     return run->status;
 }
