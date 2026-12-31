@@ -5,8 +5,8 @@ runtime_many_params_i64.ember	native-skip:gc-heap
 runtime_many_params_mixed.ember	native-skip:gc-heap
 runtime_many_params_struct_throw.ember	refused:CatchCleanup,Throw,TryCatch
 runtime_ns_inner_handle_lambda.ember	refused:lambda
-runtime_string_encryption.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
-runtime_string_encryption_long.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
+runtime_string_encryption.ember	refused:native:string_char_at,native:string_from_slice,native:string_length
+runtime_string_encryption_long.ember	refused:native:string_char_at,native:string_from_slice,native:string_length
 runtime_trap_assert_not_caught.ember	refused:CatchCleanup,TryCatch
 runtime_trap_debugloc_pending.ember	refused:native:array_new
 runtime_trap_debugloc_throw.ember	refused:Throw
@@ -126,7 +126,7 @@ valid_fix_x86ir_try_regalloc.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fix_x86tw_handle_calls.ember	refused:lambda
 valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,lambda
 valid_fix_x86tw_try_nested_constructs.ember	refused:CatchCleanup,Throw,TryCatch
-valid_fmt.ember	refused:lit_buffer,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
+valid_fmt.ember	refused:native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
 valid_for_each_array.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
 valid_for_each_array_break.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
 valid_for_each_array_continue.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
@@ -217,7 +217,7 @@ valid_ns_globals_lambda_bare.ember	refused:lambda
 valid_ns_struct_gc_qualified.ember	native-skip:gc-heap
 valid_ns_struct_qualified.ember	refused:lambda
 valid_ns_types_fstring.ember	frontend
-valid_obf_str_encrypt.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
+valid_obf_str_encrypt.ember	refused:native:string_char_at,native:string_from_slice,native:string_length
 valid_ssa_tco_pipeline.ember	refused:CatchCleanup,TryCatch
 valid_store_array_clear_releases_quota.ember	refused:native:array_clear,native:array_length,native:array_new
 valid_store_array_resize0_releases_quota.ember	refused:native:array_length,native:array_new,native:array_resize

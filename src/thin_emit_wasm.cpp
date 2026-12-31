@@ -1220,7 +1220,7 @@ bool FnEmit::analyse_imp() {
         case ThinOp::IndexAddr: if (in.src1 == 0 && in.meta.base_kind != AbsFixup::GlobalsBase) touch(in.meta.frame_off); break;
         case ThinOp::MakeSlice: if (in.meta.base_kind != AbsFixup::GlobalsBase) touch(in.meta.frame_off); break;
         case ThinOp::FieldAddr: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: touch(in.meta.frame_off + in.meta.field_off); break;
-        case ThinOp::StringDecrypt: case ThinOp::ConstStringRef: if (M.lit_copy[fn_pos] && in.meta.len > 0) touch(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off); break;
+        case ThinOp::StringDecrypt: if (M.lit_copy[fn_pos] && in.meta.len > 0) touch(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off); break;
         case ThinOp::CopyBytes: touch(in.meta.frame_off); touch(in.meta.field_off); break;
         case ThinOp::CallScript: case ThinOp::CallIndirect: for (int32_t o : in.arg_frame_offs) if (o != -1) touch(o); break;
         default: break;
@@ -1263,7 +1263,7 @@ void FnEmit::lit_addr(const ThinInstr& in) {
     if (in.op == ThinOp::StringDecrypt && uint8_t(in.imm.i) != 0) { refuse(line, "str_key", "an encrypted string literal"); return; }
     if (in.meta.len < 0 || uint64_t(in.meta.addend) + uint64_t(in.meta.len) > f.rodata.size()) { refuse(line, "lit_range", "string literal outside rodata"); return; }
     const uint32_t src = (M.opt.embed_data ? M.rod_pos[fn_pos] : uint32_t(reinterpret_cast<uintptr_t>(f.rodata.data()))) + in.meta.addend;
-    if (M.lit_copy[fn_pos] && in.meta.len > 0 && !MUT(15)) {
+    if (in.op != ThinOp::ConstStringRef && M.lit_copy[fn_pos] && in.meta.len > 0 && !MUT(15)) {
         const int32_t off = in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off;
         Range* r = find_range(off);
         if (!r || off + in.meta.len > r->off + r->size) { refuse(line, "lit_buffer", "no frame buffer for a string literal that may be written"); return; }
