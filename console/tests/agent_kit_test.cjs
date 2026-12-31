@@ -465,7 +465,8 @@ function pngInfo(buf) {
   const d2 = await run(KIT, ['docs', 'qqzzxxnothing'], baseOpts(P));
   check(d2.code === 0 && /nothing found/.test(d2.out), 'docs: nothing found says so');
   const l0 = await run(KIT, ['link', 'game'], baseOpts(P));
-  const url = (l0.out.trim().split('\n').pop() || '');
+  const url = (l0.out.trim().split('\n').find((l) => l.startsWith('http')) || '');
+  check(/This link opens on http:\/\/127\.0\.0\.1:\d+\/ /.test(l0.out), 'link: from a site that is not the public one, it says which site the link opens on');
   check(l0.code === 0 && url.startsWith(SITE + '#share=1.'), 'link: gives the address on the site it used (' + url.slice(0, 50) + '...)');
   {
     const Share = require(path.join(SITE_DIR, 'cart_share.js'));
