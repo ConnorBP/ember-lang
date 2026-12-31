@@ -150,6 +150,16 @@ EW_TEST(float_nan_has_one_pattern) {
     CHECK_EQ(g.result(6), (int64_t)0x3f800000);
 }
 
+// Every native that takes a text only reads it, so the text of a map may be handed to it without a word from the compiler (it used to warn "may write through").
+EW_TEST(texts_of_a_map_go_into_every_native_without_a_warning) {
+    const std::string head = "global m: map[i64]string;\n@entry fn e() { m[1] = \"01\"; sprite(m[1], 1); image(m[1], 2); music(m[1]); music_section(m[1], 0); music_queue(m[1]); music_cue(m[1], 0); trace(m[1]); }\n"
+                             "@on_draw fn d() { for (k, v in m) { text(v); tracen(textw(v)); } }\n";
+    Game g(head + "@on_step fn s() { }");
+    CHECK_EQ(g.status(), (int)EW_RUNNING); CHECK_MSG(g.diag().empty(), g.diag());
+    Game w(head + "fn spoil(t: u8[]) { t[0] = 1; }\n@on_step fn s() { spoil(m[1]); }");       // the control: whoever does write is still found
+    CHECK_MSG(w.diag().find("write") != std::string::npos, w.diag());
+}
+
 EW_TEST(trace_is_kept_and_cut) {
     Game g(step_game("", "trace(\"hello\"); tracen(-12); trace(\"\");"));
     g.step();

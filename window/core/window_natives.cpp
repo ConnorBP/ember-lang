@@ -45,6 +45,7 @@ void add_native(std::unordered_map<std::string, NativeSig>& m, NativeIndex n, vo
     s.ret = r == 'i' ? type_i64() : r == 'b' ? type_bool() : type_void();
     for (const char* p = kNativeParams[n]; *p; ++p)
         s.params.push_back(*p == 'i' ? type_i64() : make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+    s.slice_readonly = std::strchr(kNativeParams[n], 't') != nullptr;     // a text is only read, by every one of them: text(m[k]) is no reason for a warning
     m[s.name] = std::move(s);
 }
 
