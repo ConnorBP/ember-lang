@@ -2,13 +2,13 @@
 // numbers, never a satchel number), b its state (0 to 4,095: whole to lost), c the ticks it has lain (steps of ten), d 0. In your arms it is globals (ld_good, ld_state): 2.5 blocks a second, no digging,
 // no swimming (water takes it from your arms and keeps it), no ladder. In a boat there are two (the boat's word b: good + 1 in 4 bits and state in 12, twice), in a cart the cart's own tubs (cart_load) and
 // ld_cg (what the cart holds), and a Mossback or a Wick carries one (wave 4's creatures: left). Each good has its own weakness and no other (ld_step), and its way to be got by work in its own land (ld_dug):
-//   0 GRAIN   MEADOWS  8 sods of the meadow cut        spoils in water (fast) and in sleet when it lies open
+//   0 GRAIN   MEADOWS  8 sods of the meadow cut        spoils in water (fast), in sleet when it lies open, and in the spray of a boat
 //   1 LOGS    EMBERWOOD 8 cinderwood                   float; nothing spoils them
 //   2 REEDS   LOW FENS 12 reeds                        any flame within two blocks, and they are gone
 //   3 IRON    TEETH    8 ore                           halves your pace (a cart: twice the weight)
 //   4 ICE     RIME     4 blocks of ice cut             melts in six minutes, not by night
 //   5 SAND    PALE SANDS 12 sand                       runs out on a bumpy way: a jump, a landing, a step up
-//   6 SALT    KETTLES  8 crust                         dissolves in water, spoils in sleet
+//   6 SALT    KETTLES  8 crust                         dissolves in water and in the spray of a boat, spoils in sleet
 //   7 POWDER  CINDERLANDS 8 ash and 1 blaze put out    a fall of 4 blocks or a flame near: it goes off
 // A load that is lost is a story, never a punishment: the line says what happened and where to get another, and the work counts again from nothing.
 // Hung in by long_hooks.ember: ld_load ld_new ld_tick ld_draw ld_hud ld_busy ld_use ld_dug ld_wake; saved in the ORDR section (long_board.ember). What a village asks for is long_board.ember.
@@ -195,9 +195,9 @@ fn ld_bstate(w: i64) -> i64 { return w >> 4; }
 fn ld_bpack(g: i64, st: i64) -> i64 { return (g + 1) | (clamp(st, 1, LD_FULL) << 4); }
 fn ld_boat_load(boat: i64) -> bool {
     if (ld_good < 0 || thing_get(boat, 0) != BT_KIND) { return false; }
-    let b: i64 = thing_get(boat, 5);
+    let b: i64 = thing_get(boat, 5); let g: i64 = ld_good;
     for (let mut s: i64 = 0; s < 2; s += 1) {
-        if (ld_bslot(b, s) == 0) { thing_set(boat, 5, b | (ld_bpack(ld_good, ld_state) << (s * 16))); ld_good = 0 - 1; ld_state = 0; sfx_place(); ld_say(LD_M_BOAT, 0, 0); save_soon(); return true; }
+        if (ld_bslot(b, s) == 0) { thing_set(boat, 5, b | (ld_bpack(ld_good, ld_state) << (s * 16))); ld_good = 0 - 1; ld_state = 0; sfx_place(); ld_say(LD_M_BOAT, g, 0); save_soon(); return true; }
     }
     ld_say(LD_M_FULL, 0, 0); return true;
 }
@@ -219,7 +219,10 @@ fn ld_boat_unload(boat: i64) {
     }
     ld_say(LD_M_UNLOAD, 0, 0); save_soon();
 }
-// the cargo of the boats that float within 48 blocks ages too (ice melts in the sun, grain gets wet from the spray only when the boat is swamped: it does not)
+// the cargo of the boats that float within 48 blocks ages too: ice melts in the sun, and in the boat you row the spray gets at what must stay dry: a river is crossed with grain or salt, but one does not row it
+// home (some 48 blocks at full speed for a whole load of grain, 32 for salt; a boat that lies still is dry)
+const LD_SPRAY: i64 = 100;
+fn ld_spray(o: i64, g: i64) -> i64 { return (g == 0 || g == 6) && bt_on && o == bt_id && bt_sp > BT_VMAX / 4 ? (g == 6 ? (LD_SPRAY * 3) / 2 : LD_SPRAY) : 0; }
 fn ld_boats_tick() {
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 48, BT_KIND);
     let mut ids: i64[8]; let mut m: i64 = 0;
@@ -229,7 +232,7 @@ fn ld_boats_tick() {
         let mut nb: i64 = 0; let x: i64 = thing_get(o, 1); let y: i64 = thing_get(o, 2); let z: i64 = thing_get(o, 3);
         for (let mut s: i64 = 0; s < 2; s += 1) {
             let w: i64 = ld_bslot(b, s); if (w == 0) { continue; }
-            let g: i64 = ld_bgood(w); let ns: i64 = g == 0 || g == 6 || g == 1 ? ld_bstate(w) : ld_step(g, ld_bstate(w), x, y, z, 1);
+            let g: i64 = ld_bgood(w); let ns: i64 = g == 0 || g == 6 || g == 1 ? ld_bstate(w) - ld_spray(o, g) : ld_step(g, ld_bstate(w), x, y, z, 1);
             if (ns <= 0) { ld_gone(g, ns, x, y, z, true); } else { nb |= ld_bpack(g, ns) << (s * 16); }
         }
         if (nb != b) { thing_set(o, 5, nb); }
@@ -408,7 +411,7 @@ fn ld_msg_text(m: i64) -> i64 {
     if (m == LD_M_FULL) { return text("NO ROOM FOR IT"); }
     if (m == LD_M_WET) { return text("YOU LET GO OF IT TO SWIM"); }
     if (m == LD_M_LADDER) { return text("A LOAD CANNOT CLIMB. YOU SET IT DOWN"); }
-    if (m == LD_M_BOAT) { return text("IT RIDES IN THE BOAT"); }
+    if (m == LD_M_BOAT) { return g == 0 || g == 6 ? text("SPRAY WETS IT: A SHORT CROSSING ONLY") : text("IT RIDES IN THE BOAT"); }
     if (m == LD_M_CART) { return ld_mn > 0 ? text("IT RIDES IN THE CART") : text("A CART CARRIES ONE KIND AT A TIME"); }
     if (m == LD_M_UNLOAD) { return text("THE LOADS ARE SET ASHORE"); }
     if (m == LD_M_NOROOM) { return text("NO ROOM TO SET IT DOWN HERE"); }

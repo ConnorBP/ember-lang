@@ -1,6 +1,6 @@
 // THE LONG LAND, package ll-orders, part 2: THE BOARD and what a village becomes (plan_LONG_LAND.md 4.8). In the square of an awake village the game sets an order board (a post and block 112) when the
 // village wakes, a village woken in wave 2 included (never the land's rule: a vox_set from ob_tick). Three orders, take ONE: what, from which land, how far as the crow flies, for what, what threatens it.
-// Two come from lands whose fires burn, one from a land that is only seen. They are a pure function of the village and the third day (day_index / 3), so nothing is stored and nothing runs out: new ones
+// Two come from lands whose fires burn, one from a land that is only seen; the three ask for different ways (ob_pick). They are a pure function of the village and the third day (day_index / 3), so nothing is stored and nothing runs out: new ones
 // come every third day. Set a load of the ordered good down within 6 blocks of the board and the order is filled: choose THE VILLAGE BUILDS (it counts) or YOU TAKE (2 emberstones and a part; it does not).
 // Stages (kept with the fire: fi_es bits 0 to 2): 1 awake, 2 WORKSHOP after 2 loads that the village built from, 3 THE LINK after 3 more: HARBOUR (its bell brings the nearest empty boat to the nearest water),
 // STATION (a stop, a platform and a bell: long_station.ember) or MAST (a far view: standing on top, the strip reaches 960 blocks). What is built is long_build.ember, one block every 8 ticks.
@@ -52,17 +52,25 @@ fn ob_phase() -> i64 { return ob_av >= 0 ? ob_vph[ob_av] : 0 - 1; }
 // ---- the three orders of this village in this period ----
 fn ob_period() -> i64 { return day_index() / 3; }
 fn ob_known(i: i64) -> bool { return ft_b[i] != 0; }          // the fire of the march burns (lit by you or answered)
-// slot s: a land of the table that is not the village's own, not the good of an earlier slot; slots 0 and 1 from lands whose fires burn, slot 2 from a land that is only seen (the groups give way to each other when empty)
+// Three orders, three ways. A boat is three times as quick as arms, and until 31 December it was the best way for 93 of 100 orders. So: slot 0 is a land that touches the village's own (where no river lies between,
+// three times as often: one walks it), slot 1 a land behind those, or iron, which halves the pace on foot (by boat, or a line), both from lands whose fires burn; slot 2 a land that is only seen, and there goods that the spray of a boat spoils (ld_spray:
+// grain, salt) come three times as often. Never the village's own good, never a good twice; the groups give way to each other when they are empty.
+fn ob_next(i: i64) -> bool { return abs(ft_mx[i] - fw_mx) + abs(ft_mz[i] - fw_mz) == 1; }
+fn ob_weight(s: i64, i: i64, g: i64, pass: i64) -> i64 {          // how often land i lies in the lot for slot s: 0 not at all
+    let near: bool = ob_next(i);
+    if (pass < 2 && ob_known(i) != (s < 2)) { return 0; }          // passes 0 and 1: burning lands for the first two, one only seen for the third
+    if (pass == 0 || pass == 2) { if (s == 0 && (!near || g == 3)) { return 0; } if (s == 1 && near && g != 3) { return 0; } }
+    if (s == 0) { return near && !river_between(fw_mx, fw_mz, ft_mx[i], ft_mz[i]) ? 3 : 1; }
+    return s == 2 && (g == 0 || g == 6) ? 3 : 1;
+}
 fn ob_pick(s: i64, key: i64) {
-    let mut cand: i64[25]; let mut n: i64 = 0;
-    for (let mut pass: i64 = 0; pass < 3 && n == 0; pass += 1) {
+    let mut cand: i64[75]; let mut n: i64 = 0;
+    for (let mut pass: i64 = 0; pass < 5 && n == 0; pass += 1) {
         for (let mut i: i64 = 0; i < 25; i += 1) {
             let g: i64 = ft_k[i]; if (g == fw_kind || g < 0 || g > 7) { continue; }
-            if (pass < 2) { let want: bool = s < 2; if (ob_known(i) != (pass == 0 ? want : !want)) { continue; } }
             let mut dup: bool = false; for (let mut t: i64 = 0; t < s; t += 1) { if (ob_og[t] == g) { dup = true; } }
-            if (dup && pass < 2) { continue; }
-            if (dup && ob_oi[0] == i) { continue; }
-            cand[n] = i; n += 1;
+            if (dup && (pass < 4 || ob_oi[0] == i)) { continue; }
+            for (let mut w: i64 = ob_weight(s, i, g, pass); w > 0; w -= 1) { cand[n] = i; n += 1; }
         }
     }
     if (n == 0) { ob_og[s] = 0 - 1; return; }

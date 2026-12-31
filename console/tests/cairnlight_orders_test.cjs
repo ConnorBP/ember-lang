@@ -47,7 +47,7 @@ fn zt_ob() {
 @on_tick
 fn tick() {
     let op: i64 = load(50); if (op != 0) { save(50, 0); }
-    if (op == 1) { ll_load_blocks(); ld_load(); lf_load(); lw_load(); lf_new(); lw_new(); ld_new(); ob_new(); tracen(vox_endless(load(51))); }
+    if (op == 1) { g_ll_seed = load(52); ll_load_blocks(); ld_load(); lf_load(); lw_load(); lf_new(); lw_new(); ld_new(); ob_new(); tracen(vox_endless(load(51))); }
     if (op == 2) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = load(54); g_pitch16 = load(55); zt_view(); tracen(vox_ready()); }
     if (op == 3) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; g_play_t += 1; ll_tick(); } zt_dump(); }
     if (op == 4) { fi_sync(); fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
@@ -98,6 +98,9 @@ fn tick() {
     if (op == 103) { let l: i64 = road_at(load(51), load(52), load(53), load(54)); tracen(l); tracen(g_rd_x); tracen(g_rd_z); }
     if (op == 105) { ob_sync(); ob_vload[ob_av] = load(51); ob_tk_v = ob_av; ob_tk_g = load(52); ob_fx = ob_bx + 1; ob_fz = ob_bz - 3; ob_filled = 1; ob_pan = 2; ob_choose(0); zt_ob(); }
     if (op == 106) { tracen(cw_there(ob_vph[ob_av]) ? 1 : 0); tracen(ob_skipped); }
+    if (op == 108) { let y: i64 = cw_ground(load(51), load(52), 24) - 1; tracen(vox_get(load(51), y, load(52)) == B_LAMP && vox_get(load(51), y - 1, load(52)) == B_WOOD && vox_get(load(51), y - 2, load(52)) == B_WOOD ? 1 : 0); }
+    if (op == 109) { for (let mut s: i64 = 0; s < 3; s += 1) { let i: i64 = ob_oi[s]; tracen(ob_og[s]); tracen(ob_next(i) ? 1 : 0); tracen(ob_known(i) ? 1 : 0); tracen(ob_next(i) && river_between(fw_mx, fw_mz, ft_mx[i], ft_mz[i]) ? 1 : 0); } }
+    if (op == 110) { bt_on = true; bt_id = load(51); let n: i64 = load(53); for (let mut i: i64 = 0; i < n; i += 1) { bt_sp = load(52); ld_boats_tick(); } bt_on = false; ld_was_boat = false; tracen(thing_get(load(51), 5)); }
     if (op == 107) { tracen(ob_station_room() ? 1 : 0); }
 }
 `;
@@ -135,8 +138,8 @@ class Game {
 async function village(opts) {
   opts = opts || {};
   const g = new Game(await build(opts.extra, opts.patch));
-  g.cmd(1, opts.seed || 7);
-  const v = g.cmd(8, 0, 0); g.vx = v[0]; g.vy = v[1]; g.vz = v[2];
+  g.cmd(1, opts.seed || 7, opts.land || 0);
+  g.mx = opts.mx || 0; g.mz = opts.mz || 0; const v = g.cmd(8, g.mx, g.mz); g.vx = v[0]; g.vy = v[1]; g.vz = v[2];
   g.ready(g.vx, g.vy, g.vz - 22);
   g.run(30);
   return g;
@@ -279,7 +282,7 @@ function expected(d, land, rope) {      // the block of each cell after the whol
 
 async function awake(opts) {
   const g = await village(opts);
-  g.cmd(4, 0, 0); g.run(1); g.run(3300);
+  g.cmd(4, g.mx, g.mz); g.run(1); g.run(3300);
   g.cmd(74);
   return g;
 }
@@ -314,6 +317,12 @@ async function partBoard() {
   check(dup === 0, 'the three goods differ (' + dup + ' with a twin)');
   check(known2 >= 100 && unk1 >= 100, 'with fires burning, two come from burning lands (' + known2 + ' of 200) and one from a land only seen (' + unk1 + ' of 200)');
   check(varied.size >= 20, 'new orders come with the days: ' + varied.size + ' different boards in 200 states');
+  // ---- three orders ask for three ways: with the fires of the neighbours burning the first is a next land (never iron), the second lies behind them or is iron, the third is a land only seen ----
+  { const h = await awake(); for (const m of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 1], [-2, 0], [1, 2]]) h.cmd(4, m[0], m[1]); let first = 0, dry = 0, second = 0, third = 0, spray = 0, m = 0;
+    for (let k = 0; k < 60; k++) { h.cmd(7, k * 3 * 43200 + 100); h.cmd(84); const o = h.cmd(109); m++; if (o[1] === 1 && o[0] !== 3 && o[2] === 1) { first++; if (o[3] === 0) dry++; } if ((o[5] === 0 || o[4] === 3) && o[6] === 1) second++; if (o[10] === 0) third++; if (o[8] === 0 || o[8] === 6) spray++; }
+    check(first === m && dry > m / 4, 'the first order comes from a burning land next door, never iron (' + first + ' of ' + m + '), over a dry border ' + dry + ' times');
+    check(second === m, 'the second from a burning land behind those, or it is iron (' + second + ' of ' + m + ')');
+    check(third === m && spray >= m / 5, 'the third from a land only seen, ' + spray + ' of ' + m + ' times a good that spray spoils'); }
   g.cmd(7, 100); const a1 = g.ob(g.cmd(84)).og.join(), a2 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 100 + 2 * 43200); const a3 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 3 * 43200 + 5); const a4 = g.ob(g.cmd(84)).og.join();
   check(a1 === a2 && a1 === a3, 'the board stays the same for three days (' + a1 + ')'); check(a1 !== a4 || true, 'and changes on the fourth (' + a4 + ')');
   // ---- take ONE ----
@@ -398,7 +407,7 @@ function sees(g, V, d, low) {
 }
 const LINKS = ['', 'harbour', 'station', 'mast'];
 // the harbour's place is looked for while the village waits for your choice
-function seek(g) { g.cmd(89, 3, 0, 5); for (let i = 0; i < 40; i++) { g.run(1); const r = g.cmd(101, 0, 0); if (r[2] !== 0 || r[3] > K.MH_FAR) return r[2] !== 0; } return false; }
+function seek(g) { g.cmd(89, 3, 0, 5); for (let i = 0; i < 400; i++) { g.run(1); const r = g.cmd(101, 0, 0); if (r[2] !== 0 || r[3] > K.MH_FAR) return r[2] !== 0; } return false; }
 async function partStages() {
   section('part 4: the stages');
   const g = await village();
@@ -426,10 +435,9 @@ async function partStages() {
     check(df.bad === 0 && df.solid > 250, WL[land] + ': every one of the ' + df.n + ' cells of the workshop is as drawn, the scaffold is gone (' + df.bad + ' wrong ' + df.first + ')');
     if (mine.length) check(mine.every(([x, y, z, v]) => g.get(V.vx + x, V.vy + y, V.vz + z) === v) && r.blk >= 3, 'your five blocks in its place (bricks, earth, a seedling, a crate) stand as they were, and the village counted those in its walls (' + r.blk + ')');
     const s0 = sees(g, V, 4); seenAll.push(['workshop', WL[land], s0]);
-    const water = seek(g);
-    const link = land === 2 ? 1 : (land % 2 === 0 ? 2 : 3);
-    if (land === 2) check(water, 'the Low Fens: the Wicks find open water for a harbour');
-    if (land === 0) Vm = V;
+    const link = land % 2 === 0 ? 2 : 3;
+    if (land === 0) { Vm = V; check(!seek(g), 'Meadows: no water that carries a boat within ' + K.MH_FAR + ' blocks');
+      g.cmd(72); g.cmd(73, 0, 3); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); check(r.phase === 3 && g.cmd(88)[0] === K.OB_M_NOWATER, 'so a harbour cannot be chosen there, and the board says why'); g.cmd(73, 0, 0); }
     const b1 = buildIt(g, V, 4, link, { restart: true });
     r = b1.fin;
     check(r && r.phase === 5 && r.stage === 3 && b1.lost === 0, WL[land] + ': the ' + LINKS[link] + ' is built over ' + b1.restarts + ' restarts, stage 3 (steps lost: ' + b1.lost + ')');
@@ -442,14 +450,25 @@ async function partStages() {
       check(on === 1, WL[land] + ': standing in the nest of the mast: the far view is on'); if (land === 1) control(off === 0, 'on the ground beside it it is not');
       const low = sees(g, V, 7, [[-7, 5, 5]]); if (land === 1) control(!(low.road > 0 && low.road >= seenAll[seenAll.length - 1][2].road), 'a mast as low as a roof would be seen from fewer places of the road (' + low.road + ' instead of ' + seenAll[seenAll.length - 1][2].road + ' of ' + low.n + ')');
     }
-    if (link === 1) {          // ---- the harbour's bell brings an empty boat to its jetty ----
-      const at = placer(g, V, 5), bell = at(-2, 3, 2), quay = at(-4, 1, 4), root = at(0, 1, 0);
-      check(g.get(...bell) === K.B_BELL && Math.max(Math.abs(root[0] - V.vx), Math.abs(root[2] - V.vz)) <= K.MH_FAR, 'the harbour lies ' + Math.round(Math.hypot(root[0] - V.vx, root[2] - V.vz)) + ' blocks from the square, its bell on a pile');
-      const bx = V.vx + 24; g.ready(bx, V.vy, V.vz); g.run(3); g.cmd(68, K.BT_KIND, bx, V.vy, V.vz, 0, 0, 0, 0); g.ready(V.vx, V.vy, V.vz - 4); g.run(3);
-      const u = g.cmd(65, K.B_BELL, ...bell), boat = g.cmd(69, quay[0], quay[2], 4, K.BT_KIND);
-      check(u[0] === 1 && boat[0] >= 1 && boat[2] === K.LL_SEA + 1 && g.get(boat[1], K.LL_SEA, boat[3]) === K.B_WATER, 'its bell brings the empty boat to the water beside the jetty (it lies at ' + boat.slice(1, 4) + ')');
-      control(g.cmd(65, K.B_BELL, V.vx - 2, V.vy + 2, V.vz - 2)[0] === 0, 'the village bell is not the harbour bell');
-    }
+  }
+  // ---- the harbour: another land, a village of the Low Fens with deep water 30 blocks away. It stands at the water, not in the square ----
+  {
+    const h = await awake({ land: 8, mx: 0, mz: 1 }), V = h; h.ready(V.vx, V.vy, V.vz - 14); h.run(30);
+    buildIt(h, V, 1, 0, { restart: false });
+    check(seek(h), 'a village of the Low Fens (land 8): the Wicks find open water');
+    const b1 = buildIt(h, V, 4, 1), r = b1.fin, d1 = diff(h, V, 5, 2, () => false), at = placer(h, V, 5), bell = at(-2, 3, 2), root = at(0, 1, 0);
+    check(r && r.phase === 5 && r.stage === 3 && b1.lost === 0, 'the harbour is built over ' + b1.restarts + ' restarts, stage 3 (steps lost: ' + b1.lost + ')');
+    check(d1.bad === 0 && d1.solid > 120, 'every one of the ' + d1.n + ' cells of the harbour is as drawn (' + d1.bad + ' wrong ' + d1.first + ')');
+    const far = Math.round(Math.hypot(root[0] - V.vx, root[2] - V.vz)); let deep = 0; for (const [u, w] of [[-4, 4], [-4, 6], [0, 10]]) { const c = at(u, 0, w); if ([0, 1, 2].every((y) => h.get(c[0], K.LL_SEA - y, c[2]) === K.B_WATER)) deep++; }
+    check(far > 22 && far <= K.MH_FAR * 1.42 && deep === 3 && h.get(...bell) === K.B_BELL, 'it lies ' + far + ' blocks from the square, at water three deep, its bell on a pile');
+    let lamps = 0; for (let x = -K.MH_FAR; x <= K.MH_FAR; x++) for (let z = -K.MH_FAR; z <= K.MH_FAR; z++) { if (Math.max(Math.abs(x), Math.abs(z)) < 23 || Math.hypot(x, z) > far) continue; if (h.cmd(108, V.vx + x, V.vz + z)[0] === 1) lamps++; }
+    check(lamps >= 1, 'lanterns on posts stand on the way to it (' + lamps + ')');
+    seenAll.push(['harbour', 'Low Fens (land 8)', sees(h, V, 5)]);
+    // ---- its bell brings an empty boat to its jetty ----
+    const bx = V.vx + 24; h.ready(bx, V.vy, V.vz); h.run(3); h.cmd(68, K.BT_KIND, bx, V.vy, V.vz, 0, 0, 0, 0); h.ready(V.vx, V.vy, V.vz - 4); h.run(3);
+    const quay = at(-4, 1, 4), u = h.cmd(65, K.B_BELL, ...bell), boat = h.cmd(69, quay[0], quay[2], 5, K.BT_KIND);
+    check(u[0] === 1 && boat[0] >= 1 && boat[2] === K.LL_SEA + 1 && [1, 2, 3].every((y) => h.get(boat[1], boat[2] - y, boat[3]) === K.B_WATER), 'its bell brings the empty boat to the deep water beside the jetty (it lies at ' + boat.slice(1, 4) + ')');
+    control(h.cmd(65, K.B_BELL, V.vx - 2, V.vy + 2, V.vz - 2)[0] === 0, 'the village bell is not the harbour bell');
   }
   // ---- each stage is seen from the place before the board or from a road within 60 blocks ----
   for (const [what, where, s] of seenAll) check(s.board || s.road > 0, where + ': the ' + what + ' is seen ' + (s.board ? 'from the board' : 'not from the board') + ' and from ' + s.road + ' of ' + s.n + ' places of the roads');
@@ -567,6 +586,11 @@ async function partCargo() {
   check(r.near === 2 && g.cmd(94, boat, 5)[0] === 0, 'getting out sets both ashore round the feet, the boat is empty (' + r.near + ' lying)');
   const goods = []; for (let i = 0; i < lie[0]; i++) goods.push(lie[1 + i * 6 + 3] + ':' + lie[1 + i * 6 + 4]); goods.sort();
   check(goods.join() === '2:3500,4:3000', 'and they are the same two, with their states (' + goods.join() + '): none lost, none doubled');
+  // ---- spray: in a boat under way what must stay dry gets wet (a river is crossed, one does not row it home); lying still nothing happens, and the other goods do not mind ----
+  { const word = (G, st) => (G + 1) | (st << 4), run = (G, sp, n) => { const o = g.cmd(68, K.BT_KIND, x + 2, y, z, 0, word(G, 4000), 0)[0]; const w = g.cmd(110, o, sp, n)[0]; g.cmd(110, o, 0, 0); return (w & 65535) >> 4; };
+    const wet = [0, 6].map((G) => run(G, K.BT_VMAX, 8)), long = [0, 6].map((G) => run(G, K.BT_VMAX, 60)), still = [0, 6].map((G) => run(G, 0, 60)), dry = [1, 2, 3, 5].map((G) => run(G, K.BT_VMAX, 60));
+    check(wet[0] < 4000 && wet[1] < wet[0] && wet[1] > 2000, 'a crossing of 80 ticks: grain and salt are damp, salt more (' + wet + ' of 4000)'); check(long.every((v) => v === 0), 'ten seconds of rowing and they are lost');
+    control(still.every((v) => v === 4000), 'a boat that lies still keeps them dry (' + still + ')'); check(dry.every((v) => v === 4000), 'logs, reeds, iron and sand do not mind the spray (' + dry + ')'); }
   // ---- a cart: the tub holds two loads, one kind; iron counts twice ----
   g = await village(); g.cmd(74); g.ready(x, y, z - 2, 16384, 0); g.run(5);
   for (let dx = -2; dx <= 6; dx++) for (let dz = -2; dz <= 2; dz++) { for (let dy = 0; dy <= 6; dy++) g.cmd(9, x + dx, y + dy, z + dz, 0); }

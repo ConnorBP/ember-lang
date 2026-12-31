@@ -191,20 +191,21 @@ fn mh_cell(u: i64, w: i64) { let ox: i64 = fw_ddx(mh_q); let oz: i64 = fw_ddz(mh
 fn mh_rope() -> i64 { return (mh_q & 1) == 0 ? B_LADDER : B_LADDER_1; }
 fn mh_open(x: i64, z: i64) -> bool { let v: i64 = vox_get(x, LL_SEA + 1, z); return vox_get(x, LL_SEA, z) == B_WATER && (v == 0 || v == B_REEDS); }
 fn mh_low(y: i64) -> bool { let v: i64 = vox_get(mh_x, y, mh_z); return v == 0 || v == B_REEDS; }          // nothing that hinders at height y over the cell asked for last
-fn mh_ring() {          // one ring of the search in a tick: 24 places on it, the nearest first
-    if (mh_r < 24) { mh_r = 22; mh_fs = 0; }
-    mh_r += 2; if (mh_fs != 0 && (mh_r > MH_FAR || mh_r > mh_fr + MH_MORE)) { mh_take(mh_fs); return; }
-    if (mh_r > MH_FAR) { return; }
+global mh_a: i64 = 0;          // the next of the 48 directions on this ring
+fn mh_ring() {          // a part of a ring of the search in a tick: twelve directions, or as far as two places that are worth a closer look; the nearest ring first
+    if (mh_r < 24) { mh_r = 24; mh_a = 0; mh_fs = 0; }
     let mut tries: i64 = 0;
-    for (let mut a: i64 = 0; a < 24; a += 1) {
-        let t: i64 = (a * 4096) / 24; let x: i64 = fw_vx + ((isin(t) * mh_r) >> 14); let z: i64 = fw_vz + ((icos(t) * mh_r) >> 14);
-        if (!mh_open(x, z) || tries >= 6) { continue; }
-        for (let mut q: i64 = 0; q < 4; q += 1) {
-            if (fw_ddx(q) * (x - fw_vx) + fw_ddz(q) * (z - fw_vz) < mh_r / 3) { continue; }          // out over the water is away from the village
-            tries += 1;
-            if (mh_try(x, z, q)) { return; }
-        }
+    for (let mut n: i64 = 0; n < 12 && tries < 2 && mh_a < 48; n += 1) {
+        let t: i64 = (mh_a * 4096) / 48; let x: i64 = fw_vx + ((isin(t) * mh_r) >> 14); let z: i64 = fw_vz + ((icos(t) * mh_r) >> 14); mh_a += 1;
+        if (mh_open(x, z)) { tries += 1; if (mh_sides(x, z)) { return; } }
     }
+    if (mh_a < 48) { return; }
+    mh_a = 0; mh_r += 2;
+    if (mh_fs != 0 && (mh_r > MH_FAR || mh_r > mh_fr + MH_MORE)) { mh_take(mh_fs); }
+}
+fn mh_sides(x: i64, z: i64) -> bool {
+    for (let mut q: i64 = 0; q < 4; q += 1) { if (fw_ddx(q) * (x - fw_vx) + fw_ddz(q) * (z - fw_vz) >= mh_r / 3 && mh_try(x, z, q)) { return true; } }          // (out over the water is away from the village)
+    return false;
 }
 fn mh_try(x: i64, z: i64, q: i64) -> bool {
     mh_q = q; mh_m = 0; let ox: i64 = fw_ddx(q); let oz: i64 = fw_ddz(q);
@@ -217,13 +218,15 @@ fn mh_try(x: i64, z: i64, q: i64) -> bool {
     for (let mut w: i64 = 1; w <= 9; w += 1) { mh_cell(0, w); if (!mh_open(mh_x, mh_z)) { mud += 1; if (w > 5 || mud > 2 || !mh_low(LL_SEA + 1)) { return false; } } }
     for (let mut u: i64 = 0 - 5; u <= 5; u += 5) { mh_cell(u, 7); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 4)) { return false; } }
     if (!mh_side()) { mh_m = 1; if (!mh_side()) { return false; } }
+    // a boat wants three blocks of water under it (bt_ok): beside the jetty where it lies, and out from there
+    if (!mh_deep(0 - 4, 4) || !mh_deep(0 - 4, 6) || !mh_deep(0, 10)) { return false; }
     let s: i64 = (sx - fw_vx + 128) | ((sz - fw_vz + 128) << 8) | (q << 16) | (mh_m << 18) | (1 << 19);
     // the nearest place is good; one up to MH_MORE blocks farther out is better when the crane or the lantern there is seen from the board over roofs and hills
     if (!mh_seen()) { if (mh_fs == 0) { mh_fs = s; mh_fr = mh_r; } return false; }
     mh_take(s); return true;
 }
 fn mh_take(s: i64) { ob_vsite[ob_av] = s; mh_use(s); mh_r = MH_FAR + 1; }
-const MH_MORE: i64 = 24;
+const MH_MORE: i64 = 48;
 global mh_fs: i64 = 0; global mh_fr: i64 = 0;          // the first place found, and how far out it was
 fn mh_seen() -> bool {
     let x: i64 = ob_bx * 256 + 128; let y: i64 = fw_vy * 256 + EYE; let z: i64 = (ob_bz - 2) * 256 + 128;
@@ -235,10 +238,11 @@ fn mh_side() -> bool {          // room for the crane on this hand: water under 
     for (let mut u: i64 = 3; u <= 10; u += 1) { mh_cell(u, 3); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 6) || !mh_low(LL_SEA + 11)) { return false; } }
     return mh_open(mh_x, mh_z);
 }
+fn mh_deep(u: i64, w: i64) -> bool { mh_cell(u, w); return bt_ok(mh_x, mh_z, LL_SEA + 1); }
 fn mh_bell(x: i64, z: i64) -> bool { mh_cell(0 - 2, 2); return x == mh_x && z == mh_z; }
 fn mh_quay() -> bool {          // the water beside the jetty where the boat comes to lie
     if (ob_vlink[ob_av] != 1 || ob_vsite[ob_av] == 0) { return false; }
-    for (let mut w: i64 = 4; w >= 2; w -= 1) { mh_cell(0 - 4, w); if (mh_open(mh_x, mh_z)) { ob_hbx = mh_x; ob_hbz = mh_z; return true; } }
+    for (let mut w: i64 = 4; w <= 8; w += 2) { if (mh_deep(0 - 4, w)) { ob_hbx = mh_x; ob_hbz = mh_z; return true; } }
     return false;
 }
 // lantern post j on the way from the village's edge to the harbour: every nine blocks one, on the land's own ground only
