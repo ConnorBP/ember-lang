@@ -2393,9 +2393,9 @@
     if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
     return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost
   }
-  function newerBuildCheck() {
-    const c = cartById(cartId), OV = window.EmberOneVersion;
-    if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: !isOriginalNow() })) return;
+  function newerBuildCheck(forId) {
+    const c = cartById(forId || cartId), OV = window.EmberOneVersion;
+    if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: forId ? false : !isOriginalNow() })) return;
     const meta = document.querySelector('meta[name="ember-build"]');
     if (!meta) return;
     wantedCart = c.id;
@@ -2430,7 +2430,7 @@
     idle = stat(4) === 2;
     const ms = Math.round(r.ms * 10) / 10;
     if (r.rc === -2) {
-      if (stat(12) !== 0) { showTrap(); return; }
+      if (stat(12) !== 0) { if (mode === 'boot') newerBuildCheck(); showTrap(); return; }
       idle = true;
       setStatus(['@entry declined to start']);
       refreshChip();
@@ -2574,6 +2574,7 @@
       const runs = cartReady && loaded && !crashed && cartId === 'launcher';   // asked for from the launcher, which still runs: it stays as it is
       addLog('could not load ' + id + ': ' + why, 'err');
       say2('Could not load ' + c.title + ': ' + why + (hasLauncher ? ' Back at the launcher.' : ''), 'err');
+      newerBuildCheck(id);
       if (id !== 'launcher' && hasLauncher) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; if (!runs) coldLoadCartNow('launcher'); rebuildPicker(); }
       // the Log and the status line are below the fold, and not there at all in a phone: the player is told on the page
       if (shareUi && !EMBED) shareUi.ask({ title: 'Could not load ' + c.title, text: c.title + ' could not be fetched (' + why + '). Check your connection and open it again.', notice: true });
@@ -2867,6 +2868,7 @@
       showCrash('it crashed again right after a reboot: ' + why, true);
       setStatus(['console stopped ' + MID + ' your code is untouched']);
       refreshChip();
+      newerBuildCheck();
       return;
     }
     showCrash('console crashed, rebooting', false);

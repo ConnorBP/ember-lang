@@ -1807,7 +1807,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] `console/tests/one_version_test.cjs` (in `tools/check_console_web.sh`, the deploy quick tests and `CMakeLists.txt` as `console_one_version`): each rule has a control that fails without it.
 - [x] Seen in Chromium with two staged sites (an older module that does not know `spr_fit`, then the current one), with and without the service worker: the page reloaded once to `?cart=wildfire_karts` and the game ran; with the same build on the server, the error stayed and nothing was asked twice.
 - [ ] The service worker is not asked to update before the reload: it needs none (a navigation is network first), and the new worker takes over when the app is next opened. A worker made before this change would answer the page's question from its cache without the fresh query; the query is what gets round it.
-- [ ] Only the boot of a game that fails to compile asks. A game that fails at run time, or whose text cannot be fetched, does not.
+- [x] Boot trap (`r.rc === -2` with `stat(12) !== 0`), lazy cart fetch failure (`coldLoadCart`), and double-crash stop (`onAbort`) now call `newerBuildCheck()` too (`web/console/app.js`).
 - [ ] `tools/check_console_web.sh` was not run here (it is run by CI); only the node test and the browser check were.
 
 ## Old Worlds Stay True, and a Save Is One Moment (2026-12-28)
