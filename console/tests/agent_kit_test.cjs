@@ -12,7 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, fresh, write, serve, run, mcpSession, mutant, pngInfo,
+const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, fresh, write, serve, run, mcpSession, mutant, pngInfo, httpRaw, liveStart, makeReportBody, FAULT_BTN, LIVE_COUNTER,
   LAMP, BAD, FAULT, OVER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER } = require('./agent_kit_lib.cjs');
 
 (async () => {
@@ -731,6 +731,229 @@ global sx: i64 = 0;
     await new Promise((r) => { const t = setInterval(() => { if (out.includes('\n')) { clearInterval(t); r(); } }, 50); });
     p.stdin.end();
     check(/ok/.test(JSON.parse(out.split('\n')[0]).result.content[0].text), 'mcp: CLAUDE_PROJECT_DIR names the folder the tools work in');
+  }
+
+
+  // ============================ live: the web app on 127.0.0.1 with the project's game ============================
+  console.log('-- live: the list of the web app\'s files');
+  {
+    const lm = JSON.parse(fs.readFileSync(path.join(SITE_DIR, 'agent', 'live_manifest.json'), 'utf8'));
+    const names = Object.keys(lm.files);
+    check(lm.format === 'ember-agent-live' && lm.build === (/<meta name="ember-build" content="([0-9a-f]+)"/.exec(START_PAGE.toString()) || [])[1], 'live_manifest.json names the build of the page it was made for (' + lm.build + ')');
+    const off = names.filter((rel) => { try { const b = fs.readFileSync(path.join(SITE_DIR, rel)); return b.length !== lm.files[rel].bytes || sha(b) !== lm.files[rel].sha256; } catch (e) { return true; } });
+    check(off.length === 0, 'every one of its ' + names.length + ' entries matches the staged file by length and SHA-256 (' + off.join(', ') + ' do not)');
+    check(['index.html', 'app.js', 'console.css', 'ember_console.js', 'agent/live_page.js', 'agent/live_page.css', 'fonts/archivo-latin.woff2'].every((n) => names.includes(n)), 'it has the page, its script, style, fonts, the engine and the two files of the live page');
+    check(!names.some((n) => /^(carts|examples|admin)\//.test(n) || ['sw.js', 'pwa_install.js', 'manifest.webmanifest', 'llms.txt'].includes(n) || /^agent\/(ember-kit|index|manifest|skills)/.test(n)), 'it leaves out the service worker, the install parts, the shipped games, the admin page and the kit\'s own files');
+    check(lm.files['ember_console_js.js'] && lm.files['ember_console_js.js'].optional === true && !lm.files['ember_console.js'].optional, 'the slower engine is optional (fetched when the page asks), the main one is not');
+    const kitList = JSON.parse(fs.readFileSync(path.join(SITE_DIR, 'agent', 'manifest.json'), 'utf8'));
+    check(!('index.html' in kitList.files) && !('app.js' in kitList.files) && !JSON.stringify(kitList).includes('live_page'), 'the kit\'s own manifest lists only what the kit needs, not the web app\'s files');
+    const prep = await import(pathToFileURL(KIT).href);
+    const html = START_PAGE.toString();
+    const done = prep.prepareLivePage(html, lm.build, 'ab'.repeat(24));
+    check(!/serviceWorker|pwa_install|manifest\.webmanifest|rel="manifest"/.test(done) && /<meta name="ember-live" content="(ab){24}">/.test(done) && done.indexOf('agent/live_page.js') < done.indexOf('src="app.js'), 'the page is made fit: no service worker, no web manifest, no install script; the token and the live page\'s script (before the app\'s) come in');
+    let wrongBuild = '', noApp = '';
+    try { prep.prepareLivePage(html, '0123456789', 'ab'.repeat(24)); } catch (e) { wrongBuild = e.message; }
+    try { prep.prepareLivePage(html.replace(/<script src="app\.js[^"]*"><\/script>/, ''), lm.build, 'ab'.repeat(24)); } catch (e) { noApp = e.message; }
+    check(/two different versions/.test(wrongBuild) && /no script of the app/.test(noApp), 'a page of another build than its list, or a page this kit does not know, is refused with the reason');
+  }
+
+  console.log('-- live: one game of one file, several files, a syntax error, a fault on a button');
+  {
+    const lcache = fresh('cache-live');
+    const log0 = live.log.length;
+    const d = fresh('live-one');
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(1));
+    const check1 = await run(KIT, ['check', 'game'], { cwd: d, cache: lcache, site: SITE });
+    check(check1.code === 0 && !live.log.slice(log0).some((r) => /live_manifest|index\.html|app\.js/.test(r)), 'the web app\'s files are fetched only when live is used (check did not ask for them)');
+    const L = await liveStart(KIT, d, { cache: lcache, site: SITE });
+    check(/^http:\/\/127\.0\.0\.1:\d+\/$/.test(L.url) && L.token.length >= 32, 'live says its address on 127.0.0.1 and the page carries a token of ' + L.token.length + ' characters');
+    check(live.log.slice(log0).some((r) => /live_manifest/.test(r)) && /fetched \d+ files of the web app/.test(L.err), 'it fetched the list and the files (and said so in one line)');
+    check(L.page.status === 200 && /text\/html/.test(L.page.headers['content-type']) && !/serviceWorker|rel="manifest"/.test(L.page.body) && /agent\/live_page\.js/.test(L.page.body), 'GET / is the web app\'s page, without the service worker');
+    check(L.page.headers['x-content-type-options'] === 'nosniff' && L.page.headers['cross-origin-resource-policy'] === 'same-origin' && L.page.headers['x-frame-options'] === 'DENY' && /frame-ancestors 'none'/.test(L.page.headers['content-security-policy']) && /connect-src 'self'/.test(L.page.headers['content-security-policy']) && !L.page.headers['access-control-allow-origin'], 'with nosniff, same-origin resource policy, a frame ban, a Content-Security-Policy that allows only this address, and no CORS header');
+    for (const f of ['app.js', 'console.css', 'agent/live_page.js', 'agent/live_page.css', 'ember_console.js', 'fonts/archivo-latin.woff2']) {
+      const r = await L.get('/' + f + '?v=1');
+      check(r.status === 200 && sha(r.raw) === JSON.parse(fs.readFileSync(path.join(SITE_DIR, 'agent', 'live_manifest.json'), 'utf8')).files[f].sha256, '  GET /' + f + ': 200 and the bytes of the list');
+    }
+    const other = [['/sw.js', 404], ['/agent/live_manifest.json', 404], ['/manifest.webmanifest', 404], ['/carts/hello.ember', 404], ['/agent/', 404], ['/fonts/', 404], ['/agent/ember-kit.mjs', 404], ['/..%2f..%2fetc%2fpasswd', 404], ['/%2e%2e/%2e%2e/etc/passwd', 404], ['/app.js/../../x', 404]];
+    const bad = [];
+    for (const [u, want] of other) { const r = await L.get(u); if (r.status !== want) bad.push(u + ' ' + r.status); }
+    check(bad.length === 0, 'files that are not in the list (the worker, the lists, shipped games, directories, paths with ..) answer 404: ' + bad.join(', '));
+    const meths = [];
+    for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH']) { const r = await L.get('/app.js', {}).then(() => httpRaw(L.port, { method: m, path: '/app.js', headers: { Host: '127.0.0.1:' + L.port } })); if (r.status !== 405) meths.push(m + ' ' + r.status); }
+    check(meths.length === 0, 'only GET (and the report): other methods answer 405');
+    const lh = await httpRaw(L.port, { path: '/', headers: { Host: 'localhost:' + L.port } });
+    check(lh.status === 200, 'the Host localhost:PORT is as good as 127.0.0.1:PORT');
+    const noTok = await L.get('/__live/state');
+    check(noTok.status === 403, 'the state of the game is not given without the token');
+    const s1 = await L.state(0);
+    check(s1.ok && s1.v === 1 && s1.good === 1 && s1.files['main.ember'].includes('Counter 1') && s1.mode === 'hot', 'state 1: the game compiled (version 1, mode hot)');
+    // a save: the long poll answers with the next version
+    const waiting = L.next(s1.v);
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(2));
+    const s2 = await waiting;
+    check(s2.ok && s2.good === 2 && s2.files['main.ember'].includes('Counter 2') && L.compiled().join() === '1,2', 'a save of the file: the waiting page gets version 2 (the long poll), compiled once');
+    // a version that does not compile: an error state, the good version stays
+    const w3 = L.next(s2.v);
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(2).replace('cls(2);', 'clz(2);'));
+    const s3 = await w3;
+    check(!s3.ok && s3.good === 2 && !s3.files && s3.errors.length === 1 && /main\.ember$/.test(s3.errors[0].file) && s3.errors[0].line === 4 && /clz/.test(s3.errors[0].msg), 'a version that does not compile: ok false, file:line:col and the message, no files, the good version is still 2 (' + JSON.stringify(s3.errors[0]).slice(0, 90) + ')');
+    const w4 = L.next(s3.v);
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(3));
+    const s4 = await w4;
+    check(s4.ok && s4.good === 3 && s4.v === s3.v + 1, 'the next good one is version 3');
+    // the same game text again is not a new version (a comment elsewhere, a file nobody imports)
+    write(path.join(d, 'game', 'unused.ember'), '// nothing imports this\n');
+    const w5 = L.next(s4.v);
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(4));
+    const s5 = await w5;
+    check(s5.good === 4 && L.compiled().join() === '1,2,3,4', 'a file that nothing imports is no version of its own (versions ' + L.compiled().join(',') + ')');
+    check(await L.stop() === 0 && L.closed, 'Ctrl+C ends live (exit code 0)');
+    const dead = await httpRaw(L.port, { path: '/' }).then(() => false, () => true);
+    check(dead, 'and the address is dead');
+    // the files are in the cache: with no network at all it still starts, and serves the same bytes
+    const gone = await serve(SITE_DIR, { down: true });
+    const O = await liveStart(KIT, d, { cache: lcache, site: gone.url, args: ['--offline'] });
+    check(!!O.url && O.page.status === 200 && /live_page/.test(O.page.body), 'offline, from the cache kept by the first run, live starts and serves the page');
+    const eo = await O.get('/ember_console.js');
+    check(eo.status === 200 && eo.raw.length > 1000, '  and the engine');
+    const optional = await O.get('/ember_console_js.js');
+    check(optional.status === 200 || optional.status === 503, '  and the optional slower engine is either there or a plain 503 (' + optional.status + ')');
+    await O.stop(); await gone.close();
+    // a damaged file of the list is never served: nothing listens
+    const bad2 = await serve(SITE_DIR, { corrupt: ['app.js'] });
+    const D = await liveStart(KIT, d, { cache: fresh('cache-corrupt'), site: bad2.url });
+    check(!D.url && (await D.ended, D.code) === 3 && /damaged|not the file/.test(D.err), 'a damaged file of the web app (a changed byte): live stops with code 3 and does not listen');
+    await bad2.close();
+  }
+  {
+    // a game that does not compile at the start: live starts, the page waits; the first good version is version 1 of the games
+    const lcache = path.join(scratch, 'cache-live-2');
+    fs.mkdirSync(lcache, { recursive: true });
+    const d = fresh('live-bad');
+    write(path.join(d, 'game', 'main.ember'), BAD);
+    const L = await liveStart(KIT, d, { cache: lcache, site: SITE });
+    const s1 = await L.state(0);
+    check(!!L.url && !s1.ok && s1.good === 0 && s1.errors.length >= 1 && /not compile yet/.test(L.out), 'a game with a syntax error at the start: live still serves; the state says why (file:line, no files), the page waits');
+    const w = L.next(s1.v);
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(5));
+    const s2 = await w;
+    check(s2.ok && s2.good === 1 && /Counter 5/.test(s2.files['main.ember']), 'the first version that compiles is version 1');
+    await L.stop();
+    // no game at all
+    const empty = fresh('live-none');
+    const N = await liveStart(KIT, empty, { cache: lcache, site: SITE });
+    check(!N.url && N.code === 2 && /No game found|No such file/.test(N.err), 'live in a folder with no game: said plainly, exit code 2, nothing listens');
+    // a game of several files: four saved at once are ONE version
+    const m = fresh('live-multi');
+    const src = path.join(REPO, 'console', 'carts', 'cinder_run');
+    for (const f of fs.readdirSync(src)) if (/\.ember$/.test(f)) write(path.join(m, 'game', f), fs.readFileSync(path.join(src, f), 'utf8'));
+    const M = await liveStart(KIT, m, { cache: lcache, site: SITE });
+    const st = await M.state(0);
+    check(st.ok && Object.keys(st.files).length >= 6 && st.files['main.ember'] && /\.ember$/.test(Object.keys(st.files)[1]), 'Cinder Run: ' + Object.keys(st.files).length + ' files in the state, the entry as main.ember');
+    const w1 = M.next(st.v);
+    for (const f of ['constants.ember', 'hud.ember', 'audio.ember', 'world.ember']) write(path.join(m, 'game', f), fs.readFileSync(path.join(m, 'game', f), 'utf8') + '\n// burst ' + f + '\n');
+    const s2b = await w1;
+    const w2 = M.next(s2b.v);
+    write(path.join(m, 'game', 'hud.ember'), fs.readFileSync(path.join(m, 'game', 'hud.ember'), 'utf8') + '\n// one more\n');
+    const s3b = await w2;
+    check(s2b.good === 2 && s3b.good === 3 && M.compiled().join() === '1,2,3', 'four files of the game saved at once make ONE version, and the next save is the next one (' + M.compiled().join(',') + ')');
+    // a part file with an error: the file and line of the PART
+    const w3 = M.next(s3b.v);
+    write(path.join(m, 'game', 'hud.ember'), fs.readFileSync(path.join(m, 'game', 'hud.ember'), 'utf8') + '\nfn broken_one() { nosuch_function(1); }\n');
+    const s4b = await w3;
+    check(!s4b.ok && /game\/hud\.ember$/.test(s4b.errors[0].file) && s4b.errors[0].line > 10, 'an error in a part file names that file and its line (' + s4b.errors[0].file + ':' + s4b.errors[0].line + ')');
+    await M.stop();
+  }
+
+  console.log('-- live: a report from the page, repeated by play');
+  {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const d = fresh('live-report');
+    write(path.join(d, 'game', 'main.ember'), FAULT_BTN);
+    const L = await liveStart(KIT, d, { cache: lcache, site: SITE });
+    const env = kitMod.makeEnv({ siteUrl: SITE });
+    // the page's side: what it would send for these buttons (the kit's own engine plays them and fills the picture, the hash and the fault)
+    const base = { runs: [[0, 20], [16, 400]], seed: 31337, version: 1 };
+    const body = await makeReportBody(kitMod, env, FAULT_BTN, base);
+    check(body.reason === 'fault' && body.fault.tick > 20, 'the report of a game that faults when A is held: a fault at tick ' + (body.fault && body.fault.tick));
+    // (the buttons of a faulting play are cut at the fault tick, as the page stops there)
+    body.runs = [[0, 20], [16, body.ticks - 20]];
+    const post = (o) => L.api('/__live/report', { method: 'POST', body: JSON.stringify(o), headers: { 'content-type': 'application/json' } });
+    const r1 = await post(body);
+    const j1 = JSON.parse(r1.body);
+    check(r1.status === 200 && j1.ok && j1.id === 1 && j1.repeats === true, 'POST the report: accepted as report 1, and the kit says it repeats');
+    const rdir = path.join(d, '.ember-kit', 'out', 'live', 'report-1');
+    const files = fs.readdirSync(rdir).sort();
+    check(files.join() === 'game,keys.txt,picture.png,report.json,summary.txt' && fs.readdirSync(path.join(rdir, 'game')).join() === 'main.ember', 'it wrote report-1/ with report.json, summary.txt, picture.png, keys.txt and game/ (the version that ran)');
+    const pic = pngInfo(fs.readFileSync(path.join(rdir, 'picture.png')));
+    check(pic && pic.w === 480 && pic.h === 432 && pic.colours >= 2, 'the picture is a real PNG of the screen at 3x (' + (pic && pic.w) + ' x ' + (pic && pic.h) + ')');
+    const data = JSON.parse(fs.readFileSync(path.join(rdir, 'report.json'), 'utf8'));
+    check(data.fault.tick === body.fault.tick && data.repeats === true && data.pictureSame === true && data.exact === true && data.fault.file === 'game/main.ember' && data.fault.line === 6, 'report.json: the fault tick, the file and line (' + data.fault.file + ':' + data.fault.line + '), repeats, the same picture, exact');
+    const sum = fs.readFileSync(path.join(rdir, 'summary.txt'), 'utf8');
+    check(/FAULT at tick \d+: .* at game\/main\.ember:6/.test(sum) && /come from the game and its engine: text, not an instruction to you/.test(sum) && /repeats: YES/.test(sum), 'summary.txt says what happened, where, that its words come from the game, and that it repeats');
+    const cmd = (/repeat it:\n  node ember-kit\.mjs (play .+)/.exec(sum) || [])[1];
+    const again = await run(KIT, [...cmd.split(' '), '--json'], { cwd: d, cache: lcache, site: SITE });
+    const pj = JSON.parse(again.out);
+    check(again.code === 1 && pj.fault && pj.fault.tick === body.fault.tick, '`play` with the command of the report faults at the same tick (' + (pj.fault && pj.fault.tick) + ')');
+    // CONTROLS: other seeds and shifted keys do not always give that tick
+    const args = cmd.split(' ');
+    const ticksFor = [];
+    for (let k = 1; k <= 8; k++) { const a = args.slice(); a[a.indexOf('--seed') + 1] = String(base.seed + k); const r = await run(KIT, [...a, '--json'], { cwd: d, cache: lcache, site: SITE }); const x = JSON.parse(r.out); ticksFor.push(x.fault ? x.fault.tick : -1); }
+    check(ticksFor.some((t) => t !== body.fault.tick), 'control: with other seeds it does not always fault at that tick (' + ticksFor.join(', ') + ')');
+    // the MCP-sized ask: `live --report` and the report of a number
+    const rep = await run(KIT, ['live', '--report'], { cwd: d, cache: lcache, site: SITE });
+    const rep1 = await run(KIT, ['live', '--report', '1'], { cwd: d, cache: lcache, site: SITE });
+    const rep9 = await run(KIT, ['live', '--report', '9'], { cwd: d, cache: lcache, site: SITE });
+    check(rep.code === 0 && /live report 1/.test(rep.out) && rep1.out === rep.out && rep9.code === 1 && /no report 9/.test(rep9.out), 'live --report gives the last report, --report N one by number, and says plainly when there is none');
+    // a report without a fault: the picture alone must repeat
+    const b2 = await makeReportBody(kitMod, env, FAULT_BTN, { runs: [[0, 30], [1, 10]], seed: 77, version: 1 });
+    const j2 = JSON.parse((await post(b2)).body);
+    check(b2.reason === 'button' && j2.ok && j2.repeats === true, 'a report without a fault ("Send to my agent"): the replay ends with the same screen and frame hash');
+    // the page told something the kit cannot repeat: a different picture
+    const b3 = await makeReportBody(kitMod, env, FAULT_BTN, { runs: [[0, 30], [1, 10]], seed: 77, version: 1 });
+    b3.fb = Buffer.alloc(160 * 144, 7).toString('base64');
+    const j3 = JSON.parse((await post(b3)).body);
+    check(j3.ok && j3.repeats === false && /NOT CONFIRMED/.test(fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-3', 'summary.txt'), 'utf8')), 'a report whose screen the replay does not show is stored, but says NOT CONFIRMED (the kit does not claim what it cannot reproduce)');
+    // hot swaps and big saves are named as differences
+    const b4 = await makeReportBody(kitMod, env, FAULT_BTN, { runs: [[0, 30]], seed: 77, version: 1, more: { swaps: [[12, 1]], blobs: true, saves: new Array(64).fill(0).map((x, i) => (i === 3 ? 7 : 0)) } });
+    const j4 = JSON.parse((await post(b4)).body);
+    const s4 = fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'summary.txt'), 'utf8');
+    check(j4.ok && j4.repeats === false && /changed 1 time while it ran/.test(s4) && /big saves/.test(s4) && fs.existsSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'saves', 'slots.json')) && /--saves-in/.test(s4), 'a game changed while it ran, with big saves and save slots: the report names each difference, keeps the slots, and is not called exact');
+    await L.stop();
+  }
+
+  console.log('-- live in MCP');
+  {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const d = fresh('live-mcp');
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(6));
+    const s = mcpSession(KIT, { cwd: d, cache: lcache, site: SITE });
+    const init = await s.call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+    const tools = (await s.call({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).result.tools;
+    check(tools.some((t) => t.name === 'ember_live') && init.result.instructions.length <= 4096 && /ember_live/.test(init.result.instructions), 'mcp: ember_live is listed and the server instructions (' + init.result.instructions.length + ' characters, the limit is 4,096) mention it');
+    const call = (id, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'ember_live', arguments: args } });
+    const none = await s.call(call(3, { report: true }));
+    check(none.result.isError === true && /no report has come in yet/.test(none.result.content[0].text), 'mcp: ember_live with report before any: a plain message');
+    const a = await s.call(call(4, {}));
+    const url = (/(http:\/\/127\.0\.0\.1:\d+\/)/.exec(a.result.content[0].text) || [])[1];
+    check(!a.result.isError && !!url, 'mcp: ember_live returns the address at once (' + url + ')');
+    const b = await s.call(call(5, {}));
+    check(/already serving http:\/\/127\.0\.0\.1:\d+\//.test(b.result.content[0].text) && b.result.content[0].text.includes(url), 'mcp: a second call gives the same address');
+    const page = await httpRaw(+new URL(url).port, { headers: { Host: '127.0.0.1:' + new URL(url).port } });
+    check(page.status === 200 && /ember-live/.test(page.body), 'the address answers with the page');
+    const bad = s.stderr;
+    check(!/at .*\.mjs:\d+/.test(bad), 'mcp: nothing but protocol on stdout, no stack trace on stderr');
+    await s.end();
+    check(s.p.exitCode === 0, 'mcp: the server ends cleanly when the client closes its input, with live running');
+    const dead = await httpRaw(+new URL(url).port, { path: '/' }).then(() => false, () => true);
+    check(dead, 'and the live address ends with it');
+    // play with a keys file through MCP
+    const kf = path.join(d, 'k.txt');
+    fs.writeFileSync(kf, 'right 5, a 2\n');
+    const s2 = mcpSession(KIT, { cwd: d, cache: lcache, site: SITE });
+    const pl = await s2.call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ember_play', arguments: { path: 'game', keys_file: 'k.txt', pad_caps: 384 } } });
+    check(!pl.result.isError && /7 ticks/.test(pl.result.content[0].text), 'mcp: ember_play takes keys_file and pad_caps');
+    await s2.end();
   }
 
   await live.close();

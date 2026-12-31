@@ -2233,9 +2233,15 @@ export class LiveServer {
     return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(this.token));
   }
 
+  /** A request that was refused: noted, and said once on the console of the kit (so that a person or a test sees what a page tried). */
+  refuse(req) {
+    this.refused.push(req.url);
+    if (this.refused.length <= 30) this.env.say('live: refused ' + req.method + ' ' + tame(req.url, 100) + (req.headers.host ? ' (Host ' + tame(req.headers.host, 60) + ')' : ''));
+  }
+
   async handle(req, res) {
     const problem = requestProblem(req.headers, this.port);
-    if (problem) { this.refused.push(req.url); return this.reply(res, problem[0], 'text/plain; charset=utf-8', problem[1]); }
+    if (problem) { this.refuse(req); return this.reply(res, problem[0], 'text/plain; charset=utf-8', problem[1]); }
     if (typeof req.url !== 'string' || !req.url.startsWith('/') || req.url.startsWith('//')) return this.reply(res, 400, 'text/plain; charset=utf-8', 'Bad request.');
     let name;
     try { name = decodeURIComponent(new URL(req.url, 'http://live.invalid').pathname.slice(1)); } catch { return this.reply(res, 400, 'text/plain; charset=utf-8', 'Bad request.'); }
@@ -2243,14 +2249,14 @@ export class LiveServer {
     if (req.method !== 'GET' && !post) return this.reply(res, 405, 'text/plain; charset=utf-8', 'Only GET (and the report).', { allow: 'GET' });
     if (name.startsWith('__live/')) {
       if (req.headers['sec-fetch-site'] !== undefined && req.headers['sec-fetch-site'] !== 'same-origin') return this.reply(res, 403, 'text/plain; charset=utf-8', 'Requests from another web site are refused.');
-      if (!this.tokenOk(req)) { this.refused.push(req.url); return this.reply(res, 403, 'text/plain; charset=utf-8', 'The token is missing or wrong.'); }
+      if (!this.tokenOk(req)) { this.refuse(req); return this.reply(res, 403, 'text/plain; charset=utf-8', 'The token is missing or wrong.'); }
       if (name === '__live/state' && req.method === 'GET') return this.sendState(req, res);
       if (post) return this.takeReport(req, res);
       return this.reply(res, 404, 'text/plain; charset=utf-8', 'Not found.');
     }
     // a file: found by its name in the list and nowhere else (no path is ever made from the address)
     if (name === '' || name === 'index.html') return this.reply(res, 200, LIVE_TYPES['.html'], this.html);
-    if (name === 'agent/live_manifest.json' || !this.listed.has(name) || name === 'sw.js') { this.refused.push(req.url); return this.reply(res, 404, 'text/plain; charset=utf-8', 'Not found.'); }
+    if (name === 'agent/live_manifest.json' || !this.listed.has(name) || name === 'sw.js') { this.refuse(req); return this.reply(res, 404, 'text/plain; charset=utf-8', 'Not found.'); }
     let buf = this.files.get(name);
     if (!buf && this.optional.has(name)) {
       try { buf = await this.env.site.bytes(name, false, 'live'); this.files.set(name, buf); } catch (e) { return this.reply(res, 503, 'text/plain; charset=utf-8', 'Not available here: ' + tame(e && e.message || e, 200)); }

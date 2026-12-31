@@ -113,6 +113,71 @@ function mcpSession(kit, o = {}) {
   return api;
 }
 
+
+// ---- the live server (`ember-kit.mjs live`) ----------------------------------------------------------------------------------------------------------
+/** One HTTP request to 127.0.0.1:port with any headers (the Host too: a library would not let us lie about it). Gives { status, headers, body } (body a string). */
+function httpRaw(port, o = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: o.method || 'GET', path: o.path || '/', headers: o.headers || {}, agent: false }, (res) => {
+      const parts = [];
+      res.on('data', (d) => parts.push(d));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts).toString('utf8'), raw: Buffer.concat(parts) }));
+    });
+    req.on('error', reject);
+    req.setTimeout(60000, () => req.destroy(new Error('no answer in 60 s')));
+    if (o.body !== undefined && o.body !== null) req.write(o.body);
+    req.end();
+  });
+}
+/** Starts `live game --port 0` in `dir` as a person's agent would (a child process), resolves when it has said its address. */
+async function liveStart(kit, dir, o = {}) {
+  const env = { ...process.env, EMBER_KIT_CACHE: o.cache || path.join(scratch, 'cache-default'), EMBER_SITE: o.site || '' };
+  delete env.EMBER_KIT_OFFLINE; delete env.CLAUDE_PROJECT_DIR; delete env.EMBER_KIT_ENGINE;
+  if (!env.EMBER_SITE) delete env.EMBER_SITE;
+  Object.assign(env, o.env || {});
+  const p = spawn(process.execPath, [kit, 'live', ...(o.target === null ? [] : [o.target || 'game']), '--port', '0', ...(o.args || [])], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const L = { p, out: '', err: '', closed: false, code: null, url: '', port: 0, token: '' };
+  p.stdout.on('data', (d) => { L.out += d; });
+  p.stderr.on('data', (d) => { L.err += d; });
+  const ended = new Promise((r) => p.on('close', (code) => { L.closed = true; L.code = code; r(); }));
+  for (let i = 0; i < 1200 && !L.closed && !L.url; i++) { const m = /live: (http:\/\/127\.0\.0\.1:(\d+)\/)/.exec(L.out); if (m) { L.url = m[1]; L.port = +m[2]; } else await new Promise((r) => setTimeout(r, 50)); }
+  if (L.url) {
+    const page = await httpRaw(L.port, { headers: { Host: '127.0.0.1:' + L.port } });
+    L.token = (/<meta name="ember-live" content="([0-9a-f]+)"/.exec(page.body) || [])[1] || '';
+    L.page = page;
+  }
+  const host = () => ({ Host: '127.0.0.1:' + L.port });
+  L.get = (path_, headers = {}) => httpRaw(L.port, { path: path_, headers: { ...host(), ...headers } });
+  L.api = (path_, o2 = {}) => httpRaw(L.port, { path: path_, method: o2.method, body: o2.body, headers: { ...host(), 'x-ember-live': L.token, ...(o2.headers || {}) } });
+  L.state = async (since) => JSON.parse((await L.api('/__live/state' + (since ? '?since=' + since : ''))).body);
+  /** The next state after `since` (the long poll goes on until the kit has one; no fixed waiting). */
+  L.next = async (since) => { for (let i = 0; i < 200; i++) { const st = await L.state(since); if (!st.nochange && st.v > since) return st; } throw new Error('no new state'); };
+  L.compiled = () => [...L.err.matchAll(/live: version (\d+) compiled/g)].map((m) => +m[1]);
+  L.waitErr = async (re, ms = 60000) => { for (let t = 0; t < ms; t += 25) { if (re.test(L.err)) return true; if (L.closed) return false; await new Promise((r) => setTimeout(r, 25)); } return false; };
+  L.stop = async () => { if (!L.closed) { p.kill('SIGINT'); await Promise.race([ended, new Promise((r) => setTimeout(r, 15000))]); if (!L.closed) p.kill('SIGKILL'); await ended; } return L.code; };
+  L.ended = ended;
+  return L;
+}
+/**
+ * A report as the page would send it for a game text played with these runs ([mask, n] or [mask, n, lx, ly, rx, ry]) from this seed: the engine of the kit
+ * plays it and its screen, hash and fault fill the fields. `version` is one the live server issued.
+ */
+async function makeReportBody(K, env, text, o = {}) {
+  const dir = fresh('rep-game');
+  write(path.join(dir, 'game', 'main.ember'), text);
+  const project = K.loadProject(path.join(dir, 'game'), null);
+  const g = await K.Game.boot(env, project, { seed: o.seed === undefined ? 4242 : o.seed, caps: 384 });
+  const runs = o.runs || [[0, 10], [16, 20], [0, 30]];
+  let fault = null;
+  for (const f of K.framesFromRuns(runs)) { if (!g.step(f.mask, f.axes)) break; }
+  if (g.fault) fault = { tick: g.fault.tick, phase: 'tick' };
+  const M = g.M, SCREEN = 160 * 144;
+  const fb = Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + SCREEN)).toString('base64');
+  const pal = Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64');
+  return { v: 1, reason: fault ? 'fault' : 'button', version: o.version || 1, seed: o.seed === undefined ? 4242 : o.seed, caps: 384, capsVary: false, ticks: g.tick, cut: false,
+    runs: runs.slice(0, 1e9), swaps: [], saves: new Array(64).fill(0), blobs: false, resumed: false, fault, hash: g.frameHash() | 0, fb, pal, plane: '', backlight: 100, ...(o.more || {}) };
+}
+
 // ---- mutants: a copy of the kit with one guard cut out -----------------------------------------------------------------------------------------
 function mutant(name, from, to) {
   if (KIT_TEXT.split(from).length !== 2) throw new Error('the control "' + name + '" cannot be made: the text must occur once: ' + from);
@@ -228,6 +293,23 @@ global n: i64 = 0;
 @on_tick fn tick() { n += 1; if (btnp(4)) { best += 10; save(0, best); } cls(1); cursor(2, 2); num(best); }
 `;
 
+
+// faults when A is held and a random number says so: when depends on the seed and on when the button went down
+const FAULT_BTN = `global a: i64[4];
+global n: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    n += 1;
+    if (btn(4) && rnd(14) == 0) { a[n % 100 + 4] = 1; }
+    cls(2); color(15); rect(n % 150, 60, 8, 8);
+}
+`;
+const LIVE_COUNTER = (c) => `// @cart.title: Counter ${c}
+global n: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { n += 1; cls(${c}); color(15); rect(n % 150, 60, 8, 8); cursor(2, 2); num(n); }
+`;
+
 function pngInfo(buf) {
   if (buf.length < 33 || buf.slice(0, 8).toString('hex') !== '89504e470d0a1a0a') return null;
   const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
@@ -248,5 +330,5 @@ function pngInfo(buf) {
   return { w, h, colours: colours.size, raw };
 }
 
-module.exports = { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, fresh, write, serve, run, mcpSession, mutant, pngInfo,
-  LAMP, BAD, FAULT, OVER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER };
+module.exports = { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, fresh, write, serve, run, mcpSession, mutant, pngInfo, httpRaw, liveStart, makeReportBody,
+  LAMP, BAD, FAULT, OVER, FAULT_BTN, LIVE_COUNTER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER };
