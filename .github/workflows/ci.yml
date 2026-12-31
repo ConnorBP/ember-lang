@@ -625,8 +625,9 @@ jobs:
   # ---- Static analysis: cppcheck (Linux) ----
   cppcheck:
     runs-on: ubuntu-latest
-    # The full-repo scan takes 12-15 min (2026-12-19) and was cancelled at 15 on PRs #51 and #53.
-    timeout-minutes: 30
+    # The full-repo scan takes 7-15 min with default config cap; bump to 45m headroom
+    # after dropping --force (which exploded combinatorially on codegen/thin_lower).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -644,7 +645,7 @@ jobs:
             --suppress=duplInheritedMember \
             --inline-suppr --check-level=exhaustive \
             -DEMBER_BC_COMPUTED_GOTO=0 \
-            -I src -I include --force -j $(nproc) \
+            -I src -I include -j $(nproc) \
             src/ extensions/ > cppcheck_raw.txt 2>&1
           { grep -E 'warning:|error:|portability:|performance:' cppcheck_raw.txt || [ $? -eq 1 ]; } \
             | { grep -v 'normalCheckLevelMaxBranches' || [ $? -eq 1 ]; } \

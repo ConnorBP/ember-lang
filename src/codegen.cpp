@@ -7306,8 +7306,8 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     for (auto& ann : f.annotations) {
         if (ann.name == "obf") {
             for (auto& a : ann.args) {
-                if (a == "\"mba\"")    cg.obf.mba = true;
-                if (a == "\"opaque\"") cg.obf.opaque = true;
+                if (a == "mba" || a == "\"mba\"")       cg.obf.mba = true;
+                if (a == "opaque" || a == "\"opaque\"") cg.obf.opaque = true;
             }
         }
         if (ann.name == "obf_keyed") { cg.obf.keyed = true; }

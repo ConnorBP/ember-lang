@@ -2381,8 +2381,8 @@ struct ThinLowerer {
         for (auto& ann : f.annotations) {
             if (ann.name == "obf") {
                 for (auto& a : ann.args) {
-                    if (a == "\"mba\"")    obf.mba = true;
-                    if (a == "\"opaque\"") obf.opaque = true;
+                    if (a == "mba" || a == "\"mba\"")       obf.mba = true;
+                    if (a == "opaque" || a == "\"opaque\"") obf.opaque = true;
                 }
             }
             if (ann.name == "obf_keyed") { obf.keyed = true; }

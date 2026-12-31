@@ -3131,98 +3131,101 @@ struct Checker {
     // to sema's own switch check (docs/planning/plan_ENUMS.md Section 5 point 1), and is
     // why codegen stays untouched (codegen's eval() has no EnumAccessExpr
     // case and silently emits nothing for one - Section 5 point 3).
+    void lower_enum_access_node(ExprPtr& slot, EnumAccessExpr* ea) {
+        // Tier 1 namespaces: Foo::x where Foo is a namespace (not an enum)
+        // is a namespace-global access. Rewrite to an Ident with the
+        // qualified name so check_expr resolves it as a global.
+        if (namespace_names.count(ea->enum_name)) {
+            std::string qualified = ea->enum_name + "::" + ea->variant;
+            // check if the qualified global exists
+            auto git = std::find_if(prog->globals.begin(), prog->globals.end(),
+                [&](const GlobalDecl& g) { return g.ns == ea->enum_name && g.name == ea->variant; });
+            if (git != prog->globals.end()) {
+                auto id = std::make_unique<Ident>();
+                id->loc = ea->loc;
+                id->name = qualified;
+                slot = std::move(id);
+                return;
+            }
+            sema_err("namespace '" + ea->enum_name + "' has no global '" + ea->variant + "'",
+                ea->loc.line, ea->loc.col);
+            auto lit = std::make_unique<IntLit>();
+            lit->loc = ea->loc; lit->v = 0;
+            lit->ty = intern(type_i64());
+            slot = std::move(lit);
+            return;
+        }
+        auto eit = enum_values.find(ea->enum_name);
+        if (eit == enum_values.end()) {
+            sema_err("unknown enum '" + ea->enum_name + "'", ea->loc.line, ea->loc.col);
+            // rewrite to a placeholder IntLit anyway so check_expr doesn't
+            // double-report via its catch-all (the error is already recorded).
+            auto lit = std::make_unique<IntLit>();
+            lit->loc = ea->loc; lit->v = 0;
+            lit->ty = intern(make_prim(Prim::I32));
+            slot = std::move(lit);
+            return;
+        }
+        auto vit = eit->second.find(ea->variant);
+        if (vit == eit->second.end()) {
+            sema_err("enum '" + ea->enum_name + "' has no variant '" + ea->variant + "'",
+                ea->loc.line, ea->loc.col);
+            auto lit = std::make_unique<IntLit>();
+            lit->loc = ea->loc; lit->v = 0;
+            lit->ty = intern(make_prim(Prim::I32));
+            slot = std::move(lit);
+            return;
+        }
+        if (payload_enum_names.count(ea->enum_name)) {
+            // GA-LANG-13: unit variant of a payload enum rewrites to an empty StructLit
+            // so construction, type checking, and lowering share one path.
+            const EnumVariant* ev = nullptr;
+            for (const auto& en : prog->enums) {
+                if (en.name != ea->enum_name) continue;
+                for (const auto& v : en.variants)
+                    if (v.name == ea->variant) { ev = &v; break; }
+                break;
+            }
+            if (ev && !ev->fields.empty()) {
+                sema_err("payload enum variant '" + ea->enum_name + "::" + ea->variant +
+                    "' requires field initializer '{ ... }'", ea->loc.line, ea->loc.col);
+                auto lit = std::make_unique<IntLit>();
+                lit->loc = ea->loc; lit->v = 0;
+                lit->ty = err_type();
+                slot = std::move(lit);
+                return;
+            }
+            auto sl = std::make_unique<StructLit>();
+            sl->loc = ea->loc;
+            sl->type_name = ea->enum_name + "::" + ea->variant;
+            slot = std::move(sl);
+            return;
+        }
+        auto lit = std::make_unique<IntLit>();
+        lit->loc = ea->loc;
+        lit->computed = true;
+        lit->v = vit->second;       // the resolved value, sign-extended into i64
+        // Tier 1 typed enums (§6): a typed enum's variant literal carries
+        // the typed-enum type (prim=backing, enum_name=enum) so a
+        // `let c: Color = Color::Red` binding type-checks (Color==Color)
+        // and a raw `let c: Color = 5` is rejected (5 stays a plain int,
+        // see adapt_int_lit's typed-enum guard). An untyped enum's variant
+        // stays a plain i32 (backward compat: `let x: i64 = Color::Blue`
+        // + arithmetic on variants keep working exactly as before). ty is
+        // still refinable by check_expr's IntLit case for a plain-int
+        // expected context (adapt_int_lit re-types to the target int).
+        auto tit = typed_enum_types.find(ea->enum_name);
+        lit->ty = (tit != typed_enum_types.end()) ? tit->second
+                                                  : intern(make_prim(Prim::I32));
+        slot = std::move(lit);
+    }
     void lower_enum_access_expr(ExprPtr& slot) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_expr");
         if (!slot) return;
         if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
         if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
         if (auto* ea = (len_pass || tc_pass) ? nullptr : ast_as<EnumAccessExpr*>(slot.get())) {
-            // Tier 1 namespaces: Foo::x where Foo is a namespace (not an enum)
-            // is a namespace-global access. Rewrite to an Ident with the
-            // qualified name so check_expr resolves it as a global.
-            if (namespace_names.count(ea->enum_name)) {
-                std::string qualified = ea->enum_name + "::" + ea->variant;
-                // check if the qualified global exists
-                auto git = std::find_if(prog->globals.begin(), prog->globals.end(),
-                    [&](const GlobalDecl& g) { return g.ns == ea->enum_name && g.name == ea->variant; });
-                if (git != prog->globals.end()) {
-                    auto id = std::make_unique<Ident>();
-                    id->loc = ea->loc;
-                    id->name = qualified;
-                    slot = std::move(id);
-                    return;
-                }
-                sema_err("namespace '" + ea->enum_name + "' has no global '" + ea->variant + "'",
-                    ea->loc.line, ea->loc.col);
-                auto lit = std::make_unique<IntLit>();
-                lit->loc = ea->loc; lit->v = 0;
-                lit->ty = intern(type_i64());
-                slot = std::move(lit);
-                return;
-            }
-            auto eit = enum_values.find(ea->enum_name);
-            if (eit == enum_values.end()) {
-                sema_err("unknown enum '" + ea->enum_name + "'", ea->loc.line, ea->loc.col);
-                // rewrite to a placeholder IntLit anyway so check_expr doesn't
-                // double-report via its catch-all (the error is already recorded).
-                auto lit = std::make_unique<IntLit>();
-                lit->loc = ea->loc; lit->v = 0;
-                lit->ty = intern(make_prim(Prim::I32));
-                slot = std::move(lit);
-                return;
-            }
-            auto vit = eit->second.find(ea->variant);
-            if (vit == eit->second.end()) {
-                sema_err("enum '" + ea->enum_name + "' has no variant '" + ea->variant + "'",
-                    ea->loc.line, ea->loc.col);
-                auto lit = std::make_unique<IntLit>();
-                lit->loc = ea->loc; lit->v = 0;
-                lit->ty = intern(make_prim(Prim::I32));
-                slot = std::move(lit);
-                return;
-            }
-            if (payload_enum_names.count(ea->enum_name)) {
-                // GA-LANG-13: unit variant of a payload enum rewrites to an empty StructLit
-                // so construction, type checking, and lowering share one path.
-                const EnumVariant* ev = nullptr;
-                for (const auto& en : prog->enums) {
-                    if (en.name != ea->enum_name) continue;
-                    for (const auto& v : en.variants)
-                        if (v.name == ea->variant) { ev = &v; break; }
-                    break;
-                }
-                if (ev && !ev->fields.empty()) {
-                    sema_err("payload enum variant '" + ea->enum_name + "::" + ea->variant +
-                        "' requires field initializer '{ ... }'", ea->loc.line, ea->loc.col);
-                    auto lit = std::make_unique<IntLit>();
-                    lit->loc = ea->loc; lit->v = 0;
-                    lit->ty = err_type();
-                    slot = std::move(lit);
-                    return;
-                }
-                auto sl = std::make_unique<StructLit>();
-                sl->loc = ea->loc;
-                sl->type_name = ea->enum_name + "::" + ea->variant;
-                slot = std::move(sl);
-                return;
-            }
-            auto lit = std::make_unique<IntLit>();
-            lit->loc = ea->loc;
-            lit->computed = true;
-            lit->v = vit->second;       // the resolved value, sign-extended into i64
-            // Tier 1 typed enums (§6): a typed enum's variant literal carries
-            // the typed-enum type (prim=backing, enum_name=enum) so a
-            // `let c: Color = Color::Red` binding type-checks (Color==Color)
-            // and a raw `let c: Color = 5` is rejected (5 stays a plain int,
-            // see adapt_int_lit's typed-enum guard). An untyped enum's variant
-            // stays a plain i32 (backward compat: `let x: i64 = Color::Blue`
-            // + arithmetic on variants keep working exactly as before). ty is
-            // still refinable by check_expr's IntLit case for a plain-int
-            // expected context (adapt_int_lit re-types to the target int).
-            auto tit = typed_enum_types.find(ea->enum_name);
-            lit->ty = (tit != typed_enum_types.end()) ? tit->second
-                                                      : intern(make_prim(Prim::I32));
-            slot = std::move(lit);
+            lower_enum_access_node(slot, ea);
             return;
         }
         // recurse into every child ExprPtr slot of compound nodes

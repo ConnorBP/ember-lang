@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
         std::string bad;
         for (int k = 0; k < 40; ++k) {
             const std::string n = std::to_string(k);
-            if (k % 7 == 3) bad += "@obf_keyed fn big" + n + "(x: i64) -> i64 {\n  return x + " + n + ";\n}\n";   // the lowering has no form for it
+            if (k % 7 == 3) bad += "@obf(\"mba\") fn big" + n + "(x: i64) -> i64 {\n  return x + " + n + ";\n}\n";   // the lowering has no form for it
             else bad += "fn ok" + n + "(x: i64) -> i64 {\n  return x * " + n + ";\n}\n";
         }
         bad += "@on_tick fn tick() { }\n";
