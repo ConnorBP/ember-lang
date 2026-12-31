@@ -5,8 +5,11 @@ import { suite } from '../host/check.mjs';
 import { session } from './lib.mjs';
 import { renderTests } from './render_test.mjs';
 import { hostTests, contextTests } from './host_test.mjs';
+import { realTests, realKind, wasmPath } from './real_test.mjs';
+import path from 'node:path';
 
-const s = await session({ dist: process.env.EW_DIST });
+const wp = await wasmPath();
+const s = await session({ dist: process.env.EW_DIST, extra: wp ? { '/wasm/': path.dirname(wp) } : {} });
 const t = suite('host (Chromium)');
 try {
   await s.open('/tests/browser/page.html?engine=none');
@@ -14,5 +17,7 @@ try {
   await renderTests(s, t);
   await hostTests(s, t);
   await contextTests(s, t);
+  await s.open('/tests/browser/page.html?engine=real');
+  await realTests(s, t);
 } finally { await s.close(); }
-process.exit(t.done(process.env.EW_DIST ? 'real engine' : 'stand-in run') ? 0 : 1);
+process.exit(t.done((realKind() === 'dist' ? 'real engine' : 'plain loader of the real core') + ', stand-in for host tests') ? 0 : 1);

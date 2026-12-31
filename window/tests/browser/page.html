@@ -78,5 +78,27 @@
   };
   T.px = (pts) => pts.map(([x, y]) => Array.from(T.r.readPixels(x, y, 1, 1)));
   T.rows = (x, y, w, h) => Array.from(T.r.readPixels(x, y, w, h));
+  // the same recorded input for every test: a function of the step number only
+  T.records = (n) => Array.from({ length: n }, (_, i) => ({ keys: [4, 7, 22, 26, 44].filter((k, j) => ((i + 13 * j) % 40) < 20), x: ((i * 37) % 3000) - 1500, y: ((i * 53) % 1600) - 800, buttons: (i % 30) < 12 ? 1 : 0, wheel: i % 97 === 0 ? 1 : 0, flags: 3 }));
+  // plays a run through the host with the test's clock at `hz` frames a second until the host has called step n times; the input is taken from the records by the step's number, whatever the host does
+  T.drive = (src, seed, n, hz, drawFault) => {
+    const run = T.engine_.start({ source: src, seed, record: true }), recs = T.records(n + 8);
+    let calls = 0, i = 0;
+    const proxy = new Proxy(run, { get(t, p) {
+      if (p === 'step') return () => { calls++; const r = t.step(T.asInput(recs[i < recs.length ? i : recs.length - 1])); i++; return r; };
+      if (p === 'draw' && drawFault) return (a, w, h) => { i++; t.step(T.asInput(recs[Math.min(i, recs.length - 1)])); return t.draw(a, w, h); };
+      const v = t[p]; return typeof v === 'function' ? v.bind(t) : v;
+    } });
+    if (T.mounted) { T.mounted.destroy(); T.mounted = null; }
+    T.errors = [];
+    T.mounted = host.mountHost(T.canvas, proxy, { sound: false, clock, pixelRatio: () => T.ratio, onError: (e) => T.errors.push(e), images: {} });
+    T.advance(0);
+    let frames = 0;
+    while (calls < n && frames < n * 20 && !run.finished()) { T.advance(1000 / hz); frames++; }
+    const out = { hash: run.stateHash(), steps: run.steps(), calls, frames, results: run.results(), drawErrors: T.errors.filter((e) => e.kind === 'draw').length };
+    T.mounted.destroy(); T.mounted = null; run.destroy(); return out;
+  };
+  T.plainRun = (src, seed, n) => { const run = T.engine_.start({ source: src, seed, record: true }); const r = T.plain(run, T.records(n), n); r.log = Array.from(run.takeLog()); run.destroy(); return r; };
+  T.setEngine = async (kind, wasmUrl) => { T.engine_ = await T.engine(kind, wasmUrl); return T.engine_.hash; };
   window.TREADY = true;
 </script>
