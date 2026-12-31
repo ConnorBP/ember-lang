@@ -1,4 +1,6 @@
-// node make_vectors.mjs [--check]: writes vectors.json beside it (or compares it) from reference.mjs and the twin of contract_game.ember.
+// node make_vectors.mjs [--check]: writes vectors.json and vectors.txt beside it (or compares them) from reference.mjs and the twin of
+// contract_game.ember. Both say the same; the text is for the C++ tests, one vector a line, fields divided by a tab:
+//   random SEED rnd(6) rnd(1000) rnd(2^32) rnd(1) rnd(2^53-1) | good NAME SEED LOG STEPS FINISH_REASON HASH SLOT0..SLOT15 | bad NAME REASON LOG (seed 12345)
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { DEFAULT_LIMITS, REASON as R } from '../../web/ember_window_const.mjs';
@@ -81,5 +83,12 @@ for (const [name, b, want] of bad) { const got = readLog(b, { seed, limits, engi
 const random = Object.fromEntries([0, 1, 12345, 4294967295].map((s) => { const q = new Random(s); return [s, [q.rnd(6), q.rnd(1000), q.rnd(4294967296), q.rnd(1), q.rnd(9007199254740991)]]; }));
 const text = JSON.stringify({ about: 'made by make_vectors.mjs; the engine hash in the logs is 32 x ee: read them with EW_ANY_ENGINE', source: 'contract_game.ember', sourceSha256: hex(sha), limits,
   random: { about: 'rnd(6), rnd(1000), rnd(2^32), rnd(1), rnd(2^53 - 1) after each seed', ...random }, good, badSeed: seed, bad: bad.map(([name, b, reason]) => ({ name, reason, log: hex(b) })) }, null, 1) + '\n';
-if (process.argv.includes('--check')) { const ok = fs.readFileSync(here('vectors.json'), 'utf8') === text; console.log(ok ? 'ok   vectors.json is what the reference gives' : 'FAIL vectors.json is not what the reference gives'); process.exit(ok ? 0 : 1); }
-fs.writeFileSync(here('vectors.json'), text); console.log('wrote vectors.json:', good.map((g) => g.name + ' ' + g.log.length / 2 + ' bytes, ' + g.expect.steps + ' steps, ' + g.expect.stateHash).join('; '), '|', bad.length, 'bad logs');
+const lines = [...Object.entries(random).map(([s, v]) => ['random', s, ...v]), ...good.map((g) => ['good', g.name, g.seed, g.log, g.expect.steps, g.expect.finishReason, g.expect.stateHash, ...g.expect.results]), ...bad.map(([name, b, reason]) => ['bad', name, reason, hex(b) || '-'])];
+const files = { 'vectors.json': text, 'vectors.txt': lines.map((l) => l.join('\t')).join('\n') + '\n' };
+if (process.argv.includes('--check')) {
+  let ok = true;
+  for (const f in files) { const same = fs.readFileSync(here(f), 'utf8') === files[f]; ok = ok && same; console.log((same ? 'ok   ' : 'FAIL ') + f + ' is what the reference gives'); }
+  process.exit(ok ? 0 : 1);
+}
+for (const f in files) fs.writeFileSync(here(f), files[f]);
+console.log('wrote', good.map((g) => g.name + ' ' + g.log.length / 2 + ' bytes, ' + g.expect.steps + ' steps, ' + g.expect.stateHash).join('; '), '|', bad.length, 'bad logs');
