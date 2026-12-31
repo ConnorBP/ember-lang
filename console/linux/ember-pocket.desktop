@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ember Pocket
+GenericName=Retro Fantasy Console
+Comment=Play and develop Ember Pocket games
+Exec=ember_pocket_native --border full
+Icon=ember-pocket
+Terminal=false
+Categories=Game;
+Keywords=ember;pocket;game;console;retro;
+StartupNotify=true

@@ -85,6 +85,26 @@ if [ "$copied_bins" -eq 0 ]; then
     exit 1
 fi
 
+# Bundle Linux x86_64 desktop entry and hicolor icons when ember_pocket_native is present.
+if [ "$TARGET_OS" = "linux" ] && [ "$TARGET_ARCH" = "x86_64" ] && [ -f "$PKG_DIR/bin/ember_pocket_native" ]; then
+    desktop_src="$REPO_ROOT/console/linux/ember-pocket.desktop"
+    if [ -f "$desktop_src" ]; then
+        mkdir -p "$PKG_DIR/share/applications"
+        cp "$desktop_src" "$PKG_DIR/share/applications/ember-pocket.desktop"
+        chmod 644 "$PKG_DIR/share/applications/ember-pocket.desktop"
+        echo "  + share/applications/ember-pocket.desktop"
+    fi
+    for sz in 192 512; do
+        icon_src="$REPO_ROOT/tools/pwa/icons/icon-${sz}.png"
+        if [ -f "$icon_src" ]; then
+            mkdir -p "$PKG_DIR/share/icons/hicolor/${sz}x${sz}/apps"
+            cp "$icon_src" "$PKG_DIR/share/icons/hicolor/${sz}x${sz}/apps/ember-pocket.png"
+            chmod 644 "$PKG_DIR/share/icons/hicolor/${sz}x${sz}/apps/ember-pocket.png"
+            echo "  + share/icons/hicolor/${sz}x${sz}/apps/ember-pocket.png"
+        fi
+    done
+fi
+
 # Bundle built VST3 plug-in directories (e.g. ember_gain.vst3) when present.
 if [ -d "$BUILD_DIR/VST3" ]; then
     for bundle in "$BUILD_DIR/VST3"/*.vst3; do
