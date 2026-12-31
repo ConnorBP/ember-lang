@@ -4217,6 +4217,15 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_agent_kit_safety
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_safety_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_agent_kit_safety PROPERTIES TIMEOUT 300)
+                # every sample, table and statement of the skills that agents get, tried on the console module (and, when this build has it, on ember_cli)
+                if(TARGET ember_cli)
+                    add_test(NAME console_skill_samples
+                        COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/skill_samples_test.cjs ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:ember_cli>)
+                else()
+                    add_test(NAME console_skill_samples
+                        COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/skill_samples_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                endif()
+                set_tests_properties(console_skill_samples PROPERTIES TIMEOUT 300)
             endif()
         endif()
     else()

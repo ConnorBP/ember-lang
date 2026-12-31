@@ -14,7 +14,7 @@ For the full list of console functions read the `ember-console` skill, or ask `d
 1. **Say the idea in one sentence** to yourself: what does the player do, what do they see, how do they win or lose.
 2. **Write the smallest playable version first** in `game/main.ember`: something moves, the player can do one thing, there is a score or a goal. Not a title screen and menus first.
 3. **Check it**: `ember_check` (MCP) or `node ember-kit.mjs check game`. Fix the FIRST problem, run again; later ones are often caused by it.
-4. **Play it and LOOK**: `ember_play` or `node ember-kit.mjs play game --keys "right 30, a 2" --shots 0,30,60 --sheet .ember-kit/sheet.png`. Open the PNG (the Read tool shows pictures; the MCP tool returns it). Check: is the thing you meant to draw there, readable, where it should be? A game that runs without a fault can still draw nothing.
+4. **Play it and LOOK**: `ember_play` or `node ember-kit.mjs play game --keys "right 30, a 2" --shots 1,30,60 --sheet .ember-kit/sheet.png`. Open the PNG (the Read tool shows pictures; the MCP tool returns it). Check: is the thing you meant to draw there, readable, where it should be? A game that runs without a fault can still draw nothing.
 5. **Test the rules** with `tests/*.test.mjs` and run `ember_test` / `node ember-kit.mjs test`. Test what the game promises (the score goes up when you catch the lamp, you lose a life when hit), not just that it runs. `tests/first.test.mjs` tests the starter dot game: rewrite it (with Write or Edit) for your game rather than leaving it to fail.
 6. **Soak it**: `ember_soak` / `node ember-kit.mjs soak game`. Random players find faults (an index out of range, a tick over its budget) that you did not think of. Each finding comes with the keys that repeat it.
 7. **Grow it** in small steps (more levels, sound, polish), repeating 3 to 6 after each step.
@@ -24,7 +24,7 @@ Commands, shell form (exit 0 good, 1 the game failed, 2 wrong use):
 
 ```
 node ember-kit.mjs check game                       # compile; problems as file:line:col message
-node ember-kit.mjs play game --keys "right 30, right+a 4, wait 20, (left 5, a 2) x3" --shots 0,60,120 --sheet .ember-kit/sheet.png
+node ember-kit.mjs play game --keys "right 30, right+a 4, wait 20, (left 5, a 2) x3" --shots 1,30,60 --sheet .ember-kit/sheet.png
 node ember-kit.mjs play game --keys "a 1" --ticks 600 --watch "score,lives,grid[3]"   # read game values at the shots
 node ember-kit.mjs test                             # tests/*.test.mjs
 node ember-kit.mjs soak game --runs 50 --ticks 3600
@@ -32,7 +32,7 @@ node ember-kit.mjs docs "spr_fit"                   # search the guide and the c
 node ember-kit.mjs link game
 ```
 
-Keys: buttons `up down left right a b x y l r start select`; `right+a 4` holds both for 4 ticks; `wait 20` lets 20 ticks pass; `(left 5, a 2) x3` repeats. The game runs 60 ticks a second. The same seed and keys always give the same result. Pictures are `--shots 0,60` (tick numbers), `every:30` or `last`.
+Keys: buttons `up down left right a b x y l r start select`; `right+a 4` holds both for 4 ticks; `wait 20` lets 20 ticks pass; `(left 5, a 2) x3` repeats. The game runs 60 ticks a second. The same seed and keys always give the same result. Pictures are `--shots 1,60` (tick numbers; 0 is the empty screen before the first tick), `every:30` or `last`. Files are read and written only below the folder you run it in.
 
 ## The smallest game (it compiles and plays)
 
@@ -91,7 +91,7 @@ The compiler's message is the truth; these are the ones you will meet most. Fix 
 | `let i = 0; ... i += 1;` (also `for (let i = 0; ...; i += 1)`) | `cannot assign to const variable 'i' ... write let mut i` | `let mut i: i64 = 0;` For a counting loop use `for (i in 0..n)` |
 | `if btn(0) { ... }` | `expected '('` | The condition is always in parentheses: `if (btn(0)) { ... }` |
 | `fn f(mut x: i64)` | `expected parameter name` | Parameters are assignable already: `fn f(x: i64)` |
-| `let x = 5u;` / `0xFFu8` | `integer literal width suffixes are unsupported` | `5 as u32`, `255 as u8` |
+| `let x = 5u;` (also `0xFFu8`: `unsupported or malformed hex literal suffix`) | `integer literal width suffixes are unsupported` | `5 as u32`, `255 as u8` |
 | `let n: i64 = flag as i64;` | `invalid cast from 'bool' to 'i64'` | `flag ? 1 : 0` |
 | `tracen(bytes[1])` (a `u8`) | `expected i64, got u8; write ... as i64` | `tracen(bytes[1] as i64)`; mixing `u8`/`i64`/`f32` always needs `as` |
 | `g = g + 1.5;` on an `i64` | `operator requires same-type operands` | Use whole numbers (positions in pixels, speeds in pixels per tick); or `as` |
@@ -106,7 +106,7 @@ The compiler's message is the truth; these are the ones you will meet most. Fix 
 Other facts that save a round trip:
 - Everything is whole numbers (`i64`); floats (`f32`, written `1.5f`) exist but need `as` to mix. Use fixed point (positions times 16, say) for smooth slow movement.
 - No strings as values, no `string` type, no printing: text is `text("...")` and `num(v)`; `trace("...")` and `tracen(v)` write to the log the kit shows you (use them to debug).
-- Plain ASCII only in the source, also in comments.
+- Plain ASCII only in text on the screen: the font has capitals, digits and signs (lowercase is drawn as capitals, anything else as `?`).
 - `@entry fn boot() -> i64` runs once (return 1); `@on_tick fn tick()` runs every tick and must draw the whole frame (`cls` first).
 - Globals keep their values between ticks; locals do not. Game state lives in `global`s.
 - Lists: `global xs: i64[..8];` with `xs.push(v)`, `len(xs)`; arrays of structs `global boats: Boat[4];`; maps `map[i64]i64`.

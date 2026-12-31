@@ -12,6 +12,14 @@ For Ember Pocket console carts (`@entry`, `@on_tick`, `@shader`, `vox_*`,
 music/SFX), also read [`ai-skills/ember-console/SKILL.md`](../ember-console/SKILL.md)
 and repo conventions in [`AGENTS.md`](../../AGENTS.md).
 
+## In a game for the Ember Pocket
+
+For a console game you need "Type system", "Syntax basics" and "Common syntax mistakes" below; backends, passes, command line, VST3
+and build are for work on the language itself. The console leaves out what needs a heap or a host. Not there: `string` values from
+literals and f-strings (draw with `text`/`num`), `new`, `yield`, `link`, the `print` family (use `trace`/`tracen`), `array_*`, `vec3`,
+threads and files. There: structs and arrays of them, enums, `match`/`switch`, lists, maps, `try`/`catch`, `defer`, lambdas,
+namespaces, `constexpr`, `static_assert`, `assert` (stops the game with its text), `f32`/`f64`.
+
 ## Five codegen backends / targets
 
 - **Win64 tree-walker (`src/codegen.cpp`):** default on Windows x64 when
@@ -38,7 +46,7 @@ Ember has its own type names. C++ types are a compile error.
 | `void` | `void` | Return type only |
 | `string` | — | Owned string via the string extension (opaque host handle) |
 | `slice[T]` | — | Bounded view {ptr, len} — the no-raw-pointer rule |
-| `T[N]` | `T a[N]` | Fixed array (value type); `[v; N]` repeat literal fills it; `for (x in arr)` iterates it |
+| `T[N]` | `T a[N]` | Fixed array (value type), zero-filled without an initializer; `[v; N]` repeat literal fills it; `for (x in arr)` iterates it |
 | `T[..N]` | — | Bounded list: fixed capacity `N`, variable `len`, inline, no allocation. Builtins `push pop insert remove remove_swap clear resize len cap` (`c.push(v)` or `push(c, v)`); `for (i, x in c)` gives index and element; `c[i]` checked against `len`; `c[..]` is a `T[]` view; global with no initializer starts empty. |
 | `T[..]` | — | Growable list (global, struct field of a global, or local): starts empty, grows by doubling, memory kept for the module's life (16 MiB console). Same builtins as `T[..N]` plus `reserve(l, n)`, no `cap`. `l: T[..]` parameter = the caller's list (pass it by name; cannot be stored/returned); `ys = xs` copies; no returning lists, no lists in lists; a local list is refused in a function that can re-enter or yield. |
 | `map[K]V` | — | Typed map, key = integer/bool/enum or `string` (words: `map[string]V` keeps its own copy of the letters, keys up to 255 bytes, `k` of a walk is a `u8[]` view, `==` on two `u8[]` compares letters), value = plain data **or `string`** (`map[K]string` copies text values; reads return a temporary `u8[]` view): a place like a growable list (global, struct field, local, `m: map[K]V` reference parameter, `ys = xs` copies). `m[k] = v;` (statement) adds or updates, `m[k]` / `m[k] += v` / `m[k].f` need the key (trap names map and key), `has(m, k)`, `get(m, k, d)`, `remove(m, k)`, `len clear reserve`, `for (k in m)` walks keys in first-insertion order, `for (k, v in m)` gives key and a copy of the value (view for text), `ys = keys(m);` / `ys = values(m);` copy them into a growable list (not for `string` keys/values). No `push/pop/insert`, no `m[..]` view, no map in a map or list, no returning maps |
@@ -57,7 +65,7 @@ Ember has its own type names. C++ types are a compile error.
 ```
 let x : i64 = 42;          // explicit type (immutable)
 let mut y = 3.14f;         // mut + type inference (infers f32)
-let z = 5;                 // infers i64
+let z = 5;                 // infers i64; `let x = 5;` cannot be assigned again: `let mut`
 const Z : i64 = 100;       // compile-time constant
 ```
 
@@ -85,7 +93,7 @@ else { ... }
 
 while (i < 10) { i += 1; }
 
-for (let i : i32 = 0; i < 10; i += 1) { ... }
+for (let mut i : i32 = 0; i < 10; i += 1) { ... }   // no default for a loop variable without `mut`: it is an error
 
 for (i in 0..n) { ... }   // i = 0 .. n-1 (a..=b includes b); i is read-only; n is read once
 for (hp in slice) { total += hp; }    // for-each over a slice, array handle, fixed array or bounded list
@@ -130,8 +138,8 @@ let x : Pair = Pair { a: 10, b: 20 };
 struct Ship { hp: i64 = 100; alive: bool = true; }   // field defaults: a literal; Ship {} / Ship { hp: 5 } use them
 // f-string format specs: f"{x:.2}" f"{n:x}" f"{n:>8}" f"{n:08}" f"{dir:?}" (enum variant name)
 
-// struct destructure:
-let Pair { a, b } = x;    // binds a = 10, b = 20
+// taking a struct apart is a match pattern (there is no `let Pair { a, b } = ...`):
+match (x) { Pair{a: 0, b} => { print_i64(b); }, _ => { print_i64(x.a); } }
 ```
 
 ### Namespaces
@@ -142,12 +150,11 @@ namespace cs2 {
 // call: cs2::process(0x1234)
 ```
 
-### Defer (lexical-block-exit cleanup, LIFO)
+### Defer (block-exit cleanup, LIFO)
 ```
 fn example() -> i64 {
-    let buf = array_new(1, 256);
-    defer { array_free(buf); }    // runs at block exit (incl. return/break)
-    // ... use buf ...
+    defer close_it(1);            // ONE statement (not a { } block): a call or an assignment;
+    // ... work ...                // it runs when the block is left (also by return, break or throw)
     return 0;                      // defer runs here
 }
 ```
@@ -158,7 +165,7 @@ fn risky() -> i64 {
     try {
         if (bad) { throw 42; }
         return 1;
-    } catch (e: i64) {
+    } catch (e) {                  // no type for an integer; `catch (e: SomeEnum)` for a typed enum
         return e;                  // e = thrown value
     }
 }
@@ -187,19 +194,22 @@ fn make_adder(n: i64) -> i64 {
 ### Static assertions
 ```
 static_assert(sizeof(i64) == 8, "i64 must be 8 bytes");
-static_assert(MY_CONST == 42, "config mismatch");
-// cond is folded at sema time (may be a constexpr fn call)
+constexpr fn answer() -> i64 { return 42; }
+static_assert(answer() == 42, "config mismatch");
+// cond is folded at sema time: literals, sizeof and constexpr fn calls (not the name of a `const`)
 // false = compile error with msg; true = elided (no runtime code)
 ```
 
-### Type conversions (explicit `as`, never implicit)
+### Type conversions (explicit `as` between kinds)
 ```
 let i : i64 = 42;
 let f : f32 = i as f32;     // explicit cast
 let n : i32 = i as i32;     // narrowing (truncates)
 let u : u64 = i as u64;     // signed→unsigned (explicit)
 
-// ❌ implicit conversion is an ERROR:
+let w : i64 = n;            // the one implicit case: widening of the same signedness (i32 -> i64)
+
+// ❌ any other implicit conversion is an ERROR:
 // let f : f32 = i;          // compile error — must use `as`
 ```
 
@@ -289,7 +299,7 @@ let n : i64 = buf.array_length();
 ### Slices + fixed arrays
 ```
 let s = "hello";              // slice<u8> (rodata, immutable)
-let arr : i64[8] = 0;         // fixed array (8 i64's, zero-init)
+let arr : i64[8] = [0; 8];    // fixed array (8 i64's; `= 0` is a type error)
 let view : i64[] = arr[..];   // whole-array view as slice {ptr, len}
 ```
 
@@ -297,6 +307,7 @@ let view : i64[] = arr[..];   // whole-array view as slice {ptr, len}
 vec3 is an opaque `i64` handle with registered overloads:
 ```
 let a : vec3 = vec3_new(1.0f, 2.0f, 3.0f);
+let b : vec3 = vec3_new(4.0f, 5.0f, 6.0f);
 let c : vec3 = a + b;           // auto-dispatches to vec3_add(a, b)
 let eq : bool = (a == a);
 ```
@@ -478,7 +489,7 @@ C++17 + CMake + Ninja on Windows (MinGW g++), Linux (x86-64 & ARM64), and macOS
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build -j 8
-ctest --test-dir build -E bench -LE soak --timeout 60   # 262 add_test() definitions; 1,490 tests/lang/*.ember
+ctest --test-dir build -E bench -LE soak --timeout 60
 ```
 
 ## Self-hosted compiler

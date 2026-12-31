@@ -8,7 +8,7 @@ Repo-level guide for AI coding agents working on Ember (language, JIT/interprete
 |---|---|
 | `src/` | Compiler core: lexer, parser, sema, ThinIR, linear-scan regalloc, x86-64 tree-walker, ThinIR x86-64 (`emit_x64`), ThinIR ARM64 (`emit_arm64`), ThinIR interpreter (`thin_interp`), AOT WebAssembly (`thin_emit_wasm`), safety/sandbox |
 | `extensions/` | 15 addon extensions (`array`, `audio`, `call_raw`, `coroutine`, `gc`, `io`, `lifecycle`, `map`, `mat`, `math`, `quat`, `string`, `sync`, `thread`, `vec`) + 2 pass extensions (`opt`: 23 names / 22 classes; `obf`: 7 names) |
-| `console/core/` | Ember Pocket (`EP-16` / `EP-16+`) console core, C ABI (`ec_*`), 158 natives, music sequencer/mix, voxel/block engine, `@shader` GLSL ES 3.00 transpiler, catalog, market, leaderboards, blobs |
+| `console/core/` | Ember Pocket (`EP-16` / `EP-16+`) console core, C ABI (`ec_*`), 159 natives, music sequencer/mix, voxel/block engine, `@shader` GLSL ES 3.00 transpiler, catalog, market, leaderboards, blobs |
 | `console/native/` | Native SDL2/headless host, tick-timed `AudioScheduler`, AOT DSP filters (`pocket_filters`), GL shader/voxel renderer, JIT crash guard |
 | `console/carts/` | 29 bundled carts (`hello.ember` single-file; others `<id>/main.ember` + flat parts + `icon.bmp` bundled to `<id>.ember`) |
 | `console/tests/` | Headless core tests, ABI tests, audio/filter parity tests, IDE logic/docs tests, game playthrough tests |

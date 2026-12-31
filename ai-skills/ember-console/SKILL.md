@@ -7,13 +7,15 @@ description: Build, debug, optimize, and package games for the Ember Pocket (EP-
 
 Reference for creating games ("carts") for **Ember Pocket (`EP-16`)** and **Ember Pocket Plus (`EP-16+`)**. Pair with [`ember-language`](../ember-language/SKILL.md) for core language syntax.
 
+With the agent kit (`ember-kit.mjs`, no clone of the repository): sections 1 to 6 hold as they are; section 7 and the links into `docs/` are for work inside the repository. The same guide is searched with `node ember-kit.mjs docs "words"`.
+
 ---
 
 ## 1. Platform Specs & Cart Lifecycle
 
 | Spec | Value |
 |---|---|
-| Resolution | **160 × 144** (`kScreenW = 160`, `kScreenH = 144`), 16 palette colors (`0..15`, `255` transparent on sprites) |
+| Resolution | **160 × 144** (`kScreenW = 160`, `kScreenH = 144`), 16 palette colors (`0..15`; `.` in a sprite's text is transparent) |
 | Frame rate | **60 Hz** fixed tick |
 | Tick budget | **`2,000,000` units** (`kDefaultTickBudget`; setup `@entry`: `10,000,000`, call depth: `256`) |
 | Cost guides | Handheld ANS13 JIT: ~`5.4 ns/unit`; web WASM: ~`1.3 ns/unit`; web interpreter: ~`22 ns/unit` |
@@ -99,7 +101,7 @@ fn tick() {
 
 ## 2. Console-Specific Ember Rules & Gotchas
 
-The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 158 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
+The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 159 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
 
 - **No `string` handle type, no f-strings, no string `+`:** string literals are `u8[]` passed straight to natives (`text("HP "); num(hp);`).
 - **No `mut` on parameters:** write `fn f(x: i64)` (parameters are assignable without `mut`).
@@ -110,9 +112,9 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 - **Method-call sugar works only on natives & built-in container ops** (`k.abs_i64()`, `xs.push(v)`), not on user-defined free functions.
 - **No mutable global slices:** store fixed arrays `u8[N]`, bounded lists `T[..N]`, growable lists `T[..]`, or `map[K]V`.
 - **No `vec2`/`vec3`/`quat`/`mat4` handles outside `@shader`:** `@shader` functions get their own built-in `vec2` and `vec3` value types.
-- **Overridable natives:** natives added after runtime `1.2.0` (IDs `90..158`, e.g. `stick`, `palette*`, `vox_*`, `spr_fit`, `thing_*`, `flow_*`, `gpu`, `away`) are automatically dropped if your cart defines a function of the same name.
+- **Overridable natives:** natives added after runtime `1.2.0` (e.g. `stick`, `palette*`, `vox_*`, `spr_fit`, `thing_*`, `flow_*`, `gpu`, `away`) are automatically dropped if your cart defines a function of the same name.
 - **Hot-swap preservation:** editing a cart live keeps all `global` values; `@on_reload` lets you re-register sprites or react to changes.
-- **Plain ASCII only** in cart source/text.
+- **Plain ASCII only** in text on the screen: the font has no other letters (lowercase is drawn as uppercase, anything else as `?`).
 - **Multi-file carts:** place `main.ember` + flat part files (`^[a-z0-9_-]+\.ember$`, max 64 chars) in `console/carts/<id>/`, imported via exact `import "part.ember";` lines.
 
 ---
@@ -130,7 +132,7 @@ rectb(x: i64, y: i64, w: i64, h: i64)       // rectangle outline
 line(x0: i64, y0: i64, x1: i64, y1: i64)    // Bresenham line
 circ(x: i64, y: i64, r: i64)                // filled circle
 circb(x: i64, y: i64, r: i64)               // circle outline
-pal(c: i64, to: i64)                        // remap color c -> to (255 = transparent on sprites)
+pal(c: i64, to: i64)                        // draw color c as color `to` (0..15) from now on; clear pixels are `.` in the sprite, never a color
 palreset()                                  // restore identity palmap
 camera(x: i64, y: i64)                      // subtract (x, y) from draw coordinates
 backlight(level: i64)                       // screen backlight 0..100
@@ -155,9 +157,9 @@ spr_fit(id: i64, x: i64, y: i64, w: i64, h: i64, flags: i64)
 ```ember
 cursor(x: i64, y: i64)
 textscale(s: i64)                           // 1..4
-text(s: u8[]) -> i64                        // draw text, returns width
+text(s: u8[]) -> i64                        // draw text at the cursor (4 px a letter), returns the cursor's x after it
 textw(s: u8[]) -> i64                       // measure width without drawing
-num(v: i64) -> i64                          // draw signed decimal
+num(v: i64) -> i64                          // draw signed decimal, returns the cursor's x after it
 numz(v: i64, digits: i64) -> i64            // zero-padded decimal (digits 1..19)
 ```
 
@@ -168,7 +170,7 @@ btnp(b: i64) -> bool                        // just pressed this tick
 stick(n: i64, axis: i64) -> i64             // n: 0 left, 1 right; axis: 0 X, 1 Y; returns -127..127
 pad_caps() -> i64                           // bitmask of available controls
 ```
-Button bits: `0` Up, `1` Down, `2` Left, `3` Right, `4` A, `5` B, `6` Select, `7` Start, `8` X, `9` Y, `10` L, `11` R, `12` L2, `13` R2, `14..17` physical D-pad alone (Up/Down/Left/Right), `18` L3, `19` R3.
+Button bits: `0` Left, `1` Right, `2` Up, `3` Down, `4` A, `5` B, `6` Start, `7` Select, `8` X, `9` Y, `10` L, `11` R, `12` L2, `13` R2, `14..17` physical D-pad alone (Up/Down/Left/Right), `18` L3, `19` R3.
 `pad_caps()` bits: `0` left stick, `1` right stick, `2` X/Y, `3` shoulders, `4` triggers, `5` D-pad, `6` stick clicks, `7` keyboard, `8` mouse, `9` touch.
 
 ### Depth Buffer (2.5D / Layer Sorting)
@@ -195,7 +197,7 @@ load(slot: i64) -> i64
 trace(s: u8[])                              // log line (web Log panel / stderr)
 tracen(v: i64)                              // log integer
 leaving() -> i64                            // 1 when host is waiting to close cart (flush saves!)
-blob_save(data: u8[], slot: i64) -> i64     // up to 4 slots, 128 KiB each
+blob_save(data: u8[], slot: i64) -> i64     // slots 0..15, up to 128 KiB each
 blob_load(dst: u8[], slot: i64) -> i64
 blob_info(slot: i64, what: i64) -> i64      // states: 0 none, 1 writing, 2 stored, 3 failed, 4 damaged
 ```
@@ -292,7 +294,9 @@ vox_ball(c, r, id, over) -> i64
 vox_light(x, y, z) -> i64
 vox_sun(x, y, z) -> i64
 vox_relight() -> i64
-vox_pack(dst: u8[], at: i64) -> i64 / vox_unpack(src: u8[], at: i64) -> i64
+vox_pack(dst: u8[], at: i64) -> i64 / vox_unpack(src: u8[], at: i64) -> i64   // the changes since vox_base, for a save
+vox_base()                          // start recording changes: once, when the world is built
+vox_tidy() -> i64                   // pack one changed chunk (every few ticks, so that a save is quick); returns how many are left
 
 // Camera, draw, pick & sprites
 vox_cam(x, y, z)
@@ -342,7 +346,7 @@ thing_near(x, z, r, kind) -> i64; thing_nth(i) -> i64;
 Music is plain text passed to `music(r"""...""")`. Tunes without the new keywords sound byte-for-byte identical to legacy tunes.
 
 ### Tune Syntax & Limits
-- Max tune text: `4,096` bytes; **max `16` whitespace-separated words per line** (`Tok tk[16]`).
+- Max tune text: `4,096` bytes; **max `16` words a line**: a header with every option is refused ("too many words on the line"), leave out what is the default.
 - Up to `8` bars (`| ` divider every 16 steps, `17*bars - 1` chars/row), `4` alt `section`s (5 total with `main`), `16` `order` entries.
 - Header & `section` options:
   - `tps 2..30` (default `8`) | `key C..B|0..11` | `mode major|dorian|phrygian|lydian|mixolydian|minor|pentatonic|minor_pentatonic`
@@ -368,7 +372,7 @@ Music is plain text passed to `music(r"""...""")`. Tunes without the new keyword
 
 ### Example Tune Using Pad, Filter, Reverb, Glue & Kick Ducking
 ```ember
-music(r"""tune demo tps 6 key A mode minor lead saw 7 bass saw 9 pad triangle 6
+music(r"""tune demo tps 6 key A mode minor lead saw 7 bass saw 9
 filter bass squelch cut 320 res 10 env 9 dec 160 drive 4
 reverb 8 6 6
 glue warm 12

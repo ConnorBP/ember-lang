@@ -204,6 +204,11 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/agent_kit_test.cjs" "$ROOT" > "$LOGDIR/agent_kit.log" 2>&1 || { show_log 40 "$LOGDIR/agent_kit.log"; echo "::error::agent_kit_test failed"; sub_rc=1; }
   grep -q '^agent_kit_test: PASS$' "$LOGDIR/agent_kit.log" || { show_log 20 "$LOGDIR/agent_kit.log"; echo "::error::agent_kit_test printed no PASS line"; sub_rc=1; }
   echo "== agent_kit_test: $((SECONDS - t_ak)) s (time is information only)"
+  # agent_kit_safety_test: the same kit seen by somebody who wants to misuse it, and on odd folders and bad networks; skill_samples_test: every sample and table of the skills agents get
+  node "$ROOT/console/tests/agent_kit_safety_test.cjs" "$ROOT" > "$LOGDIR/agent_kit_safety.log" 2>&1 || { show_log 40 "$LOGDIR/agent_kit_safety.log"; echo "::error::agent_kit_safety_test failed"; sub_rc=1; }
+  grep -q '^agent_kit_safety_test: PASS$' "$LOGDIR/agent_kit_safety.log" || { show_log 20 "$LOGDIR/agent_kit_safety.log"; echo "::error::agent_kit_safety_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/skill_samples_test.cjs" "$ROOT" > "$LOGDIR/skill_samples.log" 2>&1 || { show_log 40 "$LOGDIR/skill_samples.log"; echo "::error::skill_samples_test failed"; sub_rc=1; }
+  grep -q '^skill_samples_test: PASS$' "$LOGDIR/skill_samples.log" || { show_log 20 "$LOGDIR/skill_samples.log"; echo "::error::skill_samples_test printed no PASS line"; sub_rc=1; }
   # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
   node "$ROOT/console/tests/palette_test.cjs" "$ROOT" > "$LOGDIR/palette_test.log" 2>&1 || { show_log 40 "$LOGDIR/palette_test.log"; echo "::error::palette_test failed"; sub_rc=1; }
   grep -q '^palette_test: PASS$' "$LOGDIR/palette_test.log" || { show_log 20 "$LOGDIR/palette_test.log"; echo "::error::palette_test printed no PASS line"; sub_rc=1; }
