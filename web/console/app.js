@@ -2462,6 +2462,7 @@
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
     refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
+    gpuNoteKind = '';
     if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();

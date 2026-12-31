@@ -791,7 +791,17 @@
 
     // forgive(reason): the ladder may try again after giving up (see createLadder). The app calls it when a cart is cold
     // loaded or switched; the page calls it when the tab becomes visible again.
-    function forgive(reason) { lad.forgive(reason); guard.reset(); if (eps) eps.paceForget(); }   // (nor is the picture that was out while the page was hidden, or a cart loaded, a slow one)
+    function forgive(reason) {
+      lad.forgive(reason); guard.reset();
+      if (eps) eps.paceForget();   // (nor is the picture that was out while the page was hidden, or a cart loaded, a slow one)
+      if (reason === 'cart') {
+        pacedKey = ''; shadeErr = '';
+        if (epsState) { epsState.prog = []; epsState.hash = []; epsState.error = ''; }
+        if (eps && pipe && pipe.gl && !pipe.gl.isContextLost()) { eps.paceStop(); eps.clearPrograms(); }
+        if (!eps) epsTried = false;   // a previous refusal dropped eps: let the next cart try again
+        if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }
+      }
+    }
     if (typeof document !== 'undefined') watchVisibility(document, forgive);
 
     // The programs and textures of a lost context are dead: drop them (a new context makes its own on the next shader frame) and

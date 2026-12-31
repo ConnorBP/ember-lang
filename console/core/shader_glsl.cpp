@@ -769,6 +769,8 @@ public:
             }
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
         if (uses_bits_) g += kBitsGlsl;
+        if (uses_udiv_) g += "uint e_udiv(uint a, uint b) { return b == 0u ? 0u : a / b; }\n";
+        if (uses_umod_) g += "uint e_umod(uint a, uint b) { return b == 0u ? 0u : a % b; }\n";
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
         for (const ShaderArray& a : out_.arrays) {
@@ -882,6 +884,8 @@ private:
     bool uses_vox_run_ = false;                   // vox_run
     bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
+    bool uses_udiv_ = false;                      // compound /= on an unsigned local
+    bool uses_umod_ = false;                      // compound %= on an unsigned local
     bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
     bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
@@ -1639,9 +1643,13 @@ private:
         case BinExpr::Op::Add: return nm + " += " + rhs;
         case BinExpr::Op::Sub: return nm + " -= " + rhs;
         case BinExpr::Op::Mul: return nm + " *= " + rhs;
-        case BinExpr::Op::Div: return fl ? nm + " /= " + rhs : nm + " = e_idiv(" + nm + ", " + rhs + ")";
+        case BinExpr::Op::Div:
+            if (fl) return nm + " /= " + rhs;
+            if (is_uns(t)) { uses_udiv_ = true; return nm + " = e_udiv(" + nm + ", " + rhs + ")"; }
+            return nm + " = e_idiv(" + nm + ", " + rhs + ")";
         case BinExpr::Op::Mod:
             if (fl) fail(a.loc, "% is for whole numbers in a shader");
+            if (is_uns(t)) { uses_umod_ = true; return nm + " = e_umod(" + nm + ", " + rhs + ")"; }
             return nm + " = e_imod(" + nm + ", " + rhs + ")";
         case BinExpr::Op::And: return nm + " &= " + rhs;
         case BinExpr::Op::Or: return nm + " |= " + rhs;

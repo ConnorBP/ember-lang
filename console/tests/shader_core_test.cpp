@@ -447,6 +447,14 @@ int main(int argc, char** argv) {
     if (row("let n: u64 = 33; let u: u32 = 33; return (((1 as u64) << n) as i64) + (((1 as u32) << u) as i64);", &got))
       ok(got[0] == 4, "32-bit wrap: u64 and u32 shift count of 33 is 1 (got " + std::to_string(got[0]) + ")");
     else ok(false, "32-bit wrap: u64/u32 shift cart loads");
+    if (row("let mut q: u64 = 100; let mut r: u64 = 100; let d: u64 = (x as u64) + 1; q /= d; r %= d; return ((q ^ r) & (15 as u64)) as i64;", &got)) {
+      const std::string glsl(ec_shader_glsl(0), size_t(ec_shader_glsl_len(0)));
+      ok(glsl.find("uint e_udiv(uint a, uint b)") != std::string::npos &&
+         glsl.find("uint e_umod(uint a, uint b)") != std::string::npos &&
+         glsl.find("e_udiv(e_q,") != std::string::npos &&
+         glsl.find("e_umod(e_r,") != std::string::npos,
+         "unsigned compound /= and %= emit e_udiv/e_umod");
+    } else ok(false, "unsigned compound /= and %= cart loads");
     if (row("let f: f32 = x * 40000000.0 + 3000000000.0; return (f as i64 >> 27) & 15;", &got)) {
       bool same = true;
       for (int x = 0; x < 160; ++x) {
