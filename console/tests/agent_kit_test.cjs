@@ -420,6 +420,20 @@ function pngInfo(buf) {
   const exM2 = await existingScenario(mutant('init-json', "catch { report.push({ file: rel, how: 'left alone', why: 'it is not valid JSON; add the \"' + serverName + '\" server yourself: ' + JSON.stringify(entry) }); return; }", 'catch { obj = {}; }'));
   check(!(exM1.gameKept && exM1.agentsKept && exM1.skillKept), 'control: a kit that overwrites changes the files (the scenario notices)');
   check(!exM2.brokenKept, 'control: a kit that treats broken JSON as empty destroys it (the scenario notices)');
+  {
+    // a site other than the official one is remembered by init: the next command in the folder needs no --site (found by the trial)
+    const d = fresh('remember');
+    fs.copyFileSync(KIT, path.join(d, 'ember-kit.mjs'));
+    await run(path.join(d, 'ember-kit.mjs'), ['init', '--site', SITE], { cwd: d, cache, site: '' });
+    const r = await run(path.join(d, 'ember-kit.mjs'), ['check', 'game'], { cwd: d, cache, site: '' });
+    check(r.code === 0 && /ok/.test(r.out), 'init remembers the site it was given: "check" in that folder needs no --site');
+    const mm = mutant('remember', "if (env.site.base !== DEFAULT_SITE) installed.site = env.site.base;", '');
+    const d2 = fresh('remember2');
+    fs.copyFileSync(mm, path.join(d2, 'ember-kit.mjs'));
+    await run(path.join(d2, 'ember-kit.mjs'), ['init', '--site', SITE], { cwd: d2, cache, site: '' });
+    const r2 = await run(path.join(d2, 'ember-kit.mjs'), ['check', 'game', '--offline'], { cwd: d2, cache: fresh('cache'), site: '' });
+    check(r2.code !== 0, 'control: a kit that does not remember the site does not find it again (the scenario notices)');
+  }
   const di = await run(path.join(P, 'ember-kit.mjs'), ['init', path.join(P, 'sub', 'deeper')], baseOpts(P));
   check(di.code === 0 && fs.existsSync(path.join(P, 'sub', 'deeper', 'game', 'main.ember')) && fs.existsSync(path.join(P, 'sub', 'deeper', 'ember-kit.mjs')), 'init DIR: makes the folder and brings the kit file along');
 

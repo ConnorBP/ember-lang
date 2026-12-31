@@ -711,7 +711,8 @@ export function parseWatch(t) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 export function makeEnv({ siteUrl, offline = false, say = () => {}, root = null, outDir = null } = {}) {
-  const site = new Site(siteUrl || process.env.EMBER_SITE || DEFAULT_SITE, { offline: offline || process.env.EMBER_KIT_OFFLINE === '1', say });
+  const kept = siteUrl || process.env.EMBER_SITE ? null : (readInstalled(root || process.env.CLAUDE_PROJECT_DIR || process.cwd()) || {}).site;
+  const site = new Site(siteUrl || process.env.EMBER_SITE || kept || DEFAULT_SITE, { offline: offline || process.env.EMBER_KIT_OFFLINE === '1', say });
   return { site, page: new PageCode(site), engine: new Engine(site), say, root, outDir: outDir || '.ember-kit/out' };
 }
 
@@ -1096,7 +1097,8 @@ export async function cmdLink(env, a) {
   const tier = Share.tier(url.length);
   if (tier === 'big' || url.length > Share.READ_FRAGMENT_MAX) return { ok: false, code: 1, text: 'link: the link would be ' + fmtInt(url.length) + ' characters, too long for the web app to open. Share the .ember file instead (Share menu, "Open a file").', data: { ok: false, chars: url.length } };
   const note = tier === 'long' ? ' (long: fine to open, but some chat apps cut it; the web app also opens the .ember file)' : '';
-  return { ok: true, code: 0, text: 'link: opens "' + Share.cleanTitle(project.title) + '" in the web app (' + fmtInt(url.length) + ' characters)' + note + '\n' + url, data: { url, chars: url.length, tier } };
+  const local = env.site.base === DEFAULT_SITE ? '' : '\nThis link opens on ' + env.site.base + ' (the site this kit was set up with), not on the public site. Say so when you hand it over.';
+  return { ok: true, code: 0, text: 'link: opens "' + Share.cleanTitle(project.title) + '" in the web app (' + fmtInt(url.length) + ' characters)' + note + '\n' + url + local, data: { url, chars: url.length, tier } };
 }
 
 // ---- version / update ----
@@ -1290,6 +1292,7 @@ export async function cmdInit(env, a) {
   put('AGENTS.md', AGENTS_TEMPLATE);
   put('CLAUDE.md', '@AGENTS.md\n');
   put('.ember-kit/.gitignore', '*\n');
+  if (env.site.base !== DEFAULT_SITE) installed.site = env.site.base;   // a site other than the official one is remembered, so the next command in this folder uses it too
   writeFileAtomic(path.join(dir, '.ember-kit', 'installed.json'), JSON.stringify(mergeInstalled(dir, installed), null, 2) + '\n');
   const lines = ['init ' + displayPath(dir) + ': ' + report.filter((r) => r.how === 'wrote' || r.how === 'merged').length + ' written, ' + report.filter((r) => r.how === 'kept' || r.how === 'left alone').length + ' kept or left alone (nothing is ever overwritten)'];
   for (const r of report) if (r.how !== 'wrote' || !/^\.(claude|agents)\/skills\//.test(r.file)) lines.push('  ' + r.how.padEnd(10) + ' ' + r.file + (r.why ? ' - ' + r.why : ''));
@@ -1302,7 +1305,7 @@ export async function cmdInit(env, a) {
 function mergeInstalled(dir, fresh) {
   const old = readInstalled(dir);
   if (!old) return fresh;
-  return { kit: fresh.kit, files: { ...old.files, ...fresh.files }, sources: { ...old.sources, ...fresh.sources } };
+  return { kit: fresh.kit, site: fresh.site || old.site, files: { ...old.files, ...fresh.files }, sources: { ...old.sources, ...fresh.sources } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -15,10 +15,10 @@ For the full list of console functions read the `ember-console` skill, or ask `d
 2. **Write the smallest playable version first** in `game/main.ember`: something moves, the player can do one thing, there is a score or a goal. Not a title screen and menus first.
 3. **Check it**: `ember_check` (MCP) or `node ember-kit.mjs check game`. Fix the FIRST problem, run again; later ones are often caused by it.
 4. **Play it and LOOK**: `ember_play` or `node ember-kit.mjs play game --keys "right 30, a 2" --shots 0,30,60 --sheet .ember-kit/sheet.png`. Open the PNG (the Read tool shows pictures; the MCP tool returns it). Check: is the thing you meant to draw there, readable, where it should be? A game that runs without a fault can still draw nothing.
-5. **Test the rules** with `tests/*.test.mjs` and run `ember_test` / `node ember-kit.mjs test`. Test what the game promises (the score goes up when you catch the lamp, you lose a life when hit), not just that it runs.
+5. **Test the rules** with `tests/*.test.mjs` and run `ember_test` / `node ember-kit.mjs test`. Test what the game promises (the score goes up when you catch the lamp, you lose a life when hit), not just that it runs. `tests/first.test.mjs` tests the starter dot game: rewrite it (with Write or Edit) for your game rather than leaving it to fail.
 6. **Soak it**: `ember_soak` / `node ember-kit.mjs soak game`. Random players find faults (an index out of range, a tick over its budget) that you did not think of. Each finding comes with the keys that repeat it.
 7. **Grow it** in small steps (more levels, sound, polish), repeating 3 to 6 after each step.
-8. **Give the person the link**: `ember_link` / `node ember-kit.mjs link game`. Print the whole address, unchanged. The person opens it in the browser and plays. (Nothing is published; the link carries the game itself.)
+8. **Give the person the link**: `ember_link` / `node ember-kit.mjs link game`. Print the whole address, unchanged (do not shorten it, do not rebuild it by hand). The person opens it in the browser and plays. (Nothing is published; the link carries the game itself.)
 
 Commands, shell form (exit 0 good, 1 the game failed, 2 wrong use):
 
