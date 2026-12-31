@@ -1442,7 +1442,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 
 - [ ] After a camera shift, a call kept from an earlier tick is drawn at another place on the chip than on the processor (a random cart, none of ours).
 - [ ] The float `sin` example differs from the processor in a few pixels after a lost context or a pause.
-- [ ] `echo | grep -q` with `pipefail` in `test_shader_native.sh` can miss a line that is there: read from a here-string, as the count test does now.
+- [x] `echo | grep -q` with `pipefail` in `test_shader_native.sh` can miss a line that is there: already switched to here-strings (`<<< "$g"`) across `console/linux/test_shader_native.sh` (only `grep -c` at line 86 reads through a pipe, which does not SIGPIPE).
 - [x] `clear_programs()` resets pending one-pass call state (`pend_valid_`, `pend_plane_`, `pend_away_`, `pend_snap_`, `pend_snap_tex_` in `console/display/shader_gl.cpp:608`).
 
 ## The page checks on GitHub (2026-12-26)
@@ -1578,7 +1578,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 - [x] "I want us to have pretty smooth lighting if possible and better under water shader with a distortion effect and god rays, also longer distance on shader textures on blocks." Built on `feat/cairnlight-light` (2026-12-26), plan with every number: `docs/planning/plan_CAIRNLIGHT_LIGHT.md`. View distance 64, 128 and 160 blocks; a block keeps its colour family out to about 104 blocks (52 before); haze without rings, softer shadow edges, lamp light from a table of hues; under water a shader of its own with sway, beams that follow the sun map, a net of light on the bed. On the handheld: day, dusk, forest at 160 and under water 60.7 to 61.0 pictures a second, no second under 60 after the start.
 - [ ] The program for the picture under water is built half a second into the title, 1.4 s once for each installed version: the title stands still for it. If the player leaves the title sooner, the first dive waits instead.
 - [ ] Walks counted for shimmer have no test (measured by hand: 0.24 to 0.68 % of the pixels when turning on a high place, else as before). `gl_counts.txt` has no row for the picture under water (one pass, seen in the browser).
-- [ ] `web_shader_cairn_page.html` draws only `land`: add the bench cart under water, so that WebGL covers `sea`.
+- [x] `web_shader_cairn_page.html` already includes `'cl_under_v40_full'` (the underwater `sea` bench cart) alongside day/night/lake/lakedusk/village (`console/tests/web_shader_cairn_page.html:31`).
 - [ ] Names of the bench carts (`_v40`, `_v80`, `_v112`) and some comments still speak of the old view distances 40, 80 and 112.
 - [ ] A graphics chip that cannot draw the walk's own pass walks 48 groups: FARTHEST has holes past about 135 blocks on the diagonals there (read, not seen).
 - [ ] Every 16.7 minutes the waves, the sway and the beams jump once (`frame() % 60000`).
