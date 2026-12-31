@@ -534,6 +534,43 @@ struct CG {
             done += chunk;
         }
     }
+    // Dynamic byte copy: r9 = dst, r10 = src, r8 = byte count (0..MAX).
+    // Uses only rax, r8, r9, r10 (preserves rbp, rsp, r14 and callee-saved regs).
+    void emit_copy_dyn_bytes() {
+        Label loop8 = e.alloc_label(), loop1 = e.alloc_label(), done = e.alloc_label();
+        e.bind(loop8);
+        e.cmp_reg_imm32(Reg::r8, 8);
+        e.jcc(Cond::b, loop1);
+        e.load_reg_mem(Reg::rax, Reg::r10, 0);
+        e.store_reg_mem(Reg::r9, 0, Reg::rax);
+        e.add_reg_imm32(Reg::r10, 8);
+        e.add_reg_imm32(Reg::r9, 8);
+        e.sub_reg_imm32(Reg::r8, 8);
+        e.jmp(loop8);
+        e.bind(loop1);
+        e.cmp_reg_imm32(Reg::r8, 0);
+        e.jcc(Cond::e, done);
+        e.load_elem_to_rax(Reg::r10, 0, 1, false);
+        e.store_rax_elem(Reg::r9, 0, 1);
+        e.add_reg_imm32(Reg::r10, 1);
+        e.add_reg_imm32(Reg::r9, 1);
+        e.sub_reg_imm32(Reg::r8, 1);
+        e.jmp(loop1);
+        e.bind(done);
+    }
+    int32_t alloc_raw_bytes(int32_t bytes) {
+        int32_t width = (bytes + 7) & ~7;
+        if (width <= 0) width = 8;
+        if (int64_t(next_local_off) + int64_t(width) + 64 > MAX_FRAME_BYTES)
+            cg_fail("stack frame exceeds the " + std::to_string(MAX_FRAME_BYTES) +
+                    "-byte limit for one function (locals + compiler temporaries); split the function");
+        next_local_off += width;
+        return -next_local_off;
+    }
+    bool is_payload_enum_ty(const Type* t) const {
+        return t && is_registered_struct_ty(t) &&
+               ctx.structs->at(t->struct_name).is_payload_enum;
+    }
     // Write rax's low `nbytes` to [base+off], chunked - used when a struct
     // word's value is already in rax (e.g. moved out of an arg register)
     // rather than sourced from memory, so copy_bytes' load side doesn't fit.
@@ -2521,6 +2558,7 @@ struct CG {
     std::vector<size_t> handler_marks;   // cleanup_scopes.size() at each in-function handler
     int32_t unwind_off = 0;
     int32_t unwind_tag_off = 0;
+    int32_t unwind_payload_off = 0;
     int32_t unwind_slot() {
         if (unwind_off == 0) {
             auto sl = locals; auto st = local_types;
@@ -2536,6 +2574,25 @@ struct CG {
             locals = std::move(sl); local_types = std::move(st);
         }
         return unwind_tag_off;
+    }
+    int32_t unwind_payload_slot() {
+        if (unwind_payload_off == 0) {
+            unwind_payload_off = alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+        }
+        return unwind_payload_off;
+    }
+    void emit_save_thrown_payload(int32_t dst_off) {
+        e.load_reg_mem32(Reg::r8, Reg::r14, context_offsets::thrown_payload_len());
+        e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+        Label pl_ok = e.alloc_label();
+        e.jcc(Cond::be, pl_ok);
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt thrown payload length at catch entry");
+        e.bind(pl_ok);
+        e.store_reg_mem(Reg::rbp, dst_off, Reg::r8);
+        e.lea_reg_mem_disp(Reg::r9, Reg::rbp, dst_off + 8);
+        e.lea_reg_mem_disp(Reg::r10, Reg::r14, context_offsets::thrown_payload());
+        emit_copy_dyn_bytes();
     }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
@@ -2633,12 +2690,38 @@ struct CG {
         }
     }
     // rax = thrown value (r10 = type tag if has_tag_in_r10, else 0): store
-    // both, then longjmp to the innermost handler or trap.
-    void emit_throw_rax(bool has_tag_in_r10 = false) {
+    // both (+ optional payload bytes), then longjmp to the innermost handler or trap.
+    // payload_src_off == 0: no payload (sets thrown_payload_len = 0).
+    // payload_src_off != 0 && payload_len > 0: static payload of payload_len bytes.
+    // payload_src_off != 0 && payload_len == 0: dynamic SavedThrownPayload at payload_src_off.
+    void emit_throw_rax(bool has_tag_in_r10 = false,
+                        int32_t payload_src_off = 0, int32_t payload_len = -1) {
         if (!has_tag_in_r10) mov_imm64(Reg::r10, 0);
         e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::r10);
         // store the thrown value in context_t::thrown_value
         e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
+        if (payload_src_off != 0 && payload_len > 0) {
+            if (payload_len > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                cg_fail("thrown payload exceeds MAX_THROWN_PAYLOAD_BYTES");
+            mov_imm64(Reg::rax, payload_len);
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+            copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, payload_src_off, payload_len);
+        } else if (payload_src_off != 0 && payload_len == 0) {
+            e.load_reg_mem(Reg::r8, Reg::rbp, payload_src_off);
+            e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+            Label pl_ok = e.alloc_label();
+            e.jcc(Cond::be, pl_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt saved thrown payload length at rethrow");
+            e.bind(pl_ok);
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::r8);
+            e.lea_reg_mem_disp(Reg::r9, Reg::r14, context_offsets::thrown_payload());
+            e.lea_reg_mem_disp(Reg::r10, Reg::rbp, payload_src_off + 8);
+            emit_copy_dyn_bytes();
+        } else {
+            e.xor_eax_eax();
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+        }
         // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
         e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
         // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
@@ -5297,6 +5380,7 @@ void CG::exec_block(const Block& b) {
         e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
         e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
         e.store_reg_mem(Reg::rbp, unwind_tag_slot(), Reg::rax);
+        emit_save_thrown_payload(unwind_payload_slot());
         if (sc.repush) { emit_try_push(sc.pad_label); ++active_try_depth; }
         {
             auto saved_byref = byref_cell_locals;
@@ -5307,7 +5391,7 @@ void CG::exec_block(const Block& b) {
         if (sc.repush) { emit_try_pop(); --active_try_depth; }
         e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
         e.load_reg_mem(Reg::r10, Reg::rbp, unwind_tag_slot());
-        emit_throw_rax(/*has_tag_in_r10=*/true);
+        emit_throw_rax(/*has_tag_in_r10=*/true, unwind_payload_slot(), 0);
         e.bind(after);
     }
     cleanup_scopes.pop_back();
@@ -6293,16 +6377,26 @@ void CG::exec_stmt_body(const Stmt& s) {
             locals = std::move(saved_locals);
             local_types = std::move(saved_types);
         } else {
+            bool has_catch_all_decl = false;
+            bool any_payload_catch = false;
+            for (const auto& cc : tc->catches) {
+                if (!cc.type) has_catch_all_decl = true;
+                else if (is_payload_enum_ty(cc.type.get())) any_payload_catch = true;
+            }
+            const bool need_payload_slot = any_payload_catch || !has_catch_all_decl;
             auto saved_slot_locals = locals;
             auto saved_slot_types = local_types;
             int32_t val_off = alloc_local("__catch_val$", &type_i64());
             int32_t tag_off = alloc_local("__catch_tag$", &type_i64());
             locals = std::move(saved_slot_locals);
             local_types = std::move(saved_slot_types);
+            int32_t payload_off = need_payload_slot
+                ? alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES) : 0;
             e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
             store_rax_to_rbp(*this, val_off);
             e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
             store_rax_to_rbp(*this, tag_off);
+            if (payload_off != 0) emit_save_thrown_payload(payload_off);
             bool has_catch_all = false;
             for (const auto& cc : tc->catches) {
                 if (!cc.type) {
@@ -6320,16 +6414,34 @@ void CG::exec_stmt_body(const Stmt& s) {
                 }
                 Label next_label = e.alloc_label();
                 const Type* et = cc.type.get();
+                const bool is_payload = is_payload_enum_ty(et);
+                const std::string& en = is_payload ? et->struct_name : et->enum_name;
+                int32_t want_len = 0;
+                if (is_payload) {
+                    const StructLayout& layout = ctx.structs->at(et->struct_name);
+                    if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                        cg_fail("payload enum '" + en + "' exceeds maximum thrown payload size");
+                    want_len = layout.size;
+                }
                 e.load_reg_mem(Reg::rax, Reg::rbp, tag_off);
-                mov_imm64(Reg::r11, enum_error_tag(et->enum_name));
+                mov_imm64(Reg::r11, enum_error_tag(en));
                 e.cmp_reg_reg(Reg::rax, Reg::r11);
                 e.jcc(Cond::ne, next_label);
+                if (payload_off != 0) {
+                    e.load_reg_mem(Reg::rax, Reg::rbp, payload_off);
+                    e.cmp_reg_imm32(Reg::rax, want_len);
+                    e.jcc(Cond::ne, next_label);
+                }
                 {
                     auto saved_locals = locals;
                     auto saved_types = local_types;
                     int32_t catch_off = alloc_local(cc.name, et);
-                    e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
-                    store_rax_to_rbp(*this, catch_off);
+                    if (is_payload) {
+                        copy_bytes(Reg::rbp, catch_off, Reg::rbp, payload_off + 8, want_len);
+                    } else {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
+                        store_rax_to_rbp(*this, catch_off);
+                    }
                     exec_block(cc.body);
                     locals = std::move(saved_locals);
                     local_types = std::move(saved_types);
@@ -6342,7 +6454,7 @@ void CG::exec_stmt_body(const Stmt& s) {
                 if (scopes_have_sites_from(mark)) emit_cleanups_to(mark);
                 e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
                 e.load_reg_mem(Reg::r10, Reg::rbp, tag_off);
-                emit_throw_rax(/*has_tag_in_r10=*/true);
+                emit_throw_rax(/*has_tag_in_r10=*/true, payload_off, 0);
             }
         }
         e.bind(end_label);
@@ -6362,6 +6474,37 @@ void CG::exec_stmt_body(const Stmt& s) {
         if (!ctx.use_context_reg) {
             emit_trap(int(TrapReason::IllegalInstruction),
                       "throw requires a context register (use_context_reg)");
+            return;
+        }
+        // GA-LANG-13 Slice 2: throwing a POD payload enum by value.
+        if (th->value && th->value->ty && is_payload_enum_ty(th->value->ty)) {
+            const Type* vt = th->value->ty;
+            const StructLayout& layout = ctx.structs->at(vt->struct_name);
+            if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                cg_fail("payload enum '" + vt->struct_name + "' exceeds maximum thrown payload size");
+            int32_t src_off = 0; const Type* src_ty = nullptr;
+            if (!local_value_offset(*th->value, src_off, src_ty)) {
+                src_off = materialize_aggregate(*th->value, vt);
+            }
+            const Type* tag_ty = layout.fields.at("__tag").ty;
+            e.load_elem_to_rax(Reg::rbp, src_off, layout.tag_size,
+                               tag_ty && tag_ty->is_int() && !tag_ty->is_uint());
+            int32_t th_off = src_off;
+            int32_t th_len = layout.size;
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                int32_t snap = unwind_payload_slot();
+                e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+                mov_imm64(Reg::rax, layout.size);
+                e.store_reg_mem(Reg::rbp, snap, Reg::rax);
+                copy_bytes(Reg::rbp, snap + 8, Reg::rbp, src_off, layout.size);
+                emit_cleanups_to(mark);
+                e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+                th_off = snap;
+                th_len = 0;
+            }
+            mov_imm64(Reg::r10, enum_error_tag(vt->struct_name));
+            emit_throw_rax(/*has_tag_in_r10=*/true, th_off, th_len);
             return;
         }
         // eval the throw expression (i64/enum result in rax)

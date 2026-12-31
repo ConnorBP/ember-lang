@@ -1871,6 +1871,19 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     // is the lea operand, not an access (RV10 residual).
                     if (fo != 0) fo_ok = frame_ok(fo, 8);
                     break;
+                case ThinOp::Throw: {
+                    if (fo != 0) {
+                        if (in.meta.len < 0 || in.meta.len > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                            fo_ok = false;
+                            break;
+                        }
+                        const int64_t sp = (in.meta.len > 0)
+                            ? int64_t(in.meta.len)
+                            : int64_t(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+                        fo_ok = frame_ok(fo, sp);
+                    }
+                    break;
+                }
                 default:
                     // producing ops: ConstInt/Bool/Float/StringRef, Move,
                     // Add..BitNot, FAdd..FMod, Cmp, LAnd, LOr, Cast, calls,
@@ -1914,6 +1927,8 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     }
                     if (fo_ok && in.op == ThinOp::CatchEntry && in.meta.field_off != 0)
                         fo_ok = frame_ok(in.meta.field_off, 8);
+                    if (fo_ok && in.op == ThinOp::CatchEntry && in.meta.data_temp_off != 0)
+                        fo_ok = frame_ok(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
                     break;
                 }
                 if (!fo_ok) {
@@ -4119,6 +4134,9 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
             return true;
         case ThinOp::CatchEntry:
             apply_dst_home_kill(in.meta.frame_off, 8);
+            if (in.meta.field_off != 0) apply_dst_home_kill(in.meta.field_off, 8);
+            if (in.meta.data_temp_off != 0)
+                apply_dst_home_kill(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
             return true;
         default: {
             // All other ops (arithmetic, float, cmp, cast, etc.) produce Top (non-pointer).

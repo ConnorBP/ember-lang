@@ -1,0 +1,17 @@
+// expect: TRAP
+// GA-LANG-13 Slice 2: non-matching filtered payload catch re-throws and traps UnhandledThrow.
+enum ErrA {
+    Code { v: i32 },
+}
+
+enum ErrB {
+    Code { v: i32 },
+}
+
+fn main() -> i64 {
+    try {
+        throw ErrB::Code { v: 7 };
+    } catch (e: ErrA) {
+        return 1;
+    }
+}

@@ -557,6 +557,31 @@ struct EmitCtx {
         }
         if (total_bytes > 0) rax_vreg = 0;
     }
+    // Dynamic byte copy: r9 = dst, r10 = src, r8 = byte count (0..MAX).
+    // Uses only rax, r8, r9, r10 (preserves rbp, rsp, r14 and callee-saved regs).
+    void emit_copy_dyn_bytes() {
+        Label loop8 = e.alloc_label(), loop1 = e.alloc_label(), done = e.alloc_label();
+        e.bind(loop8);
+        e.cmp_reg_imm32(Reg::r8, 8);
+        e.jcc(Cond::b, loop1);
+        e.load_reg_mem(Reg::rax, Reg::r10, 0);
+        e.store_reg_mem(Reg::r9, 0, Reg::rax);
+        e.add_reg_imm32(Reg::r10, 8);
+        e.add_reg_imm32(Reg::r9, 8);
+        e.sub_reg_imm32(Reg::r8, 8);
+        e.jmp(loop8);
+        e.bind(loop1);
+        e.cmp_reg_imm32(Reg::r8, 0);
+        e.jcc(Cond::e, done);
+        e.load_elem_to_rax(Reg::r10, 0, 1, false);
+        e.store_rax_elem(Reg::r9, 0, 1);
+        e.add_reg_imm32(Reg::r10, 1);
+        e.add_reg_imm32(Reg::r9, 1);
+        e.sub_reg_imm32(Reg::r8, 1);
+        e.jmp(loop1);
+        e.bind(done);
+        rax_vreg = 0;
+    }
     void store_rax_bytes(Reg base, int32_t off, int32_t nbytes) {
         int32_t done = 0;
         while (done < nbytes) {
@@ -3778,6 +3803,19 @@ struct EmitCtx {
                 e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
                 store_rax_to_rbp(e, in.meta.field_off);
             }
+            if (in.meta.data_temp_off != 0) {
+                e.load_reg_mem32(Reg::r8, Reg::r14, context_offsets::thrown_payload_len());
+                e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+                Label pl_ok = e.alloc_label();
+                e.jcc(Cond::be, pl_ok);
+                emit_trap(int(TrapReason::IllegalInstruction),
+                          "corrupt thrown payload length at catch entry");
+                e.bind(pl_ok);
+                e.store_reg_mem(Reg::rbp, in.meta.data_temp_off, Reg::r8);
+                e.lea_reg_mem_disp(Reg::r9, Reg::rbp, in.meta.data_temp_off + 8);
+                e.lea_reg_mem_disp(Reg::r10, Reg::r14, context_offsets::thrown_payload());
+                emit_copy_dyn_bytes();
+            }
             rax_vreg = 0;
             break;
         }
@@ -3814,6 +3852,29 @@ struct EmitCtx {
             e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::rax);
             load_int_vreg(in.src1);
             e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
+            if (in.meta.frame_off != 0 && in.meta.len > 0) {
+                if (in.meta.len > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                    throw std::runtime_error("emit_x64: throw payload exceeds MAX_THROWN_PAYLOAD_BYTES");
+                mov_imm64(Reg::rax, in.meta.len);
+                e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+                copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len);
+            } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
+                e.load_reg_mem(Reg::r8, Reg::rbp, in.meta.frame_off);
+                e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+                Label pl_ok = e.alloc_label();
+                e.jcc(Cond::be, pl_ok);
+                emit_trap(int(TrapReason::IllegalInstruction),
+                          "corrupt saved thrown payload length at rethrow");
+                e.bind(pl_ok);
+                e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::r8);
+                e.lea_reg_mem_disp(Reg::r9, Reg::r14, context_offsets::thrown_payload());
+                e.lea_reg_mem_disp(Reg::r10, Reg::rbp, in.meta.frame_off + 8);
+                emit_copy_dyn_bytes();
+            } else {
+                e.xor_eax_eax();
+                e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+            }
+            rax_vreg = 0;
             e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
             e.cmp_reg_imm32(Reg::rax, 0);
             Label no_handler = e.alloc_label();

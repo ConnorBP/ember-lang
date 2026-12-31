@@ -248,6 +248,7 @@ struct ThinLowerer {
     std::vector<size_t> handler_marks;
     int32_t unwind_off = 0;   // hidden i64 frame slot "__unwind$" (lazy)
     int32_t unwind_tag_off = 0; // GA-LANG-15: hidden i64 frame slot for thrown_type_id (lazy)
+    int32_t unwind_payload_off = 0; // GA-LANG-13 Slice 2: SavedThrownPayload slot (lazy)
     struct PendingPad {
         uint32_t bb; std::vector<size_t> sites; bool repush; int32_t depth;
         std::unordered_set<std::string> byref;
@@ -502,6 +503,22 @@ struct ThinLowerer {
         return off;
     }
     // A slot without a name.
+    int32_t alloc_raw_bytes(int32_t bytes) {
+        int32_t width = (bytes + 7) & ~7;
+        if (width <= 0) width = 8;
+        int64_t acc = int64_t(next_local_off) + int64_t(width);
+        if (acc > MAX_FRAME_SIZE) {
+            fail("stack frame exceeds supported maximum (local/temp allocation overflow)");
+            next_local_off = int32_t(MAX_FRAME_SIZE);
+            return -int32_t(MAX_FRAME_SIZE);
+        }
+        next_local_off = int32_t(acc);
+        return -next_local_off;
+    }
+    bool is_payload_enum_ty(const Type* t) const {
+        return t && is_registered_struct_ty(t) &&
+               ctx.structs->at(t->struct_name).is_payload_enum;
+    }
     int32_t alloc_temp(const Type* t) {
         int32_t width = local_width_bytes(t, ctx.structs);
         // Accumulate in int64 + check against MAX_FRAME_SIZE before assigning
@@ -2227,6 +2244,14 @@ struct ThinLowerer {
         }
         return unwind_tag_off;
     }
+    // GA-LANG-13 Slice 2: preserve thrown payload bytes across unwind-pad defers
+    // and throw-site defers. Layout: [0..8) int64_t len, [8..8+MAX) payload bytes.
+    int32_t unwind_payload_slot() {
+        if (unwind_payload_off == 0) {
+            unwind_payload_off = alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+        }
+        return unwind_payload_off;
+    }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
             if (!cleanup_scopes[i].reached_sites.empty()) return true;
@@ -2664,6 +2689,7 @@ struct ThinLowerer {
             {
                 ThinInstr& ce = emit(ThinOp::CatchEntry, 0, 0, 0, ploc);
                 ce.meta.frame_off = unwind_slot(); ce.meta.field_off = unwind_tag_slot();
+                ce.meta.data_temp_off = unwind_payload_slot();
                 ce.meta.type = &type_i64(); ce.meta.width = 8;
             }
             active_try_depth = p.depth;
@@ -2690,6 +2716,7 @@ struct ThinLowerer {
                 lt.meta.frame_off = unwind_tag_slot(); lt.meta.type = &type_i64(); lt.meta.width = 8;
             }
             ThinInstr& th = emit(ThinOp::Throw, 0, v, tag, ploc);
+            th.meta.frame_off = unwind_payload_slot(); th.meta.len = 0;
             th.meta.type = &type_i64(); th.meta.width = 8;
             set_term_trap(uint8_t(TrapReason::None));
             stmt_gc_temps.clear();
@@ -6932,7 +6959,16 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             return;
         }
         bool any_filtered = false;
-        for (const auto& cc : tc->catches) if (cc.type) { any_filtered = true; break; }
+        bool has_catch_all = false;
+        bool any_payload_catch = false;
+        for (const auto& cc : tc->catches) {
+            if (!cc.type) has_catch_all = true;
+            else {
+                any_filtered = true;
+                if (is_payload_enum_ty(cc.type.get())) any_payload_catch = true;
+            }
+        }
+        const bool need_payload_slot = any_payload_catch || (any_filtered && !has_catch_all);
         uint32_t catch_bb = new_block();   // pre-allocate the catch target
         uint32_t end_bb   = new_block();   // pre-allocate the continuation
         // Bind the catch value i64 slot up front (the CatchEntry op loads
@@ -6940,6 +6976,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // outer variable stays untouched in the try body and after the statement.
         int32_t catch_off = alloc_temp(&type_i64());
         int32_t tag_off = any_filtered ? alloc_temp(&type_i64()) : 0;
+        int32_t payload_off = need_payload_slot
+            ? alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES) : 0;
         // TryCatch: inline setjmp. meta.slot = catch block id; meta.frame_off =
         // the catch value slot (carried for the CatchEntry op's reference).
         ThinInstr& tcop = emit(ThinOp::TryCatch, 0, 0, 0, loc);
@@ -6966,6 +7004,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         ThinInstr& centry = emit(ThinOp::CatchEntry, 0, 0, 0, loc);
         centry.meta.frame_off = catch_off;
         centry.meta.field_off = tag_off;
+        centry.meta.data_temp_off = payload_off;
         centry.meta.type = &type_i64(); centry.meta.width = 8;
         if (tc->catches.size() == 1 && !tc->catches[0].type) {
             const auto& cc = tc->catches[0];
@@ -6978,7 +7017,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             local_types = std::move(saved_types);
             if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
         } else {
-            bool has_catch_all = false;
+            bool emitted_catch_all = false;
             for (const auto& cc : tc->catches) {
                 if (!cc.type) {
                     auto saved_locals = locals;
@@ -6989,11 +7028,22 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     locals = std::move(saved_locals);
                     local_types = std::move(saved_types);
                     if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
-                    has_catch_all = true;
+                    emitted_catch_all = true;
                     break;
                 }
                 const Type* et = cc.type.get();
-                const int64_t want_tag = enum_error_tag(et->enum_name);
+                const bool is_payload = is_payload_enum_ty(et);
+                const std::string& en = is_payload ? et->struct_name : et->enum_name;
+                const int64_t want_tag = enum_error_tag(en);
+                int32_t want_len = 0;
+                if (is_payload) {
+                    const StructLayout& layout = ctx.structs->at(et->struct_name);
+                    if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                        fail("payload enum '" + en + "' exceeds maximum thrown payload size");
+                        return;
+                    }
+                    want_len = layout.size;
+                }
                 uint32_t body_bb = new_block();
                 uint32_t next_bb = new_block();
                 VReg tag_v = new_vreg(&type_i64());
@@ -7011,10 +7061,34 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     ThinInstr& cmp = emit(ThinOp::Cmp, cond, tag_v, want_v, loc);
                     cmp.meta.cmp = 0; /* Eq */ cmp.meta.type = &type_i64(); cmp.meta.width = 8;
                 }
-                set_term_branch(cond, body_bb, next_bb);
+                if (payload_off != 0) {
+                    uint32_t len_check_bb = new_block();
+                    set_term_branch(cond, len_check_bb, next_bb);
+                    enter_block(len_check_bb);
+                    VReg plen_v = new_vreg(&type_i64());
+                    {
+                        ThinInstr& lp = emit(ThinOp::LoadFrame, plen_v, 0, 0, loc);
+                        lp.meta.frame_off = payload_off; lp.meta.type = &type_i64(); lp.meta.width = 8;
+                    }
+                    VReg wlen_v = new_vreg(&type_i64());
+                    {
+                        ThinInstr& wl = emit(ThinOp::ConstInt, wlen_v, 0, 0, loc);
+                        wl.imm.i = want_len; wl.meta.type = &type_i64(); wl.meta.width = 8;
+                    }
+                    VReg lcond = new_vreg(&type_bool());
+                    {
+                        ThinInstr& lcmp = emit(ThinOp::Cmp, lcond, plen_v, wlen_v, loc);
+                        lcmp.meta.cmp = 0; /* Eq */ lcmp.meta.type = &type_i64(); lcmp.meta.width = 8;
+                    }
+                    set_term_branch(lcond, body_bb, next_bb);
+                } else {
+                    set_term_branch(cond, body_bb, next_bb);
+                }
                 enter_block(body_bb);
                 int32_t var_off = alloc_temp(et);
-                {
+                if (is_payload) {
+                    copy_frame_frame(var_off, payload_off + 8, want_len, loc);
+                } else {
                     VReg val_v = new_vreg(&type_i64());
                     ThinInstr& lv = emit(ThinOp::LoadFrame, val_v, 0, 0, loc);
                     lv.meta.frame_off = catch_off; lv.meta.type = &type_i64(); lv.meta.width = 8;
@@ -7034,9 +7108,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
                 enter_block(next_bb);
             }
-            if (!has_catch_all) {
+            if (!emitted_catch_all) {
                 // No clause matched: run enclosing defers, then re-throw with
-                // the original (value, tag).
+                // the original (value, tag, payload).
                 const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
                 if (scopes_have_sites_from(mark)) emit_cleanups_to(mark, loc);
                 VReg val_v = new_vreg(&type_i64());
@@ -7050,6 +7124,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     lt.meta.frame_off = tag_off; lt.meta.type = &type_i64(); lt.meta.width = 8;
                 }
                 ThinInstr& rth = emit(ThinOp::Throw, 0, val_v, tag_v, loc);
+                rth.meta.frame_off = payload_off; rth.meta.len = 0;
                 rth.meta.type = &type_i64(); rth.meta.width = 8;
                 set_term_trap(uint8_t(TrapReason::None));
             }
@@ -7073,6 +7148,65 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             non_serializable_reason =
                 "throw requires a context register (use_context_reg); "
                 "falling back to tree-walker";
+            return;
+        }
+        // GA-LANG-13 Slice 2: throwing a POD payload enum by value.
+        if (th->value && th->value->ty && is_payload_enum_ty(th->value->ty)) {
+            const Type* vt = th->value->ty;
+            const StructLayout& layout = ctx.structs->at(vt->struct_name);
+            if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                fail("payload enum '" + vt->struct_name + "' exceeds maximum thrown payload size");
+                return;
+            }
+            int32_t src_off = 0; const Type* src_ty = nullptr;
+            if (!local_value_offset(*th->value, src_off, src_ty)) {
+                LoweredValue sv = lower_expr(*th->value);
+                if (non_serializable) return;
+                if (!agg_ok(sv)) {
+                    fail("thrown payload enum expression has no aggregate lowering");
+                    return;
+                }
+                src_off = sv.frame_off;
+            }
+            // Expose the variant discriminant as thrown_value (matches scalar typed enums).
+            const Type* tag_ty = layout.fields.at("__tag").ty;
+            LoweredValue tv = load_scalar_local(src_off, tag_ty, loc);
+            VReg val = tv.vreg;
+            if (tag_ty && tag_ty->prim != Prim::I64) {
+                VReg ext = new_vreg(&type_i64());
+                ThinInstr& cv = emit(ThinOp::Cast, ext, val, 0, loc);
+                cv.meta.type = &type_i64(); cv.meta.width = 8;
+                cv.meta.is_unsigned = tag_ty->is_uint() ? 1 : 0;
+                val = ext;
+            }
+            int64_t err_tag = enum_error_tag(vt->struct_name);
+            int32_t th_off = src_off;
+            int32_t th_len = layout.size;
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                int32_t snap = unwind_payload_slot();
+                VReg len_v = new_vreg(&type_i64());
+                ThinInstr& lc = emit(ThinOp::ConstInt, len_v, 0, 0, loc);
+                lc.imm.i = layout.size; lc.meta.type = &type_i64(); lc.meta.width = 8;
+                ThinInstr& sl = emit(ThinOp::StoreFrame, 0, len_v, 0, loc);
+                sl.meta.frame_off = snap; sl.meta.type = &type_i64(); sl.meta.width = 8;
+                copy_frame_frame(snap + 8, src_off, layout.size, loc);
+                emit_unwind_frame(ThinOp::StoreFrame, 0, val, loc);
+                emit_cleanups_to(mark, loc);
+                val = new_vreg(&type_i64());
+                emit_unwind_frame(ThinOp::LoadFrame, val, 0, loc);
+                th_off = snap;
+                th_len = 0; // dynamic snapshot
+            }
+            VReg tag_v = new_vreg(&type_i64());
+            ThinInstr& tc_i = emit(ThinOp::ConstInt, tag_v, 0, 0, loc);
+            tc_i.imm.i = err_tag; tc_i.meta.type = &type_i64(); tc_i.meta.width = 8;
+            ThinInstr& top = emit(ThinOp::Throw, 0, val, tag_v, loc);
+            top.meta.frame_off = th_off;
+            top.meta.len = th_len;
+            top.meta.type = &type_i64(); top.meta.width = 8;
+            set_term_trap(uint8_t(TrapReason::None));
+            new_and_enter();
             return;
         }
         LoweredValue v = th->value ? lower_expr(*th->value) : LoweredValue{LoweredValue::Scalar, 0, 0, &type_i64()};

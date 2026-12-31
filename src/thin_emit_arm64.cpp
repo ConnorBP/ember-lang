@@ -1601,6 +1601,30 @@ struct EmitCtx {
                materialize_ctx_addr(a, off); e.str32(src, a, 0); }
     }
 
+    // Dynamic byte copy: x10 = dst, x12 = src, x11 = byte count (0..MAX).
+    // Uses x9 as scratch; preserves x19, x29, x20, x21..x24, x30, sp.
+    void emit_copy_dyn_bytes() {
+        Label loop8 = e.alloc_label(), loop1 = e.alloc_label(), done = e.alloc_label();
+        e.bind(loop8);
+        e.cmp_reg_imm(XReg::x11, 8);
+        e.b_cond(ArmCond::cc, loop1);
+        e.ldur64(XReg::x9, XReg::x12, 0);
+        e.stur64(XReg::x9, XReg::x10, 0);
+        e.add_reg_imm(XReg::x12, XReg::x12, 8);
+        e.add_reg_imm(XReg::x10, XReg::x10, 8);
+        e.sub_reg_imm(XReg::x11, XReg::x11, 8);
+        e.b(loop8);
+        e.bind(loop1);
+        e.cbz64(XReg::x11, done);
+        e.ldurb(XReg::x9, XReg::x12, 0);
+        e.sturb(XReg::x9, XReg::x10, 0);
+        e.add_reg_imm(XReg::x12, XReg::x12, 1);
+        e.add_reg_imm(XReg::x10, XReg::x10, 1);
+        e.sub_reg_imm(XReg::x11, XReg::x11, 1);
+        e.b(loop1);
+        e.bind(done);
+    }
+
     // ─── prologue / epilogue ───
     // AAPCS64: stp x29,x30,[sp,-16]! ; mov x29,sp ; sub sp,sp,frame_size ;
     // stur x20,[x29,rbx_save_offset]. frame_size is round16 so sp stays
@@ -1879,7 +1903,12 @@ struct EmitCtx {
             if (in.dst == 0 && !(global && in.src1 != 0)) add(in.meta.frame_off, in.meta.len);
             return;
         }
-        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); if (in.meta.field_off != 0) add(in.meta.field_off, 8); return;
+        case ThinOp::CatchEntry:
+            add(in.meta.frame_off, 8);
+            if (in.meta.field_off != 0) add(in.meta.field_off, 8);
+            if (in.meta.data_temp_off != 0)
+                add(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+            return;
         case ThinOp::StringDecrypt:
             add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
             add(in.meta.frame_off, 16);
@@ -4525,6 +4554,21 @@ struct EmitCtx {
                 ld_ctx64(XReg::x9, context_offsets::thrown_type_id());
                 frame_store64(XReg::x9, in.meta.field_off);
             }
+            if (in.meta.data_temp_off != 0) {
+                check_frame_span(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES,
+                                 "catch payload save slot");
+                ld_ctx32(XReg::x11, context_offsets::thrown_payload_len());
+                e.cmp_reg_imm(XReg::x11, uint32_t(context_t::MAX_THROWN_PAYLOAD_BYTES));
+                Label pl_ok = e.alloc_label();
+                e.b_cond(ArmCond::ls, pl_ok);
+                emit_trap(int(TrapReason::IllegalInstruction),
+                          "corrupt thrown payload length at catch entry");
+                e.bind(pl_ok);
+                frame_store64(XReg::x11, in.meta.data_temp_off);
+                materialize_frame_addr(XReg::x10, in.meta.data_temp_off + 8);
+                materialize_ctx_addr(XReg::x12, context_offsets::thrown_payload());
+                emit_copy_dyn_bytes();
+            }
             break;
         }
         case ThinOp::GcDerefCheck: {
@@ -4555,6 +4599,34 @@ struct EmitCtx {
             st_ctx64(XReg::x9, context_offsets::thrown_type_id());
             load_int_vreg(in.src1);  // -> x9
             st_ctx64(XReg::x9, context_offsets::thrown_value());
+            if (in.meta.frame_off != 0 && in.meta.len > 0) {
+                if (in.meta.len > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                    throw std::runtime_error("emit_arm64: throw payload exceeds MAX_THROWN_PAYLOAD_BYTES");
+                check_frame_span(in.meta.frame_off, in.meta.len, "throw payload");
+                e.mov_reg_imm64(XReg::x9, in.meta.len);
+                st_ctx32(XReg::x9, context_offsets::thrown_payload_len());
+                e.mov_reg_imm64(XReg::x11, in.meta.len);
+                materialize_ctx_addr(XReg::x10, context_offsets::thrown_payload());
+                materialize_frame_addr(XReg::x12, in.meta.frame_off);
+                emit_copy_dyn_bytes();
+            } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
+                check_frame_span(in.meta.frame_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES,
+                                 "saved throw payload");
+                frame_load64(XReg::x11, in.meta.frame_off);
+                e.cmp_reg_imm(XReg::x11, uint32_t(context_t::MAX_THROWN_PAYLOAD_BYTES));
+                Label pl_ok = e.alloc_label();
+                e.b_cond(ArmCond::ls, pl_ok);
+                emit_trap(int(TrapReason::IllegalInstruction),
+                          "corrupt saved thrown payload length at rethrow");
+                e.bind(pl_ok);
+                st_ctx32(XReg::x11, context_offsets::thrown_payload_len());
+                materialize_ctx_addr(XReg::x10, context_offsets::thrown_payload());
+                materialize_frame_addr(XReg::x12, in.meta.frame_off + 8);
+                emit_copy_dyn_bytes();
+            } else {
+                e.mov_reg_imm64(XReg::x9, 0);
+                st_ctx32(XReg::x9, context_offsets::thrown_payload_len());
+            }
             // if catch_depth == 0 -> no handler: trap UnhandledThrow.
             ld_ctx32(XReg::x9, context_offsets::catch_depth());
             e.cmp_reg_imm(XReg::x9, 0);

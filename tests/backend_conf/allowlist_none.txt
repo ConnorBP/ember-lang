@@ -99,6 +99,7 @@ runtime_trap_subslice_loop.ember	refused:aggregate_slot
 runtime_trap_subslice_loop_hi.ember	refused:aggregate_slot
 runtime_trap_subslice_negative.ember	refused:aggregate_slot
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_payload_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_typed_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_values_quota_local.ember	refused:aggregate_slot
 runtime_trap_wasm_move_pair_clobber.ember	refused:aggregate_slot
@@ -441,6 +442,9 @@ valid_ns_types_fstring.ember	frontend
 valid_ns_types_import.ember	refused:aggregate_param,struct_arg,struct_return
 valid_obf_str_encrypt.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
 valid_payload_enum.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
+valid_payload_error_basic.ember	refused:Throw,TryCatch,struct_return
+valid_payload_error_max_size.ember	refused:CopyBytes,Throw,TryCatch
+valid_payload_error_propagate_defer.ember	refused:CatchCleanup,CopyBytes,Throw,TryCatch
 valid_prepass_fixed_array_view.ember	refused:aggregate_param,aggregate_return,aggregate_slot
 valid_repeat_local.ember	refused:CopyBytes
 valid_resize_lists.ember	refused:aggregate_param,aggregate_slot

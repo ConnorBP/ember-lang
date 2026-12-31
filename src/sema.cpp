@@ -1,4 +1,5 @@
 #include "sema.hpp"
+#include "context.hpp"
 #include "checked_arith.hpp"
 #include "num_convert.hpp"
 #include "binding_builder.hpp"  // PERM_FFI constant (v0.4 sema gating)
@@ -8990,9 +8991,21 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 seen_catch_all = true;
                 declare(cc.name, &type_i64(), false, false, cc.loc);
             } else if (is_payload_enum_type(cc.type.get())) {
-                sema_err("cannot catch payload enum '" + cc.type->struct_name + "' yet",
-                         cc.loc.line, cc.loc.col);
-                declare(cc.name, &type_i64(), false, false, cc.loc);
+                const std::string& en = cc.type->struct_name;
+                if (structs) {
+                    auto lit = structs->find(en);
+                    if (lit != structs->end() && lit->second.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                        sema_err("payload enum '" + en + "' size (" + std::to_string(lit->second.size) +
+                                 " bytes) exceeds maximum thrown payload size (" +
+                                 std::to_string(context_t::MAX_THROWN_PAYLOAD_BYTES) + " bytes)",
+                                 cc.loc.line, cc.loc.col);
+                    }
+                }
+                if (!seen_enum_catches.insert(en).second) {
+                    sema_err("duplicate catch clause for enum '" + en + "'",
+                             cc.loc.line, cc.loc.col);
+                }
+                declare(cc.name, intern(*cc.type), false, false, cc.loc);
             } else if (cc.type->enum_name.empty()) {
                 if (!cc.type->struct_name.empty() && is_enum_name(cc.type->struct_name)) {
                     sema_err("catch type '" + cc.type->struct_name +
@@ -9026,10 +9039,18 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // if none. throw is a terminator (like return), so it sets `returns=true`.
     if (auto* th = ast_as<ThrowStmt*>(&s)) {
         if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
-        const Type* vt = check_expr(*th->value);
+        const Type* vt = check_expr(*th->value, nullptr, /*allow_struct_ret_call=*/true);
         if (is_payload_enum_type(vt)) {
-            sema_err("cannot throw payload enum '" + vt->struct_name + "' yet",
-                th->loc.line, th->loc.col);
+            const std::string& en = vt->struct_name;
+            if (structs) {
+                auto lit = structs->find(en);
+                if (lit != structs->end() && lit->second.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                    sema_err("payload enum '" + en + "' size (" + std::to_string(lit->second.size) +
+                             " bytes) exceeds maximum thrown payload size (" +
+                             std::to_string(context_t::MAX_THROWN_PAYLOAD_BYTES) + " bytes)",
+                             th->loc.line, th->loc.col);
+                }
+            }
             returns = true;
             return;
         }

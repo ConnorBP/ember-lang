@@ -1,0 +1,15 @@
+// expect: SEMA ERROR
+// GA-LANG-13 Slice 2: throwing a plain struct-returning call is still rejected.
+struct Plain {
+    a: i32;
+    b: i32;
+}
+
+fn make_plain() -> Plain {
+    return Plain { a: 1, b: 2 };
+}
+
+fn main() -> i64 {
+    throw make_plain();
+    return 0;
+}

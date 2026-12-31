@@ -2,6 +2,7 @@
 // See thin_effects.hpp for the design + the classification contract.
 
 #include "thin_effects.hpp"
+#include "context.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -615,7 +616,12 @@ void fe_frame_writes(const ThinInstr& in, std::vector<FeWrite>& out) {
         if (in.dst == 0 && !(in.meta.base_kind == AbsFixup::GlobalsBase && in.src1 != 0))
             add(in.meta.frame_off, in.meta.len);
         return;
-    case ThinOp::CatchEntry: add(in.meta.frame_off, 8); if (in.meta.field_off != 0) add(in.meta.field_off, 8); return;
+    case ThinOp::CatchEntry:
+        add(in.meta.frame_off, 8);
+        if (in.meta.field_off != 0) add(in.meta.field_off, 8);
+        if (in.meta.data_temp_off != 0)
+            add(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+        return;
     case ThinOp::StringDecrypt:
         add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
         add(in.meta.frame_off, 16);
@@ -997,6 +1003,8 @@ bool verify_gc_roothome_cfg(const ThinFunction& f, std::string* err) {
         case ThinOp::CatchEntry:
             add(in.meta.frame_off, 8);
             if (in.meta.field_off != 0) add(in.meta.field_off, 8);
+            if (in.meta.data_temp_off != 0)
+                add(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
             return;
         case ThinOp::StringDecrypt:
             if (in.meta.data_temp_off != 0)

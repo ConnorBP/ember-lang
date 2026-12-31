@@ -44,6 +44,7 @@ runtime_trap_store_map_cap_oom.ember	refused:native:map_new
 runtime_trap_store_string_cap_oom.ember	refused:native:string_from_slice,native:string_length,native:string_repeat
 runtime_trap_store_string_doubling_oom.ember	frontend
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_payload_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_typed_error_uncaught.ember	refused:Throw,TryCatch
 valid_array_clear.ember	refused:native:array_clear,native:array_get_i64,native:array_length,native:array_new,native:array_push_i64
 valid_array_negative_index.ember	refused:native:array_get_i64,native:array_new,native:array_push_i64,native:array_set_i64
@@ -236,6 +237,9 @@ valid_throw_nested.ember	refused:CatchCleanup,Throw,TryCatch
 valid_throw_value.ember	refused:CatchCleanup,Throw,TryCatch
 valid_try_catch.ember	refused:Throw,TryCatch
 valid_try_return.ember	refused:CatchCleanup,TryCatch
+valid_payload_error_basic.ember	refused:Throw,TryCatch
+valid_payload_error_max_size.ember	refused:Throw,TryCatch
+valid_payload_error_propagate_defer.ember	refused:CatchCleanup,Throw,TryCatch,range
 valid_typed_error_basic.ember	refused:Throw,TryCatch
 valid_typed_error_distinct_enums.ember	refused:CatchCleanup,Throw,TryCatch
 valid_typed_error_propagate_defer.ember	refused:CatchCleanup,Throw,TryCatch
