@@ -1,0 +1,89 @@
+// Hostile: `text_set_found` writes at the entry the preceding `put` recorded in `pl->found`.
+// The value expression `v` of `m[k] = v` may read or write the same map (changing `pl->found`),
+// and `k` may read the same map too. `v` and `k` must both be evaluated before `put` and `set_text`
+// so the write always lands in `m[k]` and never in another entry.
+global m: map[i64]string;
+global w: map[string]string;
+global buf: u8[..64];
+global buf_w: u8[..64];
+
+fn eq(a: u8[], b: u8[]) -> bool {
+    if (len(a) != len(b)) { return false; }
+    for (let mut i: i64 = 0; i < len(a); i += 1) {
+        if (a[i] != b[i]) { return false; }
+    }
+    return true;
+}
+
+fn touch_m_and_ret_buf() -> u8[] {
+    m[99] = "distractor";
+    let _n = len(m[3]);
+    clear(buf);
+    push(buf, 'O'); push(buf, 'K'); push(buf, '!');
+    return buf[..];
+}
+
+fn touch_w_and_ret_buf(src: u8[]) -> u8[] {
+    w["zz"] = "distractor_w";
+    let _n = len(w["gamma"]);
+    clear(buf_w);
+    for (c in w[src]) { push(buf_w, c); }
+    return buf_w[..];
+}
+
+fn main() -> i64 {
+    // Integer keys -> text values
+    m[1] = "one";
+    m[2] = "two";
+    m[3] = "three";
+
+    // Helper mutates m[99] and reads m[3] (pl->found becomes 3 before returning).
+    m[1] = touch_m_and_ret_buf();
+    if (!eq(m[1], "OK!")) { return 1; }
+    if (!eq(m[3], "three")) { return 2; }
+    if (!eq(m[99], "distractor")) { return 3; }
+
+    // Both key and value read from m: len(m[2]) == 3, value is m[1] ("OK!").
+    m[len(m[2])] = m[1];
+    if (!eq(m[3], "OK!")) { return 4; }
+    if (!eq(m[2], "two")) { return 5; }
+
+    // Value via get() on the same map (hit and miss with map-read fallback).
+    m[4] = get(m, 2, "miss");
+    m[5] = get(m, 999, m[2]);
+    if (!eq(m[4], "two") || !eq(m[5], "two")) { return 6; }
+
+    // Empty rewrite clears only the targeted entry.
+    m[1] = "";
+    if (len(m[1]) != 0 || !eq(m[3], "OK!")) { return 7; }
+
+    // Text keys -> text values
+    w["alpha"] = "old_a";
+    w["beta"] = "from_beta";
+    w["gamma"] = "from_gamma";
+    w["key_name"] = "target";
+
+    w["alpha"] = touch_w_and_ret_buf("beta");
+    if (!eq(w["alpha"], "from_beta")) { return 8; }
+    if (!eq(w["gamma"], "from_gamma")) { return 9; }
+    if (!eq(w["zz"], "distractor_w")) { return 10; }
+
+    // Text key read from w and text value read from w.
+    w[w["key_name"]] = w["alpha"];
+    if (!eq(w["target"], "from_beta")) { return 11; }
+    if (!eq(w["key_name"], "target")) { return 12; }
+
+    // get() hit and miss on text-key text-value map.
+    w["hit"] = get(w, "gamma", "miss");
+    w["miss"] = get(w, "absent", w["gamma"]);
+    if (!eq(w["hit"], "from_gamma") || !eq(w["miss"], "from_gamma")) { return 13; }
+
+    // Compaction pressure in the same test: keep verifying live values survive repeated rewrites.
+    for (let mut i: i64 = 0; i < 400; i += 1) {
+        w["alpha"] = w["target"];
+        m[2] = m[3];
+    }
+    if (!eq(w["alpha"], "from_beta") || !eq(m[2], "OK!")) { return 14; }
+
+    return 77;
+}

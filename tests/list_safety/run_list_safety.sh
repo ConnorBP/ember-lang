@@ -99,6 +99,11 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
     done
   done
 fi
+for be in --no-jit --no-interp; do
+  out=$("$build/backend_conf_runner" --passes default $be "$here/h_textval_eval_order.ember" 2>&1)
+  case "$out" in *"RESULT 0x000000000000004d "*) ;; *) echo "FAIL: h_textval_eval_order.ember $be expected 77, got: $out"; fail=1 ;; esac
+done
+[ $fail = 0 ] && echo "ok: h_textval_eval_order returned 77 on the interpreter and the JIT"
 
 # keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end).
 # budget_map_collide: 30,000 colliding keys put in. budget_map_rebuild: removes among 1,500 colliding keys (each rebuilds the index table).
