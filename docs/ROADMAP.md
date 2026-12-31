@@ -4178,6 +4178,7 @@ Open points: `TODO.md`, "Ember Window: the three packages are one".
 - **Lesson about size:** ask who pays. The compiler would have cost every player an eighth more download for something only the developer runs; in a second file it costs nobody anything.
 - **Lesson about guards:** a file that carries hashes of its source and its engine is kept from being mixed up, not from being forged. The document says which of the two a server gets.
 - **Lesson of comparing:** a comparison of two ways finds faults of the old one. A sweep that filled the memory showed that the interpreter called an honest run false when its engine was full.
-- **Next:** a second pair of eyes, the sample's page and the example server with a compiled game, the nightly random programs; later, if wanted, `try` and lambdas in the emitter.
+- **Lesson of the review:** the one who builds tests what he thought of. A generator that knows nothing of the design, only of the language, found in its first minute what 9,000 plays of the other corpora had not: a text in a structure. And a mutation of old programs found that two texts were compared by their addresses, which no comparison of the two ways alone would have called a fault of the *interpreter*.
+- **Next:** a person makes a `game.wasm` with nothing but the built files, on Windows too; later, if wanted, `try` and lambdas in the emitter, and the console's carts get the same repair.
 
 Open points: `TODO.md`, "Ember Window: games compiled ahead of time".

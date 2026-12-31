@@ -2032,9 +2032,13 @@ Plan, numbers and the work that is left: `docs/planning/plan_EMBER_WINDOW_COMPIL
 - [x] Compared after every step in Node 20 and 22, workerd and Chromium; 687 programs of `tests/lang` and 3,549 random ones at nine limits each: no difference. Every guard has a control (`ew_faults.wasm`).
 - [x] Found on the way: when the engine had no memory for something other than a list, an interpreted run was called false (`TRAP`). It is `MEMORY` now, no verdict.
 - [x] The emitter costs 74 KB compressed, so it lies in a module of its own that only the developer needs; the engine grew by 3 KB compressed. `src/` and the console are untouched.
-- [ ] A second pair of eyes on `window_game.cpp`, `window_compile.cpp` and `ember_window_module.mjs` (the questions are in section 9 of the plan).
-- [ ] The exception of a native without memory also in workerd and Chromium; the sample's page and the example server with a compiled game; Firefox by hand.
-- [ ] `EW_FUZZ` in the nightly run, and a generator that writes lists, maps, texts and natives too.
+- [x] A second pair of eyes on `window_game.cpp`, `window_compile.cpp` and `ember_window_module.mjs`: eleven faults, all repaired with a test and a control (section 12 of the plan). The two worst: a text of the source inside a structure was changed for good by a function that writes into it, and `<` between two texts compared addresses, so that page and server could play two games, also interpreted.
+- [x] The exception of a native without memory also in workerd and Chromium; the sample's page and the example server with a compiled game; Firefox by hand (128, the same results, the greatest depth in a page and in a Web Worker).
+- [x] `EW_FUZZ` in the nightly run, and a generator that writes lists, maps, texts and natives too (`window/tests/compiled/gen_games.mjs`, `EW_GAMES`, also in the nightly run).
+- [ ] **The same fault in the console's carts:** `lit_copy` in `src/thin_emit_wasm.cpp` sees only texts that are handed on as they are; a cart that writes into a text inside a structure or an enum's value changes the text for good. `Texts` and `copy_texts` in `window/compile/window_compile.cpp` show the rule. It changes the console's modules: the owner's decision.
+- [ ] `<` and `>` between two texts compile in the language and compare addresses (`src/sema.cpp`, the comparison behind `is_cmp`): Ember Window refuses them itself; the language should, or compare the letters.
+- [ ] `defer` in a block that also calls a function, and `resize()` of a bounded list of floats, are refused by the WebAssembly emitter (a `try` that nobody wrote; one place of the frame used for a whole number and a float): both would be small changes in `src/`.
+- [ ] The first nightly run of `fuzz-window-compiled` on a runner.
 - [ ] `try`, `throw` and lambdas are not in the WebAssembly emitter: such a game stays on the interpreter, with the line and the reason. Changing it means `src/thin_emit_wasm.cpp` and new console modules: the owner's decision.
 - [ ] Look once on Cloudflare's own machines whether the custom section `ember_window.game` survives the upload.
 - [ ] The first check in a new isolate costs about 40 ms, for reading the source with cold code: only if somebody measures it as a burden.

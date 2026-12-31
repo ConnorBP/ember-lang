@@ -133,3 +133,9 @@ jobs:
           SEED=$(( $(date -u +%s) / 86400 * 10000 ))
           echo "first seed $SEED"
           EW_DIST="$PWD/build_window_web/dist" EW_FUZZ=3000 EW_FUZZ_SEED="$SEED" node window/tests/compiled/run.mjs corpus
+      - name: Random games with lists, maps, texts, natives and pictures, played both ways
+        if: always()
+        run: |
+          SEED=$(( $(date -u +%s) / 86400 * 10000 ))
+          echo "first seed $SEED"
+          EW_DIST="$PWD/build_window_web/dist" EW_GAMES=8000 EW_GAMES_SEED="$SEED" node window/tests/compiled/run.mjs random

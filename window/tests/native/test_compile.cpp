@@ -65,11 +65,25 @@ EW_TEST(notes_that_are_damaged) {
     CHECK(good.size() > 300);
     for (size_t n = 0; n < good.size(); ++n) CHECK(!misfit(std::vector<uint8_t>(good.begin(), good.begin() + long(n)), src).empty());
     uint64_t rng = 5;
-    int said = 0;
+    int said = 0, taken = 0;
     for (int i = 0; i < 20000; ++i) {
         std::vector<uint8_t> bad = good;
         for (int k = 0; k < 1 + i % 3; ++k) bad[size_t(rnd_from(rng, i % 2 ? 160 : int64_t(bad.size())))] ^= uint8_t(1 + rnd_from(rng, 255));
-        if (!misfit(bad, src).empty()) ++said;
+        if (bad != good && misfit(bad, src).empty()) ++taken;          // the sum at their end does not fit any more
+        sha256(bad.data(), bad.size() - 32, bad.data() + bad.size() - 32);
+        if (!misfit(bad, src).empty()) ++said;                          // the sum made anew: what stands in them is read
     }
+    CHECK_EQ(taken, 0);
     CHECK(said > 9000);
+}
+
+// No address may be seen: two views compared with < or >, or two that are no texts at all, are refused; two texts with == are compared by their letters.
+EW_TEST(views_are_not_compared_by_their_address) {
+    const auto said = [](const std::string& src) { Game g(src, 1); return g.status() == EW_NOT_STARTED ? g.diag() : std::string(); };
+    for (const char* op : {"<", "<=", ">", ">="}) CHECK(said(std::string("@on_step fn t() {\n  if (\"a\" ") + op + " \"b\") { result(0, 1); }\n}").compare(0, 7, "load\t2\t") == 0);
+    for (const char* op : {"<", "=="}) CHECK(said(std::string("global a: i64[4];\n@on_step fn t() {\n  let v = a[1..]; if (v ") + op + " a[..]) { result(0, 1); }\n}").compare(0, 7, "load\t3\t") == 0);
+    CHECK_EQ(said("@on_step fn t() { if (\"a\" == \"b\" || \"a\" != \"a\") { result(0, 1); } }"), std::string());
+    ew_test_fault("views_compare", true);
+    CHECK_EQ(said("@on_step fn t() { if (\"a\" < \"b\") { result(0, 1); } }"), std::string());      // control
+    ew_test_fault_clear();
 }
