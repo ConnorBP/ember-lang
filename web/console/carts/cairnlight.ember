@@ -5720,7 +5720,7 @@ fn hint_show(h: i64) {
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
-    if (g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on || ((fi_m_t > 0 || fi_ban_t > 0) && !hint_danger())))) { return; }
+    if (g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on || ((fi_m_t > 0 || fi_ban_t > 0 || lk_lit_n() > 0) && !hint_danger())))) { return; }
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -5748,7 +5748,7 @@ fn hint_watch() {
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on))) { return; }
     let y: i64 = g_world == 3 ? 26 : 21;
-    if (g_world == 3 && (fi_m_t > 0 || fi_ban_t > 0) && !hint_danger()) { return; }
+    if (g_world == 3 && (fi_m_t > 0 || fi_ban_t > 0 || lk_lit_n() > 0) && !hint_danger()) { return; }
     panel(4, y, 152, 19);
     color(C_TEXT);
     cursor(7, y + 2); hint_l1(g_hint_now);
@@ -7464,6 +7464,10 @@ fn draw_prompt() {
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (g_world == 3 && id == B_BELL) {
+            ll_key2("RING THE BELL");
+            return;
+        }
         if (g_world == 3 && id == B_BOARD) {
             otext(58, 80, C_TEXT, "ORDER BOARD");
             ctext(89, C_ACCENT, kb() ? "R: READ" : (g_stk != 0 ? "L2: READ" : "B: READ"));

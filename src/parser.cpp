@@ -1479,8 +1479,15 @@ struct P {
                 ea->variant = var.text;
                 return ea;
             }
+            if (at(Tk::LParen)) {
+                auto c = std::make_unique<CallExpr>();
+                c->loc = l;
+                c->name = nt.text;
+                c->root_qualified = true;
+                return c;
+            }
             if (!at(Tk::LBrace))
-                throw ParseError("expected '{' after '::" + nt.text + "' or '::Variant' for enum access",
+                throw ParseError("expected '(' or '{' after '::" + nt.text + "' or '::Variant' for enum access",
                                  peek().line, peek().col);
             adv(); // '{'
             auto sl = std::make_unique<StructLit>();
