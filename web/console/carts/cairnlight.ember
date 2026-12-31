@@ -2971,13 +2971,13 @@ fn fuel_of(id: i64) -> i64 {
 fn item_name(id: i64) -> i64 {
     if (id == B_FIRE && g_world == 3) { return text("FIRE"); }
     if (lt_has(id)) { return lt_name(id); }
-    return fw_row("?|TURF|LOAM|SLATE|SAND|WATER|CINDERWOOD|EMBERLEAF|EMBERSTONE|CAIRNSTONE|CAIRNFIRE|?|BOARDS|WORKSTONE|HEARTH|HEARTH|RUSHLIGHT|RUSHLIGHT|CRATE|REEDS|REED CURTAIN|BEDROLL|ASHROOT|CELLARCAP|KILN|KILN|BRICKS|GLASS|TINSTONE|COPPERSTONE|LAMP|LAMP|GLAZED LAMP|DOOR|SHUTTER|LADDER|STAIRS|HALF BLOCK|SLATE BRICK|SIGNPOST|FEN MUD|PACKED SNOW|ICE|SKY-IRON ORE|SEEDLING|RIMEKALE|WAYSTONE|SLUICE PLUG|DOWN|RESIN|KINDLING|RIME SHARD|ROAST ASHROOT|BROTH|BRONZE|TIN|COPPER|WING SILK|GRUB HUSK|WHETSTONE|BUCKET|CLAY|ASHROOT SEED|CELLARCAP SPORE|RIMEKALE SEED|SKY-IRON|RIMEKALE LEAF|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|SLAB", id < 0 || id > 96 ? 0 : id);
+    return fw_pad("?||||||||||||||TURF|||||||||||LOAM|||||||||||SLATE||||||||||SAND|||||||||||WATER||||||||||CINDERWOOD|||||EMBERLEAF||||||EMBERSTONE|||||CAIRNSTONE|||||CAIRNFIRE||||||?||||||||||||||BOARDS|||||||||WORKSTONE||||||HEARTH|||||||||HEARTH|||||||||RUSHLIGHT||||||RUSHLIGHT||||||CRATE||||||||||REEDS||||||||||REED CURTAIN|||BEDROLL||||||||ASHROOT||||||||CELLARCAP||||||KILN|||||||||||KILN|||||||||||BRICKS|||||||||GLASS||||||||||TINSTONE|||||||COPPERSTONE||||LAMP|||||||||||LAMP|||||||||||GLAZED LAMP||||DOOR|||||||||||SHUTTER||||||||LADDER|||||||||STAIRS|||||||||HALF BLOCK|||||SLATE BRICK||||SIGNPOST|||||||FEN MUD||||||||PACKED SNOW||||ICE||||||||||||SKY-IRON ORE|||SEEDLING|||||||RIMEKALE|||||||WAYSTONE|||||||SLUICE PLUG||||DOWN|||||||||||RESIN||||||||||KINDLING|||||||RIME SHARD|||||ROAST ASHROOT||BROTH||||||||||BRONZE|||||||||TIN||||||||||||COPPER|||||||||WING SILK||||||GRUB HUSK||||||WHETSTONE||||||BUCKET|||||||||CLAY|||||||||||ASHROOT SEED|||CELLARCAP SPORERIMEKALE SEED||SKY-IRON|||||||RIMEKALE LEAF||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||SLAB|||||||||||", 15, id < 0 || id > 96 ? 0 : id);
 }
 
 fn item_use(id: i64) -> i64 {
     if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == I_BUCKET) { return fl_bucket_use(); }
-    return fw_row("|BUILD, FILL, BRICKS|BUILD, FILL, BRICKS|TOOLS AND WALLS|||BOARDS, TOOLS, FUEL|KINDLING|||||WALLS AND CRATES||WARMTH AND FOOD||LIGHT FOR ONE NIGHT||KEEPS 16 THINGS|RUSHLIGHTS, BEDROLL||SKIPS THE NIGHT|ROAST IT|||||||||||USE TO OPEN AND SHUT|USE TO OPEN AND SHUT|PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL|BUILD, FILL|CRACKS UNDER A LONG STAND||||||BEDROLL, STUFFING|GLUE AND LIGHTS|LIGHTS FIRES|FOR GLASS|EAT: WARMTH +1|EAT: WARMTH +5, DRIES||||||USE: SHARPENS TOOLS|||SOW NEAR A FIRE|SOW IN THE DARK|SOW IN THE COLD|THE BEST PICK|EAT: WARMTH +1.5||||||||||||||||||||||||||||||HALF A BLOCK: LOW OR HIGH||||||||||||||WITH THE POT: LIGHT, RUN", id);
+    return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||WALLS AND CRATES||||||||||||||||||||||||||||||||||WARMTH AND FOOD|||||||||||||||||||||||||||||||||||LIGHT FOR ONE NIGHT|||||||||||||||||||||||||||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL|||||||||||||||||||||||||||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||USE TO OPEN AND SHUT|||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BUILD, FILL||||||||||||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STAND|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||USE: SHARPENS TOOLS||||||||||||||||||||||||||||||||||||||||||||||||||||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||HALF A BLOCK: LOW OR HIGH|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||WITH THE POT: LIGHT, RUN|", 25, id);
 }
 
 
@@ -3361,7 +3361,7 @@ const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
 const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
-fn msg_text(m: i64) -> i64 { return fw_row("|EMPTY THE CRATE FIRST|NEEDS KINDLING|NEEDS FUEL: BOARDS OR WOOD|LIT|FUEL ADDED|TOO MANY LIGHTS ABOUT|YOU CANNOT SLEEP YET|NEEDS A LIT HEARTH NEAR|NEEDS A ROOF|SOMETHING IS NEAR|TOOLS SHARPENED|YOU FEEL WARMER|NOTHING IS DULL|NEEDS ONE SLATE|THE KILN IS BUSY|LIGHT THE KILN FIRST|YOUR THINGS ARE BACK|THE SATCHEL IS FULL|NOTHING TO USE|NO LIGHT IN THE SATCHEL|THE KILN HAS FINISHED|SOMETHING IS IN THE WAY|YOU WILL WAKE HERE|THE KILN IS AT WORK. COME BACK LATER|THE FIRST CAIRN MUST BURN FIRST|WET HANDS: THE SPARK WILL NOT CATCH|THE WIND TAKES IT. CLOSE ALL FOUR SIDES|TOO COLD FOR A STEADY HAND. WARM UP|THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS|NO SLEEP TONIGHT|THE POOL DRAINS|THE ICE IS CRACKING. MOVE|THE GREAT FLAME WENT OUT. TRY AGAIN|ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|RIMEKALE NEEDS OPEN COLD GROUND|SEEDS NEED EARTH, MUD, SAND OR SNOW|TOO MANY SEEDLINGS ABOUT|SOWN. IT GROWS BY THE CLOCK|SLEET PUTS OUT OPEN LIGHTS|THE LAKES HAVE FROZEN|A CACHE: WHAT TRAVELLERS LEFT|SLEET COMES. COVER THE FLAME", m); }
+fn msg_text(m: i64) -> i64 { return fw_pad("|||||||||||||||||||||||||||||||||||||||EMPTY THE CRATE FIRST||||||||||||||||||NEEDS KINDLING|||||||||||||||||||||||||NEEDS FUEL: BOARDS OR WOOD|||||||||||||LIT||||||||||||||||||||||||||||||||||||FUEL ADDED|||||||||||||||||||||||||||||TOO MANY LIGHTS ABOUT||||||||||||||||||YOU CANNOT SLEEP YET|||||||||||||||||||NEEDS A LIT HEARTH NEAR||||||||||||||||NEEDS A ROOF|||||||||||||||||||||||||||SOMETHING IS NEAR||||||||||||||||||||||TOOLS SHARPENED||||||||||||||||||||||||YOU FEEL WARMER||||||||||||||||||||||||NOTHING IS DULL||||||||||||||||||||||||NEEDS ONE SLATE||||||||||||||||||||||||THE KILN IS BUSY|||||||||||||||||||||||LIGHT THE KILN FIRST|||||||||||||||||||YOUR THINGS ARE BACK|||||||||||||||||||THE SATCHEL IS FULL||||||||||||||||||||NOTHING TO USE|||||||||||||||||||||||||NO LIGHT IN THE SATCHEL||||||||||||||||THE KILN HAS FINISHED||||||||||||||||||SOMETHING IS IN THE WAY||||||||||||||||YOU WILL WAKE HERE|||||||||||||||||||||THE KILN IS AT WORK. COME BACK LATER|||THE FIRST CAIRN MUST BURN FIRST||||||||WET HANDS: THE SPARK WILL NOT CATCH||||THE WIND TAKES IT. CLOSE ALL FOUR SIDESTOO COLD FOR A STEADY HAND. WARM UP||||THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS||||||||||||||||||||||||NO SLEEP TONIGHT|||||||||||||||||||||||THE POOL DRAINS||||||||||||||||||||||||THE ICE IS CRACKING. MOVE||||||||||||||THE GREAT FLAME WENT OUT. TRY AGAIN||||ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|||||||||||||||RIMEKALE NEEDS OPEN COLD GROUND||||||||SEEDS NEED EARTH, MUD, SAND OR SNOW||||TOO MANY SEEDLINGS ABOUT|||||||||||||||SOWN. IT GROWS BY THE CLOCK||||||||||||SLEET PUTS OUT OPEN LIGHTS|||||||||||||THE LAKES HAVE FROZEN||||||||||||||||||A CACHE: WHAT TRAVELLERS LEFT||||||||||SLEET COMES. COVER THE FLAME|||||||||||", 39, m); }
 
 
 fn f_find(x: i64, y: i64, z: i64) -> i64 {
@@ -11804,7 +11804,7 @@ fn lt_drop(id: i64) -> i64 {
 }
 fn lt_name(id: i64) -> i64 {
     if (id < B_RLEAF) { return text(""); }
-    return fw_row("RED LEAF|ASH|CLINKER|SLAG|SALT CRUST|ROADSTONE|SHINGLES|THATCH|PLASTER|WINDOW|WINDOW|POT|KEG|BURNING LEAVES|ORDER BOARD|BELL|SHINE MOSS|LIGHT DOOR|TRACK|TRACK|TRACK|TRACK|TRACK|TRACK|POINT|POINT|STOP|||CART", id - B_RLEAF);
+    return fw_pad("RED LEAF||||||ASH|||||||||||CLINKER|||||||SLAG||||||||||SALT CRUST||||ROADSTONE|||||SHINGLES||||||THATCH||||||||PLASTER|||||||WINDOW||||||||WINDOW||||||||POT|||||||||||KEG|||||||||||BURNING LEAVESORDER BOARD|||BELL||||||||||SHINE MOSS||||LIGHT DOOR||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||POINT|||||||||POINT|||||||||STOP||||||||||||||||||||||||||||||||||||||CART||||||||||", 14, id - B_RLEAF);
 }
 // --- end import: long_table.ember ---
 // --- begin import: long_hooks.ember ---
@@ -12935,6 +12935,12 @@ fn fw_row(list: u8[], n: i64) -> i64 {
     while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
     let mut b: i64 = a;
     while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
+}
+
+fn fw_pad(list: u8[], w: i64, n: i64) -> i64 {
+    let a: i64 = n * w; if (a < 0 || a + w > list.len) { return text(""); }
+    let mut b: i64 = a; while (b < a + w && list[b] != 124) { b += 1; }
     return text(list[a..b]);
 }
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
@@ -15280,10 +15286,10 @@ const LD_M_GOT: i64 = 1; const LD_M_LOST: i64 = 2; const LD_M_WORK: i64 = 3; con
 const LD_M_BOOM: i64 = 10; const LD_M_SET: i64 = 11; const LD_M_UNLOAD: i64 = 12; const LD_M_NOROOM: i64 = 13;
 
 fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn = n; }
-fn ld_good_name(g: i64) -> i64 { return fw_row("GRAIN|LOGS|REED BALES|IRON|ICE|GLASS SAND|SALT|BLACK POWDER", g); }
-fn ld_work_name(g: i64) -> i64 { return fw_row("SODS|CINDERWOOD|REEDS|ORE|ICE|SAND|CRUST|ASH", g); }
+fn ld_good_name(g: i64) -> i64 { return fw_pad("GRAIN|||||||LOGS||||||||REED BALES||IRON||||||||ICE|||||||||GLASS SAND||SALT||||||||BLACK POWDER", 12, g); }
+fn ld_work_name(g: i64) -> i64 { return fw_pad("SODS||||||CINDERWOODREEDS|||||ORE|||||||ICE|||||||SAND||||||CRUST|||||ASH|||||||", 10, g); }
 
-fn ld_fear(g: i64) -> i64 { return fw_row("WET SPOILS IT|IT FLOATS|A SPARK EATS IT|IT IS HEAVY|IT MELTS BY DAY|BUMPS SPILL IT|WATER DISSOLVES IT|A FALL OR A FLAME", g); }
+fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR A FLAME|", 18, g); }
 
 
 fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
@@ -15632,9 +15638,9 @@ fn ld_plate(y: i64, c: i64, m: i64) {
 }
 fn ld_msg_text(m: i64) -> i64 {
     let g: i64 = ld_mg;
-    if (m == LD_M_LOST) { return fw_row("THE GRAIN IS SPOILED. CUT 8 MORE SODS|THE LOAD IS LOST. WORK ANOTHER|THE BALES BURNED. CUT 12 MORE REEDS|THE LOAD IS LOST. WORK ANOTHER|THE ICE MELTED. CUT 4, CARRY BY NIGHT|THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUST|THE LOAD IS LOST. WORK ANOTHER", g); }
+    if (m == LD_M_LOST) { return fw_pad("THE GRAIN IS SPOILED. CUT 8 MORE SODS||THE LOAD IS LOST. WORK ANOTHER|||||||||THE BALES BURNED. CUT 12 MORE REEDS||||THE LOAD IS LOST. WORK ANOTHER|||||||||THE ICE MELTED. CUT 4, CARRY BY NIGHT||THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUSTTHE LOAD IS LOST. WORK ANOTHER|||||||||", 39, g); }
     if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
-    let x: i64 = fw_row("|A LOAD OF |||POT DOWN FIRST: A LOAD NEEDS BOTH ARMS|NO ROOM FOR IT|YOU LET GO OF IT TO SWIM|A LOAD CANNOT CLIMB. YOU SET IT DOWN|IT RIDES IN THE BOAT|A CART CARRIES ONE KIND AT A TIME|THE POWDER WENT OFF: 8 ASH AND A BLAZE||THE LOADS ARE SET ASHORE|NO ROOM TO SET IT DOWN HERE|SPRAY WETS IT: A SHORT CROSSING ONLY|IT RIDES IN THE CART", m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
+    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH AND A BLAZE||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
     if (m != LD_M_GOT) { return x; }
     ld_good_name(g); text(": "); return ld_fear(g);
 }
@@ -16058,7 +16064,7 @@ fn ob_mast_view() -> bool {
 }
 
 
-fn ob_for(g: i64) -> i64 { return fw_row("FOR BREAD|FOR ROOF BEAMS|FOR THATCH|FOR TOOLS|FOR THE COLD STORE|FOR PANES|FOR THE WINTER STORE|FOR THE QUARRY", g); }
+fn ob_for(g: i64) -> i64 { return fw_pad("FOR BREAD|||||||||||FOR ROOF BEAMS||||||FOR THATCH||||||||||FOR TOOLS|||||||||||FOR THE COLD STORE||FOR PANES|||||||||||FOR THE WINTER STOREFOR THE QUARRY||||||", 20, g); }
 const OB_COL: i64[8] = [C_SAND, C_TIMBER, C_LICHEN, C_DIM, C_TEXT, C_SAND, C_TEXT, C_EMBER];
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
     let g: i64 = ob_og[s];
@@ -16114,7 +16120,7 @@ fn ob_panel() {
     }
 }
 fn ob_msg_text(m: i64) -> i64 {
-    let x: i64 = fw_row("|THE ORDER IS FILLED: USE THE BOARD|THE WICKS BEGIN THE WORKSHOP|THE WICKS CARRY THE LOADS OVER|THE WICKS ARE DONE|DONE. |YOU TOOK THE ORDER. THE GOAL SAYS WHERE|FILL YOUR ORDER FIRST, OR GIVE IT UP|NO OPEN WATER NEAR: NO HARBOUR|A BOAT COMES TO THE WATER|NO EMPTY BOAT WITHIN REACH|NO ROOM FOR A LINE: CHOOSE AGAIN|THE VILLAGE BUILDS|YOU GAVE UP THE ORDER|2 EMBERSTONES AND A PART|THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|NO ROOM FOR A LINE WEST OF THE SQUARE|CHOOSE WHAT THEY BUILD: USE THE BOARD", m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO OPEN WATER NEAR: NO HARBOUR|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
     if (m != OB_M_BLOCKED) { return x; }
     num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }
@@ -19493,14 +19499,14 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
     if (m == FM_GREAT) { text("A GREAT CAIRN NEEDS 4 FIRES: "); num(p % 10); return text(" LEFT"); }
-    return fw_row("|NO FLAME IN YOUR POT||WET HANDS STRIKE NO SPARK||TOO COLD FOR A STEADY HAND||THE LIST OF FIRES IS FULL|YOUR POT STANDS ELSEWHERE|THE CRATE GIVES ITS GIFT|THE FLAME IN YOUR POT IS OUT|THE POT IS FULL|BOARDS AND FOOD FOR THE WAY|NO ROOM FOR THE POT HERE|THE POT STANDS BELOW|ITS VILLAGE STILL SLEEPS IN THE COLD|LIGHT IT ANYWAY? PRESS ONCE MORE|THE KEG NEEDS A FLAME|TOO MANY KEGS ARE LIT|THE KEG HISSES|A FLAME LEAPS BACK INTO YOUR POT|A PICK IS QUICK ON SLATE|A WORN SLATE PICK. IT IS YOURS|THE SUN RISES|THE LAND HAS GROWN", m);
+    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||", 36, m);
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
-    return fw_row("|FILL IT AT A FIRE THAT BURNS||DRY OFF BY A FIRE, OR CROSS DRY|CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|WARM UP AT A HEARTH, OR EAT||4096 FIRES BURN. NO BOWL TAKES MORE|TAKE IT UP WITH USE FIRST|GOODS HERE, AND ONE FOR ANOTHER LAND||IT LASTS TWO MINUTES AND A HALF|A BRIDGE MAY HAVE A GAP. COLD BITES|STAND ON DRY FLAT GROUND|AT THE FOOT OF THE STAIR||THE LEAVES BURN. THE WOOD STAYS BARE|USE IT WITH THE POT IN YOUR HANDS|WAIT FOR THEM TO GO OFF|RUN. THREE SECONDS|ANY FIRE THAT BURNS FILLS IT AGAIN|4 SLATE, 1 WOOD, AT A WORKSTONE|THE WORKSTONE MAKES YOU MORE TOOLS|THE NIGHT IS OVER|LOOK FOR CAVES FAR FROM WHAT YOU BUILT", m);
+    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILT", 38, m);
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {
     cursor(0 - 400, 0 - 30);
