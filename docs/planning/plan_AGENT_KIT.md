@@ -1,0 +1,56 @@
+# The agent kit: anyone's own coding agent makes and tests games for the Ember Pocket, with nothing but the website
+
+Wish of the owner (31 December 2026): somebody with a Claude Code or Google Antigravity subscription should quickly make games here and have them tested automatically, with the power the tests of this repository have, but with only the running web app; the skills and the knowledge of language and engine should come along by themselves.
+
+## Decision: ONE harness, TWO doors
+The core is a HARNESS: one file, `ember-kit.mjs` (Node 18 or newer, no packages, no build step), served by the website. It fetches the engine (`ember_console.js`) from the site, keeps it in a cache and runs games without a window.
+Door 1: a command line (`node ember-kit.mjs play ...`). Every coding agent has a shell; it can loop, write tests and look at the PNG files. Door 2: `node ember-kit.mjs mcp`, the same functions as a small MCP server over stdio: pictures come straight into the conversation, and clients without a shell can use it.
+Not chosen: an MCP server on our own server (we would run strangers' games and pay for it; it cannot read the user's files) and an MCP server alone (an agent could not write a test that loops, and each step would cost a round through the model).
+Proof (31 December, live site, Node 22): engine ready in 21 ms, a 3D game compiled in 116 ms, 1,800 ticks (30 s of play) of Ridge Run in 1.3 s with a right picture.
+
+## Phase 1 (this job)
+### Commands (each: exit 0 good, 1 the game failed, 2 wrong use; `--json` for a machine)
+- `init [DIR]`: writes the project: `game/main.ember` (a tiny playable game), `tests/first.test.mjs`, the skills for both agents, the MCP entry for both, `AGENTS.md` and a `CLAUDE.md` that points to it. NEVER overwrites a file; an existing JSON config is merged (other entries stay, broken JSON is left alone and reported). Says what it wrote.
+- `check FILE|DIR`: compile; each finding as `file:line:col message` (several files through the page's own `cart_bundle.js`, so line numbers are those of the user's file).
+- `play FILE|DIR --keys "right 30, right+a 4, wait 20, (left 5, a 2) x3" [--ticks N] [--seed N] [--shots 0,60,120|every:30] [--sheet out.png] [--watch "gx,gy,score"] [--saves DIR]`: runs, reports ticks, end (ok, stopped with a fault: message, file, line), peak and mean cost against the budget in per cent, trace lines, watched values at each shot, sounds started; writes pictures (3x, with the light plane as the page shows it) and one contact sheet with the tick under each picture.
+- `test [FILES]`: runs `tests/*.test.mjs`; each exports tests that get a game object: `hold(keys, n)`, `press(key)`, `wait(n)`, `get('name')`, `get('arr[3]')`, `shot(name)`, `pixel(x,y)`, `log()`, `cost()`, `saves`, `restart({keepSaves:true})`, `until(fn, maxTicks)`. A small `expect`. Same seed, same keys, same result.
+- `soak FILE [--runs 50] [--ticks 3600]`: random but repeatable players; finds faults, ticks over budget, a picture that never changes; prints the seed and the key script that repeats a finding.
+- `docs [WORDS]`: searches the guide and the natives' signatures (from the page's own data), prints a few hits; `docs --list`.
+- `link FILE|DIR`: the page's own share address (`#share=...`, same code as cart_share.js) that opens the game in the web app; says so when the game is too long for it.
+- `mcp`: tools `ember_check`, `ember_play` (pictures as image content), `ember_test`, `ember_soak`, `ember_docs`, `ember_link`; server `instructions`; JSON-RPC over stdio, newline separated; nothing but protocol on stdout.
+- `update`: fetches kit, engine and skills of the site's present stamp. `version`.
+### The engine
+From the site, by the stamp in `<meta name="ember-build">`. The site answers 200 with the start page for a path that does not exist: check the content, never trust the status alone. A manifest `agent/manifest.json` (made at staging) lists every file the kit needs with length and SHA-256; a file that does not match is not used. Offline: the cache. `--site URL` / `EMBER_SITE` for a local copy.
+### Reading a game's state
+The web module cannot read globals. New export `ec_watch(name)` on `ec::watch_value` / `read_global_i64` (ember_console.hpp:108 to 122), so that `get('score')` works in the kit. Read only. An older module without it: a clear message.
+### Skills
+Source: `ai-skills/ember-language`, `ai-skills/ember-console` (kept as they are, one source) and a new third, `ai-skills/ember-game-maker`: the way of working (idea, smallest playable version, play it, look at the pictures, test, soak, link), how to use the kit, what makes a game good here (clear at once what to do next, decisions instead of busywork, readable picture at 160 x 144, sound), the ten most frequent mistakes with the compiler's message for each. Written from REAL errors: let a fresh agent make a game with it and note what it got wrong.
+### The website
+`web/console/agent/` : `ember-kit.mjs`, the skills (copied at staging), `manifest.json`, `index.html` (a page in the site's look: one command to copy for Claude Code, one for Antigravity, what one can say to the agent, one picture). Real `/llms.txt`. A link "Make games with your own AI agent" where the page offers help. Works on a phone.
+### Plugin
+`plugins/ember-pocket/` as a Claude Code plugin (skills and MCP) with a marketplace file in this repository; Antigravity's CLI can import a Claude Code plugin (`agy plugin install`). Exact formats: see the section "Facts about both agents" below.
+### Safety
+Games run in the WebAssembly sandbox. The MCP server reads and writes only below the project folder (resolve links, refuse `..` and absolute paths outside). No login, no key, no telemetry; publishing stays with the person in the browser. The kit prints what it fetches from where.
+
+## Phase 2 (after it)
+`node ember-kit.mjs live`: serves the page from the cache on 127.0.0.1 with the project's game, which swaps itself, state kept, at every save: the person plays while the agent builds. (Not a socket from the public page to the person's computer: Chrome asks for permission for that since 2026.) A panel "Your agent" in the web app. Sound as WAV. Touch, a second pad.
+
+## Done when
+A fresh agent of each kind (Claude Code, Antigravity) in an empty folder, given only the one command from the page and "make me a small game about a lighthouse", delivers a game that compiles, is tested, and opens in the web app by its link.
+
+## Facts about both agents
+Read on 31 December 2026 from code.claude.com/docs and from the documentation shipped with Antigravity's CLI.
+
+### Claude Code
+- Project `.mcp.json`: {"mcpServers":{"ember":{"type":"stdio","command":"node","args":["${CLAUDE_PROJECT_DIR:-.}/ember-kit.mjs","mcp"],"env":{}}}}. ${VAR} and ${VAR:-default} work in command, args, env. The user is asked once to approve a project's server.
+- Plugin: `.claude-plugin/plugin.json` (only `name` required; kebab-case), `skills/<name>/SKILL.md` and `.mcp.json` at the plugin's root; `${CLAUDE_PLUGIN_ROOT}` there. Marketplace: `.claude-plugin/marketplace.json` at the root of the repository: name, owner{name}, plugins[{name, source}]; source "./plugins/ember-pocket" works for a cloned repository; {source:"git-subdir", url, path, ref} fetches only that folder.
+- Commands: `/plugin marketplace add ConnorBP/ember-lang`, `/plugin install ember-pocket@<marketplace>`; shell: `claude plugin marketplace add ...`, `claude plugin install ...`. A marketplace added as a plain URL cannot use relative sources (use git-subdir).
+- Skills: `.claude/skills/<name>/SKILL.md`; description (first 1,536 characters count, key use first); under 500 lines, more in files beside it.
+- MCP results: PNG images are shown to the model; text over 25,000 tokens or 50,000 characters goes to a file: keep results short. Server `instructions` are cut at 4,096 characters and are loaded at the start (tools may load later by search): say in the first words what the server is for. Tool descriptions: search words first.
+- A stdio server must start within 30 s; idle limit 30 minutes.
+- Permissions: {"permissions":{"allow":["mcp__ember__*","Bash(node ember-kit.mjs *)"]}} (offer it, never write it without saying so).
+### Antigravity (CLI and IDE)
+- Workspace folder `.agents/`: skills in `.agents/skills/<name>/SKILL.md` (same format), rules in `AGENTS.md` / `GEMINI.md`. 
+- MCP: global `~/.gemini/config/mcp_config.json`; workspace `.agents/mcp_config.json` (the website's docs name it; the docs shipped with the CLI name only the global file and `plugins/<name>/mcp_config.json`: TEST which one the installed version reads; a workspace plugin `.agents/plugins/ember-pocket/{plugin.json,mcp_config.json,skills/}` is the documented fallback). Format {"mcpServers":{"ember":{"command":"node","args":[...],"env":{}}}}. No variables documented: use an absolute path written by `init`.
+- `agy plugin install` imports a Claude Code plugin (`.claude-plugin/plugin.json`). `/mcp` shows the servers.
+- In Restricted Mode a workspace's servers stay off until the folder is trusted.
