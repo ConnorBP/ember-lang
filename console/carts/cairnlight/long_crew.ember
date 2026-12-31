@@ -131,7 +131,7 @@ fn cw_straight(i: i64) {          // outside the village's flat, and where a wal
     let b: i64 = FW_BODY + i; let k: i64 = i * FW_WPS + fw_wpi[i]; let x: i64 = fw_bx(i); let z: i64 = fw_bz(i); let y: i64 = fw_by(i);
     let dx: i64 = fw_wpx[k] * 256 + 128 - x; let dz: i64 = fw_wpz[k] * 256 + 128 - z; let d: i64 = max(abs(dx), abs(dz)) + (min(abs(dx), abs(dz)) >> 1);
     if (d < 40) { fw_reach(i, k); return; }
-    let nx: i64 = x + (dx * 9) / d; let nz: i64 = z + (dz * 9) / d;
+    let nx: i64 = x + (dx * 13) / d; let nz: i64 = z + (dz * 13) / d;
     let gy: i64 = cw_far(nx >> 8, nz >> 8) ? cw_ground(nx >> 8, nz >> 8, y >> 8) * 256 : fw_vy * 256;
     body_set(b, nx, clamp(gy, y - 40, y + 40), nz); body_vel(b, 0, 0, 0);
     fw_turn(i, fi_bearing(dx, dz), 160); fw_gt[i] = (fw_gt[i] + 250) & 4095;
@@ -161,13 +161,27 @@ fn cw_cheer() { cw_rt = 240; for (let mut i: i64 = 0; i < fw_n; i += 1) { if (cw
 fn cw_puff() { cw_pt = 14; cw_px = bd_x; cw_py = bd_y; cw_pz = bd_z; if ((ob_vstep[ob_av] & 3) == 1 && fl_d2(bd_x, bd_y, bd_z) < 400) { voice(3, 4); tone(230 + (bd_y & 3) * 40, 120, 40); } }          // (a knock of wood on wood for every fourth block)
 // may a block be put into the cell? Not where you stand (it waits); a load, a boat or a heap that lies there is moved out of the way first, so nothing is walled in
 fn cw_clear(x: i64, y: i64, z: i64) -> bool {
-    if (g_px + HW > x * 256 && g_px - HW < x * 256 + 256 && g_pz + HW > z * 256 && g_pz - HW < z * 256 + 256 && g_py < y * 256 + 256 && g_py + BH > y * 256) { return false; }
+    if (abs(g_px - x * 256 - 128) < HW + 128 && abs(g_pz - z * 256 - 128) < HW + 128 && g_py < y * 256 + 256 && g_py + BH > y * 256) { return false; }
     let o: i64 = ld_at(x, y, z);
-    if (o > 0) { cw_yard(ob_drawing(ob_av, ob_vph[ob_av] >= 3 ? 1 : 0), 4); let yy: i64 = ld_spot(cw_x, cw_y, cw_z); if (yy < 0 || ld_at(cw_x, yy, cw_z) != 0) { return false; } thing_set(o, 1, cw_x); thing_set(o, 2, yy); thing_set(o, 3, cw_z); }
-    if (y <= LL_SEA + 2) { let n: i64 = thing_near(x, z, 1, BT_KIND); if (n > 0) { let b: i64 = thing_nth(0); if (bt_on && b == bt_id) { return false; } if (mh_quay()) { thing_set(b, 1, ob_hbx); thing_set(b, 2, LL_SEA + 1); thing_set(b, 3, ob_hbz); } } }
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0 && (g_it_x[i] >> 8) == x && (g_it_y[i] >> 8) == y && (g_it_z[i] >> 8) == z) { g_it_y[i] += 256; body_set(16 + i, g_it_x[i], g_it_y[i], g_it_z[i]); } }
+    if (o > 0) { if (!cw_aside(o)) { return false; } }
+    if (y <= LL_SEA + 2) { if (!cw_boat(x, z)) { return false; } }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { cw_heap(i, x, y, z); } }
     return true;
 }
+fn cw_aside(o: i64) -> bool {          // a load that lies in the way: into the yard, four rows on
+    for (let mut n: i64 = 3; n < 9; n += 1) {
+        cw_yard(cw_d(), n); let y: i64 = ld_spot(cw_x, cw_y, cw_z);
+        if (y >= 0 && ld_at(cw_x, y, cw_z) == 0) { thing_set(o, 1, cw_x); thing_set(o, 2, y); thing_set(o, 3, cw_z); return true; }
+    }
+    return false;
+}
+fn cw_boat(x: i64, z: i64) -> bool {
+    if (thing_near(x, z, 1, BT_KIND) == 0) { return true; }
+    let b: i64 = thing_nth(0); if (bt_on && b == bt_id) { return false; }
+    if (mh_quay()) { thing_set(b, 1, ob_hbx); thing_set(b, 2, LL_SEA + 1); thing_set(b, 3, ob_hbz); }
+    return true;
+}
+fn cw_heap(i: i64, x: i64, y: i64, z: i64) { if ((g_it_x[i] >> 8) == x && (g_it_y[i] >> 8) == y && (g_it_z[i] >> 8) == z) { g_it_y[i] += 256; body_set(16 + i, g_it_x[i], g_it_y[i], g_it_z[i]); } }
 
 // ---- the harbour's place ----
 global mh_x: i64 = 0; global mh_z: i64 = 0; global mh_r: i64 = 0;          // the cell asked for; how far out the search has looked (over MH_FAR: done)

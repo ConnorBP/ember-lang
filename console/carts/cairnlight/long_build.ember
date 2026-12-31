@@ -48,53 +48,63 @@ const BD_M: i64[154] = [
 const BD_NB: i64[4] = [23, 18, 31, 22];           // boxes in each drawing's list
 global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell): its box, its place in the drawing, its class
 global bd_x: i64 = 0; global bd_y: i64 = 0; global bd_z: i64 = 0;                                                        // ... and in the world (bd_place)
-global bd_tot: i64[8];
-global bc_d: i64 = 0 - 1; global bc_b: i64 = 0; global bc_k: i64 = 0; global bc_v: i64 = 0;          // the box the last answer came from: it begins at step bc_k and holds bc_v cells (the next step is asked next: no search from the first box)
 fn bd_g(d: i64, i: i64) -> i64 { return d >= 4 ? BM[BM_AT[d - 4] * 7 + i] : (d == 0 ? BD_W[i] : (d == 1 ? BD_H[i] : (d == 2 ? BD_S[i] : BD_M[i]))); }
 fn bd_boxes(d: i64) -> i64 { return d >= 4 ? BM_AT[d - 3] - BM_AT[d - 4] : BD_NB[d]; }
-fn bd_vol(d: i64, b: i64) -> i64 {
-    let o: i64 = b * 7; let w: i64 = bd_g(d, o + 3) - bd_g(d, o) + 1; let dd: i64 = bd_g(d, o + 5) - bd_g(d, o + 2) + 1;
-    return (bd_g(d, o + 4) - bd_g(d, o + 1) + 1) * (bd_g(d, o + 6) >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd);
+// The drawing that is built now as a table, made three boxes a tick before its first step: the two corners of a box in eight bits a part (+ 64), its class, and the step it begins at. So the step's cell is found
+// at once, and "did an earlier box hold this cell?" is two subtractions a box and not six comparisons
+global bp_d: i64 = 0 - 1; global bp_n: i64 = 0; global bp_b: i64 = 0; global bp_lo: i64[64]; global bp_hi: i64[64]; global bp_c: i64[64]; global bp_k: i64[65];
+const BP_G: i64 = 0x808080;
+global bp_all: i64 = 1;
+fn bd_ready(d: i64) -> bool { return (bp_d == d && bp_n >= bp_all) || bd_fill(d); }
+fn bd_fill(d: i64) -> bool {
+    if (bp_d != d) { bp_d = d; bp_n = 0; bp_b = 0; bp_k[0] = 0; bp_all = bd_boxes(d); }
+    let all: i64 = bp_all;
+    for (let mut n: i64 = 0; n < 3 && bp_n < all; n += 1) {
+        let o: i64 = bp_n * 7; let x0: i64 = bd_g(d, o); let y0: i64 = bd_g(d, o + 1); let z0: i64 = bd_g(d, o + 2); let x1: i64 = bd_g(d, o + 3); let y1: i64 = bd_g(d, o + 4); let z1: i64 = bd_g(d, o + 5); let c: i64 = bd_g(d, o + 6);
+        bp_lo[bp_n] = (x0 + 64) | ((y0 + 64) << 8) | ((z0 + 64) << 16); bp_hi[bp_n] = (x1 + 64) | ((y1 + 64) << 8) | ((z1 + 64) << 16) | BP_G; bp_c[bp_n] = c;
+        let w: i64 = x1 - x0 + 1; let dd: i64 = z1 - z0 + 1; bp_k[bp_n + 1] = bp_k[bp_n] + (y1 - y0 + 1) * (c >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd); bp_n += 1;
+    }
+    return bp_n >= all;
 }
-fn bd_count_to(d: i64, n: i64) -> i64 { let mut s: i64 = 0; for (let mut b: i64 = 0; b < n; b += 1) { s += bd_vol(d, b); } return s; }
-fn bd_count(d: i64) -> i64 { if (bd_tot[d] == 0) { bd_tot[d] = bd_count_to(d, bd_boxes(d)); } return bd_tot[d]; }
+fn bd_all(d: i64) { while (!bd_ready(d)) { } }          // (for whoever asks out of turn)
+fn bd_count_to(d: i64, n: i64) -> i64 { bd_all(d); return bp_k[n]; }          // the steps of the first n boxes
+fn bd_count(d: i64) -> i64 { bd_all(d); return bp_k[bp_all]; }
 // the k-th cell of drawing d (0 to bd_count - 1): left in bd_cx.., false when k is past the end. A box goes up layer by layer; a hollow one round its four sides
 fn bd_cell(d: i64, k: i64) -> bool {
-    if (k < 0 || k >= bd_count(d)) { return false; }
-    if (d != bc_d || k < bc_k) { bc_d = d; bc_b = 0; bc_k = 0; bc_v = bd_vol(d, 0); }
-    while (k >= bc_k + bc_v) { bc_k += bc_v; bc_b += 1; bc_v = bd_vol(d, bc_b); }
-    let o: i64 = bc_b * 7; let r: i64 = k - bc_k; let x0: i64 = bd_g(d, o); let z0: i64 = bd_g(d, o + 2); let w: i64 = bd_g(d, o + 3) - x0 + 1; let dd: i64 = bd_g(d, o + 5) - z0 + 1; let c: i64 = bd_g(d, o + 6);
-    bd_cb = bc_b; bd_cls = c & (BD_HOLLOW - 1);
-    if (c < BD_HOLLOW) { bd_cx = x0 + r % w; bd_cz = z0 + (r / w) % dd; bd_cy = bd_g(d, o + 1) + r / (w * dd); return true; }
-    let n: i64 = 2 * (w + dd) - 4; let j: i64 = r % n; bd_cy = bd_g(d, o + 1) + r / n;
+    bd_all(d);
+    if (k < 0 || k >= bp_k[bp_n]) { return false; }
+    if (k < bp_k[bp_b]) { bp_b = 0; }
+    while (k >= bp_k[bp_b + 1]) { bp_b += 1; }          // (the next step is asked next: no search from the first box)
+    let lo: i64 = bp_lo[bp_b]; let hi: i64 = bp_hi[bp_b]; let c: i64 = bp_c[bp_b]; let r: i64 = k - bp_k[bp_b]; let x0: i64 = (lo & 255) - 64; let y0: i64 = ((lo >> 8) & 255) - 64; let z0: i64 = (lo >> 16) - 64; let w: i64 = (hi & 127) - (lo & 127) + 1; let dd: i64 = ((hi >> 16) & 127) - ((lo >> 16) & 127) + 1;
+    bd_cb = bp_b; bd_cls = c & (BD_HOLLOW - 1);
+    if (c < BD_HOLLOW) { bd_cx = x0 + r % w; bd_cz = z0 + (r / w) % dd; bd_cy = y0 + r / (w * dd); return true; }
+    bd_round(r, x0, y0, z0, w, dd); return true;
+}
+fn bd_round(r: i64, x0: i64, y0: i64, z0: i64, w: i64, dd: i64) {
+    let n: i64 = 2 * (w + dd) - 4; let j: i64 = r % n; bd_cy = y0 + r / n;
     if (j < w) { bd_cx = x0 + j; bd_cz = z0; } else if (j < w + dd - 1) { bd_cx = x0 + w - 1; bd_cz = z0 + j - w + 1; }
     else if (j < 2 * w + dd - 2) { bd_cx = x0 + 2 * w + dd - 3 - j; bd_cz = z0 + dd - 1; } else { bd_cx = x0; bd_cz = z0 + n - j; }
-    return true;
 }
 // where the cell lies in the world: the harbour's (drawing 5) at the water, turned to it; all others round the middle of the square
 fn bd_place(d: i64) {
     if (d == 5) { mh_cell(bd_cx, bd_cz); bd_x = mh_x; bd_z = mh_z; bd_y = LL_SEA + bd_cy; return; }
     bd_x = fw_vx + bd_cx; bd_y = fw_vy + bd_cy; bd_z = fw_vz + bd_cz;
 }
+// what a class is made of; the wall, the roof and the floor (0 here) are the land's own
+const BD_BLK: i64[27] = [0, 0, 0, 0, B_WOOD, B_WIN_LIT, B_LAMP, B_BOARDS, B_BELL, B_WORKSTONE, B_HEARTH, 94, B_SIGN, B_LOAM,      // 11: an older ladder (B_LADDER_1 + 2)
+    93, B_SLAB, B_BRICKS, B_WOOD, B_CLINKER, 0, 0, 0, B_SLATEBRICK, B_LADDER, B_LADDER, B_PLASTER, B_LADDER_1];                          // 14: a scaffold's ladder (B_LADDER_1 + 1)
 fn bd_block(land: i64, cls: i64) -> i64 {
-    let l: i64 = clamp(land, 0, 7) * 3;
-    if (cls == BD_WALL) { return BD_LAND[l]; } if (cls == BD_ROOF) { return BD_LAND[l + 1]; } if (cls == BD_FLOOR) { return BD_LAND[l + 2]; }
-    if (cls == BD_BEAM || cls == BD_SCAF || cls == BD_PILE) { return B_WOOD; } if (cls == BD_WIN) { return B_WIN_LIT; } if (cls == BD_LAMP) { return B_LAMP; } if (cls == BD_BOARDS) { return B_BOARDS; }
-    if (cls == BD_BELL) { return B_BELL; } if (cls == BD_STONE) { return B_WORKSTONE; } if (cls == BD_HEARTH) { return B_HEARTH; } if (cls == BD_LADDER) { return B_LADDER_1 + 2; }
-    if (cls == BD_SIGN) { return B_SIGN; } if (cls == BD_BED) { return B_LOAM; } if (cls == BD_SLAB) { return B_SLAB; } if (cls == BD_BRICK) { return B_BRICKS; }
-    if (cls == BD_CROWN) { return B_CLINKER; } if (cls == BD_BASE) { return B_SLATEBRICK; } if (cls == BD_LADZ) { return B_LADDER; } if (cls == BD_ROPE) { return mh_rope(); } if (cls == BD_FLAG) { return B_PLASTER; }
-    return 0;
+    if (cls >= BD_WALL && cls <= BD_ROOF) { return BD_LAND[clamp(land, 0, 7) * 3 + (cls == BD_WALL ? 0 : (cls == BD_ROOF ? 1 : 2))]; }
+    return cls == BD_ROPE ? mh_rope() : BD_BLK[cls];
 }
-// the block that an EARLIER box of drawing d puts into the cell (x, y, z) of the one being built (the last box before bd_cb that holds it), or -1: what the drawing itself has put there
-fn bd_prev(d: i64, land: i64, x: i64, y: i64, z: i64) -> i64 {
-    for (let mut b: i64 = bd_cb - 1; b >= 0; b -= 1) { if (bd_in(d, b * 7, x, y, z)) { return bd_block(land, bd_g(d, b * 7 + 6) & (BD_HOLLOW - 1)); } }
+// the block that an EARLIER box of the drawing puts into the cell (x, y, z) of the one being built (the last box before bd_cb that holds it), or -1: what the drawing itself has put there
+fn bd_prev(land: i64, x: i64, y: i64, z: i64) -> i64 {
+    let p: i64 = (x + 64) | ((y + 64) << 8) | ((z + 64) << 16); let g: i64 = p | BP_G;
+    let mut b: i64 = bd_cb - 1;
+    while (b >= 0) { if (((g - bp_lo[b]) & (bp_hi[b] - p) & BP_G) == BP_G && (bp_c[b] < BD_HOLLOW || bd_side(b, x, z))) { return bd_block(land, bp_c[b] & (BD_HOLLOW - 1)); } b -= 1; }
     return 0 - 1;
 }
-fn bd_in(d: i64, o: i64, x: i64, y: i64, z: i64) -> bool {
-    let x0: i64 = bd_g(d, o); let x1: i64 = bd_g(d, o + 3); if (x < x0 || x > x1) { return false; }
-    let z0: i64 = bd_g(d, o + 2); let z1: i64 = bd_g(d, o + 5); if (z < z0 || z > z1 || y < bd_g(d, o + 1) || y > bd_g(d, o + 4)) { return false; }
-    return bd_g(d, o + 6) < BD_HOLLOW || x == x0 || x == x1 || z == z0 || z == z1;
-}
+fn bd_side(b: i64, x: i64, z: i64) -> bool { let lo: i64 = bp_lo[b]; let hi: i64 = bp_hi[b]; return x + 64 == (lo & 255) || x + 64 == (hi & 127) || z + 64 == (lo >> 16) || z + 64 == ((hi >> 16) & 127); }
 // is v what the land's rule puts at the top of the village's flat at (x, z)? Trodden stone on the ways and in the square, the land's own ground beside them (a floor of yours is not)
 fn bd_own(v: i64, x: i64, z: i64) -> bool {
     let ax: i64 = abs(x - fw_vx); let az: i64 = abs(z - fw_vz);
@@ -107,6 +117,6 @@ fn bd_may(d: i64, land: i64, v: i64) -> bool {
     if (v == 0) { return true; }
     if (d == 5) { if (is_water(v) || v == B_REEDS || v == B_LEAF || v == B_RLEAF) { return true; } }
     else if (bd_cy == 0 - 1 && bd_own(v, bd_x, bd_z)) { return true; }
-    let p: i64 = bd_prev(d, land, bd_cx, bd_cy, bd_cz);
+    let p: i64 = bd_prev(land, bd_cx, bd_cy, bd_cz);
     return p >= 0 && v == p;
 }

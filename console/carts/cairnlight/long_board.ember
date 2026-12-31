@@ -202,12 +202,13 @@ fn ob_build_tick() {
     let ph: i64 = ob_vph[vi];
     if (ph == 3 && (ob_vsite[vi] == 0 && mh_r <= MH_FAR)) { mh_ring(); ob_water = ob_vsite[vi] != 0; }
     if (!(ph == 0 && ob_vload[vi] == 1) && ph != 1 && ph != 4) { return; }
-    if ((fw_ws != 2 && fw_ws != 0) || !cw_there(ph)) { return; }          // (the loads are on their way to the building place)
+    let d: i64 = ob_drawing(vi, ph == 4 ? 1 : 0); if (!bd_ready(d)) { return; }
+    let end: i64 = ob_steps(ph, d);
+    if ((fw_ws != 2 && fw_ws != 0) || !(cw_there(ph) || (d == 5 && ob_vstep[vi] < bd_count_to(5, 1)))) { return; }          // (the loads are on their way to the building place; the lanterns on the way to the harbour stand before them)
     ob_bt += 1; if (ob_bt < ob_bw) { return; }
     ob_bt = 0; ob_bw = 1;
-    let d: i64 = ob_drawing(vi, ph == 4 ? 1 : 0); let end: i64 = ob_steps(ph, d);
-    // up to six cells that stand already are passed over in one go; the first one that is put ends it
-    for (let mut n: i64 = 0; n < 6; n += 1) {
+    // up to three cells that stand already are passed over in one go; the first one that is put ends it
+    for (let mut n: i64 = 0; n < 3; n += 1) {
         let k: i64 = ob_vstep[vi];
         if (k >= end) { if (ph != 0) { ob_build_end(d); } return; }
         if (!bd_cell(d, k)) { return; }
