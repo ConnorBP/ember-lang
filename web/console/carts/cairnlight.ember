@@ -3297,13 +3297,13 @@ fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET) || g_world == 3; }
 
 const NGRP: i64 = 5;
-const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1, 0, 0];
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
     if (g == 2) { return text("FOOD"); }
     if (g == 3) { return text("LIGHT"); }
-    return text("CAIRNS");
+    return text("BUILD");
 }
 
 fn goal_recipe() -> i64 {
@@ -5967,13 +5967,27 @@ fn stations_scan() {
     g_stn = m;
 }
 
+fn rec_tier(r: i64) -> i64 {
+    if (rec(r, 0) == I_BRONZE) { return 1; }
+    let mut t: i64 = 0;
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let k: i64 = rec(r, 3 + 2 * j);
+        if (k == I_SKYIRON) { return 2; }
+        if (k == I_BRONZE) { t = 1; }
+    }
+    return t;
+}
+
 fn build_order() {
     let mut ok: i64 = 0;
     for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
-    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+    for (let mut r: i64 = 0; r < NREC; r += 1) {
+        if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) != 0) { g_order[n] = r; n += 1; }
+    }
+    for (let mut tier: i64 = 0; tier < 3; tier += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if (REC_GRP[r] == g_mk_grp && rec_here(r) && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) == 0 && rec_tier(r) == tier) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
@@ -7758,7 +7772,8 @@ fn bundles_draw() {
 }
 
 fn draw_pause() {
-    panel(14, 30, 132, 84);
+    let ll: bool = g_world == 3;
+    panel(ll ? 6 : 14, 30, ll ? 148 : 132, ll ? 92 : 84);
     ctext(36, C_SAND, "PAUSED");
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
@@ -7767,6 +7782,10 @@ fn draw_pause() {
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
     ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
+    if (ll) {
+        color(C_LINE); rect(8, 111, 144, 1);
+        fi_strip_key(114);
+    }
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
     let done: bool = ((g_done >> i) & 1) != 0;
@@ -7799,8 +7818,9 @@ fn draw_ledger() {
     cursor(8, 112);
     if (b >= 0) {
         color(C_FROST); text("BUNDLE "); num(dist2d(g_px, g_pz, g_bd_x[b] * 256, g_bd_z[b] * 256) / 256); text(" BLOCKS AWAY");
-    } else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
-    else if (g_world != 3) { text("X DONE   > NOW   - NEXT"); }
+    } else if (g_world == 3) { fi_strip_key(112); }
+    else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
+    else { text("X DONE   > NOW   - NEXT"); }
 
     let mut n: i64 = 0;
     for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }
@@ -19079,7 +19099,16 @@ fn lf_draw() {
 
 
 global fi_look_i: i64 = 0 - 1; global fi_look_t: i64 = 0;
-fn fi_house(x: i64, c: i64) { color(c); rect(x - 2, 1, 5, 3); rect(x - 1, 0, 3, 1); color(C_TEXT_SHADOW); pset(x, 2, C_TEXT_SHADOW); pset(x, 3, C_TEXT_SHADOW); }
+fn fi_house_at(x: i64, y: i64, c: i64) { color(c); rect(x - 2, y + 1, 5, 3); rect(x - 1, y, 3, 1); color(C_TEXT_SHADOW); pset(x, y + 2, C_TEXT_SHADOW); pset(x, y + 3, C_TEXT_SHADOW); }
+fn fi_house(x: i64, c: i64) { fi_house_at(x, 0, c); }
+fn fi_strip_key(y: i64) {
+    let mut x: i64 = 8;
+    color(C_DIM); cursor(x, y); x = text("STRIP:") + 4;
+    fi_house_at(x + 2, y, C_FLAME); color(C_TEXT); cursor(x + 7, y); x = text("HOME") + 5;
+    color(C_FLAME); rect(x, y, 1, 4); color(C_AMBER); rect(x, y, 1, 1); color(C_TEXT); cursor(x + 3, y); x = text("LIT") + 5;
+    color(C_FROST); rect(x, y, 1, 4); color(C_TEXT); cursor(x + 3, y); x = text("ANSWERS") + 5;
+    color(C_LINE); rect(x, y + 2, 1, 2); color(C_DIM); cursor(x + 3, y); text("COLD");
+}
 fn fi_panel_up() -> bool { return fi_m_t > 0 || (g_hint_now >= 0 && g_set_hints != 0); }
 const FI_STRIP: i64 = 5;
 fn fi_strip() {

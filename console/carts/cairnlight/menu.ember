@@ -1,7 +1,7 @@
 // CAIRNLIGHT - the satchel and making. The game does not stop while it is open (QUIET worlds stop). Two pages, L1 and R1 turn them.
 //   SATCHEL  a grid of 8 x 3 (the bottom row is the hotbar), the belt, and an open crate or pannier above.  A takes and puts (swaps), X splits a stack,
 //            Y sends a stack to the crate and back (with no crate: eats the food, sharpens), B or START closes.
-//   MAKE     five groups (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS; L1 and R1 change the group, the last is remembered): the recipes with what you have against what they need
+//   MAKE     five groups (TOOLS, HOUSE, FOOD, LIGHT, BUILD; L1 and R1 change the group, the last is remembered): the recipes with what you have against what they need
 //            and what they are for, what can be made now first, the one the goal needs next marked. A makes one, X makes five. Rows you cannot make show what is missing.
 //            The workstone, a lit hearth and a lit kiln within four blocks add their rows.
 
@@ -49,14 +49,28 @@ fn stations_scan() {
     if (k >= 0 && g_f_a[k] == 0) { m = m | 8; }
     g_stn = m;
 }
-// the list of the page's group: the ones you can make first, then the rest
+// display tier when not yet makeable: early/slate/wood recipes come before bronze, bronze before sky-iron
+fn rec_tier(r: i64) -> i64 {
+    if (rec(r, 0) == I_BRONZE) { return 1; }
+    let mut t: i64 = 0;
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let k: i64 = rec(r, 3 + 2 * j);
+        if (k == I_SKYIRON) { return 2; }
+        if (k == I_BRONZE) { t = 1; }
+    }
+    return t;
+}
+// the list of the page's group: the ones you can make first, then early recipes, then bronze, then sky-iron
 fn build_order() {
-    let mut ok: i64 = 0;       // a bit a recipe: 35 fit
+    let mut ok: i64 = 0;       // a bit a recipe: 64 fit
     for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
-    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+    for (let mut r: i64 = 0; r < NREC; r += 1) {
+        if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) != 0) { g_order[n] = r; n += 1; }
+    }
+    for (let mut tier: i64 = 0; tier < 3; tier += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if (REC_GRP[r] == g_mk_grp && rec_here(r) && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) == 0 && rec_tier(r) == tier) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;

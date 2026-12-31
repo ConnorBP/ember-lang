@@ -246,6 +246,12 @@ async function makeSection() {
     for (let k = 0; k < i; k++) await b.press(BTN.DOWN, 2); await b.press(BTN.A, 4); check((await inv(b, K.I_BUCKET)) === 1 && (await inv(b, K.B_BOARDS)) === 0 && (await inv(b, K.I_RESIN)) === 0, pad + ': 4 boards and 1 resin make a bucket');
     if (dpad) { await b.raw(bit(BTN.RIGHT)); await b.idle(3); const g1 = (await b.cmd(81))[0]; await b.raw(bit(BTN.LEFT)); await b.idle(3); const g2 = (await b.cmd(81))[0]; await b.raw(bit(BTN.SELECT)); await b.idle(3); const p = (await b.cmd(81))[2]; check(g1 === 1 && g2 === 0 && p === 0, 'the D-pad: LEFT and RIGHT change the group, SELECT goes back to the satchel (' + [g1, g2, p] + ')'); }
   }
+  {
+    const n = new Newcomer(CART, { dpad: false }), b = n.b; await n.boot(42); await b.toTitle(); await b.press(BTN.A, 5); await b.cmd(88); await n.empty(); await b.raw(0, 0, -40, 0, 0); await b.idle(5);
+    await b.press(BTN.Y, 8); await b.press(BTN.R1, 3);
+    const e = await b.cmd(81), order = e.slice(5), bi = order.indexOf(32), br = order.indexOf(17);
+    check(e[2] === 1 && e[0] === 0 && bi >= 0 && bi < 8 && br > bi, 'with nothing in the satchel, the bucket stands above bronze on the first screen of TOOLS (bucket row ' + bi + ', bronze row ' + br + ')');
+  }
   const c = await make(mutate(CART, 'if (bag_select()) {', 'if (false) {'), true); control(c.page === 0, 'a D-pad cannot open the make page');
   const isle = await make(CART, false, 1); check(!isle.order.includes(32), 'on the islands, where no water runs, no bucket is offered');
   // every thing a recipe wants has a source in words, and the line fits the page

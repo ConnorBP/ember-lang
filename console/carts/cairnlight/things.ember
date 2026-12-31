@@ -349,15 +349,15 @@ const REC: i64[351] = [
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 // a recipe of this world: the keg belongs to the Long Land (its flame is the pot's, and only there a keg is more than a barrel), the track and the cart, and the bucket (only there water runs)
 fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET) || g_world == 3; }
-// the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
+// the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, BUILD), in the order of REC (within each tier when not makeable)
 const NGRP: i64 = 5;
-const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1, 0, 0];
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
     if (g == 2) { return text("FOOD"); }
     if (g == 3) { return text("LIGHT"); }
-    return text("CAIRNS");
+    return text("BUILD");
 }
 // the recipe the goal line asks for next, or -1: the workstone, then the pick, then the first night's hearth (the cairns have several answers each, so none is marked for them)
 fn goal_recipe() -> i64 {
