@@ -294,7 +294,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh) {
         }
     }
     const CallOutcome o = run_call(r, r.draw_slot, EW_IN_DRAW, int64_t(r.limits.work_draw));
-    std::memcpy(r.store.data(), r.draw_block.data(), r.draw_block.size());
+    if (!r.draw_block.empty()) std::memcpy(r.store.data(), r.draw_block.data(), r.draw_block.size());
     for (const auto& s : r.draw_spans) std::memcpy(s.p, r.draw_bytes.data() + s.off, s.len);
     r.units_last = uint32_t(std::min<uint64_t>(o.used, UINT32_MAX));
     if (o.trapped) {
