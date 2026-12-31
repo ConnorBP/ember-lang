@@ -126,7 +126,46 @@ async function openTab(url, beforeLoad) {
   await c.send('Page.navigate', { url });
   return c;
 }
-async function closeTab(c) { c.close(); await A.send('Target.closeTarget', { targetId: c.id }); await sleep(700); }
+async function closeTab(c) {
+  c.close();
+  await A.send('Target.closeTarget', { targetId: c.id });
+  const end = Date.now() + 5000;
+  while (Date.now() < end) {
+    const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json();
+    if (!list.some((x) => x.id === c.id)) return;
+    await sleep(25);
+  }
+}
+async function waitBlob(c, slotIdx, val, ms = 10000) {
+  const end = Date.now() + ms;
+  const expr = `(function(){
+    if (EP.App.M._ec_blob_pending(${slotIdx}) !== 0) return false;
+    return new Promise(function(resolve){
+      var r = indexedDB.open('ember-pocket-blobs', 1);
+      r.onerror = function(){ resolve(false); };
+      r.onsuccess = function(){
+        var db = r.result;
+        try {
+          var tx = db.transaction('b', 'readonly'), os = tx.objectStore('b'), seen = 0, ok = false;
+          ['a', 'b'].forEach(function(copy){
+            var g = os.get('ember-pocket:v1:blob:hello:${slotIdx}' + copy);
+            g.onsuccess = function(){
+              var v = g.result;
+              if (v && v.bytes && v.bytes[0] === ${val}) ok = true;
+              if (++seen === 2) { db.close(); resolve(ok); }
+            };
+            g.onerror = function(){ if (++seen === 2) { db.close(); resolve(ok); } };
+          });
+        } catch (e) { db.close(); resolve(false); }
+      };
+    });
+  })()`;
+  while (Date.now() < end) {
+    try { if (await c.ev(expr)) return true; } catch (e) { /* loading */ }
+    await sleep(25);
+  }
+  return false;
+}
 async function waitTicking(c, expr, ms = 20000) { for (let t = 0; t < ms; t += 300) { try { if (await c.ev('!!(' + expr + ')')) return true; await fast(c, 2); } catch (e) { /* loading */ } await sleep(100); } return false; }
 async function wait(c, expr, ms = 120000) { for (let t = 0; t < ms; t += 200) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* the page is loading */ } await sleep(200); } return false; }
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
@@ -253,7 +292,7 @@ check(same(got, one), 'and after the page is loaded again (' + JSON.stringify(go
 await build(t); await build(t);
 await waitTicking(t, 'EP.App.M._ec_reg_saved() === 0', 40000);
 const two = { sum: await sum(t), stage: await stageNumber(t), big: 5 };
-await sleep(1500);
+await waitBlob(t, 9, two.big, 10000);
 const n0 = await t.ev('window.__files.length');
 await give(t, file1);
 await wait(t, '!document.getElementById("savesAsk").hidden', 20000);

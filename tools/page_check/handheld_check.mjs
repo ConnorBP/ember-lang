@@ -112,7 +112,7 @@ damaged = true;
 await open(); await openShare(); await clickRow();
 await wait('document.querySelector(".ep-modal-card")'); await clickModal('Make the zip');
 check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card .ep-modal-text"), function(p){return /damaged/.test(p.textContent);})'), 'a damaged program is refused with a clear text');
-await sleep(500);
+await sleep(500); // negative control: confirm no zip download starts after refusal
 check(!fs.readdirSync(dl).some((f) => f.endsWith('.zip') && !f.startsWith('first_')), 'and no zip is made');
 await clickModal('OK');
 damaged = false;

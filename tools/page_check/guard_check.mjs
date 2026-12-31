@@ -67,7 +67,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     check(await wait("!document.getElementById('gpuNote').hidden", 10000), T('slow: after TRY AGAIN on a device that is still slow the page says it again'));
     const cb = await evj("(function () { const r = document.getElementById('gpuCarry').getBoundingClientRect(), b = document.getElementById('gpuNote').getBoundingClientRect(); return { h: r.height, in: r.right <= b.right + 1 && r.bottom <= b.bottom + 1, text: document.getElementById('gpuCarry').textContent }; })()");
     check(cb.text === 'CARRY ON' && cb.h >= (mobile ? 44 : 38) && cb.in, T('slow: CARRY ON is a real target inside the note (' + Math.round(cb.h) + ' px)'));
-    await S.pressSel('#gpuCarry'); await sleep(4000);
+    await S.pressSel('#gpuCarry'); await sleep(4000); // negative control: confirm the dismissed note stays hidden across slow frames
     check((await note()).hidden === true && (await ev("EP.App.renderer().shadeNotice()")) === 'slow', T('slow: after CARRY ON the note stays away while the game is still slow'));
     check((await ev("Array.prototype.filter.call(document.querySelectorAll('#logList > *'), function (x) { return x.textContent.indexOf(" + JSON.stringify(N.slow.slice(0, 40)) + ") >= 0; }).length")) === 1, T('slow: the Log holds the text once'));
     await ev("window.EPS_PACE_LIMITS = undefined");

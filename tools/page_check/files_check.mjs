@@ -46,7 +46,7 @@ const mainWith = (orig, extra) => 'import "' + (extra || 'util.ember') + '";\n' 
 const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
 const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
-const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+const wait = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(25); } return false; };
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
 const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
@@ -68,8 +68,13 @@ const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k
 const text = () => ev('EP.App.editor().getValue()');
 const status = () => ev("document.getElementById('statusText').textContent");
 const chip = () => ev("document.getElementById('statusChip').textContent");
-const selectAllAndType = async (t) => { await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
-const settle = async () => { await sleep(900); };
+const flush = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+const loadCount = () => ev(`(function () { var M = EP.App.M; if (!M) return 0; if (!M.__w3Wrapped) { var orig = M._ec_load; M.__w3Loads = 0; M.__w3Wrapped = true; M._ec_load = function () { M.__w3Loads++; return orig.apply(this, arguments); }; } return M.__w3Loads; })()`);
+const waitLoad = async (before, ms = 5000) => { await wait(`!!(EP.App.M && EP.App.M.__w3Loads > ${before})`, ms); await flush(); };
+let lastLoad = 0;
+const selectAllAndType = async (t) => { lastLoad = await loadCount(); await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
+// Waits for the 450ms edit debounce and compile (_ec_load) after selectAllAndType.
+const settle = async () => { await waitLoad(lastLoad); };
 const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) { await clickSel('#fileTabs .ft-files'); await wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const closeList = async () => { if (await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')")) { await key('Escape', 'Escape', 27); await wait("!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const waitActive = (name, ms = 8000) => wait(`Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab.active .ft-label'), function (e) { return e.textContent === ${JSON.stringify(name)}; })`, ms);
@@ -182,7 +187,7 @@ async function runModule(tag, hash) {
     check((await chip()) === 'LIVE' && (await tabs()).every((x) => !x.err), 'break: fixed, the badge goes and the cart is LIVE');
     const imp = mainWith(orig, 'gone.ember');
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
-    await selectAllAndType(imp); await settle();
+    await selectAllAndType(imp); await wait("/no such file/.test(document.getElementById('logList').textContent)", 5000); await flush();
     const t2 = await tabs();
     check(t2.find((x) => x.name === 'main.ember').err === '1' && /no such file/.test(await ev("document.getElementById('logList').textContent")), 'break: an import of a file that is not there is an error on the import line of main.ember');
     check(await ev("(function () { const e = EP.App.editor(), o = e.getView().start; return !!document.querySelector('.ed-squiggle, .ed-hl .err'); })()"), 'break: the squiggle shows on main.ember');
@@ -216,7 +221,7 @@ async function runModule(tag, hash) {
     await insert('lib'); await key('Enter', 'Enter', 13); await wait("!!document.querySelector('#fileTabs .ft-ask')", 5000);
     const ask = await ev("(document.querySelector('#fileTabs .ft-ask') || {}).textContent || ''");
     check(/1 import line in main\.ember/.test(ask), 'rename: the list offers to update the import line (' + ask.slice(0, 90) + ')');
-    await clickText('#fileTabs .ft-ask button', 'Update'); await settle();
+    await clickText('#fileTabs .ft-ask button', 'Update'); await wait("!document.querySelector('#fileTabs .ft-ask')", 5000); await flush();
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await activeName()) === 'lib.ember', 'rename: the tab is now lib.ember ' + JSON.stringify(await names()));
     await closeList();
     check(await ev('EP.App.editor().canUndo()'), 'rename: the undo history moved with the file');
@@ -245,7 +250,7 @@ async function runModule(tag, hash) {
     await clickText('#fileTabs .ft-label', 'lib.ember'); await waitActive('lib.ember');
     await ev("EP.App.editor().jumpTo(2, 6)");
     const libCaret = await ev('EP.App.editor().getView().start');
-    await sleep(1100);
+    await wait(`(function () { try { var m = JSON.parse(localStorage.getItem(${JSON.stringify(NS + 'files:hello')}) || '{}'); return !!(m.view && m.view['lib.ember'] && m.view['lib.ember'].sel && m.view['lib.ember'].sel[0] === ${libCaret}); } catch (e) { return false; } })()`, 5000);
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'reload: the page loads again');
     await wait("document.querySelectorAll('#fileTabs .ft-tab').length === 2", 10000);
@@ -269,7 +274,7 @@ async function runModule(tag, hash) {
     await clickText('#fileTabs .ft-ask button', 'Cancel'); await wait("!document.querySelector('#fileTabs .ft-ask')", 5000);
     check((await names()).length === 3, 'delete: Cancel keeps the file');
     await clickSel('#fileTabs .ft-act[aria-label="Delete extra.ember"]'); await wait("!!document.querySelector('#fileTabs .ft-ask')", 5000);
-    await clickText('#fileTabs .ft-ask button', 'Delete'); await settle();
+    await clickText('#fileTabs .ft-ask button', 'Delete'); await wait("!document.querySelector('#fileTabs .ft-ask')", 5000); await flush();
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await activeName()) !== 'extra.ember', 'delete: the file and its tab are gone; another tab is active ' + JSON.stringify(await names()));
     check(!(await keys()).some((k) => /extra/.test(k)), 'delete: its storage key is gone ' + JSON.stringify(await keys()));
     await closeList();
@@ -289,7 +294,7 @@ async function runModule(tag, hash) {
     await clickSel('#btnRevert'); await waitConfirm(true);
     const pop = await evj(`{ text: document.getElementById('confirmText').textContent, yes: document.getElementById('confirmYes').textContent, yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
     check(pop.yes === 'Revert file' && pop.yesShown && pop.cart, 'revert: with several files the pop offers Revert file and Revert cart ' + JSON.stringify(pop));
-    await clickSel('#confirmYes'); await settle();
+    await clickSel('#confirmYes'); await waitConfirm(false); await flush();
     check((await text()) === orig && (await names()).length >= 2, 'revert: Revert file puts main.ember back and keeps the other files');
     check((await keys()).indexOf('draft:hello') < 0, 'revert: the entry draft is gone while it equals the original');
     await selectAllAndType(mainWith(orig, 'lib.ember')); await settle();
@@ -301,13 +306,13 @@ async function runModule(tag, hash) {
     check((await activeName()) === 'main.ember' && await ev("document.getElementById('confirmPop').hidden"), 'revert: switching tabs closes the question, which was about the other file');
     await ev(`(${byText('#fileTabs .ft-label', 'lib.ember')}).click()`); await waitActive('lib.ember');
     await clickSel('#btnRevert'); await waitConfirm(true);
-    await clickSel('#confirmCart'); await settle();
+    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'revert: Revert cart is the original one-file cart');
     const k = await keys();
     check(k.join() === 'prev:hello:cart', 'revert: the project it replaced is kept, nothing else is left ' + JSON.stringify(k));
     await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await logLinks()).indexOf('Restore the project') >= 0, 'revert: the Log offers the project back');
-    await clickText('#logList button.link', 'Restore the project'); await settle();
+    await clickText('#logList button.link', 'Restore the project'); await flush();
     check(JSON.stringify(await names()) === '["main.ember","lib.ember","lib-copy.ember"]' && (await text()).indexOf('import "lib.ember";') === 0, 'revert: Restore the project brings the files back ' + JSON.stringify(await names()));
     check((await chip()) === 'LIVE', 'revert: and the cart runs');
     check((await keys()).indexOf('prev:hello:cart') < 0, 'revert: the project Restore replaced was the plain original, which is not kept (the cart has it)');
@@ -316,20 +321,20 @@ async function runModule(tag, hash) {
       await insert(name); await key('Enter', 'Enter', 13); await waitActive(name + '.ember');
       await selectAllAndType(body); await settle();
     };
-    const revertCart = async () => { await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await settle(); };
+    const revertCart = async () => { await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush(); };
     const stored = () => ev(`Object.keys(localStorage).map(function (k) { return k + '=' + localStorage.getItem(k); }).join('\\n')`);
     await revertCart();
     check((await keys()).join() === 'prev:hello:cart', 'revert: the first Revert cart keeps the three-file project ' + JSON.stringify(await keys()));
     await newFile('keepme', '// P1 PRECIOUS TEXT\n');
     await clickSel('#btnRevert'); await waitConfirm(true);
     check(/has no original/.test(await ev("document.getElementById('confirmText').textContent")), 'revert: keepme.ember has no original, so only Revert cart is asked');
-    await clickSel('#confirmCart'); await settle();
+    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     const two = await keys();
     const all = await stored();
     check(two.join() === 'prev:hello:cart,prev:hello:cart.2' && /P1 PRECIOUS TEXT/.test(all) && /lib-copy\.ember/.test(all), 'revert: a second Revert cart keeps both projects, the first one is not overwritten ' + JSON.stringify(two));
     const links = await logLinks();
     check(links.filter((l) => l === 'Restore the project').length >= 2, 'revert: the Log offers each kept project');
-    await clickSel('#logList button.link', links.lastIndexOf('Restore the project')); await settle();
+    await clickSel('#logList button.link', links.lastIndexOf('Restore the project')); await flush();
     check(JSON.stringify(await names()) === '["main.ember","lib.ember","lib-copy.ember"]', 'revert: the older kept project comes back as it was ' + JSON.stringify(await names()));
     check((await keys()).filter((k) => /^prev:/.test(k)).join() === 'prev:hello:cart' && /P1 PRECIOUS TEXT/.test(await stored()), 'revert: the other kept project is still there (what it replaced was the plain original) ' + JSON.stringify(await keys()));
     await revertCart();
@@ -351,7 +356,7 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await waitActive('lib.ember');
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await settle();
+    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
 
@@ -366,20 +371,20 @@ async function runModule(tag, hash) {
     await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await keys()).indexOf('prev:hello:cart') >= 0, 'older-stuck: the older draft is kept as a project ' + JSON.stringify(await keys()));
     check(/a draft that hung the compiler earlier is kept in browser storage \((lib\.ember, main\.ember|main\.ember, lib\.ember)\)/.test(await ev("document.getElementById('logList').textContent")), 'older-stuck: the Log says it hung the compiler');
-    await clickText('#logList button.link', 'Restore the project'); await settle();
+    await clickText('#logList button.link', 'Restore the project'); await flush();
     check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore holds it, not compiled yet (' + (await status()).slice(0, 60) + ')');
     check((await keys()).indexOf('stuck:hello') >= 0, 'older-stuck: the new stuck draft stays while the held project is not compiled');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await settle();
+    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     const keptHung = await ev(`(function () { const ns = ${JSON.stringify(NS + 'prev:hello:cart')}; return Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0; }).map(function (k) { return k.slice(${NS.length}) + ':' + JSON.parse(localStorage.getItem(k)).hung; }).join(' '); })()`);
     check(/prev:hello:cart:true/.test(keptHung), 'older-stuck: Revert cart keeps the held project tagged as hung (' + keptHung + ')');
     const stuckSet = () => ev(`localStorage.getItem(${JSON.stringify(NS + 'stuck:hello')}) + '|' + localStorage.getItem(${JSON.stringify(NS + 'fstuck:hello')})`);
     const stuckBefore = await stuckSet();
     const links = await logLinks();
-    await clickSel('#logList button.link', links.lastIndexOf('Restore the project')); await settle();
+    await clickSel('#logList button.link', links.lastIndexOf('Restore the project')); await flush();
     check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore of the tagged project holds it again (' + (await status()).slice(0, 60) + ')');
     await selectAllAndType(older + '// edited\n'); await settle();
     check(!/restored project held/.test(await status()) && (await stuckSet()) === stuckBefore, 'older-stuck: an edit compiles it, and the cart\'s own stuck copy stays (' + (await status()).slice(0, 60) + ')');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await settle();
+    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
 
@@ -389,12 +394,13 @@ async function runModule(tag, hash) {
     await openList(); await clickText('#fileTabs .ft-new', 'New file'); await wait("!!document.querySelector('#fileTabs .ft-input')", 5000);
     await insert('lib'); await key('Enter', 'Enter', 13); await waitActive('lib.ember');
     await ev(`(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()`);
-    await ev(`document.execCommand('insertText', false, ${JSON.stringify(big)})`); await settle();
+    const bigLoad = await loadCount();
+    await ev(`document.execCommand('insertText', false, ${JSON.stringify(big)})`); await waitLoad(bigLoad);
     check((await ev(`localStorage.getItem(${JSON.stringify(NS + 'fdraft:hello:lib.ember')})`)) === big, 'full: the big file is stored');
     await fillStorage(40000);
     await openList(); await clickText('#fileTabs .ft-act', 'Rename'); await wait("!!document.querySelector('#fileTabs .ft-input')", 5000);
     await ev("document.querySelector('#fileTabs .ft-input').select()");
-    await insert('util'); await key('Enter', 'Enter', 13); await settle();
+    await insert('util'); await key('Enter', 'Enter', 13); await wait("/did not take the renamed file/.test(document.getElementById('logList').textContent)", 5000); await flush();
     await closeList();
     check(/did not take the renamed file/.test(await ev("document.getElementById('logList').textContent")) && JSON.stringify(await names()) === '["main.ember","lib.ember"]', 'full: a rename storage cannot hold is refused and says why ' + JSON.stringify(await names()));
     const k = await keys();
@@ -570,7 +576,7 @@ async function runModule(tag, hash) {
     await clickSel('#btnRevert'); await waitConfirm(true);
     const pop = await evj(`{ yes: document.getElementById('confirmYes').textContent, yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
     check(pop.yes === 'Revert file' && pop.yesShown && pop.cart, 'split: a part has an original, so Revert file is offered with Revert cart ' + JSON.stringify(pop));
-    await clickSel('#confirmYes'); await settle();
+    await clickSel('#confirmYes'); await waitConfirm(false); await flush();
     check((await text()) === ptext && (await keys()).filter((k) => k.indexOf('fdraft') >= 0).length === 0 && (await chip()) === 'LIVE', 'split: Revert file puts the part back, drops its stored copy, and the cart is LIVE');
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
     const mtext = partText('homefire', 'main.ember');
@@ -583,13 +589,13 @@ async function runModule(tag, hash) {
     check((await names()).length >= 3 && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: a file added to a shipped cart joins its files');
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: main edited, a part edited and a file added all survive a reload');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await settle();
+    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     const after = await evj('EP.App.session()');
     check(JSON.stringify(after.order) === JSON.stringify(partsOf('homefire')) && after.order.every((n) => after.texts[n] === partText('homefire', n)), 'split: Revert cart restores every file, text and all, and drops the added one');
     check((await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: the replaced project is kept, nothing else is left ' + JSON.stringify(await keys()));
     await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await logLinks()).indexOf('Restore the project') >= 0, 'split: the Log offers the project back');
-    await clickText('#logList button.link', 'Restore the project'); await settle();
+    await clickText('#logList button.link', 'Restore the project'); await flush();
     check((await text()) === mtext + '// a note in main\n' && JSON.stringify((await evj('EP.App.session()')).order) === JSON.stringify(partsOf('homefire').concat(['extra.ember'])), 'split: Restore the project brings all the files back, with the edits');
     await wipeAndReload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: clean again');
@@ -612,13 +618,14 @@ async function runModule(tag, hash) {
     await waitCart('homefire');
     check((await fileCount()) === 'Files (1)' && (await text()) === one && JSON.stringify(await keys()) === '["draft:homefire"]', 'split: it is one file, as it was saved, and nothing is written (' + await fileCount() + ')');
     // typed at the end: a paste of the whole 230 KB cart takes the page minutes on a busy machine, and the check is about the list of files
-    await ev('(function () { const e = EP.App.editor(); e.focus(); const ta = e.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await insert('// more\n'); await settle();
+    const moreLoad = await loadCount();
+    await ev('(function () { const e = EP.App.editor(); e.focus(); const ta = e.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await insert('// more\n'); await waitLoad(moreLoad);
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (1)' && (await text()).endsWith('// more\n'), 'split: an edit of that draft keeps it one file');
     await clickSel('#btnRevert'); await waitConfirm(true);
     const popOne = await evj(`{ yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden, text: document.getElementById('confirmText').textContent }`);
     check(!popOne.yesShown && popOne.cart && /ships as several files/.test(popOne.text), 'split: a one-file project of a cart that ships as several files can only be reverted whole ' + JSON.stringify(popOne));
-    await clickSel('#confirmCart'); await settle();
+    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
     const back = await evj('EP.App.session()');
     check(JSON.stringify(back.order) === JSON.stringify(partsOf('homefire')) && (await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: Revert cart gives the parts back and keeps the one-file draft ' + JSON.stringify(await keys()));
     await wipeAndReload();
