@@ -1839,7 +1839,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] The bell finds only carts whose land is awake.
 - [ ] Loads: `cart_load` is there, nothing in the game puts one in yet; a tub with a load the others have no room for stays on the line when it is struck. The villages' orders bring the loads, and their link by a station (`station_offer`).
 - [ ] An engine for the cart (`cart_engine`, the boiler of a Great Cairn); track at a third of the price at the workshop of the Teeth.
-- [ ] A point and a stop look the same from all four sides: their number holds no direction.
+- [x] A point and a stop look the same from all four sides: their number holds no direction. (Neighbor-derived orientation in `console/carts/cairnlight/gpu.ember` `gl_tk_cm`/`gl_tk_look` reusing `vox_skin` track textures, zero save-format break; all 4 dead-end stops & `TK_P0`/`TK_P1` T-junction orientations distinct, covered by `cairnlight_track_dir_test.cjs`. Shader 2 is at `65,036 / 65,536` B — keep an eye on headroom.)
 - [ ] Looking aside or down while riding draws the whole tub: some 4 ms a tick more on the handheld for those moments.
 - [ ] The old line stands beside home's fire, not at a workshop's door.
 - [x] Shallow water hides the rails under it: they are not seen through it as the ground is. (Submerged `B_TRACK..TK_STOP` refracted lookup in `console/carts/cairnlight/gpu.ember`: 395 rail / 365 tie px day, 698 rail / 346 tie px night, deep 2-block water unchanged; verified in `cairnlight_water_seam_test.cjs`.)
