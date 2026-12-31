@@ -267,6 +267,25 @@ constexpr int kSoundFields = 5, kMaxSounds = 32, kMaxMusicSounds = 12, kSoundFil
 
 struct EwRun;   // everything one run owns
 
+// ---- a game compiled ahead of time (docs/planning/plan_EMBER_WINDOW_COMPILED.md) ------------------------------------------------
+// ew_compile turns a source into a WebAssembly module of its own, game.wasm: the same lowered code that the interpreter runs, for exactly this build of
+// the engine. A run that uses it gives the same results, traps, units, state hash and log as the interpreter, only faster; nothing in a log says which it was.
+// The module takes the engine's memory (env.memory) and natives (ember.<name>), holds no data and writes nothing when it is instantiated. It gives a function
+// "@<slot>" for each of @entry, @on_step, @on_draw, and its two counters ember_depth and ember_sp. Its custom section "ember.window" holds the notes:
+//   "EWGM", u8 version, u8 0, u16 0, 32 bytes engine hash, 32 bytes SHA-256 of the source, u32 address of the area, u32 bytes used of it, u32 bytes of
+//   shadow stack, u32 place and u32 size of the texts, u32 place and u32 size of the globals (places from the start of the area), u32 least depth, 3 x i32
+//   slots (@entry, @on_step, @on_draw; -1 none), u32 n and n texts (u32 length, bytes), u32 n and n places that can trap (u8 reason, u8 0, u16 text, u32
+//   line, u32 column), then the bytes of the texts of the game. Nothing behind it.
+// The area is a part of the engine's memory at a fixed address: 32 bytes for the trap, then the shadow stack, the texts, the globals. One run lies in it at
+// a time; the core moves another one in when that one is called (a copy of two globals blocks), so any number of runs may be played in turns.
+constexpr uint32_t kGameArea = 2097152;
+constexpr uint8_t  kGameVersion = 1;
+constexpr uint32_t kGameTrapBytes = 64;         // before the shadow stack: u32 number of the place (from 1; 0 none), i64 a at +8, i64 b at +16
+constexpr uint32_t kGameNativeStack = 524288;   // bytes of the JavaScript engine's own stack that a compiled game may need at the most; a game that could need more is refused
+#define EW_GAME_SECTION "ember.window"
+
+struct EwGame;   // the notes of a game.wasm that this engine has been told of
+
 }  // namespace ember::window
 
 // ---- the C interface ------------------------------------------------------------------------------------------------------
@@ -276,6 +295,7 @@ struct EwRun;   // everything one run owns
 using ember::window::EwInput;
 using ember::window::EwLimits;
 using ember::window::EwRun;
+using ember::window::EwGame;
 
 enum EwStartFlag : uint32_t {
     EW_RECORD = 1,       // keep the log
@@ -309,7 +329,7 @@ EW_API const int64_t* ew_results(const EwRun* run);   // 16
 EW_API int32_t ew_finish_reason(const EwRun* run);    // 0 while finish() was not called
 EW_API uint64_t ew_state_hash(const EwRun* run);      // 0 when nothing was started (EW_NOT_STARTED)
 EW_API const char* ew_diag(EwRun* run, uint32_t* len);    // lines "kind TAB line TAB column TAB text LF" (kinds: lex parse
-                                                          // sema load lower internal warn trap draw); a TAB or LF in a text is a space
+                                                          // sema load lower internal warn trap draw, and compiled from ew_compile); a TAB or LF in a text is a space
 EW_API const char* ew_trace(EwRun* run, uint32_t* len);
 EW_API void ew_trace_clear(EwRun* run);
 EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len);  // the log of all steps so far, head filled in; null without EW_RECORD
@@ -318,6 +338,37 @@ EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len);  // the log of all step
 // A log refused by its bytes alone (reasons 1 to 15) gives a run of status EW_NOT_STARTED: no steps, results 0. Null: no memory.
 EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags);
 EW_API int32_t ew_reason(const EwRun* run);       // EwReason; EW_OK also for a run of ew_start
+
+// ---- a game compiled ahead of time
+// The notes of a game.wasm (copied). number: the caller's own number for the instance it has made of the module; the core hands it back when it calls a
+// function of the game (the import below). Null: no memory. A game must outlive the runs that use it.
+EW_API EwGame* ew_game(const uint8_t* notes, uint32_t len, uint32_t number);
+EW_API void ew_game_free(EwGame* game);
+// Why this game.wasm cannot be used for this source with these limits: a sentence for whoever builds the page, empty when it fits. Ask before every
+// ew_start_game and ew_replay_game: they take a game that fits and say nothing sensible about another. src null: only whether it belongs to this engine.
+EW_API const char* ew_game_misfit(EwGame* game, const uint8_t* src, uint32_t src_len, const EwLimits* limits, uint32_t* len);
+// The place of a native in the module's table of functions, for the imports ember.<name> of a game.wasm ($fmod is the remainder of floats); 0: unknown.
+EW_API uint32_t ew_native(const char* name, uint32_t len);
+// Where this build has what a game.wasm is made for: the address of the area, of the work counter (i64) and of the depth limit (i32). For ew_compile.
+EW_API void ew_game_places(uint32_t out[3]);
+EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game);
+EW_API EwRun* ew_replay_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
+                             const EwGame* game);
+#if defined(__EMSCRIPTEN__)
+// The one function the core asks of its loader (import ember_window.game_call): sets the game's two counters to their start, writes 0 to the u32 at `trap`, calls
+// "@<slot>" of the instance `number` and gives 0 when it returned, 1 when it stopped with a number other than 0 at `trap`. Anything else that stops it (the
+// JavaScript engine's stack, a fault of the compiled code) is 2: the instance of the engine is not to be used again. A C++ exception is thrown on as it is.
+extern "C" __attribute__((import_module("ember_window"), import_name("game_call"))) int32_t ew_game_call(uint32_t number, int32_t slot, uint32_t* trap);
+#endif
+
+// In ember_window_compile.wasm only, the second module, which the developer needs and no page or server loads. It is the engine with the emitter (12 % more to
+// download), and the 32 bytes behind its mark are not its own hash but that of the engine of the same build: the one it makes games for.
+// ew_compile runs nothing: the "run" it gives has status EW_NOT_STARTED and is there for ew_diag, ew_module and ew_destroy. A source that does not compile has
+// the lines ew_start would give; a sound one that uses something compiled code does not have gets lines of the kind "compiled", one for each place: that
+// game stays on the interpreter. ew_module: the bytes of game.wasm, null when there are none. places: ew_game_places of the engine.
+#define EW_COMPILER_API EW_API
+EW_COMPILER_API EwRun* ew_compile(const uint8_t* src, uint32_t len, const uint32_t places[3]);
+EW_COMPILER_API const uint8_t* ew_module(EwRun* run, uint32_t* len);
 
 // The picture. alpha is clamped to 0..255; view_w, view_h: what is visible, in units: in fit mode the view's own count whatever stands
 // here, in expand mode they are clamped to the view's own size .. 32767. Allowed in every status but EW_NOT_STARTED (then 1).

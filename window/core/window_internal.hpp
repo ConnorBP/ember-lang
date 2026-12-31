@@ -150,6 +150,10 @@ struct EwRun {
     std::vector<ember::ListPlace> places;
     int entry_slot = -1, step_slot = -1, draw_slot = -1;
     std::shared_ptr<ember::window::Hashing> hashing;
+    // ---- a game compiled ahead of time (window_game.cpp)
+    const ember::window::EwGame* game = nullptr;  // null: the run is interpreted, and `store` is its globals block. Else the block lies in the area while this
+                                                  // run is the one in it, and `store` keeps it for the rest of the time: always go through block()
+    std::vector<uint8_t> module;                  // what ew_compile made
     // ---- state of the run (what the hash covers)
     int32_t status = ember::window::EW_NOT_STARTED;
     int32_t reason = 0;
@@ -271,12 +275,21 @@ void play_step(EwRun& r);
 bool input_valid(const EwRun& r, const EwInput& in);
 void update_status_after_call(EwRun& r);
 void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_bytes);
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags);   // null: no memory
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game = nullptr);   // null: no memory
 bool limits_ok(const EwLimits& l, std::string* why);
 uint64_t next_rng(uint64_t& s);
 int64_t rnd_from(uint64_t& s, int64_t n);
 void draw_reset(EwRun& r);
 int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
+
+// ---- the game compiled ahead of time (window_game.cpp)
+uint8_t* block(EwRun& r);                 // the globals block of the run, r.store.size() bytes; moves a compiled run into the area
+int64_t game_globals(const EwGame& g);    // the address its globals have while a run of it is in the area
+CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget);
+void leave_area(EwRun& r);                // the run ends
+std::string trap_text(const context_t& ectx, const char* phase);
+const char* phase_name(uint32_t phase);
+void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad);   // every native a game can call, wrapped
 
 // ---- the hash (window_hash.cpp)
 std::shared_ptr<Hashing> make_hashing(const EwRun& r);   // walks the types of the globals once
@@ -289,7 +302,7 @@ uint64_t log_size_with(const EwRun& r, const EwInput& in);         // bytes the 
 InCode code_of(const EwInput& in);
 EwInput input_of(const InCode& c);
 const uint8_t* build_log(EwRun& r, uint32_t* len);
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags);
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game = nullptr);
 const uint8_t* engine_hash();
 
 // ---- the sound (window_sound.cpp)

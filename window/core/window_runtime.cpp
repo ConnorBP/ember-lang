@@ -4,7 +4,6 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
-#include "../../extensions/math/ext_math.hpp"
 #include "sema_guard.hpp"   // last: it renames suggest_nearest for everything after it
 
 #include <algorithm>
@@ -88,7 +87,7 @@ EwRun::EwRun() {
                                      0x3e1316ff, 0x8e1d19ff, 0xd4401cff, 0xf47b1bff, 0xffb53dff, 0xffe38bff, 0xfff8e7ff, 0x4b9bc9ff};
     std::memcpy(palette, pal, sizeof palette);
 }
-EwRun::~EwRun() = default;
+EwRun::~EwRun() { leave_area(*this); }
 
 // ---- random numbers (the header, "random numbers") -------------------------------------------------------------------------
 uint64_t next_rng(uint64_t& s) {
@@ -247,11 +246,9 @@ bool compile_game(EwRun& r) {
 
     r.slots = assign_script_slots(r.prog);
     // natives: ext_math, the lists, the window's own
-    ext_math::register_natives(r.natives);
-    register_list_natives(r.natives);
-    register_window_natives(r.natives);
     {
-        const std::string bad = wrap_hidden_natives(r.natives);
+        std::string bad;
+        window_natives_of(r.natives, &bad);
         if (!bad.empty()) { d.add("internal", 0, 0, "natives: " + bad); return false; }
     }
     // a function of the game with the name of a native replaces it (so natives added later break no game)
@@ -316,7 +313,7 @@ bool compile_game(EwRun& r) {
     }
     if (!register_host_globals(r.prog, tgl, r.gb, &lerr)) { d.add("load", 0, 0, "globals layout: " + lerr); return false; }
     r.store.assign(size_t(tgl.total_size), 0);
-    r.gb.base = int64_t(reinterpret_cast<intptr_t>(r.store.data()));
+    r.gb.base = r.game ? game_globals(*r.game) : int64_t(reinterpret_cast<intptr_t>(r.store.data()));
     GlobalsGuard guard;
     g_globals_for_codegen = &r.gb;
     {
@@ -332,8 +329,13 @@ bool compile_game(EwRun& r) {
     if (!r.places.empty()) {
         r.quota = std::make_shared<StoreQuota>();
         r.quota->set_mem_limit(uint64_t(kMaxListBytes));
-        r.lists = std::make_unique<ListStore>(r.store.data(), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
+        r.lists = std::make_unique<ListStore>(reinterpret_cast<uint8_t*>(intptr_t(r.gb.base)), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
     }
+
+    std::string deepest;
+    if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
+    r.hashing = make_hashing(r);
+    if (r.game) return true;     // the code is in game.wasm; what is refused from here on was refused when that was made
 
     // lowering
     r.thfs.reserve(r.prog.funcs.size());
@@ -393,15 +395,11 @@ bool compile_game(EwRun& r) {
                 d.add("load", in.loc.line, in.loc.col, msg);
             }
     }
-    if (d.failed) return false;
-    std::string deepest;
-    if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
-    r.hashing = make_hashing(r);
-    return true;
+    return !d.failed;
 }
 
 // ---- calling ----------------------------------------------------------------------------------------------------------------
-static std::string trap_text(const context_t& ectx, const char* phase) {
+std::string trap_text(const context_t& ectx, const char* phase) {
     const std::string reason = trap_reason_str(effective_trap(ectx));
     const std::string& last = effective_trap_detail(ectx);
     std::string detail = reason;
@@ -409,10 +407,12 @@ static std::string trap_text(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+const char* phase_name(uint32_t phase) { return phase == EW_IN_ENTRY ? "@entry" : phase == EW_IN_STEP ? "@on_step" : "@on_draw"; }
+
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
+    if (r.game) return run_compiled(r, slot, phase, budget);
     CallOutcome out;
     if (slot < 0 || size_t(slot) >= r.dispatch.size() || !r.dispatch[size_t(slot)]) return out;
-    const char* phase_name = phase == EW_IN_ENTRY ? "@entry" : phase == EW_IN_STEP ? "@on_step" : "@on_draw";
     context_t ectx;
     ectx.budget_remaining = budget;
     ectx.max_call_depth = int32_t(r.limits.depth);
@@ -446,8 +446,8 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
         out.trapped = true;
         out.memory = out.memory || r.list_memory.ran_out;
         out.loc = interp_last_trap_loc();
-        out.message = trap_text(ectx, phase_name);
-        if (out.memory) out.message = std::string(phase_name) + ": out of memory";
+        out.message = trap_text(ectx, phase_name(phase));
+        if (out.memory) out.message = std::string(phase_name(phase)) + ": out of memory";
     }
     return out;
 }
@@ -515,10 +515,11 @@ void play_step(EwRun& r) {
 }
 
 // ---- starting -----------------------------------------------------------------------------------------------------------------
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags) {
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
     try {
+        r->game = game;
         r->limits = limits ? *limits : kDefaultLimits;
         r->flags = flags;
         r->seed = seed;

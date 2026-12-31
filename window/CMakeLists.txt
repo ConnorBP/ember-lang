@@ -44,6 +44,9 @@ set(EW_COMPILE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initialize
 set(EW_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/core ${CMAKE_CURRENT_SOURCE_DIR}/../console/core ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 if(EMSCRIPTEN)
+    set(EW_EXCEPTIONS -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1)
+    set(EW_LINK -O3 ${EW_EXCEPTIONS} --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 -sASSERTIONS=0 -sALLOW_MEMORY_GROWTH=1
+        -sINITIAL_MEMORY=16MB -sMAXIMUM_MEMORY=96MB -sSTACK_SIZE=4MB -Wl,--stack-first)
     if(EW_CORE)
         # A module without Emscripten's JavaScript: ember_window.mjs is written by hand and hands in the few imports itself
         # (window/tests/wasm/imports_test.mjs pins them). --stack-first: a stack that runs over is a clean trap, never a changed variable.
@@ -51,10 +54,20 @@ if(EMSCRIPTEN)
         set_target_properties(ember_window PROPERTIES SUFFIX ".wasm")
         target_include_directories(ember_window PRIVATE ${EW_INCLUDE})
         target_compile_definitions(ember_window PRIVATE EMBER_WASM_INTERP)
-        target_compile_options(ember_window PRIVATE ${EW_COMPILE} -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1)
+        target_compile_options(ember_window PRIVATE ${EW_COMPILE} ${EW_EXCEPTIONS})
         target_link_libraries(ember_window PRIVATE ember_frontend ember ember_ext_math)
-        target_link_options(ember_window PRIVATE -O3 -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1 --no-entry -sSTANDALONE_WASM=1
-            -sFILESYSTEM=0 -sASSERTIONS=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=16MB -sMAXIMUM_MEMORY=96MB -sSTACK_SIZE=4MB -Wl,--stack-first)
+        target_link_options(ember_window PRIVATE ${EW_LINK})
+    endif()
+    if(EW_CORE)
+        # The engine with the emitter, for whoever compiles a game ahead of time (docs/planning/plan_EMBER_WINDOW_COMPILED.md): the same sources, the same flags.
+        file(GLOB EW_COMPILER CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compile/*.cpp)
+        add_executable(ember_window_compile ${EW_CORE} ${EW_COMPILER})
+        set_target_properties(ember_window_compile PROPERTIES SUFFIX ".wasm")
+        target_include_directories(ember_window_compile PRIVATE ${EW_INCLUDE})
+        target_compile_definitions(ember_window_compile PRIVATE EMBER_WASM_INTERP)
+        target_compile_options(ember_window_compile PRIVATE ${EW_COMPILE} ${EW_EXCEPTIONS})
+        target_link_libraries(ember_window_compile PRIVATE ember_frontend ember ember_ext_math)
+        target_link_options(ember_window_compile PRIVATE ${EW_LINK})
     endif()
     # A core without a language, for tests/wasm only: it stops the JavaScript engine, or has no memory, where a test asks for it. Never part of dist.
     add_executable(ew_standin tests/wasm/standin.cpp)
@@ -69,7 +82,8 @@ else()
     target_include_directories(ew_contract_check PRIVATE core)
     add_test(NAME window_contract COMMAND ew_contract_check)
     if(EW_CORE)
-        add_library(ember_window_core STATIC ${EW_CORE})
+        file(GLOB EW_COMPILER CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compile/*.cpp)
+        add_library(ember_window_core STATIC ${EW_CORE} ${EW_COMPILER})
         target_include_directories(ember_window_core PUBLIC ${EW_INCLUDE})
         target_compile_options(ember_window_core PRIVATE ${EW_COMPILE})
         # Natively the core is there for its tests only: with this it holds the faults they put in to see that they are found. The module that

@@ -180,15 +180,72 @@ void register_window_natives(std::unordered_map<std::string, NativeSig>& m) {
 
 // ---- the natives behind T[..] and map[K]V (plan 2.3, point 2) ------------------------------------------------------------------
 namespace {
-struct Hid { const char* name; int rule; void* orig; };
-Hid g_hid[] = {
-#define X(n, r) {n, r, nullptr},
+struct Hid { const char* name; int rule; };
+const Hid g_hid[] = {
+#define X(n, r) {n, r},
     EW_HIDDEN_NATIVE_LIST(X)
 #undef X
 };
 constexpr int kHid = int(sizeof g_hid / sizeof g_hid[0]);
-int64_t (*g_find)(uint8_t*, int64_t, int64_t) = nullptr;
-int64_t (*g_find_text)(uint8_t*, int64_t, uint8_t*, int64_t) = nullptr;
+
+// The language's own functions behind these names find the store of a list by the address of its place (ListStore::find). Here the run that is playing says
+// it: the globals of every compiled game lie at the same address (window_game.cpp), so an address does not tell two runs apart. The operation and its
+// words are the same. (`p` that is no place of this run's: the store says so itself.)
+enum HidOp : int {
+    O_push, O_insert, O_pop, O_remove, O_remove_swap, O_set_len, O_reserve, O_map_find, O_map_at, O_found, O_find_text, O_at_text, O_text_eq, O_map_put, O_put_text,
+    O_map_remove, O_remove_text, O_set_text
+};
+// in the order of EW_HIDDEN_NATIVE_LIST (checked with the names in wrap_hidden_natives)
+const char* const kHidOps[] = {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap", "__ember_list_set_len",
+                               "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_found", "__ember_map_find_text", "__ember_map_at_text",
+                               "__ember_text_eq", "__ember_map_put", "__ember_map_put_text", "__ember_map_remove", "__ember_map_remove_text", "__ember_map_set_text"};
+static_assert(sizeof kHidOps / sizeof *kHidOps == size_t(kHid), "EW_HIDDEN_NATIVE_LIST has another length: give the new name its operation");
+
+ListStore* store_of(const char* what) {
+    EwRun* r = current();
+    if (r && r->lists) return r->lists.get();
+    if (r && r->active) raise_pending_trap(r->active, TrapReason::BoundsCheck, (std::string(what) + ": not a list").c_str());
+    return nullptr;
+}
+int64_t op2(int o, uint8_t* p, int64_t n) {
+    ListStore* s = store_of(kHidOps[o]);
+    if (!s) return -1;
+    switch (o) {
+        case O_push: return s->push(p, n);
+        case O_pop: return s->pop(p, n);
+        case O_found: return s->text_found(p, n);
+        default: return -1;
+    }
+}
+int64_t op3(int o, uint8_t* p, int64_t n, int64_t k) {
+    ListStore* s = store_of(kHidOps[o]);
+    if (!s) return -1;
+    switch (o) {
+        case O_insert: return s->insert(p, n, k);
+        case O_remove: return s->remove(p, n, k);
+        case O_remove_swap: return s->remove_swap(p, n, k);
+        case O_set_len: return s->set_len(p, n, k);
+        case O_reserve: return s->reserve(p, n, k);
+        case O_map_find: return s->map_find(p, n, k);
+        case O_map_at: return s->map_at(p, n, k);
+        case O_map_put: return s->map_put(p, n, k);
+        case O_map_remove: return s->map_remove(p, n, k);
+        default: return -1;
+    }
+}
+int64_t op4(int o, uint8_t* p, int64_t n, uint8_t* k, int64_t m) {
+    if (o == O_text_eq) return ListStore::text_eq(p, n, k, m);
+    ListStore* s = store_of(kHidOps[o]);
+    if (!s) return -1;
+    switch (o) {
+        case O_find_text: return s->text_find(p, n, k, m);
+        case O_at_text: return s->text_at(p, n, k, m);
+        case O_put_text: return s->text_put(p, n, k, m);
+        case O_remove_text: return s->text_remove(p, n, k, m);
+        case O_set_text: return s->text_set_found(p, n, k, m);
+        default: return -1;
+    }
+}
 
 bool shut(int i) {
     EwRun* r = current();
@@ -202,27 +259,27 @@ bool shut(int i) {
 }
 template <int I> int64_t h1(uint8_t* p, int64_t n) {
     if (shut(I)) return -1;
-    return reinterpret_cast<int64_t (*)(uint8_t*, int64_t)>(g_hid[I].orig)(p, n);
+    return op2(I, p, n);
 }
 template <int I> int64_t h2(uint8_t* p, int64_t n, int64_t k) {
     if (shut(I)) return -1;
     EwRun* r = current();
     if (r && r->phase == EW_IN_DRAW && g_hid[I].rule == 2) {
-        const int64_t at = g_find(p, n, k);
+        const int64_t at = op3(O_map_find, p, n, k);
         if (at < 0) native_trap("a new key of a map in @on_draw");
         return at;
     }
-    return reinterpret_cast<int64_t (*)(uint8_t*, int64_t, int64_t)>(g_hid[I].orig)(p, n, k);
+    return op3(I, p, n, k);
 }
 template <int I> int64_t h3(uint8_t* p, int64_t n, uint8_t* k, int64_t m) {
     if (shut(I)) return -1;
     EwRun* r = current();
     if (r && r->phase == EW_IN_DRAW && g_hid[I].rule == 2) {
-        const int64_t at = g_find_text(p, n, k, m);
+        const int64_t at = op4(O_find_text, p, n, k, m);
         if (at < 0) native_trap("a new key of a map in @on_draw");
         return at;
     }
-    return reinterpret_cast<int64_t (*)(uint8_t*, int64_t, uint8_t*, int64_t)>(g_hid[I].orig)(p, n, k, m);
+    return op4(I, p, n, k, m);
 }
 template <int I> void wrap_from(std::unordered_map<std::string, NativeSig>& m, std::string& bad) {
     if constexpr (I < kHid) {
@@ -230,9 +287,6 @@ template <int I> void wrap_from(std::unordered_map<std::string, NativeSig>& m, s
         if (it == m.end()) bad += std::string(" missing ") + g_hid[I].name;
         else {
             NativeSig& s = it->second;
-            if (!g_hid[I].orig) g_hid[I].orig = s.fn_ptr;       // the language's own, taken once: it never changes
-            const void* now = g_hid[I].orig;
-            (void)now;
             s.fn_ptr = s.params.size() == 1 ? (void*)&h1<I> : s.params[1].is_slice ? (void*)&h3<I> : (void*)&h2<I>;
         }
         wrap_from<I + 1>(m, bad);
@@ -249,14 +303,16 @@ std::string wrap_hidden_natives(std::unordered_map<std::string, NativeSig>& m) {
             for (const auto& h : g_hid) in = in || kv.first == h.name;
             if (!in) bad += " unlisted " + kv.first;
         }
-    // the lookups that put and the like use; taken from the table before it is wrapped (the pointers are the language's, the same every time)
-    static int64_t (*find)(uint8_t*, int64_t, int64_t) = nullptr;
-    static int64_t (*find_text)(uint8_t*, int64_t, uint8_t*, int64_t) = nullptr;
-    if (!find) { auto a = m.find("__ember_map_find"); if (a != m.end()) find = reinterpret_cast<decltype(find)>(a->second.fn_ptr); }
-    if (!find_text) { auto a = m.find("__ember_map_find_text"); if (a != m.end()) find_text = reinterpret_cast<decltype(find_text)>(a->second.fn_ptr); }
-    g_find = find; g_find_text = find_text;
+    for (int i = 0; i < kHid; ++i) if (std::strcmp(kHidOps[i], g_hid[i].name) != 0) bad += std::string(" out of order ") + g_hid[i].name;
     wrap_from<0>(m, bad);
     return bad;
+}
+
+void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad) {
+    ext_math::register_natives(m);
+    register_list_natives(m);
+    register_window_natives(m);
+    *bad = wrap_hidden_natives(m);
 }
 
 }  // namespace ember::window
