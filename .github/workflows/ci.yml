@@ -11,6 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
+#   window       — Ember Window (window/): its core natively and under ASAN+UBSAN, the web build, the same runs in Node, workerd and Chromium
 #   backend-conf — the wasm backend's conformance suite and the differential fuzzer's fixed run (ctest -L backend_conf), the only job that runs them
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
@@ -285,6 +286,95 @@ jobs:
           OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
           OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
           OUT="$RUNNER_TEMP/worlds_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/worlds_check.mjs .   # the worlds of a cart into a file and out of it
+
+  # ---- Ember Window (window/, docs/planning/plan_EMBER_WINDOW.md): the browser and server host for games whose runs are replayed ----
+  # The core natively, plain and under ASan + UBSan; the web build, twice, byte for byte the same; the built files in Node 22 and Node 20, in workerd
+  # (wrangler dev, local mode, no login) and in a real Chromium, which all have to give the same state hashes. The six built files are kept.
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EMSDK_VERSION: "6.0.4"      # as in the wasm job: the tag must resolve to EMSDK_COMMIT
+      EMSDK_COMMIT: "224ec5f9f2f72f09f9ce0e26d66bae7dbd8b692f"
+      WRANGLER_VERSION: "4.172.1" # it names its workerd by an exact version itself
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
+      - name: The core natively (contract, vectors, phases, logs, hostile sources, their controls)
+        run: |
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -S window -B build_window
+          cmake --build build_window -j "$(nproc)"
+          ctest --test-dir build_window -R '^window_' --no-tests=error --output-on-failure
+      - name: The core under ASAN+UBSAN+LSAN
+        env:
+          ASAN_OPTIONS: detect_leaks=1:print_stacktrace=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS_RELEASE="" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" -S window -B build_window_asan
+          cmake --build build_window_asan -j "$(nproc)"
+          ldd build_window_asan/ew_core_test | grep libasan      # the flags did arrive
+          ctest --test-dir build_window_asan -R '^window_' --no-tests=error --output-on-failure
+      - name: Install emsdk (pinned)
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          got="$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)"
+          if [ "$got" != "$EMSDK_COMMIT" ]; then echo "::error::emsdk tag $EMSDK_VERSION is $got, expected $EMSDK_COMMIT"; exit 1; fi
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Remember Node 22 (wrangler needs it), install wrangler (pinned)
+        run: |
+          echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/wrangler" "wrangler@$WRANGLER_VERSION"
+          echo "EW_WRANGLER=$RUNNER_TEMP/wrangler/node_modules/wrangler" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Build the module, the loader and the host; a second build in another folder is the same file
+        run: |
+          node20="$(command -v node)"
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          window/tools/build_web.sh "$PWD/build_window_web"
+          window/tools/build_web.sh "$RUNNER_TEMP/a/deeper/folder/build_window_web"
+          cmp build_window_web/dist/ember_window.wasm "$RUNNER_TEMP/a/deeper/folder/build_window_web/dist/ember_window.wasm"
+          { echo "NODE20=$node20"; echo "EW_DIST=$PWD/build_window_web/dist"; echo "EW_WRANGLER_NODE=$NODE22"; } >> "$GITHUB_ENV"
+      # nothing may be left out: with EW_DIST set, a missing file, browser or wrangler is a failure
+      - name: Contract, module and host in Node 22 and Node 20
+        run: |
+          for n in "$NODE22" "$NODE20"; do
+            "$n" --version
+            "$n" window/tests/contract/const_test.mjs
+            "$n" window/tests/contract/make_vectors.mjs --check
+            "$n" window/tests/wasm/run.mjs
+            "$n" window/tests/host/run.mjs
+          done
+      - name: The module in workerd, asked from Node 22 and Node 20
+        run: |
+          "$NODE22" window/tests/workers/run.mjs
+          "$NODE20" window/tests/workers/run.mjs
+      - name: Engine, host and sample in a real browser
+        env:
+          CI: "true"
+        run: |
+          HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          echo "browser: $HS $("$HS" --version)"
+          HS="$HS" "$NODE22" window/tests/browser/run.mjs
+      - name: Speed (a report, never a verdict)
+        run: '"$NODE22" window/tests/speed/run.mjs'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ember-window
+          path: build_window_web/dist
+          if-no-files-found: error
 
   # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
   # A machine for each group: four browsers that draw by software on one small machine made every wait a matter of luck.

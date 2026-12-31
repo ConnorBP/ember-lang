@@ -20,6 +20,7 @@ export function routes(dist, extra = {}) {
 
 export async function session({ dist, flags = [], extra = {} } = {}) {
   if (!process.env.HS) throw new Error('set HS to the browser (as for tools/page_check)');
+  if (typeof WebSocket === 'undefined') throw new Error('this Node has no WebSocket of its own: use Node 22, or node --experimental-websocket on Node 20');
   const srv = await serve(routes(dist, extra));
   const port = await freePort();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-browser-'));
