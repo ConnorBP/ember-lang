@@ -281,7 +281,7 @@ fn check_stage_clear() {
         update_save();
         if (g_stage >= STAGE_COUNT) {
             g_mode = prism::GameMode::Victory as i64;
-            lb_ui_run_end(g_score, 0);
+            lb_ui_run_end_best(g_score, 0, g_score > g_run_prev_best);
             cue_victory();
         } else {
             g_mode = prism::GameMode::StageClear as i64;
@@ -296,6 +296,7 @@ fn check_stage_clear() {
 // ----------------------------------------------------------------------------
 fn start_new_game() {
     g_score = 0;
+    g_run_prev_best = g_best;
     g_lives = 3;
     g_combo = 0;
     g_max_combo = 0;

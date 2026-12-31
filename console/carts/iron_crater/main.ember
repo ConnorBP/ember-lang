@@ -176,6 +176,7 @@ fn tick() {
     update_effects();
     update_tank_physics();
     draw_end_screen();
+    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
     if (g_t > 36) {
         lb_ui_draw_hint(106);
         if (btnp(SELECT) && lb_available() != 0) {

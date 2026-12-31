@@ -256,7 +256,7 @@ fn tick() {
                 commit_progress();
                 g_mode = M_OVER;
                 g_mode_t = 0;
-                lb_ui_run_end(g_score, 0);
+                lb_ui_run_end_best(g_score, 0, g_new_hi);
             } else {
                 reset_actors();
                 g_mode = M_READY;
@@ -281,6 +281,7 @@ fn tick() {
     // M_OVER
     fx_update();
     render_game();
+    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
     lb_ui_draw_hint(131);
     if (g_mode_t > 24) {
         if (btnp(BTN_SELECT) && lb_available() != 0) {

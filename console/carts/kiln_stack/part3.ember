@@ -227,7 +227,7 @@ fn spawn_piece(piece_id: i64) {
         g_shake = 12;
         g_flash_timer = 10;
         commit_saves();
-        lb_ui_run_end(g_score, 0);
+        lb_ui_run_end_best(g_score, 0, g_new_best);
         sfx_game_over();
         g_danger_mode = false;
         music_section("main", 0);
@@ -362,7 +362,7 @@ fn lock_active_piece(was_hard_drop: bool) {
     if (topped) {
         g_scene = Kiln::Scene::Over as i64;
         commit_saves();
-        lb_ui_run_end(g_score, 0);
+        lb_ui_run_end_best(g_score, 0, g_new_best);
         sfx_game_over();
         return;
     }

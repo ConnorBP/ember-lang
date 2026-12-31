@@ -69,8 +69,11 @@
 #include "em_file.hpp"          // EM_MAGIC, EM_VERSION, EM_NO_ENTRY, EM_HEADER_SIZE, EmReloc
 #include "jit_memory.hpp"       // alloc_executable / free_executable
 #include "module_registry.hpp"  // ModuleRegistry (kind-2 reloc target, docs/MODULES.md Section 3)
+#include "thin_ir.hpp"          // ThinFunction (LoadedPortableModule)
 
 namespace ember {
+
+struct CodeGenCtx;
 
 // F2 (docs/spec/SPEC_AUDIT_2026-07-10.md F2): the .em CONTENT-AUTHENTICATION
 // policy a host passes to load_em_file. This is the secure-boot-style opt-in:
@@ -187,6 +190,17 @@ struct EmLoadPolicy {
     bool context_reg_guards = false;
     void* trap_stub = nullptr;
     EmArithMode arith_mode = EmArithMode::ReleaseOnly;
+    // Optional signature enforcement (defaults keep all existing unsigned
+    // callers compatible):
+    //   - require_signature: reject any unsigned module (even if no keyring
+    //     was passed; fails closed if neither EmVerifyPolicy::trusted_keys nor
+    //     required_pubkey is supplied).
+    //   - required_pubkey: optional 32-byte Ed25519 public key pinning. When
+    //     non-null, the module must carry a valid EMSG trailer signed by this
+    //     exact key (and, if EmVerifyPolicy::trusted_keys is also non-empty,
+    //     the key must be present in that keyring).
+    bool require_signature = false;
+    const uint8_t* required_pubkey = nullptr;
 };
 
 struct EmV6HostCaps {
@@ -393,5 +407,76 @@ bool load_em_bytes(const uint8_t* data, size_t len, LoadedModule& out,
                    const EmVerifyPolicy* verify = nullptr,
                    const EmLoadPolicy* load_policy = nullptr,
                    const EmV6HostCaps* v6_caps = nullptr);
+
+// A `.em` module loaded for the ThinIR interpreter (GA-IOS-04). Holds the
+// deserialized, validated ThinFunctions ready to run via `thin_interp` with
+// ZERO executable allocations (never calls alloc_executable / seal_executable /
+// emit_x64 / emit_arm64). `dispatch` holds raw pointers into `functions`'s heap
+// buffer; moving `LoadedPortableModule` keeps those pointers valid.
+struct LoadedPortableModule {
+    std::vector<ThinFunction>                      functions;
+    std::vector<const ThinFunction*>               dispatch;
+    std::vector<uint8_t>                           globals;
+    std::vector<std::pair<std::string, uint32_t>>  name_table;
+    std::vector<EmSignature>                       signatures_by_slot;
+    StructLayoutTable                              structs;
+    std::unordered_map<std::string, int>           slot_map;
+    std::vector<uint8_t>                           fn_allowlist;
+    std::vector<std::vector<uint8_t>>              indirect_allowlists;
+    std::vector<uint32_t>                          coroutine_body_slots;
+    std::vector<uint32_t>                          lambda_body_slots;
+    std::shared_ptr<EmDebugInfo>                   debug_info;
+    uint32_t                                       entry_slot = EM_NO_ENTRY;
+    uint32_t                                       format_version = EM_VERSION_V5;
+    bool                                           portable_ir = false;  // header v2_target_abi == EM_ABI_IR_PORTABLE
+    bool                                           checked_arith = false;
+    bool                                           is_v6 = false;
+    bool                                           v6_keyed = false;
+    uint8_t                                        v6_dispatch_mode = 0;
+    uint32_t                                       v6_logical_slot_count = 0;
+    uint32_t                                       v6_physical_slot_count = 0;
+    std::shared_ptr<EmV6Metadata>                  v6_metadata;
+
+    bool is_coroutine_body(uint32_t slot) const;
+    bool is_lambda_body(uint32_t slot) const;
+    bool is_host_entry_refused(uint32_t slot) const;
+    const ThinFunction* entry_fn_by_name(const char* name) const;
+    const ThinFunction* entry_fn() const;
+
+    // Populate a CodeGenCtx pointing at this module's globals, structs,
+    // slot_map, fn_allowlist, optional EMDB debug map, and the caller's native
+    // binding table. Both `*this` and `natives` must outlive interpretation.
+    void fill_interp_ctx(CodeGenCtx& ctx,
+                         const std::unordered_map<std::string, NativeSig>* natives = nullptr) const;
+};
+
+// Portable interpreter load path (GA-IOS-04): accepts all-IR v5/v6 `.em`
+// modules (either tagged with `EM_ABI_IR_PORTABLE` on any host, or native
+// `EM_TARGET_ABI_HASH` with matching `EM_BUILD_ID`). Enforces the same EMSG
+// signature checks, EMDB debug trailer bounds checks, native binding /
+// permission checks, IR structural + signature + catch-balance + global-pair +
+// GA-SAFE-07/RV10 provenance verification as `load_em_bytes`, and NEVER calls
+// alloc_executable / seal_executable / JIT emitters. Rejects v1-v4 and any
+// v5/v6 module containing raw-x86 fallback functions even if
+// `EmLoadPolicy::allow_raw_x86` is set.
+//
+// No-throw boundary: same as `load_em_bytes`.
+bool load_em_bytes_portable(const uint8_t* data, size_t len,
+                            LoadedPortableModule& out,
+                            std::string* err,
+                            ModuleRegistry* registry = nullptr,
+                            const std::unordered_map<std::string, NativeSig>* native_bindings = nullptr,
+                            const EmVerifyPolicy* verify = nullptr,
+                            const EmLoadPolicy* load_policy = nullptr,
+                            const EmV6HostCaps* v6_caps = nullptr);
+
+bool load_em_file_portable(const char* path,
+                           LoadedPortableModule& out,
+                           std::string* err,
+                           ModuleRegistry* registry = nullptr,
+                           const std::unordered_map<std::string, NativeSig>* native_bindings = nullptr,
+                           const EmVerifyPolicy* verify = nullptr,
+                           const EmLoadPolicy* load_policy = nullptr,
+                           const EmV6HostCaps* v6_caps = nullptr);
 
 } // namespace ember

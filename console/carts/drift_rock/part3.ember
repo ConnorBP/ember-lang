@@ -75,7 +75,7 @@ fn kill_ship() {
         g_phase = sim::Phase::Over as i64;
         g_ufo.active = false;
         persist_best();
-        lb_ui_run_end(g_score, 0);
+        lb_ui_run_end_best(g_score, 0, g_new_best);
         sync_music_state();
     }
 }

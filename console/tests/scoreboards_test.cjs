@@ -28,6 +28,7 @@ const BEGIN = '// ---- BEGIN scoreboard.ember (copy of console/carts/last_ember/
 const END = '// ---- END scoreboard.ember ----\n';
 const canonicalPath = path.join(root, 'console/carts/last_ember/scoreboard.ember');
 const canonicalV3Path = path.join(root, 'console/shared/scoreboard_v3.ember');   // overlay v3: the carts that set their own palette
+const marketLegacyV2Path = path.join(root, 'console/tests/scoreboards/market_legacy_v2.ember'); // frozen signed overlay for legacy Market carts until re-signed
 
 const failures = [];
 const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } else console.log('  ok   ' + what); };
@@ -60,13 +61,15 @@ function usesV3(s) { return /\bpalette(_fade|_set)?\(/.test(s.rest); }
 const ROMI_CARTS = ['glasskey_hall'];
 function noTide(t) { return t.replace(/color\(15\)/g, 'color(14)').replace(/is_me \? 15 :/g, 'is_me ? 14 :'); }
 function drawsTide(t) { return /color\(15\)|\? 15 :/.test(t); }
-function copiesProblems(canonical, sources, canonicalV3) {
+function copiesProblems(canonical, sources, canonicalV3, marketLegacyV2) {
   const problems = [];
   for (const s of sources) {
     if (s.overlay === null) { problems.push(s.id + ': no overlay copy'); continue; }
     if (ROMI_CARTS.includes(s.id)) {
       if (s.overlay !== noTide(canonical)) problems.push(s.id + ': Romi\'s game: the overlay must be the canonical one with colour 15 turned into 14, byte for byte');
       if (drawsTide(s.overlay)) problems.push(s.id + ': the overlay draws colour 15 (Romi\'s)');
+    } else if (MARKET_CARTS.includes(s.id) && marketLegacyV2 !== undefined) {
+      if (s.overlay !== canonical && s.overlay !== marketLegacyV2) problems.push(s.id + ': the signed market cart overlay matches neither canonical v2 nor frozen legacy v2');
     } else if (canonicalV3 !== undefined && usesV3(s)) {
       if (s.overlay !== canonicalV3) problems.push(s.id + ': the cart sets its own palette and must carry overlay v3 byte for byte');
     } else if (s.overlay !== canonical) problems.push(s.id + ': the overlay is not byte-identical to the canonical copy' + (canonicalV3 !== undefined && s.overlay === canonicalV3 ? ' (it carries v3 but does not call palette()' + ')' : ''));
@@ -95,7 +98,8 @@ for (const id of CONSOLE_CARTS.concat(MARKET_CARTS)) {
 }
 if (!fs.existsSync(canonicalV3Path)) throw new Error('missing ' + canonicalV3Path);
 const canonicalV3 = fs.readFileSync(canonicalV3Path, 'utf8');
-const problems = copiesProblems(canonical, present, canonicalV3);
+const marketLegacyV2 = fs.existsSync(marketLegacyV2Path) ? fs.readFileSync(marketLegacyV2Path, 'utf8') : undefined;
+const problems = copiesProblems(canonical, present, canonicalV3, marketLegacyV2);
 check(problems.length === 0, 'every in-scope cart carries the canonical overlay and its own settings (' + present.length + ' carts)');
 for (const p of problems) console.log('       ' + p);
 

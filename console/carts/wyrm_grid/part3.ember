@@ -88,7 +88,7 @@ fn trigger_game_over(kind: i64) {
         spawn_burst(hd.x, hd.y, C_MINT, 10);
     }
     persist_best();
-    lb_ui_run_end(g_score, g_mode as i64);
+    lb_ui_run_end_best(g_score, g_mode as i64, g_new_best);
     sfx_crash();
     sync_music();
 }

@@ -4246,12 +4246,98 @@ static int cli_main(int argc, char** argv) {
     if (!load_em_path.empty()) {
         std::unordered_map<std::string, NativeSig> load_natives;
         register_standard_bindings(load_natives);
-        LoadedModule loaded; std::string lerr;
-        // Operator-chosen artifact: raw native .em stays the back-compat
-        // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
         uint32_t load_perms = ((ffi_mode || allow_io_mode) ? PERM_FFI : 0u) |
                               (allow_native_code ? PERM_NATIVE_CODE : 0u);
         EmLoadPolicy em_policy = cli_em_policy(load_perms, !g_em_policy.deny_raw_operator, debug);
+        if (g_cli_backend == "interp") {
+            LoadedPortableModule loaded; std::string lerr;
+            if (!load_em_file_portable(load_em_path.c_str(), loaded, &lerr, nullptr, &load_natives, nullptr, &em_policy)) {
+                if (!report_em_arith_mismatch(load_em_path, lerr))
+                    std::fprintf(stderr, "ember: load failed: %s\n", lerr.c_str());
+                return 2;
+            }
+            bool named = false; uint32_t named_slot = EM_NO_ENTRY;
+            for (const auto& item : loaded.name_table)
+                if (item.first == fn_name) { named = true; named_slot = item.second; break; }
+            const ThinFunction* entry_fn = nullptr;
+            uint32_t selected_slot = EM_NO_ENTRY;
+            std::string entry_label = fn_name;
+            if (named) {
+                if (loaded.is_coroutine_body(named_slot)) {
+                    std::fprintf(stderr, "ember: loaded entry '%s' cannot be called by the host: it is a coroutine "
+                                 "body (it yields; start it with coroutine_start)\n", fn_name.c_str());
+                    return 2;
+                }
+                if (loaded.is_lambda_body(named_slot)) {
+                    std::fprintf(stderr, "ember: loaded entry '%s' cannot be called by the host: it is a lambda "
+                                 "body (not a host entry; it reads its first argument as a capture environment)\n",
+                                 fn_name.c_str());
+                    return 2;
+                }
+                entry_fn = loaded.entry_fn_by_name(fn_name.c_str());
+                selected_slot = named_slot;
+                if (!entry_fn) { std::fprintf(stderr, "ember: loaded entry '%s' not found\n", fn_name.c_str()); return 2; }
+            } else if (fn_explicit) {
+                std::fprintf(stderr, "ember: loaded entry '%s' not found\n", fn_name.c_str()); return 2;
+            } else {
+                selected_slot = loaded.entry_slot;
+                entry_label = "<recorded entry slot " + std::to_string(selected_slot) + ">";
+                if (selected_slot != EM_NO_ENTRY && loaded.is_coroutine_body(selected_slot)) {
+                    std::fprintf(stderr, "ember: loaded entry '%s' cannot be called by the host: it is a coroutine "
+                                 "body (it yields; start it with coroutine_start)\n", entry_label.c_str());
+                    return 2;
+                }
+                if (selected_slot != EM_NO_ENTRY && loaded.is_lambda_body(selected_slot)) {
+                    std::fprintf(stderr, "ember: loaded entry '%s' cannot be called by the host: it is a lambda "
+                                 "body (not a host entry; it reads its first argument as a capture environment)\n",
+                                 entry_label.c_str());
+                    return 2;
+                }
+                entry_fn = loaded.entry_fn();
+                if (!entry_fn) {
+                    std::fprintf(stderr, "ember: loaded entry '%s' not found (and no usable recorded entry slot)\n",
+                                 fn_name.c_str());
+                    return 2;
+                }
+            }
+            if (selected_slot >= loaded.signatures_by_slot.size()) {
+                std::fprintf(stderr, "ember: loaded entry '%s' has no recorded signature; refusing to call it\n",
+                             entry_label.c_str());
+                return 2;
+            }
+            const EmSignature& sig = loaded.signatures_by_slot[selected_slot];
+            std::string why;
+            if (!host_signature_ok(sig.params, sig.ret, HostThunk::Void, &why)) {
+                std::fprintf(stderr, "ember: loaded entry '%s' cannot be called by the host: %s\n",
+                             entry_label.c_str(), why.c_str());
+                return 2;
+            }
+            const bool is_void = sig.ret.is_void();
+            CodeGenCtx ictx;
+            loaded.fill_interp_ctx(ictx, &load_natives);
+            ember::context_t ectx;
+            ectx.budget_remaining = g_cli_call_budget;
+            ectx.max_call_depth = cli_stack_depth_limit();
+            CliGcMeterScope gc_meter(&ectx);
+            safety::check_memory_limit();
+            bool trapped = false;
+            int64_t result = interpret_thin_i64_safe(*entry_fn, loaded.dispatch, ictx, &ectx,
+                                                     nullptr, 0, &trapped);
+            const bool pending_after = ectx.pending_trap != ember::TrapReason::None;
+            if (trapped || pending_after) {
+                const ember::TrapReason r = ember::effective_trap(ectx);
+                const ember::TrapLocation loc = ember::effective_trap_loc(ectx);
+                std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n",
+                             cli_loc_detail(ember::effective_trap_detail(ectx), r, loc).c_str(),
+                             cli_trap_hint(r));
+                cli_print_callers(loc);
+                return 70;
+            }
+            return is_void ? 0 : int(result);
+        }
+        LoadedModule loaded; std::string lerr;
+        // Operator-chosen artifact: raw native .em stays the back-compat
+        // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
         if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_arith_mismatch(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
         // Entry selection (K5 / RC59). The pointer that is CALLED and the slot
         // whose recorded signature is CHECKED come from one decision:

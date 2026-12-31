@@ -358,14 +358,18 @@ fn ending_begin() {
     sv_set_field(SAV_PROGRESS, 3, 1, 1);
     g_sv[SAV_CLEARS] += 1;
     if (g_sv[SAV_NOCONT] == 1 && g_run_cont == 0) { g_sv[SAV_CLEAN] += 1; }
-    if (g_run_score > g_sv[SAV_RUNBEST]) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
+    let is_new_best: bool = g_run_score > g_sv[SAV_RUNBEST];
+    if (is_new_best) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
     sv_commit();
-    lb_ui_run_end(g_run_score, 0);
+    lb_ui_run_end_best(g_run_score, 0, is_new_best);
 }
 
 fn ending_tick() {
     g_scene_t += 1;
-    if (g_end_page == 2 && in_press(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
+    if (g_end_page == 2) {
+        if (lb_ui_auto_tick()) { return; }
+        if (in_press(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
+    }
     if (in_ok() && g_scene_t > 40) {
         if (g_end_page < 2) { g_end_page += 1; g_scene_t = 0; ui_sfx_ok(); }
         else { mode_enter(M_TITLE, 0); }

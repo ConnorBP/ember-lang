@@ -11,6 +11,10 @@ global g_lb_open: bool = false;
 global g_lb_inited: bool = false;
 global g_lb_can_sub: bool = false;
 global g_lb_submitted: bool = false;
+global g_lb_auto_pending: bool = false; // waiting to auto-open submit on a new personal best (online)
+global g_lb_auto_t: i64 = 0;            // countdown ticks before auto-open
+global g_lb_is_new_best: bool = false;  // current score beat the player's previous personal best
+global g_lb_auto_opened: bool = false;  // overlay was auto-opened (stronger B/A mash guard)
 global g_lb_score: i64 = 0;
 global g_lb_cur: i64 = 0;
 global g_lb_t: i64 = 0;
@@ -115,6 +119,10 @@ fn lb_ui_open(score: i64, can_submit: bool) {
     g_lb_score = score;
     g_lb_can_sub = can_submit && score > 0;
     g_lb_submitted = false;
+    g_lb_auto_pending = false;
+    g_lb_auto_t = 0;
+    g_lb_is_new_best = false;
+    g_lb_auto_opened = false;
     g_lb_cur = 0;
     if (lb_available() != 0 && lb_status() != 1) {
         lb_ui_fetch();
@@ -123,8 +131,42 @@ fn lb_ui_open(score: i64, can_submit: bool) {
     tone(520, 780, 45);
 }
 
+fn lb_ui_auto_arm(score: i64, is_new_best: bool) {
+    g_lb_score = score;
+    g_lb_is_new_best = is_new_best && score > 0;
+    g_lb_auto_pending = false;
+    g_lb_auto_t = 0;
+    if (g_lb_is_new_best && lb_available() != 0) {
+        g_lb_auto_pending = true;
+        g_lb_auto_t = 45;
+    }
+}
+
+fn lb_ui_auto_tick() -> bool {
+    if (!g_lb_auto_pending || g_lb_open) { return false; }
+    if (g_lb_score <= 0 || lb_available() == 0) {
+        g_lb_auto_pending = false;
+        g_lb_auto_t = 0;
+        return false;
+    }
+    if (g_lb_auto_t < 30 && (in_press(BTN_A) || in_press(START))) {
+        g_lb_auto_t = 0;
+    } else if (g_lb_auto_t > 0) {
+        g_lb_auto_t -= 1;
+    }
+    if (g_lb_auto_t <= 0) {
+        let was_new: bool = g_lb_is_new_best;
+        lb_ui_open(g_lb_score, true);
+        g_lb_is_new_best = was_new;
+        g_lb_auto_opened = true;
+        return true;
+    }
+    return false;
+}
+
 fn lb_ui_close() {
     g_lb_open = false;
+    g_lb_auto_opened = false;
     voice(1, 6);
     tone(480, 320, 40);
 }
@@ -133,7 +175,7 @@ fn lb_ui_tick() -> bool {
     if (!g_lb_open) { return false; }
     g_lb_t += 1;
 
-    if (in_press(BTN_B)) {
+    if (in_press(BTN_B) && (!g_lb_auto_opened || g_lb_t > 24)) {
         lb_ui_close();
         return false;
     }
@@ -162,7 +204,7 @@ fn lb_ui_tick() -> bool {
             if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
             g_lb_ch[g_lb_cur] = v;
             voice(0, 6); beep(420, 20);
-        } else if (g_lb_t > 8 && (in_press(BTN_A) || in_press(START))) {
+        } else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (in_press(BTN_A) || in_press(START))) {
             if (lb_available() != 0 && lb_status() != 1) {
                 let ok: i64 = lb_ui_submit_now();
                 if (ok != 0) {
@@ -197,7 +239,9 @@ fn lb_ui_draw() {
     color(1); rect(7, 7, 146, 14);
     color(12); rectb(6, 6, 148, 132);
 
-    color(13); cursor(12, 11); lb_ui_draw_board_name();
+    color(13); cursor(12, 11);
+    if (g_lb_can_sub && !g_lb_submitted && g_lb_is_new_best) { text("NEW BEST!"); }
+    else { lb_ui_draw_board_name(); }
     let st: i64 = lb_status();
     if (lb_available() == 0) {
         color(6); cursor(116, 11); text("OFFLINE");

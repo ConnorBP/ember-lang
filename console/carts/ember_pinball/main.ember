@@ -23,7 +23,8 @@ fn advance_after_ball() {
     if (g_balls_left <= 0) {
         g_mode = M_OVER;
         g_t = 0;
-        lb_ui_run_end(g_score, 0);
+        let is_new_score_best: bool = g_score > g_hi1 || g_new_hi;
+        lb_ui_run_end_best(g_score, 0, is_new_score_best);
         record_final_score(g_score);
         music_for_mode();
         return;
@@ -255,6 +256,7 @@ fn tick() {
     render_table_world(false);
     draw_hud();
     draw_over_overlay();
+    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
     lb_ui_draw_hint(130);
 
     if (g_t > 24) {

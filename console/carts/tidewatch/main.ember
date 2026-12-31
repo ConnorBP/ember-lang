@@ -239,7 +239,7 @@ fn dive_finish(extracted: bool) {
     // (quitting at the kill and finishing the dive post the same score, at least).
     let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
     if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }
-    lb_ui_run_end(wd_score, 0);
+    lb_ui_run_end_best(wd_score, 0, g_dive_warden && g_wd_own && wd_score > 0 && !g_wd_wait);
     tw_wd_keep(wd_score);
     g_paused = false;
     g_minimap = false;

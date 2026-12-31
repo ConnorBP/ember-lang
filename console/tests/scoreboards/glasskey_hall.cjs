@@ -126,8 +126,8 @@ module.exports = async function run(ctx) {
     say(hOn !== H.rectHash(off.c.fb(), 24, 129, 112, 9), 'online, the clear card draws the board hint (offline it does not)');
   }
   H.verify(check, 'glasskey_hall: a cleared song posts its score to its own board, once', chkClear, src, [
-    { name: 'the clear never ending the run', patches: ['    lb_ui_run_end(g_k_score, g_song);\n', ''] },
-    { name: 'every song posting to board 0', patches: ['lb_ui_run_end(g_k_score, g_song);', 'lb_ui_run_end(g_k_score, 0);'] },
+    { name: 'the clear never ending the run', patches: ['    lb_ui_run_end_best(g_k_score, g_song, g_k_newbest);\n', ''] },
+    { name: 'every song posting to board 0', patches: ['lb_ui_run_end_best(g_k_score, g_song, g_k_newbest);', 'lb_ui_run_end_best(g_k_score, 0, g_k_newbest);'] },
     { name: 'a new attempt leaving the latch open', patches: ['fn kp_reset_run() {\n    lb_ui_run_begin();\n', 'fn kp_reset_run() {\n'] },
     { name: 'no SELECT on the clear card', patches: ['in_press(SELECT) && lb_available() != 0) {\n        lb_ui_open_run();', 'false) {\n        lb_ui_open_run();'] },
     { name: 'no hint on the clear card', patches: ['    if (clear) { lb_ui_draw_hint(129); }\n', ''] },

@@ -199,6 +199,13 @@ fn tick() {
         // ---- GAME OVER ----
         update_parts();
         if (g_flash_t > 0) { g_flash_t -= 1; }
+        if (lb_ui_auto_tick()) {
+            camera(0, 0);
+            draw_scene();
+            draw_hud();
+            lb_ui_draw();
+            return;
+        }
         if (g_t > 18) {
             if (btnp(SELECT) && lb_available() != 0) {
                 lb_ui_open_run();

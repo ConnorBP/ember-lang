@@ -34,11 +34,6 @@
 #include <vector>
 
 #include "../thirdparty/ed25519/ed25519_ember.hpp"
-// F138: group-element decoding for trusted-key validation (vendored orlp C;
-// ge.h / fe.h carry no extern "C" guard of their own).
-extern "C" {
-#include "../thirdparty/ed25519/ge.h"
-}
 
 // F67: keyed same-module call lowering (ember_resolve_keyed_dispatch called
 // from JIT code with the route word in r15) exists only in the x86-64 IR
@@ -163,31 +158,41 @@ uint64_t read_u64_le_at(const std::vector<uint8_t>& b, size_t off) {
     return v;
 }
 
-// F138: a trusted key must be a canonical encoding of a point of large order.
-// orlp's ed25519_verify accepts small-order public keys; under such a key
-// [h]A takes at most 8 values, so anyone can forge a signature for any
-// message (under the identity key, (R = enc(B), S = 1) verifies everything).
-// A keyring entry that is all-zero (order 4) or 01 00..00 (identity) — e.g.
-// left by an unchecked failed key-file read — must fail the load instead of
-// silently enabling a forgeable "signed-only" mode.
+// F138: delegate to the shared canonical/on-curve/large-order check in em_writer.cpp.
 bool trusted_key_valid(const std::array<uint8_t, 32>& k) {
-    // Canonical y: y (the low 255 bits) must be < p = 2^255 - 19, i.e. NOT
-    // (k[31] & 0x7f) == 0x7f, k[30..1] == 0xff, k[0] >= 0xed.
-    bool y_ge_p = (k[31] & 0x7fu) == 0x7fu && k[0] >= 0xedu;
-    for (size_t i = 1; y_ge_p && i < 31; ++i) y_ge_p = (k[i] == 0xffu);
-    if (y_ge_p) return false;
-    ge_p3 a;
-    if (ge_frombytes_negate_vartime(&a, k.data()) != 0) return false;  // not on the curve
-    // Small order (identity / order 2 / 4 / 8): [8]A is the identity.
-    ge_p1p1 t;
-    for (int i = 0; i < 3; ++i) {
-        ge_p3_dbl(&t, &a);
-        ge_p1p1_to_p3(&a, &t);
+    return em_pubkey_is_valid(k);
+}
+
+bool file_has_trailing_emsg(const std::vector<uint8_t>& file) {
+    if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) return false;
+    return read_u32_le_at(file, file.size() - EM_SIG_BLOCK_SIZE) == EM_SIG_MAGIC;
+}
+
+const ed25519::PubKey* match_trusted_key(const ed25519::PubKey& pk,
+                                         const EmVerifyPolicy* verify,
+                                         const ed25519::PubKey* required_pk,
+                                         std::string* err) {
+    if (required_pk) {
+        if (std::memcmp(required_pk->data(), pk.data(), EM_SIG_PUBKEY_SIZE) != 0) {
+            set_error(err, "em_loader: signature: module signed by a different key than required_pubkey");
+            return nullptr;
+        }
+        if (verify && verify->signed_only()) {
+            for (const auto& k : verify->trusted_keys) {
+                if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) return &k;
+            }
+            set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
+            return nullptr;
+        }
+        return required_pk;
     }
-    uint8_t enc[32];
-    ge_p3_tobytes(enc, &a);
-    static const uint8_t kIdentity[32] = {1};
-    return std::memcmp(enc, kIdentity, sizeof(kIdentity)) != 0;
+    if (verify && verify->signed_only()) {
+        for (const auto& k : verify->trusted_keys) {
+            if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) return &k;
+        }
+    }
+    set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
+    return nullptr;
 }
 
 std::string raw_x86_rejection_message(uint32_t version) {
@@ -201,10 +206,11 @@ std::string raw_x86_rejection_message(uint32_t version) {
 // read here; parse_file (header, V6 metadata, function records, relocations,
 // native-binding resolution) and the V6 capability/topology validation never
 // see unauthenticated bytes. Returns false + *err when the module must be
-// rejected; true when parsing may proceed (a verified v4 module, or a header
-// too malformed to classify, which parse_file then rejects with its own
+// rejected; true when parsing may proceed (a verified v4/v5/v6 module, or a
+// header too malformed to classify, which parse_file then rejects with its own
 // format error before touching anything else).
-bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy& verify,
+bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy* verify,
+                          const ed25519::PubKey* required_pk,
                           bool allow_raw_x86, std::string* err) {
     if (file.size() < 8) return true;                 // parse_file: truncated header
     const uint32_t magic = read_u32_le_at(file, 0);
@@ -221,13 +227,21 @@ bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy
         set_error(err, raw_x86_rejection_message(version));
         return false;
     }
-    if (version != EM_VERSION) {
-        // Every non-v4 version (v1/v2/v3/v5/v6) is unsigned.
+    const bool version_may_be_signed =
+        (version == EM_VERSION || version == EM_VERSION_V5 || version == EM_VERSION_V6);
+    if (!version_may_be_signed) {
+        // v1/v2/v3 are unsigned legacy formats.
         set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                        std::to_string(version) + " module");
         return false;
     }
-    if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
+    if (version == EM_VERSION_V5 || version == EM_VERSION_V6) {
+        if (!file_has_trailing_emsg(file)) {
+            set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
+                           std::to_string(version) + " module");
+            return false;
+        }
+    } else if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
         set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
         return false;
     }
@@ -244,14 +258,8 @@ bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy
     ed25519::Sig sig{};
     std::memcpy(pk.data(), file.data() + blk + 8, EM_SIG_PUBKEY_SIZE);
     std::memcpy(sig.data(), file.data() + blk + 8 + EM_SIG_PUBKEY_SIZE, EM_SIG_SIGNATURE_SIZE);
-    const ed25519::PubKey* trusted = nullptr;
-    for (const auto& k : verify.trusted_keys) {
-        if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) { trusted = &k; break; }
-    }
-    if (!trusted) {
-        set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
-        return false;
-    }
+    const ed25519::PubKey* trusted = match_trusted_key(pk, verify, required_pk, err);
+    if (!trusted) return false;
     if (!ed25519::verify(sig, file.data(), blk, *trusted)) {
         set_error(err, "em_loader: signature: Ed25519 verification FAILED (module content does not match its signature; possible tampering)");
         return false;
@@ -776,6 +784,7 @@ struct ParsedModule {
     size_t dispatch_size = 0;
     uint32_t version = EM_VERSION_V1;
     bool checked_arith = false;   // header EM_FLAG_CHECKED_ARITH
+    bool portable_ir = false;     // header v2_target_abi == EM_ABI_IR_PORTABLE
     // F2 v4 signature block (parsed but NOT yet verified; verification runs in
     // load_em_file_impl BEFORE alloc_executable_rw). `sig_payload_len` is the
     // byte length of the SIGNED payload (offset 0 .. sig block start); it is
@@ -1186,7 +1195,16 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         if(reserved[0]||reserved[1]||reserved[2]){set_error(err,"em_loader: format: unsupported v1 reserved fields");return false;}
     } else {
         uint64_t build=uint64_t(reserved[0])|(uint64_t(reserved[1])<<32);
-        if(build!=EM_BUILD_ID||reserved[2]!=EM_TARGET_ABI_HASH){set_error(err,"em_loader: compatibility: compiler/build ID or target ABI hash mismatch");return false;}
+        if (reserved[2] == EM_ABI_IR_PORTABLE) {
+            if (version != EM_VERSION_V5 && version != EM_VERSION_V6) {
+                set_error(err, "em_loader: compatibility: EM_ABI_IR_PORTABLE is only valid for v5/v6 IR modules");
+                return false;
+            }
+            mod.portable_ir = true;
+        } else if (build != EM_BUILD_ID || reserved[2] != EM_TARGET_ABI_HASH) {
+            set_error(err, "em_loader: compatibility: compiler/build ID or target ABI hash mismatch");
+            return false;
+        }
     }
     if (function_count > MAX_FUNCTIONS) {
         set_error(err, "em_loader: limit: function_count exceeds MAX_FUNCTIONS");
@@ -1259,6 +1277,11 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
             // raw-x86 v5 function, is_ir=0, is rejected under the secure
             // default before any executable allocation).
             f.is_ir = (is_ir != 0);
+            if (mod.portable_ir && !f.is_ir) {
+                set_error(err, "em_loader: format: EM_ABI_IR_PORTABLE module cannot contain raw x86 function \"" +
+                               f.name + "\"");
+                return false;
+            }
             if (!parse_signature(rd, f.signature, err)) return false;
             if (is_ir) {
                 // IR function: read the opaque ir_blob. parse_file does NOT
@@ -1454,21 +1477,14 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
     }
 
     // Optional trailing debug section ("EMDB"), emitted only under --debug.
-    // For v4 it sits immediately before the 104-byte signature block; for all
-    // other versions it runs to EOF. The signed payload covers everything
-    // before the signature block, including any debug section.
-    if (version == EM_VERSION) {
-        if (rd.remaining() > EM_SIG_BLOCK_SIZE) {
-            uint32_t next_magic = 0;
-            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
-                set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
-                return false;
-            }
-            if (!parse_debug_section(rd, uint64_t(file.size()) - EM_SIG_BLOCK_SIZE, slot_seen, mod.debug_info, err))
-                return false;
-        }
+    // For v4, an EMSG signature block is mandatory at EOF (after any EMDB).
+    // For v5/v6, an EMSG signature block is optional at EOF (after any EMDB).
+    // In all cases, the signed payload covers bytes[0 .. sig_block_start),
+    // including any EMDB debug section.
+    auto parse_emsg_trailer = [&]() -> bool {
         if (rd.remaining() != EM_SIG_BLOCK_SIZE) {
-            set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+            set_error(err, "em_loader: format: v" + std::to_string(version) +
+                           " module has a malformed signature block (wrong trailing size)");
             return false;
         }
         const uint64_t payload_end = rd.pos;
@@ -1487,7 +1503,7 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         // signed range is a lie — a truncated or padded file would verify
         // against a different byte range than the loader actually parsed). This
         // is a structural cross-check; cryptographic verification happens in
-        // load_em_file_impl.
+        // load_em_bytes_impl.
         if (sig_payload_len != payload_end) {
             set_error(err, "em_loader: format: signature payload length does not match content length");
             return false;
@@ -1502,6 +1518,56 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         std::memcpy(mod.signature.data(), sg, EM_SIG_SIGNATURE_SIZE);
         mod.sig_payload_len = sig_payload_len;
         mod.has_signature_block = true;
+        return true;
+    };
+    if (version == EM_VERSION) {
+        if (rd.remaining() > EM_SIG_BLOCK_SIZE) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic) || next_magic != EM_DEBUG_MAGIC) {
+                set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+                return false;
+            }
+            if (!parse_debug_section(rd, uint64_t(file.size()) - EM_SIG_BLOCK_SIZE, slot_seen, mod.debug_info, err))
+                return false;
+        }
+        if (!parse_emsg_trailer()) return false;
+    } else if (version == EM_VERSION_V5 || version == EM_VERSION_V6) {
+        if (rd.remaining() > 0) {
+            uint32_t next_magic = 0;
+            if (!peek_u32_le(rd, next_magic)) {
+                set_error(err, "em_loader: format: trailing bytes after name directory");
+                return false;
+            }
+            if (next_magic == EM_DEBUG_MAGIC) {
+                if (rd.remaining() < 12) {
+                    set_error(err, "em_loader: debug: truncated debug section header");
+                    return false;
+                }
+                const uint32_t debug_len = read_u32_le_at(file, static_cast<size_t>(rd.pos) + 8);
+                uint64_t dbg_hdr_end = 0, dbg_end = 0;
+                if (!checked_add(rd.pos, 12u, dbg_hdr_end) ||
+                    !checked_add(dbg_hdr_end, debug_len, dbg_end) ||
+                    dbg_end > uint64_t(file.size())) {
+                    set_error(err, "em_loader: debug: debug_len does not match remaining section bytes");
+                    return false;
+                }
+                const bool has_sig_after = dbg_end < uint64_t(file.size());
+                if (has_sig_after && uint64_t(file.size()) - dbg_end != EM_SIG_BLOCK_SIZE) {
+                    set_error(err, "em_loader: format: v" + std::to_string(version) +
+                                   " module has a malformed signature block (wrong trailing size)");
+                    return false;
+                }
+                if (!parse_debug_section(rd, dbg_end, slot_seen, mod.debug_info, err))
+                    return false;
+                if (has_sig_after && !parse_emsg_trailer())
+                    return false;
+            } else if (next_magic == EM_SIG_MAGIC) {
+                if (!parse_emsg_trailer()) return false;
+            } else {
+                set_error(err, "em_loader: format: trailing bytes after name directory");
+                return false;
+            }
+        }
     } else {
         if (rd.remaining() > 0) {
             uint32_t next_magic = 0;
@@ -1611,21 +1677,38 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                         const std::unordered_map<std::string, NativeSig>* natives,
                         const EmVerifyPolicy* verify,
                         const EmLoadPolicy* load_policy,
-                        const EmV6HostCaps* v6_caps) {
+                        const EmV6HostCaps* v6_caps,
+                        LoadedPortableModule* portable_out = nullptr) {
     // EmLoadPolicy: null == the SECURE DEFAULT (module_permissions = 0,
     // allow_raw_x86 = false). Resolve the effective values once so every
     // check below uses the same policy.
+    const bool portable_mode = (portable_out != nullptr);
     const uint32_t module_permissions = load_policy ? load_policy->module_permissions : 0u;
-    const bool allow_raw_x86 = load_policy ? load_policy->allow_raw_x86 : false;
+    const bool allow_raw_x86 = (!portable_mode && load_policy) ? load_policy->allow_raw_x86 : false;
     // F124: runtime guard storage for re-emitted IR (opt-in; see EmLoadPolicy).
-    const bool context_guards = load_policy && load_policy->context_reg_guards;
-    if (context_guards && !load_policy->trap_stub) {
+    // On the portable interpreter path traps raise InterpTrap, so trap_stub
+    // is not required and guards are always canonicalized.
+    const bool context_guards = portable_mode || (load_policy && load_policy->context_reg_guards);
+    if (context_guards && !portable_mode && !load_policy->trap_stub) {
         set_error(err, "em_loader: policy: context_reg_guards requires a trap_stub "
                        "(a guard trap without one would kill the host process)");
         return false;
     }
 
     const bool signed_only = verify && verify->signed_only();
+    const bool has_required_pubkey = load_policy && load_policy->required_pubkey != nullptr;
+    const bool require_sig_flag = load_policy && load_policy->require_signature;
+    ed25519::PubKey required_pk_val{};
+    const ed25519::PubKey* required_pk = nullptr;
+    if (has_required_pubkey) {
+        std::memcpy(required_pk_val.data(), load_policy->required_pubkey, EM_SIG_PUBKEY_SIZE);
+        if (!trusted_key_valid(required_pk_val)) {
+            set_error(err, "em_loader: signature: invalid required_pubkey "
+                           "(non-canonical, not on the curve, or of small order)");
+            return false;
+        }
+        required_pk = &required_pk_val;
+    }
     if (signed_only) {
         // F138: every trusted key must be a canonical, large-order point. A
         // small-order key (all-zero, identity, ...) makes signatures forgeable
@@ -1638,8 +1721,28 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 return false;
             }
         }
+        if (required_pk) {
+            bool found = false;
+            for (const auto& k : verify->trusted_keys) {
+                if (std::memcmp(k.data(), required_pk->data(), EM_SIG_PUBKEY_SIZE) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                set_error(err, "em_loader: signature: required_pubkey is not in the host's trusted keyring");
+                return false;
+            }
+        }
+    }
+    const bool need_sig = signed_only || has_required_pubkey;
+    if (require_sig_flag && !need_sig) {
+        set_error(err, "em_loader: signature: require_signature is set but no verification key was provided");
+        return false;
+    }
+    if (need_sig) {
         // F141: authenticate before parsing (see signed_only_precheck).
-        if (!signed_only_precheck(file, *verify, allow_raw_x86, err)) return false;
+        if (!signed_only_precheck(file, verify, required_pk, allow_raw_x86, err)) return false;
     }
 
     ParsedModule parsed;
@@ -1669,7 +1772,26 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // existing v1-v4 artifacts passes EmLoadPolicy{allow_raw_x86=true} for
     // back-compat. This check runs BEFORE the signature/dev-mode policy so a
     // raw-x86 module is rejected regardless of its signature status.
-    if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6 &&
+    if (portable_mode) {
+        if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6) {
+            set_error(err, "em_loader: portable: raw x86 format v" +
+                           std::to_string(parsed.version) +
+                           " cannot be loaded by the interpreter (only all-IR v5/v6 accepted)");
+            return false;
+        }
+        for (const auto& pf : parsed.functions) {
+            if (!pf.is_ir) {
+                set_error(err, "em_loader: portable: function \"" + pf.name +
+                               "\" ships raw x86 (is_ir=0); interpreter load requires all-IR");
+                return false;
+            }
+        }
+        if (parsed.version == EM_VERSION_V6 && parsed.present_v6 && parsed.v6 &&
+            parsed.v6->dispatch_mode == EM_V6_DISPATCH_KEYED) {
+            set_error(err, "em_loader: portable: keyed V6 modules are not supported on the interpreter path");
+            return false;
+        }
+    } else if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6 &&
         !allow_raw_x86) {
         set_error(err, raw_x86_rejection_message(parsed.version));
         return false;
@@ -1880,48 +2002,44 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // In signed-only mode signed_only_precheck already authenticated the raw
     // bytes BEFORE parse_file (F141); this post-parse check is kept as a
     // backstop (it also re-binds the verified range to the parsed payload_end).
-    if (parsed.version == EM_VERSION) {
-        // v4: signed module. Requires a verification key.
-        if (!signed_only) {
-            set_error(err, "em_loader: signature: v4 module requires a verification key; host provided none (dev mode cannot run signed code unverified)");
+    if (parsed.version == EM_VERSION || parsed.has_signature_block) {
+        // Signed module (mandatory v4, or optional EMSG on v5/v6). Requires a
+        // verification key.
+        if (!need_sig) {
+            set_error(err, "em_loader: signature: v" + std::to_string(parsed.version) +
+                           " module requires a verification key; host provided none (dev mode cannot run signed code unverified)");
             return false;
         }
-        // Find the trusted key matching the module's pubkey_id. A v4 module
-        // with an untrusted key is rejected with a clear error rather than a
-        // generic verify-failed (so a host can tell "wrong keychain" from
-        // "tampered content").
-        const ed25519::PubKey* trusted = nullptr;
-        for (const auto& k : verify->trusted_keys) {
-            if (std::memcmp(k.data(), parsed.pubkey_id.data(), EM_SIG_PUBKEY_SIZE) == 0) {
-                trusted = &k;
-                break;
-            }
-        }
-        if (!trusted) {
-            set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
-            return false;
-        }
+        const ed25519::PubKey* trusted = match_trusted_key(parsed.pubkey_id, verify, required_pk, err);
+        if (!trusted) return false;
         // Verify the Ed25519 signature over the content bytes (0 .. payload_len).
         // `file` holds the full file; the signed payload is the leading
-        // `sig_payload_len` bytes (header -> name directory), which parse_file
-        // cross-checked against the parser position.
+        // `sig_payload_len` bytes (header -> name directory / optional EMDB),
+        // which parse_file cross-checked against the parser position.
         if (!ed25519::verify(parsed.signature, file.data(), parsed.sig_payload_len, *trusted)) {
             set_error(err, "em_loader: signature: Ed25519 verification FAILED (module content does not match its signature; possible tampering)");
             return false;
         }
     } else {
-        // Every non-v4 version — v1/v2/v3 AND the IR formats v5/v6 — is
-        // unsigned. In signed-only mode the host mandated signed modules, so
-        // reject (signed_only_precheck already did, before parsing; this is
-        // the backstop). In dev mode (no keys) accept (the development
-        // convenience the audit names). INVARIANT: no version-specific
-        // staging/publish path may be added above this gate.
-        if (signed_only) {
+        // Unsigned module (v1/v2/v3 or unsigned v5/v6). In signed-only /
+        // required_pubkey mode the host mandated signed modules, so reject
+        // (signed_only_precheck already did, before parsing; this is the
+        // backstop). In dev mode (no keys) accept. INVARIANT: no
+        // version-specific staging/publish path may be added above this gate.
+        if (need_sig) {
             set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                            std::to_string(parsed.version) + " module");
             return false;
         }
     }
+
+#if defined(EMBER_NO_JIT) || defined(EMBER_WASM_INTERP)
+    if (!portable_mode) {
+        set_error(err, "em_loader: policy: executable memory unavailable in EMBER_NO_JIT build; "
+                       "use load_em_bytes_portable");
+        return false;
+    }
+#endif
 
     // All structure, all functions, and all relocations are validated above.
     // Only now establish the stable dispatch/globals backing stores and begin
@@ -2042,7 +2160,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         ictx.safe_defaults();
         if (context_guards) {
             ictx.use_context_reg = true;
-            ictx.trap_stub = load_policy->trap_stub;
+            ictx.trap_stub = load_policy ? load_policy->trap_stub : nullptr;
             if (parsed.debug_info) {
                 ictx.debug_trap_locs = true;
                 ictx.debug_source_map = parsed.debug_info->smap;
@@ -2324,6 +2442,14 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                     global_pair_refs.push_back(r);
                 }
             }
+            // GA-SAFE-07 / D1 / RV10: typed provenance, displacement-bounds,
+            // and BoundsCheck dominance verification on every loaded IR fn.
+            if (!verify_thin_ir_provenance(thf, &verr,
+                                           uint64_t(staged.globals.size()))) {
+                set_error(err, "em_loader: v5 IR: provenance verification failed for \"" +
+                               pf.name + "\": " + verr);
+                return false;
+            }
             if (coroutine_body) staged.coroutine_body_slots.push_back(pf.slot_index);
             // RX4: an IR lambda body (hidden `__env` first param, or the
             // synthetic `__lambda_N` name) dereferences its first argument as
@@ -2526,6 +2652,49 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                          "target_classes=%zu bitmaps=%zu\n", site_refs.size(), sclasses.size(),
                          tclasses.size(), staged.indirect_allowlists.size());
 #endif
+        }
+
+        // Phase 3 (portable interpreter path, GA-IOS-04): commit validated
+        // ThinFunctions directly without calling JIT emitters or
+        // alloc_executable / seal_executable.
+        if (portable_mode) {
+            if (!validate_global_pair_headers(staged.globals, global_pair_refs, err)) return false;
+            LoadedPortableModule p;
+            p.functions = std::move(ir_fns);
+            p.dispatch.assign(parsed.dispatch_size, nullptr);
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+                p.dispatch[parsed.functions[fi].slot_index] = &p.functions[fi];
+            }
+            p.globals = std::move(staged.globals);
+            p.name_table = std::move(staged.names);
+            p.signatures_by_slot = std::move(staged.signatures_by_slot);
+            p.structs = std::move(loaded_structs);
+            p.slot_map = std::move(slot_map);
+            p.fn_allowlist = std::move(staged.fn_allowlist);
+            p.indirect_allowlists = std::move(staged.indirect_allowlists);
+            p.coroutine_body_slots = std::move(staged.coroutine_body_slots);
+            p.lambda_body_slots = std::move(staged.lambda_body_slots);
+            std::sort(p.coroutine_body_slots.begin(), p.coroutine_body_slots.end());
+            p.coroutine_body_slots.erase(std::unique(p.coroutine_body_slots.begin(),
+                                                     p.coroutine_body_slots.end()),
+                                         p.coroutine_body_slots.end());
+            std::sort(p.lambda_body_slots.begin(), p.lambda_body_slots.end());
+            p.lambda_body_slots.erase(std::unique(p.lambda_body_slots.begin(),
+                                                  p.lambda_body_slots.end()),
+                                      p.lambda_body_slots.end());
+            p.debug_info = std::move(parsed.debug_info);
+            p.entry_slot = staged.entry_slot;
+            p.format_version = staged.version;
+            p.portable_ir = parsed.portable_ir;
+            p.checked_arith = staged.checked_arith;
+            p.is_v6 = staged.is_v6;
+            p.v6_keyed = staged.v6_keyed;
+            p.v6_dispatch_mode = staged.v6_dispatch_mode;
+            p.v6_logical_slot_count = staged.v6_logical_slot_count;
+            p.v6_physical_slot_count = staged.v6_physical_slot_count;
+            p.v6_metadata = std::move(staged.v6_metadata);
+            *portable_out = std::move(p);
+            return true;
         }
 
         // Phase 3: re-emit. Each CallIndirect carries its per-site-class
@@ -2768,7 +2937,8 @@ bool load_em_file_impl(const char* path, LoadedModule& out, std::string* err,
                        const std::unordered_map<std::string, NativeSig>* natives,
                        const EmVerifyPolicy* verify,
                        const EmLoadPolicy* load_policy,
-                       const EmV6HostCaps* v6_caps) {
+                       const EmV6HostCaps* v6_caps,
+                       LoadedPortableModule* portable_out = nullptr) {
     if (!path) {
         set_error(err, "em_loader: argument: null path");
         return false;
@@ -2804,7 +2974,7 @@ bool load_em_file_impl(const char* path, LoadedModule& out, std::string* err,
         set_error(err, "em_loader: io: short file read");
         return false;
     }
-    return load_em_bytes_impl(file, out, err, registry, natives, verify, load_policy, v6_caps);
+    return load_em_bytes_impl(file, out, err, registry, natives, verify, load_policy, v6_caps, portable_out);
 }
 
 LoadedModule::~LoadedModule() {
@@ -2960,6 +3130,117 @@ bool load_em_bytes(const uint8_t* data, size_t len, LoadedModule& out,
         set_error(err, "em_loader: allocation: std::length_error");
     } catch (const std::exception& e) {
         // e.g. an emitter refusing an IR shape it cannot lower at load time
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
+    } catch (...) {
+        set_error(err, "em_loader: exception: unknown failure");
+    }
+    return false;
+}
+
+bool LoadedPortableModule::is_coroutine_body(uint32_t slot) const {
+    return std::binary_search(coroutine_body_slots.begin(), coroutine_body_slots.end(), slot);
+}
+
+bool LoadedPortableModule::is_lambda_body(uint32_t slot) const {
+    return std::binary_search(lambda_body_slots.begin(), lambda_body_slots.end(), slot);
+}
+
+bool LoadedPortableModule::is_host_entry_refused(uint32_t slot) const {
+    return is_coroutine_body(slot) || is_lambda_body(slot);
+}
+
+const ThinFunction* LoadedPortableModule::entry_fn_by_name(const char* name) const {
+    if (!name) return nullptr;
+    if (is_v6 && v6_keyed) return nullptr;
+    for (const auto& item : name_table) {
+        if (item.first == name) {
+            if (is_host_entry_refused(item.second)) return nullptr;
+            return item.second < dispatch.size() ? dispatch[item.second] : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+const ThinFunction* LoadedPortableModule::entry_fn() const {
+    if (is_v6 && v6_keyed) return nullptr;
+    if (entry_slot == EM_NO_ENTRY || entry_slot >= dispatch.size()) return nullptr;
+    if (is_host_entry_refused(entry_slot)) return nullptr;
+    return dispatch[entry_slot];
+}
+
+void LoadedPortableModule::fill_interp_ctx(CodeGenCtx& ctx,
+                                           const std::unordered_map<std::string, NativeSig>* natives) const {
+    ctx.dispatch_base = 0;
+    ctx.globals_base = globals.empty() ? 0 : reinterpret_cast<int64_t>(globals.data());
+    ctx.natives = natives;
+    ctx.script_slots = &slot_map;
+    ctx.structs = &structs;
+    ctx.enable_ir_backend = true;
+    ctx.safe_defaults();
+    ctx.fn_allowlist_base = fn_allowlist.empty() ? 0 : reinterpret_cast<int64_t>(fn_allowlist.data());
+    ctx.fn_slot_count = int64_t(dispatch.size());
+    if (debug_info) {
+        ctx.debug_trap_locs = true;
+        ctx.debug_source_map = debug_info->smap;
+    }
+}
+
+bool load_em_bytes_portable(const uint8_t* data, size_t len,
+                            LoadedPortableModule& out,
+                            std::string* err,
+                            ModuleRegistry* registry,
+                            const std::unordered_map<std::string, NativeSig>* native_bindings,
+                            const EmVerifyPolicy* verify,
+                            const EmLoadPolicy* load_policy,
+                            const EmV6HostCaps* v6_caps) {
+    try {
+        if (!data) {
+            set_error(err, "em_loader: argument: null data");
+            return false;
+        }
+        if (len < EM_HEADER_SIZE) {
+            set_error(err, "em_loader: format: buffer shorter than header");
+            return false;
+        }
+        if (len > MAX_FILE_SIZE) {
+            set_error(err, "em_loader: limit: buffer exceeds MAX_FILE_SIZE");
+            return false;
+        }
+        std::vector<uint8_t> file(data, data + len);
+        LoadedModule unused_native;
+        return load_em_bytes_impl(file, unused_native, err, registry, native_bindings,
+                                  verify, load_policy, v6_caps, &out);
+    } catch (const std::bad_alloc&) {
+        set_error(err, "em_loader: allocation: std::bad_alloc");
+    } catch (const std::length_error&) {
+        set_error(err, "em_loader: allocation: std::length_error");
+    } catch (const std::exception& e) {
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
+    } catch (...) {
+        set_error(err, "em_loader: exception: unknown failure");
+    }
+    return false;
+}
+
+bool load_em_file_portable(const char* path,
+                           LoadedPortableModule& out,
+                           std::string* err,
+                           ModuleRegistry* registry,
+                           const std::unordered_map<std::string, NativeSig>* native_bindings,
+                           const EmVerifyPolicy* verify,
+                           const EmLoadPolicy* load_policy,
+                           const EmV6HostCaps* v6_caps) {
+    try {
+        LoadedModule unused_native;
+        return load_em_file_impl(path, unused_native, err, registry, native_bindings,
+                                 verify, load_policy, v6_caps, &out);
+    } catch (const std::bad_alloc&) {
+        set_error(err, "em_loader: allocation: std::bad_alloc");
+    } catch (const std::length_error&) {
+        set_error(err, "em_loader: allocation: std::length_error");
+    } catch (const std::exception& e) {
         try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
         catch (...) { set_error(err, "em_loader: exception: std::exception"); }
     } catch (...) {

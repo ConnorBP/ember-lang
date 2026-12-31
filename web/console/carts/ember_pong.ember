@@ -128,6 +128,7 @@ const SL_BEST_RALLY: i64 = 1;
 const SL_WINS: i64 = 2;
 const SL_MAX_TIER: i64 = 3;
 const SL_STREAK: i64 = 4;
+const SL_BEST_MATCH: i64 = 5;
 
 // ---- Global Scoreboard (the overlay itself is scoreboard.ember) ----
 const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
@@ -180,6 +181,7 @@ global g_best_rally: i64 = 0;
 global g_career_wins: i64 = 0;
 global g_max_tier: i64 = 0;     // 0=none, 1=SPARK, 2=FLAME, 3=INFERNO
 global g_best_streak: i64 = 0;
+global g_best_match: i64 = 0;
 
 // ---- court rail flash indicators ----
 global g_rail_top_t: i64 = 0;
@@ -493,15 +495,18 @@ fn load_records() {
         g_career_wins = load(SL_WINS);
         g_max_tier = load(SL_MAX_TIER);
         g_best_streak = load(SL_STREAK);
+        g_best_match = load(SL_BEST_MATCH);
         if (g_best_rally < 0) { g_best_rally = 0; }
         if (g_career_wins < 0) { g_career_wins = 0; }
         if (g_max_tier < 0 || g_max_tier > 3) { g_max_tier = 0; }
         if (g_best_streak < 0) { g_best_streak = 0; }
+        if (g_best_match < 0) { g_best_match = 0; }
     } else {
         g_best_rally = 0;
         g_career_wins = 0;
         g_max_tier = 0;
         g_best_streak = 0;
+        g_best_match = 0;
     }
 }
 
@@ -511,6 +516,7 @@ fn save_records() {
     save(SL_WINS, g_career_wins);
     save(SL_MAX_TIER, g_max_tier);
     save(SL_STREAK, g_best_streak);
+    save(SL_BEST_MATCH, g_best_match);
 }
 
 // ---- particles, rings & floating callouts ----
@@ -1054,7 +1060,10 @@ fn finish_match() {
     g_mode = M_END;
     g_t = 0;
     g_winner = (g_score0 >= WIN_SCORE) ? 0 : 1;
-    lb_ui_run_end(lb_match_points(), 0);
+    let pts: i64 = lb_match_points();
+    let is_new_best: bool = pts > 0 && pts > g_best_match;
+    lb_ui_run_end_best(pts, 0, is_new_best);
+    if (is_new_best) { g_best_match = pts; }
     if (g_opt != OPT_2P) {
         if (g_winner == 0) {
             g_career_wins += 1;
@@ -1876,6 +1885,8 @@ fn draw_end_overlay() {
 // The cart calls:
 //   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
 //   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_run_end_best(score, board, is_new_best)   same, and auto-opens submit when online on a new best
+//   lb_ui_auto_tick()               call each tick on the run-end screen before restart input
 //   lb_ui_open_browse(board)        SELECT on the title: read-only board
 //   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
 //   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
@@ -1893,6 +1904,10 @@ global g_lb_board: i64 = 0;           // the board on screen
 global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
 global g_lb_sent: bool = false;       // this run's score was accepted for posting
 global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_auto_pending: bool = false; // waiting to auto-open submit on a new personal best (online)
+global g_lb_auto_t: i64 = 0;            // countdown ticks before auto-open
+global g_lb_is_new_best: bool = false;  // current run beat the player's previous personal best
+global g_lb_auto_opened: bool = false;  // overlay was auto-opened (stronger B/A mash guard)
 global g_lb_cur: i64 = 0;
 global g_lb_t: i64 = 0;
 global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
@@ -1982,6 +1997,10 @@ fn lb_ui_run_begin() {
     g_lb_sub_wait = false;
     g_lb_sent = false;
     g_lb_failed = false;
+    g_lb_auto_pending = false;
+    g_lb_auto_t = 0;
+    g_lb_is_new_best = false;
+    g_lb_auto_opened = false;
 }
 
 // A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
@@ -1992,6 +2011,44 @@ fn lb_ui_run_end(score: i64, board: i64) {
     g_lb_sub_wait = false;
     g_lb_sent = false;
     g_lb_failed = false;
+    g_lb_auto_pending = false;
+    g_lb_auto_t = 0;
+    g_lb_is_new_best = false;
+    g_lb_auto_opened = false;
+}
+
+// A run ended, flagging whether this score beat the player's previous personal best.
+// When online and is_new_best, arms a short countdown that auto-opens the submit overlay.
+fn lb_ui_run_end_best(score: i64, board: i64, is_new_best: bool) {
+    lb_ui_run_end(score, board);
+    g_lb_is_new_best = is_new_best && score > 0;
+    if (g_lb_is_new_best && lb_available() != 0) {
+        g_lb_auto_pending = true;
+        g_lb_auto_t = 45;
+    }
+}
+
+// Call once per tick on the run-end screen (while !g_lb_open) before checking restart input.
+// Returns true when it auto-opens the submit overlay (consume the tick so the score is not lost).
+fn lb_ui_auto_tick() -> bool {
+    if (!g_lb_auto_pending || g_lb_open) { return false; }
+    if (!g_lb_run_open || lb_available() == 0) {
+        g_lb_auto_pending = false;
+        g_lb_auto_t = 0;
+        return false;
+    }
+    if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
+        g_lb_auto_t = 0;
+    } else if (g_lb_auto_t > 0) {
+        g_lb_auto_t -= 1;
+    }
+    if (g_lb_auto_t <= 0) {
+        g_lb_auto_pending = false;
+        g_lb_auto_opened = true;
+        lb_ui_open_run();
+        return true;
+    }
+    return false;
 }
 
 // A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
@@ -2022,6 +2079,8 @@ fn lb_ui_open_at(run_mode: bool, board: i64) {
     g_lb_cur = 0;
     g_lb_run_mode = run_mode;
     g_lb_board = board;
+    g_lb_auto_pending = false;
+    g_lb_auto_t = 0;
     lb_ui_poll_sub();
     lb_ui_fetch();
     voice(1, 7);
@@ -2038,6 +2097,7 @@ fn lb_ui_open_run() {
 
 fn lb_ui_close() {
     g_lb_open = false;
+    g_lb_auto_opened = false;
     voice(1, 6);
     tone(480, 320, 40);
 }
@@ -2052,7 +2112,7 @@ fn lb_ui_tick() -> bool {
     g_lb_t += 1;
     lb_ui_poll_sub();
 
-    if (btnp(5)) {
+    if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
         lb_ui_close();
         return false;
     }
@@ -2081,7 +2141,7 @@ fn lb_ui_tick() -> bool {
             if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
             g_lb_ch[g_lb_cur] = v;
             voice(0, 6); beep(420, 20);
-        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+        } else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
             if (lb_available() != 0 && lb_status() != 1) {
                 let ok: i64 = lb_ui_submit_now();
                 if (ok != 0) {
@@ -2124,7 +2184,9 @@ fn lb_ui_draw() {
     color(1); rect(7, 7, 146, 14);
     color(12); rectb(6, 6, 148, 132);
 
-    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    color(13); cursor(12, 11);
+    if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
+    else { text("GLOBAL TOP 10"); }
     if (LB_BOARDS > 1) {
         color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
     }
@@ -2336,6 +2398,7 @@ fn tick() {
     draw_fx();
     draw_hud();
     draw_end_overlay();
+    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
     if (g_t > 24) {
         if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint
         if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {

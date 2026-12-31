@@ -219,6 +219,12 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     say(first !== null && first.mt > 3900, 'the first match ran past 3,900 ticks (' + (first && first.mt) + ')');
     say(first.lb.runScore === points(0, 1, first.mt), 'the long first match scores by the formula (' + first.lb.runScore + ')');
     s = c.tick(A);
+    if (s.lb.open) {
+      // New best score intercepts A/START to open submit instead of wiping the score; dismiss with B first to rematch.
+      c.run(25, 0);
+      c.tick(B);
+      s = c.tick(A);
+    }
     say(s.mode === M_PLAY && s.mt <= 1, 'A on the end screen starts a rematch with its own clock (' + s.mt + ' ticks)');
     const startFrame = s.frame - s.mt;
     let second = null;
@@ -247,7 +253,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
   H.verify(check, 'one submit per won match, at the match end only, with the retry', chkSubmit, src, [
     { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
-    { name: 'calling lb_ui_run_end from the per-tick end-screen branch', patches: ['    draw_end_overlay();\n    if (g_t > 24) {', '    draw_end_overlay();\n    lb_ui_run_end(lb_match_points(), 0);\n    if (g_t > 24) {'] },
+    { name: 'calling lb_ui_run_end from the per-tick end-screen branch', patches: ['    draw_end_overlay();\n    if (lb_ui_auto_tick())', '    draw_end_overlay();\n    lb_ui_run_end(lb_match_points(), 0);\n    if (lb_ui_auto_tick())'] },
     { name: 'removing the new-match latch reset', patches: ['    lb_ui_run_begin();\n    g_new_record', '    g_new_record'] },
   ]);
   H.verify(check, 'the metric: the formula, unpaused ticks only, no loss, no 2P', chkMetric, src, [

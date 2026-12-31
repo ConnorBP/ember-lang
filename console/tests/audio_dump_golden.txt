@@ -1,0 +1,11 @@
+# Deterministic offline PCM16 audio dump goldens for ember_pocket_native --headless --dump-audio.
+# Checked by console/linux/test_headless.sh section 17 with EMBER_POCKET_AUDIO_RATE=48000, --seed 42,
+# and EMBER_POCKET_FILTERS unset (default on).
+# Exact match verified on Linux x86_64 (glibc) and Linux AArch64 (glibc, QEMU Cortex-A35).
+# ember_pocket_native builds with -ffp-contract=off, while pocket_audio{,_dsp}.hpp still call platform
+# libm (std::pow/log2/sin/cos/exp/log10/sqrt), so non-glibc platforms should verify before sharing rows.
+# Carts: homefire (music, no lane filter), ridge_run (music + cascade12 lane filter), cinder_run (music + cascade lane filter).
+# Columns: <cart> <ticks> <frames> <rate> <fnv32>
+homefire 60 48000 48000 0x8619a71a
+ridge_run 60 48000 48000 0x5de17d09
+cinder_run 60 48000 48000 0xf495093d

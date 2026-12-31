@@ -267,6 +267,7 @@ fn tick_play() {
 }
 
 fn tick_win(grand_finale: bool) {
+    if (lb_ui_auto_tick()) { return; }
     if (g_mode_t > 20) {
         if (btnp(START) && lb_available() != 0 && !grand_finale) {
             start_puzzle(g_lv);      // online, SELECT is the board: START plays the chamber again

@@ -55,7 +55,7 @@ fn load_palette() {
 fn board_chamber_done() {
     if (lb_available() == 0) { return; }
     lb_ui_run_begin();
-    lb_ui_run_end(total_mark(), 0);
+    lb_ui_run_end_best(total_mark(), 0, true);
 }
 
 fn first_unsolved() -> i64 {

@@ -59,6 +59,7 @@ fn update_pause() {
 fn update_over() {
     update_rocks();
     update_fx();
+    if (lb_ui_auto_tick()) { return; }
     if (btnp(BTN_START) || btnp(BTN_A)) {
         start_game();
     }

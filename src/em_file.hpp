@@ -87,18 +87,23 @@
 //     fns             : [ { slot_index: u32, entry_count: u32,
 //                           entries: [ { off, line, col } ... ] } ... ]
 //
-//   Signature block (v4 ONLY — additive, after the name directory):
+//   Signature block (mandatory in v4; optional trailing block in v5/v6 —
+//   always at the very end of the file, after the name directory and after any
+//   optional EMDB debug section):
 //     sig_magic       : u32 = 0x454D5347  ("EMSG" - ember signature sentinel)
 //     payload_len     : u32  (byte length of the SIGNED payload, i.e. the
 //                            offset where the signature block starts; the
-//                            verifier recomputes this as "end of name dir"
-//                            and cross-checks it so a truncated/lying block is
-//                            rejected)
+//                            verifier recomputes this as "file_size - 104" and
+//                            cross-checks it against the end of the name dir /
+//                            optional EMDB section so a truncated/lying block
+//                            is rejected)
 //     pubkey_id       : u8[32]  (the public key the signature is bound to; lets
 //                            a host with a keyring pick the matching key and
 //                            reject an untrusted-key signature with a clear
 //                            error instead of generic "verify failed")
-//     signature       : u8[64]  (Ed25519 signature over bytes[0 .. payload_len))
+//     signature       : u8[64]  (Ed25519 signature over bytes[0 .. payload_len),
+//                            covering header + optional v6 metadata + body +
+//                            globals + name directory + optional EMDB section)
 //
 // `reloc.kind` mirrors `AbsFixup::Kind` (x64_emitter.hpp): 0 =
 // DispatchTableBase (patch imm64 -> &this module's DispatchTable), 1 =
@@ -172,6 +177,8 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -224,11 +231,40 @@ constexpr uint32_t EM_FLAG_CHECKED_ARITH = 1u << 1;
 // reader distinguish a v4 trailing block from a corrupt v3 file (whose
 // trailing-bytes check is still == 0). docs/spec/SPEC_AUDIT_2026-07-10.md F2.
 constexpr uint32_t EM_SIG_MAGIC = 0x454D5347u;
-// On-disk size of the additive v4 signature block: 4 (sig_magic) + 4
+// On-disk size of the additive signature block (mandatory in v4; optional
+// trailing block in v5/v6 after any EMDB debug section): 4 (sig_magic) + 4
 // (payload_len) + 32 (pubkey_id) + 64 (signature) = 104 bytes.
 constexpr uint32_t EM_SIG_BLOCK_SIZE = 104u;
 constexpr uint32_t EM_SIG_PUBKEY_SIZE  = 32u;
 constexpr uint32_t EM_SIG_SIGNATURE_SIZE = 64u;
+
+// Validate that a 32-byte Ed25519 public key is a canonical encoding of an
+// on-curve point of large order (rejects all-zero, identity, and small-order
+// points under which signatures are forgeable). Implemented in em_writer.cpp.
+bool em_pubkey_is_valid(const std::array<uint8_t, EM_SIG_PUBKEY_SIZE>& pub);
+
+// Append an Ed25519 EMSG signature trailer covering all bytes of `unsigned_em`
+// (header + optional v6 metadata + body + globals + name directory + optional
+// EMDB debug section). Reuses the vendored RFC 8032 implementation
+// (thirdparty/ed25519/ed25519_ember.hpp). Fails closed on keypair mismatch,
+// already-signed input, v4 input (use write_em_file_signed), bad magic, or
+// size limits; leaves `out` unchanged on failure. Implemented in em_writer.cpp.
+bool em_sign_bytes(const std::vector<uint8_t>& unsigned_em,
+                   const std::array<uint8_t, EM_SIG_PUBKEY_SIZE>& pub,
+                   const std::array<uint8_t, 64>& priv,
+                   std::vector<uint8_t>& out,
+                   std::string* err);
+
+// Verify a trailing EMSG Ed25519 signature block on raw `.em` bytes over
+// `[0 .. len - EM_SIG_BLOCK_SIZE)`. Fails closed on null/truncated/oversized
+// buffers, bad magic, lying `payload_len`, invalid/small-order pubkey,
+// `required_pubkey` mismatch (when non-null), or invalid signature. When
+// `out_pubkey` is non-null, receives the verified 32-byte public key on
+// success. Implemented in em_writer.cpp.
+bool em_verify_signature(const uint8_t* data, size_t len,
+                         const uint8_t* required_pubkey,
+                         std::string* err,
+                         std::array<uint8_t, EM_SIG_PUBKEY_SIZE>* out_pubkey = nullptr);
 
 // v2 binding identity. These are deliberately derived from stable compiler /
 // format-ABI facts, never a timestamp, so separately launched processes built
@@ -318,6 +354,14 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 constexpr uint32_t EM_TARGET_ABI_HASH = static_cast<uint32_t>(em_fnv1a64(
     EMBER_EM_ARCH EMBER_EM_PTR EMBER_EM_OS EMBER_EM_CC EMBER_EM_CODE
     "type=ember-type-v1;reloc=em-v2"));
+// Portable ThinIR ABI tag (GA-IOS-04): identifies a target-independent all-IR
+// v5/v6 `.em` module intended for interpreter loading (deserialize + validate +
+// thin_interp, zero executable pages). Stored in header `v2_target_abi`
+// (`reserved[2]`) in place of the host-specific `EM_TARGET_ABI_HASH`.
+constexpr const char* EM_ABI_IR_PORTABLE_TAG =
+    "abi=ir-portable;type=ember-type-v1;ir=thin-ir-v1";
+constexpr uint32_t EM_ABI_IR_PORTABLE = static_cast<uint32_t>(em_fnv1a64(
+    EM_ABI_IR_PORTABLE_TAG));
 #undef EMBER_EM_ARCH
 #undef EMBER_EM_PTR
 #undef EMBER_EM_OS
@@ -453,6 +497,7 @@ struct EmModule {
     bool                                          has_v6 = false;
     std::shared_ptr<EmV6Metadata>                v6;
     bool                                          checked_arith = false;  // header flag EM_FLAG_CHECKED_ARITH (--debug)
+    bool                                          portable_ir = false;    // header v2_target_abi = EM_ABI_IR_PORTABLE (all-IR, target-independent)
     std::shared_ptr<EmDebugInfo>                 debug_info;             // optional EMDB section (--debug only; null in release)
 };
 

@@ -49,10 +49,11 @@ fn tick_dream() {
     return;
   }
   if (dr_ph == 3) { dream_play(); return; }
+  if (lb_ui_auto_tick()) { return; }
   if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
   // online, a score that can still be posted keeps the card up for 20 s (SELECT opens the board); offline it is 5 s
   let hold: i64 = (g_lb_run_open && lb_available() != 0) ? 1200 : 300;
-  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= hold) { dr_ph = 5; dr_t = 0; snd_open(); }
+  if (!g_lb_auto_pending && ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= hold)) { dr_ph = 5; dr_t = 0; snd_open(); }
 }
 
 fn dream_play() {
@@ -144,9 +145,10 @@ fn sheep_step() {
 fn dream_end() {
   dr_ph = 4; dr_t = 0; dr_play = 1; dr_act = 0;
   let p: i64 = dr_pts;
-  lb_ui_run_end(p, dr_game);
+  let is_new_best: bool = p > dr_bst();
+  lb_ui_run_end_best(p, dr_game, is_new_best);
   let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;
-  dr_new = p > dr_bst() ? 1 : 0;
+  dr_new = is_new_best ? 1 : 0;
   if (dr_new != 0) { if (dr_game == 0) { dr_best = min_i64(p, 1023); } else { dr_bg[dr_game] = min_i64(p, 1023); } }
   if (dr_last == dream_night()) { dr_lg = dr_game; }
   dr_pay = p > 0 ? x2 * min_i64(DREAM_MAX, max_i64(1, p * MOOD_PCT[g_mood] / DREAM_DIV)) : 0;

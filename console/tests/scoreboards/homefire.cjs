@@ -206,12 +206,23 @@ module.exports = async function run(ctx) {
     const c3 = load(s0, true, dreamAt(2, 100) + '\n' + endAt(23, 200) + '\n' + dreamAt(1, 700) + '\n' + endAt(31, 800));
     s = toCard(c3);
     say(s.lb.runOpen && s.lb.runScore === 23, 'the first dream leaves the latch open while it is not posted');
-    for (let t = 0; t < 800 && s.frame < 699; t++) s = c3.tick(s.ph === 4 ? A : 0);
+    let submits3 = 0, openT3 = 0;
+    for (let t = 0; t < 800 && s.frame < 699; t++) {
+      let btn = 0;
+      if (s.lb.open) { openT3++; if (openT3 > 25) { btn = B; openT3 = 0; } }
+      else { openT3 = 0; if (s.ph === 4) btn = A; }
+      s = c3.tick(btn);
+      if (c3.takeRequest().type === 2) submits3++;
+    }
     s = c3.tick(0);
     say(s.frame === 700 && s.game === 1 && s.panel === 10 && !s.lb.runOpen, 'a new dream clears the latch');
-    for (let t = 0; t < 300; t++) { s = c3.tick(s.ph === 2 && s.drT > 31 ? A : 0); if (s.ph === 4 && s.drT > 31) break; }
+    for (let t = 0; t < 300; t++) {
+      s = c3.tick(s.ph === 2 && s.drT > 31 ? A : 0);
+      if (c3.takeRequest().type === 2) submits3++;
+      if (s.ph === 4 && s.drT > 31) break;
+    }
     say(s.lb.runOpen && s.lb.runScore === 31 && s.lb.runBoard === 1, 'its own end opens the latch with its own score on its own board');
-    say(noReq(c3), 'the unposted dream and the next one queued nothing');
+    say(submits3 === 0, 'the unposted dream and the next one queued no submit');
   }
 
   // (d) the metric: a slip (an early B with nothing caught) gives the night back and never submits; a played round
@@ -281,8 +292,12 @@ module.exports = async function run(ctx) {
     const on = load(s0, true, dream(0, 5));
     s = toCard(on);
     say(s.lb.runOpen, 'online: the dream scored, the latch is open');
-    s = on.run(1100, 0);
-    say(s.ph === 4 && !s.lb.open, 'online with a postable score: the card is still up after 1,100 idle ticks');
+    s = on.run(50, 0);
+    say(s.ph === 4 && s.lb.open && s.lb.runOpen, 'online with a new best: the submit overlay auto-opens');
+    on.tick(B);
+    on.takeRequest();
+    s = on.run(1050, 0);
+    say(s.ph === 4 && !s.lb.open, 'after dismissing the prompt, the card is still up after 1,100 idle ticks');
     s = on.run(200, 0);
     say(s.ph !== 4, 'and it still closes by itself in the end (20 s)');
     const zero = load(s0, true, dream(0, 0));
@@ -312,15 +327,15 @@ module.exports = async function run(ctx) {
     { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
     { name: 'calling lb_ui_run_end from the per-tick result card branch', patches: ['  if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }', '  lb_ui_run_end(dr_pts, dr_game);\n  if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }'] },
-    { name: 'every dream posting to board 0', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p, 0);'] },
+    { name: 'every dream posting to board 0', patches: ['lb_ui_run_end_best(p, dr_game, is_new_best);', 'lb_ui_run_end_best(p, 0, is_new_best);'] },
     { name: 'the POSTED banner on every board', patches: ['!entry && g_lb_board == g_lb_run_board;', '!entry;'] },
     { name: 'the tag in slots 58..63 (slot 63 is the checksum)', patches: ['const LB_SAV_TAG0: i64 = 57;', 'const LB_SAV_TAG0: i64 = 58;'] },
     { name: 'removing the new-dream latch reset', patches: ['  lb_ui_run_begin();\n  for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }', '  for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }'] },
     { name: 'letting the card close behind the open board (no freeze)', patches: ['if (open_now) { lb_ui_draw(); }\n    return;\n  }', 'if (open_now) { lb_ui_draw(); }\n  }'] },
   ]);
   H.verify(check, 'a slip never submits; a played round posts what the dream counted', chkMetric, src, [
-    { name: 'a slip that counts as a run (points + 1)', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p + 1, dr_game);'] },
-    { name: 'posting the best instead of the round', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p > 0 ? dr_best + 9 : 0, dr_game);'] },
+    { name: 'a slip that counts as a run (points + 1)', patches: ['lb_ui_run_end_best(p, dr_game, is_new_best);', 'lb_ui_run_end_best(p + 1, dr_game, is_new_best);'] },
+    { name: 'posting the best instead of the round', patches: ['lb_ui_run_end_best(p, dr_game, is_new_best);', 'lb_ui_run_end_best(p > 0 ? dr_best + 9 : 0, dr_game, is_new_best);'] },
   ]);
   // (d2) a double-reward night (STARFALL, g_ev & 2) doubles the beads and the XP of a dream and nothing on the board: the
   // round's points are posted as counted
@@ -348,7 +363,7 @@ module.exports = async function run(ctx) {
     { name: 'holding it even after the post', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', 'lb_available() != 0 ? 1200 : 300'] },
   ]);
   H.verify(check, 'a double-reward night posts the dream\'s points as counted', chkDoubleNight, src, [
-    { name: 'posting the points doubled on a double-reward night', patches: ['  lb_ui_run_end(p, dr_game);\n  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;', '  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;\n  lb_ui_run_end(p * x2, dr_game);'] },
+    { name: 'posting the points doubled on a double-reward night', patches: ['  lb_ui_run_end_best(p, dr_game, is_new_best);\n  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;', '  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;\n  lb_ui_run_end_best(p * x2, dr_game, is_new_best);'] },
   ]);
   H.verify(check, 'the hint shows online on the title and the result card, never offline', chkHint, src, [
     { name: 'no hint on the result card', patches: ['  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }\n', ''] },

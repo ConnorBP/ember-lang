@@ -98,7 +98,8 @@ fn scene_tick() {
         for (let mut i: i64 = 0; i < 8; i += 1) { if (g_scene_t == end_lantern_at(i)) { sfx_ok(); } }
     }
     if (g_scene == SCENE_END && g_end_page == 1) {
-        if (in_cancel()) { mode_enter(M_LIST, 0); }
+        if (lb_ui_auto_tick()) { return; }
+        if (in_cancel()) { g_lb_auto_pending = false; g_lb_auto_t = 0; mode_enter(M_LIST, 0); }
         else if (in_ok()) { lb_ui_open(sv_total_score(), true); sfx_ok(); }
         return;
     }
@@ -125,6 +126,7 @@ fn scene_done() {
         g_end_page = 1;
         sv_set_field(SAV_PROGRESS, 2, 1, 1);
         sv_commit();
+        lb_ui_auto_arm(sv_total_score(), g_w_newbest);
         sfx_ok();
     }
 }

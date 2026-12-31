@@ -277,7 +277,7 @@ module.exports = async function run(ctx) {
   ]);
   H.verify(check, 'the metric: the stage-7 stall is capped, the total is the sum of the stage bests', chkMetric, src, [
     { name: 'removing the g_turn <= MAX_TURNS cap on the +50 a turn', patches: ['if (g_turn <= MAX_TURNS) { g_stage_score += 50; }', 'g_stage_score += 50;'] },
-    { name: 'posting only the stage just won', patches: ['lb_ui_run_end(sw_board_total(), 0);\n    g_mode = MODE_VICTORY;', 'lb_ui_run_end(g_stage_score, 0);\n    g_mode = MODE_VICTORY;'] },
-    { name: 'a best that a worse replay overwrites', patches: ['if (g_stage_score > g_stage_win[g_stage]) { g_stage_win[g_stage] = g_stage_score; }', 'g_stage_win[g_stage] = g_stage_score;'] },
+    { name: 'posting only the stage just won', patches: ['lb_ui_run_end_best(sw_board_total(), 0, improved_total);\n    g_mode = MODE_VICTORY;', 'lb_ui_run_end_best(g_stage_score, 0, improved_total);\n    g_mode = MODE_VICTORY;'] },
+    { name: 'a best that a worse replay overwrites', patches: ['if (improved_total) { g_stage_win[g_stage] = g_stage_score; }', 'g_stage_win[g_stage] = g_stage_score;'] },
   ]);
 };
