@@ -84,6 +84,7 @@ const Z_MIN: i64 = 4;
 const Z_MAX: i64 = 96;
 const WX_MIN: i64 = 12;
 const WX_MAX: i64 = 148;
+const STICK_DEADZONE: i64 = 16;
 
 // ----------------------------------------------------------------------------
 // Compile-time geometry helpers & static assertions

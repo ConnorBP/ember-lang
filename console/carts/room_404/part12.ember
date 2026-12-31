@@ -90,24 +90,24 @@ fn draw_notebook() {
 
 fn draw_pause_menu() {
     light(100);
-    draw_panel(20, 20, 120, 104, C_PAPER);
+    draw_panel(18, 18, 124, 108, C_PAPER);
     color(C_AMBER);
-    cursor(80 - textw("PAUSED") / 2, 26);
+    cursor(80 - textw("PAUSED") / 2, 24);
     text("PAUSED");
     color(C_STEEL);
-    line(26, 36, 134, 36);
+    line(24, 32, 136, 32);
 
     for (let mut i: i64 = 0; i < 5; i += 1) {
-        let ry: i64 = 42 + i * 13;
+        let ry: i64 = 38 + i * 12;
         let sel: bool = i == g_pause_sel;
         if (sel) {
             color(C_AMBER);
-            rect(26, ry - 2, 108, 11);
+            rect(24, ry - 2, 112, 10);
             color(C_INK);
         } else {
             color(C_PAPER);
         }
-        cursor(32, ry);
+        cursor(30, ry);
         match (i) {
             0 => { text("RESUME"); },
             1 => { text(g_calm ? "CALM MODE: ON" : "CALM MODE: OFF"); },
@@ -116,8 +116,14 @@ fn draw_pause_menu() {
             _ => { text(g_pause_confirm == 4 ? "TITLE? [A] YES" : "TITLE"); }
         }
     }
+    color(C_STEEL);
+    line(24, 98, 136, 98);
+    color(C_MIST);
+    cursor(80 - textw("E:ENERGY L:LOAD M:MASK") / 2, 103);
+    text("E:ENERGY L:LOAD M:MASK");
     color(C_FOG);
-    cursor(28, 112);
+    let foot_w: i64 = textw(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
+    cursor(80 - foot_w / 2, 113);
     text(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
 }
 

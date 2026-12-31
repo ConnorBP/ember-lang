@@ -120,6 +120,7 @@ const Z_MIN: i64 = 4;
 const Z_MAX: i64 = 96;
 const WX_MIN: i64 = 12;
 const WX_MAX: i64 = 148;
+const STICK_DEADZONE: i64 = 16;
 
 // ----------------------------------------------------------------------------
 // Compile-time geometry helpers & static assertions
@@ -1643,7 +1644,7 @@ fn reset_run() {
 fn get_dlg_page_count(id: i64) -> i64 {
     match (id) {
         1 => { return 2; },   // Moth jar
-        2 => { return 2; },   // 401 desk note
+        2 => { return 3; },   // 401 desk note
         4 => { return 2; },   // Halvorsen opening
         5 => { return 3; },   // Halvorsen Double Empathy reveal!
         6 => { return 2; },   // Halvorsen dynamic follow-up
@@ -1681,6 +1682,9 @@ fn open_choice(ctx: i64) {
     g_choice_sel = 0;
     if (ctx == 0 || ctx == 1) {
         g_choice_count = g_shutdown ? 2 : (has_skill(5) ? 4 : 3);
+        if (ctx == 1 && !g_shutdown) {
+            g_choice_sel = 2; // Step Back (do not preselect Polite Smile debt)
+        }
     } else if (ctx == 2) {
         // Finale 404 choices
         if (g_clues.len >= 3 && g_halv_revealed) {
@@ -1796,7 +1800,7 @@ fn use_moth_jar() {
 // ----------------------------------------------------------------------------
 fn read_move_x() -> i64 {
     let sx: i64 = stick(0, 0);
-    if (sx != 0) {
+    if (sx < -STICK_DEADZONE || sx > STICK_DEADZONE) {
         return clamp_i64(sx, -127, 127);
     }
     if (btn(BTN_LEFT)) { return -127; }
@@ -1806,7 +1810,7 @@ fn read_move_x() -> i64 {
 
 fn read_move_z() -> i64 {
     let sy: i64 = stick(0, 1);
-    if (sy != 0) {
+    if (sy < -STICK_DEADZONE || sy > STICK_DEADZONE) {
         return clamp_i64(sy, -127, 127);
     }
     if (btn(BTN_UP)) { return -127; }
@@ -4167,7 +4171,8 @@ fn draw_dialog_box() {
         },
         2 => {
             if (p == 0) { text("Night 4. Every face\nblurs flat and grey."); }
-            else { text("SELECT: my notebook.\nHold B: breathe calmly."); }
+            else if (p == 1) { text("SELECT: my notebook.\nHold B: breathe calmly."); }
+            else { text("E: Energy  L: Load\nM: Mask strain."); }
         },
         4 => {
             if (p == 0) { text("Oh, hello. Quite a storm\nwe're having, isn't it?"); }
@@ -4501,24 +4506,24 @@ fn draw_notebook() {
 
 fn draw_pause_menu() {
     light(100);
-    draw_panel(20, 20, 120, 104, C_PAPER);
+    draw_panel(18, 18, 124, 108, C_PAPER);
     color(C_AMBER);
-    cursor(80 - textw("PAUSED") / 2, 26);
+    cursor(80 - textw("PAUSED") / 2, 24);
     text("PAUSED");
     color(C_STEEL);
-    line(26, 36, 134, 36);
+    line(24, 32, 136, 32);
 
     for (let mut i: i64 = 0; i < 5; i += 1) {
-        let ry: i64 = 42 + i * 13;
+        let ry: i64 = 38 + i * 12;
         let sel: bool = i == g_pause_sel;
         if (sel) {
             color(C_AMBER);
-            rect(26, ry - 2, 108, 11);
+            rect(24, ry - 2, 112, 10);
             color(C_INK);
         } else {
             color(C_PAPER);
         }
-        cursor(32, ry);
+        cursor(30, ry);
         match (i) {
             0 => { text("RESUME"); },
             1 => { text(g_calm ? "CALM MODE: ON" : "CALM MODE: OFF"); },
@@ -4527,8 +4532,14 @@ fn draw_pause_menu() {
             _ => { text(g_pause_confirm == 4 ? "TITLE? [A] YES" : "TITLE"); }
         }
     }
+    color(C_STEEL);
+    line(24, 98, 136, 98);
+    color(C_MIST);
+    cursor(80 - textw("E:ENERGY L:LOAD M:MASK") / 2, 103);
+    text("E:ENERGY L:LOAD M:MASK");
     color(C_FOG);
-    cursor(28, 112);
+    let foot_w: i64 = textw(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
+    cursor(80 - foot_w / 2, 113);
     text(g_pause_confirm != 0 ? "[A] CONFIRM  [B] BACK" : "HOLD B: 3-BEAT BREATH");
 }
 

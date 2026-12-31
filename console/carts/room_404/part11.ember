@@ -214,7 +214,8 @@ fn draw_dialog_box() {
         },
         2 => {
             if (p == 0) { text("Night 4. Every face\nblurs flat and grey."); }
-            else { text("SELECT: my notebook.\nHold B: breathe calmly."); }
+            else if (p == 1) { text("SELECT: my notebook.\nHold B: breathe calmly."); }
+            else { text("E: Energy  L: Load\nM: Mask strain."); }
         },
         4 => {
             if (p == 0) { text("Oh, hello. Quite a storm\nwe're having, isn't it?"); }
