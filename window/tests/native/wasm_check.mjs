@@ -1,6 +1,6 @@
 // wasm_check.mjs - the native tests' vectors, run on the built module: `node wasm_check.mjs ember_window.wasm [WINDOW_DIR]`.
 // It is a loader of its own (written for this check; ember_window.mjs of package B is the real one) and needs nothing but Node.
-// What it looks at: the imports (exactly the six of the plan), the exports, the engine mark (once in the file), then the vectors of
+// What it looks at: the imports (exactly those of the plan), the exports, the engine mark (once in the file), then the vectors of
 // window/tests/contract (random numbers, good logs with results, hash and picture, the bad logs) and the type table of tests/native/types.txt.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,13 +16,14 @@ let checks = 0, fails = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log('FAIL ' + what); } };
 
 // ---- the shape of the module
-const PLAN_IMPORTS = ['env.emscripten_notify_memory_growth', 'wasi_snapshot_preview1.environ_get', 'wasi_snapshot_preview1.environ_sizes_get',
+const PLAN_IMPORTS = ['ember_window.game_call', 'env.emscripten_notify_memory_growth', 'wasi_snapshot_preview1.environ_get', 'wasi_snapshot_preview1.environ_sizes_get',
   'wasi_snapshot_preview1.fd_close', 'wasi_snapshot_preview1.fd_seek', 'wasi_snapshot_preview1.fd_write'];
 const imports = WebAssembly.Module.imports(module).map((i) => i.module + '.' + i.name).sort();
-check(JSON.stringify(imports) === JSON.stringify(PLAN_IMPORTS), 'imports are the six of the plan, got ' + imports.join(', '));
+check(JSON.stringify(imports) === JSON.stringify(PLAN_IMPORTS), 'imports are those of the plan, got ' + imports.join(', '));
 const EW_API = ['ew_abi_version', 'ew_engine_hash', 'ew_font', 'ew_alloc', 'ew_free', 'ew_start', 'ew_destroy', 'ew_status', 'ew_input', 'ew_step', 'ew_steps', 'ew_units',
   'ew_units_run', 'ew_results', 'ew_finish_reason', 'ew_state_hash', 'ew_diag', 'ew_trace', 'ew_trace_clear', 'ew_log', 'ew_replay', 'ew_reason', 'ew_draw', 'ew_draw_list',
-  'ew_draw_cut', 'ew_view', 'ew_sprite', 'ew_sounds', 'ew_sound_filters', 'ew_sound_mix'];
+  'ew_draw_cut', 'ew_view', 'ew_sprite', 'ew_sounds', 'ew_sound_filters', 'ew_sound_mix', 'ew_game_places', 'ew_native', 'ew_game', 'ew_game_free', 'ew_game_misfit',
+  'ew_start_game', 'ew_replay_game'];
 const exports = WebAssembly.Module.exports(module).map((e) => e.name);
 for (const n of EW_API) check(exports.includes(n), 'export ' + n);
 for (const n of exports) check(EW_API.includes(n) || n === 'memory' || n === '_initialize' || n.startsWith('__'), 'unexpected export ' + n);
@@ -35,7 +36,7 @@ let inst, err = '';
 const u8 = () => new Uint8Array(inst.exports.memory.buffer);
 const dv = () => new DataView(inst.exports.memory.buffer);
 const env = {
-  env: { emscripten_notify_memory_growth() {} },
+  env: { emscripten_notify_memory_growth() {} }, ember_window: { game_call() { return 2; } },
   wasi_snapshot_preview1: {
     environ_sizes_get(a, b) { dv().setUint32(a, 0, true); dv().setUint32(b, 0, true); return 0; }, environ_get() { return 0; }, fd_close() { return 8; }, fd_seek() { return 8; },
     fd_write(fd, iov, n, out) { let t = 0; for (let i = 0; i < n; i++) { const p = dv().getUint32(iov + i * 8, true), l = dv().getUint32(iov + i * 8 + 4, true); err += Buffer.from(u8().subarray(p, p + l)).toString(); t += l; } dv().setUint32(out, t, true); return 0; },
@@ -93,7 +94,7 @@ if (bi > 0) {
 const source = fs.readFileSync(path.join(windowDir, 'tests/contract/contract_game.ember'), 'utf8');
 const lines = fs.readFileSync(path.join(windowDir, 'tests/contract/vectors.txt'), 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t'));
 const ABI = x.ew_abi_version();
-check(ABI === 1, 'abi version ' + ABI);
+check(ABI === 2, 'abi version ' + ABI);
 let nRandom = 0, nGood = 0, nBad = 0;
 for (const l of lines) {
   if (l[0] === 'random') {

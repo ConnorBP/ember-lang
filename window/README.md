@@ -15,7 +15,8 @@ source /path/to/emsdk/emsdk_env.sh        # Emscripten 6.0.4; also CMake, Ninja,
 window/tools/build_web.sh                 # about half a minute; writes build_window_web/dist/
 ```
 
-`dist` holds six files, and copying them is all it takes; nothing of this repository is needed afterwards.
+`dist` holds six files for the page and the server, and copying them is all it takes; nothing of this repository is needed afterwards. Three more are for
+your own machine, to make a game faster ("Compiled ahead of time", below).
 
 | File | What |
 |---|---|
@@ -23,6 +24,7 @@ window/tools/build_web.sh                 # about half a minute; writes build_wi
 | `ember_window.mjs`, `.d.mts` | the loader, for browsers, Node and Workers; it imports nothing and loads nothing |
 | `ember_window_host.mjs`, `.d.mts` | the browser host: canvas, WebGL2, keys, mouse, sound, the loop. A server never needs it |
 | `build.json` | the engine hash, the compiler, size and SHA-256 of every file |
+| `ember_window_compile.mjs`, `.d.mts`, `ember_window_compile.wasm` | the command that compiles a game ahead of time; no page and no server ever loads it |
 
 The **engine hash** is the SHA-256 of `ember_window.wasm` with its own 32 bytes set to `EE`. It stands in the file, in `engine.hash` and in every log. Two
 builds of the same source with the same compiler give the same file. A log is only taken by the build that made it, so put the same `ember_window.wasm`
@@ -85,7 +87,7 @@ import { runChecker } from './check_run.mjs';
 
 const engine = await createEngine({ module: wasm });             // once; any number of runs, one after another
 const limits = { steps: 3800, logBytes: 65536, workStep: 1000000, workRun: 400000000 };
-const server = runChecker({ engine, source, limits });
+const server = runChecker({ engine, source, limits });           // and compiled: game, see "Compiled ahead of time"
 
 // POST /begin                     the page starts its run with this seed and { limits: { steps: 3800, workStep: 1000000 } }
 return Response.json(server.begin());                            // { id, seed }
@@ -104,10 +106,10 @@ const STEPS_PER_SECOND = 60;
 
 /**
  * source, limits: the server's own, never the page's. limits: workStep, workEntry and depth as the page uses them; steps, logBytes and workRun a little more than the
- * longest honest run needs. mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
+ * longest honest run needs. compiled: the game.wasm of this source, if you have made one (it only makes the check faster). mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
  * input to the seed. tickets: here in memory; with several servers a table that can take an entry out in one step (a Durable Object, DELETE ... RETURNING).
  */
-export function runChecker({ engine, source, limits, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
+export function runChecker({ engine, source, limits, compiled = null, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
   const refused = (why) => ({ verdict: 'refused', why });
   return {
     /** A new run: the seed comes from here and is good for one answer. Limit how often one player may ask. */
@@ -125,7 +127,7 @@ export function runChecker({ engine, source, limits, mostMs = 15 * 60000, now = 
       const waited = now() - t.at;
       if (waited > mostMs) return refused('too late');
       if (!(log instanceof Uint8Array)) return refused('no log');
-      const r = engine.replay({ source, seed: t.seed, limits, log });           // the server's seed: a log of another one is refused as SEED
+      const r = engine.replay({ source, seed: t.seed, limits, log, compiled }); // the server's seed: a log of another one is refused as SEED
       if (r.reasonName === 'MEMORY' || r.reasonName === 'ENGINE_STOPPED') {     // no verdict on the player: once more, but not for ever
         if (++t.stopped > 1) return refused('could not be checked');            // (keep such a log and look at it)
         tickets.set(id, t);
@@ -181,6 +183,33 @@ Then `import source from './public/game.ember'` is the very file the page gets. 
 meet two isolates with a memory each, so the tickets of `check_run.mjs` belong into a Durable Object or a D1 table there (`DELETE ... RETURNING` takes one out in one step); and a
 replay is work, 0.4 to 3 seconds of CPU time for a run of one to three minutes, so the Worker needs a plan and a `limits.cpu_ms` that allow it. The engine starts with 16 MiB and never takes more than 96. (In the repository: `window/tests/workers/worker.mjs`.)
 
+## Compiled ahead of time
+
+The engine interprets a game. For a server that plays many runs again, or a page with very many moving things, the same game can be compiled once, on your machine, to
+a WebAssembly module of its own:
+
+```sh
+node dist/ember_window_compile.mjs game.ember game.wasm --check run.log       # --check: runs (takeLog()) to be played both ways before the file is written
+```
+
+```js
+import game from './game.wasm';                                                // Workers; elsewhere WebAssembly.compile(bytes) or compileStreaming(fetch(...)), as for the engine
+engine.replay({ source, seed, limits, log, compiled: game });                 // the same for engine.start
+```
+
+**Nothing but the speed changes**: results, traps with their lines, work units, state hash and log are the same to the last bit, on whichever side it is used. The log does not say how a run was
+played, so a page may interpret what the server plays compiled, and the other way round. The source is needed as before (the engine reads the globals and their types from it).
+
+- **Make it again whenever the source or the engine changes.** `game.wasm` holds the SHA-256 of its source and the hash of its engine; one that does not fit is refused with the
+  code `compiled` and a sentence that says why, by `start` and by `replay`, and never used. That is your mistake and no verdict on a run, so `replay` throws there.
+- **It is code.** Those two hashes keep you from mixing up files; they are no signature. Take a `game.wasm` from your own build only, never from a player.
+- **What cannot be compiled** is said with its line, exit code 3, and the game stays on the interpreter as it is: `try`, `catch` and `throw`, and lambdas (`fn(x: i64) -> i64 { ... }`
+  written as a value; a named function with `&` works). A function that calls itself and has many variables may allow only a lower `limits.depth`; the command says which.
+- Workers compile nothing at run time and need not: `game.wasm` is one more static module, like the engine's.
+
+A step of the game with 120 enemies and 80 shots then takes 0.002 ms instead of 0.26, and the sample's run of 54 seconds is checked in 6 ms instead of 370 (in workerd 6 and 390). The first run in a
+new process or isolate takes about 40 ms more in both cases, for reading the source.
+
 ## Speed
 
 With the real engine, in Node 22 on a desktop with other work: 0.17 ms a step for 200 moving things, 0.26 ms for a game with 120 enemies and 80 shots, 0.12 ms for
@@ -195,6 +224,7 @@ export EW_DIST=$PWD/build_window_web/dist
 node window/tests/contract/const_test.mjs && node window/tests/contract/make_vectors.mjs --check
 node window/tests/wasm/run.mjs          # the module and its loader
 node window/tests/host/run.mjs          # the host without a browser
+node window/tests/compiled/run.mjs      # games compiled ahead of time against the interpreter; with EW_WRANGLER and HS also in workerd and Chromium
 EW_WRANGLER=.../node_modules/wrangler node window/tests/workers/run.mjs       # workerd; needs Node 22 (EW_WRANGLER_NODE)
 HS=/usr/bin/chromium node window/tests/browser/run.mjs                        # Chromium
 FIREFOX=/usr/bin/firefox node window/tests/browser/firefox.mjs                # Firefox, by hand: the engine, and the host's sizes and input

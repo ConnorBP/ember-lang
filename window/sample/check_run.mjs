@@ -5,10 +5,10 @@ const STEPS_PER_SECOND = 60;
 
 /**
  * source, limits: the server's own, never the page's. limits: workStep, workEntry and depth as the page uses them; steps, logBytes and workRun a little more than the
- * longest honest run needs. mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
+ * longest honest run needs. compiled: the game.wasm of this source, if you have made one (it only makes the check faster). mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
  * input to the seed. tickets: here in memory; with several servers a table that can take an entry out in one step (a Durable Object, DELETE ... RETURNING).
  */
-export function runChecker({ engine, source, limits, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
+export function runChecker({ engine, source, limits, compiled = null, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
   const refused = (why) => ({ verdict: 'refused', why });
   return {
     /** A new run: the seed comes from here and is good for one answer. Limit how often one player may ask. */
@@ -26,7 +26,7 @@ export function runChecker({ engine, source, limits, mostMs = 15 * 60000, now = 
       const waited = now() - t.at;
       if (waited > mostMs) return refused('too late');
       if (!(log instanceof Uint8Array)) return refused('no log');
-      const r = engine.replay({ source, seed: t.seed, limits, log });           // the server's seed: a log of another one is refused as SEED
+      const r = engine.replay({ source, seed: t.seed, limits, log, compiled }); // the server's seed: a log of another one is refused as SEED
       if (r.reasonName === 'MEMORY' || r.reasonName === 'ENGINE_STOPPED') {     // no verdict on the player: once more, but not for ever
         if (++t.stopped > 1) return refused('could not be checked');            // (keep such a log and look at it)
         tickets.set(id, t);
