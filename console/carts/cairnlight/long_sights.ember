@@ -65,8 +65,8 @@ fn cw_bell() {
 // ---- the loads: what the village got and has not built in yet ----
 fn cw_load_at(g: i64, x: i64, y: i64, z: i64, turn: i64) { ld_boxes(g, LD_FULL); vox_at(x * 256 + 128, y * 256, z * 256 + 128); vox_body(LD_MODEL, turn & 4095, ld_light(x, y, z)); }
 fn cw_draw_load(i: i64) {          // the one in a Wick's arms, before its chest
-    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 4);
-    vox_at(fw_bx(i) + ((isin(y) * 130) >> 14), fw_by(i) + 95 + (abs(isin(fw_gt[i])) >> 11), fw_bz(i) + ((icos(y) * 130) >> 14)); vox_body(LD_MODEL, y, max(fw_light(i), 40));
+    let y: i64 = fw_yw[i]; ld_boxes(fw_ld[i] - 1, LD_FULL);          // (as big as it lay there: half of the bearer is behind it)
+    vox_at(fw_bx(i) + ((isin(y) * 170) >> 14), fw_by(i) + 64 + (abs(isin(fw_gt[i])) >> 11), fw_bz(i) + ((icos(y) * 170) >> 14)); vox_body(LD_MODEL, y, max(fw_light(i), 40));
 }
 fn cw_draw_loads() {
     let vi: i64 = ob_av; let ph: i64 = ob_vph[vi]; if (fl_d2(fw_vx, fw_vy, fw_vz) > 90 * 90) { return; }
