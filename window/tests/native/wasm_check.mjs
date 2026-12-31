@@ -75,6 +75,20 @@ function decode(log) {            // one 24-byte EwInput per step
   return out;
 }
 
+// ---- speed: `node wasm_check.mjs ember_window.wasm WINDOW_DIR --bench game.ember [steps]` prints ms per step and the hash (the native bench prints the same hash)
+const bi = process.argv.indexOf('--bench');
+if (bi > 0) {
+  const src = fs.readFileSync(process.argv[bi + 1], 'utf8'), n = Number(process.argv[bi + 2] || 600);
+  const r = start(src, 1);
+  if (x.ew_status(r) !== 0) { console.log('does not start: ' + diag(r)); process.exit(1); }
+  for (let i = 0; i < 30; i++) x.ew_step(r);
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i < n; i++) x.ew_step(r);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / n;
+  console.log(`${process.argv[bi + 1]}: ${ms.toFixed(4)} ms per step over ${n} steps (status ${x.ew_status(r)}, hash ${hashText(x.ew_state_hash(r))})`);
+  process.exit(0);
+}
+
 // ---- the vectors of the contract
 const source = fs.readFileSync(path.join(windowDir, 'tests/contract/contract_game.ember'), 'utf8');
 const lines = fs.readFileSync(path.join(windowDir, 'tests/contract/vectors.txt'), 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t'));

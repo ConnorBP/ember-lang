@@ -1,6 +1,8 @@
 // test_main.cpp - the runner of the native tests of the core: `ew_core_test WINDOW_DIR [name ...]`. Exit 0 when every check passed.
 #include "test_util.hpp"
 
+#include <chrono>
+
 #include <cstring>
 
 namespace ewt {
@@ -46,6 +48,18 @@ int main(int argc, char** argv) {
     using namespace ewt;
     if (argc < 2) { std::printf("usage: ew_core_test WINDOW_DIR [test ...]\n"); return 2; }
     g_window_dir = argv[1];
+    if (argc >= 4 && std::strcmp(argv[2], "--bench") == 0) {      // `ew_core_test DIR --bench game.ember [steps]`: ms per step, the draw (when there is one) apart
+        const std::string src = read_file(argv[3]);
+        const int n = argc > 4 ? std::atoi(argv[4]) : 600;
+        Game g(src, 1);
+        if (g.status() != EW_RUNNING) { std::printf("does not start: %s\n", g.diag().c_str()); return 1; }
+        for (int i = 0; i < 30; ++i) g.step();
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i) g.step();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+        std::printf("%s: %.4f ms per step over %d steps (status %d, hash %s)\n", argv[3], ms, n, g.status(), hash_text(g.hash()).c_str());
+        return 0;
+    }
     if (argc >= 4 && std::strcmp(argv[2], "--run") == 0) {    // `ew_core_test DIR --run game.ember [steps [seed]]`: a game, some steps, what came of it
         const std::string src = read_file(argv[3]);
         const int n = argc > 4 ? std::atoi(argv[4]) : 1;

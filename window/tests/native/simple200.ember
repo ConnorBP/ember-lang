@@ -1,0 +1,12 @@
+struct Mob { x: i64; y: i64; vx: i64; vy: i64; }
+global mobs: Mob[200];
+global score: i64 = 0;
+@entry fn setup() { for (let mut i: i64 = 0; i < 200; i += 1) { mobs[i].x = rnd(4000) - 2000; mobs[i].y = rnd(2000) - 1000; mobs[i].vx = rnd(9) - 4; mobs[i].vy = rnd(9) - 4; } }
+@on_step fn tick() {
+  for (let mut i: i64 = 0; i < 200; i += 1) {
+    mobs[i].x += mobs[i].vx; mobs[i].y += mobs[i].vy;
+    if (mobs[i].x < -2000 || mobs[i].x > 2000) { mobs[i].vx = 0 - mobs[i].vx; score += 1; }
+    if (mobs[i].y < -1000 || mobs[i].y > 1000) { mobs[i].vy = 0 - mobs[i].vy; score += 1; }
+  }
+  result(0, score);
+}
