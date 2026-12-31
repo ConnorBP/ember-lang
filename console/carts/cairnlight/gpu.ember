@@ -449,7 +449,30 @@ fn land(x: f32, y: f32) -> i64 {
             } else {
                 // the depth only tints the water, TIDE, lighter where it is shallow: the waves run through every step of it
                 b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
-                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
+                let mut showed: bool = false;
+                if (!plain && h.land == 0 && h.far < 18.0 && fl != 0 && tone < 0.62) {
+                    let wd: f32 = h.at.y - h.y as f32;
+                    let rx: f32 = h.at.x + clamp(d.x * kk * wd, 0.0 - 0.85, 0.85) + w.sway * 0.04;
+                    let rz: f32 = h.at.z + clamp(d.z * kk * wd, 0.0 - 0.85, 0.85) + w.sway * 0.04;
+                    let rx_i: i64 = floor(rx) as i64;
+                    let rz_i: i64 = floor(rz) as i64;
+                    let rid: i64 = vox[rx_i, h.y - 1, rz_i] as i64;
+                    if (rid >= B_TRACK && rid <= TK_STOP) {
+                        let mut rh: Hit = h;
+                        rh.id = rid; rh.x = rx_i; rh.y = h.y - 1; rh.z = rz_i; rh.side = 0;
+                        rh.u = rx - rx_i as f32; rh.v = rz - rz_i as f32;
+                        let rskin: i64 = vox_skin(rh, 1.3);
+                        let rc: i64 = rskin & 15;
+                        if (rc == C_MIST || rc == C_TIMBER || rc == C_SAND || rc == C_EMBER) {
+                            col = rc;
+                            b = b * (rc == C_TIMBER ? 0.78 : 0.90);
+                        } else {
+                            b = b * 0.80;
+                        }
+                        showed = true;
+                    }
+                }
+                if (!showed && e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
             }
         }
     } else if (slag) {

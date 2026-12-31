@@ -119,6 +119,25 @@ function bend(f) {
   const b0 = bend(await shelf(SHOW_DEPTH(REAL.replace('+ w.sway * 0.8', '').replace('+ w.sway * 0.6', '')), down));
   check(b1 > 0.7, 'edge: the waves bend the edge of the shallows (' + b1.toFixed(2) + ' pixels off a straight line)');
   check(b0 >= 0 && !(b0 > 0.7), 'control: without their pull it is the straight border of the blocks (' + b0.toFixed(2) + ')');
+  // submerged rails: a track one block under water shows its rails (C_MIST) and ties (C_TIMBER) through it; under two blocks of water it stays hidden
+  const trackUnder = async (src, deep) => {
+    const M = await L.openModule(MODULE), s = new L.Sess(M);
+    s.start(L.instrument(src, 1));
+    let st = s.tick(0); while (st.mode === 0) st = s.tick(0);
+    s.cmd(2); s.tick(0); s.cmd(46, 0); s.tick(0); s.cmd(47, 1); s.tick(0);
+    const fill = (x, y, z, nx, ny, nz, id) => { s.cmd(99, x, y, z, nx, id); s.setSlot(56, ny); s.setSlot(57, nz); s.tick(0); };
+    fill(138, 9, 24, 24, 1, 24, 4); fill(138, 10, 24, 24, 1, 24, 4); fill(138, 11, 24, 24, 1, 24, deep ? 5 : 4);
+    fill(138, 12, 24, 24, 1, 24, 5); fill(138, 13, 24, 24, 1, 24, 0);
+    fill(150, deep ? 10 : 11, 24, 1, 1, 24, 116);
+    s.cmd(3, 9000); s.tick(0);
+    for (let i = 0; i < 3; i++) { s.cmd(1, Math.round(150.5 * 256), Math.round(16 * 256), Math.round(28.5 * 256), 0, Math.round(-60 * 1000 / 88) * 16); s.tick(0); }
+    return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+  };
+  const sh1 = await trackUnder(REAL, false), sh2 = await trackUnder(REAL, true), sh0 = await trackUnder(edit(REAL, 'if (rid >= B_TRACK && rid <= TK_STOP)', 'if (false)'), false);
+  const cntIn = (f, cs) => { let n = 0; for (let y = 30; y < 110; y++) for (let x = 60; x < 100; x++) if (cs.includes(f[y * 160 + x] & 15)) n++; return n; };
+  check(cntIn(sh1, [6]) > 200 && cntIn(sh1, [11]) > 200, 'rails: submerged track under shallow water shows rails and ties (' + cntIn(sh1, [6]) + ' rail, ' + cntIn(sh1, [11]) + ' tie pixels)');
+  check(cntIn(sh2, [6, 11]) === 0, 'rails: track under two blocks of water stays hidden (' + cntIn(sh2, [6, 11]) + ' pixels)');
+  check(cntIn(sh0, [6, 11]) === 0, 'control: without submerged rail lookup rails are hidden (' + cntIn(sh0, [6, 11]) + ' pixels)');
   if (failures) { console.log('cairnlight_water_seam_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_water_seam_test: PASS');
 })().catch((e) => { console.error(e); process.exit(1); });
