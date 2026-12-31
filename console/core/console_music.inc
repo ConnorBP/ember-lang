@@ -1419,11 +1419,11 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
             ms.rev_size = uint8_t(sz);
             ms.rev_damp = uint8_t(dm);
             ms.rev_mix = uint8_t(mx);
-            // Default sends when reverb is enabled and no explicit send line was given for that lane.
+            // Default sends when reverb is enabled and no explicit send line was given for that lane (in this section or inherited from the main tune).
             static const uint8_t kDefSend[5] = {5, 0, 4, 10, 2};   // lead, bass, arp, pad, drums
             bool* sseen = (cur_sec_idx < 0) ? seen_send : alt_seen_send[cur_sec_idx];
             for (int l = 0; l < 5; ++l)
-                if (!sseen[l]) ms.send[l] = kDefSend[l];
+                if (!sseen[l] && !(cur_sec_idx >= 0 && seen_send[l])) ms.send[l] = kDefSend[l];
             continue;
         }
         if (tok_is(tk[0], "send")) {

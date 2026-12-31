@@ -206,7 +206,7 @@ EC_API void ec_log_clear(void);
 EC_API const int32_t* ec_audio_ptr(void);
 EC_API int ec_audio_count(void);
 EC_API const int32_t* ec_audio_filters(void);   // kFilterLanes rows of kFilterFields int32: the music's filter settings this tick (all 0 when none)
-EC_API const int32_t* ec_audio_mix(void);       // kMixFields (16) int32: shared reverb, lane sends, glue compressor, kick ducking (all 0 when none)
+EC_API const int32_t* ec_audio_mix(void);       // kMixFields (16) int32: shared reverb, lane sends, glue compressor, kick ducking (all 0 when none; mixtab[0] == -1 when glue/duck runs without reverb)
 EC_API int ec_audio_music(void);   // cart records at the front of the current window; [ec_audio_music(), ec_audio_count()) are the music's
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);

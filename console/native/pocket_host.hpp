@@ -155,6 +155,7 @@ enum class MarketRecord { None, Official, Community, Unreadable };
 struct CartSource {
     std::string id;
     std::string src;
+    uint64_t src_gen = 0;
     bool is_bootloader = false;
     bool from_disk_override = false;
     bool is_official_market = false;

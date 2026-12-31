@@ -486,8 +486,8 @@ private:
     // Wait: if glue/duck were disabled mid-session, clear glue_ringing_ so no stale tail stays active.
     void apply_mix_locked(const int32_t* mix, bool kick = false) {
         std::memcpy(mix_, mix, sizeof mix_);
-        const int any_send = (mix_[3] | mix_[4] | mix_[5] | mix_[6] | mix_[7]);
-        rev_on_ = (mix_[0] >= 0 && mix_[2] > 0 && any_send > 0);
+        const bool any_send = (mix_[3] > 0 || mix_[4] > 0 || mix_[5] > 0 || mix_[6] > 0 || mix_[7] > 0);
+        rev_on_ = (mix_[0] >= 0 && mix_[2] > 0 && any_send);
         const bool was_on = glue_on_ || duck_on_;
         glue_on_ = (mix_[8] > 0 && mix_[9] > 0);
         duck_on_ = (mix_[11] > 0);

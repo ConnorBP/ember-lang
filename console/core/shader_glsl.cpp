@@ -692,6 +692,21 @@ bool is_draw_native(const std::string& n) {
     return s.count(n) != 0;
 }
 
+struct Bounds {
+    int64_t lo = 0;
+    int64_t hi = 0;
+    bool ok = false;
+    static Bounds any() { return {0, 0, false}; }
+    static Bounds make(int64_t l, int64_t h, int64_t top) {
+        if (l > h || l < -top || h > top) return any();
+        return {l, h, true};
+    }
+    static Bounds join(Bounds a, Bounds b) {
+        if (!a.ok || !b.ok) return any();
+        return {std::min(a.lo, b.lo), std::max(a.hi, b.hi), true};
+    }
+};
+
 struct FnState {
     const FuncDecl* fn = nullptr;
     std::string glsl;      // the function's own text
@@ -699,7 +714,7 @@ struct FnState {
     int64_t size = 0;                       // tenths of a step: the text written out in full (plan 10.1)
     int64_t counted = 0;                    // steps the counted loops of this function may take (turns times the cost of a turn), the helpers' included
     std::map<int, int64_t> uses;            // every helper this one reaches, how many places it is written in
-    int64_t most = 0;                       // the largest value it returns when it never returns one below 0, else -1 (Writer::most)
+    Bounds bounds = Bounds::any();          // the range of values it can return when known (Writer::bounds)
     bool done = false;
 };
 
@@ -869,7 +884,7 @@ private:
     std::map<int, FnState> fns_;
     std::vector<int> order_;
     std::vector<int> stack_;                      // slots being written (recursion check)
-    std::vector<std::map<std::string, int64_t>> scopes_;   // the names a line can see, innermost last; with each the largest value it can hold when it cannot be below 0, else -1 (see most())
+    std::vector<std::map<std::string, Bounds>> scopes_;   // the names a line can see, innermost last; with each the range it can hold when known (see bounds())
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
     std::vector<Loc> call_locs_;   // the lines of the calls that led to the function being written (for messages)
@@ -1137,9 +1152,12 @@ private:
         if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
         stack_.push_back(fn.slot);
         const FuncDecl* saved_cur = cur_;
-        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_, saved_most = ret_most_;
+        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_;
+        const Bounds saved_bounds = ret_bounds_;
+        const bool saved_has_ret = ret_has_;
         counted_ = 0;
-        ret_most_ = 0;
+        ret_bounds_ = Bounds::any();
+        ret_has_ = false;
         auto saved_uses = std::move(uses_);
         uses_.clear();
         auto saved_scopes = std::move(scopes_);
@@ -1156,7 +1174,7 @@ private:
             const Param& p = fn.params[i];
             if (i) s += ", ";
             s += gl_type(p.ty.get(), p.loc) + " e_" + sanitize(p.name);
-            scopes_.back()[p.name] = -1;
+            scopes_.back()[p.name] = Bounds::any();
         }
         s += ") {\n";
         std::string special;
@@ -1171,7 +1189,7 @@ private:
             st.cost = cost_;
             st.size = size_;
             st.counted = counted_;
-            st.most = -1;
+            st.bounds = Bounds::any();
             st.done = true;
             fns_[fn.slot] = std::move(st);
             order_.push_back(fn.slot);
@@ -1180,7 +1198,8 @@ private:
             cost_ = saved_cost;
             size_ = saved_size;
             counted_ = saved_counted;
-            ret_most_ = saved_most;
+            ret_bounds_ = saved_bounds;
+            ret_has_ = saved_has_ret;
             uses_ = std::move(saved_uses);
             scopes_ = std::move(saved_scopes);
             return nm;
@@ -1209,7 +1228,7 @@ private:
         st.size = size_;
         st.counted = counted_;
         st.uses = uses_;
-        st.most = is_own_deep(fn) ? int64_t(2147483647) : ret_most_;
+        st.bounds = is_own_deep(fn) ? Bounds::make(0, 2147483647, 2147483647) : (ret_has_ ? ret_bounds_ : Bounds::make(0, 0, 2147483647));
         st.done = true;
         fns_[fn.slot] = std::move(st);
         order_.push_back(fn.slot);
@@ -1218,7 +1237,8 @@ private:
         cost_ = saved_cost;
         size_ = saved_size;
         counted_ = saved_counted;
-        ret_most_ = saved_most;
+        ret_bounds_ = saved_bounds;
+        ret_has_ = saved_has_ret;
         uses_ = std::move(saved_uses);
         scopes_ = std::move(saved_scopes);
         return nm;
@@ -1329,7 +1349,7 @@ private:
             const std::string nm = "e_" + sanitize(x->name);
             const bool is_struct = t && !t->struct_name.empty();
             std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
-            scopes_.back()[x->name] = x->is_const && x->init ? most(x->init.get()) : -1;
+            scopes_.back()[x->name] = x->is_const && x->init ? bounds(x->init.get()) : Bounds::any();
             add_cost(kCostStep);
             if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
@@ -1338,11 +1358,12 @@ private:
         if (auto* x = ast_as<ReturnStmt*>(&st)) {
             if (!x->value) return line + ind(d) + "return;\n";
             const std::string value = expr(*x->value);   // (first: a helper it calls has been written then, and what it can return is known)
-            const int64_t m = most(x->value.get());
-            ret_most_ = ret_most_ < 0 || m < 0 ? -1 : std::max(ret_most_, m);
+            const Bounds rb = bounds(x->value.get());
+            ret_bounds_ = ret_has_ ? Bounds::join(ret_bounds_, rb) : rb;
+            ret_has_ = true;
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
-                else if (m < 0) out_.ret_dyn = true;
+                else if (!rb.ok || rb.lo < 0) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
             return line + ind(d) + "return " + value + ";\n";
@@ -1408,21 +1429,26 @@ private:
     // remainder or shift right, a `let` (not `mut`) of such a value and a helper that returns nothing else. Anything else (a parameter, a global, a
     // subtraction, a variable that changes) may be negative, and a returned negative number leaves the pixel on the chip: the processor then keeps the
     // picture under the call, and the chip draws the call in more than one pass. So a value that cannot be negative should be known here.
-    int64_t ret_most_ = 0;   // of the function being written: the most of its returns so far, -1 once one may be below 0
+    Bounds ret_bounds_ = Bounds::any();   // of the function being written: the combined range of its returns so far
+    bool ret_has_ = false;
     int64_t most(const Expr* e) const {
-        if (!e) return -1;
-        int64_t m = most_of(*e);
+        const Bounds b = bounds(e);
+        return b.ok && b.lo >= 0 ? b.hi : -1;
+    }
+    Bounds bounds(const Expr* e) const {
+        if (!e) return Bounds::any();
+        Bounds b = bounds_of(*e);
         const Type* ty = e->ty;
         if (auto* c = ast_as<const CastExpr*>(e)) if (c->to) ty = c->to.get();
         if (ty && !ty->is_slice && ty->array_len == 0 && ty->struct_name.empty()) switch (ty->prim) {   // what the type itself can hold
-            case Prim::Bool: return 1;
-            case Prim::U8: return m < 0 ? 255 : std::min<int64_t>(m, 255);
-            case Prim::U16: return m < 0 ? 65535 : std::min<int64_t>(m, 65535);
-            case Prim::I8: return m > 127 ? -1 : m;
-            case Prim::I16: return m > 32767 ? -1 : m;
+            case Prim::Bool: return Bounds::make(0, 1, 2147483647);
+            case Prim::U8: return (!b.ok || b.lo < 0) ? Bounds::make(0, 255, 2147483647) : Bounds::make(b.lo, std::min<int64_t>(b.hi, 255), 2147483647);
+            case Prim::U16: return (!b.ok || b.lo < 0) ? Bounds::make(0, 65535, 2147483647) : Bounds::make(b.lo, std::min<int64_t>(b.hi, 65535), 2147483647);
+            case Prim::I8: return (!b.ok || b.lo < -128 || b.hi > 127) ? Bounds::any() : b;
+            case Prim::I16: return (!b.ok || b.lo < -32768 || b.hi > 32767) ? Bounds::any() : b;
             default: break;
         }
-        return m;
+        return b;
     }
     static double plain_number(const Expr* e) {   // a number as it is written, also behind `as f32`; else 0
         if (auto* c = ast_as<const CastExpr*>(e)) { const double v = plain_number(c->operand.get()); return c->to && c->to->is_float() ? v : std::floor(v); }
@@ -1430,69 +1456,110 @@ private:
         if (auto* f = ast_as<const FloatLit*>(e)) return f->v;
         return 0.0;
     }
-    int64_t most_of(const Expr& x) const {
+    Bounds bounds_of(const Expr& x) const {
         constexpr int64_t kTop = 2147483647, kTopFloat = 2000000000;   // a float near the top may be rounded past it
         const Expr* e = &x;
         const bool fl = e->ty && e->ty->is_float();
-        auto cap = [&](int64_t v) { return v > (fl ? kTopFloat : kTop) ? int64_t(-1) : v; };
-        if (auto* c = ast_as<const CastExpr*>(e)) return most(c->operand.get());
-        if (auto* i = ast_as<const IntLit*>(e)) return i->v < 0 ? -1 : cap(i->v);
-        if (auto* f = ast_as<const FloatLit*>(e)) return f->v >= 0.0 && f->v < double(kTopFloat) ? int64_t(std::ceil(f->v)) : -1;
-        if (ast_as<const BoolLit*>(e)) return 1;
+        const int64_t top = fl ? kTopFloat : kTop;
+        if (auto* c = ast_as<const CastExpr*>(e)) return bounds(c->operand.get());
+        if (auto* u = ast_as<const UnaryExpr*>(e)) {
+            if (u->op == UnaryExpr::Op::Neg) {
+                const Bounds o = bounds(u->operand.get());
+                return o.ok ? Bounds::make(-o.hi, -o.lo, top) : Bounds::any();
+            }
+            return Bounds::any();
+        }
+        if (auto* i = ast_as<const IntLit*>(e)) return Bounds::make(i->v, i->v, kTop);
+        if (auto* f = ast_as<const FloatLit*>(e)) {
+            if (!std::isfinite(f->v) || f->v < -double(kTopFloat) || f->v > double(kTopFloat)) return Bounds::any();
+            return Bounds::make(int64_t(std::floor(f->v)), int64_t(std::ceil(f->v)), kTopFloat);
+        }
+        if (ast_as<const BoolLit*>(e)) return Bounds::make(0, 1, kTop);
         if (auto* id = ast_as<const Ident*>(e)) {
             for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
                 if (auto f = it->find(id->name); f != it->end()) return f->second;
-            return -1;
+            return Bounds::any();
         }
-        if (auto* t = ast_as<const TernaryExpr*>(e)) {
-            const int64_t a = most(t->then_e.get()), b = most(t->else_e.get());
-            return a < 0 || b < 0 ? -1 : std::max(a, b);
-        }
+        if (auto* t = ast_as<const TernaryExpr*>(e))
+            return Bounds::join(bounds(t->then_e.get()), bounds(t->else_e.get()));
         if (auto* c = ast_as<const CallExpr*>(e)) {
             const std::string& bn = c->native_binding_name.empty() ? c->name : c->native_binding_name;
-            auto arg = [&](size_t i) { return i < c->args.size() ? most(c->args[i].get()) : int64_t(-1); };
-            if (bn == "__lit") return 101 << 8 | 15;
+            auto arg = [&](size_t i) { return i < c->args.size() ? bounds(c->args[i].get()) : Bounds::any(); };
+            if (bn == "__lit") return Bounds::make(0, (101 << 8) | 15, kTop);
             if ((bn == "__zdiv" || bn == "__zmod") && c->args.size() == 2) {   // `/` and `%` as the processor's version is told to guard them: the same range as the operators
-                const int64_t l = arg(0), r = arg(1);
-                if (l < 0 || r < 0) return -1;
-                if (bn == "__zmod") return l;
+                const Bounds l = arg(0), r = arg(1);
+                if (!l.ok || !r.ok || l.lo < 0 || r.lo < 0) return Bounds::any();
+                if (bn == "__zmod") return Bounds::make(0, l.hi, top);
                 const double q = plain_number(c->args[1].get());
-                if (q >= 1.0) return int64_t(std::ceil(double(l) / q));
-                return l;
+                if (q >= 1.0) return Bounds::make(0, int64_t(std::ceil(double(l.hi) / q)), top);
+                return Bounds::make(0, l.hi, top);
             }
-            if (bn == "__spget") return 15;
-            if (bn == "__dither" || bn == "__fract" || bn == "__noise2" || bn == "__noise3") return 1;
-            if (bn == "floor" || bn == "ceil" || bn == "round" || bn == "__sat") return arg(0);   // (rounded up already; __sat is `as i64` of an f32)
-            if (bn == "__min" || bn == "min_i64" || bn == "min_f32") { const int64_t a = arg(0), b = arg(1); return a < 0 || b < 0 ? -1 : std::min(a, b); }
-            if (bn == "__max" || bn == "max_i64" || bn == "max_f32") { const int64_t a = arg(0), b = arg(1); return a < 0 && b < 0 ? -1 : (a < 0 || b < 0 ? (fl ? kTopFloat : kTop) : std::max(a, b)); }
-            if (bn == "__clamp" || bn == "clamp_i64" || bn == "clamp_f32") return arg(1) < 0 ? -1 : arg(2);
-            if (c->is_native) return -1;
+            if (bn == "__spget") return Bounds::make(0, 15, kTop);
+            if (bn == "__dither" || bn == "__fract" || bn == "__noise2" || bn == "__noise3") return Bounds::make(0, 1, kTopFloat);
+            if (bn == "__sin" || bn == "__cos" || bn == "sin" || bn == "cos") return Bounds::make(-1, 1, kTopFloat);
+            if (bn == "floor" || bn == "ceil" || bn == "round" || bn == "__sat") return arg(0);   // (rounded already; __sat is `as i64` of an f32)
+            if (bn == "__min" || bn == "min_i64" || bn == "min_f32") {
+                const Bounds a = arg(0), b = arg(1);
+                return (a.ok && b.ok) ? Bounds::make(std::min(a.lo, b.lo), std::min(a.hi, b.hi), top) : Bounds::any();
+            }
+            if (bn == "__max" || bn == "max_i64" || bn == "max_f32") {
+                const Bounds a = arg(0), b = arg(1);
+                if (a.ok && b.ok) return Bounds::make(std::max(a.lo, b.lo), std::max(a.hi, b.hi), top);
+                if (a.ok && a.lo >= 0) return Bounds::make(a.lo, top, top);
+                if (b.ok && b.lo >= 0) return Bounds::make(b.lo, top, top);
+                return Bounds::any();
+            }
+            if (bn == "__clamp" || bn == "clamp_i64" || bn == "clamp_f32") {
+                const Bounds v = arg(0), lo = arg(1), hi = arg(2);
+                if (c->args.size() == 3 && v.ok) {
+                    auto* fl_lo = ast_as<const FloatLit*>(c->args[1].get());
+                    auto* fl_hi = ast_as<const FloatLit*>(c->args[2].get());
+                    // shader_prep wraps float->int casts in clamp(x, -2147483648.0, 2147483520.0); when v fits strictly inside, preserve v's bounds.
+                    if (fl_lo && fl_hi && fl_lo->v <= double(v.lo) && fl_hi->v >= double(v.hi)) return v;
+                }
+                if (lo.ok && hi.ok && lo.lo <= hi.hi) {
+                    int64_t l = lo.lo, h = hi.hi;
+                    if (v.ok) { l = std::max(l, std::min(v.lo, hi.hi)); h = std::min(h, std::max(v.hi, lo.lo)); }
+                    return Bounds::make(l, h, top);
+                }
+                return Bounds::any();
+            }
+            if (c->is_native) return Bounds::any();
             const auto h = fns_.find(c->script_slot);   // a helper of the cart: written before the call is asked about
-            return c->script_slot >= 0 && h != fns_.end() && h->second.done ? h->second.most : -1;
+            return c->script_slot >= 0 && h != fns_.end() && h->second.done ? h->second.bounds : Bounds::any();
         }
         if (auto* b = ast_as<const BinExpr*>(e)) {
             using O = BinExpr::Op;
             switch (b->op) {
-                case O::Eq: case O::Neq: case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::LAnd: case O::LOr: return 1;
+                case O::Eq: case O::Neq: case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::LAnd: case O::LOr: return Bounds::make(0, 1, kTop);
                 default: break;
             }
-            const int64_t l = most(b->lhs.get()), r = most(b->rhs.get());
+            const Bounds l = bounds(b->lhs.get()), r = bounds(b->rhs.get());
             switch (b->op) {
-                case O::Add: return l < 0 || r < 0 ? -1 : cap(l + r);
-                case O::Mul: return l < 0 || r < 0 || (r > 0 && l > kTop / r) ? -1 : cap(l * r);
-                case O::And: return l < 0 ? r : (r < 0 ? l : std::min(l, r));
-                case O::Div: {
-                    if (l < 0 || r < 0) return -1;
-                    const double q = plain_number(b->rhs.get());
-                    if (q >= 1.0) return int64_t(std::ceil(double(l) / q));
-                    return fl ? -1 : l;   // (a fraction below 1 makes a float larger)
+                case O::Add: return (l.ok && r.ok) ? Bounds::make(l.lo + r.lo, l.hi + r.hi, top) : Bounds::any();
+                case O::Sub: return (l.ok && r.ok) ? Bounds::make(l.lo - r.hi, l.hi - r.lo, top) : Bounds::any();
+                case O::Mul: {
+                    if (!l.ok || !r.ok) return Bounds::any();
+                    const int64_t p0 = l.lo * r.lo, p1 = l.lo * r.hi, p2 = l.hi * r.lo, p3 = l.hi * r.hi;
+                    return Bounds::make(std::min({p0, p1, p2, p3}), std::max({p0, p1, p2, p3}), top);
                 }
-                case O::Mod: return l < 0 || r < 0 ? -1 : l;
-                case O::Shr: return fl || l < 0 || r < 0 ? -1 : l;
-                default: return -1;
+                case O::And:
+                    if (l.ok && l.lo >= 0 && r.ok && r.lo >= 0) return Bounds::make(0, std::min(l.hi, r.hi), top);
+                    if (l.ok && l.lo >= 0) return Bounds::make(0, l.hi, top);
+                    if (r.ok && r.lo >= 0) return Bounds::make(0, r.hi, top);
+                    return Bounds::any();
+                case O::Div: {
+                    if (!l.ok || !r.ok || l.lo < 0 || r.lo < 0) return Bounds::any();
+                    const double q = plain_number(b->rhs.get());
+                    if (q >= 1.0) return Bounds::make(0, int64_t(std::ceil(double(l.hi) / q)), top);
+                    return fl ? Bounds::any() : Bounds::make(0, l.hi, top);   // (a fraction below 1 makes a float larger)
+                }
+                case O::Mod: return (l.ok && r.ok && l.lo >= 0 && r.lo >= 0) ? Bounds::make(0, l.hi, top) : Bounds::any();
+                case O::Shr: return (!fl && l.ok && l.lo >= 0 && r.ok && r.lo >= 0) ? Bounds::make(0, l.hi, top) : Bounds::any();
+                default: return Bounds::any();
             }
         }
-        return -1;
+        return Bounds::any();
     }
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
@@ -1561,7 +1628,7 @@ private:
         if (changed) fail(l, "`" + f.init->name + "` is the loop's counter and may not be changed in the body");
         const std::string gt = gl_type(f.init->ty ? f.init->ty.get() : cb->lhs->ty, l);
         scopes_.emplace_back();
-        scopes_.back()[f.init->name] = -1;
+        scopes_.back()[f.init->name] = Bounds::any();
         const std::string v = "e_" + sanitize(f.init->name);
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +

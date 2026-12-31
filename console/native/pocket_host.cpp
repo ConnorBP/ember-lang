@@ -618,7 +618,7 @@ int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
     if (!data.empty()) std::memcpy(buf, data.data(), data.size());
     const int rc = ec_load(int(data.size()), cold ? 1 : 0);   // not cold: the globals that kept their names and types keep their values
     { const char* dp = ec_diag_ptr(); diag.assign(dp ? dp : "", dp ? size_t(std::max(0, ec_diag_len())) : 0); }
-    if (rc != -1) cart.src = std::move(data);
+    if (rc != -1) { cart.src = std::move(data); ++cart.src_gen; }
     return rc;
 }
 

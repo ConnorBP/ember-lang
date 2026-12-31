@@ -24,7 +24,7 @@ console/examples/shaders/lagoon/lagoon_5.ember 0 11502 10235138d21955d0
 console/examples/shaders/lagoon/lagoon_6.ember 0 11933 6828ddf1c1a27d61
 console/examples/shaders/mandel.ember 0 2825 eed6e44ebb1644d8
 console/examples/shaders/mist.ember 0 2751 36d1c1eec195c2c0
-console/examples/shaders/plasma.ember 0 2706 f0bb8c8d9337b7aa
+console/examples/shaders/plasma.ember 0 2416 e243c0bbc4edb750
 console/examples/shaders/pond.ember 0 1739 4d6e8e092ccc51cc
 console/examples/shaders/pond.ember 1 1709 d9e18872ec621de5
 console/examples/shaders/pond.ember 2 1855 079e14fe48c614c6
@@ -63,7 +63,7 @@ console/tests/shaders/leave_flat.ember 1 2840 0f2c2e6001b0414c
 console/tests/shaders/leave_moving.ember 0 2809 628d432640b309c1
 console/tests/shaders/nan_cast.ember 0 2660 40294ee264bd34f1
 console/tests/shaders/noise.ember 0 9899 283935bff1ee77de
-console/tests/shaders/plasma.ember 0 2706 f0bb8c8d9337b7aa
+console/tests/shaders/plasma.ember 0 2416 e243c0bbc4edb750
 console/tests/shaders/return_neg.ember 0 2671 9103fa065361dfd0
 console/tests/shaders/sheet_clash.ember 0 3342 8f41b2fd67519123
 console/tests/shaders/smoothstep.ember 0 3302 36a56219031d1362

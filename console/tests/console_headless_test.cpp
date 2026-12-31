@@ -6697,6 +6697,37 @@ static void sec_music_mix() {
     for (const MuRec& r : tp_full.music[1]) seen_ml |= (1 << ((r[0] & kAudioMixLaneMask) >> kAudioMixLaneShift));
     check((seen_ml & (1 << 4)) && (seen_ml & (1 << 5)), "pad (4) and kick (5) mix-lane bits tagged when mix active");
 
+    // Reset clears both ec_audio_filters() and ec_audio_mix() tables.
+    ec_reset();
+    {
+        const int32_t* fl = ec_audio_filters();
+        const int32_t* mx = ec_audio_mix();
+        bool fl_zero = true, mx_zero = true;
+        for (int i = 0; i < ember::console::kFilterLanes * ember::console::kFilterFields; ++i)
+            if (fl[i] != 0) fl_zero = false;
+        for (int i = 0; i < kMixFields; ++i)
+            if (mx[i] != 0) mx_zero = false;
+        check(fl_zero && mx_zero, "ec_reset zeroes ec_audio_filters() and ec_audio_mix()");
+    }
+
+    // A section's reverb line preserves inherited explicit sends from the main tune while still letting the section override them.
+    const std::string sec_rev =
+        "tune mxsec tps 5 key C mode major lead saw 7 pad triangle 6\n"
+        "reverb 9 6 7\n"
+        "send lead 0\n"
+        "send pad 14\n"
+        "pad    c...............\n" + rows +
+        "section b\n"
+        "reverb 10 5 6\n"
+        "send arp 12\n"
+        "order b\n";
+    std::vector<std::array<int32_t, kMixFields>> mix_sec;
+    run_mix(sec_rev, 8, {}, &mix_sec);
+    const auto& ms1 = mix_sec[1];
+    check(ms1[0] == 10 && ms1[1] == 5 && ms1[2] == 6, "section reverb 10 5 6 applied");
+    check(ms1[3] == 0 && ms1[4] == 0 && ms1[5] == 12 && ms1[6] == 14 && ms1[7] == 2,
+          "section reverb inherits main send lead=0 and pad=14, overrides arp=12, defaults bass=0 drums=2");
+
     // Validation rejects bad pad/reverb/send/glue/duck lines
     auto reject = [&](const std::string& body, const char* what) {
         const std::string src = mu_cart("    " + mu_call(body.c_str()) + "\n", "", {});
