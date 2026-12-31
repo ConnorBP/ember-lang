@@ -12,7 +12,7 @@ const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console',
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
 // (every text of the game fits today: the rimekale leaf gets one that does not)
-const LONG = ['text("EAT: WARMTH +1.5")', 'text("EAT: WARMTH +1.5, AND A LITTLE MORE")'], CART = process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
+const LONG = ['|EAT: WARMTH +1.5|', '|EAT: WARMTH +1.5, AND A LITTLE MORE|'], CART = process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
 if (CART.split(LONG[0]).length !== 2) throw new Error('the text of the rimekale leaf has changed');
 const SRC = L.instrument(CART.replace(LONG[0], LONG[1]), 0);
 const C_NIGHT = 1;
