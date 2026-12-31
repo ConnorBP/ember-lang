@@ -26,7 +26,8 @@ export function runChecker({ engine, source, limits, compiled = null, mostMs = 1
       const waited = now() - t.at;
       if (waited > mostMs) return refused('too late');
       if (!(log instanceof Uint8Array)) return refused('no log');
-      const r = engine.replay({ source, seed: t.seed, limits, log, compiled }); // the server's seed: a log of another one is refused as SEED
+      let r;                                                                    // the server's seed: a log of another one is refused as SEED
+      try { r = engine.replay({ source, seed: t.seed, limits, log, compiled }); } catch (e) { tickets.set(id, t); throw e; }     // your own mistake (a game.wasm that is not this source's): the run may come again
       if (r.reasonName === 'MEMORY' || r.reasonName === 'ENGINE_STOPPED') {     // no verdict on the player: once more, but not for ever
         if (++t.stopped > 1) return refused('could not be checked');            // (keep such a log and look at it)
         tickets.set(id, t);

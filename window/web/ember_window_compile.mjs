@@ -1,11 +1,15 @@
 // ember_window_compile.mjs - makes a game.wasm out of a game's source, for whoever builds a page or a server: node ember_window_compile.mjs game.ember game.wasm. It needs
 // the files that lie beside it (ember_window.wasm, ember_window_compile.wasm) and nothing else. Neither a page nor a server ever loads it. Types: ember_window_compile.d.ts;
 // docs/planning/plan_EMBER_WINDOW_COMPILED.md. Written within the rules of window/tools/bundle.mjs.
-import { STATUS, MOST_LIMITS, LOG } from './ember_window_const.mjs';
+import { DEFAULT_LIMITS, GAME_SECTION, STATUS, MOST_LIMITS, LOG, REASON } from './ember_window_const.mjs';
 import { Core, EmberWindowError, encoder, notAModule } from './ember_window_module.mjs';
 import { createEngine } from './ember_window_engine.mjs';
 
 const PLACES_BYTES = 12;
+const DEPTHS_AT = 100;          // in the notes: u32 least and u32 most limits.depth that the game is good for (core/ember_window.hpp, "EWGM")
+const IDLE_STEPS = 600, PICTURE_EVERY = 20;
+const PLAYED = [REASON.OK, REASON.AFTER_FINISH, REASON.NOT_FINISHED, REASON.TRAP, REASON.WORK];      // every other reason: the log was refused before a step was played
+const LOG_MAGIC = 0x474c5745;    // "EWLG"
 
 /** { engine, compiler, source } -> { wasm, diagnostics }: the bytes of game.wasm, or null and why. engine and compiler: the compiled ember_window.wasm and ember_window_compile.wasm. */
 export async function compileGame({ engine, compiler, source }) {
@@ -24,23 +28,32 @@ export async function compileGame({ engine, compiler, source }) {
   return { wasm: c.copyOf('ew_module', run), diagnostics: c.diagnostics(run) };
 }
 
-/** Plays both ways and says where they part; '' when they do not. Without a log: 600 steps with nothing held, looked at after every one. With one: the whole of it. */
+/** Plays both ways and says where they part; '' when they do not. Without a log: 600 steps with nothing held, looked at after every one, and some pictures. With one: the whole of it. */
 export async function sameBothWays({ engine, source, compiled, log }) {
   const e = await createEngine({ module: engine }), of = (r) => JSON.stringify(r);
   if (log) {
-    const d = new DataView(log.buffer, log.byteOffset), ask = { source, log, seed: d.getUint32(LOG.AT_SEED, true), anyEngine: true, limits: {
+    const d = new DataView(log.buffer, log.byteOffset, log.byteLength);
+    if (log.byteLength < LOG.HEAD || d.getUint32(0, true) !== LOG_MAGIC) throw new EmberWindowError('use', 'log: this is not what takeLog() gives');
+    const ask = { source, log, seed: d.getUint32(LOG.AT_SEED, true), anyEngine: true, limits: {
       steps: MOST_LIMITS.steps, logBytes: MOST_LIMITS.logBytes, workRun: MOST_LIMITS.workRun, workStep: d.getUint32(LOG.AT_WORK_STEP, true), workEntry: d.getUint32(LOG.AT_WORK_ENTRY, true), depth: d.getUint32(LOG.AT_DEPTH, true) } };
-    const a = of(e.replay(ask)), b = of(e.replay({ ...ask, compiled }));
+    const played = e.replay(ask), a = of(played), b = of(e.replay({ ...ask, compiled }));
+    if (a === b && !PLAYED.includes(played.reason)) throw new EmberWindowError('use', `log: it could not be played, so it says nothing (${played.reasonName}${played.reason === REASON.SOURCE ? ': it was recorded with another source' : ''})`);
     return a === b ? '' : `interpreted ${a}, compiled ${b}`;
   }
-  const say = (r) => `${r.status()} ${r.steps()} ${r.units()} ${r.unitsRun()} ${r.stateHash()} ${of(r.results())} ${of(r.diagnostics())}`;
+  const say = (r) => `${r.status()} ${r.steps()} ${r.units()} ${r.unitsRun()} ${r.stateHash()} ${of(r.results())} ${of(r.diagnostics())} ${of(r.takeTrace())}`;
+  const picture = (r, n) => { const p = r.draw(n & 255, 640, 360); return p === null ? 'none ' + say(r) : `${p.cut} ${p.words.join()} ${r.units()}`; };
+  // the usual depth of calls, or the nearest that the game was made for
+  const notes = WebAssembly.Module.customSections(compiled, GAME_SECTION)[0], at = notes && notes.byteLength > DEPTHS_AT + 8 ? new DataView(notes) : null;
+  const depth = at === null ? DEFAULT_LIMITS.depth : Math.min(Math.max(DEFAULT_LIMITS.depth, at.getUint32(DEPTHS_AT, true)), at.getUint32(DEPTHS_AT + 4, true));
   let a, b;
-  const begin = (more) => { try { return e.start({ source, seed: 1, limits: { workRun: MOST_LIMITS.workRun }, ...more }); } catch (x) { if (x.code !== 'trap') throw x; return x.message; } };
+  const begin = (more) => { try { return e.start({ source, seed: 1, limits: { workRun: MOST_LIMITS.workRun, depth }, ...more }); } catch (x) { if (x.code !== 'trap') throw x; return x.message; } };
   a = begin({}); b = begin({ compiled });
   if (typeof a === 'string' || typeof b === 'string') return a === b ? '' : `@entry: interpreted ${typeof a === 'string' ? a : 'ran'}, compiled ${typeof b === 'string' ? b : 'ran'}`;
   for (let n = 0; ; n++) {
-    if (say(a) !== say(b)) return `after step ${n}: interpreted ${say(a)}, compiled ${say(b)}`;
-    if (n === 600 || a.status() !== STATUS.RUNNING) return '';
+    const x = say(a), y = say(b);
+    if (x !== y) return `after step ${n}: interpreted ${x}, compiled ${y}`;
+    if (n % PICTURE_EVERY === 0 && picture(a, n) !== picture(b, n)) return `in the picture after step ${n}`;
+    if (n === IDLE_STEPS || a.status() !== STATUS.RUNNING) return '';
     a.step(); b.step();
   }
 }
@@ -53,6 +66,8 @@ async function command(args) {
     console.error('usage: node ember_window_compile.mjs GAME.ember GAME.wasm [--check RUN.log]...\nexit code: 0 made; 1 the source or a file is wrong; 2 usage; 3 the game uses something that only the interpreter has (nothing is written)');
     return 2;
   }
+  const place = (f) => { try { return fs.realpathSync(f); } catch (e) { return path.resolve(f); } };
+  if (place(names[0]) === place(names[1])) { console.error(`the game.wasm would be written over the source (${names[0]}): name another file`); return 2; }
   const beside = path.dirname(fs.realpathSync(process.argv[1])), load = async (f) => WebAssembly.compile(fs.readFileSync(path.join(beside, f)));
   const source = fs.readFileSync(names[0]), engine = await load('ember_window.wasm'), compiler = await load('ember_window_compile.wasm');
   const { wasm, diagnostics } = await compileGame({ engine, compiler, source });
@@ -64,7 +79,8 @@ async function command(args) {
   }
   const compiled = await WebAssembly.compile(wasm);
   for (const log of [null, ...logs]) {
-    const parted = await sameBothWays({ engine, source, compiled, log: log === null ? null : fs.readFileSync(log) });
+    let parted;
+    try { parted = await sameBothWays({ engine, source, compiled, log: log === null ? null : fs.readFileSync(log) }); } catch (e) { if (log === null || !(e instanceof EmberWindowError)) throw e; console.error(`not made: ${log}: ${e.message}`); return 1; }
     if (parted !== '') { console.error(`not made: compiled and interpreted differ${log === null ? '' : ' in ' + log}: ${parted}\nPlease report this; the game runs on the interpreter.`); return 1; }
   }
   fs.writeFileSync(names[1], wasm);

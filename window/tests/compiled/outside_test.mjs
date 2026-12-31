@@ -64,6 +64,24 @@ export async function commandTests(s) {
   r = run('bad.ember', 'bad.wasm'); s.ok(r[0] === 1 && r[1].includes('bad.ember:2:') && !fs.existsSync(at('bad.wasm')), 'a source with an error: exit code 1, file and line, nothing written', JSON.stringify(r));
   r = run('try.ember', 'try.wasm'); s.ok(r[0] === 3 && r[1].includes('try.ember:2:0 compiled: try, catch') && !fs.existsSync(at('try.wasm')), 'a game that cannot be compiled: exit code 3, the line and why, nothing written', JSON.stringify(r));
   s.eq([run()[0], run('arena.ember')[0], run('no.ember', 'no.wasm')[0]], [2, 2, 1], 'usage, and a file that is not there');
+  // --check with what cannot be played says so and makes nothing; a game that allows fewer levels of calls than usual is made; the source is never written over
+  const small = '@on_step fn t() { result(0, rnd(9)); if (step() == 5) { finish(1); } }', deep = `fn f(n: i64) -> i64 { if (n <= 0) { return 0; } ${Array.from({ length: 60 }, (_, i) => `let v${i} = n * ${i + 3};`).join(' ')} return f(n - 1) ${Array.from({ length: 60 }, (_, i) => `^ v${i}`).join(' ')}; }\n@on_step fn t() { result(0, f(20) & 65535); }`;
+  fs.writeFileSync(at('small.ember'), small); fs.writeFileSync(at('deep.ember'), deep); fs.writeFileSync(at('text.log'), 'no log at all, but longer than the ninety-six bytes that the head of one has; it is only a text, and nobody can play it.'); fs.writeFileSync(at('none.log'), '');
+  const plain = fs.readFileSync(at('ember_window_compile.mjs'), 'utf8'), cases = () => {
+    const wrong = [], eq = (what, r, status, words, file) => { if (r[0] !== status || !r[1].includes(words) || fs.existsSync(at(file)) !== (status === 0)) wrong.push(`${what}: ${JSON.stringify(r)}`); if (fs.existsSync(at(file)) && file !== 'small.ember') fs.unlinkSync(at(file)); };
+    eq('a run of another source', run('small.ember', 'a.wasm', '--check', 'run.log'), 1, 'run.log: log: it could not be played, so it says nothing (SOURCE: it was recorded with another source)', 'a.wasm');
+    eq('a text', run('small.ember', 'b.wasm', '--check', 'text.log'), 1, 'text.log: log: this is not what takeLog() gives', 'b.wasm');
+    eq('an empty file', run('small.ember', 'c.wasm', '--check', 'none.log'), 1, 'none.log: log: this is not what takeLog() gives', 'c.wasm');
+    eq('few levels', run('deep.ember', 'd.wasm'), 0, 'this game allows limits.depth up to 1', 'd.wasm');
+    const over = run('small.ember', 'small.ember'); if (over[0] !== 2 || !over[1].includes('written over the source') || fs.readFileSync(at('small.ember'), 'utf8') !== small) wrong.push('the source as the target: ' + JSON.stringify(over)); fs.writeFileSync(at('small.ember'), small);
+    return wrong;
+  };
+  s.eq(cases(), [], 'a log of another source, no log, few levels of calls, the source named as the target: each answered in words');
+  for (const [what, from, to] of [['any log is good', 'if (a === b && !PLAYED.includes(played.reason))', 'if (false)'], ['the usual depth for every game', 'at.getUint32(DEPTHS_AT + 4, true)', '256'], ['it writes where it is told', 'if (place(names[0]) === place(names[1]))', 'if (false)']]) {
+    if (!plain.includes(from)) throw new Error('the control does not fit ember_window_compile.mjs any more: ' + what);
+    fs.writeFileSync(at('ember_window_compile.mjs'), plain.replace(from, to)); s.control(cases(), 'the command without a guard: ' + what);
+  }
+  fs.writeFileSync(at('ember_window_compile.mjs'), plain);
   fs.copyFileSync(path.join(DIST, '..', 'ember_window_compile.wasm'), at('ember_window_compile.wasm'));
   r = run('arena.ember', 'other.wasm'); s.ok(r[0] === 1 && /belongs to the engine [0-9a-f]{64}, and this is/.test(r[1]), 'the two .wasm files of different builds are refused', JSON.stringify(r));
 }
