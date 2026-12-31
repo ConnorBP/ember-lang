@@ -67,7 +67,7 @@ function isInside(root, p) {
  * guess and must not exist ("wx"), and the rename replaces a link instead of following it. With `root` the folder is resolved again
  * right before writing: a folder that was swapped for a link after the path was checked is refused here.
  */
-function writeFileAtomic(file, data, root = null) {
+export function writeFileAtomic(file, data, root = null) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   if (root && !isInside(root, fs.realpathSync(dir))) throw new KitError('"' + displayPath(file) + '" now leads outside the project folder: not written.');

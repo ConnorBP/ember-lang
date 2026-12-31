@@ -4213,6 +4213,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_agent_kit
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_agent_kit PROPERTIES TIMEOUT 300)
+                # the same kit seen by somebody who wants to misuse it, and by somebody whose network, disk or folder is not as expected (each guard with a control)
+                add_test(NAME console_agent_kit_safety
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_safety_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_agent_kit_safety PROPERTIES TIMEOUT 300)
             endif()
         endif()
     else()
