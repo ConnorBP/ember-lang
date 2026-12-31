@@ -43,7 +43,7 @@ export async function stopTests(s) {
   if (faulty === code) throw new Error('the control does not fit ember_window.mjs any more');
   const keeps = await import('data:text/javascript;base64,' + Buffer.from(faulty).toString('base64'));
   s.control(await problems(keeps, standin).catch((e) => [e.message]), 'T12 a loader that keeps the stopped instance');
-  const mark = Buffer.from('STANDIN-ABI-VERSION\0'), at = bytes.indexOf(mark) + mark.length, other = Buffer.from(bytes); other[at] = 2;
+  const mark = Buffer.from('STANDIN-ABI-VERSION\0'), at = bytes.indexOf(mark) + mark.length, other = Buffer.from(bytes); other[at] = 99;
   s.eq(await thrownLater(() => api.createEngine({ module: new WebAssembly.Module(other) })), 'module', 'a module of another interface version is refused');
 
   // the work of a whole run: a log of 100 bytes that asks for 36,000 idle steps, and a finish in the very step that reaches the limit

@@ -69,6 +69,17 @@ if(EMSCRIPTEN)
         target_link_libraries(ember_window_compile PRIVATE ember_frontend ember ember_ext_math)
         target_link_options(ember_window_compile PRIVATE ${EW_LINK})
     endif()
+    if(EW_CORE)
+        # The engine with the faults of the tests in it (EW_TEST_FAULTS, core/window_internal.hpp) and one function more to switch them, for window/tests/compiled: a
+        # game.wasm runs nowhere but in WebAssembly, so its guards can only be taken away there. Never part of dist.
+        add_executable(ew_faults ${EW_CORE} tests/compiled/faults_abi.cpp)
+        set_target_properties(ew_faults PROPERTIES SUFFIX ".wasm")
+        target_include_directories(ew_faults PRIVATE ${EW_INCLUDE})
+        target_compile_definitions(ew_faults PRIVATE EMBER_WASM_INTERP EW_TEST_FAULTS=1)
+        target_compile_options(ew_faults PRIVATE ${EW_COMPILE} ${EW_EXCEPTIONS})
+        target_link_libraries(ew_faults PRIVATE ember_frontend ember ember_ext_math)
+        target_link_options(ew_faults PRIVATE ${EW_LINK})
+    endif()
     # A core without a language, for tests/wasm only: it stops the JavaScript engine, or has no memory, where a test asks for it. Never part of dist.
     add_executable(ew_standin tests/wasm/standin.cpp)
     set_target_properties(ew_standin PROPERTIES SUFFIX ".wasm")

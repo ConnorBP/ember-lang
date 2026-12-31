@@ -62,3 +62,11 @@ EW_API const uint8_t* ew_sprite(const EwRun*, uint32_t, uint32_t out[4]) { std::
 EW_API const int32_t* ew_sounds(const EwRun*, uint32_t out[2]) { out[0] = out[1] = 0; return g_numbers; }
 EW_API const int32_t* ew_sound_filters(const EwRun*) { return g_numbers; }
 EW_API const int32_t* ew_sound_mix(const EwRun*) { return g_numbers; }
+// (no word of the tests has to do with a game compiled ahead of time: these are there because the loader asks for all of them)
+EW_API void ew_game_places(uint32_t out[3]) { out[0] = out[1] = out[2] = 0; }
+EW_API EwGame* ew_game(const uint8_t*, uint32_t, uint32_t) { return nullptr; }
+EW_API void ew_game_free(EwGame*) {}
+EW_API const char* ew_game_misfit(EwGame*, const uint8_t*, uint32_t, const EwLimits*, uint32_t* len) { *len = 0; return ""; }
+EW_API uint32_t ew_native(const char*, uint32_t) { return 0; }
+EW_API EwRun* ew_start_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, uint32_t, const EwGame*) { return nullptr; }
+EW_API EwRun* ew_replay_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, const uint8_t*, uint32_t, uint32_t, const EwGame*) { return nullptr; }

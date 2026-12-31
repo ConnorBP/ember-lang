@@ -38,12 +38,12 @@ uint8_t* block(EwRun& r) {
     const EwGame& g = *r.game;
     uint8_t* const at = g_area + g.globals_at;
     if (g_in_area == &r) return at;
-    if (g_in_area) std::memcpy(g_in_area->store.data(), g_area + g_in_area->game->globals_at, g_in_area->store.size());
+    if (g_in_area && !faults().game_stays) std::memcpy(g_in_area->store.data(), g_area + g_in_area->game->globals_at, g_in_area->store.size());
     if (g_texts_of != &g) {
-        if (!g.texts.empty()) std::memcpy(g_area + g.texts_at, g.texts.data(), g.texts.size());
+        if (!g.texts.empty() && !faults().game_no_texts) std::memcpy(g_area + g.texts_at, g.texts.data(), g.texts.size());
         g_texts_of = &g;
     }
-    if (!r.store.empty()) std::memcpy(at, r.store.data(), r.store.size());
+    if (!r.store.empty() && !(faults().game_stays && g_in_area)) std::memcpy(at, r.store.data(), r.store.size());
     g_in_area = &r;
     return at;
 }
@@ -80,7 +80,7 @@ CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget) {
         how = ew_game_call(r.game->number, slot, trap);
     } catch (const std::exception&) {        // out of a native: the engine had no memory for something (as in run_call)
         how = 1;
-        no_memory = true;
+        no_memory = !faults().host_exception_traps;
     }
     r.phase = before_phase;
     r.active = before_active;
@@ -126,7 +126,7 @@ void read_notes(EwGame& g, const uint8_t* p, uint32_t len) {
     const volatile uint8_t* mine = ew_engine_hash();
     bool same = eh != nullptr;
     for (int i = 0; same && i < 32; ++i) same = eh[i] == mine[i];
-    if (!same) { g.misfit = std::string("this game.wasm was made for another build of the engine (ember_window.wasm)") + kAgain; return; }
+    if (!same && !faults().game_fits_all) { g.misfit = std::string("this game.wasm was made for another build of the engine (ember_window.wasm)") + kAgain; return; }
     if (const uint8_t* sha = in.take(32)) std::memcpy(g.source_sha, sha, 32);
     const uint32_t area = in.u32(), used = in.u32();
     g.stack_bytes = in.u32(); g.texts_at = in.u32();
@@ -176,7 +176,7 @@ EW_API const char* ew_game_misfit(EwGame* game, const uint8_t* src, uint32_t src
     if (!game) { if (len) *len = sizeof none - 1; return none; }
     try {
         game->answer = game->misfit;
-        if (game->answer.empty() && src) {
+        if (game->answer.empty() && src && !faults().game_fits_all) {
             uint8_t sha[32];
             sha256(src, src_len, sha);
             const uint32_t depth = limits ? limits->depth : kDefaultLimits.depth;

@@ -7,7 +7,7 @@
 #   ember_window_compile.mjs the command that compiles a game ahead of time, with its module ember_window_compile.wasm (bearing the engine's hash) and its types:
 #                            for the developer's machine, never for a page or a server
 #   build.json               the hash, the sizes, the compiler
-# Beside dist lies ew_standin.wasm, for window/tests/wasm only. JOBS sets the number of compiler processes.
+# Beside dist lie ew_standin.wasm and ew_faults.wasm, for window/tests only. JOBS sets the number of compiler processes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 W="$ROOT/window"
@@ -17,7 +17,7 @@ mkdir -p "$B"
 B="$(cd "$B" && pwd)"
 D="$B/dist"
 [ -f "$B/build.ninja" ] || emcmake cmake -G Ninja -S "$W" -B "$B" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$B" --target ember_window ember_window_compile ew_standin -j "${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+cmake --build "$B" --target ember_window ember_window_compile ew_standin ew_faults -j "${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 mkdir -p "$D"
 HASH="$(node "$W/tools/stamp_hash.mjs" "$B/ember_window.wasm" "$D/ember_window.wasm")"
 node "$W/tools/bundle.mjs" "$W/web/ember_window.mjs" "$D/ember_window.mjs"

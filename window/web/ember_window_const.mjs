@@ -1,11 +1,11 @@
 // ember_window_const.mjs - the numbers of window/core/ember_window.hpp that JavaScript needs. tests/contract/const_test.mjs compares
 // the two files. No imports, nothing runs here: the engine and the browser host both take this in.
-export const ABI_VERSION = 1;
+export const ABI_VERSION = 2;
 export const STEPS_PER_SECOND = 60;
 export const ENGINE_MARK = 'EMBER-WINDOW-ENGINE-HASH-FOLLOWS';   // in the .wasm file, then a 0, then the 32 bytes of ew_engine_hash()
 export const HASH_MARK = 0xee;        // those 32 bytes while the hash is worked out
 export const ENGINE_HASH_BYTES = 32;
-export const GAME_SECTION = 'ember.window';   // the custom section of a game.wasm with its notes
+export const GAME_SECTION = 'ember_window.game';   // the custom section of a game.wasm with its notes
 
 // limits, in the order of EwLimits: 6 x u32, then workRun as u64 (at byte 24, low word first)
 export const LIMIT_NAMES = Object.freeze(['steps', 'logBytes', 'workStep', 'workEntry', 'depth', 'workDraw', 'workRun']);

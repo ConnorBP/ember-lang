@@ -1,0 +1,17 @@
+// node window/tests/compiled/run.mjs [NAME...] - games compiled ahead of time against the interpreter (docs/planning/plan_EMBER_WINDOW_COMPILED.md). EW_DIST names the folder of
+// the built files. Parts: made, proof, traps, limits, turns, wrong, memory, refused, stack, corpus, command, and workers when EW_WRANGLER is set. Exit code 0 or 1.
+import { suite } from '../host/check.mjs';
+import { madeTests, proofTests, trapTests, limitTests, turnTests, wrongTests, memoryTests, refusedTests } from './compiled_test.mjs';
+import { stackTests, corpusTests, commandTests } from './outside_test.mjs';
+
+const parts = { made: madeTests, proof: proofTests, traps: trapTests, limits: limitTests, turns: turnTests, wrong: wrongTests, memory: memoryTests, refused: refusedTests, stack: stackTests, corpus: corpusTests, command: commandTests };
+if (process.env.EW_WRANGLER) parts.workers = async (s) => (await import('./workers_test.mjs')).workersTests(s);
+const wanted = process.argv.slice(2);
+for (const w of wanted) if (!parts[w]) { console.error('no part named ' + w); process.exit(2); }
+const s = suite('window/tests/compiled');
+for (const [name, test] of Object.entries(parts)) if (!wanted.length || wanted.includes(name)) {
+  const t0 = performance.now(); console.log('---- ' + name);
+  try { await test(s); } catch (e) { s.ok(false, name + ' ran to its end', String(e && e.stack || e)); }
+  console.log(`     (${name}: ${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+}
+process.exit(s.done((wanted.length ? 'only ' + wanted.join(', ') : 'Node ' + process.version) + (parts.workers ? '' : ', without workerd: EW_WRANGLER is not set')) ? 0 : 1);

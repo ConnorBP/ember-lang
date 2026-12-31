@@ -11,17 +11,23 @@ import { DIST, WINDOW, proofData } from '../wasm/data.mjs';
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const START_MS = 180000;      // the first start unpacks and bundles; this is only the end of the patience
 
-/** Starts the Worker; gives { url, get(path), post(path, body), stop() }. The folder it runs in is left lying in the folder for temporary files. */
-export async function startWorker() {
+const OWN = () => ({
+  'proof.mjs': path.join(WINDOW, 'tests/wasm/proof.mjs'), 'check_run.mjs': path.join(WINDOW, 'sample/check_run.mjs'), 'worker.mjs': path.join(WINDOW, 'tests/workers/worker.mjs'),
+  'data.json': Buffer.from(JSON.stringify(proofData())),
+});
+
+/** Starts the Worker; gives { url, get(path), post(path, body), stop() }. The folder it runs in is left lying in the folder for temporary files. The two built files
+ *  lie in it, and `files`: name -> a path to copy or the bytes (a Buffer); `main` is the Worker's own file. Without them it is the Worker of this folder. */
+export async function startWorker({ files = OWN(), main = 'worker.mjs' } = {}) {
   const wrangler = process.env.EW_WRANGLER, node = process.env.EW_WRANGLER_NODE || process.execPath;
   if (!wrangler || !fs.existsSync(path.join(wrangler, 'bin/wrangler.js'))) throw new Error('set EW_WRANGLER to the folder of the package wrangler (npm install wrangler@4.172.1)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-worker-'));
   for (const f of ['ember_window.mjs', 'ember_window.wasm']) fs.copyFileSync(path.join(DIST, f), path.join(dir, f));
-  fs.copyFileSync(path.join(WINDOW, 'tests/workers/worker.mjs'), path.join(dir, 'worker.mjs'));
-  fs.copyFileSync(path.join(WINDOW, 'tests/wasm/proof.mjs'), path.join(dir, 'proof.mjs'));
-  fs.copyFileSync(path.join(WINDOW, 'sample/check_run.mjs'), path.join(dir, 'check_run.mjs'));
-  fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(proofData()));
-  fs.writeFileSync(path.join(dir, 'wrangler.json'), JSON.stringify({ name: 'ew-test', main: 'worker.mjs', compatibility_date: '2026-12-01', rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: true }] }));
+  for (const [name, from] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    if (typeof from === 'string') fs.copyFileSync(from, path.join(dir, name)); else fs.writeFileSync(path.join(dir, name), from);
+  }
+  fs.writeFileSync(path.join(dir, 'wrangler.json'), JSON.stringify({ name: 'ew-test', main, compatibility_date: '2026-12-01', rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: true }] }));
   const port = await freePort(), inspector = await freePort();
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1', XDG_CONFIG_HOME: path.join(dir, 'config'), WRANGLER_LOG_PATH: path.join(dir, 'logs') };
   const p = spawn(node, [path.join(wrangler, 'bin/wrangler.js'), 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector), '--show-interactive-dev-session=false'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });

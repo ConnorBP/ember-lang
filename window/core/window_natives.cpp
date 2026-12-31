@@ -5,6 +5,7 @@
 #include "../../extensions/math/ext_math.hpp"
 
 #include <cmath>
+#include <new>
 
 namespace ember::window {
 
@@ -99,6 +100,7 @@ int64_t n_step() {
     return steps;
 }
 void append_trace(EwRun& r, const std::string& line) {
+    if (faults().native_no_memory) throw std::bad_alloc();
     if (r.trace.size() + line.size() + 1 > kMaxTraceBytes) return;
     r.trace += line;
     r.trace += '\n';

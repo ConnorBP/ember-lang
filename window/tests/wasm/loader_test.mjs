@@ -46,7 +46,7 @@ export async function loaderTests(s) {
   const saysWhat = async (o) => { try { await createEngine(o); return ''; } catch (e) { return e.message; } };
   s.eq([(await saysWhat({ module: new Uint8Array(8) })).includes('compile them first'), (await saysWhat({ module: Promise.resolve(module) })).includes('await it'), (await saysWhat({ module: { module, instance: {} } })).includes('.module'), (await saysWhat({ module: './x.wasm' })).includes('load and compile')], [true, true, true, true], 'createEngine says what was given instead of a module and what to do with it');
   const engine = await createEngine({ module });
-  s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 1 && Object.isFrozen(engine), 'an engine has its hash and version');
+  s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 2 && Object.isFrozen(engine), 'an engine has its hash and version');
 
   // start: arguments
   const source = ECHO, seed = 7, bad = {

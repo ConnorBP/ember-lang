@@ -43,6 +43,11 @@ struct Faults {
     bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
     bool no_list_memory = false;        // no fault but a state: the engine has no memory for a block of a list or map
     bool no_memory_note = false;        // that such a block was refused is not noted
+    bool native_no_memory = false;      // no fault but a state: trace() finds no memory
+    bool host_exception_traps = false;  // a C++ exception out of a native is taken for a trap of the game
+    bool game_stays = false;            // a compiled run finds in the area whatever the run before it left there
+    bool game_no_texts = false;         // the texts of a compiled game are not put into the area
+    bool game_fits_all = false;         // a game.wasm of another source, engine or depth is taken
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
 };
 #ifdef EW_TEST_FAULTS

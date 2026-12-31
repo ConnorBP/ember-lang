@@ -31,7 +31,9 @@ bool ew_test_fault(const char* name, bool on) {
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
                               {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
                               {"sound_charges", &Faults::sound_charges}, {"no_list_memory", &Faults::no_list_memory},
-                              {"no_memory_note", &Faults::no_memory_note}, {"warnings_stay", &Faults::warnings_stay},
+                              {"no_memory_note", &Faults::no_memory_note}, {"native_no_memory", &Faults::native_no_memory},
+                              {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
+                              {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
@@ -447,7 +449,7 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     if (trapped) {
         out.trapped = true;
         // (a C++ exception that is no trap, out of a native or the interpreter itself: the engine had no memory for something. It is no verdict on the run)
-        out.memory = out.memory || r.list_memory.ran_out || ectx.last_error.compare(0, sizeof kHostException - 1, kHostException) == 0;
+        out.memory = out.memory || r.list_memory.ran_out || (ectx.last_error.compare(0, sizeof kHostException - 1, kHostException) == 0 && !faults().host_exception_traps);
         out.loc = interp_last_trap_loc();
         out.message = trap_text(ectx, phase_name(phase));
         if (out.memory) out.message = std::string(phase_name(phase)) + ": out of memory";

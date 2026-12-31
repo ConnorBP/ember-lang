@@ -17,7 +17,7 @@
 
 namespace ember::window {
 
-constexpr uint32_t kAbiVersion = 1;
+constexpr uint32_t kAbiVersion = 2;    // 2: games compiled ahead of time (the functions at the end, the import game_call)
 constexpr int kStepsPerSecond = 60;
 
 // ---- limits ---------------------------------------------------------------------------------------------------------------
@@ -271,7 +271,7 @@ struct EwRun;   // everything one run owns
 // ew_compile turns a source into a WebAssembly module of its own, game.wasm: the same lowered code that the interpreter runs, for exactly this build of
 // the engine. A run that uses it gives the same results, traps, units, state hash and log as the interpreter, only faster; nothing in a log says which it was.
 // The module takes the engine's memory (env.memory) and natives (ember.<name>), holds no data and writes nothing when it is instantiated. It gives a function
-// "@<slot>" for each of @entry, @on_step, @on_draw, and its two counters ember_depth and ember_sp. Its custom section "ember.window" holds the notes:
+// "@<slot>" for each of @entry, @on_step, @on_draw, and its two counters ember_depth and ember_sp. Its custom section "ember_window.game" holds the notes:
 //   "EWGM", u8 version, u8 0, u16 0, 32 bytes engine hash, 32 bytes SHA-256 of the source, u32 address of the area, u32 bytes used of it, u32 bytes of
 //   shadow stack, u32 place and u32 size of the texts, u32 place and u32 size of the globals (places from the start of the area), u32 least and u32 most
 //   limits.depth it is good for, 3 x i32 slots (@entry, @on_step, @on_draw; -1 none), u32 n and n texts (u32 length, bytes), u32 n and n places that can trap (u8 reason, u8 0, u16 text, u32
@@ -282,7 +282,7 @@ constexpr uint32_t kGameArea = 2097152;
 constexpr uint8_t  kGameVersion = 1;
 constexpr uint32_t kGameTrapBytes = 64;         // before the shadow stack: u32 number of the place (from 1; 0 none), i64 a at +8, i64 b at +16
 constexpr uint32_t kGameNativeStack = 524288;   // bytes of the JavaScript engine's own stack that a compiled game may need at the most; a game that could need more is refused
-#define EW_GAME_SECTION "ember.window"
+#define EW_GAME_SECTION "ember_window.game"
 
 struct EwGame;   // the notes of a game.wasm that this engine has been told of
 
