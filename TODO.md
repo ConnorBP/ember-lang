@@ -778,7 +778,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 ## GPU shaders, review fixes (2026-12-22, third pass)
 
 - [x] Review fixes (`docs/ROADMAP.md#L3252-L3261`): work limit cannot wrap, long-expression hang, web context loss, bare f32 numbers, CPU and GPU ints and `sin`, the no-GPU line on the screen; merged `origin/master` into `feat/gpu-shaders`; web modules rebuilt.
-- [ ] From the review, not done: integer and float divide by zero and 1-D index out of range equal on CPU and GPU; a per-frame limit for the CPU fallback; `shade_off` per cart and freeing programs across carts; wrapping `u32`/`u64` sums on the CPU; guide lines for `dither`, `frame`, `pget` and `tan`; the second line after `unknown function`; the Market and `@shader` carts (quarantine first).
+- [ ] From the review, not done: integer and float divide by zero and 1-D index out of range equal on CPU and GPU; a per-frame limit for the CPU fallback; `shade_off` per cart and freeing programs across carts; wrapping `u32`/`u64` sums on the CPU; the Market and `@shader` carts (quarantine first). (2026-12-31: guide lines for `dither`, `frame`, `pget`, and `tan` added in `docs/guide/40-console/{00-ember-pocket,20-gpu-shaders}.md` + rebuilt `web/console/ide_docs_data.js`; the second line after `unknown function` is already fixed by `err_type()` + `did_you_mean`.)
 - [x] Run `gpu/device/run_gpu.sh` on the ANS13 (refreshed build, 2026-12-22) and write the numbers to `gpu/ANS13.md`. (double, checked 2026-12-24: double of "Check on the ANS13 (run_gpu.sh part A)")
 
 
@@ -1324,11 +1324,11 @@ Later, with the reason:
 - [x] Guide and spec: a copy into a new local needs the type (`let c: map[u32]string = xs;`); `let c = xs` is refused as a second name.
 - [x] `tests/hostile/gen_hostile.py`, scenario `tval`: the letters of every text (not only lengths), parts `m[k][a..b]` that may trap, `m[k] = m[k][1..]`, whole-map copies and a copy into itself, words as keys walked and replaced, `get` inside `get`, a held text and a part of it put back. `tests/hostile/gen_scope.py`: the kinds `map[u32]string` and `map[string]string` in walks, puts, copies, references and locals, and a text held while its map takes more.
 - [x] The JavaScript twin of the store is run by the corpus after all: the self-contained module refuses lists and maps (`aggregate_slot`, rows in `allowlist_none.txt` / `allowlist_default.txt`), but the imported-memory module (the carts' form) compiles them, and the ten `map[K]string` fixtures give the same lines on the interpreter, the JIT and the wasm module with `run_wasm.cjs` (passes none and default). The open box of the section above is answered by this.
-- [ ] `let s: string = says[k];` and `f(says[k])` with `f(x: string)` answer with `string = u8[]`: say that a text of a map is a `u8[]` and not a string handle, as the write side does.
-- [ ] `get(m, k, d)[0] = c` is refused with `cannot modify '?[...]'`: name the map.
-- [ ] A new key whose text is refused (memory, budget) stays in the map with the empty text; the spec says only that an old value is put back. Say so, or take the key out again. `console_headless_test` holds today's behaviour (the key is there, empty): its expectation changes with this.
+- [x] `let s: string = says[k];` and `f(says[k])` with `f(x: string)` answer with `string = u8[]`: say that a text of a map is a `u8[]` and not a string handle, as the write side does. (Already done in `166f83c2`; verified 2026-12-31 via `sema_invalid_map_text_to_string_{let,arg}.ember`.)
+- [x] `get(m, k, d)[0] = c` is refused with `cannot modify '?[...]'`: name the map. (Fixed 2026-12-31 in `expr_chain_text`: prints `get(m, ...)[...]` / `m.get(...)[...]` and strips `__tc$L<n>$`; 3 new `sema_invalid_map_text_value_write_get*` fixtures.)
+- [x] A new key whose text is refused (memory, budget) stays in the map with the empty text; the spec says only that an old value is put back. (Clarified in `docs/spec/TYPE_SYSTEM.md` §18.6 matching `console_headless_test` and `src/list_store.cpp`.)
 - [ ] The scenario `tval` cannot show the store faults 14 and 20 (a text one move old as the source of a set); `list_store_test` has them. A statement that forces one move between the read and the set would.
-- [ ] `console_run --watch` shows a map of texts as its keys only (`says=3{"MIRA","OSK","WREN"}`); a map of numbers shows `key:value`. Show the texts (cut to a few letters).
+- [x] `console_run --watch` shows a map of texts as its keys only (`says=3{"MIRA","OSK","WREN"}`); a map of numbers shows `key:value`. Show the texts (cut to a few letters). (Already done in `60b5a5f4` / `9a9bbf2b`; verified 2026-12-31 via `tools/perf/test_console_run_watch.sh`.)
 - [ ] Not tried: `ember live` (a reload while a coroutine holds a text), and two threads that read one map of texts (`ember run` only; the console has neither).
 - [x] The allowance reached in the middle of a write, seen from the language: `console_headless_test` swaps a reader cart in after the stop (a replaced entry keeps its text; a new key is there with the empty text).
 - [ ] At landing: as the section above (web modules, `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`: the guide changed again); `hostile_scopes` and `hostile_programs_tval` run new programs for their seeds. This branch stands on `feat/smaller-frames` as it was at the join, plus the allowlist rows of `valid_defer_below_early_exit` taken from that branch (without them `backend_conf_corpus` fails here); the branch itself has since taken master and rebuilt web modules, so join again and run the tests once more before the merge.
@@ -1338,9 +1338,9 @@ Later, with the reason:
 - [x] Statements on lists and maps share the frame bytes of their temporaries: 78 walks over a map with words as keys need 1,728 bytes instead of 33,264, and 400 of them fit (refused before). Checked with more than 20,000 random programs with the sharing on and off, on the interpreter and every JIT level.
 - [x] A `return`, `break` or `continue` above a `defer` that reads a local was refused ("unresolved identifier"): the defers below an exit are left out there now, in both code generators (`valid_defer_below_early_exit`).
 - [x] A `has` or `get` with a wrong key inside an index that is checked twice is reported once and stays whole; no internal name shows in a message (`sema_invalid_map_get_checked_again`, `sema_invalid_map_get_named_as_written`).
-- [ ] Broken programs as a test: a generator that nests has, get, index, len, pop and wrong names (42,000 of them ran without a crash by hand) should run a small fixed set in CI.
+- [x] Broken programs as a test: a generator that nests has, get, index, len, pop and wrong names (42,000 of them ran without a crash by hand) should run a small fixed set in CI. (`tests/hostile/gen_broken.py` + `broken_run.cpp`, ctests `hostile_broken_gen` + `hostile_broken`, 400 programs in 143 ms, 0 leaks.)
 - [x] A shader that returns a number which only may be negative (`return 11 + ... as i64;`) in a cart that never clears its screen kept up to eight calls alive since #137, and a chip drew them all in every picture (the plasma example fell from 61 to 47 pictures a second on the RK3326): what it keeps under it is what was drawn in the same tick now (`shader_core_test`, "never cleared").
-- [ ] A shader that says `-1` itself in a cart that never clears still piles up to eight calls: say so when the cart is built, as for `pget`.
+- [x] A shader that says `-1` itself in a cart that never clears still piles up to eight calls: say so when the cart is built, as for `pget`. (`console/core/console_shader.cpp` warns on `e.grid < 0 && e.g.can_leave` when no `cls`, distinct from `pget`; covered by `shader_core_test.cpp`, 0 spurious cart warnings.)
 
 
 ## Page checks in CI (2026-12-26, on `fix/page-checks`)
@@ -1865,9 +1865,9 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [ ] A way of 220 to 440 blocks is one to two minutes of a stick held forward, and with the pot in both hands one can do nothing on it. More to see beside the roads, and something to do with one hand. (An old rail line with a cart lies near home's fire now.)
 - [x] After the first fire three texts stood in the picture at once.
 - [x] After a death no mark led to one's things when they lay farther than 123 blocks away.
-- [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
+- [x] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are. (`fi_strip_key` in Long Land ledger and pause screen.)
 - [x] A lit hearth did not fill the pot.
-- [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
+- [x] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it. (Renamed `CAIRNS` -> `BUILD`, moved build recipes in, added `rec_tier()` so bucket sorts above bronze at row 6.)
 - [x] The smoke's shaded side is never seen on the chip: already fixed in `35ccd7b6` (`long_fires_hud.ember:163-164` draws shaded `c2` before lit `c1`); verified live via `gl = 1` pixel probe (burning home 92 `C_MIST` / 243 `C_FROST`, east Great Cairn 96 `C_SLATE` / 205 `C_FOG`) and `cairnlight_fires_test.cjs` 250/250 pass (2026-12-31).
 - [ ] No person has played with the new words yet.
 
