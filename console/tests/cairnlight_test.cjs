@@ -903,7 +903,7 @@ function textFitCheck(src) {
   const NOCOLL = [['g_px = body_get(PB, 0);', 'g_px = g_px + vx / 16;'], ['g_pz = body_get(PB, 2);', 'g_pz = g_pz + vz / 16;']];
   ctl('the body is moved without the console\'s collision', NOCOLL, null, (c) => { const r = randomRun(c, 2500, 31); return r.viol === 0; });
   ctl('an item is thrown away when the satchel is full', '                g_it_n[i] = left;\n                if (left == 0) { g_it_id[i] = 0; }', '                g_it_n[i] = 0;\n                if (true) { g_it_id[i] = 0; }', lostCheck);
-  ctl('the goal line is empty at step 4', 'if (step == 4) { return text("MAKE A SLATE PICK"); }', 'if (step == 4) { return 3; }', lineCheck);
+  ctl('the goal line is empty at step 4', 'MAKE A SLATE PICK||||||||||||', '|'.repeat(29), lineCheck);          // (the lines are the rows of one list: this one empty)
   ctl('the marker points at the cairn for the cave', '    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }', '    if (step == 7) { return CX * 256 + 128; }', markerCheck);
   ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND || id == B_ASH; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
   ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);

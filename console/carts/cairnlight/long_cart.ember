@@ -196,13 +196,6 @@ fn ct_back(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64, dist: i64) {
 }
 
 // ---- things ----
-fn ct_name_n(id: i64) -> i64 { return thing_get(id, 7); }
-fn ct_name(n: i64) -> i64 {
-    let k: i64 = n % 8;
-    if (k == 0) { return text("RIVET"); } if (k == 1) { return text("TALLY"); } if (k == 2) { return text("BOBBIN"); } if (k == 3) { return text("CLEM"); }
-    if (k == 4) { return text("MOSSY"); } if (k == 5) { return text("LARK"); } if (k == 6) { return text("PIPKIN"); }
-    return text("DOWSER");
-}
 // a cart on the piece (x, y, z), looking to side d (the way it goes out when it can); 0 when there is none room (a cart stands there already, or no piece)
 fn ct_put(x: i64, y: i64, z: i64, d: i64) -> i64 {
     let v: i64 = vox_get(x, y, z);

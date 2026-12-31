@@ -168,33 +168,19 @@ fn hint_place() -> i64 { if (kb()) { return text("R"); } if (g_stk != 0) { retur
 // each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
 fn goal_line1(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { return text("REACH THE COLD CAIRN"); }
     if (step == 1) { text("TAKE LOAM "); num(min_i64(g_loam_taken, NEED_LOAM)); return text("/8"); }
     if (step == 2) { text("CUT CINDERWOOD "); num(min_i64(g_wood_taken, NEED_WOOD)); return text("/4"); }
-    if (step == 3) { return text("MAKE A WORKSTONE"); }
-    if (step == 4) { return text("MAKE A SLATE PICK"); }
-    if (step == 5) { return text("NIGHT: BUILD A FIRE OR DIG IN"); }
-    if (step == 6) { return text("LIVE UNTIL DAWN"); }
-    if (step == 7) { return text("FIND AN EMBERSTONE"); }
-    if (step == 8) { return text("SET IT IN THE BOWL"); }
     if (g_world == 1 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
-    if (step == 10) { return text("CLIMB TO THE GREAT CAIRN"); }
-    if (step == 11) { return text("HOLD THE FLAME UNTIL DAWN"); }
-    if (step == 12) { return text("THE SUN HOLDS"); }
-    return text("THE FIRST CAIRN BURNS");
+    return fw_pad("REACH THE COLD CAIRN|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||MAKE A WORKSTONE|||||||||||||MAKE A SLATE PICK||||||||||||NIGHT: BUILD A FIRE OR DIG INLIVE UNTIL DAWN||||||||||||||FIND AN EMBERSTONE|||||||||||SET IT IN THE BOWL|||||||||||THE FIRST CAIRN BURNS||||||||CLIMB TO THE GREAT CAIRN|||||HOLD THE FLAME UNTIL DAWN||||THE SUN HOLDS||||||||||||||||THE FIRST CAIRN BURNS||||||||", 29, min(step, 13));
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 0) { return ll_walk_keys(); }
     if (step == 1) {
         if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
         text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
     }
     if (step == 2) { text("HOLD "); hint_mine(); return text(" ON A TREE TRUNK"); }
-    if (step == 3) { return text("6 SLATE, 2 WOOD. THEN OPEN MAKING"); }
-    if (step == 4) { return text("STAND AT THE WORKSTONE AND MAKE IT"); }
-    if (step == 5) { return text("HEARTH, RUSHLIGHTS OR A SEALED HOLE"); }
-    if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
     if (step == 7) {
         if (!in_cave()) { text("IT GLOWS IN A CAVE, "); num(dist2d(g_px, g_pz, vein_cx(4) * 256, vein_cz(4) * 256) / 256); text(" BLOCKS "); return cave_way(); }
         text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine();
@@ -205,10 +191,8 @@ fn goal_line2(y: i64, step: i64) -> i64 {
         text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
     }
     if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
-    if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
     if (step == 11) { text("FLAME "); num(g_flame); return text("  RING THE PLAZA WITH LIGHT"); }
-    if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
-    return text("THREE ARE STILL COLD. KEEP BUILDING");
+    return fw_pad("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||6 SLATE, 2 WOOD. THEN OPEN MAKING||STAND AT THE WORKSTONE AND MAKE IT|HEARTH, RUSHLIGHTS OR A SEALED HOLESTAY WARM. LIGHT KEEPS THEM OFF||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||THREE ARE STILL COLD. KEEP BUILDINGON THE PEAK. ONE EMBERSTONE||||||||THREE ARE STILL COLD. KEEP BUILDINGTHE ISLAND IS YOURS. KEEP BUILDING|THREE ARE STILL COLD. KEEP BUILDING", 35, min(step, 13));
 }
 
 fn draw_goal() {

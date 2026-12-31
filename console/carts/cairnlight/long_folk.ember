@@ -65,7 +65,7 @@ fn fw_post(x: i64, z: i64, top: i64) {
  }
 }
 fn fw_wake_posts() { fw_post(fw_lamp_x(), fw_lamp_z(), B_LAMP); fw_post(fw_bell_x(), fw_bell_z(), B_BELL); }
-fn fw_ring() { voice(1, 12); tone(659, 650, 900); tone(988, 980, 500); }
+fn fw_ring() { cw_rt = 240; voice(1, 12); tone(659, 650, 900); tone(988, 980, 500); }
 global fw_ws: i64 = 0;
 global fw_wk: i64 = 0; global fw_wt: i64 = 0; global fw_t0: i64 = 0; global fw_lit: i64 = 0; global fw_stall: i64 = 0; global fw_rounds: i64 = 0;
 fn fw_set_stage(s: i64) {
@@ -104,7 +104,8 @@ fn fw_wake_step() {
 const W_COLD: i64 = 0; const W_IDLE: i64 = 1; const W_WALK: i64 = 2; const W_DWELL: i64 = 3; const W_LOST: i64 = 4; const W_GIFT: i64 = 5;
 global fw_n: i64 = 0;
 global fw_st: i64[6]; global fw_nm: i64[6]; global fw_ho: i64[6]; global fw_in: i64[6]; global fw_tm: i64[6]; global fw_cr: i64[6]; global fw_kd: i64[6];
-global fw_wpx: i64[36]; global fw_wpz: i64[36]; global fw_wpn: i64[6]; global fw_wpi: i64[6];
+const FW_WPS: i64 = 9;            // points of a way
+global fw_wpx: i64[54]; global fw_wpz: i64[54]; global fw_wpn: i64[6]; global fw_wpi: i64[6];
 global fw_lx: i64[6]; global fw_lz: i64[6]; global fw_stuck: i64[6]; global fw_out: i64[6];
 global fw_yw: i64[6]; global fw_gt: i64[6]; global fw_hi: i64[6]; global fw_met: i64[6];      // where it looks (4,096 to a turn), how far it is in its step, ticks it still waves, it has greeted you
 fn fw_bx(i: i64) -> i64 { return body_get(FW_BODY + i, 0); }
@@ -132,7 +133,7 @@ fn fw_spawn() {
  body_size(FW_BODY + i, 130, 330, 1 | fl_carry());
  fw_wspot(i, sx, sz); body_vel(FW_BODY + i, 0, 0, 0);
  fw_st[i] = W_COLD; fw_nm[i] = fw_name_h(fw_vx, fw_vz, i); fw_ho[i] = fw_hn > 0 ? i % fw_hn : 0 - 1; fw_in[i] = 0 - 1; fw_tm[i] = 0; fw_cr[i] = 0; fw_kd[i] = 0;
- fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;
+ fw_ld[i] = 0; cw_h[i] = 0; cw_gh[i] = 0; fw_wpn[i] = 0; fw_wpi[i] = 0; fw_stuck[i] = 0; fw_out[i] = (hash(fw_nm[i], 5) & 255) * 3;
  fw_yw[i] = fi_bearing(fw_vx - sx, fw_vz - sz); fw_gt[i] = 0; fw_hi[i] = 0; fw_met[i] = 0;
  if (fw_stage() >= 1) {                    // awake already: no one sits in the cold again; by night they are in their houses
   let ho: i64 = fw_ho[i];
@@ -144,13 +145,15 @@ fn fw_spawn() {
 }
 fn fw_present(i: i64) -> bool { return i < fw_n && fw_st[i] != 9; }
 fn fw_sits(i: i64) -> bool { return fw_st[i] == W_COLD || fw_st[i] == W_LOST; }
-global fw_wpt: i64[36];
-fn fw_add(i: i64, x: i64, z: i64, t: i64) { let n: i64 = fw_wpn[i]; if (n < 6) { fw_wpx[i * 6 + n] = x; fw_wpz[i * 6 + n] = z; fw_wpt[i * 6 + n] = t; fw_wpn[i] = n + 1; } }
+global fw_wpt: i64[54];
+fn fw_add(i: i64, x: i64, z: i64, t: i64) { let n: i64 = fw_wpn[i]; if (n < FW_WPS) { fw_wpx[i * FW_WPS + n] = x; fw_wpz[i * FW_WPS + n] = z; fw_wpt[i * FW_WPS + n] = t; fw_wpn[i] = n + 1; } }
+// between a house of the north or the south row and the square lies its street: whatever the village has built (long_marks.ember) stands between the streets, so no way runs into it
+fn fw_street(i: i64, j: i64) { let k: i64 = fw_hk[j]; if (k < 4) { fw_add(i, fw_vx, fw_vz - 12, 200); } else if (k > 5) { fw_add(i, fw_vx, fw_vz + 9, 200); } }
 fn fw_route(i: i64, tx: i64, tz: i64, th: i64) {
  let c: i64 = fw_in[i]; fw_wpn[i] = 0; fw_wpi[i] = 0;
- if (c >= 0 && c != th) { fw_add(i, fw_in_x[c], fw_in_z[c], 100 + c); fw_add(i, fw_out_x[c], fw_out_z[c], 200); }
+ if (c >= 0 && c != th) { fw_add(i, fw_in_x[c], fw_in_z[c], 100 + c); fw_add(i, fw_out_x[c], fw_out_z[c], 200); fw_street(i, c); }
  if ((c >= 0 && c != th) || th >= 0) { fw_add(i, fw_vx, fw_vz, 200); }
- if (th >= 0 && c != th) { fw_add(i, fw_out_x[th], fw_out_z[th], 200); fw_add(i, fw_in_x[th], fw_in_z[th], 100 + th); }
+ if (th >= 0 && c != th) { fw_street(i, th); fw_add(i, fw_out_x[th], fw_out_z[th], 200); fw_add(i, fw_in_x[th], fw_in_z[th], 100 + th); }
  fw_add(i, tx, tz, th >= 0 ? 100 + th : 200);
  fw_st[i] = W_WALK; fw_stuck[i] = 0;
 }
@@ -163,6 +166,7 @@ fn fw_hearth_near(i: i64) -> i64 {
  return 0 - 1;
 }
 fn fw_choose(i: i64) {
+ if (cw_job(i)) { return; }          // the village builds (long_crew.ember)
  let ho: i64 = fw_ho[i]; let r: i64 = hash(fw_nm[i] + fw_tk / 97, i * 7 + 1) >> 3;
  if (fw_night() && i == 0) { fw_route(i, fw_lamp_x() + 1 + (r % 3), fw_lamp_z() - 1 + ((r >> 3) % 3), 0 - 1); fw_kd[i] = 0; return; }          // one keeps the watch by the lamp all night (it is the one a Gutterwing finds)
  if (fw_night() && ho >= 0) {
@@ -192,6 +196,7 @@ fn fw_choose(i: i64) {
 }
 const FW_SPEED: i64 = 130;
 fn fw_arrive(i: i64) {
+ if (fw_kd[i] >= CW_JOBS) { cw_arrive(i); return; }
  let k: i64 = fw_kd[i];
  if (k == 1) { fw_cr[i] = B_PLASTER; fw_route(i, fw_vx + 3, fw_vz + 3, 0 - 1); fw_kd[i] = 2; return; }
  if (k == 2) { fw_cr[i] = 0; fw_dwell(i, 90, 0); return; }
@@ -213,18 +218,20 @@ fn fw_stand(i: i64) {
  if (fw_kd[i] == 4) { let f: i64 = fw_hearth_near(i); if (f >= 0) { fw_turn(i, fi_bearing(g_f_x[f] * 256 + 128 - fw_bx(i), g_f_z[f] * 256 + 128 - fw_bz(i)), 120); } return; }
  fw_turn(i, (hash(fw_nm[i], fw_tk / 140) * 16) & 4095, 40);
 }
+fn fw_reach(i: i64, k: i64) {          // it has come to point k of its way
+ let t: i64 = fw_wpt[k]; fw_in[i] = t >= 100 && t < 200 ? t - 100 : (t == 200 ? 0 - 1 : fw_in[i]);
+ fw_wpi[i] += 1;
+ if (fw_wpi[i] >= fw_wpn[i]) { fw_arrive(i); }
+}
 fn fw_walk(i: i64) {
- let b: i64 = FW_BODY + i; let k: i64 = i * 6 + fw_wpi[i];
+ let b: i64 = FW_BODY + i; let k: i64 = i * FW_WPS + fw_wpi[i]; let sp: i64 = fw_kd[i] == CW_FETCH ? 210 : FW_SPEED;
  let x: i64 = body_get(b, 0); let z: i64 = body_get(b, 2);
  let dx: i64 = fw_wpx[k] * 256 + 128 - x; let dz: i64 = fw_wpz[k] * 256 + 128 - z;
  let ax: i64 = abs(dx); let az: i64 = abs(dz); let d: i64 = max(ax, az) + (min(ax, az) >> 1);
  if (d < 40) {
-  let t: i64 = fw_wpt[k]; fw_in[i] = t >= 100 && t < 200 ? t - 100 : (t == 200 ? 0 - 1 : fw_in[i]);
-  fw_wpi[i] += 1;
-  if (fw_wpi[i] >= fw_wpn[i]) { fw_arrive(i); }
-  return;
+  fw_reach(i, k); return;
  }
- body_vel(b, (dx * FW_SPEED) / d, body_get(b, 4), (dz * FW_SPEED) / d);
+ body_vel(b, (dx * sp) / d, body_get(b, 4), (dz * sp) / d);
  fw_turn(i, fi_bearing(dx, dz), 160); fw_gt[i] = (fw_gt[i] + 250) & 4095;
  let t2: i64 = fw_wpt[k]; let c: i64 = fw_in[i]; let dj: i64 = t2 >= 100 && t2 < 200 && c != t2 - 100 ? t2 - 100 : (c >= 0 && t2 == 200 ? c : 0 - 1);
  if (dj >= 0 && fw_dopen[dj] == 0 && abs(fw_dcx[dj] * 256 + 128 - x) < 1100 && abs(fw_dcz[dj] * 256 + 128 - z) < 1100) { fw_door_set(dj, true); fw_dopen[dj] = 90; }
@@ -240,8 +247,9 @@ fn fw_one(i: i64) {
   if (fw_ws >= 1 && fw_tk >= fw_t0 + i * 250 + 60 && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }
   return;
  }
- if (st == W_LOST) { return; }
+ if (st == W_LOST) { if (cw_h[i] > 0) { body_step(FW_BODY + i); } return; }          // (one that lost its flame up on the scaffold comes down when that is taken away)
  if (st == W_GIFT) { fw_gift_step(i); body_step(FW_BODY + i); return; }
+ if (fw_kd[i] >= CW_JOBS) { cw_one(i); return; }
  if (st == W_WALK) { fw_walk(i); }
  else { fw_stand(i); }
  if (st != W_WALK && fw_tm[i] > 0) { fw_tm[i] -= 1; if (fw_tm[i] == 0) { fw_choose(i); } }
@@ -267,7 +275,7 @@ fn fw_doors() {
   if (fw_dopen[j] == 0 && abs(x) + abs(z) > 700 && !fw_wick_near_door(j, 560)) { fw_door_set(j, false); }
  }
 }
-fn fw_deactivate() { fw_on = 0; fw_n = 0; fw_hn = 0; fw_wn = 0; fw_ws = 0; fw_sp_t = 0; }          // (its doors stay as they are: closing them all would write the land once more)
+fn fw_deactivate() { cw_reset(); fw_on = 0; fw_n = 0; fw_hn = 0; fw_wn = 0; fw_ws = 0; fw_sp_t = 0; }          // (its doors stay as they are: closing them all would write the land once more)
 fn fw_activate(i: i64) {
  fw_on = 1; fw_mx = ft_mx[i]; fw_mz = ft_mz[i]; fw_vx = fw_tvx[i]; fw_vy = fw_tvy[i]; fw_vz = fw_tvz[i]; fw_kind = ft_k[i];
  fw_fx = ft_x[i]; fw_fz = ft_z[i];
@@ -323,10 +331,11 @@ fn lw_draw() {
   if (fw_sits(i)) { fw_boxes_cold(f); vox_at(fw_bx(i), fw_by(i), fw_bz(i)); fw_drawn += vox_body(FW_MODEL, fw_yw[i], fw_light(i)); continue; }
   let walks: bool = st == W_WALK || st == W_GIFT; let near: bool = fw_d2p(i) < 4096 * 4096;
   let sw: i64 = walks ? (isin(fw_gt[i]) * 7) >> 15 : 0;          // (3 sixteenths each way)
-  let pose: i64 = fw_cr[i] != 0 || st == W_GIFT ? 1 : (fw_hi[i] > 0 ? 4 : (st == W_DWELL && fw_kd[i] == 4 ? 2 : (st == W_DWELL && fw_kd[i] == 3 && fw_in[i] >= 0 ? 3 : 0)));
-  fw_boxes(sw, pose, side_tex(st == W_GIFT ? fw_gift_id(fw_kind) : fw_cr[i]), f, near);
+  let pose: i64 = fw_cr[i] != 0 || fw_ld[i] != 0 || st == W_GIFT ? 1 : (fw_hi[i] > 0 ? 4 : (st == W_DWELL && fw_kd[i] == 4 ? 2 : (st == W_DWELL && ((fw_kd[i] == 3 && fw_in[i] >= 0) || (fw_kd[i] == CW_WORK && ((f >> 6) & 3) != 0)) ? 3 : 0)));
+  fw_boxes(sw, pose, fw_ld[i] != 0 ? 0 : side_tex(st == W_GIFT ? fw_gift_id(fw_kind) : fw_cr[i]), f, near);
   vox_at(fw_bx(i), fw_by(i) + (walks ? abs(isin(fw_gt[i])) >> 11 : (isin((f * 40) & 4095) + 16384) >> 13), fw_bz(i));          // (it bobs as it goes, and breathes as it stands)
   fw_drawn += vox_body(FW_MODEL, fw_yw[i], fw_light(i));
+  if (fw_ld[i] != 0) { cw_draw_load(i); }
  }
 }
 // their flames light the ground round them at night: the two nearest you

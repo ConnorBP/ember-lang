@@ -15,12 +15,15 @@ import "long_orders.ember";
 import "long_orders_art.ember";
 import "long_board.ember";
 import "long_build.ember";
+import "long_marks.ember";
+import "long_crew.ember";
+import "long_sights.ember";
 import "long_keeper.ember";
 
 fn ll_load() { ld_load(); lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); }                       // once, after load_looks(): pictures, blocks, models
 fn ll_new() { nt_new(); ld_new(); ob_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); }                            // a world begins from nothing: a new one, and each one before its save is read (ll_load_all), so that nothing of the world before goes into the next
 fn ll_tick() { nt_tick(); ld_tick(); ob_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); kp_tick(); }                       // each tick of play, after the creatures, before the camera
-fn ll_draw() { ld_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_draw() { ld_draw(); cw_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); ll_ghosts_draw(); }     // after the land is drawn: vox_spr, vox_body, rectangles with away()
 fn ll_hud() { ld_hud(); ob_hud(); lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); kp_hud(); }                            // last
 fn ll_busy() -> bool { return ld_busy() || lf_busy() || bo_busy() || ct_busy() || kp_busy(); }                            // both hands are full: no digging, no placing, no blow
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || ob_use(id, x, y, z) || ld_use(id, x, y, z) || hb_use(id, x, y, z) || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z); }       // USE on a block (id 0: on nothing); true: answered (in a cart, and in the press that let one out of it, always)

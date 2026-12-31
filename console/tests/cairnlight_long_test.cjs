@@ -492,7 +492,7 @@ async function leftoversSection() {
   control((await islandFolk(mutate(CART, 'if (g_world != 3 && g_time >= g_slag_gone', 'if (g_time >= g_slag_gone'))).length > 0, 'the glowing hall left in: Slaglings come out of the ground');
   const n = await names(null);
   check(n.named === 27 && n.used === 0, 'the blocks 98 to 124 have their names (' + n.named + ' of 27), and none shows its name as its use (' + n.used + ')');
-  control((await names(mutate(CART, 'if (lt_has(id)) { return lt_name(id); }\n    return text("?");', 'return text("?");'))).named === 0, 'the table\'s names left out of item_name: every new block reads "?"');
+  control((await names(mutate(CART, 'if (lt_has(id)) { return lt_name(id); }\n', ''))).named === 0, 'the table\'s names left out of item_name: every new block reads "?"');
   const l = await ledgerInk(null);
   const l9 = await ledgerInk(mutate(CART, 'if (g_world == 3) { fires_ledger(); }', 'if (g_world == 9) { fires_ledger(); }'));
   check(l.mode === 4 && l.ink > 40 && l.ink < 400, 'the ledger of the Long Land shows the fires (none burns yet), not the small isle\'s nine steps (' + l.ink + ' pixels)');

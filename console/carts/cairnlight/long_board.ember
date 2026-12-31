@@ -1,59 +1,76 @@
 // THE LONG LAND, package ll-orders, part 2: THE BOARD and what a village becomes (plan_LONG_LAND.md 4.8). In the square of an awake village the game sets an order board (a post and block 112) when the
 // village wakes, a village woken in wave 2 included (never the land's rule: a vox_set from ob_tick). Three orders, take ONE: what, from which land, how far as the crow flies, for what, what threatens it.
-// Two come from lands whose fires burn, one from a land that is only seen. They are a pure function of the village and the third day (day_index / 3), so nothing is stored and nothing runs out: new ones
+// Two come from lands whose fires burn, one from a land that is only seen; the three ask for different ways (ob_pick). They are a pure function of the village and the third day (day_index / 3), so nothing is stored and nothing runs out: new ones
 // come every third day. Set a load of the ordered good down within 6 blocks of the board and the order is filled: choose THE VILLAGE BUILDS (it counts) or YOU TAKE (2 emberstones and a part; it does not).
 // Stages (kept with the fire: fi_es bits 0 to 2): 1 awake, 2 WORKSHOP after 2 loads that the village built from, 3 THE LINK after 3 more: HARBOUR (its bell brings the nearest empty boat to the nearest water),
 // STATION (a stop, a platform and a bell: long_station.ember) or MAST (a far view: standing on top, the strip reaches 960 blocks). What is built is long_build.ember, one block every 8 ticks.
-// The village table (16) and the taken order are the ORDR section, with the load in your arms (long_orders.ember).
+// The village table (16) and the taken order are the ORDR section, with the load in your arms (long_orders.ember). Who carries the filled loads to the building place and works there, and what moves, smokes
+// and shines on what is built, is long_crew.ember; the drawings are long_marks.ember.
+// Villages of before the landmarks (their sections hold four words a village, the new ones six): what is finished stays as it stands; a stage that was begun is finished after its older drawing (ob_vver, a bit
+// a stage: 1 built from the landmark's drawing); a stage not yet begun becomes a landmark.
 
 const OB_TAG: i64 = 0x4F524452;       // "ORDR"
 const OB_VMAX: i64 = 16;
 const OB_BUILD_T: i64 = 8;            // ticks to a block
 global ob_vx: i64[16]; global ob_vz: i64[16]; global ob_vload: i64[16]; global ob_vlink: i64[16]; global ob_vph: i64[16]; global ob_vstep: i64[16]; global ob_vblk: i64[16]; global ob_vn: i64 = 0;
+global ob_vver: i64[16]; global ob_vsite: i64[16]; global ob_vtok: i64[16];      // bit 0 the workshop, bit 1 the link is a landmark; where the harbour lies (mh_*, 0: nowhere yet); the loads the village got and where they lie (cw_*)
 global ob_tk_v: i64 = 0 - 1; global ob_tk_g: i64 = 0; global ob_tk_i: i64 = 0; global ob_filled: i64 = 0;        // the order you took: the village, the good, the table index of the fire it comes from; filled and not yet answered
 global ob_av: i64 = 0 - 1; global ob_akx: i64 = 1 << 40; global ob_akz: i64 = 0;                                // the awake village's number in the table
 global ob_bx: i64 = 0; global ob_by: i64 = 0; global ob_bz: i64 = 0; global ob_board: bool = false;
 global ob_og: i64[3]; global ob_oi: i64[3]; global ob_od: i64[3]; global ob_ok: i64 = 0 - 1; global ob_okv: i64 = 0 - 1;
 global ob_pan: i64 = 0; global ob_cur: i64 = 0; global ob_water: bool = false;
-global ob_msg: i64 = 0; global ob_msg_t: i64 = 0; global ob_bt: i64 = 0; global ob_built: i64 = 0; global ob_taken: i64 = 0; global ob_given: i64 = 0; global ob_skipped: i64 = 0;
+global ob_msg: i64 = 0; global ob_msg_t: i64 = 0; global ob_bt: i64 = 0; global ob_built: i64 = 0; global ob_taken: i64 = 0; global ob_skipped: i64 = 0;
 global ob_ms: i64 = 0; global ob_hbx: i64 = 0; global ob_hbz: i64 = 0;
 const OB_M_FILLED: i64 = 1; const OB_M_WORKSHOP: i64 = 2; const OB_M_LINK: i64 = 3; const OB_M_DONE: i64 = 4; const OB_M_BLOCKED: i64 = 5; const OB_M_TAKEN: i64 = 6; const OB_M_ONE: i64 = 7; const OB_M_NOWATER: i64 = 8;
 const OB_M_BOAT: i64 = 9; const OB_M_NOBOAT: i64 = 10; const OB_M_NOLINE: i64 = 11; const OB_M_UP: i64 = 12; const OB_M_GAVE: i64 = 13; const OB_M_REWARD: i64 = 14;
+const OB_M_FIRST: i64 = 15; const OB_M_ASIDE: i64 = 16; const OB_M_NOROOM: i64 = 17;
+global ob_bw: i64 = 8; global ob_way: i64 = 0; global ob_room: bool = false; global ob_fx: i64 = 1 << 40; global ob_fz: i64 = 0;         // ticks to the next block; ticks somebody has stood in its way; there is room for a station; where the load of the filled order was set down
 
 fn ob_say(m: i64) { ob_msg = m; ob_msg_t = 300; }
 fn ob_pan_open() -> bool { return ob_pan > 0; }
-fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; }
+fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; ob_way = 0; ob_fx = 1 << 40; mh_r = 0; cw_reset(); for (let mut i: i64 = 0; i < OB_VMAX; i += 1) { cw_vk[i] = 0; } }
 
 // ---- the village table ----
 fn ob_vi(mx: i64, mz: i64) -> i64 {
     for (let mut i: i64 = 0; i < ob_vn; i += 1) { if (ob_vx[i] == mx && ob_vz[i] == mz) { return i; } }
     if (ob_vn >= OB_VMAX) { return 0 - 1; }
-    let i: i64 = ob_vn; ob_vn += 1; ob_vx[i] = mx; ob_vz[i] = mz; ob_vload[i] = 0; ob_vlink[i] = 0; ob_vph[i] = 0; ob_vstep[i] = 0; ob_vblk[i] = 0;
+    let i: i64 = ob_vn; ob_vn += 1; ob_vx[i] = mx; ob_vz[i] = mz; ob_vload[i] = 0; ob_vlink[i] = 0; ob_vph[i] = 0; ob_vstep[i] = 0; ob_vblk[i] = 0; ob_vver[i] = 3; ob_vsite[i] = 0; ob_vtok[i] = 0;
     return i;
 }
 // the village that is awake (fw_on, its stage 1 or more) is the one the board belongs to
 fn ob_alive() -> bool { return fw_on != 0 && fw_stage() >= 1; }
 fn ob_sync() {
     if (!ob_alive()) { ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; return; }
-    if (fw_mx != ob_akx || fw_mz != ob_akz) { ob_akx = fw_mx; ob_akz = fw_mz; ob_av = ob_vi(fw_mx, fw_mz); ob_okv = 0 - 1; }
+    if (fw_mx != ob_akx || fw_mz != ob_akz) { ob_akx = fw_mx; ob_akz = fw_mz; ob_av = ob_vi(fw_mx, fw_mz); ob_okv = 0 - 1; ob_fx = 1 << 40; ob_way = 0; mh_r = 0; cw_reset(); if (ob_av >= 0) { mh_use(ob_vsite[ob_av]); } }
     ob_bx = fw_vx + 3; ob_by = fw_vy + 1; ob_bz = fw_vz - 2;
 }
+fn ob_done(vi: i64) -> bool { return ob_vload[vi] >= 5; }          // it has all it can build from: from now on an order is filled for the reward
+// the drawing that stage 0 (the workshop) or 1 (the link) of a village is built from
+fn ob_drawing(vi: i64, stage: i64) -> i64 { return stage == 0 ? (ob_vver[vi] & 1) * 4 : ob_vlink[vi] + (ob_vver[vi] & 2) * 2; }
 fn ob_phase() -> i64 { return ob_av >= 0 ? ob_vph[ob_av] : 0 - 1; }
 
 // ---- the three orders of this village in this period ----
 fn ob_period() -> i64 { return day_index() / 3; }
 fn ob_known(i: i64) -> bool { return ft_b[i] != 0; }          // the fire of the march burns (lit by you or answered)
-// slot s: a land of the table that is not the village's own, not the good of an earlier slot; slots 0 and 1 from lands whose fires burn, slot 2 from a land that is only seen (the groups give way to each other when empty)
+// Three orders, three ways. A boat is three times as quick as arms, and until 31 December it was the best way for 93 of 100 orders. So: slot 0 is a land that touches the village's own (where no river lies between,
+// three times as often: one walks it), slot 1 a land behind those, or iron, which halves the pace on foot (by boat, or a line), both from lands whose fires burn; slot 2 a land that is only seen, and there goods that the spray of a boat spoils (ld_spray:
+// grain, salt) come three times as often. Never the village's own good, never a good twice; the groups give way to each other when they are empty.
+fn ob_next(i: i64) -> bool { return abs(ft_mx[i] - fw_mx) + abs(ft_mz[i] - fw_mz) == 1; }
+fn ob_weight(s: i64, i: i64, g: i64, pass: i64) -> i64 {          // how often land i lies in the lot for slot s: 0 not at all
+    let near: bool = ob_next(i);
+    if (pass < 2 && ob_known(i) != (s < 2)) { return 0; }          // passes 0 and 1: burning lands for the first two, one only seen for the third
+    if (pass == 0 || pass == 2) { if (s == 0 && (!near || g == 3)) { return 0; } if (s == 1 && near && g != 3) { return 0; } }
+    if (s == 0) { return near && !river_between(fw_mx, fw_mz, ft_mx[i], ft_mz[i]) ? 3 : 1; }
+    return s == 2 && (g == 0 || g == 6) ? 3 : 1;
+}
 fn ob_pick(s: i64, key: i64) {
-    let mut cand: i64[25]; let mut n: i64 = 0;
-    for (let mut pass: i64 = 0; pass < 3 && n == 0; pass += 1) {
+    let mut cand: i64[75]; let mut n: i64 = 0;
+    for (let mut pass: i64 = 0; pass < 5 && n == 0; pass += 1) {
         for (let mut i: i64 = 0; i < 25; i += 1) {
             let g: i64 = ft_k[i]; if (g == fw_kind || g < 0 || g > 7) { continue; }
-            if (pass < 2) { let want: bool = s < 2; if (ob_known(i) != (pass == 0 ? want : !want)) { continue; } }
             let mut dup: bool = false; for (let mut t: i64 = 0; t < s; t += 1) { if (ob_og[t] == g) { dup = true; } }
-            if (dup && pass < 2) { continue; }
-            if (dup && ob_oi[0] == i) { continue; }
-            cand[n] = i; n += 1;
+            if (dup && (pass < 4 || ob_oi[0] == i)) { continue; }
+            for (let mut w: i64 = ob_weight(s, i, g, pass); w > 0; w -= 1) { cand[n] = i; n += 1; }
         }
     }
     if (n == 0) { ob_og[s] = 0 - 1; return; }
@@ -99,13 +116,15 @@ fn ob_choose(row: i64) {
     let a: i64 = ob_pan;
     if (a == 2) {
         ob_filled = 0; ob_pan = 0;
-        if (row == 0) { ob_vload[ob_av] += 1; ob_built += 1; ob_say(OB_M_UP); }
+        if (row == 0 && !ob_done(ob_av)) { cw_new(ob_av, ob_vload[ob_av], ob_tk_g); ob_vload[ob_av] += 1; ob_built += 1; ob_say(ob_vload[ob_av] == 1 ? OB_M_FIRST : OB_M_UP); }
         else { ob_taken += 1; ob_give(B_STONE, 2); ob_give(I_BRONZE, 1); ob_say(OB_M_REWARD); }
         ob_tk_v = 0 - 1; save_soon(); return;
     }
     if (a == 3) {
-        if (row == 0 && !ob_water) { ob_say(OB_M_NOWATER); return; }
-        ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
+        if (row == 0 && !ob_water) { if (mh_r > MH_FAR) { ob_say(OB_M_NOWATER); } return; }          // (they still look: the line says so)
+        if (row == 1 && !ob_room) { ob_say(OB_M_NOROOM); return; }
+        // (an older station that got no line has left its hall where the mast would stand: there the older mast, on the other side of the square)
+        ob_vver[ob_av] = (ob_vver[ob_av] & 1) | (row == 2 && vox_get(fw_vx - 8, fw_vy + 3, fw_vz + 8) == bd_block(fw_kind, BD_ROOF) ? 0 : 2); ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
     }
     // the list: a row takes an order; the row after the last gives it up
     if (ob_tk_v >= 0) { if (row == 3) { ob_tk_v = 0 - 1; ob_pan = 0; ob_say(OB_M_GAVE); save_soon(); } else { ob_say(OB_M_ONE); } return; }
@@ -114,7 +133,7 @@ fn ob_choose(row: i64) {
 fn ob_open() {
     ob_orders(); ob_cur = 0;
     if (ob_filled != 0) { ob_pan = 2; return; }
-    if (ob_phase() == 3) { ob_water = ob_find_water(); ob_pan = 3; return; }
+    if (ob_phase() == 3) { ob_room = station_room(fw_vx - 16, fw_vy - 1, fw_vz + 6, 1, true); if (ob_vsite[ob_av] == 0 && mh_r > MH_FAR) { mh_r = 0; } ob_water = ob_vsite[ob_av] != 0; ob_pan = 3; return; }
     ob_pan = 1;
 }
 fn ob_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ld_use_pressed() && !bt_on && ob_act(id, x, y, z); }
@@ -130,8 +149,9 @@ fn ob_act(id: i64, x: i64, y: i64, z: i64) -> bool {
 // the HARBOUR's bell (the one on its post, not the village's): the nearest empty boat within reach comes to the nearest water
 fn ob_bell(x: i64, y: i64, z: i64) -> bool {
     if (ob_av < 0 || ob_vlink[ob_av] != 1 || ob_vph[ob_av] != 5) { return false; }
-    if (x != fw_vx - 8 || z != fw_vz + 2) { return false; }
-    if (!ob_find_water()) { ob_say(OB_M_NOWATER); return true; }
+    if ((ob_vver[ob_av] & 2) != 0) { if (!mh_bell(x, z)) { return false; } }
+    else if (x != fw_vx - 8 || z != fw_vz + 2) { return false; }
+    if (!mh_quay() && !ob_find_water()) { ob_say(OB_M_NOWATER); return true; }
     let n: i64 = thing_near(fw_vx, fw_vz, 640, BT_KIND); let mut best: i64 = 0; let mut bd: i64 = 1 << 40;
     for (let mut i: i64 = 0; i < n; i += 1) {
         let b: i64 = thing_nth(i); if (bt_on && b == bt_id) { continue; }
@@ -150,69 +170,80 @@ fn ob_deliver_tick() {
     let n: i64 = thing_near(ob_bx, ob_bz, 6, LD_KIND);
     for (let mut i: i64 = 0; i < n; i += 1) {
         let o: i64 = thing_nth(i);
-        if (thing_get(o, 4) == ob_tk_g && thing_get(o, 5) > 0) { thing_del(o); ob_fill(); return; }
+        if (thing_get(o, 4) == ob_tk_g && thing_get(o, 5) > 0) { ob_fx = thing_get(o, 1); ob_fz = thing_get(o, 3); thing_del(o); ob_fill(); cw_cheer(); return; }
     }
 }
-fn ob_build_cell(d: i64, k: i64) {
-    if (!bd_cell(d, k)) { return; }
-    let land: i64 = fw_kind; let x: i64 = fw_vx + bd_cx; let y: i64 = fw_vy + bd_cy; let z: i64 = fw_vz + bd_cz;
-    let v: i64 = vox_get(x, y, z); let want: i64 = bd_block(land, bd_cls);
-    if (v == want) { return; }
-    if (bd_may(d, land, v)) { vox_set(x, y, z, want); }
-    else if (bd_cls != BD_AIR) { ob_vblk[ob_av] += 1; ob_skipped += 1; }
+// one cell of drawing d (bd_cell and bd_place have said which): v is what stands there. 0: nothing to do (it stands already, or something of yours does), 1: put, 2: somebody or something is in the way, it waits
+fn ob_put(d: i64, v: i64) -> i64 {
+    if (bd_cls == BD_LANE) { return mh_lamp(bd_cx) ? 1 : 2; }
+    if (bd_cls == BD_LINE) { return station_offer(bd_x, bd_y, bd_z, 1) ? 1 : 3; }
+    let want: i64 = bd_block(fw_kind, bd_cls);
+    if (v == want) { return 0; }
+    if (!bd_may(d, fw_kind, v)) { if (want != 0 && !(bd_cls == BD_PILE && bd_y <= LL_SEA)) { ob_vblk[ob_av] += 1; ob_skipped += 1; } return 0; }          // (a pile ends in the ground)
+    if (want != 0 && !cw_clear(bd_x, bd_y, bd_z)) { return 2; }
+    vox_set(bd_x, bd_y, bd_z, want); return 1;
 }
+fn ob_no_line(vi: i64) { ob_vph[vi] = 3; ob_vlink[vi] = 0; ob_vstep[vi] = 0; ob_say(OB_M_NOLINE); save_soon(); }
 fn ob_build_end(d: i64) {
     let vi: i64 = ob_av;
-    if (d == 2) {          // the line itself, beside the hall: the platform on the side of the square
-        if (!station_offer(fw_vx - 9, fw_vy - 1, fw_vz, 0)) { ob_vph[vi] = 3; ob_vlink[vi] = 0; ob_say(OB_M_NOLINE); return; }
-    }
-    ob_vph[vi] += 1; fw_set_stage(ob_vph[vi] == 2 ? 2 : 3); sfx_goal(); fw_ring();
+    if (d == 2 && !station_offer(fw_vx - 9, fw_vy - 1, fw_vz, 0)) { ob_no_line(vi); return; }          // the older station's line, beside its hall: the platform on the side of the square
+    ob_vph[vi] += 1; cw_used(vi); fw_set_stage(ob_vph[vi] == 2 ? 2 : 3); sfx_goal(); fw_ring(); cw_cheer();
     ob_say(ob_vblk[vi] > 0 ? OB_M_BLOCKED : OB_M_DONE); save_soon();
 }
+// the steps of the drawing that may be done now: the poles of the workshop's scaffold after the first load, everything after the second
+fn ob_steps(ph: i64, d: i64) -> i64 { return ph == 0 ? (ob_vload[ob_av] == 1 ? BM_STAKE : 0) : bd_count(d); }
 fn ob_build_tick() {
     if (ob_av < 0) { return; }
-    let mut ph: i64 = ob_vph[ob_av];
-    if (ph == 0 && ob_vload[ob_av] >= 2) { ob_vph[ob_av] = 1; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ph = 1; ob_say(OB_M_WORKSHOP); }
-    if (ph == 2 && ob_vload[ob_av] >= 5) { ob_vph[ob_av] = 3; ph = 3; ob_say(OB_M_LINK); }
-    if (ph != 1 && ph != 4) { return; }
-    if (fw_ws != 2 && fw_ws != 0) { return; }
-    ob_bt += 1; if (ob_bt < OB_BUILD_T) { return; }
-    ob_bt = 0;
-    let d: i64 = ph == 1 ? 0 : ob_vlink[ob_av];
-    let k: i64 = ob_vstep[ob_av];
-    if (k >= bd_count(d)) { ob_build_end(d); return; }
-    // the land must be there (a cell that is not loaded waits)
-    if (!bd_cell(d, k) || vox_get(fw_vx + bd_cx, fw_vy + bd_cy, fw_vz + bd_cz) < 0) { return; }
-    ob_build_cell(d, k); ob_vstep[ob_av] = k + 1;
-    if (ob_vstep[ob_av] >= bd_count(d)) { ob_build_end(d); }
-    else if ((k & 31) == 31) { save_soon(); }
+    let vi: i64 = ob_av;
+    if (ob_vph[vi] == 0 && ob_vload[vi] >= 2) { ob_vph[vi] = 1; ob_say(OB_M_WORKSHOP); }
+    if (ob_vph[vi] == 2 && ob_vload[vi] >= 5) { ob_vph[vi] = 3; ob_say(OB_M_LINK); }
+    let ph: i64 = ob_vph[vi];
+    if (ph == 3 && (ob_vsite[vi] == 0 && mh_r <= MH_FAR)) { mh_ring(); ob_water = ob_vsite[vi] != 0; }
+    if (!(ph == 0 && ob_vload[vi] == 1) && ph != 1 && ph != 4) { return; }
+    let d: i64 = ob_drawing(vi, ph == 4 ? 1 : 0); if (!bd_ready(d)) { return; }
+    let end: i64 = ob_steps(ph, d);
+    if ((fw_ws != 2 && fw_ws != 0) || !(cw_there(ph) || (d == 5 && ob_vstep[vi] < bp_k[1]))) { return; }          // (the loads are on their way to the building place; the lanterns on the way to the harbour stand before them)
+    ob_bt += 1; if (ob_bt < ob_bw) { return; }
+    ob_bt = 0; ob_bw = 1;
+    // up to three cells that stand already are passed over in one go; the first one that is put ends it
+    for (let mut n: i64 = 0; n < 3; n += 1) {
+        let k: i64 = ob_vstep[vi];
+        if (k >= end) { if (ph != 0) { ob_build_end(d); } return; }
+        if (!bd_cell(d, k)) { return; }
+        bd_place(d); let v: i64 = vox_get(bd_x, bd_y, bd_z);
+        if (v < 0) { return; }          // the land must be there (a cell that is not loaded waits)
+        let r: i64 = ob_put(d, v);
+        if (r == 3) { ob_no_line(vi); return; }
+        if (r == 2) { ob_bw = OB_BUILD_T; ob_way += 1; if (ob_way > 15) { ob_way = 0; ob_say(OB_M_ASIDE); } return; }
+        ob_vstep[vi] = k + 1; ob_way = 0;
+        if ((k & 31) == 31) { save_soon(); }
+        if (r == 1) { ob_bw = bd_cls == BD_AIR ? 2 : OB_BUILD_T; cw_puff(); return; }
+    }
 }
 fn ob_tick() {
     if (ob_msg_t > 0) { ob_msg_t -= 1; }
     ob_sync();
     if (ob_av < 0) { ob_pan = 0; return; }
     if ((g_play_t % 20) == 4) { ob_board_tick(); }
-    ob_build_tick();
+    cw_tick(); ob_build_tick();
     if ((g_play_t % 10) == 6) { ob_deliver_tick(); }
     if (ob_pan > 0) {
         if (!ob_near_board(11)) { ob_pan = 0; return; }
-        let n: i64 = ob_pan == 1 ? (ob_tk_v >= 0 ? 4 : 3) : (ob_pan == 2 ? 2 : 3);
+        let n: i64 = ob_pan == 1 ? (ob_tk_v >= 0 ? 4 : 3) : (ob_pan == 2 ? (ob_done(ob_av) ? 1 : 2) : 3);
         if (btnp(10) || btnp(16)) { ob_cur = (ob_cur + n - 1) % n; sfx_tick(); }
         if (btnp(11) || btnp(17)) { ob_cur = (ob_cur + 1) % n; sfx_tick(); }
     }
 }
 // the mast's far view: standing on the platform of a built mast (the strip reaches 960 blocks)
-fn ob_mast_view() -> bool { return ob_av >= 0 && ob_vlink[ob_av] == 3 && ob_vph[ob_av] == 5 && (g_py >> 8) >= fw_vy + 16 && abs((g_px >> 8) - (fw_vx + 7)) <= 3 && abs((g_pz >> 8) - (fw_vz + 4)) <= 3; }
+fn ob_mast_view() -> bool {
+    if (ob_av < 0 || ob_vlink[ob_av] != 3 || ob_vph[ob_av] != 5 || (g_py >> 8) < fw_vy + 16) { return false; }
+    let old: bool = (ob_vver[ob_av] & 2) == 0;
+    return abs((g_px >> 8) - (fw_vx + (old ? 7 : 0 - 7))) <= 3 && abs((g_pz >> 8) - (fw_vz + (old ? 4 : 5))) <= 3;
+}
 
 // ---- the screen ----
-fn ob_for(g: i64) -> i64 {
-    if (g == 0) { return text("FOR BREAD"); } if (g == 1) { return text("FOR ROOF BEAMS"); } if (g == 2) { return text("FOR THATCH"); } if (g == 3) { return text("FOR TOOLS"); }
-    if (g == 4) { return text("FOR THE COLD STORE"); } if (g == 5) { return text("FOR PANES"); } if (g == 6) { return text("FOR THE WINTER STORE"); } return text("FOR THE QUARRY");
-}
-fn ob_good_col(g: i64) -> i64 {
-    if (g == 0) { return C_SAND; } if (g == 1) { return C_TIMBER; } if (g == 2) { return C_LICHEN; } if (g == 3) { return C_DIM; }
-    if (g == 4) { return C_TEXT; } if (g == 5) { return C_SAND; } if (g == 6) { return C_TEXT; } return C_EMBER;
-}
+fn ob_for(g: i64) -> i64 { return fw_pad("FOR BREAD|||||||||||FOR ROOF BEAMS||||||FOR THATCH||||||||||FOR TOOLS|||||||||||FOR THE COLD STORE||FOR PANES|||||||||||FOR THE WINTER STOREFOR THE QUARRY||||||", 20, g); }
+const OB_COL: i64[8] = [C_SAND, C_TIMBER, C_LICHEN, C_DIM, C_TEXT, C_SAND, C_TEXT, C_EMBER];
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
     let g: i64 = ob_og[s];
     // pinned parchment slip card inside the notice board frame
@@ -220,13 +251,17 @@ fn ob_order_lines(y: i64, s: i64, sel: bool) {
     color(sel ? C_AMBER : C_DIM); rect(10, y - 2, 140, 1);
     if (g < 0) { cursor(22, y + 7); color(C_DIM); text("NOTHING TODAY"); return; }
     // coloured swatch representing the good + pin dot
-    color(ob_good_col(g)); rect(12, y + 3, 6, 6);
+    color(OB_COL[g]); rect(12, y + 3, 6, 6);
     color(sel ? C_AMBER : C_TEXT); rect(12, y + 1, 2, 2);
     let c: i64 = sel ? C_AMBER : C_TEXT;
     cursor(21, y + 1); color(c);
     text(sel ? "> " : "  "); ld_good_name(g); text(" FROM "); land_name(g);
     cursor(21, y + 9); color(sel ? C_SAND : C_DIM); num(ob_od[s]); text(" BLOCKS. "); ob_for(g);
     cursor(21, y + 17); color(sel ? C_TEXT : C_DIM); ld_fear(g);
+}
+fn ob_row(y: i64, h: i64, sel: bool) {          // a slip of the board: its plate, its edge, and the cursor on its first line
+    color(sel ? C_TIMBER : C_PANEL); rect(10, y, 140, h); color(sel ? C_AMBER : C_DIM); rect(10, y, 140, 1);
+    cursor(16, y + 6); color(sel ? C_AMBER : C_TEXT);
 }
 fn ob_panel() {
     // Full wooden notice board frame covering top goal line so nothing bleeds through.
@@ -241,45 +276,31 @@ fn ob_panel() {
         color(C_DIM); cursor(10, 119); text("LEFT RIGHT: CHOOSE   USE: TAKE");
     } else if (ob_pan == 2) {
         text("THE ORDER IS FILLED!");
-        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 30, 140, 28);
-        color(ob_cur == 0 ? C_AMBER : C_DIM); rect(10, 30, 140, 1);
-        cursor(16, 36); color(ob_cur == 0 ? C_AMBER : C_TEXT); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
-        cursor(24, 46); color(C_SAND); text("WICKS RAISE THE NEXT STAGE");
-        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 66, 140, 28);
-        color(ob_cur == 1 ? C_AMBER : C_DIM); rect(10, 66, 140, 1);
-        cursor(16, 72); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> YOU TAKE THE REWARD" : "  YOU TAKE THE REWARD");
+        let full: bool = ob_done(ob_av);
+        if (!full) {
+            ob_row(30, 28, ob_cur == 0); text(ob_cur == 0 ? "> THE VILLAGE BUILDS" : "  THE VILLAGE BUILDS");
+            cursor(24, 46); color(C_SAND); let n: i64 = ob_vload[ob_av]; if (n < 2) { text("WORKSHOP: LOAD "); num(n + 1); text(" OF 2"); } else { text("HARBOUR, STATION, MAST: "); num(n - 1); text(" OF 3"); }
+        }
+        ob_row(66, 28, full || ob_cur == 1); text(full || ob_cur == 1 ? "> YOU TAKE THE REWARD" : "  YOU TAKE THE REWARD");
         cursor(24, 82); color(C_SAND); text("2 EMBERSTONES AND A PART");
         cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     } else {
         text("THE VILLAGE WANTS A LINK");
-        color(ob_cur == 0 ? C_TIMBER : C_PANEL); rect(10, 24, 140, 24);
-        cursor(16, 28); color(ob_cur == 0 ? (ob_water ? C_AMBER : C_DIM) : C_TEXT); text(ob_cur == 0 ? "> HARBOUR (CRANE + QUAY)" : "  HARBOUR (CRANE + QUAY)");
-        cursor(24, 38); color(C_DIM); text(ob_water ? "ITS BELL BRINGS A BOAT" : "NO WATER NEAR THIS VILLAGE");
-        color(ob_cur == 1 ? C_TIMBER : C_PANEL); rect(10, 52, 140, 24);
-        cursor(16, 56); color(ob_cur == 1 ? C_AMBER : C_TEXT); text(ob_cur == 1 ? "> STATION (CANOPY + BELL)" : "  STATION (CANOPY + BELL)");
-        cursor(24, 66); color(C_DIM); text("ITS BELL BRINGS A CART");
-        color(ob_cur == 2 ? C_TIMBER : C_PANEL); rect(10, 80, 140, 24);
-        cursor(16, 84); color(ob_cur == 2 ? C_AMBER : C_TEXT); text(ob_cur == 2 ? "> MAST (BEACON TOWER)" : "  MAST (BEACON TOWER)");
-        cursor(24, 94); color(C_DIM); text("A FAR VIEW FROM ITS TOP");
+        ob_row(22, 24, ob_cur == 0); if (!ob_water) { color(C_DIM); } text(ob_cur == 0 ? "> HARBOUR: JETTY AND CRANE" : "  HARBOUR: JETTY AND CRANE");
+        cursor(24, 36); color(ob_cur == 0 ? C_SAND : C_DIM);
+        if (ob_water) { text("WATER: "); num(dist2d(fw_vx, fw_vz, mh_sx, mh_sz)); text(" BLOCKS "); fi_dir(mh_sx - fw_vx, mh_sz - fw_vz); }
+        else if (mh_r <= MH_FAR) { text("THE WICKS LOOK FOR WATER"); } else { text("NO DEEP WATER WITHIN 72 BLOCKS"); }
+        ob_row(52, 24, ob_cur == 1); if (!ob_room) { color(C_DIM); } text(ob_cur == 1 ? "> STATION: ROOF, LINE, BELL" : "  STATION: ROOF, LINE, BELL");
+        cursor(24, 66); color(ob_cur == 1 ? C_SAND : C_DIM); text(ob_room ? "ITS BELL BRINGS A CART" : "NO ROOM WEST OF THE SQUARE");
+        ob_row(82, 24, ob_cur == 2); text(ob_cur == 2 ? "> MAST: A LIGHT BY NIGHT" : "  MAST: A LIGHT BY NIGHT");
+        cursor(24, 96); color(ob_cur == 2 ? C_SAND : C_DIM); text("A FAR VIEW FROM ITS TOP");
         cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     }
 }
-fn ob_msg_text(m: i64) -> i64 {
-    if (m == OB_M_FILLED) { return text("THE ORDER IS FILLED: USE THE BOARD"); }
-    if (m == OB_M_WORKSHOP) { return text("THE WICKS BEGIN THE WORKSHOP"); }
-    if (m == OB_M_LINK) { return text("THE WICKS BEGIN THE LINK"); }
-    if (m == OB_M_DONE) { return text("THE WICKS ARE DONE"); }
-    if (m == OB_M_BLOCKED) { text("DONE. "); num(ob_vblk[ob_av < 0 ? 0 : ob_av]); return text(" BLOCKS OF YOURS WERE LEFT"); }
-    if (m == OB_M_TAKEN) { return text("YOU TOOK THE ORDER. THE GOAL SAYS WHERE"); }
-    if (m == OB_M_ONE) { return text("FILL YOUR ORDER FIRST, OR GIVE IT UP"); }
-    if (m == OB_M_NOWATER) { return text("NO WATER NEAR: NO BOAT CAN COME"); }
-    if (m == OB_M_BOAT) { return text("A BOAT COMES TO THE WATER"); }
-    if (m == OB_M_NOBOAT) { return text("NO EMPTY BOAT WITHIN REACH"); }
-    if (m == OB_M_NOLINE) { return text("NO ROOM FOR A LINE: CHOOSE AGAIN"); }
-    if (m == OB_M_UP) { return text("THE VILLAGE BUILDS"); }
-    if (m == OB_M_GAVE) { return text("YOU GAVE UP THE ORDER"); }
-    if (m == OB_M_REWARD) { return text("2 EMBERSTONES AND A PART"); }
-    return text("");
+fn ob_msg_text(m: i64) -> i64 {          // (row by row as the numbers OB_M_* run; 18: the link is to be chosen)
+    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO DEEP WATER NEAR THE VILLAGE|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    if (m != OB_M_BLOCKED) { return x; }
+    num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }
 fn ob_hud() {
     if (g_mode != M_PLAY) { return; }
@@ -304,14 +325,15 @@ fn ob_goal2() -> i64 {
 
 // ---- the save: the load in your arms, the order, the table ----
 fn ob_save(a: u8[], at: i64) -> i64 {
-    put32(a, at, OB_TAG); put32(a, at + 1, 3 + ob_vn * 4);
+    put32(a, at, OB_TAG); put32(a, at + 1, 3 + ob_vn * 6);
     put32(a, at + 2, (ld_good + 1) | (clamp(ld_state, 0, LD_FULL) << 4) | ((ld_age & 4095) << 16));
     put32(a, at + 3, (ob_tk_v + 1) | ((ob_tk_g + 1) << 8) | (ob_tk_i << 12) | (ob_filled << 20));
     put32(a, at + 4, ob_vn);
     let mut p: i64 = at + 5;
     for (let mut i: i64 = 0; i < ob_vn; i += 1) {
-        put32(a, p, ob_vx[i]); put32(a, p + 1, ob_vz[i]); put32(a, p + 2, ob_vload[i] | (ob_vlink[i] << 4) | (ob_vph[i] << 8) | (min(ob_vblk[i], 4095) << 12)); put32(a, p + 3, ob_vstep[i]); p += 4;
+        put32(a, p, ob_vx[i]); put32(a, p + 1, ob_vz[i]); put32(a, p + 2, min(ob_vload[i], 15) | (ob_vlink[i] << 4) | (ob_vph[i] << 8) | (min(ob_vblk[i], 4095) << 12)); put32(a, p + 3, ob_vstep[i]); p += 4;
     }
+    for (let mut i: i64 = 0; i < ob_vn; i += 1) { put32(a, p, ob_vver[i] | (ob_vsite[i] << 2)); put32(a, p + 1, ob_vtok[i]); p += 2; }          // (after the older words: a section of four words a village is one of before the landmarks)
     return p;
 }
 fn ob_load_save(a: u8[], at: i64, end: i64) {
@@ -329,6 +351,8 @@ fn ob_load_save(a: u8[], at: i64, end: i64) {
             for (let mut i: i64 = 0; i < n; i += 1) {
                 let q: i64 = p + 5 + i * 4; let m: i64 = get32(a, q + 2);
                 ob_vx[i] = get32(a, q); ob_vz[i] = get32(a, q + 1); ob_vload[i] = m & 15; ob_vlink[i] = clamp((m >> 4) & 15, 0, 3); ob_vph[i] = clamp((m >> 8) & 15, 0, 5); ob_vblk[i] = (m >> 12) & 4095; ob_vstep[i] = clamp(get32(a, q + 3), 0, 4000);
+                let e: i64 = p + 5 + n * 4 + i * 2; let six: bool = len >= 3 + n * 6;
+                ob_vver[i] = six ? get32(a, e) & 3 : (ob_vph[i] == 0 ? 3 : (ob_vph[i] <= 3 ? 2 : 0)); ob_vsite[i] = six ? (get32(a, e) >> 2) & 0xFFFFF : 0; ob_vtok[i] = six ? get32(a, e + 1) & 0x3FFFFFFF : 0;
             }
             ob_vn = n;
             if (ob_tk_v >= ob_vn) { ob_tk_v = 0 - 1; }
