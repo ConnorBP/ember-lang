@@ -22,6 +22,13 @@ const EXPORTS = ['ew_abi_version', 'ew_engine_hash', 'ew_alloc', 'ew_free', 'ew_
 const SCRATCH_BYTES = 64;       // one place for the numbers a call gives back beside its answer
 const SPRITE_IDS = 256;
 const BAD_FILE = 8;             // the errno of a file that is not open: the core opens none
+// what was given instead, where that says what is missing
+function notAModule(v) {
+  if (ArrayBuffer.isView(v) || Object.prototype.toString.call(v) === '[object ArrayBuffer]') return ', not the bytes of the file: await WebAssembly.compile(bytes) first';
+  if (v && typeof v.then === 'function') return ', not a promise of one: await it first';
+  if (v && v.instance && v.module) return ', not what instantiate() gives: take its .module';
+  return typeof v === 'string' ? ', not an address: await WebAssembly.compileStreaming(fetch(address)) first' : '';
+}
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const REASON_NAMES = Object.fromEntries(Object.entries(REASON).map(([name, number]) => [number, name]));
 
@@ -57,7 +64,7 @@ class Core {
     };
     let needs, gives;
     try { needs = WebAssembly.Module.imports(module); gives = WebAssembly.Module.exports(module).map((e) => e.name); } catch (e) {
-      throw new EmberWindowError('module', 'createEngine takes { module }, a compiled WebAssembly.Module');
+      throw new EmberWindowError('module', 'createEngine takes { module }, a compiled WebAssembly.Module' + notAModule(module));
     }
     for (const i of needs) if (!(has[i.module] && has[i.module][i.name])) throw new EmberWindowError('module', `the module asks for ${i.module}.${i.name}, which this file does not have`);
     for (const name of [...EXPORTS, 'memory']) if (!gives.includes(name)) throw new EmberWindowError('module', `the module has no ${name}: it is not ember_window.wasm, or not of this version`);
@@ -137,8 +144,18 @@ function bytesOfView(v) {
   try { return new Uint8Array(v.buffer, v.byteOffset, v.byteLength); } catch (e) { return null; }
 }
 
+// An option in other letters (`limit`, `anyengine`) would be left out without a word, and the run be played by the default. Other names pass: they may be the caller's own.
+const letters = (name) => name.toLowerCase().replace(/s$/, '');
+function checkNames(options, names, what) {
+  for (const name of Object.keys(options)) {
+    const meant = names.includes(name) ? undefined : names.find((n) => letters(n) === letters(name));
+    if (meant !== undefined) throw wrong(`${what}: there is no option '${name}'; it is written '${meant}'`);
+  }
+}
+
 function checkedOptions(options, what) {
   if (options === null || typeof options !== 'object') throw wrong(what + ' takes an object');
+  checkNames(options, ['source', 'seed', 'limits', 'record', 'sound', 'log', 'anyEngine'], what);
   const { source, seed, limits } = options;
   let bytes;
   if (typeof source === 'string') bytes = encoder.encode(source);

@@ -33,7 +33,7 @@ export function runChecker({ engine, source, limits, mostMs = 15 * 60000, now = 
         return { verdict: 'later' };
       }
       if (!r.ok) return refused(r.reasonName);
-      if (r.steps / STEPS_PER_SECOND > (waited / 1000) * 1.02 + 1) return refused('faster than the clock');      // a page never plays more than 60 steps a second
+      if (r.steps / STEPS_PER_SECOND > (waited / 1000) * 1.02 + 1) return refused('faster than the clock');      // a page plays 60 steps a second, on some screens 1.2 % more
       return { verdict: 'counts', score: r.results[0], results: r.results, finishReason: r.finishReason, steps: r.steps };
     },
   };

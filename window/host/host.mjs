@@ -11,12 +11,14 @@ const GIVE_UP_MS = 10000;     // a lost WebGL context that does not come back fo
 const PICTURE_MOST = 256;
 const OPTIONS = ['images', 'onFinish', 'onError', 'onHidden', 'onFocus', 'onStep', 'sound', 'volume', 'filterModules', 'borderColor', 'autoFocus', 'clock', 'pixelRatio'];
 
+const inLetters = (name) => name.toLowerCase().replace(/(ed|s)$/, '');       // onfinish, onFinished, image
+
 // What a page gets wrong the first time, said in words; an option of another name is let through (it may be the page's own) unless it is one of ours in other letters.
 function checkArguments(canvas, run, options) {
   if (!canvas || typeof canvas.getContext !== 'function' || !canvas.ownerDocument) throw new TypeError('mountHost(canvas, run, options): canvas is not a <canvas> element of the page (' + (canvas === null ? 'null: is it there already when the script runs?' : typeof canvas) + ')');
   if (!run || typeof run.step !== 'function' || typeof run.draw !== 'function') throw new TypeError('mountHost(canvas, run, options): run is not what engine.start() gave');
   for (const name of Object.keys(options)) {
-    const meant = OPTIONS.includes(name) ? undefined : OPTIONS.find((o) => o.toLowerCase() === name.toLowerCase());
+    const meant = OPTIONS.includes(name) ? undefined : OPTIONS.find((o) => inLetters(o) === inLetters(name));
     if (meant) throw new TypeError(`mountHost: there is no option '${name}'; it is written '${meant}'`);
   }
 }

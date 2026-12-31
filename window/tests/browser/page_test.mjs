@@ -136,7 +136,7 @@ export async function pageTests(s, t, built) {
   if (built) t.control((await sound(`T.faulty(['if (audio) { audio.close(); audio = null; }', 'audio = null;'], ['if (use && !use.isActive) return;', '']).then((m) => m.mountHost)`)).join() !== '0,1,0' ? ['left'] : [], 'a host that leaves its sound behind and opens it whenever');
 
   // what is wrong with the call is said in words
-  const said = await s.ev(`(() => { const run = T.createFakeRun({}), c = document.createElement('canvas'), out = []; for (const f of [() => T.host.mountHost(null, run), () => T.host.mountHost('#c', run), () => T.host.mountHost(c), () => T.host.mountHost(c, run, { onfinish() {} })]) try { f(); out.push('accepted'); } catch (e) { out.push(e.constructor.name + ' ' + e.message); } return out; })()`);
-  t.ok(said.length === 4 && said.every((m) => m.startsWith('TypeError mountHost')) && said[3].includes("'onFinish'"), 'a wrong canvas, a missing run and an option in the wrong letters are refused in words', JSON.stringify(said));
+  const said = await s.ev(`(() => { const run = T.createFakeRun({}), c = document.createElement('canvas'), out = []; for (const f of [() => T.host.mountHost(null, run), () => T.host.mountHost('#c', run), () => T.host.mountHost(c), () => T.host.mountHost(c, run, { onfinish() {} }), () => T.host.mountHost(c, run, { onFinished() {} }), () => T.host.mountHost(c, run, { image: {} })]) try { f(); out.push('accepted'); } catch (e) { out.push(e.constructor.name + ' ' + e.message); } return out; })()`);
+  t.ok(said.length === 6 && said.every((m) => m.startsWith('TypeError mountHost')) && said[3].includes("'onFinish'") && said[4].includes("'onFinish'") && said[5].includes("'images'"), 'a wrong canvas, a missing run and an option in the wrong letters are refused in words', JSON.stringify(said));
   await s.ev('T.canvas.style.display = ""; 1');
 }

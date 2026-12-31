@@ -43,6 +43,8 @@ export async function loaderTests(s) {
   const clock = new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 13, 1, 3, 101, 110, 118, 5, 99, 108, 111, 99, 107, 0, 0));
   let said = ''; try { await createEngine({ module: clock }); } catch (e) { said = e.code + ' ' + e.message; }
   s.ok(said.startsWith('module ') && said.includes('env.clock'), 'createEngine: a module that asks for a seventh function is refused by its name', said);
+  const saysWhat = async (o) => { try { await createEngine(o); return ''; } catch (e) { return e.message; } };
+  s.eq([(await saysWhat({ module: new Uint8Array(8) })).includes('WebAssembly.compile(bytes)'), (await saysWhat({ module: Promise.resolve(module) })).includes('await it'), (await saysWhat({ module: { module, instance: {} } })).includes('.module'), (await saysWhat({ module: './x.wasm' })).includes('compileStreaming')], [true, true, true, true], 'createEngine says what was given instead of a module and what to do with it');
   const engine = await createEngine({ module });
   s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 1 && Object.isFrozen(engine), 'an engine has its hash and version');
 
@@ -51,7 +53,7 @@ export async function loaderTests(s) {
     'no options': undefined, 'null': null, 'no source': { seed }, 'a number as source': { source: 5, seed }, 'words as source': { source: new Uint16Array(4), seed }, 'no seed': { source },
     'a seed below 0': { source, seed: -1 }, 'a seed of 2^32': { source, seed: 4294967296 }, 'a fraction as seed': { source, seed: 1.5 }, 'a seed as text': { source, seed: '7' }, 'NaN as seed': { source, seed: NaN }, 'a BigInt as seed': { source, seed: 7n },
     'an unknown limit': { source, seed, limits: { step: 5 } }, 'limits as a number': { source, seed, limits: 5 }, 'a limit as text': { source, seed, limits: { steps: '5' } }, 'a fraction as limit': { source, seed, limits: { depth: 8.5 } },
-    'limits as a list': { source, seed, limits: [] }, 'limits as a Map': { source, seed, limits: new Map([['steps', 5]]) }, 'an unknown limit of undefined': { source, seed, limits: { step: undefined } },
+    'limit instead of limits': { source, seed, limit: { steps: 5 } }, 'Sound instead of sound': { source, seed, Sound: true }, 'limits as a list': { source, seed, limits: [] }, 'limits as a Map': { source, seed, limits: new Map([['steps', 5]]) }, 'an unknown limit of undefined': { source, seed, limits: { step: undefined } },
   };
   const given = new Uint8Array(100); structuredClone(given.buffer, { transfer: [given.buffer] });
   bad['a source whose buffer was given away'] = { source: given, seed };

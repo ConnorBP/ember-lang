@@ -18,18 +18,25 @@ decide only when a step is played and how the picture is made, never what a step
 </script>
 ```
 
-The size on the page is CSS; the host reads it (ResizeObserver, device pixels) and sets the drawing buffer. `window/sample/` is a whole page
-(`node window/sample/serve.mjs`, then open the address it prints; `EW_DIST` names the folder of the built files).
+The size on the page is CSS; the host reads it and sets the drawing buffer to exactly that many device pixels, also after a resize, a zoom or a move to another screen. Border, padding,
+transforms, a scrolled page and an iframe do no harm. A canvas without a size in CSS keeps the size of its `width` and `height` attributes (300 x 150 without them): the host writes that down in
+its style (`contain`, `contain-intrinsic-size`, `aspect-ratio`), because the attributes are the drawing buffer's from then on. Browsers draw a ring round what has the focus; `outline: none` takes it away.
+
+In the repository, `window/sample/` is a whole page (`node window/sample/serve.mjs`, then open the address it prints; `EW_DIST` names the folder of the built files).
 
 ## Options
 
-See `window/web/ember_window_host.d.ts`: `images`, `onFinish`, `onError`, `onHidden`, `onFocus`, `onStep`, `sound`, `volume`, `filterModules`,
+See `ember_window_host.d.mts`: `images`, `onFinish`, `onError`, `onHidden`, `onFocus`, `onStep`, `sound`, `volume`, `filterModules`,
 `borderColor`, `autoFocus`, and for tests `clock` and `pixelRatio`. Methods: `pause`, `resume`, `paused`, `setVolume`, `setMuted`, `focus`, `destroy`.
 Also exported: `viewBox`, `toLogical`, `planFrame` (pure, tested in Node).
 
 Callbacks may do what they like: when a game is over, `onFinish` can take the log, call `host.destroy()` and then `run.destroy()`, and start the next run
 at once. After `host.destroy()` nothing is stepped, drawn or told any more. (Destroy the host first: a host whose run is gone tells `onError` so.) What a
-callback throws is reported as the page's own error and does not stop the game.
+callback throws is reported as the page's own error and does not stop the game. No callback but `onError` comes before the first picture: a canvas that has the focus already when the
+host is mounted, or a run that was over, is told then.
+
+Mounting and unmounting as often as you like is fine, on the same canvas or on a new one: `destroy()` gives back the listeners, the sound and, when the canvas has left the page, its WebGL context
+(browsers keep about 16 of them a page). Several games may be on one page; the one with the focus gets the keys.
 
 ## Time
 
@@ -41,11 +48,12 @@ hidden nothing steps and the hidden time is not made up.
 
 * Keys: a held key is in every step's record; a tap shorter than a step is in the first step after it. Key repeats change nothing. Losing the
   focus releases every key and button.
-* Kept from the browser while the canvas has the focus: arrows, Space, PageUp/PageDown, Home, End, Backspace, `/` and `'`, but never with
-  Ctrl, Alt or Meta. Tab, F1 to F12 and every Ctrl/Meta shortcut stay the browser's.
+* Kept from the browser while the canvas has the focus: arrows, Space, PageUp/PageDown, Home, End, Backspace, `/` and `'` (by what the key means, so also the number pad without
+  NumLock and `/` on other layouts), but never with Ctrl, Alt or Meta. Tab, F1 to F12 and every Ctrl/Meta shortcut stay the browser's. Escape goes to the game; in full screen the browser takes it too.
 * Mouse: position in 1/8 view units from the middle of the view (clamped to the view's size times 4 in fit mode); `mouseIn` says whether it
-  is over the view itself. Buttons are left, right, middle, back and forward. The context menu is kept away while the canvas has the focus.
-* Wheel: whole notches (100 px, 3 lines or one page each), up is positive; kept from the browser unless Ctrl or Meta is held (page zoom).
+  is over the view itself. Buttons are left, right, middle, back and forward; while the canvas has the focus none of them leaves the page,
+  scrolls it or opens a menu. A drag that leaves the canvas goes on until the button is up. A button that was down when the focus was lost, or the game was paused, counts when it is pressed anew, as a key does.
+* Wheel: whole notches, up is positive, with Shift held too. A mouse wheel gives one for each notch at every zoom; a touchpad one for 100 px. Kept from the browser unless Ctrl or Meta is held (page zoom).
 
 ## Drawing
 
@@ -58,7 +66,7 @@ sprite definitions. If `@on_draw` traps, the host tells `onError` once for each 
 
 The console's audio player (`web/console/audio.js`) is wrapped by `wrap_audio.mjs` into `audio_player.gen.mjs` (generated, not committed; the
 build, `window/tools/build_web.sh`, makes it first) and driven from the run's sound records after every step. The sound starts on the first key or click
-(browsers allow no earlier). Tunes with filter lines need `filterModules`, the URL of `filter_modules.js`.
+(browsers allow no earlier; Escape does not count), or at once when the page calls `mountHost`, `focus()` or `resume()` from a click of its own, on a "Play" button say. Tunes with filter lines need `filterModules`, the URL of `filter_modules.js`.
 
 ## Tests
 
