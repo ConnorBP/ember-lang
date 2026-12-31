@@ -482,7 +482,7 @@ int main() {
                 "fn main() -> i64 {\n  let mut a: i64[4];\n  a[0] = 1;\n  let mut t: i64 = 0;\n"
                 "  if (t > 1000000) {\n"
                 "    t = t + (t > 5 ? g1 : g2)[1]; t = t + (t > 6 ? g1 : g2)[2];\n"
-                "    t = t + (t > 7 ? g1 : g2)[3];\n") +
+                "    t = t + (t > 7 ? g1 : g2)[3]; t = t + (t > 8 ? g1 : g2)[4];\n") +
                 repeat("    t = t + use(a[..]);\n", uses) + "  }\n  return t + 42;\n}\n";
         };
         why.clear();
