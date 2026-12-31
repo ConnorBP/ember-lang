@@ -279,6 +279,17 @@ function splitTop(s, sep) {
 
 /** The segments of a key script: [{ mask, axes:[lx,ly,rx,ry], n }]. */
 export function parseKeys(text) {
+  // "random:SEED[:TICKS]" is the player of soak with that seed (what a soak finding prints to repeat itself)
+  const rnd = /^\s*random:(\d+)(?::(\d+))?\s*$/.exec(String(text || ''));
+  if (rnd) {
+    const frames = randomPlayer(Number(rnd[1]), Number(rnd[2] || 3600));
+    const segs = [];
+    for (const f of frames) {
+      const last = segs[segs.length - 1];
+      if (last && last.mask === f.mask && last.axes.join() === f.axes.join()) last.n++; else segs.push({ mask: f.mask, axes: f.axes, n: 1 });
+    }
+    return segs;
+  }
   const bad = (why) => { throw new KitError('Cannot read the keys "' + text + '": ' + why + '. Example: "right 30, right+a 4, wait 20, (left 5, a 2) x3". Buttons: ' + Object.keys(BUTTON_BITS).join(' ') + '.'); };
   let total = 0;
   const expand = (str, depth) => {
@@ -763,7 +774,10 @@ function costLine(g, editor) {
 }
 
 function listWatch(g, names) {
-  return names.map((n) => { try { const v = g.get(n); return n + '=' + (typeof v === 'object' && v ? JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x)) : String(v)); } catch (e) { return n + '=?'; } });
+  return names.map((n) => {
+    try { const v = g.get(n); return n + '=' + (typeof v === 'object' && v ? JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x)) : String(v)); }
+    catch (e) { return n + '=? (' + (e instanceof KitError ? e.message : 'cannot read') + ')'; }
+  });
 }
 
 export async function cmdPlay(env, a) {
@@ -792,7 +806,7 @@ export async function cmdPlay(env, a) {
     if (!g.step(f.mask, f.axes)) break;
     snap(g.tick);
   }
-  if (g.fault) { snap(g.tick); }
+  if (g.fault) { if (!shots.some((s) => s.tick === g.tick)) { wanted.push(g.tick); snap(g.tick); } }   // the picture at the fault is always kept
   else if (!shots.some((s) => s.tick === g.tick) && wanted.includes(ticks)) snap(g.tick);
   g.persistSaves();
   const files = [];
@@ -946,7 +960,7 @@ export async function cmdTest(env, a) {
         r.ok = false;
         r.message = (e && e.message) || String(e);
         if (!(e instanceof ExpectError) && !(e instanceof KitError)) r.message = (e && e.name || 'Error') + ': ' + r.message;
-        const at = new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ':(\\d+)').exec(e && e.stack || '');
+        const at = new RegExp(path.basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\?[^:\\s)]*)?:(\\d+):\\d+').exec(e && e.stack || '');
         if (at) r.message += '  (' + displayPath(file) + ':' + at[1] + ')';
       }
       results.push(r);
@@ -1006,7 +1020,8 @@ export async function cmdSoak(env, a) {
     }
     const c = g.cost();
     worst = Math.max(worst, c.peakPct);
-    const repeat = 'node ember-kit.mjs play ' + project.name + ' --seed ' + seed + ' --ticks ' + (g.fault ? g.fault.tick : ranTo) + ' --keys "' + keysToText(frames.slice(0, g.fault ? g.fault.tick : ranTo)) + '"';
+    const upTo = g.fault ? g.fault.tick : ranTo;
+    const repeat = 'node ember-kit.mjs play ' + project.name + ' --seed ' + seed + ' --ticks ' + upTo + ' --keys random:' + seed + ':' + ticks;
     if (g.fault) findings.push({ kind: 'fault', seed, tick: g.fault.tick, message: g.fault.message, at: g.fault.file + ':' + g.fault.line, repeat });
     else {
       if (c.peakPct > 90) { near++; findings.push({ kind: 'over-budget', seed, peakPct: c.peakPct, message: 'a tick used ' + fmtPct(c.peakPct) + ' of the budget', repeat }); }

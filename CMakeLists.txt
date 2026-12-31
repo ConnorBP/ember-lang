@@ -4209,6 +4209,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_ec_watch
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/ec_watch_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_ec_watch PROPERTIES TIMEOUT 120)
+                # the agent kit (web/console/agent/ember-kit.mjs): every command, the MCP conversation and the guards against a staged site served on 127.0.0.1; needs bash and python3
+                add_test(NAME console_agent_kit
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_agent_kit PROPERTIES TIMEOUT 300)
             endif()
         endif()
     else()

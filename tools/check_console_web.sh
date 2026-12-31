@@ -199,6 +199,11 @@ wave1_music_wasm_and_fast() {
   # ec_watch_test: ec_watch, the read-only look at a game's globals, in both committed web modules (scalars, array elements, lists, maps, what cannot be read, reading changes nothing); node only
   node "$ROOT/console/tests/ec_watch_test.cjs" "$ROOT" > "$LOGDIR/ec_watch.log" 2>&1 || { show_log 40 "$LOGDIR/ec_watch.log"; echo "::error::ec_watch_test failed"; sub_rc=1; }
   grep -q '^ec_watch_test: PASS$' "$LOGDIR/ec_watch.log" || { show_log 20 "$LOGDIR/ec_watch.log"; echo "::error::ec_watch_test printed no PASS line"; sub_rc=1; }
+  # agent_kit_test: the agent kit (every command, the MCP conversation, the path guard, damaged and offline downloads, each guard with a control); node, bash and python3
+  t_ak=$SECONDS
+  node "$ROOT/console/tests/agent_kit_test.cjs" "$ROOT" > "$LOGDIR/agent_kit.log" 2>&1 || { show_log 40 "$LOGDIR/agent_kit.log"; echo "::error::agent_kit_test failed"; sub_rc=1; }
+  grep -q '^agent_kit_test: PASS$' "$LOGDIR/agent_kit.log" || { show_log 20 "$LOGDIR/agent_kit.log"; echo "::error::agent_kit_test printed no PASS line"; sub_rc=1; }
+  echo "== agent_kit_test: $((SECONDS - t_ak)) s (time is information only)"
   # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
   node "$ROOT/console/tests/palette_test.cjs" "$ROOT" > "$LOGDIR/palette_test.log" 2>&1 || { show_log 40 "$LOGDIR/palette_test.log"; echo "::error::palette_test failed"; sub_rc=1; }
   grep -q '^palette_test: PASS$' "$LOGDIR/palette_test.log" || { show_log 20 "$LOGDIR/palette_test.log"; echo "::error::palette_test printed no PASS line"; sub_rc=1; }
