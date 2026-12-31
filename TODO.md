@@ -941,7 +941,7 @@ Open, found on the way:
 
 ## Language front: messages and silent traps (2026-12-24, `feat/lang-front`)
 - [x] Cascades (GA-DIAG-03), type messages with the conversion to write, constants that do not fit, infinite f32 literals, case labels out of range and `case -1:`, constant shift counts of the width or more, narrow `/` `%` folding, misspelled annotations (GA-DIAG-06), switch cases ending in if/else, `M::f` before top-level `f` inside a namespace, did-you-mean (`docs/ROADMAP.md` 2026-12 section L). Branch only, not merged; the web modules and `ide_docs_data.js` still need the main session's rebuild.
-- [ ] Open points of the same part: host-registered annotation tags / `@host.x`, `if (x = 5)` and C-style declaration fix-its, the full top-level keyword list, `::f()` for the top-level function inside a namespace, `case` labels from `const` names (`docs/ROADMAP.md` section L).
+- [ ] Open points of the same part: host-registered annotation tags / `@host.x`, `if (x = 5)` and C-style declaration fix-its, the full top-level keyword list, `case` labels from `const` names (`docs/ROADMAP.md` section L). (`::f()` for top-level calls inside a namespace landed in Batch 37: `tests/lang/valid_root_qualified_call.ember`, `sema_invalid_root_qualified_call_missing.ember`.)
 
 ## Language join review (2026-12-24, `feat/lang-front` after merging `feat/lang-patterns` and `feat/lang-back`)
 - [x] Fix round: `embed_console_docs.cjs` no longer lists the two guide rows (statements fallthrough, gotchas switch) whose headings the guide rewrote (the embed stopped with "matches no heading"); its size budget went from 336 KB to 344 KB (guide at 344,823 bytes); `ide_logic_test` 5971 checks pass on the regenerated data. The main session still runs the embed and rebuilds the modules.
@@ -1754,7 +1754,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] Folk: a block set on a Wick's seat, or the ground dug from under it, takes that Wick away at the next load until the place is mended, and nothing tells the player. Wicks do not use stairs and think every tick.
 - [ ] Kegs: two lamps or two doors in one hole give one, a crate gives none of two; a keg under the boat leaves a hole of air in the water; a blast costs 2 to 4 ms on the handheld, the plan asked for 1.
 - [ ] Waking turns any wall block at a gable's window place into a lit window, also one the player set there.
-- [ ] Pictures: the bell shows the mining hint, and the distance mark lies over it; the words A VILLAGE SLEEPS IN THE COLD cover the top third while a keg hisses in front; the oars do not move; glowing red turns ochre in the haze from about 50 blocks on; a lit hearth shows no red from 12 blocks on.
+- [ ] Pictures: the bell shows the mining hint (fixed in Batch 37: `hud2.ember` handles `B_BELL`), and the distance mark lies over it; the words A VILLAGE SLEEPS IN THE COLD cover the top third while a keg hisses in front (fixed in Batch 37: `hints.ember` defers non-urgent hints while `lk_lit_n() > 0`); the oars do not move; glowing red turns ochre in the haze from about 50 blocks on; a lit hearth shows no red from 12 blocks on.
 - [ ] The Pale Sands' buried tower: its bowl is free, so kegs open the stair only. The question of that land belongs to wave three.
 - [ ] A build of before this wave refuses regions saved by this one (the lamp of a far cell is stored).
 - [ ] Block pictures: 40 numbers are free for the 44 still planned.

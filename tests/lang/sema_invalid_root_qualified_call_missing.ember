@@ -1,0 +1,7 @@
+// Root-qualified `::only_in_m()` must not resolve to `M::only_in_m()`.
+namespace M {
+    fn only_in_m() -> i64 { return 1; }
+    fn bad() -> i64 { return ::only_in_m(); }
+}
+
+fn main() -> i64 { return M::bad(); }
