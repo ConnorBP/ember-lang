@@ -460,6 +460,11 @@ struct CG {
         return t && structs && t->prim == Prim::Void && !t->is_slice && !t->is_lambda &&
                t->array_len == 0 && !t->struct_name.empty() && structs->count(t->struct_name) != 0;
     }
+    // Script-ABI by-value aggregate: a registered struct or a fixed array T[N].
+    // Native calls (CallNative) continue to use is_struct_value_type strictly.
+    static bool is_by_value_agg_type(const Type* t, const StructLayoutTable* structs) {
+        return is_struct_value_type(t, structs) || (t && t->array_len > 0 && !t->is_slice && !t->is_lambda);
+    }
     // Exact byte width of an Ember-layout value. Struct fields are tightly
     // packed and fixed arrays recurse through their element type, so neither
     // may fall back to the scalar default merely because it is nested.
@@ -499,9 +504,8 @@ struct CG {
     static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
         if (t && t->is_slice) return 2;
         if (t && t->is_lambda) return 2;        // {fn_slot, env_ptr} (#20)
-        if (is_struct_value_type(t, structs)) {
-            auto it = structs->find(t->struct_name);
-            if (it != structs->end()) return (it->second.size + 7) / 8;
+        if (is_by_value_agg_type(t, structs)) {
+            return (value_bytes(t, structs) + 7) / 8;
         }
         return 1;
     }
@@ -1421,8 +1425,8 @@ struct CG {
                 // Only a StructLit return value needs a temp; the Ident and
                 // forwarding-call branches copy directly / forward the hidden
                 // pointer with no temp.
-                if (ast_as<const StructLit*>(rs->value.get()) &&
-                    rs->value->ty && is_registered_struct_ty(rs->value->ty))
+                if ((ast_as<const StructLit*>(rs->value.get()) || ast_as<const ArrayLit*>(rs->value.get())) &&
+                    rs->value->ty && is_by_value_agg_type(rs->value->ty, ctx.structs))
                     total += value_bytes(rs->value->ty, ctx.structs);
             }
             if (rs->value) count_struct_temps_expr(*rs->value, total);
@@ -1470,17 +1474,18 @@ struct CG {
     bool is_registered_struct_ty(const Type* t) const {
         return is_struct_value_type(t, ctx.structs);
     }
+    bool is_by_value_agg_ty(const Type* t) const {
+        return is_by_value_agg_type(t, ctx.structs);
+    }
     void count_struct_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::count_struct_temps_expr");
         if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_struct_temps_expr(*c->receiver, total);
             for (auto& a : c->args) {
-                // A struct-by-value arg that is NOT a bare Ident needs a temp.
-                // ex.ty (the arg's sema-resolved type) is a registered struct
-                // iff this is a struct-by-value arg slot. StructLit and
-                // struct-returning CallExpr both resolve to the struct type and
-                // are not Idents -> temp.
-                if (a->ty && is_registered_struct_ty(a->ty) &&
+                // A by-value aggregate arg that is NOT a bare Ident needs a temp.
+                // StructLit, ArrayLit, and aggregate-returning CallExpr all
+                // resolve to the aggregate type and are not Idents -> temp.
+                if (a->ty && is_by_value_agg_ty(a->ty) &&
                     !ast_as<const Ident*>(a.get()))
                     total += value_bytes(a->ty, ctx.structs);
                 count_struct_temps_expr(*a, total);
@@ -1496,6 +1501,7 @@ struct CG {
         if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
         if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
         if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_struct_temps_expr(*el, total); return; }
         if (auto* ne = ast_as<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
             for (auto& kv : ne->fields) if (kv.second) count_struct_temps_expr(*kv.second, total);
@@ -2702,7 +2708,7 @@ struct CG {
     // named-local `locals` map (it isn't a script-visible variable).
     int32_t struct_ret_ptr_offset = 0;
     bool returns_struct_by_ptr() const {
-        return is_struct_value_type(f.ret.get(), ctx.structs);
+        return is_by_value_agg_type(f.ret.get(), ctx.structs);
     }
     // Evaluate a struct-returning CallExpr, forwarding `dest` (already loaded
     // into rax by the caller - a fresh local's / temp's address via LEA, a
@@ -2767,12 +2773,12 @@ struct CG {
         const bool sret = sret_slot != 0;
         int32_t sret_size = 0;
         if (sret) {
-            if (!is_registered_struct_ty(c.ty)) cg_fail("struct-result call with a non-struct type");
+            if (!is_by_value_agg_ty(c.ty)) cg_fail("struct-result call with a non-struct type");
             sret_size = value_bytes(c.ty, ctx.structs);
-        } else if (is_registered_struct_ty(c.ty)) {
+        } else if (is_by_value_agg_ty(c.ty)) {
             cg_fail("struct-returning call emitted without a destination");
         }
-        const bool native_rax_ret = sret && c.is_native &&
+        const bool native_rax_ret = sret && c.is_native && is_registered_struct_ty(c.ty) &&
             (sret_size == 1 || sret_size == 2 || sret_size == 4 || sret_size == 8);
         const bool hidden = sret && !native_rax_ret;
         const bool is_script_direct = !c.is_native && !c.is_lambda_call && !c.is_indirect && c.module_alias.empty();
@@ -2790,8 +2796,8 @@ struct CG {
         auto add_operand = [&](const Expr* oe) {
             const Type* t = oe->ty;
             int w = words_for_type(t, ctx.structs);
-            bool is_struct = is_registered_struct_ty(t);
-            if (t && t->array_len > 0) cg_fail("fixed-array value passed as a call argument");
+            bool is_struct = is_by_value_agg_ty(t);
+            if (c.is_native && t && t->array_len > 0) cg_fail("fixed-array value passed as a native call argument");
             ops.push_back({oe, t, next_slot, w, is_struct});
             next_slot += w;
         };
@@ -2863,7 +2869,7 @@ struct CG {
             auto& op = ops[oi];
             const int32_t off = S0 + op.slot0 * 8;
             if (op.is_struct) {
-                stash_struct_arg(op.e, op.ty, off, ctx.structs->at(op.ty->struct_name));
+                stash_agg_arg(op.e, op.ty, off, value_bytes(op.ty, ctx.structs));
                 if (later_collects[oi + 1]) root_gc_words_at(Reg::rsp, off, op.ty);
             } else {
                 eval(*op.e);
@@ -3029,19 +3035,19 @@ struct CG {
     // place (local / global / field / element, copied by its exact extent).
     // The stash copy is exactly layout.size bytes (copy_bytes), never a
     // rounded-up word count.
-    void stash_struct_arg(const Expr* arg_e, const Type* ty, int32_t off, const StructLayout& layout) {
+    void stash_agg_arg(const Expr* arg_e, const Type* ty, int32_t off, int32_t agg_bytes) {
         // R1: an addressable local / global / field chain (no emitted code)
         // is copied straight into the stash - no frame temp at all. Argument
         // order is unchanged: the copy happens at this operand's turn.
         Place sp;
-        if (static_place(*arg_e, sp) && sp.ty && is_registered_struct_ty(sp.ty) &&
-            value_bytes(sp.ty, ctx.structs) == layout.size) {
+        if (static_place(*arg_e, sp) && sp.ty && is_by_value_agg_ty(sp.ty) &&
+            value_bytes(sp.ty, ctx.structs) == agg_bytes) {
             Reg b = place_base(sp);
-            copy_bytes(Reg::rsp, off, b, sp.disp, layout.size);
+            copy_bytes(Reg::rsp, off, b, sp.disp, agg_bytes);
             return;
         }
         const int32_t tmp = materialize_aggregate(*arg_e, ty);
-        copy_bytes(Reg::rsp, off, Reg::rbp, tmp, layout.size);
+        copy_bytes(Reg::rsp, off, Reg::rbp, tmp, agg_bytes);
         release_temp(tmp);
     }
 
@@ -3445,7 +3451,7 @@ struct CG {
             return;
         }
         if (auto* call = ast_as<const CallExpr*>(&v)) {
-            if (!is_registered_struct_ty(call->ty)) cg_fail("aggregate call result of unsupported type");
+            if (!is_by_value_agg_ty(call->ty)) cg_fail("aggregate call result of unsupported type");
             // The callee writes through the hidden pointer; never point it
             // straight at a live variable another argument may still read,
             // so the result lands in a private temp first.
@@ -4636,7 +4642,7 @@ void CG::eval(const Expr& ex) {
         if (!a->compound && is_aggregate_ty(tt)) {
             if (auto* call = ast_as<const CallExpr*>(a->value.get())) {
                 Place sp;
-                if (is_registered_struct_ty(call->ty) && static_place(*a->target, sp)) {
+                if (is_by_value_agg_ty(call->ty) && static_place(*a->target, sp)) {
                     // struct-returning call into a plain local/global: the
                     // callee writes straight through the hidden pointer.
                     Reg b = place_base(sp);
@@ -4906,7 +4912,7 @@ void CG::eval(const Expr& ex) {
         // arguments were compile-time constants that compared equal, so
         // sema already proved this call can never trap. Emit NOTHING.
         if (c->elided) return;
-        if (is_registered_struct_ty(c->ty)) {
+        if (is_by_value_agg_ty(c->ty)) {
             // F24: a struct-returning call in a statement / scalar position
             // (e.g. a bare `h(a, b);` through a fn handle or lambda) still
             // gets a real destination - never a garbage hidden pointer.
@@ -5428,7 +5434,7 @@ void CG::exec_stmt_body(const Stmt& s) {
         }
         if (auto* call = ast_as<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
-            if (is_registered_struct_ty(ct)) {
+            if (is_by_value_agg_ty(ct)) {
                 // struct-returning call: the callee writes the result through
                 // the hidden pointer straight into the (not yet bound) slot.
                 int32_t off = anon_slot(ct);
@@ -5535,7 +5541,7 @@ void CG::exec_stmt_body(const Stmt& s) {
             // standing in for the named local.
             if (rs->value) {
                 if (auto* call = ast_as<const CallExpr*>(rs->value.get());
-                    call && is_registered_struct_ty(call->ty)) {
+                    call && is_by_value_agg_ty(call->ty)) {
                     // forward this function's own hidden pointer
                     e.load_reg_mem(Reg::rax, Reg::rbp, struct_ret_ptr_offset);
                     eval_struct_returning_call(*call);
@@ -7047,7 +7053,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     for (size_t i = 0; i < f.params.size(); ++i) {
         const Type* pt = f.params[i].ty.get();
         int wcount = CG::words_for_type(pt, ctx.structs);
-        bool is_struct = CG::is_struct_value_type(pt, ctx.structs);
+        bool is_struct = CG::is_by_value_agg_type(pt, ctx.structs);
         int32_t off = cg.alloc_local(f.params[i].name, pt);
         if (f.is_lambda && i == 0) {
             cg.lambda_env_off = off;  // #20: record __env's frame slot
@@ -7065,8 +7071,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // full-word spill corrupts the frame pointer (confirmed via a
             // crash whose symptom was garbled control flow well after the
             // corrupting call returned, not an immediate fault).
-            auto sit = ctx.structs->find(pt->struct_name);
-            int32_t struct_bytes = (sit != ctx.structs->end()) ? sit->second.size : wcount * 8;
+            int32_t struct_bytes = CG::value_bytes(pt, ctx.structs);
             int32_t byte_pos = 0;
             for (int w = 0; w < wcount; ++w) {
                 int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);

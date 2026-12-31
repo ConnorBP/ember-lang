@@ -230,7 +230,6 @@ valid_string_find_positions.ember	refused:native:string_find,native:string_from_
 valid_string_substr_negative_len_to_end.ember	refused:native:string_from_slice,native:string_length,native:string_substr
 valid_string_substr_start_beyond_length.ember	refused:native:string_from_slice,native:string_length,native:string_substr
 valid_struct_field_defaults_new.ember	native-skip:gc-heap
-valid_structs_slices.ember	refused:aggregate_param
 valid_threads.ember	frontend
 valid_throw_in_catch.ember	refused:Throw,TryCatch
 valid_throw_nested.ember	refused:CatchCleanup,Throw,TryCatch
