@@ -28,6 +28,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
+import dgram from 'node:dgram';
 import net from 'node:net';
 import readline from 'node:readline';
 import process from 'node:process';
@@ -1373,9 +1374,16 @@ function takeWaysAway(print) {
   const word = (x) => { try { return typeof x === 'string' ? x : show(x); } catch { return String(x); } };
   const say = (...a) => print(a.map(word).join(' '));
   Object.defineProperty(globalThis, 'console', { value: Object.freeze({ log: say, info: say, warn: say, error: say, debug: say }), configurable: false, writable: false });
+  const real = process;
   const { version, versions, platform, arch, hrtime } = process;
   const cwd = process.cwd();
   Object.defineProperty(globalThis, 'process', { value: Object.freeze({ version, versions, platform, arch, hrtime, argv: Object.freeze([]), env: Object.freeze({}), cwd: () => cwd }), configurable: false, writable: false });
+  // the modules themselves: Node before 22.15 has no hook for imports, so what they would do is taken away too
+  const refuse = (what) => () => { throw new Error('a test cannot ' + what); };
+  net.Socket.prototype.connect = refuse('open a connection');
+  net.Server.prototype.listen = refuse('listen for connections');
+  for (const k of ['bind', 'connect', 'send']) dgram.Socket.prototype[k] = refuse('use the network');
+  real.kill = refuse('send signals');
   if (typeof nodeModule.registerHooks !== 'function') return;
   nodeModule.registerHooks({
     resolve(name, context, next) {
