@@ -1,0 +1,63 @@
+// test_main.cpp - the runner of the native tests of the core: `ew_core_test WINDOW_DIR [name ...]`. Exit 0 when every check passed.
+#include "test_util.hpp"
+
+#include <cstring>
+
+namespace ewt {
+std::vector<Test>& tests() { static std::vector<Test> t; return t; }
+int g_fails = 0, g_checks = 0;
+std::string g_window_dir;
+static const char* g_current = "";
+void fail(const char* file, int line, const std::string& msg) {
+    ++g_fails;
+    const char* base = std::strrchr(file, '/');
+    std::printf("FAIL %s: %s:%d: %s\n", g_current, base ? base + 1 : file, line, msg.c_str());
+}
+std::string read_file(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { fail(__FILE__, __LINE__, "cannot read " + path); return {}; }
+    std::stringstream s; s << f.rdbuf(); return s.str();
+}
+std::vector<uint8_t> from_hex(const std::string& hx) {
+    std::vector<uint8_t> out;
+    for (size_t i = 0; i + 1 < hx.size(); i += 2) out.push_back(uint8_t(std::stoul(hx.substr(i, 2), nullptr, 16)));
+    return out;
+}
+std::string to_hex(const uint8_t* p, size_t n) {
+    std::string s; char t[3];
+    for (size_t i = 0; i < n; ++i) { std::snprintf(t, 3, "%02x", p[i]); s += t; }
+    return s;
+}
+std::string hash_text(uint64_t v) { char t[24]; std::snprintf(t, sizeof t, "ew1:%016llx", (unsigned long long)v); return t; }
+std::vector<std::string> split(const std::string& s, char c) {
+    std::vector<std::string> out; std::string cur;
+    for (char x : s) { if (x == c) { out.push_back(cur); cur.clear(); } else cur += x; }
+    out.push_back(cur);
+    return out;
+}
+EwInput blank() { EwInput in{}; return in; }
+EwInput with_key(int k, EwInput in) { in.keys[k >> 5] |= 1u << (k & 31); return in; }
+std::string step_game(const std::string& globals, const std::string& body, const std::string& extra) {
+    return globals + "\n@on_step fn tick() { " + body + " }\n" + extra + "\n";
+}
+}  // namespace ewt
+
+int main(int argc, char** argv) {
+    using namespace ewt;
+    if (argc < 2) { std::printf("usage: ew_core_test WINDOW_DIR [test ...]\n"); return 2; }
+    g_window_dir = argv[1];
+    int ran = 0;
+    for (const Test& t : tests()) {
+        bool want = argc == 2;
+        for (int i = 2; i < argc; ++i) want = want || std::strcmp(argv[i], t.name) == 0;
+        if (!want) continue;
+        g_current = t.name;
+        const int before = g_fails;
+        t.fn();
+        ++ran;
+        std::printf("%s %s\n", g_fails == before ? "ok  " : "FAIL", t.name);
+        std::fflush(stdout);
+    }
+    std::printf("%s: %d tests, %d checks, %d failures\n", g_fails ? "FAIL" : "PASS", ran, g_checks, g_fails);
+    return g_fails ? 1 : 0;
+}
