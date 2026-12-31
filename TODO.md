@@ -1954,3 +1954,14 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] Both the list of worlds and the block of a grown HOME lost at once: the game would take it for land 1 again (its built squares stay as they are).
 - [ ] A grown world shows its first caves some way off (squares of 512 blocks). Whether players find that disappointing nobody knows yet.
 - [ ] No person has walked down into a cave yet, or read a page.
+
+## Agent kit, phase 1 follow-ups (2026-12)
+
+- [ ] Antigravity: run the trial written down in `docs/planning/plan_AGENT_KIT.md` (which of the two MCP settings files it reads; remove the other from `init`).
+- [ ] Publish: the kit, skills and manifest are in staging only; check the live site serves `/agent/` and `/agent/manifest.json` after the next deploy, and that `ember.segfault.site/llms.txt` is the new text.
+- [ ] Plugin: `/plugin marketplace add` and `/plugin install ember-pocket@ember-lang` were not run against a pushed branch; run them once merged.
+- [ ] `--saves DIR` writes its own save-slot file format; it does not reuse the page's `EP.Saves`. Region saves (`region_store`) are not supported by the kit.
+- [ ] The kit runs the engine, so a game that needs the native JIT (Cairnlight-size) is not covered: it runs in the interpreter, with the browser's costs. Say so in the cost line for big games, or add a handheld-JIT mode.
+- [ ] Trial with a weaker prompt (no skill loaded) and with a 7-file game; one real trial per door was run (haiku), not a series.
+- [ ] Phase 2: the agent hands back a share link only; publishing a cart to the market from the kit is not done.
+- [ ] ctest `console_agent_kit` and the page check line were added but the page-check script was not run here.

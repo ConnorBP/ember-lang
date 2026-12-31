@@ -54,3 +54,21 @@ Read on 31 December 2026 from code.claude.com/docs and from the documentation sh
 - MCP: global `~/.gemini/config/mcp_config.json`; workspace `.agents/mcp_config.json` (the website's docs name it; the docs shipped with the CLI name only the global file and `plugins/<name>/mcp_config.json`: TEST which one the installed version reads; a workspace plugin `.agents/plugins/ember-pocket/{plugin.json,mcp_config.json,skills/}` is the documented fallback). Format {"mcpServers":{"ember":{"command":"node","args":[...],"env":{}}}}. No variables documented: use an absolute path written by `init`.
 - `agy plugin install` imports a Claude Code plugin (`.claude-plugin/plugin.json`). `/mcp` shows the servers.
 - In Restricted Mode a workspace's servers stay off until the folder is trusted.
+
+## Antigravity trial (written down, not run)
+
+The Antigravity command line (`agy`) was not run for phase 1. Steps for whoever runs it:
+
+1. Make an empty folder, run the page's one command (`curl -fsSL https://ember.segfault.site/agent/ember-kit.mjs -o ember-kit.mjs && node ember-kit.mjs init`).
+2. Open the folder in Antigravity and trust it. Check that `.agents/skills/ember-game-maker/SKILL.md` is listed as a skill.
+3. In Antigravity's MCP view, look for the server "ember". `init` wrote it in two places because its docs name only the plugin form: `.agents/mcp_config.json` and `.agents/plugins/ember-pocket/mcp_config.json`. Note which one it shows, then remove the other from `init` (and from this plan) and from the staged tests.
+4. If neither shows, check that the absolute path to `ember-kit.mjs` in that file is right and that `node` is on the PATH Antigravity starts with.
+5. Ask: "make me a small game about a lighthouse, test it, and give me the link". Note every mistake against the language or the kit, as the Claude Code trial did, and repair `ai-skills/ember-game-maker/SKILL.md` and the kit's messages from it.
+6. If it has no MCP, it can use the shell form (`node ember-kit.mjs check game`, and so on), which the skill also lists.
+
+Checked without running it: the files `init` writes follow the shipped docs (`.agents/skills/NAME/SKILL.md` with `name` and `description`; plugin folder `.agents/plugins/NAME/` with `plugin.json` and `mcp_config.json`; `mcpServers` with `command`, `args`, `env`).
+
+## What the two Claude Code trials found (haiku, local staged site)
+
+- Trial 1 (MCP door): the shell form of `check` and `play` failed because only `init` was told the local site; later commands went to the public site. Fixed: `init` remembers a site that is not the public one, in `.ember-kit/installed.json`. The agent also stopped at a link that opens on 127.0.0.1: the link command now says which site it opens on. It could not delete the starter test; the skill now says to rewrite it.
+- Trial 2 (shell door only): the agent wrote button numbers into its game from the kit's table (0 up, 1 down, 2 left, 3 right), but the page numbers them 0 left, 1 right, 2 up, 3 down, 6 start, 7 select. The kit, the starter game and two skills had it wrong, and games tested with the kit would have played with swapped keys on the page. Fixed in all of them; the test now reads the page's own key map (`web/console/app.js`) and compares.
