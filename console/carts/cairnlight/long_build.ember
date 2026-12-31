@@ -40,7 +40,6 @@ fn bd_box(c: i64) {
     bp_k[bp_n + 1] = bp_k[bp_n] + (bp_q[4] - bp_q[1] + 1) * (c >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd); bp_n += 1;
 }
 fn bd_all(d: i64) { while (!bd_ready(d)) { } }          // (for whoever asks out of turn)
-fn bd_count_to(d: i64, n: i64) -> i64 { bd_all(d); return bp_k[n]; }          // the steps of the first n boxes
 fn bd_count(d: i64) -> i64 { bd_all(d); return bp_k[bp_all]; }
 // the k-th cell of drawing d (0 to bd_count - 1): left in bd_cx.., false when k is past the end. A box goes up layer by layer; a hollow one round its four sides
 fn bd_cell(d: i64, k: i64) -> bool {

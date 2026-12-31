@@ -1954,3 +1954,17 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] Both the list of worlds and the block of a grown HOME lost at once: the game would take it for land 1 again (its built squares stay as they are).
 - [ ] A grown world shows its first caves some way off (squares of 512 blocks). Whether players find that disappointing nobody knows yet.
 - [ ] No person has walked down into a cave yet, or read a page.
+
+## The Village's Landmarks (2026-12-31)
+
+- [x] The four stages of a village have outlines of their own: a workshop with a chimney that smokes and a wheel that turns, a harbour with a jetty, a crane and a lantern, a station with an open roof on posts and a bell house, a mast twice as high as a house with a light at night. Over 20 lands and 80 villages workshop, station and mast are seen from the order board in every one.
+- [x] The harbour stands at the water, not in the square: the nearest place within 72 blocks where a boat can really lie (three blocks of water), one that is seen from the board first; lanterns stand on the way there. Where there is none it is not offered, and the board says so.
+- [x] The building goes on visibly: a Wick takes the load up where it was set down and carries it to the yard, the place is staked out after the first load, a scaffold, a wall that grows, Wicks on the planks and between the yard and the wall. Nothing of the player's is built over (earth and seedlings neither: they were, before), a load that lies in the way is moved, the building waits for whoever stands in it.
+- [x] Villages of the older version: what stands stays; a stage that was begun is finished after its older drawing; the next one is a landmark.
+- [x] The orders ask for different ways: measured over 4,800 offers the boat won 57 of 100 and now wins 30, walking 12 and now 24, walking with the boat as a ferry 26 and now 42. One way is the best for all three orders on 9 of 100 boards (20 before). Grain and salt get wet in the spray of a boat under way.
+- [x] The mast's far view: the strip reaches 960 blocks from its nest (the rule was there, nobody asked it).
+- [ ] A harbour is possible in 24 of 80 villages only; in 5 of these neither the board nor a road sees it, only the lanterns lead there.
+- [ ] A laid line is quicker than every other way (a median of 102 seconds against 192 on foot for logs), whatever the order: what a line costs has to be weighed against it.
+- [ ] There is no Mossback in the Long Land, so the third way of the plan does not exist yet.
+- [ ] Beyond some 96 blocks, where the far map begins, only the smoke and the lights of the landmarks are seen, not their walls.
+- [ ] No person has watched a village build yet: whether a minute for a workshop is right nobody knows.

@@ -502,7 +502,7 @@ async function partCrew() {
   check(near(c.first, 4, -5, 3) && near(c.last, 7, 3, 3), 'it went from the board (' + c.first + ') to the building place (' + c.last + ')');
   check(c.early === 0 && c.both === 0, 'nothing is built before it is there, and it is one load all the way');
   g.run(400); let r = g.ob(g.cmd(66));
-  check(r.phase === 0 && r.step === drawing(4).slice(0, K.BM_STAKE).reduce((s, b) => s + (b[3] - b[0] + 1) * (b[4] - b[1] + 1) * (b[5] - b[2] + 1), 0) && g.get(g.vx + 9, g.vy + 5, g.vz + 1) === K.B_LADDER_1 + 1, 'the place is staked out: ' + r.step + ' steps, and the village waits for one more load');
+  check(r.phase === 0 && r.step === K.BM_STAKE && r.step === drawing(4).slice(0, 5).reduce((s, b) => s + (b[3] - b[0] + 1) * (b[4] - b[1] + 1) * (b[5] - b[2] + 1), 0) && g.get(g.vx + 9, g.vy + 5, g.vz + 1) === K.B_LADDER_1 + 1, 'the place is staked out: ' + r.step + ' steps, and the village waits for one more load');
   // ---- the second one, with a restart while it is in a Wick's arms: it is carried once more, never lost, never two ----
   c = carry(g, 1, 3, 3600, { restartAt: 3 });
   check(c.done >= 0 && c.both === 0 && c.max === 1, 'the second load, a restart while it is carried: it comes all the same, one load at every look (after ' + c.done + ' ticks)');

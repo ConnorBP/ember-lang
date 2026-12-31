@@ -8,9 +8,9 @@
 // Text rows, not tables: 270 boxes as numbers of the program are 4,400 words more to read, check and translate at every start. A box is six numbers, the corners x y z x y z, and a letter for its class (long_build.ember); a small letter is a HOLLOW
 // box: only its four sides, course by course, so a wall grows round the house. O and T are the scaffold's poles (ladders: thin, one sees the work through them; T is seen from east and west), P its planks, and an A over
 // them takes them away again. U is one step: the station's line, stop and platform (station_offer). V: the lantern posts on the way from the square to the harbour, a post a step.
-const BM_STAKE: i64 = 5;          // boxes of the workshop that are put up after the first load: the place is staked out, and one sees it
+const BM_STAKE: i64 = 25;          // steps of the workshop that are done after the first load, its first five boxes: the place is staked out, and one sees it
 fn bm_read(d: i64) {
-    // WORKSHOP: the poles (after the first load: BM_STAKE boxes), planks, floor, walls round and round, a roof of three saw teeth, the chimney with two rings of planks, the scaffold away
+    // WORKSHOP: the poles (after the first load: BM_STAKE), planks, floor, walls round and round, a roof of three saw teeth, the chimney with two rings of planks, the scaffold away
     if (d == 4) { bd_read(r"""
         9 0 1 9 5 1 O   14 0 1 14 5 1 O   19 0 1 19 5 1 O   9 0 8 9 5 8 T   14 6 1 14 6 1 G   10 3 1 13 3 1 P   15 3 1 18 3 1 P   9 3 2 9 3 7 P
         11 -1 3 17 -1 6 C   10 0 2 18 0 7 w   10 1 2 18 3 7 b   12 0 2 14 2 2 A   11 0 2 11 3 2 E   15 0 2 15 3 2 E   12 3 2 14 3 2 E   16 1 2 17 2 2 F

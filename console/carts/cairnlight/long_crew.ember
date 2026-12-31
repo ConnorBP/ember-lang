@@ -28,17 +28,20 @@ fn cw_there(ph: i64) -> bool {
 fn cw_builds() -> bool { if (ob_av < 0) { return false; } let ph: i64 = ob_vph[ob_av]; return (ph == 1 || ph == 4 || (ph == 0 && ob_vload[ob_av] == 1 && ob_vstep[ob_av] < ob_steps(0, ob_drawing(ob_av, 0)))) && cw_there(ph); }
 fn cw_d() -> i64 { return ob_drawing(ob_av, ob_vph[ob_av] >= 3 ? 1 : 0); }          // the drawing that is built now
 
-// ---- places. For each drawing: the yard (the first load's cell, and the way the next row lies), three working places (x, z, how high in quarters of a block), the middle one looks at ----
-const CW_YARD: i64[24] = [3, -9, -2,   -3, 4, 2,   -4, -9, -2,   3, 3, -2,     7, 3, -2,   -2, -2, 0,   -8, 3, 2,   -2, 3, 2];
-const CW_SPOT: i64[72] = [ 4, -2, 0,  4, -6, 0,  8, 1, 0,     -8, 1, 0,  -3, 5, 0,  -3, 8, 0,     -4, -4, 0,  -1, 6, 0,  -4, 9, 0,     4, 4, 0,  7, 1, 0,  10, 4, 0,
-    12, 1, 14,  17, 1, 14,  8, 4, 0,     2, -1, 0,  -2, -1, 0,  4, -1, 0,     -10, 4, 14,  -16, 1, 0,  -13, 1, 0,     -7, 2, 14,  -4, 5, 14,  -3, 8, 0 ];
-const CW_MID: i64[16] = [8, -4,  -8, 6,  -5, 6,  7, 4,   14, 5,  0, 5,  -16, 5,  -7, 5];
+// ---- places. For workshop, harbour, station and mast: the yard (its first cell and the way the next row lies), three working places (x, z, how high on the scaffold in quarters of a block), the middle they look at.
+// (An older drawing that is finished has the places of the landmark of its kind, the older harbour in the square those of the mast) ----
+const CW_YARD: i64[12] = [7, 3, -2,   -2, -2, 0,   -8, 3, 2,   -2, 3, 2];
+const CW_SPOT: i64[36] = [12, 1, 14,  17, 1, 14,  8, 4, 0,     2, -1, 0,  -2, -1, 0,  4, -1, 0,     -10, 4, 14,  -16, 1, 0,  -13, 1, 0,     -7, 2, 14,  -4, 5, 14,  -3, 8, 0];
+const CW_MID: i64[8] = [14, 5,  0, 5,  -16, 5,  -7, 5];
+fn cw_i(d: i64) -> i64 { return d == 1 ? 3 : d & 3; }
+fn cw_spot(d: i64, s: i64) { let i: i64 = cw_i(d) * 9 + s * 3; cw_cell(d, CW_SPOT[i], CW_SPOT[i + 1]); }
 // the cell (a, b) of drawing d's own measure, in the world: cw_x, cw_z, and the ground there cw_y
 fn cw_cell(d: i64, a: i64, b: i64) {
     if (d == 5) { mh_cell(a, b); cw_x = mh_x; cw_z = mh_z; cw_y = cw_ground(cw_x, cw_z, LL_SEA + 2); return; }
     cw_x = fw_vx + a; cw_z = fw_vz + b; cw_y = fw_vy;
 }
-fn cw_yard(d: i64, n: i64) { cw_cell(d, CW_YARD[d * 3] + CW_YARD[d * 3 + 2] * (n / 3) + (d == 5 ? 2 * (n % 3) : 0), CW_YARD[d * 3 + 1] + (d == 5 ? 0 : 2 * (n % 3))); }
+fn cw_yard(d: i64, n: i64) { let i: i64 = cw_i(d) * 3; let a: i64 = 2 * (n % 3); cw_cell(d, CW_YARD[i] + CW_YARD[i + 2] * (n / 3) + (d == 5 ? a : 0), CW_YARD[i + 1] + (d == 5 ? 0 : a)); }
+fn cw_yard_of(k: i64, p: i64) { if (p == 1) { cw_yard((ob_vver[ob_av] & 1) * 4, k); } else { cw_yard(ob_drawing(ob_av, 1), k - 2); } }          // load k's own cell in the workshop's yard (p 1) or the link's
 // the first free cell over the ground near y0 (leaves and trunks are not ground)
 fn cw_ground(x: i64, z: i64, y0: i64) -> i64 {
     for (let mut y: i64 = y0 + 4; y > y0 - 9; y -= 1) { let v: i64 = vox_get(x, y, z); if (v > 0 && v != B_LEAF && v != B_RLEAF && v != B_WOOD && v != B_REEDS) { return y + 1; } }
@@ -49,7 +52,7 @@ fn cw_at(k: i64) {
     let vi: i64 = ob_av; let p: i64 = cw_p(vi, k);
     if (cw_ly[k] != 0) { cw_x = cw_lx[k]; cw_z = cw_lz[k]; cw_y = cw_ly[k]; return; }
     if (p == 0) { cw_x = ob_fx != 1 << 40 ? ob_fx : ob_bx + 1; cw_z = ob_fx != 1 << 40 ? ob_fz : ob_bz - 2; cw_y = fw_vy; return; }
-    if (p == 1) { cw_yard((ob_vver[vi] & 1) * 4, k); } else { cw_yard(ob_drawing(vi, 1), k - 2); }
+    cw_yard_of(k, p);
 }
 
 // ---- the crew: what a Wick that is free does (from fw_choose), and what it does when it has come (fw_arrive) ----
@@ -65,7 +68,7 @@ fn cw_job(i: i64) -> bool {
     for (let mut j: i64 = 0; j < fw_n; j += 1) { if (j != i && fw_kd[j] == CW_WORK && cw_able(j)) { used |= 1 << cw_s[j]; n += 1; } }
     if (n < (fw_n >= 5 ? 3 : (fw_n >= 4 ? 2 : 1))) {
         let mut s: i64 = 0; while (s < 2 && ((used >> s) & 1) != 0) { s += 1; }
-        cw_s[i] = s; cw_cell(d, CW_SPOT[d * 9 + s * 3], CW_SPOT[d * 9 + s * 3 + 1]); cw_route(i, cw_x, cw_z, CW_WORK); return true;
+        cw_s[i] = s; cw_spot(d, s); cw_route(i, cw_x, cw_z, CW_WORK); return true;
     }
     cw_yard(d, i % 3); cw_route(i, cw_x, cw_z, CW_YARDK); return true;
 }
@@ -90,8 +93,7 @@ fn cw_arrive(i: i64) {
     if (kd == CW_FETCH) {
         if (cw_arm[k] != i || cw_g(vi, k) < 0) { fw_dwell(i, 20, 0); return; }
         fw_ld[i] = cw_g(vi, k) + 1; cw_ly[k] = 0; cw_wait = 0;
-        if (cw_to(k) == 1) { cw_yard((ob_vver[vi] & 1) * 4, k); } else { cw_yard(ob_drawing(vi, 1), k - 2); }
-        cw_route(i, cw_x, cw_z, CW_LOAD); return;
+        cw_yard_of(k, cw_to(k)); cw_route(i, cw_x, cw_z, CW_LOAD); return;
     }
     if (kd == CW_LOAD) {
         fw_ld[i] = 0; cw_arm[k] = 0 - 1; cw_wait = 0; if (cw_g(vi, k) >= 0) { cw_put(vi, k, cw_g(vi, k), cw_to(k)); save_soon(); }
@@ -100,7 +102,7 @@ fn cw_arrive(i: i64) {
     }
     if (kd == CW_WORK) { fw_dwell(i, 900, CW_WORK); cw_h[i] = 0; return; }
     if (kd == CW_YARDK) {
-        let d: i64 = cw_d(); fw_cr[i] = cw_stuff(); let s: i64 = fw_nm[i] % 3; cw_cell(d, CW_SPOT[d * 9 + s * 3], CW_SPOT[d * 9 + s * 3 + 1]); cw_route(i, cw_x, cw_z, CW_BRING); return;
+        fw_cr[i] = cw_stuff(); cw_spot(cw_d(), fw_nm[i] % 3); cw_route(i, cw_x, cw_z, CW_BRING); return;
     }
     fw_cr[i] = 0; fw_dwell(i, 40, 0);
 }
@@ -115,15 +117,14 @@ fn cw_one(i: i64) {
         fw_walk(i); if (fw_stuck[i] >= 3) { cw_gh[i] = 1; fw_stuck[i] = 0; }          // something of yours stands in its way: it does not wait there for ever
         body_step(b); return;
     }
-    if (fw_kd[i] != CW_WORK) { fw_dwell(i, 20, 0); return; }
+    if (fw_kd[i] != CW_WORK || ob_av < 0) { fw_dwell(i, 20, 0); return; }
     if (fw_tm[i] > 0) { fw_tm[i] -= 1; }
-    let d: i64 = cw_d(); let s: i64 = cw_s[i]; let on: bool = cw_builds() && fw_tm[i] > 0;
-    if (ob_av < 0) { fw_dwell(i, 20, 0); return; }
+    let d: i64 = cw_d(); let on: bool = cw_builds() && fw_tm[i] > 0;
     // up the scaffold while the building goes on, down when it is done or its time is over
-    let mut up: i64 = 0; let h: i64 = CW_SPOT[d * 9 + s * 3 + 2];
+    let mut up: i64 = 0; let h: i64 = CW_SPOT[cw_i(d) * 9 + cw_s[i] * 3 + 2];
     if (on && h > 0 && vox_get(fw_bx(i) >> 8, fw_vy + 3, fw_bz(i) >> 8) == B_SLAB) { up = h * 64; }
     if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - 12, cw_h[i] + 9); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
-    if (d == 5) { mh_cell(CW_MID[10], CW_MID[11]); cw_x = mh_x; cw_z = mh_z; } else { cw_x = fw_vx + CW_MID[d * 2]; cw_z = fw_vz + CW_MID[d * 2 + 1]; }
+    cw_cell(d, CW_MID[cw_i(d) * 2], CW_MID[cw_i(d) * 2 + 1]);
     fw_turn(i, fi_bearing(cw_x * 256 + 128 - fw_bx(i), cw_z * 256 + 128 - fw_bz(i)), 120);
     if (!on && cw_h[i] <= 0) { fw_dwell(i, 20, 0); }
 }
