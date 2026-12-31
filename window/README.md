@@ -26,7 +26,8 @@ window/tools/build_web.sh                 # about half a minute; writes build_wi
 
 The **engine hash** is the SHA-256 of `ember_window.wasm` with its own 32 bytes set to `EE`. It stands in the file, in `engine.hash` and in every log. Two
 builds of the same source with the same compiler give the same file. A log is only taken by the build that made it, so put the same `ember_window.wasm`
-on the page and on the server, and keep the old one for as long as runs of it may still arrive.
+on the page and on the server, and keep the old one for as long as runs of it may still arrive. (The loader and the host are not in the hash: they cannot change what a
+log is worth. `build.json` has a sum of each.)
 
 ## In a page
 

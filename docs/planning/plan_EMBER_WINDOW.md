@@ -393,6 +393,7 @@ that is given away has no such switch.
 | T10 | ASan and UBSan over T3, T6, T7, T9 natively (`-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined`, a build folder of its own) | A | none needed |
 | T11 | B: `hostileSources(65536)` through the module, each refused or started, one step played, in at most 10 s a source (measured: 1 s). A and B: `unknown_calls` and `long_name` at 1 MiB in at most 15 s (A makes these two in C++, its tests need no Node) | A, B | natively without a `NameWorkScope` `unknown_calls` at 1 MiB passes the limit |
 | T12 | the engine stopped from outside (a stand-in module whose step runs into an `unreachable`): `replay` gives 22, `step` throws `crash`, the next `start` works. `workRun`: a log of idle steps ends with `WORK` after the step that reaches it, a finish in that very step wins | B, A | the check for the run total off |
+| T13 | two games made of everything the language has (`tests/games`), compared with `tests/steps.txt` after every step, in every place, in five ways | B, A | a notch of the wheel in one step; a static variable |
 
 ## 9. The three packages
 
@@ -516,3 +517,23 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
 | 6 | keys under Ctrl and Alt are lost to the game | Right: always recorded, only `preventDefault` is left out (5, 10) |
 | 7 | who bundles what | Settled in 9: entries, bundler rules, the generated audio module, which file the name test reads |
 | 8 | `keys` as `Uint32Array`, error codes, the lower bound of `result`, `BUTTON` | `keyBits` for the bits, codes `trap` and `memory`, both bounds in the header, `BUTTON_MASK` (4) |
+
+## 13. What the first review found (safety and sameness), and what became of it
+
+Attacked with scripts of its own, not with the tests that were there. Held: two games made of everything the language has, equal after every step (hash, work and status)
+natively, under the sanitizers, in Node 20 and 22, workerd and Chromium, alone, drawn, heard, beside another run, after a trap and in a grown memory; 150 statements in
+`@on_draw`, each in three forms, changed no run; 11 million damaged logs (coverage-guided, ASan and UBSan) and 1.1 million random records gave no crash, no hang and no
+`ok` that was not played so; 80 more hostile sources of 64 KiB, each under a quarter of a second, and the two games unchanged after every one of them;
+30,000 broken tunes; two builds in two folders, one hash.
+
+| Nr | Found | Answer |
+|---|---|---|
+| 1 | An honest run was refused with `TRAP`, a verdict, when the *engine* had no memory left for one of its lists, because the language says the same words for that and for the game's own 16 MiB | the lists get their memory from a source of the core that notes it: `MEMORY`, no verdict |
+| 2 | `run.step(input)` wrote into the engine's memory after code of the caller's (a getter, an iterator) had run, which may have destroyed the run or moved the memory | everything of the caller's is read first; the same for the options of `start` and `replay`, and a buffer that was given away is `use` |
+| 3 | A page whose `onFinish` destroyed the host and the run was told that the engine had crashed, and an error in a callback ended the game | after a callback the host looks whether it is still there; what a callback throws is the page's own error |
+| 4 | 50 warnings hid the error or the trap that stopped a game; `text(m[k])` warned without reason | an error takes the place of a warning; the natives are marked as only reading |
+| 5 | The state hash left out what lies more than 96 structures deep, without a word | 512, and a type deeper than that is refused |
+| 6 | The example of a server asked again for ever after `MEMORY`, and the tests' Worker took the seed from the asker | `window/sample/check_run.mjs`, attacked by a test that takes each guard away; the README says what the engine checks and what it cannot |
+
+Seen and left: a unit of work is not a fixed price. Most statements cost 1 to 45 ns a unit, `fmod_f64` of two numbers very far apart 150 (its loop runs over the exponents).
+That matters only for games of other people, who are to be stopped from outside anyway.

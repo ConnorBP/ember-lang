@@ -1980,3 +1980,5 @@ How to build and use it: `window/README.md`. What was measured: sections 1 and 7
 - [ ] A person plays the sample and hears it. A real graphics chip, Safari and Firefox.
 - [ ] A step costs 0.17 to 0.29 ms for 200 moving things in Node and workerd, the target was 0.1: the two "Later" points above.
 - [ ] When the types change next: a way for the host to ask for the core's font (`ew_font`), so that it needs no copy; and look at the greatest depth of 512, which leaves an old V8 (Node 20) a factor of 1.5 only.
+- [x] First review, safety and sameness (section 13 of the plan): six faults, all repaired with a test and a control. The two worst: an honest run was refused when the server's engine was full, and an input with a getter could write into memory that was no longer the run's.
+- [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.
