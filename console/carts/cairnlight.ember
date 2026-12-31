@@ -3295,26 +3295,10 @@ fn spill(id: i64, n: i64) {
 
 fn item_source(id: i64) -> i64 {
     let long: bool = g_world == 3;
-    if (id == B_WOOD || id == B_LEAF) { return text("FROM ANY TREE"); }
-    if (id == B_BOARDS) { return text("BY HAND, FROM WOOD"); }
-    if (id == I_RESIN) { return text("TREES, BY HATCHET"); }
-    if (id == B_SLATE) { return text("UNDER THE EARTH"); }
-    if (id == B_STONE) { return text("IN CAVES, GLOWING"); }
-    if (id == I_COPPER || id == I_TIN) { return text("IN CAVES, DEEP SLATE"); }
-    if (id == I_BRONZE) { return text("KILN: COPPER, TIN"); }
     if (id == I_SKYIRON) { return long ? text("IN STAR CRATERS") : text("DEEP UNDER THE TEETH"); }
     if (id == B_REEDS) { return long ? text("IN THE LOW FENS") : text("BESIDE WATER"); }
-    if (id == B_ASHROOT) { return text("GROWS ON TURF"); }
-    if (id == B_CELLARCAP) { return text("GROWS IN CAVES"); }
     if (id == I_CLAY) { return long ? text("LOW FENS, OR A STILT") : text("FROM A STILT, SHORES"); }
-    if (id == B_SAND) { return text("ON SHORES"); }
-    if (id == I_DOWN) { return text("FROM A TUFT, SLOWLY"); }
-    if (id == I_SHARD) { return text("RIMERS, AT NIGHT"); }
-    if (id == I_CHITIN) { return text("FROM A GNAWL"); }
-    if (id == I_SILK) { return text("FROM GUTTERWINGS"); }
-    if (id == B_GLASS) { return text("KILN: SAND, SHARD"); }
-    if (id == B_LAMP) { return text("MADE UNDER LIGHT"); }
-    return text("MADE BY YOU");
+    return fw_pad("MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||UNDER THE EARTH|||||ON SHORES|||||||||||MADE BY YOU|||||||||FROM ANY TREE|||||||FROM ANY TREE|||||||IN CAVES, GLOWING|||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||BY HAND, FROM WOOD||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||GROWS ON TURF|||||||GROWS IN CAVES||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||KILN: SAND, SHARD|||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE UNDER LIGHT||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||FROM A TUFT, SLOWLY|TREES, BY HATCHET|||MADE BY YOU|||||||||RIMERS, AT NIGHT||||MADE BY YOU|||||||||MADE BY YOU|||||||||KILN: COPPER, TIN|||IN CAVES, DEEP SLATEIN CAVES, DEEP SLATEFROM GUTTERWINGS||||FROM A GNAWL||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||MADE BY YOU|||||||||", 20, id < 0 || id > 65 ? 0 : id);
 }
 
 fn tool_wanted(id: i64) -> bool { let k: i64 = tool_for(id); return k < 4 && g_tool[k] == 0 && hardness(id) >= 80; }
@@ -5607,105 +5591,14 @@ const NHINT: i64 = 42;
 const HINT_TICKS: i64 = 400;
 
 
-fn hint_long(h: i64, line: i64) -> i64 {
-    if (g_world != 3) { return 0; }
-    if (h == H_HURT && lf_busy()) { if (line == 1) { return text("IT HIT YOU. HIT BACK."); } text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
-    if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
-    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
-    if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
-    if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
-    if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
-    if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
-    if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
-    if (h == H_BOAT) { return line == 1 ? text("A BOAT. A FLAME STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
-    if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
-    if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
-    if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
-    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("IT PUTS YOUR FLAME OUT: FIND A ROOF"); }
-    if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
-    return 0;
-}
 fn hint_l1(h: i64) -> i64 {
-    let l: i64 = hint_long(h, 1);
-    if (l != 0) { return l; }
-    if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
-    if (h == H_COLD) { return text("THE COLD TAKES YOUR WARMTH."); }
-    if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
-    if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
-    if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }
-    if (h == H_TUFT) { return text("A TUFT. IT BOLTS IF YOU HURRY."); }
-    if (h == H_RESIN) { return text("THE HATCHET FREES RESIN."); }
-    if (h == H_BED) { return text("A BEDROLL SKIPS THE NIGHT."); }
-    if (h == H_DEATH) { return text("YOUR THINGS LIE IN A BUNDLE."); }
-    if (h == H_FOOD) { return text("FOOD BANKS WARMTH."); }
-    if (h == H_CRATE) { return text("A CRATE KEEPS 16 THINGS."); }
-    if (h == H_KILN) { return text("THE KILN WORKS BY THE CLOCK."); }
-    if (h == H_DULL) { return text("A TOOL HAS GONE DULL."); }
-    if (h == H_BREATH) { return text("YOUR BREATH IS GOING."); }
-    if (h == H_GALE) { return text("A GALE. DRIFTS BLOW IN."); }
-    if (h == H_WING) { return text("A GUTTERWING PUTS LIGHTS OUT."); }
-    if (h == H_GNAWL) { return text("A GNAWL. IT EATS THROUGH EARTH."); }
-    if (h == H_TOLL) { return text("A TOLL RINGS WHEN IT SEES YOU."); }
-    if (h == H_SLAG) { return text("A SLAGLING. WATER COOLS IT."); }
-    if (h == H_STILT) { return text("A STILT DIGS CLAY AS IT GOES."); }
-    if (h == H_MOSS) { return text("THE MOSSBACK FOLLOWS YOU NOW."); }
-    if (h == H_RUSH) { return text("A RUSHLIGHT BURNS ONE NIGHT."); }
-    if (h == H_HEARTH) { return text("A HEARTH WARMS WITHIN 4 BLOCKS."); }
-    if (h == H_TOOL) { return text("THE RIGHT TOOL COMES TO HAND."); }
-    if (h == H_FULL) { return text("THE SATCHEL IS FULL."); }
-    if (h == H_EMBER) { return text("EMBERSTONE: ONE FIRE OR THE CAIRN."); }
-    if (h == H_SOW) { return text("A SEEDLING."); }
-    if (h == H_SLEET) { return text("SLEET IS COMING."); }
-    if (h == H_FEN) { return text("THE FEN. A CAIRN IN THE POOL."); }
-    if (h == H_TEETH) { return text("THE TEETH. A CAIRN ON THE TOOTH."); }
-    if (h == H_RIME) { return text("THE RIME. A CAIRN ON THE LAKE."); }
-    if (h == H_LAST) { return text("THE LONG NIGHT."); }
-    if (h == H_PEAK) { return text("THE PEAK. THE GREAT CAIRN."); }
-    if (h == H_WAY) { return text("A WAYSTONE MARKS AN OLD ROAD."); }
-    if (h == H_FROST) { return text("THE FROST. LONG NIGHTS."); }
-    if (h == H_ASH) { return text("THE ASH. THE DAYS ARE DIM."); }
-    return text("ASHROOT ROASTS AT A HEARTH.");
+    return fw_pad(g_world == 3 ? "NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: A FLAME THAT STAYS.|||ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE LOW FENS. A TOWER IN A POOL.||THE TEETH. THE WIND NEVER RESTS.||THE RIME. THE COLDEST LAND.|||||||THE LONG NIGHT.|||||||||||||||||||THE EMBERWOOD. RED LEAVES BURN.|||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||A KEG BLOWS A HOLE IN THE LAND.|||A BOAT. A FLAME STAYS DRY IN IT.||A VILLAGE SLEEPS IN THE COLD.|||||THE VILLAGE WAKES WITH ITS FIRE.||THE PALE SANDS BURY THEIR TOWER.||"
+        : "NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: ONE FIRE OR THE CAIRN.ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE FEN. A CAIRN IN THE POOL.|||||THE TEETH. A CAIRN ON THE TOOTH.||THE RIME. A CAIRN ON THE LAKE.||||THE LONG NIGHT.|||||||||||||||||||THE PEAK. THE GREAT CAIRN.||||||||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||", 34, h);
 }
 fn hint_l2(h: i64) -> i64 {
-    let l: i64 = hint_long(h, 2);
-    if (l != 0) { return l; }
-    if (h == H_NIGHT) { return text("A HEARTH KEEPS THE COLD OFF"); }
-    if (h == H_COLD) { return text("FIND A WALL, A ROOF OR A FIRE"); }
-    if (h == H_RIMER) { return text("IT WILL NOT STEP INTO LAMP LIGHT"); }
-    if (h == H_WORKSTONE) { return text("MAKE IT FROM THE SATCHEL"); }
-    if (h == H_HURT) { return text("AIM AT IT AND HOLD THE MINE BUTTON"); }
-    if (h == H_TUFT) { return text("WALK SLOWLY UP TO IT, THEN USE"); }
-    if (h == H_RESIN) { return text("RUSHLIGHTS AND BLADES NEED IT"); }
-    if (h == H_BED) { return text("NEEDS A LIT HEARTH AND A ROOF"); }
-    if (h == H_DEATH) { return text("THE MARKER LEADS YOU TO IT"); }
-    if (h == H_FOOD) { return text("THE COLD TAKES HALF WHILE IT LASTS"); }
-    if (h == H_CRATE) { return text("YOUR OWN DEATH CANNOT TAKE THEM"); }
-    if (h == H_KILN) { return text("LEAVE AND IT IS DONE WHEN YOU COME"); }
-    if (h == H_DULL) { return text("USE A WORKSTONE WITH ONE SLATE"); }
-    if (h == H_BREATH) { return text("SWIM UP: HOLD A"); }
-    if (h == H_GALE) { return text("GET INDOORS: THEY SMOTHER FIRES"); }
-    if (h == H_WING) { return text("GLASS OVER A LAMP STOPS IT"); }
-    if (h == H_GNAWL) { return text("SLATE AND STONE STOP IT"); }
-    if (h == H_TOLL) { return text("DOWN IN ITS MOUTH STILLS IT"); }
-    if (h == H_SLAG) { return text("LEAD IT INTO THE LAKE"); }
-    if (h == H_STILT) { return text("FOLLOW IT FOR CLAY"); }
-    if (h == H_MOSS) { return text("IT CARRIES 16 THINGS: USE IT"); }
-    if (h == H_RUSH) { return text("KINDLING LIGHTS IT AGAIN"); }
-    if (h == H_HEARTH) { return text("AND IS WHERE YOU WAKE"); }
-    if (h == H_TOOL) { return text("FOR WHAT YOU POINT AT"); }
-    if (h == H_FULL) { return text("MAKE ROOM, OR USE A CRATE"); }
-    if (h == H_EMBER) { return text("THE CAIRN KEEPS THE COLD FAR OFF"); }
-    if (h == H_SOW) { return text("IT RIPENS BY THE CLOCK, EVEN AWAY"); }
-    if (h == H_SLEET) { return text("OPEN RUSHLIGHTS GO OUT: GET UNDER A ROOF"); }
-    if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
-    if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
-    if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
-    if (h == H_LAST) { return text("RING THE PLAZA WITH LIGHT"); }
-    if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
-    if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
-    if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }
-    if (h == H_ASH) { return text("DARK DAYS: KEEP A LIGHT"); }
-    return text("EAT FROM THE SATCHEL OR X");
+    if (h == H_HURT && g_world == 3 && lf_busy()) { text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
+    return fw_pad(g_world == 3 ? "SIT BY A FIRE: IT KEEPS YOU WARM||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS. AT DAWN THE WIND RESTS|||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||SET IT IN A COLD BOWL: A FIRE BURNS|||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||IT PUTS YOUR FLAME OUT: FIND A ROOF|||||WET HANDS STRIKE NO SPARK|||||||||||||||A BOWL WANTS ALL 4 SIDES CLOSED|||||||||COLD HANDS LIGHT NO FIRE. EAT|||||||||||RING THE PLAZA WITH LIGHT|||||||||||||||CUT THEM ROUND THE BOWL FIRST|||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||LIGHT IT WITH THE POT, THEN RUN|||||||||GET IN FROM THE BANK. IT WAITS||||||||||LIGHT ITS FIRE, AND IT WAKES||||||||||||SPEAK TO THEM. THEY KNOW THE LAND|||||||WALK UP THE DUNE TO ITS BOWL||||||||||||"
+        : "A HEARTH KEEPS THE COLD OFF|||||||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS: THEY SMOTHER FIRES|||||||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||THE CAIRN KEEPS THE COLD FAR OFF||||||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||RUSHLIGHTS GO OUT: GET UNDER A ROOF|||||WET HANDS CANNOT STRIKE A SPARK|||||||||THE WIND NEEDS ALL FOUR SIDES CLOSED||||WARM HANDS ARE STEADY. ICE CRACKS|||||||RING THE PLAZA WITH LIGHT|||||||||||||||IT WANTS ALL FOUR BURNING|||||||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||", 40, h);
 }
 
 
@@ -7167,33 +7060,19 @@ fn hint_place() -> i64 { if (kb()) { return text("R"); } if (g_stk != 0) { retur
 
 fn goal_line1(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { return text("REACH THE COLD CAIRN"); }
     if (step == 1) { text("TAKE LOAM "); num(min_i64(g_loam_taken, NEED_LOAM)); return text("/8"); }
     if (step == 2) { text("CUT CINDERWOOD "); num(min_i64(g_wood_taken, NEED_WOOD)); return text("/4"); }
-    if (step == 3) { return text("MAKE A WORKSTONE"); }
-    if (step == 4) { return text("MAKE A SLATE PICK"); }
-    if (step == 5) { return text("NIGHT: BUILD A FIRE OR DIG IN"); }
-    if (step == 6) { return text("LIVE UNTIL DAWN"); }
-    if (step == 7) { return text("FIND AN EMBERSTONE"); }
-    if (step == 8) { return text("SET IT IN THE BOWL"); }
     if (g_world == 1 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
-    if (step == 10) { return text("CLIMB TO THE GREAT CAIRN"); }
-    if (step == 11) { return text("HOLD THE FLAME UNTIL DAWN"); }
-    if (step == 12) { return text("THE SUN HOLDS"); }
-    return text("THE FIRST CAIRN BURNS");
+    return fw_pad("REACH THE COLD CAIRN|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||MAKE A WORKSTONE|||||||||||||MAKE A SLATE PICK||||||||||||NIGHT: BUILD A FIRE OR DIG INLIVE UNTIL DAWN||||||||||||||FIND AN EMBERSTONE|||||||||||SET IT IN THE BOWL|||||||||||THE FIRST CAIRN BURNS||||||||CLIMB TO THE GREAT CAIRN|||||HOLD THE FLAME UNTIL DAWN||||THE SUN HOLDS||||||||||||||||THE FIRST CAIRN BURNS||||||||", 29, min(step, 13));
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 0) { return ll_walk_keys(); }
     if (step == 1) {
         if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
         text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
     }
     if (step == 2) { text("HOLD "); hint_mine(); return text(" ON A TREE TRUNK"); }
-    if (step == 3) { return text("6 SLATE, 2 WOOD. THEN OPEN MAKING"); }
-    if (step == 4) { return text("STAND AT THE WORKSTONE AND MAKE IT"); }
-    if (step == 5) { return text("HEARTH, RUSHLIGHTS OR A SEALED HOLE"); }
-    if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
     if (step == 7) {
         if (!in_cave()) { text("IT GLOWS IN A CAVE, "); num(dist2d(g_px, g_pz, vein_cx(4) * 256, vein_cz(4) * 256) / 256); text(" BLOCKS "); return cave_way(); }
         text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine();
@@ -7204,10 +7083,8 @@ fn goal_line2(y: i64, step: i64) -> i64 {
         text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
     }
     if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
-    if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
     if (step == 11) { text("FLAME "); num(g_flame); return text("  RING THE PLAZA WITH LIGHT"); }
-    if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
-    return text("THREE ARE STILL COLD. KEEP BUILDING");
+    return fw_pad("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||6 SLATE, 2 WOOD. THEN OPEN MAKING||STAND AT THE WORKSTONE AND MAKE IT|HEARTH, RUSHLIGHTS OR A SEALED HOLESTAY WARM. LIGHT KEEPS THEM OFF||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||THREE ARE STILL COLD. KEEP BUILDINGON THE PEAK. ONE EMBERSTONE||||||||THREE ARE STILL COLD. KEEP BUILDINGTHE ISLAND IS YOURS. KEEP BUILDING|THREE ARE STILL COLD. KEEP BUILDING", 35, min(step, 13));
 }
 
 fn draw_goal() {
@@ -7397,17 +7274,7 @@ fn draw_save_corner() {
 
 
 
-fn creature_name(k: i64) -> i64 {
-    if (k == K_TUFT) { return text("TUFT"); }
-    if (k == K_RIMER) { return text("RIMER"); }
-    if (k == K_WING) { return text("GUTTERWING"); }
-    if (k == K_GNAWL) { return text("GNAWL"); }
-    if (k == K_TOLL) { return text("TOLL"); }
-    if (k == K_DRIFT) { return text("DRIFT"); }
-    if (k == K_SLAG) { return text("SLAGLING"); }
-    if (k == K_STILT) { return text("STILT"); }
-    return text("MOSSBACK");
-}
+fn creature_name(k: i64) -> i64 { return fw_pad("MOSSBACK||TUFT||||||RIMER|||||GUTTERWINGGNAWL|||||TOLL||||||DRIFT|||||SLAGLING||STILT|||||MOSSBACK||", 10, k); }
 
 fn oname(id: i64, y: i64, c: i64) {
     cursor(0 - 100, y);
@@ -13220,7 +13087,7 @@ fn fw_one(i: i64) {
   if (fw_ws >= 1 && fw_tk >= fw_t0 + i * 250 + 60 && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }
   return;
  }
- if (st == W_LOST) { return; }
+ if (st == W_LOST) { if (cw_h[i] > 0) { body_step(FW_BODY + i); } return; }
  if (st == W_GIFT) { fw_gift_step(i); body_step(FW_BODY + i); return; }
  if (fw_kd[i] >= CW_JOBS) { cw_one(i); return; }
  if (st == W_WALK) { fw_walk(i); }
@@ -15293,7 +15160,7 @@ fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn
 fn ld_good_name(g: i64) -> i64 { return fw_pad("GRAIN|||||||LOGS||||||||REED BALES||IRON||||||||ICE|||||||||GLASS SAND||SALT||||||||BLACK POWDER", 12, g); }
 fn ld_work_name(g: i64) -> i64 { return fw_pad("SODS||||||CINDERWOODREEDS|||||ORE|||||||ICE|||||||SAND||||||CRUST|||||ASH|||||||", 10, g); }
 
-fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR A FLAME|", 18, g); }
+fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR FLAME|||", 18, g); }
 
 
 fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
@@ -15855,7 +15722,7 @@ global ob_bw: i64 = 8; global ob_way: i64 = 0; global ob_room: bool = false; glo
 
 fn ob_say(m: i64) { ob_msg = m; ob_msg_t = 300; }
 fn ob_pan_open() -> bool { return ob_pan > 0; }
-fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; ob_way = 0; ob_fx = 1 << 40; mh_r = 0; cw_reset(); }
+fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; ob_way = 0; ob_fx = 1 << 40; mh_r = 0; cw_reset(); for (let mut i: i64 = 0; i < OB_VMAX; i += 1) { cw_vk[i] = 0; } }
 
 
 fn ob_vi(mx: i64, mz: i64) -> i64 {
@@ -15948,9 +15815,10 @@ fn ob_choose(row: i64) {
         ob_tk_v = 0 - 1; save_soon(); return;
     }
     if (a == 3) {
-        if (row == 0 && !ob_water) { ob_say(OB_M_NOWATER); return; }
+        if (row == 0 && !ob_water) { if (mh_r > MH_FAR) { ob_say(OB_M_NOWATER); } return; }
         if (row == 1 && !ob_room) { ob_say(OB_M_NOROOM); return; }
-        ob_vver[ob_av] |= 2; ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
+
+        ob_vver[ob_av] = (ob_vver[ob_av] & 1) | (row == 2 && vox_get(fw_vx - 8, fw_vy + 3, fw_vz + 8) == bd_block(fw_kind, BD_ROOF) ? 0 : 2); ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
     }
 
     if (ob_tk_v >= 0) { if (row == 3) { ob_tk_v = 0 - 1; ob_pan = 0; ob_say(OB_M_GAVE); save_soon(); } else { ob_say(OB_M_ONE); } return; }
@@ -16001,7 +15869,7 @@ fn ob_deliver_tick() {
 }
 
 fn ob_put(d: i64, v: i64) -> i64 {
-    if (bd_cls == BD_LANE) { mh_lamp(bd_cx); return 1; }
+    if (bd_cls == BD_LANE) { return mh_lamp(bd_cx) ? 1 : 2; }
     if (bd_cls == BD_LINE) { return station_offer(bd_x, bd_y, bd_z, 1) ? 1 : 3; }
     let want: i64 = bd_block(fw_kind, bd_cls);
     if (v == want) { return 0; }
@@ -16115,7 +15983,7 @@ fn ob_panel() {
         ob_row(22, 24, ob_cur == 0); if (!ob_water) { color(C_DIM); } text(ob_cur == 0 ? "> HARBOUR: JETTY AND CRANE" : "  HARBOUR: JETTY AND CRANE");
         cursor(24, 36); color(ob_cur == 0 ? C_SAND : C_DIM);
         if (ob_water) { text("WATER: "); num(dist2d(fw_vx, fw_vz, mh_sx, mh_sz)); text(" BLOCKS "); fi_dir(mh_sx - fw_vx, mh_sz - fw_vz); }
-        else if (mh_r <= MH_FAR) { text("THE WICKS LOOK FOR WATER"); } else { text("NO OPEN WATER WITHIN 72 BLOCKS"); }
+        else if (mh_r <= MH_FAR) { text("THE WICKS LOOK FOR WATER"); } else { text("NO DEEP WATER WITHIN 72 BLOCKS"); }
         ob_row(52, 24, ob_cur == 1); if (!ob_room) { color(C_DIM); } text(ob_cur == 1 ? "> STATION: ROOF, LINE, BELL" : "  STATION: ROOF, LINE, BELL");
         cursor(24, 66); color(ob_cur == 1 ? C_SAND : C_DIM); text(ob_room ? "ITS BELL BRINGS A CART" : "NO ROOM WEST OF THE SQUARE");
         ob_row(82, 24, ob_cur == 2); text(ob_cur == 2 ? "> MAST: A LIGHT BY NIGHT" : "  MAST: A LIGHT BY NIGHT");
@@ -16124,7 +15992,7 @@ fn ob_panel() {
     }
 }
 fn ob_msg_text(m: i64) -> i64 {
-    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO OPEN WATER NEAR: NO HARBOUR|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO DEEP WATER NEAR THE VILLAGE|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
     if (m != OB_M_BLOCKED) { return x; }
     num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }
@@ -16202,7 +16070,7 @@ const BD_LAND: i64[24] = [
     B_PLASTER, B_THATCH, B_BOARDS,
     B_WOOD, B_ROOF, B_BOARDS,
     B_BOARDS, B_THATCH, B_BOARDS,
-    B_SLATEBRICK, B_SLATE, B_STONE,
+    B_SLATEBRICK, B_SLATE, B_SLATE,
     B_BRICKS, B_SNOW, B_SLATE,
     B_PLASTER, B_ROOF, B_CRUST,
     B_CRUST, B_PLASTER, B_CRUST,
@@ -16276,8 +16144,8 @@ fn bd_own(v: i64, x: i64, z: i64) -> bool {
 
 
 fn bd_may(d: i64, land: i64, v: i64) -> bool {
-    if (v == 0) { return true; }
-    if (d == 5) { if (is_water(v) || v == B_REEDS || v == B_LEAF || v == B_RLEAF) { return true; } }
+    if (v == 0) { return d == 5 || bd_cy != 0 - 1; }
+    if (d == 5) { if (is_water(v) || (v == B_REEDS && bd_cy == 1)) { return true; } }
     else if (bd_cy == 0 - 1 && bd_own(v, bd_x, bd_z)) { return true; }
     let p: i64 = bd_prev(land, bd_cx, bd_cy, bd_cz);
     return p >= 0 && v == p;
@@ -16297,7 +16165,8 @@ fn bd_may(d: i64, land: i64, v: i64) -> bool {
 const BM_STAKE: i64 = 25;
 fn bm_read(d: i64) {
 
-    if (d == 4) { bd_read(r"""
+    if (d == 4) {
+        bd_read(r"""
         9 0 1 9 5 1 O   14 0 1 14 5 1 O   19 0 1 19 5 1 O   9 0 8 9 5 8 T   14 6 1 14 6 1 G   10 3 1 13 3 1 P   15 3 1 18 3 1 P   9 3 2 9 3 7 P
         11 -1 3 17 -1 6 C   10 0 2 18 0 7 w   10 1 2 18 3 7 b   12 0 2 14 2 2 A   11 0 2 11 3 2 E   15 0 2 15 3 2 E   12 3 2 14 3 2 E   16 1 2 17 2 2 F
         12 1 7 13 2 7 F   15 1 7 16 2 7 F   18 1 4 18 2 5 F   10 4 2 10 5 7 E   11 4 2 11 4 2 B   11 4 7 11 4 7 B   10 5 3 10 5 6 F   12 4 2 12 4 7 D
@@ -16306,58 +16175,73 @@ fn bm_read(d: i64) {
         16 0 3 17 8 4 Q   15 8 2 18 8 5 p   16 9 3 17 12 4 Q   15 12 2 18 12 5 p   16 13 3 17 13 4 Q   15 14 2 18 14 5 S   16 15 3 17 16 4 Q   12 0 6 12 0 6 J
         15 0 4 15 0 4 K   13 3 5 13 3 5 G   15 12 2 18 12 5 a   15 8 2 18 8 5 a   14 6 1 14 6 1 A   10 3 1 18 3 1 A   9 0 1 9 5 8 A   14 0 1 14 5 1 A
         19 0 1 19 5 1 A
-    """); }
+    """);
+    }
 
-    if (d == 5) { bd_read(r"""
+    if (d == 5) {
+        bd_read(r"""
         0 0 0 7 0 0 V   -2 -5 2 -2 2 2 R   2 -5 2 2 2 2 R   -1 1 1 1 1 3 P   -2 -5 5 -2 2 5 R   2 -5 5 2 2 5 R   -1 1 4 1 1 6 P   -5 -5 7 -5 2 7 R   5 -5 7 5 2 7 R
         -4 1 7 4 1 8 P   3 -5 3 4 10 4 R   3 11 3 4 11 4 D
         5 9 3 5 10 4 Q   6 10 3 6 11 4 Z   7 11 3 7 12 4 Q   8 12 3 8 13 4 Z   9 13 3 9 14 4 Q   10 14 3 10 15 4 Z   1 9 3 2 10 4 Z   0 9 3 0 10 4 Q   -2 8 3 -1 10 4 S
         10 7 3 10 13 3 Y   9 4 3 10 6 4 H   9 5 3 10 5 4 E   0 2 8 0 5 8 E   0 6 8 0 7 8 G   -1 6 8 -1 6 8 G   1 6 8 1 6 8 G   0 8 8 0 8 8 D   -2 3 2 -2 3 2 I   2 3 5 2 3 5 G
-    """); }
+    """);
+    }
 
-    if (d == 6) { bd_read(r"""
+    if (d == 6) {
+        bd_read(r"""
         -21 -1 6 -11 -1 6 N   -19 -1 3 -13 -1 5 N   -16 -1 6 -16 -1 6 U   -10 0 2 -10 5 2 T   -10 0 8 -10 5 8 T   -10 3 3 -10 3 7 P   -22 0 2 -22 5 2 T
         -22 0 8 -22 5 8 T   -10 6 8 -10 6 8 G   -20 0 3 -20 4 3 E   -20 0 7 -20 4 7 E   -16 0 7 -16 4 7 E   -12 0 3 -12 4 3 E   -12 0 7 -12 4 7 E
         -21 4 2 -11 4 2 D   -21 4 8 -11 4 8 D   -21 5 3 -11 5 7 D   -18 6 3 -14 6 7 e   -18 7 3 -18 10 3 E   -14 7 3 -14 10 3 E   -18 7 7 -18 10 7 E
         -14 7 7 -14 10 7 E   -18 11 3 -14 11 7 D   -17 12 4 -15 12 6 D   -16 13 5 -16 13 5 E   -17 4 5 -17 4 5 G   -13 4 5 -13 4 5 G   -10 6 8 -10 6 8 A
         -10 0 2 -10 5 8 A   -22 0 2 -22 5 2 A   -22 0 8 -22 5 8 A   -20 0 5 -20 0 5 J
-    """); }
+    """);
+    }
 
-    if (d == 7) { bd_read(r"""
+    if (d == 7) {
+        bd_read(r"""
         -9 -1 3 -5 -1 7 W   -10 0 2 -10 6 2 O   -4 0 2 -4 6 2 O   -10 0 8 -10 6 8 O   -4 0 8 -4 6 8 T   -9 3 2 -5 3 2 P   -4 3 3 -4 3 7 P   -4 7 2 -4 7 2 G
         -9 0 3 -9 3 3 E   -5 0 3 -5 3 3 E   -9 0 7 -9 3 7 E   -5 0 7 -5 3 7 E   -7 0 5 -7 6 5 E   -9 4 3 -5 4 7 e   -8 5 4 -8 7 4 E   -6 5 4 -6 7 4 E
         -8 5 6 -8 7 6 E   -6 5 6 -6 7 6 E   -7 7 5 -7 22 5 E   -7 11 1 -7 11 9 H   -7 9 1 -7 10 1 Z   -7 9 9 -7 10 9 Z   -9 16 3 -5 16 7 H   -9 17 3 -5 17 7 h
         -7 0 4 -7 16 4 X   -10 20 5 -4 20 5 H   -10 18 5 -10 19 5 Z   -4 18 5 -4 19 5 Z   -8 22 4 -6 23 6 G   -4 7 2 -4 7 2 A   -9 3 2 -5 3 2 A
         -10 0 2 -10 6 8 A   -4 0 2 -4 6 8 A   -8 0 7 -8 0 7 J
-    """); }
+    """);
+    }
 }
 
 fn bm_old(d: i64) {
 
-    if (d == 0) { bd_read(r"""
+    if (d == 0) {
+        bd_read(r"""
         5 -1 -6 11 -1 -1 C   5 0 -6 11 3 -6 B   5 0 -1 11 3 -1 B   5 0 -5 5 3 -2 B   11 0 -5 11 3 -2 B   5 4 -6 11 4 -1 D   6 5 -5 10 5 -2 D   9 6 -4 9 10 -4 B
         5 0 -6 5 3 -6 E   11 0 -6 11 3 -6 E   5 0 -1 5 3 -1 E   11 0 -1 11 3 -1 E   5 0 -4 5 1 -3 A   5 2 -5 5 2 -5 F   5 2 -2 5 2 -2 F   11 2 -4 11 2 -3 F
         8 2 -6 8 2 -6 F   8 2 -1 8 2 -1 F   10 0 -5 10 0 -5 J   10 0 -2 10 0 -2 K   6 3 -3 6 3 -3 G   9 10 -4 9 10 -4 G   7 0 0 9 2 0 E
-    """); }
+    """);
+    }
 
-    if (d == 1) { bd_read(r"""
+    if (d == 1) {
+        bd_read(r"""
         -12 -1 2 -4 -1 7 C   -12 0 7 -4 2 7 B   -12 0 3 -12 2 6 B   -4 0 3 -4 2 6 B   -12 3 2 -4 3 7 D   -11 4 3 -5 4 6 D   -10 5 4 -6 5 5 D   -12 0 2 -12 2 2 E
         -8 0 2 -8 1 2 E   -4 0 2 -4 2 2 E   -8 2 2 -8 2 2 I   -10 -1 8 -6 -1 11 H   -9 2 7 -9 2 7 F   -7 2 7 -7 2 7 F   -11 2 6 -11 2 6 G   -5 0 8 -5 7 8 E
         -8 7 8 -5 7 8 E   -8 6 8 -8 6 8 G
-    """); }
+    """);
+    }
 
-    if (d == 2) { bd_read(r"""
+    if (d == 2) {
+        bd_read(r"""
         -9 -1 -5 -6 -1 5 N   -8 -1 4 -2 -1 8 C   -8 0 4 -2 2 4 B   -8 0 8 -2 2 8 B   -8 0 5 -8 2 7 B   -2 0 5 -2 2 7 B   -8 3 4 -2 3 8 D   -7 4 5 -3 4 7 D
         -8 0 4 -8 2 4 E   -2 0 4 -2 2 4 E   -8 0 8 -8 2 8 E   -2 0 8 -2 2 8 E   -5 0 4 -5 1 4 A   -7 1 8 -7 1 8 F   -5 1 8 -5 1 8 F   -3 1 8 -3 1 8 F
         -8 1 6 -8 1 6 F   -2 1 6 -2 1 6 F   -7 0 7 -3 0 7 H   -6 2 7 -6 2 7 G   -8 3 -3 -5 3 3 D   -5 0 -3 -5 2 -3 E   -5 0 3 -5 2 3 E   -5 0 -1 -5 2 -1 E
         -5 0 1 -5 2 1 E   -5 1 4 -5 1 4 M   -5 2 0 -5 2 0 G   -7 4 -2 -7 4 2 D   -4 0 5 -4 0 5 H   -6 0 5 -6 0 5 H   -5 4 5 -5 4 5 G
-    """); }
+    """);
+    }
 
-    if (d == 3) { bd_read(r"""
+    if (d == 3) {
+        bd_read(r"""
         6 -1 3 8 -1 5 C   6 0 3 8 16 3 B   6 0 5 8 16 5 B   6 0 4 6 16 4 B   8 0 4 8 16 4 B   6 5 3 6 5 3 F   8 9 5 8 9 5 F   6 13 4 6 13 4 F   8 13 3 8 13 3 F
         5 17 2 9 17 6 C   5 18 2 9 18 2 E   5 18 6 9 18 6 E   5 18 3 5 18 5 E   9 18 3 9 18 5 E   7 18 4 7 18 4 G   5 0 4 5 15 4 L   6 0 4 6 0 4 A
         5 16 4 5 16 4 A   3 14 4 11 14 4 E   7 19 4 7 21 4 E   7 22 4 7 22 4 G   6 21 4 8 21 4 E
-    """); }
+    """);
+    }
 }
 // --- end import: long_marks.ember ---
 // --- begin import: long_crew.ember ---
@@ -16490,7 +16374,8 @@ fn cw_one(i: i64) {
 
     let mut up: i64 = 0; let h: i64 = CW_SPOT[cw_i(d) * 9 + cw_s[i] * 3 + 2];
     if (on && h > 0 && vox_get(fw_bx(i) >> 8, fw_vy + 3, fw_bz(i) >> 8) == B_SLAB) { up = h * 64; }
-    if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - 12, cw_h[i] + 9); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
+    let j: i64 = cw_h[i] > 430 ? 44 : 10;
+    if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - j, cw_h[i] + j); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
     cw_cell(d, CW_MID[cw_i(d) * 2], CW_MID[cw_i(d) * 2 + 1]);
     fw_turn(i, fi_bearing(cw_x * 256 + 128 - fw_bx(i), cw_z * 256 + 128 - fw_bz(i)), 120);
     if (!on && cw_h[i] <= 0) { fw_dwell(i, 20, 0); }
@@ -16516,10 +16401,10 @@ fn cw_tick() {
         cw_arm[k] = 0 - 1; if (i < fw_n && fw_ld[i] != 0) { fw_ld[i] = 0; cw_lx[k] = fw_bx(i) >> 8; cw_lz[k] = fw_bz(i) >> 8; cw_ly[k] = max(fw_by(i) >> 8, 1); }
     }
     if ((g_play_t & 15) != 3) { return; }
-    let mut todo: bool = false;
-    for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { todo = true; } }
+    let mut todo: bool = false; let mut free: bool = false;
+    for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { todo = true; if (cw_arm[k] < 0) { free = true; } } }
     if (todo) { cw_wait += 1; if (cw_wait > 240) { cw_wait = 0; for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0) { cw_put(vi, k, cw_g(vi, k), cw_to(k)); cw_ly[k] = 0; cw_arm[k] = 0 - 1; } } for (let mut i: i64 = 0; i < 6; i += 1) { fw_ld[i] = 0; } save_soon(); } }
-    if (!todo && !cw_builds()) { return; }
+    if (!free && !cw_builds()) { return; }
     for (let mut i: i64 = 0; i < fw_n; i += 1) {
         if (cw_able(i) && fw_kd[i] < CW_JOBS && !(fw_sp_t > 0 && fw_sp_i == i) && !(fw_st[i] == W_DWELL && fw_tm[i] < 40)) { fw_cr[i] = 0; fw_dwell(i, 4 + i * 6, 0); }
     }
@@ -16614,12 +16499,13 @@ fn mh_quay() -> bool {
     return false;
 }
 
-fn mh_lamp(j: i64) {
-    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return; }
+fn mh_lamp(j: i64) -> bool {
+    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return true; }
     let x: i64 = cw_x + (dx * t - dz * 2) / l; let z: i64 = cw_z + (dz * t + dx * 2) / l; let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / l);
-    let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST) || !cw_clear(x, y, z)) { return; }
-    for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return; } }
-    vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP);
+    let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST)) { return true; }
+    for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return true; } }
+    for (let mut u: i64 = 0; u < 3; u += 1) { if (!cw_clear(x, y + u, z)) { return false; } }
+    vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP); return true;
 }
 // --- end import: long_crew.ember ---
 // --- begin import: long_sights.ember ---
