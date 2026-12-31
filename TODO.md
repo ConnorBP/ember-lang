@@ -1306,7 +1306,7 @@ Later, with the reason:
 - [x] Stage 2: letters of replaced values stay until a move; compaction bound (`bytes_held() < 16 * peak_live + 4096` over 30,000 steps) and 100,000-rewrite loop already covered by `tests/list_store_test.cpp:898` and `tests/list_safety/h_textval_rewrite_forever.ember` (verified 2026-12-30).
 - [ ] `gen_scope_lang.py` programs ran on x64 only (no arm64 `ember` command line is built for qemu); the console programs of `gen_scope.py` ran on both.
 - [ ] `tests/lang/valid_scope_many_text_walks.ember` needs about 75 s on arm64 under qemu with the default passes (57 s without; 5 s on x64, the same as before the change): over the 60 s a script gets in `tests/backend_conf/run_conf.cjs`. Run the arm64 corpus with `--timeout 400000`, or make the fixture smaller (`list_frame_test` already lowers 78 and 400 walks).
-- [ ] `defer` takes a list element write and a call, but refuses `m[k] = v`, `ys = xs` and `push` (and a block): say so in the guide, or allow them with a scope of their own and rows in `gen_scope.py`.
+- [x] `defer` takes a list element write and a call, but refuses `m[k] = v`, `ys = xs` and `push` (and a block): documented in `docs/spec/TYPE_SYSTEM.md` §11.6, `docs/spec/CODEGEN_SPEC.md` §13, and `docs/guide/10-language/30-statements.md` (with `web/console/ide_docs_data.js` rebuilt; 2026-12-30).
 - [ ] At landing: this branch goes into `feat/map-text-values` before stage 2 is finished (the store fix touches `set_value`); then rebuild the web modules, re-stamp `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`.
 
 ## `map[K]string` in the language (stage two, 2026-12-25, branch `feat/map-text-values-2`, details in `docs/ROADMAP.md`, "`map[K]string`: the language")
@@ -1877,8 +1877,8 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] The page checks press once, on a thing that lies still, and prove that the press arrived (`tools/page_check/press.mjs`, `press_check`).
 - [x] A save store of the browser that does not answer no longer holds a game: it starts after 3 seconds without an answer, says so in one line, and nothing is written over saves that were not read (`store_hang_test`, `store_check`). When the store answers later, the player chooses.
 - [ ] About 300 fixed waits of half a second or more are left in the page checks.
-- [ ] Links in the Log scroll away under a press in games that write much.
-- [ ] The account bar is redrawn when the sign-in answers (read in the code, not tried).
+- [x] Links in the Log scroll away under a press in games that write much (fixed in `web/console/app.js` + `console.css`: `pointerdown`/`pointerover`/`focusin` hold rows past `holdMax`, `seenHeld` `scrollTop` math, 120ms `pointerup`->`click` defer, `overflow-anchor: none;`; `log_hold_test.cjs` Cases 5-8 & `press_check.mjs` 45/45 pass; 2026-12-30).
+- [x] The account bar is redrawn when the sign-in answers (audited & hardened in `web/console/auth_publish_ui.js`: `authBarSig()` skips unchanged rebuilds, holds teardown during `pointerdown`, redraws immediately on `/auth/me`, clears stale auth on `401`/`403`; verified `gridShift: 0` at 1280/900/640px & `market_community_test.cjs` 263/263 pass; 2026-12-30).
 - [x] Guide: `blob_info` 0 can also mean "not readable yet" (guide & `ide_docs_data.js` updated earlier; inline autocomplete hint in `web/console/editor.js:119` synced 2026-12-30).
 - [x] Sideways on a phone the line about the saves covers the picture's top edge (fixed via `console.css:2225`; verified in Chromium 135 `store_check.mjs` 34/34 and `plus_check.mjs` 39/39; 2026-12-30).
 - [ ] `phone_check` once saw no tick for 30 seconds under load: not explained.
