@@ -5254,7 +5254,7 @@
   EP.App = {
     get M() { return M; },
     get phone() { return phone; },
-    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL, shell: activeShell }; },
+    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, waitsForSaves: blobWait, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL, shell: activeShell }; },
     get plusShell() { return plusShell; },
     savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
     session: function () {

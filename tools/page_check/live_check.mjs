@@ -81,8 +81,9 @@ const put = (dir, file, text) => fs.writeFileSync(path.join(dir, 'game', file), 
 const COUNTER = (colour, more = false) => `// @cart.title: Counter
 global n: i64 = 0;
 global best: i64 = 0;
+global boots: i64 = 0;
 ${more ? 'global more: i64 = 5;' : ''}
-@entry fn boot() -> i64 { best = load(0); return 1; }
+@entry fn boot() -> i64 { best = load(0); boots = load(5) + 1; save(5, boots); return 1; }
 @on_tick
 fn tick() {
     n += 1;
@@ -132,7 +133,7 @@ const ev = (e) => B.ev(e);
 const evj = async (e) => JSON.parse(await B.ev('JSON.stringify(' + e + ')'));
 const wait = async (expr, ms = 90000) => { for (let t = 0; t < ms; t += 50) { let v = false; try { v = await ev('!!(' + expr + ')'); } catch (e) { v = false; } if (v) return true; await sleep(50); } return false; };
 await B.send('Network.enable'); await B.send('Log.enable');
-const SLOT = { best: 0, n: 1, more: 2 };
+const SLOT = { best: 0, n: 1, more: 2, boots: 5 };
 const watch = (name) => ev(`(function () { var M = EP.App.M; return M.HEAP32[(M._ec_saves() >> 2) + ${SLOT[name]}]; })()`);
 const frame = () => ev('EP.App.M._ec_stat(0)');
 const bar = () => ev('(document.getElementById("liveBar") || {}).textContent || ""');
@@ -240,9 +241,10 @@ if (only('swap')) {
   const before = LB.compiled().length;
   put(dirBasic, 'main.ember', COUNTER(2, true));
   const swapped = await wait('/New: version \\d+/.test(document.getElementById("liveBar").textContent)');
+  await waitFor(async () => (+(await watch('more')) === 5 ? 1 : 0));   // (the new version has played a tick)
   const n1 = +(await watch('n')), b1 = +(await watch('best')), more = +(await watch('more'));
   check(swapped && LB.compiled().length === before + 1, 'a save makes the page swap to the new version (the kit compiled exactly one: ' + LB.compiled().join(',') + ')');
-  check(n1 >= n0 && b1 === 10 && more === 5, 'the state was kept by the engine\'s hot swap: n went on (' + n0 + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
+  check(n1 >= n0 && b1 === 10 && more === 5 && +(await watch('boots')) === 1, 'the state was kept by the engine\'s hot swap: n went on (' + n0 + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
   check(/go on where you were/.test(await bar()), 'and the page says so');
   // the other mode: the game starts again at the swap, the saves stay
   const L2 = await live(dirBasic, ['--restart']);
@@ -250,11 +252,11 @@ if (only('swap')) {
   await waitFor(async () => (+(await watch('n')) > 90 ? 1 : 0));
   await B.key('a', 80);
   await waitFor(async () => (+(await watch('best')) >= 10 ? 1 : 0));
-  const nBefore = +(await watch('n'));
+  const bootsBefore = +(await watch('boots'));
   put(dirBasic, 'main.ember', COUNTER(3, true));
   const restarted = await wait('document.getElementById("liveBar").textContent.indexOf("starts from the beginning") > 0');
-  const nAfter = +(await watch('n')), bAfter = +(await watch('best'));
-  check(restarted && nAfter < nBefore && bAfter === 10, 'with --restart the game starts again at a save (n ' + nBefore + ' to ' + nAfter + ') and its saves stay (best ' + bAfter + ')');
+  const bootsAfter = +(await watch('boots')), bAfter = +(await watch('best'));
+  check(restarted && bootsBefore === 1 && bootsAfter === 2 && bAfter === 10, 'with --restart the game starts again at a save (its @entry ran ' + bootsBefore + ' and then ' + bootsAfter + ' times) and its saves stay (best ' + bAfter + ')');
   check(await L2.stop(), 'live ends at Ctrl+C (SIGINT) and the process is gone');
   put(dirBasic, 'main.ember', COUNTER(1));
   await open(LB.url);
