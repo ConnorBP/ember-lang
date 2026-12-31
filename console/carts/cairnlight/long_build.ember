@@ -1,9 +1,10 @@
-// THE LONG LAND, package ll-orders, part 3: what a village builds (plan_LONG_LAND.md 4.8). ONE drawing for each stage for every land: 0 WORKSHOP, 1 HARBOUR, 2 STATION, 3 MAST (four drawings, not thirty-two).
+// THE LONG LAND, package ll-orders, part 3: what a village builds (plan_LONG_LAND.md 4.8). ONE drawing for each stage for every land: 4 WORKSHOP, 5 HARBOUR, 6 STATION, 7 MAST, the landmarks of long_marks.ember.
+// 0 to 3 below are the four older drawings of the same stages. No village begins with them any more; one that had begun one of them before the landmarks came is finished with it (ob_vver, long_board.ember).
 // A drawing is a list of boxes (x0, y0, z0, x1, y1, z1, class) in blocks from the middle of the village's square (x east, z south, y from the ground of its flat: the floor lies at -1), put down in the
 // order of the list, y by y inside a box: the cell number k is the step. The class says what it is made of; the walls, the roof and the floor take the land's own blocks by a table of eight rows (BD_LAND).
 // Each is drawn on the free ground of the square (the lots lie round it), its door turned to the square's middle. One block is put down every 8 ticks (long_board.ember ob_build_tick), so a stage of 200 blocks
-// is 27 seconds of the Wicks' work; the step is kept with the village (ORDR), so it goes on where it stopped after sleeping or a restart. A cell that holds something that is not the land's own ground,
-// air, a leaf, a reed or a curtain (a block of yours) is skipped, and the count of the skipped is said at the end. Classes:
+// is 27 seconds of the Wicks' work; the step is kept with the village (ORDR), so it goes on where it stopped after sleeping or a restart. Only air, the land's own ground at floor level (bd_own asks the
+// land's rule) and what the drawing itself has put there before is ever replaced; anything else is yours: it is skipped, and the count of the skipped is said at the end. Classes:
 const BD_AIR: i64 = 0; const BD_WALL: i64 = 1; const BD_FLOOR: i64 = 2; const BD_ROOF: i64 = 3; const BD_BEAM: i64 = 4; const BD_WIN: i64 = 5; const BD_LAMP: i64 = 6; const BD_BOARDS: i64 = 7;
 const BD_BELL: i64 = 8; const BD_STONE: i64 = 9; const BD_HEARTH: i64 = 10; const BD_LADDER: i64 = 11; const BD_SIGN: i64 = 12; const BD_BED: i64 = 13;
 // the land's own blocks: wall, roof, floor
@@ -45,49 +46,67 @@ const BD_M: i64[154] = [
     5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0,
     3, 14, 4, 11, 14, 4, 4,                      7, 19, 4, 7, 21, 4, 4,                   7, 22, 4, 7, 22, 4, 6,                  6, 21, 4, 8, 21, 4, 4];
 const BD_NB: i64[4] = [23, 18, 31, 22];           // boxes in each drawing's list
-global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell)
-global bd_tot: i64[4]; global bd_ready: bool = false;
-fn bd_box(d: i64, b: i64) -> i64 { return b * 7; }
-fn bd_g(d: i64, i: i64) -> i64 { return d == 0 ? BD_W[i] : (d == 1 ? BD_H[i] : (d == 2 ? BD_S[i] : BD_M[i])); }
-fn bd_vol(d: i64, b: i64) -> i64 { let o: i64 = b * 7; return (bd_g(d, o + 3) - bd_g(d, o) + 1) * (bd_g(d, o + 4) - bd_g(d, o + 1) + 1) * (bd_g(d, o + 5) - bd_g(d, o + 2) + 1); }
-fn bd_count(d: i64) -> i64 { let mut n: i64 = 0; for (let mut b: i64 = 0; b < BD_NB[d]; b += 1) { n += bd_vol(d, b); } return n; }
-// the k-th cell of drawing d (0 to bd_count - 1): left in bd_cx.., false when k is past the end
+global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell): its box, its place in the drawing, its class
+global bd_x: i64 = 0; global bd_y: i64 = 0; global bd_z: i64 = 0;                                                        // ... and in the world (bd_place)
+global bd_tot: i64[8];
+global bc_d: i64 = 0 - 1; global bc_b: i64 = 0; global bc_k: i64 = 0; global bc_v: i64 = 0;          // the box the last answer came from: it begins at step bc_k and holds bc_v cells (the next step is asked next: no search from the first box)
+fn bd_g(d: i64, i: i64) -> i64 { return d >= 4 ? BM[BM_AT[d - 4] * 7 + i] : (d == 0 ? BD_W[i] : (d == 1 ? BD_H[i] : (d == 2 ? BD_S[i] : BD_M[i]))); }
+fn bd_boxes(d: i64) -> i64 { return d >= 4 ? BM_AT[d - 3] - BM_AT[d - 4] : BD_NB[d]; }
+fn bd_vol(d: i64, b: i64) -> i64 {
+    let o: i64 = b * 7; let w: i64 = bd_g(d, o + 3) - bd_g(d, o) + 1; let dd: i64 = bd_g(d, o + 5) - bd_g(d, o + 2) + 1;
+    return (bd_g(d, o + 4) - bd_g(d, o + 1) + 1) * (bd_g(d, o + 6) >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd);
+}
+fn bd_count_to(d: i64, n: i64) -> i64 { let mut s: i64 = 0; for (let mut b: i64 = 0; b < n; b += 1) { s += bd_vol(d, b); } return s; }
+fn bd_count(d: i64) -> i64 { if (bd_tot[d] == 0) { bd_tot[d] = bd_count_to(d, bd_boxes(d)); } return bd_tot[d]; }
+// the k-th cell of drawing d (0 to bd_count - 1): left in bd_cx.., false when k is past the end. A box goes up layer by layer; a hollow one round its four sides
 fn bd_cell(d: i64, k: i64) -> bool {
-    let mut r: i64 = k;
-    for (let mut b: i64 = 0; b < BD_NB[d]; b += 1) {
-        let v: i64 = bd_vol(d, b);
-        if (r >= v) { r -= v; continue; }
-        let o: i64 = b * 7; let x0: i64 = bd_g(d, o); let y0: i64 = bd_g(d, o + 1); let z0: i64 = bd_g(d, o + 2);
-        let w: i64 = bd_g(d, o + 3) - x0 + 1; let dd: i64 = bd_g(d, o + 5) - z0 + 1;
-        bd_cb = b; bd_cx = x0 + r % w; bd_cz = z0 + (r / w) % dd; bd_cy = y0 + r / (w * dd); bd_cls = bd_g(d, o + 6);
-        return true;
-    }
-    return false;
+    if (k < 0 || k >= bd_count(d)) { return false; }
+    if (d != bc_d || k < bc_k) { bc_d = d; bc_b = 0; bc_k = 0; bc_v = bd_vol(d, 0); }
+    while (k >= bc_k + bc_v) { bc_k += bc_v; bc_b += 1; bc_v = bd_vol(d, bc_b); }
+    let o: i64 = bc_b * 7; let r: i64 = k - bc_k; let x0: i64 = bd_g(d, o); let z0: i64 = bd_g(d, o + 2); let w: i64 = bd_g(d, o + 3) - x0 + 1; let dd: i64 = bd_g(d, o + 5) - z0 + 1; let c: i64 = bd_g(d, o + 6);
+    bd_cb = bc_b; bd_cls = c & (BD_HOLLOW - 1);
+    if (c < BD_HOLLOW) { bd_cx = x0 + r % w; bd_cz = z0 + (r / w) % dd; bd_cy = bd_g(d, o + 1) + r / (w * dd); return true; }
+    let n: i64 = 2 * (w + dd) - 4; let j: i64 = r % n; bd_cy = bd_g(d, o + 1) + r / n;
+    if (j < w) { bd_cx = x0 + j; bd_cz = z0; } else if (j < w + dd - 1) { bd_cx = x0 + w - 1; bd_cz = z0 + j - w + 1; }
+    else if (j < 2 * w + dd - 2) { bd_cx = x0 + 2 * w + dd - 3 - j; bd_cz = z0 + dd - 1; } else { bd_cx = x0; bd_cz = z0 + n - j; }
+    return true;
+}
+// where the cell lies in the world: the harbour's (drawing 5) at the water, turned to it; all others round the middle of the square
+fn bd_place(d: i64) {
+    if (d == 5) { mh_cell(bd_cx, bd_cz); bd_x = mh_x; bd_z = mh_z; bd_y = LL_SEA + bd_cy; return; }
+    bd_x = fw_vx + bd_cx; bd_y = fw_vy + bd_cy; bd_z = fw_vz + bd_cz;
 }
 fn bd_block(land: i64, cls: i64) -> i64 {
     let l: i64 = clamp(land, 0, 7) * 3;
     if (cls == BD_WALL) { return BD_LAND[l]; } if (cls == BD_ROOF) { return BD_LAND[l + 1]; } if (cls == BD_FLOOR) { return BD_LAND[l + 2]; }
-    if (cls == BD_BEAM) { return B_WOOD; } if (cls == BD_WIN) { return B_WIN_LIT; } if (cls == BD_LAMP) { return B_LAMP; } if (cls == BD_BOARDS) { return B_BOARDS; }
+    if (cls == BD_BEAM || cls == BD_SCAF || cls == BD_PILE) { return B_WOOD; } if (cls == BD_WIN) { return B_WIN_LIT; } if (cls == BD_LAMP) { return B_LAMP; } if (cls == BD_BOARDS) { return B_BOARDS; }
     if (cls == BD_BELL) { return B_BELL; } if (cls == BD_STONE) { return B_WORKSTONE; } if (cls == BD_HEARTH) { return B_HEARTH; } if (cls == BD_LADDER) { return B_LADDER_1 + 2; }
-    if (cls == BD_SIGN) { return B_SIGN; } if (cls == BD_BED) { return B_LOAM; }
+    if (cls == BD_SIGN) { return B_SIGN; } if (cls == BD_BED) { return B_LOAM; } if (cls == BD_SLAB) { return B_SLAB; } if (cls == BD_BRICK) { return B_BRICKS; }
+    if (cls == BD_CROWN) { return B_CLINKER; } if (cls == BD_BASE) { return B_SLATEBRICK; } if (cls == BD_LADZ) { return B_LADDER; } if (cls == BD_ROPE) { return mh_rope(); } if (cls == BD_FLAG) { return B_PLASTER; }
     return 0;
 }
 // the block that an EARLIER box of drawing d puts into the cell (x, y, z) of the one being built (the last box before bd_cb that holds it), or -1: what the drawing itself has put there
 fn bd_prev(d: i64, land: i64, x: i64, y: i64, z: i64) -> i64 {
-    let mut p: i64 = 0 - 1;
-    for (let mut b: i64 = 0; b < bd_cb; b += 1) {
-        let o: i64 = b * 7;
-        if (x >= bd_g(d, o) && x <= bd_g(d, o + 3) && y >= bd_g(d, o + 1) && y <= bd_g(d, o + 4) && z >= bd_g(d, o + 2) && z <= bd_g(d, o + 5)) { p = bd_block(land, bd_g(d, o + 6)); }
-    }
-    return p;
+    for (let mut b: i64 = bd_cb - 1; b >= 0; b -= 1) { if (bd_in(d, b * 7, x, y, z)) { return bd_block(land, bd_g(d, b * 7 + 6) & (BD_HOLLOW - 1)); } }
+    return 0 - 1;
 }
-// the land's own ground of a village's flat (the floor's cell and the bed): trodden stone and what each land is made of
-fn bd_ground(v: i64) -> bool { return ck_wild(v) || v == B_ROAD || v == B_SLATE || v == B_CRUST || v == B_CLINKER || v == B_STONE; }
-// may the block of cell k be put into a cell that holds v? The land's own ground at floor level, air and what grows are the drawing's, and so is a block that the drawing itself put there before;
-// anything else is somebody's (a block of yours): it stays, and the village counts it
+fn bd_in(d: i64, o: i64, x: i64, y: i64, z: i64) -> bool {
+    let x0: i64 = bd_g(d, o); let x1: i64 = bd_g(d, o + 3); if (x < x0 || x > x1) { return false; }
+    let z0: i64 = bd_g(d, o + 2); let z1: i64 = bd_g(d, o + 5); if (z < z0 || z > z1 || y < bd_g(d, o + 1) || y > bd_g(d, o + 4)) { return false; }
+    return bd_g(d, o + 6) < BD_HOLLOW || x == x0 || x == x1 || z == z0 || z == z1;
+}
+// is v what the land's rule puts at the top of the village's flat at (x, z)? Trodden stone on the ways and in the square, the land's own ground beside them (a floor of yours is not)
+fn bd_own(v: i64, x: i64, z: i64) -> bool {
+    let ax: i64 = abs(x - fw_vx); let az: i64 = abs(z - fw_vz);
+    if (ax <= 1 || az <= 1 || (ax < 6 && az < 6)) { return v == B_ROAD; }
+    return v == (fw_kind <= LL_WOOD ? B_TURF : ll_top(fw_kind, fw_vy, x, z));
+}
+// may the block of the cell be put into a cell that holds v? Air always; at floor level the land's own ground; at the water water, reeds and leaves; and a block that the drawing itself put there before.
+// Anything else is somebody's (a wall, a chest, a heap of earth of yours): it stays, and the village counts it
 fn bd_may(d: i64, land: i64, v: i64) -> bool {
-    if (v == 0 || v == B_LEAF || v == B_REEDS || v == B_CURTAIN || v == B_RLEAF || v == B_SPROUT || ck_wild(v)) { return bd_cy >= 0 - 1 || v == 0; }
-    if (bd_cy == 0 - 1 && bd_ground(v)) { return true; }
+    if (v == 0) { return true; }
+    if (d == 5) { if (is_water(v) || v == B_REEDS || v == B_LEAF || v == B_RLEAF) { return true; } }
+    else if (bd_cy == 0 - 1 && bd_own(v, bd_x, bd_z)) { return true; }
     let p: i64 = bd_prev(d, land, bd_cx, bd_cy, bd_cz);
     return p >= 0 && v == p;
 }

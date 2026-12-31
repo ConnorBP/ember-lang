@@ -1,0 +1,99 @@
+// THE LONG LAND, package ll-landmarks, part 3: what moves, smokes and shines on what a village has built, and the loads in its yards. The walls are blocks and are seen by themselves; this is what tells the
+// landmarks from afar and at night: the smoke of the workshop's chimney (dark puffs that come one by one: a watch fire's smoke is a white column), its wheel that turns, the bell that swings in the station's
+// bell house, the light on the mast (two flashes and a pause: a fire's light is red and steady) and the lantern at the harbour's jetty.
+// Smoke and lights are drawn for every village of the table near you, awake or not; wheel, bell and loads for the one that is awake. The one model made anew (FW_MODEL) serves the wheel and the bell.
+global cw_rt: i64 = 0;                 // ticks the bell still swings wide
+global cw_vk: i64[16]; global cw_vx: i64[16]; global cw_vy: i64[16]; global cw_vz: i64[16];          // the villages' squares, worked out once each (cw_vk: the march it was worked out for, + 1)
+const CW_SMOKE_R: i64 = 260; const CW_LIGHT_R: i64 = 400;
+fn cw_known(i: i64) -> bool {
+    let key: i64 = (ob_vx[i] * 65536 + ob_vz[i]) * 2 + 1;
+    if (cw_vk[i] != key) { cw_vk[i] = key; cw_vy[i] = village_at(ob_vx[i], ob_vz[i]) ? g_vp_y : 0; cw_vx[i] = g_vp_x; cw_vz[i] = g_vp_z; }
+    return cw_vy[i] != 0;
+}
+// where a point (1/256 block) falls on the screen: fi_sx, fi_sy, and fi_f the way ahead
+fn cw_proj(x: i64, y: i64, z: i64) {
+    let dx: i64 = x - g_px; let dz: i64 = z - g_pz; let dy: i64 = y - eye_y(); let f: i64 = (dx * fi_vsy + dz * fi_vcy) >> 14; let r: i64 = (dx * fi_vcy - dz * fi_vsy) >> 14;
+    let f2: i64 = (f * fi_vcp + dy * fi_vsp) >> 14; let h2: i64 = (dy * fi_vcp - f * fi_vsp) >> 14; fi_f = f2;
+    if (f2 <= 64) { fi_sx = 9999; fi_sy = 9999; return; }
+    fi_sx = clamp(80 + (114 * r) / f2, 0 - 9000, 9000); fi_sy = clamp(72 - (114 * h2) / f2, 0 - 9000, 9000);
+}
+// five puffs that rise from (x, y, z) one after the other, grow, lean with the day's wind and thin out
+fn cw_smoke(x: i64, y: i64, z: i64, far: i64) {
+    let night: bool = night_level() >= 6; let t: i64 = fw_tk + x * 7;
+    for (let mut p: i64 = 0; p < 5; p += 1) {
+        let a: i64 = (t + p * 90) % 450; let up: i64 = a * 11; let w: i64 = 150 + a - (a > 330 ? (a - 330) * 3 : 0); let lean: i64 = (fi_ln * a * a) / 420 + isin(a * 23 + p * 900) / 200;
+        let px: i64 = x * 256 + lean; let py: i64 = y * 256 + 60 + up; let pz: i64 = z * 256 + isin(a * 17 + p * 500) / 260;
+        if (gl_on == 0) { if (far < 40) { vox_at(px, py, pz); vox_spr(54, w * 2, w * 2, p & 1); } continue; }
+        cw_proj(px, py, pz); if (fi_f <= 200 || fi_sx < 0 - 40 || fi_sx > 200) { continue; }
+        let r: i64 = max((w * 114) / fi_f, 1); let sx: i64 = fi_sx; let sy: i64 = fi_sy; let e: i64 = r / 3;
+        away(max(fi_f, 64)); if (r > 2) { color(night ? C_DUSK : C_FOG); rect(sx - r + e, sy - r + e / 2, r, max(r / 2, 1)); }          // (the first of two draws at one distance stays: the lit side, then the dark puff)
+        color(night ? C_NIGHT : C_SLATE); rect(sx - r + e, sy - r, 2 * (r - e) + 1, 2 * r + 1); rect(sx - r, sy - r + e, 2 * r + 1, 2 * (r - e) + 1); away(0 - 1);
+    }
+}
+// a light seen over the land: a heart and a halo, never smaller than a point. s: its size in 1/256 block
+fn cw_light(x: i64, y: i64, z: i64, s: i64, c: i64) {
+    if (gl_on == 0) { return; }
+    cw_proj(x, y, z); if (fi_f <= 1500 || fi_sx < 0 - 9 || fi_sx > 169) { return; }
+    let r: i64 = clamp((s * 114) / fi_f, 1, 7);
+    away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - r / 2, fi_sy - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
+    color(c); rect(fi_sx - r, fi_sy, 2 * r + 1, 1); rect(fi_sx, fi_sy - r, 1, 2 * r + 1); if (r > 2) { rect(fi_sx - r + 1, fi_sy - r / 2, 2 * r - 1, r / 2 * 2 + 1); rect(fi_sx - r / 2, fi_sy - r + 1, r / 2 * 2 + 1, 2 * r - 1); }
+    away(0 - 1);
+}
+fn cw_beat() -> bool { let b: i64 = (fw_tk >> 3) & 15; return b < 2 || (b > 3 && b < 6); }          // two flashes, and a pause: two seconds
+// smoke by day and lights by night of village i of the table
+fn cw_far_draw(i: i64) {
+    let ph: i64 = ob_vph[i]; if (ph < 2 || !cw_known(i)) { return; }
+    let vx: i64 = cw_vx[i]; let vy: i64 = cw_vy[i]; let vz: i64 = cw_vz[i]; let d: i64 = dist2d(g_px >> 8, g_pz >> 8, vx, vz);
+    let ver: i64 = ob_vver[i];
+    if (d < CW_SMOKE_R) { if ((ver & 1) != 0) { cw_smoke(vx + 17, vy + 17, vz + 4, d); } else { cw_smoke(vx + 9, vy + 11, vz - 4, d); } }
+    if (ph < 5 || night_level() < 4 || d > CW_LIGHT_R) { return; }
+    if (ob_vlink[i] == 3) { let nw: bool = (ver & 2) != 0; let b: bool = cw_beat(); cw_light((vx + (nw ? 0 - 7 : 7)) * 256 + 128, (vy + 23) * 256, (vz + (nw ? 5 : 4)) * 256 + 128, b ? 900 : 380, b ? C_SAND : C_AMBER); }
+    if (ob_vlink[i] == 1 && (ver & 2) != 0) {
+        let s: i64 = ob_vsite[i]; let q: i64 = (s >> 16) & 3;
+        cw_light((vx + (s & 255) - 128 + fw_ddx(q) * 8) * 256 + 128, (LL_SEA + 7) * 256, (vz + ((s >> 8) & 255) - 128 + fw_ddz(q) * 8) * 256 + 128, 420, C_AMBER);
+    }
+}
+// the wheel on the workshop's west side, six blocks high: a rim of eight sides, eight spokes, eight paddles. Its model holds half of it, drawn twice, an eighth of a turn apart. It rests at night
+const CW_WHEEL: i64[77] = [ -19, 40, -4, 19, 47, 4, BT_T_LIGHT,   -19, -47, -4, 19, -40, 4, BT_T_LIGHT,   -47, -19, -4, -40, 19, 4, BT_T_LIGHT,   40, -19, -4, 47, 19, 4, BT_T_LIGHT,
+    -42, -2, -2, 42, 2, 2, BT_T_DARK,   -2, -42, -2, 2, 42, 2, BT_T_DARK,   -8, -8, -6, 8, 8, 6, BT_T_SPOT,
+    -3, 36, -7, 3, 54, 7, BT_T_DARK,   -3, -54, -7, 3, -36, 7, BT_T_DARK,   -54, -3, -7, -36, 3, 7, BT_T_DARK,   36, -3, -7, 54, 3, 7, BT_T_DARK ];
+global cw_turn: i64 = 0;
+fn cw_wheel(d: i64) {
+    if (night_level() < 8) { cw_turn = (cw_turn + 9) & 4095; }
+    vox_model(FW_MODEL, 0 - 1, 0 - 1, 0); bm_rows(FW_MODEL, CW_WHEEL[..], d > 34 ? 7 : 11, 0, 0);
+    let x: i64 = (fw_vx + 9) * 256 + 130; let y: i64 = fw_vy * 256 + 860; let z: i64 = (fw_vz + 5) * 256; let l: i64 = ld_light(fw_vx + 8, fw_vy + 3, fw_vz + 5);
+    vox_at(x, y, z); vox_body(FW_MODEL, 1024 | (cw_turn << 32), l); vox_at(x, y, z); vox_body(FW_MODEL, 1024 | (((cw_turn + 512) & 4095) << 32), l);
+}
+const CW_BELLB: i64[35] = [ -3, -3, -3, 3, 0, 3, BT_T_DARK,   -9, -14, -9, 9, -3, 9, LD_BAR + 1,   -12, -19, -12, 12, -14, 12, LD_BAR + 1,   -15, -23, -15, 15, -19, 15, LD_BAR + 1,   -3, -28, -3, 3, -23, 3, BT_T_DARK ];
+fn cw_bell() {
+    vox_model(FW_MODEL, 0 - 1, 0 - 1, 0); bm_rows(FW_MODEL, CW_BELLB[..], 5, 0, 0);
+    let sw: i64 = (isin((fw_tk * 60) & 4095) * (cw_rt > 0 ? 110 + cw_rt : 50)) >> 14;
+    vox_at((fw_vx - 16) * 256 + 128, (fw_vy + 11) * 256 - 4, (fw_vz + 5) * 256 + 128); vox_body(FW_MODEL, (sw & 4095) << 16, max(ld_light(fw_vx - 16, fw_vy + 9, fw_vz + 5), 60));
+}
+// ---- the loads: what the village got and has not built in yet ----
+fn cw_load_at(g: i64, x: i64, y: i64, z: i64, turn: i64) { ld_boxes(g, LD_FULL); vox_at(x * 256 + 128, y * 256, z * 256 + 128); vox_body(LD_MODEL, turn & 4095, ld_light(x, y, z)); }
+fn cw_draw_load(i: i64) {          // the one in a Wick's arms, before its chest
+    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 5);
+    vox_at(fw_bx(i) + ((isin(y) * 130) >> 14), fw_by(i) + 95 + (abs(isin(fw_gt[i])) >> 11), fw_bz(i) + ((icos(y) * 130) >> 14)); vox_body(LD_MODEL, y, max(fw_light(i), 40));
+}
+fn cw_draw_loads() {
+    let vi: i64 = ob_av; let ph: i64 = ob_vph[vi]; if (fl_d2(fw_vx, fw_vy, fw_vz) > 90 * 90) { return; }
+    if (ob_filled != 0 && ob_tk_v == vi) { cw_load_at(ob_tk_g, ob_fx != 1 << 40 ? ob_fx : ob_bx + 1, fw_vy, ob_fx != 1 << 40 ? ob_fz : ob_bz - 2, 300); }          // it lies there until you have said what it is for
+    let d: i64 = cw_d(); let n: i64 = ph == 1 || ph == 4 ? bd_count(d) : 1; let left: i64 = ph == 1 || ph == 4 ? n - ob_vstep[vi] : 1;
+    for (let mut k: i64 = 0; k < 5; k += 1) {
+        let g: i64 = cw_g(vi, k); if (g < 0 || (cw_arm[k] >= 0 && fw_ld[cw_arm[k]] != 0)) { continue; }
+        if (cw_p(vi, k) == cw_to(k) && ((ph == 1 && k < 2 && left * 2 < n * k) || (ph == 4 && k >= 2 && left * 3 < n * (k - 2)))) { continue; }          // (built in already)
+        cw_at(k); cw_load_at(g, cw_x, cw_y, cw_z, k * 700);
+    }
+}
+fn cw_draw() {
+    if (g_mode != M_PLAY && ob_vn == 0) { return; }
+    fi_cam();
+    for (let mut i: i64 = 0; i < ob_vn; i += 1) { cw_far_draw(i); }
+    if (fw_on == 0 || ob_av < 0) { return; }
+    let vi: i64 = ob_av; let ph: i64 = ob_vph[vi]; let d: i64 = dist2d(g_px >> 8, g_pz >> 8, fw_vx + 9, fw_vz + 5);
+    if (ph >= 2 && (ob_vver[vi] & 1) != 0 && d < 62) { cw_wheel(d); }
+    if (ph >= 5 && ob_vlink[vi] == 2 && (ob_vver[vi] & 2) != 0 && dist2d(g_px >> 8, g_pz >> 8, fw_vx - 16, fw_vz + 5) < 62) { cw_bell(); }
+    cw_draw_loads();
+    if (cw_pt > 0) { let a: i64 = 14 - cw_pt; vox_at(cw_px * 256 + 128, cw_py * 256 + a * 8, cw_pz * 256 + 128); vox_spr(54, 200 + a * 14, 200 + a * 14, 0); }
+}

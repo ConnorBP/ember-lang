@@ -1,0 +1,238 @@
+// THE LONG LAND, package ll-landmarks, part 2: the Wicks at the building place. A load that the village builds from does not vanish: a Wick takes it up where you set it down, carries it to the building place and lays
+// it in the yard there; the heap grows with the loads and is used up by the building. Two or three Wicks stand at the wall or on the scaffold and work, the others bring blocks from the yard.
+//   cw_*  the loads (ob_vtok: five of six bits each: the good + 1 in four, where it lies in two: 0 where you set it down, 1 in the workshop's yard, 2 in the link's), who carries what, who works where
+//   mh_*  the harbour's place: the open water nearest the square within MH_FAR blocks, its shore toward the village, turned to one of four sides, with the lanterns on the way there
+// What counts is the board's (ob_vload, saved when you choose); a load in a Wick's arms is only on its way, so nothing is lost or doubled when you leave, sleep or start again: it is carried once more.
+const MH_FAR: i64 = 72;           // (the village sleeps when you are 80 blocks from its square)
+const CW_JOBS: i64 = 10;          // fw_kd from here on: 10 fetches a load, 11 carries it, 12 works at its place, 13 fetches a block from the yard, 14 brings it
+const CW_FETCH: i64 = 10; const CW_LOAD: i64 = 11; const CW_WORK: i64 = 12; const CW_YARDK: i64 = 13; const CW_BRING: i64 = 14;
+global fw_ld: i64[6];             // the load a Wick carries: its good + 1
+global cw_k: i64[6]; global cw_s: i64[6]; global cw_gh: i64[6]; global cw_h: i64[6];          // which load it has to do with, its working place, it goes straight on (no wall holds it), how high it stands on the scaffold
+global cw_arm: i64[5]; global cw_lx: i64[5]; global cw_lz: i64[5]; global cw_ly: i64[5];                            // who has load k in its arms or is after it (-1 nobody); where one was put down on the way (cw_ly 0: nowhere)
+global cw_wait: i64 = 0; global cw_x: i64 = 0; global cw_y: i64 = 0; global cw_z: i64 = 0; global cw_ht: i64 = 0;
+global cw_pt: i64 = 0; global cw_px: i64 = 0; global cw_py: i64 = 0; global cw_pz: i64 = 0;          // the puff where the last block was put
+fn cw_reset() { for (let mut k: i64 = 0; k < 5; k += 1) { cw_arm[k] = 0 - 1; cw_ly[k] = 0; } for (let mut i: i64 = 0; i < 6; i += 1) { fw_ld[i] = 0; cw_gh[i] = 0; cw_h[i] = 0; } cw_wait = 0; cw_pt = 0; }
+fn cw_g(vi: i64, k: i64) -> i64 { return ((ob_vtok[vi] >> (k * 6)) & 15) - 1; }
+fn cw_p(vi: i64, k: i64) -> i64 { return (ob_vtok[vi] >> (k * 6 + 4)) & 3; }
+fn cw_put(vi: i64, k: i64, g: i64, p: i64) { ob_vtok[vi] = (ob_vtok[vi] & ~(63 << (k * 6))) | (((g + 1) | (p << 4)) << (k * 6)); }
+fn cw_new(vi: i64, k: i64, g: i64) { if (k < 5) { cw_put(vi, k, g, 0); cw_ly[k] = 0; cw_arm[k] = 0 - 1; cw_wait = 0; } }
+fn cw_to(k: i64) -> i64 { return k >= 2 && ob_vph[ob_av] >= 4 ? 2 : 1; }          // where load k belongs now
+// a stage stands: what it was built from is used up
+fn cw_used(vi: i64) { for (let mut k: i64 = 0; k < 5; k += 1) { if ((k < 2) == (ob_vph[vi] == 2)) { ob_vtok[vi] = ob_vtok[vi] & ~(63 << (k * 6)); cw_arm[k] = 0 - 1; } } }
+// may the building go on? The workshop waits for its loads, the link begins with the first one that has come
+fn cw_there(ph: i64) -> bool {
+    let vi: i64 = ob_av; let mut any: bool = false; let mut wait: bool = false;
+    for (let mut k: i64 = ph == 4 ? 2 : 0; k < (ph == 4 ? 5 : 2); k += 1) { if (cw_g(vi, k) >= 0) { if (cw_p(vi, k) == cw_to(k)) { any = true; } else { wait = true; } } }
+    return !wait || (ph == 4 && any);
+}
+fn cw_builds() -> bool { if (ob_av < 0) { return false; } let ph: i64 = ob_vph[ob_av]; return (ph == 1 || ph == 4 || (ph == 0 && ob_vload[ob_av] == 1 && ob_vstep[ob_av] < ob_steps(0, ob_drawing(ob_av, 0)))) && cw_there(ph); }
+fn cw_d() -> i64 { return ob_drawing(ob_av, ob_vph[ob_av] >= 3 ? 1 : 0); }          // the drawing that is built now
+
+// ---- places. For each drawing: the yard (the first load's cell, and the way the next row lies), three working places (x, z, how high in quarters of a block), the middle one looks at ----
+const CW_YARD: i64[24] = [3, -9, -2,   -3, 4, 2,   -4, -9, -2,   3, 3, -2,     7, 3, -2,   -2, -2, 0,   -8, 3, 2,   -2, 3, 2];
+const CW_SPOT: i64[72] = [ 4, -2, 0,  4, -6, 0,  8, 1, 0,     -8, 1, 0,  -3, 5, 0,  -3, 8, 0,     -4, -4, 0,  -1, 6, 0,  -4, 9, 0,     4, 4, 0,  7, 1, 0,  10, 4, 0,
+    12, 1, 14,  17, 1, 14,  8, 4, 0,     2, -1, 0,  -2, -1, 0,  4, -1, 0,     -10, 4, 14,  -16, 1, 0,  -13, 1, 0,     -7, 2, 14,  -4, 5, 14,  -3, 8, 0 ];
+const CW_MID: i64[16] = [8, -4,  -8, 6,  -5, 6,  7, 4,   14, 5,  0, 5,  -16, 5,  -7, 5];
+// the cell (a, b) of drawing d's own measure, in the world: cw_x, cw_z, and the ground there cw_y
+fn cw_cell(d: i64, a: i64, b: i64) {
+    if (d == 5) { mh_cell(a, b); cw_x = mh_x; cw_z = mh_z; cw_y = cw_ground(cw_x, cw_z, LL_SEA + 2); return; }
+    cw_x = fw_vx + a; cw_z = fw_vz + b; cw_y = fw_vy;
+}
+fn cw_yard(d: i64, n: i64) { cw_cell(d, CW_YARD[d * 3] + CW_YARD[d * 3 + 2] * (n / 3) + (d == 5 ? 2 * (n % 3) : 0), CW_YARD[d * 3 + 1] + (d == 5 ? 0 : 2 * (n % 3))); }
+// the first free cell over the ground near y0 (leaves and trunks are not ground)
+fn cw_ground(x: i64, z: i64, y0: i64) -> i64 {
+    for (let mut y: i64 = y0 + 4; y > y0 - 9; y -= 1) { let v: i64 = vox_get(x, y, z); if (v > 0 && v != B_LEAF && v != B_RLEAF && v != B_WOOD && v != B_REEDS) { return y + 1; } }
+    return y0;
+}
+// where load k lies: beside the board (where you set it down), on the way, or in a yard
+fn cw_at(k: i64) {
+    let vi: i64 = ob_av; let p: i64 = cw_p(vi, k);
+    if (cw_ly[k] != 0) { cw_x = cw_lx[k]; cw_z = cw_lz[k]; cw_y = cw_ly[k]; return; }
+    if (p == 0) { cw_x = ob_fx != 1 << 40 ? ob_fx : ob_bx + 1; cw_z = ob_fx != 1 << 40 ? ob_fz : ob_bz - 2; cw_y = fw_vy; return; }
+    if (p == 1) { cw_yard((ob_vver[vi] & 1) * 4, k); } else { cw_yard(ob_drawing(vi, 1), k - 2); }
+}
+
+// ---- the crew: what a Wick that is free does (from fw_choose), and what it does when it has come (fw_arrive) ----
+fn cw_able(i: i64) -> bool { return fw_present(i) && !fw_sits(i) && fw_st[i] != W_GIFT; }
+fn cw_job(i: i64) -> bool {
+    if (ob_av < 0) { return false; }
+    let vi: i64 = ob_av;
+    for (let mut k: i64 = 0; k < 5; k += 1) {
+        if (cw_g(vi, k) >= 0 && cw_arm[k] < 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { cw_arm[k] = i; cw_k[i] = k; cw_at(k); cw_route(i, cw_x, cw_z, CW_FETCH); return true; }
+    }
+    if (!cw_builds()) { return false; }
+    let d: i64 = cw_d(); let mut used: i64 = 0; let mut n: i64 = 0;
+    for (let mut j: i64 = 0; j < fw_n; j += 1) { if (j != i && fw_kd[j] == CW_WORK && cw_able(j)) { used |= 1 << cw_s[j]; n += 1; } }
+    if (n < (fw_n >= 5 ? 3 : (fw_n >= 4 ? 2 : 1))) {
+        let mut s: i64 = 0; while (s < 2 && ((used >> s) & 1) != 0) { s += 1; }
+        cw_s[i] = s; cw_cell(d, CW_SPOT[d * 9 + s * 3], CW_SPOT[d * 9 + s * 3 + 1]); cw_route(i, cw_x, cw_z, CW_WORK); return true;
+    }
+    cw_yard(d, i % 3); cw_route(i, cw_x, cw_z, CW_YARDK); return true;
+}
+// the way to a place: out of a house, over the square, and out of the village by one of its four ways when the place lies outside
+fn cw_route(i: i64, x: i64, z: i64, kd: i64) {
+    let c: i64 = fw_in[i]; fw_route(i, x, z, 0 - 1);
+    let from: bool = cw_far(fw_bx(i) >> 8, fw_bz(i) >> 8); let to: bool = cw_far(x, z);
+    if (from != to) {
+        let hx: i64 = (to ? x : fw_bx(i) >> 8) - fw_vx; let hz: i64 = (to ? z : fw_bz(i) >> 8) - fw_vz; let wide: bool = abs(hx) > abs(hz);
+        if (c < 0) { fw_wpn[i] = 0; if (to) { fw_add(i, fw_vx, fw_vz, 200); } } else { fw_wpn[i] -= 1; }
+        fw_add(i, fw_vx + (wide ? (hx > 0 ? 24 : 0 - 24) : 0), fw_vz + (wide ? 1 : (hz > 0 ? 24 : 0 - 24)), 200);
+        if (from) { fw_add(i, fw_vx, fw_vz, 200); }
+        fw_add(i, x, z, 200);
+    }
+    fw_kd[i] = kd; cw_gh[i] = 0;
+}
+fn cw_far(x: i64, z: i64) -> bool { return max(abs(x - fw_vx), abs(z - fw_vz)) > 23; }
+fn cw_arrive(i: i64) {
+    let kd: i64 = fw_kd[i]; let k: i64 = cw_k[i]; let vi: i64 = ob_av;
+    cw_gh[i] = 0;
+    if (ob_av < 0) { fw_dwell(i, 60, 0); return; }
+    if (kd == CW_FETCH) {
+        if (cw_arm[k] != i || cw_g(vi, k) < 0) { fw_dwell(i, 20, 0); return; }
+        fw_ld[i] = cw_g(vi, k) + 1; cw_ly[k] = 0; cw_wait = 0;
+        if (cw_to(k) == 1) { cw_yard((ob_vver[vi] & 1) * 4, k); } else { cw_yard(ob_drawing(vi, 1), k - 2); }
+        cw_route(i, cw_x, cw_z, CW_LOAD); return;
+    }
+    if (kd == CW_LOAD) {
+        fw_ld[i] = 0; cw_arm[k] = 0 - 1; cw_wait = 0; if (cw_g(vi, k) >= 0) { cw_put(vi, k, cw_g(vi, k), cw_to(k)); save_soon(); }
+        if (fw_d2p(i) < 5120 * 5120) { sfx_place(); }
+        fw_dwell(i, 30, 0); return;
+    }
+    if (kd == CW_WORK) { fw_dwell(i, 900, CW_WORK); cw_h[i] = 0; return; }
+    if (kd == CW_YARDK) {
+        let d: i64 = cw_d(); fw_cr[i] = cw_stuff(); let s: i64 = fw_nm[i] % 3; cw_cell(d, CW_SPOT[d * 9 + s * 3], CW_SPOT[d * 9 + s * 3 + 1]); cw_route(i, cw_x, cw_z, CW_BRING); return;
+    }
+    fw_cr[i] = 0; fw_dwell(i, 40, 0);
+}
+// what is brought from the yard: the block that is being put now
+fn cw_stuff() -> i64 { let b: i64 = bd_block(fw_kind, bd_cls); return b == 0 || b == B_WIN_LIT || b == B_LAMP || b == B_SLAB || b == B_LADDER || b == B_BELL ? B_BOARDS : b; }
+
+// ---- one tick of a Wick with a job: it walks, or stands at its place and works ----
+fn cw_one(i: i64) {
+    let b: i64 = FW_BODY + i;
+    if (fw_st[i] == W_WALK) {
+        if (cw_gh[i] != 0 || cw_far(fw_bx(i) >> 8, fw_bz(i) >> 8)) { cw_straight(i); return; }
+        fw_walk(i); if (fw_stuck[i] >= 3) { cw_gh[i] = 1; fw_stuck[i] = 0; }          // something of yours stands in its way: it does not wait there for ever
+        body_step(b); return;
+    }
+    if (fw_kd[i] != CW_WORK) { fw_dwell(i, 20, 0); return; }
+    if (fw_tm[i] > 0) { fw_tm[i] -= 1; }
+    let d: i64 = cw_d(); let s: i64 = cw_s[i]; let on: bool = cw_builds() && fw_tm[i] > 0;
+    if (ob_av < 0) { fw_dwell(i, 20, 0); return; }
+    // up the scaffold while the building goes on, down when it is done or its time is over
+    let mut up: i64 = 0; let h: i64 = CW_SPOT[d * 9 + s * 3 + 2];
+    if (on && h > 0 && vox_get(fw_bx(i) >> 8, fw_vy + 3, fw_bz(i) >> 8) == B_SLAB) { up = h * 64; }
+    if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - 12, cw_h[i] + 9); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
+    if (d == 5) { mh_cell(CW_MID[10], CW_MID[11]); cw_x = mh_x; cw_z = mh_z; } else { cw_x = fw_vx + CW_MID[d * 2]; cw_z = fw_vz + CW_MID[d * 2 + 1]; }
+    fw_turn(i, fi_bearing(cw_x * 256 + 128 - fw_bx(i), cw_z * 256 + 128 - fw_bz(i)), 120);
+    if (!on && cw_h[i] <= 0) { fw_dwell(i, 20, 0); }
+}
+fn cw_straight(i: i64) {          // outside the village's flat, and where a wall holds it: straight on, its feet on the ground
+    let b: i64 = FW_BODY + i; let k: i64 = i * FW_WPS + fw_wpi[i]; let x: i64 = fw_bx(i); let z: i64 = fw_bz(i); let y: i64 = fw_by(i);
+    let dx: i64 = fw_wpx[k] * 256 + 128 - x; let dz: i64 = fw_wpz[k] * 256 + 128 - z; let d: i64 = max(abs(dx), abs(dz)) + (min(abs(dx), abs(dz)) >> 1);
+    if (d < 40) { fw_reach(i, k); return; }
+    let nx: i64 = x + (dx * 9) / d; let nz: i64 = z + (dz * 9) / d;
+    let gy: i64 = cw_far(nx >> 8, nz >> 8) ? cw_ground(nx >> 8, nz >> 8, y >> 8) * 256 : fw_vy * 256;
+    body_set(b, nx, clamp(gy, y - 40, y + 40), nz); body_vel(b, 0, 0, 0);
+    fw_turn(i, fi_bearing(dx, dz), 160); fw_gt[i] = (fw_gt[i] + 250) & 4095;
+}
+// each tick: a load whose bearer was called away, lost its flame or fell asleep lies where it stood; the crew is called together; and when nobody comes for a load for a minute it is simply there
+fn cw_tick() {
+    if (cw_pt > 0) { cw_pt -= 1; }
+    if (cw_rt > 0) { cw_rt -= 1; }
+    if (fw_on == 0 || ob_av < 0) { return; }
+    let vi: i64 = ob_av;
+    for (let mut k: i64 = 0; k < 5; k += 1) {
+        let i: i64 = cw_arm[k]; if (i < 0) { continue; }
+        if (cw_able(i) && cw_k[i] == k && (fw_kd[i] == CW_FETCH || fw_kd[i] == CW_LOAD)) { continue; }
+        cw_arm[k] = 0 - 1; if (i < fw_n && fw_ld[i] != 0) { fw_ld[i] = 0; cw_lx[k] = fw_bx(i) >> 8; cw_lz[k] = fw_bz(i) >> 8; cw_ly[k] = max(fw_by(i) >> 8, 1); }
+    }
+    if ((g_play_t & 15) != 3) { return; }
+    let mut todo: bool = false;
+    for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { todo = true; } }
+    if (todo) { cw_wait += 1; if (cw_wait > 240) { cw_wait = 0; for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0) { cw_put(vi, k, cw_g(vi, k), cw_to(k)); cw_ly[k] = 0; cw_arm[k] = 0 - 1; } } for (let mut i: i64 = 0; i < 6; i += 1) { fw_ld[i] = 0; } save_soon(); } }
+    if (!todo && !cw_builds()) { return; }
+    for (let mut i: i64 = 0; i < fw_n; i += 1) {
+        if (cw_able(i) && fw_kd[i] < CW_JOBS && !(fw_sp_t > 0 && fw_sp_i == i) && !(fw_st[i] == W_DWELL && fw_tm[i] < 40)) { fw_cr[i] = 0; fw_dwell(i, 4 + i * 6, 0); }          // (it stands a moment, then it chooses: fw_choose asks cw_job first)
+    }
+}
+// an order is filled, a stage stands: whoever is out of doors looks round to you and waves
+fn cw_cheer() { cw_rt = 240; for (let mut i: i64 = 0; i < fw_n; i += 1) { if (cw_able(i) && fw_in[i] < 0 && cw_h[i] == 0 && fw_ld[i] == 0) { fw_cr[i] = 0; fw_dwell(i, 150, 0); fw_hi[i] = 140; } } }
+fn cw_puff() { cw_pt = 14; cw_px = bd_x; cw_py = bd_y; cw_pz = bd_z; if ((ob_vstep[ob_av] & 3) == 1 && fl_d2(bd_x, bd_y, bd_z) < 400) { voice(3, 4); tone(230 + (bd_y & 3) * 40, 120, 40); } }          // (a knock of wood on wood for every fourth block)
+// may a block be put into the cell? Not where you stand (it waits); a load, a boat or a heap that lies there is moved out of the way first, so nothing is walled in
+fn cw_clear(x: i64, y: i64, z: i64) -> bool {
+    if (g_px + HW > x * 256 && g_px - HW < x * 256 + 256 && g_pz + HW > z * 256 && g_pz - HW < z * 256 + 256 && g_py < y * 256 + 256 && g_py + BH > y * 256) { return false; }
+    let o: i64 = ld_at(x, y, z);
+    if (o > 0) { cw_yard(ob_drawing(ob_av, ob_vph[ob_av] >= 3 ? 1 : 0), 4); let yy: i64 = ld_spot(cw_x, cw_y, cw_z); if (yy < 0 || ld_at(cw_x, yy, cw_z) != 0) { return false; } thing_set(o, 1, cw_x); thing_set(o, 2, yy); thing_set(o, 3, cw_z); }
+    if (y <= LL_SEA + 2) { let n: i64 = thing_near(x, z, 1, BT_KIND); if (n > 0) { let b: i64 = thing_nth(0); if (bt_on && b == bt_id) { return false; } if (mh_quay()) { thing_set(b, 1, ob_hbx); thing_set(b, 2, LL_SEA + 1); thing_set(b, 3, ob_hbz); } } }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0 && (g_it_x[i] >> 8) == x && (g_it_y[i] >> 8) == y && (g_it_z[i] >> 8) == z) { g_it_y[i] += 256; body_set(16 + i, g_it_x[i], g_it_y[i], g_it_z[i]); } }
+    return true;
+}
+
+// ---- the harbour's place ----
+global mh_x: i64 = 0; global mh_z: i64 = 0; global mh_r: i64 = 0;          // the cell asked for; how far out the search has looked (over MH_FAR: done)
+global mh_sx: i64 = 0; global mh_sz: i64 = 0; global mh_q: i64 = 0; global mh_m: i64 = 0;          // the shore cell the jetty begins at, the side it runs out to (as a house's: 0 +z, 1 +x, 2 -z, 3 -x), 1: the crane on the other hand
+fn mh_use(s: i64) { mh_sx = fw_vx + (s & 255) - 128; mh_sz = fw_vz + ((s >> 8) & 255) - 128; mh_q = (s >> 16) & 3; mh_m = (s >> 18) & 1; }
+fn mh_cell(u: i64, w: i64) { let ox: i64 = fw_ddx(mh_q); let oz: i64 = fw_ddz(mh_q); let a: i64 = mh_m != 0 ? 0 - u : u; mh_x = mh_sx + oz * a + ox * w; mh_z = mh_sz - ox * a + oz * w; }
+fn mh_rope() -> i64 { return (mh_q & 1) == 0 ? B_LADDER : B_LADDER_1; }
+fn mh_open(x: i64, z: i64) -> bool { let v: i64 = vox_get(x, LL_SEA + 1, z); return vox_get(x, LL_SEA, z) == B_WATER && (v == 0 || v == B_REEDS); }
+fn mh_low(y: i64) -> bool { let v: i64 = vox_get(mh_x, y, mh_z); return v == 0 || v == B_REEDS; }          // nothing that hinders at height y over the cell asked for last
+fn mh_ring() {          // one ring of the search in a tick: 24 places on it, the nearest first
+    if (mh_r < 24) { mh_r = 22; mh_fs = 0; }
+    mh_r += 2; if (mh_fs != 0 && (mh_r > MH_FAR || mh_r > mh_fr + MH_MORE)) { mh_take(mh_fs); return; }
+    if (mh_r > MH_FAR) { return; }
+    let mut tries: i64 = 0;
+    for (let mut a: i64 = 0; a < 24; a += 1) {
+        let t: i64 = (a * 4096) / 24; let x: i64 = fw_vx + ((isin(t) * mh_r) >> 14); let z: i64 = fw_vz + ((icos(t) * mh_r) >> 14);
+        if (!mh_open(x, z) || tries >= 6) { continue; }
+        for (let mut q: i64 = 0; q < 4; q += 1) {
+            if (fw_ddx(q) * (x - fw_vx) + fw_ddz(q) * (z - fw_vz) < mh_r / 3) { continue; }          // out over the water is away from the village
+            tries += 1;
+            if (mh_try(x, z, q)) { return; }
+        }
+    }
+}
+fn mh_try(x: i64, z: i64, q: i64) -> bool {
+    mh_q = q; mh_m = 0; let ox: i64 = fw_ddx(q); let oz: i64 = fw_ddz(q);
+    let mut n: i64 = 0; while (n < 12 && is_water(vox_get(x - ox * n, LL_SEA, z - oz * n))) { n += 1; }
+    let sx: i64 = x - ox * n; let sz: i64 = z - oz * n; let g: i64 = vox_get(sx, LL_SEA, sz);
+    if (n == 12 || g <= 0 || !cw_far(sx, sz) || !(vox_get(sx, LL_SEA + 1, sz) == 0 || vox_get(sx, LL_SEA + 2, sz) == 0)) { return false; }
+    mh_sx = sx; mh_sz = sz;
+    // open water before the shore: under the head of the jetty and past it all of it, under its first blocks two may be a hump of mud (the fens are full of them); a jetty, not a plank over a ditch
+    let mut mud: i64 = 0;
+    for (let mut w: i64 = 1; w <= 9; w += 1) { mh_cell(0, w); if (!mh_open(mh_x, mh_z)) { mud += 1; if (w > 5 || mud > 2 || !mh_low(LL_SEA + 1)) { return false; } } }
+    for (let mut u: i64 = 0 - 5; u <= 5; u += 5) { mh_cell(u, 7); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 4)) { return false; } }
+    if (!mh_side()) { mh_m = 1; if (!mh_side()) { return false; } }
+    let s: i64 = (sx - fw_vx + 128) | ((sz - fw_vz + 128) << 8) | (q << 16) | (mh_m << 18) | (1 << 19);
+    // the nearest place is good; one up to MH_MORE blocks farther out is better when the crane or the lantern there is seen from the board over roofs and hills
+    if (!mh_seen()) { if (mh_fs == 0) { mh_fs = s; mh_fr = mh_r; } return false; }
+    mh_take(s); return true;
+}
+fn mh_take(s: i64) { ob_vsite[ob_av] = s; mh_use(s); mh_r = MH_FAR + 1; }
+const MH_MORE: i64 = 24;
+global mh_fs: i64 = 0; global mh_fr: i64 = 0;          // the first place found, and how far out it was
+fn mh_seen() -> bool {
+    let x: i64 = ob_bx * 256 + 128; let y: i64 = fw_vy * 256 + EYE; let z: i64 = (ob_bz - 2) * 256 + 128;
+    mh_cell(7, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 10) * 256, mh_z * 256 + 128)) { return true; }
+    mh_cell(4, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 8) * 256, mh_z * 256 + 128)) { return true; }
+    mh_cell(0, 8); return ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 7) * 256, mh_z * 256 + 128);
+}
+fn mh_side() -> bool {          // room for the crane on this hand: water under its load, nothing where its boom swings out
+    for (let mut u: i64 = 3; u <= 10; u += 1) { mh_cell(u, 3); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 6) || !mh_low(LL_SEA + 11)) { return false; } }
+    return mh_open(mh_x, mh_z);
+}
+fn mh_bell(x: i64, z: i64) -> bool { mh_cell(0 - 2, 2); return x == mh_x && z == mh_z; }
+fn mh_quay() -> bool {          // the water beside the jetty where the boat comes to lie
+    if (ob_vlink[ob_av] != 1 || ob_vsite[ob_av] == 0) { return false; }
+    for (let mut w: i64 = 4; w >= 2; w -= 1) { mh_cell(0 - 4, w); if (mh_open(mh_x, mh_z)) { ob_hbx = mh_x; ob_hbz = mh_z; return true; } }
+    return false;
+}
+// lantern post j on the way from the village's edge to the harbour: every nine blocks one, on the land's own ground only
+fn mh_lamp(j: i64) {
+    let hx: i64 = mh_sx - fw_vx; let hz: i64 = mh_sz - fw_vz; let wide: bool = abs(hx) > abs(hz); let ax: i64 = wide ? (hx > 0 ? 24 : 0 - 24) : 0; let az: i64 = wide ? 1 : (hz > 0 ? 24 : 0 - 24);
+    let l: i64 = dist2d(ax, az, hx, hz); if (j * 9 + 3 >= l) { return; }
+    let t: i64 = j * 9; let x: i64 = fw_vx + ax + ((hx - ax) * t - (hz - az) * 2) / max(l, 1); let z: i64 = fw_vz + az + ((hz - az) * t + (hx - ax) * 2) / max(l, 1); let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / max(l, 1));
+    let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST) || !cw_clear(x, y, z)) { return; }          // (not on a floor of yours, not in water)
+    for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return; } }
+    vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP);
+}
