@@ -1,0 +1,281 @@
+// expect: 0
+// GA-LANG-17: opt-in @layout(c) C-compatible struct layout with natural
+// alignment and trailing padding, while keeping packed layout as default.
+
+struct PackedBasic {
+    a: u8;
+    b: i64;
+}
+
+@layout(c)
+struct CBasic {
+    a: u8;
+    b: i64;
+}
+
+@layout(c)
+struct TrailingPad {
+    x: i32;
+    y: u8;
+}
+
+@layout(c)
+struct MultiAlign {
+    a: u8;
+    b: u16;
+    c: u8;
+    d: i32;
+    e: u8;
+    f: f64;
+    g: bool;
+}
+
+@layout(c)
+struct WithArr {
+    a: u8;
+    xs: i32[3];
+    tail: u8;
+}
+
+@layout(c)
+struct OuterC {
+    a: u8;
+    inner: TrailingPad;
+    b: u8;
+}
+
+@layout(c)
+struct CWithPacked {
+    a: u8;
+    p: PackedBasic;
+    b: u8;
+}
+
+struct PackedWithC {
+    a: u8;
+    c: TrailingPad;
+    b: u8;
+}
+
+@layout(c)
+struct WithSlice {
+    tag: u8;
+    s: u8[];
+    tail: u8;
+}
+
+@layout(c)
+struct Node {
+    tag: u8;
+    next: *Node;
+    val: i32;
+}
+
+@layout(c)
+struct WithDefaults {
+    a: u8 = 7;
+    b: i32 = 42;
+}
+
+@layout(c)
+struct EmptyC {
+}
+
+namespace Abi {
+    @layout(c)
+    struct Header {
+        ver: u8;
+        len: u32;
+    }
+}
+
+// Default packed layout is unchanged
+static_assert(sizeof(PackedBasic) == 9, "packed default size");
+static_assert(offsetof(PackedBasic, a) == 0, "packed a");
+static_assert(offsetof(PackedBasic, b) == 1, "packed b");
+
+// Basic @layout(c)
+static_assert(sizeof(CBasic) == 16, "CBasic size");
+static_assert(offsetof(CBasic, a) == 0, "CBasic.a");
+static_assert(offsetof(CBasic, b) == 8, "CBasic.b");
+
+// Trailing padding
+static_assert(sizeof(TrailingPad) == 8, "TrailingPad size");
+static_assert(offsetof(TrailingPad, x) == 0, "TrailingPad.x");
+static_assert(offsetof(TrailingPad, y) == 4, "TrailingPad.y");
+
+// Mixed primitive alignments (1, 2, 4, 8, bool) + trailing padding
+static_assert(sizeof(MultiAlign) == 32, "MultiAlign size");
+static_assert(offsetof(MultiAlign, a) == 0, "MultiAlign.a");
+static_assert(offsetof(MultiAlign, b) == 2, "MultiAlign.b");
+static_assert(offsetof(MultiAlign, c) == 4, "MultiAlign.c");
+static_assert(offsetof(MultiAlign, d) == 8, "MultiAlign.d");
+static_assert(offsetof(MultiAlign, e) == 12, "MultiAlign.e");
+static_assert(offsetof(MultiAlign, f) == 16, "MultiAlign.f");
+static_assert(offsetof(MultiAlign, g) == 24, "MultiAlign.g");
+
+// Fixed array field (align = alignof(elem)) and array of @layout(c) structs
+static_assert(sizeof(WithArr) == 20, "WithArr size");
+static_assert(offsetof(WithArr, a) == 0, "WithArr.a");
+static_assert(offsetof(WithArr, xs) == 4, "WithArr.xs");
+static_assert(offsetof(WithArr, tail) == 16, "WithArr.tail");
+static_assert(sizeof(TrailingPad[3]) == 24, "TrailingPad[3] size");
+
+// Nested @layout(c) inside @layout(c)
+static_assert(sizeof(OuterC) == 16, "OuterC size");
+static_assert(offsetof(OuterC, a) == 0, "OuterC.a");
+static_assert(offsetof(OuterC, inner) == 4, "OuterC.inner");
+static_assert(offsetof(OuterC, b) == 12, "OuterC.b");
+
+// Packed nested struct inside @layout(c) keeps align 1
+static_assert(sizeof(CWithPacked) == 11, "CWithPacked size");
+static_assert(offsetof(CWithPacked, a) == 0, "CWithPacked.a");
+static_assert(offsetof(CWithPacked, p) == 1, "CWithPacked.p");
+static_assert(offsetof(CWithPacked, b) == 10, "CWithPacked.b");
+
+// @layout(c) nested inside packed keeps its own internal/trailing padding
+static_assert(sizeof(PackedWithC) == 10, "PackedWithC size");
+static_assert(offsetof(PackedWithC, a) == 0, "PackedWithC.a");
+static_assert(offsetof(PackedWithC, c) == 1, "PackedWithC.c");
+static_assert(offsetof(PackedWithC, b) == 9, "PackedWithC.b");
+
+// Slice and GC pointer (*T) fields have align 8
+static_assert(sizeof(WithSlice) == 32, "WithSlice size");
+static_assert(offsetof(WithSlice, tag) == 0, "WithSlice.tag");
+static_assert(offsetof(WithSlice, s) == 8, "WithSlice.s");
+static_assert(offsetof(WithSlice, tail) == 24, "WithSlice.tail");
+
+static_assert(sizeof(Node) == 24, "Node size");
+static_assert(offsetof(Node, tag) == 0, "Node.tag");
+static_assert(offsetof(Node, next) == 8, "Node.next");
+static_assert(offsetof(Node, val) == 16, "Node.val");
+
+// Struct defaults and empty struct
+static_assert(sizeof(WithDefaults) == 8, "WithDefaults size");
+static_assert(offsetof(WithDefaults, b) == 4, "WithDefaults.b");
+static_assert(sizeof(EmptyC) == 0, "EmptyC size");
+
+// Namespaced @layout(c)
+static_assert(sizeof(Abi::Header) == 8, "Abi::Header size");
+static_assert(offsetof(Abi::Header, ver) == 0, "Abi::Header.ver");
+static_assert(offsetof(Abi::Header, len) == 4, "Abi::Header.len");
+
+global g_basic: CBasic = CBasic { a: 5, b: 10000000000 };
+global g_arr: TrailingPad[2] = [
+    TrailingPad { x: 11, y: 1 },
+    TrailingPad { x: 22, y: 2 }
+];
+global g_hdr: Abi::Header = Abi::Header { ver: 3, len: 512 };
+
+fn bump_basic(s: CBasic) -> CBasic {
+    return CBasic { a: s.a + 1, b: s.b + 2 };
+}
+
+fn sum_multi(m: MultiAlign) -> i64 {
+    let flag: i64 = m.g ? 1 : 0;
+    return (m.a as i64) + (m.b as i64) + (m.c as i64) + (m.d as i64) +
+           (m.e as i64) + (m.f as i64) + flag;
+}
+
+fn bump_multi(m: MultiAlign) -> MultiAlign {
+    return MultiAlign {
+        a: m.a + 1,
+        b: m.b + 2,
+        c: m.c + 3,
+        d: m.d + 4,
+        e: m.e + 5,
+        f: m.f + 6.0,
+        g: !m.g
+    };
+}
+
+fn bump_outer(o: OuterC) -> OuterC {
+    return OuterC {
+        a: o.a + 1,
+        inner: TrailingPad { x: o.inner.x + 10, y: o.inner.y + 2 },
+        b: o.b + 3
+    };
+}
+
+fn bump_arr_struct(w: WithArr) -> WithArr {
+    return WithArr {
+        a: w.a + 1,
+        xs: [w.xs[0] + 1, w.xs[1] + 2, w.xs[2] + 3],
+        tail: w.tail + 4
+    };
+}
+
+fn main() -> i64 {
+    // Verify global initializers respect aligned offsets
+    if (g_basic.a != 5 || g_basic.b != 10000000000) { return 1; }
+    if (g_arr[0].x != 11 || g_arr[0].y != 1) { return 2; }
+    if (g_arr[1].x != 22 || g_arr[1].y != 2) { return 3; }
+    if (g_hdr.ver != 3 || g_hdr.len != 512) { return 4; }
+
+    // Pass/return by value (<= 16 bytes)
+    let b1: CBasic = bump_basic(g_basic);
+    if (b1.a != 6 || b1.b != 10000000002) { return 5; }
+
+    // Pass/return by value (> 16 bytes, indirect ABI)
+    let m0: MultiAlign = MultiAlign { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6.0, g: true };
+    if (sum_multi(m0) != 22) { return 6; }
+    let m1: MultiAlign = bump_multi(m0);
+    if (m1.a != 2 || m1.b != 4 || m1.c != 6 || m1.d != 8 || m1.e != 10 || m1.f != 12.0 || m1.g) { return 7; }
+
+    // Nested @layout(c)
+    let o0: OuterC = OuterC { a: 10, inner: TrailingPad { x: 100, y: 20 }, b: 30 };
+    let o1: OuterC = bump_outer(o0);
+    if (o1.a != 11 || o1.inner.x != 110 || o1.inner.y != 22 || o1.b != 33) { return 8; }
+
+    // Mixed @layout(c) and packed
+    let cp: CWithPacked = CWithPacked { a: 9, p: PackedBasic { a: 8, b: 9876543210 }, b: 7 };
+    if (cp.a != 9 || cp.p.a != 8 || cp.p.b != 9876543210 || cp.b != 7) { return 9; }
+    let pc: PackedWithC = PackedWithC { a: 4, c: TrailingPad { x: 123456, y: 5 }, b: 6 };
+    if (pc.a != 4 || pc.c.x != 123456 || pc.c.y != 5 || pc.b != 6) { return 10; }
+
+    // Fixed array field
+    let wa0: WithArr = WithArr { a: 1, xs: [10, 20, 30], tail: 2 };
+    let wa1: WithArr = bump_arr_struct(wa0);
+    if (wa1.a != 2 || wa1.xs[0] != 11 || wa1.xs[1] != 22 || wa1.xs[2] != 33 || wa1.tail != 6) { return 11; }
+
+    // Fixed array of @layout(c) structs with loop mutation
+    let mut pads: TrailingPad[3] = [
+        TrailingPad { x: 1, y: 10 },
+        TrailingPad { x: 2, y: 20 },
+        TrailingPad { x: 3, y: 30 }
+    ];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        pads[i].x = pads[i].x + 100;
+        pads[i].y = pads[i].y + 5;
+    }
+    if (pads[0].x != 101 || pads[0].y != 15) { return 12; }
+    if (pads[1].x != 102 || pads[1].y != 25) { return 13; }
+    if (pads[2].x != 103 || pads[2].y != 35) { return 14; }
+
+    // Struct with slice field
+    let msg: u8[] = "ok";
+    let ws: WithSlice = WithSlice { tag: 99, s: msg, tail: 77 };
+    if (ws.tag != 99 || ws.s.len != 2 || ws.s[0] != 111 || ws.s[1] != 107 || ws.tail != 77) { return 15; }
+
+    // Struct with *T GC pointer field
+    let n: Node = Node { tag: 12, next: null, val: 345 };
+    if (n.tag != 12 || n.next != null || n.val != 345) { return 16; }
+
+    // Struct defaults
+    let d: WithDefaults = WithDefaults {};
+    if (d.a != 7 || d.b != 42) { return 17; }
+
+    // Reassignment in a loop
+    let mut acc: CBasic = CBasic { a: 0, b: 0 };
+    for (let mut j: i64 = 0; j < 4; j += 1) {
+        acc = bump_basic(acc);
+    }
+    if (acc.a != 4 || acc.b != 8) { return 18; }
+
+    // Runtime sizeof / offsetof match static_assert
+    if (sizeof(CBasic) != 16 || offsetof(CBasic, b) != 8) { return 19; }
+    if (sizeof(PackedBasic) != 9 || offsetof(PackedBasic, b) != 1) { return 20; }
+    if (sizeof(OuterC) != 16 || offsetof(OuterC, inner) != 4 || offsetof(OuterC, b) != 12) { return 21; }
+
+    return 0;
+}

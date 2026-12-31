@@ -3251,6 +3251,10 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
                 }
                 return;
             }
+            // GA-LANG-17: zero padding bytes for aligned (@layout(c) / host) structs
+            // so padding is deterministic and never leaks stale stack bytes.
+            if (layout.alignment > 1)
+                zero_frame_bytes(dst_off, layout.size, value.loc);
             for (const auto& kv : lit->fields) {
                 auto fit = layout.fields.find(kv.first);
                 if (fit != layout.fields.end())

@@ -1,0 +1,4 @@
+// expect-error: unknown layout 'rust' in '@layout' on struct 'S'; supported layouts: c
+@layout(rust)
+struct S { x: i32; }
+fn main() -> i64 { return 0; }

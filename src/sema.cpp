@@ -166,6 +166,15 @@ static bool is_valid_enum_backing_prim(Prim p) {
            p == Prim::U8 || p == Prim::U16 || p == Prim::U32 || p == Prim::U64;
 }
 
+static bool struct_decl_has_c_layout(const StructDecl& sd) {
+    for (const auto& a : sd.annotations) {
+        if (a.name == "layout" && a.args.size() == 1 && a.args[0] == "c" &&
+            (a.arg_is_ident.empty() || a.arg_is_ident[0]))
+            return true;
+    }
+    return false;
+}
+
 StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTable* host) {
     // F48: when the host's by-value struct table is supplied, script layouts
     // are computed against it (a script field of a host struct type gets the
@@ -181,7 +190,7 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
     for (auto& sd : prog.structs) decls[sd.name] = &sd;
     for (auto& ed : prog.enums) if (ed.is_payload()) payload_decls[ed.name] = &ed;
 
-    std::function<int64_t(const Type&)> size_of;
+    std::function<int64_t(const Type&, uint32_t&)> size_align_of;
     std::function<bool(const std::string&)> build_payload_enum = [&](const std::string& name) {
         if (out.count(name)) return true;
         auto ei = payload_decls.find(name);
@@ -224,7 +233,8 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
             int64_t rel = 0;
             for (const auto& fd : v.fields) {
                 if (!fd.ty) { active.erase(name); return false; }
-                int64_t sz = size_of(*fd.ty);
+                uint32_t ignored_align = 1;
+                int64_t sz = size_align_of(*fd.ty, ignored_align);
                 if (sz < 0 || sz > INT32_MAX || rel > INT32_MAX - sz) {
                     active.erase(name);
                     return false;
@@ -265,11 +275,28 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
             active.erase(name);   // F111: too deep - leave it out of the table
             return false;
         }
+        // GA-LANG-17: opt-in `@layout(c)` computes natural field alignment and
+        // trailing struct padding per C ABI rules; default remains packed (align 1).
+        const bool c_layout = struct_decl_has_c_layout(*di->second);
         StructLayout layout;
         int64_t off = 0;
+        uint32_t struct_align = 1;
         for (auto& fd : di->second->fields) {
-            int64_t sz = size_of(*fd.ty);
-            if (sz < 0 || sz > INT32_MAX || off > INT32_MAX - sz) {
+            uint32_t fa = 1;
+            int64_t sz = size_align_of(*fd.ty, fa);
+            if (sz < 0 || sz > INT32_MAX) {
+                active.erase(name);
+                return false;
+            }
+            if (c_layout) {
+                if (fa == 0 || (fa & (fa - 1)) != 0 || fa > 64u) {
+                    active.erase(name);
+                    return false;
+                }
+                if (fa > struct_align) struct_align = fa;
+                off = (off + int64_t(fa) - 1) & ~int64_t(fa - 1);
+            }
+            if (off > INT32_MAX - sz) {
                 active.erase(name);
                 return false;
             }
@@ -277,19 +304,30 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
             layout.field_names.push_back(fd.name);
             off += sz;
         }
+        if (c_layout) {
+            // Trailing padding: round size up to the struct's max field alignment.
+            if (off > INT32_MAX - int64_t(struct_align - 1)) {
+                active.erase(name);
+                return false;
+            }
+            off = (off + int64_t(struct_align) - 1) & ~int64_t(struct_align - 1);
+        }
         active.erase(name);
         layout.size = int32_t(off);
-        layout.alignment = 1;  // script structs are packed (no alignment padding)
+        layout.alignment = c_layout ? struct_align : 1u;  // default script structs are packed (alignment 1)
         out[name] = std::move(layout);
         return true;
     };
-    size_of = [&](const Type& t) -> int64_t {
-        if (t.is_gc_ref) return 8;     // managed GC reference: 8 bytes (allows recursive structs like `*Node`)
-        if (t.is_slice || t.is_lambda) return 16;
+    size_align_of = [&](const Type& t, uint32_t& out_align) -> int64_t {
+        if (t.is_gc_ref) { out_align = 8; return 8; }      // managed GC reference: 8 bytes (allows recursive structs like `*Node`)
+        if (t.is_slice || t.is_lambda) { out_align = 8; return 16; }
+        if (t.is_fn_handle) { out_align = 8; return 8; }
         if (t.array_len) {
             if (!t.elem || t.array_len > uint32_t(MAX_ARRAY_LEN)) return -1;
-            int64_t es = size_of(*t.elem);
+            uint32_t ea = 1;
+            int64_t es = size_align_of(*t.elem, ea);
             if (es < 0 || es > INT32_MAX / int64_t(t.array_len)) return -1;
+            out_align = ea;
             return es * int64_t(t.array_len);
         }
         if (!t.struct_name.empty()) {
@@ -299,15 +337,22 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
             auto di = decls.find(t.struct_name);
             auto ei = payload_decls.find(t.struct_name);
             if (di == decls.end() && ei == payload_decls.end()) {
-                // F48: a host-registered by-value struct has its real size.
+                // F48: a host-registered by-value struct has its real size and alignment.
                 auto hi = out.find(t.struct_name);
-                if (hi != out.end()) return hi->second.size;
+                if (hi != out.end()) {
+                    out_align = hi->second.alignment ? hi->second.alignment : 1u;
+                    return hi->second.size;
+                }
+                out_align = 8;
                 return 8;  // opaque handle
             }
             if (!build(t.struct_name)) return -1;
-            return out.at(t.struct_name).size;
+            const StructLayout& nested = out.at(t.struct_name);
+            out_align = nested.alignment ? nested.alignment : 1u;
+            return nested.size;
         }
         int64_t size = int64_t(t.byte_size());
+        out_align = t.align();
         return size > 0 ? size : -1;
     };
     for (auto& sd : prog.structs) build(sd.name);
@@ -568,6 +613,10 @@ static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
     if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) {
         if (e.ty && e.ty->is_error) return false;
         out = int64_t(sz->resolved); return true;   // set by sema when the type is known
+    }
+    if (g_fold_casts) if (auto* off = ast_as<const OffsetofExpr*>(&e)) {
+        if (e.ty && e.ty->is_error) return false;
+        out = int64_t(off->resolved); return true;  // set by sema when struct + field are known
     }
     if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
@@ -2739,6 +2788,12 @@ struct Checker {
     }
     bool layout_is_consistent(const StructLayout& L, std::string& why) const {
         if (L.size < 0) { why = "negative size"; return false; }
+        if (L.alignment < 1u || L.alignment > 64u || (L.alignment & (L.alignment - 1u)) != 0u) {
+            why = "invalid alignment"; return false;
+        }
+        if (L.size % int32_t(L.alignment) != 0) {
+            why = "size is not a multiple of alignment"; return false;
+        }
         std::vector<std::pair<int64_t, int64_t>> extents;
         for (const auto& kv : L.fields) {
             int64_t sz = final_value_bytes(kv.second.ty);
@@ -7642,15 +7697,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* o = ast_as<OffsetofExpr*>(&e)) {
         if (o->ty && is_payload_enum_type(o->ty.get())) {
             sema_err("offsetof is not supported on a payload enum type", o->loc.line, o->loc.col);
+            e.ty = err_type(); return e.ty;
         } else if (tc::is_bounded(o->ty.get())) {
             sema_err("offsetof is not supported on a bounded list type", o->loc.line, o->loc.col);
+            e.ty = err_type(); return e.ty;
         } else if (!o->ty->is_struct() || !structs || !structs->count(o->ty->struct_name)) {
             sema_err("unknown struct type '" + o->ty->to_string() + "' in offsetof", o->loc.line, o->loc.col);
+            e.ty = err_type(); return e.ty;
         } else {
             auto& layout = structs->at(o->ty->struct_name);
             auto fit = layout.fields.find(o->field);
-            if (fit == layout.fields.end())
+            if (fit == layout.fields.end()) {
                 sema_err("struct '" + o->ty->struct_name + "' has no field '" + o->field + "'", o->loc.line, o->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
             else o->resolved = uint64_t(fit->second.offset);
         }
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
@@ -12497,6 +12557,11 @@ SemaResult sema(Program& prog,
         for (const auto& f : prog.funcs) {
             if (f.is_lambda) continue;
             for (const auto& a : f.annotations) {
+                if (a.name == "layout") {
+                    const uint32_t ln = a.line ? a.line : f.loc.line, cl = a.line ? a.col : f.loc.col;
+                    c.sema_err("'@layout' is only valid on struct declarations, not on fn '" + f.name + "'", ln, cl);
+                    continue;
+                }
                 if (std::find(known.begin(), known.end(), a.name) != known.end()) continue;
                 const uint32_t ln = a.line ? a.line : f.loc.line, cl = a.line ? a.col : f.loc.col;
                 const std::string nearest = ember::suggest_nearest(a.name, known);
@@ -12508,6 +12573,48 @@ SemaResult sema(Program& prog,
                     for (const auto& k : known) list += (list.empty() ? "@" : ", @") + k;
                     c.sema_warn("unknown annotation '@" + a.name + "' on fn '" + f.name + "' has no effect unless the host reads it; "
                         "the language's own are " + list, ln, cl);
+                }
+            }
+        }
+        // GA-LANG-17: validate struct annotations (`@layout(c)` only).
+        static const std::vector<std::string> known_struct = {"layout"};
+        for (const auto& sd : prog.structs) {
+            if (sd.synthesized) continue;
+            bool seen_layout = false;
+            for (const auto& a : sd.annotations) {
+                const uint32_t ln = a.line ? a.line : sd.loc.line, cl = a.line ? a.col : sd.loc.col;
+                if (a.name != "layout") {
+                    const std::string nearest = ember::suggest_nearest(a.name, known_struct);
+                    if (!nearest.empty())
+                        c.sema_err("unknown annotation '@" + a.name + "' on struct '" + sd.name + "': did you mean '@" + nearest + "'?",
+                            ln, cl);
+                    else
+                        c.sema_err("unknown annotation '@" + a.name + "' on struct '" + sd.name + "': only '@layout(c)' is supported on structs",
+                            ln, cl);
+                    continue;
+                }
+                if (seen_layout) {
+                    c.sema_err("duplicate '@layout' annotation on struct '" + sd.name + "'", ln, cl);
+                    continue;
+                }
+                seen_layout = true;
+                if (a.args.size() != 1) {
+                    c.sema_err("'@layout' on struct '" + sd.name + "' expects exactly 1 argument ('c'), got " +
+                        std::to_string(a.args.size()), ln, cl);
+                    continue;
+                }
+                if (!a.arg_is_ident.empty() && !a.arg_is_ident[0]) {
+                    c.sema_err("'@layout' on struct '" + sd.name + "' expects a layout identifier ('c'), not a literal",
+                        ln, cl);
+                    continue;
+                }
+                if (a.args[0] != "c") {
+                    if (a.args[0] == "packed")
+                        c.sema_err("unknown layout 'packed' in '@layout' on struct '" + sd.name +
+                            "'; packed is already the default layout (supported: c)", ln, cl);
+                    else
+                        c.sema_err("unknown layout '" + a.args[0] + "' in '@layout' on struct '" + sd.name +
+                            "'; supported layouts: c", ln, cl);
                 }
             }
         }

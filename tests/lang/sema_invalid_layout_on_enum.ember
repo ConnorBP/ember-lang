@@ -1,0 +1,7 @@
+// expect-error: '@layout' is only valid on struct declarations, not on enums
+@layout(c)
+enum Shape {
+    Circle { r: f32 },
+    Empty
+}
+fn main() -> i64 { return 0; }

@@ -1,0 +1,4 @@
+// expect-error: '@layout' is only valid on struct declarations, not on globals
+@layout(c)
+global G: i64 = 0;
+fn main() -> i64 { return G; }

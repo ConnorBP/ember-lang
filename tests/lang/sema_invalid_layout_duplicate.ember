@@ -1,0 +1,5 @@
+// expect-error: duplicate '@layout' annotation on struct 'S'
+@layout(c)
+@layout(c)
+struct S { x: i32; }
+fn main() -> i64 { return 0; }

@@ -1,0 +1,4 @@
+// expect-error: unknown layout 'packed' in '@layout' on struct 'S'; packed is already the default layout (supported: c)
+@layout(packed)
+struct S { x: i32; }
+fn main() -> i64 { return 0; }

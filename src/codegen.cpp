@@ -2056,6 +2056,17 @@ struct CG {
                     }
                     return;
                 }
+                // GA-LANG-17: zero padding bytes for aligned (@layout(c) / host) structs
+                // so padding is deterministic and never leaks stale stack bytes.
+                if (layout.alignment > 1) {
+                    mov_imm64(Reg::rax, 0);
+                    for (int32_t k = 0; k < layout.size; ) {
+                        const int32_t rem = layout.size - k;
+                        const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+                        e.store_rax_elem(dst, off + k, c);
+                        k += c;
+                    }
+                }
                 for (const auto& kv : lit->fields) {
                     auto fit = layout.fields.find(kv.first);
                     if (fit != layout.fields.end())
