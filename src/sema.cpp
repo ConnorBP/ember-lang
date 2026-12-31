@@ -3227,74 +3227,82 @@ struct Checker {
             safety::throw_depth(ctx);
         }
     }
-    void lower_enum_access_expr(ExprPtr& slot) {
+    void lower_enum_access_expr(ExprPtr& root) {
         if (enum_walk_depth_ctx) return;
-        if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
-            --sema_prepass_depth;
-            enum_walk_depth_ctx = "sema::lower_enum_access_expr";
-            if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
-            return;
-        }
-        struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
-        const bool is_root = (sema_prepass_depth == 1);
-        if (!slot) return;
-        if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
-        if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
-        if (auto* ea = (len_pass || tc_pass) ? nullptr : ast_as<EnumAccessExpr*>(slot.get())) {
-            lower_enum_access_node(slot, ea);
-            return;
-        }
-        // recurse into every child ExprPtr slot of compound nodes
-        if (auto* b = ast_as<BinExpr*>(slot.get())) {
-            lower_enum_access_expr(b->lhs); lower_enum_access_expr(b->rhs);
-        } else if (auto* u = ast_as<UnaryExpr*>(slot.get())) {
-            lower_enum_access_expr(u->operand);
-        } else if (auto* c = ast_as<CastExpr*>(slot.get())) {
-            lower_enum_access_expr(c->operand);
-        } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
-            if (c->receiver) lower_enum_access_expr(c->receiver);
-            if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
-            if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
-            walk_saw_len = walk_saw_len || is_word(c->name, "len");
-            for (auto& a : c->args) lower_enum_access_expr(a);
-        } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
-            lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
-        } else if (auto* fl = ast_as<FieldExpr*>(slot.get())) {
-            lower_enum_access_expr(fl->base);
-        } else if (auto* v = ast_as<ViewExpr*>(slot.get())) {
-            lower_enum_access_expr(v->base);
-            if (v->lo) lower_enum_access_expr(v->lo);
-            if (v->hi) lower_enum_access_expr(v->hi);
-        } else if (auto* a = ast_as<AssignExpr*>(slot.get())) {
-            lower_enum_access_expr(a->target); lower_enum_access_expr(a->value);
-        } else if (auto* t = ast_as<TernaryExpr*>(slot.get())) {
-            lower_enum_access_expr(t->cond);
-            lower_enum_access_expr(t->then_e);
-            lower_enum_access_expr(t->else_e);
-        } else if (auto* sl = ast_as<StructLit*>(slot.get())) {
-            for (auto& kv : sl->fields) lower_enum_access_expr(kv.second);
-        } else if (auto* ne = ast_as<NewExpr*>(slot.get())) {
-            for (auto& kv : ne->fields) lower_enum_access_expr(kv.second);
-            for (auto& a : ne->args) lower_enum_access_expr(a);
-        } else if (auto* d = ast_as<DerefExpr*>(slot.get())) {
-            lower_enum_access_expr(d->operand);
-        } else if (auto* al = ast_as<ArrayLit*>(slot.get())) {
-            for (auto& el : al->elements) lower_enum_access_expr(el);
-        } else if (auto* le = ast_as<LambdaExpr*>(slot.get())) {
-            walk_saw_lambda = true;
-            if (len_scope_active()) {
-                auto it = lambda_len_vis.find(le->synthetic_fn_name);
-                if (it == lambda_len_vis.end())
-                    lambda_len_vis[le->synthetic_fn_name] = { len_visible, len_recv_visible };
-                else {
-                    it->second.first = it->second.first && len_visible;
-                    it->second.second = it->second.second && len_recv_visible;
+        if (!root) return;
+        // Iterative DFS with explicit worklist so deep expression chains
+        // (e.g. flat sum 20000 terms / sema_invalid_deep_nesting.ember) use
+        // O(1) native stack frames even under unoptimized Win64 builds.
+        const int base_depth = sema_prepass_depth;
+        const int cap = safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH);
+        std::vector<std::pair<ExprPtr*, int>> work;
+        work.reserve(64);
+        work.push_back({&root, base_depth + 1});
+        auto push = [&](ExprPtr& child, int d) {
+            if (child) work.push_back({&child, d});
+        };
+        while (!work.empty()) {
+            auto [slotp, d] = work.back();
+            work.pop_back();
+            ExprPtr& slot = *slotp;
+            if (!slot) continue;
+            if (d > cap || safety::stack_exhausted()) {
+                enum_walk_depth_ctx = "sema::lower_enum_access_expr";
+                if (base_depth == 0) throw_if_enum_walk_depth();
+                return;
+            }
+            if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
+            if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
+            if (auto* ea = (len_pass || tc_pass) ? nullptr : ast_as<EnumAccessExpr*>(slot.get())) {
+                lower_enum_access_node(slot, ea);
+                continue;
+            }
+            const int nd = d + 1;
+            // Push children in reverse order to preserve exact left-to-right pre-order DFS.
+            if (auto* b = ast_as<BinExpr*>(slot.get())) {
+                push(b->rhs, nd); push(b->lhs, nd);
+            } else if (auto* u = ast_as<UnaryExpr*>(slot.get())) {
+                push(u->operand, nd);
+            } else if (auto* c = ast_as<CastExpr*>(slot.get())) {
+                push(c->operand, nd);
+            } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
+                walk_saw_len = walk_saw_len || is_word(c->name, "len");
+                for (size_t i = c->args.size(); i-- > 0;) push(c->args[i], nd);
+                push(c->lambda_target, nd);
+                push(c->indirect_target, nd);
+                push(c->receiver, nd);
+            } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
+                push(ix->index, nd); push(ix->base, nd);
+            } else if (auto* fl = ast_as<FieldExpr*>(slot.get())) {
+                push(fl->base, nd);
+            } else if (auto* v = ast_as<ViewExpr*>(slot.get())) {
+                push(v->hi, nd); push(v->lo, nd); push(v->base, nd);
+            } else if (auto* a = ast_as<AssignExpr*>(slot.get())) {
+                push(a->value, nd); push(a->target, nd);
+            } else if (auto* t = ast_as<TernaryExpr*>(slot.get())) {
+                push(t->else_e, nd); push(t->then_e, nd); push(t->cond, nd);
+            } else if (auto* sl = ast_as<StructLit*>(slot.get())) {
+                for (size_t i = sl->fields.size(); i-- > 0;) push(sl->fields[i].second, nd);
+            } else if (auto* ne = ast_as<NewExpr*>(slot.get())) {
+                for (size_t i = ne->args.size(); i-- > 0;) push(ne->args[i], nd);
+                for (size_t i = ne->fields.size(); i-- > 0;) push(ne->fields[i].second, nd);
+            } else if (auto* d_ = ast_as<DerefExpr*>(slot.get())) {
+                push(d_->operand, nd);
+            } else if (auto* al = ast_as<ArrayLit*>(slot.get())) {
+                for (size_t i = al->elements.size(); i-- > 0;) push(al->elements[i], nd);
+            } else if (auto* le = ast_as<LambdaExpr*>(slot.get())) {
+                walk_saw_lambda = true;
+                if (len_scope_active()) {
+                    auto it = lambda_len_vis.find(le->synthetic_fn_name);
+                    if (it == lambda_len_vis.end())
+                        lambda_len_vis[le->synthetic_fn_name] = { len_visible, len_recv_visible };
+                    else {
+                        it->second.first = it->second.first && len_visible;
+                        it->second.second = it->second.second && len_recv_visible;
+                    }
                 }
             }
-        }
-        // leaves (IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr): no children
-        if (is_root && enum_walk_depth_ctx) {
-            throw_if_enum_walk_depth();
+            // leaves (IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr): no children
         }
     }
     void lower_enum_access_block(Block& b);

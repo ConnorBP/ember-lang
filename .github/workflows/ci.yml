@@ -122,7 +122,7 @@ jobs:
             rc=$?
             set +e
             echo "::group::Windows crash diagnostics"
-            ./frontend_robustness_test.exe
+            EMBER_ROBUSTNESS_TRACE=1 ./frontend_robustness_test.exe
             printf "frontend_robustness_test exit=%d\n" "$?"
             ./fuzz_batch_driver.exe --verbose --min-files 500 --min-emitted 880 ../tests/lang ../tests/fuzz/corpus fuzz_em_seeds > fuzz_diag.log 2>&1
             frc=$?
