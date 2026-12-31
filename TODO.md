@@ -1919,7 +1919,7 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] A button that copies the seed on the page. (`#btnWorldsSeed` in `#worldsRow` backed by `EP.WorldFile.readSeed()` reading checksummed `LWD1` slot 4 + slot 12 fallback, pure ASCII, verified in `world_file_test.cjs`.)
 - [ ] Two windows that make a world in the same moment can take the same slot; the later save wins.
 - [x] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more. (`op 307` in `cairnlight_worlds_test.cjs` now hashes `y = 10..57`; `20/20` distinct at both start and `(900, 400)`.)
-- [ ] One world out of a file: an import takes the place of all of them.
+- [x] One world out of a file: an import takes the place of all of them. (`EP.WorldFile.{listWorlds,mergeWorld,merge}` atomic single-world `LWD1` merge helpers + `#savesAskOne` inline radio picker UI in `web/console/{app.js,index.html,console.css}`; verified via `world_file_test.cjs` 190/190 and Chromium `worlds_check.mjs`.)
 
 ## Water That Is Not Made of Circles (2026-12-28)
 
