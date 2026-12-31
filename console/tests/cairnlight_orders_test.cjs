@@ -100,6 +100,10 @@ fn tick() {
     if (op == 106) { tracen(cw_there(ob_vph[ob_av]) ? 1 : 0); tracen(ob_skipped); }
     if (op == 108) { let y: i64 = cw_ground(load(51), load(52), 24) - 1; tracen(vox_get(load(51), y, load(52)) == B_LAMP && vox_get(load(51), y - 1, load(52)) == B_WOOD && vox_get(load(51), y - 2, load(52)) == B_WOOD ? 1 : 0); }
     if (op == 109) { for (let mut s: i64 = 0; s < 3; s += 1) { let i: i64 = ob_oi[s]; tracen(ob_og[s]); tracen(ob_next(i) ? 1 : 0); tracen(ob_known(i) ? 1 : 0); tracen(ob_next(i) && river_between(fw_mx, fw_mz, ft_mx[i], ft_mz[i]) ? 1 : 0); } }
+    if (op == 111) { let mut p: i64[6]; let mut c: i64 = 0; let mut w: i64 = 0; for (let mut i: i64 = 0; i < fw_n; i += 1) { p[i] = fw_st[i]; } for (let mut n: i64 = 0; n < load(51); n += 1) { g_time += 1; g_play_t += 1; ll_tick(); for (let mut i: i64 = 0; i < fw_n; i += 1) { if (fw_st[i] != p[i] && fw_kd[i] < CW_JOBS) { c += 1; } p[i] = fw_st[i]; if (fw_ld[i] != 0) { w = 1; } } } tracen(c); tracen(w); }
+    if (op == 112) { let mut b: i64 = 0 - 1; for (let mut i: i64 = 0; i < fw_n; i += 1) { if (cw_h[i] > 700) { b = i; } } if (b >= 0) { fw_st[b] = W_LOST; } tracen(b); }
+    if (op == 113) { tracen(fw_by(load(51)) - fw_vy * 256); }
+    if (op == 114) { ob_choose(load(51)); tracen(ob_drawing(ob_av, 1)); }
     if (op == 110) { bt_on = true; bt_id = load(51); let n: i64 = load(53); for (let mut i: i64 = 0; i < n; i += 1) { bt_sp = load(52); ld_boats_tick(); } bt_on = false; ld_was_boat = false; tracen(thing_get(load(51), 5)); }
 }
 `;
@@ -268,7 +272,7 @@ async function partWeak() {
 const HOLLOW = 32;
 function parseArr(name, file) { const m = fs.readFileSync(path.join(DIR, file || 'long_build.ember'), 'utf8').match(new RegExp('const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]')); return m[1].replace(/\/\/[^\n]*/g, '').split(',').map((t) => t.trim()).filter((t) => t).map((t) => t.startsWith('0 - ') ? -(+t.slice(4)) : (/^[A-Z][A-Z_0-9]*$/.test(t) ? K[t] : +t)); }
 const BDS = []; { const src = fs.readFileSync(path.join(DIR, 'long_marks.ember'), 'utf8');          // the drawings are text: six numbers and a letter for each box, a small one for a hollow box
-  for (let d = 0; d < 8; d++) { const m = src.match(new RegExp('if \\(d == ' + d + '\\) \\{ bd_read\\(r"""([^"]*)"""')); BDS.push(m[1].trim().split(/\s+/).map((w) => /^-?\d+$/.test(w) ? +w : (w >= 'a' ? w.charCodeAt(0) - 97 + HOLLOW : w.charCodeAt(0) - 65))); if (BDS[d].length % 7) throw new Error('drawing ' + d + ' is not made of boxes'); } }
+  for (let d = 0; d < 8; d++) { const m = src.match(new RegExp('if \\(d == ' + d + '\\) \\{\\s*bd_read\\(r"""([^"]*)"""')); BDS.push(m[1].trim().split(/\s+/).map((w) => /^-?\d+$/.test(w) ? +w : (w >= 'a' ? w.charCodeAt(0) - 97 + HOLLOW : w.charCodeAt(0) - 65))); if (BDS[d].length % 7) throw new Error('drawing ' + d + ' is not made of boxes'); } }
 const BDLAND = parseArr('BD_LAND');
 function drawing(d) { const a = BDS[d], boxes = []; for (let i = 0; i < a.length; i += 7) boxes.push(a.slice(i, i + 7)); return boxes; }
 function cellsOf(d) { const out = []; for (const b of drawing(d)) for (let y = b[1]; y <= b[4]; y++) for (let z = b[2]; z <= b[5]; z++) for (let x = b[0]; x <= b[3]; x++) { if (b[6] >= HOLLOW && x !== b[0] && x !== b[3] && z !== b[2] && z !== b[5]) continue; out.push([x, y, z, b[6] % HOLLOW]); } return out; }
@@ -322,7 +326,7 @@ async function partBoard() {
     check(second === m, 'the second from a burning land behind those, or it is iron (' + second + ' of ' + m + ')');
     check(third === m && spray >= m / 5, 'the third from a land only seen, ' + spray + ' of ' + m + ' times a good that spray spoils'); }
   g.cmd(7, 100); const a1 = g.ob(g.cmd(84)).og.join(), a2 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 100 + 2 * 43200); const a3 = g.ob(g.cmd(84)).og.join(); g.cmd(7, 3 * 43200 + 5); const a4 = g.ob(g.cmd(84)).og.join();
-  check(a1 === a2 && a1 === a3, 'the board stays the same for three days (' + a1 + ')'); check(a1 !== a4 || true, 'and changes on the fourth (' + a4 + ')');
+  check(a1 === a2 && a1 === a3, 'the board stays the same for three days (' + a1 + ')'); check(a1 !== a4, 'and changes on the fourth (' + a4 + ')');
   // ---- take ONE ----
   g.cmd(7, 100); g.ready(g.vx + 3, g.vy, g.vz - 5); g.run(30);
   let r = g.ob(g.cmd(72)); check(r.pan === 1, 'USE on the board opens the list of three');
@@ -422,8 +426,8 @@ async function partStages() {
     if (!check(V !== null, WL[land] + ': a village is found')) continue;
     g.ready(V.vx, V.vy, V.vz - 22); g.cmd(4, V.mx, V.mz); g.run(1); g.run(3300);
     let r = g.ob(g.cmd(66)); if (!check(r.av >= 0 && r.stage === 1 && r.kind === land, WL[land] + ': the village is awake, stage 1')) continue;
-    // blocks of yours stand where the workshop comes: bricks in its wall, a heap of earth in another, a seedling inside. None is replaced
-    const mine = land === 0 ? [[14, 1, 7, K.B_BRICKS], [18, 1, 3, K.B_TURF], [13, 0, 4, K.B_SPROUT], [14, 4, 5, K.B_CRATE], [16, 5, 3, K.B_LOAM]] : [];
+    // blocks of yours stand where the workshop comes: bricks in its wall, a heap of earth in another, a seedling inside, and a pit goes down where its floor comes (you may be in it). None is replaced
+    const mine = land === 0 ? [[14, 1, 7, K.B_BRICKS], [18, 1, 3, K.B_TURF], [13, 0, 4, K.B_SPROUT], [14, 4, 5, K.B_CRATE], [16, 5, 3, K.B_LOAM], [16, -1, 5, 0], [16, -2, 5, 0], [16, -3, 5, 0]] : [];
     for (const [x, y, z, v] of mine) g.cmd(9, V.vx + x, V.vy + y, V.vz + z, v);
     const isMine = (x, y, z) => mine.some((m) => m[0] === x && m[1] === y && m[2] === z);
     const b0 = buildIt(g, V, 1, 0);
@@ -431,11 +435,11 @@ async function partStages() {
     check(r && r.phase === 2 && r.stage === 2 && b0.lost === 0 && b0.restarts >= 40, WL[land] + ': the workshop is built over ' + b0.restarts + ' restarts, one at every tenth block, stage 2 (steps lost: ' + b0.lost + ')');
     const df = diff(g, V, 4, land, isMine);
     check(df.bad === 0 && df.solid > 250, WL[land] + ': every one of the ' + df.n + ' cells of the workshop is as drawn, the scaffold is gone (' + df.bad + ' wrong ' + df.first + ')');
-    if (mine.length) check(mine.every(([x, y, z, v]) => g.get(V.vx + x, V.vy + y, V.vz + z) === v) && r.blk >= 3, 'your five blocks in its place (bricks, earth, a seedling, a crate) stand as they were, and the village counted those in its walls (' + r.blk + ')');
+    if (mine.length) check(mine.every(([x, y, z, v]) => g.get(V.vx + x, V.vy + y, V.vz + z) === v) && r.blk >= 4, 'your five blocks in its place (bricks, earth, a seedling, a crate) and your pit are as they were, and the village counted those in its walls and its floor (' + r.blk + ')');
     const s0 = sees(g, V, 4); seenAll.push(['workshop', WL[land], s0]);
     const link = land % 2 === 0 ? 2 : 3;
     if (land === 0) { Vm = V; check(!seek(g), 'Meadows: no water that carries a boat within ' + K.MH_FAR + ' blocks');
-      g.cmd(72); g.cmd(73, 0, 3); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); check(r.phase === 3 && g.cmd(88)[0] === K.OB_M_NOWATER, 'so a harbour cannot be chosen there, and the board says why'); g.cmd(73, 0, 0); }
+      g.cmd(72); g.run(200); g.cmd(73, 0, 3); r = g.ob(g.cmd(65, 0, 0, 0, 0).slice(1)); check(r.phase === 3 && g.cmd(88)[0] === K.OB_M_NOWATER, 'so a harbour cannot be chosen there, and the board says why'); g.cmd(73, 0, 0); }
     const b1 = buildIt(g, V, 4, link, { restart: true });
     r = b1.fin;
     check(r && r.phase === 5 && r.stage === 3 && b1.lost === 0, WL[land] + ': the ' + LINKS[link] + ' is built over ' + b1.restarts + ' restarts, stage 3 (steps lost: ' + b1.lost + ')');
@@ -454,9 +458,11 @@ async function partStages() {
     const h = await awake({ land: 8, mx: 0, mz: 1 }), V = h; h.ready(V.vx, V.vy, V.vz - 14); h.run(30);
     buildIt(h, V, 1, 0, { restart: false });
     check(seek(h), 'a village of the Low Fens (land 8): the Wicks find open water');
-    const b1 = buildIt(h, V, 4, 1), r = b1.fin, d1 = diff(h, V, 5, 2, () => false), at = placer(h, V, 5), bell = at(-2, 3, 2), root = at(0, 1, 0);
+    const at = placer(h, V, 5), mine = [[3, 8, 4, K.B_LEAF], [0, 5, 8, K.B_REEDS], [7, 12, 3, K.B_RLEAF]]; for (const [x, y, z, v] of mine) h.cmd(9, ...at(x, y, z), v);
+    const b1 = buildIt(h, V, 4, 1), r = b1.fin, d1 = diff(h, V, 5, 2, (x, y, z) => mine.some((m) => m[0] === x && m[1] === y && m[2] === z)), bell = at(-2, 3, 2), root = at(0, 1, 0);
     check(r && r.phase === 5 && r.stage === 3 && b1.lost === 0, 'the harbour is built over ' + b1.restarts + ' restarts, stage 3 (steps lost: ' + b1.lost + ')');
     check(d1.bad === 0 && d1.solid > 120, 'every one of the ' + d1.n + ' cells of the harbour is as drawn (' + d1.bad + ' wrong ' + d1.first + ')');
+    check(mine.every(([x, y, z, v]) => h.get(...at(x, y, z)) === v), 'leaves and reeds of yours that hang where its crane and its lantern come are left alone');
     const far = Math.round(Math.hypot(root[0] - V.vx, root[2] - V.vz)); let deep = 0; for (const [u, w] of [[-4, 4], [-4, 6], [0, 10]]) { const c = at(u, 0, w); if ([0, 1, 2].every((y) => h.get(c[0], K.LL_SEA - y, c[2]) === K.B_WATER)) deep++; }
     check(far > 22 && far <= K.MH_FAR * 1.42 && deep === 3 && h.get(...bell) === K.B_BELL, 'it lies ' + far + ' blocks from the square, at water three deep, its bell on a pile');
     let lamps = 0; for (let x = -K.MH_FAR; x <= K.MH_FAR; x++) for (let z = -K.MH_FAR; z <= K.MH_FAR; z++) { if (Math.max(Math.abs(x), Math.abs(z)) < 23 || Math.hypot(x, z) > far) continue; if (h.cmd(108, V.vx + x, V.vz + z)[0] === 1) lamps++; }
@@ -503,6 +509,10 @@ async function partCrew() {
   check(c.early === 0 && c.both === 0, 'nothing is built before it is there, and it is one load all the way');
   g.run(400); let r = g.ob(g.cmd(66));
   check(r.phase === 0 && r.step === K.BM_STAKE && r.step === drawing(4).slice(0, 5).reduce((s, b) => s + (b[3] - b[0] + 1) * (b[4] - b[1] + 1) * (b[5] - b[2] + 1), 0) && g.get(g.vx + 9, g.vy + 5, g.vz + 1) === K.B_LADDER_1 + 1, 'the place is staked out: ' + r.step + ' steps, and the village waits for one more load');
+  // ---- while one carries, the others go on with what they do (they were called to order every sixteen ticks, and stood and started) ----
+  const calm = async (patch) => { const q = await awake({ patch }); q.ready(q.vx, q.vy, q.vz - 14); q.run(60); q.cmd(105, 0, 1); let n = 0, c2 = 0; for (let i = 0; i < 20; i++) { const u = q.cmd(111, 20); if (u[1]) c2++; n += u[0]; } return [n, c2]; };
+  { const [n, w] = await calm(); check(n <= 24 && w >= 4, 'while one carries the load the others go on with what they do (' + n + ' starts and stops in 400 ticks)');
+    const [m] = await calm([['long_crew.ember', 'if (!free && !cw_builds())', 'if (!todo && !cw_builds())']]); control(m > 60, 'called to order all the time they start and stop ' + m + ' times'); }
   // ---- the second one, with a restart while it is in a Wick's arms: it is carried once more, never lost, never two ----
   c = carry(g, 1, 3, 3600, { restartAt: 3 });
   check(c.done >= 0 && c.both === 0 && c.max === 1, 'the second load, a restart while it is carried: it comes all the same, one load at every look (after ' + c.done + ' ticks)');
@@ -511,6 +521,8 @@ async function partCrew() {
   let high = 0, work = 0, haul = 0, looks = 0, grow = []; for (let t = 0; t < 1800; t += 30) { g.run(30); const w = crewOf(g).w; looks++; if (w.some((x) => x.kd === K.CW_WORK && x.h > 700)) high++; if (w.some((x) => x.kd === K.CW_WORK)) work++; if (w.some((x) => x.kd === K.CW_BRING)) haul++; grow.push(g.ob(g.cmd(66)).step); }
   check(work > looks / 2 && high > looks / 4 && haul > looks / 6, 'while it goes on Wicks work at it (' + work + ' of ' + looks + ' looks), stand on the scaffold (' + high + ') and bring blocks (' + haul + ')');
   check(grow[grow.length - 1] - grow[0] > 120 && grow.every((s, i) => i === 0 || s >= grow[i - 1]), 'the wall grows: step ' + grow[0] + ' to ' + grow[grow.length - 1] + ' in half a minute');
+  // ---- one that loses its flame up on the scaffold does not hang in the air when that is taken away ----
+  { let b = -1; for (let t = 0; t < 40 && b < 0; t++) { b = g.cmd(112)[0]; if (b < 0) g.run(30); } const y0 = b >= 0 ? g.cmd(113, b)[0] : 0; const e = buildIt2(g); g.run(200); const y1 = b >= 0 ? g.cmd(113, b)[0] : 999; check(b >= 0 && y0 > 600 && e && e.phase === 2 && y1 < 64, 'a Wick that loses its flame on the scaffold sits on the ground when the scaffold is gone (height ' + y0 + ' and ' + y1 + ' of 256 a block)'); }
   // ---- you stand in the way, a load of yours lies there: it waits for the one and moves the other ----
   g = await awake(); g.ready(g.vx, g.vy, g.vz - 14); g.run(60);
   const cell = [g.vx + 12, g.vy, g.vz + 7];
@@ -532,7 +544,7 @@ async function partCrew() {
   const broken = async (patch) => { const q = await awake({ patch }); q.ready(q.vx, q.vy, q.vz - 14); q.run(60); return q; };
   { const q = await broken([['long_crew.ember', 'fn cw_job(i: i64) -> bool {', 'fn cw_job(i: i64) -> bool { if (true) { return false; }']]); const k = carry(q, 0, 1, 1200); control(k.seen === 0, 'when no Wick takes a load up, nobody is seen carrying one'); }
   { const q = await broken([['long_board.ember', 'put32(a, p + 3, ob_vstep[i]); p += 4;', 'put32(a, p + 3, 0); p += 4;']]); const k = buildIt(q, q, 1, 0, { max: 60 }); control(k.lost > 0 && !k.fin, 'when the step is not stored the building begins anew at every restart and never ends (' + k.lost + ' times)'); }
-  { const q = await broken([['long_build.ember', 'if (v == 0) { return true; }', 'if (true) { return true; }']]); q.cmd(9, q.vx + 14, q.vy + 1, q.vz + 7, K.B_BRICKS); buildIt(q, q, 1, 0, { restart: false }); control(q.get(q.vx + 14, q.vy + 1, q.vz + 7) !== K.B_BRICKS, 'when every cell may be taken your bricks are gone'); }
+  { const q = await broken([['long_build.ember', 'if (v == 0) { return d == 5 || bd_cy != 0 - 1; }', 'if (true) { return true; }']]); q.cmd(9, q.vx + 14, q.vy + 1, q.vz + 7, K.B_BRICKS); q.cmd(9, q.vx + 16, q.vy - 1, q.vz + 5, 0); buildIt(q, q, 1, 0, { restart: false }); control(q.get(q.vx + 14, q.vy + 1, q.vz + 7) !== K.B_BRICKS && q.get(q.vx + 16, q.vy - 1, q.vz + 5) !== 0, 'when every cell may be taken your bricks are gone and your pit is closed'); }
   { const q = await broken([['long_crew.ember', 'if (o > 0) { if (!cw_aside(o)) { return false; } }', '']]); q.cmd(7, 36000); q.cmd(68, K.LD_KIND, q.vx + 12, q.vy, q.vz + 7, 4, 3000, 0); buildIt(q, q, 1, 0, { restart: false }); const l = q.cmd(69, q.vx, q.vz, 30, K.LD_KIND); control(l[0] !== 1 || q.get(l[1], l[2], l[3]) !== 0, 'when loads are not moved the wall stands on yours'); }
 }
 function buildIt2(g) { for (let t = 0; t < 120; t++) { g.run(80); const r = g.ob(g.cmd(66)); if (r.phase !== 1) return r; } return null; }
@@ -557,6 +569,10 @@ async function partOld() {
     const dh = diff(h, h, 1, 0); check(h.ob(h.cmd(66)).phase === 5 && dh.bad === 0, 'it is finished: ' + dh.n + ' cells, ' + dh.bad + ' wrong ' + dh.first);
     const bx = h.vx + 24; h.ready(bx, h.vy, h.vz); h.run(3); h.cmd(68, K.BT_KIND, bx, h.vy, h.vz, 0, 0, 0, 0); h.ready(h.vx - 8, h.vy, h.vz - 4); h.run(3);
     const u = h.cmd(65, K.B_BELL, h.vx - 8, h.vy + 2, h.vz + 2), at = h.cmd(69, px, pz, 5, K.BT_KIND); check(u[0] === 1 && at[0] >= 1 && at[2] === K.LL_SEA + 1, 'its bell still brings the boat to the nearest water'); }
+  // the older station gets no line (a block of yours stands on it): you choose again, and the mast is the older one, for the older hall stands where the new one would
+  { const old = async (patch) => { const q = await awake({ patch }); q.ready(q.vx, q.vy, q.vz - 22); q.run(30); q.cmd(89, 4, 2, 5); q.cmd(96, 0); q.cmd(9, q.vx - 9, q.vy, q.vz - 4, K.B_BRICKS); for (let t = 0; t < 120 && q.ob(q.cmd(66)).phase === 4; t++) q.run(80); const p = q.ob(q.cmd(66)).phase; q.cmd(73, 2, 3); const dr = q.cmd(114, 2)[0]; for (let t = 0; t < 120 && q.ob(q.cmd(66)).phase === 4; t++) q.run(80); return [p, dr, q.ob(q.cmd(66)), diff(q, q, dr, 0)]; };
+    const [p, dr, e, dm] = await old(); check(p === 3 && dr === 3 && e.phase === 5 && dm.bad === 0, 'an older station that gets no line asks again; the mast then is the older one and stands whole (' + dm.bad + ' of ' + dm.n + ' wrong)');
+    const [, d2, , dn] = await old([['long_board.ember', '== bd_block(fw_kind, BD_ROOF) ? 0 : 2)', '== bd_block(fw_kind, BD_ROOF) ? 2 : 2)']]); control(d2 === 7 && dn.bad > 10, 'the new mast there would lack ' + dn.bad + ' of its blocks'); }
   // a finished old village: nothing is changed in it any more
   { g.cmd(89, 5, 3, 5); g.cmd(96, 0); o = g.cmd(102); const before = []; const box = []; for (let x = -12; x <= 19; x += 1) for (let z = -8; z <= 10; z += 1) for (let y = 0; y <= 6; y += 2) box.push([g.vx + x, g.vy + y, g.vz + z]); for (const c of box) before.push(g.get(...c)); g.run(1500);
     let ch = 0; box.forEach((c, i) => { const v = g.get(...c); if (v !== before[i] && !(v >= K.B_DOOR && v < K.B_LADDER_1 + 3)) ch++; }); check(o[2] === 5 && o[0] === 0 && ch === 0 && g.ob(g.cmd(66)).phase === 5, 'an old village that is finished stays as it stands: ' + ch + ' of ' + box.length + ' cells changed in 1,500 ticks'); }

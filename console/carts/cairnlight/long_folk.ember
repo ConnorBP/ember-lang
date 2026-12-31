@@ -247,7 +247,7 @@ fn fw_one(i: i64) {
   if (fw_ws >= 1 && fw_tk >= fw_t0 + i * 250 + 60 && fw_stage() >= 1) { fw_dwell(i, 30 + i * 11, 0); sfx_step(); }
   return;
  }
- if (st == W_LOST) { return; }
+ if (st == W_LOST) { if (cw_h[i] > 0) { body_step(FW_BODY + i); } return; }          // (one that lost its flame up on the scaffold comes down when that is taken away)
  if (st == W_GIFT) { fw_gift_step(i); body_step(FW_BODY + i); return; }
  if (fw_kd[i] >= CW_JOBS) { cw_one(i); return; }
  if (st == W_WALK) { fw_walk(i); }

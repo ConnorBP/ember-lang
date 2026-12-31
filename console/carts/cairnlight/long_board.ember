@@ -121,9 +121,10 @@ fn ob_choose(row: i64) {
         ob_tk_v = 0 - 1; save_soon(); return;
     }
     if (a == 3) {
-        if (row == 0 && !ob_water) { ob_say(OB_M_NOWATER); return; }
+        if (row == 0 && !ob_water) { if (mh_r > MH_FAR) { ob_say(OB_M_NOWATER); } return; }          // (they still look: the line says so)
         if (row == 1 && !ob_room) { ob_say(OB_M_NOROOM); return; }
-        ob_vver[ob_av] |= 2; ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
+        // (an older station that got no line has left its hall where the mast would stand: there the older mast, on the other side of the square)
+        ob_vver[ob_av] = (ob_vver[ob_av] & 1) | (row == 2 && vox_get(fw_vx - 8, fw_vy + 3, fw_vz + 8) == bd_block(fw_kind, BD_ROOF) ? 0 : 2); ob_vlink[ob_av] = row + 1; ob_vph[ob_av] = 4; ob_vstep[ob_av] = 0; ob_vblk[ob_av] = 0; ob_pan = 0; ob_say(OB_M_LINK); save_soon(); return;
     }
     // the list: a row takes an order; the row after the last gives it up
     if (ob_tk_v >= 0) { if (row == 3) { ob_tk_v = 0 - 1; ob_pan = 0; ob_say(OB_M_GAVE); save_soon(); } else { ob_say(OB_M_ONE); } return; }
@@ -174,7 +175,7 @@ fn ob_deliver_tick() {
 }
 // one cell of drawing d (bd_cell and bd_place have said which): v is what stands there. 0: nothing to do (it stands already, or something of yours does), 1: put, 2: somebody or something is in the way, it waits
 fn ob_put(d: i64, v: i64) -> i64 {
-    if (bd_cls == BD_LANE) { mh_lamp(bd_cx); return 1; }
+    if (bd_cls == BD_LANE) { return mh_lamp(bd_cx) ? 1 : 2; }
     if (bd_cls == BD_LINE) { return station_offer(bd_x, bd_y, bd_z, 1) ? 1 : 3; }
     let want: i64 = bd_block(fw_kind, bd_cls);
     if (v == want) { return 0; }
@@ -288,7 +289,7 @@ fn ob_panel() {
         ob_row(22, 24, ob_cur == 0); if (!ob_water) { color(C_DIM); } text(ob_cur == 0 ? "> HARBOUR: JETTY AND CRANE" : "  HARBOUR: JETTY AND CRANE");
         cursor(24, 36); color(ob_cur == 0 ? C_SAND : C_DIM);
         if (ob_water) { text("WATER: "); num(dist2d(fw_vx, fw_vz, mh_sx, mh_sz)); text(" BLOCKS "); fi_dir(mh_sx - fw_vx, mh_sz - fw_vz); }
-        else if (mh_r <= MH_FAR) { text("THE WICKS LOOK FOR WATER"); } else { text("NO OPEN WATER WITHIN 72 BLOCKS"); }
+        else if (mh_r <= MH_FAR) { text("THE WICKS LOOK FOR WATER"); } else { text("NO DEEP WATER WITHIN 72 BLOCKS"); }
         ob_row(52, 24, ob_cur == 1); if (!ob_room) { color(C_DIM); } text(ob_cur == 1 ? "> STATION: ROOF, LINE, BELL" : "  STATION: ROOF, LINE, BELL");
         cursor(24, 66); color(ob_cur == 1 ? C_SAND : C_DIM); text(ob_room ? "ITS BELL BRINGS A CART" : "NO ROOM WEST OF THE SQUARE");
         ob_row(82, 24, ob_cur == 2); text(ob_cur == 2 ? "> MAST: A LIGHT BY NIGHT" : "  MAST: A LIGHT BY NIGHT");
@@ -297,7 +298,7 @@ fn ob_panel() {
     }
 }
 fn ob_msg_text(m: i64) -> i64 {          // (row by row as the numbers OB_M_* run; 18: the link is to be chosen)
-    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO OPEN WATER NEAR: NO HARBOUR|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO DEEP WATER NEAR THE VILLAGE|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
     if (m != OB_M_BLOCKED) { return x; }
     num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }

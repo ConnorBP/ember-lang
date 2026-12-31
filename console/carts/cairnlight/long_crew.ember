@@ -153,10 +153,10 @@ fn cw_tick() {
         cw_arm[k] = 0 - 1; if (i < fw_n && fw_ld[i] != 0) { fw_ld[i] = 0; cw_lx[k] = fw_bx(i) >> 8; cw_lz[k] = fw_bz(i) >> 8; cw_ly[k] = max(fw_by(i) >> 8, 1); }
     }
     if ((g_play_t & 15) != 3) { return; }
-    let mut todo: bool = false;
-    for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { todo = true; } }
+    let mut todo: bool = false; let mut free: bool = false;          // a load is not where it belongs yet; ... and nobody is after it
+    for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0 && (cw_p(vi, k) != cw_to(k) || cw_ly[k] != 0)) { todo = true; if (cw_arm[k] < 0) { free = true; } } }
     if (todo) { cw_wait += 1; if (cw_wait > 240) { cw_wait = 0; for (let mut k: i64 = 0; k < 5; k += 1) { if (cw_g(vi, k) >= 0) { cw_put(vi, k, cw_g(vi, k), cw_to(k)); cw_ly[k] = 0; cw_arm[k] = 0 - 1; } } for (let mut i: i64 = 0; i < 6; i += 1) { fw_ld[i] = 0; } save_soon(); } }
-    if (!todo && !cw_builds()) { return; }
+    if (!free && !cw_builds()) { return; }          // (while the last one is carried the others go on with what they do)
     for (let mut i: i64 = 0; i < fw_n; i += 1) {
         if (cw_able(i) && fw_kd[i] < CW_JOBS && !(fw_sp_t > 0 && fw_sp_i == i) && !(fw_st[i] == W_DWELL && fw_tm[i] < 40)) { fw_cr[i] = 0; fw_dwell(i, 4 + i * 6, 0); }          // (it stands a moment, then it chooses: fw_choose asks cw_job first)
     }
@@ -250,11 +250,12 @@ fn mh_quay() -> bool {          // the water beside the jetty where the boat com
     for (let mut w: i64 = 4; w <= 8; w += 2) { if (mh_deep(0 - 4, w)) { ob_hbx = mh_x; ob_hbz = mh_z; return true; } }
     return false;
 }
-// lantern post j on the way from the village's edge to the harbour: every nine blocks one, on the land's own ground only
-fn mh_lamp(j: i64) {
-    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return; }
+// lantern post j on the way from the village's edge to the harbour: every nine blocks one, on the land's own ground only. false: somebody stands there, it waits
+fn mh_lamp(j: i64) -> bool {
+    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return true; }
     let x: i64 = cw_x + (dx * t - dz * 2) / l; let z: i64 = cw_z + (dz * t + dx * 2) / l; let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / l);
-    let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST) || !cw_clear(x, y, z)) { return; }          // (not on a floor of yours, not in water)
-    for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return; } }
-    vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP);
+    let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST)) { return true; }          // (not on a floor of yours, not in water)
+    for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return true; } }
+    for (let mut u: i64 = 0; u < 3; u += 1) { if (!cw_clear(x, y + u, z)) { return false; } }
+    vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP); return true;
 }

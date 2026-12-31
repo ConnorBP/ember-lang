@@ -12,7 +12,7 @@ const BD_LAND: i64[24] = [
     B_PLASTER, B_THATCH, B_BOARDS,         // Meadows
     B_WOOD, B_ROOF, B_BOARDS,              // Emberwood
     B_BOARDS, B_THATCH, B_BOARDS,          // Low Fens
-    B_SLATEBRICK, B_SLATE, B_STONE,        // The Teeth
+    B_SLATEBRICK, B_SLATE, B_SLATE,        // The Teeth (not emberstone: a floor of it was 28 of what an order pays two of)
     B_BRICKS, B_SNOW, B_SLATE,             // The Rime
     B_PLASTER, B_ROOF, B_CRUST,            // Pale Sands (sand falls: no sand in a wall)
     B_CRUST, B_PLASTER, B_CRUST,           // The Kettles
@@ -83,11 +83,11 @@ fn bd_own(v: i64, x: i64, z: i64) -> bool {
     if (ax <= 1 || az <= 1 || (ax < 6 && az < 6)) { return v == B_ROAD; }
     return v == (fw_kind <= LL_WOOD ? B_TURF : ll_top(fw_kind, fw_vy, x, z));
 }
-// may the block of the cell be put into a cell that holds v? Air always; at floor level the land's own ground; at the water water, reeds and leaves; and a block that the drawing itself put there before.
-// Anything else is somebody's (a wall, a chest, a heap of earth of yours): it stays, and the village counts it
+// may the block of the cell be put into a cell that holds v? Air, but not at floor level: the flat has no holes, so a hole there is yours, and you may be down in it; at floor level the land's own ground; at the
+// harbour water, and reeds where they grow; and a block that the drawing itself put there before. Anything else is somebody's (a wall, a chest, a heap of earth of yours): it stays, and the village counts it
 fn bd_may(d: i64, land: i64, v: i64) -> bool {
-    if (v == 0) { return true; }
-    if (d == 5) { if (is_water(v) || v == B_REEDS || v == B_LEAF || v == B_RLEAF) { return true; } }
+    if (v == 0) { return d == 5 || bd_cy != 0 - 1; }
+    if (d == 5) { if (is_water(v) || (v == B_REEDS && bd_cy == 1)) { return true; } }
     else if (bd_cy == 0 - 1 && bd_own(v, bd_x, bd_z)) { return true; }
     let p: i64 = bd_prev(land, bd_cx, bd_cy, bd_cz);
     return p >= 0 && v == p;
