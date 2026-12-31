@@ -22,8 +22,10 @@ constexpr int kStepsPerSecond = 60;
 
 // ---- limits ---------------------------------------------------------------------------------------------------------------
 // The caller sets them; the browser and the server must use the same ones. work_step, work_entry and depth can change a result,
-// so they stand in the head of the log and a replay with other ones is refused. A value outside [least, most] refuses the start.
-// Work is counted in units: one lowered instruction, plus what a native charges. (about 6 to 9 ns a unit, plan section 7)
+// so they stand in the head of the log and a replay with other ones is refused. steps, log_bytes and work_run can only end a run
+// early, never change one that finished: they are the caller's own, and work_run is the price of a replay (2 to 9 ns a unit, plan
+// section 7). A value outside [least, most] refuses the start.
+// Work is counted in units: one lowered instruction, plus what a native charges.
 struct EwLimits {
     uint32_t steps;        // steps a run may have
     uint32_t log_bytes;    // bytes a log may have, head included
@@ -31,25 +33,29 @@ struct EwLimits {
     uint32_t work_entry;   // units @entry may use
     uint32_t depth;        // calls inside calls
     uint32_t work_draw;    // units one @on_draw may use: never part of a result, not in the log
+    uint64_t work_run;     // units @entry and all steps may use together
 };
-static_assert(sizeof(EwLimits) == 24, "EwLimits");
-constexpr EwLimits kDefaultLimits = {36000, 262144, 1000000, 10000000, 256, 2000000};   // ten minutes, 256 KiB
-constexpr EwLimits kLeastLimits   = {1, 96, 1000, 1000, 8, 1000};
-constexpr EwLimits kMostLimits    = {10000000, 16777216, 2000000000, 2000000000, 1024, 2000000000};
+static_assert(sizeof(EwLimits) == 32 && offsetof(EwLimits, work_run) == 24, "EwLimits");
+constexpr EwLimits kDefaultLimits = {36000, 262144, 1000000, 10000000, 256, 2000000, 3000000000};   // ten minutes, 256 KiB, 83,000 units a step
+constexpr EwLimits kLeastLimits   = {1, 96, 1000, 1000, 8, 1000, 1000};
+// depth 512: V8's own stack ended at 1,280 levels (Node), 1,413 (a worker in Chromium), 2,608 (workerd), 2,779 (a page), optimised code
+constexpr EwLimits kMostLimits    = {10000000, 16777216, 2000000000, 2000000000, 512, 2000000000, 9007199254740991};
 
-constexpr uint32_t kMaxSourceBytes  = 1048576;
+constexpr uint32_t kMaxSourceBytes  = 1048576;    // a longer source is a "load" line and EW_NOT_STARTED
 constexpr uint32_t kMaxGlobalsBytes = 1048576;
 constexpr uint32_t kMaxListBytes    = 16777216;   // the memory of all growable lists and maps of one run
 constexpr uint32_t kMaxDiagRecords  = 50;
 constexpr uint32_t kMaxTraceBytes   = 8192;       // trace() and tracen(); older lines stay, newer ones are dropped
 constexpr int      kResultSlots     = 16;
-constexpr int64_t  kMaxResult       = 9007199254740991;   // 2^53 - 1: JavaScript reads a result as a plain number without loss
-constexpr int64_t  kMaxFinishReason = 2147483647;
+constexpr int64_t  kMaxResult       = 9007199254740991;   // 2^53 - 1: JavaScript reads a result as a plain number without loss.
+                                                          // result() traps for a value below -kMaxResult or above kMaxResult
+constexpr int64_t  kMaxFinishReason = 2147483647;         // finish() traps for a value below 0 or above this
 constexpr int      kViewLeast = 16, kViewMost = 4096;     // view(w, h, mode); without a call 640 x 360, fit
 constexpr int      kViewDefaultW = 640, kViewDefaultH = 360;
 enum EwViewMode : int32_t { EW_VIEW_FIT = 0, EW_VIEW_EXPAND = 1 };
 constexpr int      kSprites = 256, kSpriteMost = 256;     // ids 0..255; 1 to 256 pixels each way
 constexpr int      kPalette = 16;                         // the colours of sprites written as text; starts as Ember Pocket's
+constexpr uint32_t kMaxImageName = 255;                   // bytes of the name in image("name", id), at least 1; else it traps
 
 // ---- phases ---------------------------------------------------------------------------------------------------------------
 enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
@@ -58,7 +64,7 @@ enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
 // Called in another phase it traps, wherever the call stands: the native itself looks at the phase when it runs, so a shared
 // helper, a function handle or a lambda is no way around it. A game's own function of the same name replaces the native.
 // ext_math's natives come on top (f64_bits and f32_bits give one fixed pattern for every NaN), and the ones behind T[..] and
-// map[K]V: those that change a list or a map trap in @on_draw.
+// map[K]V (EW_HIDDEN_NATIVE_LIST below).
 #define EW_NATIVE_LIST(X) \
     X("rnd", "i", "i", 7) X("step", "", "i", 7) X("trace", "t", "v", 7) X("tracen", "i", "v", 7) \
     X("view", "iii", "v", 1) X("sprite", "ti", "v", 1) X("image", "ti", "v", 1) X("palette_set", "ii", "v", 1) \
@@ -79,6 +85,22 @@ enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
     X("cursor", "ii", "v", 4) X("textsize", "i", "v", 4) X("text", "t", "v", 4) X("num", "i", "v", 4) X("numz", "ii", "v", 4) \
     X("textw", "t", "i", 4)
 
+// The natives behind T[..] and map[K]V, which sema puts in for push(xs, v), m[k] = v and the like: X(name, in @on_draw). In @entry and
+// @on_step they work as in every Ember program. In @on_draw
+//   0  traps before it touches the store
+//   1  works: it only reads
+//   2  looks the key up (__ember_map_find): the place of a key that is there, a trap for a new one. sema makes a put of EVERY m[k] = v
+// A name that begins with __ember_ and is not in this list traps in @on_draw, so what the language adds later is shut until looked at.
+// For a game that means: in @on_draw xs[i] = v, m[k] = v for a key that is there and m[k].f = v work and are put back afterwards; push,
+// pop, insert, remove, remove_swap, clear, resize, reserve, xs = ys, a new key, a text as the value of a map, and a local T[..] or
+// map (a hidden global that its `let` empties) trap. Arrays and bounded lists T[..N] are free.
+#define EW_HIDDEN_NATIVE_LIST(X) \
+    X("__ember_list_push", 0) X("__ember_list_insert", 0) X("__ember_list_pop", 0) X("__ember_list_remove", 0) \
+    X("__ember_list_remove_swap", 0) X("__ember_list_set_len", 0) X("__ember_list_reserve", 0) \
+    X("__ember_map_find", 1) X("__ember_map_at", 1) X("__ember_map_found", 1) X("__ember_map_find_text", 1) X("__ember_map_at_text", 1) \
+    X("__ember_text_eq", 1) X("__ember_map_put", 2) X("__ember_map_put_text", 2) \
+    X("__ember_map_remove", 0) X("__ember_map_remove_text", 0) X("__ember_map_set_text", 0)
+
 // ---- one step's input ----------------------------------------------------------------------------------------------------
 struct EwInput {
     uint32_t keys[4];      // bit k % 32 of word k / 32: key k is held
@@ -88,8 +110,12 @@ struct EwInput {
     int8_t wheel;          // whole notches since the step before, up (away from the player) is positive
     uint8_t flags;         // EwInputFlag bits
     uint8_t zero;          // 0
+    // EW_BAD_INPUT: a key that is not in EW_KEY_LIST, a button or flag bit beyond the known ones, zero != 0, wheel -128, a mouse place
+    // of -32768, or in fit mode one beyond +- 4 w, +- 4 h (half the view in 1/8 units).
 };
 static_assert(sizeof(EwInput) == 24 && offsetof(EwInput, mouse_x) == 16 && offsetof(EwInput, buttons) == 20, "EwInput");
+// The numbers of the bits, as mouse(b) and MOUSE_* use them. The order is that of MouseEvent.buttons, not of MouseEvent.button (where 1 is
+// the middle one). JavaScript has the bits themselves: BUTTON_MASK.
 enum EwButton : uint8_t { EW_LEFT = 0, EW_RIGHT = 1, EW_MIDDLE = 2, EW_BACK = 3, EW_FORWARD = 4, EW_BUTTONS = 5 };
 enum EwInputFlag : uint8_t { EW_MOUSE_IN = 1, EW_FOCUSED = 2, EW_FLAGS_ALL = 3 };
 
@@ -130,13 +156,17 @@ enum EwStatus : int32_t {
     EW_TRAPPED = 2,        // a trap in @entry or @on_step: the run is invalid (ew_diag says where)
     EW_NOT_STARTED = 3,    // the source does not compile, or a limit is out of range (ew_diag)
     EW_STEP_LIMIT = 4,     // limits.steps were played without a finish
-    EW_LOG_LIMIT = 5       // the log of the next step would pass limits.log_bytes
+    EW_LOG_LIMIT = 5,      // with EW_RECORD: the log with the step asked for would pass limits.log_bytes; that step was not played
+    EW_WORK_LIMIT = 6      // @entry and the steps have used limits.work_run units or more together, without a finish
 };
-// what ew_step answers besides a status: nothing has happened
+// After a step (and after @entry) the first of these that fits: trapped, finished, step limit, work limit. Memory that ran out in
+// @entry or a step counts as a trap ("internal" line in ew_diag).
+// What ew_step answers besides a status, in this order, before anything has happened: the run is over, the record is not allowed.
 constexpr int32_t EW_RUN_IS_OVER = -1, EW_BAD_INPUT = -2;
 
 // Why a replay is no valid finished run. Checked in the order: 1 2 3 4 5 6 7 8 9 11 10, then the whole body (12 to 15), then the
-// source is compiled (19) and @entry runs, then 14 for a mouse outside the view, then the steps (16, 18, 20), at the end 17.
+// source is compiled (19) and @entry runs (18, 20, 21), then 14 for a mouse outside the view anywhere in the log, then the steps (16,
+// 18, 20, 21), at the end 17. 22 can come at any point.
 enum EwReason : int32_t {
     EW_OK = 0,
     EW_R_TOO_BIG = 1,      // more bytes than limits.log_bytes
@@ -158,7 +188,10 @@ enum EwReason : int32_t {
     EW_R_NOT_FINISHED = 17,// all steps played, finish() never called
     EW_R_TRAP = 18,        // the run trapped (also in @entry)
     EW_R_COMPILE = 19,     // the source does not compile, or a limit is out of range
-    EW_R_MEMORY = 20       // the engine ran out of memory
+    EW_R_MEMORY = 20,      // the engine ran out of memory; also what JavaScript says when ew_replay gives null
+    EW_R_WORK = 21,        // the run used limits.work_run units without a finish: longer or dearer than the caller allows
+    EW_R_ENGINE_STOPPED = 22   // only from ember_window.mjs, never from the core: the JavaScript engine stopped the module (its stack was full,
+                           // an unreachable). It says nothing about the run: check it again or look at it, do not call it false
 };
 
 // ---- the log, version 1 ----------------------------------------------------------------------------------------------------
@@ -197,29 +230,34 @@ constexpr uint64_t kDrawStream = 0xd1b54a32d192ed03ull;
 // between them; an enum with payload its tag and the fields of that variant; T[] u64 its place in the globals block, i64 length,
 // the elements (place 2^64 - 1 and no elements if it should ever point outside); T[..] i64 length, the elements; a map i64 length,
 // then key and value in the map's order; a text in a map i64 length and its bytes. No address is ever part of it.
+// After a trap: the state as the trap left it, step and input those of the step that trapped.
 constexpr uint64_t kHashStart = 0xcbf29ce484222325ull, kHashFactor = 0x100000001b3ull;
 
 // ---- the draw list ---------------------------------------------------------------------------------------------------------
 // 32-bit words. Word 0 of a command is op | words << 8 (word 0 counted), so a reader can step over an op it does not know. Numbers
 // are f32 bits unless said otherwise. Places are units of the view from its middle, x to the right, y down; unit(), camera() and
-// zoom() are already worked in, so a command needs nothing from the ones before it, the clip excepted. Colours are the bytes r, g, b, a
-// in memory, not multiplied. unit(), camera(), zoom(), color(), tint(), scale(), turn(), pen(), cursor(), textsize() and the clip start
+// zoom() are already worked in (zoom also in w h r t s sx sy), so a command needs nothing from the ones before it, the clip excepted.
+// Later commands cover earlier ones. Colours are the bytes r, g, b, a in memory, not multiplied with a. unit(), camera(), zoom(), color(), tint(), scale(), turn(), pen(), cursor(), textsize() and the clip start
 // afresh with every @on_draw: 1, (0,0), 256, white, white, (256,256), 0, 1, (0,0), 1, none.
 enum EwDrawOp : uint32_t {
-    EW_D_CLEAR = 1,     // color: the view (fit) or the whole canvas (expand)
+    EW_D_CLEAR = 1,     // color: the view (fit) or the whole canvas (expand), its alpha counts as 255
     EW_D_RECT = 2,      // x y w h color            top left corner, w and h >= 0
     EW_D_FRAME = 3,     // x y w h t color          the outline, t thick, inside the rectangle
     EW_D_LINE = 4,      // x0 y0 x1 y1 t color      round ends
     EW_D_DISC = 5,      // x y r color
     EW_D_RING = 6,      // x y r t color            t thick, inside r
-    EW_D_SPRITE = 7,    // id|flags<<16 x y sx sy a tint   x y is the MIDDLE, sx sy the size of one pixel (after zoom), a the turn in radians, clockwise
-    EW_D_TEXT = 8,      // x y s color n(u32) bytes...     s the size of one font pixel, 4 s from letter to letter, 5 s high; one line; bytes filled up with 0
-    EW_D_CLIP = 9,      // x y w h                  whatever follows shows only here (never moved by the camera)
+    EW_D_SPRITE = 7,    // id|flags<<16 x y sx sy a tint   x y is the MIDDLE, sx sy the size of one pixel, a the turn in radians, clockwise;
+                        //                          first flipped (flags 1 x, 2 y), then turned; every pixel times tint / 255
+    EW_D_TEXT = 8,      // x y s color n(u32) bytes...     x y the top left corner, s the size of one font pixel, 4 s from letter to letter, 5 s
+                        //                          high; one line (a new line in text() is a new command); bytes filled up with 0; a byte
+                        //                          outside 32 to 126 shows as '?'
+    EW_D_CLIP = 9,      // x y w h                  whatever follows shows only here; unit() counts, camera() and zoom() do not
     EW_D_NOCLIP = 10    //
 };
 constexpr uint32_t kMaxDrawWords = 262144;   // 1 MiB. What does not fit any more is dropped and ew_draw_cut() says so; no trap.
 constexpr uint32_t kMaxTextBytes = 1024;     // of one text() call; the rest is not drawn
 constexpr int64_t  kDrawPlace = 1000000;     // places and sizes are clamped to +- this before unit() divides them
+// No command is made for: a width, height or radius of 0 or less, an empty text, spr() of an id nothing was put in.
 
 // ---- sound ----------------------------------------------------------------------------------------------------------------
 // The records of Ember Pocket (console/core/ember_console.hpp, 5 x i32: wave and flags, f0, f1, ms, volume), so that its player can
@@ -233,7 +271,8 @@ struct EwRun;   // everything one run owns
 
 // ---- the C interface ------------------------------------------------------------------------------------------------------
 // One thread at a time per process (the frontend keeps process-wide tables); any number of runs, one after another or side by side.
-// A pointer that a function gives stays good until the next call with the same run. No function throws.
+// A pointer that a function gives stays good until the next call with the same run. A source or log that is handed in is copied or done
+// with when the call returns. No function throws.
 using ember::window::EwInput;
 using ember::window::EwLimits;
 using ember::window::EwRun;
@@ -245,32 +284,43 @@ enum EwStartFlag : uint32_t {
 };
 
 EW_API uint32_t ew_abi_version(void);
-EW_API const uint8_t* ew_engine_hash(void);       // 32 bytes: SHA-256 of the .wasm file with these 32 bytes as 0xEE; natively all 0xEE
-EW_API const uint16_t* ew_font(void);             // 95 letters from ' ': 3 x 5 bits, the console's font (console_font.inc)
+// 32 bytes: SHA-256 of the .wasm file with these 32 bytes as 0xEE; natively all 0xEE. In the file they stand behind the 32 letters of
+// EW_ENGINE_MARK and a 0. The core defines them once, volatile const, all 0xEE; the build puts the hash there and refuses a file in
+// which the mark does not stand exactly once.
+#define EW_ENGINE_MARK "EMBER-WINDOW-ENGINE-HASH-FOLLOWS"
+EW_API const uint8_t* ew_engine_hash(void);
+// 95 letters from ' ', the console's font (console_font.inc): row r from the top, column c from the left is bit 3 * (4 - r) + 2 - c. a to z
+// have the pictures of A to Z.
+EW_API const uint16_t* ew_font(void);
 EW_API void* ew_alloc(uint32_t bytes);            // null when there is no memory
 EW_API void ew_free(void* p);
 
-// Compiles the source and runs @entry. Null only when there is no memory; else look at ew_status. limits: null = kDefaultLimits.
+// Compiles the source and runs @entry. Null only when there is no memory (then nothing is left behind); else look at ew_status:
+// EW_NOT_STARTED with lines in ew_diag, EW_TRAPPED for a trap in @entry, EW_WORK_LIMIT, EW_RUNNING. limits: null = kDefaultLimits.
 EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags);
 EW_API void ew_destroy(EwRun* run);               // null is allowed
 EW_API int32_t ew_status(const EwRun* run);
 EW_API EwInput* ew_input(EwRun* run);             // the caller writes the next step's record here (all zero at first; it stays as written)
 EW_API int32_t ew_step(EwRun* run);               // one step with that record: the new status, EW_RUN_IS_OVER or EW_BAD_INPUT
-EW_API uint32_t ew_steps(const EwRun* run);       // steps played
+EW_API uint32_t ew_steps(const EwRun* run);       // steps played, one that trapped included
 EW_API uint32_t ew_units(const EwRun* run);       // work of the last @entry, @on_step or @on_draw
+EW_API uint64_t ew_units_run(const EwRun* run);   // work of @entry and all steps together: what limits.work_run is compared with
 EW_API const int64_t* ew_results(const EwRun* run);   // 16
-EW_API int32_t ew_finish_reason(const EwRun* run);
-EW_API uint64_t ew_state_hash(const EwRun* run);
-EW_API const char* ew_diag(EwRun* run, uint32_t* len);    // lines "kind TAB line TAB column TAB text LF": lex parse sema load lower internal warn trap draw
+EW_API int32_t ew_finish_reason(const EwRun* run);    // 0 while finish() was not called
+EW_API uint64_t ew_state_hash(const EwRun* run);      // 0 when nothing was started (EW_NOT_STARTED)
+EW_API const char* ew_diag(EwRun* run, uint32_t* len);    // lines "kind TAB line TAB column TAB text LF" (kinds: lex parse
+                                                          // sema load lower internal warn trap draw); a TAB or LF in a text is a space
 EW_API const char* ew_trace(EwRun* run, uint32_t* len);
 EW_API void ew_trace_clear(EwRun* run);
 EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len);  // the log of all steps so far, head filled in; null without EW_RECORD
 
 // Plays a whole log: @entry and @on_step only. The run it gives is over; ew_reason says whether it counts, the other functions read it.
+// A log refused by its bytes alone (reasons 1 to 15) gives a run of status EW_NOT_STARTED: no steps, results 0. Null: no memory.
 EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags);
 EW_API int32_t ew_reason(const EwRun* run);       // EwReason; EW_OK also for a run of ew_start
 
-// The picture. alpha 0..255; view_w, view_h: what is visible, in units (fit: as in view()). Allowed in every status but EW_NOT_STARTED.
+// The picture. alpha is clamped to 0..255; view_w, view_h: what is visible, in units: in fit mode the view's own count whatever stands
+// here, in expand mode they are clamped to the view's own size .. 32767. Allowed in every status but EW_NOT_STARTED (then 1).
 // 0, or 1 when @on_draw trapped: a "draw" line in ew_diag (one, the last), an empty list, and the run itself unchanged.
 EW_API int32_t ew_draw(EwRun* run, int32_t alpha, int32_t view_w, int32_t view_h);
 EW_API const uint32_t* ew_draw_list(EwRun* run, uint32_t* words);

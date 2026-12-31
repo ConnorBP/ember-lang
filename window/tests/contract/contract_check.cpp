@@ -29,9 +29,16 @@ int main() {
     EW_NATIVE_LIST(X)
 #undef X
     check(int(natives.size()) == n, "a native stands twice");
-    const uint32_t* least = &kLeastLimits.steps; const uint32_t* usual = &kDefaultLimits.steps; const uint32_t* most = &kMostLimits.steps;
-    for (int i = 0; i < 6; ++i) check(least[i] <= usual[i] && usual[i] <= most[i], "a default limit outside its range");
+    int hidden = 0;
+#define X(name, rule) ++hidden; check(natives.insert(name).second, "a hidden native stands twice"); check((rule) >= 0 && (rule) <= 2, "rule of " name); \
+    check(std::strncmp(name, "__ember_", 8) == 0, "a hidden native without __ember_: " name);
+    EW_HIDDEN_NATIVE_LIST(X)
+#undef X
+#define L(f) check(kLeastLimits.f <= kDefaultLimits.f && kDefaultLimits.f <= kMostLimits.f, "a default limit outside its range: " #f);
+    L(steps) L(log_bytes) L(work_step) L(work_entry) L(depth) L(work_draw) L(work_run)
+#undef L
+    check(std::strlen(EW_ENGINE_MARK) == 32, "the mark of the engine hash has 32 letters");
     check(kViewMost * 4 <= 32767, "half the widest view does not fit the mouse's 16 bits in 1/8 units");
-    std::printf("%s: %d keys, %d constants, %d natives\n", fails ? "FAIL" : "PASS", keys, consts, n);
+    std::printf("%s: %d keys, %d constants, %d natives, %d hidden ones\n", fails ? "FAIL" : "PASS", keys, consts, n, hidden);
     return fails ? 1 : 0;
 }

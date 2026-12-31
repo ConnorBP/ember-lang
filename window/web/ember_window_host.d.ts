@@ -10,8 +10,12 @@ export interface HostOptions {
   images?: Record<string, PictureSource>;
   /** The run finished. The host has stopped stepping and goes on drawing. */
   onFinish?(end: { finishReason: number; steps: number; results: number[]; stateHash: string }): void;
-  /** The run stopped without a finish (a trap, the step or log limit), or @on_draw trapped, or a picture is missing, or WebGL2 is lost for good. */
-  onError?(error: { kind: 'run' | 'draw' | 'image' | 'webgl'; status: number; text: string; line: number; column: number }): void;
+  /**
+   * 'run': it stopped without a finish (a trap, the step, log or work limit; status says which). 'draw': \@on_draw trapped (told once for each
+   * place, the game goes on). 'image': a picture is missing. 'webgl': WebGL2 is not there or lost for good. 'engine': the engine crashed
+   * and the run is lost. After 'run', 'webgl' and 'engine' nothing steps any more. line and column are 0 when there is no place.
+   */
+  onError?(error: { kind: 'run' | 'draw' | 'image' | 'webgl' | 'engine'; status: number; text: string; line: number; column: number }): void;
   /** The tab was hidden (true) or shown (false). While hidden nothing steps. */
   onHidden?(hidden: boolean): void;
   /** Focus came (true) or went (false): a page can show "click to play". */

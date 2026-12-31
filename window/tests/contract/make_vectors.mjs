@@ -1,6 +1,7 @@
 // node make_vectors.mjs [--check]: writes vectors.json and vectors.txt beside it (or compares them) from reference.mjs and the twin of
 // contract_game.ember. Both say the same; the text is for the C++ tests, one vector a line, fields divided by a tab:
-//   random SEED rnd(6) rnd(1000) rnd(2^32) rnd(1) rnd(2^53-1) | good NAME SEED LOG STEPS FINISH_REASON HASH SLOT0..SLOT15 | bad NAME REASON LOG (seed 12345)
+//   random SEED rnd(6) rnd(1000) rnd(2^32) rnd(1) rnd(2^53-1) | good NAME SEED LOG STEPS FINISH_REASON HASH SLOT0..SLOT15 | bad NAME REASON LOG (seed 12345) |
+//   picture NAME BYTES: the draw list of ew_draw(alpha 0) after the last step of the good log of that name, as it lies in memory
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { DEFAULT_LIMITS, REASON as R } from '../../web/ember_window_const.mjs';
@@ -36,6 +37,10 @@ function twin(records, seed) {
   return { steps: step, finished: fin !== null, finishReason: fin, results: Array.from({ length: 16 }, (_, i) => results[i] || 0), stateHash: h.text() };
 }
 
+// what paint() of the game draws, as bytes: cls and one rectangle. An empty list means that @on_draw trapped.
+const word = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; }, f32 = (v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return b; }, colour = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
+const picture = hex(Buffer.concat([word(1 | 2 << 8), colour(0x101820ff), word(2 | 6 << 8), f32(-5), f32(-5), f32(10), f32(10), colour(0xffc040ff)]));
+
 const rec = (o = {}) => ({ ...ZERO, flags: 3, ...o }), many = (n, r) => Array.from({ length: n }, () => r);
 const runs = {
   short: { seed: 12345, records: [ZERO, ZERO, rec({ keys: [4], x: 80, y: -40 }), rec({ keys: [4], x: 81, y: -40, buttons: 1 }), rec({ x: 81, y: -40, buttons: 1, wheel: 2 }),
@@ -43,7 +48,7 @@ const runs = {
   long: { seed: 4294967295, records: [...many(200, rec()), ...Array.from({ length: 300 }, (_, i) => rec({ keys: i % 7 < 3 ? [4, 113] : [26], x: ((i * 37) % 2561) - 1280, y: ((i * 11) % 1441) - 720, buttons: i % 5 === 0 ? 1 : 0, wheel: i % 50 === 0 ? 1 : 0 })),
     ...many(128, ZERO), rec({ keys: [41] })] },
 };
-const good = Object.entries(runs).map(([name, v]) => { const log = makeLog(v.records, { seed: v.seed, limits, engine, source: sha }); return { name, seed: v.seed, log: hex(log), expect: twin(v.records, v.seed) }; });
+const good = Object.entries(runs).map(([name, v]) => { const log = makeLog(v.records, { seed: v.seed, limits, engine, source: sha }); return { name, seed: v.seed, log: hex(log), expect: twin(v.records, v.seed), picture }; });
 
 // one fault each, on the short log
 const base = Buffer.from(good[0].log, 'hex'), seed = runs.short.seed;
@@ -83,7 +88,7 @@ for (const [name, b, want] of bad) { const got = readLog(b, { seed, limits, engi
 const random = Object.fromEntries([0, 1, 12345, 4294967295].map((s) => { const q = new Random(s); return [s, [q.rnd(6), q.rnd(1000), q.rnd(4294967296), q.rnd(1), q.rnd(9007199254740991)]]; }));
 const text = JSON.stringify({ about: 'made by make_vectors.mjs; the engine hash in the logs is 32 x ee: read them with EW_ANY_ENGINE', source: 'contract_game.ember', sourceSha256: hex(sha), limits,
   random: { about: 'rnd(6), rnd(1000), rnd(2^32), rnd(1), rnd(2^53 - 1) after each seed', ...random }, good, badSeed: seed, bad: bad.map(([name, b, reason]) => ({ name, reason, log: hex(b) })) }, null, 1) + '\n';
-const lines = [...Object.entries(random).map(([s, v]) => ['random', s, ...v]), ...good.map((g) => ['good', g.name, g.seed, g.log, g.expect.steps, g.expect.finishReason, g.expect.stateHash, ...g.expect.results]), ...bad.map(([name, b, reason]) => ['bad', name, reason, hex(b) || '-'])];
+const lines = [...Object.entries(random).map(([s, v]) => ['random', s, ...v]), ...good.map((g) => ['good', g.name, g.seed, g.log, g.expect.steps, g.expect.finishReason, g.expect.stateHash, ...g.expect.results]), ...good.map((g) => ['picture', g.name, g.picture]), ...bad.map(([name, b, reason]) => ['bad', name, reason, hex(b) || '-'])];
 const files = { 'vectors.json': text, 'vectors.txt': lines.map((l) => l.join('\t')).join('\n') + '\n' };
 if (process.argv.includes('--check')) {
   let ok = true;

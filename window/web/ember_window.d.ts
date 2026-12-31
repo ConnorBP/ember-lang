@@ -11,10 +11,15 @@ export interface Limits {
   workStep?: number;
   /** Work units \@entry may use. Default 10000000. Part of the log. */
   workEntry?: number;
-  /** Calls inside calls, 8 to 1024. Default 256. Part of the log. */
+  /** Calls inside calls, 8 to 512. Default 256. Part of the log. */
   depth?: number;
   /** Work units one \@on_draw may use. Default 2000000. Never part of a result. */
   workDraw?: number;
+  /**
+   * Work units \@entry and all steps may use together. Default 3000000000. The price of a replay: count with 2 to 9 ns a unit. A run that
+   * passes it without a finish ends with STATUS.WORK_LIMIT, a replay with REASON.WORK. Not part of the log.
+   */
+  workRun?: number;
 }
 
 export interface EngineOptions {
@@ -53,12 +58,14 @@ export interface Diagnostic {
 
 /** What run.step takes. Everything left out is 0. */
 export interface StepInput {
-  /** Numbers of the held keys (KEYS), or the 128 bits as 4 words. */
-  keys?: Iterable<number> | Uint32Array;
+  /** Numbers of the held keys (KEYS), in any order. A Uint32Array here is a list of key numbers like any other. */
+  keys?: Iterable<number>;
+  /** The same as 128 bits: bit k % 32 of word k / 32. 4 words. Read instead of `keys` when both are there. */
+  keyBits?: Uint32Array;
   /** Whole numbers, 1/8 units from the middle of the view. */
   mouseX?: number;
   mouseY?: number;
-  /** BUTTON bits. */
+  /** BUTTON_MASK bits, as in MouseEvent.buttons. */
   buttons?: number;
   /** -127 to 127, up is positive. */
   wheel?: number;
@@ -66,10 +73,14 @@ export interface StepInput {
   focused?: boolean;
 }
 
-/** STATUS: 0 running, 1 finished, 2 trapped, 3 not started, 4 step limit, 5 log limit; from step() also -1 the run is over, -2 bad input. */
+/**
+ * STATUS: 0 running, 1 finished, 2 trapped, 3 not started, 4 step limit, 5 log limit, 6 work limit; from step() also -1 the run is over,
+ * -2 bad input: nothing was played, because a value of the StepInput does not belong into a record (an unknown key, a fraction, a mouse
+ * outside the view, ...).
+ */
 export type Status = number;
 
-/** 'ew1:' and 16 hexadecimal digits. Two runs in the same state give the same text. */
+/** 'ew1:' and 16 hexadecimal digits. Two runs in the same state give the same text. '' when nothing was started. */
 export type StateHash = string;
 
 export interface ReplayResult {
@@ -79,8 +90,10 @@ export interface ReplayResult {
   reason: number;
   /** The name of the reason in REASON, for messages. */
   reasonName: string;
-  /** Steps played (also when it failed on the way). */
+  /** Steps played (also when it failed on the way; 0 when the log was refused before). */
   steps: number;
+  /** Work units of \@entry and all steps: what limits.workRun is compared with. */
+  units: number;
   /** 16 whole numbers; slot 0 is the score. */
   results: number[];
   /** What the game gave to finish(); null when it did not finish. */
@@ -89,6 +102,12 @@ export interface ReplayResult {
   /** Compile errors, the trap. */
   diagnostics: Diagnostic[];
 }
+
+/*
+ * REASON.ENGINE_STOPPED (22) is no verdict on the run: the JavaScript engine stopped the module (its own stack was full). steps is 0, results
+ * are 0, stateHash ''. The engine has replaced itself: check the run once more, or keep it for a look. Every other reason but 20 (MEMORY)
+ * is a verdict and comes out the same each time.
+ */
 
 export interface Picture {
   /** The draw list (ember_window.hpp, EwDrawOp): a view of the engine's memory, good until the next call into the engine. */
@@ -116,8 +135,9 @@ export interface Sounds {
   mix: Int32Array;
 }
 
+/** After destroy() every call but destroy() throws code 'use'; after a crash of the engine every call but destroy() throws code 'crash'. */
 export interface Run {
-  /** Plays one step and gives the new status. Never throws because of the game. */
+  /** Plays one step and gives the new status. Never throws because of the game or the input. Without an argument: nothing held, mouse 0, 0. */
   step(input?: StepInput): Status;
   status(): Status;
   finished(): boolean;
@@ -125,13 +145,15 @@ export interface Run {
   steps(): number;
   results(): number[];
   stateHash(): StateHash;
-  /** A copy of the log of all steps so far. May be called again. Throws when the run was started with record: false. */
+  /** A copy of the log of all steps so far. May be called again. Throws 'use' when the run was started with record: false. */
   takeLog(): Uint8Array;
   diagnostics(): Diagnostic[];
   /** The lines of trace() and tracen() since the last call. */
   takeTrace(): string[];
   /** Work units of the last step or picture. */
   units(): number;
+  /** Work units of \@entry and all steps so far. */
+  unitsRun(): number;
   /** Gives the memory back. Every later call throws. A second destroy does nothing. */
   destroy(): void;
 
@@ -147,24 +169,41 @@ export interface Engine {
   /** 64 hexadecimal digits: which build this is. */
   readonly hash: string;
   readonly abiVersion: number;
-  /** Compiles the game and runs \@entry. Throws EmberWindowError with `diagnostics` when that fails. */
+  /**
+   * Compiles the game and runs \@entry. Throws EmberWindowError when that fails (code 'compile', 'trap' or 'memory').
+   * Compiling cannot be interrupted, and a source made for it can take many seconds: for sources of other people see window/README.md.
+   */
   start(options: StartOptions): Run;
-  /** Plays a log to its end, at once. Never throws because of the log or the game. */
+  /**
+   * Plays a log to its end, in one call. The log and the game never make it throw, a crash of the engine neither (REASON.ENGINE_STOPPED);
+   * only a wrong argument does (code 'use'). At most limits.workRun + limits.workStep units and one compile. For sources you trust, as start.
+   */
   replay(options: ReplayOptions): ReplayResult;
   /** Bytes of memory the engine holds (never shrinks). */
   memoryBytes(): number;
 }
 
 export declare class EmberWindowError extends Error {
-  /** 'compile' (diagnostics), 'module' (the module does not fit this file), 'use' (a wrong argument, a destroyed run), 'crash' (the engine broke; it has already replaced itself, runs it held are lost). */
-  code: 'compile' | 'module' | 'use' | 'crash';
+  /**
+   * 'compile'  the source is refused (diagnostics)
+   * 'trap'     \@entry trapped (diagnostics)
+   * 'memory'   the engine has no memory left for this run
+   * 'use'      a wrong argument: a limit outside its range or unknown, a seed that is no whole number of 32 bits, a run that was destroyed
+   * 'module'   the module does not fit this file (createEngine)
+   * 'crash'    the JavaScript engine stopped the module; the engine has already replaced itself, the runs it held are lost
+   */
+  code: 'compile' | 'trap' | 'memory' | 'use' | 'module' | 'crash';
+  /** Never missing; empty where there is nothing to say. */
   diagnostics: Diagnostic[];
 }
 
 export declare function createEngine(options: EngineOptions): Promise<Engine>;
 
 export declare const KEYS: Readonly<Record<string, number>>;
-export declare const BUTTON: Readonly<Record<'LEFT' | 'RIGHT' | 'MIDDLE' | 'BACK' | 'FORWARD', number>>;
+/** Bits, in the order of MouseEvent.buttons. (MOUSE_LEFT .. MOUSE_FORWARD in the language are the numbers 0 to 4 of these bits.) */
+export declare const BUTTON_MASK: Readonly<Record<'LEFT' | 'RIGHT' | 'MIDDLE' | 'BACK' | 'FORWARD', number>>;
 export declare const STATUS: Readonly<Record<string, number>>;
 export declare const REASON: Readonly<Record<string, number>>;
 export declare const DEFAULT_LIMITS: Readonly<Required<Limits>>;
+export declare const LEAST_LIMITS: Readonly<Required<Limits>>;
+export declare const MOST_LIMITS: Readonly<Required<Limits>>;

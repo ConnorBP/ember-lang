@@ -37,12 +37,14 @@ global words: map[string]i64;
     if (key(KEY_ESCAPE)) { finish(7); }
 }
 
-// nothing of this may show in the state
+// Nothing of this may show in the state, and all of it is allowed: a key that is there may get a new value (push, a new key and the like
+// would trap, and then the picture were empty: vectors.json holds the picture).
 @on_draw fn paint() {
     presses = 999;
     dots[0].x = rnd(9) as i32;
     if (len(trail) > 0) { trail[0] = -1; }
     if (has(near, 1 as u32)) { near[1 as u32] = -1; }
+    if (has(words, "hi")) { words["hi"] = -5; }
     cls(0x101820FF);
     color(0xFFC040FF);
     rect(-5, -5, 10, 10);
