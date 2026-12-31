@@ -116,7 +116,7 @@
     ['vox_toward', 'vox_toward(x: i64, y: i64, z: i64) -> i64', 'next cell to step to, or -1'],
     ['blob_save', 'blob_save(data: u8[], arg: i64) -> i64', 'hand bytes to the host: arg = slot 0..3 + 16 * length (at most 131072); save number or 0'],
     ['blob_load', 'blob_load(dst: u8[], slot: i64) -> i64', 'stored length, 0 none, minus the length if dst is too small'],
-    ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none 1 writing 2 stored 3 failed 4 damaged), 1 length, 2 save number'],
+    ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none or not readable yet, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 save number'],
     ['pad_caps', 'pad_caps() -> i64', 'what the player holds: 1 left stick, 2 right stick, 4 X Y, 8 shoulders, 16 triggers, 32 D-pad, 64 clicks, 128 keyboard, 256 mouse, 512 touch'],
     ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it'],
     ['gpu', 'gpu() -> i64', '0 the console draws shaders itself (use vox_draw), 1 a graphics chip draws them, 2 it does but the world is still being sent'],

@@ -392,7 +392,8 @@ key stops with its name (`the map 'lines' has no key 2`).
 A text has no length limit but the memory: the letters count against the 16 MiB of the lists and maps (256 MiB for `ember run`), and
 copying `n` bytes costs `n / 16` budget units. Writing the same entry again and again is fine: the letters of the replaced text are free,
 and the map moves its live letters into a second block when the first is full, so 100,000 rewrites of one entry take the memory of one
-text, not a hundred thousand. `console/examples/dialogue.ember` is a village that says what the story gives it.
+text, not a hundred thousand. Letters of replaced and removed values are reclaimed on compaction, and total held bytes stay under
+`16 * peak_live + 4 KiB` (verified by `list_store_test`). `console/examples/dialogue.ember` is a village that says what the story gives it.
 
 **Saving one.** Nothing saves a map by itself, with number keys neither: pack it into bytes and hand them to `blob_save`
 (each entry here is one length byte, the letters, and the value in 8 bytes).

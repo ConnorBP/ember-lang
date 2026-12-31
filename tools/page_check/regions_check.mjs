@@ -123,7 +123,16 @@ async function openTab(url, beforeLoad) {
   await c.send('Page.navigate', { url });
   return c;
 }
-async function closeTab(c) { c.close(); await A.send('Target.closeTarget', { targetId: c.id }); await sleep(700); }
+async function closeTab(c) {
+  c.close();
+  await A.send('Target.closeTarget', { targetId: c.id });
+  const end = Date.now() + 5000;
+  while (Date.now() < end) {
+    const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json();
+    if (!list.some((x) => x.id === c.id)) return;
+    await sleep(25);
+  }
+}
 async function waitTicking(c, expr, ms = 20000) { for (let t = 0; t < ms; t += 300) { try { if (await c.ev('!!(' + expr + ')')) return true; await fast(c, 2); } catch (e) { /* loading */ } await sleep(100); } return false; }
 async function wait(c, expr, ms = 120000) { for (let t = 0; t < ms; t += 200) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* the page is loading */ } await sleep(200); } return false; }
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
@@ -297,7 +306,7 @@ await closeTab(t);
   await waitTicking(T2, 'EP.App.M._ec_reg_saved() === 0', 15000);   // tab 2 stores its first build (number c + 1)
   const keep = await build(T1);
   await closeTab(T1);                                                  // tab 1 stores its build (number c + 1 as well: it knew the same records)
-  await sleep(500);
+  await sleep(500); // negative control: let tab 1's unlocked store write land before tab 2 overwrites it
   await build(T2);
   await closeTab(T2);                                                  // tab 2 stores again (number c + 2, the newest): a region without tab 1's build
   const T3 = await startPage({ label: 'after the control' });

@@ -822,6 +822,7 @@
           const k = { a: known.a, b: known.b, damaged: false };
           put.forEach(function (c) { k[c] = counter; });
           if (id === blobId) { blobKnown[slot] = k; blobGiven[slot] = counter; }   // (what is there now is the running game's own)
+          if (slot === 4 && id === cartId) refreshWorldSeed();
           answer(true);
         };
         tx.onerror = tx.onabort = function () { answer(false); };
@@ -1043,7 +1044,7 @@
           (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
       sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
-      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); }
+      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
       const cat = pf ? saveCatalog() : [];
@@ -1062,7 +1063,7 @@
   // coldLoadCart: the slots now in the module came from storage
   function savesOnCartLoad() {
     noteSavesLoaded();
-    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; say('Nothing changed: the cart changed while the question was open.'); }
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the cart changed while the question was open.'); }
     refreshSavesUi();
   }
 
@@ -1148,8 +1149,13 @@
       (r.id !== cartId ? '' : crashed ? '; loads them when the console reboots' :
         '; restarts it now (play since its last save is lost)');
   }
+  function resetAskOne() {
+    if (svAskOne) { svAskOne.hidden = true; svAskOne.disabled = false; }
+    sv.askList.classList.remove('saves-worlds');
+  }
   function openAsk(text, rows, ticks, yesLabel, onYes, back) {
     closeAsk(false);
+    resetAskOne();
     sv.askText.textContent = text;
     sv.askList.textContent = '';
     sv.askList.hidden = !rows;
@@ -1174,7 +1180,7 @@
   }
   function closeAsk(cancelled) {
     if (!savesAsk) return;
-    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true;
+    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true; resetAskOne();
     if (cancelled) say('Nothing changed.');
     if (sv.panel.open && shown(back)) { try { back.focus(); } catch (e) { /* ignore */ } }
   }
@@ -1214,7 +1220,38 @@
   // ---- the worlds of the open cart as a file (world_file.js): its big saves, the regions of its endless block worlds and its small slots, which belong to one moment ----
   const WF = EP.WorldFile, RS0 = window.EmberRegionStore;
   const wf = { row: $('worldsRow'), note: $('worldsNote'), exp: $('btnWorldsExport'), imp: $('btnWorldsImport'), file: $('worldsFile') };
+  const wfSeed = $('btnWorldsSeed'), svAskOne = $('savesAskOne');
+  let worldSeed = null, worldSeedGen = 0;
   const WORLDS_UI = SAVES_UI && !!WF && !!RS0 && !EMBED && Object.keys(wf).every(function (k) { return !!wf[k]; });
+  function applyWorldSeed(info) {
+    worldSeed = info || null;
+    if (!wfSeed) return;
+    wfSeed.hidden = !worldSeed;
+    if (worldSeed) {
+      const label = 'Copy seed ' + worldSeed.text + (worldSeed.name ? ' (' + worldSeed.name + ')' : '');
+      wfSeed.title = label;
+      wfSeed.setAttribute('aria-label', label);
+    } else {
+      wfSeed.title = '';
+      wfSeed.removeAttribute('aria-label');
+    }
+  }
+  function refreshWorldSeed() {
+    if (!WORLDS_UI || !wfSeed) return;
+    const id = cartId, gen = ++worldSeedGen;
+    if (!savesReady || id === PREVIEW_ID || typeof WF.readSeed !== 'function') { applyWorldSeed(null); return; }
+    const slots = slotsOf(id), fallback = WF.readSeed(null, slots, id);
+    if (typeof indexedDB === 'undefined') { applyWorldSeed(fallback); return; }
+    blobOpen().then(function (db) {
+      if (!db || gen !== worldSeedGen || cartId !== id) return null;
+      return blobReadSlot(db, id, 4);
+    }).then(function (r) {
+      if (gen !== worldSeedGen || cartId !== id) return;
+      applyWorldSeed(WF.readSeed(r && r.best ? r.best.bytes : null, slots, id));
+    }, function () {
+      if (gen === worldSeedGen && cartId === id) applyWorldSeed(fallback);
+    });
+  }
   const later = function (ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); };
   const worldsIdle = function () { return blobBusy === 0 && (!regionDriver || regionDriver.idle()); };
   // what the cart holds for the store goes there now. Ten seconds at the most: a cart that never rests is no reason to wait, the store holds one moment of it at any time
@@ -1270,8 +1307,116 @@
     } catch (e) { say('Could not export the worlds of ' + t + ': ' + String((e && e.message) || e) + '.'); }
     finally { wf.exp.disabled = wf.imp.disabled = false; }
   }
+  function fileLwdStatus(f) {
+    const rec = f && Array.isArray(f.blobs) ? f.blobs.find(function (b) { return b.slot === 4; }) : null;
+    if (!rec || !rec.bytes || rec.bytes.length < 8) return 'none';
+    const dv = new DataView(rec.bytes.buffer, rec.bytes.byteOffset, rec.bytes.byteLength);
+    if (dv.getInt32(0, true) !== 0x3144574C) return 'other';
+    return dv.getInt32(4, true) > 1 ? 'newer' : 'v1';
+  }
+  function worldMeta(w) {
+    const bits = [];
+    if (w.isHome) bits.push('home');
+    if (w.seed < 0) bits.push('not started');
+    else {
+      const seedLabel = w.text && w.text !== String(w.seed) ? w.text + ' (' + w.seed + ')' : String(w.seed);
+      bits.push('seed ' + seedLabel);
+    }
+    bits.push('land ' + w.ver);
+    if (w.day > 0) bits.push('day ' + w.day);
+    return bits.join(', ');
+  }
+  function openWorldReplaceAsk(id, f, name, any, when) {
+    const t = titleOf(id);
+    openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
+      t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
+  }
+  function openWorldPick(id, f, worlds, name, any, when) {
+    closeAsk(false);
+    resetAskOne();
+    const t = titleOf(id);
+    sv.askText.textContent = 'Import from ' + name + ' for ' + t + (when ? ' (saved on ' + when + ')' : '') + '. ' +
+      'Pick one world to add without replacing existing worlds, or ' + (any ? 'replace all worlds here.' : 'import all worlds in the file.');
+    sv.askList.textContent = '';
+    sv.askList.hidden = false;
+    sv.askList.classList.add('saves-worlds');
+    let chosen = null;
+    const radios = [];
+    worlds.forEach(function (w) {
+      const li = document.createElement('li'), lab = document.createElement('label'), rb = document.createElement('input'), sm = document.createElement('small');
+      const canMerge = w.seed >= 0;
+      rb.type = 'radio';
+      rb.name = 'worldImportPick';
+      rb.value = String(w.id);
+      rb.disabled = !canMerge;
+      if (!canMerge) li.className = 'is-disabled';
+      if (canMerge && chosen === null) { rb.checked = true; chosen = w.id; }
+      rb.addEventListener('change', function () {
+        if (rb.checked) { chosen = w.id; svAskOne.disabled = false; }
+      });
+      sm.textContent = ' - ' + worldMeta(w);
+      lab.appendChild(rb);
+      lab.appendChild(document.createTextNode(w.name));
+      lab.appendChild(sm);
+      li.appendChild(lab);
+      sv.askList.appendChild(li);
+      radios.push(rb);
+    });
+    svAskOne.textContent = 'Import one world';
+    svAskOne.hidden = false;
+    svAskOne.disabled = chosen === null;
+    sv.askYes.textContent = any ? 'Replace all worlds' : 'Import all worlds';
+    sv.askYes.disabled = false;
+    savesAsk = {
+      one: function () {
+        if (chosen === null) { say('Nothing changed: pick a started world to import.'); return; }
+        mergeOneWorld(id, f, chosen, name, worlds);
+      },
+      yes: function () {
+        if (any) openWorldReplaceAsk(id, f, name, any, when);
+        else takeWorlds(id, f, name);
+      },
+      back: wf.imp
+    };
+    sv.panel.open = true;
+    sv.ask.hidden = false;
+    const focusTarget = radios.find(function (rb) { return rb.checked; }) || sv.askNo;
+    try { focusTarget.focus(); } catch (e) { /* ignore */ }
+  }
+  async function mergeOneWorld(id, f, worldId, name, worlds) {
+    const t = titleOf(id);
+    const picked = worlds.find(function (w) { return w.id === worldId; });
+    const wName = picked ? picked.name : 'world';
+    let done = false;
+    wf.exp.disabled = wf.imp.disabled = true;
+    say('Importing ' + wName + ' into ' + t + '.');
+    try {
+      await worldsSettle();
+      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      worldsHold = true;
+      for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);
+      if (!worldsIdle()) throw new Error('the store does not answer');
+      const db = await blobOpen();
+      if (!db) throw new Error('this browser keeps no data for this page');
+      const base = blobKeyBase(id), range = IDBKeyRange.bound(base, base + '\uffff');
+      const plan = await WF.merge(db, base, range, f, worldId);
+      done = true;
+      if (regionDriver) { regionDriver.release(); regionDriver = null; }
+      crashed = true; worldsHold = false;
+      await reboot(false, 'imported a world');
+      const note = plan && plan.replacedHome ? ' as HOME' : '';
+      say('Imported ' + wName + ' from ' + name + note + '. Existing worlds were kept. ' + t + ' restarted with it.');
+      addLog('saves: imported world ' + wName + ' from ' + name + (plan ? ' (id ' + plan.worldId + ', slot ' + plan.newSlot + ')' : ''), 'ok');
+    } catch (e) {
+      worldsHold = false;
+      say(done ? 'Imported ' + wName + ' into ' + t + '; reload the page to play it.' : 'Could not import ' + name + ': ' + String((e && e.message) || e) + '. Nothing changed.');
+    } finally {
+      wf.exp.disabled = wf.imp.disabled = false;
+    }
+    refreshSavesUi();
+  }
   async function importWorlds(text, name) {
-    const id = cartId, t = titleOf(id), r = WF.read(text);
+    const id = cartId, r = WF.read(text);
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const f = r.file;
     if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that cart, then import the file there.'); return; }
@@ -1279,8 +1424,16 @@
     try { any = (await worldsOf(id)).any; } catch (e) { say('Could not import ' + name + ': ' + String((e && e.message) || e) + '.'); return; }
     if (cartId !== id) return;
     const when = SF.stamp(f.saved);
-    openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
-      t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
+    const worlds = typeof WF.listWorlds === 'function' ? WF.listWorlds(f) : [];
+    if (worlds.length === 0 && fileLwdStatus(f) === 'newer') {
+      say('Could not import ' + name + ': its world list was made by a newer version.');
+      return;
+    }
+    if (worlds.length >= 1 && typeof WF.merge === 'function' && svAskOne) {
+      openWorldPick(id, f, worlds, name, any, when);
+      return;
+    }
+    openWorldReplaceAsk(id, f, name, any, when);
   }
   async function takeWorlds(id, f, name) {
     const t = titleOf(id);
@@ -1313,6 +1466,15 @@
   if (WORLDS_UI) {
     wf.exp.addEventListener('click', exportWorlds);
     wf.imp.addEventListener('click', function () { wf.file.value = ''; wf.file.click(); });
+    if (wfSeed) {
+      wfSeed.addEventListener('click', function () {
+        if (!worldSeed) return;
+        const text = worldSeed.text, name = worldSeed.name;
+        copyOut(wfSeed, 'Copy seed', text, textCopyFallback(text), 'Copy seed');
+        say('Seed of ' + name + ': ' + text + '.');
+      });
+      sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshWorldSeed(); });
+    }
     wf.file.addEventListener('change', function () {
       const f = wf.file.files && wf.file.files[0];
       if (!f) return;
@@ -1406,9 +1568,18 @@
 
   if (SAVES_UI) {
     sv.askNo.addEventListener('click', function () { closeAsk(true); });
+    if (svAskOne) {
+      svAskOne.addEventListener('click', function () {
+        const a = savesAsk; if (!a || typeof a.one !== 'function') return;
+        savesAsk = null; sv.ask.hidden = true; resetAskOne();
+        a.one();
+        const f = shown(a.back) ? a.back : sv.exp;
+        try { f.focus(); } catch (e) { /* ignore */ }
+      });
+    }
     sv.askYes.addEventListener('click', function () {
       const a = savesAsk; if (!a) return;
-      savesAsk = null; sv.ask.hidden = true;
+      savesAsk = null; sv.ask.hidden = true; resetAskOne();
       a.yes();
       const f = shown(a.back) ? a.back : sv.exp;
       try { f.focus(); } catch (e) { /* ignore */ }
@@ -1530,70 +1701,132 @@
   // ---- log hold: begin ----
   function makeLogHold(ul, doc, win, maxRows, holdMax, onTrim) {
     var down = false, hover = false, focused = false;
+    var downRow = null, hoverRow = null, focusRow = null, pendingRow = null, pendingTimer = 0;
     function isLink(t) { return !!(t && t.closest && t.closest('button.link')); }
+    function rowOf(t) { return (t && t.closest && t.closest('li')) || null; }
     function held() { return down || hover || focused; }
+    function isProtected(row) {
+      if (!row) return false;
+      return row === downRow || row === hoverRow || row === focusRow || row === pendingRow;
+    }
     function atBottom() { return ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8; }
     function trimTo(limit, preserve) {
       var prevTop = ul.scrollTop, dropped = 0, before = ul.children.length;
-      while (ul.children.length > limit) {
-        var first = ul.firstChild;
-        if (!first) break;
-        if (preserve) dropped += first.offsetHeight || 0;
-        ul.removeChild(first);
+      var idx = 0, seenHeld = false;
+      while (ul.children.length > limit && idx < ul.children.length) {
+        var cur = ul.children[idx];
+        if (!cur) break;
+        if (isProtected(cur)) {
+          seenHeld = true;
+          idx++;
+          continue;
+        }
+        if (preserve && !seenHeld) dropped += cur.offsetHeight || 0;
+        ul.removeChild(cur);
       }
       if (preserve && dropped > 0) ul.scrollTop = Math.max(0, prevTop - dropped);
       if (onTrim && ul.children.length !== before) onTrim(ul.children.length);
     }
+    function cancelPendingTimer() {
+      var ct = (win && win.clearTimeout) || (typeof clearTimeout === 'function' ? clearTimeout : null);
+      if (pendingTimer && ct) ct(pendingTimer);
+      pendingTimer = 0;
+    }
+    function clearPending() {
+      cancelPendingTimer();
+      if (!pendingRow) return;
+      pendingRow = null;
+      release();
+    }
+    function inTrimPrefix(row) {
+      var dropCount = ul.children.length - maxRows;
+      if (dropCount <= 0 || !row) return false;
+      for (var i = 0; i < dropCount && i < ul.children.length; i++) {
+        if (ul.children[i] === row) return true;
+      }
+      return false;
+    }
     function trim(wasBottom) {
-      var isHeld = held();
+      var isHeld = held() || !!pendingRow;
       var limit = isHeld ? holdMax : maxRows;
       var stick = !isHeld && wasBottom;
       trimTo(limit, !stick);
       return stick;
     }
     function release() {
-      if (held()) return;
+      if (held() || pendingRow) return;
       trimTo(maxRows, !atBottom());
     }
-    function endDown() {
+    function endDown(keepForClick) {
       if (!down) return;
       down = false;
+      var row = downRow;
+      downRow = null;
+      if (keepForClick && inTrimPrefix(row)) {
+        // Keep a just-released row connected until its click event dispatches (e.g. touch).
+        cancelPendingTimer();
+        pendingRow = row;
+        var st = (win && win.setTimeout) || (typeof setTimeout === 'function' ? setTimeout : null);
+        if (st) pendingTimer = st(clearPending, 120);
+      }
       release();
     }
     ul.addEventListener('pointerdown', function (e) {
-      if (isLink(e.target) || (ul.querySelector && ul.querySelector('button.link'))) { down = true; }
+      if (isLink(e.target) || (ul.querySelector && ul.querySelector('button.link'))) {
+        down = true;
+        downRow = isLink(e.target) ? rowOf(e.target) : null;
+      }
     });
     ul.addEventListener('pointerover', function (e) {
-      if (isLink(e.target)) { hover = true; }
+      if (isLink(e.target)) { hover = true; hoverRow = rowOf(e.target); }
     });
     ul.addEventListener('pointerout', function (e) {
       if (!isLink(e.target)) return;
-      if (isLink(e.relatedTarget)) return;
+      if (isLink(e.relatedTarget)) { hoverRow = rowOf(e.relatedTarget); return; }
       hover = false;
+      hoverRow = null;
       release();
     });
     ul.addEventListener('focusin', function (e) {
-      if (isLink(e.target)) { focused = true; }
+      if (isLink(e.target)) { focused = true; focusRow = rowOf(e.target); }
     });
     ul.addEventListener('focusout', function (e) {
       if (!isLink(e.target)) return;
-      if (isLink(e.relatedTarget)) return;
+      if (isLink(e.relatedTarget)) { focusRow = rowOf(e.relatedTarget); return; }
       focused = false;
+      focusRow = null;
       release();
     });
+    ul.addEventListener('click', function () {
+      if (pendingRow) clearPending();
+    });
+    function onUp() { endDown(true); }
+    function onCancel() { endDown(false); }
+    function onBlur() {
+      down = false; hover = false; focused = false;
+      downRow = null; hoverRow = null; focusRow = null;
+      cancelPendingTimer();
+      pendingRow = null;
+      release();
+    }
     if (win) {
-      win.addEventListener('pointerup', endDown);
-      win.addEventListener('pointercancel', endDown);
-      win.addEventListener('blur', function () { down = false; hover = false; focused = false; release(); });
+      win.addEventListener('pointerup', onUp);
+      win.addEventListener('pointercancel', onCancel);
+      win.addEventListener('blur', onBlur);
     } else if (doc) {
-      doc.addEventListener('pointerup', endDown);
-      doc.addEventListener('pointercancel', endDown);
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onCancel);
     }
     return {
       held: held,
       atBottom: atBottom,
       trim: trim,
-      reset: function () { down = false; hover = false; focused = false; }
+      reset: function () {
+        down = false; hover = false; focused = false;
+        downRow = null; hoverRow = null; focusRow = null;
+        cancelPendingTimer();
+        pendingRow = null;
+      }
     };
   }
   // ---- log hold: end ----
@@ -2160,9 +2393,9 @@
     if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
     return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost
   }
-  function newerBuildCheck() {
-    const c = cartById(cartId), OV = window.EmberOneVersion;
-    if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: !isOriginalNow() })) return;
+  function newerBuildCheck(forId) {
+    const c = cartById(forId || cartId), OV = window.EmberOneVersion;
+    if (!OV || !c || !OV.eligible({ listed: !!c.shipped, user: !!c.user, market: !!c.market, preview: !!c.preview, changed: forId ? false : !isOriginalNow() })) return;
     const meta = document.querySelector('meta[name="ember-build"]');
     if (!meta) return;
     wantedCart = c.id;
@@ -2197,7 +2430,7 @@
     idle = stat(4) === 2;
     const ms = Math.round(r.ms * 10) / 10;
     if (r.rc === -2) {
-      if (stat(12) !== 0) { showTrap(); return; }
+      if (stat(12) !== 0) { if (mode === 'boot') newerBuildCheck(); showTrap(); return; }
       idle = true;
       setStatus(['@entry declined to start']);
       refreshChip();
@@ -2341,6 +2574,7 @@
       const runs = cartReady && loaded && !crashed && cartId === 'launcher';   // asked for from the launcher, which still runs: it stays as it is
       addLog('could not load ' + id + ': ' + why, 'err');
       say2('Could not load ' + c.title + ': ' + why + (hasLauncher ? ' Back at the launcher.' : ''), 'err');
+      newerBuildCheck(id);
       if (id !== 'launcher' && hasLauncher) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; if (!runs) coldLoadCartNow('launcher'); rebuildPicker(); }
       // the Log and the status line are below the fold, and not there at all in a phone: the player is told on the page
       if (shareUi && !EMBED) shareUi.ask({ title: 'Could not load ' + c.title, text: c.title + ' could not be fetched (' + why + '). Check your connection and open it again.', notice: true });
@@ -2359,6 +2593,7 @@
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
     refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
+    gpuNoteKind = '';
     if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();
@@ -2633,6 +2868,7 @@
       showCrash('it crashed again right after a reboot: ' + why, true);
       setStatus(['console stopped ' + MID + ' your code is untouched']);
       refreshChip();
+      newerBuildCheck();
       return;
     }
     showCrash('console crashed, rebooting', false);

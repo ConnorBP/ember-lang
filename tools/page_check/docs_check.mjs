@@ -51,7 +51,14 @@ const stopShell = () => endBrowser(DBG);
 const g = await launch(path.join(OUT, '.profile'), DBG);
 const ev = (e) => g.ev(e);
 const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
-const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+const wait = async (expr, ms = 8000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await ev('!!(' + expr + ')')) return true;
+    if (Date.now() >= end) return false;
+    await sleep(25);
+  }
+};
 const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
 const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; if (e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`);
 const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
@@ -262,7 +269,7 @@ async function desktop(label) {
     const cc = await evj("(function () { const r = document.querySelector('.dx-card').getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()");
     await hover(cc.cx, cc.cy);
     check(await ev("!document.querySelector('.dx-card').hidden"), T('the card stays while the pointer is on it (card centre ' + Math.round(cc.cx) + ',' + Math.round(cc.cy) + ' is ' + await ev('(function () { const e = document.elementFromPoint(' + cc.cx + ', ' + cc.cy + '); return e && (e.className + " " + e.tagName) + "; card hidden " + document.querySelector(".dx-card").hidden + " rect " + JSON.stringify(document.querySelector(".dx-card").getBoundingClientRect()); })()') + ')'));
-    await hover(5, 5); await sleep(500);
+    await hover(5, 5); await wait("document.querySelector('.dx-card').hidden", 3000);
     check(await ev("document.querySelector('.dx-card').hidden"), T('moving away closes it'));
     const t2 = await centre('.dx-example .nat.dx-term');
     await hover(t2.cx, t2.cy);
@@ -283,7 +290,7 @@ async function desktop(label) {
     const an = await centre('.doc-code .ann.dx-term');
     await hover(an.cx, an.cy);
     check(/annotation/i.test(await text('.dx-card')), T('an annotation has a card'));
-    await pressSel('.dx-card .dx-act'); await sleep(500);
+    await pressSel('.dx-card .dx-act'); await wait("document.querySelector('.dx-tab[aria-selected=true]').getAttribute('data-tab') === 'guide'", 3000);
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide', T('the card button opens the guide'));
     check((await count('.doc-code .dx-term')) > 10, T('terms in code blocks are marked (' + await count('.doc-code .dx-term') + ')'));
   });
@@ -394,26 +401,42 @@ async function desktop(label) {
     const caretEnd = () => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()");
     const caretAt = (word, extra) => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); const i = ta.value.indexOf(" + JSON.stringify(word) + ") + " + extra + "; ta.setSelectionRange(i, i); })()");
     const toast = () => text('.dx-toast:not([hidden])');
-    const setCart = async (src) => { await ev("EP.App.editor().replaceAll(" + JSON.stringify(src) + ", { notify: true, kind: 'cmd' })"); await sleep(900); };
+    const setCart = async (src) => {
+      const prevText = await editorText();
+      const prevLog = await ev("document.querySelectorAll('#logList li').length");
+      await ev("EP.App.editor().replaceAll(" + JSON.stringify(src) + ", { notify: true, kind: 'cmd' })");
+      await wait("EP.App.editor().getValue() === " + JSON.stringify(src), 5000);
+      if (src !== prevText) await wait("document.querySelectorAll('#logList li').length > " + prevLog, 10000);
+    };
+    const insertWait = async (sel, expectEdit) => {
+      const prev = await editorText();
+      await ev("var x = document.querySelector('.dx-toast .dx-toast-x'); if (x) x.click()");
+      await wait("document.querySelector('.dx-toast').hidden", 3000);
+      await pressSel(sel);
+      const cond = expectEdit
+        ? `EP.App.editor().getValue() !== ${JSON.stringify(prev)} && !document.querySelector('.dx-toast').hidden`
+        : `!document.querySelector('.dx-toast').hidden`;
+      await wait(cond, 8000);
+    };
     const logNow = () => text('#logList');
     await showTab('ref'); await sleep(300);
     const markExample = (re, mark) => ev("(function () { const bs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return " + re + ".test(b.textContent) && b.querySelector('.dx-act'); }); if (!bs[0]) return false; bs[0].scrollIntoView({ block: 'center' }); bs[0].setAttribute('data-probe', '" + mark + "'); return true; })()");
     const oneLine = '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(0); return; }\n';
     await setCart(oneLine);
     await caretEnd();
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', true);
     check((await editorText()) === '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(0);\n    rect(x, y, w, h);\n    return; }\n', T('a one-line tick that ends in a return takes the call above the return: ' + (await editorText()).replace(/\n/g, '/')));
     check(/Inserted at line 3/.test((await toast()) || ''), T('and the message says where: ' + String(await toast()).slice(0, 60)));
     const twoFns = 'fn helper() { cls(1); }\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(twoFns);
     await caretAt('cls(1)', 2);
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', true);
     check((await editorText()) === 'fn helper() { cls(1);\n    rect(x, y, w, h);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n', T('a caret in a one-line function keeps the call in that function, not in the tick: ' + (await editorText()).replace(/\n/g, '/')));
     await shot('desktop_insert_oneline');
     const brokenCart = '@entry fn boot() -> i64 { return 1; }\nglobal mut n: i64 = 0;\n@on_tick fn tick() {\n    n = n + 1;\n    cls(0);\n}\n';
     await setCart(brokenCart);
     await caretEnd();
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', true);
     check(/Inserted at line/.test((await toast()) || '') && /not compiled: the cart has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
     const noteGone = "!/not compiled: the cart has a syntax error/.test(document.getElementById('statusText').textContent)";
     check(await wait("!/inserted at line/.test(document.getElementById('statusText').textContent)", 15000), T('the compile status replaces the Inserted line'));
@@ -426,7 +449,7 @@ async function desktop(label) {
     check(await markExample('/let b: i64 = a;/', 'clash'), T('the guide has an example that declares a local'));
     await caretAt('cls(1)', 2);
     const logBefore = await logNow(), runBefore = await ev('EP.App.state.loaded && EP.App.state.errCount');
-    await pressSel('[data-probe=clash] .dx-act'); await sleep(900);
+    await insertWait('[data-probe=clash] .dx-act', false);
     check((await editorText()) === clash, T('an example that would not compile at the caret is not inserted'));
     check(/does not fit at the caret/.test((await toast()) || '') && /redeclaration/.test((await toast()) || '') && /compile in a function of its own/.test((await toast()) || ''), T('the message says it does not fit and where it would: ' + String(await toast()).slice(0, 160)));
     check((await logNow()) === logBefore && (await ev('EP.App.state.loaded && EP.App.state.errCount')) === runBefore, T('the running game was not touched (no new log line, still running)'));
@@ -435,7 +458,7 @@ async function desktop(label) {
     await showTab('guide'); await openPage('Ember Pocket');
     check(await markExample('/spr\\(0, x, y, 0\\)/', 'unrelated'), T('the console page has an example that draws at x and y'));
     await caretAt('cls(0)', 2);
-    await pressSel('[data-probe=unrelated] .dx-act'); await sleep(900);
+    await insertWait('[data-probe=unrelated] .dx-act', false);
     check((await editorText()).indexOf('spr(0, x, y, 0)') < 0 && /does not compile in this cart/.test((await toast()) || '') && !/caret/.test((await toast()) || ''), T('an example that fails wherever it goes says so, without advice about the caret: ' + String(await toast()).slice(0, 160)));
     await shot('desktop_insert_unrelated');
     const tickLocal = '@entry fn boot() -> i64 { return 1; }\nfn retry() {\n    cls(1);\n}\n@on_tick fn tick() {\n    let mut tries: i64 = 0;\n    cls(0);\n}\n';
@@ -443,26 +466,26 @@ async function desktop(label) {
     await showTab('guide'); await openPage('Statements');
     check(await markExample('/tries < 3/', 'dowhile'), T('the guide has the do-while example'));
     await caretAt('cls(0)', 2);
-    await pressSel('[data-probe=dowhile] .dx-act'); await sleep(900);
+    await insertWait('[data-probe=dowhile] .dx-act', false);
     check((await editorText()) === tickLocal && /does not fit at the caret/.test((await toast()) || '') && /does compile in a function of its own/.test((await toast()) || ''), T('an example that clashes with a local of the tick compiles in a function of its own: ' + String(await toast()).slice(0, 200)));
     await shot('desktop_insert_tick_local');
     const allman = '@entry fn boot() -> i64 { return 1; }\nfn snd_low()\n{ voice(1, 3); beep(300, 20); }\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(allman);
     await showTab('ref'); await sleep(300);
     await caretAt('voice', 5);
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', true);
     check(/fn snd_low\(\)\n\{ voice\(1, 3\);\n    rect\(x, y, w, h\);\n/.test(await editorText()) && (await editorText()).indexOf('rect(') < (await editorText()).indexOf('@on_tick'), T('a caret in an Allman one-line body puts the call in that function: ' + (await editorText()).replace(/\n/g, '/')));
     await shot('desktop_insert_allman');
     const art = '@entry fn boot() -> i64 { return 1; }\nfn art() {\n    let m: u8[] = r"""\n##\n""";\n    text(m);\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(art);
     await caretAt('let m', 2);
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', true);
     check((await editorText()).indexOf('r"""\n##\n""";\n    rect(x, y, w, h);') >= 0, T('a caret on a raw-string let leaves the art as it is: ' + (await editorText()).replace(/\n/g, '/')));
     await shot('desktop_insert_rawstring');
     const unclosed = '@entry fn boot() -> i64 { return 1; }\nfn f() {\n    x(); /* open\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(unclosed);
     await caretAt('x()', 1);
-    await pressSel('#dx-n-rect .dx-act'); await sleep(900);
+    await insertWait('#dx-n-rect .dx-act', false);
     check((await editorText()) === unclosed && /line 3 opens a comment that never closes/.test((await toast()) || ''), T('a comment that never closes is refused by name: ' + String(await toast()).slice(0, 120)));
     await shot('desktop_insert_unclosed');
     const onHeader = '@entry fn boot() -> i64 { return 1; }\nfn snd(n: i64)\n{\n    cls(n);\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
@@ -470,7 +493,7 @@ async function desktop(label) {
     await showTab('guide'); await openPage('Declarations');
     check(await markExample('/fn add\\(a: i64, b: i64\\) -> i64/', 'adddecl'), T('the guide has a function example'));
     await caretAt('fn snd', 3);
-    await pressSel('[data-probe=adddecl] .dx-act'); await sleep(900);
+    await insertWait('[data-probe=adddecl] .dx-act', false);
     check((await editorText()) === onHeader && /move the caret to an empty line between two declarations/.test((await toast()) || ''), T('a declaration on an Allman header is refused with the line it needs: ' + String(await toast()).slice(0, 120)));
     await shot('desktop_insert_declaration_refused');
     await ev("document.getElementById('apiPanel').open = false"); await wait("document.querySelector('.dx-toast').hidden", 5000);
@@ -489,8 +512,12 @@ async function desktop(label) {
     if (found) {
       await setCart('@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n');
       await caretEnd();
+      const prevMatch = await editorText();
+      await ev("var x = document.querySelector('.dx-toast .dx-toast-x'); if (x) x.click()");
+      await wait("document.querySelector('.dx-toast').hidden", 3000);
       await ev("document.getElementById('logClear').click()");
-      await pressSel('[data-probe=match] .dx-act'); await sleep(2000);
+      await pressSel('[data-probe=match] .dx-act');
+      await wait(`EP.App.editor().getValue() !== ${JSON.stringify(prevMatch)} && !document.querySelector('.dx-toast').hidden && document.querySelectorAll('#logList li').length > 0`, 10000);
       const after = await editorText();
       check(/fn size_word/.test(after) && /Inserted at line/.test((await toast()) || '') && !/error/.test(await logNow()), T('the match example inserts at the top level and compiles: ' + String(await toast()).slice(0, 60)));
     }
@@ -646,7 +673,7 @@ async function desktop(label) {
     await ev("(function () { const f = document.querySelector('#fileTabs .ft-files'); f.click(); })()"); await wait("document.querySelectorAll('#fileTabs .ft-pick').length > 0", 5000);
     await ev("(function () { Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-pick'), function (b) { return b.textContent === 'help_start.ember'; })[0].click(); })()"); await wait("EP.App.session().active === 'help_start.ember'", 5000);
     const homeBefore = await evj("(function () { const s = EP.App.session(), t = Object.assign({}, s.texts); t[s.active] = EP.App.editor().getValue(); return { active: s.active, texts: t }; })()");
-    await openDocs(false); await showTab('ref'); await sleep(2500);
+    await openDocs(false); await showTab('ref'); await sleep(2500);   // let app.js's 1500 ms loadChecker()/warmScan() warm-up finish before timing Insert
     const times = [];
     for (let k = 0; k < 4; k++) {
       await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('run_tick();') + 11; ta.focus(); ta.setSelectionRange(i, i); })()");
@@ -660,7 +687,7 @@ async function desktop(label) {
     const homeAfter = await evj("(function () { const s = EP.App.session(), t = Object.assign({}, s.texts); t[s.active] = EP.App.editor().getValue(); return { active: s.active, texts: t }; })()");
     const touched = Object.keys(homeAfter.texts).filter((p) => homeAfter.texts[p] !== homeBefore.texts[p]);
     check(touched.join() === 'help_start.ember' && homeAfter.active === 'help_start.ember' && /Inserted at line \d+/.test((await toast()) || ''), T('Insert on HOMEFIRE changes only the part on screen (' + touched.join() + '; ' + String(await toast()).slice(0, 120) + ')'));
-    await ev("document.getElementById('btnUndo').click()"); await sleep(600);
+    await ev("document.getElementById('btnUndo').click()"); await wait("EP.App.editor().getValue() === " + JSON.stringify(homeBefore.texts['help_start.ember']), 5000);
     check(await ev("(function () { const s = EP.App.session(); return Object.keys(s.texts).length === " + HOME_PARTS + " && EP.App.editor().getValue() === " + JSON.stringify(homeBefore.texts['help_start.ember']) + "; })()"), T('and Undo takes it back'));
     await showTab('guide');
     check(await openPage('Ember Pocket'), T('the Ember Pocket guide page opens'));

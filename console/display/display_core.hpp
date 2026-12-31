@@ -124,16 +124,20 @@ class Ladder {
   void reset();                                  // keeps the levels
   void reset(const std::vector<int>& levels);
   void forgive(const char* reason);              // zeroes failedRun and nothing else
+  void hold(int level);                          // < 0: automatic; >= 0: hold at this level (or closest lower level in levels_)
+  int held_level() const { return holdLevel_; }
   LadderStatus status() const;
   int level() const { return level_; }
 
  private:
   enum class St { Off, Watch, Trial, Check, Refine, Probe };
+  int pick_held(int want) const;
   double threshold() const;
   void go(int level, St state);
   double trimmed(const double* a);
   std::vector<int> levels_;
   int level_ = 0;
+  int holdLevel_ = -1;
   St state_ = St::Off;
   double F_ = 0, mean_ = 0, base_ = 0, trialMean_ = 0, checkMean_ = 0, refineMean_ = 0, probeBase_ = 0, probeMean_ = 0;
   int n_ = 0, at_ = 0, m_ = 0, bn_ = 0, warm_ = 0, from_ = 0, wait_ = 0, backoff_ = 0, probe_ = 0, probeWait_ = 0;
@@ -234,6 +238,8 @@ class ScreenModel {
   // render.js frame(): now = the loop's time in ms, drew = draw() returned true. The caller decides which iterations call it.
   void frame(double now, bool drew);
   void forgive(const char* reason) { lad_.forgive(reason); guard_.reset(); }
+  // < 0: automatic ladder; >= 0: hold the quality ladder at this level (rebuilds the LUT if the level changed).
+  void hold_ladder_level(int level);
   // the GL context was recreated: the ladder starts over and the sink gets the palette and look again (webglcontextrestored)
   void context_restored();
 

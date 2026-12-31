@@ -754,6 +754,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     msink.dg = use_gl ? &glp.dg : nullptr;
     ember::display::ScreenModel model(msink);
     model.set_screen(opt.look);
+    // EMBER_DISPLAY_LEVEL=0|1|2: hold the display quality ladder at that level (for deterministic tests of level 1 or 2).
+    int held_display_level = -1;
+    if (const char* e = std::getenv("EMBER_DISPLAY_LEVEL"); e && *e) {
+        if (std::strcmp(e, "0") == 0 || std::strcmp(e, "1") == 0 || std::strcmp(e, "2") == 0) {
+            held_display_level = e[0] - '0';
+            model.hold_ladder_level(held_display_level);
+        } else {
+            std::fprintf(stderr, "warning: ignoring EMBER_DISPLAY_LEVEL='%s' (expected 0, 1, or 2)\n", e);
+        }
+    }
     // The choices of the settings screen, live: what the window shows now (they start as the command line, the environment or the file said).
     ember::shell::Border border_now = opt.border;
     bool calm_now = opt.calm;
@@ -1491,6 +1501,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (next_shell != shell_now) {
             shell_now = next_shell;
             if (lay_w > 0 && lay_h > 0) relayout(lay_w, lay_h);
+        }
+        shade_prog.clear();
+        shade_hash.clear();
+        shade_pace_key.clear();
+        shade_on_logged = false;
+        notice_key.clear();
+        shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;
+        if (use_gl && glp.sg.ready()) {
+            glp.sg.pace_stop();
+            glp.sg.clear_programs();
+            if (shade_active) {
+                shade_active = false;
+                glp.dg.set_override(0, 0);
+            }
+            ec_shade_host(!shade_off && !mscreen.active() ? 1 : 0);
         }
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
@@ -2370,7 +2395,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         // EMBER_DISPLAY_LADDER=off (tests that compare two windows): a busy machine must not get a simpler glow in one of them.
         static const bool ladder_off = [] { const char* e = std::getenv("EMBER_DISPLAY_LADDER"); return e && std::string(e) == "off"; }();
-        if (steps > 0 && !ladder_off) model.frame(t_top_ms, present_now);
+        if (steps > 0 && !ladder_off && held_display_level < 0) model.frame(t_top_ms, present_now);
         present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
@@ -2446,10 +2471,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     if (gl_counts_on) {
-        long long med[4] = {0, 0, 0, 0};
-        for (int i = 0; i < 4; ++i) if (!gl_counts_d[i].empty()) { auto& v = gl_counts_d[i]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); med[i] = v[v.size() / 2]; }
+        long long med[4] = {0, 0, 0, 0}, mx[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 4; ++i) if (!gl_counts_d[i].empty()) {
+            auto& v = gl_counts_d[i];
+            mx[i] = *std::max_element(v.begin(), v.end());
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            med[i] = v[v.size() / 2];
+        }
         if (std::getenv("EMBER_GL_COUNTS_HIST")) { std::map<long long, int> h; for (long long v : gl_counts_d[0]) ++h[v]; for (auto& kv : h) std::fprintf(stderr, "GLHIST passes=%lld x%d\n", kv.first, kv.second); }
         std::printf("GLCOUNT pictures=%lld shader_pictures=%lld fused=%lld passes=%lld switches=%lld uploads=%lld bytes=%lld\n", gl_counts_pictures, glp.sg.renders(), glp.sg.fused_frames(), med[0], med[1], med[2], med[3]);
+        std::printf("GLCOUNT_MAX passes=%lld switches=%lld uploads=%lld bytes=%lld\n", mx[0], mx[1], mx[2], mx[3]);
     }
     if (opt.explicit_ticks && !opt.quiet) {
         const uint8_t* fb = ec_framebuffer();

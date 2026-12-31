@@ -562,6 +562,35 @@ struct ThinLowerer {
         }
         return false;
     }
+    // Conservative check: true if evaluating `x` could trigger a GC collection,
+    // allocate a heap object, or run unknown code (mirrors codegen.cpp's
+    // expr_may_collect; non-overloaded BinExprs and `no_gc` natives cannot).
+    bool expr_may_collect(const Expr& x) const {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            if (found) return;
+            if (auto* c = ast_as<const CallExpr*>(&n)) {
+                if (c->elided) return;
+                if (c->is_native && ctx.natives && !c->native_binding_name.empty()) {
+                    auto it = ctx.natives->find(c->native_binding_name);
+                    if (it != ctx.natives->end() && it->second.no_gc) return;
+                }
+                found = true;
+                return;
+            }
+            if (auto* b = ast_as<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
+            if (ast_as<const IntLit*>(&n) || ast_as<const FloatLit*>(&n) || ast_as<const BoolLit*>(&n) ||
+                ast_as<const NullLit*>(&n) || ast_as<const Ident*>(&n) || ast_as<const UnaryExpr*>(&n) ||
+                ast_as<const CastExpr*>(&n) || ast_as<const TernaryExpr*>(&n) ||
+                ast_as<const IndexExpr*>(&n) || ast_as<const FieldExpr*>(&n) || ast_as<const ViewExpr*>(&n) ||
+                ast_as<const DerefExpr*>(&n) || ast_as<const SizeofExpr*>(&n) || ast_as<const OffsetofExpr*>(&n) ||
+                ast_as<const EnumAccessExpr*>(&n) || ast_as<const FnHandleExpr*>(&n)) return;
+            found = true;   // NewExpr, LambdaExpr, StringLit, StructLit, ArrayLit, AssignExpr, anything unknown
+        };
+        v.expr(x);
+        return found;
+    }
     // Record a frame slot (rbp-relative ABSOLUTE negative offset) holding a GC
     // object pointer into the frame plan's gc_ptr_frame_offs (dedup'd). No-op
     // when precise GC is off (use_gc_env false). Consumed by emit (c3) to build
@@ -2076,6 +2105,7 @@ struct ThinLowerer {
         enum Kind { None, Frame, Global, Addr } kind = None;
         int32_t off = 0;          // Frame: rbp offset; Global: byte offset; Addr: displacement
         VReg addr = 0;            // Addr: pointer vreg
+        VReg owner = 0;           // Addr: owning GC object base vreg (0 if non-GC / slice / untracked)
         const Type* ty = nullptr; // type of the value stored there
         bool embedded = false;    // inside an aggregate (not a whole named variable)
         bool durable = false;     // Addr: `addr` is frame-backed
@@ -2096,6 +2126,7 @@ struct ThinLowerer {
 
     // ─────────────── the lowering: expressions ───────────────
     LoweredValue lower_expr(const Expr& ex);
+    LoweredValue lower_string_lit(const StringLit& lit, bool readonly_sink, Loc loc);
     // lower a call expr, optionally with a hidden-dest frame offset (struct return into a
     // known slot) or a hidden-dest vreg (struct return through a runtime ptr). For non-
     // struct returns these are unused. Returns the call's LoweredValue.
@@ -3232,6 +3263,7 @@ struct ThinLowerer {
 
 // ─────────────── store_value_to_frame (mirrors CG::store_value_to_memory) ───────────────
 void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t dst_off, Loc loc) {
+    safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::store_value_to_frame");
     if (is_by_value_aggregate(t)) {
         if (auto* call = ast_as<const CallExpr*>(&value)) {
             if (is_by_value_aggregate(call->ty) && !call->elided) {
@@ -3295,16 +3327,69 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
         }
     }
     if (is_by_value_aggregate(t)) {
-        // K3: any other by-value aggregate source (a local, a global, a field,
-        // an element, a ternary, a same-type cast) lowers to an Aggregate frame
-        // value; copy its full byte size. Never the 8-byte scalar path, never
-        // a silent no-op that leaves the destination uninitialized.
+        if (auto* te = ast_as<const TernaryExpr*>(&value)) {
+            LoweredValue cond = lower_expr(*te->cond);
+            VReg zero = new_vreg(te->cond->ty);
+            ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc);
+            z.imm.i = 0; z.meta.type = te->cond->ty; z.meta.width = value_bytes(te->cond->ty, ctx.structs);
+            VReg cbool = new_vreg(&type_bool());
+            ThinInstr& cb = emit(ThinOp::Cmp, cbool, cond.vreg, zero, loc);
+            cb.meta.cmp = 0; cb.meta.type = te->cond->ty; cb.meta.width = value_bytes(te->cond->ty, ctx.structs);
+            cb.meta.is_unsigned = (te->cond->ty && te->cond->ty->is_uint()) ? 1 : 0;
+            uint32_t then_bb = new_block(), else_bb = new_block(), end_bb = new_block();
+            set_term_branch(cbool, else_bb, then_bb);  // cond==0 -> else, else then
+            enter_block(then_bb);
+            store_value_to_frame(*te->then_e, t, dst_off, loc);
+            if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+            enter_block(else_bb);
+            store_value_to_frame(*te->else_e, t, dst_off, loc);
+            if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+            enter_block(end_bb);
+            return;
+        }
+        // Write a place (local, global, field or element) straight into
+        // dst_off instead of materializing an intermediate temp first (all
+        // callers pass a fresh, unaliased frame slot).
+        const bool is_place_node = ast_as<const Ident*>(&value) ||
+                                   ast_as<const FieldExpr*>(&value) ||
+                                   ast_as<const IndexExpr*>(&value);
+        if (is_place_node) {
+            Place p;
+            if (resolve_place(value, p, /*durable=*/false, /*for_store=*/false)) {
+                const int32_t len = value_bytes(t, ctx.structs);
+                if (p.kind == Place::Global) {
+                    copy_global_frame(dst_off, p.off, len, loc);
+                    return;
+                }
+                if (p.kind == Place::Frame) {
+                    if (p.off != dst_off) copy_frame_frame(dst_off, p.off, len, loc);
+                    return;
+                }
+                if (p.kind == Place::Addr) {
+                    VReg a = p.durable ? p.addr : durable_addr(p.addr, loc);
+                    copy_addr_to_frame(a, p.off, dst_off, len, loc);
+                    return;
+                }
+            }
+            if (non_serializable || lowering_failed) return;
+            if (!ast_as<const Ident*>(&value)) {
+                fail("unsupported element/field access shape");
+                return;
+            }
+        }
+        // K3: any other by-value aggregate source (e.g. a same-type cast or a
+        // lambda capture) lowers to an Aggregate frame value; copy its full
+        // byte size. Never the 8-byte scalar path, never a silent no-op that
+        // leaves the destination uninitialized.
         LoweredValue v = lower_expr(value);
         if (!agg_ok(v)) {
             fail("aggregate initializer/argument shape is not supported");
             return;
         }
-        copy_frame_frame(dst_off, v.frame_off, value_bytes(t, ctx.structs), loc);
+        if (v.frame_off != dst_off) {
+            copy_frame_frame(dst_off, v.frame_off, value_bytes(t, ctx.structs), loc);
+            release_value_temp(v.frame_off);  // RC30: copied out
+        }
         return;
     }
     LoweredValue lv = lower_expr(value);
@@ -3341,6 +3426,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
                 ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
                 p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = ty;
                 p.addr = durable ? durable_addr(cp, loc, /*is_gc_root=*/true) : cp;
+                p.owner = p.addr;
                 p.durable = durable;
                 return true;
             }
@@ -3361,7 +3447,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         VReg ptr = durable ? durable_addr(ov.vreg, loc, /*is_gc_root=*/true) : ov.vreg;
         emit_gc_deref_check(ptr, loc);
         p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = d->ty;
-        p.addr = ptr; p.durable = durable;
+        p.addr = ptr; p.owner = ptr; p.durable = durable;
         return true;
     }
     if (auto* fl = ast_as<const FieldExpr*>(&e)) {
@@ -3373,7 +3459,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
             VReg ptr = durable ? durable_addr(bv.vreg, loc, /*is_gc_root=*/true) : bv.vreg;
             emit_gc_deref_check(ptr, loc);
             b = Place{}; b.kind = Place::Addr; b.off = 0; b.ty = fl->base->ty->elem.get();
-            b.addr = ptr; b.durable = durable;
+            b.addr = ptr; b.owner = ptr; b.durable = durable;
         } else if (!resolve_place(*fl->base, b, durable, for_store)) {
             if (non_serializable) return false;
             // R6: a store through an rvalue struct base has no storage to
@@ -3431,6 +3517,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
             else fia.meta.frame_off = fb.off;
             p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = felem; p.embedded = true;
             p.addr = durable ? durable_addr(faddr, loc) : faddr;
+            p.owner = (fb.kind == Place::Addr) ? fb.owner : 0;
             p.durable = durable;
             return true;
         }
@@ -3502,6 +3589,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         }
         p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = elem; p.embedded = true;
         p.addr = durable ? durable_addr(addr, loc) : addr;
+        p.owner = (!bt->is_slice && b.kind == Place::Addr) ? b.owner : 0;
         p.durable = durable;
         return true;
     }
@@ -3616,7 +3704,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
         }
         ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
         st.meta.frame_off = p.off; st.meta.type = t; st.meta.width = 8;
-        if (ctx.use_gc_env && t->is_lambda) emit_gc_write_barrier(p.addr, lv.vreg + 1, loc);
+        if (ctx.use_gc_env && t->is_lambda && p.owner != 0) emit_gc_write_barrier(p.owner, lv.vreg + 1, loc);
         return;
     }
     if (lv.kind != LoweredValue::Scalar || lv.vreg == 0) {
@@ -3647,7 +3735,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
     ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
     st.meta.frame_off = p.off; st.meta.type = st_ty; st.meta.width = w;
     if (st_ty->is_float()) st.meta.is_f32 = (st_ty->prim == Prim::F32) ? 1 : 0;
-    if (ctx.use_gc_env && t->is_gc_ref) emit_gc_write_barrier(p.addr, lv.vreg, loc);
+    if (ctx.use_gc_env && t->is_gc_ref && p.owner != 0) emit_gc_write_barrier(p.owner, lv.vreg, loc);
 }
 
 // ─────────────── lower_expr (mirrors CG::eval) ───────────────
@@ -3745,91 +3833,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, out_v, 0, ex.ty };
     }
     if (auto* lit = ast_as<const StringLit*>(&ex)) {
-        const uint32_t string_off = append_rodata(lit->baked_ptr, size_t(lit->baked_len));
-        VReg ptr, len;
-        // The slice {ptr,len} from ConstStringRef/StringDecrypt must always be
-        // frame-backed: the ConstInt(len) that follows clobbers rax (where ptr
-        // lives), so any subsequent load_int_vreg(ptr) or load_slice_vreg(ptr)
-        // needs a frame slot to reload from. Without this, string literals
-        // through the IR backend produce garbage ptr values.
-        // Allocate 16 contiguous bytes for {ptr, len} through alloc_local
-        // (the frame-size overflow check; a bare next_local_off bump skipped it).
-        int32_t slice_slot = alloc_env_temp(16);
-        // R16 (Fu@801): a script-visible literal slice is writable at the
-        // language level (`s[0] = 120 as u8`), so it must never point at the
-        // shared rodata: on the native JIT with string_xor_key == 0 rodata
-        // sits in the sealed RX code page (a write faults the host), and in
-        // the interpreter a write would persist into every later call. Copy
-        // EVERY slice-valued literal into a per-use-site frame buffer
-        // (StringDecrypt with key 0 is a plain copy). Only a literal that is
-        // immediately converted to a `string` handle (never script-visible as
-        // a slice) keeps the direct rodata reference.
-        const bool to_handle = lit->implicit_to_string && lit->to_string_native_fn;
-        const bool keyed = lit->encrypted && lit->baked_key != 0;
-        if (keyed || !to_handle) {
-            const int32_t data_off = alloc_str_temp(lit->baked_len);
-            ptr = new_slice_vregs(ex.ty); len = ptr + 1;
-            ThinInstr& dec = emit(ThinOp::StringDecrypt, ptr, 0, 0, loc);
-            dec.meta.data_temp_off = data_off;  // decrypted-data buffer
-            dec.meta.frame_off = slice_slot;     // slice result slot
-            dec.meta.addend = string_off;
-            dec.meta.base_kind = AbsFixup::FunctionRodataBase;
-            dec.meta.len = int32_t(lit->baked_len);
-            dec.imm.i = keyed ? int64_t(lit->baked_key) : 0;  // the XOR key (0 = copy)
-            dec.meta.type = ex.ty;
-            ThinInstr& l = emit(ThinOp::ConstInt, len, 0, 0, loc);
-            l.imm.i = lit->baked_len; l.meta.type = &type_i64(); l.meta.width = 8;
-            l.meta.frame_off = slice_slot + 8;  // frame-back len
-        } else {
-            ptr = new_slice_vregs(ex.ty); len = ptr + 1;
-            ThinInstr& p = emit(ThinOp::ConstStringRef, ptr, 0, 0, loc);
-            p.meta.addend = string_off; p.meta.base_kind = AbsFixup::FunctionRodataBase;
-            p.meta.len = int32_t(lit->baked_len); p.meta.type = ex.ty;
-            p.meta.frame_off = slice_slot;  // frame-back the slice result
-            ThinInstr& l = emit(ThinOp::ConstInt, len, 0, 0, loc);
-            l.imm.i = lit->baked_len; l.meta.type = &type_i64(); l.meta.width = 8;
-            l.meta.frame_off = slice_slot + 8;  // frame-back len
-        }
-        // implicit conversion to a `string` handle: chained CallNative(ptr, len) -> i64.
-        if (lit->implicit_to_string && lit->to_string_native_fn) {
-            const Type* ret_ty = ex.ty ? ex.ty : &type_i64();
-            VReg res = new_vreg(ret_ty);
-            // Frame-back the string handle result: a DepthCheck is emitted before
-            // the next call (string_length etc.), which clobbers rax. Without a
-            // frame slot, the handle is lost (load_int_vreg takes stale-rax).
-            int32_t handle_slot = alloc_temp(&type_i64());
-            ThinInstr in;
-            in.op = ThinOp::CallNative;
-            in.loc = loc;
-            in.dst = res;
-            in.args.push_back(ptr);
-            in.args.push_back(len);
-            in.arg_frame_offs.push_back(-1);
-            in.arg_frame_offs.push_back(-1);
-            // Binding signature (arg_types) MUST carry the CANONICAL NativeSig
-            // param types — one slice<u8> param — NOT the flattened {ptr,len}=
-            // {i64,i64} arg-placement words. The .em native-binding signature
-            // is checked against the live NativeSig at load time
-            // (em_loader.cpp: signature mismatch for native), so a flattened
-            // [i64,i64] (2 params) is rejected vs the canonical [slice<u8>]
-            // (1 param). The two args[] vregs (ptr,len) are the arg-PLACEMENT
-            // words; emit_native_call's placement loop consumes both via the
-            // is_slice ++i path when arg_types[0] is the slice type. Mirrors
-            // the tree-walker (codegen.cpp emit_counted_named_native), which
-            // stamps the binding from &sig->params directly.
-            if (const NativeSig* ssig = native_named(lit->to_string_native_name))
-                for (const Type& p : ssig->params) in.arg_types.push_back(&p);
-            else { in.arg_types.push_back(&type_i64()); in.arg_types.push_back(&type_i64()); }
-            in.meta.native_name = lit->to_string_native_name;
-            in.native_fn = lit->to_string_native_fn;
-            in.ret_type = ret_ty;
-            in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
-            in.meta.frame_off = handle_slot;  // pin_int_dst stores rax here
-            emit_depth_check(loc);
-            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
-            return { LoweredValue::Scalar, res, 0, ret_ty };
-        }
-        return { LoweredValue::Slice, ptr, 0, ex.ty };
+        return lower_string_lit(*lit, /*readonly_sink=*/false, loc);
     }
     if (auto* id = ast_as<const Ident*>(&ex)) {
         // #20 lambda capture read: if compiling a lambda fn + this name is a
@@ -4799,6 +4803,14 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, 0, 0, to };
     }
     if (auto* t = ast_as<const TernaryExpr*>(&ex)) {
+        const Type* rt = ex.ty ? ex.ty : t->then_e->ty;
+        // Write aggregate arms directly into the join temp (avoids copying
+        // globals/calls/literals/places/nested ternaries through an extra temp).
+        if (is_by_value_aggregate(rt)) {
+            int32_t res_tmp = acquire_value_temp(rt);  // RC30: pooled
+            store_value_to_frame(*t, rt, res_tmp, loc);
+            return { LoweredValue::Aggregate, 0, res_tmp, rt };
+        }
         LoweredValue cond = lower_expr(*t->cond);
         VReg zero = new_vreg(t->cond->ty);
         ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = t->cond->ty; z.meta.width = value_bytes(t->cond->ty, ctx.structs);
@@ -4808,29 +4820,21 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         cb.meta.is_unsigned = (t->cond->ty && t->cond->ty->is_uint()) ? 1 : 0;
         uint32_t then_bb = new_block(), else_bb = new_block(), end_bb = new_block();
         set_term_branch(cbool, else_bb, then_bb);  // cond==0 -> else, else then
-        const Type* rt = ex.ty ? ex.ty : t->then_e->ty;
-        // A slice/lambda pair or a by-value aggregate result is joined through
-        // ONE frame temp written by both arms (a 2-word Move pair is not
-        // frame-backed at the join; an aggregate has no register form, K3).
+        // A slice/lambda pair result is joined through ONE frame temp written
+        // by both arms (a 2-word Move pair is not frame-backed at the join).
         const bool res_pair = is_pair_type(rt);
-        const bool res_agg = is_by_value_aggregate(rt);
         const bool res_float = rt && rt->is_float();
         // R7: `c ? f() : g();` with void arms (an expression statement) has no
         // value: lower each arm for its side effects only.
         const bool res_void = !rt || rt->is_void();
         int32_t res_tmp = 0;
         VReg res = 0;
-        if (res_agg) res_tmp = acquire_value_temp(rt);  // RC30: pooled
-        else if (res_pair) res_tmp = alloc_temp(rt);
+        if (res_pair) res_tmp = alloc_temp(rt);
         else if (!res_void) res = new_vreg(rt);
         auto arm = [&](const Expr& arm_e) {
             LoweredValue v = lower_expr(arm_e);
             if (res_void) return;
-            if (res_agg) {
-                if (!agg_ok(v)) { fail("ternary aggregate arm has no aggregate lowering"); return; }
-                copy_frame_frame(res_tmp, v.frame_off, value_bytes(rt, ctx.structs), loc);
-                if (v.frame_off != res_tmp) release_value_temp(v.frame_off);  // RC30: copied out
-            } else if (res_pair) {
+            if (res_pair) {
                 if (v.kind != LoweredValue::Slice || v.vreg == 0) { fail("ternary slice arm has no slice lowering"); return; }
                 LoweredValue sv = v; sv.ty = rt;
                 store_scalar_local(sv, res_tmp, loc);
@@ -4852,7 +4856,6 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // end_bb: continue
         enter_block(end_bb);
         if (res_void) return { LoweredValue::Scalar, 0, 0, rt };
-        if (res_agg) return { LoweredValue::Aggregate, 0, res_tmp, rt };
         if (res_pair) return load_scalar_local(res_tmp, rt, loc);
         return { LoweredValue::Scalar, res, 0, rt };
     }
@@ -5276,7 +5279,7 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
                 VReg cp = new_vreg(&type_i64());
                 ThinInstr& ld = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
                 ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
-                Place p; p.kind = Place::Addr; p.off = 0; p.ty = ty; p.addr = cp; p.durable = true;
+                Place p; p.kind = Place::Addr; p.off = 0; p.ty = ty; p.addr = cp; p.owner = cp; p.durable = true;
                 store_place(p, lv, loc);
                 return;
             }
@@ -5312,6 +5315,75 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
 }
 
 // ─────────────── lower_call (mirrors CG::eval CallExpr + eval_struct_returning_call) ───────────────
+LoweredValue ThinLowerer::lower_string_lit(const StringLit& lit, bool readonly_sink, Loc loc) {
+    const uint32_t string_off = append_rodata(lit.baked_ptr, size_t(lit.baked_len));
+    VReg ptr, len;
+    // Allocate 16 contiguous bytes for {ptr, len} through alloc_env_temp
+    // (the frame-size overflow check; a bare next_local_off bump skipped it).
+    int32_t slice_slot = alloc_env_temp(16);
+    // R16 (Fu@801): a script-visible literal slice is writable at the
+    // language level (`s[0] = 120 as u8`), so it must never point at the
+    // shared rodata: on the native JIT with string_xor_key == 0 rodata
+    // sits in the sealed RX code page (a write faults the host), and in
+    // the interpreter a write would persist into every later call. Copy
+    // EVERY script-visible slice-valued literal into a per-use-site frame
+    // buffer (StringDecrypt with key 0 is a plain copy). An unkeyed literal
+    // that is immediately converted to a `string` handle or passed directly
+    // to a slice_readonly native (never script-visible as a slice and never
+    // written by the callee) keeps the direct rodata reference.
+    const bool to_handle = lit.implicit_to_string && lit.to_string_native_fn;
+    const bool keyed = lit.encrypted && lit.baked_key != 0;
+    if (keyed || (!to_handle && !readonly_sink)) {
+        const int32_t data_off = alloc_str_temp(lit.baked_len);
+        ptr = new_slice_vregs(lit.ty); len = ptr + 1;
+        ThinInstr& dec = emit(ThinOp::StringDecrypt, ptr, 0, 0, loc);
+        dec.meta.data_temp_off = data_off;  // decrypted-data buffer
+        dec.meta.frame_off = slice_slot;     // slice result slot
+        dec.meta.addend = string_off;
+        dec.meta.base_kind = AbsFixup::FunctionRodataBase;
+        dec.meta.len = int32_t(lit.baked_len);
+        dec.imm.i = keyed ? int64_t(lit.baked_key) : 0;  // the XOR key (0 = copy)
+        dec.meta.type = lit.ty;
+    } else {
+        ptr = new_slice_vregs(lit.ty); len = ptr + 1;
+        ThinInstr& p = emit(ThinOp::ConstStringRef, ptr, 0, 0, loc);
+        p.meta.addend = string_off; p.meta.base_kind = AbsFixup::FunctionRodataBase;
+        p.meta.len = int32_t(lit.baked_len); p.meta.type = lit.ty;
+        p.meta.frame_off = slice_slot;  // frame-back the slice result
+    }
+    // implicit conversion to a `string` handle: chained CallNative(ptr, len) -> i64.
+    if (lit.implicit_to_string && lit.to_string_native_fn) {
+        const Type* ret_ty = lit.ty ? lit.ty : &type_i64();
+        VReg res = new_vreg(ret_ty);
+        // Frame-back the string handle result: a DepthCheck is emitted before
+        // the next call (string_length etc.), which clobbers rax. Without a
+        // frame slot, the handle is lost (load_int_vreg takes stale-rax).
+        int32_t handle_slot = alloc_temp(&type_i64());
+        ThinInstr in;
+        in.op = ThinOp::CallNative;
+        in.loc = loc;
+        in.dst = res;
+        in.args.push_back(ptr);
+        in.args.push_back(len);
+        in.arg_frame_offs.push_back(-1);
+        in.arg_frame_offs.push_back(-1);
+        if (const NativeSig* ssig = native_named(lit.to_string_native_name))
+            for (const Type& p : ssig->params) in.arg_types.push_back(&p);
+        else { in.arg_types.push_back(&type_i64()); in.arg_types.push_back(&type_i64()); }
+        in.meta.native_name = lit.to_string_native_name;
+        in.native_fn = lit.to_string_native_fn;
+        in.ret_type = ret_ty;
+        in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
+        in.meta.frame_off = handle_slot;  // pin_int_dst stores rax here
+        emit_depth_check(loc);
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
+        return { LoweredValue::Scalar, res, 0, ret_ty };
+    }
+    // Both ConstStringRef and StringDecrypt already write {ptr, len} to
+    // slice_slot and define both vregs (ptr, ptr+1) on every backend.
+    return { LoweredValue::Slice, ptr, 0, lit.ty, /*homed=*/true };
+}
+
 LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off, VReg hidden_dest_vreg, Loc loc) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
     if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
@@ -5483,6 +5555,8 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
     std::vector<Snap> snaps;
     std::vector<int32_t> copy_gc_words;  // GC words of pooled struct-arg copies: zeroed right after the call
+    const NativeSig* call_nsig = c.is_native ? native_named(c.native_binding_name) : nullptr;
+    const bool native_ro_slice = call_nsig && call_nsig->slice_readonly && !call_nsig->slice_written;
     size_t op_i = 0;
     // args
     for (auto& op : ops) {
@@ -5575,7 +5649,15 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
             in.arg_types.push_back(op.ty);
             arg_value_temps.push_back(sv.frame_off);  // released only if a pooled temp
         } else {
-            LoweredValue av = lower_expr(*op.e);
+            LoweredValue av{};
+            if (native_ro_slice && op.ty && op.ty->is_slice) {
+                if (auto* slit = ast_as<const StringLit*>(op.e); slit && !slit->implicit_to_string)
+                    av = lower_string_lit(*slit, /*readonly_sink=*/true, op.e->loc);
+                else
+                    av = lower_expr(*op.e);
+            } else {
+                av = lower_expr(*op.e);
+            }
             if (needs_root_snapshot(av, later))
                 snaps.push_back({in.args.size(), snapshot_store(av, op.e->loc), av.ty, av.kind == LoweredValue::Slice});
             if (op.words == 2) {
@@ -5924,17 +6006,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         const Type* t = ls->init->ty;
         if (is_by_value_aggregate(t)) {
-            // K3: an aggregate initializer from any other expression (a local,
-            // a global, a field, an element, a ternary, a same-type cast) is a
-            // CopyBytes of the full value — never silently skipped.
-            LoweredValue v = lower_expr(*ls->init);
-            if (!agg_ok(v)) {
-                fail("aggregate initializer shape is not supported");
-                return;
-            }
+            // K3: an aggregate initializer from any expression writes directly
+            // into the new local's frame slot (avoids an extra temp copy for
+            // globals, places, ternaries, etc.).
             int32_t off = reserve(t);
-            copy_frame_frame(off, v.frame_off, value_bytes(t, ctx.structs), loc);
-            release_value_temp(v.frame_off);  // RC30: the copy was its sole use
+            store_value_to_frame(*ls->init, t, off, loc);
             bind(off, t);
             return;
         }
@@ -6036,7 +6112,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     if (auto* dl = ast_as<const DeleteStmt*>(&s)) {
         Place p;
         const bool addressable = delete_target_addressable(*dl->expr);
-        const bool placed = addressable && resolve_place(*dl->expr, p, /*durable=*/true, /*for_store=*/true);
+        const bool durable = addressable && expr_may_collect(*dl->expr);
+        const bool placed = addressable && resolve_place(*dl->expr, p, durable, /*for_store=*/true);
         if (addressable && !placed && !ast_as<const Ident*>(dl->expr.get())) {
             fail("unsupported 'delete' operand place");
             return;

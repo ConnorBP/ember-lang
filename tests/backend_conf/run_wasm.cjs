@@ -382,6 +382,11 @@ function makeListStore(meta, mem, places, host) {
       if (tn < 0n || tn > BigInt(MAXLETTERS)) return raise('out of memory');
       const n = Number(tn);
       if (!charge16(n)) return -1n;
+      let aside = null;
+      if (n && pl.bspare && pl.blen + n > pl.bcap) {
+        const t0 = Number(tp), s0 = pl.bspare;
+        if (t0 + n > s0 && t0 < s0 + pl.bcap) aside = Uint8Array.from(new Uint8Array(mem.buffer, t0, n));
+      }
       const d = dv(), oa = d.getUint32(pl.blk + idx * 8, true), oldlen = d.getUint32(pl.blk + idx * 8 + 4, true) - oa;
       const zero = () => { d.setUint32(pl.blk + idx * 8, 0, true); d.setUint32(pl.blk + idx * 8 + 4, 0, true); };
       if (n === 0) { zero(); pl.blive -= oldlen; return 0n; }
@@ -391,7 +396,8 @@ function makeListStore(meta, mem, places, host) {
         publish(pl); return -1n;
       }
       const m = new Uint8Array(mem.buffer);
-      m.copyWithin(pl.bblk + pl.blen, Number(tp), Number(tp) + n);
+      if (aside) m.set(aside, pl.bblk + pl.blen);
+      else m.copyWithin(pl.bblk + pl.blen, Number(tp), Number(tp) + n);
       d.setUint32(pl.blk + idx * 8, pl.blen, true); d.setUint32(pl.blk + idx * 8 + 4, pl.blen + n, true);
       pl.blen += n; pl.blive += n;
       publish(pl); return 0n;

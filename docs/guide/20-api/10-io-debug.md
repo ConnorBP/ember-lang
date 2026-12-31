@@ -6,8 +6,12 @@
 > `path_dirname`), directory (`dir_open`, `dir_next`, `dir_close`, `dir_create`,
 > `dir_exists`), and process (`exec`, `exec_read_bytes`, `spawn`,
 > `spawn_detach`, `proc_status`, `proc_wait`) natives. In `ember_cli`, `io` is
-> registered with `console_free=true`, so `print*` need no `--ffi`; everything
-> else requires `PERM_FFI` (`--ffi` / `--allow-io`). `print_f32` and `print_str`
+> registered with `console_free=true`, so `print*` need no `--ffi`. Other
+> calls require their capability bit (`PERM_CONSOLE`, `PERM_FS_READ`,
+> `PERM_FS_WRITE`, `PERM_PROCESS`); `--ffi` grants the full `PERM_FFI` alias
+> (and `--allow-io` is a deprecated alias that warns on `call_raw` /
+> `make_executable`; pass `--allow-native-code` for `PERM_NATIVE_CODE` only).
+> `print_f32` and `print_str`
 > below are **host-specific** natives.
 
 These are the native functions Ember scripts use to get information out to the host. Printing natives return `void`; `read_line`, file, directory, and process natives return values or handles.
@@ -22,15 +26,15 @@ A host may expose additional printing natives on top of these (for example a str
 | `println` | `println(s: string) -> void` | Print a string handle + newline (ungated when `console_free=true`) |
 | `print_i64` | `print_i64(v: i64) -> void` | Print a 64-bit integer (ungated when `console_free=true`) |
 | `print_f64` | `print_f64(v: f64) -> void` | Print a 64-bit float (ungated when `console_free=true`) |
-| `read_line` | `read_line() -> string` | Read a line from stdin (`PERM_FFI`) |
-| `file_read_bytes` | `file_read_bytes(path: string) -> i64` | Read a file into a byte array handle (`PERM_FFI`) |
-| `file_write_bytes` | `file_write_bytes(path: string, buf: i64) -> i64` | Write a byte array handle to a file (`PERM_FFI`) |
-| `file_exists` | `file_exists(path: string) -> i64` | 1 if file exists, 0 otherwise (`PERM_FFI`) |
-| `path_exists` | `path_exists(p: string) -> i64` | 1 if path exists, 0 otherwise (`PERM_FFI`) |
-| `path_basename` | `path_basename(p: string) -> string` | Basename of a path (`PERM_FFI`) |
-| `path_dirname` | `path_dirname(p: string) -> string` | Dirname of a path (`PERM_FFI`) |
-| `dir_*` | `dir_open`/`dir_next`/`dir_close`/`dir_create`/`dir_exists` | Directory iteration & creation (`PERM_FFI`) |
-| `exec`/`spawn`/`proc_*` | `exec`, `exec_read_bytes`, `spawn`, `spawn_detach`, `proc_status`, `proc_wait` | Subprocess execution (`PERM_FFI`) |
+| `read_line` | `read_line() -> string` | Read a line from stdin (`PERM_CONSOLE`) |
+| `file_read_bytes` | `file_read_bytes(path: string) -> i64` | Read a file into a byte array handle (`PERM_FS_READ`) |
+| `file_write_bytes` | `file_write_bytes(path: string, buf: i64) -> i64` | Write a byte array handle to a file (`PERM_FS_WRITE`) |
+| `file_exists` | `file_exists(path: string) -> i64` | 1 if file exists, 0 otherwise (`PERM_FS_READ`) |
+| `path_exists` | `path_exists(p: string) -> i64` | 1 if path exists, 0 otherwise (`PERM_FS_READ`) |
+| `path_basename` | `path_basename(p: string) -> string` | Basename of a path (`PERM_FS_READ`) |
+| `path_dirname` | `path_dirname(p: string) -> string` | Dirname of a path (`PERM_FS_READ`) |
+| `dir_*` | `dir_open`/`dir_next`/`dir_close`/`dir_create`/`dir_exists` | Directory iteration (`PERM_FS_READ`) & creation (`dir_create`: `PERM_FS_WRITE`) |
+| `exec`/`spawn`/`proc_*` | `exec`, `exec_read_bytes`, `spawn`, `spawn_detach`, `proc_status`, `proc_wait` | Subprocess execution (`PERM_PROCESS`) |
 
 > The `print_f32` and `print_str` entries in the original version of this page
 > are **host-specific** natives, not the standard `io` extension — they are not

@@ -3297,13 +3297,13 @@ fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET) || g_world == 3; }
 
 const NGRP: i64 = 5;
-const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 0, 1, 0, 1, 1, 0, 0];
+const REC_GRP: i64[39] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
     if (g == 2) { return text("FOOD"); }
     if (g == 3) { return text("LIGHT"); }
-    return text("CAIRNS");
+    return text("BUILD");
 }
 
 fn goal_recipe() -> i64 {
@@ -5967,13 +5967,27 @@ fn stations_scan() {
     g_stn = m;
 }
 
+fn rec_tier(r: i64) -> i64 {
+    if (rec(r, 0) == I_BRONZE) { return 1; }
+    let mut t: i64 = 0;
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let k: i64 = rec(r, 3 + 2 * j);
+        if (k == I_SKYIRON) { return 2; }
+        if (k == I_BRONZE) { t = 1; }
+    }
+    return t;
+}
+
 fn build_order() {
     let mut ok: i64 = 0;
     for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
-    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+    for (let mut r: i64 = 0; r < NREC; r += 1) {
+        if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) != 0) { g_order[n] = r; n += 1; }
+    }
+    for (let mut tier: i64 = 0; tier < 3; tier += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if (REC_GRP[r] == g_mk_grp && rec_here(r) && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && rec_here(r) && ((ok >> r) & 1) == 0 && rec_tier(r) == tier) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
@@ -7758,7 +7772,8 @@ fn bundles_draw() {
 }
 
 fn draw_pause() {
-    panel(14, 30, 132, 84);
+    let ll: bool = g_world == 3;
+    panel(ll ? 6 : 14, 30, ll ? 148 : 132, ll ? 92 : 84);
     ctext(36, C_SAND, "PAUSED");
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
@@ -7767,6 +7782,10 @@ fn draw_pause() {
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
     ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
+    if (ll) {
+        color(C_LINE); rect(8, 111, 144, 1);
+        fi_strip_key(114);
+    }
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
     let done: bool = ((g_done >> i) & 1) != 0;
@@ -7799,8 +7818,9 @@ fn draw_ledger() {
     cursor(8, 112);
     if (b >= 0) {
         color(C_FROST); text("BUNDLE "); num(dist2d(g_px, g_pz, g_bd_x[b] * 256, g_bd_z[b] * 256) / 256); text(" BLOCKS AWAY");
-    } else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
-    else if (g_world != 3) { text("X DONE   > NOW   - NEXT"); }
+    } else if (g_world == 3) { fi_strip_key(112); }
+    else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
+    else { text("X DONE   > NOW   - NEXT"); }
 
     let mut n: i64 = 0;
     for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }
@@ -9193,6 +9213,73 @@ fn ground_colour(id: i64) -> i64 {
     return C_FOG;
 }
 // --- end import: gpu_water.ember ---
+// --- begin import: gpu_track.ember ---
+
+
+
+
+fn gl_plant(id: i64) -> bool { return id == B_POT || id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
+
+fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
+    let id: i64 = vox[x, y, z] as i64;
+    if (id == 0 || id == B_WATER || id == B_RUN || gl_plant(id)) { return 0.0; }
+    return 1.0;
+}
+
+fn gl_tk_cm(x: i64, y: i64, z: i64) -> i64 {
+    let mut cm: i64 = 0;
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        let dx: i64 = d == 1 ? 1 : (d == 3 ? 0 - 1 : 0);
+        let dz: i64 = d == 0 ? 1 : (d == 2 ? 0 - 1 : 0);
+        let opp: i64 = (d + 2) & 3;
+        for (let mut dy: i64 = 0; dy < 3; dy += 1) {
+            let nv: i64 = vox[x + dx, y + dy - 1, z + dz] as i64;
+            if (nv >= B_TRACK && nv <= TK_STOP) {
+                let nm: i64 = nv >= TK_P0 ? 15 : ((0x9c63a5 >> ((nv - B_TRACK) * 4)) & 15);
+                if (((nm >> opp) & 1) != 0) { cm = cm | (1 << d); }
+            }
+        }
+    }
+    return cm;
+}
+
+fn gl_tk_look(id: i64, cm0: i64, u: f32, v: f32) -> i64 {
+    let tx: i64 = min((u * 8.0) as i64, 7);
+    let ty: i64 = min((v * 8.0) as i64, 7);
+    let mut bid: i64 = id;
+    let mut ov: i64 = 0;
+    if (id == TK_STOP) {
+        let xa: bool = (cm0 & 10) != 0 && (cm0 & 5) == 0;
+        bid = xa ? B_TRACK + 1 : B_TRACK;
+        let lu: i64 = xa ? ty : tx;
+        let lv: i64 = xa ? tx : ty;
+        let m: i64 = (cm0 >> (xa ? 1 : 0)) & 5;
+        if (m == 1 || m == 4) {
+            let p: i64 = m == 4 ? lv : 7 - lv;
+            if (p == 6 && lu > 0 && lu < 7) { ov = (lu == 3 || lu == 4) ? C_SAND + 1 : C_EMBER + 1; }
+            else if (p == 7 && (lu == 1 || lu == 6)) { ov = C_CINDER + 1; }
+        } else if (lu > 1 && lu < 6 && lv > 1 && lv < 6) {
+            ov = (lu > 2 && lu < 5 && lv > 2 && lv < 5) ? C_SAND + 1 : C_EMBER + 1;
+        }
+    } else {
+        let cm: i64 = cm0 < 8 ? 7 : (cm0 < 12 ? 11 : (cm0 < 14 ? 13 : cm0));
+        if (cm < 15) {
+            let side: i64 = cm == 7 ? 1 : (cm == 11 ? 0 : (cm == 13 ? 3 : 2));
+            let su: i64 = side == 0 ? ty : (side == 1 ? tx : (side == 2 ? 7 - ty : 7 - tx));
+            let sv: i64 = side == 0 ? 7 - tx : (side == 1 ? ty : (side == 2 ? tx : 7 - ty));
+            if (id == TK_P1) {
+                bid = TK_B01 + ((side + 3) & 3);
+                if (su > 2 && su < 5 && sv > 2 && sv < 5) { ov = C_SAND + 1; }
+                else if (sv < 3 && (su == 1 || su == 6)) { ov = C_SLATE + 1; }
+            } else {
+                bid = (side & 1) == 1 ? B_TRACK : B_TRACK + 1;
+                if (su > 4 && (sv == 1 || sv == 6)) { ov = C_SLATE + 1; }
+            }
+        }
+    }
+    return bid | (ov << 8);
+}
+// --- end import: gpu_track.ember ---
 
 
 struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; panes: i64; pane: i64; }
@@ -9509,14 +9596,6 @@ fn gl_tone_fill() {
 }
 
 
-fn gl_plant(id: i64) -> bool { return id == B_POT || id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
-
-fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
-    let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || id == B_RUN || gl_plant(id)) { return 0.0; }
-    return 1.0;
-}
-
 fn far_c(c: i64) -> i64 {
     if (gl_dusk < 0.2) { return C_MIST; }
     if (c == C_MIST || c == C_TIDE) { return C_MIST; }
@@ -9633,7 +9712,30 @@ fn land(x: f32, y: f32) -> i64 {
             } else {
 
                 b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
-                if (e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
+                let mut showed: bool = false;
+                if (!plain && h.land == 0 && h.far < 18.0 && fl != 0 && tone < 0.62) {
+                    let wd: f32 = h.at.y - h.y as f32;
+                    let rx: f32 = h.at.x + clamp(d.x * kk * wd, 0.0 - 0.85, 0.85) + w.sway * 0.04;
+                    let rz: f32 = h.at.z + clamp(d.z * kk * wd, 0.0 - 0.85, 0.85) + w.sway * 0.04;
+                    let rx_i: i64 = floor(rx) as i64;
+                    let rz_i: i64 = floor(rz) as i64;
+                    let rid: i64 = vox[rx_i, h.y - 1, rz_i] as i64;
+                    if (rid >= B_TRACK && rid <= TK_STOP) {
+                        let mut rh: Hit = h;
+                        rh.id = rid; rh.x = rx_i; rh.y = h.y - 1; rh.z = rz_i; rh.side = 0;
+                        rh.u = rx - rx_i as f32; rh.v = rz - rz_i as f32;
+                        let rskin: i64 = vox_skin(rh, 1.3);
+                        let rc: i64 = rskin & 15;
+                        if (rc == C_MIST || rc == C_TIMBER || rc == C_SAND || rc == C_EMBER) {
+                            col = rc;
+                            b = b * (rc == C_TIMBER ? 0.78 : 0.90);
+                        } else {
+                            b = b * 0.80;
+                        }
+                        showed = true;
+                    }
+                }
+                if (!showed && e > 0.6 && ns > 0.70 + h.far * 0.02) { col = ground_colour(bed); b = b * 0.72; }
             }
         }
     } else if (slag) {
@@ -9643,8 +9745,15 @@ fn land(x: f32, y: f32) -> i64 {
         let mut hs: Hit = h;
         if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }
         if (h.id >= B_TRACK && h.id <= TK_STOP && h.side == 0 && h.far * abs(h.id == B_TRACK ? d.x : d.z) > 42.0 * abs(d.y)) { hs.id = B_CART; }
-        let skin: i64 = vox_skin(hs, 1.3);
-        let col0: i64 = skin & 15;
+        let mut tko: i64 = 0;
+        if (hs.id >= TK_P0 && hs.id <= TK_STOP && h.side == 0 && h.land == 0 && h.far < 24.0) {
+            let tkp: i64 = gl_tk_look(hs.id, gl_tk_cm(h.x as i64, h.y as i64, h.z as i64), h.u, h.v);
+            hs.id = tkp & 255;
+            tko = tkp >> 8;
+        }
+        let mut skin: i64 = vox_skin(hs, 1.3);
+        let mut col0: i64 = skin & 15;
+        if (tko > 0) { col0 = tko - 1; skin = (skin & 65280) | col0 | 128; }
         let kind: i64 = vox_kind(h);
         col = farlamp ? C_AMBER : col0;
         if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
@@ -9696,10 +9805,25 @@ fn land(x: f32, y: f32) -> i64 {
             else if (tone > 0.20) { b = max(b * 1.08, mix(b, fb * 0.0085, 0.45)); }
             else if (tone < 0.0) { b = b * 0.8; }
 
+            let night_w: f32 = clamp(1.0 - gl_day * 1.4, 0.0, 1.0) * clamp(sk * 4.0 - 0.2, 0.0, 1.0);
+            if (night_w > 0.0 && (col == C_TIDE || col == C_MIST)) {
+                let nf: f32 = tone > 0.62 ? (col == C_MIST ? 0.35 : 0.46) : (tone > 0.40 ? 0.45 : (tone > 0.20 ? 0.41 : (tone < 0.0 ? 0.34 : 0.38)));
+                b = max(b, nf * night_w);
+            }
+
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
             if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
-            if (shine > 0.995) { col = C_FROST; b = 1.0; } else if (shine > 0.976 && gl_dusk > 0.2) { col = C_SAND; b = 0.95; }
+            if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
+
+
+                let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;
+                if (svis > 0.0) {
+                    if (shine > 0.995) { if (svis > 0.5) { col = C_FROST; } b = mix(b, 1.0, svis); }
+                    else { if (svis > 0.5) { col = C_SAND; } b = mix(b, 0.95, svis); }
+                }
+            }
+            if (night_w > 0.2 && !plain && crest > 0.9 && tone <= 0.62) { col = C_MIST; b = max(b, 0.42 * night_w); }
             if (lamp > 0.2 && gl_day < 0.7 && abs(crest) > 1.1) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
         } else {
 
@@ -9728,7 +9852,8 @@ fn land(x: f32, y: f32) -> i64 {
     if (fogf > 0.0) {
         let f: f32 = fogf * fogf * fogf;
         let hc: i64 = pool ? fc : far_c(fc);
-        b = mix(b, fb * (pool ? 0.009 : 0.009 - 0.003 * gl_dusk) * (gl_tone[2048 + hc] as i64) as f32, f);
+        let fbl: f32 = pool ? max(fb * 0.009, (hc == C_MIST ? 0.25 : 0.32) * clamp(1.0 - gl_day * 1.4, 0.0, 1.0) * clamp(sk * 4.0 - 0.2, 0.0, 1.0)) : fb * (0.009 - 0.003 * gl_dusk);
+        b = mix(b, fbl * (gl_tone[2048 + hc] as i64) as f32, f);
         col = gl_tone[hc * 128 + min((f * 7.0 + spot) as i64, 7) * 16 + col] as i64;
     }
 
@@ -19079,7 +19204,16 @@ fn lf_draw() {
 
 
 global fi_look_i: i64 = 0 - 1; global fi_look_t: i64 = 0;
-fn fi_house(x: i64, c: i64) { color(c); rect(x - 2, 1, 5, 3); rect(x - 1, 0, 3, 1); color(C_TEXT_SHADOW); pset(x, 2, C_TEXT_SHADOW); pset(x, 3, C_TEXT_SHADOW); }
+fn fi_house_at(x: i64, y: i64, c: i64) { color(c); rect(x - 2, y + 1, 5, 3); rect(x - 1, y, 3, 1); color(C_TEXT_SHADOW); pset(x, y + 2, C_TEXT_SHADOW); pset(x, y + 3, C_TEXT_SHADOW); }
+fn fi_house(x: i64, c: i64) { fi_house_at(x, 0, c); }
+fn fi_strip_key(y: i64) {
+    let mut x: i64 = 8;
+    color(C_DIM); cursor(x, y); x = text("STRIP:") + 4;
+    fi_house_at(x + 2, y, C_FLAME); color(C_TEXT); cursor(x + 7, y); x = text("HOME") + 5;
+    color(C_FLAME); rect(x, y, 1, 4); color(C_AMBER); rect(x, y, 1, 1); color(C_TEXT); cursor(x + 3, y); x = text("LIT") + 5;
+    color(C_FROST); rect(x, y, 1, 4); color(C_TEXT); cursor(x + 3, y); x = text("ANSWERS") + 5;
+    color(C_LINE); rect(x, y + 2, 1, 2); color(C_DIM); cursor(x + 3, y); text("COLD");
+}
 fn fi_panel_up() -> bool { return fi_m_t > 0 || (g_hint_now >= 0 && g_set_hints != 0); }
 const FI_STRIP: i64 = 5;
 fn fi_strip() {

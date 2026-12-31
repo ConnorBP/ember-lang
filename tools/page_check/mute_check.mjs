@@ -3,14 +3,15 @@
 // The button can be reached, the first press mutes (what is read is the gain that reaches the speakers), the page remembers it, a second press gives the sound back, no press
 // reaches the game, the key M does the same while the game has the keys (not in the editor), and the toolbar's Sound button is the same setting. Pictures go to OUT.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
-import { launch } from '../display/gl/cdp.mjs';
+import { launch, endBrowser } from '../display/gl/cdp.mjs';
 const ROOT = path.join(path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..')), 'web', 'console');
 const W = process.env.OUT; if (!W) throw new Error('set OUT');
 fs.mkdirSync(path.join(W, 'p'), { recursive: true });
 const T={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.json':'application/json','.wasm':'application/wasm'};
 const s=http.createServer((q,r)=>{ const f=path.join(ROOT,decodeURIComponent(q.url.split('?')[0]).replace(/\/$/,'/index.html')); fs.readFile(f,(e,d)=>{ if(e){r.writeHead(404);r.end();return;} r.writeHead(200,{'content-type':T[path.extname(f)]||'application/octet-stream'}); r.end(d); }); });
 await new Promise(r=>s.listen(0,'127.0.0.1',r)); const U='http://127.0.0.1:'+s.address().port+'/'; const zz=ms=>new Promise(r=>setTimeout(r,ms));
-const g=await launch(W+'/p',+(process.env.DBG||9878)); let bad=0; const ck=(ok,n)=>{ console.log((ok?'ok   ':'FAIL ')+n); if(!ok) bad++; };
+const DBG = +(process.env.DBG || 9878);
+const g=await launch(W+'/p',DBG); let bad=0; const ck=(ok,n)=>{ console.log((ok?'ok   ':'FAIL ')+n); if(!ok) bad++; };
 // counts what really reaches the speakers: the master gain's value
 await g.send('Page.enable'); await g.send('Page.addScriptToEvaluateOnNewDocument',{source:"(function(){const A=window.AudioContext; if(!A) return; window.__g=[]; const o=A.prototype.createGain; A.prototype.createGain=function(){const n=o.call(this); if(!this.__m){this.__m=n; window.__g.push(n);} return n;};})()"});
 const st=()=>g.ev("JSON.stringify({m:EP.App.state.muted,p:document.getElementById('btnMute').getAttribute('aria-pressed'),t:document.getElementById('btnSound').textContent,g:window.__g.length?Math.round(window.__g[window.__g.length-1].gain.value*1000)/1000:null,b:EP.App.state.buttons,a:EP.App.state.audio,f:document.activeElement&&document.activeElement.id})").then(JSON.parse);
@@ -32,4 +33,4 @@ for (const [n,q,w,h,mob] of [['desk_pocket','?cart=last_ember&console=pocket',12
     await g.ev("document.querySelector('textarea').focus()"); await key(); a=await st(); ck(!a.m,`${n}: an m typed in the editor does not mute`); }
   { const c=await g.send('Page.captureScreenshot',{format:'png'}); fs.writeFileSync(`${W}/${n}.png`,Buffer.from(c.result.data,'base64')); }
 }
-console.log(bad?`FAILED ${bad}`:'ALL OK'); g.close(); s.close(); setTimeout(()=>process.exit(bad?1:0),1500);
+console.log(bad?`FAILED ${bad}`:'ALL OK'); g.close(); await endBrowser(DBG); s.close(); process.exit(bad?1:0);

@@ -186,11 +186,23 @@ double Ladder::trimmed(const double* a) {
   for (int i = 0; i < k; ++i) sum += tmp_[i];
   return sum / k;
 }
+int Ladder::pick_held(int want) const {
+  int pick = levels_[0];
+  for (int l : levels_) {
+    if (l == want) return l;
+    if (l < want) pick = l;
+  }
+  return pick;
+}
+void Ladder::hold(int level) {
+  holdLevel_ = level < 0 ? -1 : level;
+  reset();
+}
 void Ladder::reset() { reset(levels_); }
 void Ladder::reset(const std::vector<int>& lv) {
   levels_ = lv.empty() ? std::vector<int>{0} : lv;
-  level_ = levels_[0];
-  state_ = levels_.size() > 1 ? St::Watch : St::Off;
+  level_ = holdLevel_ >= 0 ? pick_held(holdLevel_) : levels_[0];
+  state_ = (holdLevel_ < 0 && levels_.size() > 1) ? St::Watch : St::Off;
   F_ = 0; n_ = 0; at_ = 0; mean_ = 0; m_ = 0; warm_ = ladder::WARMUP;
   base_ = 0; from_ = level_; trialMean_ = 0; checkMean_ = 0; bn_ = 0; hist_.clear(); refineMean_ = 0; probeBase_ = 0; probeMean_ = 0;
   wait_ = 0; backoff_ = ladder::WAIT; probe_ = 0; probeWait_ = ladder::PROBE;
@@ -390,6 +402,11 @@ void ScreenModel::set_calm(bool on) {
   prevY_ = 0; primed_ = false;
   guard_.reset();
   invalidate();
+}
+void ScreenModel::hold_ladder_level(int level) {
+  const int was = lad_.level();
+  lad_.hold(level);
+  if (lad_.level() != was) { rebuild_lut(); invalidate(); }
 }
 void ScreenModel::context_restored() {
   ctxGen_++;

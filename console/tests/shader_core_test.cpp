@@ -434,6 +434,27 @@ int main(int argc, char** argv) {
     } else ok(false, "32-bit wrap: compound cart loads");
     if (row("let n: i64 = 33; return 1 << n;", &got)) ok(got[0] == (1 << (33 & 31)) % 16 || got[0] == ((1 << 1) & 15), "32-bit wrap: a shift count of 33 is 1");
     else ok(false, "32-bit wrap: shift cart loads");
+    if (row("let a: u64 = (x as u64 + 1) * (2000000000 as u64); return ((a / (1000000 as u64)) & (15 as u64)) as i64;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == int((uint32_t(uint64_t(x + 1) * 2000000000ULL) / 1000000u) & 15u);
+      ok(same, "32-bit wrap: u64 product wraps to 32 bits");
+    } else ok(false, "32-bit wrap: u64 product cart loads");
+    if (row("let mut h: u64 = 7; h += 2000000000; h *= 3; let s: u64 = 3000000000; let d: u64 = s + 2000000000; return (((h >> 28) ^ (d >> 28)) & (15 as u64)) as i64;", &got)) {
+      uint32_t h = 7u; h += 2000000000u; h *= 3u;
+      const uint32_t d = 3000000000u + 2000000000u;
+      ok(got[0] == int(((h >> 28) ^ (d >> 28)) & 15u), "32-bit wrap: u64 sum, += and *= wrap to 32 bits");
+    } else ok(false, "32-bit wrap: u64 compound cart loads");
+    if (row("let n: u64 = 33; let u: u32 = 33; return (((1 as u64) << n) as i64) + (((1 as u32) << u) as i64);", &got))
+      ok(got[0] == 4, "32-bit wrap: u64 and u32 shift count of 33 is 1 (got " + std::to_string(got[0]) + ")");
+    else ok(false, "32-bit wrap: u64/u32 shift cart loads");
+    if (row("let mut q: u64 = 100; let mut r: u64 = 100; let d: u64 = (x as u64) + 1; q /= d; r %= d; return ((q ^ r) & (15 as u64)) as i64;", &got)) {
+      const std::string glsl(ec_shader_glsl(0), size_t(ec_shader_glsl_len(0)));
+      ok(glsl.find("uint e_udiv(uint a, uint b)") != std::string::npos &&
+         glsl.find("uint e_umod(uint a, uint b)") != std::string::npos &&
+         glsl.find("e_udiv(e_q,") != std::string::npos &&
+         glsl.find("e_umod(e_r,") != std::string::npos,
+         "unsigned compound /= and %= emit e_udiv/e_umod");
+    } else ok(false, "unsigned compound /= and %= cart loads");
     if (row("let f: f32 = x * 40000000.0 + 3000000000.0; return (f as i64 >> 27) & 15;", &got)) {
       bool same = true;
       for (int x = 0; x < 160; ++x) {
@@ -1160,6 +1181,38 @@ int main(int argc, char** argv) {
         "}\n";
     ok(warn_of(base + "@on_tick fn tick() { shade(glow); }\n"), "lingering glow: a shader that reads the picture, in a cart without cls, is warned about");
     ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
+    // A shader that returns -1 itself in a cart that never clears it piles up to 8 calls: warn at build time as for pget, and stay quiet when cls is called.
+    // A shader that reads pget AND returns -1 emits only the pget warning (not two redundant lines).
+    const std::string leave =
+        "@shader\n"
+        "fn cutout(x: f32, y: f32) -> i64 {\n"
+        "    return x > 80.0 ? -1 : 7;\n"
+        "}\n";
+    ok(warn_of(leave + "@on_tick fn tick() { shade(cutout); }\n") && diag().find("leave a pixel") != std::string::npos,
+       "leave without cls: a shader returning -1, in a cart without cls, is warned about");
+    ok(!warn_of(leave + "@on_tick fn tick() { cls(0); shade(cutout); }\n"),
+       "leave with cls control: with a cls there is no warning");
+    {
+      const std::string both =
+          "@shader\n"
+          "fn glow_cut(x: f32, y: f32) -> i64 {\n"
+          "    return pget(x as i64, y as i64) > 0 ? -1 : 7;\n"
+          "}\n"
+          "@on_tick fn tick() { shade(glow_cut); }\n";
+      ok(warn_of(both) && diag().find("pget") != std::string::npos && diag().find("leave a pixel") == std::string::npos,
+         "leave+pget without cls: emits only the pget warning");
+    }
+    {
+      // A grid shader returning -1 is just a cell value, never a pixel left on the picture: no warning.
+      const std::string grid_neg =
+          "@grid(16, 16) @shader\n"
+          "fn step(x: i64, y: i64) -> i64 {\n"
+          "    return x > 8 ? -1 : 7;\n"
+          "}\n"
+          "@on_tick fn tick() { fill(step); }\n";
+      ok(load(grid_neg) >= 0, "grid shader returning -1 without cls: loads (got: " + diag().substr(0, 140) + ")");
+      ok(!warn_of(grid_neg), "grid shader returning -1 without cls: no warning");
+    }
   }
 
   // ---- a pixel that stops on the processor says why: a division by zero is the cart's line (an index outside an array no longer stops it, J6), not a lack of a graphics chip ----

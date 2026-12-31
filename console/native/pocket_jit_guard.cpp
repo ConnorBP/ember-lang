@@ -4,6 +4,7 @@
 #include "console_market.hpp"   // ember::console::sha256_hex
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
@@ -345,6 +346,7 @@ void JitGuard::arm(const std::string& key, int level) {
     if (cp.size() >= sizeof g_crash_path || key.size() >= sizeof g_crash_key) { armed_ = false; g_armed = 0; return; }   // (a cut path would write the marker somewhere else)
     std::snprintf(g_crash_path, sizeof g_crash_path, "%s", cp.c_str());
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
+    std::atomic_signal_fence(std::memory_order_release);
     g_armed = 1;
     armed_ = true;
     if (!write_file_sync(booting_path(), key + "\n" + own_stamp() + "level " + std::to_string(level > 0 ? level : 0) + "\n")) {

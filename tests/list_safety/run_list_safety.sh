@@ -75,7 +75,8 @@ fi
 # maps with words as VALUES (h_textval_*): a text held across a rewrite, a remove, a clear, growth and moves; a copy of a map into itself; a text
 # rewritten 100,000 times. Faults 1 to 3 (old block freed, half block, no second block) must kill one on each back end. The faults of the values
 # themselves must change what a program does: 17 (the letters of a replaced or removed value never count as free: the memory grows), 18 (the
-# value entries are left behind when the letters move), 19 (a value that fits is written over the old letters, so a text read before changes).
+# value entries are left behind when the letters move), 19 (a value that fits is written over the old letters, so a text read before changes),
+# 20 (a text that lies in the second block is not copied aside before the letters move into it).
 if [ -x "$build/backend_conf_runner_lf" ]; then
   for fault in 1 2 3; do
     for be in --no-jit --no-interp; do
@@ -87,7 +88,7 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
       if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived the text value programs on $be"; fail=1; else echo "ok: fault $fault killed $killed text value program(s) on $be"; fi
     done
   done
-  for fault in 17 18 19; do
+  for fault in 17 18 19 20; do
     for be in --no-jit --no-interp; do
       changed=0
       for f in "$here"/h_textval_*.ember; do
@@ -99,6 +100,13 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
     done
   done
 fi
+for be in --no-jit --no-interp; do
+  out=$("$build/backend_conf_runner" --passes default $be "$here/h_textval_eval_order.ember" 2>&1)
+  case "$out" in *"RESULT 0x000000000000004d "*) ;; *) echo "FAIL: h_textval_eval_order.ember $be expected 77, got: $out"; fail=1 ;; esac
+  out=$(EMBER_LIST_GUARD=1 "$build/backend_conf_runner" --passes default $be "$here/h_textval_spare_aside.ember" 2>&1)
+  case "$out" in *"RESULT 0x000000000000004d "*) ;; *) echo "FAIL: h_textval_spare_aside.ember $be expected 77, got: $out"; fail=1 ;; esac
+done
+[ $fail = 0 ] && echo "ok: h_textval_eval_order and h_textval_spare_aside returned 77 on the interpreter and the JIT"
 
 # keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end).
 # budget_map_collide: 30,000 colliding keys put in. budget_map_rebuild: removes among 1,500 colliding keys (each rebuilds the index table).

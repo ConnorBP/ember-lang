@@ -15,7 +15,7 @@
 //                           [--tick [--tick-count N] [--tick-interval MS]]
 //   ember emit-em <input.ember> <output.em>
 //   ember bundle <input.ember> <output.exe> [--stub PATH] [--fn NAME]
-//                [--permissions none|ffi] [--output-permissions stub|preserve]
+//                [--permissions none|native-code|ffi] [--output-permissions stub|preserve]
 //   ember run --load-em <file.em> [--fn <name>]
 //   ember emit-wasm <input.ember> <output.wasm> [--profile script|audio] [--passes default|none|LIST]
 //                   [--export NAME]... [--print-sites] [--print-imports]
@@ -371,7 +371,8 @@ static void usage(FILE* out) {
         "                      every reason when the emitter refuses a construct)\n"
         "  bundle              create a standalone executable using the sibling\n"
         "                      ember_stub_main executable; source permissions are\n"
-        "                      none by default, or FFI/IO with --permissions ffi\n"
+        "                      none by default, PERM_NATIVE_CODE with --permissions native-code,\n"
+        "                      or FFI/IO with --permissions ffi\n"
         "  bench               microbenchmark the entry fn: warmup + N timed iters;\n"
         "                      print min/median/mean/p99/stddev + return value +\n"
         "                      machine/compiler metadata (closes the audit's\n"
@@ -2359,11 +2360,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 //   // flags: --debug              checked signed arithmetic (widens nothing; no --trust-test-flags needed)
 //   // flags: --budget=N           per-call instruction budget (K/M/G); a file may LOWER the
 //   // flags: --max-depth=N        run's limit, never raise it (not even with --trust-test-flags)
-//   // flags: --ffi                grant PERM_FFI (print/file/path natives;
-//                                  also call_raw / make_executable, i.e. raw
-//                                  native code). `--allow-io` is an alias.
+//   // flags: --ffi                grant PERM_FFI (read_line/file/path/dir/
+//                                  process natives and call_raw /
+//                                  make_executable). `--allow-io` is a
+//                                  deprecated alias; `--allow-native-code`
+//                                  grants PERM_NATIVE_CODE only.
 // An unknown flag fails the test (it is never silently ignored).
-// A flag that WIDENS permissions (--ffi / --allow-io) is honoured only when
+// A flag that WIDENS permissions (--ffi / --allow-io / --allow-native-code) is honoured only when
 // the operator opts in on the command line: `ember test --trust-test-flags`
 // (RV16). File content never raises its own privileges: without the opt-in
 // such a file is reported `not ok` (naming the flag) and is NOT run, so a
@@ -4071,11 +4074,12 @@ static int cli_main(int argc, char** argv) {
             if (++i >= argc) { std::fprintf(stderr, "ember: --warmup needs N\n"); return 2; }
             bench_warmup = std::atoi(argv[i]); if (bench_warmup < 0) bench_warmup = 0;
         } else if (a == "--ffi") {
-            // Grant PERM_FFI to sema so the ext_io natives (print/println/
-            // file_read_bytes/path_*/...) and ext_call_raw registered in
-            // register_standard_bindings are callable. Without --ffi, sema is
-            // called with 0 and privileged call sites are rejected at compile
-            // time (security by default).
+            // Grant PERM_FFI to sema so the gated ext_io natives (read_line/
+            // file_read_bytes/path_*/dir_*/exec/spawn) and ext_call_raw
+            // registered in register_standard_bindings are callable.
+            // (print/println/print_i64/print_f64 use console_free = true.)
+            // Without a grant flag, sema is called with 0 and privileged call
+            // sites are rejected at compile time (security by default).
             ffi_mode = true;
         } else if (a == "--allow-io") {
             // Deprecated alias of --ffi: still grants PERM_FFI for now, but

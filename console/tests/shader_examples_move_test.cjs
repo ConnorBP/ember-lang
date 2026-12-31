@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const L = require('./cairnlight_lib.cjs');
-const REPO = path.resolve(process.argv[2] || '.');
+const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const DIR = path.join(REPO, 'console', 'examples', 'shaders');
 // a still picture on purpose, with the reason

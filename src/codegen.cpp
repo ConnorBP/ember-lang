@@ -279,6 +279,7 @@ struct CG {
     // gc_rec_off / gc_rec_base_off / gc_rec_map_off are the rbp-relative
     // (negative) offsets of the record's three fields.
     std::shared_ptr<gc::GcFrameMap> gc_map;
+    std::vector<int32_t> gc_param_home_offs; // GC-ref param home slots unconditionally spilled at entry
     int32_t gc_rec_off = 0;       // record's `prev` field (the record's base addr)
     int32_t gc_rec_base_off = 0;  // record's `frame_base` field
     int32_t gc_rec_map_off = 0;   // record's `map` field
@@ -310,6 +311,7 @@ struct CG {
     //                  evaluation: emit_place_impl roots each GC owner it derefs
     //                  (propagated only down a ViewExpr base chain; see eval())
     std::vector<int32_t> gc_root_free;
+    std::vector<int32_t> gc_root_all;
     std::vector<int32_t> stmt_gc_roots;
     bool gc_hold = false;
     struct HoldScope {
@@ -320,14 +322,17 @@ struct CG {
     int32_t acquire_gc_root() {
         int32_t off;
         if (!gc_root_free.empty()) { off = gc_root_free.back(); gc_root_free.pop_back(); }
-        else { off = alloc_local("__gcroot$" + std::to_string(temp_counter++), &type_i64()); add_gc_ptr_slot(off); }
+        else { off = alloc_local("__gcroot$" + std::to_string(temp_counter++), &type_i64()); add_gc_ptr_slot(off); gc_root_all.push_back(off); }
         stmt_gc_roots.push_back(off);
         return off;
     }
-    void root_reg(Reg r) {
-        if (!gc_active() || !gc_map) return;
-        e.store_reg_mem(Reg::rbp, acquire_gc_root(), r);
+    int32_t root_reg_slot(Reg r) {
+        if (!gc_active() || !gc_map) return 0;
+        const int32_t off = acquire_gc_root();
+        e.store_reg_mem(Reg::rbp, off, r);
+        return off;
     }
+    void root_reg(Reg r) { (void)root_reg_slot(r); }
     void flush_stmt_gc_roots(size_t mark, bool release) {
         if (stmt_gc_roots.size() <= mark) return;
         mov_imm64(Reg::r11, 0);
@@ -336,12 +341,20 @@ struct CG {
         for (size_t i = mark; i < stmt_gc_roots.size(); ++i) gc_root_free.push_back(stmt_gc_roots[i]);
         stmt_gc_roots.resize(mark);
     }
-    static bool expr_may_collect(const Expr& x) {
+    bool expr_may_collect(const Expr& x) const {
         bool found = false;
         AstVisitor v;
         v.ef = [&](const Expr& n) {
             if (found) return;
-            if (auto* c = ast_as<const CallExpr*>(&n)) { if (!c->elided) found = true; return; }
+            if (auto* c = ast_as<const CallExpr*>(&n)) {
+                if (c->elided) return;
+                if (c->is_native && ctx.natives && !c->native_binding_name.empty()) {
+                    auto it = ctx.natives->find(c->native_binding_name);
+                    if (it != ctx.natives->end() && it->second.no_gc) return;
+                }
+                found = true;
+                return;
+            }
             if (auto* b = ast_as<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
             if (auto* s = ast_as<const StringLit*>(&n)) { if (s->implicit_to_string) found = true; return; }
             if (ast_as<const IntLit*>(&n) || ast_as<const FloatLit*>(&n) || ast_as<const BoolLit*>(&n) ||
@@ -1320,7 +1333,7 @@ struct CG {
     // F78: per-function stack bytes for string-literal frame copies, the
     // same budget thin_lower charges (MAX_STR_DECRYPT_BYTES).
     static constexpr int64_t MAX_STR_TEMP_BYTES = int64_t(32) * 1024;
-    int32_t alloc_local(const std::string& n, const Type* t) {
+    int32_t alloc_local(const std::string& n, const Type* t, bool zero_inline = true) {
         int32_t width = local_width_bytes(t, ctx.structs);
         if (width < 0 || int64_t(next_local_off) + int64_t(width) + 64 > MAX_FRAME_BYTES)
             cg_fail("stack frame exceeds the " + std::to_string(MAX_FRAME_BYTES) +
@@ -1336,14 +1349,16 @@ struct CG {
         // (`*T`, `lambda` env_ptr, and recursively through structs/arrays) and
         // zero-initialize each slot so an early collect never sees stale stack
         // bytes. Uses only r11 (preserves rax/rdx and all incoming arg regs).
+        // Entry param home slots pass zero_inline=false because the param spill
+        // overwrites every byte immediately before any safepoint.
         if (gc_active() && t) {
             std::vector<int32_t> gc_offs;
             collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
             if (!gc_offs.empty()) {
-                mov_imm64(Reg::r11, 0);
+                if (zero_inline) mov_imm64(Reg::r11, 0);
                 for (int32_t go : gc_offs) {
                     add_gc_ptr_slot(go);
-                    e.store_reg_mem(Reg::rbp, go, Reg::r11);
+                    if (zero_inline) e.store_reg_mem(Reg::rbp, go, Reg::r11);
                 }
             }
         }
@@ -3156,6 +3171,13 @@ struct CG {
         int32_t disp = 0;
         const Type* ty = nullptr;
         bool top_global_slice = false;
+        // Owning GC heap object base (when gc_active() and this place lives
+        // inside a GC-managed object via *T deref/field or a by-ref cell).
+        // If gc_owner_slot != 0, that rooted rbp slot holds the exact object
+        // base; else if gc_owner_is_r11, r11 still holds it (no fixed-array
+        // index shifted r11). Used by AssignExpr's write barrier.
+        bool gc_owner_is_r11 = false;
+        int32_t gc_owner_slot = 0;
     };
     bool resolve_global(const std::string& name, int32_t& goff, const Type*& gt) const {
         const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
@@ -3289,17 +3311,17 @@ struct CG {
     // (a nested index, a call, a signed div/mod would replace it); it is
     // parked in a 16-byte stack temporary and reloaded after the index. The
     // base is loaded BEFORE the index is evaluated (thin_lower's order).
-    bool emit_place(const Expr& ex, Place& p) {
+    bool emit_place(const Expr& ex, Place& p, bool track_gc_owner = false) {
         // A shape that is rejected AFTER some of its code was emitted must
         // not let the caller fall back to re-evaluating it (double side
         // effects); that can only be an internal inconsistency -> fail.
         DbgLocScope dbg_scope(*this, ex.loc);
         const size_t before = e.code.size();
-        if (emit_place_impl(ex, p)) return true;
+        if (emit_place_impl(ex, p, track_gc_owner)) return true;
         if (e.code.size() != before) cg_fail("place expression rejected after partial emission");
         return false;
     }
-    bool emit_place_impl(const Expr& ex, Place& p) {
+    bool emit_place_impl(const Expr& ex, Place& p, bool track_gc_owner = false) {
         if (static_place(ex, p)) return true;
         const bool hold = gc_hold;
         if (auto* id = ast_as<const Ident*>(&ex)) {
@@ -3308,6 +3330,7 @@ struct CG {
                 if (it != locals.end()) {
                     e.load_reg_mem(Reg::r11, Reg::rbp, it->second);
                     p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = local_types[id->name];
+                    p.gc_owner_slot = it->second;
                     return true;
                 }
             }
@@ -3316,9 +3339,11 @@ struct CG {
         if (auto* d = ast_as<const DerefExpr*>(&ex)) {
             eval(*d->operand);
             emit_gc_deref_check(Reg::rax);
-            if (hold) root_reg(Reg::rax);
+            const int32_t owner_slot = hold ? root_reg_slot(Reg::rax) : 0;
             e.mov_reg_reg(Reg::r11, Reg::rax);
             p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = d->ty;
+            p.gc_owner_slot = owner_slot;
+            p.gc_owner_is_r11 = (owner_slot == 0) && gc_active();
             return true;
         }
         if (auto* fl = ast_as<const FieldExpr*>(&ex)) {
@@ -3327,9 +3352,11 @@ struct CG {
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
                 eval(*fl->base);
                 emit_gc_deref_check(Reg::rax);
-                if (hold) root_reg(Reg::rax);
+                const int32_t owner_slot = hold ? root_reg_slot(Reg::rax) : 0;
                 e.mov_reg_reg(Reg::r11, Reg::rax);
                 bp = Place{}; bp.kind = Place::R11; bp.disp = 0; bp.ty = fl->base->ty->elem.get();
+                bp.gc_owner_slot = owner_slot;
+                bp.gc_owner_is_r11 = (owner_slot == 0) && gc_active();
                 return apply_field(bp, fl->field, p);
             }
             if (auto* call = ast_as<const CallExpr*>(fl->base.get())) {
@@ -3339,7 +3366,7 @@ struct CG {
                 e.lea_reg_mem_disp(Reg::rax, Reg::rbp, tmp);
                 eval_struct_returning_call(*call);
                 bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = call->ty;
-            } else if (!emit_place(*fl->base, bp)) {
+            } else if (!emit_place(*fl->base, bp, track_gc_owner)) {
                 // R2: a struct VALUE that is not a place (`(c ? p : q).x`,
                 // a same-type cast): materialize it into a kept frame temp.
                 if (!is_registered_struct_ty(fl->base->ty)) return false;
@@ -3393,7 +3420,7 @@ struct CG {
         // fixed array
         Place bp;
         HoldScope hs_fixed(*this, hold || expr_may_collect(*ix->index));
-        if (!emit_place(*ix->base, bp)) {
+        if (!emit_place(*ix->base, bp, track_gc_owner)) {
             // R2: a fixed-array VALUE that is not a place (`(c ? a : b)[i]`,
             // a same-type cast): materialize it once into a frame temp and
             // index the temp (thin_lower does the same). The temp is kept
@@ -3405,6 +3432,14 @@ struct CG {
         }
         gc_hold = hold;
         if (!bp.ty || bp.ty->array_len == 0) return false;
+        // Preserve the owning GC object base before shifting r11 by idx*width.
+        // When hold was true, FieldExpr/DerefExpr already rooted it in gc_owner_slot.
+        if (track_gc_owner && gc_active() && gc_map &&
+            bp.gc_owner_is_r11 && bp.gc_owner_slot == 0) {
+            bp.gc_owner_slot = acquire_gc_root();
+            e.store_reg_mem(Reg::rbp, bp.gc_owner_slot, Reg::r11);
+            bp.gc_owner_is_r11 = false;
+        }
         const bool spill = (bp.kind == Place::R11);
         if (spill) {
             e.sub_reg_imm32(Reg::rsp, 16);
@@ -3442,6 +3477,8 @@ struct CG {
         }
         e.add_reg_reg(Reg::r11, Reg::rax);
         p = Place{}; p.kind = Place::R11; p.disp = bp.disp; p.ty = elem;
+        p.gc_owner_slot = bp.gc_owner_slot;
+        p.gc_owner_is_r11 = false;
         return true;
     }
     static bool is_signed_prim(const Type* t) {
@@ -3797,9 +3834,19 @@ void CG::eval(const Expr& ex) {
 
         // Reserve a rooted GC slot BEFORE allocating so the object (and all
         // already-stored fields) stay rooted if a nested `new` triggers collect.
-        std::string slot_name = "__newobj$" + std::to_string(temp_counter++);
-        int32_t obj_off = alloc_local(slot_name, &type_i64());
-        add_gc_ptr_slot(obj_off);
+        // Pool via gc_root_free when precise GC is active so repeated `new`s
+        // reuse the same rooted slot and catch landings clear it on throw.
+        const bool pooled_obj_root = gc_active() && gc_map;
+        int32_t obj_off;
+        if (pooled_obj_root && !gc_root_free.empty()) {
+            obj_off = gc_root_free.back();
+            gc_root_free.pop_back();
+        } else {
+            std::string slot_name = "__newobj$" + std::to_string(temp_counter++);
+            obj_off = alloc_local(slot_name, &type_i64());
+            add_gc_ptr_slot(obj_off);
+            if (pooled_obj_root) gc_root_all.push_back(obj_off);
+        }
         mov_imm64(Reg::rax, 0);
         e.store_reg_mem(Reg::rbp, obj_off, Reg::rax);
 
@@ -3859,6 +3906,7 @@ void CG::eval(const Expr& ex) {
         e.load_reg_mem(Reg::rax, Reg::rbp, obj_off);
         mov_imm64(Reg::r11, 0);
         e.store_reg_mem(Reg::rbp, obj_off, Reg::r11);
+        if (pooled_obj_root) gc_root_free.push_back(obj_off);
         return;
     }
     // #20 lambda expression: materialize the env (a frame temp holding the
@@ -4954,21 +5002,27 @@ void CG::eval(const Expr& ex) {
                 // park the value in a 16-byte stack temporary across it.
                 const bool fl = tt && tt->is_float();
                 const bool two = tt && (tt->is_slice || tt->is_lambda);
+                const bool want_barrier = gc_active() && tt && (tt->is_gc_ref || tt->is_lambda);
                 e.sub_reg_imm32(Reg::rsp, 16);
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
                 else { e.store_reg_mem(Reg::rsp, 0, Reg::rax); if (two) e.store_reg_mem(Reg::rsp, 8, Reg::rdx); }
                 if (!fl && expr_may_collect(*a->target)) root_gc_words_at(Reg::rsp, 0, tt);
-                if (!emit_place(*a->target, p)) cg_fail("unsupported assignment target");
+                if (!emit_place(*a->target, p, want_barrier)) cg_fail("unsupported assignment target");
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm0, Reg::rsp, 0); }
                 else { e.load_reg_mem(Reg::rax, Reg::rsp, 0); if (two) e.load_reg_mem(Reg::rdx, Reg::rsp, 8); }
                 e.add_reg_imm32(Reg::rsp, 16);
                 store_place_value(p);
                 // Tier 3 GC write barrier when storing a GC ref / lambda into a heap object.
-                if (gc_active() && p.kind == Place::R11 && tt && (tt->is_gc_ref || tt->is_lambda)) {
+                // Pass the owning GC object base (never the shifted interior r11 address).
+                if (want_barrier && p.kind == Place::R11 &&
+                    (p.gc_owner_is_r11 || p.gc_owner_slot != 0)) {
                     e.sub_reg_imm32(Reg::rsp, 16);
                     e.store_reg_mem(Reg::rsp, 0, Reg::rax);
                     if (tt->is_lambda) e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
-                    e.mov_reg_reg(Reg::rcx, Reg::r11);
+                    if (p.gc_owner_slot != 0)
+                        e.load_reg_mem(Reg::rcx, Reg::rbp, p.gc_owner_slot);
+                    else
+                        e.mov_reg_reg(Reg::rcx, Reg::r11);
                     if (tt->is_lambda) e.mov_reg_reg(Reg::rax, Reg::rdx);
                     emit_gc_write_barrier_call();
                     e.load_reg_mem(Reg::rax, Reg::rsp, 0);
@@ -6337,6 +6391,7 @@ void CG::exec_stmt_body(const Stmt& s) {
         Label end_label   = e.alloc_label();
 
         emit_try_push(catch_label);
+        const size_t try_gc_mark = stmt_gc_roots.size();
 
         // --- normal path: run the try body ---
         ++active_try_depth;
@@ -6362,6 +6417,17 @@ void CG::exec_stmt_body(const Stmt& s) {
         // freed frames. rbp is the catching frame's base; the record is at
         // rbp + gc_rec_off. No-op when precise GC is off.
         emit_catch_landing_gc_restore();
+        if (gc_active() && gc_map && !gc_root_all.empty()) {
+            bool zeroed = false;
+            for (int32_t off : gc_root_all) {
+                bool live_outer = false;
+                for (size_t i = 0; i < try_gc_mark; ++i)
+                    if (stmt_gc_roots[i] == off) { live_outer = true; break; }
+                if (live_outer) continue;
+                if (!zeroed) { mov_imm64(Reg::r11, 0); zeroed = true; }
+                e.store_reg_mem(Reg::rbp, off, Reg::r11);
+            }
+        }
         // The catch_name was declared as an i64 local by sema in the catch
         // block's scope; exec_block will push a scope and the catch_name is
         // the first local. But exec_block uses alloc_local for lets inside
@@ -7216,13 +7282,15 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
         const Type* pt = f.params[i].ty.get();
         int wcount = CG::words_for_type(pt, ctx.structs);
         bool is_struct = CG::is_by_value_agg_type(pt, ctx.structs);
-        int32_t off = cg.alloc_local(f.params[i].name, pt);
+        const size_t gc_offs_before = gc_zero ? cg.gc_map->offs.size() : 0;
+        int32_t off = cg.alloc_local(f.params[i].name, pt, /*zero_inline=*/false);
         if (f.is_lambda && i == 0) {
             cg.lambda_env_off = off;  // #20: record __env's frame slot
             // Precise GC: the __env param holds the heap env pointer (a GC
             // object pointer) for the lambda fn's whole frame. Record it.
             if (cg.gc_active()) cg.add_gc_ptr_slot(off);
         }
+        int32_t written_bytes = 8;
         if (is_struct) {
             // A struct param's byte size is frequently NOT a multiple of 8
             // (e.g. Mixed: i64+f32+u8+bool = 14 bytes, wcount=2 words). The
@@ -7234,6 +7302,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // crash whose symptom was garbled control flow well after the
             // corrupting call returned, not an immediate fault).
             int32_t struct_bytes = CG::value_bytes(pt, ctx.structs);
+            written_bytes = struct_bytes;
             int32_t byte_pos = 0;
             for (int w = 0; w < wcount; ++w) {
                 int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);
@@ -7256,12 +7325,20 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // (word 0 -> off, word 1 -> off+8). Missing the lambda's env_ptr
             // word here left the callee reading a garbage env_ptr when it
             // later called the lambda-typed param (off-by-1 / wrong capture).
+            written_bytes = 16;
             spill_word(param_word, off, nullptr);
             spill_word(param_word + 1, off + 8, nullptr);
         } else if (pt->is_float()) {
             spill_word(param_word, off, pt);
         } else {
             spill_word(param_word, off, nullptr);
+        }
+        if (gc_zero) {
+            for (size_t gi = gc_offs_before; gi < cg.gc_map->offs.size(); ++gi) {
+                const int32_t go = cg.gc_map->offs[gi];
+                if (go >= off && go + 8 <= off + written_bytes)
+                    cg.gc_param_home_offs.push_back(go);
+            }
         }
         param_word += wcount;
     }
@@ -7326,13 +7403,24 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // (it would add code, and host pointers that keep the function out of an .em file).
     if (f.ret && !f.ret->is_void() && !never_reaches_end(f.body)) cg.emit_trap(int(TrapReason::MissingReturn), intern_trap_detail(trap_term_detail(uint8_t(TrapReason::MissingReturn), f.name)));
     else cg.emit_epilogue();
-    if (gc_zero && cg.gc_map->offs.empty()) {
-        cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call
-    } else if (gc_zero) {
-        cg.e.bind(gc_zero_stub);
-        cg.mov_imm64(Reg::r11, 0);
-        for (int32_t o : cg.gc_map->offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
-        cg.e.jmp(gc_zero_back);
+    if (gc_zero) {
+        std::vector<int32_t> entry_zero_offs;
+        entry_zero_offs.reserve(cg.gc_map->offs.size());
+        for (int32_t o : cg.gc_map->offs) {
+            bool is_param_home = false;
+            for (int32_t po : cg.gc_param_home_offs) {
+                if (po == o) { is_param_home = true; break; }
+            }
+            if (!is_param_home) entry_zero_offs.push_back(o);
+        }
+        if (entry_zero_offs.empty()) {
+            cg.e.cancel_jmp(gc_zero_site);   // only param home slots (already spilled): no stub, no jumps per call
+        } else {
+            cg.e.bind(gc_zero_stub);
+            cg.mov_imm64(Reg::r11, 0);
+            for (int32_t o : entry_zero_offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
+            cg.e.jmp(gc_zero_back);
+        }
     }
 
     // F9: back-patch the frame reservation from the final high-water mark.

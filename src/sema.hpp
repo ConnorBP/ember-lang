@@ -93,6 +93,7 @@ struct NativeSig {
     // the key of a map walk, is then an error and not only a warning.
     bool slice_written = false;
     bool weak = false;     // yields to a script fn of the same name in the caller's namespace (a native added after scripts were published)
+    bool no_gc = false;    // provably cannot reach the GC (no alloc, collect, write barrier, or script callback); skips GC roots across calls
 };
 
 // Operator-overload registry: (type_name, operator) -> native fn ptr + sig.

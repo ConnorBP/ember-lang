@@ -208,7 +208,16 @@ fn lf_draw() {
 
 // ---- the strip along the top edge ----
 global fi_look_i: i64 = 0 - 1; global fi_look_t: i64 = 0;
-fn fi_house(x: i64, c: i64) { color(c); rect(x - 2, 1, 5, 3); rect(x - 1, 0, 3, 1); color(C_TEXT_SHADOW); pset(x, 2, C_TEXT_SHADOW); pset(x, 3, C_TEXT_SHADOW); }
+fn fi_house_at(x: i64, y: i64, c: i64) { color(c); rect(x - 2, y + 1, 5, 3); rect(x - 1, y, 3, 1); color(C_TEXT_SHADOW); pset(x, y + 2, C_TEXT_SHADOW); pset(x, y + 3, C_TEXT_SHADOW); }
+fn fi_house(x: i64, c: i64) { fi_house_at(x, 0, c); }
+fn fi_strip_key(y: i64) {                      // the legend for the top-edge strip (shown in the Long Land's ledger and pause screen)
+    let mut x: i64 = 8;
+    color(C_DIM); cursor(x, y); x = text("STRIP:") + 4;
+    fi_house_at(x + 2, y, C_FLAME); color(C_TEXT); cursor(x + 7, y); x = text("HOME") + 5;
+    color(C_FLAME); rect(x, y, 1, 4); color(C_AMBER); rect(x, y, 1, 1); color(C_TEXT); cursor(x + 3, y); x = text("LIT") + 5;
+    color(C_FROST); rect(x, y, 1, 4); color(C_TEXT); cursor(x + 3, y); x = text("ANSWERS") + 5;
+    color(C_LINE); rect(x, y + 2, 1, 2); color(C_DIM); cursor(x + 3, y); text("COLD");
+}
 fn fi_panel_up() -> bool { return fi_m_t > 0 || (g_hint_now >= 0 && g_set_hints != 0); }          // rows 26 to 45 are taken by a message or a hint
 const FI_STRIP: i64 = 5;                       // the strip's rows: 0 to 4, a dark band across the whole picture; the goal's lines begin under it, so neither covers the other
 fn fi_strip() {

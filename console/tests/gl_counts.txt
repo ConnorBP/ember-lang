@@ -42,3 +42,46 @@ water 12 9 0 0
 words32 12 9 0 0
 wyrm_grid 12 9 0 0
 zero_div 12 9 0 0
+# max name passes switches uploads bytes: what the largest picture costs per metric (catches regressions in fewer than half of a game's pictures).
+max array_far 12 9 0 0
+max arrays 12 9 1 6144
+max bits 12 9 0 0
+max block_shapes 15 14 0 0
+max cairnlight 15 14 2 138240
+max coarse 12 9 0 0
+max drift_rock 12 9 1 92160
+max grid_heat 16 14 1 2048
+max grid_neg 16 14 0 0
+max grid_sprite 16 14 1 2048
+max grid_water 17 16 0 0
+max ints 12 9 0 0
+max kiln_stack 12 9 2 92160
+max lantern_cross 12 9 2 92160
+max last_drift 16 13 0 0
+max last_gap 31 43 1 92160
+max last_halves 17 14 1 92160
+max last_ripples 16 13 0 0
+max layers 18 15 2 148480
+max leave_flat 25 22 4 368640
+max leave_moving 12 9 1 46080
+max nan_cast 12 9 0 0
+max noise 12 9 0 0
+max plasma 12 9 0 0
+max prism_break 12 9 2 92160
+max return_neg 12 9 0 0
+max romis_castle 18 15 6 131840
+max room_404 12 9 1 46080
+max sheet_clash 12 9 0 0
+max smoothstep 12 9 0 0
+max switch_loop 12 9 0 0
+max switch_pick 12 9 0 0
+max turns 12 9 0 0
+max vectors 12 9 1 2048
+max vox_leave 12 9 0 0
+max vox_smoke 12 9 0 0
+max vox_top 12 9 0 0
+max warp 12 9 0 0
+max water 12 9 0 0
+max words32 12 9 0 0
+max wyrm_grid 12 9 2 92160
+max zero_div 12 9 0 0

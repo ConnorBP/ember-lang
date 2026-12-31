@@ -13,7 +13,7 @@ const PAGE = `(function () {
   if (window.__press) return;
   function name(e) { if (!e) return 'nothing'; if (e === document) return 'the document'; var t = (e.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 30);
     return e.tagName.toLowerCase() + (e.id ? '#' + e.id : typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\\s+/).slice(0, 3).join('.') : '') + (t ? ' "' + t + '"' : ''); }
-  function frame() { return new Promise(function (ok) { var t = setTimeout(ok, 2000); requestAnimationFrame(function () { clearTimeout(t); ok(); }); }); }
+  function frame() { return new Promise(function (ok) { var t = setTimeout(ok, 2000); requestAnimationFrame(function () { clearTimeout(t); ok(); }); }); } // rAF with 2s fallback timeout
   function box(e) { var r = e.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
   // the middle of the part that is on screen: a field or a panel can be longer than the window
   function middle(e) { var r = e.getBoundingClientRect(), x0 = Math.max(0, r.left), x1 = Math.min(innerWidth, r.right), y0 = Math.max(0, r.top), y1 = Math.min(innerHeight, r.bottom); return x1 - x0 >= 1 && y1 - y0 >= 1 ? { x: (x0 + x1) / 2, y: (y0 + y1) / 2 } : null; }

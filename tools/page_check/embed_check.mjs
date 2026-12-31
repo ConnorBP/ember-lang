@@ -124,7 +124,8 @@ async function frame(name, kind, o) {
   const up = await wait(inFrame('return !!(this.EP && this.EP.App && this.EP.App.state.loaded);'));
   check(up, name + ': the console loads in the frame (load ' + load() + ')');
   if (!up) return;
-  await sleep(700);
+  await wait(inFrame('return !!(this.EP.App.M && this.EP.App.M._ec_stat(0) > 0);'), 5000);
+  await ev(inFrame('return new Promise((r) => this.requestAnimationFrame(() => this.requestAnimationFrame(r)));'));
   const s = await evj(inFrame(`
     const d = this.document, root = d.documentElement, EPA = this.EP.App, inner = { w: this.innerWidth, h: this.innerHeight };
     const box = function (e) { if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
@@ -243,12 +244,15 @@ async function frame(name, kind, o) {
   if (o.type && o.layout !== 'game') {
     await ev(inFrame('const e = this.EP.App.editor(); e.focus(); e.selectAll();'));
     await g.send('Input.insertText', { text: '// typed in the embed\n' });
+    await wait(inFrame('return this.EP.App.editor().getValue().indexOf("typed in the embed") >= 0;'), 5000);
+    // Negative control: wait past app.js draftTimer (1000 ms) so any leaked draft write is caught
     await sleep(1800);
     check((await evj(inFrame('return this.EP.App.editor().getValue().indexOf("typed in the embed") >= 0;'))) === true, name + ': typing in the editor works');
   }
   if (o.type && o.layout !== 'game') {
     await ev(inFrame("const e = this.EP.App.editor(); e.replaceAll('@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' }); e.focus(); const ta = e.textarea, i = ta.value.indexOf('cls') + 1; ta.setSelectionRange(i, i);"));
     for (const type of ['rawKeyDown', 'keyUp']) await g.send('Input.dispatchKeyEvent', { type, key: 'F12', code: 'F12', windowsVirtualKeyCode: 123, nativeVirtualKeyCode: 123 });
+    // Negative control: confirm F12 triggers no delayed docs script load or fetch
     await sleep(900);
     const docs = await evj(inFrame("const d = this.document; return { loaded: !!(this.EP.DocsUI || this.EP.DOCS || d.getElementById('docsRoot').firstChild), fetched: this.performance.getEntriesByType('resource').some(function (e) { return /ide_docs|ide_md/.test(e.name); }), scroll: this.scrollY };"));
     check(!docs.loaded && !docs.fetched && docs.scroll === 0, name + ': F12 on a native in a frame loads and shows nothing of the Docs ' + JSON.stringify(docs));
@@ -279,6 +283,8 @@ async function emptyStorageLoad(name, o) {
   if (o.layout === 'side') {
     await ev(inFrame('const e = this.EP.App.editor(); e.focus(); e.selectAll();'));
     await g.send('Input.insertText', { text: '// typed in the embed\n' });
+    await wait(inFrame('return this.EP.App.editor().getValue().indexOf("typed in the embed") >= 0;'), 5000);
+    // Negative control: wait past app.js draftTimer (1000 ms) so any leaked draft write is caught
     await sleep(1800);
   }
   const keys = await evj(inFrame('return Object.keys(this.localStorage);'));

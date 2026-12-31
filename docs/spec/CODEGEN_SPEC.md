@@ -3,7 +3,8 @@
 Detail doc for ../planning/DESIGN.md Section 3/Section 6. This is the "prove we can actually
 compile to native machine code" layer. Targets: **Windows x64** (MinGW,
 tree-walker + ThinIR) and **Linux x86-64 SysV** (GCC/Clang, ThinIR-only via
-`src/sysv_x64_classify.cpp`).
+`src/sysv_x64_classify.cpp`, including host→JIT thunks in
+`src/linux_x64_thunks.S`, keyed execution, and `@obf_keyed` per GA-PLAT-03).
 
 ## 1. Calling convention (host boundary): Win64 fastcall
 
@@ -272,8 +273,12 @@ struct RipFixup {
 > effective with `enable_ir_backend`). It assigns scalar int/bool VRegs to
 > Win64 callee-saved registers (rbx/rsi/rdi/r12/r13/r15) with linear-scan
 > spilling to frame slots under pressure; the emit consumes the regalloc map.
-> Pinned by `examples/regalloc_test.cpp` (ctest `regalloc`). **What remains
-> future** is the full SSA-lite design below (SSA renaming + phi nodes over
+> Pinned by `examples/regalloc_test.cpp` (ctest `regalloc`). **Update (PR #221,
+> GA-PERF-03 / GA-PERF-04):** on x86-64, linear-scan regalloc also expands the
+> Linux SysV caller-saved GP pool, weights spills by loop depth, skips unused
+> `rbx` saves, and allocates caller-saved XMM registers for float VRegs with
+> register-operand float ops (`src/regalloc.cpp`, `src/thin_emit.cpp`). **What
+> remains future** is the full SSA-lite design below (SSA renaming + phi nodes over
 > the richer `IrFunction`) — the shipped regalloc is the linear-scan-over-
 > thin-IR subset, NOT the full `run_linear_scan(const IrFunction&)` interface
 > this section specifies. See `codegen.hpp` (`enable_regalloc`).
@@ -901,6 +906,13 @@ Defers are lexical-block-exit LIFO cleanups (M5); GA-LANG-01 adds `throw` as a b
   declaration and executes before those lexical locals cease being live.
   Normal declaration-before-use and scope checks therefore apply; locals are
   permitted.
+- **Expression-only syntax and container rewrites.** `defer` parses a single
+  expression (`parse_expr()`) and is type-checked via `check_expr()`, so
+  blocks `{ ... }` are parse errors and statement-only growable-container
+  rewrites (`m[k] = v`, `ys = xs`, `push`/`insert`/`remove`/`remove_swap`/
+  `clear`/`reserve`) are refused inside `defer`; ordinary calls, assignments,
+  and element writes (`xs[i] = v` for an existing index) are accepted
+  (`TYPE_SYSTEM.md` §11.6).
 - **`throw` runs pending defers (GA-LANG-01).** A `throw` exits every lexical
   block between the throw point and the catching `try` body, so each reached,
   not-yet-run defer of those blocks runs before control reaches the `catch`
@@ -1141,10 +1153,14 @@ An `ArrayLit` lowers differently for the fixed-array and slice cases
   local's frame offset, per §3), then emits one `store_value_to_memory` per
   element at `[rbp - base_off + i*elem_size]` for `i = 0..N-1`. This is the
   element-by-element store the v1 workaround (`arr[0] = 10; arr[1] = 20; …`)
-  emitted by hand, now synthesized by the compiler for the literal. A
-  fixed-array ArrayLit reaching a general expression position (arg/return) is a
-  sema error (`TYPE_SYSTEM.md` §12.1's where-an-ArrayLit-may-appear rule) — it
-  never reaches codegen there (a defensive guard traps if it does).
+  emitted by hand, now synthesized by the compiler for the literal. As of
+  PR #221 (GA-LANG-10 Slices B & C), fixed arrays `T[N]` are passed and
+  returned by value across script calls (hidden-pointer aggregate ABI in
+  ThinIR x86-64/ARM64/interp, the Win64 tree-walker, and WASM), and inline
+  fixed-array literals `[a, b, c]` are lowered directly in script call-argument
+  and `return` positions (`TYPE_SYSTEM.md` §12.1). Direct repeat literals
+  `[v; N]` in arg/return position and discarded fixed-array calls remain
+  rejected by sema; native calls still reject fixed-array by-value arguments.
 - **Slice literal** (`let s: i64[] = [1, 2, 3];`): codegen allocates the 16-byte
   slice slot `{ptr, len}` at the local's frame offset, **plus a separate backing
   temp** (`__arrtmp$N`, distinct from the `__tmp$N` struct-temp family by name

@@ -233,7 +233,8 @@ fn bundles_draw() {
 }
 // ---- the pause screen and the ledger ----
 fn draw_pause() {
-    panel(14, 30, 132, 84);
+    let ll: bool = g_world == 3;
+    panel(ll ? 6 : 14, 30, ll ? 148 : 132, ll ? 92 : 84);
     ctext(36, C_SAND, "PAUSED");
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
@@ -242,6 +243,10 @@ fn draw_pause() {
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
     ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
+    if (ll) {
+        color(C_LINE); rect(8, 111, 144, 1);
+        fi_strip_key(114);
+    }
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
     let done: bool = ((g_done >> i) & 1) != 0;
@@ -274,8 +279,9 @@ fn draw_ledger() {
     cursor(8, 112);
     if (b >= 0) {
         color(C_FROST); text("BUNDLE "); num(dist2d(g_px, g_pz, g_bd_x[b] * 256, g_bd_z[b] * 256) / 256); text(" BLOCKS AWAY");
-    } else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
-    else if (g_world != 3) { text("X DONE   > NOW   - NEXT"); }
+    } else if (g_world == 3) { fi_strip_key(112); }
+    else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
+    else { text("X DONE   > NOW   - NEXT"); }
     // the hints seen: up and down read them
     let mut n: i64 = 0;
     for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }

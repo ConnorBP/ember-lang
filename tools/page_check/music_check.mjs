@@ -125,7 +125,14 @@ async function runModule(tag, hash, first, q) {
   const T = (s) => tag + ': ' + s;
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
-  const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+  const wait = async (expr, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await ev('!!(' + expr + ')')) return true;
+      if (Date.now() >= end) return false;
+      await sleep(25);
+    }
+  };
   // one press, on a thing that lies still, and proved to have arrived (press.mjs); a press that is lost fails the check and is never given again
   const pressEl = makePress(g, { touch: () => false });
   const clickSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
@@ -280,7 +287,7 @@ async function runModule(tag, hash, first, q) {
       check(await wait('EP.App.state.paused === true', 10000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop' + ' [panel says: ' + (await ev("(document.querySelector('#musicBody .mk-result') || {}).textContent")) + '; popups: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('dialog[open], .ep-modal, .dx-toast:not([hidden])'), function (e) { return e.className; }).join()")) + ']'));
       const t0 = Date.now();
       await wait('window.__plays.length >= 30', 15000);
-      await sleep(1500);
+      await sleep(1500);   // collect ~1.5 s of audition stream to measure records/sec against the model
       const dt = (Date.now() - t0) / 1000, got = await flatPlays();
       const rate = await evj(`(function (got) { const M = EP.Music, t = M.generate(M.presetParams(2, { name: 'town' })), sim = M.simulate(t, 3600), want = [];
         sim.forEach(function (r) { r.ev.forEach(function (e) { want.push(e[0], e[1], e[2], e[3], e[4]); }); });
@@ -376,7 +383,7 @@ async function runModule(tag, hash, first, q) {
       check(tunes === 1 && music > 0 && H3 === H1, T('frames: with the inserted tune playing (' + music + ' ticks with music records) the framebuffer after 240 ticks is the baseline\'s (' + H3 + ' vs ' + H1 + ')'));
       // open + audition + close, then the same hash with the cart text unchanged
       const before = await text();
-      await mkOpen(); await mkClick('Play'); await sleep(600); await mkClick('Stop'); await mkShut();
+      await mkOpen(); await resetRecorders(); await mkClick('Play'); await wait('EP.App.state.paused === true && window.__plays.length > 0', 10000); await mkClick('Stop'); await mkShut();
       await setPause(true);
       const H2 = await frameHash(240);
       check((await text()) === before && H2 === H3, T('frames: after open, an audition and close the cart text and the frames are unchanged (' + H2 + ')'));
@@ -423,7 +430,8 @@ async function runModule(tag, hash, first, q) {
       check(cut.length === good.length - 1, T('round trip: a row cut short in the code by hand (one character deleted)'));
       const hot1 = await hotCount();
       await waitHot(hot1, 60000);
-      await sleep(1200);
+      const ac0 = await ev('window.__ac.length');
+      await wait(`window.__ac.length >= ${ac0 + 10}`, 10000);
       const st = await evj('EP.App.state');
       check(!st.trapped && !st.crashed && (await ev('EP.App.state.paused')) === false, T('round trip: the game keeps running with the broken tune in the code (chip ' + await chip() + ')'));
       await ev("document.querySelector('#musicBody .mk-lane-in').dispatchEvent(new Event('focusin', { bubbles: true }))");
@@ -577,7 +585,7 @@ async function runModule(tag, hash, first, q) {
       const sc = await ev("document.getElementById('screenPop').querySelector('input[name=scr]:checked').value");
       const lad0 = await ev('EP.App.renderer().ladder');
       await mkClick('Play');
-      await sleep(10000);
+      await sleep(10000);   // measure the quality ladder over 10 s of live audition
       const lad1 = await ev('EP.App.renderer().ladder');
       await mkClick('Stop');
       // how fast this machine draws decides the ladder, so a change is told, not judged (a timing number never fails a check)
@@ -590,7 +598,7 @@ async function runModule(tag, hash, first, q) {
       await ev("document.getElementById('musicPanel').scrollIntoView()");
       for (const th of ['light', 'dark']) {
         await ev(`document.documentElement.setAttribute('data-theme', '${th}')`);
-        await sleep(500);
+        await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
         const c = await evj(`(function () { const b = document.getElementById('musicBody'), cv = b.querySelector('.mk-canvas'), d = cv.getContext('2d').getImageData(0, 0, 4, 4).data;
           return { color: getComputedStyle(b).color, bg: getComputedStyle(cv.parentNode).backgroundColor, px: Array.prototype.slice.call(d, 0, 3).join(',') }; })()`);
         check(c.color !== 'rgba(0, 0, 0, 0)', T('theme ' + th + ': the panel text colour is set (' + c.color + ')'));
@@ -618,9 +626,9 @@ async function runModule(tag, hash, first, q) {
       check(t1.length > t0.length && /^\/\/ @tune town begin/m.test(t1), T('HOMEFIRE: the insert went in (+' + (t1.length - t0.length) + ' characters; apply ' + r.apply.toFixed(1) + ' ms)'));
       await waitHot(hot0, 40000);
       check((await chip()) === 'LIVE' || (await chip()) === 'IDLE', T('HOMEFIRE: the cart compiles and runs with the tune (chip ' + await chip() + ')'));
-      await clickSel('#btnUndo'); await sleep(300);
+      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
       check((await text()) === t0, T('HOMEFIRE: one Undo restores the exact cart text'));
-      await sleep(600);
+      await sleep(600);   // past the editor's 450 ms compile debounce before switching carts
     });
 
     // ---- 16. cart switches: the picker, and the stuck-draft restore (putInEditor) -------------------------------------------------------------------------------
@@ -645,7 +653,7 @@ async function runModule(tag, hash, first, q) {
         localStorage.setItem('ember-pocket:v1:compiling', JSON.stringify({ cart: 'homefire', len: b.length, hash: EP.App.fnv1a(b) })); })()`);
       await g.nav(URL0 + '?stuck=1' + q + hash);
       check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), T('cart switch: the page reloads with a stuck HOMEFIRE draft staged'));
-      await sleep(500);
+      await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
       await installRecorder();
       await mkOpen();
       check(await wait('document.querySelector("#musicBody .mk-canvas")', 15000), T('cart switch: the panel opens after the reload'));
@@ -725,7 +733,7 @@ async function runModule(tag, hash, first, q) {
         // the pref is restored: a reload with the same query keeps the switch off, and the music records are still dropped
         await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + q + hash);
         check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), T('options: the page reloads with the switch off'));
-        await sleep(500); await installRecorder();
+        await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))'); await installRecorder();
         const rs = await evj("({ txt: document.getElementById('btnMusic').textContent, pressed: document.getElementById('btnMusic').getAttribute('aria-pressed') })");
         check(rs.txt === 'Music off' && rs.pressed === 'true', T('options: after the reload the switch still reads off (' + JSON.stringify(rs) + ')'));
         await mkOpen();
@@ -765,7 +773,14 @@ async function runGames(tag, hash) {
   const T = (x) => tag + ': ' + x;
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
-  const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+  const wait = async (expr, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await ev('!!(' + expr + ')')) return true;
+      if (Date.now() >= end) return false;
+      await sleep(25);
+    }
+  };
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
   const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
   const pressEl = makePress(g, { touch: () => false }), clickSel = (sel) => pressEl(`document.querySelector(${JSON.stringify(sel)})`, sel);
@@ -780,7 +795,7 @@ async function runGames(tag, hash) {
     await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, screen: 'soft', floor: 0 }))`);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=' + id + hash);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === ' + JSON.stringify(id), 90000);
-    await sleep(500);
+    await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     return ok;
   };
   try {
@@ -809,7 +824,7 @@ async function runGames(tag, hash) {
           await press('start');                                              // pause
           await sleep(300);
           await resetRecorders();
-          await sleep(1500);
+          await sleep(1500);   // negative control: verify zero music records for 1.5 s while paused in-game
           const paused = await musicDrains(), carts = await ev('window.__ac.length');
           check(carts > 30 && paused === 0, T(title + ': in-game pause (START): no music record in 1.5 s while paused (' + paused + ' of ' + carts + ' drains)'));
           await press('start');                                              // resume
@@ -820,7 +835,7 @@ async function runGames(tag, hash) {
         await wait('EP.App.state.paused === true', 10000);
         await sleep(300);
         await resetRecorders();
-        await sleep(1000);
+        await sleep(1000);   // negative control: verify zero audio.play records while console is paused
         check((await ev('window.__plays.length')) === 0, T(title + ': Run/Pause: no audio.play record while the console is paused'));
         await clickSel('#btnRun');
         await wait('EP.App.state.paused === false', 10000);
@@ -828,7 +843,7 @@ async function runGames(tag, hash) {
         // 4. a cart switch away and back: no music from the other cart, the game starts its own tune again from its first step
         await pickCart(other);
         await resetRecorders();
-        await sleep(1200);
+        await sleep(1200);   // negative control: verify zero music records after switching to a silent cart
         const otherMusic = await musicDrains();
         check(otherMusic === 0, T(title + ': after a switch to ' + other + ' no music record arrives (' + otherMusic + ')'));
         await resetRecorders();
@@ -838,7 +853,7 @@ async function runGames(tag, hash) {
         check(Array.isArray(bootF1) && bootF1.length >= 5 && JSON.stringify(backF1) === JSON.stringify(bootF1), T(title + ': the tune restarts from its first step after the switch (the music records of frame 1: ' + (bootF1 ? bootF1.length / 5 : 0) + ' at the first pick, ' + (backF1 ? backF1.length / 5 : 0) + ' after the switch back, equal)'));
         // 5. ten seconds of play (a hot cart runs through its scenes), no console errors
         await press('start');
-        await sleep(10000);
+        await sleep(10000);   // soak run: 10 s of live play across game scenes
         const st2 = await evj('EP.App.state');
         check(st2.errCount === 0 && !st2.trapped && (await ev('window.__plays.length')) > 0, T(title + ': ten more seconds: ' + (await ev('window.__plays.length')) + ' audio.play calls, errors ' + st2.errCount + ', trapped ' + st2.trapped));
         const e = errs();

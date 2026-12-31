@@ -51,7 +51,7 @@ answer: 42
 half: 0.5
 ```
 
-Printing is free. Things that reach outside the program (reading and writing files, listing folders, starting other programs, reading a line from the keyboard, and running native code) are refused when the program is compiled unless you start it with `--ffi`, for example `ember run tool.ember --ffi`. Only do that for programs you trust.
+Printing is free. Things that reach outside the program (reading and writing files, listing folders, starting other programs, reading a line from the keyboard, and running native code) are refused when the program is compiled unless you start it with `--ffi`, for example `ember run tool.ember --ffi` (or `--allow-native-code` when a script only needs raw native code). Only do that for programs you trust.
 
 ## Running a Script
 

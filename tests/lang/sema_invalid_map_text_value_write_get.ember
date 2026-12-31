@@ -1,0 +1,4 @@
+// expect-error: cannot write into 'get(m, ...)[...]': it is a key or a text of a map, and the map's letters are never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy
+// expect-error-count: 1
+global m: map[u32]string;
+fn main() -> i64 { m[1] = "abc"; get(m, 1, "x")[0] = 120; return 0; }

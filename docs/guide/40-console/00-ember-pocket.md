@@ -152,7 +152,7 @@ plain function call; none is a method.
 | `cls(c: i64)` | fill the whole screen with colour `c` (ignores the camera) |
 | `color(c: i64)` | set the pen colour to `c & 15` |
 | `pset(x: i64, y: i64, c: i64)` | set one pixel to colour `c` |
-| `pget(x: i64, y: i64) -> i64` | read the colour index at (x, y) after the camera; 0 off screen |
+| `pget(x: i64, y: i64) -> i64` | read the colour index at (x, y) after the camera; 0 off screen or on a pixel drawn by a shader |
 | `rect(x: i64, y: i64, w: i64, h: i64)` | filled rectangle in the pen colour; nothing if `w <= 0` or `h <= 0` |
 | `rectb(x: i64, y: i64, w: i64, h: i64)` | 1-pixel rectangle outline in the pen colour |
 | `line(x0: i64, y0: i64, x1: i64, y1: i64)` | line, both ends inclusive, in the pen colour |

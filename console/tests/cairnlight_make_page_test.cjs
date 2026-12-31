@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // cairnlight_make_page_test.cjs <REPO> <module.js>   (CART_FILE=path runs another bundled cart)
-// The make page (menu.ember): the recipes are in five groups (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), each recipe in exactly one; L1 and R1 change the group by the real buttons
+// The make page (menu.ember): the recipes are in five groups (TOOLS, HOUSE, FOOD, LIGHT, BUILD), each recipe in exactly one; L1 and R1 change the group by the real buttons
 // (past the ends they return to the satchel, and the satchel's L1 and R1 open the first and the last group); the down button reaches every recipe of a group;
 // what can be made now comes first; the recipe the goal needs next is known (goal_recipe); the last group is remembered (settings slot 11) and comes back after a reload.
 // ASCII only. Prints "cairnlight_make_page_test: PASS".
@@ -71,6 +71,10 @@ const bit = (b) => 1 << b;
   press(BTN.B); s.cmd(43, 0); s.tick(0); for (let i = 0; i < 8; i++) s.tick(0);
   press(BTN.L1); p = peek();
   check(p.page === 1 && p.grp === 3, 'make page: L1 from the satchel opens the group used last, too (' + p.grp + ')');
+  // BUILD (group 4) holds structural building pieces: bricks, ladder, stairs, half block, slate brick, signpost, slate, slab
+  s.cmd(82, 4); s.tick(0);
+  const buildList = peek().list;
+  check([15, 27, 28, 29, 30, 31, 33, 35].every((r) => buildList.includes(r)) && buildList.length === 8, 'make page: BUILD holds bricks, ladder, stairs, half block, slate brick, sign, slate, slab (' + buildList.join(',') + ')');
   // the last group is remembered: close, open again, and after a reload of the settings
   s.cmd(82, 3); s.tick(0); press(BTN.R1); press(BTN.L1);   // a real change: 4 then 3
   p = peek();

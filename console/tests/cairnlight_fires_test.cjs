@@ -989,6 +989,12 @@ function testWhiteSeen(text) {
   let changed = 0, dark = 0, flame = 0, sky = {};
   for (let y = 0; y < 144; y++) for (let x = 60; x < 100; x++) { const a = before[y * 160 + x] & 15, b = fb[y * 160 + x] & 15; if (a !== b) { changed++; sky[a] = (sky[a] || 0) + 1; if (b === K.C_FOG || b === K.C_SLATE) dark++; if (b === K.C_FLAME || b === K.C_AMBER) flame++; } }
   check(r[2] >= 1 && changed >= 8 && dark >= 3 && flame >= 2, 'without a chip the burning fire of home is seen from the next tower against the pale sky: ' + changed + ' pixels of smoke, ' + dark + ' of them shaded and ' + flame + ' of flame (sky colours behind it ' + JSON.stringify(sky) + ')');
+  // with shaders (gl = 1) the shaded side (c2 = C_MIST) must be drawn before the lit face (c1 = C_FROST), else the GPU depth test hides it
+  g.cmd(46, 1); const beforeGl = Uint8Array.from(g.s.fb()); const rGl = g.cmd(45, 1); const fbGl = g.s.fb();
+  let glLit = 0, glShade = 0;
+  for (let y = 0; y < 144; y++) for (let x = 60; x < 100; x++) { const a = beforeGl[y * 160 + x] & 15, b = fbGl[y * 160 + x] & 15; if (a !== b) { if (b === K.C_FROST) glLit++; if (b === K.C_MIST) glShade++; } }
+  g.cmd(39, 0);
+  check(rGl[2] >= 1 && glLit >= 3 && glShade >= 3, 'with shaders the burning fire of home shows both lit (' + glLit + ' C_FROST) and shaded (' + glShade + ' C_MIST) smoke pixels');
 }
 function testDrawCost(text) {
   // eight smokes round the player (every second march burns, the others answer): what lf_draw costs in one picture, on both ways of drawing, by day and by night.
@@ -1052,6 +1058,7 @@ function testControls(text) {
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"white smoke without a shaded side and a burning foot"', text, (t) => { const a = t.indexOf('sprite(r"""', t.indexOf('fn lf_load()')), b = t.indexOf('""", 53);', a); return a < 0 || b < 0 ? t : t.slice(0, a) + t.slice(a, b).replace(/[5ac]/g, '7') + t.slice(b); }, null, [testWhiteSeen]);
+  runRed('"GPU smoke plume lit face drawn full width before shaded side"', text, 'color(c2); rect(xa + w - e, sy, e, h); if (twin) { rect(xa + w + max(2, w / 2) + w - e, sy, e, h); }\n        color(c1); rect(xa, sy, w - e, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w - e, h); }', 'color(c1); rect(xa, sy, w, h); if (twin) { rect(xa + w + max(2, w / 2), sy, w, h); }\n        color(c2); rect(xa + w - e, sy, e, h); if (twin) { rect(xa + w + max(2, w / 2) + w - e, sy, e, h); }', [testWhiteSeen]);
   runRed('"64 sines for the ring in every picture"', text, 'let x: i64 = cx + fi_rgx[k]; let y: i64 = cy - fi_rgy[k];', 'let x: i64 = cx + ((r * isin(k * 128)) >> 14); let y: i64 = cy - ((r * icos(k * 128)) >> 14);', [testHudCost]);
   runRed('"the smokes chosen anew in every picture"', text, 'if (fi_sdirty == 0 && fi_tk >= fi_selt && fi_tk - fi_selt < 8) { return; }', '', [testDrawCost]);
   runRed('"the hash walked whole when a save is read"', text, 'fi_slot[s] = 0;\n    }\n    fi_n = 0;', 'fi_slot[s] = 0;\n    }\n    for (let mut s: i64 = 0; s < 16384; s += 1) { fi_slot[s] = 0; }\n    fi_n = 0;', [testBigLoad]);

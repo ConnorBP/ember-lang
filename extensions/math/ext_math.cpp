@@ -138,7 +138,7 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("f32_bits",      type_u64(), {type_f32()}, (void*)&n_f32_bits);
     b.add("f32_from_bits", type_f32(), {type_u64()}, (void*)&n_f32_from_bits);
     NativeTable t = b.build();
-    for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+    for (auto& kv : t.natives) { kv.second.no_gc = true; m[kv.first] = std::move(kv.second); }
     // The JIT may replace these by machine instructions (CodeGenCtx::audio.mathops); the inline code gives the same result
     // for every input as the function above (including NaN and -0).
     struct { const char* name; NativeIntrinsic k; } marks[] = {

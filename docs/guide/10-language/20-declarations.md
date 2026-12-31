@@ -84,7 +84,7 @@ struct Name {
 }
 ```
 
-Fields are separated by semicolons, not commas. Struct layout follows **Ember's tight-packed layout**: fields are placed in declaration order at consecutive offsets with no alignment padding and no trailing padding (the offset of each field is the sum of the previous fields' Ember sizes; `build_struct_layouts` in `src/sema.cpp`). This is **not** MSVC/C layout; a host that needs a C-layout struct uses an explicit host-mapped struct (`docs/spec/BINDING_API.md`). Structs cannot
+Fields are separated by semicolons, not commas. Struct layout follows **Ember's tight-packed layout**: fields are placed in declaration order at consecutive offsets with no alignment padding and no trailing padding (the offset of each field is the sum of the previous fields' Ember sizes; `build_struct_layouts` in `src/sema.cpp`). This is **not** MSVC/C layout by default; use `@layout(c)` on a script struct (`docs/spec/TYPE_SYSTEM.md` §2) or an explicit host-mapped struct (`docs/spec/BINDING_API.md`) when C-compatible alignment and trailing padding are needed. Structs cannot
 be self-referential (a field whose type is, directly or indirectly, the struct itself is a compile
 error), and an empty struct is legal (size 0, align 1).
 
@@ -115,7 +115,7 @@ fn launch() {
 The default is a bare literal of the field's type (a number, a negative number, `true`/`false`, or a string for a slice field), not an expression. A field with no default must still be written in every literal (`struct literal for 'Ship' is missing field 'hp' ...`). A variable declared without an initializer (`let s: Ship;`, a `global` with no `=`) stays all zero: defaults only apply to struct literals (and `new Ship { ... }`).
 
 Structs do not carry methods in the declaration itself; methods only come from host-registered
-`TypeBuilder` operator overloads on handle types. Annotations are not supported on structs.
+`TypeBuilder` operator overloads on handle types. Only `@layout(c)` is supported on structs (natural field alignment and trailing padding).
 
 ## Globals
 
@@ -364,7 +364,7 @@ fn add_obf(a: i64, b: i64) -> i64 {
 }
 ```
 
-Annotations attach to functions only; they are not accepted on `struct` or `global` declarations.
+Annotations attach to functions, except `@layout(c)` which is also accepted on `struct` declarations; they are not accepted on `global` or `enum` declarations.
 
 A misspelled annotation is an error that names the nearest known one and its line, for example
 `unknown annotation '@on_tik' on fn 'tick': did you mean '@on_tick'?`. A name that is far from every known one

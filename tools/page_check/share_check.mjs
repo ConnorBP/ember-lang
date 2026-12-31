@@ -50,7 +50,15 @@ const B = await launch(path.join(OUT, '.profile2'), DBG2);
 const mk = (g) => {
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
-  const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+  const waitFor = async (fn, ms = 8000, step = 25) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await fn()) return true;
+      if (Date.now() >= end) return false;
+      await sleep(step);
+    }
+  };
+  const wait = (expr, ms = 8000) => waitFor(() => ev('!!(' + expr + ')'), ms, 25);
   const rectOf = (expr) => evj(`(function () { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
   // one press on a thing that is shown and lies still, a finger on a phone page, proved to have arrived (press.mjs). It is never given again: 2026-12 a press went
   // to a sheet that was still sliding, hit another button there, and three more went to a sheet that was closed by then
@@ -66,7 +74,7 @@ const mk = (g) => {
   const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
   const lsDump = () => evj(`(function () { const o = {}; Object.keys(localStorage).sort().forEach(function (k) { o[k] = localStorage.getItem(k); }); return o; })()`);
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
-  return { g, ev, evj, wait, rectOf, clickEl, clickText, insert, key, shot, lsDump, errs, byText };
+  return { g, ev, evj, wait, waitFor, rectOf, clickEl, clickText, insert, key, shot, lsDump, errs, byText };
 };
 const a = mk(A), b = mk(B);
 const A_send = A.send;
@@ -147,7 +155,7 @@ async function runModule(tag, q) {
     for (let i = 0; i < 4; i++) { await b.g.key('a'); await b.g.key('start'); }
     const keyStatus = await b.ev("document.getElementById('statusText').textContent");
     await b.clickEl("document.getElementById('btnReset')");
-    await sleep(1500);
+    await sleep(1500);   // negative control: past the 1000 ms draft debounce to prove preview Reset/typing leaves storage untouched
     check(await b.ev("EP.App.editor().getValue().indexOf('typed into') < 0 && EP.App.editor().getValue().indexOf('replaced') < 0"), tag + ' preview: typing and Replace change nothing');
     await b.clickEl("document.querySelector('#fileTabs .ft-files')", 'the Files button');
     await b.wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000);
@@ -169,7 +177,7 @@ async function runModule(tag, q) {
     await fill(b, 'Wick' + "'" + 's garden');
     await b.clickText('.ep-modal button', 'Save');
     check(await b.wait("EP.App.state.cartId === 'my_wick_s_garden'", 10000), tag + ' save-as: the page switches to the new cart ' + (await b.ev('EP.App.state.cartId')));
-    await sleep(900);
+    await b.wait(`!!localStorage.getItem(${JSON.stringify(NS + 'mycarts')}) && !!localStorage.getItem(${JSON.stringify(NS + 'draft:my_wick_s_garden')}) && !!localStorage.getItem(${JSON.stringify(NS + 'fdraft:my_wick_s_garden:util.ember')}) && !!localStorage.getItem(${JSON.stringify(NS + 'files:my_wick_s_garden')}) && location.hash === '' && document.getElementById('previewBar').hidden`, 8000);
     const d = await b.lsDump(), reg = JSON.parse(d[NS + 'mycarts'] || 'null');
     check(reg && reg.carts.length === 1 && reg.carts[0].id === 'my_wick_s_garden' && reg.carts[0].title === "Wick's garden" && reg.carts[0].from === 'link', tag + ' save-as: the registry names the cart');
     check(!!d[NS + 'draft:my_wick_s_garden'] && !!d[NS + 'fdraft:my_wick_s_garden:util.ember'] && !!d[NS + 'files:my_wick_s_garden'], tag + ' save-as: the files are stored');
@@ -193,12 +201,13 @@ async function runModule(tag, q) {
     await b.clickText('.ep-modal button', 'Save as a copy');
     check(await b.wait("EP.App.state.cartId === 'my_wick_s_garden_2'", 10000), tag + ' conflicts: the copy gets _2 ' + (await b.ev('EP.App.state.cartId')));
     await b.ev('location.hash = ' + JSON.stringify(LINK));
-    await sleep(500);
+    await sleep(500);   // negative control: confirm hashchange does not reopen a link that is already saved
     check((await b.ev('EP.App.state.cartId')) === 'my_wick_s_garden_2', tag + ' hashchange: a link already saved is not opened again');
     // Replace keeps the old project
     await b.ev("document.getElementById('cartPick').value = 'my_wick_s_garden'; document.getElementById('cartPick').dispatchEvent(new Event('change', { bubbles: true }))");
     await b.wait("EP.App.state.cartId === 'my_wick_s_garden' && EP.App.state.loaded", 10000);
-    await b.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await b.insert('// my own words\n'); await sleep(1300);
+    await b.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await b.insert('// my own words\n');
+    await b.wait(`(localStorage.getItem(${JSON.stringify(NS + 'draft:my_wick_s_garden')}) || '').indexOf('my own words') >= 0`, 8000);
     await b.ev('location.hash = ' + JSON.stringify(LINK.replace(/\.[0-9a-f]{8}\./, (m) => m)));
     await b.wait("EP.App.state.cartId === '#link' || EP.App.state.cartId === 'my_wick_s_garden'", 2000);
     await b.ev("history.replaceState(null, '', location.pathname + location.search)");
@@ -300,7 +309,7 @@ async function once() {
     await b.ev(`(function () { document.body.textContent = ''; const f = document.createElement('iframe'); f.id = 'fr'; f.width = 600; f.height = 500; f.src = ${JSON.stringify(BASE + '?embed=1&view=game' + LINK)}; document.body.appendChild(f); })()`);
     check(await b.wait("document.getElementById('fr').contentWindow.EP && document.getElementById('fr').contentWindow.EP.App && document.getElementById('fr').contentWindow.EP.App.state.loaded", 90000), 'embed: an iframe at ?embed=1 runs the shared cart');
     check((await b.ev("document.getElementById('fr').contentWindow.EP.App.state.cartId")) === '#link', 'embed: the iframe holds the shared cart');
-    await sleep(500);
+    await b.ev("new Promise((r) => { const w = document.getElementById('fr').contentWindow; w.requestAnimationFrame(() => w.requestAnimationFrame(r)); })");
     await b.shot('final_embed_iframe');
   });
 
@@ -341,7 +350,8 @@ async function once() {
       for (let t = 0; t < 90000 && !up; t += 100) { up = context() !== null && (await inside('!!(window.EP && EP.App && EP.App.state.loaded)')) === true; if (!up) await sleep(100); }
       check(up, 'embedcode: the generated Whole console snippet loads in an iframe on another origin');
       if (up) {
-        await sleep(600);
+        await b.waitFor(async () => (await inside("!!(document.querySelector('.shell-body') && document.querySelector('#screen'))")) === true, 5000);
+        await B.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', contextId: context(), awaitPromise: true, returnByValue: true });
         const st = JSON.parse(await inside(`JSON.stringify((function () { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
           return { shell: document.documentElement.classList.contains('embed-shell'), body: r('.shell-body'), dpad: r('.dpad'), a: r('.btn-a'), screen: r('#screen'), top: (function () { try { return window.top.location.href; } catch (e) { return 'blocked'; } })(), keys: Object.keys(localStorage).length }; })())`));
         check(st.top === 'blocked' && st.shell && st.body && st.body[0] > 150 && st.dpad && st.dpad[0] > 20 && st.a && st.a[0] > 10 && st.screen && st.screen[0] >= 160, 'embedcode: the handheld shows in it: ' + JSON.stringify(st));
@@ -356,8 +366,10 @@ async function once() {
     await stage(a, 'hello', THREE); await go(a, BASE); await ready(a);
     const dl = path.join(OUT, 'dl'); fs.rmSync(dl, { recursive: true, force: true }); fs.mkdirSync(dl, { recursive: true });
     await A.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl, eventsEnabled: false });
-    await openShare(a); await a.clickText('#sharePop button', 'Download .ember'); await sleep(600);
-    await openShare(a); await a.clickText('#sharePop button', 'Download project'); await sleep(900);
+    await openShare(a); await a.clickText('#sharePop button', 'Download .ember');
+    await a.waitFor(() => fs.readdirSync(dl).includes('hello.ember'), 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'Download project');
+    await a.waitFor(() => fs.readdirSync(dl).includes('hello.cart.json'), 8000);
     const got = fs.readdirSync(dl).filter((n) => !/\.crdownload$/.test(n)).sort();
     check(got.join() === 'hello.cart.json,hello.ember', 'downloads: both files arrive ' + got.join());
     const em = fs.readFileSync(path.join(dl, 'hello.ember'), 'utf8'), pj = JSON.parse(fs.readFileSync(path.join(dl, 'hello.cart.json'), 'utf8'));
@@ -366,34 +378,37 @@ async function once() {
     await a.g.send('DOM.enable'); 
     const pick = async (file) => {
       const doc = await a.g.send('DOM.getDocument'); const n = await a.g.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#cartFile' });
-      await a.g.send('DOM.setFileInputFiles', { files: [file], nodeId: n.result.nodeId }); await sleep(600);
+      await a.g.send('DOM.setFileInputFiles', { files: [file], nodeId: n.result.nodeId });
     };
+    const idBefore0 = await a.ev('EP.App.state.cartId');
     await pick(path.join(dl, 'hello.cart.json'));
+    await a.wait("!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(idBefore0) + " && EP.App.state.loaded)", 10000);
     const d1 = await dialog(a);
     check(d1 === null, 'downloads: a project file that names a shipped cart never offers to replace it ' + JSON.stringify(d1));
-    await sleep(1200);
+    await a.wait("/^my_hello/.test(EP.App.state.cartId) && EP.App.state.loaded", 10000);
     const s1 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
     check(/^my_hello/.test(s1.id) && Object.keys(s1.s.texts).join() === 'main.ember,util.ember,lonely.ember' && s1.s.texts['lonely.ember'] === THREE['lonely.ember'] && s1.s.texts['main.ember'] === MAIN3, 'downloads: the project imports back to the same files in a new cart ' + s1.id);
     await pick(path.join(dl, 'hello.ember'));
+    await a.wait("!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded)", 10000);
     const d2 = await dialog(a);
-    if (d2) { await a.clickText('.ep-modal button', 'Import as a copy'); await sleep(1500); }
+    if (d2) { await a.clickText('.ep-modal button', 'Import as a copy'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded && !document.querySelector('.ep-modal')", 10000); }
     const s2 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
     check(s2.id !== s1.id && Object.keys(s2.s.texts).join() === 'main.ember,util.ember' && s2.s.texts['util.ember'] === UTIL, 'downloads: the .ember splits back into main and util ' + s2.id);
     await a.ev("window.__made = []; new MutationObserver(function (ms) { ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && (/^(IMG|B|IFRAME|SCRIPT|STYLE|LINK)$/i.test(n.tagName))) window.__made.push(n.tagName); }); }); }).observe(document, { childList: true, subtree: true })");
     // the page's own markup, with the words that make text look like ember (the page's help says "global tile swap") taken out
     const html = fs.readFileSync(path.join(root, 'web', 'console', 'index.html'), 'utf8').replace(/\b(fn|struct|global|static_assert)\b/g, 'xx');
     const markup = path.join(OUT, 'markup.html'); fs.writeFileSync(markup, html);
-    await pick(markup); await sleep(600);
+    await pick(markup); await a.wait("!!document.querySelector('.ep-modal')", 8000);
     check((await dialog(a) || {}).title === 'Import this text?', 'downloads: a file with no fn, struct or global asks before it is imported');
-    await a.clickText('.ep-modal button', 'Import anyway'); await sleep(900);
+    await a.clickText('.ep-modal button', 'Import anyway'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s2.id) + " && EP.App.state.loaded && !document.querySelector('.ep-modal')", 10000);
     const s3 = await a.evj('({ id: EP.App.state.cartId, main: EP.App.session().texts["main.ember"], made: window.__made })');
     check(s3.id !== s2.id && /^my_/.test(s3.id) && s3.main === html && s3.made.length === 0, 'downloads: a file of another kind is read as source into a new cart and creates no element ' + s3.id + ' ' + JSON.stringify(s3.made));
     const slow = path.join(OUT, 'slow.ember'); fs.writeFileSync(slow, 'http://' + '?'.repeat(48000) + '#a#share=');
     const t0 = Date.now(); await pick(slow); await a.wait("document.querySelector('.ep-modal')", 5000);
     check(Date.now() - t0 < 2500 && /web address/.test((await dialog(a) || {}).text || ''), 'downloads: text with 48,000 ? and a #share= marker is refused as a web address in ' + (Date.now() - t0) + ' ms, not seconds');
-    await a.clickText('.ep-modal button', 'OK'); await sleep(200);
+    await a.clickText('.ep-modal button', 'OK'); await a.wait("!document.querySelector('.ep-modal')", 5000);
     const bad = path.join(OUT, 'bad.cart.json'); fs.writeFileSync(bad, JSON.stringify({ format: 'ember-cart', v: 1, title: 'x', entry: 'main.ember', files: { 'main.ember': 'x', '../evil.ember': 'y' } }));
-    await pick(bad);
+    await pick(bad); await a.wait("!!document.querySelector('.ep-modal')", 8000);
     const dn = await dialog(a);
     check(dn && dn.buttons.join() === 'OK' && /file name/.test(dn.text), 'downloads: a refused file is explained in a dialog with one OK button ' + JSON.stringify(dn && dn.buttons));
     await a.clickText('.ep-modal button', 'OK');
@@ -446,7 +461,8 @@ async function once() {
     await fill(a, 'Garden'); await a.clickText('.ep-modal button', 'Create');
     check(await a.wait("EP.App.state.cartId === 'my_garden'", 10000), 'mine: the new cart opens ' + (await a.ev('EP.App.state.cartId')));
     check(await a.ev("EP.App.editor().getValue().length > 100 && !EP.App.editor().textarea.readOnly"), 'mine: it starts from HELLO\'s code and is editable');
-    await a.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await a.insert('// garden notes\n' + HELLO); await sleep(1500);
+    await a.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await a.insert('// garden notes\n' + HELLO);
+    await a.wait(`(localStorage.getItem(${JSON.stringify(NS + 'draft:my_garden')}) || '').indexOf('garden notes') >= 0`, 8000);
     await go(a, BASE); await ready(a);
     check((await a.ev('EP.App.state.cartId')) === 'my_garden' && (await a.ev('EP.App.editor().getValue().indexOf("garden notes") === 3')), 'mine: it survives a reload with its edits');
     let m = await openShare(a);
@@ -556,7 +572,8 @@ async function once() {
     check(await a.ev("document.getElementById('sharePop').hidden"), 'round42: moving the focus out of the menu closes it');
     await fresh(a, BASE); await desk(a, 1280, 900);
     await openShare(a);
-    await a.ev("(function () { const p = document.getElementById('cartPick'); p.value = 'last_ember'; p.dispatchEvent(new Event('change')); })()"); await sleep(600);
+    await a.ev("(function () { const p = document.getElementById('cartPick'); p.value = 'last_ember'; p.dispatchEvent(new Event('change')); })()");
+    await a.wait("document.getElementById('sharePop').hidden && EP.App.state.cartId === 'last_ember'", 8000);
     check(await a.ev("document.getElementById('sharePop').hidden"), 'round42: switching the cart closes the menu');
     await fresh(a, BASE);
     // Share takes Copy's slot: every toolbar item sits on the row it sits on with Copy there, at every width
@@ -575,8 +592,8 @@ async function once() {
 
     // the trash holds one cart: an older Put back says so and restores nothing
     await fresh(a, BASE);
-    const newCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Create'); await sleep(600); };
-    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); await a.clickText('.ep-modal button', 'Keep it deleted'); await sleep(200); };
+    const newCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded", 8000); };
+    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.ep-modal')", 5000); await a.clickText('.ep-modal button', 'Delete'); await a.wait("/Deleted /.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000); await a.clickText('.ep-modal button', 'Keep it deleted'); await a.wait("!document.querySelector('.ep-modal')", 5000); };
     await newCart('First one'); await delCart();
     check(/Deleted First one/.test(await a.ev("document.getElementById('statusText').textContent")) && !!(await a.ev("document.querySelector('#statusText button.link')")), 'review1: Delete says what happened on the status line, with Put back');
     await newCart('Second one'); await delCart();
@@ -584,7 +601,8 @@ async function once() {
     const stale = await a.evj("Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent + ':' + x.disabled; })");
     check(stale.indexOf('no longer kept:true') >= 0, 'review1: the older Put back is marked as no longer kept ' + stale.join('|'));
     check(!(await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).some((v) => /my_(first|second)/.test(v)), 'review1: nothing came back by the older link');
-    await a.ev(a.byText('#logList button.link', 'Put back Second one') + '.click()'); await sleep(500);
+    await a.ev(a.byText('#logList button.link', 'Put back Second one') + '.click()');
+    await a.wait("Array.prototype.some.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value === 'my_second_one'; })", 8000);
     check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_second_one') >= 0, 'review1: Put back of the last deleted cart works');
 
     // Replace: the safe choice has the focus and comes first; the saves are set aside
@@ -592,7 +610,7 @@ async function once() {
     await newCart('Keeper');
     await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves:local:my_keeper')}, '[11,22,33]'); localStorage.setItem(${JSON.stringify(NS + 'saves-stamp:local:my_keeper')}, 'other-tab.1')`);
     const keeper = (files, extra) => JSON.stringify(Object.assign({ format: 'ember-cart', v: 1, title: 'Keeper', id: 'my_keeper', entry: 'main.ember', files }, extra || {}));
-    const pasteIn = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`); await a.clickText('.ep-modal button', 'Import'); await sleep(500); };
+    const pasteIn = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000); const prev = await a.ev('EP.App.state.cartId'); await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`); await a.clickText('.ep-modal button', 'Import'); await a.wait("!document.querySelector('.ep-modal-input') && (!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded))", 8000); };
     await pasteIn(keeper({ 'main.ember': HELLO.replace('return 1;', 'save(0, 99); save(1, 99); return 1;') }));
     const dk = await dialog(a);
     check(dk && dk.buttons.join('|') === 'Import as a copy|Replace Keeper|Cancel', 'review1: the conflict lists the copy first ' + JSON.stringify(dk && dk.buttons));
@@ -601,7 +619,8 @@ async function once() {
     const danger = await a.evj("(function () { const d = document.querySelector('.ep-modal .tb-danger'), s = getComputedStyle(d); return { bg: s.backgroundColor, copy: getComputedStyle(document.querySelector('.ep-modal .share-primary')).backgroundColor }; })()");
     check(danger.bg === 'rgba(0, 0, 0, 0)' && danger.bg !== danger.copy, 'review1: Replace is an outline, the copy is the filled button ' + JSON.stringify(danger));
     await a.shot('fix1_import_conflict');
-    await a.clickText('.ep-modal button', 'Replace Keeper'); await sleep(2500);
+    await a.clickText('.ep-modal button', 'Replace Keeper');
+    await a.wait(`!document.querySelector('.ep-modal') && !!localStorage.getItem(${JSON.stringify(NS + 'saves-prev')}) && /Restore the project/.test(document.getElementById('statusText').textContent || '')`, 10000);
     const prev = JSON.parse(await a.ev(`localStorage.getItem(${JSON.stringify(NS + 'saves-prev')})`) || 'null');
     check(prev && prev.change === 'replace' && prev.carts.some((c) => c.id === 'my_keeper' && c.slots.join() === '11,22,33'), 'review1: Replace set the saves aside for Put back previous saves ' + JSON.stringify(prev && prev.carts));
     check((await a.ev(`Array.prototype.filter.call(document.querySelectorAll('#logList li'), function (li) { return /Restore the project/.test(li.textContent); }).length`)) === 1, 'review1: the kept project is offered once in the Log');
@@ -615,12 +634,16 @@ async function once() {
     await fresh(a, BASE);
     await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves-prev')}, EP.Saves.build([{ id: 'hello', title: 'HELLO', slots: [7, 7, 7] }], { saved: '2026-01-01T00:00:00.000Z', change: 'import' }, { keepBlank: true }).text)`);
     const saver = (await Share.encode({ title: 'Saver', files: { 'main.ember': HELLO.replace('load_sprites();\n    return 1;', 'load_sprites();\n    save(0, 4242);\n    return 1;') } }, null)).fragment;
-    await go(a, BASE + saver); await ready(a); await sleep(1500);
+    await go(a, BASE + saver); await ready(a);
+    await a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === 4242 && EP.App.M._ec_saves_dirty() === 0', 8000);
+    await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     check((await a.ev('EP.App.state.cartId')) === '#link', 'review1: a saving cart opens as a preview');
     const beforeClear = await a.lsDump();
     await a.clickEl("document.getElementById('btnSaves')"); await sleep(300);
     await a.clickEl("document.getElementById('btnSavesClear')"); await sleep(300);
-    await a.clickEl("document.getElementById('savesAskYes')"); await sleep(800);
+    await a.clickEl("document.getElementById('savesAskYes')");
+    await a.wait("document.getElementById('savesAsk').hidden && (document.getElementById('savesMsg').textContent || '').length > 0", 5000);
+    await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     check(JSON.stringify(await a.lsDump()) === JSON.stringify(beforeClear) && !!beforeClear[NS + 'saves-prev'], 'review1: Clear in a preview leaves browser storage byte for byte as it was');
 
     // Back from a link closes its preview; Forward does not bring it back silently
@@ -628,7 +651,8 @@ async function once() {
     await b.ev('location.hash = ' + JSON.stringify(LINK)); await b.wait("EP.App.state.cartId === '#link'", 10000);
     await b.ev('history.back()');
     check(await b.wait("EP.App.state.cartId !== '#link' && document.getElementById('previewBar').hidden", 5000), 'review1: Back from a link closes the preview');
-    await b.ev('history.forward()'); await sleep(800);
+    await b.ev('history.forward()');
+    await b.wait("location.hash === '' && /closed/.test(document.getElementById('statusText').textContent || '')", 5000);
     check((await b.ev('EP.App.state.cartId')) !== '#link' && (await b.ev('location.hash')) === '' && /closed/.test(await b.ev("document.getElementById('statusText').textContent")), 'review1: Forward says the shared cart was closed and clears the address');
   });
 

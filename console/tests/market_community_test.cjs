@@ -732,6 +732,67 @@ async function runMarketBrowserUi() {
   t = await openUi(roSrv);
   check(cardsOf().length === 3 && buttonsIn(modal(), /^Star/).length === 0, 'a read-only catalog host lists carts without star buttons');
   closeAll();
+
+  // -- account bar redraws when /auth/me answers without wiping unchanged buttons or active presses --
+  {
+    let signed = true;
+    let authStatus = 200;
+    let releaseMyCarts = null;
+    const dynSrv = makeServer(false);
+    const baseFetch = dynSrv.fetch;
+    dynSrv.fetch = async (url, o) => {
+      const s = String(url);
+      if (s.indexOf('/auth/me') >= 0) {
+        if (authStatus !== 200) return { ok: false, status: authStatus, json: async () => ({}) };
+        return {
+          ok: true, status: 200,
+          json: async () => signed
+            ? { ok: true, authenticated: true, user: { id: 'u1', handle: 'alice', role: 'author' }, csrf_token: 'tokA' }
+            : { ok: true, authenticated: false, user: null, csrf_token: '' },
+        };
+      }
+      if (s.indexOf('/my-carts') >= 0 && releaseMyCarts) {
+        await releaseMyCarts;
+      }
+      return baseFetch(url, o);
+    };
+    const prevWin = G.window;
+    G.window = G;
+    const bar = env.document.createElement('div');
+    let resolveCarts;
+    releaseMyCarts = new Promise((res) => { resolveCarts = res; });
+    const ui = UI.create({
+      authBar: bar, apiBase: '/api/v1', fetchFn: dynSrv.fetch,
+      getProject: () => ({}), getCartMeta: () => ({ id: 'x', title: 'x' }),
+      getLocation: () => ({ origin: 'https://ember.example', pathname: '/', search: '' }),
+      onLog: () => {},
+    });
+    await waitFor(() => /@alice/.test(textOf(bar)), 2000);
+    check(/@alice/.test(textOf(bar)) && /Sign Out/.test(textOf(bar)), 'account bar redraws as soon as /auth/me answers before /my-carts finishes');
+    const firstSignOut = buttonsIn(bar, 'Sign Out')[0];
+    resolveCarts();
+    await ui.ready;
+    check(buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'unchanged account bar keeps the same DOM button instance across /my-carts completion');
+    await ui.refreshAuth();
+    check(buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'unchanged refreshAuth does not recreate account bar buttons');
+    // Holding pointerdown across a changed refreshAuth defers teardown until pointerup/click
+    signed = false;
+    bar.dispatchEvent(new env.Event('pointerdown'));
+    await ui.refreshAuth();
+    check(/@alice/.test(textOf(bar)) && buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'account bar does not wipe buttons while pointerdown is held');
+    G.fireWindow('pointerup');
+    env.runTimers(10);
+    await settle();
+    check(/Sign In \(SSO\)/.test(textOf(bar)) && !/@alice/.test(textOf(bar)), 'account bar redraws to Sign In after pointerup releases');
+    // 401 from /auth/me clears stale authenticated state
+    signed = true;
+    await ui.refreshAuth();
+    check(/@alice/.test(textOf(bar)), 'account bar redraws back to signed-in user');
+    authStatus = 401;
+    await ui.refreshAuth();
+    check(/Sign In \(SSO\)/.test(textOf(bar)) && !/@alice/.test(textOf(bar)), '401 from /auth/me clears stale account bar state');
+    G.window = prevWin;
+  }
 }
 
 async function main() {

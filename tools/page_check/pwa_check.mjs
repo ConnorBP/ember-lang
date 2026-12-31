@@ -109,7 +109,7 @@ try {
     console.log('== the page in web/console/ (served at /unstaged/) registers nothing (load ' + load() + ')');
     await g.nav(ORIGIN + '/unstaged/index.html?cart=hello');
     check(await booted(), 'the unstaged page loads');
-    await sleep(1500);
+    await sleep(1500); // negative control: confirm nothing registers or caches after load
     check((await regs()).length === 0 && (await cacheKeys()).length === 0, 'no registration and no cache after the load event');
     check(await ev("!document.querySelector('link[rel=manifest]') && !document.querySelector('meta[name=theme-color]') && navigator.serviceWorker.controller === null"), 'it has no manifest link, no theme colour and no controller');
   });
@@ -118,14 +118,14 @@ try {
     console.log('== embeds and frames of the staged page register nothing');
     await g.nav(APP + '?embed=1&cart=hello');
     check(await booted(), 'embed=1 at the top level: the staged page loads');
-    await sleep(1500);
+    await sleep(1500); // negative control: confirm embed=1 registers nothing after load
     check(await ev("document.documentElement.classList.contains('embed')"), 'it is in embed mode');
     await probe();
     check((await regs()).length === 0 && (await cacheKeys()).length === 0, 'embed=1 registered nothing and cached nothing');
     for (const [name, src] of [['an embed in an iframe', '/app/?embed=1&view=game&cart=hello'], ['the plain page in an iframe', '/app/?cart=hello']]) {
       await g.nav(ORIGIN + '/__parent?src=' + encodeURIComponent(src));
       check(await wait("(function () { const w = document.getElementById('f').contentWindow; return !!(w.EP && w.EP.App && w.EP.App.state.loaded); })()"), name + ': the frame loads');
-      await sleep(1500);
+      await sleep(1500); // negative control: confirm iframe registers nothing after load
       await probe();
       check((await regs()).length === 0 && (await cacheKeys()).length === 0, name + ' registered nothing');
     }

@@ -473,15 +473,20 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             errs.push_back({fd->loc.line, fd->loc.col, "a shader that fills a grid works on cells, not on the picture: it cannot use `pget`, `before` or the block world"});
             continue;
         }
-        if (e.g.reads_pict) {   // J5: a shader that reads the picture, in a cart that never clears it: each tick's picture is built on the one before and only 8 can be kept
+        if (e.g.reads_pict || (e.grid < 0 && e.g.can_leave)) {   // J5: a shader that reads the picture or returns -1, in a cart that never clears it: each tick's picture is built on the one before and only 8 can be kept
             bool clears = false;
             for (const FuncDecl& f : prog.funcs)
                 shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
                     if (auto* c = ast_as<CallExpr*>(&x)) if (c->name == "cls" && c->module_alias.empty() && !c->receiver) clears = true;
                 });
-            if (!clears)
-                warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only 8 of them can be kept, "
-                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (To read the picture of the tick before, a glow that lingers, use `before(x, y)` and `before_light(x, y)`.)"});
+            if (!clears) {
+                if (e.g.reads_pict)
+                    warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only " + std::to_string(kMaxShadeCalls) + " of them can be kept, "
+                                     "and after " + std::to_string(kMaxShadeCalls) + " ticks the picture stands still. Call `cls(c)` before `shade` every tick. (To read the picture of the tick before, a glow that lingers, use `before(x, y)` and `before_light(x, y)`.)"});
+                else
+                    warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` returns a negative number (such as `-1`) to leave a pixel, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only " + std::to_string(kMaxShadeCalls) + " of them can be kept, "
+                                     "and after " + std::to_string(kMaxShadeCalls) + " ticks the picture stands still. Call `cls(c)` before `shade` every tick."});
+            }
         }
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }

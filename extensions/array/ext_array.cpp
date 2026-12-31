@@ -382,6 +382,9 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("array_remove",type_void(), {type_i64(),type_i64()}, (void*)&n_array_remove);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+    for (const char* nm : {"array_length", "array_get_u8", "array_get_f32", "array_get_i64"}) {
+        auto it = m.find(nm); if (it != m.end()) it->second.no_gc = true;
+    }
 }
 
 void reset() {

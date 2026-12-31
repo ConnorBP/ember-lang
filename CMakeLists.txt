@@ -2475,6 +2475,25 @@ add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
 
+# Broken container programs (nested has, get, index, len, pop and wrong names):
+# run a small fixed generated set through tokenize + parse + sema in one process,
+# asserting zero crashes and zero internal hidden-global (`__tc$L`) leaks.
+add_executable(broken_run tests/hostile/broken_run.cpp)
+target_link_libraries(broken_run PRIVATE
+    ember ember_frontend
+    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_io ember_ext_gc ember_ext_coroutine ember_ext_thread)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME hostile_broken_gen
+             COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_broken.py
+                     --seed 1 --count 400 --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_broken.txt)
+    set_tests_properties(hostile_broken_gen PROPERTIES FIXTURES_SETUP hostile_broken)
+    add_test(NAME hostile_broken
+             COMMAND broken_run --quiet ${CMAKE_CURRENT_BINARY_DIR}/hostile_broken.txt)
+    set_tests_properties(hostile_broken PROPERTIES FIXTURES_REQUIRED hostile_broken TIMEOUT 120)
+endif()
+
 # GA-LANG-07 stage 1: the missing-variant warning reaches the CLI user (exit 42 = the
 # fixture's own result; the match is non-exhaustive but still compiles and runs)
 add_test(NAME match_missing_variant_warning
@@ -3624,6 +3643,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+
+        if(TARGET x86tw_repair_test)
+            target_sources(x86tw_repair_test PRIVATE console/core/console_abi.cpp)
+            target_link_libraries(x86tw_repair_test PRIVATE ember_console_core ember_console_carts)
+            target_compile_definitions(x86tw_repair_test PRIVATE
+                EMBER_HAVE_CONSOLE_NATIVES=1
+                EMBER_CONSOLE_CARTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/console/carts")
+        endif()
 
         # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
         add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
