@@ -673,7 +673,10 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   p.u_vox = U("u_vox");
-  p.u_fuse = U("u_fuse"); p.planes_ok = planes; p.u_snap = U("u_snap"); p.snap_ok = glsl.find("texelFetch(u_snap") != std::string::npos;   // (the read itself, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`)
+  p.u_fuse = U("u_fuse"); p.planes_ok = planes; p.u_snap = U("u_snap");
+  p.reads_pic = p.u_pic >= 0 && glsl.find("texelFetch(u_pic, ivec2(") != std::string::npos;
+  p.snap_ok = glsl.find("texelFetch(u_snap") != std::string::npos || glsl.find("texelFetch(u_pic, p, 0)") != std::string::npos ||
+              (p.reads_pic && glsl.find("if (v < 0)") == std::string::npos);   // (the read itself, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`)
   p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_planes = U("u_planes"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
@@ -1096,7 +1099,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     const Prog& pr = progs_[size_t(c.prog)];
     bool leaves = c.snap_fb != nullptr;
     under_[sj][0] = 0.0f; under_[sj][1] = 255.0f;
-    if (leaves && flat_under_ && pr.u_pic < 0 && c.x1 > c.x0 && c.y1 > c.y0 && c.x0 >= 0 && c.y0 >= 0 && c.x1 <= kW && c.y1 <= kH) {
+    if (leaves && flat_under_ && !pr.reads_pic && c.x1 > c.x0 && c.y1 > c.y0 && c.x0 >= 0 && c.y0 >= 0 && c.x1 <= kW && c.y1 <= kH) {
       // The picture beneath this call is one flat colour (and one light) over the whole of its rectangle, and its shader does not read it: the call is
       // drawn like one with nothing to leave, and the final merge puts that colour where the shader left a pixel (red 16). No snapshot upload, no merge of
       // the picture, no fix-up pass: a call whose value only may be negative costs what it cost before it kept the picture.

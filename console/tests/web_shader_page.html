@@ -62,7 +62,8 @@
         const a = grab();
         // the same window by the separate passes; and a call with a picture beneath it (a module whose programs read u_snap) takes the one pass
         const fz = R.shadeInfo().fused, snap = M._ec_shade_count() === 1 && M._ec_shade_snap_fb(0) !== 0;
-        const hasSnap = M._ec_shader_count() > 0 && M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)).indexOf('texelFetch(u_snap') >= 0;
+        const glsl0 = M._ec_shader_count() > 0 ? M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)) : '';
+        const hasSnap = glsl0.indexOf('texelFetch(u_snap') >= 0 || glsl0.indexOf('texelFetch(u_pic, p, 0)') >= 0 || (glsl0.indexOf('texelFetch(u_pic, ivec2(') >= 0 && glsl0.indexOf('if (v < 0)') < 0);
         R.setFuse(false); R.invalidate(); R.draw(fbv(), dp(), M); const a2 = grab(), fz2 = R.shadeInfo().fused; R.setFuse(true);
         let dsep = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== a2[i] || a[i + 1] !== a2[i + 1] || a[i + 2] !== a2[i + 2]) dsep++;
         say('SHADER_WEB_FUSE cart=' + n + ' fused=' + fz + '/' + fz2 + ' picture_beneath=' + snap + ' program_reads_u_snap=' + hasSnap + ' window_pixels_differing_from_separate_passes=' + dsep);

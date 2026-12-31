@@ -205,7 +205,8 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_planes = -1, u_lut = -1;   // the fused main (-1: not there)
     bool planes_ok = false;   // its reads of the planes were found and read the one texture (send_planes)
-    bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_snap (the driver may drop the uniform when the shader can never return a negative number)
+    bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_pic (or u_snap for older modules), or reads u_pic without a leave branch
+    bool reads_pic = false; // the shader calls pget() (reads u_pic at arbitrary coordinates, not only the snapshot pixel)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)

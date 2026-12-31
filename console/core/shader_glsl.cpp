@@ -36,14 +36,12 @@ const char kPrelude[] =
     "uniform vec4 u_view;\n"                // x, y of the camera, frame number, draw light
     "uniform int u_pal0, u_pal1;\n"         // the `pal` table: 16 entries of 4 bits
     "precision highp usampler2D;\n"
-    "uniform sampler2D u_pic;\n"            // the picture as it was at `shade` (r colour, g light)
     // the fused pass (plan_GPU_SHADERS 7.3 D): the shader's pass, the merge with the cart's picture and the display's first pass in one pass with three
     // attachments; with u_fuse 0 it draws today's one number (o_idx and o_lvl then have no attachment)
     "layout(location = 0) out vec4 o_col;\n"
     "layout(location = 1) out mediump vec4 o_idx;\n"
     "layout(location = 2) out mediump vec4 o_lvl;\n"
     "uniform sampler2D u_fb, u_lp, u_hu, u_dz;      // the core's picture, its light plane, and the two away planes, as the merge pass has them\n"
-    "uniform sampler2D u_snap;                      // the fused pass of a call that has a picture beneath it: r the game's colour at the call, a its light (a shader's negative number leaves that pixel)\n"
     "uniform mediump sampler2D u_lut;               // the display's 16 x 256 table\n"
     "uniform int u_fuse, u_plane, u_away;\n"
     "uniform float u_level;                         // the backlight level the display's first pass would get\n"
@@ -55,7 +53,12 @@ const char kPrelude[] =
     "  int yi = int(y), xx = int(x) ^ yi;\n"
     "  int v = ((yi & 4) << 3) | ((xx & 4) << 2) | ((yi & 2) << 2) | ((xx & 2) << 1) | ((yi & 1) << 1) | (xx & 1);\n"
     "  return (float(v) + 0.5) / 64.0;\n"
-    "}\n"
+    "}\n";
+
+const char kPicGlsl[] =
+    "uniform sampler2D u_pic;\n";           // the picture as it was at `shade` (r colour, a light in the fused pass)
+
+const char kPgetGlsl[] =
     "int e_pget(int x, int y) {\n"
     "  x -= int(u_view.x); y -= int(u_view.y);\n"
     "  if (x < 0 || y < 0 || x >= 160 || y >= 144) return 0;\n"
@@ -724,10 +727,21 @@ public:
         if (ns > kShaderPixelCostHint && !out_.uses_vox)   // a block-world shader is a ray walk (1,200 ns before anything else): the hint would fire for every one
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
+        const bool can_fuse = out_.grid_w == 0 && !out_.reads_last && out_.grid_reads == 0;
+        const bool may_leave = out_.can_leave || out_.ret_dyn;
         std::string g; g += kPrelude;
         if (out_.grid_w > 0) {   // a grid's pass draws one whole number (an f32's bits) a cell into an R32UI target: the picture's three outputs go
             for (size_t at; (at = g.find("layout(location")) != std::string::npos;) g.erase(at, g.find('\n', at) - at + 1);
+            for (const char* drop : {"uniform sampler2D u_fb", "uniform mediump sampler2D u_lut", "uniform int u_fuse", "uniform float u_level"})
+                if (size_t at = g.find(drop); at != std::string::npos) g.erase(at, g.find('\n', at) - at + 1);
             g += "layout(location = 0) out highp uvec4 o_grid;\n";
+        } else if (!can_fuse) {  // a shader that reads before() or a grid is never fused: omit the fused outputs and samplers
+            for (const char* drop : {"layout(location = 1)", "layout(location = 2)", "uniform sampler2D u_fb", "uniform mediump sampler2D u_lut", "uniform int u_fuse", "uniform float u_level"})
+                if (size_t at = g.find(drop); at != std::string::npos) g.erase(at, g.find('\n', at) - at + 1);
+        }
+        if (out_.reads_pict || (can_fuse && may_leave)) {
+            g += kPicGlsl;
+            if (out_.reads_pict) g += kPgetGlsl;
         }
         if (out_.uses_vox) {
             if (out_.endless) {
@@ -781,6 +795,22 @@ public:
             out_.glsl = std::move(g);
             return true;
         }
+        if (!can_fuse) {
+            g += "void main() {\n";
+            if (out_.pw == 1 && out_.ph == 1)
+                g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+            else
+                g += "  float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
+                     std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
+            g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+            if (may_leave)
+                g += "  if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); return; }\n";
+            g += "  int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
+            g += "  int d16 = dp == 0 ? 65535 : dp - 1;\n";
+            g += "  int idx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+            g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0);\n";
+            g += "}\n";
+        } else {
         g += "void main() {\n";
         g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
         g += "  int fb = 16, hu = 0;\n";
@@ -794,16 +824,18 @@ public:
             g += "    float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
                  std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
         g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
-        g += "    if (v < 0) {                                 // leave the pixel: the game's own, whatever it drew beneath the call\n";
-        g += "      if (u_fuse == 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // the long way: red 16 (colours are 0..15), and the fix-up pass puts the pixel back\n";
-        g += "      vec4 sn = texelFetch(u_snap, p, 0);          // the fused pass reads it from the snapshot (no distance: 65535, as the fix-up pass leaves it)\n";
-        g += "      sidx = int(sn.r * 255.0 + 0.5); slvl = floor(sn.a * 255.0 + 0.5);\n";
-        g += "    } else {\n";
+        if (may_leave) {
+            g += "    if (v < 0) {                                 // leave the pixel: the game's own, whatever it drew beneath the call\n";
+            g += "      if (u_fuse == 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // the long way: red 16 (colours are 0..15), and the fix-up pass puts the pixel back\n";
+            g += "      vec4 sn = texelFetch(u_pic, p, 0);           // the fused pass reads it from the snapshot (reusing u_pic: r colour, a light; no distance: 65535)\n";
+            g += "      sidx = int(sn.r * 255.0 + 0.5); slvl = floor(sn.a * 255.0 + 0.5);\n";
+            g += "    } else {\n";
+        }
         // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
         g += "    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
         g += "    d16 = dp == 0 ? 65535 : dp - 1;\n";
         g += "    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
-        g += "    }\n";
+        if (may_leave) g += "    }\n";
         g += "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }   // the sprite stands behind the land\n";
         g += "  }\n";
         g += "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n";
@@ -813,6 +845,7 @@ public:
         g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
+        }
         drop_comments(g);
         if (int64_t(g.size()) > kShaderTextLimit) {
             refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
