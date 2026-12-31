@@ -350,12 +350,12 @@ jobs:
       # nothing may be left out: with EW_DIST set, a missing file, browser or wrangler is a failure
       - name: Contract, module and host in Node 22 and Node 20
         run: |
-          for n in "$NODE22" "$NODE20"; do
-            "$n" --version
-            "$n" window/tests/contract/const_test.mjs
-            "$n" window/tests/contract/make_vectors.mjs --check
-            "$n" window/tests/wasm/run.mjs
-            "$n" window/tests/host/run.mjs
+          for program in "$NODE22" "$NODE20"; do
+            "$program" --version
+            "$program" window/tests/contract/const_test.mjs
+            "$program" window/tests/contract/make_vectors.mjs --check
+            "$program" window/tests/wasm/run.mjs
+            "$program" window/tests/host/run.mjs
           done
       - name: The module in workerd, asked from Node 22 and Node 20
         run: |
