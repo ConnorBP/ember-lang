@@ -2176,6 +2176,16 @@ struct EmitCtx {
         sub_rsp_probed(bytes);
     }
 
+    // GA-PERF-03: emit_x64 never modifies rbx unless regalloc assigns it.
+    // Under audio.regs (L2), skip the rbx frame save/restore when unused.
+    bool need_rbx_save() const {
+        if (!ctx.audio.regs) return true;
+        if (!ra || !ra->enabled) return false;
+        for (int32_t rid : ra->used_reg_ids)
+            if (Reg(rid) == Reg::rbx) return true;
+        return false;
+    }
+
     void emit_prologue() {
         if (is_sysv) e.endbr64();
         e.push(Reg::rbp);
@@ -2183,7 +2193,8 @@ struct EmitCtx {
         const int32_t frame = frame_size_eff();
         if (frame > kFrameProbeMin) sub_rsp_probed(frame);
         else                        e.sub_reg_imm32(Reg::rsp, frame);
-        e.store_reg_mem(Reg::rbp, thf.frame.rbx_save_offset, Reg::rbx);
+        if (need_rbx_save())
+            e.store_reg_mem(Reg::rbp, thf.frame.rbx_save_offset, Reg::rbx);
         // Stage 3: save additional callee-saved registers used by the regalloc.
         // rbx is already saved above; skip it. The save offsets are in
         // thf.ra.save_offsets (parallel to thf.ra.used_reg_ids).
@@ -2230,7 +2241,8 @@ struct EmitCtx {
                 e.load_reg_mem(r, Reg::rbp, ra->save_offsets[i]);
             }
         }
-        e.load_reg_mem(Reg::rbx, Reg::rbp, thf.frame.rbx_save_offset);
+        if (need_rbx_save())
+            e.load_reg_mem(Reg::rbx, Reg::rbp, thf.frame.rbx_save_offset);
         e.mov_reg_reg(Reg::rsp, Reg::rbp);
         e.pop(Reg::rbp);
         e.ret();
@@ -5365,8 +5377,9 @@ struct EmitCtx {
                 e.load_reg_mem(r, Reg::rbp, ra->save_offsets[i]);
             }
         }
-        // Restore rbx (always saved by the prologue at rbx_save_offset).
-        e.load_reg_mem(Reg::rbx, Reg::rbp, thf.frame.rbx_save_offset);
+        // Restore rbx (when saved by the prologue at rbx_save_offset).
+        if (need_rbx_save())
+            e.load_reg_mem(Reg::rbx, Reg::rbp, thf.frame.rbx_save_offset);
         // Tear down the frame: mov rsp, rbp ; pop rbp. The callee now sees the
         // return address (this function's caller's return address) on top of
         // the stack — exactly the layout a normal RET would have left, so the

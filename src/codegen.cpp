@@ -7701,7 +7701,7 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                     // On ARM64, run_regalloc selects the AAPCS64 x20..x28 pool.
                     bool exclude_r15 = (ctx.keyed_dispatch != nullptr &&
                                         ctx.keyed_dispatch->runtime_key == RuntimeKeyLocation::R15);
-                    run_regalloc(thf, 0, exclude_r15);
+                    run_regalloc(thf, 0, exclude_r15, RegAllocTarget::Native, ctx.audio.regs);
                     stage(CompileStage::Regalloc, /*reached=*/true, /*ok=*/true,
                           std::string("ran once (enabled=") +
                           (thf.ra.enabled ? "true" : "false") +

@@ -84,7 +84,19 @@ constexpr XReg ARM64_REG_POOL[] = {
 constexpr int32_t ARM64_POOL_SIZE = int32_t(sizeof(ARM64_REG_POOL) / sizeof(ARM64_REG_POOL[0]));
 constexpr int32_t ARM64_CATCH_SAFE_COUNT = 5;  // x20..x24
 
-constexpr int32_t MAX_POOL_SIZE = ARM64_POOL_SIZE > POOL_SIZE ? ARM64_POOL_SIZE : POOL_SIZE;
+// Caller-saved X64 registers not used as general scratch by emit_x64 (GA-PERF-03).
+// Only allocated to intervals that cross no call/throw/fmod (and r9 is excluded
+// across BoundsCheck with src2 != 0, which stages length in r9). Never saved
+// or restored in prologue/epilogue.
+#if defined(__linux__) && defined(__x86_64__)
+constexpr Reg X64_CALLER_POOL[] = { Reg::rsi, Reg::rdi, Reg::r8, Reg::r9 };
+#else
+constexpr Reg X64_CALLER_POOL[] = { Reg::r8, Reg::r9 };
+#endif
+constexpr int32_t X64_CALLER_POOL_SIZE = int32_t(sizeof(X64_CALLER_POOL) / sizeof(X64_CALLER_POOL[0]));
+constexpr int32_t X64_MAX_POOL_SIZE = POOL_SIZE + 2;  // 4+4 (SysV) or 6+2 (Win64) = 8
+
+constexpr int32_t MAX_POOL_SIZE = ARM64_POOL_SIZE > X64_MAX_POOL_SIZE ? ARM64_POOL_SIZE : X64_MAX_POOL_SIZE;
 
 // Index 0 in every pool (rbx on X64, x20 on Arm64) is already saved by the
 // standard prologue at thf.frame.rbx_save_offset.
@@ -231,12 +243,15 @@ struct LiveInterval {
     uint32_t start;  // first def position
     uint32_t end;    // last use position (inclusive)
     int32_t frame_off;  // the VReg's existing frame slot (for spill)
+    uint64_t weight = 0;       // loop-depth-weighted ref count (GA-PERF-03)
+    bool crosses_call = false; // crosses a call/throw/fmod
+    bool crosses_r9 = false;   // crosses a dynamic BoundsCheck (src2 != 0)
 };
 
 } // namespace
 
 void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
-                  RegAllocTarget target) {
+                  RegAllocTarget target, bool enable_caller_saved) {
     thf.ra.enabled = false;
     thf.ra.map.clear();
     thf.ra.frame_reg_map.clear();
@@ -268,7 +283,9 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     // Select the active register pool (integer reg_ids matching Reg or XReg).
     // Index 0 (rbx on X64, x20 on ARM64) is always the prologue-saved register.
     int32_t active_pool[MAX_POOL_SIZE];
+    bool is_caller_saved[MAX_POOL_SIZE] = {};
     int32_t active_pool_size = 0;
+    const bool use_caller_saved = !use_arm64 && enable_caller_saved;
     if (use_arm64) {
         const int32_t limit = may_unwind ? ARM64_CATCH_SAFE_COUNT : ARM64_POOL_SIZE;
         for (int32_t i = 0; i < limit; ++i) {
@@ -286,6 +303,12 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
             if (may_unwind && (base_pool[i] == Reg::rsi || base_pool[i] == Reg::rdi)) continue;
 #endif
             active_pool[active_pool_size++] = int32_t(base_pool[i]);
+        }
+        if (use_caller_saved) {
+            for (int32_t i = 0; i < X64_CALLER_POOL_SIZE; ++i) {
+                is_caller_saved[active_pool_size] = true;
+                active_pool[active_pool_size++] = int32_t(X64_CALLER_POOL[i]);
+            }
         }
     }
     int32_t pool = (num_regs > 0 && num_regs <= active_pool_size) ? num_regs : active_pool_size;
@@ -425,6 +448,42 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         }
     }
 
+    // ─── 1c. Loop depth & caller-saved clobber positions (GA-PERF-03) ───
+    std::vector<uint32_t> blk_loop_depth(num_blocks, 0);
+    auto depth_weight = [](uint32_t d) -> uint64_t {
+        static constexpr uint64_t kPow10[5] = {1, 10, 100, 1000, 10000};
+        return kPow10[d < 4 ? d : 4];
+    };
+    std::vector<uint32_t> clobber_all_pos;
+    std::vector<uint32_t> clobber_r9_pos;
+    if (use_caller_saved) {
+        for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+            const auto& blk = thf.blocks[bi];
+            uint32_t back_target = UINT32_MAX;
+            if (blk.term.kind == TermKind::Jmp && blk.term.target <= blk.id)
+                back_target = blk.term.target;
+            else if (blk.term.kind == TermKind::Branch) {
+                if (blk.term.target <= blk.id) back_target = std::min(back_target, blk.term.target);
+                if (blk.term.false_target <= blk.id) back_target = std::min(back_target, blk.term.false_target);
+            }
+            if (back_target == UINT32_MAX) continue;
+            for (uint32_t bj = 0; bj < uint32_t(num_blocks); ++bj) {
+                if (thf.blocks[bj].id >= back_target && thf.blocks[bj].id <= blk.id)
+                    ++blk_loop_depth[bj];
+            }
+        }
+        for (const auto& pos : positions) {
+            if (!pos.in) continue;
+            if (op_may_unwind_or_call(pos.in->op)) clobber_all_pos.push_back(pos.flat);
+            if (pos.in->op == ThinOp::BoundsCheck && pos.in->src2 != 0)
+                clobber_r9_pos.push_back(pos.flat);
+        }
+    }
+    auto crosses_any = [](const std::vector<uint32_t>& pts, uint32_t lo, uint32_t hi) {
+        auto it = std::upper_bound(pts.begin(), pts.end(), lo);
+        return it != pts.end() && *it < hi;
+    };
+
     // ─── 2. Compute CFG-sound live intervals ───
     // Start with the direct def/use span, then expand every VReg across every
     // block where it is live-in or live-out (so loop back-edges and cross-block
@@ -433,7 +492,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     auto extend_interval = [&](VReg v, uint32_t lo, uint32_t hi) {
         auto it = intervals.find(v);
         if (it == intervals.end()) {
-            intervals[v] = LiveInterval{v, lo, hi, 0};
+            intervals[v] = LiveInterval{v, lo, hi, 0, 0, false, false};
         } else {
             if (lo < it->second.start) it->second.start = lo;
             if (hi > it->second.end) it->second.end = hi;
@@ -443,8 +502,10 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         std::vector<VRegRef> refs;
         if (pos.in) collect_refs(*pos.in, refs);
         else if (pos.term) collect_refs_term(*pos.term, thf.ret_type, refs);
+        const uint64_t w = use_caller_saved ? depth_weight(blk_loop_depth[pos.block]) : 1;
         for (const auto& r : refs) {
             extend_interval(r.vreg, pos.flat, pos.flat);
+            intervals[r.vreg].weight += w;
         }
     }
     for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
@@ -519,6 +580,10 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         int32_t fo = cand_frame_off[v];
         if (fo == 0) continue;
         li.frame_off = fo;
+        if (use_caller_saved) {
+            li.crosses_call = crosses_any(clobber_all_pos, li.start, li.end);
+            li.crosses_r9 = crosses_any(clobber_r9_pos, li.start, li.end);
+        }
         candidates.push_back(li);
     }
 
@@ -536,14 +601,30 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     // For each interval in order:
     //   - expire: remove from active all intervals with end < current.start
     //     (free their registers).
-    //   - if a free register exists, assign it; add to active.
-    //   - else spill: the farthest-reaching active interval (largest end) is
-    //     spilled to its frame slot. If the spilled interval's end > current's
-    //     end, the current interval takes the freed register. Else the current
-    //     interval itself is spilled (it's the shortest-lived).
+    //   - if a free compatible register exists, assign it (when
+    //     enable_caller_saved is on, prefer caller-saved regs for non-crossing
+    //     intervals so callee-saved regs stay free and prologues stay small);
+    //     add to active.
+    //   - else spill: pick the lowest-weight (or farthest-reaching when
+    //     weights tie / legacy mode) active interval holding a compatible
+    //     register.
     std::vector<LiveInterval*> active;  // pointers into candidates (sorted by end)
     std::vector<int32_t> free_regs;     // pool indices of free registers
+    std::vector<bool> pool_free(pool, true);
     for (int32_t i = 0; i < pool; ++i) free_regs.push_back(i);
+
+    auto reg_ok_for = [&](int32_t pi, const LiveInterval& li) -> bool {
+        if (is_caller_saved[pi]) {
+            if (li.crosses_call) return false;
+            if (li.crosses_r9 && active_pool[pi] == int32_t(Reg::r9)) return false;
+        }
+        return true;
+    };
+    auto pool_idx_of = [&](int32_t rid) -> int32_t {
+        for (int32_t pi = 0; pi < pool; ++pi)
+            if (int32_t(active_pool[pi]) == rid) return pi;
+        return -1;
+    };
 
     // Assignment: vreg -> {in_reg, reg_id, frame_off}
     // Initialize all candidates as spilled (in_reg=false, frame_off=their slot).
@@ -556,24 +637,49 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         // expire: free registers from active intervals whose end < li.start
         for (auto it = active.begin(); it != active.end(); ) {
             if ((*it)->end < li.start) {
-                // free the pool index that this interval's reg_id corresponds to
-                int32_t rid = thf.ra.map[(*it)->vreg].reg_id;
-                for (int32_t pi = 0; pi < pool; ++pi)
-                    if (int32_t(active_pool[pi]) == rid) { free_regs.push_back(pi); break; }
+                int32_t pi = pool_idx_of(thf.ra.map[(*it)->vreg].reg_id);
+                if (pi >= 0) { free_regs.push_back(pi); pool_free[pi] = true; }
                 it = active.erase(it);
             } else {
                 ++it;
             }
         }
 
-        if (!free_regs.empty()) {
-            // assign a free register
-            int32_t reg_idx = free_regs.back();
-            free_regs.pop_back();
-            thf.ra.map[li.vreg].in_reg = true;
-            thf.ra.map[li.vreg].reg_id = int32_t(active_pool[reg_idx]);
-            active.push_back(&li);
+        int32_t chosen_idx = -1;
+        if (!use_caller_saved) {
+            if (!free_regs.empty()) {
+                chosen_idx = free_regs.back();
+                free_regs.pop_back();
+                pool_free[chosen_idx] = false;
+            }
         } else {
+            // Prefer caller-saved registers first (zero prologue save/restore cost),
+            // picking non-r9 before r9 so r9 stays available for non-BoundsCheck values;
+            // then fall back to callee-saved registers.
+            int32_t caller_r9 = -1;
+            int32_t callee_pick = -1;
+            for (int32_t pi = 0; pi < pool; ++pi) {
+                if (!pool_free[pi] || !reg_ok_for(pi, li)) continue;
+                if (is_caller_saved[pi]) {
+                    if (active_pool[pi] == int32_t(Reg::r9)) { caller_r9 = pi; }
+                    else { chosen_idx = pi; break; }
+                } else if (callee_pick < 0) {
+                    callee_pick = pi;
+                }
+            }
+            if (chosen_idx < 0) chosen_idx = (caller_r9 >= 0) ? caller_r9 : callee_pick;
+            if (chosen_idx >= 0) {
+                pool_free[chosen_idx] = false;
+                auto fit = std::find(free_regs.begin(), free_regs.end(), chosen_idx);
+                if (fit != free_regs.end()) free_regs.erase(fit);
+            }
+        }
+
+        if (chosen_idx >= 0) {
+            thf.ra.map[li.vreg].in_reg = true;
+            thf.ra.map[li.vreg].reg_id = int32_t(active_pool[chosen_idx]);
+            active.push_back(&li);
+        } else if (!use_caller_saved) {
             // spill: find the farthest-reaching active interval
             auto farthest = std::max_element(active.begin(), active.end(),
                 [](const LiveInterval* a, const LiveInterval* b) {
@@ -588,9 +694,31 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
                 thf.ra.map[li.vreg].reg_id = reg_id;
                 active.erase(farthest);
                 active.push_back(&li);
-            } else {
-                // current is the shortest-lived (or tie): spill it to its slot
-                // (already initialized as in_reg=false, frame_off=its slot)
+            }
+        } else {
+            // spill (GA-PERF-03): pick lowest loop-depth weight among active
+            // intervals holding a register compatible with `li`, breaking ties
+            // by farthest-reaching end.
+            auto victim = active.end();
+            for (auto it = active.begin(); it != active.end(); ++it) {
+                int32_t pi = pool_idx_of(thf.ra.map[(*it)->vreg].reg_id);
+                if (pi < 0 || !reg_ok_for(pi, li)) continue;
+                if (victim == active.end() ||
+                    (*it)->weight < (*victim)->weight ||
+                    ((*it)->weight == (*victim)->weight && (*it)->end > (*victim)->end)) {
+                    victim = it;
+                }
+            }
+            if (victim != active.end() &&
+                ((*victim)->weight < li.weight ||
+                 ((*victim)->weight == li.weight && (*victim)->end > li.end))) {
+                int32_t reg_id = thf.ra.map[(*victim)->vreg].reg_id;
+                thf.ra.map[(*victim)->vreg].in_reg = false;
+                thf.ra.map[(*victim)->vreg].reg_id = -1;
+                thf.ra.map[li.vreg].in_reg = true;
+                thf.ra.map[li.vreg].reg_id = reg_id;
+                active.erase(victim);
+                active.push_back(&li);
             }
         }
 
@@ -623,7 +751,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     // excludes `LoadFrame`, so `frame_reg_map` only promotes residual mutable
     // slots not already promoted by SSA.
 
-    std::unordered_map<int32_t, int32_t> frame_accesses;
+    std::unordered_map<int32_t, uint64_t> frame_accesses;
     std::unordered_map<int32_t, int32_t> frame_loads;
     std::unordered_map<int32_t, int32_t> frame_stores;
     // Frame bytes touched by anything OTHER than a plain scalar LoadFrame/
@@ -662,7 +790,9 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         }
         return pair_or_scalar_span(ty);
     };
-    for (const auto& blk : thf.blocks) {
+    for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+        const auto& blk = thf.blocks[bi];
+        const uint64_t bw = use_caller_saved ? depth_weight(blk_loop_depth[bi]) : 1;
         for (const auto& in : blk.instrs) {
             const bool plain_load = in.op == ThinOp::LoadFrame && in.src1 == 0 &&
                                     in.meta.field_off == 0 && is_plain_int_type(in.meta.type);
@@ -670,7 +800,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
                                      in.meta.field_off == 0 && is_plain_int_type(in.meta.type);
             if (plain_load || plain_store) {
                 if (in.meta.frame_off == 0) continue;
-                ++frame_accesses[in.meta.frame_off];
+                frame_accesses[in.meta.frame_off] += bw;
                 if (plain_load) ++frame_loads[in.meta.frame_off];
                 else ++frame_stores[in.meta.frame_off];
                 continue;
@@ -730,7 +860,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
             if (lo < fhi && flo < hi) return true;
         return false;
     };
-    std::vector<std::pair<int32_t, int32_t>> hot_slots; // {access count, offset}
+    std::vector<std::pair<uint64_t, int32_t>> hot_slots; // {weighted access count, offset}
     hot_slots.reserve(frame_accesses.size());
     std::unordered_map<int32_t, bool> loop_carried_slots;
     for (const auto& blk : thf.blocks) {
@@ -768,8 +898,24 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     for (const auto& [count, off] : hot_slots) {
         (void)count;
         int32_t free_idx = -1;
-        for (int32_t i = 0; i < pool; ++i) {
-            if (!reg_used[i]) { free_idx = i; break; }
+        // Promoted slots are live across the entire function, so caller-saved
+        // regs are only eligible when the function has no calls/throws/fmod
+        // (and r9 only when there is no dynamic BoundsCheck).
+        const bool can_use_caller = use_caller_saved && clobber_all_pos.empty();
+        if (can_use_caller) {
+            for (int32_t i = 0; i < pool; ++i) {
+                if (reg_used[i] || !is_caller_saved[i]) continue;
+                if (active_pool[i] == int32_t(Reg::r9) && !clobber_r9_pos.empty()) continue;
+                free_idx = i;
+                break;
+            }
+        }
+        if (free_idx < 0) {
+            for (int32_t i = 0; i < pool; ++i) {
+                if (reg_used[i] || is_caller_saved[i]) continue;
+                free_idx = i;
+                break;
+            }
         }
         if (free_idx < 0) break;
         thf.ra.frame_reg_map[off] = int32_t(active_pool[free_idx]);
@@ -849,7 +995,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     }
     int32_t save_top = int32_t(deepest);  // grows downward (negative)
     for (int32_t i = 0; i < pool; ++i) {
-        if (!reg_used[i]) continue;
+        if (!reg_used[i] || is_caller_saved[i]) continue;
         if (i == RBX_POOL_IDX) {
             // rbx is already saved; record the existing offset (no new slot)
             thf.ra.used_reg_ids.push_back(int32_t(active_pool[i]));

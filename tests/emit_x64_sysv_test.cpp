@@ -635,6 +635,263 @@ int main() {
         }
     }
 
+    // 14. GA-PERF-03: expanded SysV caller-saved register pool (behind audio.regs / L2),
+    //     clobber safety across calls and dynamic BoundsCheck, unused rbx save skip,
+    //     and loop-depth-weighted spill choices.
+    {
+        auto is_caller_reg = [](int32_t rid) {
+            return rid == int32_t(Reg::rsi) || rid == int32_t(Reg::rdi) ||
+                   rid == int32_t(Reg::r8)  || rid == int32_t(Reg::r9);
+        };
+
+        // 14a. Legacy default (enable_caller_saved=false) stays at 4 SysV callee-saved regs.
+        {
+            const std::string src = R"(
+                fn leaf8(n: i64) -> i64 {
+                    let mut a: i64 = 1;
+                    let mut b: i64 = 2;
+                    let mut c: i64 = 3;
+                    let mut d: i64 = 4;
+                    let mut e: i64 = 5;
+                    let mut f: i64 = 6;
+                    let mut s: i64 = 0;
+                    let mut i: i64 = 0;
+                    while (i < n) {
+                        a = a + i; b = b + a; c = c ^ b; d = d + c;
+                        e = e - d; f = f + e;
+                        s = s + (a ^ b ^ c ^ d ^ e ^ f);
+                        i = i + 1;
+                    }
+                    return s;
+                }
+            )";
+            Module m_ref, m_l2;
+            ck(m_ref.build(src, false), "[14a] ref compiles");
+            m_l2.cg = CodeGenCtx{};
+            ck(m_l2.build(src, false), "[14a] base compiles for IR inspection");
+
+            ThinFunction thf_legacy = lower_function(m_l2.prog.funcs[0], m_l2.cg);
+            run_regalloc(thf_legacy, 0, false, RegAllocTarget::X64, false);
+            ck(thf_legacy.ra.enabled && thf_legacy.ra.num_regs == 4,
+               "[14a] legacy SysV regalloc stays at 4 regs");
+            bool legacy_no_caller = true;
+            for (const auto& [v, a] : thf_legacy.ra.map)
+                if (a.in_reg && is_caller_reg(a.reg_id)) legacy_no_caller = false;
+            for (const auto& [off, rid] : thf_legacy.ra.frame_reg_map)
+                if (is_caller_reg(rid)) legacy_no_caller = false;
+            ck(legacy_no_caller, "[14a] legacy SysV regalloc never uses rsi/rdi/r8/r9");
+
+            ThinFunction thf_l2 = lower_function(m_l2.prog.funcs[0], m_l2.cg);
+            run_regalloc(thf_l2, 0, false, RegAllocTarget::X64, true);
+            ck(thf_l2.ra.enabled && thf_l2.ra.num_regs == 8,
+               "[14a] L2 SysV regalloc expands pool to 8 regs");
+            bool used_caller = false, caller_in_saved = false;
+            for (const auto& [v, a] : thf_l2.ra.map)
+                if (a.in_reg && is_caller_reg(a.reg_id)) used_caller = true;
+            for (const auto& [off, rid] : thf_l2.ra.frame_reg_map)
+                if (is_caller_reg(rid)) used_caller = true;
+            for (int32_t rid : thf_l2.ra.used_reg_ids)
+                if (is_caller_reg(rid)) caller_in_saved = true;
+            ck(used_caller, "[14a] leaf8 uses caller-saved regs under L2");
+            ck(!caller_in_saved, "[14a] caller-saved regs are never in used_reg_ids/save_offsets");
+            ck(thf_l2.ra.frame_reg_map.size() > thf_legacy.ra.frame_reg_map.size() &&
+               thf_l2.ra.frame_reg_map.size() >= 5,
+               "[14a] leaf8 promotes more loop-carried scalars under L2 (5 vs 1 legacy)");
+
+            // Execute emitted L2 code and verify exact match with unallocated ref.
+            CodeGenCtx cg2 = m_l2.cg;
+            set_codegen_level(cg2, 2);
+            cg2.enable_ir_backend = true;
+            cg2.enable_regalloc = true;
+            CompiledFn cf = emit_x64(thf_l2, cg2);
+            ck(!cf.bytes.empty() && finalize(cf), "[14a] emit+finalize L2 leaf8");
+            m_ref.ctx_rt.reset_for_call();
+            const int64_t expected = ember_call_i64_i64(m_ref.table[m_ref.slots["leaf8"]], &m_ref.ctx_rt, 100, 0);
+            context_t c2; c2.reset_for_call();
+            const int64_t got = ember_call_i64_i64(cf.entry, &c2, 100, 0);
+            ck(got == expected, "[14a] L2 leaf8 matches unallocated ref exactly");
+        }
+
+        // 14b. Caller-saved regs never cross calls; pure-caller leaf skips rbx save/restore.
+        {
+            const std::string src = R"(
+                fn tiny_leaf(a: i64, b: i64) -> i64 {
+                    let x: i64 = a + b;
+                    let y: i64 = a * 3 - b;
+                    return x ^ y;
+                }
+                fn callee(x: i64) -> i64 { return x * 3 + 1; }
+                fn with_call(n: i64) -> i64 {
+                    let mut a: i64 = 1;
+                    let mut b: i64 = 2;
+                    let mut s: i64 = 0;
+                    let mut i: i64 = 0;
+                    while (i < n) {
+                        let t1: i64 = a + i;
+                        let t2: i64 = b ^ t1;
+                        s = s + callee(t2);
+                        a = a + t2;
+                        b = b + 5;
+                        i = i + 1;
+                    }
+                    return s + a + b;
+                }
+            )";
+            Module m_ref;
+            ck(m_ref.build(src, false), "[14b] ref compiles");
+            CodeGenCtx cg2 = m_ref.cg;
+            set_codegen_level(cg2, 2);
+            cg2.enable_ir_backend = true;
+            cg2.enable_regalloc = true;
+
+            // Verify tiny_leaf omits rbx save/restore in prologue under L2.
+            ThinFunction thf_tiny = lower_function(m_ref.prog.funcs[0], cg2);
+            run_regalloc(thf_tiny, 0, false, RegAllocTarget::X64, true);
+            bool tiny_uses_rbx = false;
+            for (int32_t rid : thf_tiny.ra.used_reg_ids)
+                if (rid == int32_t(Reg::rbx)) tiny_uses_rbx = true;
+            CompiledFn cf_tiny0 = emit_x64(thf_tiny, m_ref.cg);
+            CompiledFn cf_tiny2 = emit_x64(thf_tiny, cg2);
+            ck(!tiny_uses_rbx && cf_tiny2.bytes.size() < cf_tiny0.bytes.size(),
+               "[14b] tiny_leaf avoids rbx save/restore under L2");
+            ck(finalize(cf_tiny2), "[14b] finalize tiny_leaf");
+            {
+                struct CheckRegs {
+                    void* entry; context_t* ctx;
+                    uint64_t rbx_in, r12_in, r13_in, r15_in;
+                    uint64_t rbx_out, r12_out, r13_out, r15_out;
+                    int64_t ret;
+                } cr { cf_tiny2.entry, &m_ref.ctx_rt,
+                       0xAAAABBBBCCCCDDDDULL, 0x1111222233334444ULL,
+                       0x5555666677778888ULL, 0x9999AAAABBBBCCCCULL,
+                       0, 0, 0, 0, 0 };
+                m_ref.ctx_rt.reset_for_call();
+                __asm__ volatile(
+                    "pushq %%rbx\n\tpushq %%r12\n\tpushq %%r13\n\tpushq %%r15\n\t"
+                    "movq %0, %%r11\n\t"
+                    "movq 16(%%r11), %%rbx\n\tmovq 24(%%r11), %%r12\n\t"
+                    "movq 32(%%r11), %%r13\n\tmovq 40(%%r11), %%r15\n\t"
+                    "pushq %%r11\n\tsubq $8, %%rsp\n\t"
+                    "movq 0(%%r11), %%rdi\n\tmovq 8(%%r11), %%rsi\n\t"
+                    "movq $11, %%rdx\n\tmovq $5, %%rcx\n\t"
+                    "call ember_call_i64_i64_thunk\n\t"
+                    "addq $8, %%rsp\n\tpopq %%r11\n\t"
+                    "movq %%rax, 80(%%r11)\n\t"
+                    "movq %%rbx, 48(%%r11)\n\tmovq %%r12, 56(%%r11)\n\t"
+                    "movq %%r13, 64(%%r11)\n\tmovq %%r15, 72(%%r11)\n\t"
+                    "popq %%r15\n\tpopq %%r13\n\tpopq %%r12\n\tpopq %%rbx\n\t"
+                    : : "r"(&cr)
+                    : "rax","rdi","rsi","rdx","rcx","r8","r9","r10","r11","memory","cc"
+                );
+                ck(cr.rbx_out == cr.rbx_in && cr.r12_out == cr.r12_in &&
+                   cr.r13_out == cr.r13_in && cr.r15_out == cr.r15_in,
+                   "[14b] tiny_leaf preserves all callee-saved regs without saving rbx");
+                m_ref.ctx_rt.reset_for_call();
+                const int64_t exp_tiny = ember_call_i64_i64(m_ref.table[m_ref.slots["tiny_leaf"]], &m_ref.ctx_rt, 11, 5);
+                ck(cr.ret == exp_tiny, "[14b] tiny_leaf returns exact result");
+            }
+
+            // Verify with_call never promotes caller-saved regs in frame_reg_map and runs accurately.
+            ThinFunction thf_callee = lower_function(m_ref.prog.funcs[1], cg2);
+            ThinFunction thf_call = lower_function(m_ref.prog.funcs[2], cg2);
+            run_regalloc(thf_callee, 0, false, RegAllocTarget::X64, true);
+            run_regalloc(thf_call, 0, false, RegAllocTarget::X64, true);
+            bool bad_promo = false;
+            for (const auto& [off, rid] : thf_call.ra.frame_reg_map)
+                if (is_caller_reg(rid)) bad_promo = true;
+            ck(!bad_promo, "[14b] with_call never promotes frame slots into caller-saved regs");
+
+            std::vector<void*> tbl(m_ref.prog.funcs.size(), nullptr);
+            cg2.dispatch_base = int64_t(tbl.data());
+            CompiledFn cf_c = emit_x64(thf_callee, cg2);
+            CompiledFn cf_w = emit_x64(thf_call, cg2);
+            ck(finalize(cf_c) && finalize(cf_w), "[14b] finalize with_call + callee");
+            tbl[1] = cf_c.entry;
+            tbl[2] = cf_w.entry;
+            m_ref.ctx_rt.reset_for_call();
+            const int64_t exp_w = ember_call_i64_i64(m_ref.table[m_ref.slots["with_call"]], &m_ref.ctx_rt, 50, 0);
+            context_t cw; cw.reset_for_call();
+            const int64_t got_w = ember_call_i64_i64(cf_w.entry, &cw, 50, 0);
+            ck(got_w == exp_w, "[14b] with_call L2 matches ref exactly");
+        }
+
+        // 14c. Dynamic BoundsCheck (src2 != 0) excludes r9 from crossing intervals & promotions.
+        {
+            ThinFunction f;
+            f.name = "bc_test";
+            f.ret_type = &type_i64();
+            f.frame.frame_size = 160;
+            f.frame.next_local_off = 128;
+            ThinBlock b; b.id = 0;
+            auto cint = [](VReg d, int64_t v, int32_t off) {
+                ThinInstr in; in.op = ThinOp::ConstInt; in.dst = d; in.imm.i = v;
+                in.meta.type = &type_i64(); in.meta.width = 8; in.meta.frame_off = off;
+                return in;
+            };
+            auto add = [](VReg d, VReg a, VReg c, int32_t off) {
+                ThinInstr in; in.op = ThinOp::Add; in.dst = d; in.src1 = a; in.src2 = c;
+                in.meta.type = &type_i64(); in.meta.width = 8; in.meta.frame_off = off;
+                return in;
+            };
+            // 8 live vregs crossing a dynamic BoundsCheck: r9 must NOT be assigned to any of them.
+            for (int i = 0; i < 8; ++i) b.instrs.push_back(cint(VReg(i + 1), i + 1, -16 - i * 8));
+            ThinInstr bc; bc.op = ThinOp::BoundsCheck; bc.src1 = 1; bc.src2 = 2;
+            b.instrs.push_back(bc);
+            VReg acc = 9;
+            b.instrs.push_back(add(acc, 1, 2, -80));
+            for (int i = 2; i < 8; ++i) {
+                b.instrs.push_back(add(VReg(acc + 1), acc, VReg(i + 1), -80 - (i - 1) * 8));
+                ++acc;
+            }
+            b.term.kind = TermKind::Return; b.term.ret = acc;
+            f.blocks.push_back(std::move(b));
+            run_regalloc(f, 0, false, RegAllocTarget::X64, true);
+            bool used_r9 = false;
+            for (int i = 1; i <= 8; ++i) {
+                auto it = f.ra.map.find(VReg(i));
+                if (it != f.ra.map.end() && it->second.in_reg && it->second.reg_id == int32_t(Reg::r9))
+                    used_r9 = true;
+            }
+            ck(f.ra.enabled && !used_r9, "[14c] dynamic BoundsCheck excludes r9 from crossing intervals");
+        }
+
+        // 14d. Loop-depth weighting keeps inner-loop interval in reg over outer depth-0 interval.
+        {
+            ThinFunction f;
+            f.name = "depth_spill";
+            f.ret_type = &type_i64();
+            f.frame.frame_size = 96;
+            f.frame.next_local_off = 64;
+            auto cint = [](VReg d, int64_t v, int32_t off) {
+                ThinInstr in; in.op = ThinOp::ConstInt; in.dst = d; in.imm.i = v;
+                in.meta.type = &type_i64(); in.meta.width = 8; in.meta.frame_off = off;
+                return in;
+            };
+            auto add = [](VReg d, VReg a, VReg c, int32_t off) {
+                ThinInstr in; in.op = ThinOp::Add; in.dst = d; in.src1 = a; in.src2 = c;
+                in.meta.type = &type_i64(); in.meta.width = 8; in.meta.frame_off = off;
+                return in;
+            };
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(cint(1, 10, -16));  // outer (depth 0), used only after loop
+            b0.instrs.push_back(cint(2, 20, -24));  // inner (depth 1), used inside loop
+            b0.term.kind = TermKind::Jmp; b0.term.target = 1;
+            ThinBlock b1; b1.id = 1;
+            b1.instrs.push_back(add(3, 2, 2, -32));
+            b1.term.kind = TermKind::Branch; b1.term.cond = 3; b1.term.target = 1; b1.term.false_target = 2;
+            ThinBlock b2; b2.id = 2;
+            b2.instrs.push_back(add(4, 1, 2, -40));
+            b2.term.kind = TermKind::Return; b2.term.ret = 4;
+            f.blocks.push_back(std::move(b0));
+            f.blocks.push_back(std::move(b1));
+            f.blocks.push_back(std::move(b2));
+            // Cap pool to 1 register: inner-loop v2 must beat outer-only v1!
+            run_regalloc(f, 1, false, RegAllocTarget::X64, true);
+            ck(f.ra.enabled && !f.ra.map[1].in_reg && f.ra.map[2].in_reg,
+               "[14d] loop-depth weighting spills outer v1 instead of inner-loop v2");
+        }
+    }
+
     std::printf("emit_x64_sysv_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
