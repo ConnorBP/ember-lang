@@ -127,7 +127,8 @@ fn cw_one(i: i64) {
     // up the scaffold while the building goes on, down when it is done or its time is over
     let mut up: i64 = 0; let h: i64 = CW_SPOT[cw_i(d) * 9 + cw_s[i] * 3 + 2];
     if (on && h > 0 && vox_get(fw_bx(i) >> 8, fw_vy + 3, fw_bz(i) >> 8) == B_SLAB) { up = h * 64; }
-    if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - 12, cw_h[i] + 9); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
+    let j: i64 = cw_h[i] > 430 ? 44 : 10;          // (the last bit in a hop: slowly it stuck in the planks for a second)
+    if (up != 0 || cw_h[i] > 0) { cw_h[i] = clamp(up, cw_h[i] - j, cw_h[i] + j); body_set(b, fw_bx(i), fw_vy * 256 + cw_h[i], fw_bz(i)); body_vel(b, 0, 0, 0); } else { body_step(b); }
     cw_cell(d, CW_MID[cw_i(d) * 2], CW_MID[cw_i(d) * 2 + 1]);
     fw_turn(i, fi_bearing(cw_x * 256 + 128 - fw_bx(i), cw_z * 256 + 128 - fw_bz(i)), 120);
     if (!on && cw_h[i] <= 0) { fw_dwell(i, 20, 0); }
