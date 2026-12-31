@@ -3219,8 +3219,24 @@ struct Checker {
                                                   : intern(make_prim(Prim::I32));
         slot = std::move(lit);
     }
+    const char* enum_walk_depth_ctx = nullptr;
+    void throw_if_enum_walk_depth() {
+        if (enum_walk_depth_ctx) {
+            const char* ctx = enum_walk_depth_ctx;
+            enum_walk_depth_ctx = nullptr;
+            safety::throw_depth(ctx);
+        }
+    }
     void lower_enum_access_expr(ExprPtr& slot) {
-        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_expr");
+        if (enum_walk_depth_ctx) return;
+        if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
+            --sema_prepass_depth;
+            enum_walk_depth_ctx = "sema::lower_enum_access_expr";
+            if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
+            return;
+        }
+        struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
+        const bool is_root = (sema_prepass_depth == 1);
         if (!slot) return;
         if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
         if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
@@ -3277,6 +3293,9 @@ struct Checker {
             }
         }
         // leaves (IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr): no children
+        if (is_root && enum_walk_depth_ctx) {
+            throw_if_enum_walk_depth();
+        }
     }
     void lower_enum_access_block(Block& b);
     void lower_enum_access_stmt(Stmt& s);
@@ -11194,7 +11213,14 @@ void Checker::lower_constexpr_calls_block(Block& b) {
 // (the plan's headline "codegen untouched" + "no edit to the switch block"
 // claims hold because by the time check_stmt runs, the rewrite is done).
 void Checker::lower_enum_access_stmt(Stmt& s) {
-    safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_stmt");
+    if (enum_walk_depth_ctx) return;
+    if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
+        --sema_prepass_depth;
+        enum_walk_depth_ctx = "sema::lower_enum_access_stmt";
+        if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
+        return;
+    }
+    struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
     if (auto* ls = ast_as<LetStmt*>(&s)) {
         if (ls->init) lower_enum_access_expr(ls->init);
         if (len_scope_active() && len_let_shadows(*ls)) {
@@ -11289,10 +11315,24 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
 }
 
 void Checker::lower_enum_access_block(Block& b) {
-    safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_block");
+    if (enum_walk_depth_ctx) return;
+    if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
+        --sema_prepass_depth;
+        enum_walk_depth_ctx = "sema::lower_enum_access_block";
+        if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
+        return;
+    }
+    struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
+    const bool is_root = (sema_prepass_depth == 1);
     const bool pv = len_visible, prv = len_recv_visible;
-    for (auto& s : b.stmts) lower_enum_access_stmt(*s);
+    for (auto& s : b.stmts) {
+        lower_enum_access_stmt(*s);
+        if (enum_walk_depth_ctx) break;
+    }
     if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
+    if (is_root && enum_walk_depth_ctx) {
+        throw_if_enum_walk_depth();
+    }
 }
 
 // Pass 1.8 driver (see the member comment): decides per function whether the
