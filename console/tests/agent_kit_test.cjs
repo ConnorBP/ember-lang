@@ -238,19 +238,19 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   const c0 = await run(KIT, ['check', 'game'], baseOpts(P));
   check(c0.code === 0 && /^check game\/main\.ember: ok/.test(c0.out), 'check: the first game compiles (exit 0)');
   const p0 = await run(KIT, ['play', 'game', '--keys', 'right 30, up 10, a 2, wait 10', '--shots', '0,20,52', '--seed', '5'], baseOpts(P));
-  check(p0.code === 0 && /result: ok/.test(p0.out) && /cost: peak/.test(p0.out) && /sound: 1 sound|sound: none/.test(p0.out) && /sheet: /.test(p0.out), 'play: runs the keys, says ok, the cost against the budget and where the sheet is');
+  check(p0.code === 0 && /result: ok/.test(p0.out) && /cost: peak/.test(p0.out) && /sound: \d+ sounds?|sound: none/.test(p0.out) && /sheet: /.test(p0.out), 'play: runs the keys, says ok, the cost against the budget and where the sheet is');
   const sheetP = pngInfo(fs.readFileSync(path.join(P, '.ember-kit', 'out', 'sheet.png')));
   check(sheetP && sheetP.w === 3 * (480 + 6) + 6 && sheetP.colours >= 3, 'play: the contact sheet is a real PNG of the three pictures side by side with more than one colour in it (' + (sheetP && sheetP.w + 'x' + sheetP.h) + ')');
   check(fs.existsSync(path.join(P, '.ember-kit', 'out', 'shot-000020.png')) && pngInfo(fs.readFileSync(path.join(P, '.ember-kit', 'out', 'shot-000052.png'))).w === 480, 'play: single pictures are 480 x 432 (3 times the screen)');
   const w0 = await run(KIT, ['play', 'game', '--keys', 'right 10', '--watch', 'px,score', '--shots', '0,10'], baseOpts(P));
-  check(/t0 px=76 score=0/.test(w0.out) && /t10 px=96 score=0/.test(w0.out), 'play --watch: reads globals at the shots (' + (w0.out.match(/t10 [^\n]*/) || [''])[0] + ')');
+  check(/t0 px=80 score=0/.test(w0.out) && /t10 px=100 score=0/.test(w0.out), 'play --watch: reads globals at the shots (' + (w0.out.match(/t10 [^\n]*/) || [''])[0] + ')');
   const js0 = await run(KIT, ['check', 'game', '--json'], baseOpts(P));
   let jsOk = false;
   try { const j = JSON.parse(js0.out); jsOk = j.ok === true && j.code === 0 && typeof j.text === 'string'; } catch (e) { jsOk = false; }
   check(jsOk && js0.err === '', 'check --json: one JSON document on stdout, nothing on stderr');
   const t0 = await run(KIT, ['test'], baseOpts(P));
-  check(t0.code === 0 && /2 tests passed/.test(t0.out), 'test: the two tests init wrote pass (' + (t0.out.split('\n')[0]) + ')');
-  check(fs.existsSync(path.join(P, '.ember-kit', 'out', 'tests', 'the_dot_moves_right_when_right_is_held-moved.png')), 'test: game.shot() writes a picture');
+  check(t0.code === 0 && /4 tests passed/.test(t0.out), 'test: the four tests init wrote pass (' + (t0.out.split('\n')[0]) + ')');
+  check(fs.existsSync(path.join(P, '.ember-kit', 'out', 'tests', 'a_spark_makes_the_flame_bigger_and_is_heard-bigger.png')), 'test: game.shot() writes a picture');
   const so0 = await run(KIT, ['soak', 'game', '--runs', '4', '--ticks', '600'], baseOpts(P));
   check(so0.code === 0 && /no faults/.test(so0.out), 'soak: four random players on the first game find nothing (exit 0)');
   const d0 = await run(KIT, ['docs', 'spr_fit'], baseOpts(P));
@@ -266,7 +266,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   {
     const Share = require(path.join(SITE_DIR, 'cart_share.js'));
     const dec = Share.decodeHash(url.slice(url.indexOf('#')));
-    check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8') && dec.project.title === 'First Game', 'link: the page\'s own decoder opens it and finds the game and its title unchanged');
+    check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8') && dec.project.title === 'Spark in the Rain', 'link: the page\'s own decoder opens it and finds the game and its title unchanged');
   }
   const v0 = await run(KIT, ['version'], baseOpts(P));
   check(v0.code === 0 && /ember-kit \d+\.\d+\.\d+/.test(v0.out) && /can read game values/.test(v0.out) && /WebAssembly build/.test(v0.out), 'version: kit, site, engine and whether it can read values');
@@ -334,6 +334,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
     write(path.join(d, 'game', 'main.ember'), LAMP);
     write(path.join(d, 'tests', 'a.test.mjs'), `export const tests = { 'a walk': async (game, expect) => { game.hold('right 50, a 2, left 20'); console.log(game.get('lx'), game.get('px'), game.cost().peak); expect(game.get('px')).toBe(5); } };`);
     const t1 = await run(KIT, ['test'], baseOpts(d)), t2 = await run(KIT, ['test'], baseOpts(d));
+    const s3 = await run(KIT, ['soak', 'lamp.ember', '--runs', '2000', '--ticks', '20000', '--seconds', '2'], baseOpts(G)), sm = await run(KIT, ['soak', 'lamp.ember', '--runs', '1', '--ticks', '300000', '--seconds', '1'], baseOpts(G));
+    check(/stopped after 2 seconds: \d+ of 2000 runs were played/.test(s3.out) && s3.code === 0 && sm.code === 1 && /nothing can be said yet/.test(sm.out), 'soak: ends after its seconds, tells how many runs it played, and with none played does not call the game good');
     check(s1.code === 0 && strip(s1) === strip(s2) && t1.code === 1 && /\| \d+ \d+ \d+/.test(t1.out) && t1.out === t2.out, 'determinism: soak and test say the same twice, word for word (soak: but for its seconds)');
   }
 
@@ -662,7 +664,7 @@ global sx: i64 = 0;
     const play2 = await s.call({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ember_play', arguments: { path: 'game', keys: 'a 1', pictures: 'none' } } });
     check(play2.result.content.length === 1, 'mcp: pictures "none" sends text only');
     const test = await s.call({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'ember_test', arguments: {} } });
-    check(test.result.isError === false && /2 tests passed/.test(test.result.content[0].text), 'mcp: ember_test runs tests/*.test.mjs');
+    check(test.result.isError === false && /4 tests passed/.test(test.result.content[0].text), 'mcp: ember_test runs tests/*.test.mjs');
     const soak = await s.call({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'ember_soak', arguments: { path: 'game', runs: 2, ticks: 300 } } });
     check(soak.result.isError === false && /soak game\/main\.ember: 2 runs/.test(soak.result.content[0].text), 'mcp: ember_soak');
     const docs = await s.call({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'ember_docs', arguments: { query: 'beep' } } });

@@ -860,7 +860,8 @@ export class Game {
     if (!p) throw new KitError('get(): the name is too long.');
     M.HEAPU8.set(bytes, p);
     const q = M._ec_watch(bytes.length);
-    if (!q) throw new KitError("get('" + name + "'): no readable global with that name. Numbers, bools, floats, array elements like name[3], lists and maps can be read; use the name as written in the game (a global of an imported file keeps its own name).");
+    if (!q && /\.\w+$/.test(String(name))) throw new KitError("get('" + tame(name, 80) + "'): the fields of a struct cannot be read from outside. Keep what a test needs in a global of its own (let the game copy it there each tick) or in arrays of numbers (global boatx: i64[4];).");
+    if (!q) throw new KitError("get('" + tame(name, 80) + "'): no readable global with that name. Numbers, bools, floats, array elements like name[3], lists and maps can be read; use the name as written in the game (a global of an imported file keeps its own name).");
     return parseWatch(M.UTF8ToString(q));
   }
 
@@ -1382,6 +1383,8 @@ function takeWaysAway(print) {
 
 // ---- soak ----
 
+const SOAK_SECONDS = 90;
+
 /** A small repeatable random generator. */
 export function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -1409,8 +1412,11 @@ export async function cmdSoak(env, a) {
   const editor = await env.page.editor();
   const findings = [];
   let still = 0, near = 0, slow = 0, worst = 0;
-  const started = Date.now();
-  for (let i = 0; i < runs; i++) {
+  const seconds = a.seconds === undefined ? SOAK_SECONDS : Number(a.seconds);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw new KitError('soak: --seconds needs a whole number from 1 to 3600.');
+  const started = Date.now(), end = started + seconds * 1000;   // (an agent's shell gives up after two minutes: better a short answer than none)
+  let played = 0;
+  for (let i = 0; i < runs && Date.now() < end; i++) {
     const seed = seed0 + i;
     const g = await Game.boot(env, project, { seed });
     if (!g.loaded) return { ok: false, code: 1, text: 'soak ' + project.name + ': does not compile.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
@@ -1420,8 +1426,10 @@ export async function cmdSoak(env, a) {
     for (const f of frames) {
       if (!g.step(f.mask, f.axes)) break;
       ranTo = g.tick;
-      if (g.tick % 30 === 0) hashes.add(g.frameHash());
+      if (g.tick % 30 === 0) { hashes.add(g.frameHash()); if (Date.now() > end) break; }
     }
+    if (g.fault || ranTo === ticks) played++;
+    else break;   // out of time in the middle of a run: it does not count
     const c = g.cost();
     worst = Math.max(worst, c.peakPct);
     const upTo = g.fault ? g.fault.tick : ranTo;
@@ -1435,12 +1443,14 @@ export async function cmdSoak(env, a) {
     }
   }
   const faults = findings.filter((f) => f.kind === 'fault');
-  const lines = ['soak ' + project.name + ': ' + plural(runs, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + runs - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
+  const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
   lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(slow, 'run') + ' too slow for 60 frames a second, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, fast enough, the picture moves in every run');
   for (const f of findings.slice(0, 6)) lines.push('  seed ' + f.seed + ': ' + f.kind + (f.tick ? ' at tick ' + f.tick : '') + ': ' + f.message + (f.at ? '  at ' + f.at : '') + '\n    repeat: ' + f.repeat);
   if (findings.length > 6) lines.push('  ... and ' + (findings.length - 6) + ' more findings');
-  const bad = faults.length > 0 || near > 0;
-  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs, ticks, findings, worstPct: worst } };
+  if (played < runs) lines.push('stopped after ' + seconds + ' seconds: ' + played + ' of ' + runs + ' runs were played (--seconds N gives more time, --ticks N makes the runs shorter)');
+  if (!played) lines[1] = 'nothing can be said yet: not one run was finished';
+  const bad = faults.length > 0 || near > 0 || !played;
+  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst } };
 }
 
 // ---- docs ----
@@ -1572,63 +1582,190 @@ async function refreshInstalled(env, dir, installed, manifest) {
 
 // ---- init ----
 
-const GAME_TEMPLATE = `// @cart.title: First Game
+const GAME_TEMPLATE = `// @cart.title: Spark in the Rain
 // @cart.author: you
 // @cart.version: 1.0.0
 // @cart.shell: pocket
 
-// A tiny playable game: move the dot with the D-pad, catch the lamp with A to score. Replace it with your own idea.
-global px: i64 = 76;
-global py: i64 = 70;
-global lx: i64 = 120;
-global ly: i64 = 40;
+// You are a small flame in a wet forest. Sparks make you bigger: you see further, but the rain finds you more easily.
+// A cashes in your light (size x size points, and a flash that dries the air), then you are small again. When to do it?
+
+global px: i64 = 80;          // the flame
+global py: i64 = 90;
+global size: i64 = 4;         // 1 to 12; 0 is out
 global score: i64 = 0;
+global best: i64 = 0;
+global flash: i64 = 0;        // ticks of bright light left
+global safe: i64 = 0;         // ticks in which rain does no harm
+global falling: i64 = 0;      // how many drops fall
+global sparkx: i64[3];
+global sparky: i64[3];
+global rainx: i64[40];
+global rainy: i64[40];
+global speed: i64[40];
+global forest: i64[1440];     // the background, one colour for each 4 x 4 block
 
 @entry
 fn boot() -> i64 {
-    seed(7);
+    seed(5);
+    best = load(0);
+    // 16 colours of our own: night, moss, bark, fire (*n: how much a colour glows), rain
+    palette("07060f 141a2e 24303a 2f4a3a 4a7046 6e4a35 a8744a e8ecf0 4a1c1c d8431c*2 ff7d22*3 ffb03c*4 ffd670*5 fff2b8*6 fffbe8 8fd0f0");
+    for (i in 0..1440) { forest[i] = forest_at(i % 40, i / 40); }
+    start();
     return 1;
 }
 
-@on_tick
-fn tick() {
-    if (btn(0)) { px -= 2; }   // buttons: 0 left 1 right 2 up 3 down 4 a 5 b 6 start 7 select
+// the picture behind it all: moss and grass below, leaves above, trunks with a light side
+fn forest_at(x: i64, y: i64) -> i64 {
+    let bush = (x * x * 3 + x * 7) % 5;
+    if (y > 32) { return 4 - (x + y) % 2; }
+    if (y > 30 - bush / 2) { return 4; }
+    if (y < 4 + bush) { return 3 + (x * 3 + y * 5) % 4 / 3; }
+    let t = (x + 2) % 9;
+    if (t == 0) { return 6; }
+    if (t < 3) { return 5; }
+    return (x * 5 + y * 3) % 7 == 0 ? 2 : 1;
+}
+
+fn start() {
+    px = 80; py = 90; size = 4; score = 0; flash = 0; safe = 60; falling = 8;
+    for (i in 0..3) { new_spark(i); }
+    for (i in 0..40) { new_drop(i, rnd(144)); }
+}
+
+fn new_spark(i: i64) { sparkx[i] = 8 + rnd(144); sparky[i] = 24 + rnd(96); }
+
+fn new_drop(i: i64, y: i64) { rainx[i] = rnd(160); rainy[i] = y; speed[i] = 1 + rnd(3) + score / 500; }
+
+// how bright a place is, 6 to 100: near the flame, or everywhere in a flash
+fn glow(x: i64, y: i64) -> i64 {
+    let away = max_i64(abs_i64(x - px), abs_i64(y - py)) + min_i64(abs_i64(x - px), abs_i64(y - py)) / 2;
+    let near = 100 - away * 80 / (22 + size * 6 + frame() / 4 % 3);
+    return clamp_i64(max_i64(near, flash * 7), 24, 100);
+}
+
+fn move_flame() {
+    if (btn(0)) { px -= 2; }      // buttons: 0 left 1 right 2 up 3 down 4 a 5 b 6 start 7 select
     if (btn(1)) { px += 2; }
     if (btn(2)) { py -= 2; }
     if (btn(3)) { py += 2; }
-    px = clamp_i64(px, 2, 150);
-    py = clamp_i64(py, 14, 134);
-    if (btnp(4) && abs_i64(px - lx) < 10 && abs_i64(py - ly) < 10) {
-        score += 1;
-        lx = 8 + rnd(140);
-        ly = 20 + rnd(110);
-        beep(880, 80);
+    px = clamp_i64(px, 6, 153);
+    py = clamp_i64(py, 20, 126);
+    for (i in 0..3) {
+        if (abs_i64(px - sparkx[i]) < 6 + size / 2 && abs_i64(py - sparky[i]) < 6 + size / 2) {
+            size = min_i64(size + 1, 12);
+            voice(2, 9); tone(400 + size * 60, 700 + size * 60, 90);
+            new_spark(i);
+        }
     }
-    cls(1);
-    color(10);
-    rect(lx, ly, 8, 8);
+    if (btnp(4) && size > 1) {
+        score += size * size;
+        flash = 14; size = 1;
+        voice(3, 8); tone(900, 200, 260);
+        for (i in 0..40) { new_drop(i, 0 - rnd(144)); }
+    }
+}
+
+fn move_rain() {
+    falling = min_i64(8 + score / 20, 40);         // more rain as the score grows, and faster
+    if (safe > 0) { safe -= 1; }
+    for (i in 0..falling) {
+        rainy[i] += speed[i];
+        if (safe == 0 && abs_i64(rainx[i] - px) < 2 + size / 2 && abs_i64(rainy[i] - py) < 3 + size / 2) {
+            size = max_i64(size - 2, 0);
+            safe = 40;
+            voice(4, 10); tone(500, 80, 160);
+            new_drop(i, 0);
+            if (size == 0 && score > best) { best = score; save(0, best); }
+        } else if (rainy[i] > 134) { new_drop(i, 0); }
+    }
+}
+
+fn draw() {
+    for (i in 0..1440) {
+        light(glow(i % 40 * 4 + 2, i / 40 * 4 + 2));
+        color(forest[i]);
+        rect(i % 40 * 4, i / 40 * 4, 4, 4);
+    }
     color(15);
-    rect(px, py, 6, 6);
-    cursor(4, 4);
-    textscale(1);
-    color(15);
-    text("SCORE ");
-    num(score);
+    for (i in 0..falling) {
+        light(max_i64(glow(rainx[i], rainy[i]), 34));
+        line(rainx[i], rainy[i] - 3, rainx[i], rainy[i]);
+    }
+    light(100);
+    for (i in 0..3) {
+        color(frame() / 8 % 2 == 0 ? 13 : 12);
+        pset(sparkx[i], sparky[i], 14);
+        circb(sparkx[i], sparky[i], 1 + frame() / 8 % 2);
+    }
+    if (size > 0) {
+        if (safe / 4 % 2 == 1) { light(50); }          // it flickers while it is safe
+        let r = 2 + size / 2;
+        color(9);  circ(px, py, r);
+        color(11); circ(px, py - 1, r - 1);
+        color(13); circ(px, py, r / 2);
+        color(12); line(px, py - r - 3 - frame() / 5 % 2, px, py - r);
+    }
+}
+
+fn words(x: i64, y: i64, c: i64) { light(100); color(c); cursor(x, y); }
+
+@on_tick
+fn tick() {
+    if (size > 0) { move_flame(); move_rain(); }
+    else if (btnp(4)) { start(); }
+    if (flash > 0) { flash -= 1; }
+    draw();
+    words(4, 4, 14); num(score);
+    if (size == 0) {
+        words(50, 60, 14); text("THE RAIN WON");
+        words(50, 70, 12); text("BEST "); num(best);
+        words(50, 80, 7); text("A: AGAIN");
+    } else {
+        words(112, 4, size > 7 ? 13 : 7); text("A: +"); num(size * size);
+        if (score == 0) { words(22, 136, 7); text("CATCH SPARKS, DODGE THE RAIN"); }
+    }
 }
 `;
 
 const TEST_TEMPLATE = `// Run with: node ember-kit.mjs test
 // Each test gets a fresh game: hold(keys, ticks), press(key), wait(ticks), get(name), shot(name), pixel(x, y), until(fn, max).
+
+// a small player: one step at a time towards the first spark, until the flame is as big as asked (or too long has passed)
+function eat(game, wanted) {
+  for (let n = 0; n < 900 && game.get('size') < wanted; n++) {
+    const dx = game.get('sparkx[0]') - game.get('px'), dy = game.get('sparky[0]') - game.get('py');
+    const keys = [dx < -1 ? 'left' : dx > 1 ? 'right' : '', dy < -1 ? 'up' : dy > 1 ? 'down' : ''].filter(Boolean);
+    game.hold(keys.join('+') || 'wait', 1);
+  }
+}
+
 export const tests = {
-  'the game starts with score 0': async (game, expect) => {
-    game.wait(5);
-    expect(game.get('score')).toBe(0);
-  },
-  'the dot moves right when right is held': async (game, expect) => {
+  'the flame moves the way it is told': async (game, expect) => {
     const before = game.get('px');
     game.hold('right', 10);
-    expect(game.get('px')).toBeGreaterThan(before);
-    game.shot('moved');
+    expect(game.get('px')).toBe(before + 20);
+  },
+  'a spark makes the flame bigger, and is heard': async (game, expect) => {
+    const size = game.get('size');
+    eat(game, size + 1);
+    expect(game.get('size')).toBe(size + 1);
+    game.shot('bigger');
+  },
+  'A turns the light into points, and the flame is small again': async (game, expect) => {
+    eat(game, 6);
+    const size = game.get('size');
+    game.press('a');
+    expect(game.get('score')).toBe(size * size);
+    expect(game.get('size')).toBe(1);
+    game.shot('flash');
+  },
+  'who stands still in the rain goes out, and A starts again': async (game, expect) => {
+    game.until((g) => g.get('size') === 0, 7200);
+    game.press('a');
+    expect(game.get('size')).toBe(4);
+    expect(game.cost().peakPct).toBeLessThan(35);   // fast enough for the browser
   },
 };
 `;
@@ -1781,7 +1918,7 @@ const MCP_TOOLS = [
       pictures: { type: 'string', enum: ['sheet', 'none'], description: 'Send the picture back (default) or only write files.' } }, additionalProperties: false } },
   { name: 'ember_test', description: 'Run the game tests (tests/*.test.mjs, JavaScript) of the project; each test plays the game and checks values and pictures. They run in a process of their own' + (lockFlags() ? ' that is locked in: it reads only their folder, writes only pictures and starts no programs (the report\'s last line says what this Node locks).' : '. THIS NODE HAS NO LOCK for it: the tests run with all rights of the user, like any program.'),
     inputSchema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string' }, description: 'Test files (default all in tests/).' } }, additionalProperties: false } },
-  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget and frozen pictures; each finding comes with the keys that repeat it.',
+  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Stops after 90 seconds and says how far it got.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' } }, additionalProperties: false } },
   { name: 'ember_docs', description: 'Search the Ember Pocket guide and the console functions (natives) with their signatures. Use words like "spr_fit", "sound", "save".',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
@@ -1874,7 +2011,7 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs play FILE|DIR [--keys "right 30, a 2"] [--ticks N] [--seed N] [--shots 1,60|every:30|last]
                           [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR]
   node ember-kit.mjs test [FILES] [--seconds 120]   run tests/*.test.mjs, locked in (the report says what that covers)
-  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1]
+  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
   node ember-kit.mjs link FILE|DIR            the address that opens the game in the web app
   node ember-kit.mjs mcp                      the same tools as an MCP server on stdio
@@ -1957,7 +2094,7 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
       case 'check': r = await cmdCheck(env, { path: pos[0] }); break;
       case 'play': r = await cmdPlay(env, { path: pos[0], keys: flags.keys, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: pos[0], runs: flags.runs, ticks: flags.ticks, seed: flags.seed }); break;
+      case 'soak': r = await cmdSoak(env, { path: pos[0], runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
       case 'link': r = await cmdLink(env, { path: pos[0] }); break;
       case 'update': r = await cmdUpdate(env, { dir: pos[0] }); break;
