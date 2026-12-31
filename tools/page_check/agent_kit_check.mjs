@@ -104,6 +104,13 @@ async function openPage(query, hash = '', plain2d = false) {
   return ok;
 }
 
+/** How many values of `a` are found again in `b` in the same order (the longest common subsequence). */
+function inOrder(a, b) {
+  let row = new Array(b.length + 1).fill(0);
+  for (const x of a) { const next = [0]; for (let j = 0; j < b.length; j++) next.push(x === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j])); row = next; }
+  return row[b.length];
+}
+
 if (only('compare')) {
   const GAMES = [
     ['cinder_run', 'a light plane', 'wait 30, start 2, wait 60, a 2, wait 40, right 90, right+a 12, right 60'],
@@ -134,9 +141,12 @@ if (only('compare')) {
       fs.writeFileSync(path.join(SHOTS, 'kit_' + id + '.png'), K.pngEncode(g.picture(3).rgb, 480, 432));
       check(p.stuck === 0 && p.state.cart === id && !p.state.trapped, T + frames.length + ' ticks one by one in the page\'s own loop (began at ' + p.first + '; ' + p.stuck + ' uneven ' + p.uneven.join(' ') + ', store ' + p.waits + '; gl ' + p.gl + ', scale ' + p.scale + ')');
       check(differ === 0 && colours.size > 3, T + 'the kit\'s picture is the page\'s, pixel for pixel (' + differ + ' of 23,040 differ, by ' + most + ' at most; ' + colours.size + ' colours)');
-const sum = (a) => a.reduce((x, y) => x + y, 0), close = Math.abs(sum(units) / sum(p.units) - 1);
-      // (a game that saves worlds learns some ticks earlier or later that they are stored, two on a busy machine: its units move by as many, about one per cent each)
-      check((id === 'cairnlight' ? close < 0.05 && Math.max(...units) === Math.max(...p.units) : cost < 0) && p.budget === g.budget, T + (cost < 0 ? 'the same units in every tick, the same budget' : 'the same peak and mean, the same budget') + ' (' + p.budget + '; peak ' + Math.max(...units) + '; first difference at tick ' + (cost + 1) + ')');
+      // A game that saves worlds learns some ticks earlier or later that they are stored (the page's store is a real one), and what it does then moves
+      // by those ticks, until both are in step again. So for Cairnlight: the same numbers in the same order, but for a few ticks; were the kit to
+      // reckon differently, hardly a number would be found again. Every other game: the same number in every single tick.
+      const same = cost < 0 ? units.length : inOrder(units, p.units);
+      check((id === 'cairnlight' ? same >= 0.9 * units.length && Math.max(...units) === Math.max(...p.units) : cost < 0) && p.units.length === units.length && p.budget === g.budget,
+        T + (cost < 0 ? 'the same units in every tick' : same + ' of ' + units.length + ' ticks cost the same number of units in the same order') + ', the same budget (' + p.budget + '; peak ' + Math.max(...units) + '; first difference at tick ' + (cost + 1) + ')');
     }
   }
 }
