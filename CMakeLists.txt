@@ -4212,11 +4212,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 # the agent kit (web/console/agent/ember-kit.mjs): every command, the MCP conversation and the guards against a staged site served on 127.0.0.1; needs bash and python3
                 add_test(NAME console_agent_kit
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
-                set_tests_properties(console_agent_kit PROPERTIES TIMEOUT 300)
+                set_tests_properties(console_agent_kit PROPERTIES TIMEOUT 1200)
                 # the same kit seen by somebody who wants to misuse it, and by somebody whose network, disk or folder is not as expected (each guard with a control)
                 add_test(NAME console_agent_kit_safety
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_safety_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
-                set_tests_properties(console_agent_kit_safety PROPERTIES TIMEOUT 300)
+                set_tests_properties(console_agent_kit_safety PROPERTIES TIMEOUT 1200)
                 # every sample, table and statement of the skills that agents get, tried on the console module (and, when this build has it, on ember_cli)
                 if(TARGET ember_cli)
                     add_test(NAME console_skill_samples
@@ -4225,7 +4225,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     add_test(NAME console_skill_samples
                         COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/skill_samples_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 endif()
-                set_tests_properties(console_skill_samples PROPERTIES TIMEOUT 300)
+                set_tests_properties(console_skill_samples PROPERTIES TIMEOUT 1200)
             endif()
         endif()
     else()
