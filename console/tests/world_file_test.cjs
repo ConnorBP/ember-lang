@@ -95,8 +95,42 @@ async function store() {
   const g = await st.read('4001', 0, -1); check(g.status === 1 && eq(g.best.bytes, what.regions[2].bytes), 'the page\'s region store reads an imported region');
 }
 store().then(() => {
+  // ---- active world seed (LWD1 directory blob or legacy slot 12) ----
+  const makeDir = (recs, badSum) => {
+    const u = new Uint8Array(832), dv = new DataView(u.buffer);
+    dv.setInt32(0, 0x3144574C, true); dv.setInt32(4, 1, true); dv.setInt32(8, recs.length, true); dv.setInt32(12, 4000 + recs.length, true);
+    recs.forEach((r, i) => {
+      const base = 64 + i * 64, w = base >> 2;
+      dv.setInt32((w + 0) * 4, r.id, true); dv.setInt32((w + 1) * 4, r.slot, true);
+      dv.setInt32((w + 2) * 4, r.ver || 1, true); dv.setInt32((w + 3) * 4, r.seed, true);
+      dv.setInt32((w + 4) * 4, r.ord || 0, true);
+      const nb = Buffer.from(r.name || ''), sb = Buffer.from(r.text || '');
+      dv.setInt32((w + 7) * 4, nb.length, true); dv.setInt32((w + 8) * 4, sb.length, true);
+      nb.copy(u, base + 36); sb.copy(u, base + 48);
+    });
+    let h = 17;
+    for (let i = 0; i < 208; i++) if (i !== 7) { h = (h * 31 + dv.getInt32(i * 4, true) + i) % 2147483648; if (h < 0) h += 2147483648; }
+    dv.setInt32(28, badSum ? h ^ 1 : h, true);
+    return u;
+  };
+  const d1 = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 42, ord: 2, name: 'HOME', text: '42' }, { id: 4001, slot: 5, ver: 2, seed: 901145679, ord: 7, name: 'MOSSY', text: 'LANTERN' }]);
+  const s1 = WF.readSeed(d1, [], 'cairnlight');
+  check(s1 && s1.text === 'LANTERN' && s1.seed === 901145679 && s1.name === 'MOSSY' && s1.ver === 2, 'readSeed picks the most recently played LWD1 world and its typed text');
+  const d2 = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 42, ord: 9, name: 'HOME', text: '' }, { id: 4001, slot: 5, ver: 2, seed: 123, ord: 4, name: 'TWO', text: 'TWO' }]);
+  const s2 = WF.readSeed(d2, [], 'cairnlight');
+  check(s2 && s2.text === '42' && s2.seed === 42 && s2.name === 'HOME', 'readSeed falls back to decimal digits when seed text is empty');
+  const dBad = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 42, ord: 1, name: 'HOME', text: '42' }], true);
+  check(WF.readSeed(dBad, [], 'cairnlight') === null, 'readSeed rejects an LWD1 blob with a bad checksum');
+  const dEmpty = makeDir([{ id: 4000, slot: 3, ver: 1, seed: -1, ord: 0, name: 'HOME', text: '' }]);
+  const slots12 = Array(16).fill(0); slots12[12] = 777;
+  const s3 = WF.readSeed(dEmpty, slots12, 'cairnlight');
+  check(s3 && s3.text === '777' && s3.seed === 777 && s3.name === 'HOME', 'readSeed falls back to legacy slot 12 for cairnlight when HOME is unstarted');
+  check(WF.readSeed(null, slots12, 'homefire') === null, 'readSeed does not read slot 12 for unrelated carts');
+  const dNeg = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 99, ord: -5, name: 'NEG', text: '99' }]);
+  const s4 = WF.readSeed(dNeg, [], 'cairnlight');
+  check(s4 && s4.seed === 99 && s4.name === 'NEG', 'readSeed handles negative int32 words in checksum');
   const html = fs.readFileSync(path.join(REPO, 'web', 'console', 'index.html'), 'utf8');
-  check(/<script src="world_file\.js"><\/script>/.test(html) && /id="btnWorldsExport"/.test(html) && /id="btnWorldsImport"/.test(html), 'index.html loads world_file.js and has its two buttons');
+  check(/<script src="world_file\.js"><\/script>/.test(html) && /id="btnWorldsExport"/.test(html) && /id="btnWorldsImport"/.test(html) && /id="btnWorldsSeed"/.test(html), 'index.html loads world_file.js and has its worlds buttons');
   console.log(fails ? 'world_file_test: FAIL (' + fails + ' of ' + checks + ')' : 'world_file_test: PASS');
   process.exit(fails ? 1 : 0);
 }).catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

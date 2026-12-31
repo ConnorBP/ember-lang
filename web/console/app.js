@@ -822,6 +822,7 @@
           const k = { a: known.a, b: known.b, damaged: false };
           put.forEach(function (c) { k[c] = counter; });
           if (id === blobId) { blobKnown[slot] = k; blobGiven[slot] = counter; }   // (what is there now is the running game's own)
+          if (slot === 4 && id === cartId) refreshWorldSeed();
           answer(true);
         };
         tx.onerror = tx.onabort = function () { answer(false); };
@@ -1043,7 +1044,7 @@
           (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
       sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
-      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); }
+      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
       const cat = pf ? saveCatalog() : [];
@@ -1214,7 +1215,38 @@
   // ---- the worlds of the open cart as a file (world_file.js): its big saves, the regions of its endless block worlds and its small slots, which belong to one moment ----
   const WF = EP.WorldFile, RS0 = window.EmberRegionStore;
   const wf = { row: $('worldsRow'), note: $('worldsNote'), exp: $('btnWorldsExport'), imp: $('btnWorldsImport'), file: $('worldsFile') };
+  const wfSeed = $('btnWorldsSeed');
+  let worldSeed = null, worldSeedGen = 0;
   const WORLDS_UI = SAVES_UI && !!WF && !!RS0 && !EMBED && Object.keys(wf).every(function (k) { return !!wf[k]; });
+  function applyWorldSeed(info) {
+    worldSeed = info || null;
+    if (!wfSeed) return;
+    wfSeed.hidden = !worldSeed;
+    if (worldSeed) {
+      const label = 'Copy seed ' + worldSeed.text + (worldSeed.name ? ' (' + worldSeed.name + ')' : '');
+      wfSeed.title = label;
+      wfSeed.setAttribute('aria-label', label);
+    } else {
+      wfSeed.title = '';
+      wfSeed.removeAttribute('aria-label');
+    }
+  }
+  function refreshWorldSeed() {
+    if (!WORLDS_UI || !wfSeed) return;
+    const id = cartId, gen = ++worldSeedGen;
+    if (!savesReady || id === PREVIEW_ID || typeof WF.readSeed !== 'function') { applyWorldSeed(null); return; }
+    const slots = slotsOf(id), fallback = WF.readSeed(null, slots, id);
+    if (typeof indexedDB === 'undefined') { applyWorldSeed(fallback); return; }
+    blobOpen().then(function (db) {
+      if (!db || gen !== worldSeedGen || cartId !== id) return null;
+      return blobReadSlot(db, id, 4);
+    }).then(function (r) {
+      if (gen !== worldSeedGen || cartId !== id) return;
+      applyWorldSeed(WF.readSeed(r && r.best ? r.best.bytes : null, slots, id));
+    }, function () {
+      if (gen === worldSeedGen && cartId === id) applyWorldSeed(fallback);
+    });
+  }
   const later = function (ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); };
   const worldsIdle = function () { return blobBusy === 0 && (!regionDriver || regionDriver.idle()); };
   // what the cart holds for the store goes there now. Ten seconds at the most: a cart that never rests is no reason to wait, the store holds one moment of it at any time
@@ -1313,6 +1345,15 @@
   if (WORLDS_UI) {
     wf.exp.addEventListener('click', exportWorlds);
     wf.imp.addEventListener('click', function () { wf.file.value = ''; wf.file.click(); });
+    if (wfSeed) {
+      wfSeed.addEventListener('click', function () {
+        if (!worldSeed) return;
+        const text = worldSeed.text, name = worldSeed.name;
+        copyOut(wfSeed, 'Copy seed', text, textCopyFallback(text), 'Copy seed');
+        say('Seed of ' + name + ': ' + text + '.');
+      });
+      sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshWorldSeed(); });
+    }
     wf.file.addEventListener('change', function () {
       const f = wf.file.files && wf.file.files[0];
       if (!f) return;

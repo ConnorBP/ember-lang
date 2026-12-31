@@ -54,7 +54,7 @@ fn wt_ops(op: i64) {
     if (op == 304) { tracen(g_ll_seed); tracen(wd_world_ver()); tracen(wd_world_id()); tracen(wd_slot(g_wd_cur)); tracen(vox_ready()); tracen(g_have_save); tracen(g_px >> 8); tracen(g_pz >> 8); }
     if (op == 305) { tracen(vox_get(load(51), load(52), load(53))); }
     if (op == 306) { tracen(wd_ver(load(51))); }
-    if (op == 307) { let mut h: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 16; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 16; z += 1) { for (let mut y: i64 = 20; y < 68; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0x3fffffff; } } } tracen(h); }
+    if (op == 307) { let mut h: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 16; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 16; z += 1) { for (let mut y: i64 = 10; y < 58; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0x3fffffff; } } } tracen(h); }
     if (op == 308) { wt_init(); }
     if (op == 309) { wt_walk(); }
     if (op == 312) { for (let mut k: i64 = load(51); k < load(51) + 32; k += 1) { wd_offer_name(k); tracen(g_wd_nnl); for (let mut q: i64 = 0; q < 14; q += 1) { tracen(q < g_wd_nnl ? g_wd_nn[q] as i64 : 0); } } }
@@ -739,6 +739,7 @@ async function startsSection() {
   if (update) { fs.writeFileSync(SEEDPINS, JSON.stringify(got) + '\n'); console.log('wrote ' + SEEDPINS); }
   check(bad.length === 0, '20 typed seeds: the number of each, and the blocks at the start and at (900, 400) hash as pinned in cairnlight_world_seed_pins.json (' + bad.slice(0, 2).join('; ') + ')');
   const vals = Object.values(got).map((v) => v[1]); check(new Set(vals).size === vals.length, 'the 20 seeds are 20 different lands at the start');
+  const vals2 = Object.values(got).map((v) => v[2]); check(new Set(vals2).size === vals2.length, 'the 20 seeds are 20 different lands at (900, 400)');
   // 200 seeds: the start is dry firm ground with room to stand, and a walk of cells leads from it to the tower's door where the first fire is lit
   const texts = ['0', '1', '1073741823', '1073741824', 'A', 'Z', '9', 'ZZZZZZZZZZZZ', '999999999'];
   for (let i = 0; texts.length < (QUICK ? 24 : 200); i++) texts.push(i % 3 === 0 ? String(i * 5347 + 11) : ['ELM', 'OAK', 'FEN', 'MOSS', 'LAKE', 'SAND', 'ROCK', 'DUSK', 'DAWN', 'TIDE'][i % 10] + String(i));

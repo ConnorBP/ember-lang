@@ -125,12 +125,50 @@
       tx.onerror = tx.onabort = function () { reject(tx.error || new Error('the store refused')); };
     });
   }
+  // Active world seed from an LWD1 directory blob (slot 4, 832 bytes) or HOME's legacy small slot 12.
+  // Returns { text, seed, name, ver } or null. Pure ASCII output only.
+  function readSeed(dirBytes, slots, cartId) {
+    const u = dirBytes instanceof Uint8Array ? dirBytes : (dirBytes instanceof ArrayBuffer ? new Uint8Array(dirBytes) : null);
+    if (u && u.length === 832) {
+      const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+      const magic = dv.getInt32(0, true), ver = dv.getInt32(4, true), count = dv.getInt32(8, true);
+      if (magic === 0x3144574C && ver === 1 && count >= 1 && count <= 12) {
+        let h = 17;
+        for (let i = 0; i < 208; i++) {
+          if (i !== 7) { h = (h * 31 + dv.getInt32(i * 4, true) + i) % 2147483648; if (h < 0) h += 2147483648; }
+        }
+        if (dv.getInt32(28, true) === h) {
+          let best = null, bestOrd = -2147483649;
+          for (let i = 0; i < count; i++) {
+            const base = 64 + i * 64, w = base >> 2;
+            const wver = dv.getInt32((w + 2) * 4, true), seed = dv.getInt32((w + 3) * 4, true), ord = dv.getInt32((w + 4) * 4, true);
+            const nlen = dv.getInt32((w + 7) * 4, true), slen = dv.getInt32((w + 8) * 4, true);
+            if (wver < 1 || wver > 9999 || seed < -1 || seed >= 1073741824 || nlen < 0 || nlen > 12 || slen < 0 || slen > 12) { best = null; break; }
+            if (ord > bestOrd) { bestOrd = ord; best = { base: base, ver: wver, seed: seed, nlen: nlen, slen: slen }; }
+          }
+          if (best && best.seed >= 0) {
+            let name = '', text = '';
+            for (let k = 0; k < best.nlen; k++) { const c = u[best.base + 36 + k]; if (c >= 0x20 && c <= 0x7e) name += String.fromCharCode(c); }
+            for (let k = 0; k < best.slen; k++) { const c = u[best.base + 48 + k]; if (c >= 0x20 && c <= 0x7e) text += String.fromCharCode(c); }
+            return { text: text || String(best.seed), seed: best.seed, name: name.trim() || 'WORLD', ver: best.ver };
+          }
+        }
+      }
+    }
+    if (cartId === 'cairnlight' && Array.isArray(slots) && slots.length > 12) {
+      const s12 = slots[12];
+      if (typeof s12 === 'number' && (s12 | 0) === s12 && s12 > 0 && s12 < 1073741824) {
+        return { text: String(s12), seed: s12, name: 'HOME', ver: 1 };
+      }
+    }
+    return null;
+  }
   function fileName(id, d) {
     const two = function (n) { return (n < 10 ? '0' : '') + n; };
     return id + '-worlds-' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + '-' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.txt';
   }
 
-  const api = { FORMAT: FORMAT, VERSION: VERSION, MAX_CHARS: MAX_CHARS, TOO_BIG: TOO_BIG, build: build, read: read, collect: collect, replace: replace, fileName: fileName };
+  const api = { FORMAT: FORMAT, VERSION: VERSION, MAX_CHARS: MAX_CHARS, TOO_BIG: TOO_BIG, build: build, read: read, readSeed: readSeed, collect: collect, replace: replace, fileName: fileName };
   if (typeof module === 'object' && module && module.exports) module.exports = api;
   else { const EP = root.EP = root.EP || {}; EP.WorldFile = api; }
 })(typeof window !== 'undefined' ? window : this);
