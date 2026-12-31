@@ -193,6 +193,9 @@ a WebAssembly module of its own:
 node dist/ember_window_compile.mjs game.ember game.wasm --check run.log       # --check: runs (takeLog()) to be played both ways before the file is written
 ```
 
+It plays the game both ways before it writes anything: 600 steps in which nobody touches a key, and every log of `--check`. Give it a real run of yours, made with this very source; a log that
+cannot be played (another source, say) is an error, not a proof.
+
 ```js
 import game from './game.wasm';                                                // Workers; elsewhere WebAssembly.compile(bytes) or compileStreaming(fetch(...)), as for the engine
 engine.replay({ source, seed, limits, log, compiled: game });                 // the same for engine.start
@@ -203,9 +206,13 @@ played, so a page may interpret what the server plays compiled, and the other wa
 
 - **Make it again whenever the source or the engine changes.** `game.wasm` holds the SHA-256 of its source and the hash of its engine; one that does not fit is refused with the
   code `compiled` and a sentence that says why, by `start` and by `replay`, and never used. That is your mistake and no verdict on a run, so `replay` throws there.
-- **It is code.** Those two hashes keep you from mixing up files; they are no signature. Take a `game.wasm` from your own build only, never from a player.
-- **What cannot be compiled** is said with its line, exit code 3, and the game stays on the interpreter as it is: `try`, `catch` and `throw`, and lambdas (`fn(x: i64) -> i64 { ... }`
-  written as a value; a named function with `&` works). A function that calls itself and has many variables may allow only a lower `limits.depth`; the command says which.
+- **It is code.** Those two hashes keep you from mixing up files; they are no signature. Take a `game.wasm` from your own build only, never from a player. A changed byte in its notes (its texts, the
+  lines of its traps) is refused as damaged; one in its code cannot be seen, because the engine is given the finished module and never its bytes. If your way to the server changes files, compare their sums.
+- **What cannot be compiled** is said with its line, exit code 3, and the game stays on the interpreter as it is: `try`, `catch` and `throw`; lambdas (`fn(x: i64) -> i64 { ... }`
+  written as a value; a named function with `&` works); a `defer` in a block that also calls a function; and, rarely, `resize()` of a bounded list of floats, a function that takes an empty structure,
+  or a call through a function value that could reach more than 256 functions.
+- **A function that calls itself and has many variables** may allow only a lower `limits.depth` than the usual 256. The command says so with the number: give that number as `limits.depth` to `start` on the
+  page and to `replay` on the server, whether they play compiled or not (it stands in the log and has to be the same).
 - Workers compile nothing at run time and need not: `game.wasm` is one more static module, like the engine's.
 
 A step of the game with 120 enemies and 80 shots then takes 0.002 ms instead of 0.26, and the sample's run of 54 seconds is checked in 6 ms instead of 370 (in workerd 6 and 390). The first run in a

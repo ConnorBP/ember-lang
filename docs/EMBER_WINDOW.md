@@ -260,7 +260,7 @@ fn near(f: Foe, x: i64, y: i64, d: i64) -> bool {
 - **Maps:** `m[k] = v` adds or changes; `m[k]`, `m[k] += 1` and `m[k].f` need the key and trap without it; `get(m, k, instead)`, `has(m, k)`, `remove(m, k)`.
 - **Text:** `"score "` where a native wants one; `r"""..."""` over several lines, taken as it stands. There is no text to put together: write `text("score "); num(score);`.
 - **Structs** are values: an assignment, a parameter and `for (f in foes)` copy. To change one in a list, write to `foes[i].hp`.
-- **Not in a game that is compiled ahead of time** (README, "Compiled ahead of time"): `try`, `catch`, `throw` and lambdas. The interpreter has them.
+- **Not in a game that is compiled ahead of time** (README, "Compiled ahead of time"): `try`, `catch`, `throw`, lambdas, and `defer` in a block that also calls a function. The interpreter has them.
 - **Not there:** classes, pointers, `new`, files, time, threads. One file is the whole game. (`global` and `struct` may stand in any order, before or after they are used.)
 
 ## 11. Keys
