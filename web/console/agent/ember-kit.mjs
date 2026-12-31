@@ -1826,6 +1826,8 @@ Use the ember-game-maker skill. Everything runs through one file, \`ember-kit.mj
 - \`node ember-kit.mjs soak game\` - many random players; finds faults
 - \`node ember-kit.mjs docs "words"\` - search the guide and the natives
 - \`node ember-kit.mjs link game\` - the address that opens the game in the web app (give it to the person)
+- \`node ember-kit.mjs live game\` - the web app on 127.0.0.1 with the game, swapped at every save: offer that address early ("open this and watch");
+  when the person says it broke, \`node ember-kit.mjs live --report\` gives the report and a \`play\` command that repeats it
 
 The game lives in game/main.ember (more files: game/*.ember with import "name.ember";). The same tools are an MCP server
 named "ember" when your agent supports it.

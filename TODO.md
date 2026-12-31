@@ -1971,3 +1971,15 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [ ] Soak plays with the buttons only, never with the sticks.
 - [ ] Trial with a weaker prompt (no skill loaded) and with a game of seven files; four trials so far (haiku), not a series.
 - [ ] Phase 2: the agent hands back a share link only; publishing a cart to the market from the kit is not done.
+
+## Agent kit phase 2: live page and reports (open)
+
+- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); one trial with a fresh agent (`claude -p --model haiku`) against a locally served staged site is still to do.
+- [ ] The live page reads no game values for the agent's use beyond `play --watch`; a report holds buttons, seed, saves, picture and the fault, not the game's globals at the end.
+- [ ] A hot swap changes history: the report then holds only the last version that ran from the start. `live --restart` is exact; a swap-aware replay (play the old version up to the swap tick, then the new one) is not built.
+- [ ] Reports do not repeat exactly for `gpu()` games (the kit answers 0), big saves/blobs, a gamepad plugged in or out, the left stick/WASD memory, and a resume after a fault. All are named in the report; none are solved.
+- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview); a report is made from the saves at the last cold start.
+- [ ] A click from another web site to the live address is refused (Origin/Sec-Fetch-Site): the person has to paste the address. Intended; noted as the cost of the guard.
+- [ ] `live` needs the web app's 64 files (about 16 MB) once; the optional slower engine (`ember_console_js.js`, 8 MB) is fetched only if the page asks.
+- [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
+- [ ] No control for the rate limit (20 reports in ten seconds) in `agent_kit_safety_test.cjs`.
