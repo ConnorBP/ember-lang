@@ -80,6 +80,7 @@ struct Opts {
     std::string overload_type = "vec3";
     bool gc_env = false;         // ctx.use_gc_env (GC lambda environments)
     bool keyed = false;          // ctx.keyed_dispatch = a (dummy) keyed descriptor
+    bool native_fixed_array = false; // register a native taking i64[4] by value
 };
 
 // Lex + parse + sema, then lower EVERY function. Returns LowerRejected when
@@ -111,6 +112,18 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
         overloads.register_op(tn, int(BinExpr::Op::Add), ov);
         NativeSig ns; ns.name = ov.fn_name; ns.fn_ptr = ov.fn_ptr; ns.ret = ov.ret; ns.params = ov.params;
         natives[ov.fn_name] = ns;
+    }
+    if (o.native_fixed_array) {
+        NativeSig ns;
+        ns.name = "host_take_arr";
+        ns.fn_ptr = (void*)&n_overload_add;
+        Type arr;
+        arr.prim = Prim::Void;
+        arr.elem = std::make_shared<Type>(type_i64());
+        arr.array_len = 4;
+        ns.params.push_back(arr);
+        ns.ret = type_i64();
+        natives[ns.name] = std::move(ns);
     }
     StructLayoutTable& layouts = layout_tables.emplace_back(build_struct_layouts(prog));
     prog.string_xor_key = o.xor_key;
@@ -297,15 +310,36 @@ int main() {
               "F97: ...also for a host-registered overload type name (" + why + ")");
     }
 
-    // ── K3: fixed-array by-value call argument ──
+    // ── K3 / GA-LANG-10 Slice B: fixed-array by-value call argument + return ──
     {
         const std::string src =
             "fn first(arr: i64[4]) -> i64 { return arr[0] + arr[3]; }\n"
             "fn main() -> i64 { let a: i64[4] = [7, 8, 9, 10]; return first(a); }\n";
         why.clear();
         Outcome r = lower_all(src, Opts{}, &why);
-        check(r == Outcome::LowerRejected || r == Outcome::SemaRejected,
-              "K3: a fixed-array by-value call argument is refused (" + why + ")");
+        check(r == Outcome::Lowered,
+              "GA-LANG-10B: a fixed-array by-value call argument lowers (" + why + ")");
+    }
+    {
+        const std::string src =
+            "fn mk() -> i64[4] { return [7, 8, 9, 10]; }\n"
+            "fn take(a: i64[4]) -> i64 { return a[0] + a[3]; }\n"
+            "fn main() -> i64 { return take(mk()) + take([1, 2, 3, 4]); }\n";
+        why.clear();
+        Outcome r = lower_all(src, Opts{}, &why);
+        check(r == Outcome::Lowered,
+              "GA-LANG-10B: fixed-array return and inline literal call args lower (" + why + ")");
+    }
+    // ── CallNative still rejects bare T[N] by value (C ABI decays arrays) ──
+    {
+        Opts o;
+        o.native_fixed_array = true;
+        const std::string src =
+            "fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; return host_take_arr(a); }\n";
+        why.clear();
+        Outcome r = lower_all(src, o, &why);
+        check(r == Outcome::SemaRejected,
+              "GA-LANG-10B: native function taking fixed array by value is rejected in sema (" + why + ")");
     }
 
     // ── positive controls: the K3 aggregate / nested-place shapes now lower ──

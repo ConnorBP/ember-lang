@@ -1,0 +1,6 @@
+// expect-error: repeat literal
+// GA-LANG-10 Slice B: repeat literals remain restricted in call-arg position.
+fn take(a: i64[4]) -> i64 { return a[0]; }
+fn main() -> i64 {
+    return take([0; 4]);
+}

@@ -868,6 +868,10 @@ struct Checker {
     // aggregate_cast_init so same-type aggregate casts and repeat-literal rules
     // keep their existing behavior.
     const Expr* struct_lit_array_init = nullptr;
+    // Direct fixed-array literal allowed as a script call argument or return
+    // value (GA-LANG-10 Slice B). Separate from aggregate_cast_init so repeat
+    // literals remain restricted to let/global positions.
+    const Expr* fixed_array_value_init = nullptr;
     // TS2: StructLits that the load-time global initializer (globals.hpp)
     // folds - a global's initializer StructLit and those nested in its
     // fields / ArrayLit elements. Only these may OMIT a slice field: the
@@ -2802,12 +2806,6 @@ struct Checker {
             if (!f.is_lambda && f.name.compare(0, 2, "__") == 0)
                 sema_err("function name '" + f.name + "' is reserved (names starting with '__' are "
                     "compiler-generated)", f.loc.line, f.loc.col);
-            // TS3: no backend has a by-value fixed-array return ABI (lowering
-            // refuses the function); one sema diagnostic on every backend.
-            if (f.ret && f.ret->array_len > 0 && !f.ret->is_slice)
-                sema_err("function '" + decl_key + "' returns a fixed array " + f.ret->to_string() +
-                    " by value: fixed-array call args / returns are not supported; return a "
-                    "slice or write through a slice parameter", f.loc.line, f.loc.col);
             if (f.ret) tc_reject_by_value(*f.ret, true, f.is_lambda ? std::string("lambda") : decl_key, f.loc);   // GA-LANG-14 D4
             if (f.ret && tc_holds_list(f.ret.get()))
                 sema_err("a function cannot return a list: take it as a parameter and fill it (the list is a place of the program, "
@@ -5009,16 +5007,22 @@ struct Checker {
                 "fn(i64) -> i64; return 0 from a void body and pass extra state through a global",
                 loc.line, loc.col);
     }
-    // TS3: a by-value fixed-array argument has no call ABI on any backend
-    // (lowering refuses the call; it used to SIGSEGV). Reject it in sema with
-    // the same wording as a fixed-array ArrayLit argument, so every backend
-    // gives one clear diagnostic. A fixed-array PARAMETER may still be
-    // declared (the fn is then simply not callable from script; hosts refuse
-    // it through host_signature_ok).
-    void reject_fixed_array_call_arg(const Type* want, const Expr& arg) {
+    // Check a script/indirect/cross-module call argument or receiver while
+    // allowing a direct fixed-array ArrayLit when `want` is a fixed array.
+    const Type* check_script_arg_value(ExprPtr& slot, const Type* want) {
+        const Expr* saved = fixed_array_value_init;
+        fixed_array_value_init = (want && want->array_len > 0 && !want->is_slice) ? slot.get() : nullptr;
+        const Type* got = check_value(slot, want);
+        fixed_array_value_init = saved;
+        return got;
+    }
+    // Native (C ABI) calls decay fixed arrays to pointers and have no by-value
+    // fixed-array convention. Script/indirect calls pass/return T[N] via the
+    // hidden-pointer aggregate ABI (GA-LANG-10 Slice B).
+    void reject_fixed_array_native_arg(const Type* want, const Expr& arg) {
         if (want && want->array_len > 0 && !want->is_slice)
-            sema_err("cannot pass a fixed array " + want->to_string() + " by value: fixed-array "
-                "call args / returns are not supported; pass a slice (`arr[..]`) and take a `" +
+            sema_err("cannot pass a fixed array " + want->to_string() + " by value to a native "
+                "function (the C ABI decays arrays to pointers); pass a slice (`arr[..]`) and take a `" +
                 (want->elem ? want->elem->to_string() : std::string("T")) + "[]` parameter",
                 arg.loc.line, arg.loc.col);
     }
@@ -5801,12 +5805,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 for (auto& a : c->args) {
                     const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
                     reject_by_ref_lambda_escape(*a);
                 }
@@ -5832,12 +5835,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 if (c->receiver) {
                     const Type* want = tt->recorded_params[0].get();
-                    const Type* got = check_value(c->receiver, want);
+                    const Type* got = check_script_arg_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle receiver type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
-                    reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
                         "a function handle call", 0);
@@ -5845,12 +5847,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 }
                 for (auto& a : c->args) {
                     const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *a,
                         "a function handle call", i);
@@ -5987,13 +5988,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             }
                             // check each arg's type against the export's param types
                             for (size_t i = 0; i < c->args.size() && i < exp.params.size(); ++i) {
-                                const Type* got = check_value(c->args[i], &exp.params[i]);
+                                const Type* got = check_script_arg_value(c->args[i], &exp.params[i]);
                                 if (!types_compatible(&exp.params[i], got))
                                     sema_err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
                                         exp.params[i].to_string() + ", got " + got->to_string() + ")" +
                                         mismatch_hint(&exp.params[i], got, nullptr),
                                         c->loc.line, c->loc.col);
-                                reject_fixed_array_call_arg(&exp.params[i], *c->args[i]);   // TS3
                                 // C5 (cross-module, JIT export): callee body not visible
                                 // — conservatively reject a stack-backed slice.
                                 reject_local_view_slice_arg_opaque_callee(*c, *c->args[i],
@@ -6136,23 +6136,21 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 if (c->receiver) {
                     const Type* want = v->ty->recorded_params[0].get();
-                    const Type* got = check_value(c->receiver, want);
+                    const Type* got = check_script_arg_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda receiver type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
-                    reject_fixed_array_call_arg(want, *c->receiver);
                     reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
                     ++i;
                 }
                 for (auto& a : c->args) {
                     const Type* want = v->ty->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
                     reject_by_ref_lambda_escape(*a);
                 }
@@ -6181,12 +6179,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     size_t i = 0;
                     if (c->receiver) {
                         const Type* want = tt->recorded_params[0].get();
-                        const Type* got = check_value(c->receiver, want);
+                        const Type* got = check_script_arg_value(c->receiver, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle receiver type mismatch (expected " + want->to_string() +
                                 ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 c->receiver->loc.line, c->receiver->loc.col);
-                        reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
                             "a function handle call", 0);
@@ -6194,12 +6191,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     }
                     for (auto& a : c->args) {
                         const Type* want = tt->recorded_params[i++].get();
-                        const Type* got = check_value(a, want);
+                        const Type* got = check_script_arg_value(a, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle argument type mismatch (expected " + want->to_string() +
                                 ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 a->loc.line, a->loc.col);
-                        reject_fixed_array_call_arg(want, *a);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *a,
                             "a function handle call", i);
@@ -6250,12 +6246,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             }
                             for (size_t i = 0; i < c->args.size(); ++i) {
                                 const Type* want = fty->recorded_params[i].get();
-                                const Type* got = check_value(c->args[i], want);
+                                const Type* got = check_script_arg_value(c->args[i], want);
                                 if (!types_compatible(want, got))
                                     sema_err("lambda argument type mismatch (expected " + want->to_string() +
                                         ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                         c->args[i]->loc.line, c->args[i]->loc.col);
-                                reject_fixed_array_call_arg(want, *c->args[i]);
                                 reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
                                 reject_by_ref_lambda_escape(*c->args[i]);
                             }
@@ -6274,12 +6269,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 }
                                 for (size_t i = 0; i < c->args.size(); ++i) {
                                     const Type* want = fty->recorded_params[i].get();
-                                    const Type* got = check_value(c->args[i], want);
+                                    const Type* got = check_script_arg_value(c->args[i], want);
                                     if (!types_compatible(want, got))
                                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
                                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                             c->args[i]->loc.line, c->args[i]->loc.col);
-                                    reject_fixed_array_call_arg(want, *c->args[i]);
                                     reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
                                 }
                                 e.ty = intern(*fty->recorded_ret);
@@ -6342,6 +6336,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             c->is_native = true; c->native_fn = nit->second.fn_ptr;
             c->native_binding_name = nit->first;
             ret_ty = &nit->second.ret; params = &nit->second.params;
+            if (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice)
+                sema_err("native function '" + c->name + "' returns a fixed array " + ret_ty->to_string() +
+                    " by value (the C ABI decays arrays to pointers); return a slice or write through a slice parameter",
+                    c->loc.line, c->loc.col);
             // arity + arg type check (method call: receiver is arg[0])
             size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
             if (nargs != params->size()) {
@@ -6361,6 +6359,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                  : mismatch_hint(want, got, c->receiver.get())),
                             c->receiver->loc.line, c->receiver->loc.col);
                     check_struct_arg_shape(*c->receiver, want);
+                    reject_fixed_array_native_arg(want, *c->receiver);
                     reject_large_native_aggregate(want, c->receiver->loc);
                     check_native_entry_shape(nit->first, 0, got, c->receiver->loc);   // RC52
                     // C3 (slice-escape safety Stage 2): a `retains=true` native
@@ -6399,6 +6398,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                  : mismatch_hint(want, got, c->args[i].get())),
                             c->args[i]->loc.line, c->args[i]->loc.col);
                     check_struct_arg_shape(*c->args[i], want);
+                    reject_fixed_array_native_arg(want, *c->args[i]);
                     reject_large_native_aggregate(want, c->args[i]->loc);
                     check_native_entry_shape(nit->first, off + i, got, c->args[i]->loc);   // RC52
                     // C3 (slice-escape safety Stage 2): a `retains=true` native
@@ -6561,7 +6561,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     }
                     for (size_t i = 0; i < c->args.size(); ++i) {
                         const Type* want = ssi->second.params[i];
-                        const Type* got = check_value(c->args[i], want);
+                        const Type* got = check_script_arg_value(c->args[i], want);
                         if (want && want->list_ref && tc_is_glist(got) && want->elem &&
                             got->struct_name + "$c" == want->elem->struct_name) {
                             // GA-LANG-14 phase 2: a list passed to `l: T[..]` is passed by reference: the callee gets its place
@@ -6587,7 +6587,6 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 mismatch_hint(want, got, c->args[i].get()),
                                 c->args[i]->loc.line, c->args[i]->loc.col);
                         check_struct_arg_shape(*c->args[i], want);
-                        reject_fixed_array_call_arg(want, *c->args[i]);   // TS3
                         // C5 retain guard (slice-escape safety Stage 2): this
                         // param is in the callee's retained_params set — the
                         // callee stores it (or a value derived from it) to a
@@ -6637,12 +6636,18 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // matching expected). Codegen materializes the arg case into a
         // compiler-hidden temp frame slot (CG::eval's CallExpr struct-arg
         // stash), reusing the existing hidden-pointer / arg-copy machinery.
-        if (is_registered_struct(ret_ty) && !allow_struct_ret_call &&
-            !(expected && is_registered_struct(expected) && ret_ty->same(*expected))) {
-            sema_err("a call returning struct '" + ret_ty->struct_name + "' is only allowed as a "
-                "`let x: " + ret_ty->struct_name + " = " + c->name + "(...);` initializer, a "
-                "`return " + c->name + "(...);` value, or a struct-by-value argument of "
-                "type '" + ret_ty->struct_name + "'", c->loc.line, c->loc.col);
+        if (is_by_value_aggregate(ret_ty) && !allow_struct_ret_call &&
+            !(expected && is_by_value_aggregate(expected) && ret_ty->same(*expected))) {
+            const std::string tname = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+                ? ("fixed array " + ret_ty->to_string())
+                : ("struct '" + ret_ty->struct_name + "'");
+            const std::string tshort = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+                ? ret_ty->to_string()
+                : ret_ty->struct_name;
+            sema_err("a call returning " + tname + " is only allowed as a "
+                "`let x: " + tshort + " = " + c->name + "(...);` initializer, a "
+                "`return " + c->name + "(...);` value, or a by-value argument of "
+                "type '" + tshort + "'", c->loc.line, c->loc.col);
         }
         e.ty = ret_ty; return ret_ty;
     }
@@ -7878,11 +7883,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // a binary operand reaches here with expected==nullptr and is rejected
         // by the annotation check above.
         if (!expected->is_slice && aggregate_cast_init != &e &&
-            struct_lit_array_init != &e && !global_init_arraylits.count(al)) {
+            struct_lit_array_init != &e && fixed_array_value_init != &e &&
+            !global_init_arraylits.count(al)) {
             sema_err("a fixed-array array literal may only appear as a `let`/`const` "
-                "initializer or struct literal field in v1 (fixed-array call args / returns are not "
-                "supported); use a slice `" + expected->elem->to_string() +
-                "[]` for arg-passing, or assign the literal to a local first",
+                "initializer, struct literal field, call argument, or return value; "
+                "use a slice `" + expected->elem->to_string() +
+                "[]` if you need a dynamic view, or assign the literal to a local first",
                 al->loc.line, al->loc.col);
         }
         const Type* elem_ty = expected->elem.get();
@@ -7897,12 +7903,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         const Expr* saved_struct_lit_array_init = struct_lit_array_init;
         const bool allow_nested_fixed_arr =
-            !expected->is_slice && struct_lit_array_init == &e &&
+            !expected->is_slice &&
+            (struct_lit_array_init == &e || fixed_array_value_init == &e) &&
             elem_ty->array_len > 0 && !elem_ty->is_slice;
         for (auto& el : al->elements) {
+            const Expr* saved_fixed_array_value_init = fixed_array_value_init;
             struct_lit_array_init = allow_nested_fixed_arr ? el.get() : nullptr;
+            fixed_array_value_init = nullptr;
             const Type* got = check_value(el, elem_ty);
             struct_lit_array_init = saved_struct_lit_array_init;
+            fixed_array_value_init = saved_fixed_array_value_init;
             warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
@@ -8133,7 +8143,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     if (auto* rs = ast_as<ReturnStmt*>(&s)) {
         returns = true;
         if (rs->value) {
+            const Expr* saved_fixed_array_value_init = fixed_array_value_init;
+            fixed_array_value_init = (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice) ? rs->value.get() : nullptr;
             const Type* vt = check_value(rs->value, ret_ty, true);
+            fixed_array_value_init = saved_fixed_array_value_init;
             const bool ret_list = ret_ty && tc::is_growable(ret_ty);   // already refused where the function is declared: one message
             if (vt && vt->list_ref && !ret_list)
                 sema_err("a list parameter cannot be returned: the caller already has the list", rs->loc.line, rs->loc.col);

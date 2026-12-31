@@ -1,0 +1,7 @@
+// expect-error: a call returning fixed array i64[4] is only allowed
+// GA-LANG-10 Slice B: a discarded call returning a fixed array is still rejected.
+fn mk() -> i64[4] { return [1, 2, 3, 4]; }
+fn main() -> i64 {
+    mk();
+    return 0;
+}

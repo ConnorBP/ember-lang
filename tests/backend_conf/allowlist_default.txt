@@ -248,6 +248,7 @@ valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,aggregate_p
 valid_fix_x86tw_postfix_aggregates.ember	refused:aggregate_slot
 valid_fix_x86tw_struct_copy_sites.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fix_x86tw_try_nested_constructs.ember	refused:Throw,aggregate_slot
+valid_fixed_array_by_value.ember	refused:CallIndirect,CallTargetGuard,CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fmt.ember	refused:ConstStringRef,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
 valid_fn_types.ember	refused:CallIndirect,CallTargetGuard,aggregate_param,struct_arg
 valid_for_each.ember	refused:aggregate_slot

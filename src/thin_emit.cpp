@@ -62,6 +62,12 @@ static bool is_registered_struct(const Type* t, const StructLayoutTable* structs
            structs->count(t->struct_name) != 0;
 }
 
+// Script-ABI by-value aggregate: a registered struct or a fixed array T[N].
+// Native calls (CallNative) continue to use is_registered_struct strictly.
+static bool is_by_value_agg(const Type* t, const StructLayoutTable* structs) {
+    return is_registered_struct(t, structs) || (t && t->array_len > 0 && !t->is_slice);
+}
+
 static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
     if (!t) return 8;
     if (t->is_slice || t->is_lambda) return 16;
@@ -78,7 +84,7 @@ static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
 
 static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
     if (t && (t->is_slice || t->is_lambda)) return 2;
-    if (is_registered_struct(t, structs)) return (structs->find(t->struct_name)->second.size + 7) / 8;
+    if (is_by_value_agg(t, structs)) return (value_bytes(t, structs) + 7) / 8;
     return 1;
 }
 
@@ -2233,7 +2239,7 @@ struct EmitCtx {
                 const Type* pt = p.ty;
                 if (pt == nullptr) continue;  // skip __struct_ret_ptr sentinel
                 SysVArgClass cls = classify_sysv_arg(pt, structs(), state);
-                const bool is_struct = is_registered_struct(pt, structs());
+                const bool is_struct = is_by_value_agg(pt, structs());
                 switch (cls.kind) {
                 case SysVArgClass::Kind::ZeroSize:
                     break;
@@ -2356,10 +2362,10 @@ struct EmitCtx {
         for (const auto& p : thf.frame.params) {
             const Type* pt = p.ty;
             if (pt == nullptr) continue;  // skip the __struct_ret_ptr sentinel
-            bool is_struct = is_registered_struct(pt, structs());
+            bool is_struct = is_by_value_agg(pt, structs());
             if (is_struct) {
-                // struct param: spill ceil(size/8) words with last-word byte trimming
-                const int32_t struct_bytes = registered_struct_size(pt);
+                // struct / fixed-array param: spill ceil(size/8) words with last-word byte trimming
+                const int32_t struct_bytes = agg_size(pt);
                 int32_t wcount = words_for_type(pt, structs());
                 int32_t byte_pos = 0;
                 for (int w = 0; w < wcount; ++w) {
@@ -2405,7 +2411,7 @@ struct EmitCtx {
     // ─── call emission (shared arg-stash + ABI reg reload for all 4 call kinds) ───
     // Returns true if the call returns a struct by ptr (hidden word-0 ABI).
     bool call_returns_struct_by_ptr(const Type* ret_type) const {
-        return is_registered_struct(ret_type, structs());
+        return is_by_value_agg(ret_type, structs());
     }
 
     // Build the operand word layout from the instr's args[]/arg_types[]/arg_frame_offs[].
@@ -2469,9 +2475,12 @@ struct EmitCtx {
         if (!is_registered_struct(t, structs())) return 0;
         return structs()->find(t->struct_name)->second.size;
     }
+    int32_t agg_size(const Type* t) const {
+        return is_by_value_agg(t, structs()) ? value_bytes(t, structs()) : 0;
+    }
     static bool win64_reg_sized(int32_t sz) { return sz == 1 || sz == 2 || sz == 4 || sz == 8; }
     bool native_struct_ret_in_rax(const ThinInstr& in) const {
-        return in.op == ThinOp::CallNative && call_returns_struct_by_ptr(in.ret_type) &&
+        return in.op == ThinOp::CallNative && is_registered_struct(in.ret_type, structs()) &&
                win64_reg_sized(registered_struct_size(in.ret_type));
     }
 
@@ -2592,9 +2601,11 @@ struct EmitCtx {
         arg_classes.reserve(ops.size());
         for (const auto& op : ops) {
             if (op.is_struct) {
-                const int32_t sz = registered_struct_size(op.ty);
-                if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
-                    (int64_t(sz) + 7) / 8 > op.words)
+                const bool native_call = (in.op == ThinOp::CallNative);
+                const int32_t sz = native_call ? registered_struct_size(op.ty) : agg_size(op.ty);
+                const bool ok_ty = native_call ? is_registered_struct(op.ty, structs())
+                                               : is_by_value_agg(op.ty, structs());
+                if (!ok_ty || sz < 0 || (int64_t(sz) + 7) / 8 > op.words)
                     throw std::runtime_error("emit_x64: struct argument of unknown layout");
             }
             arg_classes.push_back(classify_sysv_arg(op.ty, structs(), state));
@@ -2656,7 +2667,7 @@ struct EmitCtx {
                 break;
             case SysVArgClass::Kind::Memory: {
                 if (op.is_struct) {
-                    const int32_t sz = registered_struct_size(op.ty);
+                    const int32_t sz = (in.op == ThinOp::CallNative) ? registered_struct_size(op.ty) : agg_size(op.ty);
                     if (sz > 0) copy_bytes(Reg::rsp, cls.stack_offset, Reg::rbp, op.struct_frame_off, sz);
                     rax_vreg = 0;
                 } else if (op.ty && op.ty->is_float()) {
@@ -2680,7 +2691,7 @@ struct EmitCtx {
             case SysVArgClass::Kind::DirectRegs: {
                 const int32_t soff = stage_off[i];
                 if (op.is_struct) {
-                    const int32_t sz = registered_struct_size(op.ty);
+                    const int32_t sz = (in.op == ThinOp::CallNative) ? registered_struct_size(op.ty) : agg_size(op.ty);
                     const int32_t sz8 = ((sz + 7) / 8) * 8;
                     e.xor_eax_eax();
                     for (int32_t o = 0; o < sz8; o += 8) e.store_reg_mem(Reg::rsp, soff + o, Reg::rax);
@@ -2803,8 +2814,8 @@ struct EmitCtx {
                 // (layout size 0, which sema accepts by value) is legal: it
                 // takes 0 stash words and copies nothing (RV7: size 0 is not
                 // "unregistered").
-                const int32_t sz = registered_struct_size(op.ty);
-                if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
+                const int32_t sz = agg_size(op.ty);
+                if (!is_by_value_agg(op.ty, structs()) || sz < 0 ||
                     (int64_t(sz) + 7) / 8 > op.words)
                     throw std::runtime_error("emit_x64: struct argument of unknown layout");
                 if (sz > 0) {

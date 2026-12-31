@@ -457,9 +457,8 @@ struct ThinLowerer {
     }
     static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
         if (t && (t->is_slice || t->is_lambda)) return 2;
-        if (is_struct_value_type(t, structs)) {
-            auto it = structs->find(t->struct_name);
-            if (it != structs->end()) return (it->second.size + 7) / 8;
+        if (is_struct_value_type(t, structs) || (t && t->array_len > 0 && !t->is_slice)) {
+            return (value_bytes(t, structs) + 7) / 8;
         }
         return 1;
     }
@@ -476,12 +475,15 @@ struct ThinLowerer {
         return is_struct_value_type(t, ctx.structs);
     }
     bool returns_struct_by_ptr() const {
-        return is_struct_value_type(f.ret.get(), ctx.structs);
+        return is_by_value_aggregate(f.ret.get());
     }
     int32_t struct_size(const Type* t) const {
         if (!is_struct_value_type(t, ctx.structs)) return 0;
         auto it = ctx.structs->find(t->struct_name);
         return it == ctx.structs->end() ? 0 : it->second.size;
+    }
+    int32_t agg_size(const Type* t) const {
+        return is_by_value_aggregate(t) ? value_bytes(t, ctx.structs) : 0;
     }
     // Look up a native binding by name from ctx.natives (mirrors CG::native_named).
     const NativeSig* native_named(const std::string& name) const {
@@ -832,8 +834,8 @@ struct ThinLowerer {
         if (auto* es = ast_as<const ExprStmt*>(&s)) { count_struct_temps_expr(*es->expr, total); return; }
         if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
             if (rs->value && returns_struct_by_ptr()) {
-                if (ast_as<const StructLit*>(rs->value.get()) &&
-                    rs->value->ty && is_registered_struct_ty(rs->value->ty))
+                if ((ast_as<const StructLit*>(rs->value.get()) || ast_as<const ArrayLit*>(rs->value.get())) &&
+                    rs->value->ty && is_by_value_aggregate(rs->value->ty))
                     total += value_bytes(rs->value->ty, ctx.structs);
             }
             if (rs->value) count_struct_temps_expr(*rs->value, total);
@@ -881,7 +883,7 @@ struct ThinLowerer {
         if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_struct_temps_expr(*c->receiver, total);
             for (auto& a : c->args) {
-                if (a->ty && is_registered_struct_ty(a->ty) &&
+                if (a->ty && is_by_value_aggregate(a->ty) &&
                     !ast_as<const Ident*>(a.get()))
                     total += value_bytes(a->ty, ctx.structs);
                 count_struct_temps_expr(*a, total);
@@ -2557,7 +2559,7 @@ struct ThinLowerer {
         for (size_t i = 0; i < f.params.size(); ++i) {
             const Type* pt = f.params[i].ty.get();
             int wcount = words_for_type(pt, ctx.structs);
-            bool is_struct = is_registered_struct_ty(pt);
+            bool is_struct = is_by_value_aggregate(pt);
             int32_t off = alloc_local(f.params[i].name, pt);
             if (f.is_lambda && i == 0) {
                 lambda_env_off = off;  // #20: record __env's frame slot
@@ -2570,7 +2572,7 @@ struct ThinLowerer {
             ps.name = f.params[i].name; ps.ty = pt; ps.off = off;
             ps.word0 = param_word; ps.nwords = wcount;
             if (is_struct) {
-                int32_t struct_bytes = struct_size(pt);
+                int32_t struct_bytes = agg_size(pt);
                 int32_t byte_pos = 0;
                 for (int w = 0; w < wcount; ++w) {
                     int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);
@@ -3186,6 +3188,14 @@ struct ThinLowerer {
 
 // ─────────────── store_value_to_frame (mirrors CG::store_value_to_memory) ───────────────
 void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t dst_off, Loc loc) {
+    if (is_by_value_aggregate(t)) {
+        if (auto* call = ast_as<const CallExpr*>(&value)) {
+            if (is_by_value_aggregate(call->ty) && !call->elided) {
+                lower_call(*call, dst_off, 0, loc);  // write straight through the hidden ptr
+                return;
+            }
+        }
+    }
     if (is_registered_struct_ty(t)) {
         const StructLayout& layout = ctx.structs->at(t->struct_name);
         if (auto* lit = ast_as<const StructLit*>(&value)) {
@@ -3195,12 +3205,6 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
                     store_value_to_frame(*kv.second, fit->second.ty, dst_off + fit->second.offset, kv.second->loc);
             }
             return;
-        }
-        if (auto* call = ast_as<const CallExpr*>(&value)) {
-            if (is_registered_struct_ty(call->ty) && !call->elided) {
-                lower_call(*call, dst_off, 0, loc);  // write straight through the hidden ptr
-                return;
-            }
         }
     }
     if (t && t->array_len > 0) {
@@ -4785,15 +4789,15 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // fall through to the dedicated lowering below
         // ---- simple (non-compound) assignment ----
         if (!a->compound) {
-            // struct-local/global REASSIGNMENT (`s = mk()` where mk returns a struct)
+            // aggregate-local/global REASSIGNMENT (`x = mk()` where mk returns a struct or fixed array)
             if (auto* call = ast_as<const CallExpr*>(a->value.get())) {
                 const Type* ct = call->ty;
-                if (is_struct_value_type(ct, ctx.structs)) {
+                if (is_by_value_aggregate(ct)) {
                     if (auto* id = ast_as<Ident*>(a->target.get())) {
                         auto it = locals.find(id->name);
                         if (it != locals.end()) {
                             LoweredValue v = lower_call(*call, it->second, 0, loc);
-                            return v;  // the call wrote through the hidden ptr; value is the struct (aggregate)
+                            return v;  // the call wrote through the hidden ptr; value is the aggregate
                         }
                         int32_t goff = 0; const Type* gty = nullptr;
                         if (resolve_global(id->name, goff, gty)) {
@@ -4801,7 +4805,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                             // (RC30: pooled; a discarding statement releases it)
                             int32_t temp_off = acquire_value_temp(ct);
                             lower_call(*call, temp_off, 0, loc);
-                            copy_frame_global(goff, temp_off, struct_size(ct), loc);
+                            copy_frame_global(goff, temp_off, agg_size(ct), loc);
                             // R1: the expression's value is the FRAME temp that
                             // holds it. `goff` is a globals-block offset; as an
                             // Aggregate frame_off it addressed [x29 + goff]
@@ -5239,15 +5243,11 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
     if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
     const Type* ret_ty = c.ty;
-    bool ret_struct = ret_ty && is_registered_struct_ty(ret_ty);
+    bool ret_struct = ret_ty && is_by_value_aggregate(ret_ty);
     // F50 / K1: a lambda result is a 2-word {slot, env} pair exactly like a
     // slice {ptr, len} (both emitters return it in x0:x1 / rax:rdx), so it
     // takes the pair path: two consecutive vregs, homed into a 16-byte temp.
     bool ret_slice = ret_ty && (ret_ty->is_slice || ret_ty->is_lambda);
-    if (ret_ty && ret_ty->array_len > 0) {
-        fail("fixed-array return values are not supported");
-        return { LoweredValue::Scalar, 0, 0, ret_ty };
-    }
 
     // Build the operand plan (receiver first, then args), word-indexed.
     struct Operand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; bool is_float; };
@@ -5256,7 +5256,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     auto add_operand = [&](const Expr* oe) {
         const Type* t = oe->ty;
         int w = words_for_type(t, ctx.structs);
-        bool is_struct = is_registered_struct_ty(t);
+        bool is_struct = is_by_value_aggregate(t);
         bool is_float = t && t->is_float() && !is_struct;
         ops.push_back({oe, t, next_slot, w, is_struct, is_float});
         next_slot += w;
@@ -5421,7 +5421,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 auto it = locals.find(id->name);
                 if (it != locals.end()) {
                     int32_t src = it->second;
-                    const int32_t n = struct_size(op.ty);
+                    const int32_t n = agg_size(op.ty);
                     if (n > 0 && (ranges_overlap(later, src, int64_t(src) + n) ||
                                   (!later_calls.empty() && later_calls[op_i] && local_view_exposed(id->name)))) {
                         int32_t temp_off = acquire_value_temp(op.ty);
@@ -5447,7 +5447,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 if (resolve_global(id->name, goff, gty)) {
                     // copy global -> temp, use temp as the source
                     int32_t temp_off = acquire_value_temp(op.ty);  // RC30
-                    copy_global_frame(temp_off, goff, struct_size(op.ty), op.e->loc);
+                    copy_global_frame(temp_off, goff, agg_size(op.ty), op.e->loc);
                     arg_value_temps.push_back(temp_off);
                     if (ctx.use_gc_env) {
                         // R2-3: clear the pooled copy's GC words right after the call
@@ -5467,6 +5467,17 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 in.arg_frame_offs.push_back(temp_off);
                 in.arg_types.push_back(op.ty);
                 arg_value_temps.push_back(temp_off);
+                continue;
+            }
+            if (auto* al = ast_as<const ArrayLit*>(op.e)) {
+                int32_t temp_off = acquire_value_temp(op.ty);  // RC30
+                store_value_to_frame(*al, op.ty, temp_off, op.e->loc);
+                in.args.push_back(0);
+                in.arg_frame_offs.push_back(temp_off);
+                in.arg_types.push_back(op.ty);
+                arg_value_temps.push_back(temp_off);
+                if (ctx.use_gc_env)
+                    collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, copy_gc_words);
                 continue;
             }
             if (auto* call = ast_as<const CallExpr*>(op.e)) {
@@ -5491,13 +5502,6 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
             in.arg_types.push_back(op.ty);
             arg_value_temps.push_back(sv.frame_off);  // released only if a pooled temp
         } else {
-            if (op.ty && op.ty->array_len > 0) {
-                // The call ABI has no by-value fixed-array form (the callee's
-                // param spill takes ONE word): passing one used to hand the
-                // callee an 8-byte scalar load of the array (or garbage).
-                fail("fixed-array by-value call arguments are not supported");
-                return { LoweredValue::Scalar, 0, 0, ret_ty };
-            }
             LoweredValue av = lower_expr(*op.e);
             if (needs_root_snapshot(av, later))
                 snaps.push_back({in.args.size(), snapshot_store(av, op.e->loc), av.ty, av.kind == LoweredValue::Slice});
@@ -5541,7 +5545,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     VReg keyed_dest_vreg = 0;
     if (ret_struct && ctx.keyed_dispatch && !c.is_native && !c.cross_module_unresolved &&
         !in.args.empty() && !in.arg_frame_offs.empty()) {
-        const int32_t n = struct_size(ret_ty);
+        const int32_t n = agg_size(ret_ty);
         if (dest_is_private_temp) {
             zero_frame_bytes(hidden_dest_off, n, loc);  // our own fresh temp: no alias
         } else {
@@ -5635,7 +5639,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     for (int32_t go : copy_gc_words) emit_zero_gc_slot(go, loc);
     if (keyed_tmp != 0) {
         // TC64: hand the (possibly still zero) result to the real destination.
-        const int32_t n = struct_size(ret_ty);
+        const int32_t n = agg_size(ret_ty);
         if (keyed_dest_vreg != 0) copy_frame_vptr(keyed_dest_vreg, keyed_tmp, n, loc);
         else                      copy_frame_frame(keyed_dest_off, keyed_tmp, n, loc);
         release_value_temp(keyed_tmp);
@@ -5838,7 +5842,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         if (auto* call = ast_as<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
-            if (is_registered_struct_ty(ct) && !call->elided) {
+            if (is_by_value_aggregate(ct) && !call->elided) {
                 int32_t off = reserve(ct);
                 lower_call(*call, off, 0, loc);  // written through the hidden ptr
                 bind(off, ct);
@@ -6008,13 +6012,13 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (auto* id = ast_as<const Ident*>(rs->value.get())) {
                     auto lit = locals.find(id->name);
                     if (lit != locals.end()) {
-                        copy_frame_vptr(hptr, lit->second, struct_size(f.ret.get()), loc);
+                        copy_frame_vptr(hptr, lit->second, agg_size(f.ret.get()), loc);
                     } else {
                         int32_t goff = 0; const Type* gty = nullptr;
                         if (resolve_global(id->name, goff, gty))
-                            copy_global_vptr(hptr, goff, struct_size(f.ret.get()), loc);
+                            copy_global_vptr(hptr, goff, agg_size(f.ret.get()), loc);
                         else {
-                            fail("struct return of an unresolved identifier");
+                            fail("aggregate return of an unresolved identifier");
                             return;
                         }
                     }
@@ -6023,19 +6027,24 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 } else if (auto* sl = ast_as<const StructLit*>(rs->value.get())) {
                     int32_t temp_off = acquire_value_temp(f.ret.get());  // RC30
                     store_value_to_frame(*sl, f.ret.get(), temp_off, loc);
-                    copy_frame_vptr(hptr, temp_off, struct_size(f.ret.get()), loc);
+                    copy_frame_vptr(hptr, temp_off, agg_size(f.ret.get()), loc);
+                    release_value_temp(temp_off);
+                } else if (auto* al = ast_as<const ArrayLit*>(rs->value.get())) {
+                    int32_t temp_off = acquire_value_temp(f.ret.get());  // RC30
+                    store_value_to_frame(*al, f.ret.get(), temp_off, loc);
+                    copy_frame_vptr(hptr, temp_off, agg_size(f.ret.get()), loc);
                     release_value_temp(temp_off);
                 } else {
-                    // K3: any other struct-valued expression (a field, an
+                    // K3: any other aggregate-valued expression (a field, an
                     // element, a ternary, a same-type cast) — copy its full
                     // value through the hidden pointer. Previously nothing was
                     // written and the caller read its uninitialized temp.
                     LoweredValue v = lower_expr(*rs->value);
                     if (!agg_ok(v)) {
-                        fail("struct return value shape is not supported");
+                        fail("aggregate return value shape is not supported");
                         return;
                     }
-                    copy_frame_vptr(hptr, v.frame_off, struct_size(f.ret.get()), loc);
+                    copy_frame_vptr(hptr, v.frame_off, agg_size(f.ret.get()), loc);
                     release_value_temp(v.frame_off);  // RC30: copied out
                 }
             }

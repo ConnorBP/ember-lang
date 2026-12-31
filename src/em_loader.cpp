@@ -446,8 +446,9 @@ bool ir_same_type(const Type* a, const Type& b) {
 // registered struct; struct types carry Prim::Void, opaque handles such as
 // `string` carry a scalar prim).
 bool ir_by_value_struct(const Type& t) {
-    return !t.struct_name.empty() && t.prim == Prim::Void && !t.is_slice &&
-           t.array_len == 0 && !t.is_fn_handle;
+    return (!t.struct_name.empty() && t.prim == Prim::Void && !t.is_slice &&
+            t.array_len == 0 && !t.is_fn_handle) ||
+           (t.array_len > 0 && !t.is_slice);
 }
 
 bool ir_signature_matches(const ThinFunction& thf, const EmSignature& sig, std::string& why) {
