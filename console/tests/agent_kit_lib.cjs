@@ -118,7 +118,7 @@ function mcpSession(kit, o = {}) {
 /** One HTTP request to 127.0.0.1:port with any headers (the Host too: a library would not let us lie about it). Gives { status, headers, body } (body a string). */
 function httpRaw(port, o = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method: o.method || 'GET', path: o.path || '/', headers: o.headers || {}, agent: false }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, method: o.method || 'GET', path: o.path || '/', headers: { ...(o.body !== undefined && o.body !== null ? { 'content-length': Buffer.byteLength(o.body) } : {}), ...(o.headers || {}) }, agent: false }, (res) => {
       const parts = [];
       res.on('data', (d) => parts.push(d));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts).toString('utf8'), raw: Buffer.concat(parts) }));
