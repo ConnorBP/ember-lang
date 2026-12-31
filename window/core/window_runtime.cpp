@@ -32,7 +32,7 @@ bool ew_test_fault(const char* name, bool on) {
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
                               {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
                               {"sound_charges", &Faults::sound_charges}, {"no_list_memory", &Faults::no_list_memory},
-                              {"no_memory_note", &Faults::no_memory_note}};
+                              {"no_memory_note", &Faults::no_memory_note}, {"warnings_stay", &Faults::warnings_stay}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
 #else
@@ -68,7 +68,14 @@ void ListMemory::release(void* p, size_t) { std::free(p); }
 
 void Diag::add(const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
     if (std::strcmp(kind, "warn") != 0 && std::strcmp(kind, "trap") != 0 && std::strcmp(kind, "draw") != 0) failed = true;
-    if (records >= kMaxDiagRecords) return;
+    if (records >= kMaxDiagRecords) {        // full: a warning is left out, and what is no warning takes the place of the last one
+        if (std::strcmp(kind, "warn") == 0 || faults().warnings_stay) return;
+        const size_t at = text.compare(0, 5, "warn\t") == 0 && text.find("\nwarn\t") == std::string::npos ? 0 : text.rfind("\nwarn\t");
+        if (at == std::string::npos) return;
+        const size_t from = at == 0 ? 0 : at + 1;
+        text.erase(from, text.find('\n', from) + 1 - from);
+        --records;
+    }
     ++records;
     text += kind; text += '\t'; text += std::to_string(line); text += '\t'; text += std::to_string(col); text += '\t';
     for (char c : msg) text += (c == '\t' || c == '\n' || c == '\r') ? ' ' : c;

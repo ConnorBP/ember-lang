@@ -140,6 +140,40 @@ EW_TEST(a_full_engine_is_no_verdict_on_a_run) {
     ew_destroy(r);
 }
 
+// At most 50 lines come back. Warnings may not take the room of what stopped the game: 60 of them used to hide the error, and the trap.
+EW_TEST(warnings_do_not_hide_an_error_or_a_trap) {
+    std::string warns;
+    for (int i = 0; i < 60; ++i) warns += "enum E" + std::to_string(i) + " : u8 { A, B }\nfn w" + std::to_string(i) + "(e: E" + std::to_string(i) + ") { match (e) { E" + std::to_string(i) + "::A => { } } }\n";
+    auto count = [](const std::string& d, const char* kind) { int n = 0; for (const std::string& l : split(d, '\n')) n += l.compare(0, std::strlen(kind), kind) == 0 && l[std::strlen(kind)] == '\t'; return n; };
+    Game fine(warns + "@on_step fn s() { }");
+    CHECK_EQ(fine.status(), (int)EW_RUNNING);
+    CHECK_EQ(count(fine.diag(), "warn"), 50);                       // (else this test looks at nothing)
+    Game wrong(warns + "@on_step fn s() { let x: i64 = nowhere; }");
+    CHECK_EQ(wrong.status(), (int)EW_NOT_STARTED);
+    CHECK_EQ(count(wrong.diag(), "sema"), 1); CHECK_EQ(count(wrong.diag(), "warn"), 49);
+    CHECK(wrong.diag().find("nowhere") != std::string::npos);
+    Game trap(warns + "global a: i64[2];\n@on_step fn s() { a[step() + 1] = 1; }");
+    CHECK_EQ(trap.step(), (int)EW_TRAPPED);
+    CHECK_EQ(count(trap.diag(), "trap"), 1); CHECK_EQ(count(trap.diag(), "warn"), 49);
+    // errors alone: the first 50, in their order
+    std::string many = "@on_step fn s() {\n"; for (int i = 0; i < 70; ++i) many += "nothing" + std::to_string(i) + "();\n";
+    Game all(many + "}");
+    CHECK_EQ(count(all.diag(), "sema"), 50); CHECK(all.diag().find("'nothing0'") != std::string::npos); CHECK(all.diag().find("'nothing69'") == std::string::npos);
+    // the only warning stands at the very beginning, or at the end
+    for (const bool first : {true, false}) {
+        Diag d;
+        if (first) d.add("warn", 1, 1, "w");
+        for (uint32_t i = 0; i + 1 < kMaxDiagRecords; ++i) d.add("sema", i, 0, "x");
+        if (!first) d.add("warn", 1, 1, "w");
+        d.add("warn", 2, 2, "w"); d.add("trap", 7, 7, "t"); d.add("trap", 8, 8, "t");
+        CHECK_EQ(d.records, kMaxDiagRecords); CHECK_EQ(count(d.text, "warn"), 0); CHECK_EQ(count(d.text, "trap"), 1); CHECK_EQ(count(d.text, "sema"), 49);
+    }
+    ew_test_fault("warnings_stay", true);                           // the control
+    Game hidden(warns + "@on_step fn s() { let x: i64 = nowhere; }");
+    ew_test_fault_clear();
+    CHECK_EQ(count(hidden.diag(), "sema"), 0);
+}
+
 namespace {
 // recursion of five kinds, to the depth `n`
 std::string recursion(int kind, int n) {

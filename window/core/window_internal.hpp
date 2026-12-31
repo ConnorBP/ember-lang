@@ -42,6 +42,7 @@ struct Faults {
     bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
     bool no_list_memory = false;        // no fault but a state: the engine has no memory for a block of a list or map
     bool no_memory_note = false;        // that such a block was refused is not noted
+    bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
