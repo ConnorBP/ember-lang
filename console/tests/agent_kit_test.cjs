@@ -992,7 +992,7 @@ global n: i64 = 0;
     check(none.result.isError === true && /no report has come in yet/.test(none.result.content[0].text), 'mcp: ember_live with report before any: a plain message');
     const a = await s.call(call(4, {}));
     const url = (/(http:\/\/127\.0\.0\.1:\d+\/)/.exec(a.result.content[0].text) || [])[1];
-    check(!a.result.isError && !!url, 'mcp: ember_live returns the address at once (' + url + ')');
+    check(!a.result.isError && !!url && /does NOT see this answer: write the address to them now/.test(a.result.content[0].text), 'mcp: ember_live returns the address at once (' + url + ') and says that the person has not seen it yet');
     const b = await s.call(call(5, {}));
     check(/already serving http:\/\/127\.0\.0\.1:\d+\//.test(b.result.content[0].text) && b.result.content[0].text.includes(url), 'mcp: a second call gives the same address');
     const page = await httpRaw(+new URL(url).port, { headers: { Host: '127.0.0.1:' + new URL(url).port } });

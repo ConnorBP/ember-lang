@@ -11,7 +11,7 @@ For the full list of console functions read the `ember-console` skill, or ask `d
 
 ## The loop (do all of it, every time)
 
-0. **If the person wants to watch or play while you build** ("let me watch", "show me as you go"), open the live page before you write anything: `ember_live` (shell: `node ember-kit.mjs live game`, started in the background, it runs until it is ended). It gives an address on this computer (http://127.0.0.1:PORT/). Tell them at once: "Open this and watch, it follows every save." It can start with the starter game; your first version takes its place. Otherwise offer it as soon as the first small version checks.
+0. **If the person wants to watch or play while you build** ("let me watch", "show me as you go"), open the live page before you write anything: `ember_live` (shell: `node ember-kit.mjs live game`, started in the background, it runs until it is ended). It gives an address on this computer (http://127.0.0.1:PORT/). Write the address to them at once, before your next step: "Open http://127.0.0.1:PORT/ and watch, it follows every save." They do not see the results of your tools, so an address that you only mention at the end comes too late. It can start with the starter game; your first version takes its place. Otherwise offer it as soon as the first small version checks.
 1. **Say the idea in one sentence** to yourself: what does the player do, what do they see, how do they win or lose.
 2. **Write the smallest playable version first** in `game/main.ember`: something moves, the player can do one thing, there is a score or a goal. Not a title screen and menus first.
 3. **Check it**: `ember_check` (MCP) or `node ember-kit.mjs check game`. Fix the FIRST problem, run again; later ones are often caused by it.

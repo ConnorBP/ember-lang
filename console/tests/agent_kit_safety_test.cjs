@@ -748,6 +748,20 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       const e1 = await ends(KIT);
       const e2 = await ends(mutant('live-endmcp', 'try { await runMcp(env); } finally { await stopLive(); }', 'try { await runMcp(env); } finally { env.say("the MCP side is over"); }'));
       check(e1.exited && !e1.alive, 'live: when the MCP client closes its input the process ends and the address is dead');
+      const told = async (kit) => {   // the client ends the MCP server with a signal (Claude Code does): an open page hears it, it does not only lose the line
+        const sess = mcpSession(kit, { cwd: d, cache: lcache, site: SITE });
+        const a = await sess.call(call(1, 'ember_live', {}));
+        const port = +/http:\/\/127\.0\.0\.1:(\d+)\//.exec(a.result.content[0].text)[1];
+        const page = await httpRaw(port, { headers: { Host: '127.0.0.1:' + port } });
+        const token = /<meta name="ember-live" content="([0-9a-f]+)"/.exec(page.body)[1];
+        const ask = (now) => httpRaw(port, { path: '/__live/state?since=1' + (now ? '&now=1' : ''), headers: { Host: '127.0.0.1:' + port, 'x-ember-live': token } }).then((r) => JSON.parse(r.body), () => ({ lost: true }));
+        const waits = ask(false);
+        await ask(true); await ask(true);   // (when these are answered the one before them is waiting)
+        sess.p.kill('SIGTERM');
+        return waits;
+      };
+      const w1 = await told(KIT), w2 = await told(mutant('live-term', 'const leave = () => { setTimeout', 'const leave = () => { process.exit(0); setTimeout'));
+      check(w1.stop === true && w2.lost === true, 'live: the MCP server ended by a signal tells the open page first (' + JSON.stringify(w1) + '); control: without that the page only loses its connection (' + JSON.stringify(w2) + ')');
       check(!e2.exited && e2.alive, 'control (end): without the stop the address still answers after the MCP side is over (it had to be killed)');
     }
   }

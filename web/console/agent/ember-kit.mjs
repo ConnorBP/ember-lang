@@ -2590,7 +2590,7 @@ export async function cmdLive(env, a) {
   liveRun = server;
   const first = server.state;
   const lines = ['live: ' + server.url,
-    'Give the person this address now, to open in a browser on this computer: the game in ' + displayPath(path.resolve(server.target)) + ' runs there and the page follows every save of its files (' + (server.restart ? 'the game starts again at each save' : 'the running game goes on across a save, and starts again when its title or its @entry changed') + ').',
+    (a.mcp ? 'The person does NOT see this answer: write the address to them now, as your next words, before you go on ("Open ' + server.url + ' in a browser on this computer and watch").\nThe game in ' : 'Give the person this address now, to open in a browser on this computer: the game in ') + displayPath(path.resolve(server.target)) + ' runs there and the page follows every save of its files (' + (server.restart ? 'the game starts again at each save' : 'the running game goes on across a save, and starts again when its title or its @entry changed') + ').',
     first.ok ? 'version ' + first.good + ' compiled.' : 'the game does not compile yet: ' + first.errors[0].file + ':' + first.errors[0].line + ': ' + first.errors[0].msg + ' (the page waits for the first version that does).',
     'If the game stops with a fault while the person plays, the page sends a report by itself; they can also press "Send to my agent". You are not told: when they say that something went wrong, read it with: ' + (a.mcp ? 'ember_live with report=true' : 'node ember-kit.mjs live --report'),
     'This address works on this computer only, and ends with ' + (a.mcp ? 'this MCP server' : 'Ctrl+C') + '.'];
@@ -2634,7 +2634,7 @@ const MCP_TOOLS = [
     inputSchema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string' }, description: 'Test files (default all in tests/).' } }, additionalProperties: false } },
   { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Stops after 90 seconds and says how far it got.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' } }, additionalProperties: false } },
-  { name: 'ember_live', description: 'Serve the real Ember Pocket web app on this computer with the project\'s game open (http://127.0.0.1:PORT/): the person watches and plays in the browser while you build; at every save of the game\'s files the page swaps to the new version by itself (or shows file:line and message when it does not compile). When the person wants to watch, call it FIRST, before you write the game (it can start with the game that is there), and tell them the address. A second call gives the same address. With report=true: the last thing the person sent from the page; call it whenever they say "it crashed", "it broke" or "that was a bug" (a fault is sent by itself): what happened, file and line, tick, a picture, the ember_play call that repeats it, and whether it does. Ends with this server.',
+  { name: 'ember_live', description: 'Serve the real Ember Pocket web app on this computer with the project\'s game open (http://127.0.0.1:PORT/): the person watches and plays in the browser while you build; at every save of the game\'s files the page swaps to the new version by itself (or shows file:line and message when it does not compile). When the person wants to watch, call it FIRST, before you write the game (it can start with the game that is there), and write them the address at once, before your next call (they do not see the results of your tools). A second call gives the same address. With report=true: the last thing the person sent from the page; call it whenever they say "it crashed", "it broke" or "that was a bug" (a fault is sent by itself): what happened, file and line, tick, a picture, the ember_play call that repeats it, and whether it does. Ends with this server.',
     inputSchema: { type: 'object', properties: {
       path: { type: 'string', description: 'A .ember file or folder (default game).' },
       restart: { type: 'boolean', description: 'Start the game again at every save instead of keeping its state (a report then holds the whole play).' },
@@ -2814,7 +2814,8 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
       env.say = (t) => io.err('[ember-kit] ' + t + '\n');   // stdout carries protocol only
       env.site.say = env.say;
       console.log = (...a) => io.err(a.join(' ') + '\n');
-      process.on('SIGTERM', () => process.exit(0));
+      const leave = () => { setTimeout(() => process.exit(0), 1000); stopLive().catch(() => {}).then(() => process.exit(0)); };   // (an open live page hears that it is over)
+      process.on('SIGTERM', leave); process.on('SIGINT', leave);
       try { await runMcp(env); } finally { await stopLive(); }   // the live server, its watcher and its open connections end with the MCP server
       return 0;
     }

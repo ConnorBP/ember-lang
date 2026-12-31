@@ -1974,12 +1974,15 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 
 ## Agent kit phase 2: live page and reports (open)
 
-- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); one trial with a fresh agent (`claude -p --model haiku`) against a locally served staged site is still to do.
-- [ ] The live page reads no game values for the agent's use beyond `play --watch`; a report holds buttons, seed, saves, picture and the fault, not the game's globals at the end.
-- [ ] A hot swap changes history: the report then holds only the last version that ran from the start. `live --restart` is exact; a swap-aware replay (play the old version up to the swap tick, then the new one) is not built.
-- [ ] Reports do not repeat exactly for `gpu()` games (the kit answers 0), big saves/blobs, a gamepad plugged in or out, the left stick/WASD memory, and a resume after a fault. All are named in the report; none are solved.
-- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview); a report is made from the saves at the last cold start.
-- [ ] A click from another web site to the live address is refused (Origin/Sec-Fetch-Site): the person has to paste the address. Intended; noted as the cost of the guard.
-- [ ] `live` needs the web app's 64 files (about 16 MB) once; the optional slower engine (`ember_console_js.js`, 8 MB) is fetched only if the page asks.
+Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, last section). Still open:
+
+- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); two trials with Claude Code (haiku) are in the plan.
+- [ ] A hot swap changes history: the report then holds only the last version, played from the start, and says so. A play through all versions (the old one up to the swap tick, then the new one) is not built; `live --restart`, or Reset in the page, gives the whole story.
+- [ ] Reports are said not to repeat for `gpu()` games (the kit answers 0; Cairnlight faults at the same tick with another picture), big saves/blobs, a gamepad plugged in or out, and a resume after a fault. All are named in the report; none are solved.
+- [ ] A report holds buttons, seed, saves, picture and the place of the fault, not the game's globals at the end (`play --watch` gives them when it repeats).
+- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview).
+- [ ] A long play of a heavy game is checked for 20 seconds at most; the report then says that it was not checked to the end.
+- [ ] `live` started again has another address (a free port); an open page says so but cannot find the new one.
+- [ ] Other programs and users of the same computer can open the live address. Said on the page and in the skill; a one-time key in the address would keep other users out.
+- [ ] Browsers: only Chromium was driven; Firefox and Safari send the same headers but were not tried.
 - [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
-- [ ] No control for the rate limit (20 reports in ten seconds) in `agent_kit_safety_test.cjs`.

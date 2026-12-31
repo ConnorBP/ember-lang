@@ -227,7 +227,7 @@
     getState(version).then(function (st) {
       if (st.stop) {
         stopped = true; away = false;
-        say('Your agent\'s kit has stopped. The game still runs here, but no new versions come. Ask your agent for the live page again; it may have a new address.', 'warn');
+        say('Your agent\'s kit has stopped, so no new versions come here. Ask your agent for the live page again; it may have a new address.', 'warn');
         return;
       }
       if (away) { away = false; if (said) show(said[0], said[1]); }   // it answers again (the computer slept, or the kit was busy): the line says what it said before
@@ -236,7 +236,7 @@
     }, function (e) {
       if (e && e.other) { stopped = true; away = false; say('Your agent\'s kit was started anew. Reload this page to go on with it.', 'warn'); return; }
       away = true;
-      show('The kit on your computer does not answer. The game still runs here, but no new versions come. If this stays, ask your agent for the live page again.', 'warn');
+      show('The kit on your computer does not answer, so no new versions come for now. If this stays, ask your agent for the live page again.', 'warn');
       setTimeout(poll, 1500);
     });
   }
