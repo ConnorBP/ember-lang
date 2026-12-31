@@ -109,6 +109,12 @@ fn fw_row(list: u8[], n: i64) -> i64 {
     while (b < list.len && list[b] != 124) { b += 1; }
     return text(list[a..b]);
 }
+// the same where rows are asked for often: every row is w letters wide, filled up with | (found at once; the walk through a list costs 25 units a letter, and a page of the satchel writes a dozen names a tick)
+fn fw_pad(list: u8[], w: i64, n: i64) -> i64 {
+    let a: i64 = n * w; if (a < 0 || a + w > list.len) { return text(""); }
+    let mut b: i64 = a; while (b < a + w && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
+}
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
 fn fw_name(h: i64) -> i64 { fw_row("BRI|MOS|TAL|FEN|ASH|WIS|COR|LUM|SED|PIP|NOR|KIN", h % 12); return fw_row("A|EL|IN|O|WICK|ET|ORA|IE", (h / 12) & 7); }
 const FW_LINES: i64 = 40;

@@ -241,7 +241,7 @@ fn ob_mast_view() -> bool {
 }
 
 // ---- the screen ----
-fn ob_for(g: i64) -> i64 { return fw_row("FOR BREAD|FOR ROOF BEAMS|FOR THATCH|FOR TOOLS|FOR THE COLD STORE|FOR PANES|FOR THE WINTER STORE|FOR THE QUARRY", g); }
+fn ob_for(g: i64) -> i64 { return fw_pad("FOR BREAD|||||||||||FOR ROOF BEAMS||||||FOR THATCH||||||||||FOR TOOLS|||||||||||FOR THE COLD STORE||FOR PANES|||||||||||FOR THE WINTER STOREFOR THE QUARRY||||||", 20, g); }
 const OB_COL: i64[8] = [C_SAND, C_TIMBER, C_LICHEN, C_DIM, C_TEXT, C_SAND, C_TEXT, C_EMBER];
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
     let g: i64 = ob_og[s];
@@ -297,7 +297,7 @@ fn ob_panel() {
     }
 }
 fn ob_msg_text(m: i64) -> i64 {          // (row by row as the numbers OB_M_* run; 18: the link is to be chosen)
-    let x: i64 = fw_row("|THE ORDER IS FILLED: USE THE BOARD|THE WICKS BEGIN THE WORKSHOP|THE WICKS CARRY THE LOADS OVER|THE WICKS ARE DONE|DONE. |YOU TOOK THE ORDER. THE GOAL SAYS WHERE|FILL YOUR ORDER FIRST, OR GIVE IT UP|NO OPEN WATER NEAR: NO HARBOUR|A BOAT COMES TO THE WATER|NO EMPTY BOAT WITHIN REACH|NO ROOM FOR A LINE: CHOOSE AGAIN|THE VILLAGE BUILDS|YOU GAVE UP THE ORDER|2 EMBERSTONES AND A PART|THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|NO ROOM FOR A LINE WEST OF THE SQUARE|CHOOSE WHAT THEY BUILD: USE THE BOARD", m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    let x: i64 = fw_pad("|||||||||||||||||||||||||||||||||||||||THE ORDER IS FILLED: USE THE BOARD|||||THE WICKS BEGIN THE WORKSHOP|||||||||||THE WICKS CARRY THE LOADS OVER|||||||||THE WICKS ARE DONE|||||||||||||||||||||DONE. |||||||||||||||||||||||||||||||||YOU TOOK THE ORDER. THE GOAL SAYS WHEREFILL YOUR ORDER FIRST, OR GIVE IT UP|||NO OPEN WATER NEAR: NO HARBOUR|||||||||A BOAT COMES TO THE WATER||||||||||||||NO EMPTY BOAT WITHIN REACH|||||||||||||NO ROOM FOR A LINE: CHOOSE AGAIN|||||||THE VILLAGE BUILDS|||||||||||||||||||||YOU GAVE UP THE ORDER||||||||||||||||||2 EMBERSTONES AND A PART|||||||||||||||THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|||||||NO ROOM FOR A LINE WEST OF THE SQUARE||CHOOSE WHAT THEY BUILD: USE THE BOARD||", 39, m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
     if (m != OB_M_BLOCKED) { return x; }
     num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }

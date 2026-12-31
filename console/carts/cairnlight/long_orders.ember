@@ -34,10 +34,10 @@ const LD_M_GOT: i64 = 1; const LD_M_LOST: i64 = 2; const LD_M_WORK: i64 = 3; con
 const LD_M_BOOM: i64 = 10; const LD_M_SET: i64 = 11; const LD_M_UNLOAD: i64 = 12; const LD_M_NOROOM: i64 = 13;
 
 fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn = n; }
-fn ld_good_name(g: i64) -> i64 { return fw_row("GRAIN|LOGS|REED BALES|IRON|ICE|GLASS SAND|SALT|BLACK POWDER", g); }
-fn ld_work_name(g: i64) -> i64 { return fw_row("SODS|CINDERWOOD|REEDS|ORE|ICE|SAND|CRUST|ASH", g); }
+fn ld_good_name(g: i64) -> i64 { return fw_pad("GRAIN|||||||LOGS||||||||REED BALES||IRON||||||||ICE|||||||||GLASS SAND||SALT||||||||BLACK POWDER", 12, g); }
+fn ld_work_name(g: i64) -> i64 { return fw_pad("SODS||||||CINDERWOODREEDS|||||ORE|||||||ICE|||||||SAND||||||CRUST|||||ASH|||||||", 10, g); }
 // what each good fears, in the words of the order's board and of the first message
-fn ld_fear(g: i64) -> i64 { return fw_row("WET SPOILS IT|IT FLOATS|A SPARK EATS IT|IT IS HEAVY|IT MELTS BY DAY|BUMPS SPILL IT|WATER DISSOLVES IT|A FALL OR A FLAME", g); }
+fn ld_fear(g: i64) -> i64 { return fw_pad("WET SPOILS IT|||||IT FLOATS|||||||||A SPARK EATS IT|||IT IS HEAVY|||||||IT MELTS BY DAY|||BUMPS SPILL IT||||WATER DISSOLVES ITA FALL OR A FLAME|", 18, g); }
 
 // ---- loads as things ----
 fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
@@ -386,9 +386,9 @@ fn ld_plate(y: i64, c: i64, m: i64) {
 }
 fn ld_msg_text(m: i64) -> i64 {          // (row by row as the numbers LD_M_* run; 14 and 15: the second words of the boat and the cart). 39 letters fit on the screen
     let g: i64 = ld_mg;
-    if (m == LD_M_LOST) { return fw_row("THE GRAIN IS SPOILED. CUT 8 MORE SODS|THE LOAD IS LOST. WORK ANOTHER|THE BALES BURNED. CUT 12 MORE REEDS|THE LOAD IS LOST. WORK ANOTHER|THE ICE MELTED. CUT 4, CARRY BY NIGHT|THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUST|THE LOAD IS LOST. WORK ANOTHER", g); }
+    if (m == LD_M_LOST) { return fw_pad("THE GRAIN IS SPOILED. CUT 8 MORE SODS||THE LOAD IS LOST. WORK ANOTHER|||||||||THE BALES BURNED. CUT 12 MORE REEDS||||THE LOAD IS LOST. WORK ANOTHER|||||||||THE ICE MELTED. CUT 4, CARRY BY NIGHT||THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUSTTHE LOAD IS LOST. WORK ANOTHER|||||||||", 39, g); }
     if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
-    let x: i64 = fw_row("|A LOAD OF |||POT DOWN FIRST: A LOAD NEEDS BOTH ARMS|NO ROOM FOR IT|YOU LET GO OF IT TO SWIM|A LOAD CANNOT CLIMB. YOU SET IT DOWN|IT RIDES IN THE BOAT|A CART CARRIES ONE KIND AT A TIME|THE POWDER WENT OFF: 8 ASH AND A BLAZE||THE LOADS ARE SET ASHORE|NO ROOM TO SET IT DOWN HERE|SPRAY WETS IT: A SHORT CROSSING ONLY|IT RIDES IN THE CART", m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
+    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH AND A BLAZE||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
     if (m != LD_M_GOT) { return x; }
     ld_good_name(g); text(": "); return ld_fear(g);
 }

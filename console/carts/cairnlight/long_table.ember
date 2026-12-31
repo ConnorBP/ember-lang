@@ -41,5 +41,5 @@ fn lt_drop(id: i64) -> i64 {
 }
 fn lt_name(id: i64) -> i64 {
     if (id < B_RLEAF) { return text(""); }          // (a row for each number from 98 on)
-    return fw_row("RED LEAF|ASH|CLINKER|SLAG|SALT CRUST|ROADSTONE|SHINGLES|THATCH|PLASTER|WINDOW|WINDOW|POT|KEG|BURNING LEAVES|ORDER BOARD|BELL|SHINE MOSS|LIGHT DOOR|TRACK|TRACK|TRACK|TRACK|TRACK|TRACK|POINT|POINT|STOP|||CART", id - B_RLEAF);
+    return fw_pad("RED LEAF||||||ASH|||||||||||CLINKER|||||||SLAG||||||||||SALT CRUST||||ROADSTONE|||||SHINGLES||||||THATCH||||||||PLASTER|||||||WINDOW||||||||WINDOW||||||||POT|||||||||||KEG|||||||||||BURNING LEAVESORDER BOARD|||BELL||||||||||SHINE MOSS||||LIGHT DOOR||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||POINT|||||||||POINT|||||||||STOP||||||||||||||||||||||||||||||||||||||CART||||||||||", 14, id - B_RLEAF);
 }
