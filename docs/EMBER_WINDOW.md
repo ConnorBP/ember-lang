@@ -83,7 +83,7 @@ does not get around this. `E` is `@entry`, `S` is `@on_step`, `D` is `@on_draw`.
 
 | Native | Phases | What it does |
 |---|---|---|
-| `rnd(n)`, `step()`, `trace(text)`, `tracen(n)` | E S D | `rnd(n)` is a whole number from 0 to n-1 (0 for n <= 0). `step()` counts steps (0 in `@entry`). `trace` is for the person testing; the last 8192 bytes are kept. |
+| `rnd(n)`, `step()`, `trace(text)`, `tracen(n)` | E S D | `rnd(n)` is a whole number from 0 to n-1 (0 for n <= 0). `step()` counts steps (0 in `@entry`). `trace` is for the person testing; the first 8192 bytes since the page last asked (`takeTrace`) are kept, later lines are dropped. |
 | `view(w, h, mode)` | E | Once. Size 16 to 4096 each way, mode `VIEW_FIT` (a picture of this size, letterboxed) or `VIEW_EXPAND` (as big as the page). Without a call: 640 by 360, fit. |
 | `sprite(rows, id)`, `image(name, id)`, `palette_set(i, rgba)` | E | `sprite` makes a picture from lines of text (one letter or digit per pixel, `.` is empty, 0 to 9 and a to f are the 16 palette entries), id 0 to 255, up to 256 by 256 pixels. `image` names a picture of the page's own. `palette_set(0..15, 0xrrggbbaa)`. |
 | `key(k)`, `keyp(k)`, `keyr(k)` | S | held, pressed in this step, released in this step. `KEY_A`, `KEY_SPACE`, `KEY_LEFT` and the others of `EW_KEY_LIST` in the header are constants. |

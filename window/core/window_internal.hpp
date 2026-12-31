@@ -39,6 +39,7 @@ struct Faults {
     bool no_repeat_rule = false;        // the log reader accepts two repeats one after the other
     bool no_input_check = false;        // ew_step takes any record
     bool hash_skip_last_field = false;  // the state hash leaves the last field of every struct out
+    bool hash_shallow = false;          // the state hash stops at 96 values inside one another
     bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
     bool no_list_memory = false;        // no fault but a state: the engine has no memory for a block of a list or map
     bool no_memory_note = false;        // that such a block was refused is not noted
@@ -279,6 +280,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
 
 // ---- the hash (window_hash.cpp)
 std::shared_ptr<Hashing> make_hashing(const EwRun& r);   // walks the types of the globals once
+bool types_too_deep(const EwRun& r, std::string* name);   // a global whose type is nested deeper than the hash goes
 uint64_t compute_state_hash(const EwRun& r);
 
 // ---- the log (window_log.cpp)

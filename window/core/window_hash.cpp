@@ -2,6 +2,8 @@
 // No address, no byte between fields, one pattern for every NaN, lists and maps by content. The walk of the types is made once, at the start.
 #include "window_internal.hpp"
 
+#include <functional>
+
 namespace ember::window {
 
 #ifdef EW_TEST_FAULTS
@@ -32,6 +34,9 @@ struct H {
     void u64(uint64_t v) { uint8_t t[8]; for (int i = 0; i < 8; ++i) t[i] = uint8_t(v >> (8 * i)); b(t, 8); }
     void i64(int64_t v) { u64(uint64_t(v)); }
 };
+
+// How many values may lie inside one another in a global: more than the language's 256 structures, and little enough for the stack of any JavaScript engine.
+constexpr int kDeepestType = 512;
 
 struct Walk {
     const EwRun& r;
@@ -114,7 +119,7 @@ struct Walk {
     }
 
     void val(const Type* t, const uint8_t* p, bool top) {
-        if (!t || depth > 96) return;
+        if (!t || depth > (faults().hash_shallow ? 96 : kDeepestType)) return;     // (no such type gets here: types_too_deep refuses the game)
         ++depth;
         walk(t, p, top);
         --depth;
@@ -182,6 +187,27 @@ struct Walk {
 };
 
 }  // namespace
+
+// A type nested deeper than the walk goes would have a part that the hash does not see, and two different states would look the same. Such a game is refused.
+bool types_too_deep(const EwRun& r, std::string* name) {
+    std::unordered_map<std::string, int> known;      // a structure -> how deep it is
+    std::function<int(const Type*, int)> deep = [&](const Type* t, int at) -> int {
+        if (!t || at > kDeepestType) return 1;
+        if (t->elem) return 1 + deep(t->elem.get(), at + 1);
+        if (t->struct_name.empty() || t->prim != Prim::Void) return 1;
+        const auto k = known.find(t->struct_name);
+        if (k != known.end()) return k->second;
+        const auto it = r.layouts.find(t->struct_name);
+        if (it == r.layouts.end()) return 1;
+        int most = 0;
+        for (const auto& f : it->second.fields) most = std::max(most, deep(f.second.ty, at + 1));
+        for (const auto& v : it->second.variants) for (const auto& f : v.fields) most = std::max(most, deep(f.ty, at + 1));
+        return known[t->struct_name] = most + 1;
+    };
+    for (const auto& g : r.prog.globals)
+        if (!g.is_const && deep(g.ty.get(), 0) > kDeepestType) { if (name) *name = g.name; return true; }
+    return false;
+}
 
 std::shared_ptr<Hashing> make_hashing(const EwRun& r) {
     auto hs = std::make_shared<Hashing>();

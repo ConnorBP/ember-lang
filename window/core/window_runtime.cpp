@@ -32,7 +32,8 @@ bool ew_test_fault(const char* name, bool on) {
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
                               {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
                               {"sound_charges", &Faults::sound_charges}, {"no_list_memory", &Faults::no_list_memory},
-                              {"no_memory_note", &Faults::no_memory_note}, {"warnings_stay", &Faults::warnings_stay}};
+                              {"no_memory_note", &Faults::no_memory_note}, {"warnings_stay", &Faults::warnings_stay},
+                              {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
 #else
@@ -393,6 +394,8 @@ bool compile_game(EwRun& r) {
             }
     }
     if (d.failed) return false;
+    std::string deepest;
+    if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
     r.hashing = make_hashing(r);
     return true;
 }

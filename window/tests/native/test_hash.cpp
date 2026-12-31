@@ -73,3 +73,26 @@ EW_TEST(hash_ignores_what_it_should) {
     h1.step(); h2.step(); h3.step();
     CHECK_EQ(h1.hash(), h2.hash()); CHECK(h1.hash() != h3.hash());
 }
+
+// Structures inside structures: the innermost value counts however deep it lies, and a type deeper than the hash goes is refused (it used to be left out without a word).
+EW_TEST(hash_sees_the_innermost_value) {
+    auto nested = [](int n, const std::string& around, int value) {
+        std::string s = "struct S0 { a: i64; }\n", at = "g";
+        for (int i = 1; i < n; ++i) s += "struct S" + std::to_string(i) + " { s: S" + std::to_string(i - 1) + around + "; b: u8; }\n";
+        for (int i = 1; i < n; ++i) at += ".s";
+        return s + "global g: S" + std::to_string(n - 1) + ";\n@on_step fn t() { " + (around.empty() ? at + ".a = " + std::to_string(value) + ";" : "") + " }\n";
+    };
+    for (const int n : {90, 100, 250}) {
+        Game a(nested(n, "", 1)), b(nested(n, "", 2)), c(nested(n, "", 1));
+        CHECK_MSG(a.step() == EW_RUNNING, a.diag()); b.step(); c.step();
+        CHECK(a.hash() != b.hash()); CHECK_EQ(a.hash(), c.hash());
+    }
+    Game fits(nested(170, "[1]", 1)), deep(nested(200, "[1][1]", 1));
+    CHECK_MSG(fits.step() == EW_RUNNING && fits.hash() != 0, fits.diag());
+    CHECK_EQ(deep.status(), (int)EW_NOT_STARTED); CHECK_MSG(deep.diag().find("nested too deeply") != std::string::npos, deep.diag());
+    ew_test_fault("hash_shallow", true);                        // the control
+    Game a(nested(250, "", 1)), b(nested(250, "", 2)); a.step(); b.step();
+    const bool blind = a.hash() == b.hash();
+    ew_test_fault_clear();
+    CHECK(blind);
+}
