@@ -2,7 +2,6 @@
 # `name reason` for a ctest name or a script path; `re:PATTERN reason` for a regular expression over ctest names.
 bench_ember_vs_as timing benchmark of the Windows build (AngelScript comparison); a timing is not a pass or fail
 bench_codegen_paths timing benchmark; its correctness part is the ctest bench_codegen_paths_selftest, which runs
-vst3_abi_validator the SDK's validator target is not built under MinGW ("Not Run" in the vst3-windows job of 2026-12-24)
 vst3_soak 30 s real-time soak of the VST3 wrapper (label soak); needs a quiet machine, run by hand before a release
 linux_market_live asks the live Market site; no CI job may call the live site (run by hand with console/linux/test_market_live.sh)
 re:^(fp|hb)_ the filter and music plugin tests live in .github/workflows/filter-plugin.yml: its Linux job runs on every pull request that touches the plugin sources (src, extensions/opt, examples/filters, examples/filter_plugin, examples/music_plugin, console/core/console_music.inc, the workflow itself); the Windows and macOS jobs (the long ones) run on pushes to the two plugin branches and by hand
