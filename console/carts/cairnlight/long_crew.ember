@@ -77,13 +77,17 @@ fn cw_route(i: i64, x: i64, z: i64, kd: i64) {
     let c: i64 = fw_in[i]; fw_route(i, x, z, 0 - 1);
     let from: bool = cw_far(fw_bx(i) >> 8, fw_bz(i) >> 8); let to: bool = cw_far(x, z);
     if (from != to) {
-        let hx: i64 = (to ? x : fw_bx(i) >> 8) - fw_vx; let hz: i64 = (to ? z : fw_bz(i) >> 8) - fw_vz; let wide: bool = abs(hx) > abs(hz);
+        if (to) { cw_exit(x, z); } else { cw_exit(fw_bx(i) >> 8, fw_bz(i) >> 8); }
         if (c < 0) { fw_wpn[i] = 0; if (to) { fw_add(i, fw_vx, fw_vz, 200); } } else { fw_wpn[i] -= 1; }
-        fw_add(i, fw_vx + (wide ? (hx > 0 ? 24 : 0 - 24) : 0), fw_vz + (wide ? 1 : (hz > 0 ? 24 : 0 - 24)), 200);
+        fw_add(i, cw_x, cw_z, 200);
         if (from) { fw_add(i, fw_vx, fw_vz, 200); }
         fw_add(i, x, z, 200);
     }
     fw_kd[i] = kd; cw_gh[i] = 0;
+}
+fn cw_exit(x: i64, z: i64) {          // the end of the one of its four ways that leads toward (x, z): cw_x, cw_z
+    let hx: i64 = x - fw_vx; let hz: i64 = z - fw_vz; let wide: bool = abs(hx) > abs(hz);
+    cw_x = fw_vx + (wide ? (hx > 0 ? 24 : 0 - 24) : 0); cw_z = fw_vz + (wide ? 1 : (hz > 0 ? 24 : 0 - 24));
 }
 fn cw_far(x: i64, z: i64) -> bool { return max(abs(x - fw_vx), abs(z - fw_vz)) > 23; }
 fn cw_arrive(i: i64) {
@@ -248,9 +252,8 @@ fn mh_quay() -> bool {          // the water beside the jetty where the boat com
 }
 // lantern post j on the way from the village's edge to the harbour: every nine blocks one, on the land's own ground only
 fn mh_lamp(j: i64) {
-    let hx: i64 = mh_sx - fw_vx; let hz: i64 = mh_sz - fw_vz; let wide: bool = abs(hx) > abs(hz); let ax: i64 = wide ? (hx > 0 ? 24 : 0 - 24) : 0; let az: i64 = wide ? 1 : (hz > 0 ? 24 : 0 - 24);
-    let l: i64 = dist2d(ax, az, hx, hz); if (j * 9 + 3 >= l) { return; }
-    let t: i64 = j * 9; let x: i64 = fw_vx + ax + ((hx - ax) * t - (hz - az) * 2) / max(l, 1); let z: i64 = fw_vz + az + ((hz - az) * t + (hx - ax) * 2) / max(l, 1); let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / max(l, 1));
+    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return; }
+    let x: i64 = cw_x + (dx * t - dz * 2) / l; let z: i64 = cw_z + (dz * t + dx * 2) / l; let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / l);
     let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST) || !cw_clear(x, y, z)) { return; }          // (not on a floor of yours, not in water)
     for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return; } }
     vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP);

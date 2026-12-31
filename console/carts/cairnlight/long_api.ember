@@ -25,13 +25,4 @@ fn fire_vent(mx: i64, mz: i64) {
     let x: i64 = march_x(mx, mz); let z: i64 = march_z(mx, mz);
     g_fv_x = x + LL_POOL_DX; g_fv_z = z; g_fv_y = ll_fire_y(march_kind(mx, mz), x, z) - 1;
 }
-fn land_name(kind: i64) -> i64 {       // draws the name at the cursor, returns the x after it (as item_name does)
-    if (kind == LL_MEADOW) { return text("THE MEADOWS"); }
-    if (kind == LL_WOOD) { return text("THE EMBERWOOD"); }
-    if (kind == LL_FEN) { return text("THE LOW FENS"); }
-    if (kind == LL_TEETH) { return text("THE TEETH"); }
-    if (kind == LL_RIME) { return text("THE RIME"); }
-    if (kind == LL_SANDS) { return text("THE PALE SANDS"); }
-    if (kind == LL_KETTLE) { return text("THE KETTLES"); }
-    return text("THE CINDERLANDS");
-}
+fn land_name(kind: i64) -> i64 { return fw_row("THE MEADOWS|THE EMBERWOOD|THE LOW FENS|THE TEETH|THE RIME|THE PALE SANDS|THE KETTLES|THE CINDERLANDS", kind < 0 || kind > 7 ? 7 : kind); }       // draws the name at the cursor, returns the x after it (as item_name does)

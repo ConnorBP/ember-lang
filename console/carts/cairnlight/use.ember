@@ -35,35 +35,7 @@ const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
 const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
-fn msg_text(m: i64) -> i64 {
-    if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
-    if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
-    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE FLAME"); }
-    if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
-    if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
-    if (m == M_LIT) { return text("LIT"); }
-    if (m == M_FUELED) { return text("FUEL ADDED"); }
-    if (m == M_TOO_MANY) { return text("TOO MANY LIGHTS ABOUT"); }
-    if (m == M_SLEEP_DAY) { return text("YOU CANNOT SLEEP YET"); }
-    if (m == M_SLEEP_HEARTH) { return text("NEEDS A LIT HEARTH NEAR"); }
-    if (m == M_SLEEP_ROOF) { return text("NEEDS A ROOF"); }
-    if (m == M_SLEEP_NEAR) { return text("SOMETHING IS NEAR"); }
-    if (m == M_SHARP) { return text("TOOLS SHARPENED"); }
-    if (m == M_ATE) { return text("YOU FEEL WARMER"); }
-    if (m == M_NOT_SHARP) { return text("NOTHING IS DULL"); }
-    if (m == M_NEED_SLATE) { return text("NEEDS ONE SLATE"); }
-    if (m == M_KILN_BUSY) { return text("THE KILN IS BUSY"); }
-    if (m == M_KILN_COLD) { return text("LIGHT THE KILN FIRST"); }
-    if (m == M_BUNDLE) { return text("YOUR THINGS ARE BACK"); }
-    if (m == M_FULL) { return text("THE SATCHEL IS FULL"); }
-    if (m == M_NOTHING) { return text("NOTHING TO USE"); }
-    if (m == M_LIGHT_NONE) { return text("NO LIGHT IN THE SATCHEL"); }
-    if (m == M_KILN_DONE) { return text("THE KILN HAS FINISHED"); }
-    if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
-    if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
-    if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
-    return cairn_msg_text(m);
-}
+fn msg_text(m: i64) -> i64 { return fw_row("|EMPTY THE CRATE FIRST|NEEDS KINDLING|NEEDS FUEL: BOARDS OR WOOD|LIT|FUEL ADDED|TOO MANY LIGHTS ABOUT|YOU CANNOT SLEEP YET|NEEDS A LIT HEARTH NEAR|NEEDS A ROOF|SOMETHING IS NEAR|TOOLS SHARPENED|YOU FEEL WARMER|NOTHING IS DULL|NEEDS ONE SLATE|THE KILN IS BUSY|LIGHT THE KILN FIRST|YOUR THINGS ARE BACK|THE SATCHEL IS FULL|NOTHING TO USE|NO LIGHT IN THE SATCHEL|THE KILN HAS FINISHED|SOMETHING IS IN THE WAY|YOU WILL WAKE HERE|THE KILN IS AT WORK. COME BACK LATER|THE FIRST CAIRN MUST BURN FIRST|WET HANDS: THE SPARK WILL NOT CATCH|THE WIND TAKES IT. CLOSE ALL FOUR SIDES|TOO COLD FOR A STEADY HAND. WARM UP|THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS|NO SLEEP TONIGHT|THE POOL DRAINS|THE ICE IS CRACKING. MOVE|THE GREAT FLAME WENT OUT. TRY AGAIN|ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|RIMEKALE NEEDS OPEN COLD GROUND|SEEDS NEED EARTH, MUD, SAND OR SNOW|TOO MANY SEEDLINGS ABOUT|SOWN. IT GROWS BY THE CLOCK|SLEET PUTS OUT OPEN LIGHTS|THE LAKES HAVE FROZEN|A CACHE: WHAT TRAVELLERS LEFT|SLEET COMES. COVER THE FLAME", m); }          // a row for each number M_* (state.ember, cairns.ember, year.ember)
 
 // ---- the lit things ----
 fn f_find(x: i64, y: i64, z: i64) -> i64 {

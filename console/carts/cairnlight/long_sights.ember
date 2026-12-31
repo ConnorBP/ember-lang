@@ -28,9 +28,8 @@ fn cw_light(x: i64, y: i64, z: i64, s: i64, c: i64) {
     if (gl_on == 0) { return; }
     fi_proj8(x, y, z); if (fi_f <= 1500 || fi_sx < 0 - 9 || fi_sx > 169) { return; }
     let r: i64 = clamp((s * 114) / fi_f, 1, 7);
-    away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - r / 2, fi_sy - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
-    color(c); rect(fi_sx - r, fi_sy, 2 * r + 1, 1); rect(fi_sx, fi_sy - r, 1, 2 * r + 1); if (r > 2) { rect(fi_sx - r + 1, fi_sy - r / 2, 2 * r - 1, r / 2 * 2 + 1); rect(fi_sx - r / 2, fi_sy - r + 1, r / 2 * 2 + 1, 2 * r - 1); }
-    away(0 - 1);
+    let h: i64 = r / 2; away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - h, fi_sy - h, h * 2 + 1, h * 2 + 1);
+    color(c); rect(fi_sx - r, fi_sy - h, 2 * r + 1, h * 2 + 1); rect(fi_sx - h, fi_sy - r, h * 2 + 1, 2 * r + 1); away(0 - 1);
 }
 fn cw_beat() -> bool { let b: i64 = (fw_tk >> 3) & 15; return b < 2 || (b > 3 && b < 6); }          // two flashes, and a pause: two seconds
 // smoke by day and lights by night of village i of the table
@@ -66,7 +65,7 @@ fn cw_bell() {
 // ---- the loads: what the village got and has not built in yet ----
 fn cw_load_at(g: i64, x: i64, y: i64, z: i64, turn: i64) { ld_boxes(g, LD_FULL); vox_at(x * 256 + 128, y * 256, z * 256 + 128); vox_body(LD_MODEL, turn & 4095, ld_light(x, y, z)); }
 fn cw_draw_load(i: i64) {          // the one in a Wick's arms, before its chest
-    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 5);
+    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 4);
     vox_at(fw_bx(i) + ((isin(y) * 130) >> 14), fw_by(i) + 95 + (abs(isin(fw_gt[i])) >> 11), fw_bz(i) + ((icos(y) * 130) >> 14)); vox_body(LD_MODEL, y, max(fw_light(i), 40));
 }
 fn cw_draw_loads() {
