@@ -2602,10 +2602,12 @@ static inline int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
 }
 
 // ─── the main compact bytecode interpreter loop ───
+#ifndef EMBER_BC_COMPUTED_GOTO
 #if defined(__GNUC__) && !defined(__EMSCRIPTEN__) && !defined(_MSC_VER)
 #define EMBER_BC_COMPUTED_GOTO 1
 #else
 #define EMBER_BC_COMPUTED_GOTO 0
+#endif
 #endif
 
 static InterpResult interpret_thin_impl(InterpCtx& ic) {
