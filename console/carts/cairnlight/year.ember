@@ -178,14 +178,3 @@ fn reset_year() {
     for (let mut i: i64 = 0; i < NCROP; i += 1) { g_cp_k[i] = 0; }
     g_sleet = 0; g_ashfall = 0; g_lake = 0; g_lake_i = 0; g_crops_ripe = 0;
 }
-fn year_msg_text(m: i64) -> i64 {
-    if (m == M_SOW_FIRE) { return text("ASHROOT NEEDS WARM GROUND: A FIRE NEAR"); }
-    if (m == M_SOW_DARK) { return text("CELLARCAP NEEDS THE DARK"); }
-    if (m == M_SOW_COLD) { return text("RIMEKALE NEEDS OPEN COLD GROUND"); }
-    if (m == M_SOW_SOIL) { return text("SEEDS NEED EARTH, MUD, SAND OR SNOW"); }
-    if (m == M_SOW_FULL) { return text("TOO MANY SEEDLINGS ABOUT"); }
-    if (m == M_SOWN) { return text("SOWN. IT GROWS BY THE CLOCK"); }
-    if (m == M_SLEET) { return text("SLEET PUTS OUT OPEN LIGHTS"); }
-    if (m == M_FREEZE) { return text("THE LAKES HAVE FROZEN"); }
-    return text("");
-}

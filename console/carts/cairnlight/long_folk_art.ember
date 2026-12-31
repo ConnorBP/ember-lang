@@ -87,7 +87,7 @@ fn fw_boxes(s: i64, pose: i64, tex: i64, f: i64, near: bool) {
     bm_rows(FW_MODEL, FW_ROBEB[..], 2, 0, 0);
     fw_hood_boxes(12, FW_T_HOOD);
     fw_flame(12, (f >> 3) & 1);
-    if (pose == 1) { fw_box(0 - 5, 7, 0 - 1, 5, 9, 5, FW_T_HOOD); fw_box(0 - 4, 5, 4, 4, 13, 12, tex); return; }
+    if (pose == 1) { fw_box(0 - 5, 7, 0 - 1, 5, 9, 5, FW_T_HOOD); if (tex != 0) { fw_box(0 - 4, 5, 4, 4, 13, 12, tex); } return; }          // (tex 0: what it carries is drawn by itself, a load)
     if (!near) { return; }
     let w: i64 = pose == 3 ? ((f >> 2) & 3) : 0; let v: i64 = pose == 4 ? ((f >> 3) & 1) * 2 : 0;
     if (pose == 2 || pose == 3) { fw_box(0 - 5, 7 + w, 0 - 1, 0 - 3, 10 + w, 7, FW_T_HOOD); fw_box(3, 7 + w, 0 - 1, 5, 10 + w, 7, FW_T_HOOD); return; }
@@ -107,6 +107,12 @@ fn fw_row(list: u8[], n: i64) -> i64 {
     while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
     let mut b: i64 = a;
     while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
+}
+// the same where rows are asked for often: every row is w letters wide, filled up with | (found at once; the walk through a list costs 25 units a letter, and a page of the satchel writes a dozen names a tick)
+fn fw_pad(list: u8[], w: i64, n: i64) -> i64 {
+    let a: i64 = n * w; if (a < 0 || a + w > list.len) { return text(""); }
+    let mut b: i64 = a; while (b < a + w && list[b] != 124) { b += 1; }
     return text(list[a..b]);
 }
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }

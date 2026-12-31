@@ -40,26 +40,6 @@ fn lt_drop(id: i64) -> i64 {
     return id;
 }
 fn lt_name(id: i64) -> i64 {
-    if (id == B_RLEAF) { return text("RED LEAF"); }
-    if (id == B_ASH) { return text("ASH"); }
-    if (id == B_CLINKER) { return text("CLINKER"); }
-    if (id == B_SLAG) { return text("SLAG"); }
-    if (id == B_CRUST) { return text("SALT CRUST"); }
-    if (id == B_ROAD) { return text("ROADSTONE"); }
-    if (id == B_ROOF) { return text("SHINGLES"); }
-    if (id == B_THATCH) { return text("THATCH"); }
-    if (id == B_PLASTER) { return text("PLASTER"); }
-    if (id == B_WIN_DARK || id == B_WIN_LIT) { return text("WINDOW"); }
-    if (id == B_POT) { return text("POT"); }
-    if (id == B_KEG) { return text("KEG"); }
-    if (id == B_BLAZE) { return text("BURNING LEAVES"); }
-    if (id == B_BOARD) { return text("ORDER BOARD"); }
-    if (id == B_BELL) { return text("BELL"); }
-    if (id == B_SHINE) { return text("SHINE MOSS"); }
-    if (id == B_LDOOR) { return text("LIGHT DOOR"); }
-    if (id == TK_STOP) { return text("STOP"); }
-    if (id == TK_P0 || id == TK_P1) { return text("POINT"); }
-    if (lt_is_track(id)) { return text("TRACK"); }
-    if (id == B_CART) { return text("CART"); }
-    return text("");
+    if (id < B_RLEAF) { return text(""); }          // (a row for each number from 98 on)
+    return fw_pad("RED LEAF||||||ASH|||||||||||CLINKER|||||||SLAG||||||||||SALT CRUST||||ROADSTONE|||||SHINGLES||||||THATCH||||||||PLASTER|||||||WINDOW||||||||WINDOW||||||||POT|||||||||||KEG|||||||||||BURNING LEAVESORDER BOARD|||BELL||||||||||SHINE MOSS||||LIGHT DOOR||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||POINT|||||||||POINT|||||||||STOP||||||||||||||||||||||||||||||||||||||CART||||||||||", 14, id - B_RLEAF);
 }

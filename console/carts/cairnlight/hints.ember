@@ -46,106 +46,15 @@ const H_SANDS: i64 = 41;
 const NHINT: i64 = 42;
 const HINT_TICKS: i64 = 400;
 
-// what the Long Land says instead, where the islands' words are not true there (its lands, its bowls): 1 the first line, 2 the second; 0: the common words
-fn hint_long(h: i64, line: i64) -> i64 {
-    if (g_world != 3) { return 0; }
-    if (h == H_HURT && lf_busy()) { if (line == 1) { return text("IT HIT YOU. HIT BACK."); } text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
-    if (h == H_NIGHT) { return line == 1 ? text("NIGHT IS COMING.") : text("SIT BY A FIRE: IT KEEPS YOU WARM"); }
-    if (h == H_EMBER) { return line == 1 ? text("EMBERSTONE: A FLAME THAT STAYS.") : text("SET IT IN A COLD BOWL: A FIRE BURNS"); }
-    if (h == H_FEN) { return line == 1 ? text("THE LOW FENS. A TOWER IN A POOL.") : text("WET HANDS STRIKE NO SPARK"); }
-    if (h == H_TEETH) { return line == 1 ? text("THE TEETH. THE WIND NEVER RESTS.") : text("A BOWL WANTS ALL 4 SIDES CLOSED"); }
-    if (h == H_RIME) { return line == 1 ? text("THE RIME. THE COLDEST LAND.") : text("COLD HANDS LIGHT NO FIRE. EAT"); }
-    if (h == H_PEAK) { return line == 1 ? text("THE EMBERWOOD. RED LEAVES BURN.") : text("CUT THEM ROUND THE BOWL FIRST"); }
-    if (h == H_KEG) { return line == 1 ? text("A KEG BLOWS A HOLE IN THE LAND.") : text("LIGHT IT WITH THE POT, THEN RUN"); }
-    if (h == H_BOAT) { return line == 1 ? text("A BOAT. A FLAME STAYS DRY IN IT.") : text("GET IN FROM THE BANK. IT WAITS"); }
-    if (h == H_ASLEEP) { return line == 1 ? text("A VILLAGE SLEEPS IN THE COLD.") : text("LIGHT ITS FIRE, AND IT WAKES"); }
-    if (h == H_WOKE) { return line == 1 ? text("THE VILLAGE WAKES WITH ITS FIRE.") : text("SPEAK TO THEM. THEY KNOW THE LAND"); }
-    if (h == H_SANDS) { return line == 1 ? text("THE PALE SANDS BURY THEIR TOWER.") : text("WALK UP THE DUNE TO ITS BOWL"); }
-    if (h == H_SLEET) { return line == 1 ? text("SLEET IS COMING.") : text("IT PUTS YOUR FLAME OUT: FIND A ROOF"); }
-    if (h == H_GALE) { return line == 1 ? text("A GALE. DRIFTS BLOW IN.") : text("GET INDOORS. AT DAWN THE WIND RESTS"); }
-    return 0;
-}
+// The first line and the second of a hint, a row for each number H_*: what the Long Land says (where the islands' words are not true there: its lands, its bowls), and what the islands say
 fn hint_l1(h: i64) -> i64 {
-    let l: i64 = hint_long(h, 1);
-    if (l != 0) { return l; }
-    if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
-    if (h == H_COLD) { return text("THE COLD TAKES YOUR WARMTH."); }
-    if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
-    if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
-    if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }
-    if (h == H_TUFT) { return text("A TUFT. IT BOLTS IF YOU HURRY."); }
-    if (h == H_RESIN) { return text("THE HATCHET FREES RESIN."); }
-    if (h == H_BED) { return text("A BEDROLL SKIPS THE NIGHT."); }
-    if (h == H_DEATH) { return text("YOUR THINGS LIE IN A BUNDLE."); }
-    if (h == H_FOOD) { return text("FOOD BANKS WARMTH."); }
-    if (h == H_CRATE) { return text("A CRATE KEEPS 16 THINGS."); }
-    if (h == H_KILN) { return text("THE KILN WORKS BY THE CLOCK."); }
-    if (h == H_DULL) { return text("A TOOL HAS GONE DULL."); }
-    if (h == H_BREATH) { return text("YOUR BREATH IS GOING."); }
-    if (h == H_GALE) { return text("A GALE. DRIFTS BLOW IN."); }
-    if (h == H_WING) { return text("A GUTTERWING PUTS LIGHTS OUT."); }
-    if (h == H_GNAWL) { return text("A GNAWL. IT EATS THROUGH EARTH."); }
-    if (h == H_TOLL) { return text("A TOLL RINGS WHEN IT SEES YOU."); }
-    if (h == H_SLAG) { return text("A SLAGLING. WATER COOLS IT."); }
-    if (h == H_STILT) { return text("A STILT DIGS CLAY AS IT GOES."); }
-    if (h == H_MOSS) { return text("THE MOSSBACK FOLLOWS YOU NOW."); }
-    if (h == H_RUSH) { return text("A RUSHLIGHT BURNS ONE NIGHT."); }
-    if (h == H_HEARTH) { return text("A HEARTH WARMS WITHIN 4 BLOCKS."); }
-    if (h == H_TOOL) { return text("THE RIGHT TOOL COMES TO HAND."); }
-    if (h == H_FULL) { return text("THE SATCHEL IS FULL."); }
-    if (h == H_EMBER) { return text("EMBERSTONE: ONE FIRE OR THE CAIRN."); }
-    if (h == H_SOW) { return text("A SEEDLING."); }
-    if (h == H_SLEET) { return text("SLEET IS COMING."); }
-    if (h == H_FEN) { return text("THE FEN. A CAIRN IN THE POOL."); }
-    if (h == H_TEETH) { return text("THE TEETH. A CAIRN ON THE TOOTH."); }
-    if (h == H_RIME) { return text("THE RIME. A CAIRN ON THE LAKE."); }
-    if (h == H_LAST) { return text("THE LONG NIGHT."); }
-    if (h == H_PEAK) { return text("THE PEAK. THE GREAT CAIRN."); }
-    if (h == H_WAY) { return text("A WAYSTONE MARKS AN OLD ROAD."); }
-    if (h == H_FROST) { return text("THE FROST. LONG NIGHTS."); }
-    if (h == H_ASH) { return text("THE ASH. THE DAYS ARE DIM."); }
-    return text("ASHROOT ROASTS AT A HEARTH.");
+    return fw_pad(g_world == 3 ? "NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: A FLAME THAT STAYS.|||ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE LOW FENS. A TOWER IN A POOL.||THE TEETH. THE WIND NEVER RESTS.||THE RIME. THE COLDEST LAND.|||||||THE LONG NIGHT.|||||||||||||||||||THE EMBERWOOD. RED LEAVES BURN.|||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||A KEG BLOWS A HOLE IN THE LAND.|||A BOAT. A FLAME STAYS DRY IN IT.||A VILLAGE SLEEPS IN THE COLD.|||||THE VILLAGE WAKES WITH ITS FIRE.||THE PALE SANDS BURY THEIR TOWER.||"
+        : "NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: ONE FIRE OR THE CAIRN.ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE FEN. A CAIRN IN THE POOL.|||||THE TEETH. A CAIRN ON THE TOOTH.||THE RIME. A CAIRN ON THE LAKE.||||THE LONG NIGHT.|||||||||||||||||||THE PEAK. THE GREAT CAIRN.||||||||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||ASHROOT ROASTS AT A HEARTH.|||||||", 34, h);
 }
 fn hint_l2(h: i64) -> i64 {
-    let l: i64 = hint_long(h, 2);
-    if (l != 0) { return l; }
-    if (h == H_NIGHT) { return text("A HEARTH KEEPS THE COLD OFF"); }
-    if (h == H_COLD) { return text("FIND A WALL, A ROOF OR A FIRE"); }
-    if (h == H_RIMER) { return text("IT WILL NOT STEP INTO LAMP LIGHT"); }
-    if (h == H_WORKSTONE) { return text("MAKE IT FROM THE SATCHEL"); }
-    if (h == H_HURT) { return text("AIM AT IT AND HOLD THE MINE BUTTON"); }
-    if (h == H_TUFT) { return text("WALK SLOWLY UP TO IT, THEN USE"); }
-    if (h == H_RESIN) { return text("RUSHLIGHTS AND BLADES NEED IT"); }
-    if (h == H_BED) { return text("NEEDS A LIT HEARTH AND A ROOF"); }
-    if (h == H_DEATH) { return text("THE MARKER LEADS YOU TO IT"); }
-    if (h == H_FOOD) { return text("THE COLD TAKES HALF WHILE IT LASTS"); }
-    if (h == H_CRATE) { return text("YOUR OWN DEATH CANNOT TAKE THEM"); }
-    if (h == H_KILN) { return text("LEAVE AND IT IS DONE WHEN YOU COME"); }
-    if (h == H_DULL) { return text("USE A WORKSTONE WITH ONE SLATE"); }
-    if (h == H_BREATH) { return text("SWIM UP: HOLD A"); }
-    if (h == H_GALE) { return text("GET INDOORS: THEY SMOTHER FIRES"); }
-    if (h == H_WING) { return text("GLASS OVER A LAMP STOPS IT"); }
-    if (h == H_GNAWL) { return text("SLATE AND STONE STOP IT"); }
-    if (h == H_TOLL) { return text("DOWN IN ITS MOUTH STILLS IT"); }
-    if (h == H_SLAG) { return text("LEAD IT INTO THE LAKE"); }
-    if (h == H_STILT) { return text("FOLLOW IT FOR CLAY"); }
-    if (h == H_MOSS) { return text("IT CARRIES 16 THINGS: USE IT"); }
-    if (h == H_RUSH) { return text("KINDLING LIGHTS IT AGAIN"); }
-    if (h == H_HEARTH) { return text("AND IS WHERE YOU WAKE"); }
-    if (h == H_TOOL) { return text("FOR WHAT YOU POINT AT"); }
-    if (h == H_FULL) { return text("MAKE ROOM, OR USE A CRATE"); }
-    if (h == H_EMBER) { return text("THE CAIRN KEEPS THE COLD FAR OFF"); }
-    if (h == H_SOW) { return text("IT RIPENS BY THE CLOCK, EVEN AWAY"); }
-    if (h == H_SLEET) { return text("OPEN RUSHLIGHTS GO OUT: GET UNDER A ROOF"); }
-    if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
-    if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
-    if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
-    if (h == H_LAST) { return text("RING THE PLAZA WITH LIGHT"); }
-    if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
-    if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
-    if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }
-    if (h == H_ASH) { return text("DARK DAYS: KEEP A LIGHT"); }
-    return text("EAT FROM THE SATCHEL OR X");
+    if (h == H_HURT && g_world == 3 && lf_busy()) { text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
+    return fw_pad(g_world == 3 ? "SIT BY A FIRE: IT KEEPS YOU WARM||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS. AT DAWN THE WIND RESTS|||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||SET IT IN A COLD BOWL: A FIRE BURNS|||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||IT PUTS YOUR FLAME OUT: FIND A ROOF|||||WET HANDS STRIKE NO SPARK|||||||||||||||A BOWL WANTS ALL 4 SIDES CLOSED|||||||||COLD HANDS LIGHT NO FIRE. EAT|||||||||||RING THE PLAZA WITH LIGHT|||||||||||||||CUT THEM ROUND THE BOWL FIRST|||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||LIGHT IT WITH THE POT, THEN RUN|||||||||GET IN FROM THE BANK. IT WAITS||||||||||LIGHT ITS FIRE, AND IT WAKES||||||||||||SPEAK TO THEM. THEY KNOW THE LAND|||||||WALK UP THE DUNE TO ITS BOWL||||||||||||"
+        : "A HEARTH KEEPS THE COLD OFF|||||||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS: THEY SMOTHER FIRES|||||||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||THE CAIRN KEEPS THE COLD FAR OFF||||||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||RUSHLIGHTS GO OUT: GET UNDER A ROOF|||||WET HANDS CANNOT STRIKE A SPARK|||||||||THE WIND NEEDS ALL FOUR SIDES CLOSED||||WARM HANDS ARE STEADY. ICE CRACKS|||||||RING THE PLAZA WITH LIGHT|||||||||||||||IT WANTS ALL FOUR BURNING|||||||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||EAT FROM THE SATCHEL OR X|||||||||||||||", 40, h);
 }
 
 // Danger does not wait its turn: a blow, one's breath, the cold. In the Long Land such a hint puts aside whatever text stands there (a hint, a message, the banner), which keeps its time and comes back after it

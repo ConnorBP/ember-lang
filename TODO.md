@@ -1955,6 +1955,27 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] A grown world shows its first caves some way off (squares of 512 blocks). Whether players find that disappointing nobody knows yet.
 - [ ] No person has walked down into a cave yet, or read a page.
 
+## The Village's Landmarks (2026-12-31)
+
+- [x] The four stages of a village have outlines of their own: a workshop with a chimney that smokes and a wheel that turns, a harbour with a jetty, a crane and a lantern, a station with an open roof on posts and a bell house, a mast twice as high as a house with a light at night. Over 20 lands and 80 villages workshop, station and mast are seen from the order board in every one.
+- [x] The harbour stands at the water, not in the square: the nearest place within 72 blocks where a boat can really lie (three blocks of water), one that is seen from the board first; lanterns stand on the way there. Where there is none it is not offered, and the board says so.
+- [x] The building goes on visibly: a Wick takes the load up where it was set down and carries it to the yard, the place is staked out after the first load, a scaffold, a wall that grows, Wicks on the planks and between the yard and the wall. Nothing of the player's is built over (earth and seedlings neither: they were, before), a load that lies in the way is moved, the building waits for whoever stands in it.
+- [x] Villages of the older version: what stands stays; a stage that was begun is finished after its older drawing; the next one is a landmark.
+- [x] The orders ask for different ways: measured over 4,800 offers the boat won 57 of 100 and now wins 30, walking 12 and now 24, walking with the boat as a ferry 26 and now 42. One way is the best for all three orders on 9 of 100 boards (20 before). Grain and salt get wet in the spray of a boat under way.
+- [x] The mast's far view: the strip reaches 960 blocks from its nest (the rule was there, nobody asked it).
+- [ ] A harbour is possible in 24 of 80 villages only; in 5 of these neither the board nor a road sees it, only the lanterns lead there.
+- [ ] A laid line is quicker than every other way (a median of 102 seconds against 192 on foot for logs), whatever the order: what a line costs has to be weighed against it.
+- [ ] There is no Mossback in the Long Land, so the third way of the plan does not exist yet.
+- [ ] Beyond some 96 blocks, where the far map begins, only the smoke and the lights of the landmarks are seen, not their walls.
+- [ ] No person has watched a village build yet: whether a minute for a workshop is right nobody knows.
+- [ ] Not measured on the handheld (a game was running there): the start, by the load on another machine 1.7 percent longer than before the landmarks, which would be 30 milliseconds (30 were allowed; it was 2.3 percent before the hints and the goal's lines became row lists); and a village that builds at dusk, by the cost model 2.0 milliseconds of game a tick against 1.8. Two bench folders lie ready.
+- [x] The two texts of the hints (72 rows of `if ... return text(...)`), the goal's lines, the creatures' names and where things come from are row lists like the other messages.
+- [ ] From 60 blocks the harbour is the weakest of the four: its crane is seen, its jetty is not.
+- [x] Reviewed: a pit of yours stays open under what a village builds (the workshop's floor closed over whoever stood in one); leaves of yours at the harbour stay; a lantern post waits for whoever stands there; smoke and lights no longer stay from one world to the next; Wicks that carry nothing go on with their day; the Teeth's workshop had a floor of 28 emberstones, now slate; old saves of ten stages and both land rules end block for block as the older game would have ended them.
+- [ ] A block of yours that is the very one the drawing had put into that cell a moment before is taken for the village's own (your plaster where its wall was plaster first and gets a window): nothing is lost but that one block.
+- [ ] Reeds of yours one block over the water, where they grow by themselves, give way to a jetty.
+- [ ] One village in 80 lies on an island without a bridge: without a boat its loads need a bridge of your own.
+
 ## Agent kit, phase 1 follow-ups (2026-12)
 
 Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, "After the review").
