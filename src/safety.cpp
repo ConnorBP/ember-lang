@@ -198,16 +198,20 @@ StackBounds query_stack_bounds() {
 #endif
     if (b.known) {
         size_t total = b.high - b.low;
-        // ASan inflates recursive frontend frames (e.g. Checker::check_expr)
-        // several-fold, so double the unwinding reserve under ASan.
+        // ASan and unoptimized builds inflate recursive frontend frames (e.g.
+        // Checker::check_expr is 47.5 KB at -O0), so double the unwinding reserve.
 #if defined(__SANITIZE_ADDRESS__)
         constexpr size_t kReserve = 256 * 1024;
 #elif defined(__has_feature)
 #  if __has_feature(address_sanitizer)
         constexpr size_t kReserve = 256 * 1024;
+#  elif !defined(__OPTIMIZE__)
+        constexpr size_t kReserve = 256 * 1024;
 #  else
         constexpr size_t kReserve = 128 * 1024;
 #  endif
+#elif !defined(__OPTIMIZE__)
+        constexpr size_t kReserve = 256 * 1024;
 #else
         constexpr size_t kReserve = 128 * 1024;
 #endif
