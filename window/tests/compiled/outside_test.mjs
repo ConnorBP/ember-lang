@@ -7,7 +7,7 @@ import { DIST, ROOT, WINDOW, api, module, proofData, text } from '../wasm/data.m
 import { readSample } from '../wasm/proof.mjs';
 import { playBoth } from './both.mjs';
 import { make } from './games.mjs';
-import { mod } from './compiled_test.mjs';
+import { mod, renamed } from './compiled_test.mjs';
 
 // The deepest calls that the notes of a game.wasm allow, with the baseline code only (--liftoff-only: every variable has its 8 bytes on the stack) and with the
 // optimised code only, in 700 of Node's 984 KB: a trap of the game, never a stop of the engine.
@@ -29,7 +29,7 @@ export async function corpusTests(s) {
   if (n) await sweep(s, `${n} random programs from seed ${from}`, Array.from({ length: n }, (_, i) => ['seed ' + (from + i), () => execFileSync('python3', ['-B', path.join(ROOT, 'tools/fuzz/gen.py'), '--seed', String(from + i)], { encoding: 'utf8' })]), n / 2);
 }
 async function sweep(s, what, programs, least) {
-  let engine = await api.createEngine({ module }), compared = 0, plays = 0, trapped = 0, refused = 0; const bad = [];
+  let engine = await api.createEngine({ module }), compared = 0, plays = 0, trapped = 0, refused = 0, changed = null; const bad = [];
   for (const [name, read] of programs) {
     const program = read(); if (!/fn main\(\)\s*->\s*i64/.test(program)) continue;
     const source = program.replace(/@entry\s*(?=fn main)/, '') + '\n@on_step fn ew_step__() { let r__: i64 = main(); result(0, r__ >> 32); result(1, r__ & 4294967295); }\n', m = await make(source);
@@ -41,7 +41,12 @@ async function sweep(s, what, programs, least) {
       }
     }
     if (ran) compared++;
+    if (ran && changed === null) {            // control: the same program with one number of its step changed, its notes made to name the original source, must be told apart
+      const other = source.replace('result(0, r__ >> 32)', 'result(0, (r__ >> 32) + 1)'), x = await make(other);
+      changed = x.wasm === null ? [] : [playBoth([engine, engine], { source, compiled: mod(await renamed(x.wasm, source)), seed: 1, limits: {}, records: [{}, {}, {}] }, { pictures: 0 }).problem].filter((p) => p !== '');
+    }
   }
+  s.control(changed || [], `${what}: a game.wasm with one number changed`);
   s.ok(bad.length === 0 && compared >= least && trapped > plays / 20, `${what}: ${compared} compiled and played ${plays} times both ways (${trapped} stopped inside), ${refused} stay on the interpreter`, bad.slice(0, 3).join('\n') || `${compared} compared, at least ${least} wanted`);
 }
 

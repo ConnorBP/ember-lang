@@ -99,3 +99,37 @@ jobs:
           name: fuzz-arm64-found
           path: fuzz_out
           if-no-files-found: ignore
+
+  fuzz-window-compiled:
+    # games compiled ahead of time for Ember Window against the interpreter: random programs of tools/fuzz/gen.py, each played both ways after every step
+    # (window/tests/compiled/outside_test.mjs). The seed is the day, so that a night is the same night again; a difference names its seed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EMSDK_VERSION: "6.0.4"
+      EMSDK_COMMIT: "224ec5f9f2f72f09f9ce0e26d66bae7dbd8b692f"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install emsdk (pinned)
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          got="$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)"
+          if [ "$got" != "$EMSDK_COMMIT" ]; then echo "::error::emsdk tag $EMSDK_VERSION is $got, expected $EMSDK_COMMIT"; exit 1; fi
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
+      - name: Build the engine and the compiler module
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          window/tools/build_web.sh "$PWD/build_window_web"
+      - name: Random programs, played both ways
+        run: |
+          SEED=$(( $(date -u +%s) / 86400 * 10000 ))
+          echo "first seed $SEED"
+          EW_DIST="$PWD/build_window_web/dist" EW_FUZZ=3000 EW_FUZZ_SEED="$SEED" node window/tests/compiled/run.mjs corpus
