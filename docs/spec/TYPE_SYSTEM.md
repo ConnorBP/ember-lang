@@ -1722,7 +1722,8 @@ runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cj
   the old letters count dead (`blive`) and stay where they lie, so a text read before keeps its letters until the block is compacted twice. A
   full block compacts into the second block when the live letters (keys and values, in entry order) fit in half of it, else a block of twice
   the size is made and the old ones are kept (§18.5). `clear` keeps `b` as it is (a copy of a map into itself reads the letters it clears) and
-  counts them all dead. Replacing, removing and clearing give the letters back for reuse; a refusal (memory, budget) puts the old value back.
+  counts them all dead. Replacing, removing and clearing give the letters back for reuse; a refusal (memory, budget) puts the old value back for
+  an existing key, while a new key whose text is refused remains in the map with the empty text `{0, 0}` (`console_headless_test`).
 - **Spelling.** `m[k]` is `C.b[C.v[at(R, k)].a .. C.v[found(R)].e]` (a view of the map's letters, evaluated base, lo, hi); `get(m, k, d)` is
   `find(R, k) >= 0 ? C.b[C.v[found(R)].a .. C.v[found(R)].e] : d`; `m[k] = t;` is `let v: u8[] = t; let n = put(R, k); set_text(R, v)`;
   a copy `ys = xs` / `let c: map[K]string = xs` writes each entry as the text it names in the source's letters (read through views taken before the clear),

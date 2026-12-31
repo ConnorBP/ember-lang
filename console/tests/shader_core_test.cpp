@@ -1160,6 +1160,38 @@ int main(int argc, char** argv) {
         "}\n";
     ok(warn_of(base + "@on_tick fn tick() { shade(glow); }\n"), "lingering glow: a shader that reads the picture, in a cart without cls, is warned about");
     ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
+    // A shader that returns -1 itself in a cart that never clears it piles up to 8 calls: warn at build time as for pget, and stay quiet when cls is called.
+    // A shader that reads pget AND returns -1 emits only the pget warning (not two redundant lines).
+    const std::string leave =
+        "@shader\n"
+        "fn cutout(x: f32, y: f32) -> i64 {\n"
+        "    return x > 80.0 ? -1 : 7;\n"
+        "}\n";
+    ok(warn_of(leave + "@on_tick fn tick() { shade(cutout); }\n") && diag().find("leave a pixel") != std::string::npos,
+       "leave without cls: a shader returning -1, in a cart without cls, is warned about");
+    ok(!warn_of(leave + "@on_tick fn tick() { cls(0); shade(cutout); }\n"),
+       "leave with cls control: with a cls there is no warning");
+    {
+      const std::string both =
+          "@shader\n"
+          "fn glow_cut(x: f32, y: f32) -> i64 {\n"
+          "    return pget(x as i64, y as i64) > 0 ? -1 : 7;\n"
+          "}\n"
+          "@on_tick fn tick() { shade(glow_cut); }\n";
+      ok(warn_of(both) && diag().find("pget") != std::string::npos && diag().find("leave a pixel") == std::string::npos,
+         "leave+pget without cls: emits only the pget warning");
+    }
+    {
+      // A grid shader returning -1 is just a cell value, never a pixel left on the picture: no warning.
+      const std::string grid_neg =
+          "@grid(16, 16) @shader\n"
+          "fn step(x: i64, y: i64) -> i64 {\n"
+          "    return x > 8 ? -1 : 7;\n"
+          "}\n"
+          "@on_tick fn tick() { fill(step); }\n";
+      ok(load(grid_neg) >= 0, "grid shader returning -1 without cls: loads (got: " + diag().substr(0, 140) + ")");
+      ok(!warn_of(grid_neg), "grid shader returning -1 without cls: no warning");
+    }
   }
 
   // ---- a pixel that stops on the processor says why: a division by zero is the cart's line (an index outside an array no longer stops it, J6), not a lack of a graphics chip ----
