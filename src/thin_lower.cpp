@@ -2407,13 +2407,22 @@ struct ThinLowerer {
         }
 
         // Obf fallback (Stage A): the transforms have no ThinOp representation.
+        // On Linux SysV x64 (ThinIR-only), standalone @obf_keyed is lowered via
+        // ThinFunction::obf_keyed and emitted as a CPUID.1:EAX gate in emit_x64.
         if (obf.mba || obf.opaque || obf.keyed) {
-            out.non_serializable = true;
-            out.non_serializable_reason =
-                "obfuscation transforms (MBA/opaque/keyed) have no ThinOp representation; "
-                "falling back to tree-walker at Stage A";
-            out.blocks.clear();
-            return std::move(out);
+#if defined(__linux__) && defined(__x86_64__)
+            if (obf.keyed && !obf.mba && !obf.opaque) {
+                out.obf_keyed = true;
+            } else
+#endif
+            {
+                out.non_serializable = true;
+                out.non_serializable_reason =
+                    "obfuscation transforms (MBA/opaque/keyed) have no ThinOp representation; "
+                    "falling back to tree-walker at Stage A";
+                out.blocks.clear();
+                return std::move(out);
+            }
         }
 
         // ForEachStmt + MatchStmt are now lowered to ThinFunction IR (Phase

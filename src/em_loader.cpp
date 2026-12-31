@@ -36,12 +36,11 @@
 #include "../thirdparty/ed25519/ed25519_ember.hpp"
 
 // F67: keyed same-module call lowering (ember_resolve_keyed_dispatch called
-// from JIT code with the route word in r15) exists only in the x86-64 IR
-// emitter, which calls C helpers with the Win64 convention — so it is live only
-// on Win64 x86-64 hosts (the same hosts that have the keyed re-entry thunks).
-// Everywhere else a keyed V6 module whose IR makes intra-module calls is
-// rejected at load instead of being miscompiled against the permuted table.
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
+// from JIT code with the route word in r15) exists in the x86-64 IR emitter
+// (Win64 and Linux SysV). Everywhere else a keyed V6 module whose IR makes
+// intra-module calls is rejected at load instead of being miscompiled against
+// the permuted table.
+#if (defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
 #define EMBER_LOADER_KEYED_CALLS 1
 #else
 #define EMBER_LOADER_KEYED_CALLS 0

@@ -1418,6 +1418,9 @@ asm(
     ".p2align 4\n"
     ".globl ember_keyed_padding_trap_r14\n"
     "ember_keyed_padding_trap_r14:\n"
+#if defined(__linux__)
+    "  endbr64\n"
+#endif
     "  movq %r14, %rcx\n"            // ctx = r14 (the keyed context register)
     "  testq %rcx, %rcx\n"           // null ctx?
     "  je 1f\n"                      // skip if null

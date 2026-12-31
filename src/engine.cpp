@@ -411,7 +411,8 @@ ExtensionResult<uint64_t> keyed_dispatch_route_word(const DispatchKeyAdapter& ad
 // zeroes xmm0..xmm7): all nine Win64 thunks below scrub xmm0..xmm3 before
 // entering script code so a host that bypasses K5 cannot leak FP/SIMD arg
 // state into f32/f64 entry parameters.
-#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP)
+#if !defined(__linux__)
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
@@ -687,6 +688,31 @@ asm(
     "  movq %rcx, %r15\n"
     "  retq\n"
 );
+#else
+// Linux x86-64 (SysV AMD64): out-of-line thunks in src/linux_x64_thunks.S.
+extern "C" int64_t ember_call_void_thunk(void*, context_t*);
+extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
+extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
+extern "C" int64_t ember_keyed_void_thunk(void*, context_t*, uint64_t);
+extern "C" int64_t ember_keyed_i64_thunk(void*, context_t*, int64_t, uint64_t);
+extern "C" int64_t ember_keyed_i64_i64_thunk(void*, context_t*, int64_t, int64_t, uint64_t);
+extern "C" int64_t ember_keyed_reentry_void_thunk(void*, context_t*, uint64_t);
+extern "C" int64_t ember_keyed_reentry_i64_thunk(void*, context_t*, int64_t, uint64_t);
+extern "C" int64_t ember_keyed_reentry_i64_i64_thunk(void*, context_t*, int64_t, int64_t, uint64_t);
+
+int64_t ember_call_void(void* entry, context_t* ctx) {
+    engine_arm_stack_limit(ctx);
+    return ember_call_void_thunk(entry, ctx);
+}
+int64_t ember_call_i64(void* entry, context_t* ctx, int64_t a) {
+    engine_arm_stack_limit(ctx);
+    return ember_call_i64_thunk(entry, ctx, a);
+}
+int64_t ember_call_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b) {
+    engine_arm_stack_limit(ctx);
+    return ember_call_i64_i64_thunk(entry, ctx, a, b);
+}
+#endif
 
 int64_t ember_keyed_reentry_void(void* entry, context_t* ctx, uint64_t route_word) {
     engine_arm_stack_limit(ctx);
@@ -1513,17 +1539,16 @@ bool assemble_identity_dispatch_record(ModuleInstance& /*inst*/) { return false;
 namespace {
 [[noreturn]] void arm64_exec_unimplemented(const char* what) {
     throw std::runtime_error(std::string("ember: ") + what +
-        " not supported on this target (keyed execution: x86-64 Win64 only)");
+        " not supported on this target (keyed execution: x86-64 only)");
 }
 } // namespace
 
 // ─── B1 host->JIT thunks (raw, no checkpoint) ───
-// On AArch64 Darwin/Linux (src/darwin_arm64_thunks.S) and Linux x86-64
-// (src/linux_x64_thunks.S), the thunks are out-of-line assembly: install
-// context_t* (x19 / r14), marshal script args, scrub unused arg regs, call the
-// JIT entry, restore callee-saved regs, and return i64 (x0 / rax).
+// On AArch64 Darwin/Linux (src/darwin_arm64_thunks.S), the thunks are
+// out-of-line assembly: install context_t* (x19), marshal script args, scrub
+// unused arg regs, call the JIT entry, restore callee-saved regs, and return
+// i64 (x0).
 #if (defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))) || \
-    (defined(__linux__) && defined(__x86_64__)) || \
     (defined(__linux__) && defined(__aarch64__))
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);

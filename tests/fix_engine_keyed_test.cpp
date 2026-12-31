@@ -75,13 +75,13 @@ static void ck(bool c, const char* m) {
     if (!c) g_fail = 1;
 }
 
-#if defined(__x86_64__) && !defined(_WIN32)
+#if defined(__x86_64__) && !defined(_WIN32) && !defined(__linux__)
 #  define FE_TRAP_ABI __attribute__((ms_abi))
 #else
 #  define FE_TRAP_ABI
 #endif
 
-#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
+#if defined(__GNUC__) && defined(__x86_64__)
 static context_t* g_keyed_oom_expect_ctx = nullptr;
 static int g_keyed_oom_saw_ctx = 0;
 static FE_TRAP_ABI int64_t fe_keyed_oom_native() {
@@ -583,7 +583,7 @@ int main() {
     // unpublished) and hands the finalized fns to the caller. JIT targets
     // only (like the F29 block).
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
+#if defined(__x86_64__) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         auto m = build("fn main() -> i64 { return 7; }\nfn two() -> i64 { return 2; }\n", false);
         ck(m != nullptr, "R2: parse + sema");
@@ -660,7 +660,7 @@ int main() {
     // -------------------------------------------------------------------
     // F29 / F69: the installed padding target vs. a poison first argument.
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
+#if defined(__x86_64__) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         // JIT code runs right after the W^X block above on this thread: a
         // left-behind MAP_JIT write mode would fault here.
@@ -690,9 +690,9 @@ int main() {
 #endif
 
     // -------------------------------------------------------------------
-    // Keyed host API (Win64-convention x86-64 only).
+    // Keyed host API (x86-64: Win64 and Linux SysV).
     // -------------------------------------------------------------------
-#if defined(__x86_64__) && !defined(__linux__)
+#if defined(__x86_64__)
     auto trap = reinterpret_cast<void*>(&fe_trap);
     auto prov = std::make_shared<FixedProvider>(0x11);
     DispatchKeyAdapter adapter(prov);
@@ -1154,7 +1154,7 @@ int main() {
     // TC50: single-function hot reload keys namespaced fns by `Ns::name`
     // (hot_reload.hpp and keyed_hot_reload.cpp), like assign_script_slots.
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
+#if defined(__x86_64__) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         const char* src =
             "fn foo(x: i64) -> i64 { return x + 1; }\n"
@@ -1340,9 +1340,9 @@ int main() {
     // GA-SAFE-12 (3): TrapReason::OutOfMemory raised inside a keyed safe
     // call (both the normal-return pending-trap exit and the budget-check
     // longjmp exit), plus tls_store_context save/restore on both exits.
-    // Guarded to match keyed execution (src/engine.cpp:417, same as line 680).
+    // Guarded to match keyed execution (src/engine.cpp).
     // -------------------------------------------------------------------
-#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
+#if defined(__GNUC__) && defined(__x86_64__)
     {
         std::unordered_map<std::string, NativeSig> extra;
         NativeSig sig;
@@ -1422,6 +1422,203 @@ int main() {
                "GA-DIAG-04: keyed call resets ctx.last_trap_loc after capturing r.loc");
         }
     }
+
+#if defined(__linux__) && defined(__x86_64__)
+    // GA-PLAT-03: @obf_keyed CPUID.1:EAX gate on Linux SysV x64 (ThinIR).
+    {
+        const char* obf_src =
+            "@obf_keyed\n"
+            "fn gated(x: i64, y: i64) -> i64 { return x * 10 + y; }\n";
+        auto lr = tokenize(obf_src, "<obf-keyed>");
+        auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+        std::unordered_map<std::string, NativeSig> nats;
+        std::unordered_map<std::string, int> slots;
+        OpOverloadTable ov;
+        StructLayoutTable layouts;
+        SemaResult sr;
+        if (lr.ok && pr.ok) {
+            slots = assign_script_slots(pr.program);
+            layouts = build_struct_layouts(pr.program);
+            sr = sema(pr.program, nats, slots, 0, &ov, &layouts);
+        }
+        ck(lr.ok && pr.ok && sr.ok, "GA-PLAT-03: @obf_keyed parse + sema");
+        if (lr.ok && pr.ok && sr.ok) {
+            DispatchTable tbl(1);
+            std::vector<uint8_t> gbs(8, 0);
+            auto run_gate = [&](int64_t key, bool& out_ok, bool& out_trapped,
+                                TrapReason& out_trap, int64_t& out_val,
+                                std::string& out_nsr) {
+                CodeGenCtx cg;
+                cg.globals_base = int64_t(gbs.data());
+                cg.dispatch_base = int64_t(tbl.base());
+                cg.natives = &nats;
+                cg.script_slots = &slots;
+                cg.structs = &layouts;
+                cg.use_context_reg = true;
+                cg.enable_ir_backend = true;
+                cg.trap_stub = reinterpret_cast<void*>(&fe_trap);
+                cg.obf.cpuid_key = key;
+                CompileResult cr = compile_func_checked(pr.program.funcs[0], cg);
+                out_ok = cr.ok();
+                out_nsr = cr.compiled.non_serializable_reason;
+                out_trapped = false;
+                out_trap = TrapReason::None;
+                out_val = 0;
+                if (!cr.ok()) return;
+                if (!finalize(cr.compiled)) { out_ok = false; return; }
+                context_t c; c.budget_remaining = 1'000'000'000LL;
+                c.has_checkpoint = true;
+                if (EMBER_SETJMP(c.checkpoint)) {
+                    out_trapped = true;
+                    out_trap = c.last_trap;
+                } else {
+                    out_val = ember_call_i64_i64(cr.compiled.entry, &c, 4, 2);
+                }
+                free_executable(cr.compiled.exec);
+            };
+            bool ok_bad = false, trapped_bad = false;
+            TrapReason trap_bad = TrapReason::None;
+            int64_t val_bad = 0;
+            std::string nsr_bad;
+            run_gate(0, ok_bad, trapped_bad, trap_bad, val_bad, nsr_bad);
+            ck(ok_bad && trapped_bad && trap_bad == TrapReason::IllegalInstruction,
+               "GA-PLAT-03: @obf_keyed wrong CPUID key traps recoverably (IllegalInstruction)");
+            ck(!nsr_bad.empty(),
+               "GA-PLAT-03: @obf_keyed marks compiled fn non-serializable");
+
+            bool ok_good = false, trapped_good = false;
+            TrapReason trap_good = TrapReason::None;
+            int64_t val_good = 0;
+            std::string nsr_good;
+            run_gate(current_cpuid_signature(), ok_good, trapped_good, trap_good, val_good, nsr_good);
+            ck(ok_good && !trapped_good && val_good == 42,
+               "GA-PLAT-03: @obf_keyed matching CPUID key executes and preserves params (42)");
+        }
+    }
+
+    // GA-PLAT-03: keyed cross-module direct + indirect handle calls on SysV x64.
+    {
+        auto prov = std::make_shared<FixedProvider>(0x77);
+        const uint64_t rw = derive_route_word(BuildKeyView{prov->material.data(), 8});
+        // Target module (keyed): mul(a, b) = a * b + 3
+        auto target = build("fn mul(a: i64, b: i64) -> i64 { return a * b + 3; }\n",
+                            true, reinterpret_cast<void*>(&fe_trap));
+        auto t_kf = target ? make_keyed(*target, "ga.target", rw) : nullptr;
+        ck(t_kf && t_kf->ok, "GA-PLAT-03: build keyed cross-module target");
+        if (target && t_kf && t_kf->ok) {
+            ModuleRegistry reg(4);
+            std::string rerr;
+            std::vector<void*> raw_t(t_kf->rec.physical_slot_count, nullptr);
+            for (uint32_t i = 0; i < t_kf->rec.physical_slot_count; ++i)
+                raw_t[i] = t_kf->st.storage[i].load(std::memory_order_acquire);
+            const uint32_t tid = reg.publish_module_generation(
+                "ga.target", raw_t.data(), int(raw_t.size()), &t_kf->rec, &rerr,
+                const_cast<uint8_t*>(t_kf->rec.logical_allowlist),
+                int64_t(t_kf->rec.logical_slot_count));
+            ck(tid == 0, "GA-PLAT-03: registered keyed target module id 0");
+
+            // Caller module (keyed): direct cross-module call + indirect cross-module handle call
+            const char* csrc =
+                "fn main(a: i64, b: i64) -> i64 {\n"
+                "    let direct: i64 = tgt::mul(a, b);\n"
+                "    let h = &tgt::mul;\n"
+                "    return direct * 100 + h(b, a);\n"
+                "}\n";
+            auto lr = tokenize(csrc, "<keyed-xmod>");
+            auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+            std::unordered_map<std::string, NativeSig> nats;
+            std::unordered_map<std::string, int> cslots;
+            OpOverloadTable ov;
+            StructLayoutTable layouts;
+            ModuleExportTable exp_tbl;
+            ModuleExport ex;
+            ex.fn_name = "mul";
+            ex.module_id = tid;
+            ex.slot = 0;
+            ex.ret = type_i64();
+            ex.params.push_back(type_i64());
+            ex.params.push_back(type_i64());
+            ex.dispatch_mode = DispatchMode::Keyed;
+            exp_tbl["tgt"].push_back(std::move(ex));
+            SemaResult sr;
+            if (lr.ok && pr.ok) {
+                cslots = assign_script_slots(pr.program);
+                layouts = build_struct_layouts(pr.program);
+                sr = sema(pr.program, nats, cslots, 0, &ov, &layouts, &exp_tbl);
+            }
+            ck(lr.ok && pr.ok && sr.ok, "GA-PLAT-03: caller parse + sema with keyed cross-module export");
+            if (lr.ok && pr.ok && sr.ok) {
+                DispatchTable ctbl(pr.program.funcs.size());
+                std::vector<uint8_t> gbs(8, 0);
+                ModuleManifest cman;
+                cman.module_id = "ga.caller";
+                ModuleCallable mc;
+                mc.name = "main";
+                mc.logical_slot = 0;
+                mc.abi_fingerprint = 0x102;
+                mc.host_shape = entry_shape_of(pr.program.funcs[0]);
+                cman.callables.push_back(mc);
+                ImplicitKeyedLayoutV1 klay;
+                auto pr_plan = klay.plan_route_word(cman, rw);
+                RecordBuilderStorage cst;
+                ModuleDispatchRecord crec{};
+                void* caller_entry = nullptr;
+                bool built = false;
+                if (pr_plan) {
+                    auto br = build_module_dispatch_record(cst, *pr_plan.value, [&](uint32_t phys) -> void* {
+                        return pr_plan.value->physical_entries[phys].is_padding
+                            ? const_cast<void*>(ember_keyed_padding_trap_target())
+                            : (caller_entry ? caller_entry : reinterpret_cast<void*>(0x1));
+                    });
+                    if (br) { crec = *br.value; built = true; }
+                }
+                ck(built, "GA-PLAT-03: build caller keyed record");
+                if (built) {
+                    KeyedDispatchCodegen kd{};
+                    kd.runtime_key = RuntimeKeyLocation::R15;
+                    kd.module_record = &crec;
+                    CodeGenCtx cg;
+                    cg.globals_base = int64_t(gbs.data());
+                    cg.dispatch_base = int64_t(ctbl.base());
+                    cg.registry_base = int64_t(reg.base());
+                    cg.module_dispatch_records_base = int64_t(reg.dispatch_records_base());
+                    cg.module_handle_records_base = int64_t(reg.handle_records_base());
+                    cg.module_handle_records_count = int64_t(reg.handle_records_count());
+                    cg.natives = &nats;
+                    cg.script_slots = &cslots;
+                    cg.structs = &layouts;
+                    cg.use_context_reg = true;
+                    cg.enable_ir_backend = true;
+                    cg.enable_regalloc = true;
+                    cg.trap_stub = reinterpret_cast<void*>(&fe_trap);
+                    cg.keyed_dispatch = &kd;
+                    CompileResult cr = compile_func_checked(pr.program.funcs[0], cg);
+                    ck(cr.ok() && finalize(cr.compiled), "GA-PLAT-03: compile + finalize keyed caller");
+                    if (cr.ok() && cr.compiled.entry) {
+                        caller_entry = cr.compiled.entry;
+                        for (uint32_t i = 0; i < pr_plan.value->physical_slot_count; ++i) {
+                            if (!pr_plan.value->physical_entries[i].is_padding)
+                                cst.storage[i].store(caller_entry, std::memory_order_release);
+                        }
+                        context_t ctx; ctx.budget_remaining = 1'000'000'000LL;
+                        ctx.has_checkpoint = true;
+                        volatile int64_t val = 0;
+                        volatile bool trapped = false;
+                        if (EMBER_SETJMP(ctx.checkpoint)) {
+                            trapped = true;
+                        } else {
+                            val = ember_keyed_reentry_i64_i64(cr.compiled.entry, &ctx, 5, 4, rw);
+                        }
+                        // direct = 5*4+3 = 23, indirect h(4,5) = 4*5+3 = 23 -> 2323
+                        ck(!trapped && val == 2323,
+                           "GA-PLAT-03: keyed cross-module direct + indirect call returned 2323");
+                        free_executable(cr.compiled.exec);
+                    }
+                }
+            }
+        }
+    }
+#endif
 #endif
 
     std::printf("== %d checks, %s ==\n", g_checks, g_fail ? "FAILURES" : "ALL PASSED");

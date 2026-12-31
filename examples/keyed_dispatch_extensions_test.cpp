@@ -1156,10 +1156,39 @@ int main() {
         if (m) {
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL;
             uint64_t caller_r15 = 0xFEEDFACE1234ULL;
+#if defined(__GNUC__) && defined(__x86_64__) && defined(__linux__)
+            // Preserve the C++ frame's callee-saved %r15 (GCC may hold &ctx
+            // or another live value in %r15 across an opaque call).
+            int64_t r = 0;
+            uint64_t got_r15 = 0;
+            register uint64_t r_sent __asm__("r8") = caller_r15;
+            register uint64_t r_got __asm__("r9") = 0;
+            register int64_t (*r_fn)(void*, context_t*) __asm__("r10") = &ember_call_void;
+            register void* r_entry __asm__("rdi") = m->main_entry;
+            register context_t* r_ctx __asm__("rsi") = &ctx;
+            __asm__ volatile(
+                "pushq %%r15\n"
+                "subq $8, %%rsp\n"
+                "movq %[sent], %%r15\n"
+                "callq *%[fn]\n"
+                "addq $8, %%rsp\n"
+                "movq %%r15, %[got]\n"
+                "popq %%r15\n"
+                : "=a"(r), [got] "=r"(r_got), "+r"(r_entry), "+r"(r_ctx)
+                : [sent] "r"(r_sent), [fn] "r"(r_fn)
+                : "rcx", "rdx", "r11",
+                  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+                  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+                  "memory", "cc");
+            got_r15 = r_got;
+            ck(r == 1, "legacy: ember_call_void main()==1 (raw helper unchanged)");
+            ck(got_r15 == caller_r15, "legacy: ember_call_void leaves r15 untouched");
+#else
             ember_set_r15(caller_r15);
             int64_t r = ember_call_void(m->main_entry, &ctx);
             ck(r == 1, "legacy: ember_call_void main()==1 (raw helper unchanged)");
             ck(ember_read_r15() == caller_r15, "legacy: ember_call_void leaves r15 untouched");
+#endif
             ck(ember_current_keyed_runtime() == nullptr,
                "legacy: no keyed runtime active after raw ember_call_*");
         }

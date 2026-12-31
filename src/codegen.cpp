@@ -6889,11 +6889,19 @@ static bool x86_ir_cannot_emit_func(const FuncDecl& f) {
 static const char* ir_backend_unavailable_reason(const FuncDecl& f,
                                                   const CodeGenCtx& ctx) {
     for (auto& ann : f.annotations) {
-        if (ann.name == "obf" || ann.name == "obf_keyed")
+        if (ann.name == "obf")
             return "IR backend unavailable: function uses obf annotations";
+#if !(defined(__linux__) && defined(__x86_64__))
+        if (ann.name == "obf_keyed")
+            return "IR backend unavailable: function uses obf annotations";
+#endif
     }
-    if (ctx.obf.mba || ctx.obf.opaque || ctx.obf.keyed)
+    if (ctx.obf.mba || ctx.obf.opaque)
         return "IR backend unavailable: ctx obf flags set";
+#if !(defined(__linux__) && defined(__x86_64__))
+    if (ctx.obf.keyed)
+        return "IR backend unavailable: ctx obf flags set";
+#endif
 #if !defined(__aarch64__) && !defined(_M_ARM64) && !(defined(__linux__) && defined(__x86_64__))
     // Win64 x86 IR backend falls back to the tree-walker for for-each / match /
     // defer; ARM64 emit_arm64 and Linux SysV x64 ThinIR emit_x64 handle all three.
