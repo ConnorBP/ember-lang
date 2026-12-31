@@ -180,13 +180,13 @@ ember test tests/lang --trust-test-flags   # native test runner: classify + comp
 CLI reference:
 
 ```
-ember run <file.ember> [--fn NAME] [--dump] [--debug] [--emit-em OUT.em] [--passes P1,P2,...] [--jit-level 0|1|2|WORDS] [--budget N] [--max-depth N] [--mem-limit SIZE] [--strict-globals] [--tick [--tick-count N] [--tick-interval MS] [--poll-ms MS]]
+ember run <file.ember> [--fn NAME] [--dump] [--debug] [--ffi] [--allow-native-code] [--emit-em OUT.em] [--passes P1,P2,...] [--jit-level 0|1|2|WORDS] [--budget N] [--max-depth N] [--mem-limit SIZE] [--strict-globals] [--tick [--tick-count N] [--tick-interval MS] [--poll-ms MS]]
 ember emit-em <file.ember> <out.em>      # precompile without running (.em v4/v5/v6)
 ember emit-wasm <file.ember> <out.wasm> [--profile script|audio] [--passes P1,...] [--export NAME] [--max-call-depth N] [--print-sites] [--print-imports] [--no-depth-elision]
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
 ember test [dir] [--trust-test-flags] [--shard K/N] [--in-process] [--strict-expect]
 ember run --load-em <file.em> [--fn NAME] [--allow-unsigned-em] [--allow-raw-em] [--deny-raw-em] [--module-path DIR] [--link-any-path]
-ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|ffi] [--output-permissions stub|preserve]
+ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|native-code|ffi] [--output-permissions stub|preserve]
 ember pipe <config>                     # dataflow pipeline runner (Family C): load N .em modules, stream i64s through it
 ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile on file change, show tick output evolve
 ```
@@ -214,9 +214,13 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
   `// flags: --budget=N` / `--max-depth=N` header may lower a limit, never raise it.
 - `print`, `println`, `print_i64` and `print_f64` work without any flag in
   `ember run`, `test`, `live`, `pipe` and bundled programs.
-- `--ffi` / `--allow-io` grant FFI permission: enable the file, path, folder and
-  process natives, `read_line` and native code. Without it, such a call is a
-  compile-time sema error. `--allow-io` is an alias.
+- `--ffi` grants all `PERM_FFI` bits: files, folders, processes, `read_line`,
+  and native code (`print`/`println`/`print_i64`/`print_f64` need no flag).
+  `--allow-native-code` grants `PERM_NATIVE_CODE` only (`call_raw`,
+  `make_executable`) without file, folder, process, or `read_line` access.
+  `--allow-io` is a deprecated alias of `--ffi` that warns when a script calls
+  `call_raw`/`make_executable`. Without the required grant, such a call is a
+  compile-time sema error.
 - `--gc-env` allocates lambda closure environments on the tracing-GC heap
   instead of stack-frame temporaries (off by default); needed for a by-value
   lambda that escapes its defining scope without a use-after-scope.
@@ -245,8 +249,8 @@ case and follow the quick start:
 Write game logic in ember, hot-reload it while the game runs:
 
 ```bash
-# Write a script with @on_tick
-ember live examples/scripts/game_logic.ember --tick --tick-interval 16
+# Run a standalone script with @on_tick (game_logic.ember runs inside game_host)
+ember live tests/features/live_tick.ember --tick --tick-count 3 --tick-interval 16
 
 # Edit the .ember file → ember recompiles on save, no restart needed
 ```
@@ -294,8 +298,8 @@ ember pipe tests/features/pipe_3stage.pipe
 Run a script with `@on_tick` functions, recompile on file change:
 
 ```bash
-ember live examples/scripts/control.ember --tick --tick-count 10 --tick-interval 100
-# Edit control.ember → ember recompiles, prints "reloaded (epoch N)"
+ember live tests/features/live_tick.ember --tick --tick-count 10 --tick-interval 100
+# Edit live_tick.ember → ember recompiles, prints "reloaded (epoch N)"
 ```
 
 - **Hot reload mechanics:** `src/hot_reload.hpp` — `HotReloadDomain`, `ExecutionGuard`
@@ -325,8 +329,8 @@ ember_bundle my_script.ember my_app.exe
 The ember compiler (lexer, parser, sema, codegen) is being ported to ember itself:
 
 ```bash
-# Run the self-hosted end-to-end pipeline
-ember run self_hosted/full_pipeline.ember --fn run_demo --ffi
+# Run the self-hosted end-to-end pipeline (--allow-native-code or --ffi)
+ember run self_hosted/full_pipeline.ember --fn run_demo --allow-native-code
 # Compiles + executes `fn main() -> i64 { return 1 + 2 * 3; }` → 7
 ```
 
@@ -433,7 +437,7 @@ stores (strings, arrays, maps, vec/quat/mat, sync objects) are bounded earlier
 and recoverably: each context has a byte and a handle quota (default 256 MiB
 and 2^22 handles), and exceeding it traps `out of memory`
 (`ember_cli run --mem-limit SIZE`, bytes with K/M/G suffixes, 0 = unlimited).
-`PERM_FFI` gates OS/FFI native calls (in `ember_cli`, `ext_io` uses `console_free = true`, so `print`/`println`/`print_i64`/`print_f64` run without `--ffi`, while `read_line`/file/path/dir/exec/spawn remain `PERM_FFI`-gated). v1.0 adds call-target
+Capability bits (`PERM_CONSOLE`, `PERM_FS_READ`, `PERM_FS_WRITE`, `PERM_PROCESS`, `PERM_NATIVE_CODE`, `PERM_THREAD`) gate privileged native calls, with `PERM_FFI` kept as the all-bits alias. In `ember_cli`, `ext_io` uses `console_free = true`, so `print`/`println`/`print_i64`/`print_f64` run without `--ffi`, while `read_line` requires `PERM_CONSOLE`, file/path/dir require `PERM_FS_READ`/`PERM_FS_WRITE`, exec/spawn/proc require `PERM_PROCESS`, and `call_raw`/`make_executable` require `PERM_NATIVE_CODE` (`--allow-native-code` or `--ffi`; deprecated `--allow-io` warns on them). v1.0 adds call-target
 provenance (the REDSHELL #6 guard, emitted only when the host configures the
 function allowlist) and context thread-safety (per-thread `context_t`, one
 compiled body serves N contexts). The full host checklist and the documented
