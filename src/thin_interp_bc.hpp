@@ -358,14 +358,41 @@ inline BcFunction predecode_function(const ThinFunction& thf, uint32_t nv, bool 
 
     // Helper: identify pure VReg spill slots that no frame/address/param/GC op can touch.
     // When thin_lower records frame.spill_base > 0, every offset strictly below -spill_base
-    // is a pure VReg home disjoint from every local, param, struct, array, and arg temp.
-    // Otherwise (e.g. loaded .em without spill_base), only allow frame_off == 0.
+    // is normally disjoint from locals/params/structs/arrays/arg temps — EXCEPT hand-built
+    // or synthetic IR (e.g. home_alias) may explicitly address a slot below -spill_base.
+    // Scan once for any explicit frame reference below -spill_base and disable unhoming if seen.
     const int32_t spill_base = thf.frame.spill_base;
+    bool any_explicit_spill_ref = false;
+    if (spill_base > 0) {
+        const int32_t boundary = -spill_base;
+        for (const auto& p : thf.frame.params) {
+            if (p.off != 0 && p.off < boundary) { any_explicit_spill_ref = true; break; }
+        }
+        for (const auto& blk : thf.blocks) {
+            if (any_explicit_spill_ref) break;
+            for (const auto& in : blk.instrs) {
+                const int32_t o = in.meta.frame_off;
+                if (o != 0 && o < boundary &&
+                    (in.op == ThinOp::LoadFrame || in.op == ThinOp::StoreFrame ||
+                     in.op == ThinOp::MakeSlice || in.op == ThinOp::ArrayLitInit ||
+                     in.op == ThinOp::StructLitInit || in.op == ThinOp::CopyBytes ||
+                     in.op == ThinOp::FieldAddr || in.op == ThinOp::IndexAddr ||
+                     in.op == ThinOp::StoreAddr)) {
+                    any_explicit_spill_ref = true;
+                    break;
+                }
+                for (int32_t ao : in.arg_frame_offs) {
+                    if (ao != 0 && ao < boundary) { any_explicit_spill_ref = true; break; }
+                }
+                if (any_explicit_spill_ref) break;
+            }
+        }
+    }
     auto can_unhome_dst = [&](const ThinInstr& in) -> bool {
         if (in.dst == 0) return false;
         const int32_t off = in.meta.frame_off;
         if (off == 0) return true;
-        if (spill_base <= 0) return false;
+        if (spill_base <= 0 || any_explicit_spill_ref) return false;
         if (off >= -spill_base) return false;
         if (!frame_slot_ok(fs, off, 8)) return false;
         if (use_gc_env && is_gc_root_in_fn(thf, off)) return false;
