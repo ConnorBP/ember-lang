@@ -56,6 +56,12 @@ if(EMSCRIPTEN)
         target_link_options(ember_window PRIVATE -O3 -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1 --no-entry -sSTANDALONE_WASM=1
             -sFILESYSTEM=0 -sASSERTIONS=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=16MB -sMAXIMUM_MEMORY=96MB -sSTACK_SIZE=4MB -Wl,--stack-first)
     endif()
+    # A core without a language, for tests/wasm only: it stops the JavaScript engine, or has no memory, where a test asks for it. Never part of dist.
+    add_executable(ew_standin tests/wasm/standin.cpp)
+    set_target_properties(ew_standin PROPERTIES SUFFIX ".wasm")
+    target_include_directories(ew_standin PRIVATE core)
+    target_compile_options(ew_standin PRIVATE ${EW_COMPILE})
+    target_link_options(ew_standin PRIVATE -O2 --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 -sASSERTIONS=0 -sALLOW_MEMORY_GROWTH=1)
 else()
     enable_testing()
     find_package(Threads REQUIRED)

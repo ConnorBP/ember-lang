@@ -15,7 +15,8 @@ export const FONT_3X5 = Uint16Array.from([
   0x6ba4, 0x2b73, 0x6bad, 0x388e, 0x7492, 0x5b6f, 0x5b6a, 0x5bfd,
   0x5aad, 0x5a92, 0x72a7, 0x3593, 0x2492, 0x64d6, 0x09c8,
 ]);
-export const GLYPH_W = 5, GLYPH_H = 7;   // a glyph's cell in the texture: the 3 x 5 picture with one empty texel round it
+export const GLYPH_W = 5;                // a glyph's cell in the texture: the 3 x 5 picture with one empty texel round it
+export const GLYPH_H = 7;
 
 /** The pictures of all 95 letters as 5 x 7 coverage bytes each, one after the other: 95 * 35 bytes. */
 export function glyphTexels() {
