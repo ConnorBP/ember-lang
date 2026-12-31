@@ -416,6 +416,15 @@ export function guardPath(root, p) {
 
 export const BUTTON_BITS = { left: 0, right: 1, up: 2, down: 3, a: 4, b: 5, start: 6, select: 7, x: 8, y: 9, l: 10, r: 11, l2: 12, r2: 13, l3: 18, r3: 19 };
 const MAX_KEY_TICKS = 1000000;
+const MENU_CHORD = 64 | 128;
+
+/** The left stick as directions (left 1, right 2, up 4, down 8), the page's own rule (foldDirs in app.js); `was` is the tick before. */
+export function foldStick(x, y, was) {
+  const ax = Math.abs(x), ay = Math.abs(y);
+  const pressed = (a, other, held) => a > (held ? 21 : 35) && (a >= other || a * 5 > other * (held ? 2 : 3));
+  const bx = x < 0 ? 1 : 2, by = y < 0 ? 4 : 8;
+  return (pressed(ax, ay, (was & bx) !== 0) ? bx : 0) | (pressed(ay, ax, (was & by) !== 0) ? by : 0);
+}
 
 function splitTop(s, sep) {
   const out = [];
@@ -680,7 +689,7 @@ export class Game {
   constructor(env, project, { seed, savesDir }) {
     this.env = env; this.project = project; this.seed = seed; this.savesDir = savesDir;
     this.tick = 0; this.fault = null; this.compile = null; this.M = null;
-    this.peak = 0; this.sum = 0; this.trace = []; this.sounds = 0; this.soundList = [];
+    this.peak = 0; this.sum = 0; this.units = []; this.trace = []; this.sounds = 0; this.soundList = [];
     this.budget = 2000000; this.maxTicksLeft = MAX_GAME_TICKS;
     this.stepTicks = 0; this.blobs = new Array(16).fill(null);
   }
@@ -701,6 +710,7 @@ export class Game {
     M.HEAPU8.set(bytes, p);
     M._ec_set_seed(this.seed | 0);
     if (typeof M._ec_set_backend === 'function') M._ec_set_backend(1);   // the interpreter: the same results as every backend, nothing to wait for
+    this.padCaps([0, 0, 0, 0]);
     if (keep && keep.saves) this.writeSlots(keep.saves);
     else if (this.savesDir) this.writeSlots(this.readSavesDir().slots);
     const rc = M._ec_load(bytes.length, 1);
@@ -729,6 +739,13 @@ export class Game {
   }
 
   get loaded() { return !!(this.compile && this.compile.ok); }
+
+  // What the player holds, as the page tells the game (pad_caps()): a keyboard and a mouse, and both sticks of a gamepad from the
+  // first tick of a script that moves one.
+  padCaps(axes) {
+    if (axes.some((v) => v)) this.sticks = true;
+    if (typeof this.M._ec_set_pad_caps === 'function') this.M._ec_set_pad_caps(this.sticks ? 384 | 127 : 384);
+  }
 
   // ---- saves: 64 numbers, and big blobs kept in memory (and in --saves DIR) ----
   slots() { const M = this.M, n = M._ec_save_count(), p = M._ec_saves() >> 2; return Array.from(M.HEAP32.subarray(p, p + n)); }
@@ -789,11 +806,16 @@ export class Game {
     if (this.fault) return false;
     if (--this.maxTicksLeft < 0) throw new KitError('More than ' + fmtInt(MAX_GAME_TICKS) + ' ticks in one run: stop it earlier.', 2);
     const M = this.M;
+    this.padCaps(axes);
+    this.dirs = foldStick(axes[0] | 0, axes[1] | 0, this.dirs | 0);   // the left stick gives the directions too, as the page's does
+    mask |= this.dirs;
+    if ((mask & MENU_CHORD) === MENU_CHORD) mask &= ~MENU_CHORD;      // Start and Select together belong to the console: they lead to its menu
     const rc = M._ec_tick_ex(mask & 0xfffff, axes[0] | 0, axes[1] | 0, axes[2] | 0, axes[3] | 0);
     this.tick++;
     const units = M._ec_stat(1);
     this.peak = Math.max(this.peak, units);
     this.sum += units;
+    if (this.units.length < 300000) this.units.push(units);
     const heard = M._ec_audio_music();
     if (heard > 0) {
       this.sounds += heard;
@@ -948,14 +970,21 @@ function parseShots(spec, total) {
   return list;
 }
 
-function costLine(g, editor) {
-  const c = g.cost();
-  const hand = editor ? editor.tickCost.costOf(c.peak, false) : null;
-  const web = editor ? editor.tickCost.costOf(c.peak, true) : null;
-  let s = 'cost: peak ' + fmtPct(c.peakPct) + ' of the tick budget (' + fmtInt(c.peak) + ' of ' + fmtInt(c.budget) + ' units), mean ' + fmtPct(c.meanPct);
+/**
+ * What a tick costs, by the page's own figures: the budget, and the 99th percentile of the ticks in milliseconds. A game that is
+ * opened by a link runs on the page's interpreter (only the site's own games and carts made there are compiled), so that rate counts.
+ */
+function speed(g, editor) {
+  const c = editor.tickCost, p99 = c.p99Of(g.units), at = c.costOf(p99, false);
+  return { p99, browserMs: at.browserMs, handheldMs: at.handheldMs, slow: at.browserMs > c.FRAME_MS ? 'in the browser' : at.handheldMs > c.FRAME_MS ? 'on the handheld' : '', roomUnits: Math.floor(c.FRAME_MS * 1e6 / c.NS_BROWSER) };
+}
+function costLines(g, editor) {
+  const c = g.cost(), s = speed(g, editor);
   const ms = (x) => (x < 0.1 ? x.toFixed(2) : x.toFixed(1));
-  if (hand) s += '; peak about ' + ms(hand.handheldMs) + ' ms on the handheld, ' + ms(web.browserMs) + ' ms in the browser (a frame is 16.7 ms)';
-  return s;
+  const lines = ['cost: peak ' + fmtPct(c.peakPct) + ' of the tick budget (' + fmtInt(c.peak) + ' of ' + fmtInt(c.budget) + ' units), mean ' + fmtPct(c.meanPct) +
+    '; 99 of 100 ticks take under ' + ms(s.browserMs) + ' ms in the browser and ' + ms(s.handheldMs) + ' ms on the handheld (estimated; a frame is 16.7 ms)'];
+  if (s.slow) lines.push('SLOW: ' + s.slow + ' this game will not reach 60 frames a second: get most ticks under ' + fmtInt(s.roomUnits) + ' units (now ' + fmtInt(s.p99) + ')');
+  return lines;
 }
 
 function listWatch(g, names) {
@@ -979,7 +1008,8 @@ export async function cmdPlay(env, a) {
   if (!Number.isInteger(columns) || columns < 0 || columns > 6) throw new KitError('--columns wants a whole number from 1 to 6.');
   if (a.sheet && !/\.png$/i.test(String(a.sheet))) throw new KitError('--sheet writes a PNG picture: its name must end in .png (got "' + tame(a.sheet) + '").');
   const savesDir = a.saves ? inEnv(env, a.saves) : null;
-  const g = await boot(env, a.path, { seed, savesDir });
+  const project = loadProject(a.path, env.root);
+  const g = await Game.boot(env, project, { seed, savesDir });
   if (!g.loaded) {
     return { ok: false, code: 1, text: 'play ' + g.project.name + ': does not compile.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
   }
@@ -1019,7 +1049,8 @@ export async function cmdPlay(env, a) {
   if (g.fault) {
     lines.push(head, 'FAULT at tick ' + g.fault.tick + ': ' + g.fault.message + (g.fault.line > 0 ? '  at ' + g.fault.file + ':' + g.fault.line : '') + (g.fault.hint ? '\n  ' + g.fault.hint : ''));
   } else lines.push(head, 'result: ok, no fault');
-  lines.push(costLine(g, editor));
+  lines.push(...costLines(g, editor));
+  if (/(^|[^\w.])gpu\s*\(/m.test(g.bundle.text.replace(/\/\/.*$/gm, ''))) lines.push('note: this game asks gpu(). Here that is 0 (no graphics chip), so these are the pictures it draws without one; in most browsers it is 1 or more and the game may draw differently.');
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
     // the same line again and again (a game that traces every tick) is one line with a count
@@ -1375,8 +1406,9 @@ export async function cmdSoak(env, a) {
   const seed0 = a.seed === undefined ? 1 : Number(a.seed);
   if (![runs, ticks, seed0].every(Number.isInteger) || runs < 1 || ticks < 1 || runs > 2000 || ticks > 300000) throw new KitError('soak: --runs 1..2000, --ticks 1..300000, --seed a whole number.');
   const project = loadProject(a.path, env.root);
+  const editor = await env.page.editor();
   const findings = [];
-  let still = 0, near = 0, worst = 0;
+  let still = 0, near = 0, slow = 0, worst = 0;
   const started = Date.now();
   for (let i = 0; i < runs; i++) {
     const seed = seed0 + i;
@@ -1397,12 +1429,14 @@ export async function cmdSoak(env, a) {
     if (g.fault) findings.push({ kind: 'fault', seed, tick: g.fault.tick, message: g.fault.message, at: g.fault.file + ':' + g.fault.line, repeat });
     else {
       if (c.peakPct > 90) { near++; findings.push({ kind: 'over-budget', seed, peakPct: c.peakPct, message: 'a tick used ' + fmtPct(c.peakPct) + ' of the budget', repeat }); }
+      const sp = speed(g, editor);
+      if (sp.slow) { slow++; findings.push({ kind: 'slow', seed, p99: sp.p99, message: 'more than one tick in 100 takes longer than a frame ' + sp.slow + ' (' + fmtInt(sp.p99) + ' units; ' + fmtInt(sp.roomUnits) + ' fit)', repeat }); }
       if (ticks >= 300 && hashes.size <= 1) { still++; findings.push({ kind: 'frozen-picture', seed, message: 'the picture never changed in ' + ticks + ' ticks (is the game waiting for a button the random player never pressed? that is fine for a title screen)', repeat }); }
     }
   }
   const faults = findings.filter((f) => f.kind === 'fault');
   const lines = ['soak ' + project.name + ': ' + plural(runs, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + runs - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
-  lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, the picture moves in every run');
+  lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(slow, 'run') + ' too slow for 60 frames a second, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, fast enough, the picture moves in every run');
   for (const f of findings.slice(0, 6)) lines.push('  seed ' + f.seed + ': ' + f.kind + (f.tick ? ' at tick ' + f.tick : '') + ': ' + f.message + (f.at ? '  at ' + f.at : '') + '\n    repeat: ' + f.repeat);
   if (findings.length > 6) lines.push('  ... and ' + (findings.length - 6) + ' more findings');
   const bad = faults.length > 0 || near > 0;
@@ -1454,9 +1488,13 @@ export async function cmdDocs(env, a) {
 
 export async function cmdLink(env, a) {
   if (!a.path) throw new KitError('link needs a game: link FILE or link DIR');
-  const project = loadProject(a.path, env.root);
+  const g = await boot(env, a.path);
+  const project = g.project;
+  if (!g.loaded) return { ok: false, code: 1, text: 'link: the game does not compile, so there is no link.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
   const Share = await env.page.sharer();
-  const files = { ...project.files };
+  // the files the game imports, and no other game that lies beside it
+  const files = {};
+  for (const f of new Set([project.entry, ...(g.bundle.included || [])])) if (f in project.files) files[f] = project.files[f];
   if (project.entry !== 'main.ember') { files['main.ember'] = files[project.entry]; delete files[project.entry]; }
   const problem = Share.nameProblem({ files });
   if (problem) return { ok: false, code: 1, text: 'link: ' + problem + '.', data: { ok: false } };

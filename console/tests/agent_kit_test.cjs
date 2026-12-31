@@ -327,6 +327,63 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   const detM = await determinism(mutant('seed', 'M._ec_set_seed(this.seed | 0);', 'M._ec_set_seed(42);'));
   check(!detM.differs, 'control: a kit that ignores --seed makes the two seeds the same (the scenario notices)');
 
+  {
+    const strip = (x) => x.out.replace(/, [\d.]+ s;/, ', T s;').replace(/a2\.png/g, 'a.png');
+    const s1 = await run(KIT, ['soak', 'lamp.ember', '--runs', '3', '--ticks', '900', '--seed', '9'], baseOpts(G)), s2 = await run(KIT, ['soak', 'lamp.ember', '--runs', '3', '--ticks', '900', '--seed', '9'], baseOpts(G));
+    const d = fresh('twice');
+    write(path.join(d, 'game', 'main.ember'), LAMP);
+    write(path.join(d, 'tests', 'a.test.mjs'), `export const tests = { 'a walk': async (game, expect) => { game.hold('right 50, a 2, left 20'); console.log(game.get('lx'), game.get('px'), game.cost().peak); expect(game.get('px')).toBe(5); } };`);
+    const t1 = await run(KIT, ['test'], baseOpts(d)), t2 = await run(KIT, ['test'], baseOpts(d));
+    check(s1.code === 0 && strip(s1) === strip(s2) && t1.code === 1 && /\| \d+ \d+ \d+/.test(t1.out) && t1.out === t2.out, 'determinism: soak and test say the same twice, word for word (soak: but for its seconds)');
+  }
+
+  // ============================ what the page does and the kit must do too ============================
+  console.log('-- as on the page');
+  {
+    const d = fresh('aspage');
+    write(path.join(d, 'caps.ember'), `global caps0: i64 = 0;
+global caps: i64 = 0;
+global dirs: i64 = 0;
+global menu: i64 = 0;
+global sx: i64 = 0;
+@entry fn boot() -> i64 { caps0 = pad_caps(); return 1; }
+@on_tick fn tick() { cls(1); caps = pad_caps(); sx = stick(0, 0); dirs = (btn(0) ? 1 : 0) + (btn(1) ? 2 : 0) + (btn(2) ? 4 : 0) + (btn(3) ? 8 : 0); menu = (btn(6) ? 1 : 0) + (btn(7) ? 1 : 0); }
+`);
+    const read = async (kit, keys) => ((await run(kit, ['play', 'caps.ember', '--keys', keys, '--watch', 'caps0,caps,dirs,menu,sx'], baseOpts(d))).out.match(/t\d+ (caps0=.*)/) || [])[1];
+    const none = await read(KIT, 'wait 2'), stick = await read(KIT, 'ls=100/0 3'), weak = await read(KIT, 'ls=30/0 3'), up = await read(KIT, 'ls=20/-100 3'), chord = await read(KIT, 'start+select 3'), one = await read(KIT, 'start 3');
+    check(none === 'caps0=384 caps=384 dirs=0 menu=0 sx=0', 'pad_caps(): a keyboard and a mouse, as the page says on a computer, from the start on (' + none + ')');
+    check(stick === 'caps0=384 caps=511 dirs=2 menu=0 sx=100' && /dirs=0 .*sx=30/.test(weak) && /dirs=4 /.test(up), 'the left stick gives the directions too, past a third of its way, as the page\'s does (' + stick + ')');
+    check(/menu=0/.test(chord) && /menu=1/.test(one), 'Start and Select together never reach a game (they open the console\'s menu), alone they do');
+    const app = fs.readFileSync(path.join(REPO, 'web', 'console', 'app.js'), 'utf8');
+    const src = app.slice(app.indexOf('  function foldDirs('), app.indexOf('  const STICK_FOLD_V ='));
+    const theirs = new Function(src + '; return foldDirs;')();
+    let odd = 0;
+    for (let x = -127; x <= 127; x += 3) for (let y = -127; y <= 127; y += 3) for (const was of [0, 1, 2, 4, 8, 6]) if (theirs(x, y, was, 35, 21) !== K.foldStick(x, y, was)) odd++;
+    check(odd === 0 && /const STICK_FOLD = 12000;/.test(app) && /const STICK_FOLD_OFF = 8800;/.test(app) && /const STICK_DEADZONE = 4096;/.test(app), 'the stick rule is the page\'s own (43,350 positions compared, ' + odd + ' differ)');
+    const mm = mutant('caps', 'this.sticks ? 384 | 127 : 384', '0');
+    check(/caps0=0/.test(await read(mm, 'wait 2')), 'control: without telling the game what is held, pad_caps() is 0 (the scenario notices)');
+    write(path.join(d, 'slow.ember'), `global n: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { cls(1); for (i in 0..120000) { n += i & 3; } rect(n & 63, 9, 4, 4); }
+`);
+    const sl = await run(KIT, ['play', 'slow.ember', '--ticks', '40'], baseOpts(d)), so = await run(KIT, ['soak', 'slow.ember', '--runs', '1', '--ticks', '60'], baseOpts(d));
+    check(sl.code === 0 && /SLOW: in the browser this game will not reach 60 frames a second: get most ticks under 757,575 units/.test(sl.out) && /too slow for 60 frames/.test(so.out), 'a game inside the budget but too slow for a shared link (the page runs it on the interpreter): play and soak say so (' + (sl.out.match(/peak [^;]*/) || [''])[0] + ')');
+    const sm = await run(mutant('rate', 'at = c.costOf(p99, false);', 'at = c.costOf(p99, true);'), ['play', 'slow.ember', '--ticks', '40'], baseOpts(d));
+    check(!/SLOW/.test(sm.out), 'control: reckoned with the compiled rate nothing would be said');
+    write(path.join(d, 'gpu.ember'), SHADER.replace('cursor(4, 4);', 'cursor(4, 4); num(gpu());'));
+    const gp = await run(KIT, ['play', 'gpu.ember', '--ticks', '3'], baseOpts(d)), gq = await run(KIT, ['play', 'slow.ember', '--ticks', '1'], baseOpts(d));
+    check(/note: this game asks gpu\(\)/.test(gp.out) && !/gpu\(\)/.test(gq.out), 'a game that asks gpu() is told that its pictures are those without a graphics chip');
+    write(path.join(d, 'first.ember'), LAMP);
+    const f0 = await run(KIT, ['play', 'first.ember', '--ticks', '60', '--shots', '0,30'], baseOpts(d)), f1 = await run(KIT, ['play', 'first.ember', '--ticks', '60', '--shots', 'every:30', '--json'], baseOpts(d));
+    check(/the picture at t0 is the empty screen/.test(f0.out) && JSON.parse(f1.out).shots.map((x) => x.tick).join() === '30,60', 'no picture before the first drawn frame unless it is asked for by number, and then it is explained');
+    const many = await run(KIT, ['play', 'first.ember', '--ticks', '300', '--shots', 'every:5', '--json'], baseOpts(d));
+    const mp = pngInfo(fs.readFileSync(path.join(d, JSON.parse(many.out).sheet)));
+    check(JSON.parse(many.out).shots.length === 60 && mp.w <= 1568 && mp.h <= 1650, 'sixty pictures: the sheet shows twenty of them and stays small enough for an agent\'s eye (' + mp.w + 'x' + mp.h + ')');
+    const col = await run(KIT, ['play', 'first.ember', '--ticks', '60', '--shots', 'every:15', '--columns', '2', '--sheet', 'c.png'], baseOpts(d));
+    const cp = pngInfo(fs.readFileSync(path.join(d, 'c.png')));
+    check(col.code === 0 && cp.w === 2 * 486 + 6 && cp.h === 2 * (432 + 21 + 6) + 6, 'a sheet of two columns (--columns 2) for a narrow screen (' + cp.w + 'x' + cp.h + ')');
+  }
+
   // ============================ test command: real failures ============================
   console.log('-- test: failing tests, faults, restarts, saves');
   async function testScenario(kit) {
@@ -548,6 +605,13 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(bl.code === 1 && /too long for the web app to open|too large for a link/.test(bl.out), 'link: a game too long for a link says so and what to do instead (exit 1)');
   const blM = await bigLink(mutant('biglink', "if (tier === 'big' || url.length > Share.READ_FRAGMENT_MAX) return", 'if (false) return'));
   check(blM.code === 0, 'control: without that test a link the page cannot open is handed out (the scenario notices)');
+
+  {
+    const o = await run(KIT, ['link', 'multi'], baseOpts(G)), o1 = await run(KIT, ['link', 'lamp.ember'], baseOpts(G)), o2 = await run(KIT, ['link', 'bad.ember'], baseOpts(G));
+    const Share = require(path.join(SITE_DIR, 'cart_share.js')), names = (x) => Object.keys(Share.decodeHash(/#share=\S+/.exec(x.out)[0]).project.files).join();
+    check(names(o) === 'main.ember,util.ember' && names(o1) === 'main.ember', 'link: a game\'s link carries the files it imports, and not the other games that lie beside it (' + names(o1) + ')');
+    check(o2.code === 1 && /does not compile, so there is no link/.test(o2.out) && !/#share/.test(o2.out), 'link: a game that does not compile gets no link, but its problems');
+  }
 
   // ============================ update ============================
   console.log('-- update');
