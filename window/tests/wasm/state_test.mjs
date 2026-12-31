@@ -62,6 +62,18 @@ export async function stateTests(s) {
   s.eq(thrown(() => { for (;;) { leaky.start({ source: ARENA, seed: 1 }); held++; } }), 'memory', 'runs that are never destroyed fill the memory until start throws the code memory (' + held + ' of the sample at once)');
   s.control(held > 10 && leaky.memoryBytes() > was ? [1] : [], 'and the memory had grown');
 
+  // An instance that is nearly full: an honest run that needs memory for its lists is played, or there is no verdict (MEMORY, or the engine was stopped); never TRAP.
+  const LISTS = 'global xs: i64[..]; global m: map[i64]i64;\n@on_step fn t() { for (i in 0..2000) { push(xs, i); m[len(xs)] = i; } result(0, len(xs)); if (step() == 60) { finish(1); } }';
+  const full = await api.createEngine({ module }), honest = full.start({ source: LISTS, seed: 1 }); while (honest.step() === 0);
+  const honestLog = honest.takeLog(), said = {}, holds = []; honest.destroy();
+  for (;;) {
+    try { const r = full.start({ source: 'global xs: i64[..];\n@on_step fn t() { for (i in 0..1000) { push(xs, i); } }', seed: 1 }); holds.push(r); for (let i = 0; i < 60; i++) r.step(); } catch (e) { if (e.code !== 'memory') throw e; break; }
+    const r = full.replay({ source: LISTS, seed: 1, log: honestLog }); said[r.reasonName] = (said[r.reasonName] || 0) + 1;
+    if (r.reasonName === 'MEMORY' && r.steps > 0) said.inside = (said.inside || 0) + 1;
+  }
+  s.ok(said.OK > 10 && said.inside > 0 && Object.keys(said).every((k) => ['OK', 'MEMORY', 'ENGINE_STOPPED', 'inside'].includes(k)), 'an honest log in an engine that fills up with other runs: played, or no verdict, never a trap', JSON.stringify(said));
+  for (const r of holds) r.destroy(); s.eq(full.replay({ source: LISTS, seed: 1, log: honestLog }).reasonName, 'OK', 'and when they are gone it is played again');
+
   // T3
   const hashes = (step, draw, frames) => {
     const run = shared.start({ source: DRAWS.replace('STEP', step).replace('DRAW', draw), seed: 6 }), out = []; let words = 0;

@@ -1,5 +1,7 @@
 // ember_window.mjs itself: arguments, error codes, what step() takes, what is a copy, when a run or an engine may be used.
-import { api, module, text } from './data.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DIST, api, module, text } from './data.mjs';
 
 const { createEngine, EmberWindowError, STATUS, REASON, KEYS, BUTTON_MASK, DEFAULT_LIMITS, LEAST_LIMITS, MOST_LIMITS } = api;
 export const thrown = (f) => { try { f(); } catch (e) { return e instanceof EmberWindowError ? e.code : 'another error: ' + e; } return 'nothing'; };
@@ -14,6 +16,24 @@ const ECHO = `@entry fn e() { view(320, 180, VIEW_FIT); }
   let mut n: i64 = 0; for (let mut k: i64 = 0; k < 128; k += 1) { if (key(k)) { n = n * 1000 + k; } } result(5, n);
   trace("step"); tracen(step()); trace("");
 }`;
+
+// Reading an input runs code of the caller's: getters and iterators. What they do to the run and to the engine must not end in the engine's memory being written
+// where it no longer belongs to that run. Gives what went wrong.
+async function meddle({ createEngine: create, EmberWindowError: E }) {
+  const engine = await create({ module }), wrong = [], start = () => engine.start({ source: ECHO, seed: 7 }), code = (f) => { try { return f(); } catch (e) { return e instanceof E ? e.code : String(e); } };
+  const want = (() => { const r = start(); r.step(); const h = r.stateHash(); r.destroy(); return h; })();
+  const gone = start(); let next = [];
+  const got = code(() => gone.step({ mouseX: 77, keys: { * [Symbol.iterator]() { yield 4; gone.destroy(); next = Array.from({ length: 12 }, start); } } }));
+  if (got !== 'use') wrong.push(`an iterator that destroys the run: ${got}`);
+  for (const r of next) { r.step(); if (r.stateHash() !== want) wrong.push('a run started meanwhile is not as if it were alone'); r.destroy(); }
+  const grown = start(), before = engine.memoryBytes(); let held = [];
+  const st = code(() => grown.step({ get mouseX() { while (engine.memoryBytes() <= before + 4194304) held.push(start()); return 5; }, mouseY: 6 }));
+  if (st !== 0 || grown.results()[0] !== 5 || grown.results()[1] !== 6) wrong.push(`a getter under which the memory grows: ${st} ${grown.results().slice(0, 2)}`);
+  for (const r of held) r.destroy();
+  const twice = start(), inner = code(() => twice.step({ get mouseX() { twice.step({ mouseX: 100 }); return 5; } }));
+  if (inner !== 0 || twice.steps() !== 2 || twice.results()[0] !== 5) wrong.push(`a getter that plays a step itself: ${inner} ${twice.steps()}`);
+  return wrong;
+}
 
 export async function loaderTests(s) {
   // createEngine
@@ -31,10 +51,13 @@ export async function loaderTests(s) {
     'no options': undefined, 'null': null, 'no source': { seed }, 'a number as source': { source: 5, seed }, 'words as source': { source: new Uint16Array(4), seed }, 'no seed': { source },
     'a seed below 0': { source, seed: -1 }, 'a seed of 2^32': { source, seed: 4294967296 }, 'a fraction as seed': { source, seed: 1.5 }, 'a seed as text': { source, seed: '7' }, 'NaN as seed': { source, seed: NaN }, 'a BigInt as seed': { source, seed: 7n },
     'an unknown limit': { source, seed, limits: { step: 5 } }, 'limits as a number': { source, seed, limits: 5 }, 'a limit as text': { source, seed, limits: { steps: '5' } }, 'a fraction as limit': { source, seed, limits: { depth: 8.5 } },
+    'limits as a list': { source, seed, limits: [] }, 'limits as a Map': { source, seed, limits: new Map([['steps', 5]]) }, 'an unknown limit of undefined': { source, seed, limits: { step: undefined } },
   };
+  const given = new Uint8Array(100); structuredClone(given.buffer, { transfer: [given.buffer] });
+  bad['a source whose buffer was given away'] = { source: given, seed };
   for (const name of Object.keys(MOST_LIMITS)) { bad[name + ' below the least'] = { source, seed, limits: { [name]: LEAST_LIMITS[name] - 1 } }; bad[name + ' above the most'] = { source, seed, limits: { [name]: MOST_LIMITS[name] + 1 } }; }
   for (const [what, o] of Object.entries(bad)) { s.eq([thrown(() => engine.start(o)), thrown(() => engine.replay(o && { ...o, log: new Uint8Array(0) }))], ['use', 'use'], 'start and replay refuse ' + what); }
-  for (const [what, log] of [['no log', undefined], ['a log as text', 'abc'], ['a log of words', new Uint16Array(48)], ['an array as log', [1, 2, 3]]]) s.eq(thrown(() => engine.replay({ source, seed, log })), 'use', 'replay refuses ' + what);
+  for (const [what, log] of [['no log', undefined], ['a log as text', 'abc'], ['a log of words', new Uint16Array(48)], ['an array as log', [1, 2, 3]], ['a log whose buffer was given away', given], ['such a buffer', given.buffer]]) s.eq(thrown(() => engine.replay({ source, seed, log })), 'use', 'replay refuses ' + what);
   for (const [what, limits] of [['the least limits', { ...LEAST_LIMITS, workEntry: 10000, workStep: 100000, workRun: 1000000 }], ['the most limits', MOST_LIMITS], ['a limit left undefined', { steps: undefined }], ['null', null]]) { const r = engine.start({ source, seed, limits }); s.ok(r.status() === STATUS.RUNNING, 'start takes ' + what); r.destroy(); }
   s.eq(engine.replay({ source, seed, log: new ArrayBuffer(3) }).reasonName, 'SHORT', 'replay takes an ArrayBuffer');
   const inside = new Uint8Array(200).fill(9); s.eq(engine.replay({ source, seed, log: inside.subarray(50, 60) }).reasonName, 'SHORT', 'replay takes a part of a larger buffer');
@@ -53,6 +76,14 @@ export async function loaderTests(s) {
   const bytes = engine.start({ source: new TextEncoder().encode(source), seed }), string = engine.start({ source, seed });
   s.eq(bytes.stateHash(), string.stateHash(), 'the game as bytes and as text is the same game'); bytes.destroy(); string.destroy();
 
+  // options are read before anything is taken from the engine's memory: one that throws leaves nothing behind
+  const long = source + ' '.repeat(900000), m1 = engine.memoryBytes(); let threw = 0;
+  for (let i = 0; i < 60; i++) try { engine.replay({ source: long, seed, log: new Uint8Array(96), get anyEngine() { throw new RangeError('mine'); } }); } catch (x) { if (x instanceof RangeError) threw++; }
+  s.ok(threw === 60 && engine.memoryBytes() === m1, 'an option whose getter throws: the caller gets his own error, and the engine keeps no memory', `${threw}, ${m1} -> ${engine.memoryBytes()}`);
+  // a source that lies in the engine's own memory: a second engine's picture is no reason for harm
+  const drawer = engine.start({ source: '@on_step fn t() { }\n@on_draw fn d() { cls(0); }', seed }), mine = drawer.draw(0, 1, 1).words;
+  s.eq(thrown(() => engine.start({ source: new Uint8Array(mine.buffer, mine.byteOffset, mine.byteLength), seed })), 'compile', 'a view of the engine\'s memory as a source'); drawer.destroy();
+
   // step: what belongs into a record
   const run = engine.start({ source, seed });
   const see = (input) => { const st = run.step(input); return st === 0 ? run.results().slice(0, 6) : st; };
@@ -70,6 +101,10 @@ export async function loaderTests(s) {
   };
   for (const [what, input] of Object.entries(refused)) s.eq(run.step(input), STATUS.BAD_INPUT, 'step refuses ' + what);
   s.eq([run.steps(), run.stateHash(), run.takeLog().length], [steps, h, log], 'and nothing was played or written');
+  s.eq(await meddle(api), [], 'an input whose getters and iterators destroy the run, start others, grow the memory or play a step themselves');
+  const built = fs.readFileSync(path.join(DIST, 'ember_window.mjs'), 'utf8'), loose = built.replace(/^ *this\.#live\(\); *\/\/ it may have destroyed this very run$/m, '');
+  if (loose === built) throw new Error('the control does not fit ember_window.mjs any more');
+  s.control(await meddle(await import('data:text/javascript;base64,' + Buffer.from(loose).toString('base64'))), 'step does not look again whether the run is still there');
 
   // what a run tells
   s.eq([run.takeTrace().slice(0, 4), run.takeTrace()], [['step', '1', '', 'step'], []], 'takeTrace: the lines since the last call, empty ones too');
@@ -107,6 +142,8 @@ export async function loaderTests(s) {
   s.ok(st === STATUS.LOG_LIMIT && l.takeLog().length <= 110, 'a full log: status 5, and the log keeps its limit', `${st}, ${l.takeLog().length} bytes`); l.destroy();
   const two = engine.start({ source: '@on_step fn t() { }', seed, limits: { steps: 2 } }); s.eq([two.step(), two.step(), two.step()], [0, STATUS.STEP_LIMIT, -1], 'the steps run out: status 4'); two.destroy();
   s.eq(DEFAULT_LIMITS.depth, 256, 'the limits are exported');
+  class Mine { constructor() { this.workStep = 5000; } get steps() { return 1; } }
+  const own = engine.start({ source: '@on_step fn t() { }', seed, limits: new Mine() }); s.eq(own.step(), STATUS.STEP_LIMIT, 'limits may be an object of a class with getters'); own.destroy();
 
   // replay
   const g = engine.start({ source: text('tests/contract/contract_game.ember'), seed: 3 }); g.step({ focused: true }); g.step({ keys: [KEYS.Escape] }); const ok = engine.replay({ source: text('tests/contract/contract_game.ember'), seed: 3, log: g.takeLog() });
