@@ -866,6 +866,24 @@ global sx: i64 = 0;
     await M.stop();
   }
 
+  {
+    // another game, or another @entry, in place of the one that runs: it must start anew (a hot swap does not run @entry again), also for a page that slept over that version
+    const E = (c, entry = 'return 1;', title = 'Same') => `// @cart.title: ${title}\nglobal n: i64 = 0;\nglobal look: i64 = 0;\n@entry fn boot() -> i64 { ${entry} }\n@on_tick fn tick() { n += 1; cls(${c} + look); }\n`;
+    const d = fresh('live-anew');
+    write(path.join(d, 'game', 'main.ember'), E(1));
+    const L = await liveStart(KIT, d, { cache: path.join(scratch, 'cache-live-2'), site: SITE });
+    const modes = [], st = [await L.state(0)];
+    for (const t of [E(2), E(2, 'look = 3; return 1;'), E(4, 'look = 3; // a word } in a comment\n return 1;'), E(4, 'look = 3; return 1;', 'Another')]) {
+      const w = L.next(st[st.length - 1].v);
+      write(path.join(d, 'game', 'main.ember'), t);
+      st.push(await w); modes.push(st[st.length - 1].mode);
+    }
+    const late = await L.state(st[1].v), last = await L.state(st[3].v);
+    await L.stop();
+    check(modes.join() === 'hot,restart,hot,restart' && late.mode === 'restart' && last.mode === 'restart', 'a save that changes the rules swaps the running game; one that changes @entry (not only a comment in it) or the title starts it anew (' + modes.join(', ') + '), and a page that missed such a version starts anew too');
+    check(kitMod.entryText({ 'a.ember': 'fn x() {}\n@entry\nfn boot() -> i64 { let s: string = "}"; if (true) { return 1; } return 0; }\nfn y() {}' }) === 'a.ember:@entry fn boot() -> i64 { let s: string = "\u0002"; if (true) { return 1; } return 0; }\n', 'the text of @entry ends at its own brace, whatever stands in a text');
+  }
+
   console.log('-- live: a report from the page, repeated by play');
   {
     const lcache = path.join(scratch, 'cache-live-2');
