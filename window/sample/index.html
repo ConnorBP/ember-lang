@@ -61,7 +61,7 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $('screen');
   const LIMITS = { steps: 3800, workStep: 1000000 };       // the sample's own: 60 seconds is 3600 steps, plus the lamp's last moments
-  let engine = null, source = '', picture = null, run = null, host = null, seed = 0, started = false, muted = false;
+  let engine = null, compiled = null, how = 'interpreted', source = '', picture = null, run = null, host = null, seed = 0, started = false, muted = false;
 
   const show = (id, on) => $(id).classList.toggle('hidden', !on);
   function fail(text) { $('failedText').textContent = text; show('start', false); show('failed', true); }
@@ -71,6 +71,8 @@
       const wasm = await WebAssembly.compileStreaming(fetch('../dist/ember_window.wasm'));
       engine = await createEngine({ module: wasm });
       source = await (await fetch('./arena.ember')).text();
+      // a game.wasm beside the page (node ../tools or the command of the build makes it) lets the run and its check go faster; without one the sample is as it was
+      try { const g = await fetch('./game.wasm'); if (g.ok && (g.headers.get('content-type') || '').includes('wasm')) { compiled = await WebAssembly.compile(await g.arrayBuffer()); how = 'compiled'; } } catch (e) { compiled = null; }
       const img = new Image(); img.src = './arena.png'; await img.decode(); picture = img;
     } catch (e) { fail(String(e && e.message || e)); return false; }
     $('go').disabled = false; $('go').textContent = 'Play';
@@ -83,8 +85,10 @@
     if (run) { run.destroy(); run = null; }
     const q = new URLSearchParams(location.search);
     seed = q.has('seed') ? Number(q.get('seed')) >>> 0 : (Math.random() * 4294967296) >>> 0;
-    try { run = engine.start({ source, seed, limits: LIMITS, sound: true }); }
-    catch (e) { fail((e.diagnostics && e.diagnostics.map((d) => `${d.line}:${d.column} ${d.text}`).join('\n')) || String(e.message || e)); return false; }
+    try {
+      try { run = engine.start({ source, seed, limits: LIMITS, sound: true, compiled: compiled || undefined }); }
+      catch (e) { if (!compiled || e.code !== 'compiled') throw e; compiled = null; how = 'interpreted (the game.wasm does not belong to this source: ' + e.message + ')'; run = engine.start({ source, seed, limits: LIMITS, sound: true }); }
+    } catch (e) { fail((e.diagnostics && e.diagnostics.map((d) => `${d.line}:${d.column} ${d.text}`).join('\n')) || String(e.message || e)); return false; }
     host = mountHost(canvas, run, {
       images: { 'arena.png': picture },
       volume: 0.7,
@@ -115,13 +119,13 @@
     const score = end.results[0];
     const log = run.takeLog();
     // what a server does: play the recorded input again, from the log alone
-    const t0 = performance.now();
-    const check = engine.replay({ source, seed, limits: LIMITS, log });
-    const ms = performance.now() - t0;
-    const same = check.ok && check.stateHash === end.stateHash && check.results[0] === score;
-    $('overCheck').textContent = `${end.steps} steps in a log of ${log.length} bytes, replayed in ${ms.toFixed(0)} ms: ` + (same ? 'the same score.' : 'DIFFERENT (' + check.reasonName + ').');
+    const replayOnce = (extra) => { const t0 = performance.now(), r = engine.replay({ source, seed, limits: LIMITS, log, ...extra }); return { r, ms: performance.now() - t0 }; };
+    const checks = [['interpreted', replayOnce({})]]; if (compiled) checks.push(['compiled', replayOnce({ compiled })]);
+    const same = checks.every(([, { r }]) => r.ok && r.stateHash === end.stateHash && r.results[0] === score);
+    const times = checks.map(([name, { ms }]) => `${name} ${ms.toFixed(0)} ms`).join(', ');
+    $('overCheck').textContent = `${end.steps} steps in a log of ${log.length} bytes (played ${how}), replayed ${times}: ` + (same ? 'the same score.' : 'DIFFERENT (' + checks.map(([, { r }]) => r.reasonName).join(', ') + ').');
     setTimeout(() => show('over', true), 1200);       // the game's own end screen is seen first
-    window.sampleResult = { score, steps: end.steps, logBytes: log.length, replayOk: same, stateHash: end.stateHash };
+    window.sampleResult = { score, steps: end.steps, logBytes: log.length, replayOk: same, stateHash: end.stateHash, how };
   }
 
   const again = () => { if (newRun()) { started = true; go(); host.focus(); } };
@@ -135,7 +139,7 @@
     if (e.code === 'KeyR' && run && run.finished()) again();
   });
 
-  window.sample = { get run() { return run; }, get host() { return host; }, get engine() { return engine; }, newRun, go, ready: null };
+  window.sample = { get run() { return run; }, get host() { return host; }, get engine() { return engine; }, get how() { return how; }, newRun, go, ready: null };
   window.sample.ready = load().then((ok) => { if (ok) newRun(); window.TREADY = true; return ok; });
 </script>
 </body>

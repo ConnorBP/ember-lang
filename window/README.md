@@ -210,6 +210,8 @@ played, so a page may interpret what the server plays compiled, and the other wa
 A step of the game with 120 enemies and 80 shots then takes 0.002 ms instead of 0.26, and the sample's run of 54 seconds is checked in 6 ms instead of 370 (in workerd 6 and 390). The first run in a
 new process or isolate takes about 40 ms more in both cases, for reading the source.
 
+The sample's page takes a `game.wasm` that lies beside it (`sample/game.wasm`), says whether it played compiled, and times the replay both ways at the end. `node window/sample/serve.mjs` makes that file from `arena.ember` with the built compiler module when you look at the sample on this machine.
+
 ## Speed
 
 With the real engine, in Node 22 on a desktop with other work: 0.17 ms a step for 200 moving things, 0.26 ms for a game with 120 enemies and 80 shots, 0.12 ms for

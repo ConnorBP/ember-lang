@@ -15,7 +15,7 @@ export const freePort = () => new Promise((r) => { const s = net.createServer().
 export function routes(dist, extra = {}) {
   const r = { '/host/': path.join(WINDOW, 'host'), '/web/': path.join(WINDOW, 'web'), '/tests/': path.join(WINDOW, 'tests'), '/sample/': path.join(WINDOW, 'sample') };
   if (dist) r['/dist/'] = dist;
-  return { ...r, ...extra };
+  return { ...extra, ...r };           // (the more special places first: the first prefix that fits is the one)
 }
 
 export async function session({ dist, flags = [], extra = {} } = {}) {

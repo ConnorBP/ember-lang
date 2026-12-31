@@ -7,7 +7,7 @@ import { stackTests, corpusTests, commandTests } from './outside_test.mjs';
 
 const parts = { made: madeTests, proof: proofTests, traps: trapTests, limits: limitTests, turns: turnTests, wrong: wrongTests, memory: memoryTests, refused: refusedTests, stack: stackTests, corpus: corpusTests, command: commandTests, server: serverCompiledTests };
 if (process.env.EW_WRANGLER) parts.workers = async (s) => (await import('./workers_test.mjs')).workersTests(s);
-if (process.env.HS) parts.browser = async (s) => (await import('./browser_test.mjs')).browserTests(s);
+if (process.env.HS) { parts.browser = async (s) => (await import('./browser_test.mjs')).browserTests(s); parts.sample = async (s) => (await import('./browser_test.mjs')).sampleCompiledTests(s); }
 const missing = [['EW_WRANGLER', 'workerd'], ['HS', 'Chromium']].filter(([name]) => !process.env[name]).map(([name, what]) => `without ${what}: ${name} is not set`);
 const wanted = process.argv.slice(2);
 for (const w of wanted) if (!parts[w]) { console.error('no part named ' + w); process.exit(2); }
