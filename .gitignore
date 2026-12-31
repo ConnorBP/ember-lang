@@ -56,3 +56,6 @@ market/carts/.leaderboards/
 /bindings/swift/.build/
 /bindings/swift/.swiftpm/
 /bindings/swift/ember.xcframework/
+# Ember Window builds (window/tools/build_web.sh writes its files into build_window_web/dist)
+/build_window/
+/build_window_web/

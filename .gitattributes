@@ -20,3 +20,5 @@ console/web_module_inputs.txt text eol=lf
 tools/*.sh text eol=lf
 console/shell/* text eol=lf
 console/tests/shell_layout_vectors.json text eol=lf
+# Ember Window: the hash of a game and of the engine must not depend on core.autocrlf.
+window/** text eol=lf
