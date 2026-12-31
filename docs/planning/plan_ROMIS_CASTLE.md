@@ -28,10 +28,10 @@ Each wing awards a crest, and the finale needs all four.
   stage by path; never stage `.claude/`; never `git stash`. Commit messages carry no attribution trailers of any kind.
   Do not push; do not touch other worktrees or branches.
 - **No recursive deletes, ever**, in commands or in code (a hook blocks them). Scratch work goes in fresh
-  `mktemp -d /tmp/claude-1000/s/266555428560/scratchpad/romi.XXXX` directories.
+  `mktemp -d` directories.
 - **Never run `tools/check_console_web.sh` itself**: its line 12 sets a trap that deletes a tree recursively. Run a
   scratch copy instead:
-  `G=$(mktemp -d /tmp/claude-1000/s/266555428560/scratchpad/gate.XXXX); sed '12s/.*/trap : EXIT/' tools/check_console_web.sh > $G/gate.sh; bash $G/gate.sh <root>`.
+  `G=$(mktemp -d); sed '12s/.*/trap : EXIT/' tools/check_console_web.sh > $G/gate.sh; bash $G/gate.sh <root>`.
 - Node: `export PATH=<emsdk>/node/<version>/bin:$PATH`. emsdk: `source <emsdk>/emsdk_env.sh`.
 - **No new natives, no cart-wide APIs, no core or host change.** The cart uses only what carts can call today.
 - **Romi's pronouns are unknown.** Game text, docs, comments, test names and commit text use "Romi" or they/them, never
@@ -39,14 +39,14 @@ Each wing awards a crest, and the finale needs all four.
   remix section, the market entry, the `TODO.md` and ROADMAP entries, and this plan.
 
 **Evidence (read-only scratch; it may vanish on a reboot, so every number that matters is copied into this plan).**
-- Engine research: `/tmp/claude-1000/s/266555428560/scratchpad/romi.vgSF/` (`beat.ember` + `beat.cjs`, `input.ember`,
+- Engine research: `romi.vgSF/` (`beat.ember` + `beat.cjs`, `input.ember`,
   `layout.ember` + `layout.cjs`, `plat*.ember`, `rhythm.ember`, `defence*.ember`, `shmup*.ember`, `viewcost.*`,
   `sprdef.ember`, `apos.ember`, `run.cjs`, `ms.cjs`). Probes ran on the committed `web/console/ember_console.js` at
   `e4b61c3`.
-- Design draft: `/tmp/claude-1000/s/266555428560/scratchpad/romi.twC5/` (`DESIGN.md`; `songs.cjs` and `songs.txt`, the
+- Design draft: `romi.twC5/` (`DESIGN.md`; `songs.cjs` and `songs.txt`, the
   song authoring and validation; `reach.cjs`, the platformer reach model; `maps2.py`, the defence map BFS check;
   `probe.cjs` and `probe2.cjs`; `romi2.png`, the Romi sprite render).
-- Revision 2 scratch: `/tmp/claude-1000/s/266555428560/scratchpad/romi.wH08/` (`env.cjs`, the enumerated reach
+- Revision 2 scratch: `romi.wH08/` (`env.cjs`, the enumerated reach
   envelope of 2.3; `up.cjs`, the uphill return over a glide gate; `harm5.cjs`, the harmony economy simulation of 3.4,
   with its controls).
 

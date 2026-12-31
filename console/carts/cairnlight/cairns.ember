@@ -215,19 +215,6 @@ fn ice_tick() {
     } else { g_ice_x = 0 - 1; g_ice_t = 0; }
 }
 
-fn cairn_msg_text(m: i64) -> i64 {
-    if (m == M_CAIRN_FIRST) { return text("THE FIRST CAIRN MUST BURN FIRST"); }
-    if (m == M_CAIRN_WET) { return text("WET HANDS: THE SPARK WILL NOT CATCH"); }
-    if (m == M_CAIRN_WIND) { return text("THE WIND TAKES IT. CLOSE ALL FOUR SIDES"); }
-    if (m == M_CAIRN_COLD) { return text("TOO COLD FOR A STEADY HAND. WARM UP"); }
-    if (m == M_CAIRN_GREAT) { return text("THE GREAT CAIRN WANTS ALL FOUR BURNING"); }
-    if (m == M_CAIRN_BURNS) { return text("THE CAIRN BURNS"); }
-    if (m == M_NO_SLEEP) { return text("NO SLEEP TONIGHT"); }
-    if (m == M_DRAIN) { return text("THE POOL DRAINS"); }
-    if (m == M_ICE) { return text("THE ICE IS CRACKING. MOVE"); }
-    if (m == M_FLAME_OUT) { return text("THE GREAT FLAME WENT OUT. TRY AGAIN"); }
-    return year_msg_text(m);
-}
 
 // every tick: the waiting stones, the long night, the drain, the ice
 fn cairns_tick() {

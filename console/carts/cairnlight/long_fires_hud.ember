@@ -138,8 +138,9 @@ fn fi_select() {                               // the nearest eight within 480 b
 }
 // where a point of the world falls on the screen: sets fi_sx, fi_sy, and fi_f (the way ahead in 1/256 blocks, <= 0 behind you)
 global fi_sx: i64 = 0; global fi_sy: i64 = 0; global fi_f: i64 = 0;
-fn fi_proj(bx: i64, by: i64, bz: i64) {
-    let dx: i64 = bx * 256 + 128 - g_px; let dz: i64 = bz * 256 + 128 - g_pz; let dy: i64 = by * 256 - eye_y();
+fn fi_proj(bx: i64, by: i64, bz: i64) { fi_proj8(bx * 256 + 128, by * 256, bz * 256 + 128); }
+fn fi_proj8(x: i64, y: i64, z: i64) {          // (a point in 1/256 block)
+    let dx: i64 = x - g_px; let dz: i64 = z - g_pz; let dy: i64 = y - eye_y();
     let f: i64 = (dx * fi_vsy + dz * fi_vcy) >> 14; let r: i64 = (dx * fi_vcy - dz * fi_vsy) >> 14;
     let f2: i64 = (f * fi_vcp + dy * fi_vsp) >> 14; let h2: i64 = (dy * fi_vcp - f * fi_vsp) >> 14;
     fi_f = f2;
@@ -223,9 +224,10 @@ const FI_STRIP: i64 = 5;                       // the strip's rows: 0 to 4, a da
 fn fi_strip() {
     let mut looked: i64 = 0 - 1;
     color(C_NIGHT); rect(0, 0, 160, FI_STRIP);
+    let reach: i64 = ob_mast_view() ? 960 * 960 : 480 * 480;          // (from the nest of a village's mast one sees twice as far)
     for (let mut i: i64 = 0; i < 25; i += 1) {
         let d: i64 = fi_d2(i);
-        if (d > 480 * 480 && !(ft_mx[i] == 0 && ft_mz[i] == 0)) { continue; }
+        if (d > reach && !(ft_mx[i] == 0 && ft_mz[i] == 0)) { continue; }
         let rel: i64 = fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8));          // the bearing once: it places the tick and says whether you look at it
         let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157); let b: bool = ft_b[i] != 0; let a: bool = ft_a[i] != 0;
         if (ft_mx[i] == 0 && ft_mz[i] == 0) { fi_house(x, b ? C_FLAME : C_DIM); continue; }
@@ -249,58 +251,17 @@ fn fi_strip() {
 
 // ---- messages, banner, the pot's ring ----
 fn fi_msg1(m: i64, p: i64) -> i64 {            // why
-    if (m == FM_NOFLAME) { return text("NO FLAME IN YOUR POT"); }
     if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
-    if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
-    if (m == FM_COLD) { return text("TOO COLD FOR A STEADY HAND"); }
     if (m == FM_GREAT) { text("A GREAT CAIRN NEEDS 4 FIRES: "); num(p % 10); return text(" LEFT"); }
-    if (m == FM_FULL) { return text("THE LIST OF FIRES IS FULL"); }
-    if (m == FM_DOWN) { return text("YOUR POT STANDS ELSEWHERE"); }
-    if (m == FM_CRATE) { return text("THE CRATE GIVES ITS GIFT"); }
-    if (m == FM_CRATE_HOME) { return text("BOARDS AND FOOD FOR THE WAY"); }
-    if (m == FM_NOROOM) { return text("NO ROOM FOR THE POT HERE"); }
-    if (m == FM_FLOOR) { return text("THE POT STANDS BELOW"); }
-    if (m == FM_OUT) { return text("THE FLAME IN YOUR POT IS OUT"); }
-    if (m == FM_LEAP) { return text("A FLAME LEAPS BACK INTO YOUR POT"); }
-    if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
-    if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
-    if (m == FM_DAWN) { return text("THE SUN RISES"); }
-    if (m == FM_GROWN) { return text("THE LAND HAS GROWN"); }
-    if (m == FM_FILLED) { return text("THE POT IS FULL"); }
-    if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
-    if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
-    if (m == FM_KEG_COLD) { return text("THE KEG NEEDS A FLAME"); }
-    if (m == FM_KEG_MANY) { return text("TOO MANY KEGS ARE LIT"); }
-    if (m == FM_KEG_LIT) { return text("THE KEG HISSES"); }
-    return text("");
+    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||", 36, m);
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {            // a way
-    if (m == FM_NOFLAME) { return text("FILL IT AT A FIRE THAT BURNS"); }
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
-    if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
-    if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
-    if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
-    if (m == FM_FULL) { return text("4096 FIRES BURN. NO BOWL TAKES MORE"); }
-    if (m == FM_DOWN) { return text("TAKE IT UP WITH USE FIRST"); }
-    if (m == FM_CRATE) { return text("GOODS HERE, AND ONE FOR ANOTHER LAND"); }
-    if (m == FM_CRATE_HOME) { return text("A BRIDGE MAY HAVE A GAP. COLD BITES"); }
-    if (m == FM_NOROOM) { return text("STAND ON DRY FLAT GROUND"); }
-    if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
-    if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
-    if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
-    if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
-    if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
-    if (m == FM_GROWN) { return text("LOOK FOR CAVES FAR FROM WHAT YOU BUILT"); }
-    if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
-    if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
-    if (m == FM_KEG_COLD) { return text("USE IT WITH THE POT IN YOUR HANDS"); }
-    if (m == FM_KEG_MANY) { return text("WAIT FOR THEM TO GO OFF"); }
-    if (m == FM_KEG_LIT) { return text("RUN. THREE SECONDS"); }
-    return text("");
+    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILT", 38, m);
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {      // the width of a message line (drawn off the screen)
     cursor(0 - 400, 0 - 30);

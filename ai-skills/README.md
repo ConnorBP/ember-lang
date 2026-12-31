@@ -9,9 +9,12 @@ teaches an assistant how to work with ember at the current version.
 | Skill | Description |
 |---|---|
 | [`ember-language`](./ember-language/SKILL.md) | Write and debug `.ember` scripts: type system, containers, syntax, 5 backends, 30 IR pass names, CLI, VST3, extensions, safety model |
-| [`ember-console`](./ember-console/SKILL.md) | Build games for the Ember Pocket (`EP-16`) & Plus (`EP-16+`) retro console: 158 natives, sprites/depth/palettes, `@shader` GLSL ES 3.00 GPU shaders, `vox_*` voxel/block worlds, dynamic audio & S3–S5 music mix, saves, leaderboards, cart bundling & testing |
+| [`ember-game-maker`](./ember-game-maker/SKILL.md) | The way of working for a coding agent that makes a game for the Ember Pocket with the agent kit (`web/console/agent/ember-kit.mjs`): write, check, play and look at the pictures, test, soak, link; what makes a good game; the compiler messages you will meet |
+| [`ember-console`](./ember-console/SKILL.md) | Build games for the Ember Pocket (`EP-16`) & Plus (`EP-16+`) retro console: 159 natives, sprites/depth/palettes, `@shader` GLSL ES 3.00 GPU shaders, `vox_*` voxel/block worlds, dynamic audio & S3–S5 music mix, saves, leaderboards, cart bundling & testing |
 
 ## Installing
+
+The three skills are also served by the website (`/agent/skills/`) and written into a project by `node ember-kit.mjs init`; `plugins/ember-pocket/` carries copies for the Claude Code plugin (`python3 tools/agent_kit/sync_plugin.py` keeps them in step).
 
 Copy a skill folder into your assistant's skills directory (for example, `~/.pi/skills/`):
 

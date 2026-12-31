@@ -360,6 +360,7 @@ Lots of 64 x 64 blocks, one in two holds a place, never on a road, river or vill
 - **Load:** a bundle of goods, one block in size, not in the satchel. In the arms you walk 2.5 blocks a second and can neither dig nor swim. That one rule makes bridges, boats and track worth something.
 - **Orders:** three on the board, you take one: what, from which land, how far. Two from lands you know, one from a land whose smoke you have only seen. Filled, you choose: **the village builds, or you take** (a machine part, an emberstone, a drawing). Nothing runs out.
 - **Stages:** 0 dark. 1 awake (its fire). 2 workshop (2 loads): the land's machine at a third of its price. 3 the link (3 loads): one of harbour, station, mast. 4 the hall (4 loads, wave 6). A stage is 200 to 300 blocks, one every 8 ticks, carried by the folk; about 1.5 KB stored for all four.
+  (Built on 2026-12-31, package `ll-landmarks`: each stage has an outline of its own and its place: the workshop beside the board, the station in the west gap of the houses, the mast over the roofs, the harbour at the nearest water within 72 blocks that carries a boat, three deep; none there, none offered. 200 to 480 steps with the scaffold, a minute at most. The loads go from where they were set down to a yard at the building place in a Wick's arms. The three orders ask for three ways: a next land, one behind it or iron, one only seen where grain and salt, which spray spoils, come oftener.)
 
 ---
 

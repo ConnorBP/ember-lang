@@ -125,70 +125,40 @@ fn ld_load() {
     """, LD_BAR + 2);
 }
 fn ld_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(LD_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
-// the one model, made anew for each load drawn: a DISTINCT 3D silhouette per good (shapes first, colours second) plus the state bar
+// the one model, made anew for each load drawn: a DISTINCT 3D silhouette per good (shapes first, colours second) plus the state bar. The boxes of the eight goods, seven numbers each (two corners in sixteenths
+// and the picture, 68 + good its own), first as they lie about, then half as big as they are carried; they were formulas, 35 calls and 31 KB of machine code at every start
+const LD_AT: i64[9] = [0, 3, 9, 13, 17, 19, 22, 25, 28];
+const LD_ART: i64[392] = [
+    -7, 0, -6, 7, 3, 6, 68,   -5, 3, -5, 5, 6, 5, BT_T_DARK,   -7, 6, -6, 7, 12, 6, 68,          // GRAIN: a tall sheaf with flared top and bottom and a dark band round its waist
+    -7, 0, -8, -1, 5, 8, 69,   1, 0, -8, 7, 5, 8, 69,   -5, 5, -8, 5, 10, 8, 69,   -6, 1, 8, -2, 4, 9, BT_T_LIGHT,   2, 1, 8, 6, 4, 9, BT_T_LIGHT,   -4, 6, 8, 4, 9, 9, BT_T_LIGHT,          // LOGS: two below, one above, their cut ends pale
+    -8, 1, -6, 8, 8, 6, 70,   -7, 0, -5, 7, 9, 5, 70,   -3, 0, -7, -2, 9, 7, BT_T_DARK,   2, 0, -7, 3, 9, 7, BT_T_DARK,          // REED BALES: a wide low roll with two straps of twine
+    -8, 0, -7, 8, 3, 7, BT_T_DARK,   -6, 3, -6, -1, 6, 6, 71,   1, 3, -6, 6, 6, 6, 71,   -3, 6, -3, 3, 9, 3, BT_T_LIGHT,          // IRON: a dark tray, two ingots and one on them
+    -6, 0, -6, 6, 12, 6, 72,   -3, 11, -3, 3, 12, 3, 74,          // ICE: a block and its white top (its height is worked out: it shrinks as it melts)
+    -7, 0, -6, 7, 6, 6, BT_T_LIGHT,   -5, 6, -5, 5, 9, 5, BT_T_LIGHT,   -3, 9, -3, 3, 11, 3, 73,          // GLASS SAND: a slumped sack, open at the top
+    -7, 0, -7, 7, 5, 7, BT_T_DARK,   -6, 5, -6, 0, 10, 6, 74,   0, 5, -5, 6, 8, 5, 74,          // SALT: white lumps in a dark net
+    -6, 0, -6, 6, 10, 6, 75,   -7, 3, -7, 7, 6, 7, LD_BAR + 2,   -6, 10, -6, 6, 11, 6, BT_T_DARK,          // BLACK POWDER: a dark keg with a red band
+    // in the arms
+    -4, 0, -3, 4, 3, 3, 68,   -2, 2, -2, 2, 5, 2, BT_T_DARK,   -4, 4, -3, 4, 7, 3, 68,
+    -4, 0, -5, -1, 2, 5, 69,   1, 0, -5, 4, 2, 5, 69,   -2, 2, -5, 2, 4, 5, 69,   -3, 1, 5, -2, 1, 6, BT_T_LIGHT,   2, 1, 5, 3, 1, 6, BT_T_LIGHT,   -1, 3, 5, 1, 3, 6, BT_T_LIGHT,
+    -5, 1, -2, 5, 4, 2, 70,   -4, 0, -1, 4, 5, 1, 70,   -2, 0, -3, -1, 5, 3, BT_T_DARK,   1, 0, -3, 2, 5, 3, BT_T_DARK,
+    -5, 0, -4, 5, 2, 4, BT_T_DARK,   -3, 2, -3, -1, 4, 3, 71,   1, 2, -3, 3, 4, 3, 71,   -2, 4, -2, 2, 6, 2, BT_T_LIGHT,
+    -3, 0, -3, 3, 7, 3, 72,   -2, 6, -2, 2, 7, 2, 74,
+    -4, 0, -3, 4, 3, 3, BT_T_LIGHT,   -2, 3, -2, 2, 5, 2, BT_T_LIGHT,   -2, 5, -2, 2, 6, 2, 73,
+    -4, 0, -4, 4, 2, 4, BT_T_DARK,   -3, 2, -3, 0, 5, 3, 74,   0, 2, -2, 3, 4, 2, 74,
+    -3, 0, -3, 3, 5, 3, 75,   -4, 2, -4, 4, 4, 4, LD_BAR + 2,   -3, 5, -3, 3, 6, 3, BT_T_DARK];
 fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
 // h: half the width in sixteenths (7 in the world, 4 in the arms)
 fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = LD_T[g];
-    let ht: i64 = max(4, (h * 10) / 7);
-    let bc: i64 = LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
-    if (g == 0) {
-        // GRAIN: tall cinched golden sheaf bundle with flared top & bottom and a dark waist band
-        ld_box(0 - h, 0, 0 - h + 1, h, max(3, ht / 3), h - 1, t);
-        ld_box(0 - h + 2, max(2, ht / 3), 0 - h + 2, h - 2, max(5, (ht * 2) / 3), h - 2, BT_T_DARK);
-        ld_box(0 - h, max(4, (ht * 2) / 3), 0 - h + 1, h, ht + 2, h - 1, t);
-    } else if (g == 1) {
-        // LOGS: three stacked round-ish logs (two below, one centered above) with pale cut ends
-        let r: i64 = max(2, (ht * 5) / 10); let z: i64 = h + 1;
-        ld_box(0 - h, 0, 0 - z, 0 - 1, r, z, t);
-        ld_box(1, 0, 0 - z, h, r, z, t);
-        ld_box(0 - r, r, 0 - z, r, r + r, z, t);
-        ld_box(0 - h + 1, 1, z, 0 - 2, r - 1, z + 1, BT_T_LIGHT);
-        ld_box(2, 1, z, h - 1, r - 1, z + 1, BT_T_LIGHT);
-        ld_box(0 - r + 1, r + 1, z, r - 1, r + r - 1, z + 1, BT_T_LIGHT);
-    } else if (g == 2) {
-        // REED BALE: wide low rolled green bundle with two twine straps
-        let r: i64 = max(3, (ht * 7) / 10);
-        ld_box(0 - h - 1, 1, 0 - r + 1, h + 1, r + 1, r - 1, t);
-        ld_box(0 - h, 0, 0 - r + 2, h, r + 2, r - 2, t);
-        ld_box(0 - max(2, h / 2), 0, 0 - r, 0 - max(1, h / 2 - 1), r + 2, r, BT_T_DARK);
-        ld_box(max(1, h / 2 - 1), 0, 0 - r, max(2, h / 2), r + 2, r, BT_T_DARK);
-    } else if (g == 3) {
-        // IRON: low wide dark slate tray holding two raised metal ingots
-        let tr: i64 = max(2, ht / 3);
-        ld_box(0 - h - 1, 0, 0 - h, h + 1, tr, h, BT_T_DARK);
-        ld_box(0 - h + 1, tr, 0 - h + 1, 0 - 1, tr + max(2, ht / 3), h - 1, t);
-        ld_box(1, tr, 0 - h + 1, h - 1, tr + max(2, ht / 3), h - 1, t);
-        ld_box(0 - max(2, h / 2), tr + max(2, ht / 3), 0 - max(2, h / 2), max(2, h / 2), tr + max(4, (ht * 2) / 3), max(2, h / 2), BT_T_LIGHT);
-    } else if (g == 4) {
-        // ICE: clear blue block that visibly shrinks as it melts (st: 0..4095)
-        let ih: i64 = max(2, ((ht + 2) * clamp(st, 512, LD_FULL)) >> 12);
-        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, ih, h - 1, t);
-        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), LD_T[6]);
-    } else if (g == 5) {
-        // GLASS SAND: slumped wide cloth sack gathered to an open pale-sand mouth on top
-        ld_box(0 - h, 0, 0 - h + 1, h, max(3, (ht * 6) / 10), h - 1, BT_T_LIGHT);
-        ld_box(0 - h + 2, max(3, (ht * 6) / 10), 0 - h + 2, h - 2, max(5, ht - 1), h - 2, BT_T_LIGHT);
-        ld_box(0 - max(2, h / 2), max(5, ht - 1), 0 - max(2, h / 2), max(2, h / 2), max(6, ht + 1), max(2, h / 2), t);
-    } else if (g == 6) {
-        // SALT: bright white crystal mounds nestled inside a low dark net basket
-        let brh: i64 = max(2, ht / 2);
-        ld_box(0 - h, 0, 0 - h, h, brh, h, BT_T_DARK);
-        ld_box(0 - h + 1, brh, 0 - h + 1, 0, brh + max(3, ht / 2), h - 1, t);
-        ld_box(0, brh, 0 - h + 2, h - 1, brh + max(2, ht / 3), h - 2, t);
-    } else {
-        // BLACK POWDER: compact dark keg with a bold crimson danger band
-        let kh: i64 = max(5, ht);
-        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, kh, h - 1, t);
-        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, LD_BAR + 2);
-        ld_box(0 - h + 1, kh, 0 - h + 1, h - 1, kh + 1, h - 1, BT_T_DARK);
+    let a: i64 = LD_AT[g] + (h < 7 ? LD_AT[8] : 0); let n: i64 = LD_AT[g + 1] - LD_AT[g]; let ice: i64 = g == 4 ? max(2, (LD_ART[a * 7 + 4] * clamp(st, 512, LD_FULL)) >> 12) : 0;
+    for (let mut b: i64 = 0; b < n; b += 1) {
+        let o: i64 = (a + b) * 7;
+        ld_box(LD_ART[o], ice > 0 && b == 1 ? ice : LD_ART[o + 1], LD_ART[o + 2], LD_ART[o + 3], ice > 0 ? ice + b : LD_ART[o + 4], LD_ART[o + 5], LD_ART[o + 6]);
     }
     // compact state bar along the bottom front edge when carried/placed (never dominates the shape)
-    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
+    let bc: i64 = LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2)); let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
     if (len > 0 && st < LD_FULL - 64) {
         ld_box(0 - h, 0, 0 - h - 1, 0 - h + len, 2, 0 - h, bc);
         ld_box(h - len, 0, h, h, 2, h + 1, bc);
     }
 }
-

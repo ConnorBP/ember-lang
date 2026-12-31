@@ -1,17 +1,7 @@
 // CAIRNLIGHT - the survival HUD: the warmth meter (ten embers, banked ones in amber), the day clock, danger at the edge, the frost and the red flash,
 // the line above the hotbar, the prompt at the crosshair, the satchel's bundle and the open doors in the world, the pause screen and the ledger.
 
-fn creature_name(k: i64) -> i64 {
-    if (k == K_TUFT) { return text("TUFT"); }
-    if (k == K_RIMER) { return text("RIMER"); }
-    if (k == K_WING) { return text("GUTTERWING"); }
-    if (k == K_GNAWL) { return text("GNAWL"); }
-    if (k == K_TOLL) { return text("TOLL"); }
-    if (k == K_DRIFT) { return text("DRIFT"); }
-    if (k == K_SLAG) { return text("SLAGLING"); }
-    if (k == K_STILT) { return text("STILT"); }
-    return text("MOSSBACK");
-}
+fn creature_name(k: i64) -> i64 { return fw_pad("MOSSBACK||TUFT||||||RIMER|||||GUTTERWINGGNAWL|||||TOLL||||||DRIFT|||||SLAGLING||STILT|||||MOSSBACK||", 10, k); }          // (a row for each number K_*)
 // a thing's name, centred and outlined, at row y
 fn oname(id: i64, y: i64, c: i64) {
     cursor(0 - 100, y);
