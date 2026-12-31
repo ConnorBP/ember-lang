@@ -10,13 +10,6 @@ fn cw_known(i: i64) -> bool {
     if (cw_vk[i] != key) { cw_vk[i] = key; cw_vy[i] = village_at(ob_vx[i], ob_vz[i]) ? g_vp_y : 0; cw_vx[i] = g_vp_x; cw_vz[i] = g_vp_z; }
     return cw_vy[i] != 0;
 }
-// where a point (1/256 block) falls on the screen: fi_sx, fi_sy, and fi_f the way ahead
-fn cw_proj(x: i64, y: i64, z: i64) {
-    let dx: i64 = x - g_px; let dz: i64 = z - g_pz; let dy: i64 = y - eye_y(); let f: i64 = (dx * fi_vsy + dz * fi_vcy) >> 14; let r: i64 = (dx * fi_vcy - dz * fi_vsy) >> 14;
-    let f2: i64 = (f * fi_vcp + dy * fi_vsp) >> 14; let h2: i64 = (dy * fi_vcp - f * fi_vsp) >> 14; fi_f = f2;
-    if (f2 <= 64) { fi_sx = 9999; fi_sy = 9999; return; }
-    fi_sx = clamp(80 + (114 * r) / f2, 0 - 9000, 9000); fi_sy = clamp(72 - (114 * h2) / f2, 0 - 9000, 9000);
-}
 // five puffs that rise from (x, y, z) one after the other, grow, lean with the day's wind and thin out
 fn cw_smoke(x: i64, y: i64, z: i64, far: i64) {
     let night: bool = night_level() >= 6; let t: i64 = fw_tk + x * 7;
@@ -24,7 +17,7 @@ fn cw_smoke(x: i64, y: i64, z: i64, far: i64) {
         let a: i64 = (t + p * 90) % 450; let up: i64 = a * 11; let w: i64 = 150 + a - (a > 330 ? (a - 330) * 3 : 0); let lean: i64 = (fi_ln * a * a) / 420 + isin(a * 23 + p * 900) / 200;
         let px: i64 = x * 256 + lean; let py: i64 = y * 256 + 60 + up; let pz: i64 = z * 256 + isin(a * 17 + p * 500) / 260;
         if (gl_on == 0) { if (far < 40) { vox_at(px, py, pz); vox_spr(54, w * 2, w * 2, p & 1); } continue; }
-        cw_proj(px, py, pz); if (fi_f <= 200 || fi_sx < 0 - 40 || fi_sx > 200) { continue; }
+        fi_proj8(px, py, pz); if (fi_f <= 200 || fi_sx < 0 - 40 || fi_sx > 200) { continue; }
         let r: i64 = max((w * 114) / fi_f, 1); let sx: i64 = fi_sx; let sy: i64 = fi_sy; let e: i64 = r / 3;
         away(max(fi_f, 64)); if (r > 2) { color(night ? C_DUSK : C_FOG); rect(sx - r + e, sy - r + e / 2, r, max(r / 2, 1)); }          // (the first of two draws at one distance stays: the lit side, then the dark puff)
         color(night ? C_NIGHT : C_SLATE); rect(sx - r + e, sy - r, 2 * (r - e) + 1, 2 * r + 1); rect(sx - r, sy - r + e, 2 * r + 1, 2 * (r - e) + 1); away(0 - 1);
@@ -33,7 +26,7 @@ fn cw_smoke(x: i64, y: i64, z: i64, far: i64) {
 // a light seen over the land: a heart and a halo, never smaller than a point. s: its size in 1/256 block
 fn cw_light(x: i64, y: i64, z: i64, s: i64, c: i64) {
     if (gl_on == 0) { return; }
-    cw_proj(x, y, z); if (fi_f <= 1500 || fi_sx < 0 - 9 || fi_sx > 169) { return; }
+    fi_proj8(x, y, z); if (fi_f <= 1500 || fi_sx < 0 - 9 || fi_sx > 169) { return; }
     let r: i64 = clamp((s * 114) / fi_f, 1, 7);
     away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - r / 2, fi_sy - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
     color(c); rect(fi_sx - r, fi_sy, 2 * r + 1, 1); rect(fi_sx, fi_sy - r, 1, 2 * r + 1); if (r > 2) { rect(fi_sx - r + 1, fi_sy - r / 2, 2 * r - 1, r / 2 * 2 + 1); rect(fi_sx - r / 2, fi_sy - r + 1, r / 2 * 2 + 1, 2 * r - 1); }

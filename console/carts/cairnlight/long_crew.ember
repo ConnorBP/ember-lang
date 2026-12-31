@@ -9,7 +9,7 @@ const CW_FETCH: i64 = 10; const CW_LOAD: i64 = 11; const CW_WORK: i64 = 12; cons
 global fw_ld: i64[6];             // the load a Wick carries: its good + 1
 global cw_k: i64[6]; global cw_s: i64[6]; global cw_gh: i64[6]; global cw_h: i64[6];          // which load it has to do with, its working place, it goes straight on (no wall holds it), how high it stands on the scaffold
 global cw_arm: i64[5]; global cw_lx: i64[5]; global cw_lz: i64[5]; global cw_ly: i64[5];                            // who has load k in its arms or is after it (-1 nobody); where one was put down on the way (cw_ly 0: nowhere)
-global cw_wait: i64 = 0; global cw_x: i64 = 0; global cw_y: i64 = 0; global cw_z: i64 = 0; global cw_ht: i64 = 0;
+global cw_wait: i64 = 0; global cw_x: i64 = 0; global cw_y: i64 = 0; global cw_z: i64 = 0;
 global cw_pt: i64 = 0; global cw_px: i64 = 0; global cw_py: i64 = 0; global cw_pz: i64 = 0;          // the puff where the last block was put
 fn cw_reset() { for (let mut k: i64 = 0; k < 5; k += 1) { cw_arm[k] = 0 - 1; cw_ly[k] = 0; } for (let mut i: i64 = 0; i < 6; i += 1) { fw_ld[i] = 0; cw_gh[i] = 0; cw_h[i] = 0; } cw_wait = 0; cw_pt = 0; }
 fn cw_g(vi: i64, k: i64) -> i64 { return ((ob_vtok[vi] >> (k * 6)) & 15) - 1; }

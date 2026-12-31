@@ -101,7 +101,6 @@ fn tick() {
     if (op == 108) { let y: i64 = cw_ground(load(51), load(52), 24) - 1; tracen(vox_get(load(51), y, load(52)) == B_LAMP && vox_get(load(51), y - 1, load(52)) == B_WOOD && vox_get(load(51), y - 2, load(52)) == B_WOOD ? 1 : 0); }
     if (op == 109) { for (let mut s: i64 = 0; s < 3; s += 1) { let i: i64 = ob_oi[s]; tracen(ob_og[s]); tracen(ob_next(i) ? 1 : 0); tracen(ob_known(i) ? 1 : 0); tracen(ob_next(i) && river_between(fw_mx, fw_mz, ft_mx[i], ft_mz[i]) ? 1 : 0); } }
     if (op == 110) { bt_on = true; bt_id = load(51); let n: i64 = load(53); for (let mut i: i64 = 0; i < n; i += 1) { bt_sp = load(52); ld_boats_tick(); } bt_on = false; ld_was_boat = false; tracen(thing_get(load(51), 5)); }
-    if (op == 107) { tracen(ob_station_room() ? 1 : 0); }
 }
 `;
 async function build(extra, patch) {
@@ -268,16 +267,15 @@ async function partWeak() {
 // ---- the drawings, from the text of long_build.ember (0 to 3, the older ones) and long_marks.ember (4 to 7, the landmarks) ----
 const HOLLOW = 32;
 function parseArr(name, file) { const m = fs.readFileSync(path.join(DIR, file || 'long_build.ember'), 'utf8').match(new RegExp('const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]')); return m[1].replace(/\/\/[^\n]*/g, '').split(',').map((t) => t.trim()).filter((t) => t).map((t) => t.startsWith('0 - ') ? -(+t.slice(4)) : (/^[A-Z][A-Z_0-9]*$/.test(t) ? K[t] : +t)); }
-const BDS = ['BD_W', 'BD_H', 'BD_S', 'BD_M'].map((n) => parseArr(n));
-{ const bm = parseArr('BM', 'long_marks.ember'), at = parseArr('BM_AT', 'long_marks.ember'); for (let d = 0; d < 4; d++) BDS.push(bm.slice(at[d] * 7, at[d + 1] * 7)); if (at[4] * 7 !== bm.length) throw new Error('BM_AT does not end where BM ends'); }
+const BDS = []; { const src = fs.readFileSync(path.join(DIR, 'long_marks.ember'), 'utf8');          // the drawings are text: six numbers and a letter for each box, a small one for a hollow box
+  for (let d = 0; d < 8; d++) { const m = src.match(new RegExp('if \\(d == ' + d + '\\) \\{ bd_read\\(r"""([^"]*)"""')); BDS.push(m[1].trim().split(/\s+/).map((w) => /^-?\d+$/.test(w) ? +w : (w >= 'a' ? w.charCodeAt(0) - 97 + HOLLOW : w.charCodeAt(0) - 65))); if (BDS[d].length % 7) throw new Error('drawing ' + d + ' is not made of boxes'); } }
 const BDLAND = parseArr('BD_LAND');
 function drawing(d) { const a = BDS[d], boxes = []; for (let i = 0; i < a.length; i += 7) boxes.push(a.slice(i, i + 7)); return boxes; }
 function cellsOf(d) { const out = []; for (const b of drawing(d)) for (let y = b[1]; y <= b[4]; y++) for (let z = b[2]; z <= b[5]; z++) for (let x = b[0]; x <= b[3]; x++) { if (b[6] >= HOLLOW && x !== b[0] && x !== b[3] && z !== b[2] && z !== b[5]) continue; out.push([x, y, z, b[6] % HOLLOW]); } return out; }
 function expected(d, land, rope) {      // the block of each cell after the whole drawing: later boxes over earlier ones
-  const L3 = land * 3, blk = { [K.BD_WALL]: BDLAND[L3], [K.BD_ROOF]: BDLAND[L3 + 1], [K.BD_FLOOR]: BDLAND[L3 + 2], [K.BD_BEAM]: K.B_WOOD, [K.BD_PILE]: K.B_WOOD, [K.BD_WIN]: K.B_WIN_LIT, [K.BD_LAMP]: K.B_LAMP, [K.BD_BOARDS]: K.B_BOARDS, [K.BD_BELL]: K.B_BELL, [K.BD_STONE]: K.B_WORKSTONE,
-    [K.BD_HEARTH]: K.B_HEARTH, [K.BD_LADDER]: K.B_LADDER_1 + 2, [K.BD_SIGN]: K.B_SIGN, [K.BD_BED]: K.B_LOAM, [K.BD_SCAF]: K.B_LADDER_1 + 1, [K.BD_SCAX]: K.B_LADDER_1, [K.BD_SLAB]: K.B_SLAB, [K.BD_BRICK]: K.B_BRICKS, [K.BD_CROWN]: K.B_CLINKER, [K.BD_BASE]: K.B_SLATEBRICK, [K.BD_LADZ]: K.B_LADDER,
-    [K.BD_ROPE]: rope === undefined ? K.B_LADDER : rope, [K.BD_FLAG]: K.B_PLASTER };
-  const m = new Map(); for (const [x, y, z, c] of cellsOf(d)) { if (c === K.BD_LANE || c === K.BD_LINE) continue; m.set(x + ',' + y + ',' + z, blk[c] === undefined ? 0 : blk[c]); } return m;
+  const L3 = land * 3, blk = [0, BDLAND[L3], BDLAND[L3 + 2], BDLAND[L3 + 1], K.B_WOOD, K.B_WIN_LIT, K.B_LAMP, K.B_BOARDS, K.B_BELL, K.B_WORKSTONE, K.B_HEARTH, K.B_LADDER_1 + 2, K.B_SIGN, K.B_LOAM, K.B_LADDER_1 + 1, K.B_SLAB, K.B_BRICKS, K.B_WOOD, K.B_CLINKER, K.B_LADDER_1, 0, 0,
+    K.B_SLATEBRICK, K.B_LADDER, rope === undefined ? K.B_LADDER : rope, K.B_PLASTER];          // by letter, A first
+  const m = new Map(); for (const [x, y, z, c] of cellsOf(d)) { if (c === K.BD_LANE || c === K.BD_LINE) continue; m.set(x + ',' + y + ',' + z, blk[c]); } return m;
 }
 
 async function awake(opts) {

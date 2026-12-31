@@ -5,8 +5,8 @@
 // Each is drawn on the free ground of the square (the lots lie round it), its door turned to the square's middle. One block is put down every 8 ticks (long_board.ember ob_build_tick), so a stage of 200 blocks
 // is 27 seconds of the Wicks' work; the step is kept with the village (ORDR), so it goes on where it stopped after sleeping or a restart. Only air, the land's own ground at floor level (bd_own asks the
 // land's rule) and what the drawing itself has put there before is ever replaced; anything else is yours: it is skipped, and the count of the skipped is said at the end. Classes:
-const BD_AIR: i64 = 0; const BD_WALL: i64 = 1; const BD_FLOOR: i64 = 2; const BD_ROOF: i64 = 3; const BD_BEAM: i64 = 4; const BD_WIN: i64 = 5; const BD_LAMP: i64 = 6; const BD_BOARDS: i64 = 7;
-const BD_BELL: i64 = 8; const BD_STONE: i64 = 9; const BD_HEARTH: i64 = 10; const BD_LADDER: i64 = 11; const BD_SIGN: i64 = 12; const BD_BED: i64 = 13;
+// (their letters in the drawings: A is 0, B is 1, and so on; a small letter is BD_HOLLOW more)
+const BD_AIR: i64 = 0; const BD_WALL: i64 = 1; const BD_FLOOR: i64 = 2; const BD_ROOF: i64 = 3; const BD_LAMP: i64 = 6; const BD_PILE: i64 = 17; const BD_LINE: i64 = 20; const BD_LANE: i64 = 21; const BD_ROPE: i64 = 24; const BD_HOLLOW: i64 = 32;
 // the land's own blocks: wall, roof, floor
 const BD_LAND: i64[24] = [
     B_PLASTER, B_THATCH, B_BOARDS,         // Meadows
@@ -17,54 +17,27 @@ const BD_LAND: i64[24] = [
     B_PLASTER, B_ROOF, B_CRUST,            // Pale Sands (sand falls: no sand in a wall)
     B_CRUST, B_PLASTER, B_CRUST,           // The Kettles
     B_CLINKER, B_SLATE, B_CLINKER];        // Cinderlands
-// 0 WORKSHOP: x 5 to 11, z -6 to -1; tall brick chimney + protruding side mill wheel + door in west wall
-const BD_W: i64[161] = [
-    5, 0 - 1, 0 - 6, 11, 0 - 1, 0 - 1, 2,        5, 0, 0 - 6, 11, 3, 0 - 6, 1,             5, 0, 0 - 1, 11, 3, 0 - 1, 1,            5, 0, 0 - 5, 5, 3, 0 - 2, 1,           11, 0, 0 - 5, 11, 3, 0 - 2, 1,
-    5, 4, 0 - 6, 11, 4, 0 - 1, 3,                6, 5, 0 - 5, 10, 5, 0 - 2, 3,            9, 6, 0 - 4, 9, 10, 0 - 4, 1,            5, 0, 0 - 6, 5, 3, 0 - 6, 4,           11, 0, 0 - 6, 11, 3, 0 - 6, 4,
-    5, 0, 0 - 1, 5, 3, 0 - 1, 4,                 11, 0, 0 - 1, 11, 3, 0 - 1, 4,           5, 0, 0 - 4, 5, 1, 0 - 3, 0,            5, 2, 0 - 5, 5, 2, 0 - 5, 5,           5, 2, 0 - 2, 5, 2, 0 - 2, 5,
-    11, 2, 0 - 4, 11, 2, 0 - 3, 5,               8, 2, 0 - 6, 8, 2, 0 - 6, 5,             8, 2, 0 - 1, 8, 2, 0 - 1, 5,             10, 0, 0 - 5, 10, 0, 0 - 5, 9,         10, 0, 0 - 2, 10, 0, 0 - 2, 10,
-    6, 3, 0 - 3, 6, 3, 0 - 3, 6,                 9, 10, 0 - 4, 9, 10, 0 - 4, 6,           7, 0, 0, 9, 2, 0, 4];
-// 1 HARBOUR: x -12 to -4, z 2 to 7; open shed, tall timber crane jib over jetty, bell on post at (-8, 2, 2), hanging lamp
-const BD_H: i64[126] = [
-    0 - 12, 0 - 1, 2, 0 - 4, 0 - 1, 7, 2,        0 - 12, 0, 7, 0 - 4, 2, 7, 1,            0 - 12, 0, 3, 0 - 12, 2, 6, 1,          0 - 4, 0, 3, 0 - 4, 2, 6, 1,            0 - 12, 3, 2, 0 - 4, 3, 7, 3,
-    0 - 11, 4, 3, 0 - 5, 4, 6, 3,                0 - 10, 5, 4, 0 - 6, 5, 5, 3,            0 - 12, 0, 2, 0 - 12, 2, 2, 4,          0 - 8, 0, 2, 0 - 8, 1, 2, 4,           0 - 4, 0, 2, 0 - 4, 2, 2, 4,
-    0 - 8, 2, 2, 0 - 8, 2, 2, 8,                 0 - 10, 0 - 1, 8, 0 - 6, 0 - 1, 11, 7,   0 - 9, 2, 7, 0 - 9, 2, 7, 5,           0 - 7, 2, 7, 0 - 7, 2, 7, 5,           0 - 11, 2, 6, 0 - 11, 2, 6, 6,
-    0 - 5, 0, 8, 0 - 5, 7, 8, 4,                 0 - 8, 7, 8, 0 - 5, 7, 8, 4,             0 - 8, 6, 8, 0 - 8, 6, 8, 6];
-// 2 STATION: the bed of the line (the land's own ground, laid first: the stop and the line go into it), the hall x -8 to -2, z 4 to 8; a canopy over the platform (x -8 to -6, z -3 to 3); the line and the platform themselves are station_offer's (long_station.ember), put down last
-const BD_S: i64[217] = [
-    0 - 9, 0 - 1, 0 - 5, 0 - 6, 0 - 1, 5, 13,   0 - 8, 0 - 1, 4, 0 - 2, 0 - 1, 8, 2,         0 - 8, 0, 4, 0 - 2, 2, 4, 1,             0 - 8, 0, 8, 0 - 2, 2, 8, 1,            0 - 8, 0, 5, 0 - 8, 2, 7, 1,            0 - 2, 0, 5, 0 - 2, 2, 7, 1,
-    0 - 8, 3, 4, 0 - 2, 3, 8, 3,                 0 - 7, 4, 5, 0 - 3, 4, 7, 3,             0 - 8, 0, 4, 0 - 8, 2, 4, 4,           0 - 2, 0, 4, 0 - 2, 2, 4, 4,           0 - 8, 0, 8, 0 - 8, 2, 8, 4,
-    0 - 2, 0, 8, 0 - 2, 2, 8, 4,                 0 - 5, 0, 4, 0 - 5, 1, 4, 0,             0 - 7, 1, 8, 0 - 7, 1, 8, 5,            0 - 5, 1, 8, 0 - 5, 1, 8, 5,           0 - 3, 1, 8, 0 - 3, 1, 8, 5,
-    0 - 8, 1, 6, 0 - 8, 1, 6, 5,                 0 - 2, 1, 6, 0 - 2, 1, 6, 5,             0 - 7, 0, 7, 0 - 3, 0, 7, 7,            0 - 6, 2, 7, 0 - 6, 2, 7, 6,           0 - 8, 3, 0 - 3, 0 - 5, 3, 3, 3,
-    0 - 5, 0, 0 - 3, 0 - 5, 2, 0 - 3, 4,         0 - 5, 0, 3, 0 - 5, 2, 3, 4,             0 - 5, 0, 0 - 1, 0 - 5, 2, 0 - 1, 4,    0 - 5, 0, 1, 0 - 5, 2, 1, 4,           0 - 5, 1, 4, 0 - 5, 1, 4, 12,
-    0 - 5, 2, 0, 0 - 5, 2, 0, 6,             0 - 7, 4, 0 - 2, 0 - 7, 4, 2, 3,         0 - 4, 0, 5, 0 - 4, 0, 5, 7,           0 - 6, 0, 5, 0 - 6, 0, 5, 7,           0 - 5, 4, 5, 0 - 5, 4, 5, 6];
-// 3 MAST: a tower of 3 x 3 at x 6 to 8, z 3 to 5, platform at y=17, wide cross-yards + glowing beacon cage above
-const BD_M: i64[154] = [
-    6, 0 - 1, 3, 8, 0 - 1, 5, 2,                 6, 0, 3, 8, 16, 3, 1,                    6, 0, 5, 8, 16, 5, 1,                   6, 0, 4, 6, 16, 4, 1,                   8, 0, 4, 8, 16, 4, 1,
-    6, 5, 3, 6, 5, 3, 5,                         8, 9, 5, 8, 9, 5, 5,                     6, 13, 4, 6, 13, 4, 5,                  8, 13, 3, 8, 13, 3, 5,                  5, 17, 2, 9, 17, 6, 2,
-    5, 18, 2, 9, 18, 2, 4,                       5, 18, 6, 9, 18, 6, 4,                   5, 18, 3, 5, 18, 5, 4,                  9, 18, 3, 9, 18, 5, 4,                  7, 18, 4, 7, 18, 4, 6,
-    5, 0, 4, 5, 15, 4, 11,                       6, 0, 4, 6, 0, 4, 0,                     5, 16, 4, 5, 16, 4, 0,
-    3, 14, 4, 11, 14, 4, 4,                      7, 19, 4, 7, 21, 4, 4,                   7, 22, 4, 7, 22, 4, 6,                  6, 21, 4, 8, 21, 4, 4];
-const BD_NB: i64[4] = [23, 18, 31, 22];           // boxes in each drawing's list
 global bd_cb: i64 = 0; global bd_cx: i64 = 0; global bd_cy: i64 = 0; global bd_cz: i64 = 0; global bd_cls: i64 = 0;       // the cell asked for (bd_cell): its box, its place in the drawing, its class
 global bd_x: i64 = 0; global bd_y: i64 = 0; global bd_z: i64 = 0;                                                        // ... and in the world (bd_place)
-fn bd_g(d: i64, i: i64) -> i64 { return d >= 4 ? BM[BM_AT[d - 4] * 7 + i] : (d == 0 ? BD_W[i] : (d == 1 ? BD_H[i] : (d == 2 ? BD_S[i] : BD_M[i]))); }
-fn bd_boxes(d: i64) -> i64 { return d >= 4 ? BM_AT[d - 3] - BM_AT[d - 4] : BD_NB[d]; }
 // The drawing that is built now as a table, made three boxes a tick before its first step: the two corners of a box in eight bits a part (+ 64), its class, and the step it begins at. So the step's cell is found
 // at once, and "did an earlier box hold this cell?" is two subtractions a box and not six comparisons
-global bp_d: i64 = 0 - 1; global bp_n: i64 = 0; global bp_b: i64 = 0; global bp_lo: i64[64]; global bp_hi: i64[64]; global bp_c: i64[64]; global bp_k: i64[65];
+global bp_d: i64 = 0 - 1; global bp_n: i64 = 0; global bp_all: i64 = 0 - 1; global bp_b: i64 = 0; global bp_lo: i64[64]; global bp_hi: i64[64]; global bp_c: i64[64]; global bp_k: i64[65];          // bp_all: how many boxes, -1 until the last one is read
+global bp_at: i64 = 0; global bp_i: i64 = 0; global bp_v: i64 = 0; global bp_s: i64 = 0; global bp_q: i64[7];          // where the reading of the text stands, the number it is in and its sign (0: in none), the numbers of the box
 const BP_G: i64 = 0x808080;
-global bp_all: i64 = 1;
-fn bd_ready(d: i64) -> bool { return (bp_d == d && bp_n >= bp_all) || bd_fill(d); }
-fn bd_fill(d: i64) -> bool {
-    if (bp_d != d) { bp_d = d; bp_n = 0; bp_b = 0; bp_k[0] = 0; bp_all = bd_boxes(d); }
-    let all: i64 = bp_all;
-    for (let mut n: i64 = 0; n < 3 && bp_n < all; n += 1) {
-        let o: i64 = bp_n * 7; let x0: i64 = bd_g(d, o); let y0: i64 = bd_g(d, o + 1); let z0: i64 = bd_g(d, o + 2); let x1: i64 = bd_g(d, o + 3); let y1: i64 = bd_g(d, o + 4); let z1: i64 = bd_g(d, o + 5); let c: i64 = bd_g(d, o + 6);
-        bp_lo[bp_n] = (x0 + 64) | ((y0 + 64) << 8) | ((z0 + 64) << 16); bp_hi[bp_n] = (x1 + 64) | ((y1 + 64) << 8) | ((z1 + 64) << 16) | BP_G; bp_c[bp_n] = c;
-        let w: i64 = x1 - x0 + 1; let dd: i64 = z1 - z0 + 1; bp_k[bp_n + 1] = bp_k[bp_n] + (y1 - y0 + 1) * (c >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd); bp_n += 1;
+fn bd_ready(d: i64) -> bool { if (bp_d == d && bp_all > 0) { return true; } if (bp_d != d) { bp_d = d; bp_n = 0; bp_all = 0 - 1; bp_b = 0; bp_k[0] = 0; bp_at = 0; bp_i = 0; bp_v = 0; bp_s = 0; } if (d > 3) { bm_read(d); } else { bm_old(d); } return bp_all > 0; }
+fn bd_read(src: u8[]) {
+    let mut n: i64 = 0;
+    while (n < 3 && bp_at < src.len) {
+        let c: i64 = src[bp_at] as i64; bp_at += 1;
+        if (c == 45) { bp_s = 0 - 1; } else if (c >= 48 && c < 58) { bp_v = bp_v * 10 + c - 48; if (bp_s == 0) { bp_s = 1; } }
+        else { if (bp_s != 0) { bp_q[bp_i] = bp_s * bp_v; bp_i += 1; bp_v = 0; bp_s = 0; } if (c > 64) { bd_box(c > 96 ? c - 97 + BD_HOLLOW : c - 65); bp_i = 0; n += 1; } }
     }
-    return bp_n >= all;
+    if (bp_at >= src.len) { bp_all = bp_n; }
+}
+fn bd_box(c: i64) {
+    let w: i64 = bp_q[3] - bp_q[0] + 1; let dd: i64 = bp_q[5] - bp_q[2] + 1;
+    bp_lo[bp_n] = (bp_q[0] + 64) | ((bp_q[1] + 64) << 8) | ((bp_q[2] + 64) << 16); bp_hi[bp_n] = (bp_q[3] + 64) | ((bp_q[4] + 64) << 8) | ((bp_q[5] + 64) << 16) | BP_G; bp_c[bp_n] = c;
+    bp_k[bp_n + 1] = bp_k[bp_n] + (bp_q[4] - bp_q[1] + 1) * (c >= BD_HOLLOW ? 2 * (w + dd) - 4 : w * dd); bp_n += 1;
 }
 fn bd_all(d: i64) { while (!bd_ready(d)) { } }          // (for whoever asks out of turn)
 fn bd_count_to(d: i64, n: i64) -> i64 { bd_all(d); return bp_k[n]; }          // the steps of the first n boxes
@@ -91,8 +64,8 @@ fn bd_place(d: i64) {
     bd_x = fw_vx + bd_cx; bd_y = fw_vy + bd_cy; bd_z = fw_vz + bd_cz;
 }
 // what a class is made of; the wall, the roof and the floor (0 here) are the land's own
-const BD_BLK: i64[27] = [0, 0, 0, 0, B_WOOD, B_WIN_LIT, B_LAMP, B_BOARDS, B_BELL, B_WORKSTONE, B_HEARTH, 94, B_SIGN, B_LOAM,      // 11: an older ladder (B_LADDER_1 + 2)
-    93, B_SLAB, B_BRICKS, B_WOOD, B_CLINKER, 0, 0, 0, B_SLATEBRICK, B_LADDER, B_LADDER, B_PLASTER, B_LADDER_1];                          // 14: a scaffold's ladder (B_LADDER_1 + 1)
+const BD_BLK: i64[26] = [0, 0, 0, 0, B_WOOD, B_WIN_LIT, B_LAMP, B_BOARDS, B_BELL, B_WORKSTONE, B_HEARTH, 94, B_SIGN, B_LOAM,          // A air (and what takes a scaffold away), B wall, C floor, D roof, E beam, F window, G lamp, H boards, I bell, J workstone, K hearth, L ladder to the west, M sign, N the line's bed
+    93, B_SLAB, B_BRICKS, B_WOOD, B_CLINKER, B_LADDER_1, 0, 0, B_SLATEBRICK, B_LADDER, B_LADDER, B_PLASTER];                                    // O pole (a ladder to the north), P plank, Q brick, R pile, S crown, T pole (a ladder to the east), U line, V lanterns, W base, X ladder to the south, Y rope, Z flag
 fn bd_block(land: i64, cls: i64) -> i64 {
     if (cls >= BD_WALL && cls <= BD_ROOF) { return BD_LAND[clamp(land, 0, 7) * 3 + (cls == BD_WALL ? 0 : (cls == BD_ROOF ? 1 : 2))]; }
     return cls == BD_ROPE ? mh_rope() : BD_BLK[cls];

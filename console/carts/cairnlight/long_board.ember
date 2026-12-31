@@ -19,7 +19,7 @@ global ob_av: i64 = 0 - 1; global ob_akx: i64 = 1 << 40; global ob_akz: i64 = 0;
 global ob_bx: i64 = 0; global ob_by: i64 = 0; global ob_bz: i64 = 0; global ob_board: bool = false;
 global ob_og: i64[3]; global ob_oi: i64[3]; global ob_od: i64[3]; global ob_ok: i64 = 0 - 1; global ob_okv: i64 = 0 - 1;
 global ob_pan: i64 = 0; global ob_cur: i64 = 0; global ob_water: bool = false;
-global ob_msg: i64 = 0; global ob_msg_t: i64 = 0; global ob_bt: i64 = 0; global ob_built: i64 = 0; global ob_taken: i64 = 0; global ob_given: i64 = 0; global ob_skipped: i64 = 0;
+global ob_msg: i64 = 0; global ob_msg_t: i64 = 0; global ob_bt: i64 = 0; global ob_built: i64 = 0; global ob_taken: i64 = 0; global ob_skipped: i64 = 0;
 global ob_ms: i64 = 0; global ob_hbx: i64 = 0; global ob_hbz: i64 = 0;
 const OB_M_FILLED: i64 = 1; const OB_M_WORKSHOP: i64 = 2; const OB_M_LINK: i64 = 3; const OB_M_DONE: i64 = 4; const OB_M_BLOCKED: i64 = 5; const OB_M_TAKEN: i64 = 6; const OB_M_ONE: i64 = 7; const OB_M_NOWATER: i64 = 8;
 const OB_M_BOAT: i64 = 9; const OB_M_NOBOAT: i64 = 10; const OB_M_NOLINE: i64 = 11; const OB_M_UP: i64 = 12; const OB_M_GAVE: i64 = 13; const OB_M_REWARD: i64 = 14;
@@ -132,7 +132,7 @@ fn ob_choose(row: i64) {
 fn ob_open() {
     ob_orders(); ob_cur = 0;
     if (ob_filled != 0) { ob_pan = 2; return; }
-    if (ob_phase() == 3) { ob_room = ob_station_room(); if (ob_vsite[ob_av] == 0 && mh_r > MH_FAR) { mh_r = 0; } ob_water = ob_vsite[ob_av] != 0; ob_pan = 3; return; }
+    if (ob_phase() == 3) { ob_room = station_room(fw_vx - 16, fw_vy - 1, fw_vz + 6, 1, true); if (ob_vsite[ob_av] == 0 && mh_r > MH_FAR) { mh_r = 0; } ob_water = ob_vsite[ob_av] != 0; ob_pan = 3; return; }
     ob_pan = 1;
 }
 fn ob_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ld_use_pressed() && !bt_on && ob_act(id, x, y, z); }
@@ -182,17 +182,6 @@ fn ob_put(d: i64, v: i64) -> i64 {
     if (want != 0 && !cw_clear(bd_x, bd_y, bd_z)) { return 2; }
     vox_set(bd_x, bd_y, bd_z, want); return 1;
 }
-fn ob_build_cell(d: i64, k: i64) { if (bd_cell(d, k)) { bd_place(d); ob_put(d, vox_get(bd_x, bd_y, bd_z)); } }
-// a station of the landmark's kind: is there room for its line and its platform (the land's own ground, nothing over it)?
-fn ob_station_room() -> bool {
-    for (let mut i: i64 = 0 - 21; i <= 0 - 11; i += 1) { for (let mut k: i64 = 3; k <= 6; k += 1) {
-        if (k < 6 && (i < 0 - 19 || i > 0 - 13)) { continue; }
-        let x: i64 = fw_vx + i; let z: i64 = fw_vz + k; let v: i64 = vox_get(x, fw_vy - 1, z);
-        if (!(ck_wild(v) || bd_own(v, x, z))) { return false; }
-        for (let mut u: i64 = 0; u < 3; u += 1) { if (vox_get(x, fw_vy + u, z) != 0) { return false; } }
-    } }
-    return true;
-}
 fn ob_no_line(vi: i64) { ob_vph[vi] = 3; ob_vlink[vi] = 0; ob_vstep[vi] = 0; ob_say(OB_M_NOLINE); save_soon(); }
 fn ob_build_end(d: i64) {
     let vi: i64 = ob_av;
@@ -227,7 +216,7 @@ fn ob_build_tick() {
         if (r == 2) { ob_bw = OB_BUILD_T; ob_way += 1; if (ob_way > 15) { ob_way = 0; ob_say(OB_M_ASIDE); } return; }
         ob_vstep[vi] = k + 1; ob_way = 0;
         if ((k & 31) == 31) { save_soon(); }
-        if (r == 1) { ob_bw = bd_cls == BD_OUT || bd_cls == BD_AIR ? 2 : OB_BUILD_T; cw_puff(); return; }
+        if (r == 1) { ob_bw = bd_cls == BD_AIR ? 2 : OB_BUILD_T; cw_puff(); return; }
     }
 }
 fn ob_tick() {

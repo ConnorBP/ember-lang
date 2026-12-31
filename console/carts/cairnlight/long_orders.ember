@@ -64,7 +64,6 @@ fn ld_at(x: i64, y: i64, z: i64) -> i64 {          // the load whose block it is
     for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
     return 0;
 }
-fn ld_holding() -> bool { return ld_good >= 0; }
 fn ld_busy() -> bool { return ld_good >= 0; }
 // the load in your arms is set down: where you look, a block away, else at your feet. false: it will not go anywhere (water: it floats there)
 fn ld_down(feet: bool) -> bool { ld_ct = 0 - 99;
