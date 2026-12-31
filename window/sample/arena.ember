@@ -46,8 +46,9 @@ const IMG_FLOOR: i64 = 10;
 
 struct Bullet {
     x: i64 = 0; y: i64 = 0; px: i64 = 0; py: i64 = 0; vx: i64 = 0; vy: i64 = 0;
-    life: i64 = 0; kind: i64 = 0; dmg: i64 = 1; id: i64 = 0;
+    life: i64 = 0; kind: i64 = 0; dmg: i64 = 1; id: i64 = 0; struck: i64 = 0;
 }
+// an enemy's vx, vy are 64ths of an eighth a step: a beetle walks two eighths a step, less each way when slanted
 struct Enemy {
     x: i64 = 0; y: i64 = 0; px: i64 = 0; py: i64 = 0; vx: i64 = 0; vy: i64 = 0;
     hp: i64 = 1; kind: i64 = 0; hurt: i64 = 0; age: i64 = 0; hit: i64 = 0; seed: i64 = 0; stun: i64 = 0;
@@ -91,8 +92,8 @@ global over_t: i64 = 0;
 global shake: i64 = 0;
 global serial: i64 = 0;
 global spawn_t: i64 = 0;
-global shots: i64 = 0;
-global hits: i64 = 0;
+global shots: i64 = 0;                  // bolts, petals and beams fired
+global hits: i64 = 0;                   // those of them that struck something
 global hint_t: i64 = 0;                 // steps since the first move of the player, 0 until then
 global pops: i64 = 0;
 
@@ -234,7 +235,7 @@ fn fire() {
     let uy: i64 = aim_uy;
     let mx: i64 = pl_x + ux * 14 * E / 1024;
     let my: i64 = pl_y + uy * 14 * E / 1024;
-    shots += 1;
+    let before: i64 = serial;
     if (pl_weapon == W_SPARK) {
         if (len(bullets) < MAX_BULLETS) {
             let side: i64 = (rnd(7) - 3) * 3;
@@ -275,6 +276,7 @@ fn fire() {
         add_fx(2, mx, my, 2, 0);
     }
     pl_cool_max = pl_cool;
+    shots += serial - before;
 }
 
 fn kill_enemy(i: i64) {
@@ -371,9 +373,9 @@ fn hit_enemies() {
                         enemies[i].hp -= bullets[b].dmg;
                         enemies[i].hurt = 6;
                         // a shot pushes what it hits
-                        enemies[i].vx += bullets[b].vx / 3;
-                        enemies[i].vy += bullets[b].vy / 3;
-                        hits += 1;
+                        enemies[i].vx += bullets[b].vx * 32 / 3;
+                        enemies[i].vy += bullets[b].vy * 32 / 3;
+                        if (bullets[b].struck == 0) { bullets[b].struck = 1; hits += 1; }
                         if (enemies[i].hp > 0) { add_fx(1, bx, by, kind, 0); snd_hit_enemy(); }
                         if (kind != W_LANCE) { gone = true; }
                     }
@@ -392,6 +394,9 @@ fn hit_enemies() {
     }
 }
 
+// the whole eighths of step t at v 64ths a step: over 64 steps exactly v, however slow
+fn walk(v: i64, t: i64) -> i64 { return v * (t % 64 + 1) / 64 - v * (t % 64) / 64; }
+
 fn update_enemies() {
     let t: i64 = step();
     for (let mut i: i64 = 0; i < len(enemies); i += 1) {
@@ -404,16 +409,16 @@ fn update_enemies() {
         let dy: i64 = pl_y - enemies[i].y;
         let l: i64 = max_i64(len8(dx, dy), 1);
         let kind: i64 = enemies[i].kind;
-        let speed: i64 = kind == 0 ? 12 + (enemies[i].seed % 6) : 5;
+        let speed: i64 = kind == 0 ? 9 + (enemies[i].seed % 5) : 4;
         // moths wobble: a sideways push that swings with the step and is another one for every moth
         let sw: i64 = ((t + enemies[i].seed * 7) % 40) - 20;
         let wob: i64 = kind == 0 ? (abs_i64(sw) - 10) * 2 / 3 : 0;
-        let tx: i64 = (dx * speed - dy * wob) / l;
-        let ty: i64 = (dy * speed + dx * wob) / l;
+        let tx: i64 = (dx * speed - dy * wob) * 32 / l;
+        let ty: i64 = (dy * speed + dx * wob) * 32 / l;
         enemies[i].vx = (enemies[i].vx * 3 + tx) / 4;
         enemies[i].vy = (enemies[i].vy * 3 + ty) / 4;
-        enemies[i].x = clamp_i64(enemies[i].x + enemies[i].vx / 2, -HALF_W, HALF_W);
-        enemies[i].y = clamp_i64(enemies[i].y + enemies[i].vy / 2, -HALF_H, HALF_H);
+        enemies[i].x = clamp_i64(enemies[i].x + walk(enemies[i].vx, t), -HALF_W, HALF_W);
+        enemies[i].y = clamp_i64(enemies[i].y + walk(enemies[i].vy, t), -HALF_H, HALF_H);
     }
 }
 
@@ -431,8 +436,8 @@ fn hurt_player() {
         let dy: i64 = enemies[i].y - pl_y;
         let l: i64 = max_i64(len8(dx, dy), 1);
         if (l < 70 * E) {
-            enemies[i].vx += dx * 70 / l;
-            enemies[i].vy += dy * 70 / l;
+            enemies[i].vx += dx * 70 * 32 / l;
+            enemies[i].vy += dy * 70 * 32 / l;
             enemies[i].stun = 20;
         }
     }
@@ -801,12 +806,12 @@ fn draw_end() {
     color(0xfff3c4ff);
     cursor(-100, -28);
     text("SCORE");
-    cursor(-100 + 60, -28);
+    cursor(30, -28);
     num(score);
     color(0xffffffff);
     cursor(-100, -8);
     text("MOTHS");
-    cursor(-40, -8);
+    cursor(30, -8);
     num(kills);
     cursor(-100, 10);
     text("BEST CHAIN");
@@ -814,7 +819,7 @@ fn draw_end() {
     num(best_chain);
     cursor(-100, 28);
     text("AIM");
-    cursor(-60, 28);
+    cursor(30, 28);
     num(shots == 0 ? 0 : hits * 100 / shots);
     text("%");
 }

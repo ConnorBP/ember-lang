@@ -14,6 +14,10 @@
   .panel b { color: #fff3c4; }
   .panel button { margin-top: 10px; font: inherit; font-weight: 600; padding: 8px 22px; border: 2px solid #ffc857; background: #2a3a4a; color: #fff3c4; border-radius: 4px; cursor: pointer; }
   .panel button:hover, .panel button:focus-visible { background: #ffc857; color: #0b0e12; outline: none; }
+  /* the game shows the score itself, in the middle of the picture: this stands below it */
+  #over { top: auto; bottom: 10px; transform: translateX(-50%); padding: 8px 16px; width: max-content; }
+  #over p { margin: 0 0 6px; }
+  #over button { margin: 0; padding: 5px 18px; }
   .hidden { display: none; }
   .small { font-size: 13px; color: #8ea0ae; }
   #mute { position: fixed; right: 10px; bottom: 8px; font-size: 13px; color: #8ea0ae; cursor: pointer; user-select: none; }
@@ -33,8 +37,6 @@
 </div>
 
 <div id="over" class="panel hidden">
-  <h1 id="overTitle">RUN OVER</h1>
-  <p id="overText"></p>
   <p class="small" id="overCheck"></p>
   <button id="again">Play again (R)</button>
 </div>
@@ -104,15 +106,13 @@
 
   function onFinish(end) {
     canvas.classList.remove('playing');
-    const [score, kills, chain, aim] = end.results;
+    const score = end.results[0];
     const log = run.takeLog();
     // what a server does: play the recorded input again, from the log alone
     const t0 = performance.now();
     const check = engine.replay({ source, seed, limits: LIMITS, log });
     const ms = performance.now() - t0;
     const same = check.ok && check.stateHash === end.stateHash && check.results[0] === score;
-    $('overTitle').textContent = end.finishReason === 1 ? 'TIME UP' : 'LIGHTS OUT';
-    $('overText').innerHTML = `Score <b>${score}</b> &middot; ${kills} moths &middot; best chain ${chain} &middot; aim ${aim}%`;
     $('overCheck').textContent = `Recorded ${log.length} bytes for ${end.steps} steps. Replayed from the log alone in ${ms.toFixed(0)} ms: ` + (same ? 'the same score and the same state hash.' : 'DIFFERENT (' + check.reasonName + ').');
     setTimeout(() => show('over', true), 1200);       // the game's own end screen is seen first
     window.sampleResult = { score, steps: end.steps, logBytes: log.length, replayOk: same, stateHash: end.stateHash };
