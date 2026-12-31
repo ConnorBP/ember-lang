@@ -1916,9 +1916,9 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [x] It lands before rule 2 (caves, small places) is published, so that no world of today changes by itself.
 - [ ] The same menu for the three older worlds: they have one save each.
 - [ ] Typing a seed or a name on the keyboard: the console has no word for a typed character yet.
-- [ ] A button that copies the seed on the page.
+- [x] A button that copies the seed on the page. (`#btnWorldsSeed` in `#worldsRow` backed by `EP.WorldFile.readSeed()` reading checksummed `LWD1` slot 4 + slot 12 fallback, pure ASCII, verified in `world_file_test.cjs`.)
 - [ ] Two windows that make a world in the same moment can take the same slot; the later save wins.
-- [ ] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more.
+- [x] Eight of the twenty pinned seeds have the same hash at their second place, probably open sea: a better second place pins more. (`op 307` in `cairnlight_worlds_test.cjs` now hashes `y = 10..57`; `20/20` distinct at both start and `(900, 400)`.)
 - [ ] One world out of a file: an import takes the place of all of them.
 
 ## Water That Is Not Made of Circles (2026-12-28)
