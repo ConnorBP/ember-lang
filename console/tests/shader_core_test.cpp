@@ -621,6 +621,9 @@ int main(int argc, char** argv) {
         {"let c: i64 = helper(x) * 2; return c;", 0}, {"let mut c: i64 = 3; if (x > 9.0) { c = 0 - 3; } return c;", 1}, {"return deep(3, 100, x);", 0},
         {"return x > 80.0 ? 3 : 4;", 0}, {"return x > 80.0 ? 3 : n;", 1}, {"return (noise(x, y) * 7.0) as i64;", 0}, {"return (x * 0.1) as i64;", 1},
         {"return 300000 * 300000;", 1}, {"return (fract(x) / 0.5) as i64;", 1}, {"return (fract(x) / 2.0) as i64;", 0},
+        {"return 11 + (sin(x) + sin(y) + sin(x + y)) as i64;", 0}, {"return 2 + (sin(x) + sin(y) + sin(x + y)) as i64;", 1},
+        {"return 5 - (cos(x) * 3.0) as i64;", 0}, {"return 2 - (cos(x) * 3.0) as i64;", 1},
+        {"return 1 + (0.0 - cos(x)) as i64;", 0},
     };
     for (const auto& w : rows) {
       const std::string src = "global n: i64 = 4;\nglobal cells: u8[16];\nfn helper(x: f32) -> i64 { if (x > 3.0) { return 5; } return lit(2, 50); }\n"

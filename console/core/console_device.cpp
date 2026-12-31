@@ -108,6 +108,8 @@ void device_reset(uint32_t seed) {
     d.aq_n = 0;
     d.aq_music = kMaxAudioEvents + kMusicEvents;
     d.mu = Music{};   // stopped, unpaused, music volume 15, no duck, empty bad-text ring
+    std::memset(d.fltab, 0, sizeof d.fltab);
+    std::memset(d.mixtab, 0, sizeof d.mixtab);
     d.vwave = 0;
     d.vvol = 8;
     d.rng = seed ? seed : 0x12345678u;

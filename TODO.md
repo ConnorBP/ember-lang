@@ -1435,7 +1435,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
   - [ ] Scoreboard stays dark (no SELECT on title, tools/market/leaderboards.cjs untouched) until pars are measured; second cup; drift hop animation: as the builder listed.
   - [ ] The bot test drives with the model's perfect hands; no recorded human play yet.
 
-- [ ] The analysis knows no range for `sin` and `cos`: `11 + (sin(..) + sin(..) + sin(..)) as i64` lies between 8 and 14 and still counts as "may be negative". With a lower and an upper bound for sums of such waves, plasma-like shaders would need no picture beneath them at all (no snapshot in the tick, and an upper whole-screen call of that kind would drop the lower one again).
+- [x] The analysis knows no range for `sin` and `cos`: `11 + (sin(..) + sin(..) + sin(..)) as i64` lies between 8 and 14 and still counts as "may be negative". With a lower and an upper bound for sums of such waves, plasma-like shaders would need no picture beneath them at all (no snapshot in the tick, and an upper whole-screen call of that kind would drop the lower one again). (Fixed: `Bounds {lo, hi, ok}` interval analysis in `console/core/shader_glsl.cpp`; `plasma.ember` GLSL 2706 -> 2416 B.)
 - [ ] Seen once and not again: in a run of the random carts on a loaded machine, 5 of 135 cases had a long-way run whose count line showed 0 passes and whose frame line differed from the one-pass run, with the same window. Not reproduced in 6 runs by hand nor in 510 later cases with `EMBER_SHADER_PACE=off` (the pace handing the shader to the processor on a slow machine is the likely cause; the comparison now holds the pace off and prints the run's lines).
 
 ## Found beside the review of the one-pass drawing (2026-12-26), older than it
@@ -1758,7 +1758,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [ ] The Pale Sands' buried tower: its bowl is free, so kegs open the stair only. The question of that land belongs to wave three.
 - [ ] A build of before this wave refuses regions saved by this one (the lamp of a far cell is stored).
 - [ ] Block pictures: 40 numbers are free for the 44 still planned.
-- [ ] Cairnlight has no row in the docs fuzz test. (`vox_model`/`vox_body` hostile-input sanitizer test landed in #211.)
+- [x] Cairnlight has no row in the docs fuzz test. (`vox_model`/`vox_body` hostile-input sanitizer test landed in #211.)
 - [ ] The lamp light after the night tone is compared nowhere on the page (`cairnlight_lamps_test` holds it in node). The notice "graphics too slow" on a machine without a graphics chip was not compared with wave one.
 
 ## The Shaders' Run Time Limit Saw the Wrong Seconds (2026-12-28)
