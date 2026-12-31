@@ -562,6 +562,27 @@ struct ThinLowerer {
         }
         return false;
     }
+    // Conservative check: true if evaluating `x` could trigger a GC collection,
+    // allocate a heap object, or run unknown code (mirrors codegen.cpp's
+    // expr_may_collect; non-overloaded BinExprs are pure arithmetic/logic).
+    static bool expr_may_collect(const Expr& x) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            if (found) return;
+            if (auto* c = ast_as<const CallExpr*>(&n)) { if (!c->elided) found = true; return; }
+            if (auto* b = ast_as<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
+            if (ast_as<const IntLit*>(&n) || ast_as<const FloatLit*>(&n) || ast_as<const BoolLit*>(&n) ||
+                ast_as<const NullLit*>(&n) || ast_as<const Ident*>(&n) || ast_as<const UnaryExpr*>(&n) ||
+                ast_as<const CastExpr*>(&n) || ast_as<const TernaryExpr*>(&n) ||
+                ast_as<const IndexExpr*>(&n) || ast_as<const FieldExpr*>(&n) || ast_as<const ViewExpr*>(&n) ||
+                ast_as<const DerefExpr*>(&n) || ast_as<const SizeofExpr*>(&n) || ast_as<const OffsetofExpr*>(&n) ||
+                ast_as<const EnumAccessExpr*>(&n) || ast_as<const FnHandleExpr*>(&n)) return;
+            found = true;   // NewExpr, LambdaExpr, StringLit, StructLit, ArrayLit, AssignExpr, anything unknown
+        };
+        v.expr(x);
+        return found;
+    }
     // Record a frame slot (rbp-relative ABSOLUTE negative offset) holding a GC
     // object pointer into the frame plan's gc_ptr_frame_offs (dedup'd). No-op
     // when precise GC is off (use_gc_env false). Consumed by emit (c3) to build
@@ -6079,7 +6100,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     if (auto* dl = ast_as<const DeleteStmt*>(&s)) {
         Place p;
         const bool addressable = delete_target_addressable(*dl->expr);
-        const bool placed = addressable && resolve_place(*dl->expr, p, /*durable=*/true, /*for_store=*/true);
+        const bool durable = addressable && expr_may_collect(*dl->expr);
+        const bool placed = addressable && resolve_place(*dl->expr, p, durable, /*for_store=*/true);
         if (addressable && !placed && !ast_as<const Ident*>(dl->expr.get())) {
             fail("unsupported 'delete' operand place");
             return;
