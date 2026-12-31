@@ -1868,7 +1868,7 @@ What else stopped or bored a newcomer in the first half hour (played by the bot,
 - [ ] The strip along the top edge is never explained: what a bright tick, a grey one and the small house are.
 - [x] A lit hearth did not fill the pot.
 - [ ] The make page's group CAIRNS holds the kiln's bricks, half blocks, ladders and signs: nobody looks for them there. The bucket stands under five rows of bronze as long as one cannot make it.
-- [ ] The smoke's shaded side is never seen on the chip: of two draws at one distance (`away`) the first stays, and `fi_plume` draws the light one first.
+- [x] The smoke's shaded side is never seen on the chip: already fixed in `35ccd7b6` (`long_fires_hud.ember:163-164` draws shaded `c2` before lit `c1`); verified live via `gl = 1` pixel probe (burning home 92 `C_MIST` / 243 `C_FROST`, east Great Cairn 96 `C_SLATE` / 205 `C_FOG`) and `cairnlight_fires_test.cjs` 250/250 pass (2026-12-31).
 - [ ] No person has played with the new words yet.
 
 ## No Press Is Lost, and No Game Waits for Its Saves for Ever (2026-12-28)
