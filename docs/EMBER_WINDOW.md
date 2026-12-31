@@ -91,7 +91,7 @@ does not get around this. `E` is `@entry`, `S` is `@on_step`, `D` is `@on_draw`.
 | `mouse(b)`, `mousep(b)`, `mouser(b)`, `wheel()`, `mouse_in()`, `focused()` | S | Buttons `MOUSE_LEFT` ... `MOUSE_FORWARD`; the wheel in whole notches since the last step (up is positive); is the pointer inside the view; has the page focus. |
 | `result(slot, value)`, `finish(reason)` | S | 16 slots (0 to 15), each a whole number of at most 2^53 - 1 in size; the last one written in the run counts. `finish` ends the run; only the first call in a step counts, the step is played to its end, and no step follows. A reason of 0 to 2147483647. |
 | `voice`, `tone`, `beep`, `music*` | E S | Sound. Nothing comes back to the game, so what a game does with sound never changes the run. A server plays no sound. |
-| `alpha()`, `view_w()`, `view_h()` | D | The alpha of the page's fade (0 to 255); the size of the picture that is drawn, in view units. |
+| `alpha()`, `view_w()`, `view_h()` | D | `alpha()` is how far this frame lies between two steps (0 to 255, for smoothing movement; it is whatever the host passes to `ew_draw`). `view_w()` and `view_h()` are what is visible, in units: the view's own size in fit mode, in expand mode what the page shows (at least the view's size). |
 | `cls`, `color`, `tint`, `unit`, `pen`, `rect`, `rectb`, `line`, `circ`, `circb`, `spr`, `scale`, `turn`, `camera`, `zoom`, `clip`, `noclip`, `cursor`, `textsize`, `text`, `num`, `numz`, `textw` | D | The draw list of section 4. |
 
 A number outside what a native accepts (an id of 256, a result slot of 16, a view of 15 by 100, a second `view`) is a trap, not a clamp.
