@@ -52,8 +52,13 @@
     var row = document.createElement('div'); row.className = 'live-row';
     row.appendChild(dot); row.appendChild(text); row.appendChild(send);
     bar.appendChild(row); bar.appendChild(problem);
-    var at = document.getElementById('previewBar');   // where the page puts its notices
-    if (at && at.parentNode) at.parentNode.insertBefore(bar, at); else document.body.appendChild(bar);
+    place();
+    if (window.matchMedia) { var mq = window.matchMedia('(max-width: 599px)'); if (mq.addEventListener) mq.addEventListener('change', place); }
+  }
+  function place() {   // on a phone the line is over every tab (the editor tab is not on screen while one plays); else it sits over the editor like the other notices
+    var phone = window.matchMedia && window.matchMedia('(max-width: 599px)').matches;
+    var at = document.getElementById('previewBar');
+    if (phone || !at || !at.parentNode) document.body.appendChild(bar); else at.parentNode.insertBefore(bar, at);
   }
   function say(t, kind) {
     build();
