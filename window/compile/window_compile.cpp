@@ -44,10 +44,75 @@ std::string plain_words(const std::string& op, const std::string& said) {
     return said;
 }
 
-// The largest amount of the JavaScript engine's own stack that the game can use: its baseline compiler gives every local 8 bytes, its optimising one fewer.
-struct Locals { std::vector<uint32_t> bytes; bool ok = false; };
-Locals native_frames(const std::vector<uint8_t>& wasm, const std::vector<ThinFunction>& fns) {
-    Locals out;
+// ---- how much of the two stacks a game can need: the JavaScript engine's own, and the shadow stack in the area for local arrays and structures. The emitter would
+// count the largest frame of all for every level; here a function that cannot call itself counts once.
+struct Calls { std::vector<std::vector<size_t>> of; std::vector<uint8_t> circle; };      // whom a function may call; whether it can come back to itself
+Calls calls_of(const std::vector<ThinFunction>& fns) {
+    const size_t n = fns.size();
+    Calls c;
+    c.of.resize(n); c.circle.assign(n, 0);
+    std::unordered_map<int, size_t> at;
+    for (size_t i = 0; i < n; ++i) at[fns[i].slot] = i;
+    // through a handle: every function that takes as many words and gives something or nothing as the call does; never fewer than the emitter's own choice
+    auto words = [](const ThinFunction& f) { size_t k = 0; for (const auto& p : f.frame.params) k += p.ty && p.ty->is_slice ? 2 : 1; return k; };
+    auto nothing = [](const Type* t) { return !t || t->is_void(); };
+    for (size_t i = 0; i < n; ++i) {
+        std::set<size_t> to;
+        for (const ThinBlock& b : fns[i].blocks)
+            for (const ThinInstr& in : b.instrs) {
+                if (in.op == ThinOp::CallScript) { const auto q = at.find(in.meta.slot); if (q != at.end()) to.insert(q->second); }
+                if (in.op == ThinOp::CallIndirect)
+                    for (size_t k = 0; k < n; ++k) if (words(fns[k]) == in.args.size() && nothing(fns[k].ret_type) == nothing(in.ret_type)) to.insert(k);
+            }
+        c.of[i].assign(to.begin(), to.end());
+    }
+    for (size_t i = 0; i < n; ++i) {
+        std::vector<uint8_t> seen(n, 0);
+        std::vector<size_t> open = c.of[i];
+        while (!open.empty() && !c.circle[i]) {
+            const size_t k = open.back(); open.pop_back();
+            if (k == i) c.circle[i] = 1;
+            if (seen[k]) continue;
+            seen[k] = 1;
+            open.insert(open.end(), c.of[k].begin(), c.of[k].end());
+        }
+    }
+    return c;
+}
+// A game that calls `depth` levels deep needs at most path + depth * level.
+struct Need { uint64_t path = 0, level = 0; };
+Need need_of(const Calls& c, const std::vector<uint64_t>& bytes) {
+    const size_t n = bytes.size();
+    Need out;
+    std::vector<uint64_t> cost(n, 0);
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < n; ++i) {
+            uint64_t below = 0;
+            for (size_t k : c.of[i]) below = std::max(below, cost[k]);
+            const uint64_t now = below + (c.circle[i] ? 0 : bytes[i]);
+            if (now > cost[i]) { cost[i] = now; more = true; }
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        out.path = std::max(out.path, cost[i]);
+        if (c.circle[i]) out.level = std::max(out.level, bytes[i]);
+    }
+    return out;
+}
+// the shadow frame of a function: its local arrays and structures, each with 8 bytes more and at 16 (the emitter leaves out the ones that are not used)
+std::vector<uint64_t> shadow_frames(const std::vector<ThinFunction>& fns) {
+    std::vector<uint64_t> out;
+    for (const ThinFunction& f : fns) {
+        uint64_t b = 0;
+        for (const auto& e : f.frame.agg_exts) b += (uint64_t(std::max<int64_t>(e.size, 0)) + 8 + 15) & ~uint64_t(15);
+        out.push_back(b);
+    }
+    return out;
+}
+// the frame on the JavaScript engine's stack: its baseline compiler gives every local 8 bytes, its optimising one far fewer (measured: the plan). Empty: not readable
+std::vector<uint64_t> native_frames(const std::vector<uint8_t>& wasm, const std::vector<ThinFunction>& fns) {
+    std::vector<uint64_t> out;
     In in(wasm.data(), wasm.size());
     in.take(8);
     while (!in.bad && in.left()) {
@@ -59,37 +124,13 @@ Locals native_frames(const std::vector<uint8_t>& wasm, const std::vector<ThinFun
             In f(in.p, in.bad ? 0 : std::min<size_t>(len, in.left()));
             uint64_t locals = fns[i].frame.params.size() * 2;
             for (uint32_t g = f.leb(); g && !f.bad; --g) { locals += f.leb(); f.u8(); }
-            out.bytes.push_back(uint32_t(std::min<uint64_t>(256 + 8 * locals, 1u << 30)));
+            out.push_back(256 + 8 * locals);
             in.take(len);
         }
         break;
     }
-    out.ok = !in.bad && out.bytes.size() == fns.size();
+    if (in.bad || out.size() != fns.size()) out.clear();
     return out;
-}
-uint64_t native_stack(const std::vector<ThinFunction>& fns, const Locals& f, const WasmEmitResult& w) {
-    uint32_t most = 0;
-    for (uint32_t b : f.bytes) most = std::max(most, b);
-    const uint64_t levels = w.depth_elided ? uint64_t(std::max(1, w.min_call_depth - 2)) : uint64_t(kMostLimits.depth);
-    uint64_t need = levels * most;
-    if (!w.depth_elided || need <= kGameNativeStack) return need;
-    // no recursion: the dearest path, function by function (a call through a handle may reach any of them, so then the simple product stands)
-    std::unordered_map<int, size_t> at;
-    for (size_t i = 0; i < fns.size(); ++i) at[fns[i].slot] = i;
-    std::vector<std::set<size_t>> calls(fns.size());
-    for (size_t i = 0; i < fns.size(); ++i)
-        for (const ThinBlock& b : fns[i].blocks)
-            for (const ThinInstr& in : b.instrs) {
-                if (in.op == ThinOp::CallIndirect) return need;
-                if (in.op == ThinOp::CallScript) { const auto q = at.find(in.meta.slot); if (q != at.end()) calls[i].insert(q->second); }
-            }
-    std::vector<uint64_t> cost(f.bytes.begin(), f.bytes.end());
-    for (uint64_t pass = 0; pass < levels; ++pass)
-        for (size_t i = 0; i < fns.size(); ++i)
-            for (size_t c : calls[i]) cost[i] = std::max(cost[i], f.bytes[i] + cost[c]);
-    need = 0;
-    for (uint64_t c : cost) need = std::max(need, c);
-    return need;
 }
 }  // namespace
 
@@ -111,47 +152,63 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     o.depth_limit_addr = places[2];
     o.trap_addr = area;
     o.embed_data = true;
-    r.cg.max_call_depth = int(kMostLimits.depth);
+    // First with all the room there is, to learn what the game needs; then as it stays. A game without recursion needs no depth checks at any limit from
+    // w.min_call_depth up; one with recursion has them, and is made for limits up to `depth`: the most there is, or as many levels as fit on both stacks.
     const uint32_t globals = uint32_t(r.store.size());
-
-    // once with all the room there is, to learn how much the shadow stack needs; then as it stays
+    uint32_t texts_bytes = 0;
+    for (const ThinFunction& f : r.thfs) texts_bytes += up16(uint32_t(f.rodata.size()));
+    if (uint64_t(kGameTrapBytes) + 32 + texts_bytes + globals > kGameArea) {
+        d.add("compiled", 0, 0, "the game needs " + std::to_string(uint64_t(texts_bytes) + globals) + " bytes for its globals and texts, and a compiled game has " + std::to_string(kGameArea) + " with its stack");
+        return false;
+    }
+    const uint32_t room = (kGameArea - kGameTrapBytes - texts_bytes - globals) & ~15u;
+    r.cg.max_call_depth = 1;       // (the emitter only works out a stack from it, and that is done below; the limit itself is read from places[2] when the game runs)
     WasmEmitResult w;
-    uint32_t stack = up16(kGameArea - kGameTrapBytes - 16), texts_at = 0, globals_at = 0;
-    for (int pass = 0; pass < 2; ++pass) {
+    uint32_t stack = room, texts_at = 0, globals_at = 0, depth = kMostLimits.depth;
+    auto emit = [&](bool elide) {
         texts_at = kGameTrapBytes + stack;
-        uint32_t texts = 0;
-        for (const ThinFunction& f : r.thfs) texts += up16(uint32_t(f.rodata.size()));
-        globals_at = texts_at + texts;
+        globals_at = texts_at + texts_bytes;
         o.stack_base = area + kGameTrapBytes;
         o.stack_size = stack;
         o.rodata_base = area + texts_at;
         o.globals_addr = area + globals_at;
+        o.depth_elision = elide;
         w = emit_wasm_module(fns, r.cg, o);
-        if (!w.ok()) {
-            std::set<std::pair<uint32_t, std::string>> seen;
-            for (size_t i = 0; i < w.refusals.size(); ++i) {     // "function:line: words"
-                const std::string& s = w.refusals[i];
-                const size_t end = s.find(": "), colon = end == std::string::npos ? end : s.rfind(':', end - 1);
-                const uint32_t line = colon == std::string::npos ? 0 : uint32_t(std::strtoul(s.c_str() + colon + 1, nullptr, 10));
-                const std::string words = plain_words(i < w.refused_ops.size() ? w.refused_ops[i] : std::string(), end == std::string::npos ? s : s.substr(end + 2));
-                if (seen.insert({line, words}).second) d.add("compiled", line, 0, words);
-            }
+        return w.ok();
+    };
+    bool ok = emit(true);
+    if (!ok && w.refused_ops.size() == 1 && w.refused_ops[0] == "stack_size") ok = emit(false);     // its largest frame at every level is too much: count for ourselves
+    if (ok) {
+        const std::vector<uint64_t> frames = native_frames(w.bytes, r.thfs);
+        if (frames.empty()) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
+        const Calls calls = calls_of(r.thfs);
+        const Need engine = need_of(calls, frames), shadow = need_of(calls, shadow_frames(r.thfs));
+        auto levels = [&](const Need& n, uint64_t has) { return n.path > has ? 0 : n.level == 0 ? uint64_t(depth) : std::min<uint64_t>(depth, (has - n.path) / n.level); };
+        const uint64_t a = levels(engine, kGameNativeStack), b = levels(shadow, room);
+        if (std::min(a, b) < kLeastLimits.depth) {
+            const Need& n = a < kLeastLimits.depth ? engine : shadow;
+            d.add("compiled", 0, 0, "the functions that call one another could need " + std::to_string(n.path + n.level * kLeastLimits.depth) + " bytes " +
+                  (&n == &engine ? "of the JavaScript engine's stack for their variables, and " + std::to_string(kGameNativeStack) : "for their arrays and structures, and " + std::to_string(room)) + " are there");
             return false;
         }
-        if (pass == 0) stack = up16(w.stack_need) + 16;
+        depth = uint32_t(std::min(a, b));
+        stack = up16(w.depth_elided ? w.stack_need : uint32_t(shadow.path + depth * shadow.level)) + 16;
+        ok = emit(w.depth_elided);
+    }
+    if (!ok) {
+        std::set<std::pair<uint32_t, std::string>> seen;
+        for (size_t i = 0; i < w.refusals.size(); ++i) {     // "function:line: words"
+            const std::string& s = w.refusals[i];
+            const size_t end = s.find(": "), colon = end == std::string::npos ? end : s.rfind(':', end - 1);
+            const uint32_t line = colon == std::string::npos ? 0 : uint32_t(std::strtoul(s.c_str() + colon + 1, nullptr, 10));
+            const std::string words = plain_words(i < w.refused_ops.size() ? w.refused_ops[i] : std::string(), end == std::string::npos ? s : s.substr(end + 2));
+            if (seen.insert({line, words}).second) d.add("compiled", line, 0, words);
+        }
+        return false;
     }
     const uint64_t used = uint64_t(globals_at) + globals;
-    if (used > kGameArea) {
-        d.add("compiled", 0, 0, "the game needs " + std::to_string(used) + " bytes for its globals, texts and local arrays, and a compiled game has " + std::to_string(kGameArea));
-        return false;
-    }
-    const Locals frames = native_frames(w.bytes, r.thfs);
-    const uint64_t own = frames.ok ? native_stack(r.thfs, frames, w) : UINT64_MAX;
-    if (own > kGameNativeStack) {
-        d.add("compiled", 0, 0, std::string(w.depth_elided ? "the functions that call one another" : "a function that calls itself, or functions that call one another in a circle,") +
-              " could need " + std::to_string(own) + " bytes of the JavaScript engine's stack, and " + std::to_string(kGameNativeStack) + " are allowed; fewer variables in them would do it");
-        return false;
-    }
+    if (depth < kDefaultLimits.depth)
+        d.add("warn", 0, 0, "compiled, this game allows limits.depth up to " + std::to_string(depth) + ", because functions with many variables call themselves; the default is " + std::to_string(kDefaultLimits.depth));
 
     // the notes
     Out n;
@@ -161,7 +218,7 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     n.raw(r.source_sha, 32);
     n.u32(area); n.u32(uint32_t(used)); n.u32(stack);
     n.u32(texts_at); n.u32(globals_at - texts_at); n.u32(globals_at); n.u32(globals);
-    n.u32(w.depth_elided ? uint32_t(w.min_call_depth) : 0);
+    n.u32(w.depth_elided ? uint32_t(w.min_call_depth) : 0); n.u32(depth);
     n.u32(uint32_t(r.entry_slot)); n.u32(uint32_t(r.step_slot)); n.u32(uint32_t(r.draw_slot));
     std::map<std::string, uint32_t> number;
     std::vector<const std::string*> words;

@@ -409,6 +409,8 @@ std::string trap_text(const context_t& ectx, const char* phase) {
 
 const char* phase_name(uint32_t phase) { return phase == EW_IN_ENTRY ? "@entry" : phase == EW_IN_STEP ? "@on_step" : "@on_draw"; }
 
+static const char kHostException[] = "interpret_thin: host exception: ";      // thin_interp.cpp, host_exception_trap
+
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     if (r.game) return run_compiled(r, slot, phase, budget);
     CallOutcome out;
@@ -444,7 +446,8 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     out.used = uint64_t(std::max<int64_t>(0, budget - std::max<int64_t>(left, 0)));
     if (trapped) {
         out.trapped = true;
-        out.memory = out.memory || r.list_memory.ran_out;
+        // (a C++ exception that is no trap, out of a native or the interpreter itself: the engine had no memory for something. It is no verdict on the run)
+        out.memory = out.memory || r.list_memory.ran_out || ectx.last_error.compare(0, sizeof kHostException - 1, kHostException) == 0;
         out.loc = interp_last_trap_loc();
         out.message = trap_text(ectx, phase_name(phase));
         if (out.memory) out.message = std::string(phase_name(phase)) + ": out of memory";

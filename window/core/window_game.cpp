@@ -11,7 +11,7 @@ struct EwGame {
     std::string misfit;                 // why it does not belong to this engine; empty: it does
     std::string answer;                 // what ew_game_misfit gave last
     uint8_t source_sha[32] = {};
-    uint32_t stack_bytes = 0, texts_at = 0, globals_at = 0, globals_bytes = 0, least_depth = 0;
+    uint32_t stack_bytes = 0, texts_at = 0, globals_at = 0, globals_bytes = 0, least_depth = 0, most_depth = 0;
     int32_t slots[3] = {-1, -1, -1};
     std::vector<std::string> details;
     struct Site { uint8_t reason; uint16_t detail; uint32_t line, col; };
@@ -78,14 +78,9 @@ CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     try {
         StoreContextScope store_scope(&c);
         how = ew_game_call(r.game->number, slot, trap);
-    } catch (const std::bad_alloc&) {        // out of a native
+    } catch (const std::exception&) {        // out of a native: the engine had no memory for something (as in run_call)
         how = 1;
         no_memory = true;
-    } catch (const std::exception& e) {
-        how = 1;
-        *trap = 0;
-        c.last_trap = TrapReason::BudgetExceeded;
-        c.last_error = std::string("interpret_thin: host exception: ") + e.what();     // the interpreter's words
     }
     r.phase = before_phase;
     r.active = before_active;
@@ -136,7 +131,7 @@ void read_notes(EwGame& g, const uint8_t* p, uint32_t len) {
     const uint32_t area = in.u32(), used = in.u32();
     g.stack_bytes = in.u32(); g.texts_at = in.u32();
     const uint32_t texts = in.u32();
-    g.globals_at = in.u32(); g.globals_bytes = in.u32(); g.least_depth = in.u32();
+    g.globals_at = in.u32(); g.globals_bytes = in.u32(); g.least_depth = in.u32(); g.most_depth = in.u32();
     for (int32_t& s : g.slots) s = int32_t(in.u32());
     for (uint32_t n = in.u32(); n && !in.bad; --n) { const uint32_t k = in.u32(); g.details.push_back(in.text(k)); }
     for (uint32_t n = in.u32(); n && !in.bad; --n) {
@@ -187,6 +182,7 @@ EW_API const char* ew_game_misfit(EwGame* game, const uint8_t* src, uint32_t src
             const uint32_t depth = limits ? limits->depth : kDefaultLimits.depth;
             if (std::memcmp(sha, game->source_sha, 32) != 0) game->answer = std::string("this game.wasm was made from another source") + kAgain;
             else if (depth < game->least_depth) game->answer = "compiled, this game needs limits.depth of at least " + std::to_string(game->least_depth) + ", and " + std::to_string(depth) + " was given";
+            else if (depth > game->most_depth) game->answer = "compiled, this game allows limits.depth up to " + std::to_string(game->most_depth) + ", and " + std::to_string(depth) + " was given";
         }
     } catch (...) {}
     if (len) *len = uint32_t(game->answer.size());
