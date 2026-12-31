@@ -1027,12 +1027,47 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         th, mc = self.name("tvh"), self.name("TVC")
         self.decls.append("global %s: map[u32]string;" % mc)
         self.decls.append("fn %s(x: u8[]) -> i64 { let mut h: i64 = len(x); for (c in x) { h = h * 31 + c as i64; } return h; }" % th)
+        ma, mk, fa = self.name("TVA"), self.name("TVK"), self.name("tvaside")
+        self.decls.append("global %s: map[u32]string;" % ma)
+        self.decls.append("global %s: map[string]string;" % mk)
+        # Force one compaction move between reading a text view and using it as the source of a set (fault 20: LF_TextValNoAside)
+        # and as the key of a put (fault 14: LF_TextNoAside). Both maps hold two 64-byte letter blocks so the second compaction
+        # overwrites the held 14-byte view inside the spare block unless the store copies it aside first.
+        self.decls.append("\n".join([
+            "fn %s(t: i64) -> i64 {" % fa,
+            "    if (t != 1) { return 0; }",
+            "    %s[0] = \"0123456789abcd\";" % ma,
+            "    %s[0] = \"%s\";" % (ma, "h" * 50),
+            "    %s[0] = \"0123456789abcd\";" % ma,
+            "    let hv = %s[0];" % ma,
+            "    %s[0] = \"%s\";" % (ma, "Z" * 14),
+            "    %s[0] = \"%s\";" % (ma, "Z" * 14),
+            "    %s[0] = \"%s\";" % (ma, "Z" * 14),
+            "    %s[0] = \"%s\";" % (ma, "Z" * 14),
+            "    %s[1] = \"%s\";" % (ma, "q" * 37),
+            "    %s[1] = \"\";" % ma,
+            "    %s[2] = hv;" % ma,
+            "    let mut r: i64 = %s(%s[2]) + (%s[2] == \"0123456789abcd\" ? 1 : 2);" % (th, ma, ma),
+            "    %s[\"a\"] = \"0123456789abcd\";" % mk,
+            "    %s[\"a\"] = \"%s\";" % (mk, "h" * 49),
+            "    %s[\"a\"] = \"0123456789abcd\";" % mk,
+            "    let hk = %s[\"a\"];" % mk,
+            "    %s[\"a\"] = \"%s\";" % (mk, "Z" * 14),
+            "    %s[\"a\"] = \"%s\";" % (mk, "Z" * 14),
+            "    %s[\"a\"] = \"%s\";" % (mk, "Z" * 14),
+            "    %s[\"a\"] = \"%s\";" % (mk, "Z" * 14),
+            "    %s[\"b\"] = \"%s\";" % (mk, "q" * 35),
+            "    %s[\"b\"] = \"\";" % mk,
+            "    %s[hk] = \"v\";" % mk,
+            "    return mix(r, %s(get(%s, \"0123456789abcd\", \"miss\")) + (has(%s, \"0123456789abcd\") ? 3 : 4));" % (th, mk, mk),
+            "}",
+        ]))
         ta = self.table([0, 0, 1, 2], [3, 9, 300], arm=0.3)        # where a part starts (past the text: a trap)
         tb = self.table([2, 3, 8, 9], [0, 1, 301], arm=0.3)        # where it ends (before the start, past the text: a trap)
         words = ["a", "cat", "abcdefgh", "abcdefghi", "Romi", "", "dog"]
         tk = self.table(list(range(0, 6)), [7, 8, 9], arm=0.4)      # keys: past 5 they are not there
         tl = self.table([0, 1, 8, 9, 15, 16, 17, 40, 100, 255, 300], [301], arm=0.3)   # lengths (301 does not fit the buffer: the push traps)
-        body = ["let mut r: i64 = t;", "let k: u32 = (%s) as u32;" % self.q(tk), "let n: i64 = %s;" % self.q(tl), "let w: u8[] = %s;" % self.pick(['"%s"' % x for x in words])]
+        body = ["let mut r: i64 = mix(t, %s(t));" % fa, "let k: u32 = (%s) as u32;" % self.q(tk), "let n: i64 = %s;" % self.q(tl), "let w: u8[] = %s;" % self.pick(['"%s"' % x for x in words])]
         for j in range(self.r.randint(4, 9)):
             m = self.r.randint(0, 10)
             if m <= 1:
