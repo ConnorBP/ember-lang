@@ -71,7 +71,6 @@ const text = () => ev('EP.App.editor().getValue()');
 const status = () => ev("document.getElementById('statusText').textContent");
 const chip = () => ev("document.getElementById('statusChip').textContent");
 const selectAllAndType = async (t) => { await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
-const settle = async () => { await sleep(900); };
 const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) { await clickSel('#fileTabs .ft-files'); await wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const closeList = async () => { if (await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')")) { await key('Escape', 'Escape', 27); await wait("!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const waitActive = (name, ms = 8000) => wait(`Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab.active .ft-label'), function (e) { return e.textContent === ${JSON.stringify(name)}; })`, ms);
@@ -247,7 +246,7 @@ await sect('import', async () => {
 
 await sect('completion', async () => {
   await placeCaret('    cls(1);', 0);
-  await insert('    cla'); await sleep(500);
+  await insert('    cla'); await wait("EP.App.editor().getValue().indexOf('    cla') >= 0", 5000);
   await keyMod(' ', 'Space', 32, 2); await popHas('clamp');
   const rows = await popRows();
   check(rows.some((r) => r.indexOf('clamp') === 0), 'completion: typing cla offers clamp from util.ember (' + rows.join(', ') + ')');
@@ -258,7 +257,7 @@ await sect('completion', async () => {
   await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
   await insert(MAIN);
   await placeCaret('    cls(1);', 0);
-  await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await sleep(500);
+  await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await wait("EP.App.editor().getValue().indexOf('    let w: Pt') >= 0", 5000);
   await keyMod(' ', 'Space', 32, 2); await popHas('');
   const members = await popRows();
   check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
@@ -364,7 +363,7 @@ await sect('copy', async () => {
   const back = await ev(`(function () { const r = EP.CartBundle.split(window.__copied, 'main.ember'); const s = EP.App.session(); return r.split && Object.keys(s.texts).every(function (p) { return r.files[p] === s.texts[p]; }); })()`);
   check(back, 'copy: pasted back, the markers split it into the same three files');
   check((await ev("document.querySelectorAll('#sharePop .share-copy button')[1].textContent")) === 'Copied', 'copy: the button says Copied');
-  await sleep(1400);
+  await wait("Array.prototype.map.call(document.querySelectorAll('#sharePop .share-copy button'), function (b) { return b.textContent; }).join('|') === 'Copy code|Copy whole cart'", 3000);
   check((await copyBtns()) === 'Copy code|Copy whole cart', 'copy: and goes back to its label');
   await ev('window.__copied = null');
   await clickText('#sharePop .share-copy button', 'Copy code'); await wait('window.__copied !== null', 2000);

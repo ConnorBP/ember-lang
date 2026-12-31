@@ -119,11 +119,19 @@ async function scenario(id, opts, fn) {
       for (let i = 0; i < 150; i++) { try { if (await c.ev('document.readyState === "complete" && !!(window.EP && EP.App && EP.App.state && EP.App.state.loaded)')) break; } catch (e) { /* loading */ } await sleep(100); }
       await c.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     };
+    const waitExpr = async (expr, ms = 5000) => {
+      for (let t = 0; t < ms; t += 50) {
+        try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ }
+        await sleep(50);
+      }
+      return false;
+    };
     const waitSnap = async (pred, ms = 5000) => {
       let s = await snap();
       for (let t = 0; t < ms && !pred(s); t += 50) { await sleep(50); s = await snap(); }
       return s;
     };
+    const flush = () => c.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     const snap = () => c.ev(`(function () { var a = window.__a; return { n: a.ctxs.length, st: a.ctxs.map(function (x) { return x.state; }).join(','), last: a.ctxs.length ? a.ctxs[a.ctxs.length - 1].state : 'none', note: !document.getElementById('soundNote').hidden, starts: a.osc + a.buf, playCalls: a.playCalls, dropped: a.dropped, suspends: a.suspendCalls, label: document.getElementById('btnSound').textContent, pressed: document.getElementById('btnSound').getAttribute('aria-pressed') }; })()`);
     const key = async (k, code) => { const base = { key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }; await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base }); await sleep(90); await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(100); };
     // LAST EMBER only makes sound on game events: for 2 s press the game keys as a player would; returns the deltas
@@ -132,12 +140,21 @@ async function scenario(id, opts, fn) {
     const click = async (x = 880, y = 6) => { await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await c.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await c.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); await sleep(300); };
     const tap = async (x = 880, y = 6) => { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await sleep(60); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(300); };
     const clickEl = async (sel) => { const r = await c.ev(`(function () { var e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); var b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`); if (!r) throw new Error('no element ' + sel); await click(r.x, r.y); };
-    const startGame = async () => { await key('Enter', 13); await sleep(1200); await key('Enter', 13); await sleep(800); };
+    const startGame = async () => {
+      const t0 = await c.ev('EP.App.M._ec_stat(0)');
+      await key('Enter', 13);
+      await waitExpr('EP.App.state.loaded && EP.App.M._ec_stat(0) >= ' + (t0 + 4), 5000);
+      await flush();
+      const t1 = await c.ev('EP.App.M._ec_stat(0)');
+      await key('Enter', 13);
+      await waitExpr('EP.App.state.loaded && EP.App.M._ec_stat(0) >= ' + (t1 + 4), 5000);
+      await flush();
+    };
     const setHidden = (h) => c.ev(`Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return ${h}; } }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return ${h ? "'hidden'" : "'visible'"}; } }); document.dispatchEvent(new Event('visibilitychange')); 1`);
     // the browser suspends the context (not the page): the prototype's own suspend, so the page's wrapper counts nothing
     const suspendExt = async () => { await c.ev('Object.getPrototypeOf(window.__a.ctxs[0]).suspend.call(window.__a.ctxs[0]).then(function () { return 1; })'); await waitSnap((s) => s.last === 'suspended', 3000); };
     const logs = async () => (await c.ev('window.__a.log.join("\\n    ")'));
-    const h = { c, nav, snap, waitSnap, key, rate, click, tap, clickEl, startGame, setHidden, suspendExt, logs, sleep, ctx: (i) => `window.__a.ctxs[${i}]` };
+    const h = { c, nav, snap, waitSnap, waitExpr, flush, key, rate, click, tap, clickEl, startGame, setHidden, suspendExt, logs, sleep, ctx: (i) => `window.__a.ctxs[${i}]` };
     try { await fn(h); } catch (e) { check(false, id + ' threw ' + String(e && e.stack || e).slice(0, 300)); try { console.log('     log:\n    ' + await logs()); } catch (e2) { /* page gone */ } }
     for (const e of c.events) if (e.method === 'Runtime.exceptionThrown') exceptions.push(id + ': ' + JSON.stringify(e.params.exceptionDetails).slice(0, 200));
   } catch (e) {
@@ -166,7 +183,11 @@ await scenario('A2', {}, async (h) => {
 });
 
 await scenario('A3', { mode: 'strict' }, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.setHidden(true); await h.sleep(600); await h.setHidden(false); await h.sleep(600); const a = await h.snap();
+  await h.nav(); await h.click(); await h.startGame();
+  await h.setHidden(true); await h.waitSnap((s) => s.last === 'suspended', 3000);
+  const l0 = await h.c.ev('window.__a.log.length');
+  await h.setHidden(false); await h.waitExpr('window.__a.log.length > ' + l0, 3000); await h.flush();
+  const a = await h.waitSnap((s) => s.last === 'suspended' && s.note, 1000);
   check(a.last === 'suspended' && a.note, 'A3 STRICT hide and show: suspended, note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A3 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
@@ -174,7 +195,11 @@ await scenario('A3', { mode: 'strict' }, async (h) => {
 });
 
 await scenario('A4', { mode: 'strict' }, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.setHidden(true); await h.sleep(400); await h.suspendExt(); await h.setHidden(false); await h.sleep(800); const a = await h.snap();
+  await h.nav(); await h.click(); await h.startGame();
+  await h.setHidden(true); await h.waitSnap((s) => s.last === 'suspended', 3000); await h.suspendExt();
+  const l0 = await h.c.ev('window.__a.log.length');
+  await h.setHidden(false); await h.waitExpr('window.__a.log.length > ' + l0, 3000); await h.flush();
+  const a = await h.waitSnap((s) => s.last === 'suspended' && s.note, 1000);
   check(a.last === 'suspended' && a.note, 'A4 STRICT hide, external suspend, show: suspended, note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A4 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
@@ -220,6 +245,7 @@ for (const how of ['hide/show', 'focus']) {
     await h.nav(); await h.click(); await h.startGame();
     await h.c.ev(`(function () { var x = ${h.ctx(0)}; var f = x.currentTime; Object.defineProperty(x, 'currentTime', { configurable: true, get: function () { return f; } }); return f; })()`);
     if (how === 'focus') await h.c.ev(`window.dispatchEvent(new Event('focus')); 1`); else { await h.setHidden(true); await h.sleep(300); await h.setHidden(false); }
+    // app.js shouldRenewContext() requires dt >= 1000 ms before treating a frozen currentTime as stuck
     await h.sleep(1300); const a = await h.snap();
     check(a.n === 1 && a.last === 'running', 'A8 ' + how + ': back, frozen clock, running, no new context before a gesture ' + show({ n: a.n, st: a.st }));
     await h.click(); const b = await h.waitSnap((s) => s.n === 2 && s.last === 'running', 5000);
@@ -266,7 +292,12 @@ for (const mode of ['ios', 'open']) {
     const ua = await h.c.ev('navigator.userAgent'); check(/iPhone/.test(ua), T + 'the page sees the iPhone user agent');
     await h.tap(); await h.startGame(); const a = await h.snap();
     check(a.n === 1 && a.last === 'running' && !a.note, T + 'first tap: 1 context running ' + show({ st: a.st, note: a.note }));
-    await h.setHidden(true); await h.sleep(600); await h.setHidden(false); await h.sleep(600); const b = await h.snap();
+    await h.setHidden(true); await h.waitSnap((s) => s.last === 'suspended', 3000);
+    const l0 = await h.c.ev('window.__a.log.length');
+    await h.setHidden(false);
+    let b;
+    if (mode === 'ios') { await h.waitExpr('window.__a.log.length > ' + l0, 3000); await h.flush(); b = await h.waitSnap((s) => s.last === 'suspended', 1000); }
+    else b = await h.waitSnap((s) => s.last === 'running' && !s.note, 3000);
     if (mode === 'ios') check(b.n === 1 && b.last === 'suspended', T + 'hide and show: still 1 context, suspended (resume outside a touch is refused) ' + show({ st: b.st, note: b.note }));
     else check(b.n === 1 && b.last === 'running' && !b.note, T + 'hide and show: 1 context, running, no note (the report) ' + show({ st: b.st, note: b.note }));
     await h.tap(); const c2 = await h.waitSnap((s) => s.n === 2 && s.last === 'running' && !s.note, 5000); const r = await h.rate();

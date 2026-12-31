@@ -70,12 +70,12 @@ async function attach(wsUrl, id) {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let n = 0; const pend = new Map();
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
-  const send = (method, params = {}) => new Promise((r, j) => { const i = ++n; const t = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer')); }, 60000); pend.set(i, (d) => { clearTimeout(t); r(d); }); ws.send(JSON.stringify({ id: i, method, params })); });
+  const send = (method, params = {}) => new Promise((r, j) => { const i = ++n; const t = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer')); }, 60000); pend.set(i, (d) => { clearTimeout(t); r(d); }); ws.send(JSON.stringify({ id: i, method, params })); }); // CDP RPC timeout guard
   const ev = async (expression) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300)); return r.result && r.result.result ? r.result.result.value : undefined; };
   await send('Page.enable'); await send('Runtime.enable');
   return { id, send, ev, close: () => { try { ws.close(); } catch (e) { /* gone */ } } };
 }
-const COUNT = '(function(){ window.__puts=0; var p=IDBObjectStore.prototype.put; IDBObjectStore.prototype.put=function(v,k){ if(String(k).indexOf("blob:")>=0) window.__puts++; return p.apply(this,arguments); }; })();';
+const COUNT = '(function(){ window.__puts=0; window.__lastSaved=0; var p=IDBObjectStore.prototype.put; IDBObjectStore.prototype.put=function(v,k){ if(String(k).indexOf("blob:")>=0){ window.__puts++; var val=v&&v.bytes&&v.bytes.length>=3?v.bytes[0]+v.bytes[1]*256+v.bytes[2]*65536:-1; var req=p.apply(this,arguments); if(val>=0&&req&&req.transaction) req.transaction.addEventListener("complete",function(){ if(val>window.__lastSaved) window.__lastSaved=val; }); return req; } return p.apply(this,arguments); }; })();';
 const NO_PACE = 'Object.defineProperty(window,"EmberBlobPacer",{get:function(){return undefined;},set:function(){}});';
 const NO_LEAVE = '(function(){ var a=window.addEventListener, b=document.addEventListener; window.addEventListener=function(t){ if(t==="pagehide") return; return a.apply(window,arguments); }; document.addEventListener=function(t){ if(t==="visibilitychange") return; return b.apply(document,arguments); }; })();';
 async function openTab(before) {
@@ -97,7 +97,7 @@ async function closeTab(c) {
     await sleep(50);
   }
 }
-async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 100) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(100); } return false; }
+async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 50) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(50); } return false; }
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
 const pick = (c, id) => c.ev('(function(){ var s=document.getElementById("cartPick"); s.value=' + JSON.stringify(id) + '; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
 const PAGE_UP = 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_blob_pending === "function"';
@@ -133,11 +133,12 @@ async function saveThree(c) { await c.ev('(function(){ EP.App.step(32,1); EP.App
 // 1. the pace
 let t = await start('', 'first visit');
 let have = await number(t);
+// 5 s real-time write-rate measurement window
 const rate = async (c) => { const p0 = await c.ev('window.__puts'); const t0 = Date.now(); let n = 0; while (Date.now() - t0 < 5000) { await c.ev('EP.App.step(16, 1)'); n++; await sleep(12); } return { puts: (await c.ev('window.__puts')) - p0, ticks: n }; };
 let r = await rate(t);
 check(r.puts >= 3 && r.puts <= 8, 'a cart that saves on every tick: ' + r.puts + ' writes in 5 seconds (' + r.ticks + ' saves)');
-await sleep(1500);
 have = await slot(t, 40);
+await wait(t, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + have, 5000);
 await closeTab(t);
 t = await start('', 'second visit');
 let now = await number(t);
@@ -145,6 +146,7 @@ check(now >= have, 'the last of them is there in a new tab (' + now + ' against 
 
 // 2. away within the second, each way
 async function via(name, leave) {
+  // Let EmberBlobPacer's 1 s slot cooldown expire so save 1 writes at once and saves 2-3 wait pending for the leave event
   await sleep(1300);
   const was = await slot(t, 40), want = await saveThree(t);
   check(want === was + 3, name + ': three saves were made');
@@ -177,6 +179,7 @@ r = await rate(t);
 control(r.puts > 20, 'without the pacing the cart writes far more often (' + r.puts + ' writes in 5 seconds, ' + r.ticks + ' saves)');
 await closeTab(t);
 t = await start(NO_LEAVE, 'control: no leave events');
+// Let EmberBlobPacer's 1 s slot cooldown expire so save 1 writes at once and saves 2-3 are held pending
 await number(t); await sleep(1300);
 const lost = await saveThree(t);
 await closeTab(t);

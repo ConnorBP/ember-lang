@@ -218,8 +218,10 @@ async function runModule(tag, hash, first) {
       return { frames: windowsMean(kept.map((f) => f.v)), spin: trimmedMean(kept.map((f) => f.s)) };
     };
     const idleWindow = async () => windowAfter(await ivCount());
+    // Intentional 3 s spacing between independent frame-time sampling windows
     const idleWindows = async (n) => { const w = []; for (let k = 0; k < n; k++) { if (k) await sleep(3000); w.push(await idleWindow()); } return w; };
     // after a reset the ladder's warm-up holds it at the starting look, so these frames are the starting look's, whatever the strokes left behind
+    // Intentional 3 s spacing between independent post-stroke sampling windows
     const startLookWindows = async (n, level0) => { const w = []; for (let k = 0; k < n; k++) { if (k) await sleep(3000); await resetLadder(); w.push(await windowAfter(await ivCount(), level0)); } return w; };
     const threshold = (idle) => Math.max(LAD.MIN_MS, LAD.FLOOR_X * idle);
     const resetLadder = () => ev("(function () { const r = EP.App.renderer(), s = r.screen; r.setScreen(s === 'crisp' ? 'soft' : 'crisp'); r.setScreen(s); })()");
@@ -249,7 +251,9 @@ async function runModule(tag, hash, first) {
         for (let k = 0; k < 40; k++) await ev('EP.SpriteUI._state().els.undoBtn.click()');
         await sleep(300);
         await g.nav(URL0 + '?run=' + encodeURIComponent(tag + '-retry' + attempt) + '&cart=homefire' + hash);
-        await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(800);
+        await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+        await wait('!!(EP.Sprite && EP.App.renderer())', 5000);
+        await flush();
         await putCaret('largest');
         await keyDown('p', 'KeyP', 80, 1);
         check(await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 6000), T('the retry reloads the page and the largest sprite opens again'));
@@ -618,7 +622,9 @@ async function runModule(tag, hash, first) {
       await ev('EP.SpriteUI._state().els.wIn.focus()'); await keyDown('z', 'KeyZ', 90, 2);
       C((await text()) === t1, 'keys: Ctrl+Z in the W input is not the sprite undo');
       await ev('EP.SpriteUI._state().els.cv.focus()');
-      await keyDown('s', 'KeyS', 83, 2); await sleep(900);
+      const hSave = await hotCount();
+      await keyDown('s', 'KeyS', 83, 2);
+      await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${hSave}`, 10000);
       C((await text()) === t1 && await panelOpen(), 'keys: Ctrl+S keeps the panel open and the text');
       // B: colour keys
       await k('.'); C((await st('color')) === 255, 'keys: . picks clear');
@@ -786,7 +792,10 @@ async function runModule(tag, hash, first) {
     await wait('EP.SpriteUI.isOpen()', 3000);
     for (const th of ['light', 'dark']) {
       await ev(`document.documentElement.setAttribute('data-theme', '${th}')`);
-      await sleep(500);
+      await wait(`(function () { const st = EP.SpriteUI._state(), cs = getComputedStyle(st.root), tk = getComputedStyle(document.documentElement).getPropertyValue('--ed-bg').trim();
+        const probe = document.createElement('i'); probe.style.color = tk; document.body.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove();
+        return cs.backgroundColor === want && cs.backgroundColor !== 'rgba(0, 0, 0, 0)'; })()`, 3000);
+      await flush();
       const c = await evj(`(function () { const st = EP.SpriteUI._state(), cs = getComputedStyle(st.root), tk = getComputedStyle(document.documentElement).getPropertyValue('--ed-bg').trim();
         const probe = document.createElement('i'); probe.style.color = tk; document.body.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove();
         return { bg: cs.backgroundColor, want: want }; })()`);
@@ -852,7 +861,8 @@ async function runModule(tag, hash, first) {
         C((await text()) === t0, 'touch: panel Undo takes it back');
         const c5 = await cellXY(5, 5), v55 = await gv(5, 5);
         await ev('EP.SpriteUI._state().color = ' + (v55 === 1 ? 2 : 1));
-        await touch('touchStart', [c5]); await sleep(700); await touch('touchEnd', []); await sleep(120);
+        // Wait for ide_sprite_ui.js's 450 ms long-press timer to fire
+        await touch('touchStart', [c5]); await wait('EP.SpriteUI._state().color === ' + v55 + ' && EP.SpriteUI._state().lp === null', 2000); await touch('touchEnd', []); await sleep(120);
         C((await st('color')) === v55 && (await text()) === t0, 'touch: a long press picks the colour under the finger (' + v55 + ') and writes nothing');
         const a0 = await cellXY(0, 4), a1 = await cellXY(2, 4);
         await ev('EP.SpriteUI._state().color = ' + ((await gv(1, 4)) === 9 ? 8 : 9));
