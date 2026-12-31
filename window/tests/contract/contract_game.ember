@@ -1,0 +1,49 @@
+// contract_game.ember - no game: one of everything the state hash and the log must get right. Its twin in JavaScript is in
+// make_vectors.mjs; vectors.json holds what must come out. A changed byte here asks for new vectors.
+struct Dot { x: i32; hot: bool; f: f32; }
+global presses: i64 = 0;
+global sum_x: i64 = 0;
+global turned: i64 = 0;
+global odd: f64 = 1.5;
+global dots: Dot[3];
+global trail: i64[..];
+global near: map[u32]i64;
+global words: map[string]i64;
+
+@entry fn setup() {
+    view(320, 180, VIEW_FIT);
+    dots[1].x = -7;
+    dots[1].hot = true;
+    dots[2].f = 0.5;
+}
+
+@on_step fn tick() {
+    if (keyp(KEY_A)) { presses += 1; }
+    if (keyr(KEY_A)) { dots[0].x += 1; }
+    sum_x += mouse_x() - mouse_y();
+    turned += wheel();
+    if (mousep(MOUSE_LEFT)) {
+        push(trail, rnd(1000));
+        near[(step() % 3) as u32] = step();
+    }
+    if (step() == 2) {
+        let zero: f64 = 0.0;
+        odd = zero / zero;
+        words["hi"] = 5;
+    }
+    result(0, presses * 1000 + turned);
+    result(1, sum_x);
+    result(2, len(trail));
+    if (key(KEY_ESCAPE)) { finish(7); }
+}
+
+// nothing of this may show in the state
+@on_draw fn paint() {
+    presses = 999;
+    dots[0].x = rnd(9) as i32;
+    if (len(trail) > 0) { trail[0] = -1; }
+    if (has(near, 1 as u32)) { near[1 as u32] = -1; }
+    cls(0x101820FF);
+    color(0xFFC040FF);
+    rect(-5, -5, 10, 10);
+}

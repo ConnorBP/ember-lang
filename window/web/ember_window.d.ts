@@ -1,0 +1,170 @@
+// ember_window.d.ts - the JavaScript interface of Ember Window (docs/planning/plan_EMBER_WINDOW.md, section 4).
+// ember_window.mjs runs in browsers, Node and Workers and touches no DOM. The browser host is ember_window_host.d.ts.
+// The build puts this file beside the module as ember_window.d.mts, the name TypeScript looks for.
+
+export interface Limits {
+  /** Steps a run may have. Default 36000 (10 minutes), at most 10 million. */
+  steps?: number;
+  /** Bytes a log may have. Default 262144, at most 16 MiB. */
+  logBytes?: number;
+  /** Work units one step may use. Default 1000000. Part of the log: browser and server must use the same. */
+  workStep?: number;
+  /** Work units \@entry may use. Default 10000000. Part of the log. */
+  workEntry?: number;
+  /** Calls inside calls, 8 to 1024. Default 256. Part of the log. */
+  depth?: number;
+  /** Work units one \@on_draw may use. Default 2000000. Never part of a result. */
+  workDraw?: number;
+}
+
+export interface EngineOptions {
+  /** An already compiled module: `import wasm from './ember_window.wasm'` on Workers, WebAssembly.compile(...) elsewhere. */
+  module: WebAssembly.Module;
+}
+
+export interface StartOptions {
+  /** The game, as text or as its UTF-8 bytes. */
+  source: string | Uint8Array;
+  /** A whole number, 0 to 4294967295. The only source of chance. */
+  seed: number;
+  limits?: Limits;
+  /** Keep the log. Default true. */
+  record?: boolean;
+  /** Make sound records. Default false; mountHost needs true for sound. */
+  sound?: boolean;
+}
+
+export interface ReplayOptions {
+  source: string | Uint8Array;
+  seed: number;
+  limits?: Limits;
+  log: Uint8Array | ArrayBuffer;
+  /** Take a log of another engine build. For tests and tools, never for a ranked run. Default false. */
+  anyEngine?: boolean;
+}
+
+export interface Diagnostic {
+  kind: 'lex' | 'parse' | 'sema' | 'load' | 'lower' | 'internal' | 'warn' | 'trap' | 'draw';
+  /** From 1; 0 when there is no place. */
+  line: number;
+  column: number;
+  text: string;
+}
+
+/** What run.step takes. Everything left out is 0. */
+export interface StepInput {
+  /** Numbers of the held keys (KEYS), or the 128 bits as 4 words. */
+  keys?: Iterable<number> | Uint32Array;
+  /** Whole numbers, 1/8 units from the middle of the view. */
+  mouseX?: number;
+  mouseY?: number;
+  /** BUTTON bits. */
+  buttons?: number;
+  /** -127 to 127, up is positive. */
+  wheel?: number;
+  mouseIn?: boolean;
+  focused?: boolean;
+}
+
+/** STATUS: 0 running, 1 finished, 2 trapped, 3 not started, 4 step limit, 5 log limit; from step() also -1 the run is over, -2 bad input. */
+export type Status = number;
+
+/** 'ew1:' and 16 hexadecimal digits. Two runs in the same state give the same text. */
+export type StateHash = string;
+
+export interface ReplayResult {
+  /** True only for a run that was played to its finish(). Read `results` only then. */
+  ok: boolean;
+  /** REASON: 0 when ok. */
+  reason: number;
+  /** The name of the reason in REASON, for messages. */
+  reasonName: string;
+  /** Steps played (also when it failed on the way). */
+  steps: number;
+  /** 16 whole numbers; slot 0 is the score. */
+  results: number[];
+  /** What the game gave to finish(); null when it did not finish. */
+  finishReason: number | null;
+  stateHash: StateHash;
+  /** Compile errors, the trap. */
+  diagnostics: Diagnostic[];
+}
+
+export interface Picture {
+  /** The draw list (ember_window.hpp, EwDrawOp): a view of the engine's memory, good until the next call into the engine. */
+  words: Uint32Array;
+  /** Commands dropped because the list was full. */
+  cut: number;
+}
+
+export interface Sprite {
+  id: number;
+  width: number;
+  height: number;
+  /** r g b a, width * height * 4 bytes, or null for a picture of the page. */
+  pixels: Uint8Array | null;
+  /** The name the game gave to image(), or null. */
+  name: string | null;
+}
+
+export interface Sounds {
+  /** 5 numbers a record. */
+  records: Int32Array;
+  /** Index of the first record of the music. */
+  musicFrom: number;
+  filters: Int32Array;
+  mix: Int32Array;
+}
+
+export interface Run {
+  /** Plays one step and gives the new status. Never throws because of the game. */
+  step(input?: StepInput): Status;
+  status(): Status;
+  finished(): boolean;
+  finishReason(): number | null;
+  steps(): number;
+  results(): number[];
+  stateHash(): StateHash;
+  /** A copy of the log of all steps so far. May be called again. Throws when the run was started with record: false. */
+  takeLog(): Uint8Array;
+  diagnostics(): Diagnostic[];
+  /** The lines of trace() and tracen() since the last call. */
+  takeTrace(): string[];
+  /** Work units of the last step or picture. */
+  units(): number;
+  /** Gives the memory back. Every later call throws. A second destroy does nothing. */
+  destroy(): void;
+
+  // for a renderer; a server needs none of these
+  view(): { width: number; height: number; mode: number };
+  sprites(): Sprite[];
+  /** Runs \@on_draw. Null when it trapped (diagnostics() has a 'draw' line); the run itself never changes. */
+  draw(alpha: number, viewWidth: number, viewHeight: number): Picture | null;
+  sounds(): Sounds;
+}
+
+export interface Engine {
+  /** 64 hexadecimal digits: which build this is. */
+  readonly hash: string;
+  readonly abiVersion: number;
+  /** Compiles the game and runs \@entry. Throws EmberWindowError with `diagnostics` when that fails. */
+  start(options: StartOptions): Run;
+  /** Plays a log to its end, at once. Never throws because of the log or the game. */
+  replay(options: ReplayOptions): ReplayResult;
+  /** Bytes of memory the engine holds (never shrinks). */
+  memoryBytes(): number;
+}
+
+export declare class EmberWindowError extends Error {
+  /** 'compile' (diagnostics), 'module' (the module does not fit this file), 'use' (a wrong argument, a destroyed run), 'crash' (the engine broke; it has already replaced itself, runs it held are lost). */
+  code: 'compile' | 'module' | 'use' | 'crash';
+  diagnostics: Diagnostic[];
+}
+
+export declare function createEngine(options: EngineOptions): Promise<Engine>;
+
+export declare const KEYS: Readonly<Record<string, number>>;
+export declare const BUTTON: Readonly<Record<'LEFT' | 'RIGHT' | 'MIDDLE' | 'BACK' | 'FORWARD', number>>;
+export declare const STATUS: Readonly<Record<string, number>>;
+export declare const REASON: Readonly<Record<string, number>>;
+export declare const DEFAULT_LIMITS: Readonly<Required<Limits>>;
