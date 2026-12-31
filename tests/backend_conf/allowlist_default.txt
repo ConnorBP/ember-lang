@@ -464,6 +464,7 @@ valid_string_substr_start_beyond_length.ember	refused:StringDecrypt,native:strin
 valid_struct_arg_field_expr.ember	refused:aggregate_param,struct_arg
 valid_struct_destructure.ember	refused:aggregate_param,struct_arg
 valid_struct_field_defaults_new.ember	native-skip:gc-heap
+valid_struct_lit_array_lit.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_struct_ret_call_member_access.ember	refused:struct_arg,struct_return
 valid_struct_value_args.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_struct_value_call_field.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
