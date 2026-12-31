@@ -23,6 +23,7 @@
 #include <string>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include "ast_cast.hpp"
 
 namespace ember {
@@ -3220,13 +3221,6 @@ struct Checker {
         slot = std::move(lit);
     }
     const char* enum_walk_depth_ctx = nullptr;
-    void throw_if_enum_walk_depth() {
-        if (enum_walk_depth_ctx) {
-            const char* ctx = enum_walk_depth_ctx;
-            enum_walk_depth_ctx = nullptr;
-            safety::throw_depth(ctx);
-        }
-    }
     void lower_enum_access_expr(ExprPtr& root) {
         if (enum_walk_depth_ctx) return;
         if (!root) return;
@@ -3248,7 +3242,6 @@ struct Checker {
             if (!slot) continue;
             if (d > cap || safety::stack_exhausted()) {
                 enum_walk_depth_ctx = "sema::lower_enum_access_expr";
-                if (base_depth == 0) throw_if_enum_walk_depth();
                 return;
             }
             if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
@@ -11225,7 +11218,6 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
         --sema_prepass_depth;
         enum_walk_depth_ctx = "sema::lower_enum_access_stmt";
-        if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
         return;
     }
     struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
@@ -11327,20 +11319,15 @@ void Checker::lower_enum_access_block(Block& b) {
     if (++sema_prepass_depth > safety::platform_depth_cap(MAX_SEMA_PREPASS_DEPTH) || safety::stack_exhausted()) {
         --sema_prepass_depth;
         enum_walk_depth_ctx = "sema::lower_enum_access_block";
-        if (sema_prepass_depth == 0) throw_if_enum_walk_depth();
         return;
     }
     struct Dec { int& d; ~Dec() { --d; } } dec{sema_prepass_depth};
-    const bool is_root = (sema_prepass_depth == 1);
     const bool pv = len_visible, prv = len_recv_visible;
     for (auto& s : b.stmts) {
         lower_enum_access_stmt(*s);
         if (enum_walk_depth_ctx) break;
     }
     if (len_scope_active()) { len_visible = pv; len_recv_visible = prv; }
-    if (is_root && enum_walk_depth_ctx) {
-        throw_if_enum_walk_depth();
-    }
 }
 
 // Pass 1.8 driver (see the member comment): decides per function whether the
@@ -12319,25 +12306,45 @@ SemaResult sema(Program& prog,
     // checked, so check_expr / the const-folder / the switch case-value
     // literal-check / globals.hpp's initializer evaluator / codegen never see
     // an EnumAccessExpr at all (Section 5: codegen stays untouched).
+    static const bool sema_trace = (std::getenv("EMBER_ROBUSTNESS_TRACE") != nullptr);
+    auto st = [&](const char* s) { if (sema_trace) { std::fprintf(stderr, "    [sema] %s\n", s); std::fflush(stderr); } };
+    auto abort_enum_depth = [&]() -> SemaResult {
+        c.sema_err(std::string("compilation aborted: recursion depth exceeded in ") + c.enum_walk_depth_ctx, 1, 1);
+        st("enum_depth_return");
+        SemaResult r;
+        r.errors = std::move(c.errs);
+        r.warnings = std::move(c.warns);
+        r.ok = false;
+        return r;
+    };
+    st("resolve_enums");
     c.resolve_enums();
     c.check_declared_types_not_enum();
     c.validate_declarations();
+    st("enum_walk_globals");
     for (auto& g : prog.globals) {
         if (g.init) c.lower_enum_access_expr(g.init);
+        if (c.enum_walk_depth_ctx) return abort_enum_depth();
     }
     for (auto& sa : prog.static_asserts) {
         if (sa.cond) c.lower_enum_access_expr(sa.cond);
+        if (c.enum_walk_depth_ctx) return abort_enum_depth();
     }
     c.fn_calls_len.reserve(prog.funcs.size());
     c.fn_has_lambda.reserve(prog.funcs.size());
+    st("enum_walk_funcs");
     for (auto& f : prog.funcs) {
         c.walk_saw_len = false;
         c.walk_saw_lambda = false;
         c.lower_enum_access_block(f.body);
+        if (c.enum_walk_depth_ctx) return abort_enum_depth();
         c.fn_calls_len.push_back(c.walk_saw_len);
         c.fn_has_lambda.push_back(c.walk_saw_lambda);
     }
+    st("lower_len_calls");
     c.lower_len_calls();   // Pass 1.8: len(x) / x.len() -> FieldExpr, before every pre-pass
+    if (c.enum_walk_depth_ctx) return abort_enum_depth();
+    st("lower_constexpr");
     // constexpr call folding pre-pass (Tier 1): after enum lowering (so enum
     // variants are already IntLits) and BEFORE any check_expr runs (so global
     // initializers, case labels, and codegen all see the folded literal).
