@@ -607,6 +607,9 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("fmt4",  bind_handle("string"), {bind_handle("string"),type_i64(),type_i64(),type_i64(),type_i64()}, (void*)&n_fmt4);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+    for (const char* nm : {"string_length", "string_char_at", "string_find", "string_starts_with", "string_ends_with"}) {
+        auto it = m.find(nm); if (it != m.end()) it->second.no_gc = true;
+    }
     // NOTE: print_string stays in the host (it routes through the host
     // print sink). The host registers it itself, calling ext_string::slot()
     // to read the handle's content.

@@ -564,13 +564,21 @@ struct ThinLowerer {
     }
     // Conservative check: true if evaluating `x` could trigger a GC collection,
     // allocate a heap object, or run unknown code (mirrors codegen.cpp's
-    // expr_may_collect; non-overloaded BinExprs are pure arithmetic/logic).
-    static bool expr_may_collect(const Expr& x) {
+    // expr_may_collect; non-overloaded BinExprs and `no_gc` natives cannot).
+    bool expr_may_collect(const Expr& x) const {
         bool found = false;
         AstVisitor v;
         v.ef = [&](const Expr& n) {
             if (found) return;
-            if (auto* c = ast_as<const CallExpr*>(&n)) { if (!c->elided) found = true; return; }
+            if (auto* c = ast_as<const CallExpr*>(&n)) {
+                if (c->elided) return;
+                if (c->is_native && ctx.natives && !c->native_binding_name.empty()) {
+                    auto it = ctx.natives->find(c->native_binding_name);
+                    if (it != ctx.natives->end() && it->second.no_gc) return;
+                }
+                found = true;
+                return;
+            }
             if (auto* b = ast_as<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
             if (ast_as<const IntLit*>(&n) || ast_as<const FloatLit*>(&n) || ast_as<const BoolLit*>(&n) ||
                 ast_as<const NullLit*>(&n) || ast_as<const Ident*>(&n) || ast_as<const UnaryExpr*>(&n) ||

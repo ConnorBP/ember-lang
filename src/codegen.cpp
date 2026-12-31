@@ -341,12 +341,20 @@ struct CG {
         for (size_t i = mark; i < stmt_gc_roots.size(); ++i) gc_root_free.push_back(stmt_gc_roots[i]);
         stmt_gc_roots.resize(mark);
     }
-    static bool expr_may_collect(const Expr& x) {
+    bool expr_may_collect(const Expr& x) const {
         bool found = false;
         AstVisitor v;
         v.ef = [&](const Expr& n) {
             if (found) return;
-            if (auto* c = ast_as<const CallExpr*>(&n)) { if (!c->elided) found = true; return; }
+            if (auto* c = ast_as<const CallExpr*>(&n)) {
+                if (c->elided) return;
+                if (c->is_native && ctx.natives && !c->native_binding_name.empty()) {
+                    auto it = ctx.natives->find(c->native_binding_name);
+                    if (it != ctx.natives->end() && it->second.no_gc) return;
+                }
+                found = true;
+                return;
+            }
             if (auto* b = ast_as<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
             if (auto* s = ast_as<const StringLit*>(&n)) { if (s->implicit_to_string) found = true; return; }
             if (ast_as<const IntLit*>(&n) || ast_as<const FloatLit*>(&n) || ast_as<const BoolLit*>(&n) ||

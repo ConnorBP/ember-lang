@@ -755,6 +755,98 @@ static int test_thinir_barrier_owner() {
     return 0;
 }
 
+static int test_no_gc_natives() {
+    std::unordered_map<std::string, NativeSig> natives;
+    ext_math::register_natives(natives);
+    ext_string::register_natives(natives);
+    ext_array::register_natives(natives);
+    ext_map::register_natives(natives);
+    ext_gc::register_natives(natives);
+    auto has_no_gc = [&](const char* nm) {
+        auto it = natives.find(nm);
+        return it != natives.end() && it->second.no_gc;
+    };
+    check(has_no_gc("abs_i64") && has_no_gc("sqrt_f64") &&
+          has_no_gc("string_length") && has_no_gc("string_find") &&
+          has_no_gc("array_length") && has_no_gc("array_get_i64") &&
+          has_no_gc("map_length") && has_no_gc("map_get"),
+          "G1: pure math/string/array/map query natives are marked no_gc");
+    check(!has_no_gc("gc_collect") && !has_no_gc("string_new") &&
+          !has_no_gc("array_set_i64") && !has_no_gc("map_set"),
+          "G2: mutating/allocating/GC natives stay conservatively collecting");
+
+    const char* src =
+        "struct Node { val: i64; }\n"
+        "struct Slot { n: *Node; }\n"
+        "struct Holder { a: Slot[3]; }\n"
+        "fn idx_collect(x: i64) -> i64 { gc_collect(); return x; }\n"
+        "fn del_nogc(p: *Holder, x: i64) -> i64 { delete p.a[abs_i64(x)].n; return 1; }\n"
+        "fn del_coll(p: *Holder, x: i64) -> i64 { delete p.a[idx_collect(x)].n; return 1; }\n"
+        "fn tw_nogc(p: *Holder, x: i64) -> i64 { return (p.a[abs_i64(x)].n != null) ? 1 : 0; }\n"
+        "fn tw_coll(p: *Holder, x: i64) -> i64 { return (p.a[idx_collect(x)].n != null) ? 1 : 0; }\n"
+        "fn main() -> i64 {\n"
+        "    let p = new Holder {};\n"
+        "    p.a[1].n = new Node { val: 42 };\n"
+        "    let _1 = del_nogc(p, -1);\n"
+        "    p.a[1].n = new Node { val: 99 };\n"
+        "    let _2 = del_coll(p, 1);\n"
+        "    return (p.a[1].n == null) ? 7 : 0;\n"
+        "}\n";
+    auto lr = tokenize(src, "<no_gc_test>");
+    auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    if (pr.ok) for (auto& fn : pr.program.funcs) { slots[fn.name] = si++; fn.slot = slots[fn.name]; }
+    auto layouts = pr.ok ? build_struct_layouts(pr.program) : std::unordered_map<std::string, StructLayout>{};
+    SemaLimits limits; limits.gc_env = true;
+    auto sr = (lr.ok && pr.ok) ? sema(pr.program, natives, slots, 0, nullptr, &layouts, nullptr, &limits) : SemaResult{};
+    bool ok = lr.ok && pr.ok && sr.ok;
+    size_t roots_nogc = 999, roots_coll = 0;
+    int32_t frame_nogc = 99999, frame_coll = 0;
+    if (ok) {
+        CodeGenCtx ctx;
+        ctx.natives = &natives; ctx.script_slots = &slots; ctx.structs = &layouts;
+        ctx.use_gc_env = true; ctx.use_context_reg = true;
+        for (auto& fn : pr.program.funcs) {
+            if (fn.name == "del_nogc" || fn.name == "del_coll") {
+                ThinFunction tf = lower_function(fn, ctx);
+                if (fn.name == "del_nogc") { roots_nogc = tf.frame.gc_ptr_frame_offs.size(); frame_nogc = tf.frame.frame_size; }
+                else { roots_coll = tf.frame.gc_ptr_frame_offs.size(); frame_coll = tf.frame.frame_size; }
+            }
+        }
+    }
+    check(ok && (roots_nogc < roots_coll || frame_nogc < frame_coll),
+          "G3: ThinIR skips durable GC slot/root for delete place indexing via no_gc native");
+    if (!ok || (roots_nogc >= roots_coll && frame_nogc >= frame_coll))
+        std::printf("    ok=%d roots=%zu/%zu frame=%d/%d\n", int(ok), roots_nogc, roots_coll, frame_nogc, frame_coll);
+#if defined(__x86_64__) || defined(_M_X64)
+    if (ok) {
+        CodeGenCtx ctx;
+        ctx.natives = &natives; ctx.script_slots = &slots; ctx.structs = &layouts;
+        ctx.use_gc_env = true; ctx.use_context_reg = false;
+        void* dummy_head = nullptr;
+        ctx.gc_frame_head_ptr = &dummy_head;
+        auto count_tw_roots = [&](const char* nm) -> size_t {
+            for (auto& fn : pr.program.funcs) {
+                if (fn.name != nm) continue;
+                CompiledFn cf; std::string err;
+                if (!compile_tree_walker_emit_only(fn, ctx, &cf, &err)) return 999;
+                return cf.gc_frame_map ? cf.gc_frame_map->offs.size() : 0;
+            }
+            return 999;
+        };
+        const size_t tw_r_nogc = count_tw_roots("tw_nogc");
+        const size_t tw_r_coll = count_tw_roots("tw_coll");
+        check(tw_r_nogc < tw_r_coll, "G3b: TW skips GC root across no_gc native index (tw_nogc < tw_coll)");
+        if (tw_r_nogc >= tw_r_coll) std::printf("    tw roots=%zu/%zu\n", tw_r_nogc, tw_r_coll);
+    }
+#endif
+    auto r = run_jit(src, /*threshold=*/1024);
+    check(r.compiled && !r.trapped && r.value == 7 && r.live_after == 0,
+          "G4: JIT executes no_gc and collecting delete places cleanly (7, 0 live)");
+    return 0;
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
@@ -1092,6 +1184,7 @@ int main() {
     }
     test_tw_barrier_owner();
     test_thinir_barrier_owner();
+    test_no_gc_natives();
 
     std::printf("\ngc_codegen_integration_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

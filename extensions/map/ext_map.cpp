@@ -237,6 +237,9 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("map_clear",    type_void(), {type_i64()},                 (void*)&n_map_clear);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+    for (const char* nm : {"map_length", "map_get", "map_contains", "map_key_at"}) {
+        auto it = m.find(nm); if (it != m.end()) it->second.no_gc = true;
+    }
 }
 
 void reset() {
