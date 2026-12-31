@@ -1764,7 +1764,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 ## The Shaders' Run Time Limit Saw the Wrong Seconds (2026-12-28)
 
 - [x] The first start after an update drew every second picture only: the limit took the driver's 4 to 7 seconds of building for one slow picture. It sees the chip's time alone now, natively and on the page, and comes back to every picture (`shader_pace_test`, `shader_gl_test`, `web_shader_pace_page`).
-- [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is.
+- [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is. (2026-12-31: verified `pocket_perf.hpp` already emits `skipped=%d` on every `PERF` line with `pocket_perf_test.cpp` coverage; no in-repo script parses `PERF` lines.)
 
 ## Water and Slag That Run (2026-12-28)
 
