@@ -2,6 +2,10 @@
 // real time and checks that a cart which saves all the time writes about once a second for a slot, and that the newest save is there again whichever way the
 // player leaves within that second: a reload, closing the tab, another cart and back, a restart of the same cart.
 // Controls: without the pacing the same cart writes on nearly every tick; without the leave events the save of the last moment is lost on closing.
+// The save of the last moment (web/console/blob_leave.js): the page is given a store whose write at the moment of leaving is dropped on purpose (the transaction is aborted, so no
+// answer comes), and the newest save must still be there after a reload, after closing the tab, after changing the game and after a restart; an old entry in localStorage must
+// not overtake a newer save, a deleted one or an imported one; a damaged entry is dropped; a full localStorage changes nothing. Controls: without blob_leave.js the dropped save is gone;
+// with an app.js that does not clear the entries at an import the old entry overtakes the imported save. No verdict here depends on a waiting time: the page is asked for its state until it has it.
 // Never the user's browser: its own profile in OUT. Nothing is deleted recursively. EMBER_WEB_MODULE_DIR: take the wasm modules from there.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -52,6 +56,7 @@ fn tick() {
 }
 `;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+let APP_PATCH = null;   // a control: [from, to] of the text of app.js as it is served
 const site = path.join(OUT, 'site');   // the page as it is published
 execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, site], { stdio: 'ignore' });
 if (MODULE_DIR) fs.copyFileSync(path.join(MODULE_DIR, 'ember_console.js'), path.join(site, 'ember_console.js'));
@@ -60,7 +65,9 @@ http.createServer((q, r) => {
   const f = path.join(site, u === '/' ? '/index.html' : u);
   if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end('not here'); return; }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
-  r.end(fs.readFileSync(f));
+  let body = fs.readFileSync(f);
+  if (APP_PATCH && /\/app\.js$/.test(f)) { const t = body.toString('utf8'); if (t.indexOf(APP_PATCH[0]) < 0) { console.log('FAIL the control patch does not fit app.js'); process.exit(1); } body = Buffer.from(t.split(APP_PATCH[0]).join(APP_PATCH[1])); }
+  r.end(body);
 }).listen(PORT, '127.0.0.1');
 const BASE = 'http://127.0.0.1:' + PORT + '/index.html';
 
@@ -191,6 +198,197 @@ t = await start('', 'after the control');
 now = await number(t);
 control(now !== lost, 'without the leave events the save of the last moment is gone after closing the tab (' + now + ' against ' + lost + ')');
 await closeTab(t);
+
+// 4. the save of the last moment (localStorage): the store drops the write of the moment of leaving
+const DROP = '(function(){ window.__drop=false; window.__dropped=0; var p=IDBObjectStore.prototype.put; IDBObjectStore.prototype.put=function(v,k){ if(window.__drop && String(k).indexOf("blob:")>=0 && String(k).indexOf(":reg:")<0){ window.__dropped++; try{ this.transaction.abort(); }catch(e){} return {}; } return p.apply(this,arguments); }; var on=function(){ window.__drop=true; }; window.addEventListener("pagehide",on,true); document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="hidden") on(); },true); })();';
+const NO_LS = 'Object.defineProperty(window,"EmberBlobLeave",{get:function(){return undefined;},set:function(){}});';
+const FULL = '(function(){ var s=Storage.prototype.setItem; Storage.prototype.setItem=function(k,v){ if(String(k).indexOf(":ls:")>=0){ window.__refused=(window.__refused||0)+1; var e=new Error("full"); e.name="QuotaExceededError"; throw e; } return s.apply(this,arguments); }; })();';
+const LSKEY = 'ember-pocket:v1:blob:hello:ls:0', IDBKEY = 'ember-pocket:v1:blob:hello:0';
+const bytesOf = (n) => '[' + [n & 255, (n >> 8) & 255, (n >> 16) & 255, 77].join(',') + ']';
+// the record of a copy in the store: { counter, n } (n: the cart's number in it), null when there is none
+const IDBGET = (key) => 'new Promise(function(res){var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var g=r.result.transaction("b","readonly").objectStore("b").get(' + JSON.stringify(key) + ');g.onsuccess=function(){var v=g.result;res(v?{counter:v.counter,len:v.bytes.length,n:v.bytes.length>=3?v.bytes[0]+v.bytes[1]*256+v.bytes[2]*65536:-1}:null);};g.onerror=function(){res("err");};};r.onerror=function(){res("err");};})';
+async function newest(c) { const a = await c.ev(IDBGET(IDBKEY + 'a')), b = await c.ev(IDBGET(IDBKEY + 'b')); return [a, b].filter((x) => x && x !== 'err').sort((x, y) => y.counter - x.counter)[0] || null; }
+// the store is set (both copies, or one) to what a test needs
+const IDBSET = (key, counter, arr) => 'new Promise(function(res){var u=Uint8Array.from(' + arr + ');var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var tx=r.result.transaction("b","readwrite");tx.objectStore("b").put({counter:' + counter + ',crc:EmberBlobLeave.crc32(u),bytes:u},' + JSON.stringify(key) + ');tx.oncomplete=function(){res(true);};tx.onerror=tx.onabort=function(){res(false);};};})';
+const IDBDEL = (key) => 'new Promise(function(res){var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var tx=r.result.transaction("b","readwrite");tx.objectStore("b").delete(' + JSON.stringify(key) + ');tx.oncomplete=function(){res(true);};};})';
+const plant = (c, counter, arr) => c.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', EmberBlobLeave.encode(' + counter + ', Uint8Array.from(' + arr + ')))');
+const entry = (c) => c.ev('localStorage.getItem(' + JSON.stringify(LSKEY) + ')');
+// a page of the cart that has been through its first tick (the store is read), the number it shows
+async function settled(c) { const n = await number(c); await wait(c, 'EP.App.M._ec_blob_pending(0) === 0 && EP.App.state.loaded', 10000); return n; }
+// leave the page in the way `leave` does, while the store drops the write of the moment of leaving. The next page must show the newest save at once (it is in localStorage).
+async function viaDrop(name, leave, before, strict) {
+  await t.ev('window.__drop = false');
+  const was = await slot(t, 40), want = await saveThree(t);
+  check(want === was + 3, name + ': three saves were made');
+  await leave();
+  let got = await number(t);
+  let later = got;
+  for (let i = 0; !strict && i < 3 && later !== want; i++) { await closeTab(t); t = await start('', name + ', looked at again'); later = await number(t); }
+  check(strict ? got === want : later === want, name + ': the newest save is there (' + got + ' against ' + want + ')');
+  return got;
+}
+t = await start(DROP, 'drop: first visit');
+await settled(t);
+await viaDrop('a dropped write, a reload', async () => {
+  const prevOrigin = await t.ev('performance.timeOrigin');
+  await t.send('Page.reload');
+  await wait(t, 'performance.timeOrigin !== ' + JSON.stringify(prevOrigin) + ' && ' + PAGE_UP, 60000);
+  await cartIn(t);
+}, DROP, true);
+check(await t.ev('window.__dropped === 0'), 'the new page after the reload dropped nothing yet');
+await viaDrop('a dropped write, closing the tab', async () => { await closeTab(t); t = await start(DROP, 'drop: after closing'); }, DROP, true);
+await viaDrop('a dropped write, another cart and back', async () => {
+  await t.ev('window.__drop = true');
+  await t.ev('(function(){ var s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await wait(t, 'EP.App.state.loaded && EP.App.state.cartId === "launcher"', 30000);
+  check(await t.ev('window.__dropped > 0'), 'the write of the moment of leaving was dropped (aborted) on its way');
+  await t.ev('window.__drop = false');
+  await cartIn(t);
+}, DROP, true);
+await viaDrop('a dropped write, a restart of the same cart', async () => {
+  const prevTicks = await t.ev('EP.App.M._ec_stat(0)');
+  await t.ev('window.__drop = true');
+  await t.ev("EP.App.compile('reset')");
+  await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) > 0 && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
+  await t.ev('window.__drop = false');
+}, DROP, true);
+// the entry went after its write was answered by the next page
+await wait(t, 'localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null', 20000);
+check((await entry(t)) === null, 'the entry is taken out of localStorage once the store has the save');
+await closeTab(t);
+
+// 4b. control: without blob_leave.js the same dropped write is gone
+t = await start(DROP + NO_LS, 'control: no entries');
+await settled(t);
+{
+  const want = await saveThree(t);
+  await t.send('Page.reload');
+  await wait(t, PAGE_UP, 60000); await cartIn(t);
+  const got = await number(t);
+  control(got !== want, 'without the entry of the last moment a dropped write loses the newest save (' + got + ' against ' + want + ')');
+}
+await closeTab(t);
+
+// 5. entries against the store
+t = await start('', 'entries');
+await settled(t);
+const N = await saveThree(t);
+await wait(t, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + N, 20000);
+const top = await newest(t);
+check(top && top.n >= 0, 'the store holds the cart\'s save (counter ' + (top && top.counter) + ')');
+// 5a. an old entry (a number the store passed long ago) does not overtake the newer save
+await plant(t, 1, bytesOf(N + 1000));
+await closeTab(t); t = await start('', 'an old entry');
+{
+  const got = await number(t);
+  check(got === await slot(t, 40) && got !== N + 1000, 'an old entry does not overtake the newer save (' + got + ' against ' + N + ', the entry held ' + (N + 1000) + ')');
+  await wait(t, 'localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null', 20000);
+  check((await entry(t)) === null, 'and it is removed');
+}
+// 5b. an entry above the store is the newest copy: the game gets it, and it goes to the store
+{
+  const store0 = await newest(t);
+  await plant(t, store0.counter + 5, bytesOf(4242));
+  await closeTab(t); t = await start('', 'a newer entry');
+  const got = await number(t);
+  check(got === 4242, 'an entry above the store is the newest copy: the game gets it (' + got + ')');
+  check(await wait(t, 'localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null', 20000), 'it is written to the store and then removed');
+  const now2 = await newest(t);
+  check(now2 && now2.n === 4242 && now2.counter === store0.counter + 5, 'the store holds it with the entry\'s number (' + (now2 && now2.n) + ', counter ' + (now2 && now2.counter) + ')');
+  // 5c. the number goes on above it
+  await saveThree(t);
+  await wait(t, 'EP.App.M._ec_blob_pending(0) === 0', 20000);
+  const after = await slot(t, 40);
+  check(after === 4245, 'the cart goes on from it (' + after + ')');
+  await wait(t, 'window.__lastSaved >= 4245', 20000);
+  const n3 = await newest(t);
+  check(n3 && n3.n === 4245 && n3.counter > store0.counter + 5, 'and the store gets the next saves with higher numbers (counter ' + (n3 && n3.counter) + ')');
+}
+// 5d. a damaged entry is dropped, the store's save is what the game gets
+{
+  const store0 = await newest(t);
+  await t.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', EmberBlobLeave.encode(' + (store0.counter + 9) + ', Uint8Array.from(' + bytesOf(5555) + ')).replace(/"b":"[^"]*"/, \'"b":"AAAAAA=="\'))');
+  await closeTab(t); t = await start('', 'a damaged entry');
+  const got = await number(t);
+  check(got === store0.n && (await entry(t)) === null, 'a damaged entry is dropped and not taken (' + got + ' against ' + store0.n + ')');
+  await t.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', "this is not an entry")');
+  await closeTab(t); t = await start('', 'a garbled entry');
+  check((await number(t)) === store0.n && (await entry(t)) === null, 'a text that is no entry at all is dropped too');
+}
+// 5e. a deleted save (the store holds an empty save with a high number): an old entry does not bring it back
+{
+  const store0 = await newest(t);
+  await t.ev(IDBSET(IDBKEY + 'a', store0.counter + 20, '[]')); await t.ev(IDBDEL(IDBKEY + 'b'));
+  await plant(t, store0.counter + 3, bytesOf(6666));
+  await closeTab(t); t = await start('', 'a deleted save');
+  const got = await number(t);
+  check(got === 0 && (await entry(t)) === null, 'an old entry does not bring a deleted save back (' + got + ')');
+}
+await closeTab(t);
+
+// 5f. a full localStorage: the page leaves as it did, nothing is thrown, nothing else is removed
+t = await start(FULL, 'full localStorage');
+await settled(t);
+await t.ev('localStorage.setItem("blobs_check:marker", "kept")');
+{
+  const was = await slot(t, 40), want = await saveThree(t);
+  check(want === was + 3, 'a full localStorage: three saves were made');
+  await t.send('Page.reload');
+  await wait(t, PAGE_UP, 60000); await cartIn(t);
+  let then = await number(t);
+  for (let i = 0; i < 3 && then !== want; i++) { await closeTab(t); t = await start(FULL, 'full, looked at again'); then = await number(t); }
+  check(then === want, 'a full localStorage: the newest save is there as before (' + then + ' against ' + want + ')');
+  check(await t.ev('localStorage.getItem("blobs_check:marker") === "kept"'), 'and nothing else of the page was removed');
+}
+await closeTab(t);
+
+// 5g. an import (the Saves panel, "Import the worlds") replaces the worlds with copies numbered from 1: an old entry must not overtake it
+const CAPTURE = '(function(){ window.__files = []; var o = URL.createObjectURL; URL.createObjectURL = function (b) { b.text().then(function (x) { window.__files.push(x); }); return o.call(URL, b); }; })();';
+async function importCase(label, patch) {
+  APP_PATCH = patch;
+  let c = await start(CAPTURE, label + ': first visit');
+  await settled(c);
+  const N1 = await saveThree(c);
+  await wait(c, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + N1, 20000);
+  await c.ev('document.getElementById("savesPanel").open = true');
+  await wait(c, '!document.getElementById("worldsRow").hidden', 20000);
+  const n0 = await c.ev('window.__files.length');
+  await c.ev('document.getElementById("btnWorldsExport").click()');
+  check(await wait(c, 'window.__files.length > ' + n0, 30000), label + ': the worlds were exported');
+  const file = await c.ev('window.__files[window.__files.length - 1]');
+  // the cart goes on (a newer save), and an old entry with a number above everything is lying in localStorage
+  const N2 = await saveThree(c);
+  await wait(c, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + N2, 20000);
+  const top2 = await newest(c);
+  await plant(c, top2.counter + 50, bytesOf(7777));
+  await c.ev('(function(){ document.getElementById("savesMsg").textContent = ""; var d = new DataTransfer(); d.items.add(new File([' + JSON.stringify(file) + '], "worlds.txt")); var i = document.getElementById("worldsFile"); i.files = d.files; i.dispatchEvent(new Event("change")); })()');
+  const asked = await wait(c, '!document.getElementById("savesAsk").hidden', 20000);
+  check(asked, label + ': the page asks before it imports');
+  await c.ev('document.getElementById("savesAskYes").click()');
+  // a second question (the replacement of worlds that are there) is answered the same way
+  for (let i = 0; i < 40; i++) {
+    const said = await c.ev('document.getElementById("savesMsg").textContent');
+    if (/^Imported|^Could not/.test(said)) break;
+    if (await c.ev('!document.getElementById("savesAsk").hidden')) await c.ev('document.getElementById("savesAskYes").click()');
+    await sleep(250);
+  }
+  const said = await c.ev('document.getElementById("savesMsg").textContent');
+  check(/^Imported/.test(said), label + ': imported (' + said + ')');
+  await wait(c, PAGE_UP, 60000);
+  const got = await number(c);
+  await closeTab(c);
+  c = await start('', label + ': after the import');
+  const again = await number(c);
+  await closeTab(c);
+  return { N1, N2, got, again };
+}
+{
+  const r = await importCase('an import', null);
+  check(r.got === r.N1 && r.again === r.N1 && r.N1 !== 7777, 'an old entry does not overtake the imported save (the cart shows ' + r.got + ' and then ' + r.again + ', the import held ' + r.N1 + ', the entry 7777)');
+  const k = await importCase('control: an import that does not clear the entries', ['lsDropGame(id);', ';']);
+  control(k.again === 7777 || k.got === 7777, 'an app.js that does not clear the entries at an import lets the old entry overtake the imported save (the cart shows ' + k.got + ', then ' + k.again + ')');
+  APP_PATCH = null;
+}
 console.log(fails ? 'blobs_check: FAIL (' + fails + ')' : 'blobs_check: PASS');
 A.close();
 process.exit(fails ? 1 : 0);
