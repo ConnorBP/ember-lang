@@ -29,7 +29,7 @@ export async function buildTests(s) {
   const other = Buffer.from(wasmBytes); other[other.length - 1] ^= 1;
   s.control(hashOf(other).equals(hashOf(wasmBytes)) ? [] : [1], 'one byte of the module changed gives another engine hash');
   s.eq(pathsIn(wasmBytes), [], 'no path of the building machine is in the module');
-  s.control(pathsIn(Buffer.concat([wasmBytes, Buffer.from('/home/someone/x.cpp')])), 'a path in the module');
+  s.control(pathsIn(Buffer.concat([wasmBytes, Buffer.from('/home/user/x.cpp')])), 'a path in the module');
 
   const code = fs.readFileSync(path.join(DIST, 'ember_window.mjs'), 'utf8');
   s.eq(forbidden(code), [], 'the built ember_window.mjs names nothing of a page or of Node, compiles nothing and imports nothing');

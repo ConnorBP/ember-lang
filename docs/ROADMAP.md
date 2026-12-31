@@ -1369,8 +1369,6 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
 | 15 | Ember Pocket carts on the native JIT (user decision 2026-12-20: "They NEED TO USE JIT"): Stages 0-1 merged (PR #70); Stage 2 (post-native budget and pending-trap checks, noexcept shims), the review follow-ups and Stage 5 (JIT default natively, trust-based backend choice, quarantine marker, PERF lines, backlog clamp) | `docs/planning/plan_CONSOLE_JIT.md` | done on `feat/console-jit-default`; open: the ANS13 device run, macos-arm64 CI, D1, Stage 4, Stage 6 (see the "Carts on the JIT" status in the ANS13 section) |
 
-- [x] **Ember Window** (2026-12-31): a second host for games, any canvas size, keyboard and mouse, runs that replay to the same result on a server. `docs/planning/plan_EMBER_WINDOW.md`; packages in `TODO.md`.
-
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
 The user asked for three things: a Steam release, Steamworks swapped in for the Cart Market API at build time, and a release package with icons and everything else Steam needs. The full plan and Valve's requirements, with sources, are in [`docs/planning/plan_STEAM_RELEASE.md`](planning/plan_STEAM_RELEASE.md). In summary:
