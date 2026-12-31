@@ -51,7 +51,6 @@ export class KitError extends Error {
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const enc = new TextEncoder();
-const dec = new TextDecoder();
 const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 const fmtPct = (x) => (x >= 10 ? x.toFixed(0) : x >= 1 ? x.toFixed(1) : x.toFixed(2)) + '%';
 const fmtInt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -373,7 +372,7 @@ export function pathProblem(p, platform = process.platform) {
   if (/[\u0000-\u001f]/.test(p)) return say('holds a control character');
   if (p.split(/[\\/]+/).includes('..')) return say('goes up with ".."');
   if (platform === 'win32') {
-    if (/^[\\/]{2}/.test(p)) return say('names another computer or a device');          // \\\\server\\share, \\\\?\\, \\\\.\\pipe: even looking would send the login name out
+    if (/^[\\/]{2}/.test(p)) return say('names another computer or a device');          // \\server\share, \\?\, \\.\pipe: even looking would send the login name out
     const rest = p.replace(/^[A-Za-z]:(?=[\\/])/, '');
     if (rest.includes(':')) return say('has a ":" in it');                             // C:name (relative to another folder), name:stream
     for (const part of rest.split(/[\\/]+/)) {
