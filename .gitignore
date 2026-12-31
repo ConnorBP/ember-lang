@@ -59,3 +59,5 @@ market/carts/.leaderboards/
 # Ember Window builds (window/tools/build_web.sh writes its files into build_window_web/dist)
 /build_window/
 /build_window_web/
+# made from web/console/audio.js by window/host/wrap_audio.mjs, never committed
+/window/host/audio_player.gen.mjs

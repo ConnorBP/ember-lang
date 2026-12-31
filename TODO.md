@@ -1958,8 +1958,10 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 ## Ember Window: a second host for games in a browser window (2026-12-31, `feat/ember-window`)
 Plan: `docs/planning/plan_EMBER_WINDOW.md`; contract: `window/core/ember_window.hpp`, `window/web/*.d.ts`, `window/tests/contract/`.
 - [x] Plan, contract, vectors, and the proofs: own project file with the console's stamp unchanged, module without Emscripten's JavaScript, the same hash in Node and workerd as an independent twin.
+- [x] Contract round 2 after a critic (section 12 of the plan): what `@on_draw` may do with lists and maps, a run total for work, depth 512, a budget for unknown names, error codes, who bundles what. Frozen for the three packages.
 - [ ] Package A, core: runtime, natives with phases, draw list, sound, log and replay, state hash, native tests, `docs/EMBER_WINDOW.md`.
 - [ ] Package B, module: loader, `build_web.sh`, Node and workerd tests, changed logs, speed report, CI job.
 - [ ] Package C, browser: WebGL2 host, input, loop, sound, the sample `arena.ember`, Chromium tests.
 - [ ] Later: games compiled ahead of time to their own `.wasm` (0.27 ms a step on the interpreter, 0.0035 ms compiled; the target is 0.1). The log has a bit for it.
 - [ ] Later, for the console too: elements of global arrays in the interpreter's bytecode (a trial gave 19 % on a game with 200 moving things; it changes `src/`, so the web modules must be rebuilt).
+- [ ] In `src/`, for every host (its own change, with the console's rebuild and stamp): `sema` looks for the nearest known name for every unknown one without any bound (2,000 unknown calls 6 s, one name of 400,000 letters over 40 s): a budget as in `window/core/sema_guard.hpp`, which can go then. Also quadratic: the locals and parameters of one function (50,000: 6 s natively), the `case` labels of one `switch` (40,000: 8 s). `window/tests/contract/hostile_sources.mjs` has the sources.

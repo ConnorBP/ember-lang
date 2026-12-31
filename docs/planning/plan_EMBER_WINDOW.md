@@ -7,10 +7,11 @@ first user is a browser game whose runs are checked on a server.
 **The rule above all others:** the result of a run depends on the engine build, the game's source, the seed and the recorded input of
 each step, and on nothing else. Window size, pixel ratio, frame rate and the time of day never reach the core.
 
-- **Status:** planned; the contract files are written and checked. Date and base: 2026-12-31, on `6349c6db`.
+- **Status:** planned; the contract files are written, were checked by a critic and changed after that (section 12), and are **frozen**: a
+  builder who finds a fault in them says so and does not change them. Date and base: 2026-12-31, on `6349c6db`.
 - **Contract:** `window/core/ember_window.hpp` (C interface, every number, log, draw list, state hash), `window/web/ember_window_const.mjs`,
   `window/web/ember_window.d.ts` and `ember_window_host.d.ts`, `window/tests/contract/` (a second implementation of the log and the hash
-  in JavaScript, a small game, 2 good logs, 46 bad ones). Where this plan and the header differ, the header is right.
+  in JavaScript, a small game, 2 good logs with their pictures, 46 bad ones, 33 hostile sources). Where this plan and the header differ, the header is right.
 
 ## 1. What was tried before this was written
 
@@ -26,8 +27,17 @@ now in `window/`, natively and as WebAssembly, and run in Node 22 and in workerd
 | Is restoring the globals block enough after `@on_draw`? | No. `xs[0] = 1` on a growable list survives it. With the lists' memory put back too, the hash is the twin's; without that, it differs (kept as a control). |
 | How big is a log? | 3 minutes, mouse always moving: 32 to 53 KB; with keys, clicks and wheel 40 to 61 KB. |
 | How long is a step? | Section 7. The target of 0.1 ms is missed on the interpreter: 0.17 to 0.29 ms. |
-| Hostile sources (15 kinds: 50,000 brackets, 20,000 nested `if`, a sum of 200,000, ...) | All refused or trapped with a message in Node and workerd, memory at most 74 MB. |
+| Hostile sources (`window/tests/contract/hostile_sources.mjs`, 33 kinds) | All refused or started with a message, none stopped the engine. **Time is another matter**, see below: at 64 KiB each took under 1 s in Node, at 1 MiB up to 14 s. |
+| May `@on_draw` give a list or map a new value? | Yes, by the rule of 2.3: 8 ways that are allowed and 15 that trap were tried, and the run was the undrawn one after each. |
+| How deep may calls go? | Until the JavaScript engine's own stack is full: 1,280 levels in Node, 1,413 in a worker and 2,779 in a page of Chromium, 2,608 in workerd, always with the optimised code. Hence at most 512 (2.2). |
 | Is a build repeatable? | Two folders of different depth gave the same file, byte for byte; no path of the build machine is in it. |
+
+**Sources of other people.** Compiling is one call that nothing can interrupt, and the frontend has places whose time grows with the
+square of the source. The worst by far, the "did you mean" of unknown names (160 KB: 6 s; one name of 400,000 letters: over 40 s), has a
+bound now (2.1). What is left at 1 MiB, in Node: 85,000 parameters 14 s, 50,000 locals 11 to 17 s, 45,000 `case` 7 s, `defer` 4 s. So `start` and
+`replay` are for sources the caller trusts. Whoever takes games from others looks at the length first (64 KiB: under 1 s) and compiles in
+something it can stop from outside (a Web Worker, a Worker with a CPU limit, a process). A server that only checks runs of its own game is
+not touched by this. `window/README.md` says so in its first section on servers; the proper cure is in `src/` and noted in `TODO.md`.
 
 ## 2. The ten points
 
@@ -43,6 +53,12 @@ changed**; the check must pass with the same two lines, and the console's tests 
 - *Constants* (`KEY_A`, ...). A second small source of `const` lines is parsed and its declarations are put in front of the game's;
   only names the game's text uses and does not declare itself.
 - *Eight whole numbers for a native* already work in the interpreter, also in WebAssembly (tried). Version 1 needs at most four.
+- *What unknown names cost.* `window/core/sema_guard.hpp` stands in front of `sema.cpp` in this build (`-include`, written in
+  `window/CMakeLists.txt`) and gives `suggest_nearest` a budget: names of more than 64 letters get no hint, and after about 2 million units of
+  searching it throws `TooManyUnknownNames`. The core puts a `NameWorkScope` around `sema()`, catches it and says "too many unknown names; it
+  stopped at '...'" (`sema`, line 0). Below the budget every message is the language's own (compared), and a run after such a stop is the
+  same as before it (tried). An error cap alone would not do: one single long name is enough. Why not in `src/`: the specification wants the
+  console's stamp unchanged, and this way it is.
 - *The font and the music sequencer* (`console_font.inc`, `console_music.inc`) are included a second time in a file of the window core,
   with the sequencer's `g_dev` defined as "the run's own sound state". Tried: two runs, one with a tune, one silent, no mixing.
 
@@ -50,7 +66,8 @@ changed**; the check must pass with the same two lines, and the console's tests 
 
 `EwRun` owns the program, the lowered functions, the globals block, the list store and its quota, both random streams, the input, the
 results, the log, the diagnostics, the draw list, the sprites and the sound state. A call gets a fresh `context_t`. The window core has
-**one** static variable, the pointer to the run that is being called, set and cleared by a scope object.
+**two** static variables: the pointer to the run that is being called, and the budget of `sema_guard.hpp`; both are set and cleared by scope
+objects.
 
 What is static below it was listed from the symbols of the linked program, not by reading (all in `src/`):
 
@@ -68,10 +85,17 @@ What is static below it was listed from the symbols of the linked program, not b
 | `thin_lower.cpp:44-46`, `safety.cpp:74-91, 223, 270`, `load_timing.hpp:36`, `trap_locs.cpp:39-44`, `thin_interp.cpp:378` | test switches, counters, limits of the process, locks | never written by a game |
 
 A trap or a spent budget is a C++ exception that the interpreter's entry catches; every object above is put right on the way. One thing
-is not: when the *engine of JavaScript* stops the module (its own stack is full, an `unreachable`), no destructor runs. That must never
-be reachable: the call depth is at most 1,024, and 2,123 levels were reached with half the stack. If it happens all the same, the
-JavaScript side marks the instance dead, makes a new one from the same `WebAssembly.Module`, and the calls on runs of the old one throw
-`crash`. `--stack-first` makes a full stack such a stop, never a silently changed variable.
+is not: when the *engine of JavaScript* stops the module (its own stack is full, an `unreachable`), no destructor runs.
+
+- **The call depth keeps away from it.** Calls inside calls use the JavaScript engine's own stack, about 780 bytes a level in optimised
+  code, and nothing in the module can make that stack larger. `-sSTACK_SIZE` and `--stack-first` are about the other stack, the one in the
+  module's memory: they make sure that *that* one ends in a clean stop, never in a changed variable. The smallest stack measured held 1,280
+  levels, so `kMostLimits.depth` is 512 (factor 2.5) and the default 256 (factor 5). With half of Node's stack (`--stack-size=500
+  --no-liftoff`) 634 levels were left: T7 runs the greatest depth with exactly these switches.
+- **If it happens all the same**, `ember_window.mjs` marks the instance dead and makes a new one from the same `WebAssembly.Module`. Every
+  exception that comes out of a call into the module counts as this, because the core itself throws nothing. `replay` answers `ok: false` with
+  reason `ENGINE_STOPPED` (22) and does not throw; `start`, and every call on a run of the dead instance but `destroy()`, throws code `crash`. 22 is no
+  verdict on the run.
 
 ### 2.3 `@on_draw` cannot change the result
 
@@ -82,8 +106,13 @@ load, as on the console.
 
 1. Before `@on_draw` the block is copied, and of every list and map the keys, values and letters (`ListStore::view`); afterwards both are
    written back, also after a trap. The cost follows the size of the state; a game without `@on_draw` pays nothing.
-2. The natives that change a list's length, order or index (`push`, `insert`, `pop`, `remove`, `set_len`, `reserve`, map `put`, `remove`,
-   `set_text`) are wrapped: in `@on_draw` they trap before they touch the store. Reading ones pass.
+2. The natives behind lists and maps are wrapped, by an allow-list: `EW_HIDDEN_NATIVE_LIST` in the header names each one with what it may do in
+   `@on_draw`; a name with `__ember_` that is not there is shut. Reading ones work. The ones that change a length, an order or the letters trap
+   before they touch the store. `put` is special, because `sema` makes a `put` of **every** `m[k] = v`: in `@on_draw` it looks the key up, gives the
+   place of one that is there, and traps for a new one. So `m[k] = v` on a known key works like `xs[i] = v` and is put back afterwards.
+   Left out of the list, `remove_swap` ended a drawn run with "the list 'xs' was changed by the host" (kept as a control).
+   For the language side of the documentation: a **local** `T[..]` or map is a hidden global that its `let` empties, so it cannot be used in
+   `@on_draw`, nor in a helper called from there; arrays and `T[..N]` can.
 3. `rnd` draws from the stream of the phase.
 4. Every native looks at the phase **when it runs**. A helper called from both sides, a function handle or a lambda is no way around it.
 5. The draw call has its own budget, never written into the log. A trap in it is **not** a trap of the run: the picture is empty, the
@@ -102,6 +131,7 @@ the server never believes a hash, it plays the run.
   replaces `f64_bits` and `f32_bits` by versions that give one pattern.
 - The last input record is part of the state, because `keyp` compares with it. Music, voice and trace are not: nothing a game can read
   depends on them.
+- Before anything was started the hash is 0 (JavaScript: `''`); after a trap it is that of the state the trap left.
 - For the core: a slice global at the top level keeps its first word *relative* to the block, one inside a struct or array an address
   (`src/globals.hpp`, rule K2).
 
@@ -119,6 +149,11 @@ difference in one to three bytes each way; equal steps as a count.
 - `ok` is true only when `finish()` was reached and the log ends there. A run that was broken off gives its numbers with reason
   `NOT_FINISHED`, so a server that looks at `ok` alone never takes half a run.
 - The step that trapped is in the log: a crash can be played again.
+- **What a replay may cost.** A log of 100 bytes can ask for all of `limits.steps` (a repeat), so steps and work a step alone bound nothing useful:
+  36,000 steps at 1,000,000 units are 3 to 5 minutes. `limits.workRun` bounds `@entry` and all steps together, 3,000,000,000 units by default (6 to
+  27 s, ten minutes of a game with 83,000 units a step); after the step that reaches it without a finish the run ends (`WORK_LIMIT`, replay:
+  `WORK`). It is **not** in the head: like `steps` and `logBytes` it can end a run early but never change one that finished, so each side has its own.
+  A server sets it to a little more than its longest honest run uses (`run.unitsRun()`, `result.units`).
 
 ### 2.6 The module and its loader
 
@@ -126,11 +161,13 @@ difference in one to three bytes each way; equal steps as a count.
 is 4 MiB. The only code is `ember_window.mjs`, written by hand:
 
 - `createEngine({ module })` takes a `WebAssembly.Module` and makes a `WebAssembly.Instance`; no `fetch`, no compiling, no DOM name, nothing
-  at import time. The 6 imports are pinned by a test; an unknown one is an error with its name.
+  at import time. The 6 imports are pinned by a test, an unknown one is an error with its name: `env.emscripten_notify_memory_growth`, and of
+  `wasi_snapshot_preview1` `environ_sizes_get`, `environ_get`, `fd_close`, `fd_write`, `fd_seek`. Package A may not bring in a seventh (no clock, no
+  random numbers of the system, no files). After the instance is made, `_initialize()` is called once.
 - A view of memory is made anew when the buffer has changed (growth). Nothing of the engine's memory is given out for longer than the
   types say.
 - Many runs in one instance, one after another or side by side; `destroy()` frees them.
-- **Build hash:** the file holds a marker and 32 bytes `0xEE`; the build puts the SHA-256 of the file in their place (tried). So the hash names
+- **Build hash:** the file holds a marker (`EW_ENGINE_MARK` in the header) and 32 bytes `0xEE`; the build puts the SHA-256 of the file in their place (tried). So the hash names
   exactly these bytes, and a log says which build recorded it.
 
 ### 2.7 Speed: see section 7.
@@ -155,7 +192,8 @@ Released numbers never change; new ones go to the end.
 The table `EW_NATIVE_LIST` in the header is complete (names, parameters, phases). What it does not say:
 
 - **Refused values trap** when they would otherwise hide a mistake in the rules: `view` outside 16 to 4096 or called twice, a sprite that cannot
-  be read, an id outside 0 to 255, `result` with a slot outside 0 to 15 or a value beyond 2^53 - 1, `finish` below 0 or beyond 2^31 - 1.
+  be read, an id outside 0 to 255, `result` with a slot outside 0 to 15 or a value below -(2^53 - 1) or above 2^53 - 1, `finish` below 0 or
+  above 2^31 - 1.
   The first `finish` of a step counts. An unknown key or button is simply not held. Values for sound and drawing are clamped.
 - **Input:** `mouse_x()`, `mouse_y()` in 1/8 units from the middle, y down. `keyp`, `mousep`: held now, not on the step before; `keyr`, `mouser`
   the other way round. There is no input in `@entry`: it traps there.
@@ -175,16 +213,24 @@ The table `EW_NATIVE_LIST` in the header is complete (names, parameters, phases)
 
 ## 4. JavaScript
 
-`ember_window.d.ts`. `start` throws `EmberWindowError` with `diagnostics` when the source does not compile or `@entry` traps; `step` never throws
-because of the game and gives the status; `replay` never throws because of the log or the game. A whole number for the seed,
-0 to 2^32 - 1. Results are plain numbers.
+`ember_window.d.ts`. A whole number for the seed, 0 to 2^32 - 1. Results are plain numbers. Who says what:
+
+- `start` throws `EmberWindowError`: `compile` (the source is refused), `trap` (in `@entry`), `memory` (`ew_start` gave null), `use` (a wrong
+  argument), `crash`. `ember_window.mjs` checks seed and limits itself, against `LEAST_LIMITS` and `MOST_LIMITS`, and an unknown name in `limits` is
+  `use` too; so the core's own check of the limits is never seen from JavaScript. Everything about the source, its length too, is the core's.
+- `step` gives the status. What does not belong into a record (an unknown key, a fraction, a number too large for its field, a mouse outside
+  the view) is always `BAD_INPUT` and never an exception, whether JavaScript or the core finds it.
+- `keys` is a list of key numbers, whatever kind of list it is; 128 bits are given as `keyBits`.
+- `replay` throws for a wrong argument (`use`) and for nothing else. Null from `ew_replay` is reason `MEMORY`, a stop by the engine `ENGINE_STOPPED`; both
+  give steps 0, 16 zeros, no finish reason and the hash `''`.
 
 ```js
-import { createEngine } from './ember_window.mjs';
+import { createEngine, REASON } from './ember_window.mjs';
 import wasm from './ember_window.wasm';              // on Workers; elsewhere: await WebAssembly.compile(bytes)
 const engine = await createEngine({ module: wasm });
 const r = engine.replay({ source, seed, limits, log });
 if (r.ok) save(r.results[0]);
+else if (r.reason === REASON.ENGINE_STOPPED || r.reason === REASON.MEMORY) again();   // no verdict: not the player's fault
 ```
 
 ## 5. The browser host
@@ -200,17 +246,22 @@ Node can test it.
   sampling place is moved to the middle of the texel except for one screen pixel at the seam, so it is sharp and even at any scale.
   A lost context is made again from the run's sprites.
 - **Keys.** Listeners on the canvas only, so they work only while it has the focus. Held keys and "pressed since the last step" are kept
-  apart: a tap shorter than a step counts for one step, in the first step of a frame. A key pressed while Ctrl, Alt or
-  Meta is held is neither given to the game nor kept from the browser (letting go always counts); Tab, function keys and Meta never are. Kept from the browser, without modifiers: arrows,
-  Space, Page Up and Down, Home, End, Backspace, `/` and `'` (quick search), and the wheel and the context menu over the canvas.
-- **Focus lost, tab hidden, pointer cancelled, Meta released** (macOS sends no key-up under Meta): everything is let go.
-- **Mouse.** The button press gives the focus and captures the pointer, so a drag that leaves the canvas ends properly. The wheel adds up
+  apart: a tap shorter than a step counts for one step, in the first step of a frame. **Every key of the table goes into the record, also while
+  Ctrl, Alt or Meta is held** (a game may crouch with Ctrl and walk with W). Events with `repeat` change nothing in the record.
+- **What is kept from the browser** (`preventDefault`), only without Ctrl, Alt and Meta: arrows, Space, Page Up and Down, Home, End, Backspace, `/`
+  and `'` (quick search), their repeats too. With one of the three held, nothing is: the shortcut works, and the game sees the keys as
+  well. The wheel likewise: always in the record, kept from the browser unless Ctrl or Meta is held (that is the page's zoom). The context
+  menu over the canvas is kept away while it has the focus. Tab, F1 to F12 and Meta are the browser's: no key numbers, never kept.
+- **Focus lost, tab hidden, pointer cancelled, Meta released** (macOS sends no key-up under Meta): everything is let go, and a key that is still
+  down counts again only when it is pressed anew. Without the focus the steps go on, with nothing held and the focus bit 0.
+- **Mouse.** The button press gives the focus and captures the pointer, so a drag that leaves the canvas ends properly. The buttons are those of
+  `event.buttons`. Outside the view the place is the nearest one on its edge and the bit "inside" is 0. The wheel adds up
   to whole notches (100 pixels, 3 lines or 1 page are one) and goes into the first step of a frame.
 - **Loop.** `planFrame(carry, elapsed)`: at most 5 steps a frame, more time than that is dropped (the game slows down, no step is left out);
   a frame within 0.2 ms of one step counts as one, so that 60 Hz screens do not beat. `alpha` is the part of a step left over.
   Hidden: no steps, `onHidden(true)`; back again: the clock starts afresh.
 - **Sound.** `web/console/audio.js` unchanged: a build script writes a module that gives the file its own `window` object and exports
-  `EP.Audio`. The records are the console's. Created on the first key or click. Filter lines of a tune need `filterModules`; without it the
+  `EP.Audio` (section 9). The records are the console's. Created on the first key or click. Filter lines of a tune need `filterModules`; without it the
   lane plays the fallback sound that the player already has.
 
 ## 6. The specification, point by point
@@ -233,7 +284,7 @@ Node can test it.
 | R14 | short taps, focus loss | 5; T5 |
 | R15 | fixed key table | 2.10 |
 | R16 | the eleven input functions | yes |
-| R17 | no default actions only while focused; shortcuts left alone | 5 |
+| R17 | no default actions only while focused; shortcuts left alone | 5; the game sees the keys of a shortcut too |
 | R18 | draw commands, WebGL2, no renderer needed | 2.8 |
 | R19 | clear, rectangles, line, circles, sprite, text, number, camera, zoom, clip, alpha colours, flip, scale, turn, tint | 3, header |
 | R20 | native arguments: keep 4 or raise, say which | the interpreter takes 8 whole numbers today; version 1 keeps to 4 and sets the rest by state calls |
@@ -243,8 +294,8 @@ Node can test it.
 | R24 | 16 slots, `finish`, `step`; a trap is never a finish | statuses in the header |
 | R25 | the core owns the log | 2.5 |
 | R26 | build, source, seed, steps in the head | and the three limits that matter |
-| R27 | every reason of refusal | 20 numbers |
-| R28 | limits by the caller, the same on both sides | checked: other limits are refused by name |
+| R27 | every reason of refusal | 22 numbers, the last one no verdict (2.2) |
+| R28 | limits by the caller, the same on both sides | the three that can change a result are checked and refused by name; `steps`, `logBytes`, `workRun` only end a run early (2.5) |
 | R29 | state hash after any step | 2.4 |
 | R30 | under 256 KB for 3 minutes | 61 KB at most in the trials |
 | R31 | no clock, the seed is the only chance | there is no such native |
@@ -286,64 +337,106 @@ Three minutes of the game are about 2.9 s in Node and 3.1 s in workerd, plus 45 
   Estimate for later: a fixed area in the module for one compiled run per instance, a tool of about 100 lines, a loader of about the size
   of `console_wasm.cpp`, and the tests over again on both backends. Games that recurse stay on the interpreter, as on the console.
 
-A server should set `workStep` for its game: the default of 1,000,000 units allows 5 to 9 ms a step; the game above used 47,000.
+A server sets `workStep` and `workRun` for its game: the default of 1,000,000 units allows 5 to 9 ms a step; the game above used 47,000, and 500
+million in three minutes. A unit took 2 to 5 ns natively and 5.7 to 8.8 ns as WebAssembly.
 
 ## 8. Tests that must exist
 
-Every test has a control: the fault it looks for is put in once and must be found.
+Every test has a control: the fault it looks for is put in once and must be found. In package A the faults are switches that exist only with
+`EW_TEST_FAULTS` (set for the native build in `window/CMakeLists.txt`). B and C make theirs in JavaScript, around the module: the module
+that is given away has no such switch.
 
 | Nr | Test | Where | Control |
 |---|---|---|---|
-| T1 | same log, same results and hash in Node, workerd and Chromium, same `.wasm`; the vectors too | B, C | one byte of the seed changed: another hash |
-| T2 | recorded input through the real host at 320 x 240, 1920 x 1080, 3440 x 1440, ratios 1, 1.5, 2, at 30, 60, 144 Hz, and without drawing | C | a run whose draw puts nothing back (a test switch) differs |
-| T3 | globals, list elements, `rnd` in `@on_draw`; every native in every wrong phase, called directly, through a helper and a function handle | A | the phase check off; the list copy off |
+| T1 | same log, same results and hash in Node, workerd and Chromium, same `.wasm`; the vectors too, with their pictures | B, C | one byte of the seed changed: another hash |
+| T2 | recorded input through the real host at 320 x 240, 1920 x 1080, 3440 x 1440, ratios 1, 1.5, 2, at 30, 60, 144 Hz, and without drawing | C | a run whose `draw()` also plays a step differs |
+| T3 | globals, list elements, `m[k] = v`, `rnd` in `@on_draw`; every native in every wrong phase, called directly, through a helper and a function handle; every name of `EW_HIDDEN_NATIVE_LIST` in `@on_draw` (the 8 ways that work, the 15 that trap, 2.3); every hidden native the language registers is in the list; hash **and units** of the run as without drawing; the picture is not empty where drawing works | A | the phase check off; the list copy off; `remove_swap` let through; `put` shut for known keys (then the vectors' picture is empty) |
 | T4 | mouse at corners, middle and border for several sizes, both modes | C | half a pixel moved |
-| T5 | tap shorter than a step; focus loss lets go of everything | C | without the "pressed since" set the tap is lost |
+| T5 | tap shorter than a step; focus loss lets go of everything; W while Ctrl is held is in the record and not kept from the browser | C | without the "pressed since" set the tap is lost |
 | T6 | the 46 bad logs; random byte changes and random bytes: a reason or a result, no crash, no hang, and what is accepted is written again byte for byte | A, B | a reader without the check for two repeats fails the last part |
-| T7 | run after run, after a trap in the step, in `@entry`, in drawing, after a compile error, after the memory limit; two runs in turns: all as in a fresh instance | A, B | a value left in a static variable is found |
+| T7 | run after run, after a trap in the step, in `@entry`, in drawing, after a compile error, after `TooManyUnknownNames`, after the memory limit; two runs in turns: all as in a fresh instance. The greatest depth (512) in five kinds of recursion, warmed up, under `node --no-liftoff --stack-size=500` | A, B | a value left in a static variable is found; depth 1,024 stops the engine under the same switches |
 | T8 | the console: `console_inputs_hash.sh` for both modes equals the committed lines; its own tests are untouched | B (CI) | a changed byte in a copy |
 | T9 | the hash against the JavaScript twin: every type a global can have | A | a field left out |
-| T10 | ASan and UBSan over T3, T6, T7, T9 natively | A | none needed |
+| T10 | ASan and UBSan over T3, T6, T7, T9 natively (`-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined`, a build folder of its own) | A | none needed |
+| T11 | `hostileSources(65536)`: each refused or started, one step played, in at most 10 s a source (measured: 1 s); `unknown_calls` and `long_name` also at 1 MiB, in at most 15 s | A, B | natively without a `NameWorkScope` `unknown_calls` at 1 MiB passes the limit |
+| T12 | the engine stopped from outside (a stand-in module whose step runs into an `unreachable`): `replay` gives 22, `step` throws `crash`, the next `start` works. `workRun`: a log of idle steps ends with `WORK` after the step that reaches it, a finish in that very step wins | B, A | the check for the run total off |
 
 ## 9. The three packages
 
-They share no file. What they need from each other is in the contract; until the others are there, each uses the stand-in named here.
+They share no file. What they need from each other is in the contract; until the others are there, each uses the stand-in named here. The
+**frozen files** belong to nobody: `ember_window.hpp`, `sema_guard.hpp`, `window/web/*.d.ts`, `ember_window_const.mjs`, `window/tests/contract/*`,
+`.gitattributes`, `.gitignore`. Also not for the builders: `src/`, `console/`, the root `CMakeLists.txt`, `TODO.md`, `docs/ROADMAP.md` and this
+plan; whoever joins the packages writes there.
+
+**Tests are started one way:** `node window/tests/<folder>/run.mjs`, exit code 0 or 1, the last line says how many passed. Folders: `wasm`, `workers`,
+`speed` (a report, always 0) of B, `host`, `browser` of C; A's run under `ctest`. `EW_DIST` names the folder with the built files; when it is set, the
+real engine is used and nothing may be left out. Without it C's tests use the stand-in and say so in the last line. Chromium is the
+program in `HS`, as in `tools/page_check`. The CI job sets both, builds, and runs all of them and the two scripts of `window/tests/contract`
+(`const_test.mjs`, `make_vectors.mjs --check`).
+
+**The built folder** `build_window_web/dist/` (not in the repository; the CI job keeps it as an artifact) holds exactly: `ember_window.wasm`,
+`ember_window.mjs`, `ember_window.d.mts`, `ember_window_host.mjs`, `ember_window_host.d.mts`, `build.json`. Each `.mjs` is complete in itself and imports
+nothing.
+
+**The bundler** (B, `window/tools/bundle.mjs ENTRY OUT`) puts an entry and what it imports into one file, each file once and before the ones that import it, and
+takes this much and no more, so that both sides know it; anything else is an error with file and line:
+
+- `import { a, b } from './x.mjs';` and `'../web/ember_window_const.mjs'`: relative, by name, without `as`, at the start of the line;
+- `export` before `const`, `let`, `function`, `async function`, `class`; in the entry also `export { a, b } from './x.mjs';`;
+- a name at the top level is there once in all files of a bundle;
+- the finished file exports what the entry exports.
 
 ### A. Core
 
-- **Files:** `window/core/*` except `ember_window.hpp`; `window/tests/native/*`; `docs/EMBER_WINDOW.md` (the language side: phases, natives, input, a
-  first game).
+- **Files:** `window/core/*` except the two frozen headers; `window/tests/native/*`; `docs/EMBER_WINDOW.md` (the language side: phases, natives, input,
+  what `@on_draw` may do with lists and maps, a first game).
 - **Work:** compile and run (`window_runtime`), natives and phases (`window_natives`), draw list and sprites (`window_draw`), sound and music
-  (`window_sound`), log and replay (`window_log`), state hash (`window_hash`), SHA-256, the C interface (`window_abi`). `ew_state_hash`
-  walks types once at the start and keeps a list of places.
-- **Tests:** T3, T6 (native part, with `vectors.txt`), T7, T9, T10; every diagnostic of 2.1 and 3.
-- **Needs from the others:** nothing.
+  (`window_sound`), log and replay (`window_log`), state hash (`window_hash`), SHA-256, the C interface (`window_abi`, with the marker of the engine
+  hash). `ew_state_hash` walks types once at the start and keeps a list of places.
+- **Tests:** T3, T6 (native part, with `vectors.txt`), T7, T9, T10, T11, T12 (work); every diagnostic of 2.1 and 3.
+- **Needs from the others:** nothing. The native build is there (`window/CMakeLists.txt` finds new files by their place).
 
 ### B. Module, JavaScript, server
 
-- **Files:** `window/CMakeLists.txt`, `window/web/ember_window.mjs`, `window/tools/*` (`build_web.sh`, the hash stamp, the bundler),
-  `window/tests/wasm/*`, `window/tests/workers/*`, `window/tests/speed/*`, `window/README.md` (building, embedding, checking a run on a server),
-  the job `window` in `.github/workflows/ci.yml`.
-- **Work:** the loader of 2.6 with `EmberWindowError` and the new instance after a crash; `build_web.sh` writes `build_window_web/dist/`:
-  `ember_window.wasm`, `ember_window.mjs`, `ember_window_host.mjs` (constants, player and host in one file), both `.d.mts`, `build.json` (hash, sizes,
-  compiler). Workers: `wrangler dev` in local mode with a Worker that imports the module and answers with a replay.
-- **Tests:** T1 (Node, workerd), T6 (200,000 changed logs through the module), T7, T8; the 6 imports; no forbidden name in the `.mjs`
-  (`fetch`, `eval`, `new Function`, `window`, `document`, `require`, `process`); 200 runs without growing memory; two builds, one hash; speed of the two games
-  of section 7 as a report, never as a verdict.
+- **Files:** `window/CMakeLists.txt`, `window/web/ember_window.mjs`, `window/tools/*` (`build_web.sh`, `stamp_hash.mjs`, `bundle.mjs`), `window/tests/wasm/*`,
+  `window/tests/workers/*`, `window/tests/speed/*`, `window/README.md` (building, embedding, checking a run on a server, sources of other people), the job
+  `window` in `.github/workflows/ci.yml`.
+- **Work:** the loader of 2.6 with `EmberWindowError` and the new instance after a stop. `ember_window.mjs` imports `./ember_window_const.mjs` and exports
+  what the `.d.ts` names. `build_web.sh`: the module; `stamp_hash.mjs` (refuses a file in which the marker is not there exactly once); `node
+  window/host/wrap_audio.mjs` (C's, no arguments); the bundler for `window/web/ember_window.mjs` and `window/host/ember_window_host.mjs`; the types under
+  their `.d.mts` names; `build.json` (hash, sizes, compiler). While C's files are missing it leaves the host out with a line on stderr, and only then.
+  Workers: `wrangler dev` in local mode with a Worker that imports the module and answers with a replay.
+- **Tests:** T1 (Node, workerd), T6 (200,000 changed logs through the module), T7, T8, T11, T12; the 6 imports; the exports are the `EW_API` names of the
+  header, `memory` and `_initialize` (others are allowed only when Emscripten adds them); no forbidden name in the **built** `ember_window.mjs`
+  (`fetch`, `eval`, `new Function`, `window`, `document`, `require`, `process`; comments are not looked at, and the host file is not looked at at all);
+  the bundler's refusals; 200 runs without growing memory; two builds, one hash; speed of the two games of section 7 as a report, never as a
+  verdict.
 - **Stand-in until A is there:** `window/tests/wasm/standin.cpp`, a small core with the C interface and no language in it, built with
-  `-DEW_CORE_SOURCES=...`.
+  `-DEW_CORE_SOURCES=...`. It stays afterwards for T12.
 
 ### C. Browser host and sample
 
-- **Files:** `window/host/*` (`ember_window_host.mjs` and its parts, the script that wraps `web/console/audio.js`), `window/sample/*`,
-  `window/tests/host/*` (Node), `window/tests/browser/*` (Chromium through `tools/display/gl/cdp.mjs`, as in `tools/page_check`).
-- **Work:** section 5; the sample `arena.ember`: seen from above, WASD, aim with the mouse, click to shoot, three weapons on the wheel, a score, an end
-  after 60 seconds or without lives, about 200 moving things at its height, sprites from text and one picture by name, music and sounds; a page that
-  plays it, shows the log's size, and replays it at the end.
+- **Files:** `window/host/*`, `window/sample/*`, `window/tests/host/*` (Node), `window/tests/browser/*` (Chromium through `tools/display/gl/cdp.mjs`, as in
+  `tools/page_check`).
+- **Work:** section 5. The entry is **`window/host/ember_window_host.mjs`**; it exports the names of `ember_window_host.d.ts` and nothing else, its other files
+  lie beside it, all written within the bundler's rules above, and the only import from outside the folder is `../web/ember_window_const.mjs`
+  (never `ember_window.mjs`: the host gets its `run` handed in). `window/host/wrap_audio.mjs` reads `web/console/audio.js` and writes
+  `window/host/audio_player.gen.mjs` with one export, `AudioPlayer` (the file's `EP.Audio`); the written file is not in the repository
+  (`.gitignore`), so it is never out of date: `build_web.sh` and C's `run.mjs` files make it first. `window/host/README.md`: options, keys, the page.
+  The sample `arena.ember`: seen from above, WASD, aim with the mouse, click to shoot, three weapons on the wheel, a score, an end after 60
+  seconds or without lives, about 200 moving things at its height, sprites from text and one picture by name (`arena.png`), music and sounds; a
+  page that plays it, shows the log's size, and replays it at the end.
+- **Where the page finds things:** `window/sample/index.html` imports `../dist/ember_window.mjs` and `../dist/ember_window_host.mjs`.
+  `window/sample/serve.mjs [PORT]` shows `window/sample/` as `/sample/` and `EW_DIST` (default `build_window_web/dist`) as `/dist/`; the browser tests use it.
 - **Tests:** T1 (Chromium), T2, T4, T5; pictures of every command at three scales compared by a few exact pixels; keys kept from and left to the
   browser; a hidden tab; a lost WebGL context.
 - **Stand-in until A and B are there:** `window/tests/host/fake_run.mjs`, an object with the `Run` interface that gives draw lists by the header and
   notes the input it gets. The recorded-input test T2 uses the same trick later: a run that steps with the log's records instead of the host's.
+
+### Joining
+
+After the three: build, all tests with `EW_DIST`, T1 with a log played in the sample, the console's two hashes, numbers of section 7 again
+with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. This is the only step that needs all three.
 
 ## 10. Where this differs from the specification, and why
 
@@ -353,12 +446,31 @@ They share no file. What they need from each other is in the contract; until the
 4. **Music functions return nothing, `music_pos` is gone** (3).
 5. **Pictures by name are given to the host, not to the core** before `@entry` (3): the server then needs none.
 6. **No Emscripten JavaScript**, so nothing has to be kept out of it; the target lives in a project file of its own instead of the root's (2.1).
-7. **The log's head also holds three limits** (2.5).
+7. **The log's head also holds three limits** (2.5), and there is a limit more than asked for, `workRun`, on a whole run (2.5).
 8. **Speed**: missed on the interpreter, with a measured way to reach it later (7).
+9. **"Full keyboard" without Tab, F1 to F12 and Meta**: they stay the browser's (leaving the canvas by keyboard, reload, developer tools, the
+   system). Ctrl and Alt are game keys, but a game that uses them runs into the browser's own shortcuts, some of which no page can keep back
+   (Ctrl + W closes the tab). The documentation says so and recommends Shift.
+10. **Lists and maps cannot grow in `@on_draw`**, and a local growable list cannot be used there (2.3).
 
 ## 11. Open
 
 - The number of units a real game may use a step is for its server to set (section 7).
 - Safari and Firefox: the module uses nothing special, but only Chromium, Node and workerd are tested here.
+- How deep Safari's and Firefox's stacks go is not measured; the greatest depth allowed has a factor of 2.5 over the smallest one that is.
+- A source of 1 MiB with 50,000 functions needs more than the module's 96 MiB and is refused with `memory`. Real games are far from it.
 - `-sWASM_LEGACY_EXCEPTIONS=1` is the repository's setting. When browsers or Workers drop the older encoding, the flag changes in one place; the
   build hash changes with it.
+
+## 12. What the critic found, and what became of it
+
+| Nr | Point | Answer |
+|---|---|---|
+| 1 | `put` traps in `@on_draw`, but every `m[k] = v` is a `put`; `remove_swap` was missing from the list | Right. An allow-list in the header, `put` finds known keys (2.3). Tried with the contract game, 23 small cases and both controls; the vectors hold the picture |
+| 2 | hostile sources compile for minutes | Right, and one long name alone does it, so an error cap would not be enough. A budget on the hints in this build, `src/` untouched because the console's stamp has to stay; what remains is written down as "for sources you trust" (1, 2.1); T11 |
+| 3 | the depth margin is 1.25, and an engine stop has no place in `replay` | Right, measured again in four places. At most 512, reason 22, the sentence about the stack corrected (2.2); T7, T12 |
+| 4 | nothing bounds the work of a whole replay | Right: `workRun`, reason 21. Not in the log's head as proposed, because it cannot change a finished run, just as `steps` cannot (2.5) |
+| 5 | `window/** text eol=lf` damages pictures | Right, by file type now, `*.png` and `*.wasm` binary; tried in a scratch repository |
+| 6 | keys under Ctrl and Alt are lost to the game | Right: always recorded, only `preventDefault` is left out (5, 10) |
+| 7 | who bundles what | Settled in 9: entries, bundler rules, the generated audio module, which file the name test reads |
+| 8 | `keys` as `Uint32Array`, error codes, the lower bound of `result`, `BUTTON` | `keyBits` for the bits, codes `trap` and `memory`, both bounds in the header, `BUTTON_MASK` (4) |
