@@ -241,14 +241,8 @@ fn ob_mast_view() -> bool {
 }
 
 // ---- the screen ----
-fn ob_for(g: i64) -> i64 {
-    if (g == 0) { return text("FOR BREAD"); } if (g == 1) { return text("FOR ROOF BEAMS"); } if (g == 2) { return text("FOR THATCH"); } if (g == 3) { return text("FOR TOOLS"); }
-    if (g == 4) { return text("FOR THE COLD STORE"); } if (g == 5) { return text("FOR PANES"); } if (g == 6) { return text("FOR THE WINTER STORE"); } return text("FOR THE QUARRY");
-}
-fn ob_good_col(g: i64) -> i64 {
-    if (g == 0) { return C_SAND; } if (g == 1) { return C_TIMBER; } if (g == 2) { return C_LICHEN; } if (g == 3) { return C_DIM; }
-    if (g == 4) { return C_TEXT; } if (g == 5) { return C_SAND; } if (g == 6) { return C_TEXT; } return C_EMBER;
-}
+fn ob_for(g: i64) -> i64 { return fw_row("FOR BREAD|FOR ROOF BEAMS|FOR THATCH|FOR TOOLS|FOR THE COLD STORE|FOR PANES|FOR THE WINTER STORE|FOR THE QUARRY", g); }
+const OB_COL: i64[8] = [C_SAND, C_TIMBER, C_LICHEN, C_DIM, C_TEXT, C_SAND, C_TEXT, C_EMBER];
 fn ob_order_lines(y: i64, s: i64, sel: bool) {
     let g: i64 = ob_og[s];
     // pinned parchment slip card inside the notice board frame
@@ -256,7 +250,7 @@ fn ob_order_lines(y: i64, s: i64, sel: bool) {
     color(sel ? C_AMBER : C_DIM); rect(10, y - 2, 140, 1);
     if (g < 0) { cursor(22, y + 7); color(C_DIM); text("NOTHING TODAY"); return; }
     // coloured swatch representing the good + pin dot
-    color(ob_good_col(g)); rect(12, y + 3, 6, 6);
+    color(OB_COL[g]); rect(12, y + 3, 6, 6);
     color(sel ? C_AMBER : C_TEXT); rect(12, y + 1, 2, 2);
     let c: i64 = sel ? C_AMBER : C_TEXT;
     cursor(21, y + 1); color(c);
@@ -302,25 +296,10 @@ fn ob_panel() {
         cursor(10, 119); color(C_DIM); text("LEFT RIGHT: CHOOSE   USE: DECIDE");
     }
 }
-fn ob_msg_text(m: i64) -> i64 {
-    if (m == OB_M_FILLED) { return text("THE ORDER IS FILLED: USE THE BOARD"); }
-    if (m == OB_M_WORKSHOP) { return text("THE WICKS BEGIN THE WORKSHOP"); }
-    if (m == OB_M_LINK) { return ob_phase() == 3 ? text("CHOOSE WHAT THEY BUILD: USE THE BOARD") : text("THE WICKS CARRY THE LOADS OVER"); }
-    if (m == OB_M_DONE) { return text("THE WICKS ARE DONE"); }
-    if (m == OB_M_BLOCKED) { text("DONE. "); num(ob_vblk[ob_av < 0 ? 0 : ob_av]); return text(" BLOCKS OF YOURS WERE LEFT"); }
-    if (m == OB_M_TAKEN) { return text("YOU TOOK THE ORDER. THE GOAL SAYS WHERE"); }
-    if (m == OB_M_ONE) { return text("FILL YOUR ORDER FIRST, OR GIVE IT UP"); }
-    if (m == OB_M_NOWATER) { return text("NO OPEN WATER NEAR: NO HARBOUR"); }
-    if (m == OB_M_FIRST) { return text("THE PLACE IS STAKED OUT. ONE MORE LOAD"); }
-    if (m == OB_M_ASIDE) { return text("STEP ASIDE: THE WICKS BUILD HERE"); }
-    if (m == OB_M_NOROOM) { return text("NO ROOM FOR A LINE WEST OF THE SQUARE"); }
-    if (m == OB_M_BOAT) { return text("A BOAT COMES TO THE WATER"); }
-    if (m == OB_M_NOBOAT) { return text("NO EMPTY BOAT WITHIN REACH"); }
-    if (m == OB_M_NOLINE) { return text("NO ROOM FOR A LINE: CHOOSE AGAIN"); }
-    if (m == OB_M_UP) { return text("THE VILLAGE BUILDS"); }
-    if (m == OB_M_GAVE) { return text("YOU GAVE UP THE ORDER"); }
-    if (m == OB_M_REWARD) { return text("2 EMBERSTONES AND A PART"); }
-    return text("");
+fn ob_msg_text(m: i64) -> i64 {          // (row by row as the numbers OB_M_* run; 18: the link is to be chosen)
+    let x: i64 = fw_row("|THE ORDER IS FILLED: USE THE BOARD|THE WICKS BEGIN THE WORKSHOP|THE WICKS CARRY THE LOADS OVER|THE WICKS ARE DONE|DONE. |YOU TOOK THE ORDER. THE GOAL SAYS WHERE|FILL YOUR ORDER FIRST, OR GIVE IT UP|NO OPEN WATER NEAR: NO HARBOUR|A BOAT COMES TO THE WATER|NO EMPTY BOAT WITHIN REACH|NO ROOM FOR A LINE: CHOOSE AGAIN|THE VILLAGE BUILDS|YOU GAVE UP THE ORDER|2 EMBERSTONES AND A PART|THE PLACE IS STAKED OUT. ONE MORE LOAD|STEP ASIDE: THE WICKS BUILD HERE|NO ROOM FOR A LINE WEST OF THE SQUARE|CHOOSE WHAT THEY BUILD: USE THE BOARD", m == OB_M_LINK && ob_phase() == 3 ? 18 : m);
+    if (m != OB_M_BLOCKED) { return x; }
+    num(ob_vblk[max(ob_av, 0)]); return text(" BLOCKS OF YOURS WERE LEFT");
 }
 fn ob_hud() {
     if (g_mode != M_PLAY) { return; }

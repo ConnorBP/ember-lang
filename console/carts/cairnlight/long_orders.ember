@@ -34,19 +34,10 @@ const LD_M_GOT: i64 = 1; const LD_M_LOST: i64 = 2; const LD_M_WORK: i64 = 3; con
 const LD_M_BOOM: i64 = 10; const LD_M_SET: i64 = 11; const LD_M_UNLOAD: i64 = 12; const LD_M_NOROOM: i64 = 13;
 
 fn ld_say(m: i64, g: i64, n: i64) { ld_msg = m; ld_msg_t = 240; ld_mg = g; ld_mn = n; }
-fn ld_good_name(g: i64) -> i64 {
-    if (g == 0) { return text("GRAIN"); } if (g == 1) { return text("LOGS"); } if (g == 2) { return text("REED BALES"); } if (g == 3) { return text("IRON"); }
-    if (g == 4) { return text("ICE"); } if (g == 5) { return text("GLASS SAND"); } if (g == 6) { return text("SALT"); } return text("BLACK POWDER");
-}
-fn ld_work_name(g: i64) -> i64 {
-    if (g == 0) { return text("SODS"); } if (g == 1) { return text("CINDERWOOD"); } if (g == 2) { return text("REEDS"); } if (g == 3) { return text("ORE"); }
-    if (g == 4) { return text("ICE"); } if (g == 5) { return text("SAND"); } if (g == 6) { return text("CRUST"); } return text("ASH");
-}
+fn ld_good_name(g: i64) -> i64 { return fw_row("GRAIN|LOGS|REED BALES|IRON|ICE|GLASS SAND|SALT|BLACK POWDER", g); }
+fn ld_work_name(g: i64) -> i64 { return fw_row("SODS|CINDERWOOD|REEDS|ORE|ICE|SAND|CRUST|ASH", g); }
 // what each good fears, in the words of the order's board and of the first message
-fn ld_fear(g: i64) -> i64 {
-    if (g == 0) { return text("WET SPOILS IT"); } if (g == 1) { return text("IT FLOATS"); } if (g == 2) { return text("A SPARK EATS IT"); } if (g == 3) { return text("IT IS HEAVY"); }
-    if (g == 4) { return text("IT MELTS BY DAY"); } if (g == 5) { return text("BUMPS SPILL IT"); } if (g == 6) { return text("WATER DISSOLVES IT"); } return text("A FALL OR A FLAME");
-}
+fn ld_fear(g: i64) -> i64 { return fw_row("WET SPOILS IT|IT FLOATS|A SPARK EATS IT|IT IS HEAVY|IT MELTS BY DAY|BUMPS SPILL IT|WATER DISSOLVES IT|A FALL OR A FLAME", g); }
 
 // ---- loads as things ----
 fn ld_free(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v == 0 || is_water(v) || v == B_REEDS || v == B_CURTAIN; }
@@ -393,28 +384,13 @@ fn ld_plate(y: i64, c: i64, m: i64) {
     color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9);
     cursor((160 - w) / 2, y); color(c); ld_msg_text(m);
 }
-fn ld_msg_text(m: i64) -> i64 {
+fn ld_msg_text(m: i64) -> i64 {          // (row by row as the numbers LD_M_* run; 14 and 15: the second words of the boat and the cart). 39 letters fit on the screen
     let g: i64 = ld_mg;
-    if (m == LD_M_GOT) { text("A LOAD OF "); ld_good_name(g); text(": "); return ld_fear(g); }
-    if (m == LD_M_LOST) {
-        if (g == 0) { text("THE GRAIN IS SPOILED. CUT "); num(LD_NEED[g]); return text(" MORE SODS"); }
-        if (g == 4) { return text("THE ICE HAS MELTED. CUT MORE, AND CARRY IT BY NIGHT"); }
-        if (g == 2) { return text("THE BALES BURNED. CUT 12 MORE REEDS"); }
-        if (g == 5) { return text("THE SAND RAN OUT. SHOVEL 12 MORE, AND WALK SMOOTH"); }
-        if (g == 6) { return text("THE SALT DISSOLVED. SCRAPE 8 MORE CRUST"); }
-        return text("THE LOAD IS LOST. WORK ANOTHER");
-    }
-    if (m == LD_M_BOOM) { return text("THE POWDER WENT OFF. 8 MORE ASH AND A BLAZE"); }
+    if (m == LD_M_LOST) { return fw_row("THE GRAIN IS SPOILED. CUT 8 MORE SODS|THE LOAD IS LOST. WORK ANOTHER|THE BALES BURNED. CUT 12 MORE REEDS|THE LOAD IS LOST. WORK ANOTHER|THE ICE MELTED. CUT 4, CARRY BY NIGHT|THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUST|THE LOAD IS LOST. WORK ANOTHER", g); }
     if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
-    if (m == LD_M_POT) { return text("SET THE POT DOWN FIRST: BOTH ARMS FOR A LOAD"); }
-    if (m == LD_M_FULL) { return text("NO ROOM FOR IT"); }
-    if (m == LD_M_WET) { return text("YOU LET GO OF IT TO SWIM"); }
-    if (m == LD_M_LADDER) { return text("A LOAD CANNOT CLIMB. YOU SET IT DOWN"); }
-    if (m == LD_M_BOAT) { return g == 0 || g == 6 ? text("SPRAY WETS IT: A SHORT CROSSING ONLY") : text("IT RIDES IN THE BOAT"); }
-    if (m == LD_M_CART) { return ld_mn > 0 ? text("IT RIDES IN THE CART") : text("A CART CARRIES ONE KIND AT A TIME"); }
-    if (m == LD_M_UNLOAD) { return text("THE LOADS ARE SET ASHORE"); }
-    if (m == LD_M_NOROOM) { return text("NO ROOM TO SET IT DOWN HERE"); }
-    return text("");
+    let x: i64 = fw_row("|A LOAD OF |||POT DOWN FIRST: A LOAD NEEDS BOTH ARMS|NO ROOM FOR IT|YOU LET GO OF IT TO SWIM|A LOAD CANNOT CLIMB. YOU SET IT DOWN|IT RIDES IN THE BOAT|A CART CARRIES ONE KIND AT A TIME|THE POWDER WENT OFF: 8 ASH AND A BLAZE||THE LOADS ARE SET ASHORE|NO ROOM TO SET IT DOWN HERE|SPRAY WETS IT: A SHORT CROSSING ONLY|IT RIDES IN THE CART", m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
+    if (m != LD_M_GOT) { return x; }
+    ld_good_name(g); text(": "); return ld_fear(g);
 }
 fn ld_hud() {
     if (g_mode != M_PLAY) { return; }
