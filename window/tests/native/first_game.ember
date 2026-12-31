@@ -1,0 +1,45 @@
+// A first game for Ember Window: move a square with the arrow keys, catch the coins, ten coins end the run.
+struct Coin { x: i64; y: i64; }
+global px: i64 = 0;
+global py: i64 = 0;
+global score: i64 = 0;
+global coins: Coin[..];
+
+@entry fn setup() {
+    view(320, 180, VIEW_FIT);
+    sprite("..11..\n.1111.\n111111\n111111\n.1111.\n..11..", 1);
+    for (let mut i: i64 = 0; i < 5; i += 1) { push(coins, Coin { x: rnd(280) - 140, y: rnd(150) - 75 }); }
+}
+
+@on_step fn tick() {
+    if (key(KEY_LEFT))  { px -= 2; }
+    if (key(KEY_RIGHT)) { px += 2; }
+    if (key(KEY_UP))    { py -= 2; }
+    if (key(KEY_DOWN))  { py += 2; }
+    let mut i: i64 = 0;
+    while (i < len(coins)) {
+        let dx = coins[i].x - px;
+        let dy = coins[i].y - py;
+        if (dx * dx + dy * dy < 144) {
+            remove_swap(coins, i);
+            push(coins, Coin { x: rnd(280) - 140, y: rnd(150) - 75 });
+            score += 1;
+            beep(880, 60);
+        } else {
+            i += 1;
+        }
+    }
+    result(0, score);
+    if (score >= 10) { finish(1); }
+}
+
+@on_draw fn paint() {
+    cls(0x203040ff);
+    tint(0xffd040ff);
+    for (c in coins) { spr(1, c.x, c.y, 0); }
+    color(0xffffffff);
+    rect(px - 5, py - 5, 10, 10);
+    cursor(-155, -85);
+    text("coins ");
+    num(score);
+}

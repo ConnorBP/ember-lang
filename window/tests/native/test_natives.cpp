@@ -226,3 +226,28 @@ EW_TEST(refused_values_of_the_entry_natives) {
     Game h("@entry fn e() { image(\"" + name + "\", 0); }\n@on_step fn s() {}");
     CHECK_EQ(h.status(), (int)EW_RUNNING);
 }
+
+// the first game of docs/EMBER_WINDOW.md: it compiles, plays, draws, and a log of it replays to the same state
+EW_TEST(the_first_game_of_the_doc) {
+    const std::string src = read_file(g_window_dir + "/tests/native/first_game.ember");
+    CHECK(!src.empty());
+    Game g(src, 3, EW_RECORD);
+    CHECK_MSG(g.status() == EW_RUNNING, g.diag());
+    EwInput in = blank();
+    for (int i = 0; i < 400 && g.status() == EW_RUNNING; ++i) {
+        in.keys[0] = 0;
+        const int dir = (i / 40) % 4;
+        const int k = dir == 0 ? 79 : dir == 1 ? 81 : dir == 2 ? 80 : 82;          // right, down, left, up (USB HID numbers)
+        in.keys[k >> 5] = 1u << (k & 31);
+        g.step(&in);
+        CHECK_EQ(ew_draw(g.run, 0, 320, 180), 0);
+        uint32_t n = 0; ew_draw_list(g.run, &n);
+        CHECK(n > 0);
+    }
+    uint32_t n = 0; const uint8_t* log = ew_log(g.run, &n);
+    std::vector<uint8_t> copy(log, log + n);
+    EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(src.data()), uint32_t(src.size()), 3, nullptr, copy.data(), n, 0);
+    CHECK(ew_reason(r) == EW_OK || ew_reason(r) == EW_R_NOT_FINISHED);
+    CHECK_EQ(ew_state_hash(r), g.hash());
+    ew_destroy(r);
+}
