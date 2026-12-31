@@ -15,7 +15,7 @@ import { consoleTests } from './console_test.mjs';
 
 async function proofTests(s) {
   const p = await proof(api, module, proofData());
-  s.eq(p.problems, [], `T1 in Node: the vectors (${p.facts['bad logs']} bad logs), ${p.facts.types} type games and the run played in the sample`);
+  s.eq(p.problems, [], `T1 in Node: the vectors (${p.facts['bad logs']} bad logs), ${p.facts.types} type games, two games compared after every step, and the run played in the sample`);
   const d = proofData(), v = JSON.parse(JSON.stringify(d.vectors)); v.good[0].log = v.good[0].log.replace(/^(.{32})../, '$1ff');
   s.control((await proof(api, module, { ...d, vectors: v })).problems, 'T1 one byte of the seed in a log changed');
 }

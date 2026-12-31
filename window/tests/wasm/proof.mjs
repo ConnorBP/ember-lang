@@ -1,6 +1,7 @@
 // proof.mjs - T1: what every place where the engine runs has to answer alike. The same function runs in Node (run.mjs here), in workerd (tests/workers) and in
 // Chromium (tests/browser), on the same .wasm; the native core reads the same files (tests/native). It imports nothing, so that a Worker and a page can load it.
-//   data: { vectors: vectors.json as an object, source: contract_game.ember, types: types.txt, sample: sample_run.txt, sampleSource: arena.ember }
+//   data: { vectors: vectors.json as an object, source: contract_game.ember, types: types.txt, sample: sample_run.txt, sampleSource: arena.ember,
+//           steps: steps.txt, stepGames: { name: the text of tests/games/NAME.ember } }
 // gives { engine, facts: {name: text}, problems: [text] }: facts are compared between the places, problems is empty when all is well.
 export const fromHex = (h) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(2 * i, 2 * i + 2), 16));
 export const toHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
@@ -29,6 +30,28 @@ export function stepsOfLog(log) {
   }
   return out.map(({ flags, ...r }) => ({ ...r, mouseIn: (flags & 1) !== 0, focused: (flags & 2) !== 0 }));
 }
+/** steps.txt: lines name, seed, steps, hash over all steps, state hash at the end, log */
+export const readSteps = (text) => text.split('\n').filter((l) => l !== '' && !l.startsWith('#')).map((l) => { const [name, seed, steps, chain, stateHash, log] = l.split('\t'); return { name, seed: Number(seed), steps: Number(steps), chain, stateHash, log: fromHex(log) }; });
+
+/** Plays a game and gives, beside its end, one hash (FNV-1a 64) over the lines 'step hash units status' of the start and every step: two runs with the same one were
+ *  the same all the way. how: { draws: pictures between the steps, sound, beside: another run that is played, drawn and heard in turns with this one } */
+export function playSteps(engine, { source, seed, records }, how = {}) {
+  let chain = 0xcbf29ce484222325n; const note = (t) => { for (let i = 0; i < t.length; i++) chain = ((chain ^ BigInt(t.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn; };
+  const other = how.beside ? engine.start({ source, seed: (seed ^ 5) >>> 0, sound: true }) : null, run = engine.start({ source, seed, sound: how.sound === true });
+  note(`0 ${run.stateHash()} ${run.unitsRun()} ${run.status()}\n`);
+  let pictures = 0, sounds = 0, status = 0;
+  for (let i = 0; i < records.length && status === 0; i++) {
+    if (other) { other.step(records[(i * 3) % records.length]); if (i % 3 === 0) other.draw(i & 255, 900, 700); }
+    status = run.step(records[i]);
+    if (how.sound) sounds += run.sounds().records.length;
+    if (how.draws) for (let k = 0; k < i % 4; k++) { const p = run.draw(k * 60, 640 + i, 360 + k); if (p) pictures += p.words.length; }
+    note(`${run.steps()} ${run.stateHash()} ${run.unitsRun()} ${status}\n`);
+  }
+  const out = { chain: chain.toString(16).padStart(16, '0'), status, steps: run.steps(), stateHash: run.stateHash(), units: run.unitsRun(), log: run.takeLog(), diagnostics: run.diagnostics(), pictures, sounds };
+  run.destroy(); if (other) other.destroy();
+  return out;
+}
+const TRAPS = 'global a: i64[4]; global xs: i64[..];\nfn f(n: i64) -> i64 { let b: i64[40]; b[n % 40] = n; if (n == 200) { push(xs, 1); a[n] = 1; } return f(n + 1) + b[3]; }\n@on_step fn t() { let x = f(0); }';
 const RANDOM_GAME = '@on_step fn t() { result(0, rnd(6)); result(1, rnd(1000)); result(2, rnd(4294967296)); result(3, rnd(1)); result(4, rnd(9007199254740991)); finish(0); }';
 
 export async function proof({ createEngine, REASON }, module, data) {
@@ -66,6 +89,27 @@ export async function proof({ createEngine, REASON }, module, data) {
     same('hash of the type ' + name, run.stateHash(), hash); run.destroy(); types++;
   }
   facts.types = String(types);
+
+  // two games with whatever could come out differently (tests/games), compared after every step: alone; drawn, with sound and beside another run; after a trap deep
+  // inside a run; in a memory that has grown; and from the log. One engine for all of it.
+  const played = await createEngine({ module });
+  for (const g of readSteps(data.steps)) {
+    const game = { source: data.stepGames[g.name], seed: g.seed, records: stepsOfLog(g.log) }, plain = playSteps(played, game);
+    same(`${g.name}: every step`, [plain.chain, plain.steps, plain.stateHash], [g.chain, g.steps, g.stateHash]);
+    const loud = playSteps(played, game, { draws: true, sound: true, beside: true });
+    same(`${g.name}: every step, drawn, heard, beside another run`, [loud.chain, loud.pictures > 0, loud.sounds > 0], [g.chain, true, true]);
+    const trap = played.start({ source: TRAPS, seed: 1 }); same('the trap before', trap.step(), 2); trap.destroy();
+    same(`${g.name}: every step after a trap`, playSteps(played, game).chain, g.chain);
+    const held = [], most = played.memoryBytes() + 8388608; while (played.memoryBytes() < most) held.push(played.start({ source: game.source, seed: 3 }));
+    for (let i = 0; i < held.length; i += 2) held[i].destroy();
+    same(`${g.name}: every step in a memory that has grown`, playSteps(played, game).chain, g.chain);
+    for (let i = 1; i < held.length; i += 2) held[i].destroy();
+    const back = played.replay({ source: game.source, seed: g.seed, log: plain.log });
+    same(`${g.name}: played again`, [back.ok, back.steps, back.units, back.stateHash], [true, g.steps, plain.units, g.stateHash]);
+    facts['steps of ' + g.name] = `${plain.chain} ${plain.stateHash} units ${plain.units}`;
+    const late = game.records.slice(); late[300] = { ...late[300], wheel: late[300].wheel === 7 ? 8 : 7 };
+    if (playSteps(played, { ...game, records: late }).chain === g.chain) problems.push(`control: ${g.name} with one notch of the wheel changed in step 301 gives the same hash over all steps`);
+  }
 
   // the sample's run, played by hand-like events in the sample's page
   const s = readSample(data.sample), r = engine.replay({ source: data.sampleSource, seed: s.seed, limits: s.limits, log: s.log, anyEngine: true });
