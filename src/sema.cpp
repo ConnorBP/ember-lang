@@ -5359,6 +5359,18 @@ struct Checker {
     // the callee's hidden return pointer, not a value to materialize in a
     // register - see the CallExpr check below).
     const Type* check_expr(Expr& e, const Type* expected = nullptr, bool allow_struct_ret_call = false);
+    const Type* check_new_expr(Expr& e, NewExpr* ne, const Type* expected);
+    const Type* check_string_lit(Expr& e, StringLit* lit, const Type* expected);
+    const Type* check_fn_handle_expr(Expr& e, FnHandleExpr* h);
+    const Type* check_call_expr(Expr& e, CallExpr* c, const Type* expected, bool allow_struct_ret_call);
+    const Type* check_bin_expr(Expr& e, BinExpr* b, const Type* expected);
+    const Type* check_cast_expr(Expr& e, CastExpr* c);
+    const Type* check_assign_expr(Expr& e, AssignExpr* a);
+    const Type* check_index_expr(Expr& e, IndexExpr* ix);
+    const Type* check_view_expr(Expr& e, ViewExpr* v);
+    const Type* check_field_expr(Expr& e, FieldExpr* fl);
+    const Type* check_struct_lit(Expr& e, StructLit* sl, const Type* expected);
+    const Type* check_array_lit(Expr& e, ArrayLit* al, const Type* expected);
     bool defer_wide_check = false;   // a literal lhs of a BinExpr is typed by its rhs afterwards
 
     // try to adapt an IntLit's type to `target` (a numeric int type) if value fits
@@ -5652,6 +5664,2519 @@ struct Checker {
     bool lambda_upgrade_changed = false;  // K1: fixpoint flag for upgrade_lambda_param_types
 };
 
+const Type* Checker::check_new_expr(Expr& e, NewExpr* ne, const Type* expected) {
+    if (prog) prog->uses_gc_heap = true;
+    // Resolve named type inside alloc_ty (structs, typed enums, handles, nested `*T`).
+    std::function<void(Type&)> resolve_alloc = [&](Type& t) {
+        if (t.is_gc_ref && t.elem) { resolve_alloc(*t.elem); return; }
+        if ((t.is_slice || t.array_len > 0) && t.elem) { resolve_alloc(*t.elem); return; }
+        if (t.is_lambda || t.is_fn_handle) {
+            for (auto& p : t.recorded_params) if (p) resolve_alloc(*p);
+            if (t.recorded_ret) resolve_alloc(*t.recorded_ret);
+            return;
+        }
+        if (t.prim == Prim::Void && !t.struct_name.empty()) {
+            if (payload_enum_names.count(t.struct_name)) {
+                t.enum_name = t.struct_name;
+                return;
+            }
+            auto teit = typed_enum_backing.find(t.struct_name);
+            if (teit != typed_enum_backing.end()) {
+                t.prim = teit->second;
+                t.enum_name = t.struct_name;
+                t.struct_name.clear();
+                return;
+            }
+            if (!structs || structs->find(t.struct_name) == structs->end())
+                t.prim = Prim::I64;
+        }
+    };
+    if (ne->alloc_ty) resolve_alloc(*ne->alloc_ty);
+    if (!ne->alloc_ty || contains_void(ne->alloc_ty.get())) {
+        sema_err("'new' cannot allocate void type", ne->loc.line, ne->loc.col);
+        e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
+        return e.ty;
+    }
+    if (is_payload_enum_type(ne->alloc_ty.get())) {
+        sema_err("'new' is not supported for payload enums yet", ne->loc.line, ne->loc.col);
+        e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
+        return e.ty;
+    }
+    check_type_not_enum(ne->alloc_ty.get(), ne->loc);
+    const Type* aty = ne->alloc_ty.get();
+    const StructLayout* layout = is_registered_struct(aty) ? &structs->at(aty->struct_name) : nullptr;
+    if (ne->is_braced) {
+        if (!layout) {
+            sema_err("braced 'new " + aty->to_string() + " { ... }' requires a struct type",
+                ne->loc.line, ne->loc.col);
+        } else {
+            fill_struct_defaults(aty->struct_name, ne->fields, ne->loc);   // GA-LANG-16
+            std::unordered_set<std::string> seen_fields;
+            for (auto& kv : ne->fields) {
+                if (!seen_fields.insert(kv.first).second)
+                    sema_err("duplicate field '" + kv.first + "' in 'new " + aty->struct_name + "'",
+                        kv.second->loc.line, kv.second->loc.col);
+                auto fit = layout->fields.find(kv.first);
+                if (fit == layout->fields.end()) {
+                    sema_err("struct '" + aty->struct_name + "' has no field '" + kv.first + "'" +
+                        did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
+                    continue;
+                }
+                const Type* want = fit->second.ty;
+                const Type* got = check_value(kv.second, want, true);
+                if (!types_compatible(want, got))
+                    sema_err("field '" + kv.first + "' type mismatch in 'new " + aty->struct_name +
+                        "' (expected " + want->to_string() + ", got " + got->to_string() + ")" +
+                        mismatch_hint(want, got, nullptr),
+                        kv.second->loc.line, kv.second->loc.col);
+                if (got && got->is_lambda)
+                    report_lambda_env_escape(*kv.second, "stored in heap object '" + aty->struct_name + "." + kv.first + "'");
+                if (got && is_local_view_value(got, *kv.second))
+                    sema_err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "." + kv.first + "'",
+                        kv.second->loc.line, kv.second->loc.col);
+            }
+            // Callable fields must be explicitly initialized (zero is slot-0).
+            for (const auto& fname : layout->field_names) {
+                if (seen_fields.count(fname)) continue;
+                auto fit = layout->fields.find(fname);
+                if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
+                    sema_err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
+                        ne->loc.line, ne->loc.col);
+            }
+        }
+    } else {
+        // Positional `new T(a0, a1, ...)` or `new T()`
+        if (layout) {
+            if (ne->args.empty()) {
+                for (const auto& fname : layout->field_names) {
+                    auto fit = layout->fields.find(fname);
+                    if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
+                        sema_err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
+                            ne->loc.line, ne->loc.col);
+                }
+            } else if (ne->args.size() != layout->field_names.size()) {
+                sema_err("'new " + aty->struct_name + "(...)' expects 0 or " +
+                    std::to_string(layout->field_names.size()) + " args, got " +
+                    std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
+                for (auto& a : ne->args) check_expr(*a);
+            } else {
+                for (size_t idx = 0; idx < ne->args.size(); ++idx) {
+                    const std::string& fname = layout->field_names[idx];
+                    const Type* want = layout->fields.at(fname).ty;
+                    const Type* got = check_value(ne->args[idx], want, true);
+                    if (!types_compatible(want, got))
+                        sema_err("argument " + std::to_string(idx) + " ('" + fname + "') of 'new " +
+                            aty->struct_name + "' type mismatch (expected " + want->to_string() +
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                            ne->args[idx]->loc.line, ne->args[idx]->loc.col);
+                    if (got && got->is_lambda)
+                        report_lambda_env_escape(*ne->args[idx], "stored in heap object '" + aty->struct_name + "." + fname + "'");
+                    if (got && is_local_view_value(got, *ne->args[idx]))
+                        sema_err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "'",
+                            ne->args[idx]->loc.line, ne->args[idx]->loc.col);
+                }
+            }
+        } else {
+            // Scalar / box / GC ref / lambda / fixed-array heap box
+            if (ne->args.empty()) {
+                if (type_contains_callable(aty))
+                    sema_err("'new " + aty->to_string() + "()' must provide an initial value for a callable type",
+                        ne->loc.line, ne->loc.col);
+            } else if (ne->args.size() == 1) {
+                const Type* got = check_value(ne->args[0], aty, true);
+                if (!types_compatible(aty, got))
+                    sema_err("'new " + aty->to_string() + "(...)' initializer mismatch (expected " +
+                        aty->to_string() + ", got " + got->to_string() + ")" +
+                        mismatch_hint(aty, got, nullptr), ne->args[0]->loc.line, ne->args[0]->loc.col);
+                if (got && got->is_lambda)
+                    report_lambda_env_escape(*ne->args[0], "stored in heap box");
+                if (got && is_local_view_value(got, *ne->args[0]))
+                    sema_err("cannot store a stack-derived slice into a heap box",
+                        ne->args[0]->loc.line, ne->args[0]->loc.col);
+            } else {
+                sema_err("'new " + aty->to_string() + "(...)' expects 0 or 1 initializer, got " +
+                    std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
+                for (auto& a : ne->args) check_expr(*a);
+            }
+        }
+    }
+    e.ty = intern(make_gc_ref(std::make_shared<Type>(*aty)));
+    return e.ty;
+}
+
+const Type* Checker::check_string_lit(Expr& e, StringLit* lit, const Type* expected) {
+    // string literal -> slice<u8> (rodata, docs/spec/MEMORY_AND_GC.md Section 6). Bake a
+    // stable-address copy into the Program's rodata store so codegen can
+    // emit an absolute pointer immediate (same lifetime contract as the
+    // type_store above - must outlive codegen/JIT execution).
+    // Optional fixed-key XOR obfuscation (Program::string_xor_key; 0 =
+    // off, the default for every shipped host): when the host sets a
+    // nonzero key, the bytes are XORed with that single per-compile byte
+    // before storing, and codegen XORs them back inline into a temp frame
+    // slot at each use site. This only keeps plaintext out of a casual
+    // dump of rodata; a one-byte XOR key is not encryption and protects
+    // nothing against anyone who can read the module.
+    e.ty = lit->ty = intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+    uint8_t key = prog->string_xor_key;
+    auto enc = std::make_shared<std::string>(lit->s);
+    if (key != 0) {
+        for (auto& c : *enc) c ^= key;
+        lit->encrypted = true;
+    }
+    lit->baked_key = key;
+    lit->baked_ptr = reinterpret_cast<const uint8_t*>(enc->data());
+    lit->baked_len = int64_t(enc->size());
+    prog->rodata_store.push_back(std::move(enc));
+    // Implicit conversion: when a `string` (not slice<u8>, and not
+    // anything else - e.g. today's print_str(uint8_t*,int64_t) natives
+    // stay exactly as they are, since their param type is slice<u8>, not
+    // string) is expected here, the literal still bakes as slice<u8>
+    // rodata above (the conversion call needs a slice to convert FROM),
+    // but its resolved type becomes `string` and codegen (see StringLit's
+    // codegen case) emits a real string_from_slice(ptr,len) call right
+    // after materializing that slice, using its handle result instead.
+    // This is the ONLY implicit conversion in the language other than
+    // numeric literal adaptation just above - gated on an exact match of
+    // `expected` so no existing bare-literal-as-slice call site changes.
+    //
+    // `expected == nullptr` also takes this branch: by construction, the
+    // only caller that checks an expression with no expected type at all
+    // is a type-less `let x = ...;`/`auto x = ...;` (every other call
+    // site - a typed let, a return, a call argument, a binary operand -
+    // always has SOME expected type to pass down). Defaulting THAT case
+    // to `u8[]` was a silent trap: `let s = "literal";` then couldn't be
+    // passed to any native expecting `string` (e.g. print_string) without
+    // an explicit `: string` annotation, since sema has no later pass
+    // that revisits an already-declared variable's type based on how
+    // it's subsequently used. `string` is the far more useful default
+    // for "a variable holding a string literal, no annotation given."
+    if (!expected || (expected->prim == Prim::I64 && expected->struct_name == "string")) {
+        auto nit = natives->find("string_from_slice");
+        if (nit != natives->end()) {
+            lit->implicit_to_string = true;
+            lit->to_string_native_fn = nit->second.fn_ptr;
+            lit->to_string_native_name = nit->first;
+            // `expected` is null in the "no context at all" case this
+            // branch now also covers - build the `string` Type directly
+            // rather than reusing `expected` itself (which would just
+            // set the resolved type to null).
+            const Type* string_ty = expected;
+            if (!string_ty) { Type t; t.prim = Prim::I64; t.struct_name = "string"; string_ty = intern(t); }
+            e.ty = lit->ty = string_ty;
+        }
+    }
+    return e.ty;
+}
+
+const Type* Checker::check_fn_handle_expr(Expr& e, FnHandleExpr* h) {
+    // v1.0 Tier 2 cross-module handle `&mod::fn` (docs/MODULES.md + plan_FUNCTION_REFS.md):
+    // resolve against the host-provided ModuleExportTable, stamp the
+    // target module's registry id + the fn's slot, and build a
+    // cross-module-tagged fn-handle type carrying the export's recorded
+    // signature. Unlike a cross-module CALL (which defers an unresolved
+    // module to a runtime trap — the module may register later), a HANDLE
+    // bakes its (module_id, slot) into the call site at the `&mod::fn`
+    // point; if the module/fn is not resolvable NOW there is no valid value
+    // to bake, so it is a hard sema error (not a deferred trap). The
+    // runtime guard still validates a (forged) cross-module handle against
+    // the target module's allowlist before dispatch (REDSHELL #6 lifted
+    // cross-module), so forged out-of-range / unregistered handles trap.
+    // `&M::f` where no linked module is named M but the program has `namespace M { fn f }`:
+    // the ordinary handle of that function (a real linked module of that name keeps priority).
+    if (h->is_cross_module && !(module_exports && module_exports->count(h->module_alias)) &&
+        script_slots->count(h->module_alias + "::" + h->fn_name)) {
+        auto qid = std::make_unique<Ident>();
+        qid->loc = h->loc; qid->name = h->module_alias + "::" + h->fn_name;
+        h->operand = std::move(qid);
+        h->is_cross_module = false;
+    }
+    if (h->is_cross_module) {
+        if (!module_exports) {
+            sema_err("'&" + h->module_alias + "::" + h->fn_name +
+                "' cannot resolve: no modules are linked in this module",
+                h->loc.line, h->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        auto mit = module_exports->find(h->module_alias);
+        if (mit == module_exports->end()) {
+            sema_err("'&" + h->module_alias + "::" + h->fn_name +
+                "' cannot resolve module '" + h->module_alias +
+                "' (it is not linked; a cross-module handle requires the "
+                "target module to be registered at compile time)",
+                h->loc.line, h->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        for (const auto& exp : mit->second) {
+            if (exp.fn_name == h->fn_name) {
+                h->cross_module_unresolved = false;
+                h->cross_module_id = exp.module_id;
+                h->cross_module_slot = exp.slot;
+                h->cross_module_target_mode = static_cast<uint8_t>(exp.dispatch_mode);  // Red 7
+                Type t = type_i64();
+                t.is_fn_handle = true;
+                t.is_cross_module_handle = true;
+                if (exp.unknown_sig) {
+                    // K1/F4: a handle to a signature-less (v1 .em) export
+                    // would be a bare `fn` whose real target layout was
+                    // never checked against the scalar-safe rule.
+                    sema_err("'&" + h->module_alias + "::" + h->fn_name +
+                        "' targets an export with no recorded signature (v1 .em); "
+                        "handles to signature-less exports are not allowed",
+                        h->loc.line, h->loc.col);
+                    e.ty = err_type(); return e.ty;
+                }
+                {
+                    std::string bad;
+                    if (!xmod_struct_identity_ok(exp, bad)) {
+                        sema_err("'&" + h->module_alias + "::" + h->fn_name + "': struct '" + bad +
+                            "' in its signature does not have the same layout in both modules "
+                            "(or the module publishes no layout for it)", h->loc.line, h->loc.col);
+                        e.ty = err_type(); return e.ty;
+                    }
+                }
+                // K1-XMOD-HANDLE-SPACE: calling through this handle would
+                // pass this module's intra handles / lambdas into, or take
+                // the target module's intra handles out of, the other
+                // module's dispatch space.
+                {
+                    bool callable = type_contains_callable(&exp.ret);
+                    for (const auto& p : exp.params) callable = callable || type_contains_callable(&p);
+                    if (callable) {
+                        sema_err("'&" + h->module_alias + "::" + h->fn_name + "': its signature holds a fn "
+                            "handle / lambda, which cannot cross a module boundary" +
+                            std::string(HINT_XMOD_CALLABLE), h->loc.line, h->loc.col);
+                        e.ty = err_type(); return e.ty;
+                    }
+                }
+                t.has_recorded_sig = true;
+                for (const auto& p : exp.params)
+                    t.recorded_params.push_back(std::make_shared<Type>(p));
+                t.recorded_ret = std::make_shared<Type>(exp.ret);
+                e.ty = intern(t); return e.ty;
+            }
+        }
+        // F1 visibility (mirrors the cross-module CALL path): the module IS
+        // registered but no exported fn matches — the target is private or
+        // undefined, so it is not part of the module's public surface.
+        sema_err("'&" + h->module_alias + "::" + h->fn_name +
+            "' targets a function that is not exported by module '" +
+            h->module_alias + "' (it is private or undefined)",
+            h->loc.line, h->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    auto* id = ast_as<Ident*>(h->operand.get());
+    if (!id) {
+        sema_err("'&' may only be applied to a function name, not an expression", h->loc.line, h->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    auto sit = script_slots->find(id->name);
+    // `&f` inside namespace M gives M::f first, then the top-level f (GA-DIAG-03 polish: same order as a call)
+    if (!current_ns.empty() && id->name.find("::") == std::string::npos) {
+        auto qit = script_slots->find(current_ns + "::" + id->name);
+        if (qit != script_slots->end()) {
+            if (sit != script_slots->end())
+                sema_warn("inside namespace '" + current_ns + "', '&" + id->name + "' now means '&" + current_ns + "::" + id->name +
+                    "' (before, the top-level '" + id->name + "' won); rename one of the two functions to say which you want",
+                    h->loc.line, h->loc.col);
+            id->name = current_ns + "::" + id->name; sit = qit;
+        }
+    }
+    if (sit == script_slots->end()) {
+        sema_err("'" + id->name + "' is not a script function in this module "
+            "(cannot take a handle of a native or an unknown name)",
+            h->loc.line, h->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    h->slot = sit->second;
+    // Build a fn-handle type carrying the source fn's recorded signature,
+    // so a `let h = &fib; h(5);` call checks 5 against fib's (i64) param (§4.4).
+    Type t = type_i64();
+    t.is_fn_handle = true;
+    // K1-NS-HANDLE: the slot came from script_slots, keyed by QUALIFIED
+    // name; the signature must come from the SAME fn. A bare-name match
+    // paired `&f`'s slot with an earlier-declared `N::f`'s signature
+    // (call any fn with any word layout).
+    const FuncDecl* target = find_fn_by_key(id->name);
+    // K1: a handle must carry its target's real signature. A slot with no
+    // FuncDecl in this program would yield a signature-less (bare) handle
+    // that skipped the scalar-safe gate; a synthetic lambda fn expects a
+    // hidden env first argument, so a plain handle to it would let the
+    // script choose the env pointer.
+    if (!target) {
+        sema_err("'&" + id->name + "': no function declaration with that name in this module",
+            h->loc.line, h->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    if (target->is_lambda) {
+        sema_err("'&" + id->name + "' names a compiler-generated lambda body; take the lambda "
+            "value itself instead", h->loc.line, h->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    // TS7 / F89: the slot comes from the same FuncDecl as the signature
+    // (a legacy bare-name host map can name a different fn's slot).
+    if (target->slot >= 0) h->slot = target->slot;
+    t.has_recorded_sig = true;
+    for (auto& p : target->params) t.recorded_params.push_back(p.ty);
+    t.recorded_ret = std::make_shared<Type>(*target->ret);
+    e.ty = intern(t); return e.ty;
+}
+
+const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected, bool allow_struct_ret_call) {
+    if (!hidden_calls.empty() && hidden_calls.count(c)) { e.ty = err_type(); return e.ty; }
+    // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §4.3): handle(args).
+    // The target is a RUNTIME i64 fn handle, not a compile-time-known name.
+    // Type the target; it must be a fn handle. If it carries a recorded sig,
+    // check args against it; if bare `fn` (no recorded sig, e.g. a param),
+    // args are unchecked at the type level — the runtime guard (§5) still
+    // validates the handle is a registered slot before dispatch.
+    if (c->indirect_target) {
+        const Type* tt = check_expr(*c->indirect_target);
+        if (tt && tt->is_lambda) {
+            // Direct invocation of a lambda-producing expression, e.g. `(make_counter(1))()`.
+            c->lambda_target = std::move(c->indirect_target);
+            c->is_lambda_call = true;
+            size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+            if (nargs != tt->recorded_params.size()) {
+                sema_err("lambda call has " + std::to_string(nargs) +
+                    " arg(s) but the lambda takes " +
+                    std::to_string(tt->recorded_params.size()),
+                    c->loc.line, c->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
+            size_t i = 0;
+            for (auto& a : c->args) {
+                const Type* want = tt->recorded_params[i++].get();
+                const Type* got = check_script_arg_value(a, want);
+                if (!types_compatible(want, got))
+                    sema_err("lambda argument type mismatch (expected " + want->to_string() +
+                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                        a->loc.line, a->loc.col);
+                reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
+                reject_by_ref_lambda_escape(*a);
+            }
+            e.ty = intern(*tt->recorded_ret);
+            return e.ty;
+        }
+        if (!tt || !tt->is_fn_handle) {
+            sema_err("call target must be a function handle (fn), got '" +
+                (tt ? tt->to_string() : std::string("?")) + "'",
+                c->loc.line, c->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        c->is_indirect = true;
+        if (tt->has_recorded_sig) {
+            size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+            if (nargs != tt->recorded_params.size()) {
+                sema_err("function handle call has " + std::to_string(nargs) +
+                    " arg(s) but the function takes " +
+                    std::to_string(tt->recorded_params.size()),
+                    c->loc.line, c->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
+            size_t i = 0;
+            if (c->receiver) {
+                const Type* want = tt->recorded_params[0].get();
+                const Type* got = check_script_arg_value(c->receiver, want);
+                if (!types_compatible(want, got))
+                    sema_err("function handle receiver type mismatch (expected " + want->to_string() +
+                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                        c->receiver->loc.line, c->receiver->loc.col);
+                // C5 (indirect / fn-handle call): callee body not visible.
+                reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
+                    "a function handle call", 0);
+                ++i;
+            }
+            for (auto& a : c->args) {
+                const Type* want = tt->recorded_params[i++].get();
+                const Type* got = check_script_arg_value(a, want);
+                if (!types_compatible(want, got))
+                    sema_err("function handle argument type mismatch (expected " + want->to_string() +
+                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                        a->loc.line, a->loc.col);
+                // C5 (indirect / fn-handle call): callee body not visible.
+                reject_local_view_slice_arg_opaque_callee(*c, *a,
+                    "a function handle call", i);
+            }
+            e.ty = intern(*tt->recorded_ret);
+        } else {
+            check_bare_fn_call_args(*c, "a bare `fn` handle");
+            e.ty = intern(type_i64());   // default ret for a bare-`fn` call
+        }
+        return e.ty;
+    }
+    if (tc_try_builtin_call(*c)) return c->ty;   // GA-LANG-14: len / cap of a bounded list
+    // f-string interpolation sentinel (Item D - synthesized by the
+    // parser's build_fstring_expr around every {expr} segment, never
+    // user-callable). Resolve BEFORE the normal natives lookup below:
+    // check the sole inner sub-expression with no type hint, then
+    // retarget this call to whichever real converter fits its resolved
+    // type, reusing CallExpr's existing is_native/native_fn stamp
+    // fields - no new AST fields needed, and codegen (which only ever
+    // sees a normal resolved-native CallExpr by the time it runs) needs
+    // no changes at all.
+    if (c->name == "__fstring_to_string") {
+        const Type* it = check_expr(*c->args[0]);
+        if (c->args.size() == 2) return check_fstring_spec(*c, e, it);   // GA-LANG-16: {value:spec}
+        std::string conv;
+        if (it && it->prim==Prim::I64 && it->struct_name=="string") conv = "string_identity";
+        else if (it && it->is_bool())                               conv = "string_from_bool";
+        // F136: an UNSIGNED value goes through string_from_u64 (a u64
+        // above INT64_MAX printed as a negative number through
+        // string_from_i64). Narrower unsigned values are zero-extended
+        // words, so either converter prints them; a host whose native
+        // table predates string_from_u64 keeps the old i64 conversion.
+        else if (it && is_num_int(it) && it->is_uint() && natives->count("string_from_u64"))
+                                                                     conv = "string_from_u64";
+        else if (it && is_num_int(it))                                conv = "string_from_i64"; // signed ints of every width: codegen passes a sign-extended 8-byte value
+        else if (it && it->prim==Prim::F32)                         conv = "string_from_f32";
+        else if (it && it->prim==Prim::F64)                         conv = "string_from_f64";
+        else if (it && it->is_slice && it->elem && it->elem->prim==Prim::U8) conv = "string_from_slice";
+        else {
+            sema_err("cannot interpolate a value of type '" + (it ? it->to_string() : std::string("?")) +
+                "' into an f-string", c->loc.line, c->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        auto cit = natives->find(conv);
+        if (cit == natives->end()) {
+            sema_err("f-strings are not available here: this host has no string extension (no native '" + conv + "'); in a console cart draw the parts one after another with text(\"...\") and num(value)", c->loc.line, c->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        c->name = conv;
+        c->is_native = true;
+        c->native_fn = cit->second.fn_ptr;
+        c->native_binding_name = cit->first;
+        e.ty = intern(cit->second.ret);
+        return e.ty;
+    }
+    // v0.5 cross-module call `mod::fn(args)` (docs/MODULES.md §6). Resolve against
+    // the host-provided module export table. Resolved -> stamp the call's
+    // cross_module_id/slot + ret type (so the arg/return type-check below
+    // still works). Unresolved -> deferred trap (NOT a hard error — the
+    // module may register later, §5 step 1/3); ret type is i64 (the handle/
+    // int default — arg checking is skipped, codegen emits a trap stub).
+    if (!c->module_alias.empty()) {
+        // Tier 1 namespaces: if the alias is a namespace (not a module),
+        // resolve Foo::bar as a same-module call to the qualified name.
+        if (namespace_names.count(c->module_alias)) {
+            std::string qualified = c->module_alias + "::" + c->name;
+            auto ssi = script_sigs.find(qualified);
+            if (ssi != script_sigs.end()) {
+                // Found a namespaced fn. Rewrite as a same-module call:
+                // clear module_alias, set name to qualified, fall through
+                // to the normal same-module resolution + arg type-check.
+                c->module_alias.clear();
+                c->cross_module_unresolved = false;
+                c->name = qualified;
+                goto namespace_resolved;
+            } else {
+                sema_err("namespace '" + c->module_alias + "' has no function '" + c->name + "'",
+                    c->loc.line, c->loc.col);
+                for (auto& a : c->args) check_expr(*a);
+                e.ty = intern(type_i64());
+                return e.ty;
+            }
+        }
+        c->cross_module_unresolved = true;  // assume unresolved until found
+        if (module_exports) {
+            auto mit = module_exports->find(c->module_alias);
+            if (mit != module_exports->end()) {
+                for (const auto& exp : mit->second) {
+                    if (exp.fn_name == c->name) {
+                        c->cross_module_unresolved = false;
+                        c->cross_module_id = int(exp.module_id);
+                        c->cross_module_slot = exp.slot;
+                        c->cross_module_target_mode = static_cast<uint8_t>(exp.dispatch_mode);  // Red 7
+                        if (exp.unknown_sig) {
+                            // Security audit K1/F4: a v1 .em export carries no
+                            // signature, so nothing ties the caller's argument
+                            // words to the callee's parameter layout (two i64
+                            // args to a slice-taking export forge a {ptr,len};
+                            // a slice arg to an (i64,i64) export leaks its
+                            // pointer). Calls to signature-less exports are
+                            // rejected; relink against a v2+ .em, whose export
+                            // table records each signature.
+                            sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                                "' targets an export with no recorded signature (v1 .em); "
+                                "calls to signature-less exports are not allowed - rebuild "
+                                "the module as a v2+ .em",
+                                c->loc.line, c->loc.col);
+                            for (auto& a : c->args) check_expr(*a);
+                            e.ty = intern(type_i64());
+                            return e.ty;
+                        }
+                        // F19: structural identity of every struct in the
+                        // signature (nominal equality alone let a same-named
+                        // struct with a different layout cross the boundary).
+                        {
+                            std::string bad;
+                            if (!xmod_struct_identity_ok(exp, bad)) {
+                                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                                    "': struct '" + bad + "' in its signature does not have the "
+                                    "same layout in both modules (or the module publishes no "
+                                    "layout for it)", c->loc.line, c->loc.col);
+                                for (auto& a : c->args) check_expr(*a);
+                                e.ty = intern(type_i64());
+                                return e.ty;
+                            }
+                        }
+                        // JIT export: type the call from the export's ret; check arity.
+                        size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+                        if (nargs != exp.params.size()) {
+                            sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                                "' expects " + std::to_string(exp.params.size()) +
+                                " args, got " + std::to_string(nargs),
+                                c->loc.line, c->loc.col);
+                        }
+                        // check each arg's type against the export's param types
+                        for (size_t i = 0; i < c->args.size() && i < exp.params.size(); ++i) {
+                            const Type* got = check_script_arg_value(c->args[i], &exp.params[i]);
+                            if (!types_compatible(&exp.params[i], got))
+                                sema_err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
+                                    exp.params[i].to_string() + ", got " + got->to_string() + ")" +
+                                    mismatch_hint(&exp.params[i], got, nullptr),
+                                    c->loc.line, c->loc.col);
+                            // C5 (cross-module, JIT export): callee body not visible
+                            // — conservatively reject a stack-backed slice.
+                            reject_local_view_slice_arg_opaque_callee(*c, *c->args[i],
+                                "cross-module call '" + c->module_alias + "::" + c->name + "'",
+                                i + 1);
+                        }
+                        // K1-XMOD-HANDLE-SPACE: an (intra-module) fn handle is a
+                        // slot number in ITS OWN module's dispatch table and a
+                        // lambda's env is a pointer into its creating frame; the
+                        // other module dispatches/reads them in its own table
+                        // under the declared signature (slice forging across
+                        // modules). No fn handle / lambda - bare, recorded, inside
+                        // an aggregate or as the return - crosses a module
+                        // boundary until handles carry a module-qualified form.
+                        for (size_t i = 0; i < exp.params.size(); ++i) {
+                            if (!type_contains_callable(&exp.params[i])) continue;
+                            sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                                "': parameter " + std::to_string(i + 1) + " holds a fn handle / "
+                                "lambda, which cannot cross a module boundary (a handle is a slot "
+                                "in its own module's dispatch table)" + std::string(HINT_XMOD_CALLABLE),
+                                c->loc.line, c->loc.col);
+                        }
+                        if (type_contains_callable(&exp.ret))
+                            sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                                "' returns a fn handle / lambda, which cannot cross a module "
+                                "boundary (it would be dispatched in the wrong module's table)" +
+                                std::string(HINT_XMOD_CALLABLE), c->loc.line, c->loc.col);
+                        e.ty = intern(exp.ret);
+                        return e.ty;
+                    }
+                }
+                // F1 visibility (docs/spec/SPEC_AUDIT_2026-07-10.md F1): the
+                // module IS registered (its alias is in the export table) but
+                // no exported fn matches `c->name`. The callee is either a
+                // module-private helper (`priv fn`) or does not exist; either
+                // way it is NOT part of the module's public surface, so a cross-
+                // module call to it is a compile error, not a deferred trap. The
+                // deferred-trap path below is reserved for a module that has not
+                // registered YET (may register later, §5 step 1/3).
+                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
+                    "' targets a function that is not exported by module '" +
+                    c->module_alias + "' (it is private or undefined)",
+                    c->loc.line, c->loc.col);
+                // Type the call so downstream expr use doesn't cascade; args are
+                // still checked standalone to surface any other errors.
+                for (auto& a : c->args) check_expr(*a);
+                e.ty = intern(type_i64());
+                return e.ty;
+            }
+        }
+        // unresolved: deferred trap. Default ret type to i64 so the call
+        // is usable in i64 contexts (the most common cross-module return).
+        e.ty = intern(type_i64());
+        return e.ty;
+    }
+    namespace_resolved:
+    // plan_GPU_SHADERS 3.3: in a cart with a shader, min, max, clamp and abs (renamed `__min` ... before sema, console_shader.cpp)
+    // are the f32 or the whole-number native, by what their arguments are.
+    if (c->name == "__min" || c->name == "__max" || c->name == "__clamp" || c->name == "__abs") {
+        bool flt = false;
+        for (auto& a : c->args) {
+            const Type* at = check_expr(*a);
+            if (at && at->is_float()) flt = true;
+        }
+        const std::string base = c->name.substr(2);
+        c->name = flt ? (base == "abs" ? std::string("abs") : base + "_f32") : base + "_i64";
+    }
+    // resolve: native first, then script function
+    auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
+    auto sit = script_slots->find(c->name);
+    // inside namespace M, a bare `f()` means M::f first, then the top-level f (a native keeps priority)
+    if (nit == natives->end() && !current_ns.empty() && c->module_alias.empty() &&
+        c->name.find("::") == std::string::npos) {
+        const std::string qualified = current_ns + "::" + c->name;
+        auto qsit = script_slots->find(qualified);
+        if (qsit != script_slots->end() && natives->find(qualified) == natives->end()) {
+            if (sit != script_slots->end())
+                sema_warn("inside namespace '" + current_ns + "', '" + c->name + "()' now means '" + qualified +
+                    "()' (before, the top-level '" + c->name + "()' won); rename one of the two functions "
+                    "to say which you want", c->loc.line, c->loc.col);
+            c->name = qualified;
+            sit = qsit;
+        }
+    }
+    if (nit == natives->end() && sit == script_slots->end()) {
+        // Tier 1 namespaces: if we're inside a namespace, try the qualified
+        // name (CurrentNs::fn) before giving up.
+        if (!current_ns.empty()) {
+            std::string qualified = current_ns + "::" + c->name;
+            auto qsit = script_slots->find(qualified);
+            auto qnit = natives->find(qualified);
+            if (qsit != script_slots->end() || qnit != natives->end()) {
+                c->name = qualified;
+                sit = qsit;
+                nit = qnit;
+                // fall through to the normal resolution below with the qualified name
+                goto resolved_qualified;
+            }
+        }
+        // v1.0 Tier 2 (docs/planning/plan_FUNCTION_REFS.md §4.3): `name(args)` where `name`
+        // is neither a native nor a script fn — but it might be a LOCAL
+        // VARIABLE of fn-handle type (the `let h = &fn; h(args);` case, which
+        // parses identically to a named call). Promote it to an indirect call:
+        // move an Ident referring to the var into indirect_target + recurse.
+        // This closes the parse-time ambiguity (the parser can't know if `h`
+        // is a fn name or a fn-typed var; sema resolves it here).
+        const Var* v = lookup_local_var(c->name);
+        if (v && v->from_outer_frame) {   // F18 backstop (see Var::from_outer_frame)
+            sema_err("lambda body calls '" + c->name + "' from an enclosing frame without "
+                "capturing it", c->loc.line, c->loc.col);
+            for (auto& a : c->args) check_expr(*a);
+            e.ty = intern(type_i64()); return e.ty;
+        }
+        // #20 lambda call: `f(args)` where f is a lambda-typed local. A
+        // lambda value is {slot, env_ptr}; the call prepends env_ptr as the
+        // hidden first arg + dispatches via the slot. Checked here (before
+        // the fn-handle path) because a lambda type is is_lambda, NOT
+        // is_fn_handle — the two are distinct value shapes.
+        if (v && v->ty && v->ty->is_lambda) {
+            auto hid = std::make_unique<Ident>();
+            hid->loc = c->loc; hid->name = c->name; hid->ty = v->ty;
+            c->lambda_target = std::move(hid);
+            c->is_lambda_call = true;
+            // arity + arg type check against the lambda's recorded sig
+            // (the declared params, NOT the hidden env param).
+            size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+            if (nargs != v->ty->recorded_params.size()) {
+                sema_err("lambda call has " + std::to_string(nargs) +
+                    " arg(s) but the lambda takes " +
+                    std::to_string(v->ty->recorded_params.size()),
+                    c->loc.line, c->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
+            // RC44 (C5 for lambda calls): a lambda VALUE's body is not
+            // resolved at this call site (the local may hold any lambda;
+            // its body's retain facts are never computed), so - exactly
+            // as for a fn-handle call - a stack-backed slice argument is
+            // rejected: the body may store it to a global and it would
+            // dangle once this frame returns (stack use-after-return).
+            size_t i = 0;
+            if (c->receiver) {
+                const Type* want = v->ty->recorded_params[0].get();
+                const Type* got = check_script_arg_value(c->receiver, want);
+                if (!types_compatible(want, got))
+                    sema_err("lambda receiver type mismatch (expected " + want->to_string() +
+                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                        c->receiver->loc.line, c->receiver->loc.col);
+                reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
+                ++i;
+            }
+            for (auto& a : c->args) {
+                const Type* want = v->ty->recorded_params[i++].get();
+                const Type* got = check_script_arg_value(a, want);
+                if (!types_compatible(want, got))
+                    sema_err("lambda argument type mismatch (expected " + want->to_string() +
+                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                        a->loc.line, a->loc.col);
+                reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
+                reject_by_ref_lambda_escape(*a);
+            }
+            e.ty = intern(*v->ty->recorded_ret);
+            c->name.clear();
+            return e.ty;
+        }
+        if (v && v->ty && v->ty->is_fn_handle) {
+            auto hid = std::make_unique<Ident>();
+            hid->loc = c->loc; hid->name = c->name; hid->ty = v->ty;
+            c->indirect_target = std::move(hid);
+            c->is_indirect = true;
+            c->name.clear();
+            // re-run as an indirect call (the indirect path at the top of
+            // the CallExpr case). Re-check this same CallExpr by recursing.
+            const Type* tt = v->ty;
+            if (tt->has_recorded_sig) {
+                size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+                if (nargs != tt->recorded_params.size()) {
+                    sema_err("function handle call has " + std::to_string(nargs) +
+                        " arg(s) but the function takes " +
+                        std::to_string(tt->recorded_params.size()),
+                        c->loc.line, c->loc.col);
+                    e.ty = err_type(); return e.ty;
+                }
+                size_t i = 0;
+                if (c->receiver) {
+                    const Type* want = tt->recorded_params[0].get();
+                    const Type* got = check_script_arg_value(c->receiver, want);
+                    if (!types_compatible(want, got))
+                        sema_err("function handle receiver type mismatch (expected " + want->to_string() +
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                            c->receiver->loc.line, c->receiver->loc.col);
+                    // C5 (indirect / fn-handle call): callee body not visible.
+                    reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
+                        "a function handle call", 0);
+                    ++i;
+                }
+                for (auto& a : c->args) {
+                    const Type* want = tt->recorded_params[i++].get();
+                    const Type* got = check_script_arg_value(a, want);
+                    if (!types_compatible(want, got))
+                        sema_err("function handle argument type mismatch (expected " + want->to_string() +
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                            a->loc.line, a->loc.col);
+                    // C5 (indirect / fn-handle call): callee body not visible.
+                    reject_local_view_slice_arg_opaque_callee(*c, *a,
+                        "a function handle call", i);
+                }
+                e.ty = intern(*tt->recorded_ret);
+            } else {
+                check_bare_fn_call_args(*c, "a bare `fn` handle");
+                e.ty = intern(type_i64());
+            }
+            return e.ty;
+        }
+        // Callable struct field call: `obj.field(args)` where `obj` is a
+        // struct or `*Struct` and `field` is a lambda/fn-handle field.
+        if (c->receiver) {
+            const Type* rty = check_expr(*c->receiver);
+            const Type* sty = (rty && rty->is_gc_ref && rty->elem) ? rty->elem.get() : rty;
+            const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
+            if (c->name == "len" && c->args.empty() && len_struct_callable && rty) {
+                // GA-LANG-04: `x.len()` left for the type (see rewrite_len_slot).
+                const bool lenable = ast_as<const StringLit*>(c->receiver.get()) ||
+                    rty->is_slice || (rty->array_len > 0 && !rty->is_gc_ref);
+                if (lenable && !layout) {
+                    c->len_pending = true;
+                    e.ty = intern(type_i64());
+                    return e.ty;
+                }
+            }
+            if (layout) {
+                auto fit = layout->fields.find(c->name);
+                if (fit != layout->fields.end() && fit->second.ty &&
+                    (fit->second.ty->is_lambda || fit->second.ty->is_fn_handle)) {
+                    const Type* fty = fit->second.ty;
+                    auto fe = std::make_unique<FieldExpr>();
+                    fe->loc = c->loc;
+                    fe->base = std::move(c->receiver);
+                    fe->field = c->name;
+                    fe->ty = fty;
+                    c->name.clear();
+                    if (fty->is_lambda) {
+                        c->lambda_target = std::move(fe);
+                        c->is_lambda_call = true;
+                        if (c->args.size() != fty->recorded_params.size()) {
+                            sema_err("lambda call has " + std::to_string(c->args.size()) +
+                                " arg(s) but the lambda takes " +
+                                std::to_string(fty->recorded_params.size()),
+                                c->loc.line, c->loc.col);
+                            e.ty = err_type(); return e.ty;
+                        }
+                        for (size_t i = 0; i < c->args.size(); ++i) {
+                            const Type* want = fty->recorded_params[i].get();
+                            const Type* got = check_script_arg_value(c->args[i], want);
+                            if (!types_compatible(want, got))
+                                sema_err("lambda argument type mismatch (expected " + want->to_string() +
+                                    ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                                    c->args[i]->loc.line, c->args[i]->loc.col);
+                            reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
+                            reject_by_ref_lambda_escape(*c->args[i]);
+                        }
+                        e.ty = intern(*fty->recorded_ret);
+                        return e.ty;
+                    } else {
+                        c->indirect_target = std::move(fe);
+                        c->is_indirect = true;
+                        if (fty->has_recorded_sig) {
+                            if (c->args.size() != fty->recorded_params.size()) {
+                                sema_err("function handle call has " + std::to_string(c->args.size()) +
+                                    " arg(s) but the function takes " +
+                                    std::to_string(fty->recorded_params.size()),
+                                    c->loc.line, c->loc.col);
+                                e.ty = err_type(); return e.ty;
+                            }
+                            for (size_t i = 0; i < c->args.size(); ++i) {
+                                const Type* want = fty->recorded_params[i].get();
+                                const Type* got = check_script_arg_value(c->args[i], want);
+                                if (!types_compatible(want, got))
+                                    sema_err("function handle argument type mismatch (expected " + want->to_string() +
+                                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
+                                        c->args[i]->loc.line, c->args[i]->loc.col);
+                                reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
+                            }
+                            e.ty = intern(*fty->recorded_ret);
+                        } else {
+                            check_bare_fn_call_args(*c, "a bare `fn` handle");
+                            e.ty = intern(type_i64());
+                        }
+                        return e.ty;
+                    }
+                }
+            }
+        }
+        if (c->name == "len" && v && !len_callable_type(v->ty)) {
+            sema_err("'len' here is the local variable 'len' (" + (v->ty ? v->ty->to_string() : "?") +
+                "), which hides the builtin len(); write x.len", c->loc.line, c->loc.col);
+            e.ty = intern(type_i64()); return e.ty;
+        }
+        {
+            std::string unk = "unknown function '" + c->name + "'";
+            if (c->module_alias.empty() && !c->receiver) {
+                if (const Var* lv = lookup_local_var(c->name); lv && lv->ty)
+                    unk += "; '" + c->name + "' is a variable of type " + lv->ty->to_string() + ", not a function";
+                else unk += did_you_mean(c->name, fn_candidates());
+            }
+            if ((c->name == "len" || c->name == "cap" || c->name == "pop" || c->name == "push" ||
+                 c->name == "insert" || c->name == "remove" || c->name == "remove_swap" || c->name == "clear") &&
+                c->module_alias.empty()) {
+                const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
+                if (a1 && tc::is_pure_path(*a1) && !c->receiver) {
+                    // `push(nope, 1)`: an undefined / ill-typed list path is the real error
+                    const size_t e0 = errs.size();
+                    check_expr(*c->args[0]);
+                    if (errs.size() > e0) { e.ty = err_type(); return e.ty; }
+                }
+                if (a1 && !tc::is_pure_path(*a1) && tc_arg_is_list(*c))
+                    unk += " (the bounded-list builtin needs a variable path such as `pool` or "
+                           "`world.pools[k]` as its first argument)";
+            }
+            sema_err(unk, c->loc.line, c->loc.col);
+        }
+        e.ty = err_type(); return e.ty;
+    }
+    resolved_qualified:
+    const Type* ret_ty;
+    const std::vector<Type>* params;
+    if (nit != natives->end()) {
+        // permission gate (docs/spec/SAFETY_AND_SANDBOX.md Section 6): a native
+        // requiring permission bits is only callable from a module compiled
+        // with every required bit. Compile-time check (zero runtime cost).
+        if (!has_required_perms(perms, nit->second.permission)) {
+            sema_err("function '" + c->name + "' requires " +
+                missing_perms_name(perms, nit->second.permission) + " permission",
+                c->loc.line, c->loc.col);
+        }
+        if (first_native_code_call.empty() &&
+            nit->second.permission == PERM_NATIVE_CODE &&
+            (nit->first == "call_raw" || nit->first == "make_executable")) {
+            first_native_code_call = nit->first;
+        }
+        c->is_native = true; c->native_fn = nit->second.fn_ptr;
+        c->native_binding_name = nit->first;
+        ret_ty = &nit->second.ret; params = &nit->second.params;
+        if (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice)
+            sema_err("native function '" + c->name + "' returns a fixed array " + ret_ty->to_string() +
+                " by value (the C ABI decays arrays to pointers); return a slice or write through a slice parameter",
+                c->loc.line, c->loc.col);
+        // arity + arg type check (method call: receiver is arg[0])
+        size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+        if (nargs != params->size()) {
+            sema_err("function '" + c->name + "' expects " + std::to_string(params->size()) +
+                " args, got " + std::to_string(nargs), c->loc.line, c->loc.col);
+        } else {
+            size_t off = 0;
+            if (c->receiver) {
+                const Type* want = &(*params)[0];
+                const Type* got = check_value(c->receiver, want);
+                if (!types_compatible(want, got))
+                    sema_err("receiver of '" + c->name + "': expected " +
+                        want->to_string() + ", got " + got->to_string() +
+                        (c->name == "thread_spawn"
+                             ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
+                               "worker and pass extra state through a global"
+                             : mismatch_hint(want, got, c->receiver.get())),
+                        c->receiver->loc.line, c->receiver->loc.col);
+                check_struct_arg_shape(*c->receiver, want);
+                reject_fixed_array_native_arg(want, *c->receiver);
+                reject_large_native_aggregate(want, c->receiver->loc);
+                check_native_entry_shape(nit->first, 0, got, c->receiver->loc);   // RC52
+                // C3 (slice-escape safety Stage 2): a `retains=true` native
+                // may store a slice ptr past the call. A stack-backed slice
+                // (ViewExpr over a fixed array, or an encrypted StringLit
+                // temp) receiver would dangle once the backing frame dies.
+                if (nit->second.retains && got && got->is_slice &&
+                    is_local_array_view(*c->receiver))
+                    sema_err("cannot pass a slice derived from a stack local to native '" +
+                        c->name + "' (receiver); the native retains the pointer "
+                        "past the call, so it would outlive the frame. "
+                        "Materialize it to a `string` handle or a rodata/global-"
+                        "backed slice first.",
+                        c->receiver->loc.line, c->receiver->loc.col);
+                if (nit->second.retains && got && got->is_lambda)
+                    report_lambda_env_escape(*c->receiver,
+                        "passed to retaining native '" + c->name + "'");
+                else
+                    reject_by_ref_lambda_escape(*c->receiver);
+                off = 1;
+            }
+            for (size_t i = 0; i < c->args.size(); ++i) {
+                const Type* want = &(*params)[off + i];
+                const Type* got = check_value(c->args[i], want);
+                // the list natives take the address of a place as `u8[]`; they check it themselves (list_store.cpp)
+                const bool list_place_arg = i == 0 && got && got->is_slice &&
+                                            (c->name.rfind("__ember_list_", 0) == 0 || c->name.rfind("__ember_map_", 0) == 0);
+                if (!list_place_arg && !types_compatible(want, got))
+                    sema_err(std::string(((c->name == "__gget_i" || c->name == "__gget_f") && i >= 1)   // the console's grid read: say it as the author wrote it
+                                 ? std::string(i == 1 ? "the first" : "the second") + " index of a grid read `name[x, y]`: expected "
+                                 : "arg " + std::to_string(i+1) + " of '" + (c->name.rfind("__before", 0) == 0 ? c->name.substr(2) : c->name) + "': expected ") +
+                        want->to_string() + ", got " + got->to_string() +
+                        (c->name == "thread_spawn" && off + i == 0
+                             ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
+                               "worker and pass extra state through a global"
+                             : mismatch_hint(want, got, c->args[i].get())),
+                        c->args[i]->loc.line, c->args[i]->loc.col);
+                check_struct_arg_shape(*c->args[i], want);
+                reject_fixed_array_native_arg(want, *c->args[i]);
+                reject_large_native_aggregate(want, c->args[i]->loc);
+                check_native_entry_shape(nit->first, off + i, got, c->args[i]->loc);   // RC52
+                // C3 (slice-escape safety Stage 2): a `retains=true` native
+                // may store a slice ptr past the call (the annotation surface
+                // for a future retaining native). A stack-backed slice arg
+                // would dangle once the backing frame dies — reject at the
+                // call site. A copying native (retains=false, the default —
+                // string_from_slice copies the bytes into a host-owned
+                // std::string during the call) is allowed: the bytes are
+                // copied out before the frame dies. No shipped native
+                // retains, so this guard fires only for an explicitly
+                // retains-tagged native.
+                if (nit->second.retains && got && got->is_slice &&
+                    is_local_array_view(*c->args[i]))
+                    sema_err("cannot pass a slice derived from a stack local to native '" +
+                        c->name + "' (arg " + std::to_string(i+1) + "); the native "
+                        "retains the pointer past the call, so it would outlive "
+                        "the frame. Materialize it to a `string` handle or a "
+                        "rodata/global-backed slice first.",
+                        c->args[i]->loc.line, c->args[i]->loc.col);
+                if (nit->second.slice_written && got && got->is_slice && !const_view_source(*c->args[i]).empty())
+                    // the host says this native writes its slice: const data and the key of a map walk cannot go there (a changed key
+                    // would stay in the map under its old hash)
+                    sema_err("'" + c->name + "' writes through parameter " + std::to_string(i + 1) + "; '" + const_view_source(*c->args[i]) +
+                        "' is const (copy it into a buffer of your own first)", c->args[i]->loc.line, c->args[i]->loc.col);
+                else if (!nit->second.slice_readonly)   // a native that never writes its slices (the list and map natives) is no write
+                    check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
+                if (nit->second.retains && got && got->is_lambda)
+                    report_lambda_env_escape(*c->args[i],
+                        "passed to retaining native '" + c->name + "'");
+                else
+                    reject_by_ref_lambda_escape(*c->args[i]);
+            }
+            // Compile-time assertion folding (efficiency ask, part 2):
+            // when BOTH arguments to an assert_eq_* call are compile-time
+            // constants, resolve the comparison NOW instead of leaving a
+            // real runtime call+trap for something that can never
+            // meaningfully fail differently at runtime. A passing
+            // constant assertion costs nothing at all once elided
+            // (codegen's CallExpr case skips emission entirely when
+            // c->elided - see codegen.cpp); a failing one is caught here,
+            // immediately, as a normal compile error instead of only
+            // surfacing whenever that code path happens to execute.
+            //
+            // Left completely untouched when either argument is NOT a
+            // constant (the overwhelmingly common case - asserting on a
+            // computed/runtime value): a real native call is emitted,
+            // exactly as today, still gracefully caught by the crash
+            // guard if it ever traps.
+            if (!c->receiver && c->args.size() == 2) {
+                if (c->name == "assert_eq_i64") {
+                    int64_t a, b;
+                    if (try_eval_const_i64(*c->args[0], a, checked_arith_) && try_eval_const_i64(*c->args[1], b, checked_arith_)) {
+                        if (a == b) c->elided = true;
+                        else sema_err("assert_eq_i64(" + std::to_string(a) + ", " + std::to_string(b) +
+                                 ") fails at compile time (constant operands do not compare equal)",
+                                 c->loc.line, c->loc.col);
+                    }
+                } else if (c->name == "assert_eq_f32") {
+                    float a, b;
+                    if (try_eval_const_f32(*c->args[0], a) && try_eval_const_f32(*c->args[1], b)) {
+                        if (a == b) c->elided = true;
+                        else sema_err("assert_eq_f32(" + std::to_string(a) + ", " + std::to_string(b) +
+                                 ") fails at compile time (constant operands do not compare equal)",
+                                 c->loc.line, c->loc.col);
+                    }
+                } else if (c->name == "assert_eq_bool") {
+                    bool a, b;
+                    if (try_eval_const_bool(*c->args[0], a, checked_arith_) && try_eval_const_bool(*c->args[1], b, checked_arith_)) {
+                        if (a == b) c->elided = true;
+                        else sema_err(std::string("assert_eq_bool(") + (a?"true":"false") + ", " + (b?"true":"false") +
+                                 ") fails at compile time (constant operands do not compare equal)",
+                                 c->loc.line, c->loc.col);
+                    }
+                } else if (c->name == "assert_eq_str") {
+                    auto* sa = ast_as<StringLit*>(c->args[0].get());
+                    auto* sb = ast_as<StringLit*>(c->args[1].get());
+                    if (sa && sb) {
+                        if (sa->s == sb->s) c->elided = true;
+                        else sema_err("assert_eq_str(\"" + sa->s + "\", \"" + sb->s +
+                                 "\") fails at compile time (constant operands do not compare equal)",
+                                 c->loc.line, c->loc.col);
+                    }
+                }
+            }
+        }
+    } else {
+        c->is_native = false; c->script_slot = sit->second;
+        // TS7 / F89: the call is type-checked against the FuncDecl whose
+        // qualified key is c->name (script_sigs uses the same key), so
+        // the dispatch slot must come from that SAME FuncDecl - not from
+        // the host's name map, which a legacy host keys by bare name
+        // (`foo` and `Ns::foo` collide, last wins: a call type-checked as
+        // `foo` dispatched into `Ns::foo`'s body). A name the host map
+        // knows but this module does not declare is an error, never an
+        // unchecked void-typed call.
+        const FuncDecl* tf = ce_find_fn(c->name);
+        if (tf && !tf->is_lambda && !script_sigs.count(c->name)) tf = nullptr;
+        if (!tf) {
+            sema_err("'" + c->name + "' has a dispatch slot in the host's slot map but no "
+                "function declaration of that name in this module; declare it, or build the slot "
+                "map for this module with assign_script_slots", c->loc.line, c->loc.col);
+            for (auto& a : c->args) check_expr(*a);
+            e.ty = intern(type_i64());
+            return e.ty;
+        }
+        if (tf->slot >= 0) c->script_slot = tf->slot;
+        // K1: a synthetic lambda body (`__lambda_N`) takes a hidden env
+        // pointer as its first argument; calling it by name would let the
+        // script pass any address as the env (arbitrary read/write
+        // through its captures). Only the lambda value may call it.
+        if (tf->is_lambda) {
+            sema_err("'" + c->name + "' names a compiler-generated lambda body and cannot be "
+                "called directly", c->loc.line, c->loc.col);
+            for (auto& a : c->args) check_expr(*a);
+            e.ty = intern(type_i64());
+            return e.ty;
+        }
+        auto ssi = script_sigs.find(c->name);
+        if (ssi != script_sigs.end()) {
+            ret_ty = ssi->second.ret;
+            size_t total = ssi->second.params.size();
+            size_t required = ssi->second.required_count;
+            // arity (now a range, to allow trailing defaulted args) + arg type check
+            if (c->args.size() < required || c->args.size() > total) {
+                sema_err("function '" + c->name + "' expects " +
+                    (required == total ? std::to_string(total)
+                                        : std::to_string(required) + "-" + std::to_string(total)) +
+                    " args, got " + std::to_string(c->args.size()), c->loc.line, c->loc.col);
+            } else {
+                // splice synthesized literals for missing trailing args
+                // directly onto c->args (the real, owned vector on the
+                // CallExpr node) BEFORE the check loop below, so codegen
+                // - which walks c->args directly, after all of sema has
+                // run - sees the filled-in arguments too, indistinguishable
+                // from explicit ones.
+                for (size_t i = c->args.size(); i < total; ++i) {
+                    const DefaultValue& dv = *ssi->second.defaults[i];
+                    ExprPtr synth;
+                    switch (dv.kind) {
+                    case DefaultValue::Kind::Int: {
+                        auto lit = std::make_unique<IntLit>(); lit->loc = c->loc; lit->v = dv.i;
+                        synth = std::move(lit); break;
+                    }
+                    case DefaultValue::Kind::Float: {
+                        auto lit = std::make_unique<FloatLit>(); lit->loc = c->loc; lit->v = dv.f; lit->is_f32 = dv.f_is_f32;
+                        synth = std::move(lit); break;
+                    }
+                    case DefaultValue::Kind::Bool: {
+                        auto lit = std::make_unique<BoolLit>(); lit->loc = c->loc; lit->v = dv.b;
+                        synth = std::move(lit); break;
+                    }
+                    case DefaultValue::Kind::String: {
+                        auto lit = std::make_unique<StringLit>(); lit->loc = c->loc; lit->s = dv.s;
+                        synth = std::move(lit); break;
+                    }
+                    default: break; // Kind::None here would be a signature-validation bug
+                    }
+                    c->args.push_back(std::move(synth));
+                }
+                for (size_t i = 0; i < c->args.size(); ++i) {
+                    const Type* want = ssi->second.params[i];
+                    const Type* got = check_script_arg_value(c->args[i], want);
+                    if (want && want->list_ref && tc_is_glist(got) && want->elem &&
+                        got->struct_name + "$c" == want->elem->struct_name) {
+                        // GA-LANG-14 phase 2: a list passed to `l: T[..]` is passed by reference: the callee gets its place
+                        if (!tc::is_pure_path(*c->args[i])) {
+                            sema_err("pass the list itself, by name (`trail`, `world.walls`), to '" + c->name + "'",
+                                c->args[i]->loc.line, c->args[i]->loc.col);
+                            got = want;   // said: no second message about the type
+                        } else {
+                            const Loc al = c->args[i]->loc;
+                            c->args[i] = tc_glist_place(std::move(c->args[i]), got, al);
+                            got = c->args[i]->ty;
+                        }
+                    }
+                    if (!types_compatible(want, got))
+                        sema_err((c->name.compare(0, 14, "ember_arr_get_") == 0   // the console's zero-outside read of a game array in shader code: the author wrote `name[i]`
+                                      ? "the index of `" + c->name.substr(14) + "[...]`"
+                                      : "arg " + std::to_string(i+1) + " of '" + c->name + "'") +
+                            ": expected " + want->to_string() + ", got " + got->to_string() +
+                            (want->list_ref ? (tc_is_list(got) ? std::string() :
+                                got->is_slice ? "; pass the list itself, not a view of it (a view cannot grow)" : std::string())
+                                            : (want->is_slice && tc_is_list(got)) ? "; pass a view of the list: `" + expr_chain_text(*c->args[i]) + "[..]`"
+                                            : std::string()) +
+                            mismatch_hint(want, got, c->args[i].get()),
+                            c->args[i]->loc.line, c->args[i]->loc.col);
+                    check_struct_arg_shape(*c->args[i], want);
+                    // C5 retain guard (slice-escape safety Stage 2): this
+                    // param is in the callee's retained_params set — the
+                    // callee stores it (or a value derived from it) to a
+                    // GLOBAL inside its body, so the slice ptr escapes the
+                    // frame via the callee's global store (invisible to the
+                    // caller's own C1/C2 guards, since the param is not
+                    // localview from the callee's perspective). Reject a
+                    // stack-backed slice arg at the call site. A BORROWED
+                    // param (returned, not stored) is NOT rejected here —
+                    // instead is_local_array_view() tags the call result
+                    // localview and the caller's own escape guards catch
+                    // the escape at the actual escape point (this is what
+                    // keeps return_slice_defer working).
+                    if (ssi->second.retained_params.count(i) && got && got->is_slice &&
+                        is_local_view_value(got, *c->args[i]) && is_map_view(*c->args[i]))
+                        sema_err("cannot pass a key or a text of a map to '" + c->name + "' (arg " + std::to_string(i+1) +
+                            "); the callee retains the pointer (stores it to a global)" + MAP_VIEW_WHY,
+                            c->args[i]->loc.line, c->args[i]->loc.col);
+                    else
+                    if (ssi->second.retained_params.count(i) &&
+                        is_local_view_value(got, *c->args[i]))
+                        sema_err("cannot pass a slice derived from a stack local to '" +
+                            c->name + "' (arg " + std::to_string(i+1) + "); the callee "
+                            "retains the pointer (stores it to a global), so it would "
+                            "outlive the frame. Materialize it to a `string` handle or "
+                            "a rodata/global-backed slice first.",
+                            c->args[i]->loc.line, c->args[i]->loc.col);
+                    check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, &ssi->second);   // GA-SAFE-01b
+                    reject_by_ref_lambda_escape(*c->args[i]);
+                }
+            }
+            params = nullptr;
+        } else {
+            ret_ty = intern(type_void()); params = nullptr;
+        }
+    }
+    // A struct-returning call is allowed as a `let x: T = f(...);`
+    // initializer, a `return f(...);` value (see check_expr's
+    // allow_struct_ret_call doc comment), OR - when `expected` is a
+    // registered struct of the SAME type - as a struct-by-value call
+    // argument (e.g. `v3_dot(v3_up(), v3_up())`). The arg-slot case is
+    // gated here by the matching `expected` type so a struct-returning
+    // call used as a bare discarded statement (expected == nullptr) or as
+    // the base of a field access (expected == nullptr) is still rejected;
+    // a struct-returning call of a MISMATCHED struct used as an arg is
+    // rejected by types_compatible above (it never reaches here with a
+    // matching expected). Codegen materializes the arg case into a
+    // compiler-hidden temp frame slot (CG::eval's CallExpr struct-arg
+    // stash), reusing the existing hidden-pointer / arg-copy machinery.
+    if (is_by_value_aggregate(ret_ty) && !allow_struct_ret_call &&
+        !(expected && is_by_value_aggregate(expected) && ret_ty->same(*expected))) {
+        const std::string tname = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+            ? ("fixed array " + ret_ty->to_string())
+            : ("struct '" + ret_ty->struct_name + "'");
+        const std::string tshort = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+            ? ret_ty->to_string()
+            : ret_ty->struct_name;
+        sema_err("a call returning " + tname + " is only allowed as a "
+            "`let x: " + tshort + " = " + c->name + "(...);` initializer, a "
+            "`return " + c->name + "(...);` value, or a by-value argument of "
+            "type '" + tshort + "'", c->loc.line, c->loc.col);
+    }
+    e.ty = ret_ty; return ret_ty;
+}
+
+const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
+    // Left-spine pre-check (stack-overflow hardening): a flat chain
+    // `a + b + c + ...` (or an f-string, which desugars to one) is a
+    // left-leaning BinExpr spine, and checking it by plain recursion costs
+    // one check_expr frame (several KB in Release builds) per term. For a
+    // long spine, check the spine's BinExpr nodes bottom-up in a loop
+    // instead, caching each result so the parent's `check_expr(*b->lhs)`
+    // below is a lookup. Each node is still checked exactly once, with the
+    // same arguments (lhs is always checked with no expected type) and in
+    // the same left-to-right order as the recursive walk.
+    const Type* lt = nullptr;
+    auto cached = prechecked_lhs.find(b->lhs.get());
+    if (cached != prechecked_lhs.end()) {
+        lt = cached->second;
+        prechecked_lhs.erase(cached);
+    } else {
+        std::vector<BinExpr*> spine;
+        for (auto* x = ast_as<BinExpr*>(b->lhs.get()); x; x = ast_as<BinExpr*>(x->lhs.get())) {
+            if (prechecked_lhs.count(x)) break;
+            spine.push_back(x);
+        }
+        if (spine.size() > 32) {
+            for (size_t k = spine.size(); k-- > 0;) {
+                const Type* t = check_expr(*spine[k]);
+                prechecked_lhs[spine[k]] = t;
+            }
+            cached = prechecked_lhs.find(b->lhs.get());
+            lt = cached->second;
+            prechecked_lhs.erase(cached);
+        } else {
+            // a literal lhs is re-checked with the rhs type below, which is
+            // where a wide (u64-only) literal gets its type
+            const bool lit_lhs = ast_as<IntLit*>(b->lhs.get()) != nullptr;
+            const bool saved = defer_wide_check;
+            if (lit_lhs) defer_wide_check = true;
+            // a float literal expression takes the wanted float type (`let f: f32 = 0.5 * 0.5`)
+            lt = check_expr(*b->lhs, expected && expected->is_float() ? expected : nullptr);
+            defer_wide_check = saved;
+        }
+    }
+    const bool is_shift_op = (b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr);
+    if (!is_shift_op) fold_narrow_const(b->rhs, lt, true);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
+    const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
+    if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op)) fold_narrow_const(b->lhs, rt, true); }
+    // re-check a literal lhs with rhs's type so `200.0f * s` (s:f32) adapts lhs to f32,
+    // and `500 + u64var` adapts lhs int literal to u64 (docs/spec/TYPE_SYSTEM.md Section 6 literal adaptation).
+    // StringLit is included here too so `"prefix: " + report` (literal on
+    // the left) adapts the same way `report + "\n"` already does via the
+    // rhs-gets-lhs's-type path above - without this, string
+    // concatenation would silently only work in one operand order, which
+    // is surprising since `+` reads as commutative for strings.
+    if (ast_as<IntLit*>(b->lhs.get()) || ast_as<FloatLit*>(b->lhs.get()) || ast_as<StringLit*>(b->lhs.get())) {
+        lt = check_expr(*b->lhs, rt);
+    }
+    // comparison/logical produce bool; arithmetic require same numeric type
+    bool is_cmp = (b->op==BinExpr::Op::Eq||b->op==BinExpr::Op::Neq||b->op==BinExpr::Op::Lt||
+                   b->op==BinExpr::Op::Le||b->op==BinExpr::Op::Gt||b->op==BinExpr::Op::Ge);
+    bool is_logical = (b->op==BinExpr::Op::LAnd||b->op==BinExpr::Op::LOr);
+    if (is_err_ty(lt) || is_err_ty(rt)) {   // an operand already failed: stay quiet (GA-DIAG-03)
+        if (is_cmp || is_logical) { e.ty = &type_bool(); return e.ty; }
+        e.ty = is_err_ty(lt) ? lt : rt; return e.ty;
+    }
+    if (is_logical) {
+        if (!lt->is_bool() || !rt->is_bool())
+            sema_err("logical operator requires bool operands", b->loc.line, b->loc.col);
+        e.ty = &type_bool(); return e.ty;
+    }
+    // operator-overload dispatch (docs/spec/TYPE_SYSTEM.md section 7): if both operands
+    // are a registered type with an overload for this op, stamp the BinExpr
+    // as a native call (codegen emits call instead of inline arithmetic).
+    // Checked BEFORE the is_cmp default-handling below - a handle type
+    // (e.g. vec3, string) that registers an Eq/Neq overload must dispatch
+    // to it instead of falling through to a raw handle-value compare
+    // (two structurally-equal-but-distinct handles would wrongly compare
+    // unequal otherwise).
+    if (overloads && lt && rt && lt->same(*rt)) {
+        // try lhs's type name (both same per the check above)
+        // the type is either a struct name or a registered "handle" type
+        std::string tname = lt->struct_name;
+        if (!tname.empty()) {
+            const OpOverload* oo = overloads->find(tname, int(b->op));
+            if (oo) {
+                b->is_overload = true;
+                b->overload = std::make_unique<BinExpr::Overload>();
+                b->overload->fn = oo->fn_ptr;
+                b->overload->name = oo->fn_name;
+                b->overload->ret = oo->ret;
+                b->overload->params = oo->params;
+                e.ty = intern(oo->ret);
+                return e.ty;
+            }
+            // Security audit F128: handle types (string, vec*, quat,
+            // mat4) register only an Eq overload, so `a != b` fell
+            // through to a raw handle-id compare: `a == "abc"` and
+            // `a != "abc"` could BOTH be true (fail-open script logic).
+            // Desugar `a != b` IN PLACE to `(a == b) == false` using the
+            // Eq overload - only ordinary bool-compare lowering is
+            // needed, so every backend (and the .em IR) handles it.
+            if (b->op == BinExpr::Op::Neq) {
+                const OpOverload* eq = overloads->find(tname, int(BinExpr::Op::Eq));
+                if (eq && eq->ret.is_bool()) {
+                    auto inner = std::make_unique<BinExpr>();
+                    inner->loc = b->loc;
+                    inner->op = BinExpr::Op::Eq;
+                    inner->lhs = std::move(b->lhs);
+                    inner->rhs = std::move(b->rhs);
+                    inner->is_overload = true;
+                    inner->overload = std::make_unique<BinExpr::Overload>();
+                    inner->overload->fn = eq->fn_ptr;
+                    inner->overload->name = eq->fn_name;
+                    inner->overload->ret = eq->ret;
+                    inner->overload->params = eq->params;
+                    inner->ty = &type_bool();
+                    auto fl = std::make_unique<BoolLit>();
+                    fl->loc = b->loc;
+                    fl->v = false;
+                    fl->ty = &type_bool();
+                    b->op = BinExpr::Op::Eq;
+                    b->lhs = std::move(inner);
+                    b->rhs = std::move(fl);
+                    e.ty = &type_bool();
+                    return e.ty;
+                }
+            }
+            // F128: an ORDERING comparison on an opaque handle type has
+            // no meaning (it compares handle ids); without an overload
+            // it is a compile error (TYPE_SYSTEM.md section 7).
+            const bool is_ordering = b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le ||
+                                     b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge;
+            if (is_ordering && lt->prim != Prim::Void && !lt->is_fn_handle) {
+                sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
+                    "(handle values are not ordered)", b->loc.line, b->loc.col);
+                e.ty = &type_bool();
+                return e.ty;
+            }
+        }
+    }
+    if (is_cmp && (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq) && lt && rt && lt->is_slice && rt->is_slice && !lt->list_ref && !rt->list_ref &&
+        lt->elem && rt->elem && lt->elem->prim == Prim::U8 && rt->elem->prim == Prim::U8 && lt->elem->struct_name.empty() && rt->elem->struct_name.empty() &&
+        lt->elem->array_len == 0 && rt->elem->array_len == 0 && !lt->elem->is_slice && !rt->elem->is_slice) {
+        // two texts (u8[]) compare by their letters, not by their addresses
+        auto nit = natives ? natives->find("__ember_text_eq") : decltype(natives->end()){};
+        if (!natives || nit == natives->end()) {
+            sema_err("two texts (u8[]) cannot be compared here (this host does not offer it); compare their bytes in a loop",
+                b->loc.line, b->loc.col);
+            e.ty = &type_bool(); return e.ty;
+        }
+        auto set_eq = [&](BinExpr& x) {
+            x.is_overload = true;
+            x.overload = std::make_unique<BinExpr::Overload>();
+            x.overload->fn = nit->second.fn_ptr;
+            x.overload->name = nit->first;
+            x.overload->ret = type_bool();
+            x.overload->params = nit->second.params;
+            x.ty = &type_bool();
+        };
+        if (b->op == BinExpr::Op::Eq) { set_eq(*b); return b->ty; }
+        auto inner = std::make_unique<BinExpr>();   // a != b is (a == b) == false, as for every overloaded type
+        inner->loc = b->loc;
+        inner->op = BinExpr::Op::Eq;
+        inner->lhs = std::move(b->lhs);
+        inner->rhs = std::move(b->rhs);
+        set_eq(*inner);
+        auto fl = std::make_unique<BoolLit>();
+        fl->loc = b->loc; fl->v = false; fl->ty = &type_bool();
+        b->op = BinExpr::Op::Eq;
+        b->lhs = std::move(inner);
+        b->rhs = std::move(fl);
+        e.ty = &type_bool();
+        return e.ty;
+    }
+    if (is_cmp) {
+        // RC22: by-value struct / fixed-array operands have no comparison
+        // lowering (no backend compares aggregates; lowering fails
+        // closed). Operator overloads were dispatched above, so only the
+        // overload-free aggregate case reaches here.
+        auto is_by_value_aggregate = [&](const Type* t) {
+            return t && ((t->array_len > 0 && !t->is_slice) || is_registered_struct(t));
+        };
+        if (tc::is_growable(lt) || tc::is_growable(rt) || (lt && lt->list_ref) || (rt && rt->list_ref)) {
+            sema_err("lists and maps cannot be compared as a whole (got " + (lt ? lt->to_string() : std::string("?")) + " and " +
+                (rt ? rt->to_string() : std::string("?")) + "); compare len(...) and then the elements", b->loc.line, b->loc.col);
+            e.ty = &type_bool(); return e.ty;
+        }
+        if (is_by_value_aggregate(lt) || is_by_value_aggregate(rt)) {
+            sema_err("cannot compare by-value struct / fixed-array values (got " +
+                (lt ? lt->to_string() : std::string("?")) + " and " +
+                (rt ? rt->to_string() : std::string("?")) +
+                "); compare their fields / elements instead", b->loc.line, b->loc.col);
+            e.ty = &type_bool(); return e.ty;
+        }
+        // Tier 1 typed enums (§6.3): a typed-enum value may be compared
+        // to a plain integer (the enum widens to its backing int for the
+        // comparison) — `if (c != 2)` where c: Color, or `Color::Red == 0`.
+        // Codegen normalizes both sides to 64-bit in rax/rcx, so a
+        // mixed-width compare is value-correct; the condition code's
+        // signedness follows the lhs (an unsigned-backed enum selects the
+        // unsigned setcc). Two DIFFERENT typed enums (Color vs Hue) stay
+        // rejected (neither is a plain int), matching the rule that an
+        // enum's variants only compare within their own enum.
+        // fn-handle equality is a plain slot-id compare: accept a bare
+        // `fn` on either side (types_compatible is directional).
+        bool cmp_ok = types_compatible(lt, rt) ||
+                      (lt && rt && lt->is_fn_handle && rt->is_fn_handle &&
+                       types_compatible(rt, lt));
+        if (lt && rt && lt->is_gc_ref && rt->is_gc_ref) {
+            const bool eq_or_neq = (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq);
+            if (!eq_or_neq) {
+                sema_err("GC heap pointers support only '==' and '!=' comparisons", b->loc.line, b->loc.col);
+                e.ty = &type_bool(); return e.ty;
+            }
+            cmp_ok = types_compatible(lt, rt) || types_compatible(rt, lt);
+            if (cmp_ok) {
+                if (!lt->elem && rt->elem) b->lhs->ty = rt;
+                else if (!rt->elem && lt->elem) b->rhs->ty = lt;
+            }
+        }
+        if (!cmp_ok && lt && rt) {
+            if ((!lt->enum_name.empty() && lt->struct_name.empty() && is_plain_integer(rt)) ||
+                (!rt->enum_name.empty() && rt->struct_name.empty() && is_plain_integer(lt)))
+                cmp_ok = true;
+        }
+        if (!cmp_ok)
+            sema_err("comparison requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
+                b->loc.line, b->loc.col);
+        e.ty = &type_bool(); return e.ty;
+    }
+    // arithmetic/bitwise: require same numeric type (literal adaptation already applied)
+    // EXCEPTION (docs/spec/TYPE_SYSTEM.md Section 7): shift rhs may be any unsigned integer type
+    bool is_shift = (b->op==BinExpr::Op::Shl || b->op==BinExpr::Op::Shr);
+    if (is_shift) {
+        if (!is_num_int(lt) || !is_num_int(rt))
+            sema_err("shift requires integer operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
+                b->loc.line, b->loc.col);
+        // A compile-time-negative shift count is undefined behavior (in C
+        // it's UB; here codegen masks with `& 63` so `x << -1` currently
+        // silently yields a surprising value instead of erroring). A
+        // negative amount is almost always a typo or logic bug, so hard-
+        // fail at sema when the rhs folds to a negative constant. A
+        // runtime (non-constant) negative count still reaches codegen's
+        // mask and is left as-is (no cheap compile-time proof of sign).
+        int64_t shift_amt;
+        if (try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) && shift_amt < 0) {
+            sema_err("shift amount cannot be negative (got " + std::to_string(shift_amt) +
+                "); shifting by a negative count is undefined behavior",
+                b->rhs->loc.line, b->rhs->loc.col);
+        }
+        // GA-DIAG-05: a constant count of the operand's width or more is a mistake (the spec's
+        // count-mod-64 rule would give 0 / sign fill for i32 and the wrong bit for i64 `1 << 64`)
+        if (is_num_int(lt) && lt->enum_name.empty() && try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) &&
+            shift_amt >= int_bits(lt)) {
+            sema_err("shift count " + std::to_string(shift_amt) + " is not below the width of " + lt->to_string() +
+                " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1) +
+                (int_bits(lt) < 64 ? ", or convert the value to a wider type first" : ""),
+                b->rhs->loc.line, b->rhs->loc.col);
+            e.ty = err_type();   // quiet afterwards
+            return e.ty;
+        }
+        e.ty = lt; return e.ty;
+    }
+    if (!lt->same(*rt)) {
+        sema_err("operator requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
+            b->loc.line, b->loc.col);
+        e.ty = lt; return e.ty;
+    }
+    // Bitwise binary ops (& | ^) are integer-only (docs/spec/TYPE_SYSTEM.md
+    // Section 7: "Bitwise only defined on integer types"). The unary form
+    // (~) already rejects floats (sema_invalid_bitnot_non_int); the binary
+    // forms must too — without this, `1.0f & 2.0f` would silently compile
+    // and codegen would emit an integer `and` over the float bit patterns
+    // in rax, a value-wrong no-trap miscompile. Arithmetic (+ - * / %)
+    // remains valid on floats (the is_float() branch below).
+    bool is_bitwise = (b->op==BinExpr::Op::And || b->op==BinExpr::Op::Or || b->op==BinExpr::Op::Xor);
+    if (is_bitwise && !is_num_int(lt)) {
+        sema_err("bitwise operator requires integer operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
+            b->loc.line, b->loc.col);
+    }
+    if (!is_num_int(lt) && !lt->is_float()) {
+        sema_err("operator requires numeric operands", b->loc.line, b->loc.col);
+    }
+    e.ty = lt; return e.ty;
+}
+
+const Type* Checker::check_cast_expr(Expr& e, CastExpr* c) {
+    // `18446744073709551615 as u64`: the cast names the type of a wide literal
+    // `x as E`: a typed enum named in the cast is resolved like one in a type position.
+    if (c->to && c->to->prim == Prim::Void && !c->to->struct_name.empty() && c->to->array_len == 0 && !c->to->is_slice) {
+        if (payload_enum_names.count(c->to->struct_name)) {
+            c->to->enum_name = c->to->struct_name;
+        } else {
+            auto teit = typed_enum_backing.find(c->to->struct_name);
+            if (teit != typed_enum_backing.end()) {
+                c->to->prim = teit->second; c->to->enum_name = c->to->struct_name; c->to->struct_name.clear();
+            }
+        }
+    }
+    const Type* to = intern(*c->to);
+    const auto* wide_op = ast_as<const IntLit*>(c->operand.get());
+    const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
+    if (is_payload_enum_type(from) || is_payload_enum_type(to)) {
+        sema_err("cannot cast payload enum type (from '" + (from ? from->to_string() : std::string("?")) +
+            "' to '" + to->to_string() + "')", c->loc.line, c->loc.col);
+        e.ty = err_type(); return e.ty;
+    }
+    // Explicit v1 cast matrix.  No representation reinterpretation is
+    // permitted: slices, aggregates, opaque handles, bool, and function
+    // handles can only take a same-type no-op cast.
+    if (is_err_ty(from)) { e.ty = to; return e.ty; }
+    const bool same = from && from->same(*to);
+    const bool int_to_int = is_plain_integer(from) && is_plain_integer(to);
+    // Tier 1 typed enums (§6.3): explicit enum->int cast (the explicit
+    // spelling of the implicit enum->backing-int widening). The operand
+    // is a typed-enum value (enum_name set); the target is a plain int.
+    // int->enum is NOT in the explicit matrix (a raw int has no enum_name,
+    // so enum_from_int is false) — reclassify via `as` is deliberately out.
+    const bool enum_to_int = from && !from->enum_name.empty() && from->struct_name.empty() && is_plain_integer(to);
+    const bool float_to_float = from && to && from->is_float() && to->is_float();
+    // int -> float is allowed for every plain integer source, signed or
+    // unsigned (one rounding to nearest even); float -> int for every plain
+    // integer target (saturating at the target width, TYPE_SYSTEM.md 6.4).
+    const bool int_float = (is_plain_integer(from) && to && to->is_float()) ||
+                           (from && from->is_float() && is_plain_integer(to));
+    // A whole number to a typed enum: allowed and checked (a constant at compile time, anything
+    // else at run time).
+    const bool int_to_enum = !to->enum_name.empty() && to->struct_name.empty() && is_plain_integer(from);
+    if (int_to_enum) {
+        const EnumDecl* ed = nullptr;
+        for (auto& en : prog->enums) if (en.name == to->enum_name) { ed = &en; break; }
+        std::vector<std::pair<int64_t, int64_t>> rs;
+        if (ed) {
+            std::vector<int64_t> vals;
+            for (auto& v : ed->variants) vals.push_back(v.resolved);
+            std::sort(vals.begin(), vals.end());
+            vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+            for (int64_t v : vals) {
+                if (!rs.empty() && rs.back().second != INT64_MAX && rs.back().second + 1 == v) rs.back().second = v;
+                else rs.emplace_back(v, v);
+            }
+        }
+        const bool to_u64 = to->prim == Prim::U64, from_u64 = from->prim == Prim::U64;
+        auto list_values = [&]() {
+            std::string t; int n = 0;
+            for (auto& r : rs) for (int64_t v = r.first; ; ++v) {
+                if (++n > 6) { t += ", ..."; return t; }
+                t += (t.empty() ? "" : ", ") + (to_u64 ? std::to_string(uint64_t(v)) : std::to_string(v));
+                if (v == r.second) break;
+            }
+            return t;
+        };
+        // Only a number that is the same on every back end is judged here (the exact fold: every step inside its
+        // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
+        // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
+        int64_t cv = 0;
+        const bool cv_known = try_eval_const_index(*c->operand, cv);
+        if (cv_known) {
+            const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
+            if (!ok && !is_err_ty(from))
+                sema_err(std::to_string(cv) + " is not a value of enum '" + to->enum_name + "' (its values are " + list_values() +
+                         "); write a variant such as `" + (ed && !ed->variants.empty() ? to->enum_name + "::" + ed->variants[0].name : to->enum_name) + "`",
+                         c->loc.line, c->loc.col);
+        } else {
+            // Every run-time cast tests each run of values, so a script could buy a lot of code with a few letters:
+            // an enum with very many separate runs, and very many such tests in one program, are refused.
+            if (rs.size() > 1) enum_cast_tests_total += rs.size();   // one run (no gaps) is two compares: not counted
+            if (rs.size() > MAX_ENUM_CAST_RUNS)
+                sema_err("enum '" + to->enum_name + "' has " + std::to_string(rs.size()) + " separate runs of values, and a checked `n as " +
+                         to->enum_name + "` tests each of them (at most " + std::to_string(MAX_ENUM_CAST_RUNS) +
+                         " are allowed); pick the variant with a `match` in a function of your own", c->loc.line, c->loc.col);
+            else if (enum_cast_tests_total > MAX_ENUM_CAST_TESTS && !enum_cast_tests_reported) {
+                enum_cast_tests_reported = true;
+                sema_err("too many checked casts to enums whose values have gaps in this program (more than " +
+                         std::to_string(MAX_ENUM_CAST_TESTS) + " runs of values to test); do the cast in one function and call it",
+                         c->loc.line, c->loc.col);
+            }
+            c->enum_check = true;
+            c->enum_ranges = rs;
+            c->enum_trap = "enum cast: the number is not a value of enum '" + to->enum_name + "' (its values are " + list_values() + ")";
+        }
+        e.ty = to; return e.ty;
+    }
+    if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
+        std::string hint;
+        if (!to->enum_name.empty())
+            hint = from && !from->enum_name.empty()
+                ? ": an enum is made from a whole number, so go through one: `x as i64 as " + to->enum_name + "`"
+                : ": an enum is made from a whole number, `n as " + to->enum_name + "` (checked when it runs), or named by a variant, `" + to->enum_name + "::Name`";
+        else if (!to->struct_name.empty() && is_enum_name(to->struct_name) && !is_typed_enum(to->struct_name))
+            hint = ": enum '" + to->struct_name + "' is untyped; declare it as " + typed_enum_decl_hint(to->struct_name) + " to cast whole numbers to it";
+        sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
+            "' to '" + to->to_string() + "'" + hint, c->loc.line, c->loc.col);
+        e.ty = err_type(); return e.ty;   // the failed cast stays quiet at its use
+    } else if (same && is_by_value_aggregate(from) &&
+               (aggregate_cast_init != &e || !ast_as<const Ident*>(c->operand.get()))) {
+        sema_err("same-type aggregate casts are only supported as direct local initializers from a local variable",
+            c->loc.line, c->loc.col);
+    }
+    e.ty = to; return e.ty;
+}
+
+const Type* Checker::check_assign_expr(Expr& e, AssignExpr* a) {
+    if (!a->compound && !a->tc_init_store && tc_any_map()) {   // GA-LANG-14 phase 3: `m[k] = v` inserts: only as a statement
+        if (auto* tix = ast_as<IndexExpr*>(a->target.get()); tix && !tix->tc_list && tix->more.empty() && tc::is_pure_path(*tix->base)) {
+            const Type* mt = tc_peek(*tix->base);
+            if (tc_is_map(mt)) {
+                check_expr(*a->value);
+                sema_err("write a map entry as a statement on its own line, `" + expr_chain_text(*tix->base) + "[k] = v;` (it adds the key when it is new)",
+                    a->loc.line, a->loc.col);
+                const Type* V = tc_glist_elem(mt);
+                e.ty = tc_is_textval(V) ? tc_u8s() : V ? intern(*V) : err_type();
+                return e.ty;
+            }
+        }
+    }
+    const Type* lt = check_expr(*a->target);
+    if (auto* tix = ast_as<IndexExpr*>(a->target.get()); tix && tix->tc_lowered) {   // `m[k] op= x`, or a write in the middle of an expression
+        check_expr(*a->value);
+        sema_err("a text of a map is replaced with `" + expr_chain_text(*tix->base) + "[k] = text;` on its own line; it has no `op=` and cannot be written into",
+            a->loc.line, a->loc.col);
+        e.ty = lt;
+        return e.ty;
+    }
+    if (!a->tc_init_store && lt && tc_holds_list(lt)) {   // GA-LANG-14 phase 2: copying lists comes with the next step
+        const Type* vt = check_expr(*a->value);
+        const std::string w = tc::is_map(lt) ? "map" : "list";
+        sema_err(tc::is_growable(lt)
+                     ? "cannot assign " + (vt ? vt->to_string() : std::string("this value")) + " to the " + w + " " + lt->to_string() + ": a " + w +
+                       " takes the entries of another " + w + " of the same type (`ys = xs;` copies them" + (w == "list" ? ", `ys = [a, b];` replaces them" : "") + ")"
+                     : "cannot copy a " + lt->to_string() + ": it holds a list or map, and those are never copied along with a struct; "
+                       "copy the fields you need", a->loc.line, a->loc.col);
+        e.ty = lt;
+        return e.ty;
+    }
+    if (auto* lf = ast_as<FieldExpr*>(a->target.get()); lf && lf->is_len) {
+        sema_err(std::string("cannot assign to ") + (lf->len_const >= 0 ? "array" : "slice") + " '.len'",
+            a->loc.line, a->loc.col);
+        e.ty = lt;
+        return e.ty;
+    }
+    if (auto* lf = ast_as<FieldExpr*>(a->target.get());
+        lf && lf->field == "len" && !lf->tc_internal && lf->base && tc_items_deref(lf->base->ty)) {
+        sema_err("cannot assign to a bounded list's '.len'; use push/pop/insert/remove/clear",
+            a->loc.line, a->loc.col);
+        e.ty = lt;
+        return e.ty;
+    }
+    if (!is_lvalue(*a->target))
+        sema_err("assignment target is not an lvalue", a->loc.line, a->loc.col);
+    else if (!is_addressable_place(*a->target))
+        sema_err("assignment target is not addressable storage: a field / element of a "
+            "temporary struct or fixed-array value (a ternary, assignment, call or cast "
+            "result) cannot be assigned; assign to a variable's field/element instead",
+            a->loc.line, a->loc.col);
+    // Constness. A whole-variable write to a const binding is rejected below. GA-SAFE-01a:
+    // a `const` aggregate (local or global) is also deeply immutable for DIRECT writes: any
+    // lvalue chain of fields / fixed-array elements that roots at a `const` binding is an
+    // error (plain =, compound, ++/--). The chain stops (the write is allowed) at a slice
+    // element, a GC-ref base or a deref: that storage is not the const object. A mutable
+    // slice VIEW of a const aggregate (`C[..]`) written through is the indirect hole
+    // (GA-SAFE-01b) and is not covered here. A non-mut `let` aggregate stays writable
+    // (GA-SAFE-10 is undecided).
+    if (!a->tc_init_store && !ast_as<Ident*>(a->target.get())) {
+        std::string chain, root;
+        if (const_aggregate_root(*a->target, chain, root))
+            sema_err("cannot modify '" + chain + "': '" + root +
+                "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
+        else if (const_view_write_root(*a->target, root) && root == MAP_VIEW)   // a key or a text of a map: it has its own words
+            sema_err("cannot write into '" + expr_chain_text(*a->target) + "': it is a key or a text of a map, and the map's letters are "
+                "never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy",
+                a->loc.line, a->loc.col);
+        else if (const_view_write_root(*a->target, root))   // GA-SAFE-01b: write through a const view
+            sema_err("cannot modify '" + expr_chain_text(*a->target) + "': '" + root +
+                "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
+    }
+    if (auto* tid = ast_as<Ident*>(a->target.get())) {
+        if (const Var* v = lookup_local_var(tid->name)) {
+            if (v->decl_let && v->decl_let->range_var && !a->tc_init_store)
+                sema_err("cannot assign to '" + tid->name + "': it is the loop variable of a "
+                    "`for (" + tid->name + " in a..b)` and the loop sets it; copy it first "
+                    "(`let mut j = " + tid->name + ";`) or use a C-style `for (let mut " + tid->name +
+                    " = ...; ...; ...)` loop", a->loc.line, a->loc.col);
+            else if (v->is_const)
+                sema_err("cannot assign to const variable '" + tid->name + "'" +
+                    (v->decl_let && !v->decl_let->const_kw
+                         ? "; '" + tid->name + "' was declared with `let`, which cannot change: write `let mut " + tid->name + "` to allow assignment"
+                         : std::string()),
+                    a->loc.line, a->loc.col);
+        } else {
+            const GlobalVar* gi = find_global_in(tid->name, current_gns);
+            if (gi && gi->is_const)
+                sema_err("cannot assign to const global '" + tid->name + "'",
+                    a->loc.line, a->loc.col);
+        }
+    }
+    const Type* rt = a->compound ? check_expr(*a->value, lt) : check_value(a->value, lt);
+    {   // GA-LANG-14 phase 2: a write into a list element, with a value that runs a function: the function may grow the list,
+        // and the write would land in the block the list just left. The value is worked out first or not at all.
+        bool list_target = false;
+        AstVisitor tv;
+        tv.ef = [&](const Expr& x) { if (auto* ix = ast_as<const IndexExpr*>(&x); ix && ix->tc_list) list_target = true; };
+        tv.expr(*a->target);
+        if (list_target && tc_may_run_code(*a->value))
+            sema_err("the value of this assignment calls a function, and the list may move while it runs: compute it into a local "
+                     "first (`let v = f(); xs[i] = v;`)", a->value->loc.line, a->value->loc.col);
+    }
+    if (lt && rt && !types_compatible(lt, rt))
+        sema_err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
+            mismatch_hint(lt, rt, a->value.get()), a->loc.line, a->loc.col);
+    // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
+    const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
+    if (!cv_src.empty() && !(ast_as<Ident*>(a->target.get()) &&
+                             lookup_local_var(static_cast<Ident*>(a->target.get())->name))) {
+        // (a global target has its own, more specific error just below)
+        // (a field or element of a global has it too)
+        bool global_root = false;
+        if (cv_src == MAP_VIEW) {
+            const Expr* r = a->target.get();
+            while (r) {
+                if (auto* f = ast_as<const FieldExpr*>(r)) r = f->base.get();
+                else if (auto* ix = ast_as<const IndexExpr*>(r)) r = ix->base.get();
+                else break;
+            }
+            if (auto* rid = r ? ast_as<const Ident*>(r) : nullptr) global_root = !lookup_local_var(rid->name) && find_global_in(rid->name, current_gns);
+        }
+        if (!global_root && !(cv_src == MAP_VIEW && ast_as<Ident*>(a->target.get()))) warn_const_view_escape(*a->value, "a field or an element");
+    }
+    if (auto* tid = ast_as<Ident*>(a->target.get())) {
+        const bool local_view = is_local_view_value(rt, *a->value);
+        const bool by_ref_lambda = rt && rt->is_lambda &&
+                                   is_by_ref_capturing_lambda(*a->value);
+        if (Var* v = lookup_local_var(tid->name)) {
+            // Until full provenance escape analysis exists, slice aliases
+            // carry the conservative local-array-view bit through every
+            // simple assignment. This closes `s = a[..]; return s;` as
+            // well as longer local alias chains.
+            if (!a->compound && v->ty && type_contains_slice(v->ty))
+                v->local_array_view = v->local_array_view || local_view;
+            if (!cv_src.empty() && v->ty && v->ty->is_slice) v->const_view_of = cv_src;
+            else if (!a->compound && a->value) collect_const_view_agg(*v, *a->value);
+            if (!a->compound && v->ty && v->ty->is_lambda)
+                v->lambda_has_by_ref_capture =
+                    v->lambda_has_by_ref_capture || by_ref_lambda;
+        } else {
+            const GlobalVar* gi = find_global_in(tid->name, current_gns);
+            if (gi && local_view) {
+                if (rt && rt->is_slice && is_map_view(*a->value))
+                    sema_err(std::string("cannot keep a key or a text of a map in a global") + MAP_VIEW_WHY, a->loc.line, a->loc.col);
+                else
+                sema_err("cannot store a slice/view derived from a stack local in a global",
+                    a->loc.line, a->loc.col);
+            }
+            if (gi && rt && rt->is_lambda)
+                report_lambda_env_escape(*a->value, "stored in global '" + tid->name + "'");
+        }
+    } else if (rt && (type_contains_slice(rt) || rt->is_lambda)) {
+        // GA-SAFE-11: record const views assigned into fields/elements of a local aggregate.
+        if (!a->compound && a->target && a->value) {
+            std::string lr, lp;
+            if (extract_local_agg_path(*a->target, lr, lp) && !lp.empty()) {
+                if (Var* lv = lookup_local_var(lr)) {
+                    if (!cv_src.empty()) record_const_view_path(*lv, lp, cv_src);
+                    else collect_const_view_agg(*lv, *a->value, lp);
+                }
+            }
+        }
+        // C2b: the target is a FieldExpr (gs.data = s;) or IndexExpr
+        // (garr[0] = s;). Chase to the root base; if it is a GLOBAL, the
+        // store escapes the frame (the slice ptr would dangle into the
+        // dead frame once the backing local's frame is torn down). A
+        // LOCAL-struct/local-array target is only unsafe if the local
+        // itself escapes — that is the harder escape analysis and is a
+        // follow-on; for v1 the conservative-and-correct cut rejects only
+        // the global-rooted case, matching the existing global-store guard
+        // above. Use a SINGLE loop peeling both FieldExpr and IndexExpr so
+        // interleaved access (gs.arr[0].data) is chased all the way to the
+        // root (two sequential loops would stop at the first IndexExpr and
+        // miss an inner FieldExpr). If the root is not an Ident (a call
+        // result, a literal, ...) we cannot prove it is a global, so we
+        // conservatively ALLOW — you may only reject when you can PROVE
+        // the target is a global.
+        const Expr* root = a->target.get();
+        bool through_slice = false;   // F7: does the store dereference a slice?
+        bool through_heap  = false;   // Tier 3: does the store write into a GC heap object?
+        while (true) {
+            if (auto* fe = ast_as<const FieldExpr*>(root)) {
+                if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) through_heap = true;
+                root = fe->base.get(); continue;
+            }
+            if (auto* de = ast_as<const DerefExpr*>(root)) {
+                through_heap = true;
+                root = de->operand.get(); continue;
+            }
+            if (auto* ix = ast_as<const IndexExpr*>(root)) {
+                if (ix->base->ty && ix->base->ty->is_slice) through_slice = true;
+                root = ix->base.get(); continue;
+            }
+            break;
+        }
+        if (through_heap) {
+            if (is_local_view_value(rt, *a->value))
+                sema_err("cannot store a slice/view derived from a stack local into a heap object",
+                    a->loc.line, a->loc.col);
+            if (rt->is_lambda)
+                report_lambda_env_escape(*a->value, "stored into a GC heap object");
+        }
+        // F7: storing a stack-backed slice through ANY slice writes into
+        // memory whose lifetime this frame cannot see (a caller's array,
+        // a global/host buffer): reject.
+        if (through_slice && is_local_view_value(rt, *a->value))
+            sema_err("cannot store a slice/view derived from a stack local through a slice "
+                "(the slice's backing memory may outlive this frame)",
+                a->loc.line, a->loc.col);
+        else if (auto* rid = ast_as<const Ident*>(root)) {
+            if (Var* rv = lookup_local_var(rid->name)) {
+                // F7: a store into a LOCAL aggregate taints it (it now
+                // holds a stack-backed slice; its own escape is caught by
+                // the return/global/call guards). A store THROUGH a slice
+                // local that is not a view of this frame (a param, a
+                // global-backed slice, ...) writes into memory that may
+                // outlive the frame: reject.
+                if (is_local_view_value(rt, *a->value)) {
+                    if (rv->ty && rv->ty->is_slice && !rv->local_array_view)
+                        sema_err("cannot store a slice/view derived from a stack local through "
+                            "slice '" + rid->name + "' (its backing memory may outlive this frame)",
+                            a->loc.line, a->loc.col);
+                    else
+                        rv->local_array_view = true;
+                }
+            } else {
+                const GlobalVar* gi = find_global_in(rid->name, current_gns);
+                if (gi) {
+                    if (is_local_view_value(rt, *a->value)) {
+                        if (rt->is_slice && is_map_view(*a->value))
+                            sema_err("cannot keep a key or a text of a map in a field/element of a global '" + rid->name + "'" + MAP_VIEW_WHY,
+                                a->loc.line, a->loc.col);
+                        else
+                        sema_err("cannot store a slice/view derived from a stack local into a "
+                            "field/element of a global '" + rid->name + "'",
+                            a->loc.line, a->loc.col);
+                    }
+                    if (rt->is_lambda)
+                        report_lambda_env_escape(*a->value,
+                            "stored in a field/element of global '" + rid->name + "'");
+                }
+            }
+        }
+    }
+    // K1/F3: compound assignment is arithmetic on the target, so the
+    // target must be a numeric value (an integer - including a typed
+    // enum - or a float). A fn handle (`h += 1` would retarget the call
+    // slot), a lambda, an opaque native handle (`s += "x"` on a string
+    // did raw integer math on the handle id), a slice, struct or array
+    // is never a compound-assign target.
+    if (a->compound && lt && !is_num_int(lt) && !lt->is_float()) {
+        sema_err("compound-assign operator requires an integer or float target (got " +
+            lt->to_string() + ")", a->loc.line, a->loc.col);
+    }
+    if (a->compound && lt && is_num_int(lt) && lt->enum_name.empty() &&
+        (*a->compound == BinExpr::Op::Shl || *a->compound == BinExpr::Op::Shr)) {
+        int64_t n;
+        if (try_eval_const_i64(*a->value, n, checked_arith_) && n >= int_bits(lt))
+            sema_err("shift count " + std::to_string(n) + " is not below the width of " + lt->to_string() +
+                " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1),
+                a->value->loc.line, a->value->loc.col);
+    }
+    if (a->compound && lt && lt->is_float()) {
+        switch (*a->compound) {
+        case BinExpr::Op::Mod: case BinExpr::Op::Shl: case BinExpr::Op::Shr:
+        case BinExpr::Op::And: case BinExpr::Op::Or:  case BinExpr::Op::Xor:
+            sema_err("compound-assign operator requires an integer target (got " + lt->to_string() + ")",
+                a->loc.line, a->loc.col);
+            break;
+        default: break;
+        }
+    }
+    e.ty = lt; return e.ty;
+}
+
+const Type* Checker::check_index_expr(Expr& e, IndexExpr* ix) {
+    if (!ix->more.empty()) sema_err("an index with commas, `a[x, y]`, is for an array marked `@grid(w, h)` in a cart with a `@shader`", e.loc.line, e.loc.col);
+    // base[index]: base must be a fixed array T[N] or a slice T[]
+    // (codegen Section index-expr - CG::eval's IndexExpr case).
+    // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
+    // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
+    if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
+    ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
+    // A BOUNDED view that is indexed at once is exempt: ThinIR roots the base (durable) for any view with
+    // lo/hi, so `p.a[..n][f()]` survives a collection in f. The plain `[..]` view is not rooted, so it is
+    // not exempt (GCV-1).
+    if (auto* vb = ast_as<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
+    const Type* bt = check_expr(*ix->base);
+    if (tc_is_map(bt) && !ix->tc_list) {   // GA-LANG-14 phase 3: `m[k]` is `m.s[0].v[__ember_map_at(m.s[..], k)]`: the key must be there
+        const Type* K = tc_gmap_key(bt);
+        const Type* V = tc_glist_elem(bt);
+        if (!tc_pristine || !K || !V) {
+            sema_err("a map must be accessed through a variable path (e.g. `loot[k]`, `world.loot[k]`); "
+                "compute it into a local first", ix->loc.line, ix->loc.col);
+            check_expr(*ix->index);
+            e.ty = V ? intern(*V) : err_type(); return e.ty;
+        }
+        if (!tc_check_map_key(ix->index, K)) { e.ty = tc_is_textval(V) ? tc_u8s() : intern(*V); return e.ty; }
+        if (tc_may_run_code(*ix->index)) {
+            sema_err("the key of a map calls a function, and the map may move while it runs: compute it into a local first "
+                "(`let k = f(); m[k]`)", ix->index->loc.line, ix->index->loc.col);
+            e.ty = tc_is_textval(V) ? tc_u8s() : intern(*V); return e.ty;
+        }
+        const Loc ml = ix->loc;
+        if (tc_is_textval(V)) {   // a text value: a u8[] that looks into the letters of the map (`letters[v.a .. v.e]`), built here
+            ix->tc_lowered = tc_map_text_read(*tc_pristine, bt, K, std::move(ix->index), ml);
+            auto ph = std::make_unique<IntLit>();   // nothing reads the key from here any more
+            ph->loc = ml; ph->v = 0; ph->computed = true; ph->ty = intern(type_i64());
+            ix->index = std::move(ph);
+            check_expr(*ix->tc_lowered);
+            tc_note_call();
+            e.ty = ix->tc_lowered->ty ? ix->tc_lowered->ty : tc_u8s(); return e.ty;
+        }
+        ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
+        ix->index = tc::call(tc_is_textkey(K) ? "__ember_map_at_text" : "__ember_map_at",
+                             tc_gmap_place_args(*tc_pristine, bt, tc_gmap_key_arg(std::move(ix->index), K, ml), ml), ml);
+        ix->base = std::move(cv);
+        ix->tc_list = true;
+        bt = check_expr(*ix->base);
+    }
+    if (tc_is_list(bt) && !ix->tc_list) {   // GA-LANG-14 phase 2: growable list `xs[i]` is `xs.s[0].v[i]`
+        if (!tc_pristine) {
+            sema_err("a list must be accessed through a variable path (e.g. `trail[i]`, `world.walls[i]`); "
+                "compute it into a local first", ix->loc.line, ix->loc.col);
+            check_expr(*ix->index);
+            const Type* el = tc_glist_elem(bt);
+            e.ty = el ? intern(*el) : err_type(); return e.ty;
+        }
+        note_index_name(ix->loc, *tc_pristine);
+        ix->base = tc_glist_core_view(std::move(ix->base), bt, ix->loc);
+        bt = ix->base->ty;
+        ix->tc_list = true;
+    }
+    const Type* pre_it = nullptr;   // the type of the index, when it was checked early
+    if (const Type* titems = tc_items(bt)) {
+        if (!tc_pristine) {
+            sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
+                "`world.pools[k][i]`); compute the index into a local first", ix->loc.line, ix->loc.col);
+            check_expr(*ix->index);
+            e.ty = titems->elem ? intern(*titems->elem) : err_type(); return e.ty;
+        }
+        note_index_name(ix->loc, *tc_pristine);
+        ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
+        bt = ix->base->ty;
+        pre_it = check_expr(*ix->index);
+        // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from. So does a list inside an
+        // element of a growable list or a value of a map: the call may grow that and move the element, and the new order would then read
+        // the new length and write the old block, a lost write where the old order stops with a bounds check)
+        if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base) && !tc_list_storage(*ix->base)) {
+            // `pool[spawn()]`: the length is read AFTER the index ran (the call may push or remove). `items[..len][i]` reads the
+            // length first, so it is written `items[i..len][0]`: a view works out its bounds in the order base, lo, hi, and traps
+            // when i < 0 or i > len; the element 0 of it traps when i == len.
+            auto* vw = static_cast<ViewExpr*>(ix->base.get());
+            if (!is_num_int(pre_it))
+                sema_err("array index must be an integer (got " + pre_it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+            vw->lo = std::move(ix->index);
+            ix->index = tc::int_lit(0, ix->loc);
+            pre_it = nullptr;
+            forget_index_name(ix->loc);
+        }
+    }
+    const Type* it = pre_it ? pre_it : check_expr(*ix->index);
+    if (!is_num_int(it))
+        sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+    if (ix->tc_list && tc_may_run_code(*ix->index))
+        sema_err("the index of a list calls a function, and the list may move while it runs: compute it into a local first "
+            "(`let i = f(); xs[i]`)", ix->index->loc.line, ix->index->loc.col);
+    if (bt && (bt->is_slice || bt->array_len > 0) && bt->elem) {
+        e.ty = intern(*bt->elem);
+        // Bounds checking (efficiency: fold away the check at compile
+        // time whenever provably safe, otherwise leave a real runtime
+        // check for codegen to emit - see codegen.cpp's IndexExpr/
+        // AssignExpr-IndexExpr-target cases).
+        //
+        // A constant index is only fully verifiable here against a FIXED
+        // array T[N] - `array_len` is known right now, at compile time.
+        // A slice T[] carries {ptr,len} where len is a runtime value
+        // (loaded into rdx at eval() time, per the slice-ABI comments
+        // throughout codegen.cpp) even when the index itself is a
+        // constant - there is no compile-time length to check a constant
+        // index against, so a slice ALWAYS needs codegen's runtime check
+        // regardless of index_is_const.
+        int64_t idx_val;
+        // F6: only an EXACT (type-faithful, no-wrap) fold may elide the
+        // runtime check; a narrow-typed index whose i64 fold differs from
+        // its runtime value keeps the check (and gets no compile error).
+        if (try_eval_const_index(*ix->index, idx_val)) {
+            ix->index_is_const = true;
+            ix->index_const_value = idx_val;
+            if (!bt->is_slice && bt->array_len > 0) {
+                // fixed array + constant index: fully verifiable now.
+                // In-range -> proven safe, codegen emits zero-cost access
+                // (no runtime check at all). Out-of-range -> a normal
+                // sema compile error, exactly like every other sema
+                // error - this code never reaches codegen at all.
+                if (idx_val < 0 || idx_val >= int64_t(bt->array_len)) {
+                    sema_err("array index " + std::to_string(idx_val) + " out of bounds for array of size " +
+                        std::to_string(bt->array_len), ix->index->loc.line, ix->index->loc.col);
+                }
+            }
+        }
+    } else {
+        sema_err("indexing requires an array or slice type (got " + (bt ? bt->to_string() : "?") + ")",
+            ix->loc.line, ix->loc.col);
+        e.ty = err_type();
+    }
+    return e.ty;
+}
+
+const Type* Checker::check_view_expr(Expr& e, ViewExpr* v) {
+    // arr[..]: fixed array T[N] -> slice T[]. Codegen takes the address of
+    // any addressable fixed array (a local, a global, a struct field or an
+    // element); whether the slice may outlive this frame is decided by
+    // is_local_array_view (a view over global storage may).
+    // GA-LANG-04: s[..], s[lo..hi], s[lo..], s[..hi] also take a SLICE
+    // (the result is that exact slice type) or a fixed array; lo/hi are
+    // integers checked like an index, with a runtime 0 <= lo <= hi <= len
+    // check (BoundsCheck) unless both fold in range on a fixed array.
+    // a string literal base is a u8[] (not an implicit string handle)
+    if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
+    ExprPtr tc_pristine = tc::is_pure_path(*v->base) ? tc::clone_pure(*v->base) : nullptr;   // GA-LANG-14
+    const Type* bt = ast_as<StringLit*>(v->base.get())
+        ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
+        : check_expr(*v->base);
+    if (tc_is_map(bt)) {   // GA-LANG-14 phase 3
+        sema_err("a map cannot be viewed as a slice: read an entry with m[k], or walk the keys with `for (k in m)`", v->loc.line, v->loc.col);
+        const Type* V = tc_glist_elem(bt);
+        e.ty = V ? intern(make_slice(std::make_shared<Type>(*V))) : err_type(); return e.ty;
+    }
+    if (tc_is_list(bt)) {   // GA-LANG-14 phase 2: `xs[..]`, `xs[a..b]` view the list's current block
+        if (!tc_pristine) {
+            sema_err("a list must be accessed through a variable path (e.g. `trail[..]`, `world.walls[..]`)",
+                v->loc.line, v->loc.col);
+            const Type* el = tc_glist_elem(bt);
+            e.ty = el ? intern(make_slice(std::make_shared<Type>(*el))) : err_type(); return e.ty;
+        }
+        v->base = tc_glist_core_view(std::move(v->base), bt, v->loc);
+        bt = v->base->ty;
+    }
+    if (const Type* titems = tc_items(bt)) {   // GA-LANG-14: bounded list view
+        if (!v->indexed && tc_gc_storage(*v->base)) {
+            sema_err("cannot take a view of a bounded list inside a GC object; index it (`p.parts[i]`) "
+                "or copy the elements out", v->loc.line, v->loc.col);
+            e.ty = intern(make_slice(titems->elem)); return e.ty;
+        }
+        if (!tc_pristine) {
+            sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
+                "`world.pools[k][i]`); compute the index into a local first", v->loc.line, v->loc.col);
+            e.ty = intern(make_slice(titems->elem)); return e.ty;
+        }
+        if (!v->lo && !v->hi) {   // c[..] -> c.items[..c.len]
+            v->base = tc::internal_field(std::move(v->base), "items", v->loc);
+            v->base->ty = titems;
+            v->hi = tc::field(std::move(tc_pristine), "len", v->loc);
+            check_expr(*v->hi);
+            bt = titems;
+        } else {                    // c[a..b] -> (c.items[..c.len])[a..b]
+            v->base = tc_view_of(std::move(v->base), std::move(tc_pristine), titems, v->loc);
+            bt = v->base->ty;
+        }
+    }
+    const bool sub = v->lo || v->hi;
+    for (ExprPtr* bound : {&v->lo, &v->hi}) {
+        if (!*bound) continue;
+        const Type* it = check_expr(**bound);
+        if (!is_num_int(it))
+            sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
+                (*bound)->loc.line, (*bound)->loc.col);
+    }
+    if (bt && bt->is_slice && bt->elem) {
+        e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
+    } else if (bt && bt->array_len > 0 && bt->elem) {
+        e.ty = intern(make_slice(bt->elem));
+        if (!v->indexed && tc_gc_storage(*v->base))
+            sema_err("cannot take a view of a fixed array inside a GC object; a view does not keep the object alive, "
+                "so a collection or `delete` would leave it dangling. Index it (`(*p)[i]`, `p.arr[i]`) or copy it "
+                "into a local first (`let a = *p;` or `let a = p.arr;`, then `a[..]`)", v->loc.line, v->loc.col);
+        if (sub) {
+            const int64_t n = int64_t(bt->array_len);
+            int64_t lo = 0, hi = n;
+            const bool lo_ok = !v->lo || try_eval_const_index(*v->lo, lo);
+            const bool hi_ok = !v->hi || try_eval_const_index(*v->hi, hi);
+            // every written bound folds: a statically known range
+            if (lo_ok && hi_ok) {
+                if (lo < 0 || hi < 0 || lo > hi || hi > n) {
+                    sema_err("sub-slice bounds [" + (v->lo ? std::to_string(lo) : std::string()) + ".." +
+                        (v->hi ? std::to_string(hi) : std::string()) + "] out of range for " +
+                        bt->to_string(), v->loc.line, v->loc.col);
+                } else {
+                    v->bounds_proven = true; v->lo_const = lo; v->hi_const = hi;
+                }
+            } else {
+                // a single constant bound that is already out of range is an error
+                if (v->lo && lo_ok && (lo < 0 || lo > n))
+                    sema_err("sub-slice bound " + std::to_string(lo) + " out of range for " +
+                        bt->to_string(), v->lo->loc.line, v->lo->loc.col);
+                else if (v->hi && hi_ok && (hi < 0 || hi > n))
+                    sema_err("sub-slice bound " + std::to_string(hi) + " out of range for " +
+                        bt->to_string(), v->hi->loc.line, v->hi->loc.col);
+            }
+        }
+    } else {
+        sema_err("'[..]' slicing requires a slice or a fixed-size array (got " + (bt ? bt->to_string() : "?") + ")",
+            v->loc.line, v->loc.col);
+        e.ty = err_type();
+    }
+    return e.ty;
+}
+
+const Type* Checker::check_field_expr(Expr& e, FieldExpr* fl) {
+    // struct field read (base.field). Note: obj.method(args) never
+    // reaches here - the parser desugars that to a CallExpr with
+    // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
+    // FieldExpr for a method call; only a genuine field access lands here.
+    // a field of a struct-returning call (`mkc(4).pos`): the call result is a temporary the field is read from
+    const Type* bt = check_expr(*fl->base, nullptr, ast_as<const CallExpr*>(fl->base.get()) != nullptr);
+    // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
+    const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
+    if (is_payload_enum_type(sty)) {
+        sema_err("cannot access field '" + fl->field + "' directly on payload enum '" + sty->struct_name +
+            "'; use match", fl->loc.line, fl->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
+        ? &structs->at(sty->struct_name) : nullptr;
+    if (tc_is_list(sty) && !fl->tc_internal) {   // GA-LANG-14 phase 2
+        if (bt->is_gc_ref) {
+            sema_err("a list cannot live in a GC object (" + bt->to_string() + "): lists are places of the program",
+                fl->loc.line, fl->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
+        if (fl->field == "len") {   // xs.len, len(xs): the length of the published pair
+            fl->base = tc_glist_core_view(std::move(fl->base), sty, fl->loc);
+            fl->from_len_call = false;
+            fl->is_len = true;
+            e.ty = intern(type_i64());
+            return e.ty;
+        }
+        sema_err(tc_is_map(sty) ? "a map has no field '" + fl->field + "' (use len(m), m[k], has(m, k), get(m, k, d), remove(m, k), for (k in m))"
+                                : "a list has no field '" + fl->field + "' (use len(xs), xs[i], xs[..], push(xs, v), ...)",
+            fl->loc.line, fl->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    if (const Type* titems = tc_items(sty)) {   // GA-LANG-14: bounded list `len` / `items`
+        const StructLayout& tl = structs->at(sty->struct_name);
+        fl->from_len_call = false;   // len(c) / c.len() are plain reads of the stored length
+        if (fl->field == "len") { e.ty = tl.fields.at("len").ty; return e.ty; }
+        if (fl->field == "items" && fl->tc_internal) { e.ty = titems; return e.ty; }
+        if (fl->field == "items")
+            sema_err("a bounded list's storage is not nameable; index it (`c[i]`) or view it (`c[..]`)",
+                fl->loc.line, fl->loc.col);
+        else
+            sema_err("bounded list " + sty->to_string() + " has no field '" + fl->field +
+                "' (use c.len, len(c), cap(c), c[i], c[..])", fl->loc.line, fl->loc.col);
+        e.ty = fl->field == "items" ? titems : err_type();
+        return e.ty;
+    }
+    // GA-LANG-04: `.len` / len(x). A struct base keeps its real field (the
+    // call form len(p) is rejected even then); a slice reads the fat
+    // pointer's length; a fixed array or string literal is a constant.
+    if (fl->from_len_call && layout) {
+        sema_err("len requires a slice or array (got " + sty->to_string() + ")", fl->loc.line, fl->loc.col);
+        e.ty = intern(type_i64());
+        return e.ty;
+    }
+    if (!layout && fl->field == "len" && bt) {
+        const auto* slit = ast_as<const StringLit*>(fl->base.get());
+        if (slit) {
+            fl->is_len = true; fl->len_const = int64_t(slit->s.size());
+        } else if (bt->is_slice) {
+            fl->is_len = true;
+        } else if (bt->array_len > 0 && !bt->is_gc_ref) {
+            fl->is_len = true; fl->len_const = int64_t(bt->array_len);
+        }
+        if (fl->is_len) { e.ty = intern(type_i64()); return e.ty; }
+        if (!bt->is_gc_ref && !bt->is_lambda && !bt->is_fn_handle && (bt->is_int() || bt->struct_name == "string")) {
+            // an opaque handle (string / array / map) is an i64 at runtime
+            sema_err("len requires a slice or array (got " + bt->to_string() + "); for a handle use "
+                "string_length(s), array_length(a) or map_length(m)", fl->loc.line, fl->loc.col);
+            e.ty = intern(type_i64());
+            return e.ty;
+        }
+    }
+    if (!layout) {
+        if (fl->from_len_call)
+            sema_err("len requires a slice or array (got " + (bt ? bt->to_string() : "?") + ")",
+                fl->loc.line, fl->loc.col);
+        else
+            sema_err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
+                fl->loc.line, fl->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    auto fit = layout->fields.find(fl->field);
+    if (fit == layout->fields.end()) {
+        sema_err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'" +
+            did_you_mean(fl->field, layout->field_names), fl->loc.line, fl->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    e.ty = fit->second.ty; // stable: owned by Program::structs' FieldDecl, alive as long as prog
+    return e.ty;
+}
+
+const Type* Checker::check_struct_lit(Expr& e, StructLit* sl, const Type* expected) {
+    if (is_payload_enum_name(sl->type_name)) {
+        sema_err("cannot construct payload enum '" + sl->type_name +
+            "' directly; use a variant like '" + sl->type_name + "::Variant { ... }'",
+            sl->loc.line, sl->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    {
+        std::string penum, pvar;
+        if (split_payload_type_variant(sl->type_name, penum, pvar) && is_payload_enum_name(penum)) {
+            const StructLayout* layout = (structs && structs->count(penum)) ? &structs->at(penum) : nullptr;
+            if (!layout || !layout->is_payload_enum) {
+                sema_err("payload enum '" + penum + "' has no valid layout", sl->loc.line, sl->loc.col);
+                e.ty = err_type();
+                return e.ty;
+            }
+            const PayloadVariantLayout* vl = layout->find_variant(pvar);
+            if (!vl) {
+                std::vector<std::string> vn;
+                for (const auto& v : layout->variants) vn.push_back(v.name);
+                sema_err("enum '" + penum + "' has no variant '" + pvar + "'" + did_you_mean(pvar, vn),
+                    sl->loc.line, sl->loc.col);
+                e.ty = err_type();
+                return e.ty;
+            }
+            bool unknown_field_named = false;
+            std::unordered_set<std::string> seen_fields;
+            for (auto& kv : sl->fields) {
+                if (!seen_fields.insert(kv.first).second) {
+                    sema_err("duplicate field '" + kv.first + "' in variant '" + penum + "::" + pvar + "'",
+                        kv.second->loc.line, kv.second->loc.col);
+                    continue;
+                }
+                const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                if (!vf) {
+                    std::vector<std::string> fn;
+                    for (const auto& f : vl->fields) fn.push_back(f.name);
+                    sema_err("variant '" + penum + "::" + pvar + "' has no field '" + kv.first + "'" +
+                        did_you_mean(kv.first, fn), kv.second->loc.line, kv.second->loc.col);
+                    unknown_field_named = true;
+                    continue;
+                }
+                const Type* want = vf->ty;
+                const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+                struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
+                const Type* got = check_value(kv.second, want);
+                struct_lit_array_init = saved_struct_lit_array_init;
+                warn_const_view_escape(*kv.second, "a payload enum");
+                if (!types_compatible(want, got))
+                    sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " +
+                        got->to_string() + ")" + mismatch_hint(want, got, kv.second.get()),
+                        kv.second->loc.line, kv.second->loc.col);
+            }
+            for (const auto& vf : vl->fields) {
+                if (!seen_fields.count(vf.name) && !unknown_field_named)
+                    sema_err("variant '" + penum + "::" + pvar + "' is missing field '" + vf.name + "'",
+                        sl->loc.line, sl->loc.col);
+            }
+            Type et;
+            et.prim = Prim::Void;
+            et.struct_name = penum;
+            et.enum_name = penum;
+            e.ty = intern(et);
+            return e.ty;
+        }
+    }
+    const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
+    if (!layout) {
+        {
+            std::vector<std::string> sn;
+            if (structs) for (const auto& kv : *structs) sn.push_back(kv.first);
+            sema_err("unknown struct type '" + sl->type_name + "'" + did_you_mean(sl->type_name, sn), sl->loc.line, sl->loc.col);
+        }
+        e.ty = err_type();
+        return e.ty;
+    }
+    bool unknown_field_named = false;   // a mistyped field name is the real error: no "missing field" behind it
+    fill_struct_defaults(sl->type_name, sl->fields, sl->loc);   // GA-LANG-16
+    for (auto& kv : sl->fields) {
+        auto fit = layout->fields.find(kv.first);
+        if (fit == layout->fields.end()) {
+            sema_err("struct '" + sl->type_name + "' has no field '" + kv.first + "'" +
+                did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
+            unknown_field_named = true;
+            continue;
+        }
+        const Type* want = fit->second.ty;
+        const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+        struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
+        const Type* got = check_value(kv.second, want);
+        struct_lit_array_init = saved_struct_lit_array_init;
+        warn_const_view_escape(*kv.second, "a struct");   // GA-SAFE-01b
+        if (!types_compatible(want, got))
+            sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
+                ")" + mismatch_hint(want, got, kv.second.get()), kv.second->loc.line, kv.second->loc.col);
+    }
+    // v1: every field must be explicitly initialized (keeps codegen
+    // simple - one store per literal field, no separate zero-fill pass).
+    for (auto& fname : layout->field_names) {
+        bool found = false;
+        for (auto& kv : sl->fields) if (kv.first == fname) { found = true; break; }
+        if (!found && global_init_structlits.count(sl)) {
+            // TS2: a slice field of a load-time-folded global StructLit
+            // may be omitted (it stays the empty slice; K2 forbids
+            // initializing it at load). Handles / lambdas may not: a
+            // zero word there is a forged slot-0 handle (K1).
+            auto fit = layout->fields.find(fname);
+            if (fit != layout->fields.end() && fit->second.ty && fit->second.ty->is_slice)
+                found = true;
+        }
+        if (!found && !unknown_field_named) {
+            auto lf = layout->fields.find(fname);
+            if (lf != layout->fields.end() && lf->second.ty && tc_holds_list(lf->second.ty)) {
+                // the copy of such a struct is refused by its own message: nothing to add about the field
+                found = true;
+            }
+        }
+        if (!found && !unknown_field_named) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "' (write `" + fname +
+                        ": value`, or give the field a default in the struct: `" + fname + ": T = 0;`)",
+                        sl->loc.line, sl->loc.col);
+    }
+    // The struct type: prim=Void for registered (by-value) structs
+    // (in the StructLayoutTable), prim=I64 for opaque handles (not in
+    // the table). This matches bind_struct (prim=Void) for host-registered
+    // structs and bind_handle (prim=I64) for opaque handles.
+    Type st;
+    st.prim = (structs && structs->count(sl->type_name)) ? Prim::Void : Prim::I64;
+    st.struct_name = sl->type_name;
+    e.ty = intern(st);
+    return e.ty;
+}
+
+const Type* Checker::check_array_lit(Expr& e, ArrayLit* al, const Type* expected) {
+    // Array literal `[ expr, expr, ... ]` (chunk c2). v1 does NOT infer array
+    // types from elements - an ArrayLit requires a declared target type
+    // (`expected`) at the let-init / arg site, which is the ONLY place this
+    // node is legal. Sema's check_value/check_expr callers always thread a
+    // declared `expected` for a typed let / a call argument / a return;
+    // a bare `let x = [1,2,3];` (no annotation) reaches here with
+    // expected==nullptr and is rejected. The declared type must be a fixed
+    // array T[N] or a slice T[]; anything else (a scalar, a struct, void)
+    // is a shape mismatch. Each element is checked against the declared
+    // element type via check_value so the existing int-literal coercion
+    // (adapt_int_lit) applies - `let arr: i32[3] = [1, 2, 3]` adopts i32.
+    if (const Type* litems = tc_items(expected)) {
+        // GA-LANG-14: a literal for a bounded list `T[..N]`. Valid local lets were rewritten away
+        // by tc_rewrite_stmt, so only global initializers and errors reach here.
+        const size_t n = al->repeat ? size_t(al->repeat) : al->elements.size();
+        e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+        if (n > litems->array_len) {
+            sema_err(std::to_string(n) + " elements exceed the capacity of " + expected->to_string(),
+                al->loc.line, al->loc.col);
+            return e.ty;
+        }
+        if (!global_init_arraylits.count(al)) {
+            sema_err("a list literal for a bounded list may only initialize a `let` statement or a `global`",
+                al->loc.line, al->loc.col);
+            return e.ty;
+        }
+        const Type* lelem = litems->elem.get();
+        for (auto& el : al->elements) {
+            const Type* got = check_value(el, lelem);
+            warn_const_view_escape(*el, "a list");   // GA-SAFE-01b
+            if (!types_compatible(lelem, got))
+                sema_err("list element type mismatch (expected " + lelem->to_string() +
+                    ", got " + got->to_string() + ")" + mismatch_hint(lelem, got, el.get()), el->loc.line, el->loc.col);
+        }
+        return e.ty;
+    }
+    if (!expected || !(expected->is_slice || expected->array_len > 0) || !expected->elem) {
+        if (!expected) {
+            sema_err("array literal needs an explicit type annotation (v1 does not infer array types from elements)",
+                al->loc.line, al->loc.col);
+        } else {
+            sema_err("array literal requires a fixed-array or slice target type (got " +
+                expected->to_string() + ")", al->loc.line, al->loc.col);
+        }
+        e.ty = err_type();
+        return e.ty;
+    }
+    if (al->repeat) {
+        // Repeat literal `[v; N]` (GA-LANG-16). Valid block-level lets were already
+        // rewritten away by tc_rewrite_stmt, so only globals (baked at load) and
+        // errors reach here.
+        if (expected->is_slice) {
+            sema_err("a repeat literal `[v; N]` needs a fixed-array type; declare "
+                "`let a: T[N] = [v; N]` and use `a[..]`", al->loc.line, al->loc.col);
+            e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+            return e.ty;
+        }
+        if (al->repeat != expected->array_len) {
+            sema_err("repeat count " + std::to_string(al->repeat) + " does not match the array length " +
+                std::to_string(expected->array_len) + " of " + expected->to_string(), al->loc.line, al->loc.col);
+            e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+            return e.ty;
+        }
+        if (!global_init_arraylits.count(al)) {
+            if (aggregate_cast_init == &e && type_contains_callable(expected->elem.get()))
+                sema_err("a repeat literal `[v; N]` cannot initialize a local array whose elements hold a "
+                    "function handle or lambda; write the elements out", al->loc.line, al->loc.col);
+            else
+                sema_err("a repeat literal `[v; N]` may only initialize a `let` statement or a `global` "
+                    "(not a for-loop initializer or an expression)", al->loc.line, al->loc.col);
+            e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+            return e.ty;
+        }
+    }
+    if (al->elements.empty()) {
+        // v1 rejects an empty array literal outright (no type-inference
+        // subsystem to recover the element type from a surrounding
+        // context, and a zero-length fixed array T[0] is not a valid v1
+        // shape). The declared type is present here, but the literal still
+        // carries no elements to validate against, so reject for v1.
+        sema_err("empty array literal needs a declared type and at least one element (v1 does not infer array types)",
+            al->loc.line, al->loc.col);
+        e.ty = err_type();
+        return e.ty;
+    }
+    // v1 scope restriction (chunk c2): a FIXED-array ArrayLit may only
+    // appear as the direct initializer of a `let`/`const`/`auto` binding -
+    // the LetStmt init path sets aggregate_cast_init to point at the
+    // init expr while it is being checked, so == &e identifies exactly
+    // that position. A fixed array is a multi-word aggregate that v1's
+    // call/return convention does NOT carry by value (words_for_type
+    // returns 1 for a fixed array, truncating it; no hidden-pointer path
+    // like a registered struct has), so a fixed-array ArrayLit used as a
+    // call argument or a return value would silently miscompile. A
+    // SLICE ArrayLit is fine in any position with a declared slice type
+    // (codegen materializes its backing into a temp and yields
+    // {rax=ptr, rdx=len}, which the existing 2-word slice arg / slice
+    // return paths already handle). An ArrayLit as the base of an index /
+    // a binary operand reaches here with expected==nullptr and is rejected
+    // by the annotation check above.
+    if (!expected->is_slice && aggregate_cast_init != &e &&
+        struct_lit_array_init != &e && fixed_array_value_init != &e &&
+        !global_init_arraylits.count(al)) {
+        sema_err("a fixed-array array literal may only appear as a `let`/`const` "
+            "initializer, struct literal field, call argument, or return value; "
+            "use a slice `" + expected->elem->to_string() +
+            "[]` if you need a dynamic view, or assign the literal to a local first",
+            al->loc.line, al->loc.col);
+    }
+    const Type* elem_ty = expected->elem.get();
+    if (!expected->is_slice) {
+        // fixed array T[N]: requires EXACTLY N elements.
+        if (!al->repeat && al->elements.size() != expected->array_len) {
+            sema_err("array literal for " + expected->to_string() + " needs " +
+                std::to_string(expected->array_len) + " elements, got " +
+                std::to_string(al->elements.size()),
+                al->loc.line, al->loc.col);
+        }
+    }
+    const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+    const bool allow_nested_fixed_arr =
+        !expected->is_slice &&
+        (struct_lit_array_init == &e || fixed_array_value_init == &e) &&
+        elem_ty->array_len > 0 && !elem_ty->is_slice;
+    for (auto& el : al->elements) {
+        const Expr* saved_fixed_array_value_init = fixed_array_value_init;
+        struct_lit_array_init = allow_nested_fixed_arr ? el.get() : nullptr;
+        fixed_array_value_init = nullptr;
+        const Type* got = check_value(el, elem_ty);
+        struct_lit_array_init = saved_struct_lit_array_init;
+        fixed_array_value_init = saved_fixed_array_value_init;
+        warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
+        if (!types_compatible(elem_ty, got))
+            sema_err("array element type mismatch (expected " + elem_ty->to_string() +
+                ", got " + got->to_string() + ")" + mismatch_hint(elem_ty, got, el.get()), el->loc.line, el->loc.col);
+    }
+    // Bake the declared array/slice Type onto ->ty so codegen knows the
+    // shape (fixed-array extent vs. slice {ptr,len}) and the element type.
+    e.ty = expected;
+    return e.ty;
+}
+
 const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct_ret_call) {
     if (++check_depth > MAX_CHECK_DEPTH || safety::stack_exhausted()) {
         --check_depth;
@@ -5689,145 +8214,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* ne = ast_as<NewExpr*>(&e)) {
-        if (prog) prog->uses_gc_heap = true;
-        // Resolve named type inside alloc_ty (structs, typed enums, handles, nested `*T`).
-        std::function<void(Type&)> resolve_alloc = [&](Type& t) {
-            if (t.is_gc_ref && t.elem) { resolve_alloc(*t.elem); return; }
-            if ((t.is_slice || t.array_len > 0) && t.elem) { resolve_alloc(*t.elem); return; }
-            if (t.is_lambda || t.is_fn_handle) {
-                for (auto& p : t.recorded_params) if (p) resolve_alloc(*p);
-                if (t.recorded_ret) resolve_alloc(*t.recorded_ret);
-                return;
-            }
-            if (t.prim == Prim::Void && !t.struct_name.empty()) {
-                if (payload_enum_names.count(t.struct_name)) {
-                    t.enum_name = t.struct_name;
-                    return;
-                }
-                auto teit = typed_enum_backing.find(t.struct_name);
-                if (teit != typed_enum_backing.end()) {
-                    t.prim = teit->second;
-                    t.enum_name = t.struct_name;
-                    t.struct_name.clear();
-                    return;
-                }
-                if (!structs || structs->find(t.struct_name) == structs->end())
-                    t.prim = Prim::I64;
-            }
-        };
-        if (ne->alloc_ty) resolve_alloc(*ne->alloc_ty);
-        if (!ne->alloc_ty || contains_void(ne->alloc_ty.get())) {
-            sema_err("'new' cannot allocate void type", ne->loc.line, ne->loc.col);
-            e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
-            return e.ty;
-        }
-        if (is_payload_enum_type(ne->alloc_ty.get())) {
-            sema_err("'new' is not supported for payload enums yet", ne->loc.line, ne->loc.col);
-            e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
-            return e.ty;
-        }
-        check_type_not_enum(ne->alloc_ty.get(), ne->loc);
-        const Type* aty = ne->alloc_ty.get();
-        const StructLayout* layout = is_registered_struct(aty) ? &structs->at(aty->struct_name) : nullptr;
-        if (ne->is_braced) {
-            if (!layout) {
-                sema_err("braced 'new " + aty->to_string() + " { ... }' requires a struct type",
-                    ne->loc.line, ne->loc.col);
-            } else {
-                fill_struct_defaults(aty->struct_name, ne->fields, ne->loc);   // GA-LANG-16
-                std::unordered_set<std::string> seen_fields;
-                for (auto& kv : ne->fields) {
-                    if (!seen_fields.insert(kv.first).second)
-                        sema_err("duplicate field '" + kv.first + "' in 'new " + aty->struct_name + "'",
-                            kv.second->loc.line, kv.second->loc.col);
-                    auto fit = layout->fields.find(kv.first);
-                    if (fit == layout->fields.end()) {
-                        sema_err("struct '" + aty->struct_name + "' has no field '" + kv.first + "'" +
-                            did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
-                        continue;
-                    }
-                    const Type* want = fit->second.ty;
-                    const Type* got = check_value(kv.second, want, true);
-                    if (!types_compatible(want, got))
-                        sema_err("field '" + kv.first + "' type mismatch in 'new " + aty->struct_name +
-                            "' (expected " + want->to_string() + ", got " + got->to_string() + ")" +
-                            mismatch_hint(want, got, nullptr),
-                            kv.second->loc.line, kv.second->loc.col);
-                    if (got && got->is_lambda)
-                        report_lambda_env_escape(*kv.second, "stored in heap object '" + aty->struct_name + "." + kv.first + "'");
-                    if (got && is_local_view_value(got, *kv.second))
-                        sema_err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "." + kv.first + "'",
-                            kv.second->loc.line, kv.second->loc.col);
-                }
-                // Callable fields must be explicitly initialized (zero is slot-0).
-                for (const auto& fname : layout->field_names) {
-                    if (seen_fields.count(fname)) continue;
-                    auto fit = layout->fields.find(fname);
-                    if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
-                        sema_err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
-                            ne->loc.line, ne->loc.col);
-                }
-            }
-        } else {
-            // Positional `new T(a0, a1, ...)` or `new T()`
-            if (layout) {
-                if (ne->args.empty()) {
-                    for (const auto& fname : layout->field_names) {
-                        auto fit = layout->fields.find(fname);
-                        if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
-                            sema_err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
-                                ne->loc.line, ne->loc.col);
-                    }
-                } else if (ne->args.size() != layout->field_names.size()) {
-                    sema_err("'new " + aty->struct_name + "(...)' expects 0 or " +
-                        std::to_string(layout->field_names.size()) + " args, got " +
-                        std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
-                    for (auto& a : ne->args) check_expr(*a);
-                } else {
-                    for (size_t idx = 0; idx < ne->args.size(); ++idx) {
-                        const std::string& fname = layout->field_names[idx];
-                        const Type* want = layout->fields.at(fname).ty;
-                        const Type* got = check_value(ne->args[idx], want, true);
-                        if (!types_compatible(want, got))
-                            sema_err("argument " + std::to_string(idx) + " ('" + fname + "') of 'new " +
-                                aty->struct_name + "' type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                                ne->args[idx]->loc.line, ne->args[idx]->loc.col);
-                        if (got && got->is_lambda)
-                            report_lambda_env_escape(*ne->args[idx], "stored in heap object '" + aty->struct_name + "." + fname + "'");
-                        if (got && is_local_view_value(got, *ne->args[idx]))
-                            sema_err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "'",
-                                ne->args[idx]->loc.line, ne->args[idx]->loc.col);
-                    }
-                }
-            } else {
-                // Scalar / box / GC ref / lambda / fixed-array heap box
-                if (ne->args.empty()) {
-                    if (type_contains_callable(aty))
-                        sema_err("'new " + aty->to_string() + "()' must provide an initial value for a callable type",
-                            ne->loc.line, ne->loc.col);
-                } else if (ne->args.size() == 1) {
-                    const Type* got = check_value(ne->args[0], aty, true);
-                    if (!types_compatible(aty, got))
-                        sema_err("'new " + aty->to_string() + "(...)' initializer mismatch (expected " +
-                            aty->to_string() + ", got " + got->to_string() + ")" +
-                            mismatch_hint(aty, got, nullptr), ne->args[0]->loc.line, ne->args[0]->loc.col);
-                    if (got && got->is_lambda)
-                        report_lambda_env_escape(*ne->args[0], "stored in heap box");
-                    if (got && is_local_view_value(got, *ne->args[0]))
-                        sema_err("cannot store a stack-derived slice into a heap box",
-                            ne->args[0]->loc.line, ne->args[0]->loc.col);
-                } else {
-                    sema_err("'new " + aty->to_string() + "(...)' expects 0 or 1 initializer, got " +
-                        std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
-                    for (auto& a : ne->args) check_expr(*a);
-                }
-            }
-        }
-        e.ty = intern(make_gc_ref(std::make_shared<Type>(*aty)));
-        return e.ty;
-    }
+    if (auto* ne = ast_as<NewExpr*>(&e)) return check_new_expr(e, ne, expected);
     if (auto* d = ast_as<DerefExpr*>(&e)) {
         const Type* bt = check_expr(*d->operand);
         if (!bt || !bt->is_gc_ref || !bt->elem) {
@@ -5839,69 +8226,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(*bt->elem);
         return e.ty;
     }
-    if (auto* lit = ast_as<StringLit*>(&e)) {
-        // string literal -> slice<u8> (rodata, docs/spec/MEMORY_AND_GC.md Section 6). Bake a
-        // stable-address copy into the Program's rodata store so codegen can
-        // emit an absolute pointer immediate (same lifetime contract as the
-        // type_store above - must outlive codegen/JIT execution).
-        // Optional fixed-key XOR obfuscation (Program::string_xor_key; 0 =
-        // off, the default for every shipped host): when the host sets a
-        // nonzero key, the bytes are XORed with that single per-compile byte
-        // before storing, and codegen XORs them back inline into a temp frame
-        // slot at each use site. This only keeps plaintext out of a casual
-        // dump of rodata; a one-byte XOR key is not encryption and protects
-        // nothing against anyone who can read the module.
-        e.ty = lit->ty = intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
-        uint8_t key = prog->string_xor_key;
-        auto enc = std::make_shared<std::string>(lit->s);
-        if (key != 0) {
-            for (auto& c : *enc) c ^= key;
-            lit->encrypted = true;
-        }
-        lit->baked_key = key;
-        lit->baked_ptr = reinterpret_cast<const uint8_t*>(enc->data());
-        lit->baked_len = int64_t(enc->size());
-        prog->rodata_store.push_back(std::move(enc));
-        // Implicit conversion: when a `string` (not slice<u8>, and not
-        // anything else - e.g. today's print_str(uint8_t*,int64_t) natives
-        // stay exactly as they are, since their param type is slice<u8>, not
-        // string) is expected here, the literal still bakes as slice<u8>
-        // rodata above (the conversion call needs a slice to convert FROM),
-        // but its resolved type becomes `string` and codegen (see StringLit's
-        // codegen case) emits a real string_from_slice(ptr,len) call right
-        // after materializing that slice, using its handle result instead.
-        // This is the ONLY implicit conversion in the language other than
-        // numeric literal adaptation just above - gated on an exact match of
-        // `expected` so no existing bare-literal-as-slice call site changes.
-        //
-        // `expected == nullptr` also takes this branch: by construction, the
-        // only caller that checks an expression with no expected type at all
-        // is a type-less `let x = ...;`/`auto x = ...;` (every other call
-        // site - a typed let, a return, a call argument, a binary operand -
-        // always has SOME expected type to pass down). Defaulting THAT case
-        // to `u8[]` was a silent trap: `let s = "literal";` then couldn't be
-        // passed to any native expecting `string` (e.g. print_string) without
-        // an explicit `: string` annotation, since sema has no later pass
-        // that revisits an already-declared variable's type based on how
-        // it's subsequently used. `string` is the far more useful default
-        // for "a variable holding a string literal, no annotation given."
-        if (!expected || (expected->prim == Prim::I64 && expected->struct_name == "string")) {
-            auto nit = natives->find("string_from_slice");
-            if (nit != natives->end()) {
-                lit->implicit_to_string = true;
-                lit->to_string_native_fn = nit->second.fn_ptr;
-                lit->to_string_native_name = nit->first;
-                // `expected` is null in the "no context at all" case this
-                // branch now also covers - build the `string` Type directly
-                // rather than reusing `expected` itself (which would just
-                // set the resolved type to null).
-                const Type* string_ty = expected;
-                if (!string_ty) { Type t; t.prim = Prim::I64; t.struct_name = "string"; string_ty = intern(t); }
-                e.ty = lit->ty = string_ty;
-            }
-        }
-        return e.ty;
-    }
+    if (auto* lit = ast_as<StringLit*>(&e)) return check_string_lit(e, lit, expected);
     if (auto* id = ast_as<Ident*>(&e)) {
         if (const Var* ov = lookup_local_var(id->name); ov && ov->from_outer_frame) {
             sema_err("lambda body references '" + id->name + "' from an enclosing frame without "
@@ -5937,1311 +8262,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* le = ast_as<LambdaExpr*>(&e)) {
         return check_lambda(*le);
     }
-    if (auto* h = ast_as<FnHandleExpr*>(&e)) {
-        // v1.0 Tier 2 cross-module handle `&mod::fn` (docs/MODULES.md + plan_FUNCTION_REFS.md):
-        // resolve against the host-provided ModuleExportTable, stamp the
-        // target module's registry id + the fn's slot, and build a
-        // cross-module-tagged fn-handle type carrying the export's recorded
-        // signature. Unlike a cross-module CALL (which defers an unresolved
-        // module to a runtime trap — the module may register later), a HANDLE
-        // bakes its (module_id, slot) into the call site at the `&mod::fn`
-        // point; if the module/fn is not resolvable NOW there is no valid value
-        // to bake, so it is a hard sema error (not a deferred trap). The
-        // runtime guard still validates a (forged) cross-module handle against
-        // the target module's allowlist before dispatch (REDSHELL #6 lifted
-        // cross-module), so forged out-of-range / unregistered handles trap.
-        // `&M::f` where no linked module is named M but the program has `namespace M { fn f }`:
-        // the ordinary handle of that function (a real linked module of that name keeps priority).
-        if (h->is_cross_module && !(module_exports && module_exports->count(h->module_alias)) &&
-            script_slots->count(h->module_alias + "::" + h->fn_name)) {
-            auto qid = std::make_unique<Ident>();
-            qid->loc = h->loc; qid->name = h->module_alias + "::" + h->fn_name;
-            h->operand = std::move(qid);
-            h->is_cross_module = false;
-        }
-        if (h->is_cross_module) {
-            if (!module_exports) {
-                sema_err("'&" + h->module_alias + "::" + h->fn_name +
-                    "' cannot resolve: no modules are linked in this module",
-                    h->loc.line, h->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            auto mit = module_exports->find(h->module_alias);
-            if (mit == module_exports->end()) {
-                sema_err("'&" + h->module_alias + "::" + h->fn_name +
-                    "' cannot resolve module '" + h->module_alias +
-                    "' (it is not linked; a cross-module handle requires the "
-                    "target module to be registered at compile time)",
-                    h->loc.line, h->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            for (const auto& exp : mit->second) {
-                if (exp.fn_name == h->fn_name) {
-                    h->cross_module_unresolved = false;
-                    h->cross_module_id = exp.module_id;
-                    h->cross_module_slot = exp.slot;
-                    h->cross_module_target_mode = static_cast<uint8_t>(exp.dispatch_mode);  // Red 7
-                    Type t = type_i64();
-                    t.is_fn_handle = true;
-                    t.is_cross_module_handle = true;
-                    if (exp.unknown_sig) {
-                        // K1/F4: a handle to a signature-less (v1 .em) export
-                        // would be a bare `fn` whose real target layout was
-                        // never checked against the scalar-safe rule.
-                        sema_err("'&" + h->module_alias + "::" + h->fn_name +
-                            "' targets an export with no recorded signature (v1 .em); "
-                            "handles to signature-less exports are not allowed",
-                            h->loc.line, h->loc.col);
-                        e.ty = err_type(); return e.ty;
-                    }
-                    {
-                        std::string bad;
-                        if (!xmod_struct_identity_ok(exp, bad)) {
-                            sema_err("'&" + h->module_alias + "::" + h->fn_name + "': struct '" + bad +
-                                "' in its signature does not have the same layout in both modules "
-                                "(or the module publishes no layout for it)", h->loc.line, h->loc.col);
-                            e.ty = err_type(); return e.ty;
-                        }
-                    }
-                    // K1-XMOD-HANDLE-SPACE: calling through this handle would
-                    // pass this module's intra handles / lambdas into, or take
-                    // the target module's intra handles out of, the other
-                    // module's dispatch space.
-                    {
-                        bool callable = type_contains_callable(&exp.ret);
-                        for (const auto& p : exp.params) callable = callable || type_contains_callable(&p);
-                        if (callable) {
-                            sema_err("'&" + h->module_alias + "::" + h->fn_name + "': its signature holds a fn "
-                                "handle / lambda, which cannot cross a module boundary" +
-                                std::string(HINT_XMOD_CALLABLE), h->loc.line, h->loc.col);
-                            e.ty = err_type(); return e.ty;
-                        }
-                    }
-                    t.has_recorded_sig = true;
-                    for (const auto& p : exp.params)
-                        t.recorded_params.push_back(std::make_shared<Type>(p));
-                    t.recorded_ret = std::make_shared<Type>(exp.ret);
-                    e.ty = intern(t); return e.ty;
-                }
-            }
-            // F1 visibility (mirrors the cross-module CALL path): the module IS
-            // registered but no exported fn matches — the target is private or
-            // undefined, so it is not part of the module's public surface.
-            sema_err("'&" + h->module_alias + "::" + h->fn_name +
-                "' targets a function that is not exported by module '" +
-                h->module_alias + "' (it is private or undefined)",
-                h->loc.line, h->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        auto* id = ast_as<Ident*>(h->operand.get());
-        if (!id) {
-            sema_err("'&' may only be applied to a function name, not an expression", h->loc.line, h->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        auto sit = script_slots->find(id->name);
-        // `&f` inside namespace M gives M::f first, then the top-level f (GA-DIAG-03 polish: same order as a call)
-        if (!current_ns.empty() && id->name.find("::") == std::string::npos) {
-            auto qit = script_slots->find(current_ns + "::" + id->name);
-            if (qit != script_slots->end()) {
-                if (sit != script_slots->end())
-                    sema_warn("inside namespace '" + current_ns + "', '&" + id->name + "' now means '&" + current_ns + "::" + id->name +
-                        "' (before, the top-level '" + id->name + "' won); rename one of the two functions to say which you want",
-                        h->loc.line, h->loc.col);
-                id->name = current_ns + "::" + id->name; sit = qit;
-            }
-        }
-        if (sit == script_slots->end()) {
-            sema_err("'" + id->name + "' is not a script function in this module "
-                "(cannot take a handle of a native or an unknown name)",
-                h->loc.line, h->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        h->slot = sit->second;
-        // Build a fn-handle type carrying the source fn's recorded signature,
-        // so a `let h = &fib; h(5);` call checks 5 against fib's (i64) param (§4.4).
-        Type t = type_i64();
-        t.is_fn_handle = true;
-        // K1-NS-HANDLE: the slot came from script_slots, keyed by QUALIFIED
-        // name; the signature must come from the SAME fn. A bare-name match
-        // paired `&f`'s slot with an earlier-declared `N::f`'s signature
-        // (call any fn with any word layout).
-        const FuncDecl* target = find_fn_by_key(id->name);
-        // K1: a handle must carry its target's real signature. A slot with no
-        // FuncDecl in this program would yield a signature-less (bare) handle
-        // that skipped the scalar-safe gate; a synthetic lambda fn expects a
-        // hidden env first argument, so a plain handle to it would let the
-        // script choose the env pointer.
-        if (!target) {
-            sema_err("'&" + id->name + "': no function declaration with that name in this module",
-                h->loc.line, h->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        if (target->is_lambda) {
-            sema_err("'&" + id->name + "' names a compiler-generated lambda body; take the lambda "
-                "value itself instead", h->loc.line, h->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        // TS7 / F89: the slot comes from the same FuncDecl as the signature
-        // (a legacy bare-name host map can name a different fn's slot).
-        if (target->slot >= 0) h->slot = target->slot;
-        t.has_recorded_sig = true;
-        for (auto& p : target->params) t.recorded_params.push_back(p.ty);
-        t.recorded_ret = std::make_shared<Type>(*target->ret);
-        e.ty = intern(t); return e.ty;
-    }
-    if (auto* c = ast_as<CallExpr*>(&e)) {
-        if (!hidden_calls.empty() && hidden_calls.count(c)) { e.ty = err_type(); return e.ty; }
-        // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §4.3): handle(args).
-        // The target is a RUNTIME i64 fn handle, not a compile-time-known name.
-        // Type the target; it must be a fn handle. If it carries a recorded sig,
-        // check args against it; if bare `fn` (no recorded sig, e.g. a param),
-        // args are unchecked at the type level — the runtime guard (§5) still
-        // validates the handle is a registered slot before dispatch.
-        if (c->indirect_target) {
-            const Type* tt = check_expr(*c->indirect_target);
-            if (tt && tt->is_lambda) {
-                // Direct invocation of a lambda-producing expression, e.g. `(make_counter(1))()`.
-                c->lambda_target = std::move(c->indirect_target);
-                c->is_lambda_call = true;
-                size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                if (nargs != tt->recorded_params.size()) {
-                    sema_err("lambda call has " + std::to_string(nargs) +
-                        " arg(s) but the lambda takes " +
-                        std::to_string(tt->recorded_params.size()),
-                        c->loc.line, c->loc.col);
-                    e.ty = err_type(); return e.ty;
-                }
-                size_t i = 0;
-                for (auto& a : c->args) {
-                    const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_script_arg_value(a, want);
-                    if (!types_compatible(want, got))
-                        sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                            a->loc.line, a->loc.col);
-                    reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
-                    reject_by_ref_lambda_escape(*a);
-                }
-                e.ty = intern(*tt->recorded_ret);
-                return e.ty;
-            }
-            if (!tt || !tt->is_fn_handle) {
-                sema_err("call target must be a function handle (fn), got '" +
-                    (tt ? tt->to_string() : std::string("?")) + "'",
-                    c->loc.line, c->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            c->is_indirect = true;
-            if (tt->has_recorded_sig) {
-                size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                if (nargs != tt->recorded_params.size()) {
-                    sema_err("function handle call has " + std::to_string(nargs) +
-                        " arg(s) but the function takes " +
-                        std::to_string(tt->recorded_params.size()),
-                        c->loc.line, c->loc.col);
-                    e.ty = err_type(); return e.ty;
-                }
-                size_t i = 0;
-                if (c->receiver) {
-                    const Type* want = tt->recorded_params[0].get();
-                    const Type* got = check_script_arg_value(c->receiver, want);
-                    if (!types_compatible(want, got))
-                        sema_err("function handle receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                            c->receiver->loc.line, c->receiver->loc.col);
-                    // C5 (indirect / fn-handle call): callee body not visible.
-                    reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
-                        "a function handle call", 0);
-                    ++i;
-                }
-                for (auto& a : c->args) {
-                    const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_script_arg_value(a, want);
-                    if (!types_compatible(want, got))
-                        sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                            a->loc.line, a->loc.col);
-                    // C5 (indirect / fn-handle call): callee body not visible.
-                    reject_local_view_slice_arg_opaque_callee(*c, *a,
-                        "a function handle call", i);
-                }
-                e.ty = intern(*tt->recorded_ret);
-            } else {
-                check_bare_fn_call_args(*c, "a bare `fn` handle");
-                e.ty = intern(type_i64());   // default ret for a bare-`fn` call
-            }
-            return e.ty;
-        }
-        if (tc_try_builtin_call(*c)) return c->ty;   // GA-LANG-14: len / cap of a bounded list
-        // f-string interpolation sentinel (Item D - synthesized by the
-        // parser's build_fstring_expr around every {expr} segment, never
-        // user-callable). Resolve BEFORE the normal natives lookup below:
-        // check the sole inner sub-expression with no type hint, then
-        // retarget this call to whichever real converter fits its resolved
-        // type, reusing CallExpr's existing is_native/native_fn stamp
-        // fields - no new AST fields needed, and codegen (which only ever
-        // sees a normal resolved-native CallExpr by the time it runs) needs
-        // no changes at all.
-        if (c->name == "__fstring_to_string") {
-            const Type* it = check_expr(*c->args[0]);
-            if (c->args.size() == 2) return check_fstring_spec(*c, e, it);   // GA-LANG-16: {value:spec}
-            std::string conv;
-            if (it && it->prim==Prim::I64 && it->struct_name=="string") conv = "string_identity";
-            else if (it && it->is_bool())                               conv = "string_from_bool";
-            // F136: an UNSIGNED value goes through string_from_u64 (a u64
-            // above INT64_MAX printed as a negative number through
-            // string_from_i64). Narrower unsigned values are zero-extended
-            // words, so either converter prints them; a host whose native
-            // table predates string_from_u64 keeps the old i64 conversion.
-            else if (it && is_num_int(it) && it->is_uint() && natives->count("string_from_u64"))
-                                                                         conv = "string_from_u64";
-            else if (it && is_num_int(it))                                conv = "string_from_i64"; // signed ints of every width: codegen passes a sign-extended 8-byte value
-            else if (it && it->prim==Prim::F32)                         conv = "string_from_f32";
-            else if (it && it->prim==Prim::F64)                         conv = "string_from_f64";
-            else if (it && it->is_slice && it->elem && it->elem->prim==Prim::U8) conv = "string_from_slice";
-            else {
-                sema_err("cannot interpolate a value of type '" + (it ? it->to_string() : std::string("?")) +
-                    "' into an f-string", c->loc.line, c->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            auto cit = natives->find(conv);
-            if (cit == natives->end()) {
-                sema_err("f-strings are not available here: this host has no string extension (no native '" + conv + "'); in a console cart draw the parts one after another with text(\"...\") and num(value)", c->loc.line, c->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            c->name = conv;
-            c->is_native = true;
-            c->native_fn = cit->second.fn_ptr;
-            c->native_binding_name = cit->first;
-            e.ty = intern(cit->second.ret);
-            return e.ty;
-        }
-        // v0.5 cross-module call `mod::fn(args)` (docs/MODULES.md §6). Resolve against
-        // the host-provided module export table. Resolved -> stamp the call's
-        // cross_module_id/slot + ret type (so the arg/return type-check below
-        // still works). Unresolved -> deferred trap (NOT a hard error — the
-        // module may register later, §5 step 1/3); ret type is i64 (the handle/
-        // int default — arg checking is skipped, codegen emits a trap stub).
-        if (!c->module_alias.empty()) {
-            // Tier 1 namespaces: if the alias is a namespace (not a module),
-            // resolve Foo::bar as a same-module call to the qualified name.
-            if (namespace_names.count(c->module_alias)) {
-                std::string qualified = c->module_alias + "::" + c->name;
-                auto ssi = script_sigs.find(qualified);
-                if (ssi != script_sigs.end()) {
-                    // Found a namespaced fn. Rewrite as a same-module call:
-                    // clear module_alias, set name to qualified, fall through
-                    // to the normal same-module resolution + arg type-check.
-                    c->module_alias.clear();
-                    c->cross_module_unresolved = false;
-                    c->name = qualified;
-                    goto namespace_resolved;
-                } else {
-                    sema_err("namespace '" + c->module_alias + "' has no function '" + c->name + "'",
-                        c->loc.line, c->loc.col);
-                    for (auto& a : c->args) check_expr(*a);
-                    e.ty = intern(type_i64());
-                    return e.ty;
-                }
-            }
-            c->cross_module_unresolved = true;  // assume unresolved until found
-            if (module_exports) {
-                auto mit = module_exports->find(c->module_alias);
-                if (mit != module_exports->end()) {
-                    for (const auto& exp : mit->second) {
-                        if (exp.fn_name == c->name) {
-                            c->cross_module_unresolved = false;
-                            c->cross_module_id = int(exp.module_id);
-                            c->cross_module_slot = exp.slot;
-                            c->cross_module_target_mode = static_cast<uint8_t>(exp.dispatch_mode);  // Red 7
-                            if (exp.unknown_sig) {
-                                // Security audit K1/F4: a v1 .em export carries no
-                                // signature, so nothing ties the caller's argument
-                                // words to the callee's parameter layout (two i64
-                                // args to a slice-taking export forge a {ptr,len};
-                                // a slice arg to an (i64,i64) export leaks its
-                                // pointer). Calls to signature-less exports are
-                                // rejected; relink against a v2+ .em, whose export
-                                // table records each signature.
-                                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                                    "' targets an export with no recorded signature (v1 .em); "
-                                    "calls to signature-less exports are not allowed - rebuild "
-                                    "the module as a v2+ .em",
-                                    c->loc.line, c->loc.col);
-                                for (auto& a : c->args) check_expr(*a);
-                                e.ty = intern(type_i64());
-                                return e.ty;
-                            }
-                            // F19: structural identity of every struct in the
-                            // signature (nominal equality alone let a same-named
-                            // struct with a different layout cross the boundary).
-                            {
-                                std::string bad;
-                                if (!xmod_struct_identity_ok(exp, bad)) {
-                                    sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                                        "': struct '" + bad + "' in its signature does not have the "
-                                        "same layout in both modules (or the module publishes no "
-                                        "layout for it)", c->loc.line, c->loc.col);
-                                    for (auto& a : c->args) check_expr(*a);
-                                    e.ty = intern(type_i64());
-                                    return e.ty;
-                                }
-                            }
-                            // JIT export: type the call from the export's ret; check arity.
-                            size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                            if (nargs != exp.params.size()) {
-                                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                                    "' expects " + std::to_string(exp.params.size()) +
-                                    " args, got " + std::to_string(nargs),
-                                    c->loc.line, c->loc.col);
-                            }
-                            // check each arg's type against the export's param types
-                            for (size_t i = 0; i < c->args.size() && i < exp.params.size(); ++i) {
-                                const Type* got = check_script_arg_value(c->args[i], &exp.params[i]);
-                                if (!types_compatible(&exp.params[i], got))
-                                    sema_err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
-                                        exp.params[i].to_string() + ", got " + got->to_string() + ")" +
-                                        mismatch_hint(&exp.params[i], got, nullptr),
-                                        c->loc.line, c->loc.col);
-                                // C5 (cross-module, JIT export): callee body not visible
-                                // — conservatively reject a stack-backed slice.
-                                reject_local_view_slice_arg_opaque_callee(*c, *c->args[i],
-                                    "cross-module call '" + c->module_alias + "::" + c->name + "'",
-                                    i + 1);
-                            }
-                            // K1-XMOD-HANDLE-SPACE: an (intra-module) fn handle is a
-                            // slot number in ITS OWN module's dispatch table and a
-                            // lambda's env is a pointer into its creating frame; the
-                            // other module dispatches/reads them in its own table
-                            // under the declared signature (slice forging across
-                            // modules). No fn handle / lambda - bare, recorded, inside
-                            // an aggregate or as the return - crosses a module
-                            // boundary until handles carry a module-qualified form.
-                            for (size_t i = 0; i < exp.params.size(); ++i) {
-                                if (!type_contains_callable(&exp.params[i])) continue;
-                                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                                    "': parameter " + std::to_string(i + 1) + " holds a fn handle / "
-                                    "lambda, which cannot cross a module boundary (a handle is a slot "
-                                    "in its own module's dispatch table)" + std::string(HINT_XMOD_CALLABLE),
-                                    c->loc.line, c->loc.col);
-                            }
-                            if (type_contains_callable(&exp.ret))
-                                sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                                    "' returns a fn handle / lambda, which cannot cross a module "
-                                    "boundary (it would be dispatched in the wrong module's table)" +
-                                    std::string(HINT_XMOD_CALLABLE), c->loc.line, c->loc.col);
-                            e.ty = intern(exp.ret);
-                            return e.ty;
-                        }
-                    }
-                    // F1 visibility (docs/spec/SPEC_AUDIT_2026-07-10.md F1): the
-                    // module IS registered (its alias is in the export table) but
-                    // no exported fn matches `c->name`. The callee is either a
-                    // module-private helper (`priv fn`) or does not exist; either
-                    // way it is NOT part of the module's public surface, so a cross-
-                    // module call to it is a compile error, not a deferred trap. The
-                    // deferred-trap path below is reserved for a module that has not
-                    // registered YET (may register later, §5 step 1/3).
-                    sema_err("cross-module call '" + c->module_alias + "::" + c->name +
-                        "' targets a function that is not exported by module '" +
-                        c->module_alias + "' (it is private or undefined)",
-                        c->loc.line, c->loc.col);
-                    // Type the call so downstream expr use doesn't cascade; args are
-                    // still checked standalone to surface any other errors.
-                    for (auto& a : c->args) check_expr(*a);
-                    e.ty = intern(type_i64());
-                    return e.ty;
-                }
-            }
-            // unresolved: deferred trap. Default ret type to i64 so the call
-            // is usable in i64 contexts (the most common cross-module return).
-            e.ty = intern(type_i64());
-            return e.ty;
-        }
-        namespace_resolved:
-        // plan_GPU_SHADERS 3.3: in a cart with a shader, min, max, clamp and abs (renamed `__min` ... before sema, console_shader.cpp)
-        // are the f32 or the whole-number native, by what their arguments are.
-        if (c->name == "__min" || c->name == "__max" || c->name == "__clamp" || c->name == "__abs") {
-            bool flt = false;
-            for (auto& a : c->args) {
-                const Type* at = check_expr(*a);
-                if (at && at->is_float()) flt = true;
-            }
-            const std::string base = c->name.substr(2);
-            c->name = flt ? (base == "abs" ? std::string("abs") : base + "_f32") : base + "_i64";
-        }
-        // resolve: native first, then script function
-        auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
-        auto sit = script_slots->find(c->name);
-        // inside namespace M, a bare `f()` means M::f first, then the top-level f (a native keeps priority)
-        if (nit == natives->end() && !current_ns.empty() && c->module_alias.empty() &&
-            c->name.find("::") == std::string::npos) {
-            const std::string qualified = current_ns + "::" + c->name;
-            auto qsit = script_slots->find(qualified);
-            if (qsit != script_slots->end() && natives->find(qualified) == natives->end()) {
-                if (sit != script_slots->end())
-                    sema_warn("inside namespace '" + current_ns + "', '" + c->name + "()' now means '" + qualified +
-                        "()' (before, the top-level '" + c->name + "()' won); rename one of the two functions "
-                        "to say which you want", c->loc.line, c->loc.col);
-                c->name = qualified;
-                sit = qsit;
-            }
-        }
-        if (nit == natives->end() && sit == script_slots->end()) {
-            // Tier 1 namespaces: if we're inside a namespace, try the qualified
-            // name (CurrentNs::fn) before giving up.
-            if (!current_ns.empty()) {
-                std::string qualified = current_ns + "::" + c->name;
-                auto qsit = script_slots->find(qualified);
-                auto qnit = natives->find(qualified);
-                if (qsit != script_slots->end() || qnit != natives->end()) {
-                    c->name = qualified;
-                    sit = qsit;
-                    nit = qnit;
-                    // fall through to the normal resolution below with the qualified name
-                    goto resolved_qualified;
-                }
-            }
-            // v1.0 Tier 2 (docs/planning/plan_FUNCTION_REFS.md §4.3): `name(args)` where `name`
-            // is neither a native nor a script fn — but it might be a LOCAL
-            // VARIABLE of fn-handle type (the `let h = &fn; h(args);` case, which
-            // parses identically to a named call). Promote it to an indirect call:
-            // move an Ident referring to the var into indirect_target + recurse.
-            // This closes the parse-time ambiguity (the parser can't know if `h`
-            // is a fn name or a fn-typed var; sema resolves it here).
-            const Var* v = lookup_local_var(c->name);
-            if (v && v->from_outer_frame) {   // F18 backstop (see Var::from_outer_frame)
-                sema_err("lambda body calls '" + c->name + "' from an enclosing frame without "
-                    "capturing it", c->loc.line, c->loc.col);
-                for (auto& a : c->args) check_expr(*a);
-                e.ty = intern(type_i64()); return e.ty;
-            }
-            // #20 lambda call: `f(args)` where f is a lambda-typed local. A
-            // lambda value is {slot, env_ptr}; the call prepends env_ptr as the
-            // hidden first arg + dispatches via the slot. Checked here (before
-            // the fn-handle path) because a lambda type is is_lambda, NOT
-            // is_fn_handle — the two are distinct value shapes.
-            if (v && v->ty && v->ty->is_lambda) {
-                auto hid = std::make_unique<Ident>();
-                hid->loc = c->loc; hid->name = c->name; hid->ty = v->ty;
-                c->lambda_target = std::move(hid);
-                c->is_lambda_call = true;
-                // arity + arg type check against the lambda's recorded sig
-                // (the declared params, NOT the hidden env param).
-                size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                if (nargs != v->ty->recorded_params.size()) {
-                    sema_err("lambda call has " + std::to_string(nargs) +
-                        " arg(s) but the lambda takes " +
-                        std::to_string(v->ty->recorded_params.size()),
-                        c->loc.line, c->loc.col);
-                    e.ty = err_type(); return e.ty;
-                }
-                // RC44 (C5 for lambda calls): a lambda VALUE's body is not
-                // resolved at this call site (the local may hold any lambda;
-                // its body's retain facts are never computed), so - exactly
-                // as for a fn-handle call - a stack-backed slice argument is
-                // rejected: the body may store it to a global and it would
-                // dangle once this frame returns (stack use-after-return).
-                size_t i = 0;
-                if (c->receiver) {
-                    const Type* want = v->ty->recorded_params[0].get();
-                    const Type* got = check_script_arg_value(c->receiver, want);
-                    if (!types_compatible(want, got))
-                        sema_err("lambda receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                            c->receiver->loc.line, c->receiver->loc.col);
-                    reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
-                    ++i;
-                }
-                for (auto& a : c->args) {
-                    const Type* want = v->ty->recorded_params[i++].get();
-                    const Type* got = check_script_arg_value(a, want);
-                    if (!types_compatible(want, got))
-                        sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                            a->loc.line, a->loc.col);
-                    reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
-                    reject_by_ref_lambda_escape(*a);
-                }
-                e.ty = intern(*v->ty->recorded_ret);
-                c->name.clear();
-                return e.ty;
-            }
-            if (v && v->ty && v->ty->is_fn_handle) {
-                auto hid = std::make_unique<Ident>();
-                hid->loc = c->loc; hid->name = c->name; hid->ty = v->ty;
-                c->indirect_target = std::move(hid);
-                c->is_indirect = true;
-                c->name.clear();
-                // re-run as an indirect call (the indirect path at the top of
-                // the CallExpr case). Re-check this same CallExpr by recursing.
-                const Type* tt = v->ty;
-                if (tt->has_recorded_sig) {
-                    size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                    if (nargs != tt->recorded_params.size()) {
-                        sema_err("function handle call has " + std::to_string(nargs) +
-                            " arg(s) but the function takes " +
-                            std::to_string(tt->recorded_params.size()),
-                            c->loc.line, c->loc.col);
-                        e.ty = err_type(); return e.ty;
-                    }
-                    size_t i = 0;
-                    if (c->receiver) {
-                        const Type* want = tt->recorded_params[0].get();
-                        const Type* got = check_script_arg_value(c->receiver, want);
-                        if (!types_compatible(want, got))
-                            sema_err("function handle receiver type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                                c->receiver->loc.line, c->receiver->loc.col);
-                        // C5 (indirect / fn-handle call): callee body not visible.
-                        reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
-                            "a function handle call", 0);
-                        ++i;
-                    }
-                    for (auto& a : c->args) {
-                        const Type* want = tt->recorded_params[i++].get();
-                        const Type* got = check_script_arg_value(a, want);
-                        if (!types_compatible(want, got))
-                            sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                                a->loc.line, a->loc.col);
-                        // C5 (indirect / fn-handle call): callee body not visible.
-                        reject_local_view_slice_arg_opaque_callee(*c, *a,
-                            "a function handle call", i);
-                    }
-                    e.ty = intern(*tt->recorded_ret);
-                } else {
-                    check_bare_fn_call_args(*c, "a bare `fn` handle");
-                    e.ty = intern(type_i64());
-                }
-                return e.ty;
-            }
-            // Callable struct field call: `obj.field(args)` where `obj` is a
-            // struct or `*Struct` and `field` is a lambda/fn-handle field.
-            if (c->receiver) {
-                const Type* rty = check_expr(*c->receiver);
-                const Type* sty = (rty && rty->is_gc_ref && rty->elem) ? rty->elem.get() : rty;
-                const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
-                if (c->name == "len" && c->args.empty() && len_struct_callable && rty) {
-                    // GA-LANG-04: `x.len()` left for the type (see rewrite_len_slot).
-                    const bool lenable = ast_as<const StringLit*>(c->receiver.get()) ||
-                        rty->is_slice || (rty->array_len > 0 && !rty->is_gc_ref);
-                    if (lenable && !layout) {
-                        c->len_pending = true;
-                        e.ty = intern(type_i64());
-                        return e.ty;
-                    }
-                }
-                if (layout) {
-                    auto fit = layout->fields.find(c->name);
-                    if (fit != layout->fields.end() && fit->second.ty &&
-                        (fit->second.ty->is_lambda || fit->second.ty->is_fn_handle)) {
-                        const Type* fty = fit->second.ty;
-                        auto fe = std::make_unique<FieldExpr>();
-                        fe->loc = c->loc;
-                        fe->base = std::move(c->receiver);
-                        fe->field = c->name;
-                        fe->ty = fty;
-                        c->name.clear();
-                        if (fty->is_lambda) {
-                            c->lambda_target = std::move(fe);
-                            c->is_lambda_call = true;
-                            if (c->args.size() != fty->recorded_params.size()) {
-                                sema_err("lambda call has " + std::to_string(c->args.size()) +
-                                    " arg(s) but the lambda takes " +
-                                    std::to_string(fty->recorded_params.size()),
-                                    c->loc.line, c->loc.col);
-                                e.ty = err_type(); return e.ty;
-                            }
-                            for (size_t i = 0; i < c->args.size(); ++i) {
-                                const Type* want = fty->recorded_params[i].get();
-                                const Type* got = check_script_arg_value(c->args[i], want);
-                                if (!types_compatible(want, got))
-                                    sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                                        c->args[i]->loc.line, c->args[i]->loc.col);
-                                reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
-                                reject_by_ref_lambda_escape(*c->args[i]);
-                            }
-                            e.ty = intern(*fty->recorded_ret);
-                            return e.ty;
-                        } else {
-                            c->indirect_target = std::move(fe);
-                            c->is_indirect = true;
-                            if (fty->has_recorded_sig) {
-                                if (c->args.size() != fty->recorded_params.size()) {
-                                    sema_err("function handle call has " + std::to_string(c->args.size()) +
-                                        " arg(s) but the function takes " +
-                                        std::to_string(fty->recorded_params.size()),
-                                        c->loc.line, c->loc.col);
-                                    e.ty = err_type(); return e.ty;
-                                }
-                                for (size_t i = 0; i < c->args.size(); ++i) {
-                                    const Type* want = fty->recorded_params[i].get();
-                                    const Type* got = check_script_arg_value(c->args[i], want);
-                                    if (!types_compatible(want, got))
-                                        sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
-                                            c->args[i]->loc.line, c->args[i]->loc.col);
-                                    reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
-                                }
-                                e.ty = intern(*fty->recorded_ret);
-                            } else {
-                                check_bare_fn_call_args(*c, "a bare `fn` handle");
-                                e.ty = intern(type_i64());
-                            }
-                            return e.ty;
-                        }
-                    }
-                }
-            }
-            if (c->name == "len" && v && !len_callable_type(v->ty)) {
-                sema_err("'len' here is the local variable 'len' (" + (v->ty ? v->ty->to_string() : "?") +
-                    "), which hides the builtin len(); write x.len", c->loc.line, c->loc.col);
-                e.ty = intern(type_i64()); return e.ty;
-            }
-            {
-                std::string unk = "unknown function '" + c->name + "'";
-                if (c->module_alias.empty() && !c->receiver) {
-                    if (const Var* lv = lookup_local_var(c->name); lv && lv->ty)
-                        unk += "; '" + c->name + "' is a variable of type " + lv->ty->to_string() + ", not a function";
-                    else unk += did_you_mean(c->name, fn_candidates());
-                }
-                if ((c->name == "len" || c->name == "cap" || c->name == "pop" || c->name == "push" ||
-                     c->name == "insert" || c->name == "remove" || c->name == "remove_swap" || c->name == "clear") &&
-                    c->module_alias.empty()) {
-                    const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
-                    if (a1 && tc::is_pure_path(*a1) && !c->receiver) {
-                        // `push(nope, 1)`: an undefined / ill-typed list path is the real error
-                        const size_t e0 = errs.size();
-                        check_expr(*c->args[0]);
-                        if (errs.size() > e0) { e.ty = err_type(); return e.ty; }
-                    }
-                    if (a1 && !tc::is_pure_path(*a1) && tc_arg_is_list(*c))
-                        unk += " (the bounded-list builtin needs a variable path such as `pool` or "
-                               "`world.pools[k]` as its first argument)";
-                }
-                sema_err(unk, c->loc.line, c->loc.col);
-            }
-            e.ty = err_type(); return e.ty;
-        }
-        resolved_qualified:
-        const Type* ret_ty;
-        const std::vector<Type>* params;
-        if (nit != natives->end()) {
-            // permission gate (docs/spec/SAFETY_AND_SANDBOX.md Section 6): a native
-            // requiring permission bits is only callable from a module compiled
-            // with every required bit. Compile-time check (zero runtime cost).
-            if (!has_required_perms(perms, nit->second.permission)) {
-                sema_err("function '" + c->name + "' requires " +
-                    missing_perms_name(perms, nit->second.permission) + " permission",
-                    c->loc.line, c->loc.col);
-            }
-            if (first_native_code_call.empty() &&
-                nit->second.permission == PERM_NATIVE_CODE &&
-                (nit->first == "call_raw" || nit->first == "make_executable")) {
-                first_native_code_call = nit->first;
-            }
-            c->is_native = true; c->native_fn = nit->second.fn_ptr;
-            c->native_binding_name = nit->first;
-            ret_ty = &nit->second.ret; params = &nit->second.params;
-            if (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice)
-                sema_err("native function '" + c->name + "' returns a fixed array " + ret_ty->to_string() +
-                    " by value (the C ABI decays arrays to pointers); return a slice or write through a slice parameter",
-                    c->loc.line, c->loc.col);
-            // arity + arg type check (method call: receiver is arg[0])
-            size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-            if (nargs != params->size()) {
-                sema_err("function '" + c->name + "' expects " + std::to_string(params->size()) +
-                    " args, got " + std::to_string(nargs), c->loc.line, c->loc.col);
-            } else {
-                size_t off = 0;
-                if (c->receiver) {
-                    const Type* want = &(*params)[0];
-                    const Type* got = check_value(c->receiver, want);
-                    if (!types_compatible(want, got))
-                        sema_err("receiver of '" + c->name + "': expected " +
-                            want->to_string() + ", got " + got->to_string() +
-                            (c->name == "thread_spawn"
-                                 ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
-                                   "worker and pass extra state through a global"
-                                 : mismatch_hint(want, got, c->receiver.get())),
-                            c->receiver->loc.line, c->receiver->loc.col);
-                    check_struct_arg_shape(*c->receiver, want);
-                    reject_fixed_array_native_arg(want, *c->receiver);
-                    reject_large_native_aggregate(want, c->receiver->loc);
-                    check_native_entry_shape(nit->first, 0, got, c->receiver->loc);   // RC52
-                    // C3 (slice-escape safety Stage 2): a `retains=true` native
-                    // may store a slice ptr past the call. A stack-backed slice
-                    // (ViewExpr over a fixed array, or an encrypted StringLit
-                    // temp) receiver would dangle once the backing frame dies.
-                    if (nit->second.retains && got && got->is_slice &&
-                        is_local_array_view(*c->receiver))
-                        sema_err("cannot pass a slice derived from a stack local to native '" +
-                            c->name + "' (receiver); the native retains the pointer "
-                            "past the call, so it would outlive the frame. "
-                            "Materialize it to a `string` handle or a rodata/global-"
-                            "backed slice first.",
-                            c->receiver->loc.line, c->receiver->loc.col);
-                    if (nit->second.retains && got && got->is_lambda)
-                        report_lambda_env_escape(*c->receiver,
-                            "passed to retaining native '" + c->name + "'");
-                    else
-                        reject_by_ref_lambda_escape(*c->receiver);
-                    off = 1;
-                }
-                for (size_t i = 0; i < c->args.size(); ++i) {
-                    const Type* want = &(*params)[off + i];
-                    const Type* got = check_value(c->args[i], want);
-                    // the list natives take the address of a place as `u8[]`; they check it themselves (list_store.cpp)
-                    const bool list_place_arg = i == 0 && got && got->is_slice &&
-                                                (c->name.rfind("__ember_list_", 0) == 0 || c->name.rfind("__ember_map_", 0) == 0);
-                    if (!list_place_arg && !types_compatible(want, got))
-                        sema_err(std::string(((c->name == "__gget_i" || c->name == "__gget_f") && i >= 1)   // the console's grid read: say it as the author wrote it
-                                     ? std::string(i == 1 ? "the first" : "the second") + " index of a grid read `name[x, y]`: expected "
-                                     : "arg " + std::to_string(i+1) + " of '" + (c->name.rfind("__before", 0) == 0 ? c->name.substr(2) : c->name) + "': expected ") +
-                            want->to_string() + ", got " + got->to_string() +
-                            (c->name == "thread_spawn" && off + i == 0
-                                 ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
-                                   "worker and pass extra state through a global"
-                                 : mismatch_hint(want, got, c->args[i].get())),
-                            c->args[i]->loc.line, c->args[i]->loc.col);
-                    check_struct_arg_shape(*c->args[i], want);
-                    reject_fixed_array_native_arg(want, *c->args[i]);
-                    reject_large_native_aggregate(want, c->args[i]->loc);
-                    check_native_entry_shape(nit->first, off + i, got, c->args[i]->loc);   // RC52
-                    // C3 (slice-escape safety Stage 2): a `retains=true` native
-                    // may store a slice ptr past the call (the annotation surface
-                    // for a future retaining native). A stack-backed slice arg
-                    // would dangle once the backing frame dies — reject at the
-                    // call site. A copying native (retains=false, the default —
-                    // string_from_slice copies the bytes into a host-owned
-                    // std::string during the call) is allowed: the bytes are
-                    // copied out before the frame dies. No shipped native
-                    // retains, so this guard fires only for an explicitly
-                    // retains-tagged native.
-                    if (nit->second.retains && got && got->is_slice &&
-                        is_local_array_view(*c->args[i]))
-                        sema_err("cannot pass a slice derived from a stack local to native '" +
-                            c->name + "' (arg " + std::to_string(i+1) + "); the native "
-                            "retains the pointer past the call, so it would outlive "
-                            "the frame. Materialize it to a `string` handle or a "
-                            "rodata/global-backed slice first.",
-                            c->args[i]->loc.line, c->args[i]->loc.col);
-                    if (nit->second.slice_written && got && got->is_slice && !const_view_source(*c->args[i]).empty())
-                        // the host says this native writes its slice: const data and the key of a map walk cannot go there (a changed key
-                        // would stay in the map under its old hash)
-                        sema_err("'" + c->name + "' writes through parameter " + std::to_string(i + 1) + "; '" + const_view_source(*c->args[i]) +
-                            "' is const (copy it into a buffer of your own first)", c->args[i]->loc.line, c->args[i]->loc.col);
-                    else if (!nit->second.slice_readonly)   // a native that never writes its slices (the list and map natives) is no write
-                        check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
-                    if (nit->second.retains && got && got->is_lambda)
-                        report_lambda_env_escape(*c->args[i],
-                            "passed to retaining native '" + c->name + "'");
-                    else
-                        reject_by_ref_lambda_escape(*c->args[i]);
-                }
-                // Compile-time assertion folding (efficiency ask, part 2):
-                // when BOTH arguments to an assert_eq_* call are compile-time
-                // constants, resolve the comparison NOW instead of leaving a
-                // real runtime call+trap for something that can never
-                // meaningfully fail differently at runtime. A passing
-                // constant assertion costs nothing at all once elided
-                // (codegen's CallExpr case skips emission entirely when
-                // c->elided - see codegen.cpp); a failing one is caught here,
-                // immediately, as a normal compile error instead of only
-                // surfacing whenever that code path happens to execute.
-                //
-                // Left completely untouched when either argument is NOT a
-                // constant (the overwhelmingly common case - asserting on a
-                // computed/runtime value): a real native call is emitted,
-                // exactly as today, still gracefully caught by the crash
-                // guard if it ever traps.
-                if (!c->receiver && c->args.size() == 2) {
-                    if (c->name == "assert_eq_i64") {
-                        int64_t a, b;
-                        if (try_eval_const_i64(*c->args[0], a, checked_arith_) && try_eval_const_i64(*c->args[1], b, checked_arith_)) {
-                            if (a == b) c->elided = true;
-                            else sema_err("assert_eq_i64(" + std::to_string(a) + ", " + std::to_string(b) +
-                                     ") fails at compile time (constant operands do not compare equal)",
-                                     c->loc.line, c->loc.col);
-                        }
-                    } else if (c->name == "assert_eq_f32") {
-                        float a, b;
-                        if (try_eval_const_f32(*c->args[0], a) && try_eval_const_f32(*c->args[1], b)) {
-                            if (a == b) c->elided = true;
-                            else sema_err("assert_eq_f32(" + std::to_string(a) + ", " + std::to_string(b) +
-                                     ") fails at compile time (constant operands do not compare equal)",
-                                     c->loc.line, c->loc.col);
-                        }
-                    } else if (c->name == "assert_eq_bool") {
-                        bool a, b;
-                        if (try_eval_const_bool(*c->args[0], a, checked_arith_) && try_eval_const_bool(*c->args[1], b, checked_arith_)) {
-                            if (a == b) c->elided = true;
-                            else sema_err(std::string("assert_eq_bool(") + (a?"true":"false") + ", " + (b?"true":"false") +
-                                     ") fails at compile time (constant operands do not compare equal)",
-                                     c->loc.line, c->loc.col);
-                        }
-                    } else if (c->name == "assert_eq_str") {
-                        auto* sa = ast_as<StringLit*>(c->args[0].get());
-                        auto* sb = ast_as<StringLit*>(c->args[1].get());
-                        if (sa && sb) {
-                            if (sa->s == sb->s) c->elided = true;
-                            else sema_err("assert_eq_str(\"" + sa->s + "\", \"" + sb->s +
-                                     "\") fails at compile time (constant operands do not compare equal)",
-                                     c->loc.line, c->loc.col);
-                        }
-                    }
-                }
-            }
-        } else {
-            c->is_native = false; c->script_slot = sit->second;
-            // TS7 / F89: the call is type-checked against the FuncDecl whose
-            // qualified key is c->name (script_sigs uses the same key), so
-            // the dispatch slot must come from that SAME FuncDecl - not from
-            // the host's name map, which a legacy host keys by bare name
-            // (`foo` and `Ns::foo` collide, last wins: a call type-checked as
-            // `foo` dispatched into `Ns::foo`'s body). A name the host map
-            // knows but this module does not declare is an error, never an
-            // unchecked void-typed call.
-            const FuncDecl* tf = ce_find_fn(c->name);
-            if (tf && !tf->is_lambda && !script_sigs.count(c->name)) tf = nullptr;
-            if (!tf) {
-                sema_err("'" + c->name + "' has a dispatch slot in the host's slot map but no "
-                    "function declaration of that name in this module; declare it, or build the slot "
-                    "map for this module with assign_script_slots", c->loc.line, c->loc.col);
-                for (auto& a : c->args) check_expr(*a);
-                e.ty = intern(type_i64());
-                return e.ty;
-            }
-            if (tf->slot >= 0) c->script_slot = tf->slot;
-            // K1: a synthetic lambda body (`__lambda_N`) takes a hidden env
-            // pointer as its first argument; calling it by name would let the
-            // script pass any address as the env (arbitrary read/write
-            // through its captures). Only the lambda value may call it.
-            if (tf->is_lambda) {
-                sema_err("'" + c->name + "' names a compiler-generated lambda body and cannot be "
-                    "called directly", c->loc.line, c->loc.col);
-                for (auto& a : c->args) check_expr(*a);
-                e.ty = intern(type_i64());
-                return e.ty;
-            }
-            auto ssi = script_sigs.find(c->name);
-            if (ssi != script_sigs.end()) {
-                ret_ty = ssi->second.ret;
-                size_t total = ssi->second.params.size();
-                size_t required = ssi->second.required_count;
-                // arity (now a range, to allow trailing defaulted args) + arg type check
-                if (c->args.size() < required || c->args.size() > total) {
-                    sema_err("function '" + c->name + "' expects " +
-                        (required == total ? std::to_string(total)
-                                            : std::to_string(required) + "-" + std::to_string(total)) +
-                        " args, got " + std::to_string(c->args.size()), c->loc.line, c->loc.col);
-                } else {
-                    // splice synthesized literals for missing trailing args
-                    // directly onto c->args (the real, owned vector on the
-                    // CallExpr node) BEFORE the check loop below, so codegen
-                    // - which walks c->args directly, after all of sema has
-                    // run - sees the filled-in arguments too, indistinguishable
-                    // from explicit ones.
-                    for (size_t i = c->args.size(); i < total; ++i) {
-                        const DefaultValue& dv = *ssi->second.defaults[i];
-                        ExprPtr synth;
-                        switch (dv.kind) {
-                        case DefaultValue::Kind::Int: {
-                            auto lit = std::make_unique<IntLit>(); lit->loc = c->loc; lit->v = dv.i;
-                            synth = std::move(lit); break;
-                        }
-                        case DefaultValue::Kind::Float: {
-                            auto lit = std::make_unique<FloatLit>(); lit->loc = c->loc; lit->v = dv.f; lit->is_f32 = dv.f_is_f32;
-                            synth = std::move(lit); break;
-                        }
-                        case DefaultValue::Kind::Bool: {
-                            auto lit = std::make_unique<BoolLit>(); lit->loc = c->loc; lit->v = dv.b;
-                            synth = std::move(lit); break;
-                        }
-                        case DefaultValue::Kind::String: {
-                            auto lit = std::make_unique<StringLit>(); lit->loc = c->loc; lit->s = dv.s;
-                            synth = std::move(lit); break;
-                        }
-                        default: break; // Kind::None here would be a signature-validation bug
-                        }
-                        c->args.push_back(std::move(synth));
-                    }
-                    for (size_t i = 0; i < c->args.size(); ++i) {
-                        const Type* want = ssi->second.params[i];
-                        const Type* got = check_script_arg_value(c->args[i], want);
-                        if (want && want->list_ref && tc_is_glist(got) && want->elem &&
-                            got->struct_name + "$c" == want->elem->struct_name) {
-                            // GA-LANG-14 phase 2: a list passed to `l: T[..]` is passed by reference: the callee gets its place
-                            if (!tc::is_pure_path(*c->args[i])) {
-                                sema_err("pass the list itself, by name (`trail`, `world.walls`), to '" + c->name + "'",
-                                    c->args[i]->loc.line, c->args[i]->loc.col);
-                                got = want;   // said: no second message about the type
-                            } else {
-                                const Loc al = c->args[i]->loc;
-                                c->args[i] = tc_glist_place(std::move(c->args[i]), got, al);
-                                got = c->args[i]->ty;
-                            }
-                        }
-                        if (!types_compatible(want, got))
-                            sema_err((c->name.compare(0, 14, "ember_arr_get_") == 0   // the console's zero-outside read of a game array in shader code: the author wrote `name[i]`
-                                          ? "the index of `" + c->name.substr(14) + "[...]`"
-                                          : "arg " + std::to_string(i+1) + " of '" + c->name + "'") +
-                                ": expected " + want->to_string() + ", got " + got->to_string() +
-                                (want->list_ref ? (tc_is_list(got) ? std::string() :
-                                    got->is_slice ? "; pass the list itself, not a view of it (a view cannot grow)" : std::string())
-                                                : (want->is_slice && tc_is_list(got)) ? "; pass a view of the list: `" + expr_chain_text(*c->args[i]) + "[..]`"
-                                                : std::string()) +
-                                mismatch_hint(want, got, c->args[i].get()),
-                                c->args[i]->loc.line, c->args[i]->loc.col);
-                        check_struct_arg_shape(*c->args[i], want);
-                        // C5 retain guard (slice-escape safety Stage 2): this
-                        // param is in the callee's retained_params set — the
-                        // callee stores it (or a value derived from it) to a
-                        // GLOBAL inside its body, so the slice ptr escapes the
-                        // frame via the callee's global store (invisible to the
-                        // caller's own C1/C2 guards, since the param is not
-                        // localview from the callee's perspective). Reject a
-                        // stack-backed slice arg at the call site. A BORROWED
-                        // param (returned, not stored) is NOT rejected here —
-                        // instead is_local_array_view() tags the call result
-                        // localview and the caller's own escape guards catch
-                        // the escape at the actual escape point (this is what
-                        // keeps return_slice_defer working).
-                        if (ssi->second.retained_params.count(i) && got && got->is_slice &&
-                            is_local_view_value(got, *c->args[i]) && is_map_view(*c->args[i]))
-                            sema_err("cannot pass a key or a text of a map to '" + c->name + "' (arg " + std::to_string(i+1) +
-                                "); the callee retains the pointer (stores it to a global)" + MAP_VIEW_WHY,
-                                c->args[i]->loc.line, c->args[i]->loc.col);
-                        else
-                        if (ssi->second.retained_params.count(i) &&
-                            is_local_view_value(got, *c->args[i]))
-                            sema_err("cannot pass a slice derived from a stack local to '" +
-                                c->name + "' (arg " + std::to_string(i+1) + "); the callee "
-                                "retains the pointer (stores it to a global), so it would "
-                                "outlive the frame. Materialize it to a `string` handle or "
-                                "a rodata/global-backed slice first.",
-                                c->args[i]->loc.line, c->args[i]->loc.col);
-                        check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, &ssi->second);   // GA-SAFE-01b
-                        reject_by_ref_lambda_escape(*c->args[i]);
-                    }
-                }
-                params = nullptr;
-            } else {
-                ret_ty = intern(type_void()); params = nullptr;
-            }
-        }
-        // A struct-returning call is allowed as a `let x: T = f(...);`
-        // initializer, a `return f(...);` value (see check_expr's
-        // allow_struct_ret_call doc comment), OR - when `expected` is a
-        // registered struct of the SAME type - as a struct-by-value call
-        // argument (e.g. `v3_dot(v3_up(), v3_up())`). The arg-slot case is
-        // gated here by the matching `expected` type so a struct-returning
-        // call used as a bare discarded statement (expected == nullptr) or as
-        // the base of a field access (expected == nullptr) is still rejected;
-        // a struct-returning call of a MISMATCHED struct used as an arg is
-        // rejected by types_compatible above (it never reaches here with a
-        // matching expected). Codegen materializes the arg case into a
-        // compiler-hidden temp frame slot (CG::eval's CallExpr struct-arg
-        // stash), reusing the existing hidden-pointer / arg-copy machinery.
-        if (is_by_value_aggregate(ret_ty) && !allow_struct_ret_call &&
-            !(expected && is_by_value_aggregate(expected) && ret_ty->same(*expected))) {
-            const std::string tname = (ret_ty->array_len > 0 && !ret_ty->is_slice)
-                ? ("fixed array " + ret_ty->to_string())
-                : ("struct '" + ret_ty->struct_name + "'");
-            const std::string tshort = (ret_ty->array_len > 0 && !ret_ty->is_slice)
-                ? ret_ty->to_string()
-                : ret_ty->struct_name;
-            sema_err("a call returning " + tname + " is only allowed as a "
-                "`let x: " + tshort + " = " + c->name + "(...);` initializer, a "
-                "`return " + c->name + "(...);` value, or a by-value argument of "
-                "type '" + tshort + "'", c->loc.line, c->loc.col);
-        }
-        e.ty = ret_ty; return ret_ty;
-    }
-    if (auto* b = ast_as<BinExpr*>(&e)) {
-        // Left-spine pre-check (stack-overflow hardening): a flat chain
-        // `a + b + c + ...` (or an f-string, which desugars to one) is a
-        // left-leaning BinExpr spine, and checking it by plain recursion costs
-        // one check_expr frame (several KB in Release builds) per term. For a
-        // long spine, check the spine's BinExpr nodes bottom-up in a loop
-        // instead, caching each result so the parent's `check_expr(*b->lhs)`
-        // below is a lookup. Each node is still checked exactly once, with the
-        // same arguments (lhs is always checked with no expected type) and in
-        // the same left-to-right order as the recursive walk.
-        const Type* lt = nullptr;
-        auto cached = prechecked_lhs.find(b->lhs.get());
-        if (cached != prechecked_lhs.end()) {
-            lt = cached->second;
-            prechecked_lhs.erase(cached);
-        } else {
-            std::vector<BinExpr*> spine;
-            for (auto* x = ast_as<BinExpr*>(b->lhs.get()); x; x = ast_as<BinExpr*>(x->lhs.get())) {
-                if (prechecked_lhs.count(x)) break;
-                spine.push_back(x);
-            }
-            if (spine.size() > 32) {
-                for (size_t k = spine.size(); k-- > 0;) {
-                    const Type* t = check_expr(*spine[k]);
-                    prechecked_lhs[spine[k]] = t;
-                }
-                cached = prechecked_lhs.find(b->lhs.get());
-                lt = cached->second;
-                prechecked_lhs.erase(cached);
-            } else {
-                // a literal lhs is re-checked with the rhs type below, which is
-                // where a wide (u64-only) literal gets its type
-                const bool lit_lhs = ast_as<IntLit*>(b->lhs.get()) != nullptr;
-                const bool saved = defer_wide_check;
-                if (lit_lhs) defer_wide_check = true;
-                // a float literal expression takes the wanted float type (`let f: f32 = 0.5 * 0.5`)
-                lt = check_expr(*b->lhs, expected && expected->is_float() ? expected : nullptr);
-                defer_wide_check = saved;
-            }
-        }
-        const bool is_shift_op = (b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr);
-        if (!is_shift_op) fold_narrow_const(b->rhs, lt, true);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
-        const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
-        if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op)) fold_narrow_const(b->lhs, rt, true); }
-        // re-check a literal lhs with rhs's type so `200.0f * s` (s:f32) adapts lhs to f32,
-        // and `500 + u64var` adapts lhs int literal to u64 (docs/spec/TYPE_SYSTEM.md Section 6 literal adaptation).
-        // StringLit is included here too so `"prefix: " + report` (literal on
-        // the left) adapts the same way `report + "\n"` already does via the
-        // rhs-gets-lhs's-type path above - without this, string
-        // concatenation would silently only work in one operand order, which
-        // is surprising since `+` reads as commutative for strings.
-        if (ast_as<IntLit*>(b->lhs.get()) || ast_as<FloatLit*>(b->lhs.get()) || ast_as<StringLit*>(b->lhs.get())) {
-            lt = check_expr(*b->lhs, rt);
-        }
-        // comparison/logical produce bool; arithmetic require same numeric type
-        bool is_cmp = (b->op==BinExpr::Op::Eq||b->op==BinExpr::Op::Neq||b->op==BinExpr::Op::Lt||
-                       b->op==BinExpr::Op::Le||b->op==BinExpr::Op::Gt||b->op==BinExpr::Op::Ge);
-        bool is_logical = (b->op==BinExpr::Op::LAnd||b->op==BinExpr::Op::LOr);
-        if (is_err_ty(lt) || is_err_ty(rt)) {   // an operand already failed: stay quiet (GA-DIAG-03)
-            if (is_cmp || is_logical) { e.ty = &type_bool(); return e.ty; }
-            e.ty = is_err_ty(lt) ? lt : rt; return e.ty;
-        }
-        if (is_logical) {
-            if (!lt->is_bool() || !rt->is_bool())
-                sema_err("logical operator requires bool operands", b->loc.line, b->loc.col);
-            e.ty = &type_bool(); return e.ty;
-        }
-        // operator-overload dispatch (docs/spec/TYPE_SYSTEM.md section 7): if both operands
-        // are a registered type with an overload for this op, stamp the BinExpr
-        // as a native call (codegen emits call instead of inline arithmetic).
-        // Checked BEFORE the is_cmp default-handling below - a handle type
-        // (e.g. vec3, string) that registers an Eq/Neq overload must dispatch
-        // to it instead of falling through to a raw handle-value compare
-        // (two structurally-equal-but-distinct handles would wrongly compare
-        // unequal otherwise).
-        if (overloads && lt && rt && lt->same(*rt)) {
-            // try lhs's type name (both same per the check above)
-            // the type is either a struct name or a registered "handle" type
-            std::string tname = lt->struct_name;
-            if (!tname.empty()) {
-                const OpOverload* oo = overloads->find(tname, int(b->op));
-                if (oo) {
-                    b->is_overload = true;
-                    b->overload = std::make_unique<BinExpr::Overload>();
-                    b->overload->fn = oo->fn_ptr;
-                    b->overload->name = oo->fn_name;
-                    b->overload->ret = oo->ret;
-                    b->overload->params = oo->params;
-                    e.ty = intern(oo->ret);
-                    return e.ty;
-                }
-                // Security audit F128: handle types (string, vec*, quat,
-                // mat4) register only an Eq overload, so `a != b` fell
-                // through to a raw handle-id compare: `a == "abc"` and
-                // `a != "abc"` could BOTH be true (fail-open script logic).
-                // Desugar `a != b` IN PLACE to `(a == b) == false` using the
-                // Eq overload - only ordinary bool-compare lowering is
-                // needed, so every backend (and the .em IR) handles it.
-                if (b->op == BinExpr::Op::Neq) {
-                    const OpOverload* eq = overloads->find(tname, int(BinExpr::Op::Eq));
-                    if (eq && eq->ret.is_bool()) {
-                        auto inner = std::make_unique<BinExpr>();
-                        inner->loc = b->loc;
-                        inner->op = BinExpr::Op::Eq;
-                        inner->lhs = std::move(b->lhs);
-                        inner->rhs = std::move(b->rhs);
-                        inner->is_overload = true;
-                        inner->overload = std::make_unique<BinExpr::Overload>();
-                        inner->overload->fn = eq->fn_ptr;
-                        inner->overload->name = eq->fn_name;
-                        inner->overload->ret = eq->ret;
-                        inner->overload->params = eq->params;
-                        inner->ty = &type_bool();
-                        auto fl = std::make_unique<BoolLit>();
-                        fl->loc = b->loc;
-                        fl->v = false;
-                        fl->ty = &type_bool();
-                        b->op = BinExpr::Op::Eq;
-                        b->lhs = std::move(inner);
-                        b->rhs = std::move(fl);
-                        e.ty = &type_bool();
-                        return e.ty;
-                    }
-                }
-                // F128: an ORDERING comparison on an opaque handle type has
-                // no meaning (it compares handle ids); without an overload
-                // it is a compile error (TYPE_SYSTEM.md section 7).
-                const bool is_ordering = b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le ||
-                                         b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge;
-                if (is_ordering && lt->prim != Prim::Void && !lt->is_fn_handle) {
-                    sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
-                        "(handle values are not ordered)", b->loc.line, b->loc.col);
-                    e.ty = &type_bool();
-                    return e.ty;
-                }
-            }
-        }
-        if (is_cmp && (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq) && lt && rt && lt->is_slice && rt->is_slice && !lt->list_ref && !rt->list_ref &&
-            lt->elem && rt->elem && lt->elem->prim == Prim::U8 && rt->elem->prim == Prim::U8 && lt->elem->struct_name.empty() && rt->elem->struct_name.empty() &&
-            lt->elem->array_len == 0 && rt->elem->array_len == 0 && !lt->elem->is_slice && !rt->elem->is_slice) {
-            // two texts (u8[]) compare by their letters, not by their addresses
-            auto nit = natives ? natives->find("__ember_text_eq") : decltype(natives->end()){};
-            if (!natives || nit == natives->end()) {
-                sema_err("two texts (u8[]) cannot be compared here (this host does not offer it); compare their bytes in a loop",
-                    b->loc.line, b->loc.col);
-                e.ty = &type_bool(); return e.ty;
-            }
-            auto set_eq = [&](BinExpr& x) {
-                x.is_overload = true;
-                x.overload = std::make_unique<BinExpr::Overload>();
-                x.overload->fn = nit->second.fn_ptr;
-                x.overload->name = nit->first;
-                x.overload->ret = type_bool();
-                x.overload->params = nit->second.params;
-                x.ty = &type_bool();
-            };
-            if (b->op == BinExpr::Op::Eq) { set_eq(*b); return b->ty; }
-            auto inner = std::make_unique<BinExpr>();   // a != b is (a == b) == false, as for every overloaded type
-            inner->loc = b->loc;
-            inner->op = BinExpr::Op::Eq;
-            inner->lhs = std::move(b->lhs);
-            inner->rhs = std::move(b->rhs);
-            set_eq(*inner);
-            auto fl = std::make_unique<BoolLit>();
-            fl->loc = b->loc; fl->v = false; fl->ty = &type_bool();
-            b->op = BinExpr::Op::Eq;
-            b->lhs = std::move(inner);
-            b->rhs = std::move(fl);
-            e.ty = &type_bool();
-            return e.ty;
-        }
-        if (is_cmp) {
-            // RC22: by-value struct / fixed-array operands have no comparison
-            // lowering (no backend compares aggregates; lowering fails
-            // closed). Operator overloads were dispatched above, so only the
-            // overload-free aggregate case reaches here.
-            auto is_by_value_aggregate = [&](const Type* t) {
-                return t && ((t->array_len > 0 && !t->is_slice) || is_registered_struct(t));
-            };
-            if (tc::is_growable(lt) || tc::is_growable(rt) || (lt && lt->list_ref) || (rt && rt->list_ref)) {
-                sema_err("lists and maps cannot be compared as a whole (got " + (lt ? lt->to_string() : std::string("?")) + " and " +
-                    (rt ? rt->to_string() : std::string("?")) + "); compare len(...) and then the elements", b->loc.line, b->loc.col);
-                e.ty = &type_bool(); return e.ty;
-            }
-            if (is_by_value_aggregate(lt) || is_by_value_aggregate(rt)) {
-                sema_err("cannot compare by-value struct / fixed-array values (got " +
-                    (lt ? lt->to_string() : std::string("?")) + " and " +
-                    (rt ? rt->to_string() : std::string("?")) +
-                    "); compare their fields / elements instead", b->loc.line, b->loc.col);
-                e.ty = &type_bool(); return e.ty;
-            }
-            // Tier 1 typed enums (§6.3): a typed-enum value may be compared
-            // to a plain integer (the enum widens to its backing int for the
-            // comparison) — `if (c != 2)` where c: Color, or `Color::Red == 0`.
-            // Codegen normalizes both sides to 64-bit in rax/rcx, so a
-            // mixed-width compare is value-correct; the condition code's
-            // signedness follows the lhs (an unsigned-backed enum selects the
-            // unsigned setcc). Two DIFFERENT typed enums (Color vs Hue) stay
-            // rejected (neither is a plain int), matching the rule that an
-            // enum's variants only compare within their own enum.
-            // fn-handle equality is a plain slot-id compare: accept a bare
-            // `fn` on either side (types_compatible is directional).
-            bool cmp_ok = types_compatible(lt, rt) ||
-                          (lt && rt && lt->is_fn_handle && rt->is_fn_handle &&
-                           types_compatible(rt, lt));
-            if (lt && rt && lt->is_gc_ref && rt->is_gc_ref) {
-                const bool eq_or_neq = (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq);
-                if (!eq_or_neq) {
-                    sema_err("GC heap pointers support only '==' and '!=' comparisons", b->loc.line, b->loc.col);
-                    e.ty = &type_bool(); return e.ty;
-                }
-                cmp_ok = types_compatible(lt, rt) || types_compatible(rt, lt);
-                if (cmp_ok) {
-                    if (!lt->elem && rt->elem) b->lhs->ty = rt;
-                    else if (!rt->elem && lt->elem) b->rhs->ty = lt;
-                }
-            }
-            if (!cmp_ok && lt && rt) {
-                if ((!lt->enum_name.empty() && lt->struct_name.empty() && is_plain_integer(rt)) ||
-                    (!rt->enum_name.empty() && rt->struct_name.empty() && is_plain_integer(lt)))
-                    cmp_ok = true;
-            }
-            if (!cmp_ok)
-                sema_err("comparison requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
-                    b->loc.line, b->loc.col);
-            e.ty = &type_bool(); return e.ty;
-        }
-        // arithmetic/bitwise: require same numeric type (literal adaptation already applied)
-        // EXCEPTION (docs/spec/TYPE_SYSTEM.md Section 7): shift rhs may be any unsigned integer type
-        bool is_shift = (b->op==BinExpr::Op::Shl || b->op==BinExpr::Op::Shr);
-        if (is_shift) {
-            if (!is_num_int(lt) || !is_num_int(rt))
-                sema_err("shift requires integer operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
-                    b->loc.line, b->loc.col);
-            // A compile-time-negative shift count is undefined behavior (in C
-            // it's UB; here codegen masks with `& 63` so `x << -1` currently
-            // silently yields a surprising value instead of erroring). A
-            // negative amount is almost always a typo or logic bug, so hard-
-            // fail at sema when the rhs folds to a negative constant. A
-            // runtime (non-constant) negative count still reaches codegen's
-            // mask and is left as-is (no cheap compile-time proof of sign).
-            int64_t shift_amt;
-            if (try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) && shift_amt < 0) {
-                sema_err("shift amount cannot be negative (got " + std::to_string(shift_amt) +
-                    "); shifting by a negative count is undefined behavior",
-                    b->rhs->loc.line, b->rhs->loc.col);
-            }
-            // GA-DIAG-05: a constant count of the operand's width or more is a mistake (the spec's
-            // count-mod-64 rule would give 0 / sign fill for i32 and the wrong bit for i64 `1 << 64`)
-            if (is_num_int(lt) && lt->enum_name.empty() && try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) &&
-                shift_amt >= int_bits(lt)) {
-                sema_err("shift count " + std::to_string(shift_amt) + " is not below the width of " + lt->to_string() +
-                    " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1) +
-                    (int_bits(lt) < 64 ? ", or convert the value to a wider type first" : ""),
-                    b->rhs->loc.line, b->rhs->loc.col);
-                e.ty = err_type();   // quiet afterwards
-                return e.ty;
-            }
-            e.ty = lt; return e.ty;
-        }
-        if (!lt->same(*rt)) {
-            sema_err("operator requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
-                b->loc.line, b->loc.col);
-            e.ty = lt; return e.ty;
-        }
-        // Bitwise binary ops (& | ^) are integer-only (docs/spec/TYPE_SYSTEM.md
-        // Section 7: "Bitwise only defined on integer types"). The unary form
-        // (~) already rejects floats (sema_invalid_bitnot_non_int); the binary
-        // forms must too — without this, `1.0f & 2.0f` would silently compile
-        // and codegen would emit an integer `and` over the float bit patterns
-        // in rax, a value-wrong no-trap miscompile. Arithmetic (+ - * / %)
-        // remains valid on floats (the is_float() branch below).
-        bool is_bitwise = (b->op==BinExpr::Op::And || b->op==BinExpr::Op::Or || b->op==BinExpr::Op::Xor);
-        if (is_bitwise && !is_num_int(lt)) {
-            sema_err("bitwise operator requires integer operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
-                b->loc.line, b->loc.col);
-        }
-        if (!is_num_int(lt) && !lt->is_float()) {
-            sema_err("operator requires numeric operands", b->loc.line, b->loc.col);
-        }
-        e.ty = lt; return e.ty;
-    }
+    if (auto* h = ast_as<FnHandleExpr*>(&e)) return check_fn_handle_expr(e, h);
+    if (auto* c = ast_as<CallExpr*>(&e)) return check_call_expr(e, c, expected, allow_struct_ret_call);
+    if (auto* b = ast_as<BinExpr*>(&e)) return check_bin_expr(e, b, expected);
     if (auto* u = ast_as<UnaryExpr*>(&e)) {
         // `-9223372036854775808`: the literal is 2^63 (wide) and its negation is
         // exactly INT64_MIN, a legal i64.
@@ -7261,121 +8284,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* c = ast_as<CastExpr*>(&e)) {
-        // `18446744073709551615 as u64`: the cast names the type of a wide literal
-        // `x as E`: a typed enum named in the cast is resolved like one in a type position.
-        if (c->to && c->to->prim == Prim::Void && !c->to->struct_name.empty() && c->to->array_len == 0 && !c->to->is_slice) {
-            if (payload_enum_names.count(c->to->struct_name)) {
-                c->to->enum_name = c->to->struct_name;
-            } else {
-                auto teit = typed_enum_backing.find(c->to->struct_name);
-                if (teit != typed_enum_backing.end()) {
-                    c->to->prim = teit->second; c->to->enum_name = c->to->struct_name; c->to->struct_name.clear();
-                }
-            }
-        }
-        const Type* to = intern(*c->to);
-        const auto* wide_op = ast_as<const IntLit*>(c->operand.get());
-        const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
-        if (is_payload_enum_type(from) || is_payload_enum_type(to)) {
-            sema_err("cannot cast payload enum type (from '" + (from ? from->to_string() : std::string("?")) +
-                "' to '" + to->to_string() + "')", c->loc.line, c->loc.col);
-            e.ty = err_type(); return e.ty;
-        }
-        // Explicit v1 cast matrix.  No representation reinterpretation is
-        // permitted: slices, aggregates, opaque handles, bool, and function
-        // handles can only take a same-type no-op cast.
-        if (is_err_ty(from)) { e.ty = to; return e.ty; }
-        const bool same = from && from->same(*to);
-        const bool int_to_int = is_plain_integer(from) && is_plain_integer(to);
-        // Tier 1 typed enums (§6.3): explicit enum->int cast (the explicit
-        // spelling of the implicit enum->backing-int widening). The operand
-        // is a typed-enum value (enum_name set); the target is a plain int.
-        // int->enum is NOT in the explicit matrix (a raw int has no enum_name,
-        // so enum_from_int is false) — reclassify via `as` is deliberately out.
-        const bool enum_to_int = from && !from->enum_name.empty() && from->struct_name.empty() && is_plain_integer(to);
-        const bool float_to_float = from && to && from->is_float() && to->is_float();
-        // int -> float is allowed for every plain integer source, signed or
-        // unsigned (one rounding to nearest even); float -> int for every plain
-        // integer target (saturating at the target width, TYPE_SYSTEM.md 6.4).
-        const bool int_float = (is_plain_integer(from) && to && to->is_float()) ||
-                               (from && from->is_float() && is_plain_integer(to));
-        // A whole number to a typed enum: allowed and checked (a constant at compile time, anything
-        // else at run time).
-        const bool int_to_enum = !to->enum_name.empty() && to->struct_name.empty() && is_plain_integer(from);
-        if (int_to_enum) {
-            const EnumDecl* ed = nullptr;
-            for (auto& en : prog->enums) if (en.name == to->enum_name) { ed = &en; break; }
-            std::vector<std::pair<int64_t, int64_t>> rs;
-            if (ed) {
-                std::vector<int64_t> vals;
-                for (auto& v : ed->variants) vals.push_back(v.resolved);
-                std::sort(vals.begin(), vals.end());
-                vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
-                for (int64_t v : vals) {
-                    if (!rs.empty() && rs.back().second != INT64_MAX && rs.back().second + 1 == v) rs.back().second = v;
-                    else rs.emplace_back(v, v);
-                }
-            }
-            const bool to_u64 = to->prim == Prim::U64, from_u64 = from->prim == Prim::U64;
-            auto list_values = [&]() {
-                std::string t; int n = 0;
-                for (auto& r : rs) for (int64_t v = r.first; ; ++v) {
-                    if (++n > 6) { t += ", ..."; return t; }
-                    t += (t.empty() ? "" : ", ") + (to_u64 ? std::to_string(uint64_t(v)) : std::to_string(v));
-                    if (v == r.second) break;
-                }
-                return t;
-            };
-            // Only a number that is the same on every back end is judged here (the exact fold: every step inside its
-            // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
-            // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
-            int64_t cv = 0;
-            const bool cv_known = try_eval_const_index(*c->operand, cv);
-            if (cv_known) {
-                const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
-                if (!ok && !is_err_ty(from))
-                    sema_err(std::to_string(cv) + " is not a value of enum '" + to->enum_name + "' (its values are " + list_values() +
-                             "); write a variant such as `" + (ed && !ed->variants.empty() ? to->enum_name + "::" + ed->variants[0].name : to->enum_name) + "`",
-                             c->loc.line, c->loc.col);
-            } else {
-                // Every run-time cast tests each run of values, so a script could buy a lot of code with a few letters:
-                // an enum with very many separate runs, and very many such tests in one program, are refused.
-                if (rs.size() > 1) enum_cast_tests_total += rs.size();   // one run (no gaps) is two compares: not counted
-                if (rs.size() > MAX_ENUM_CAST_RUNS)
-                    sema_err("enum '" + to->enum_name + "' has " + std::to_string(rs.size()) + " separate runs of values, and a checked `n as " +
-                             to->enum_name + "` tests each of them (at most " + std::to_string(MAX_ENUM_CAST_RUNS) +
-                             " are allowed); pick the variant with a `match` in a function of your own", c->loc.line, c->loc.col);
-                else if (enum_cast_tests_total > MAX_ENUM_CAST_TESTS && !enum_cast_tests_reported) {
-                    enum_cast_tests_reported = true;
-                    sema_err("too many checked casts to enums whose values have gaps in this program (more than " +
-                             std::to_string(MAX_ENUM_CAST_TESTS) + " runs of values to test); do the cast in one function and call it",
-                             c->loc.line, c->loc.col);
-                }
-                c->enum_check = true;
-                c->enum_ranges = rs;
-                c->enum_trap = "enum cast: the number is not a value of enum '" + to->enum_name + "' (its values are " + list_values() + ")";
-            }
-            e.ty = to; return e.ty;
-        }
-        if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
-            std::string hint;
-            if (!to->enum_name.empty())
-                hint = from && !from->enum_name.empty()
-                    ? ": an enum is made from a whole number, so go through one: `x as i64 as " + to->enum_name + "`"
-                    : ": an enum is made from a whole number, `n as " + to->enum_name + "` (checked when it runs), or named by a variant, `" + to->enum_name + "::Name`";
-            else if (!to->struct_name.empty() && is_enum_name(to->struct_name) && !is_typed_enum(to->struct_name))
-                hint = ": enum '" + to->struct_name + "' is untyped; declare it as " + typed_enum_decl_hint(to->struct_name) + " to cast whole numbers to it";
-            sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
-                "' to '" + to->to_string() + "'" + hint, c->loc.line, c->loc.col);
-            e.ty = err_type(); return e.ty;   // the failed cast stays quiet at its use
-        } else if (same && is_by_value_aggregate(from) &&
-                   (aggregate_cast_init != &e || !ast_as<const Ident*>(c->operand.get()))) {
-            sema_err("same-type aggregate casts are only supported as direct local initializers from a local variable",
-                c->loc.line, c->loc.col);
-        }
-        e.ty = to; return e.ty;
-    }
+    if (auto* c = ast_as<CastExpr*>(&e)) return check_cast_expr(e, c);
     if (auto* t = ast_as<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
         if (!ct->is_bool() && !is_err_ty(ct)) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
@@ -7397,283 +8306,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 t->loc.line, t->loc.col);
         e.ty = tt; return e.ty;
     }
-    if (auto* a = ast_as<AssignExpr*>(&e)) {
-        if (!a->compound && !a->tc_init_store && tc_any_map()) {   // GA-LANG-14 phase 3: `m[k] = v` inserts: only as a statement
-            if (auto* tix = ast_as<IndexExpr*>(a->target.get()); tix && !tix->tc_list && tix->more.empty() && tc::is_pure_path(*tix->base)) {
-                const Type* mt = tc_peek(*tix->base);
-                if (tc_is_map(mt)) {
-                    check_expr(*a->value);
-                    sema_err("write a map entry as a statement on its own line, `" + expr_chain_text(*tix->base) + "[k] = v;` (it adds the key when it is new)",
-                        a->loc.line, a->loc.col);
-                    const Type* V = tc_glist_elem(mt);
-                    e.ty = tc_is_textval(V) ? tc_u8s() : V ? intern(*V) : err_type();
-                    return e.ty;
-                }
-            }
-        }
-        const Type* lt = check_expr(*a->target);
-        if (auto* tix = ast_as<IndexExpr*>(a->target.get()); tix && tix->tc_lowered) {   // `m[k] op= x`, or a write in the middle of an expression
-            check_expr(*a->value);
-            sema_err("a text of a map is replaced with `" + expr_chain_text(*tix->base) + "[k] = text;` on its own line; it has no `op=` and cannot be written into",
-                a->loc.line, a->loc.col);
-            e.ty = lt;
-            return e.ty;
-        }
-        if (!a->tc_init_store && lt && tc_holds_list(lt)) {   // GA-LANG-14 phase 2: copying lists comes with the next step
-            const Type* vt = check_expr(*a->value);
-            const std::string w = tc::is_map(lt) ? "map" : "list";
-            sema_err(tc::is_growable(lt)
-                         ? "cannot assign " + (vt ? vt->to_string() : std::string("this value")) + " to the " + w + " " + lt->to_string() + ": a " + w +
-                           " takes the entries of another " + w + " of the same type (`ys = xs;` copies them" + (w == "list" ? ", `ys = [a, b];` replaces them" : "") + ")"
-                         : "cannot copy a " + lt->to_string() + ": it holds a list or map, and those are never copied along with a struct; "
-                           "copy the fields you need", a->loc.line, a->loc.col);
-            e.ty = lt;
-            return e.ty;
-        }
-        if (auto* lf = ast_as<FieldExpr*>(a->target.get()); lf && lf->is_len) {
-            sema_err(std::string("cannot assign to ") + (lf->len_const >= 0 ? "array" : "slice") + " '.len'",
-                a->loc.line, a->loc.col);
-            e.ty = lt;
-            return e.ty;
-        }
-        if (auto* lf = ast_as<FieldExpr*>(a->target.get());
-            lf && lf->field == "len" && !lf->tc_internal && lf->base && tc_items_deref(lf->base->ty)) {
-            sema_err("cannot assign to a bounded list's '.len'; use push/pop/insert/remove/clear",
-                a->loc.line, a->loc.col);
-            e.ty = lt;
-            return e.ty;
-        }
-        if (!is_lvalue(*a->target))
-            sema_err("assignment target is not an lvalue", a->loc.line, a->loc.col);
-        else if (!is_addressable_place(*a->target))
-            sema_err("assignment target is not addressable storage: a field / element of a "
-                "temporary struct or fixed-array value (a ternary, assignment, call or cast "
-                "result) cannot be assigned; assign to a variable's field/element instead",
-                a->loc.line, a->loc.col);
-        // Constness. A whole-variable write to a const binding is rejected below. GA-SAFE-01a:
-        // a `const` aggregate (local or global) is also deeply immutable for DIRECT writes: any
-        // lvalue chain of fields / fixed-array elements that roots at a `const` binding is an
-        // error (plain =, compound, ++/--). The chain stops (the write is allowed) at a slice
-        // element, a GC-ref base or a deref: that storage is not the const object. A mutable
-        // slice VIEW of a const aggregate (`C[..]`) written through is the indirect hole
-        // (GA-SAFE-01b) and is not covered here. A non-mut `let` aggregate stays writable
-        // (GA-SAFE-10 is undecided).
-        if (!a->tc_init_store && !ast_as<Ident*>(a->target.get())) {
-            std::string chain, root;
-            if (const_aggregate_root(*a->target, chain, root))
-                sema_err("cannot modify '" + chain + "': '" + root +
-                    "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
-            else if (const_view_write_root(*a->target, root) && root == MAP_VIEW)   // a key or a text of a map: it has its own words
-                sema_err("cannot write into '" + expr_chain_text(*a->target) + "': it is a key or a text of a map, and the map's letters are "
-                    "never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy",
-                    a->loc.line, a->loc.col);
-            else if (const_view_write_root(*a->target, root))   // GA-SAFE-01b: write through a const view
-                sema_err("cannot modify '" + expr_chain_text(*a->target) + "': '" + root +
-                    "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
-        }
-        if (auto* tid = ast_as<Ident*>(a->target.get())) {
-            if (const Var* v = lookup_local_var(tid->name)) {
-                if (v->decl_let && v->decl_let->range_var && !a->tc_init_store)
-                    sema_err("cannot assign to '" + tid->name + "': it is the loop variable of a "
-                        "`for (" + tid->name + " in a..b)` and the loop sets it; copy it first "
-                        "(`let mut j = " + tid->name + ";`) or use a C-style `for (let mut " + tid->name +
-                        " = ...; ...; ...)` loop", a->loc.line, a->loc.col);
-                else if (v->is_const)
-                    sema_err("cannot assign to const variable '" + tid->name + "'" +
-                        (v->decl_let && !v->decl_let->const_kw
-                             ? "; '" + tid->name + "' was declared with `let`, which cannot change: write `let mut " + tid->name + "` to allow assignment"
-                             : std::string()),
-                        a->loc.line, a->loc.col);
-            } else {
-                const GlobalVar* gi = find_global_in(tid->name, current_gns);
-                if (gi && gi->is_const)
-                    sema_err("cannot assign to const global '" + tid->name + "'",
-                        a->loc.line, a->loc.col);
-            }
-        }
-        const Type* rt = a->compound ? check_expr(*a->value, lt) : check_value(a->value, lt);
-        {   // GA-LANG-14 phase 2: a write into a list element, with a value that runs a function: the function may grow the list,
-            // and the write would land in the block the list just left. The value is worked out first or not at all.
-            bool list_target = false;
-            AstVisitor tv;
-            tv.ef = [&](const Expr& x) { if (auto* ix = ast_as<const IndexExpr*>(&x); ix && ix->tc_list) list_target = true; };
-            tv.expr(*a->target);
-            if (list_target && tc_may_run_code(*a->value))
-                sema_err("the value of this assignment calls a function, and the list may move while it runs: compute it into a local "
-                         "first (`let v = f(); xs[i] = v;`)", a->value->loc.line, a->value->loc.col);
-        }
-        if (lt && rt && !types_compatible(lt, rt))
-            sema_err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
-                mismatch_hint(lt, rt, a->value.get()), a->loc.line, a->loc.col);
-        // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
-        const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
-        if (!cv_src.empty() && !(ast_as<Ident*>(a->target.get()) &&
-                                 lookup_local_var(static_cast<Ident*>(a->target.get())->name))) {
-            // (a global target has its own, more specific error just below)
-            // (a field or element of a global has it too)
-            bool global_root = false;
-            if (cv_src == MAP_VIEW) {
-                const Expr* r = a->target.get();
-                while (r) {
-                    if (auto* f = ast_as<const FieldExpr*>(r)) r = f->base.get();
-                    else if (auto* ix = ast_as<const IndexExpr*>(r)) r = ix->base.get();
-                    else break;
-                }
-                if (auto* rid = r ? ast_as<const Ident*>(r) : nullptr) global_root = !lookup_local_var(rid->name) && find_global_in(rid->name, current_gns);
-            }
-            if (!global_root && !(cv_src == MAP_VIEW && ast_as<Ident*>(a->target.get()))) warn_const_view_escape(*a->value, "a field or an element");
-        }
-        if (auto* tid = ast_as<Ident*>(a->target.get())) {
-            const bool local_view = is_local_view_value(rt, *a->value);
-            const bool by_ref_lambda = rt && rt->is_lambda &&
-                                       is_by_ref_capturing_lambda(*a->value);
-            if (Var* v = lookup_local_var(tid->name)) {
-                // Until full provenance escape analysis exists, slice aliases
-                // carry the conservative local-array-view bit through every
-                // simple assignment. This closes `s = a[..]; return s;` as
-                // well as longer local alias chains.
-                if (!a->compound && v->ty && type_contains_slice(v->ty))
-                    v->local_array_view = v->local_array_view || local_view;
-                if (!cv_src.empty() && v->ty && v->ty->is_slice) v->const_view_of = cv_src;
-                else if (!a->compound && a->value) collect_const_view_agg(*v, *a->value);
-                if (!a->compound && v->ty && v->ty->is_lambda)
-                    v->lambda_has_by_ref_capture =
-                        v->lambda_has_by_ref_capture || by_ref_lambda;
-            } else {
-                const GlobalVar* gi = find_global_in(tid->name, current_gns);
-                if (gi && local_view) {
-                    if (rt && rt->is_slice && is_map_view(*a->value))
-                        sema_err(std::string("cannot keep a key or a text of a map in a global") + MAP_VIEW_WHY, a->loc.line, a->loc.col);
-                    else
-                    sema_err("cannot store a slice/view derived from a stack local in a global",
-                        a->loc.line, a->loc.col);
-                }
-                if (gi && rt && rt->is_lambda)
-                    report_lambda_env_escape(*a->value, "stored in global '" + tid->name + "'");
-            }
-        } else if (rt && (type_contains_slice(rt) || rt->is_lambda)) {
-            // GA-SAFE-11: record const views assigned into fields/elements of a local aggregate.
-            if (!a->compound && a->target && a->value) {
-                std::string lr, lp;
-                if (extract_local_agg_path(*a->target, lr, lp) && !lp.empty()) {
-                    if (Var* lv = lookup_local_var(lr)) {
-                        if (!cv_src.empty()) record_const_view_path(*lv, lp, cv_src);
-                        else collect_const_view_agg(*lv, *a->value, lp);
-                    }
-                }
-            }
-            // C2b: the target is a FieldExpr (gs.data = s;) or IndexExpr
-            // (garr[0] = s;). Chase to the root base; if it is a GLOBAL, the
-            // store escapes the frame (the slice ptr would dangle into the
-            // dead frame once the backing local's frame is torn down). A
-            // LOCAL-struct/local-array target is only unsafe if the local
-            // itself escapes — that is the harder escape analysis and is a
-            // follow-on; for v1 the conservative-and-correct cut rejects only
-            // the global-rooted case, matching the existing global-store guard
-            // above. Use a SINGLE loop peeling both FieldExpr and IndexExpr so
-            // interleaved access (gs.arr[0].data) is chased all the way to the
-            // root (two sequential loops would stop at the first IndexExpr and
-            // miss an inner FieldExpr). If the root is not an Ident (a call
-            // result, a literal, ...) we cannot prove it is a global, so we
-            // conservatively ALLOW — you may only reject when you can PROVE
-            // the target is a global.
-            const Expr* root = a->target.get();
-            bool through_slice = false;   // F7: does the store dereference a slice?
-            bool through_heap  = false;   // Tier 3: does the store write into a GC heap object?
-            while (true) {
-                if (auto* fe = ast_as<const FieldExpr*>(root)) {
-                    if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) through_heap = true;
-                    root = fe->base.get(); continue;
-                }
-                if (auto* de = ast_as<const DerefExpr*>(root)) {
-                    through_heap = true;
-                    root = de->operand.get(); continue;
-                }
-                if (auto* ix = ast_as<const IndexExpr*>(root)) {
-                    if (ix->base->ty && ix->base->ty->is_slice) through_slice = true;
-                    root = ix->base.get(); continue;
-                }
-                break;
-            }
-            if (through_heap) {
-                if (is_local_view_value(rt, *a->value))
-                    sema_err("cannot store a slice/view derived from a stack local into a heap object",
-                        a->loc.line, a->loc.col);
-                if (rt->is_lambda)
-                    report_lambda_env_escape(*a->value, "stored into a GC heap object");
-            }
-            // F7: storing a stack-backed slice through ANY slice writes into
-            // memory whose lifetime this frame cannot see (a caller's array,
-            // a global/host buffer): reject.
-            if (through_slice && is_local_view_value(rt, *a->value))
-                sema_err("cannot store a slice/view derived from a stack local through a slice "
-                    "(the slice's backing memory may outlive this frame)",
-                    a->loc.line, a->loc.col);
-            else if (auto* rid = ast_as<const Ident*>(root)) {
-                if (Var* rv = lookup_local_var(rid->name)) {
-                    // F7: a store into a LOCAL aggregate taints it (it now
-                    // holds a stack-backed slice; its own escape is caught by
-                    // the return/global/call guards). A store THROUGH a slice
-                    // local that is not a view of this frame (a param, a
-                    // global-backed slice, ...) writes into memory that may
-                    // outlive the frame: reject.
-                    if (is_local_view_value(rt, *a->value)) {
-                        if (rv->ty && rv->ty->is_slice && !rv->local_array_view)
-                            sema_err("cannot store a slice/view derived from a stack local through "
-                                "slice '" + rid->name + "' (its backing memory may outlive this frame)",
-                                a->loc.line, a->loc.col);
-                        else
-                            rv->local_array_view = true;
-                    }
-                } else {
-                    const GlobalVar* gi = find_global_in(rid->name, current_gns);
-                    if (gi) {
-                        if (is_local_view_value(rt, *a->value)) {
-                            if (rt->is_slice && is_map_view(*a->value))
-                                sema_err("cannot keep a key or a text of a map in a field/element of a global '" + rid->name + "'" + MAP_VIEW_WHY,
-                                    a->loc.line, a->loc.col);
-                            else
-                            sema_err("cannot store a slice/view derived from a stack local into a "
-                                "field/element of a global '" + rid->name + "'",
-                                a->loc.line, a->loc.col);
-                        }
-                        if (rt->is_lambda)
-                            report_lambda_env_escape(*a->value,
-                                "stored in a field/element of global '" + rid->name + "'");
-                    }
-                }
-            }
-        }
-        // K1/F3: compound assignment is arithmetic on the target, so the
-        // target must be a numeric value (an integer - including a typed
-        // enum - or a float). A fn handle (`h += 1` would retarget the call
-        // slot), a lambda, an opaque native handle (`s += "x"` on a string
-        // did raw integer math on the handle id), a slice, struct or array
-        // is never a compound-assign target.
-        if (a->compound && lt && !is_num_int(lt) && !lt->is_float()) {
-            sema_err("compound-assign operator requires an integer or float target (got " +
-                lt->to_string() + ")", a->loc.line, a->loc.col);
-        }
-        if (a->compound && lt && is_num_int(lt) && lt->enum_name.empty() &&
-            (*a->compound == BinExpr::Op::Shl || *a->compound == BinExpr::Op::Shr)) {
-            int64_t n;
-            if (try_eval_const_i64(*a->value, n, checked_arith_) && n >= int_bits(lt))
-                sema_err("shift count " + std::to_string(n) + " is not below the width of " + lt->to_string() +
-                    " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1),
-                    a->value->loc.line, a->value->loc.col);
-        }
-        if (a->compound && lt && lt->is_float()) {
-            switch (*a->compound) {
-            case BinExpr::Op::Mod: case BinExpr::Op::Shl: case BinExpr::Op::Shr:
-            case BinExpr::Op::And: case BinExpr::Op::Or:  case BinExpr::Op::Xor:
-                sema_err("compound-assign operator requires an integer target (got " + lt->to_string() + ")",
-                    a->loc.line, a->loc.col);
-                break;
-            default: break;
-            }
-        }
-        e.ty = lt; return e.ty;
-    }
+    if (auto* a = ast_as<AssignExpr*>(&e)) return check_assign_expr(e, a);
     if (auto* s = ast_as<SizeofExpr*>(&e)) {
         std::function<void(Type&)> resolve_sizeof_enum = [&](Type& t) {
             if (t.array_len > 0 && t.elem) { resolve_sizeof_enum(*t.elem); return; }
@@ -7718,608 +8351,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
-    if (auto* ix = ast_as<IndexExpr*>(&e)) {
-        if (!ix->more.empty()) sema_err("an index with commas, `a[x, y]`, is for an array marked `@grid(w, h)` in a cart with a `@shader`", e.loc.line, e.loc.col);
-        // base[index]: base must be a fixed array T[N] or a slice T[]
-        // (codegen Section index-expr - CG::eval's IndexExpr case).
-        // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
-        // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
-        if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
-        ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
-        // A BOUNDED view that is indexed at once is exempt: ThinIR roots the base (durable) for any view with
-        // lo/hi, so `p.a[..n][f()]` survives a collection in f. The plain `[..]` view is not rooted, so it is
-        // not exempt (GCV-1).
-        if (auto* vb = ast_as<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
-        const Type* bt = check_expr(*ix->base);
-        if (tc_is_map(bt) && !ix->tc_list) {   // GA-LANG-14 phase 3: `m[k]` is `m.s[0].v[__ember_map_at(m.s[..], k)]`: the key must be there
-            const Type* K = tc_gmap_key(bt);
-            const Type* V = tc_glist_elem(bt);
-            if (!tc_pristine || !K || !V) {
-                sema_err("a map must be accessed through a variable path (e.g. `loot[k]`, `world.loot[k]`); "
-                    "compute it into a local first", ix->loc.line, ix->loc.col);
-                check_expr(*ix->index);
-                e.ty = V ? intern(*V) : err_type(); return e.ty;
-            }
-            if (!tc_check_map_key(ix->index, K)) { e.ty = tc_is_textval(V) ? tc_u8s() : intern(*V); return e.ty; }
-            if (tc_may_run_code(*ix->index)) {
-                sema_err("the key of a map calls a function, and the map may move while it runs: compute it into a local first "
-                    "(`let k = f(); m[k]`)", ix->index->loc.line, ix->index->loc.col);
-                e.ty = tc_is_textval(V) ? tc_u8s() : intern(*V); return e.ty;
-            }
-            const Loc ml = ix->loc;
-            if (tc_is_textval(V)) {   // a text value: a u8[] that looks into the letters of the map (`letters[v.a .. v.e]`), built here
-                ix->tc_lowered = tc_map_text_read(*tc_pristine, bt, K, std::move(ix->index), ml);
-                auto ph = std::make_unique<IntLit>();   // nothing reads the key from here any more
-                ph->loc = ml; ph->v = 0; ph->computed = true; ph->ty = intern(type_i64());
-                ix->index = std::move(ph);
-                check_expr(*ix->tc_lowered);
-                tc_note_call();
-                e.ty = ix->tc_lowered->ty ? ix->tc_lowered->ty : tc_u8s(); return e.ty;
-            }
-            ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
-            ix->index = tc::call(tc_is_textkey(K) ? "__ember_map_at_text" : "__ember_map_at",
-                                 tc_gmap_place_args(*tc_pristine, bt, tc_gmap_key_arg(std::move(ix->index), K, ml), ml), ml);
-            ix->base = std::move(cv);
-            ix->tc_list = true;
-            bt = check_expr(*ix->base);
-        }
-        if (tc_is_list(bt) && !ix->tc_list) {   // GA-LANG-14 phase 2: growable list `xs[i]` is `xs.s[0].v[i]`
-            if (!tc_pristine) {
-                sema_err("a list must be accessed through a variable path (e.g. `trail[i]`, `world.walls[i]`); "
-                    "compute it into a local first", ix->loc.line, ix->loc.col);
-                check_expr(*ix->index);
-                const Type* el = tc_glist_elem(bt);
-                e.ty = el ? intern(*el) : err_type(); return e.ty;
-            }
-            note_index_name(ix->loc, *tc_pristine);
-            ix->base = tc_glist_core_view(std::move(ix->base), bt, ix->loc);
-            bt = ix->base->ty;
-            ix->tc_list = true;
-        }
-        const Type* pre_it = nullptr;   // the type of the index, when it was checked early
-        if (const Type* titems = tc_items(bt)) {
-            if (!tc_pristine) {
-                sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
-                    "`world.pools[k][i]`); compute the index into a local first", ix->loc.line, ix->loc.col);
-                check_expr(*ix->index);
-                e.ty = titems->elem ? intern(*titems->elem) : err_type(); return e.ty;
-            }
-            note_index_name(ix->loc, *tc_pristine);
-            ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
-            bt = ix->base->ty;
-            pre_it = check_expr(*ix->index);
-            // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from. So does a list inside an
-            // element of a growable list or a value of a map: the call may grow that and move the element, and the new order would then read
-            // the new length and write the old block, a lost write where the old order stops with a bounds check)
-            if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base) && !tc_list_storage(*ix->base)) {
-                // `pool[spawn()]`: the length is read AFTER the index ran (the call may push or remove). `items[..len][i]` reads the
-                // length first, so it is written `items[i..len][0]`: a view works out its bounds in the order base, lo, hi, and traps
-                // when i < 0 or i > len; the element 0 of it traps when i == len.
-                auto* vw = static_cast<ViewExpr*>(ix->base.get());
-                if (!is_num_int(pre_it))
-                    sema_err("array index must be an integer (got " + pre_it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
-                vw->lo = std::move(ix->index);
-                ix->index = tc::int_lit(0, ix->loc);
-                pre_it = nullptr;
-                forget_index_name(ix->loc);
-            }
-        }
-        const Type* it = pre_it ? pre_it : check_expr(*ix->index);
-        if (!is_num_int(it))
-            sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
-        if (ix->tc_list && tc_may_run_code(*ix->index))
-            sema_err("the index of a list calls a function, and the list may move while it runs: compute it into a local first "
-                "(`let i = f(); xs[i]`)", ix->index->loc.line, ix->index->loc.col);
-        if (bt && (bt->is_slice || bt->array_len > 0) && bt->elem) {
-            e.ty = intern(*bt->elem);
-            // Bounds checking (efficiency: fold away the check at compile
-            // time whenever provably safe, otherwise leave a real runtime
-            // check for codegen to emit - see codegen.cpp's IndexExpr/
-            // AssignExpr-IndexExpr-target cases).
-            //
-            // A constant index is only fully verifiable here against a FIXED
-            // array T[N] - `array_len` is known right now, at compile time.
-            // A slice T[] carries {ptr,len} where len is a runtime value
-            // (loaded into rdx at eval() time, per the slice-ABI comments
-            // throughout codegen.cpp) even when the index itself is a
-            // constant - there is no compile-time length to check a constant
-            // index against, so a slice ALWAYS needs codegen's runtime check
-            // regardless of index_is_const.
-            int64_t idx_val;
-            // F6: only an EXACT (type-faithful, no-wrap) fold may elide the
-            // runtime check; a narrow-typed index whose i64 fold differs from
-            // its runtime value keeps the check (and gets no compile error).
-            if (try_eval_const_index(*ix->index, idx_val)) {
-                ix->index_is_const = true;
-                ix->index_const_value = idx_val;
-                if (!bt->is_slice && bt->array_len > 0) {
-                    // fixed array + constant index: fully verifiable now.
-                    // In-range -> proven safe, codegen emits zero-cost access
-                    // (no runtime check at all). Out-of-range -> a normal
-                    // sema compile error, exactly like every other sema
-                    // error - this code never reaches codegen at all.
-                    if (idx_val < 0 || idx_val >= int64_t(bt->array_len)) {
-                        sema_err("array index " + std::to_string(idx_val) + " out of bounds for array of size " +
-                            std::to_string(bt->array_len), ix->index->loc.line, ix->index->loc.col);
-                    }
-                }
-            }
-        } else {
-            sema_err("indexing requires an array or slice type (got " + (bt ? bt->to_string() : "?") + ")",
-                ix->loc.line, ix->loc.col);
-            e.ty = err_type();
-        }
-        return e.ty;
-    }
-    if (auto* v = ast_as<ViewExpr*>(&e)) {
-        // arr[..]: fixed array T[N] -> slice T[]. Codegen takes the address of
-        // any addressable fixed array (a local, a global, a struct field or an
-        // element); whether the slice may outlive this frame is decided by
-        // is_local_array_view (a view over global storage may).
-        // GA-LANG-04: s[..], s[lo..hi], s[lo..], s[..hi] also take a SLICE
-        // (the result is that exact slice type) or a fixed array; lo/hi are
-        // integers checked like an index, with a runtime 0 <= lo <= hi <= len
-        // check (BoundsCheck) unless both fold in range on a fixed array.
-        // a string literal base is a u8[] (not an implicit string handle)
-        if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
-        ExprPtr tc_pristine = tc::is_pure_path(*v->base) ? tc::clone_pure(*v->base) : nullptr;   // GA-LANG-14
-        const Type* bt = ast_as<StringLit*>(v->base.get())
-            ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
-            : check_expr(*v->base);
-        if (tc_is_map(bt)) {   // GA-LANG-14 phase 3
-            sema_err("a map cannot be viewed as a slice: read an entry with m[k], or walk the keys with `for (k in m)`", v->loc.line, v->loc.col);
-            const Type* V = tc_glist_elem(bt);
-            e.ty = V ? intern(make_slice(std::make_shared<Type>(*V))) : err_type(); return e.ty;
-        }
-        if (tc_is_list(bt)) {   // GA-LANG-14 phase 2: `xs[..]`, `xs[a..b]` view the list's current block
-            if (!tc_pristine) {
-                sema_err("a list must be accessed through a variable path (e.g. `trail[..]`, `world.walls[..]`)",
-                    v->loc.line, v->loc.col);
-                const Type* el = tc_glist_elem(bt);
-                e.ty = el ? intern(make_slice(std::make_shared<Type>(*el))) : err_type(); return e.ty;
-            }
-            v->base = tc_glist_core_view(std::move(v->base), bt, v->loc);
-            bt = v->base->ty;
-        }
-        if (const Type* titems = tc_items(bt)) {   // GA-LANG-14: bounded list view
-            if (!v->indexed && tc_gc_storage(*v->base)) {
-                sema_err("cannot take a view of a bounded list inside a GC object; index it (`p.parts[i]`) "
-                    "or copy the elements out", v->loc.line, v->loc.col);
-                e.ty = intern(make_slice(titems->elem)); return e.ty;
-            }
-            if (!tc_pristine) {
-                sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
-                    "`world.pools[k][i]`); compute the index into a local first", v->loc.line, v->loc.col);
-                e.ty = intern(make_slice(titems->elem)); return e.ty;
-            }
-            if (!v->lo && !v->hi) {   // c[..] -> c.items[..c.len]
-                v->base = tc::internal_field(std::move(v->base), "items", v->loc);
-                v->base->ty = titems;
-                v->hi = tc::field(std::move(tc_pristine), "len", v->loc);
-                check_expr(*v->hi);
-                bt = titems;
-            } else {                    // c[a..b] -> (c.items[..c.len])[a..b]
-                v->base = tc_view_of(std::move(v->base), std::move(tc_pristine), titems, v->loc);
-                bt = v->base->ty;
-            }
-        }
-        const bool sub = v->lo || v->hi;
-        for (ExprPtr* bound : {&v->lo, &v->hi}) {
-            if (!*bound) continue;
-            const Type* it = check_expr(**bound);
-            if (!is_num_int(it))
-                sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
-                    (*bound)->loc.line, (*bound)->loc.col);
-        }
-        if (bt && bt->is_slice && bt->elem) {
-            e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
-        } else if (bt && bt->array_len > 0 && bt->elem) {
-            e.ty = intern(make_slice(bt->elem));
-            if (!v->indexed && tc_gc_storage(*v->base))
-                sema_err("cannot take a view of a fixed array inside a GC object; a view does not keep the object alive, "
-                    "so a collection or `delete` would leave it dangling. Index it (`(*p)[i]`, `p.arr[i]`) or copy it "
-                    "into a local first (`let a = *p;` or `let a = p.arr;`, then `a[..]`)", v->loc.line, v->loc.col);
-            if (sub) {
-                const int64_t n = int64_t(bt->array_len);
-                int64_t lo = 0, hi = n;
-                const bool lo_ok = !v->lo || try_eval_const_index(*v->lo, lo);
-                const bool hi_ok = !v->hi || try_eval_const_index(*v->hi, hi);
-                // every written bound folds: a statically known range
-                if (lo_ok && hi_ok) {
-                    if (lo < 0 || hi < 0 || lo > hi || hi > n) {
-                        sema_err("sub-slice bounds [" + (v->lo ? std::to_string(lo) : std::string()) + ".." +
-                            (v->hi ? std::to_string(hi) : std::string()) + "] out of range for " +
-                            bt->to_string(), v->loc.line, v->loc.col);
-                    } else {
-                        v->bounds_proven = true; v->lo_const = lo; v->hi_const = hi;
-                    }
-                } else {
-                    // a single constant bound that is already out of range is an error
-                    if (v->lo && lo_ok && (lo < 0 || lo > n))
-                        sema_err("sub-slice bound " + std::to_string(lo) + " out of range for " +
-                            bt->to_string(), v->lo->loc.line, v->lo->loc.col);
-                    else if (v->hi && hi_ok && (hi < 0 || hi > n))
-                        sema_err("sub-slice bound " + std::to_string(hi) + " out of range for " +
-                            bt->to_string(), v->hi->loc.line, v->hi->loc.col);
-                }
-            }
-        } else {
-            sema_err("'[..]' slicing requires a slice or a fixed-size array (got " + (bt ? bt->to_string() : "?") + ")",
-                v->loc.line, v->loc.col);
-            e.ty = err_type();
-        }
-        return e.ty;
-    }
-    if (auto* fl = ast_as<FieldExpr*>(&e)) {
-        // struct field read (base.field). Note: obj.method(args) never
-        // reaches here - the parser desugars that to a CallExpr with
-        // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
-        // FieldExpr for a method call; only a genuine field access lands here.
-        // a field of a struct-returning call (`mkc(4).pos`): the call result is a temporary the field is read from
-        const Type* bt = check_expr(*fl->base, nullptr, ast_as<const CallExpr*>(fl->base.get()) != nullptr);
-        // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
-        const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
-        if (is_payload_enum_type(sty)) {
-            sema_err("cannot access field '" + fl->field + "' directly on payload enum '" + sty->struct_name +
-                "'; use match", fl->loc.line, fl->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
-            ? &structs->at(sty->struct_name) : nullptr;
-        if (tc_is_list(sty) && !fl->tc_internal) {   // GA-LANG-14 phase 2
-            if (bt->is_gc_ref) {
-                sema_err("a list cannot live in a GC object (" + bt->to_string() + "): lists are places of the program",
-                    fl->loc.line, fl->loc.col);
-                e.ty = err_type(); return e.ty;
-            }
-            if (fl->field == "len") {   // xs.len, len(xs): the length of the published pair
-                fl->base = tc_glist_core_view(std::move(fl->base), sty, fl->loc);
-                fl->from_len_call = false;
-                fl->is_len = true;
-                e.ty = intern(type_i64());
-                return e.ty;
-            }
-            sema_err(tc_is_map(sty) ? "a map has no field '" + fl->field + "' (use len(m), m[k], has(m, k), get(m, k, d), remove(m, k), for (k in m))"
-                                    : "a list has no field '" + fl->field + "' (use len(xs), xs[i], xs[..], push(xs, v), ...)",
-                fl->loc.line, fl->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        if (const Type* titems = tc_items(sty)) {   // GA-LANG-14: bounded list `len` / `items`
-            const StructLayout& tl = structs->at(sty->struct_name);
-            fl->from_len_call = false;   // len(c) / c.len() are plain reads of the stored length
-            if (fl->field == "len") { e.ty = tl.fields.at("len").ty; return e.ty; }
-            if (fl->field == "items" && fl->tc_internal) { e.ty = titems; return e.ty; }
-            if (fl->field == "items")
-                sema_err("a bounded list's storage is not nameable; index it (`c[i]`) or view it (`c[..]`)",
-                    fl->loc.line, fl->loc.col);
-            else
-                sema_err("bounded list " + sty->to_string() + " has no field '" + fl->field +
-                    "' (use c.len, len(c), cap(c), c[i], c[..])", fl->loc.line, fl->loc.col);
-            e.ty = fl->field == "items" ? titems : err_type();
-            return e.ty;
-        }
-        // GA-LANG-04: `.len` / len(x). A struct base keeps its real field (the
-        // call form len(p) is rejected even then); a slice reads the fat
-        // pointer's length; a fixed array or string literal is a constant.
-        if (fl->from_len_call && layout) {
-            sema_err("len requires a slice or array (got " + sty->to_string() + ")", fl->loc.line, fl->loc.col);
-            e.ty = intern(type_i64());
-            return e.ty;
-        }
-        if (!layout && fl->field == "len" && bt) {
-            const auto* slit = ast_as<const StringLit*>(fl->base.get());
-            if (slit) {
-                fl->is_len = true; fl->len_const = int64_t(slit->s.size());
-            } else if (bt->is_slice) {
-                fl->is_len = true;
-            } else if (bt->array_len > 0 && !bt->is_gc_ref) {
-                fl->is_len = true; fl->len_const = int64_t(bt->array_len);
-            }
-            if (fl->is_len) { e.ty = intern(type_i64()); return e.ty; }
-            if (!bt->is_gc_ref && !bt->is_lambda && !bt->is_fn_handle && (bt->is_int() || bt->struct_name == "string")) {
-                // an opaque handle (string / array / map) is an i64 at runtime
-                sema_err("len requires a slice or array (got " + bt->to_string() + "); for a handle use "
-                    "string_length(s), array_length(a) or map_length(m)", fl->loc.line, fl->loc.col);
-                e.ty = intern(type_i64());
-                return e.ty;
-            }
-        }
-        if (!layout) {
-            if (fl->from_len_call)
-                sema_err("len requires a slice or array (got " + (bt ? bt->to_string() : "?") + ")",
-                    fl->loc.line, fl->loc.col);
-            else
-                sema_err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
-                    fl->loc.line, fl->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        auto fit = layout->fields.find(fl->field);
-        if (fit == layout->fields.end()) {
-            sema_err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'" +
-                did_you_mean(fl->field, layout->field_names), fl->loc.line, fl->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        e.ty = fit->second.ty; // stable: owned by Program::structs' FieldDecl, alive as long as prog
-        return e.ty;
-    }
-    if (auto* sl = ast_as<StructLit*>(&e)) {
-        if (is_payload_enum_name(sl->type_name)) {
-            sema_err("cannot construct payload enum '" + sl->type_name +
-                "' directly; use a variant like '" + sl->type_name + "::Variant { ... }'",
-                sl->loc.line, sl->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        {
-            std::string penum, pvar;
-            if (split_payload_type_variant(sl->type_name, penum, pvar) && is_payload_enum_name(penum)) {
-                const StructLayout* layout = (structs && structs->count(penum)) ? &structs->at(penum) : nullptr;
-                if (!layout || !layout->is_payload_enum) {
-                    sema_err("payload enum '" + penum + "' has no valid layout", sl->loc.line, sl->loc.col);
-                    e.ty = err_type();
-                    return e.ty;
-                }
-                const PayloadVariantLayout* vl = layout->find_variant(pvar);
-                if (!vl) {
-                    std::vector<std::string> vn;
-                    for (const auto& v : layout->variants) vn.push_back(v.name);
-                    sema_err("enum '" + penum + "' has no variant '" + pvar + "'" + did_you_mean(pvar, vn),
-                        sl->loc.line, sl->loc.col);
-                    e.ty = err_type();
-                    return e.ty;
-                }
-                bool unknown_field_named = false;
-                std::unordered_set<std::string> seen_fields;
-                for (auto& kv : sl->fields) {
-                    if (!seen_fields.insert(kv.first).second) {
-                        sema_err("duplicate field '" + kv.first + "' in variant '" + penum + "::" + pvar + "'",
-                            kv.second->loc.line, kv.second->loc.col);
-                        continue;
-                    }
-                    const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
-                    if (!vf) {
-                        std::vector<std::string> fn;
-                        for (const auto& f : vl->fields) fn.push_back(f.name);
-                        sema_err("variant '" + penum + "::" + pvar + "' has no field '" + kv.first + "'" +
-                            did_you_mean(kv.first, fn), kv.second->loc.line, kv.second->loc.col);
-                        unknown_field_named = true;
-                        continue;
-                    }
-                    const Type* want = vf->ty;
-                    const Expr* saved_struct_lit_array_init = struct_lit_array_init;
-                    struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
-                    const Type* got = check_value(kv.second, want);
-                    struct_lit_array_init = saved_struct_lit_array_init;
-                    warn_const_view_escape(*kv.second, "a payload enum");
-                    if (!types_compatible(want, got))
-                        sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " +
-                            got->to_string() + ")" + mismatch_hint(want, got, kv.second.get()),
-                            kv.second->loc.line, kv.second->loc.col);
-                }
-                for (const auto& vf : vl->fields) {
-                    if (!seen_fields.count(vf.name) && !unknown_field_named)
-                        sema_err("variant '" + penum + "::" + pvar + "' is missing field '" + vf.name + "'",
-                            sl->loc.line, sl->loc.col);
-                }
-                Type et;
-                et.prim = Prim::Void;
-                et.struct_name = penum;
-                et.enum_name = penum;
-                e.ty = intern(et);
-                return e.ty;
-            }
-        }
-        const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
-        if (!layout) {
-            {
-                std::vector<std::string> sn;
-                if (structs) for (const auto& kv : *structs) sn.push_back(kv.first);
-                sema_err("unknown struct type '" + sl->type_name + "'" + did_you_mean(sl->type_name, sn), sl->loc.line, sl->loc.col);
-            }
-            e.ty = err_type();
-            return e.ty;
-        }
-        bool unknown_field_named = false;   // a mistyped field name is the real error: no "missing field" behind it
-        fill_struct_defaults(sl->type_name, sl->fields, sl->loc);   // GA-LANG-16
-        for (auto& kv : sl->fields) {
-            auto fit = layout->fields.find(kv.first);
-            if (fit == layout->fields.end()) {
-                sema_err("struct '" + sl->type_name + "' has no field '" + kv.first + "'" +
-                    did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
-                unknown_field_named = true;
-                continue;
-            }
-            const Type* want = fit->second.ty;
-            const Expr* saved_struct_lit_array_init = struct_lit_array_init;
-            struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
-            const Type* got = check_value(kv.second, want);
-            struct_lit_array_init = saved_struct_lit_array_init;
-            warn_const_view_escape(*kv.second, "a struct");   // GA-SAFE-01b
-            if (!types_compatible(want, got))
-                sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
-                    ")" + mismatch_hint(want, got, kv.second.get()), kv.second->loc.line, kv.second->loc.col);
-        }
-        // v1: every field must be explicitly initialized (keeps codegen
-        // simple - one store per literal field, no separate zero-fill pass).
-        for (auto& fname : layout->field_names) {
-            bool found = false;
-            for (auto& kv : sl->fields) if (kv.first == fname) { found = true; break; }
-            if (!found && global_init_structlits.count(sl)) {
-                // TS2: a slice field of a load-time-folded global StructLit
-                // may be omitted (it stays the empty slice; K2 forbids
-                // initializing it at load). Handles / lambdas may not: a
-                // zero word there is a forged slot-0 handle (K1).
-                auto fit = layout->fields.find(fname);
-                if (fit != layout->fields.end() && fit->second.ty && fit->second.ty->is_slice)
-                    found = true;
-            }
-            if (!found && !unknown_field_named) {
-                auto lf = layout->fields.find(fname);
-                if (lf != layout->fields.end() && lf->second.ty && tc_holds_list(lf->second.ty)) {
-                    // the copy of such a struct is refused by its own message: nothing to add about the field
-                    found = true;
-                }
-            }
-            if (!found && !unknown_field_named) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "' (write `" + fname +
-                            ": value`, or give the field a default in the struct: `" + fname + ": T = 0;`)",
-                            sl->loc.line, sl->loc.col);
-        }
-        // The struct type: prim=Void for registered (by-value) structs
-        // (in the StructLayoutTable), prim=I64 for opaque handles (not in
-        // the table). This matches bind_struct (prim=Void) for host-registered
-        // structs and bind_handle (prim=I64) for opaque handles.
-        Type st;
-        st.prim = (structs && structs->count(sl->type_name)) ? Prim::Void : Prim::I64;
-        st.struct_name = sl->type_name;
-        e.ty = intern(st);
-        return e.ty;
-    }
-    if (auto* al = ast_as<ArrayLit*>(&e)) {
-        // Array literal `[ expr, expr, ... ]` (chunk c2). v1 does NOT infer array
-        // types from elements - an ArrayLit requires a declared target type
-        // (`expected`) at the let-init / arg site, which is the ONLY place this
-        // node is legal. Sema's check_value/check_expr callers always thread a
-        // declared `expected` for a typed let / a call argument / a return;
-        // a bare `let x = [1,2,3];` (no annotation) reaches here with
-        // expected==nullptr and is rejected. The declared type must be a fixed
-        // array T[N] or a slice T[]; anything else (a scalar, a struct, void)
-        // is a shape mismatch. Each element is checked against the declared
-        // element type via check_value so the existing int-literal coercion
-        // (adapt_int_lit) applies - `let arr: i32[3] = [1, 2, 3]` adopts i32.
-        if (const Type* litems = tc_items(expected)) {
-            // GA-LANG-14: a literal for a bounded list `T[..N]`. Valid local lets were rewritten away
-            // by tc_rewrite_stmt, so only global initializers and errors reach here.
-            const size_t n = al->repeat ? size_t(al->repeat) : al->elements.size();
-            e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
-            if (n > litems->array_len) {
-                sema_err(std::to_string(n) + " elements exceed the capacity of " + expected->to_string(),
-                    al->loc.line, al->loc.col);
-                return e.ty;
-            }
-            if (!global_init_arraylits.count(al)) {
-                sema_err("a list literal for a bounded list may only initialize a `let` statement or a `global`",
-                    al->loc.line, al->loc.col);
-                return e.ty;
-            }
-            const Type* lelem = litems->elem.get();
-            for (auto& el : al->elements) {
-                const Type* got = check_value(el, lelem);
-                warn_const_view_escape(*el, "a list");   // GA-SAFE-01b
-                if (!types_compatible(lelem, got))
-                    sema_err("list element type mismatch (expected " + lelem->to_string() +
-                        ", got " + got->to_string() + ")" + mismatch_hint(lelem, got, el.get()), el->loc.line, el->loc.col);
-            }
-            return e.ty;
-        }
-        if (!expected || !(expected->is_slice || expected->array_len > 0) || !expected->elem) {
-            if (!expected) {
-                sema_err("array literal needs an explicit type annotation (v1 does not infer array types from elements)",
-                    al->loc.line, al->loc.col);
-            } else {
-                sema_err("array literal requires a fixed-array or slice target type (got " +
-                    expected->to_string() + ")", al->loc.line, al->loc.col);
-            }
-            e.ty = err_type();
-            return e.ty;
-        }
-        if (al->repeat) {
-            // Repeat literal `[v; N]` (GA-LANG-16). Valid block-level lets were already
-            // rewritten away by tc_rewrite_stmt, so only globals (baked at load) and
-            // errors reach here.
-            if (expected->is_slice) {
-                sema_err("a repeat literal `[v; N]` needs a fixed-array type; declare "
-                    "`let a: T[N] = [v; N]` and use `a[..]`", al->loc.line, al->loc.col);
-                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
-                return e.ty;
-            }
-            if (al->repeat != expected->array_len) {
-                sema_err("repeat count " + std::to_string(al->repeat) + " does not match the array length " +
-                    std::to_string(expected->array_len) + " of " + expected->to_string(), al->loc.line, al->loc.col);
-                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
-                return e.ty;
-            }
-            if (!global_init_arraylits.count(al)) {
-                if (aggregate_cast_init == &e && type_contains_callable(expected->elem.get()))
-                    sema_err("a repeat literal `[v; N]` cannot initialize a local array whose elements hold a "
-                        "function handle or lambda; write the elements out", al->loc.line, al->loc.col);
-                else
-                    sema_err("a repeat literal `[v; N]` may only initialize a `let` statement or a `global` "
-                        "(not a for-loop initializer or an expression)", al->loc.line, al->loc.col);
-                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
-                return e.ty;
-            }
-        }
-        if (al->elements.empty()) {
-            // v1 rejects an empty array literal outright (no type-inference
-            // subsystem to recover the element type from a surrounding
-            // context, and a zero-length fixed array T[0] is not a valid v1
-            // shape). The declared type is present here, but the literal still
-            // carries no elements to validate against, so reject for v1.
-            sema_err("empty array literal needs a declared type and at least one element (v1 does not infer array types)",
-                al->loc.line, al->loc.col);
-            e.ty = err_type();
-            return e.ty;
-        }
-        // v1 scope restriction (chunk c2): a FIXED-array ArrayLit may only
-        // appear as the direct initializer of a `let`/`const`/`auto` binding -
-        // the LetStmt init path sets aggregate_cast_init to point at the
-        // init expr while it is being checked, so == &e identifies exactly
-        // that position. A fixed array is a multi-word aggregate that v1's
-        // call/return convention does NOT carry by value (words_for_type
-        // returns 1 for a fixed array, truncating it; no hidden-pointer path
-        // like a registered struct has), so a fixed-array ArrayLit used as a
-        // call argument or a return value would silently miscompile. A
-        // SLICE ArrayLit is fine in any position with a declared slice type
-        // (codegen materializes its backing into a temp and yields
-        // {rax=ptr, rdx=len}, which the existing 2-word slice arg / slice
-        // return paths already handle). An ArrayLit as the base of an index /
-        // a binary operand reaches here with expected==nullptr and is rejected
-        // by the annotation check above.
-        if (!expected->is_slice && aggregate_cast_init != &e &&
-            struct_lit_array_init != &e && fixed_array_value_init != &e &&
-            !global_init_arraylits.count(al)) {
-            sema_err("a fixed-array array literal may only appear as a `let`/`const` "
-                "initializer, struct literal field, call argument, or return value; "
-                "use a slice `" + expected->elem->to_string() +
-                "[]` if you need a dynamic view, or assign the literal to a local first",
-                al->loc.line, al->loc.col);
-        }
-        const Type* elem_ty = expected->elem.get();
-        if (!expected->is_slice) {
-            // fixed array T[N]: requires EXACTLY N elements.
-            if (!al->repeat && al->elements.size() != expected->array_len) {
-                sema_err("array literal for " + expected->to_string() + " needs " +
-                    std::to_string(expected->array_len) + " elements, got " +
-                    std::to_string(al->elements.size()),
-                    al->loc.line, al->loc.col);
-            }
-        }
-        const Expr* saved_struct_lit_array_init = struct_lit_array_init;
-        const bool allow_nested_fixed_arr =
-            !expected->is_slice &&
-            (struct_lit_array_init == &e || fixed_array_value_init == &e) &&
-            elem_ty->array_len > 0 && !elem_ty->is_slice;
-        for (auto& el : al->elements) {
-            const Expr* saved_fixed_array_value_init = fixed_array_value_init;
-            struct_lit_array_init = allow_nested_fixed_arr ? el.get() : nullptr;
-            fixed_array_value_init = nullptr;
-            const Type* got = check_value(el, elem_ty);
-            struct_lit_array_init = saved_struct_lit_array_init;
-            fixed_array_value_init = saved_fixed_array_value_init;
-            warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
-            if (!types_compatible(elem_ty, got))
-                sema_err("array element type mismatch (expected " + elem_ty->to_string() +
-                    ", got " + got->to_string() + ")" + mismatch_hint(elem_ty, got, el.get()), el->loc.line, el->loc.col);
-        }
-        // Bake the declared array/slice Type onto ->ty so codegen knows the
-        // shape (fixed-array extent vs. slice {ptr,len}) and the element type.
-        e.ty = expected;
-        return e.ty;
-    }
+    if (auto* ix = ast_as<IndexExpr*>(&e)) return check_index_expr(e, ix);
+    if (auto* v = ast_as<ViewExpr*>(&e)) return check_view_expr(e, v);
+    if (auto* fl = ast_as<FieldExpr*>(&e)) return check_field_expr(e, fl);
+    if (auto* sl = ast_as<StructLit*>(&e)) return check_struct_lit(e, sl, expected);
+    if (auto* al = ast_as<ArrayLit*>(&e)) return check_array_lit(e, al, expected);
     sema_err("codegen: expression node not yet supported by sema", e.loc.line, e.loc.col);
     e.ty = err_type(); return e.ty;
 }
