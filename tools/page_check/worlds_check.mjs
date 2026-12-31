@@ -17,7 +17,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+const require = createRequire(import.meta.url);
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
@@ -49,8 +51,8 @@ const serve = (port) => http.createServer((q, r) => {
   if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
   r.end(b);
 }).listen(port, '127.0.0.1');
-for (const k of [0, 1, 2]) serve(PORT + k);
-const ADDR = [PORT, PORT + 1, PORT + 2].map((p) => 'http://127.0.0.1:' + p + '/index.html');
+for (const k of [0, 1, 2, 3]) serve(PORT + k);
+const ADDR = [PORT, PORT + 1, PORT + 2, PORT + 3].map((p) => 'http://127.0.0.1:' + p + '/index.html');
 
 // ---- the cart: the endless example with a builder and a check number
 const MARK = 'REGION_CHECK_MARK';
@@ -309,6 +311,174 @@ got = await state(t);
 check(same(got, two), 'the file made before the import brings the replaced worlds back (' + JSON.stringify(got) + ' for ' + JSON.stringify(two) + ')');
 check(!t.logs.length && !u.logs.length, 'no exception in the pages (' + t.logs.concat(u.logs).slice(0, 2).join(' ') + ')');
 await closeTab(t); await closeTab(u);
+
+// 3.5. single-world LWD1 picker and merge UI into an existing world list (no replacement)
+{
+  const WF = require(path.join(root, 'web', 'console', 'world_file.js'));
+  const RS = require(path.join(root, 'web', 'console', 'region_store.js'));
+  const makeDir = (recs, opts) => {
+    const o = opts || {};
+    const b = new Uint8Array(832), dv = new DataView(b.buffer);
+    dv.setInt32(0, 0x3144574C, true); dv.setInt32(4, o.ver || 1, true);
+    dv.setInt32(8, recs.length, true); dv.setInt32(12, o.nextId || (4000 + recs.length), true);
+    dv.setInt32(20, o.clock || 10, true);
+    recs.forEach((rc, i) => {
+      const base = 64 + i * 64, w = base >> 2;
+      dv.setInt32((w + 0) * 4, rc.id, true); dv.setInt32((w + 1) * 4, rc.slot, true);
+      dv.setInt32((w + 2) * 4, rc.ver || 1, true); dv.setInt32((w + 3) * 4, rc.seed, true);
+      dv.setInt32((w + 4) * 4, rc.ord || 0, true); dv.setInt32((w + 5) * 4, rc.day || 0, true);
+      const nb = Buffer.from(rc.name || ''), sb = Buffer.from(rc.text || '');
+      dv.setInt32((w + 7) * 4, nb.length, true); dv.setInt32((w + 8) * 4, sb.length, true);
+      nb.copy(b, base + 36); sb.copy(b, base + 48);
+    });
+    let h = 17;
+    for (let i = 0; i < 208; i++) if (i !== 7) { h = (h * 31 + dv.getInt32(i * 4, true) + i) % 2147483648; if (h < 0) h += 2147483648; }
+    dv.setInt32(28, h, true);
+    return b;
+  };
+  const makeLL = (seed, ver, worldId, tag) => {
+    const b = new Uint8Array(8460), dv = new DataView(b.buffer);
+    dv.setInt32(0, 0x31474C43, true); dv.setInt32(4, 4, true);
+    dv.setInt32(1899 * 4, 0x57444531, true); dv.setInt32(1900 * 4, 3, true);
+    dv.setInt32(1913 * 4, seed, true); dv.setInt32(1914 * 4, ver, true); dv.setInt32(1917 * 4, worldId, true);
+    b[8200] = tag;
+    return b;
+  };
+  const makeReg = (len, fill) => { const b = new Uint8Array(len); b.fill(fill); return b; };
+  const putIdb = (c, entries) => c.ev(`(function(){
+    const entries = ${JSON.stringify(entries.map((e) => ({ k: e.k, counter: e.counter, crc: e.crc, extra: e.extra || {}, b64: Buffer.from(e.bytes).toString('base64') })))};
+    const dec = (s) => { const r = atob(s), u = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) u[i] = r.charCodeAt(i); return u; };
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('ember-pocket-blobs', 1);
+      open.onupgradeneeded = () => { if (!open.result.objectStoreNames.contains('b')) open.result.createObjectStore('b'); };
+      open.onerror = () => reject(open.error || new Error('open failed'));
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('b', 'readwrite'), os = tx.objectStore('b');
+        for (const e of entries) os.put(Object.assign({ counter: e.counter, crc: e.crc, bytes: dec(e.b64) }, e.extra), e.k);
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('put failed')); };
+      };
+    });
+  })()`);
+  const dumpIdb = (c, prefix) => c.ev(`(function(){
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('ember-pocket-blobs', 1);
+      open.onerror = () => reject(open.error || new Error('open failed'));
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('b', 'readonly'), os = tx.objectStore('b'), out = {};
+        const cur = os.openCursor(IDBKeyRange.bound(${JSON.stringify(prefix)}, ${JSON.stringify(prefix + '\uffff')}));
+        cur.onsuccess = () => {
+          const r = cur.result;
+          if (!r) return;
+          const u = r.value && r.value.bytes ? new Uint8Array(r.value.bytes) : new Uint8Array(0);
+          let s = '';
+          for (let i = 0; i < u.length; i += 4096) s += String.fromCharCode.apply(null, u.subarray(i, i + 4096));
+          out[String(r.key)] = { counter: r.value.counter, b64: btoa(s) };
+          r.continue();
+        };
+        tx.oncomplete = () => { db.close(); resolve(out); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('read failed')); };
+      };
+    });
+  })()`);
+  const m = await openTab(ADDR[3], CAPTURE);
+  check(await wait(m, 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.WorldFile && document.getElementById("savesAskOne")', 30000), 'single-world import tab is up');
+  await m.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  check(await wait(m, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000), 'hello cart loaded for single-world import check');
+  const P = 'ember-pocket:v1:blob:hello:';
+  const exDir = makeDir([
+    { id: 4000, slot: 3, ver: 1, seed: 100, ord: 1, name: 'HOME', text: '100' },
+    { id: 4001, slot: 5, ver: 2, seed: 200, ord: 5, name: 'MINE', text: 'MINE' }
+  ], { nextId: 4002, clock: 5 });
+  const exMine = makeLL(200, 2, 4001, 2), exReg = makeReg(24, 0x55);
+  await putIdb(m, [
+    { k: P + '4a', counter: 2, crc: RS.crc32(exDir), bytes: exDir },
+    { k: P + '3a', counter: 1, crc: RS.crc32(makeLL(100, 1, 4000, 1)), bytes: makeLL(100, 1, 4000, 1) },
+    { k: P + '5a', counter: 1, crc: RS.crc32(exMine), bytes: exMine },
+    { k: P + 'reg:4001:0:0:a', counter: 1, crc: RS.crc32(exReg), bytes: exReg, extra: { world: '4001', rx: 0, rz: 0 } }
+  ]);
+  const srcDir = makeDir([
+    { id: 4000, slot: 3, ver: 1, seed: -1, ord: 1, day: 0, name: 'HOME', text: '' },
+    { id: 4001, slot: 5, ver: 2, seed: 777, ord: 9, day: 12, name: 'COVE', text: 'LANTERN' },
+    { id: 4002, slot: 6, ver: 2, seed: 888, ord: 4, day: 3, name: 'PEAK', text: 'PEAK' }
+  ], { nextId: 4003, clock: 10 });
+  const meta = { id: 'hello', origin: 'official', title: 'HELLO', slots: [] };
+  const srcFile = WF.build(meta, {
+    blobs: [
+      { slot: 4, bytes: srcDir },
+      { slot: 5, bytes: makeLL(777, 2, 4001, 22) },
+      { slot: 6, bytes: makeLL(888, 2, 4002, 33) }
+    ],
+    regions: [
+      { world: '4001', rx: 1, rz: -2, bytes: makeReg(32, 0x22) },
+      { world: '4002', rx: -1, rz: 0, bytes: makeReg(24, 0x33) }
+    ]
+  }, '2026-12-31T00:00:00.000Z').join('');
+  await m.ev('document.getElementById("savesPanel").open = true');
+  await give(m, srcFile);
+  check(await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000), 'LWD1 import shows the inline single-world picker (msg: ' + (await said(m)) + ')');
+  const pickInfo = await m.ev(`(function(){
+    var list = document.getElementById('savesAskList'), one = document.getElementById('savesAskOne'), y = document.getElementById('savesAskYes');
+    var dead = list.querySelector('input[value="4000"]');
+    return { text: list.textContent, oneText: one.textContent, yesText: y.textContent, unstartedDisabled: !!(dead && dead.disabled) };
+  })()`);
+  check(pickInfo.oneText === 'Import one world' && pickInfo.yesText === 'Replace all worlds' &&
+    /COVE/.test(pickInfo.text) && /LANTERN/.test(pickInfo.text) && /777/.test(pickInfo.text) && /land 2/.test(pickInfo.text) &&
+    /not started/.test(pickInfo.text) && pickInfo.unstartedDisabled, 'picker displays name, seed, version and disables unstarted world');
+  // Replace all worlds chains into the existing replace confirmation flow
+  await yes(m);
+  check(await wait(m, 'document.getElementById("savesAskOne").hidden && document.getElementById("savesAskYes").textContent === "Replace"', 5000) &&
+    /go to a file first/.test(await asked(m)), 'Replace all worlds chains into the existing replace confirmation prompt');
+  await m.ev('document.getElementById("savesAskNo").click()');
+  check(/Nothing changed/.test(await saysSoon(m, /Nothing changed/, 5000)), 'cancelling replace confirmation changes nothing');
+  // Mismatched seed error via status line
+  const badSeedFile = WF.build(meta, {
+    blobs: [
+      { slot: 4, bytes: srcDir },
+      { slot: 5, bytes: makeLL(999, 2, 4001, 22) }
+    ],
+    regions: []
+  }, '').join('');
+  await give(m, badSeedFile);
+  await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
+  await m.ev('document.querySelector(\'#savesAskList input[value="4001"]\').click(); document.getElementById("savesAskOne").click();');
+  check(/Could not import.*does not match.*Nothing changed/.test(await saysSoon(m, /Could not import/, 20000)), 'mismatched seed is refused cleanly via status line');
+  // Newer LWD1 directory format error via status line
+  const newerDir = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 42, ord: 1, name: 'HOME', text: '42' }], { ver: 2 });
+  await give(m, WF.build(meta, { blobs: [{ slot: 4, bytes: newerDir }], regions: [] }, '').join(''));
+  check(/newer version/.test(await saysSoon(m, /Could not import/, 10000)) && !(await asked(m)), 'newer LWD1 world list format is refused cleanly via status line');
+  // Successful single-world merge preserving existing worlds
+  await give(m, srcFile);
+  await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
+  await m.ev('document.querySelector(\'#savesAskList input[value="4001"]\').click(); document.getElementById("savesAskOne").click();');
+  check(/^Imported COVE from .*Existing worlds were kept/.test(await saysSoon(m, /^Imported COVE|^Could not/, 30000)), 'single-world merge reports success: ' + (await said(m)));
+  const after = await dumpIdb(m, P);
+  const dA = after[P + '4a'], dB = after[P + '4b'];
+  const bestDir = (!dA || (dB && dB.counter > dA.counter)) ? dB : dA;
+  const afterWorlds = WF.listWorlds({ blobs: [{ slot: 4, bytes: Buffer.from(bestDir.b64, 'base64') }], regions: [] });
+  const slot6 = after[P + '6a'] ? Buffer.from(after[P + '6a'].b64, 'base64') : null;
+  const slot5 = after[P + '5a'] ? Buffer.from(after[P + '5a'].b64, 'base64') : null;
+  const regMine = after[P + 'reg:4001:0:0:a'] ? Buffer.from(after[P + 'reg:4001:0:0:a'].b64, 'base64') : null;
+  const regCove = after[P + 'reg:4002:1:-2:a'] ? Buffer.from(after[P + 'reg:4002:1:-2:a'].b64, 'base64') : null;
+  check(afterWorlds.length === 3 && afterWorlds[0].name === 'COVE' && afterWorlds[0].id === 4002 && afterWorlds[0].slot === 6 &&
+    afterWorlds[0].text === 'LANTERN' && afterWorlds.some((w) => w.name === 'MINE' && w.id === 4001) && afterWorlds.some((w) => w.name === 'HOME' && w.id === 4000),
+    'single-world merge adds COVE to existing HOME and MINE without replacing them');
+  check(slot5 && slot5[8200] === 2 && regMine && regMine[0] === 0x55 &&
+    slot6 && new DataView(slot6.buffer, slot6.byteOffset, slot6.byteLength).getInt32(1917 * 4, true) === 4002 && slot6[8200] === 22 &&
+    regCove && regCove[0] === 0x22 && !after[P + 'reg:4002:-1:0:a'],
+    'single-world merge patches new world id, remaps only its regions, and leaves existing data intact');
+  // Full 12/12 error via status line
+  const fullRecs = [{ id: 4000, slot: 3, ver: 1, seed: 1, ord: 1, name: 'HOME', text: '1' }];
+  for (let i = 0; i < 11; i++) fullRecs.push({ id: 4001 + i, slot: 5 + i, ver: 2, seed: 10 + i, ord: 2 + i, name: 'W' + i, text: String(10 + i) });
+  const fullDir = makeDir(fullRecs, { nextId: 4012, clock: 20 });
+  await putIdb(m, [{ k: P + '4a', counter: 10, crc: RS.crc32(fullDir), bytes: fullDir }, { k: P + '4b', counter: 9, crc: RS.crc32(fullDir), bytes: fullDir }]);
+  await give(m, srcFile);
+  await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
+  await m.ev('document.querySelector(\'#savesAskList input[value="4001"]\').click(); document.getElementById("savesAskOne").click();');
+  check(/12 world slots.*Nothing changed/.test(await saysSoon(m, /Could not import/, 20000)), 'full 12/12 world list refuses single-world merge cleanly via status line');
+  check(!m.logs.length, 'no exception in single-world import tab (' + m.logs.slice(0, 2).join(' ') + ')');
+  await closeTab(m);
+}
 
 // 4. the control
 brokenImport = true;

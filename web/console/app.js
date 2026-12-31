@@ -1063,7 +1063,7 @@
   // coldLoadCart: the slots now in the module came from storage
   function savesOnCartLoad() {
     noteSavesLoaded();
-    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; say('Nothing changed: the cart changed while the question was open.'); }
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the cart changed while the question was open.'); }
     refreshSavesUi();
   }
 
@@ -1149,8 +1149,13 @@
       (r.id !== cartId ? '' : crashed ? '; loads them when the console reboots' :
         '; restarts it now (play since its last save is lost)');
   }
+  function resetAskOne() {
+    if (svAskOne) { svAskOne.hidden = true; svAskOne.disabled = false; }
+    sv.askList.classList.remove('saves-worlds');
+  }
   function openAsk(text, rows, ticks, yesLabel, onYes, back) {
     closeAsk(false);
+    resetAskOne();
     sv.askText.textContent = text;
     sv.askList.textContent = '';
     sv.askList.hidden = !rows;
@@ -1175,7 +1180,7 @@
   }
   function closeAsk(cancelled) {
     if (!savesAsk) return;
-    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true;
+    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true; resetAskOne();
     if (cancelled) say('Nothing changed.');
     if (sv.panel.open && shown(back)) { try { back.focus(); } catch (e) { /* ignore */ } }
   }
@@ -1215,7 +1220,7 @@
   // ---- the worlds of the open cart as a file (world_file.js): its big saves, the regions of its endless block worlds and its small slots, which belong to one moment ----
   const WF = EP.WorldFile, RS0 = window.EmberRegionStore;
   const wf = { row: $('worldsRow'), note: $('worldsNote'), exp: $('btnWorldsExport'), imp: $('btnWorldsImport'), file: $('worldsFile') };
-  const wfSeed = $('btnWorldsSeed');
+  const wfSeed = $('btnWorldsSeed'), svAskOne = $('savesAskOne');
   let worldSeed = null, worldSeedGen = 0;
   const WORLDS_UI = SAVES_UI && !!WF && !!RS0 && !EMBED && Object.keys(wf).every(function (k) { return !!wf[k]; });
   function applyWorldSeed(info) {
@@ -1302,8 +1307,116 @@
     } catch (e) { say('Could not export the worlds of ' + t + ': ' + String((e && e.message) || e) + '.'); }
     finally { wf.exp.disabled = wf.imp.disabled = false; }
   }
+  function fileLwdStatus(f) {
+    const rec = f && Array.isArray(f.blobs) ? f.blobs.find(function (b) { return b.slot === 4; }) : null;
+    if (!rec || !rec.bytes || rec.bytes.length < 8) return 'none';
+    const dv = new DataView(rec.bytes.buffer, rec.bytes.byteOffset, rec.bytes.byteLength);
+    if (dv.getInt32(0, true) !== 0x3144574C) return 'other';
+    return dv.getInt32(4, true) > 1 ? 'newer' : 'v1';
+  }
+  function worldMeta(w) {
+    const bits = [];
+    if (w.isHome) bits.push('home');
+    if (w.seed < 0) bits.push('not started');
+    else {
+      const seedLabel = w.text && w.text !== String(w.seed) ? w.text + ' (' + w.seed + ')' : String(w.seed);
+      bits.push('seed ' + seedLabel);
+    }
+    bits.push('land ' + w.ver);
+    if (w.day > 0) bits.push('day ' + w.day);
+    return bits.join(', ');
+  }
+  function openWorldReplaceAsk(id, f, name, any, when) {
+    const t = titleOf(id);
+    openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
+      t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
+  }
+  function openWorldPick(id, f, worlds, name, any, when) {
+    closeAsk(false);
+    resetAskOne();
+    const t = titleOf(id);
+    sv.askText.textContent = 'Import from ' + name + ' for ' + t + (when ? ' (saved on ' + when + ')' : '') + '. ' +
+      'Pick one world to add without replacing existing worlds, or ' + (any ? 'replace all worlds here.' : 'import all worlds in the file.');
+    sv.askList.textContent = '';
+    sv.askList.hidden = false;
+    sv.askList.classList.add('saves-worlds');
+    let chosen = null;
+    const radios = [];
+    worlds.forEach(function (w) {
+      const li = document.createElement('li'), lab = document.createElement('label'), rb = document.createElement('input'), sm = document.createElement('small');
+      const canMerge = w.seed >= 0;
+      rb.type = 'radio';
+      rb.name = 'worldImportPick';
+      rb.value = String(w.id);
+      rb.disabled = !canMerge;
+      if (!canMerge) li.className = 'is-disabled';
+      if (canMerge && chosen === null) { rb.checked = true; chosen = w.id; }
+      rb.addEventListener('change', function () {
+        if (rb.checked) { chosen = w.id; svAskOne.disabled = false; }
+      });
+      sm.textContent = ' - ' + worldMeta(w);
+      lab.appendChild(rb);
+      lab.appendChild(document.createTextNode(w.name));
+      lab.appendChild(sm);
+      li.appendChild(lab);
+      sv.askList.appendChild(li);
+      radios.push(rb);
+    });
+    svAskOne.textContent = 'Import one world';
+    svAskOne.hidden = false;
+    svAskOne.disabled = chosen === null;
+    sv.askYes.textContent = any ? 'Replace all worlds' : 'Import all worlds';
+    sv.askYes.disabled = false;
+    savesAsk = {
+      one: function () {
+        if (chosen === null) { say('Nothing changed: pick a started world to import.'); return; }
+        mergeOneWorld(id, f, chosen, name, worlds);
+      },
+      yes: function () {
+        if (any) openWorldReplaceAsk(id, f, name, any, when);
+        else takeWorlds(id, f, name);
+      },
+      back: wf.imp
+    };
+    sv.panel.open = true;
+    sv.ask.hidden = false;
+    const focusTarget = radios.find(function (rb) { return rb.checked; }) || sv.askNo;
+    try { focusTarget.focus(); } catch (e) { /* ignore */ }
+  }
+  async function mergeOneWorld(id, f, worldId, name, worlds) {
+    const t = titleOf(id);
+    const picked = worlds.find(function (w) { return w.id === worldId; });
+    const wName = picked ? picked.name : 'world';
+    let done = false;
+    wf.exp.disabled = wf.imp.disabled = true;
+    say('Importing ' + wName + ' into ' + t + '.');
+    try {
+      await worldsSettle();
+      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      worldsHold = true;
+      for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);
+      if (!worldsIdle()) throw new Error('the store does not answer');
+      const db = await blobOpen();
+      if (!db) throw new Error('this browser keeps no data for this page');
+      const base = blobKeyBase(id), range = IDBKeyRange.bound(base, base + '\uffff');
+      const plan = await WF.merge(db, base, range, f, worldId);
+      done = true;
+      if (regionDriver) { regionDriver.release(); regionDriver = null; }
+      crashed = true; worldsHold = false;
+      await reboot(false, 'imported a world');
+      const note = plan && plan.replacedHome ? ' as HOME' : '';
+      say('Imported ' + wName + ' from ' + name + note + '. Existing worlds were kept. ' + t + ' restarted with it.');
+      addLog('saves: imported world ' + wName + ' from ' + name + (plan ? ' (id ' + plan.worldId + ', slot ' + plan.newSlot + ')' : ''), 'ok');
+    } catch (e) {
+      worldsHold = false;
+      say(done ? 'Imported ' + wName + ' into ' + t + '; reload the page to play it.' : 'Could not import ' + name + ': ' + String((e && e.message) || e) + '. Nothing changed.');
+    } finally {
+      wf.exp.disabled = wf.imp.disabled = false;
+    }
+    refreshSavesUi();
+  }
   async function importWorlds(text, name) {
-    const id = cartId, t = titleOf(id), r = WF.read(text);
+    const id = cartId, r = WF.read(text);
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const f = r.file;
     if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that cart, then import the file there.'); return; }
@@ -1311,8 +1424,16 @@
     try { any = (await worldsOf(id)).any; } catch (e) { say('Could not import ' + name + ': ' + String((e && e.message) || e) + '.'); return; }
     if (cartId !== id) return;
     const when = SF.stamp(f.saved);
-    openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
-      t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
+    const worlds = typeof WF.listWorlds === 'function' ? WF.listWorlds(f) : [];
+    if (worlds.length === 0 && fileLwdStatus(f) === 'newer') {
+      say('Could not import ' + name + ': its world list was made by a newer version.');
+      return;
+    }
+    if (worlds.length >= 1 && typeof WF.merge === 'function' && svAskOne) {
+      openWorldPick(id, f, worlds, name, any, when);
+      return;
+    }
+    openWorldReplaceAsk(id, f, name, any, when);
   }
   async function takeWorlds(id, f, name) {
     const t = titleOf(id);
@@ -1447,9 +1568,18 @@
 
   if (SAVES_UI) {
     sv.askNo.addEventListener('click', function () { closeAsk(true); });
+    if (svAskOne) {
+      svAskOne.addEventListener('click', function () {
+        const a = savesAsk; if (!a || typeof a.one !== 'function') return;
+        savesAsk = null; sv.ask.hidden = true; resetAskOne();
+        a.one();
+        const f = shown(a.back) ? a.back : sv.exp;
+        try { f.focus(); } catch (e) { /* ignore */ }
+      });
+    }
     sv.askYes.addEventListener('click', function () {
       const a = savesAsk; if (!a) return;
-      savesAsk = null; sv.ask.hidden = true;
+      savesAsk = null; sv.ask.hidden = true; resetAskOne();
       a.yes();
       const f = shown(a.back) ? a.back : sv.exp;
       try { f.focus(); } catch (e) { /* ignore */ }
