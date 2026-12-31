@@ -2097,6 +2097,7 @@ struct ThinLowerer {
         enum Kind { None, Frame, Global, Addr } kind = None;
         int32_t off = 0;          // Frame: rbp offset; Global: byte offset; Addr: displacement
         VReg addr = 0;            // Addr: pointer vreg
+        VReg owner = 0;           // Addr: owning GC object base vreg (0 if non-GC / slice / untracked)
         const Type* ty = nullptr; // type of the value stored there
         bool embedded = false;    // inside an aggregate (not a whole named variable)
         bool durable = false;     // Addr: `addr` is frame-backed
@@ -3417,6 +3418,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
                 ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
                 p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = ty;
                 p.addr = durable ? durable_addr(cp, loc, /*is_gc_root=*/true) : cp;
+                p.owner = p.addr;
                 p.durable = durable;
                 return true;
             }
@@ -3437,7 +3439,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         VReg ptr = durable ? durable_addr(ov.vreg, loc, /*is_gc_root=*/true) : ov.vreg;
         emit_gc_deref_check(ptr, loc);
         p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = d->ty;
-        p.addr = ptr; p.durable = durable;
+        p.addr = ptr; p.owner = ptr; p.durable = durable;
         return true;
     }
     if (auto* fl = ast_as<const FieldExpr*>(&e)) {
@@ -3449,7 +3451,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
             VReg ptr = durable ? durable_addr(bv.vreg, loc, /*is_gc_root=*/true) : bv.vreg;
             emit_gc_deref_check(ptr, loc);
             b = Place{}; b.kind = Place::Addr; b.off = 0; b.ty = fl->base->ty->elem.get();
-            b.addr = ptr; b.durable = durable;
+            b.addr = ptr; b.owner = ptr; b.durable = durable;
         } else if (!resolve_place(*fl->base, b, durable, for_store)) {
             if (non_serializable) return false;
             // R6: a store through an rvalue struct base has no storage to
@@ -3507,6 +3509,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
             else fia.meta.frame_off = fb.off;
             p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = felem; p.embedded = true;
             p.addr = durable ? durable_addr(faddr, loc) : faddr;
+            p.owner = (fb.kind == Place::Addr) ? fb.owner : 0;
             p.durable = durable;
             return true;
         }
@@ -3578,6 +3581,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         }
         p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = elem; p.embedded = true;
         p.addr = durable ? durable_addr(addr, loc) : addr;
+        p.owner = (!bt->is_slice && b.kind == Place::Addr) ? b.owner : 0;
         p.durable = durable;
         return true;
     }
@@ -3692,7 +3696,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
         }
         ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
         st.meta.frame_off = p.off; st.meta.type = t; st.meta.width = 8;
-        if (ctx.use_gc_env && t->is_lambda) emit_gc_write_barrier(p.addr, lv.vreg + 1, loc);
+        if (ctx.use_gc_env && t->is_lambda && p.owner != 0) emit_gc_write_barrier(p.owner, lv.vreg + 1, loc);
         return;
     }
     if (lv.kind != LoweredValue::Scalar || lv.vreg == 0) {
@@ -3723,7 +3727,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
     ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
     st.meta.frame_off = p.off; st.meta.type = st_ty; st.meta.width = w;
     if (st_ty->is_float()) st.meta.is_f32 = (st_ty->prim == Prim::F32) ? 1 : 0;
-    if (ctx.use_gc_env && t->is_gc_ref) emit_gc_write_barrier(p.addr, lv.vreg, loc);
+    if (ctx.use_gc_env && t->is_gc_ref && p.owner != 0) emit_gc_write_barrier(p.owner, lv.vreg, loc);
 }
 
 // ─────────────── lower_expr (mirrors CG::eval) ───────────────
@@ -5267,7 +5271,7 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
                 VReg cp = new_vreg(&type_i64());
                 ThinInstr& ld = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
                 ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
-                Place p; p.kind = Place::Addr; p.off = 0; p.ty = ty; p.addr = cp; p.durable = true;
+                Place p; p.kind = Place::Addr; p.off = 0; p.ty = ty; p.addr = cp; p.owner = cp; p.durable = true;
                 store_place(p, lv, loc);
                 return;
             }

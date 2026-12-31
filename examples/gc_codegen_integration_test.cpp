@@ -370,6 +370,55 @@ using Fn0 = int64_t(TW_W64*)();
 }  // namespace tw_probe
 #endif
 
+static const char* kBarrierOwnerProbeSrc =
+    "struct Node { val: i64; }\n"
+    "struct Inner { pad: i64; f: *Node; }\n"
+    "struct Holder {\n"
+    "    pad: i64;\n"
+    "    f: *Node;\n"
+    "    nested: Inner;\n"
+    "    a: Inner[3];\n"
+    "    child: *Holder;\n"
+    "}\n"
+    "global g_p: *Holder = null;\n"
+    "global g_child: *Holder = null;\n"
+    "global g_q: *Node = null;\n"
+    "global g_pp: **Node = null;\n"
+    "global g_parr: *Inner[3] = null;\n"
+    "fn idx_collect() -> i64 {\n"
+    "    gc_collect();\n"
+    "    return 2;\n"
+    "}\n"
+    "fn setup() -> i64 {\n"
+    "    g_q = new Node { val: 7 };\n"
+    "    g_child = new Holder {};\n"
+    "    g_p = new Holder {};\n"
+    "    g_pp = new *Node();\n"
+    "    g_parr = new Inner[3]();\n"
+    "    return 1;\n"
+    "}\n"
+    "fn run_stores() -> i64 {\n"
+    "    let p = g_p;\n"
+    "    let q = g_q;\n"
+    "    let pp = g_pp;\n"
+    "    let parr = g_parr;\n"
+    "    p.f = q;\n"
+    "    p.nested.f = q;\n"
+    "    p.a[1].f = q;\n"
+    "    p.a[idx_collect()].f = q;\n"
+    "    p.child = g_child;\n"
+    "    p.child.a[1].f = q;\n"
+    "    *pp = q;\n"
+    "    (*parr)[1].f = q;\n"
+    "    let mut local_arr: Inner[3];\n"
+    "    local_arr[1].f = q;\n"
+    "    return p.f.val + p.nested.f.val + p.a[1].f.val + p.a[2].f.val + p.child.a[1].f.val + (*pp).val + (*parr)[1].f.val + local_arr[1].f.val;\n"
+    "}\n"
+    "fn main() -> i64 {\n"
+    "    let _ = setup();\n"
+    "    return run_stores();\n"
+    "}\n";
+
 static int test_tw_barrier_owner() {
 #if !defined(__x86_64__) && !defined(_M_X64)
     return 0;
@@ -378,54 +427,7 @@ static int test_tw_barrier_owner() {
     // store passes the owning GC object base pointer (never a shifted
     // interior address) for p.f, p.nested.f, p.a[i].f, p.a[collect()].f,
     // p.child.a[i].f, (*pp) = q, (*parr)[i].f, and skips stack arrays.
-    const char* src =
-        "struct Node { val: i64; }\n"
-        "struct Inner { pad: i64; f: *Node; }\n"
-        "struct Holder {\n"
-        "    pad: i64;\n"
-        "    f: *Node;\n"
-        "    nested: Inner;\n"
-        "    a: Inner[3];\n"
-        "    child: *Holder;\n"
-        "}\n"
-        "global g_p: *Holder = null;\n"
-        "global g_child: *Holder = null;\n"
-        "global g_q: *Node = null;\n"
-        "global g_pp: **Node = null;\n"
-        "global g_parr: *Inner[3] = null;\n"
-        "fn idx_collect() -> i64 {\n"
-        "    gc_collect();\n"
-        "    return 2;\n"
-        "}\n"
-        "fn setup() -> i64 {\n"
-        "    g_q = new Node { val: 7 };\n"
-        "    g_child = new Holder {};\n"
-        "    g_p = new Holder {};\n"
-        "    g_pp = new *Node();\n"
-        "    g_parr = new Inner[3]();\n"
-        "    return 1;\n"
-        "}\n"
-        "fn run_stores() -> i64 {\n"
-        "    let p = g_p;\n"
-        "    let q = g_q;\n"
-        "    let pp = g_pp;\n"
-        "    let parr = g_parr;\n"
-        "    p.f = q;\n"
-        "    p.nested.f = q;\n"
-        "    p.a[1].f = q;\n"
-        "    p.a[idx_collect()].f = q;\n"
-        "    p.child = g_child;\n"
-        "    p.child.a[1].f = q;\n"
-        "    *pp = q;\n"
-        "    (*parr)[1].f = q;\n"
-        "    let mut local_arr: Inner[3];\n"
-        "    local_arr[1].f = q;\n"
-        "    return p.f.val + p.nested.f.val + p.a[1].f.val + p.a[2].f.val + p.child.a[1].f.val + (*pp).val + (*parr)[1].f.val + local_arr[1].f.val;\n"
-        "}\n"
-        "fn main() -> i64 {\n"
-        "    let _ = setup();\n"
-        "    return run_stores();\n"
-        "}\n";
+    const char* src = kBarrierOwnerProbeSrc;
 
     ext_gc::gc_init();
     ext_gc::gc_reset();
@@ -577,6 +579,181 @@ static int test_tw_barrier_owner() {
 #endif
 }
 
+
+static int test_thinir_barrier_owner() {
+    // ThinIR store_place write barrier owner check: verify both x64 JIT and
+    // ThinInterp emit the exact owning GC object base pointer (never a
+    // shifted IndexAddr interior address) for all 8 heap store shapes and
+    // emit no barrier for the stack array.
+    ext_gc::gc_init();
+    ext_gc::gc_reset();
+    ext_gc::gc_set_threshold(1024);
+    GciModule m;
+    const bool compiled = compile_gci(kBarrierOwnerProbeSrc, m, /*enable_ir=*/true);
+    check(compiled, "F5: ThinIR barrier-owner probe compiles via ThinIR JIT");
+    if (compiled) {
+        using Fn0 = int64_t(*)();
+        auto call_fn = [&](const char* name) -> int64_t {
+            auto it = m.slots.find(name);
+            if (it == m.slots.end()) return -1;
+            return reinterpret_cast<Fn0>(m.table.get(it->second))();
+        };
+        auto read_global_ptr = [&](const char* name) -> void* {
+            auto oit = m.gb.offsets.find(name);
+            if (oit == m.gb.offsets.end()) return nullptr;
+            void* ptr = nullptr;
+            std::memcpy(&ptr, m.gb_store.data() + oit->second, sizeof(void*));
+            return ptr;
+        };
+        m.ctx.call_depth = 0;
+        m.ctx.gc_frame_head = nullptr;
+        m.ctx.has_checkpoint = true;
+        ext_gc::gc_attach_context(&m.ctx, m.global_roots.empty() ? nullptr : &m.global_roots);
+        std::vector<std::pair<void*, void*>> events;
+        volatile ember::gc::GcBarrierToken tok = 0;
+        volatile int64_t ret = -1;
+        volatile bool trapped = false;
+        if (EMBER_SETJMP(m.ctx.checkpoint)) {
+            trapped = true;
+            m.ctx.has_checkpoint = false;
+            ext_gc::gc_detach_context(&m.ctx);
+            m.ctx.reset_for_call();
+        } else {
+            call_fn("setup");
+            tok = ext_gc::gc_register_barrier_observer(&events,
+                [](void* ud, void* owner, void* child) {
+                    static_cast<std::vector<std::pair<void*, void*>>*>(ud)->push_back({owner, child});
+                });
+            ret = call_fn("run_stores");
+            m.ctx.has_checkpoint = false;
+            ext_gc::gc_detach_context(&m.ctx);
+        }
+        if (tok) ext_gc::gc_unregister_barrier_observer(tok);
+        void* p_base = read_global_ptr("g_p");
+        void* child_base = read_global_ptr("g_child");
+        void* q_base = read_global_ptr("g_q");
+        void* pp_base = read_global_ptr("g_pp");
+        void* parr_base = read_global_ptr("g_parr");
+        check(!trapped && ret == 56, "F6: ThinIR JIT barrier-owner probe returned 56 without trap");
+        const std::vector<std::pair<void*, void*>> expected = {
+            {p_base, q_base},     // p.f = q
+            {p_base, q_base},     // p.nested.f = q
+            {p_base, q_base},     // p.a[1].f = q
+            {p_base, q_base},     // p.a[idx_collect()].f = q
+            {p_base, child_base}, // p.child = g_child
+            {child_base, q_base}, // p.child.a[1].f = q
+            {pp_base, q_base},    // *pp = q
+            {parr_base, q_base},  // (*parr)[1].f = q
+        };
+        check(p_base && child_base && q_base && pp_base && parr_base && events == expected,
+              "F7: ThinIR JIT store_place write barrier receives exact owning GC object base");
+        if (events != expected) {
+            std::printf("    expected %zu events, got %zu (p=%p child=%p q=%p pp=%p parr=%p)\n",
+                        expected.size(), events.size(), p_base, child_base, q_base, pp_base, parr_base);
+            for (size_t i = 0; i < events.size(); ++i)
+                std::printf("    [%zu] owner=%p child=%p\n", i, events[i].first, events[i].second);
+        }
+    }
+    cleanup_gci(m);
+    ext_gc::gc_reset();
+    // ThinInterp parity check
+    ext_gc::gc_init();
+    ext_gc::gc_reset();
+    ext_gc::gc_set_threshold(1024);
+    {
+        auto lr = tokenize(kBarrierOwnerProbeSrc, "<interp_barrier_owner>");
+        auto pr = lr.ok ? parse(std::move(lr.toks)) : ParseResult{};
+        std::unordered_map<std::string, int> slots;
+        int si = 0;
+        if (pr.ok) for (auto& fn : pr.program.funcs) { slots[fn.name] = si++; fn.slot = slots[fn.name]; }
+        std::unordered_map<std::string, NativeSig> natives;
+        ext_gc::register_natives(natives);
+        auto layouts = pr.ok ? build_struct_layouts(pr.program) : std::unordered_map<std::string, StructLayout>{};
+        SemaLimits limits; limits.gc_env = true;
+        auto sr = (lr.ok && pr.ok) ? sema(pr.program, natives, slots, 0, nullptr, &layouts, nullptr, &limits) : SemaResult{};
+        HostGlobalsLayout tgl; GlobalsBlock gb; std::string lerr;
+        bool ok = lr.ok && pr.ok && sr.ok &&
+                  compute_host_globals_layout(pr.program, layouts, tgl, &lerr) &&
+                  register_host_globals(pr.program, tgl, gb, &lerr);
+        std::vector<uint8_t> gb_store(size_t(tgl.total_size) + 16, 0);
+        gb.base = int64_t(gb_store.data());
+        ember::gc::GcGlobalRoots global_roots;
+        global_roots.base = uint64_t(gb.base);
+        CodeGenCtx ctx;
+        std::vector<uint8_t> allowlist;
+        std::vector<ThinFunction> thfs;
+        std::vector<const ThinFunction*> dispatch;
+        if (ok) {
+            for (const auto& g : pr.program.globals) {
+                if (!g.ty) continue;
+                auto oit = gb.offsets.find(g.key());
+                if (oit != gb.offsets.end())
+                    collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &layouts, global_roots.offs);
+            }
+            ctx.globals_base = gb.base; ctx.globals_index = &gb.index;
+            ctx.globals_offsets = &gb.offsets; ctx.globals_types = &gb.types;
+            ctx.natives = &natives; ctx.script_slots = &slots; ctx.structs = &layouts;
+            ctx.use_gc_env = true; ctx.use_context_reg = true;
+            ctx.emit_budget_checks = true; ctx.emit_depth_checks = true;
+            ctx.max_call_depth = 512;
+            allowlist = build_fn_allowlist(slots, si);
+            ctx.fn_allowlist_base = int64_t(allowlist.data());
+            ctx.fn_slot_count = int64_t(si);
+            thfs.reserve(pr.program.funcs.size());
+            dispatch.assign(pr.program.funcs.size(), nullptr);
+            for (auto& fn : pr.program.funcs) {
+                ThinFunction tf = lower_function(fn, ctx);
+                if (tf.blocks.empty()) { ok = false; break; }
+                size_t idx = thfs.size();
+                thfs.push_back(std::move(tf));
+                dispatch[fn.slot] = &thfs[idx];
+            }
+        }
+        check(ok, "F8: ThinInterp barrier-owner probe lowers cleanly");
+        if (ok) {
+            ember::context_t ectx{};
+            ectx.budget_remaining = 2'000'000'000LL; ectx.max_call_depth = 512;
+            ectx.last_trap = ember::TrapReason::None;
+            ext_gc::gc_attach_context(&ectx, global_roots.empty() ? nullptr : &global_roots);
+            std::vector<std::pair<void*, void*>> events;
+            (void)interpret_thin_i64(*dispatch[slots.at("setup")], dispatch, ctx, &ectx, nullptr, 0);
+            auto tok = ext_gc::gc_register_barrier_observer(&events,
+                [](void* ud, void* owner, void* child) {
+                    static_cast<std::vector<std::pair<void*, void*>>*>(ud)->push_back({owner, child});
+                });
+            int64_t run_v = interpret_thin_i64(*dispatch[slots.at("run_stores")], dispatch, ctx, &ectx, nullptr, 0);
+            ext_gc::gc_unregister_barrier_observer(tok);
+            ext_gc::gc_detach_context(&ectx);
+            bool r_ok = (ectx.last_trap == ember::TrapReason::None);
+            auto rgp = [&](const char* name) -> void* {
+                auto oit = gb.offsets.find(name);
+                if (oit == gb.offsets.end()) return nullptr;
+                void* ptr = nullptr;
+                std::memcpy(&ptr, gb_store.data() + oit->second, sizeof(void*));
+                return ptr;
+            };
+            void* p_base = rgp("g_p");
+            void* child_base = rgp("g_child");
+            void* q_base = rgp("g_q");
+            void* pp_base = rgp("g_pp");
+            void* parr_base = rgp("g_parr");
+            const std::vector<std::pair<void*, void*>> expected = {
+                {p_base, q_base}, {p_base, q_base}, {p_base, q_base}, {p_base, q_base},
+                {p_base, child_base}, {child_base, q_base}, {pp_base, q_base}, {parr_base, q_base},
+            };
+            check(r_ok && run_v == 56 && p_base && child_base && q_base && pp_base && parr_base && events == expected,
+                  "F9: ThinInterp store_place write barrier receives exact owning GC object base");
+            if (events != expected) {
+                std::printf("    expected %zu events, got %zu (p=%p child=%p q=%p pp=%p parr=%p)\n",
+                            expected.size(), events.size(), p_base, child_base, q_base, pp_base, parr_base);
+                for (size_t i = 0; i < events.size(); ++i)
+                    std::printf("    [%zu] owner=%p child=%p\n", i, events[i].first, events[i].second);
+            }
+        }
+    }
+    ext_gc::gc_reset();
+    return 0;
+}
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -914,6 +1091,7 @@ int main() {
               "E7: ThinInterp parity for transitive by-ref + by-ref *Node cell tracing");
     }
     test_tw_barrier_owner();
+    test_thinir_barrier_owner();
 
     std::printf("\ngc_codegen_integration_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;
