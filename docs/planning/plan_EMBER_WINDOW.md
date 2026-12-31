@@ -356,9 +356,9 @@ that is given away has no such switch.
 | T6 | the 46 bad logs; random byte changes and random bytes: a reason or a result, no crash, no hang, and what is accepted is written again byte for byte | A, B | a reader without the check for two repeats fails the last part |
 | T7 | run after run, after a trap in the step, in `@entry`, in drawing, after a compile error, after `TooManyUnknownNames`, after the memory limit; two runs in turns: all as in a fresh instance. The greatest depth (512) in five kinds of recursion, warmed up, under `node --no-liftoff --stack-size=500` | A, B | a value left in a static variable is found; depth 1,024 stops the engine under the same switches |
 | T8 | the console: `console_inputs_hash.sh` for both modes equals the committed lines; its own tests are untouched | B (CI) | a changed byte in a copy |
-| T9 | the hash against the JavaScript twin: every type a global can have | A | a field left out |
+| T9 | the hash against the JavaScript twin: every type a global can have (values made with `reference.mjs`, kept as a text file in `tests/native`) | A | a field left out |
 | T10 | ASan and UBSan over T3, T6, T7, T9 natively (`-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined`, a build folder of its own) | A | none needed |
-| T11 | `hostileSources(65536)`: each refused or started, one step played, in at most 10 s a source (measured: 1 s); `unknown_calls` and `long_name` also at 1 MiB, in at most 15 s | A, B | natively without a `NameWorkScope` `unknown_calls` at 1 MiB passes the limit |
+| T11 | B: `hostileSources(65536)` through the module, each refused or started, one step played, in at most 10 s a source (measured: 1 s). A and B: `unknown_calls` and `long_name` at 1 MiB in at most 15 s (A makes these two in C++, its tests need no Node) | A, B | natively without a `NameWorkScope` `unknown_calls` at 1 MiB passes the limit |
 | T12 | the engine stopped from outside (a stand-in module whose step runs into an `unreachable`): `replay` gives 22, `step` throws `crash`, the next `start` works. `workRun`: a log of idle steps ends with `WORK` after the step that reaches it, a finish in that very step wins | B, A | the check for the run total off |
 
 ## 9. The three packages
@@ -381,7 +381,8 @@ nothing.
 **The bundler** (B, `window/tools/bundle.mjs ENTRY OUT`) puts an entry and what it imports into one file, each file once and before the ones that import it, and
 takes this much and no more, so that both sides know it; anything else is an error with file and line:
 
-- `import { a, b } from './x.mjs';` and `'../web/ember_window_const.mjs'`: relative, by name, without `as`, at the start of the line;
+- `import { a, b } from './x.mjs';` and `'../web/ember_window_const.mjs'`: relative, by name, without `as`, from the start of a line to the `;`,
+  over several lines if need be. An `import(address)` with an address that the page gave (`filterModules`) is no import and stays as it is;
 - `export` before `const`, `let`, `function`, `async function`, `class`; in the entry also `export { a, b } from './x.mjs';`;
 - a name at the top level is there once in all files of a bundle;
 - the finished file exports what the entry exports.
@@ -458,7 +459,8 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
 - The number of units a real game may use a step is for its server to set (section 7).
 - Safari and Firefox: the module uses nothing special, but only Chromium, Node and workerd are tested here.
 - How deep Safari's and Firefox's stacks go is not measured; the greatest depth allowed has a factor of 2.5 over the smallest one that is.
-- A source of 1 MiB with 50,000 functions needs more than the module's 96 MiB and is refused with `memory`. Real games are far from it.
+- A source of 1 MiB made of 50,000 functions needs more than the module's 96 MiB and is refused with `memory`. How much a large real game
+  needs is not measured (the prototype cannot compile the console's games); package B reports the memory after compiling the sample.
 - `-sWASM_LEGACY_EXCEPTIONS=1` is the repository's setting. When browsers or Workers drop the older encoding, the flag changes in one place; the
   build hash changes with it.
 
@@ -466,7 +468,7 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
 
 | Nr | Point | Answer |
 |---|---|---|
-| 1 | `put` traps in `@on_draw`, but every `m[k] = v` is a `put`; `remove_swap` was missing from the list | Right. An allow-list in the header, `put` finds known keys (2.3). Tried with the contract game, 23 small cases and both controls; the vectors hold the picture |
+| 1 | `put` traps in `@on_draw`, but every `m[k] = v` is a `put`; `remove_swap` was missing from the list | Right. An allow-list in the header, `put` finds known keys (2.3). Tried with the contract game and 23 small cases natively, the contract game and 9 cases as WebAssembly, and with controls; the vectors hold the picture |
 | 2 | hostile sources compile for minutes | Right, and one long name alone does it, so an error cap would not be enough. A budget on the hints in this build, `src/` untouched because the console's stamp has to stay; what remains is written down as "for sources you trust" (1, 2.1); T11 |
 | 3 | the depth margin is 1.25, and an engine stop has no place in `replay` | Right, measured again in four places. At most 512, reason 22, the sentence about the stack corrected (2.2); T7, T12 |
 | 4 | nothing bounds the work of a whole replay | Right: `workRun`, reason 21. Not in the log's head as proposed, because it cannot change a finished run, just as `steps` cannot (2.5) |

@@ -171,7 +171,8 @@ export interface Engine {
   readonly abiVersion: number;
   /**
    * Compiles the game and runs \@entry. Throws EmberWindowError when that fails (code 'compile', 'trap' or 'memory').
-   * Compiling cannot be interrupted, and a source made for it can take many seconds: for sources of other people see window/README.md.
+   * For sources you trust. Compiling cannot be interrupted, and a source of 1 MiB made for it takes many seconds. For games of other people:
+   * refuse more than 64 KiB, and call this in something you can stop from outside (a Web Worker, a Worker with a CPU limit, a process).
    */
   start(options: StartOptions): Run;
   /**
