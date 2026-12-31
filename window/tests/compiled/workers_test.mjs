@@ -7,6 +7,7 @@ import { toHex } from '../wasm/proof.mjs';
 import { startWorker } from '../workers/workers.mjs';
 import { proofOfCompiled } from './both.mjs';
 import { games } from './games.mjs';
+import { memoryFiles, memoryFindings } from './compiled_test.mjs';
 
 /** What a place without a disk needs of the games: games.json (names, sources, input as a log) and a NAME.wasm for each. Name -> bytes. */
 async function gameFiles(list) {
@@ -15,16 +16,17 @@ async function gameFiles(list) {
 }
 /** The same as a folder, for a page. */
 export async function gamesFolder(list) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-games-')); for (const [name, bytes] of Object.entries(await gameFiles(list))) fs.writeFileSync(path.join(dir, name), bytes);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-games-')); for (const [name, bytes] of Object.entries({ ...await gameFiles(list), ...await memoryFiles() })) fs.writeFileSync(path.join(dir, name), bytes);
   return dir;
 }
 
 /** Starts the Worker with these games beside the engine. */
 export async function startCompiledWorker(list) {
-  const names = list.map((g) => g.name), here = (f) => path.join(WINDOW, 'tests', f), files = await gameFiles(list);
+  const names = list.map((g) => g.name), here = (f) => path.join(WINDOW, 'tests', f), files = await gameFiles(list), mem = await memoryFiles();
   return startWorker({ main: 'compiled/worker.mjs', files: {
     'compiled/worker.mjs': here('compiled/worker.mjs'), 'compiled/both.mjs': here('compiled/both.mjs'), 'wasm/proof.mjs': here('wasm/proof.mjs'),
     'compiled/modules.mjs': Buffer.from(names.map((n) => `import ${n} from './${n}.wasm';\n`).join('') + `export const modules = { ${names.join(', ')} };\n`),
+    'compiled/memory.mjs': here('compiled/memory.mjs'), 'ew_faults.wasm': mem['ew_faults.wasm'], 'compiled/memgame.wasm': mem['memgame.wasm'], 'compiled/memory.json': mem['memory.json'],
     ...Object.fromEntries(Object.entries(files).map(([name, bytes]) => ['compiled/' + name, bytes])),
   } });
 }
@@ -36,5 +38,6 @@ export async function workersTests(s) {
     s.eq(there.problems, [], `workerd: ${list.length} games compiled ahead of time, each a static module, the same as the interpreter after every step`);
     s.eq(there, here, 'and the same as in Node');
     s.eq((await w.get('/wrong')).map((t) => t.split(':')[0]), ['compiled', 'compiled', 'use', 'started'], 'a wrong one is refused there too');
+    s.eq(memoryFindings(await w.get('/memory')), { open: true, noMemory: true, after: true, caught: true }, 'a native without memory in workerd: no verdict on both ways, and the exception taken for a trap is found');
   } finally { await w.stop(); }
 }

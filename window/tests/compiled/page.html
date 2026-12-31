@@ -6,9 +6,11 @@
   import { createEngine } from '/dist/ember_window.mjs';
   import { fromHex, stepsOfLog } from '/tests/wasm/proof.mjs';
   import { proofOfCompiled } from '/tests/compiled/both.mjs';
+  import { memoryAnswers } from '/tests/compiled/memory.mjs';
   const load = (url) => WebAssembly.compileStreaming(fetch(url));
   const module = await load('/dist/ember_window.wasm'), data = await (await fetch('/games/games.json')).json(), games = [];
   for (const g of data) games.push({ ...g, compiled: await load(`/games/${g.name}.wasm`), records: stepsOfLog(fromHex(g.log)) });
-  window.T = { proof: () => proofOfCompiled({ createEngine }, module, { games }) };
+  const memory = await (await fetch('/games/memory.json')).json(), faults = await load('/games/ew_faults.wasm'), memgame = await load('/games/memgame.wasm');
+  window.T = { memory: () => memoryAnswers({ createEngine, faults, compiled: memgame, ...memory }), proof: () => proofOfCompiled({ createEngine }, module, { games }) };
   window.TREADY = true;
 </script>

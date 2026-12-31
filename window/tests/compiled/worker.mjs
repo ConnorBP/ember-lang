@@ -6,6 +6,10 @@ import { modules } from './modules.mjs';
 import data from './games.json';
 import { fromHex, stepsOfLog } from '../wasm/proof.mjs';
 import { proofOfCompiled } from './both.mjs';
+import { memoryAnswers } from './memory.mjs';
+import faults from '../ew_faults.wasm';
+import memgame from './memgame.wasm';
+import memory from './memory.json';
 
 const games = data.map((g) => ({ ...g, compiled: modules[g.name], records: stepsOfLog(fromHex(g.log)) })), game = (name) => games.find((g) => g.name === name);
 let engine = null;
@@ -19,6 +23,8 @@ const answers = {
     for (let i = 0; i < times; i++) r = engine.replay({ source: g.source, seed: g.seed, limits: g.limits, log: fromHex(g.log), anyEngine: true, compiled: url.searchParams.has('compiled') ? g.compiled : undefined });
     return { steps: r.steps, units: r.units, stateHash: r.stateHash, ok: r.ok, reason: r.reasonName };
   },
+  // a native without memory, in the engine with the switches for faults
+  '/memory': async () => memoryAnswers({ createEngine, faults, compiled: memgame, ...memory }),
   // a game.wasm of another source, and something that is no game: refused in words
   '/wrong': async () => {
     const e = await createEngine({ module: wasm }), say = (more) => { try { e.start({ source: game('arena').source, seed: 1, ...more }); return 'started'; } catch (x) { return `${x.code}: ${x.message}`; } };

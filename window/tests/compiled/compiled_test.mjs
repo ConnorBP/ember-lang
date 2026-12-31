@@ -1,4 +1,5 @@
 // The parts of run.mjs that play games in this process.
+import { memoryAnswers, MEMORY_GAME } from './memory.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DIST, api, module, text } from '../wasm/data.mjs';
@@ -110,7 +111,7 @@ export async function limitTests(s) {
 }
 
 /** The engine with the faults in it (ew_faults.wasm beside dist): { api whose engines have a switch, module, make }. */
-async function faulty() {
+export async function faulty() {
   const at = (f) => path.join(DIST, '..', f);
   if (!fs.existsSync(at('ew_faults.wasm'))) throw new Error(at('ew_faults.wasm') + ' is not there: window/tools/build_web.sh makes it');
   const engine = await WebAssembly.compile(fs.readFileSync(at('ew_faults.wasm'))), compiler = await WebAssembly.compile(fs.readFileSync(at('ember_window_compile.wasm')));     // (both without a hash, so they belong together)
@@ -201,6 +202,9 @@ export async function memoryTests(s) {
   s.eq([ask({}), ask({ compiled })], [want, want], 'a native without memory: MEMORY and no verdict, interpreted and compiled');
   f.fault('host_exception_traps'); s.control([ask({}), ask({ compiled })].filter((r) => r[0] === 'TRAP').map((r) => r[2].join()).filter((_, i, l) => l.length === 2), 'the same taken for a trap of the game'); f.fault(null);
   s.eq([ask({}), ask({ compiled })], new Array(2).fill(['OK', 5, []]), 'and the engine goes on');
+  // the same through memory.mjs, which the Worker and the page run too
+  const files = await memoryFiles(), j = JSON.parse(files['memory.json']), a = await memoryAnswers({ createEngine: api.createEngine, faults: mod(files['ew_faults.wasm']), compiled: mod(files['memgame.wasm']), ...j });
+  s.eq(memoryFindings(a), { open: true, noMemory: true, after: true, caught: true }, 'memory.mjs in Node: the answers of both ways, with the fault off, on, and the exception that is found');
 }
 
 const REFUSED = {
@@ -218,4 +222,16 @@ export async function refusedTests(s) {
   s.eq([bad.wasm, bad.diagnostics[0].kind, bad.diagnostics[0].line], [null, 'sema', 2], 'a source with an error gives the error');
   const huge = await make('global a: i64[131000];\n@on_step fn t() { let mut b: i64[60000]; let mut c: i64[70000]; b[step()] = 1; c[step()] = 2; a[1] = b[1] + c[1]; }');
   s.ok(huge.wasm === null && huge.diagnostics.length > 0, 'arrays that do not fit: ' + JSON.stringify(huge.diagnostics.map((d) => d.text)));
+}
+
+/** What memoryAnswers must give, in any place: the fault off, a native without memory (no verdict), and the exception taken for a trap (the control: found). */
+export function memoryFindings(a) {
+  const ok = new Array(2).fill(['OK', 5, []]), want = new Array(2).fill(['MEMORY', 3, ['internal @on_step: out of memory']]);
+  return { open: JSON.stringify(a.open) === JSON.stringify(ok), noMemory: JSON.stringify(a.noMemory) === JSON.stringify(want), after: JSON.stringify(a.after) === JSON.stringify(ok), caught: a.taken.every((r) => r[0] === 'TRAP') };
+}
+/** The files that a place without a disk needs for it: the engine with the faults, the game made for it, and the source with a played run. Name -> bytes. */
+export async function memoryFiles() {
+  const dist = (f) => fs.readFileSync(path.join(DIST, '..', f)), f = await faulty(), source = MEMORY_GAME, wasm = await f.made(source);
+  const run = f.engine.start({ source, seed: 1, compiled: mod(wasm) }); while (run.step() === 0); const log = Buffer.from(run.takeLog()).toString('hex'); run.destroy();
+  return { 'ew_faults.wasm': dist('ew_faults.wasm'), 'memgame.wasm': Buffer.from(wasm), 'memory.json': Buffer.from(JSON.stringify({ source, log })) };
 }
