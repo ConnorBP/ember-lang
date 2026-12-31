@@ -1968,3 +1968,6 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] There is no Mossback in the Long Land, so the third way of the plan does not exist yet.
 - [ ] Beyond some 96 blocks, where the far map begins, only the smoke and the lights of the landmarks are seen, not their walls.
 - [ ] No person has watched a village build yet: whether a minute for a workshop is right nobody knows.
+- [ ] Not measured on the handheld (a game was running there): the start, by the load on another machine 1.8 percent longer, which would be some 30 milliseconds; and a village that builds at dusk, by the cost model 2.1 milliseconds of game a tick against 2.0. Two bench folders lie ready.
+- [ ] The two texts of the hints (72 rows of `if ... return text(...)`) as row lists like the other messages now are: some 8 milliseconds less at every start.
+- [ ] From 60 blocks the harbour is the weakest of the four: its crane is seen, its jetty is not.
