@@ -51,3 +51,8 @@ market/carts/.leaderboards/
 
 # runtime save files written next to a game when it is run from its folder
 *.epsav
+
+# iOS XCFramework and SwiftPM local build outputs (GA-IOS-07)
+/bindings/swift/.build/
+/bindings/swift/.swiftpm/
+/bindings/swift/ember.xcframework/
