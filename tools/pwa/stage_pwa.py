@@ -75,6 +75,8 @@ def after(site):
             bytes_ = os.path.getsize(os.path.join(dirpath, name))
             if rel == 'sw.js':
                 continue
+            if rel.startswith('agent/'):   # the agent kit (its own file, the manifest, the skills) is for people's coding agents, not for every player: never precached
+                continue
             if rel in UNPRECACHED:
                 runtime[rel] = bytes_
                 continue

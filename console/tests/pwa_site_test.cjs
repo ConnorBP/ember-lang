@@ -156,9 +156,16 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json') && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^(carts|examples)\/.*\.ember$/.test(f));
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
+{   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
+  const kit = staged.filter((f) => f.startsWith('agent/'));
+  check(kit.length > 0 || !fs.existsSync(path.join(WEB, 'agent')), 'the staged site holds the agent kit (' + kit.length + ' files)');
+  check(!precache.some((e) => e.startsWith('agent/') || e.includes('/agent/')), 'the precache holds none of the ' + kit.length + ' agent kit files');
+  const control = staged.filter((f) => f.startsWith('agent/')).length > 0 && precache.length > 0;
+  check(control, 'control: the kit files are staged and the precache is not empty, so the line above looks at something');
+}
 {
   const refs = [...index.matchAll(/<(?:script src|link [^>]*href)="([^":]+)"/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
   const notIn = refs.filter((r) => !precache.includes(r));
@@ -174,6 +181,7 @@ console.log('-- the version follows the files');
 {
   const copy = path.join(scratch, 'copy');
   fs.cpSync(WEB, path.join(copy, 'web', 'console'), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'ai-skills'), path.join(copy, 'ai-skills'), { recursive: true });   // the skills the agent kit's manifest is made from
   const same = versionOf(read(path.join(stage(copy, 'same'), 'sw.js')));
   fs.appendFileSync(path.join(copy, 'web', 'console', 'display.js'), '\n// one more line\n');
   const changed = versionOf(read(path.join(stage(copy, 'changed'), 'sw.js')));

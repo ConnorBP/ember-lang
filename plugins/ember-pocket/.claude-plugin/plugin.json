@@ -1,0 +1,7 @@
+{
+  "name": "ember-pocket",
+  "description": "Make, play, test and share games for the Ember Pocket retro console: skills for the Ember language and the console, and the ember MCP tools.",
+  "homepage": "https://ember.segfault.site/agent/",
+  "repository": "https://github.com/ConnorBP/ember-lang",
+  "keywords": ["games", "ember", "retro", "mcp"]
+}

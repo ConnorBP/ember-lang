@@ -1,0 +1,21 @@
+# Ember Pocket
+
+> Ember Pocket is a tiny 160 x 144 handheld game console you program in the Ember language, in the browser at https://ember.segfault.site/. Games ("carts") are .ember source files that run at 60 ticks a second. Coding agents (Claude Code, Google Antigravity, others) can make, play, test and share games with the agent kit below, using nothing but this website.
+
+## Make games with an agent
+
+- [Agent kit page](https://ember.segfault.site/agent/): what it is and the one command that sets a project up. Needs Node 18 or newer (22.13 or newer also locks in the tests an agent writes).
+- [ember-kit.mjs](https://ember.segfault.site/agent/ember-kit.mjs): the whole kit in one file. Commands: init, check, play, test, soak, docs, link, update, version, mcp. `node ember-kit.mjs help` lists them. `node ember-kit.mjs mcp` is an MCP server on stdio with the tools ember_check, ember_play, ember_test, ember_soak, ember_docs, ember_link.
+- [Kit manifest](https://ember.segfault.site/agent/manifest.json): every file the kit may download, with its length and SHA-256.
+
+Setup in an empty folder: `curl -fsSL https://ember.segfault.site/agent/ember-kit.mjs -o ember-kit.mjs && node ember-kit.mjs init`. It writes a first game (game/main.ember), a first test, the skills (.claude/skills and .agents/skills), the MCP settings (.mcp.json, .agents/mcp_config.json) and AGENTS.md. It never overwrites a file.
+
+## Skills (the way of working and the language)
+
+- [ember-game-maker](https://ember.segfault.site/agent/skills/ember-game-maker/SKILL.md): the loop (write, check, play and look at the pictures, test, soak, link), what makes a good game here, the compiler messages you will meet.
+- [ember-console](https://ember.segfault.site/agent/skills/ember-console/SKILL.md): the console functions (natives), sprites, sound, shaders, block worlds, saves.
+- [ember-language](https://ember.segfault.site/agent/skills/ember-language/SKILL.md): the Ember language.
+
+## Source
+
+- [Repository](https://github.com/ConnorBP/ember-lang): the language, the console and this site.

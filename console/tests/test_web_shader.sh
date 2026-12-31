@@ -64,11 +64,27 @@ sleep 1
 mkdir "$T/profile"
 for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_shapes_page web_shader_glass_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     rm -f "$T/log.txt"
-    "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
-        --remote-debugging-port=0 --disable-background-timer-throttling "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/err.log" 2>&1 &
-    CH=$!
-    LEFT=$(( ${WEB_SHADER_PAGE_SECONDS:-240} * 5 ))
-    while [ ! -f "$T/log.txt" ] && [ "$LEFT" -gt 0 ] && kill -0 "$CH" 2>/dev/null; do sleep 0.2; LEFT=$((LEFT - 1)); done
+    LEFT=$(( ${WEB_SHADER_PAGE_SECONDS:-240} * 5 )); START=0
+    while :; do
+        START=$((START + 1)); [ "$START" = 1 ] || mkdir "$T/profile$START"
+        "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile${START#1}" \
+            --remote-debugging-port=0 --disable-background-timer-throttling "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/err.log" 2>&1 &
+        CH=$!
+        # a browser that hangs in its own start asks for nothing, ever (seen on a CI machine: 480 seconds, no file). The page itself is the first
+        # thing it asks for, long before any work: when that has not come after a minute, this browser is ended and a new one begins (three in all).
+        SILENT=$(( ${WEB_SHADER_START_SECONDS:-60} * 5 ))
+        while [ ! -f "$T/log.txt" ] && [ "$LEFT" -gt 0 ] && kill -0 "$CH" 2>/dev/null; do
+            sleep 0.2; LEFT=$((LEFT - 1))
+            if [ "$SILENT" -gt 0 ]; then
+                if grep -q "GET .*/$PAGE.html" "$T/http.log"; then SILENT=-1; else SILENT=$((SILENT - 1)); fi
+            fi
+            [ "$SILENT" = 0 ] && [ "$START" -lt 3 ] && break
+        done
+        { [ "$SILENT" = 0 ] && [ "$START" -lt 3 ] && [ ! -f "$T/log.txt" ]; } || break
+        echo "  $PAGE: browser $START asked for nothing in ${WEB_SHADER_START_SECONDS:-60} seconds; starting another one"
+        kill "$CH" 2>/dev/null || true; wait "$CH" 2>/dev/null || true; CH=""
+        LEFT=$(( ${WEB_SHADER_PAGE_SECONDS:-240} * 5 ))
+    done
     kill "$CH" 2>/dev/null || true; wait "$CH" 2>/dev/null || true; CH=""
     if [ ! -f "$T/log.txt" ]; then
         if [ "$LEFT" -gt 0 ]; then echo "FAIL: $PAGE: Chromium ended by itself"; tail -5 "$T/err.log"; else
