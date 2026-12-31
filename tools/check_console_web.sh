@@ -196,6 +196,9 @@ wave1_music_wasm_and_fast() {
   # one_version_test: a page older than the game it fetched asks once for its own page and reloads at most once (same build, other build, twice, storage refused, no network, slow, changed text, Market cart, embed); node only
   node "$ROOT/console/tests/one_version_test.cjs" "$ROOT" > "$LOGDIR/one_version.log" 2>&1 || { show_log 40 "$LOGDIR/one_version.log"; echo "::error::one_version_test failed"; sub_rc=1; }
   grep -q '^one_version_test: PASS' "$LOGDIR/one_version.log" || { show_log 20 "$LOGDIR/one_version.log"; echo "::error::one_version_test printed no PASS line"; sub_rc=1; }
+  # ec_watch_test: ec_watch, the read-only look at a game's globals, in both committed web modules (scalars, array elements, lists, maps, what cannot be read, reading changes nothing); node only
+  node "$ROOT/console/tests/ec_watch_test.cjs" "$ROOT" > "$LOGDIR/ec_watch.log" 2>&1 || { show_log 40 "$LOGDIR/ec_watch.log"; echo "::error::ec_watch_test failed"; sub_rc=1; }
+  grep -q '^ec_watch_test: PASS$' "$LOGDIR/ec_watch.log" || { show_log 20 "$LOGDIR/ec_watch.log"; echo "::error::ec_watch_test printed no PASS line"; sub_rc=1; }
   # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
   node "$ROOT/console/tests/palette_test.cjs" "$ROOT" > "$LOGDIR/palette_test.log" 2>&1 || { show_log 40 "$LOGDIR/palette_test.log"; echo "::error::palette_test failed"; sub_rc=1; }
   grep -q '^palette_test: PASS$' "$LOGDIR/palette_test.log" || { show_log 20 "$LOGDIR/palette_test.log"; echo "::error::palette_test printed no PASS line"; sub_rc=1; }

@@ -679,16 +679,15 @@ export function parseWatch(t) {
   };
   let m = /^(\d+)\[(.*)\]$/s.exec(t);
   if (m) {
-    const parts = m[2] === '' ? [] : m[2].split(',');
-    const more = parts[parts.length - 1] === '..';
-    if (more) parts.pop();
+    const more = m[2].endsWith('..');   // more than 8: the text ends in ".." right after the 8th value
+    const parts = (more ? m[2].slice(0, -2) : m[2]) === '' ? [] : (more ? m[2].slice(0, -2) : m[2]).split(',');
     return { len: Number(m[1]), items: parts.map(num), more };
   }
   m = /^(\d+)\{(.*)\}$/s.exec(t);
   if (m) {
-    const parts = m[2] === '' ? [] : m[2].split(',');
-    const more = parts[parts.length - 1] === '..';
-    if (more) parts.pop();
+    const more = m[2].endsWith('..');
+    const inner = more ? m[2].slice(0, -2) : m[2];
+    const parts = inner === '' ? [] : inner.split(',');
     const entries = {};
     for (const part of parts) { const i = part.lastIndexOf(':'); entries[part.slice(0, i).replace(/^"|"$/g, '')] = num(part.slice(i + 1)); }
     return { len: Number(m[1]), entries, more };

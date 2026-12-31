@@ -120,6 +120,9 @@ void set_jit_layout_check(bool on);
 // --watch of a growable list or map global (plan_MAP_STRING_KEYS.md 4): `nums` is `5[0,11,22]`, `stock` is `3{0:0,7:1}`, `ages` is
 // `1{"Romi":7}`, `nums[2]` / `stock[7]` / `ages[Romi]` is the value or `none`. False when `name` is not a list or a map.
 bool watch_value(const char* name, std::string* out);
+// What ec_watch reads: a scalar global (`score`: an integer or enum in decimal, a bool as 0 or 1, a float as %g), an element `grid[3]` of a fixed array,
+// a whole fixed array (`16[0,0,1,..]`), and what watch_value reads. Read only. False when the name is none of those or the index is out of range.
+bool watch_any(const char* name, std::string* out);
 // Number of non-const globals of the current module (what a clean hot swap keeps).
 int mutable_global_count();
 // Checks every registered native against the call shapes thin_interp.cpp's call_native_typed supports.
@@ -242,6 +245,10 @@ EC_API int ec_reg_busy(void);
 EC_API int ec_reg_saved(void);
 EC_API void ec_set_leaving(int on);         // 1: the host is waiting to close the cart (the cart's leaving() native)
 EC_API void ec_set_pad_caps(int bits);      // what the player's pad has (the cart's pad_caps() native), see plan_BLOCK_GAME_FULL 3
+// Read a global of the game (tests, tools and the agent kit): put the name in ec_watch_buffer(len), then ec_watch(len) returns the value as text
+// (NUL ended, valid until the next call) or null when the name cannot be read. Formats: see debug::watch_any. Never changes the game.
+EC_API char* ec_watch_buffer(int len);
+EC_API const char* ec_watch(int len);
 EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp
 // 19: the code generation level of the current module's JIT code (ec_set_codegen_level below)
 // Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8, plan_WASM_BACKEND.md 12). ec_set_backend: 0 = auto (the native
