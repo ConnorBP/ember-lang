@@ -1,0 +1,3 @@
+// expect-error: cannot write into 'get(notes, ...)[...]': it is a key or a text of a map, and the map's letters are never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy
+// expect-error-count: 1
+fn main() -> i64 { let mut notes: map[u32]string; notes[1] = "abc"; get(notes, 1, "x")[0] = 120; return 0; }

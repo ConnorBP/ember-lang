@@ -1258,15 +1258,26 @@ struct Checker {
         return true;
     }
     static std::string expr_chain_text(const Expr& e) {
-        if (auto* id = ast_as<const Ident*>(&e)) return id->name;
+        if (auto* id = ast_as<const Ident*>(&e)) {
+            if (id->name.rfind("__tc$L", 0) == 0)
+                if (const size_t d = id->name.find('$', 6); d != std::string::npos) return id->name.substr(d + 1);
+            return id->name;
+        }
         if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             if (fe->tc_internal) return expr_chain_text(*fe->base);   // a bounded list's synthesized `items`
             return expr_chain_text(*fe->base) + "." + fe->field;
         }
         if (auto* ix = ast_as<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
-        if (auto* ca = ast_as<const CallExpr*>(&e)) if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
-        if (auto* ca = ast_as<const CallExpr*>(&e); ca && !ca->name.empty() && ca->name.compare(0, 2, "__") != 0)
-            return ca->name + "(...)";   // `f(x)[0]`: the call the chain starts at, not a bare `?`
+        if (auto* ca = ast_as<const CallExpr*>(&e)) {
+            if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
+            if (ca->name == "__tc$get") {
+                if (ca->receiver) return expr_chain_text(*ca->receiver) + ".get(...)";
+                if (!ca->args.empty() && ca->args[0]) return "get(" + expr_chain_text(*ca->args[0]) + ", ...)";
+                return "get(...)";
+            }
+            if (!ca->name.empty() && ca->name.compare(0, 2, "__") != 0)
+                return ca->name + "(...)";   // `f(x)[0]`: the call the chain starts at, not a bare `?`
+        }
         if (auto* v = ast_as<const ViewExpr*>(&e)) {
             auto* bf = v->base ? ast_as<const FieldExpr*>(v->base.get()) : nullptr;
             if (bf && bf->tc_internal && !v->lo) return expr_chain_text(*v->base);   // list element / view desugar
