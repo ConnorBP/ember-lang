@@ -35,8 +35,8 @@ About 2 ms of every check of the sample, and about 35 ms of the first one in a p
 
 **Sameness, looked at after every step** (status, units of the step and of the run, state hash, results, messages, trace, sounds, every seventh step the picture, then the log and both ways of playing it
 again): the sample's played run from `window/tests/sample_run.txt`, ending in the hash that stands there; both speed games; the two games "made of everything the language has" (`numbers`, `texts`)
-with their lambdas, `try` and `throw` replaced by plain lines. In Node 22, Node 20, workerd (each `game.wasm` a static module) and Chromium, with one engine and with two. Further 584 programs of `tests/lang`
-at three limits each, and 3,600 random programs of `tools/fuzz/gen.py` at nine limits each (2,842 of them compiled, 25,552 plays, 11,932 of them stopped by a trap inside): **no difference**.
+with their lambdas, `try` and `throw` replaced by plain lines. In Node 22, Node 20, workerd (each `game.wasm` a static module) and Chromium, with one engine and with two. Further, at nine limits each: 687 programs of `tests/lang`
+(584 of them can be compiled; 5,241 plays, 1,598 stopped by a trap inside) and 3,549 random programs of `tools/fuzz/gen.py` (2,842; 25,577; 12,242): **no difference**.
 
 ## 2. Where the emitter runs
 
@@ -79,7 +79,7 @@ area, `texts` 27 KB.
 - **Growth** of the memory changes nothing for the game: it imports the memory itself. Tried with lists that grow inside a step, 16 to 64 MiB.
 - **One instance for each pair of engine instance and module**, made at the first use. The engine keeps at most eight that no run uses (a server that compiles `game.wasm` anew for every request must not
   fill the memory). After a crash the new engine instance makes its own.
-- A held compiled run takes a third to a half of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code.
+- A held compiled run takes a third to two thirds of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code.
 
 Not taken: an engine instance for every run (16 MiB each, and a Worker has 128); a base register instead of addresses (a change of the emitter, and slower code); copying the globals in and out at
 every call (the copy would cost more than the step).
@@ -129,7 +129,7 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 | What | How it is the same | Looked at by |
 |---|---|---|
 | work units | the same `BudgetCheck` costs from the lowered code, the same charge at a function's entry, natives charge the same counter | every proof, after every step |
-| budget of a step, `@entry`, a picture, the run | the counter is compared at the same places | `limits`: 350 limits, 260 of them ending inside a step |
+| budget of a step, `@entry`, a picture, the run | the counter is compared at the same places | `limits`: 342 limits, 260 of them ending inside a step |
 | traps | the emitter's text, line and column in the notes; what a native says comes from the native | `traps`: 18 kinds; the corpora |
 | depth | with recursion: the same check at the same calls, the limit read when the game runs. Without: no checks, and a least `limits.depth` (longest chain + 3), below which it is refused | `limits`: 13 depths |
 | function values | a `br_table` over the functions of that shape | `numbers`, `texts`, corpora |
@@ -147,13 +147,13 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 | `try`, `catch`, `throw` | the emitter has no code for them |
 | lambdas as values | the same. A named function with `&` works |
 | recursion in functions with very many variables | see below; first the allowed depth sinks, and the command says so |
-| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; a structure in a place the emitter does not know | rare: 7 of 700 programs of `tests/lang` |
+| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; a structure in a place the emitter does not know | rare: 3 of the 687 programs of `tests/lang`, one with a pointer, one with empty structures |
 
 `yield`, `new` and `delete` are refused by Ember Window anyway.
 
 **The stack of the JavaScript engine** is the one thing that compiled code uses in another way: its baseline compiler gives every variable 8 bytes, where the interpreter needs 0.8 to 1.2 KB a level whatever the function.
 `need_of` in `window_compile.cpp` counts it: functions that cannot come back to themselves once along the dearest path, the others for every level. 512 KiB are allowed (Node and Chromium have 984); from that comes the
-most `limits.depth`, 512 for ordinary functions, about 200 for one with 40 variables and long sums. Measured with `--liftoff-only`, the worst case: 544 bytes a level where 704 were counted, 788 of 944, 660 of 672, 1,938 of 2,064, always less.
+most `limits.depth`, 512 for ordinary functions, 160 to 200 for one with 40 variables and long sums. Measured with `--liftoff-only`, the worst case: 544 bytes a level where 704 were counted, 788 of 944, 660 of 672, 1,938 of 2,064, always less.
 The shadow stack is counted in the same way, since the emitter would take its largest frame for every level.
 
 **One side compiled, the other interpreted?** Yes. The log does not say how it was played and is the same byte for byte; `kLogFlagCompiled` stays reserved and refused. A flag would be a second way to write the same run and
@@ -228,7 +228,7 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
 
 - **The first check in a new isolate** costs about 40 ms (Node), nearly all of it reading the source with cold code. The notes could carry what the core needs from it (types, start values, places). That would make a second way of building a run, which has to be held equal
   to the first; worth it only if somebody measures it as a burden. Until then: one engine for all requests of an isolate, as the README says.
-- **`try`, `throw` and lambdas** need code in `src/thin_emit_wasm.cpp`, and with it new web modules of the console. Twelve per cent of the programs of `tests/lang` and a fifth of the random ones stay on the interpreter for them. The owner decides; the refusal has its line and its reason
+- **`try`, `throw` and lambdas** need code in `src/thin_emit_wasm.cpp`, and with it new web modules of the console. Fifteen per cent of the programs of `tests/lang` and a fifth of the random ones stay on the interpreter for them. The owner decides; the refusal has its line and its reason
   until then.
 - **Production Workers.** Looked at in workerd through `wrangler dev`, not on Cloudflare's machines. The one thing to look at there: that the custom section is still in the module after the upload (if not, it is refused in words, and nothing is played wrongly).
 - **Bundlers** that run `wasm-opt` or strip custom sections make the same refusal. The README could name the switches once somebody meets one.

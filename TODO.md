@@ -2024,3 +2024,17 @@ How to build and use it: `window/README.md`. What was measured: sections 1 and 7
 - [ ] `window/tests/browser/firefox.mjs` is run by hand. Put it into the CI job once the job has run on a runner (which has a Firefox).
 - [ ] The wheel of a plain mouse on a Mac is known from other libraries only (`MAC_TICK` in `window/host/input.mjs`): turn one there.
 - [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.
+
+## Ember Window: games compiled ahead of time (2026-12-31, `feat/ew-compiled`)
+Plan, numbers and the work that is left: `docs/planning/plan_EMBER_WINDOW_COMPILED.md`; how to use it: `window/README.md`, "Compiled ahead of time".
+- [x] `node dist/ember_window_compile.mjs game.ember game.wasm`: a game becomes a WebAssembly module of its own, made from the built files alone; `start` and `replay` take it as `compiled`. Results, traps, work, state hash and log are the same to the last bit.
+- [x] The sample's run of 54 seconds is checked in 6 ms instead of 370 (workerd 7 and 390); a step of the game with 120 enemies costs 0.002 ms instead of 0.26.
+- [x] Compared after every step in Node 20 and 22, workerd and Chromium; 687 programs of `tests/lang` and 3,549 random ones at nine limits each: no difference. Every guard has a control (`ew_faults.wasm`).
+- [x] Found on the way: when the engine had no memory for something other than a list, an interpreted run was called false (`TRAP`). It is `MEMORY` now, no verdict.
+- [x] The emitter costs 74 KB compressed, so it lies in a module of its own that only the developer needs; the engine grew by 3 KB compressed. `src/` and the console are untouched.
+- [ ] A second pair of eyes on `window_game.cpp`, `window_compile.cpp` and `ember_window_module.mjs` (the questions are in section 9 of the plan).
+- [ ] The exception of a native without memory also in workerd and Chromium; the sample's page and the example server with a compiled game; Firefox by hand.
+- [ ] `EW_FUZZ` in the nightly run, and a generator that writes lists, maps, texts and natives too.
+- [ ] `try`, `throw` and lambdas are not in the WebAssembly emitter: such a game stays on the interpreter, with the line and the reason. Changing it means `src/thin_emit_wasm.cpp` and new console modules: the owner's decision.
+- [ ] Look once on Cloudflare's own machines whether the custom section `ember_window.game` survives the upload.
+- [ ] The first check in a new isolate costs about 40 ms, for reading the source with cold code: only if somebody measures it as a burden.

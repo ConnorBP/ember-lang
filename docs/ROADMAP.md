@@ -4170,3 +4170,14 @@ Open points: `TODO.md`, "Caves, Light Doors and Small Places".
 - **Next:** a person plays it; its first user puts it to work; then games compiled ahead of time (0.0035 ms a step instead of 0.26).
 
 Open points: `TODO.md`, "Ember Window: the three packages are one".
+
+## Ember Window: Games Compiled Ahead of Time (2026-12-31)
+
+- **What is new:** the developer turns a game into a `game.wasm` once, with a command that needs only the built files. Page and server hand it to the engine beside its own module. Checking a run of a minute costs a few milliseconds instead of a third of a second, also on Workers, which cannot compile at run time.
+- **The rule that carries it:** nothing else may change. Interpreter and compiled code take the same lowered program, count the same work at the same places and share every native, so a log does not even say how it was played. What cannot be the same is refused when it is made, with a line and a reason, and that game stays on the interpreter.
+- **Lesson about size:** ask who pays. The compiler would have cost every player an eighth more download for something only the developer runs; in a second file it costs nobody anything.
+- **Lesson about guards:** a file that carries hashes of its source and its engine is kept from being mixed up, not from being forged. The document says which of the two a server gets.
+- **Lesson of comparing:** a comparison of two ways finds faults of the old one. A sweep that filled the memory showed that the interpreter called an honest run false when its engine was full.
+- **Next:** a second pair of eyes, the sample's page and the example server with a compiled game, the nightly random programs; later, if wanted, `try` and lambdas in the emitter.
+
+Open points: `TODO.md`, "Ember Window: games compiled ahead of time".

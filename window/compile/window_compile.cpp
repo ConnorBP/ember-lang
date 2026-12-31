@@ -39,6 +39,7 @@ struct Out {
 // What the emitter's words mean to whoever wrote the game. Nothing here decides anything: what cannot be compiled is the emitter's to say.
 std::string plain_words(const std::string& op, const std::string& said) {
     if (op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry" || op == "Throw") return "try, catch and throw are not in compiled code";
+    if (op == "GcDerefCheck") return "a pointer (*T) is not in compiled code";
     if (op == "lambda") return "a lambda (a function written as a value) is not in compiled code; a function with a name and & is";
     if (op == "stack_size") return "the local arrays and structures of the functions that call one another are too large: " + said;
     return said;
