@@ -136,6 +136,9 @@ export async function hostTests(s, t) {
   await s.ev('T.advance(1000/60, 10)');
   t.ok(fin && fin.steps === 5 && fin.finishReason === 1 && (await s.ev('T.run.steps()')) === 5, 'onFinish after step 5, with the results; no step after it');
   t.ok((await s.ev('T.run.drawCalls')) - d0 === 10, 'and the host goes on drawing after the finish');
+  // callbacks that destroy the host and the run (what a page does when a game is over), pause, or throw
+  t.eq(await s.ev('T.callbacks()'), [], 'callbacks may destroy the host and the run, pause, or throw: no step and no error after that, and the page hears its own errors');
+  if (await s.ev('location.search.includes("dist")')) t.control(await s.ev('T.callbacksFault()'), 'a host that does not look whether it was destroyed');
   // a draw that traps: told once, the run goes on
   await mount(s, { view: { width: 160, height: 90, mode: 0 }, drawTraps: true });
   await s.ev('T.advance(1000/60, 30)');

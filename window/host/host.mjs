@@ -27,7 +27,10 @@ export function mountHost(canvas, run, options = {}) {
   const clock = options.clock || { now: () => win.performance.now(), request: (cb) => win.requestAnimationFrame(cb), cancel: (id) => win.cancelAnimationFrame(id) };
   const ratioOf = () => { const r = options.pixelRatio ? options.pixelRatio() : win.devicePixelRatio; return r > 0 && Number.isFinite(r) ? r : 1; };
   const told = new Set();
-  const error = (kind, status, text, line = 0, column = 0) => { if (options.onError) { try { options.onError({ kind, status, text, line, column }); } catch (e) { /* the page's own fault */ } } };
+  // Every callback of the page's goes through here. What it throws is the page's own error: it goes to the page's window, not into the loop, where it would pass for
+  // a crash of the engine. And a callback may destroy the host, and the run with it: whoever calls this looks at `destroyed` afterwards.
+  const tell = (name, ...args) => { if (options[name]) try { options[name](...args); } catch (e) { win.setTimeout(() => { throw e; }, 0); } };
+  const error = (kind, status, text, line = 0, column = 0) => tell('onError', { kind, status, text, line, column });
   const tellOnce = (key, kind, status, text, line, column) => { if (told.has(key)) return; told.add(key); error(kind, status, text, line, column); };
 
   const input = new InputState();
@@ -125,8 +128,8 @@ export function mountHost(canvas, run, options = {}) {
     if (keepKeyFromBrowser(e.code, e.ctrlKey, e.altKey, e.metaKey)) e.preventDefault();
     input.keyUp(e.code);
   });
-  on(canvas, 'focus', () => { if (!input.focused) { input.setFocus(true); if (options.onFocus) options.onFocus(true); } });
-  on(canvas, 'blur', () => { if (input.focused) { input.setFocus(false); if (options.onFocus) options.onFocus(false); } });
+  on(canvas, 'focus', () => { if (!input.focused) { input.setFocus(true); tell('onFocus', true); } });
+  on(canvas, 'blur', () => { if (input.focused) { input.setFocus(false); tell('onFocus', false); } });
   on(canvas, 'pointerdown', (e) => {
     canvas.focus({ preventScroll: true });
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is gone */ }
@@ -150,7 +153,7 @@ export function mountHost(canvas, run, options = {}) {
     if (h === tabHidden) return;
     tabHidden = h;
     if (h) { input.releaseAll(); if (audio) audio.suspend(); } else { last = null; if (audio && !paused) audio.resume(); }
-    if (options.onHidden) options.onHidden(h);
+    tell('onHidden', h);
   });
   if (doc.activeElement === canvas) input.setFocus(true);
   if (options.autoFocus) canvas.focus({ preventScroll: true });
@@ -160,7 +163,7 @@ export function mountHost(canvas, run, options = {}) {
     stopped = true;
     if (status === STATUS.FINISHED) {
       alpha = 255;
-      if (options.onFinish) options.onFinish({ finishReason: run.finishReason(), steps: run.steps(), results: run.results(), stateHash: run.stateHash() });
+      tell('onFinish', { finishReason: run.finishReason(), steps: run.steps(), results: run.results(), stateHash: run.stateHash() });
     } else {
       const d = lastLine(run, ['trap', 'sema', 'load', 'internal']);
       error('run', status, d.text || ('the run ended with status ' + status), d.line, d.column);
@@ -168,12 +171,13 @@ export function mountHost(canvas, run, options = {}) {
   }
 
   function playSteps(count) {
-    for (let i = 0; i < count && !stopped; i++) {
+    for (let i = 0; i < count && !stopped && !paused && !destroyed; i++) {
       const rec = input.sample(view, layoutNow.box, i === 0);
       const status = run.step(rec);
       if (status === STATUS.BAD_INPUT) { stop(status); break; }
       playSounds();
-      if (options.onStep) options.onStep(run.steps());
+      tell('onStep', run.steps());
+      if (destroyed) return;
       if (status !== STATUS.RUNNING) stop(status);
     }
   }
@@ -192,6 +196,7 @@ export function mountHost(canvas, run, options = {}) {
         const plan = planFrame(carry, elapsed);
         carry = plan.carry; alpha = plan.alpha;
         playSteps(plan.steps);
+        if (destroyed) return;
         if (stopped && run.status() === STATUS.FINISHED) alpha = 255;
       }
       if (!renderer || layoutNow.cssW === 0 || layoutNow.cssH === 0 || tabHidden) return;
@@ -201,7 +206,7 @@ export function mountHost(canvas, run, options = {}) {
       const vh = view.mode === 1 ? Math.min(32767, Math.max(view.height, Math.ceil(box.viewHeight - 1e-6))) : view.height;
       const pic = run.draw(alpha, vw, vh);
       let words = pic ? pic.words : new Uint32Array(0);
-      if (!pic) { const d = lastLine(run, ['draw']); tellOnce('draw:' + d.line + ':' + d.column + ':' + d.text, 'draw', 0, d.text || '@on_draw trapped', d.line, d.column); }
+      if (!pic) { const d = lastLine(run, ['draw']); tellOnce('draw:' + d.line + ':' + d.column + ':' + d.text, 'draw', 0, d.text || '@on_draw trapped', d.line, d.column); if (destroyed) return; }
       renderer.render(words, { cssWidth: layoutNow.cssW, cssHeight: layoutNow.cssH, box, view, border: options.borderColor || 0 });
     } catch (e) {
       // anything that comes out of the engine is a crash of it (the core itself throws nothing)

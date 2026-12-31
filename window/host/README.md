@@ -27,6 +27,10 @@ See `window/web/ember_window_host.d.ts`: `images`, `onFinish`, `onError`, `onHid
 `borderColor`, `autoFocus`, and for tests `clock` and `pixelRatio`. Methods: `pause`, `resume`, `paused`, `setVolume`, `setMuted`, `focus`, `destroy`.
 Also exported: `viewBox`, `toLogical`, `planFrame` (pure, tested in Node).
 
+Callbacks may do what they like: when a game is over, `onFinish` can take the log, call `host.destroy()` and then `run.destroy()`, and start the next run
+at once. After `host.destroy()` nothing is stepped, drawn or told any more. (Destroy the host first: a host whose run is gone tells `onError` so.) What a
+callback throws is reported as the page's own error and does not stop the game.
+
 ## Time
 
 One step is 1/60 s. A frame plays as many steps as fit (at most 5; the rest of the time is dropped, so a slow machine slows the game and
