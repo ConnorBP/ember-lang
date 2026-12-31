@@ -295,14 +295,16 @@ public:
             const int lo = int(uint32_t(uint64_t(x.world))), hi = int(uint32_t(uint64_t(x.world) >> 32));
             if (x.kind == 1) {
                 int len = 0;
-                if (x.status == 1 && !x.data.empty() && x.data.size() <= kRegMaxBytes) {
-                    std::memcpy(ec_reg_buffer(), x.data.data(), x.data.size());
+                uint8_t* dst = ec_reg_buffer();
+                if (dst && x.status == 1 && !x.data.empty() && x.data.size() <= kRegMaxBytes) {
+                    std::memcpy(dst, x.data.data(), x.data.size());
                     len = int(x.data.size());
                 }
                 ec_reg_loaded(lo, hi, int(x.rx), int(x.rz), len > 0 || x.status != 1 ? x.status : 2, len);
             } else if (x.kind == 4) {
                 int n = 0;
-                if (x.status == 1 && x.data.size() <= size_t(ember::console::vox::kWorldsMax) * 8) { std::memcpy(ec_reg_buffer(), x.data.data(), x.data.size()); n = int(x.data.size() / 8); }
+                uint8_t* dst = ec_reg_buffer();
+                if (dst && x.status == 1 && x.data.size() <= size_t(ember::console::vox::kWorldsMax) * 8) { std::memcpy(dst, x.data.data(), x.data.size()); n = int(x.data.size() / 8); }
                 ec_reg_listed(x.status == 1 ? 1 : 0, n);
             } else if (x.kind == 2) ec_reg_written(lo, hi, int(x.rx), int(x.rz), int(x.counter), x.status);
             else ec_reg_erased(lo, hi, x.status);

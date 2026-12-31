@@ -68,6 +68,10 @@ fn draw_prompt() {
     if (!is_none(g_hit)) {
         let c: i64 = hit_cell();
         let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+        if (g_world == 3 && id == B_BELL) {
+            ll_key2("RING THE BELL");
+            return;
+        }
         if (g_world == 3 && id == B_BOARD) {
             otext(58, 80, C_TEXT, "ORDER BOARD");
             ctext(89, C_ACCENT, kb() ? "R: READ" : (g_stk != 0 ? "L2: READ" : "B: READ"));

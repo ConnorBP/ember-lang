@@ -1,0 +1,20 @@
+// Root-qualified calls `::f(...)` bypass namespace lookup to call top-level functions.
+fn f(x: i64) -> i64 { return x + 10; }
+
+namespace M {
+    fn f(x: i64) -> i64 { return x + 20; }
+    fn call_both(x: i64) -> i64 {
+        return M::f(x) + ::f(x);
+    }
+    fn call_bare(x: i64) -> i64 {
+        return f(x);
+    }
+}
+
+fn main() -> i64 {
+    let a = M::call_both(1);   // 21 + 11 = 32
+    let b = M::call_bare(1);   // 21
+    let c = ::f(2);            // 12
+    if (a + b + c == 65) { return 0; }
+    return 1;
+}

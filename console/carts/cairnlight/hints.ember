@@ -160,7 +160,7 @@ fn hint_show(h: i64) {
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
-    if (g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on || ((fi_m_t > 0 || fi_ban_t > 0) && !hint_danger())))) { return; }     // a page (ledger, satchel, pause, settings) is open, one rides in a cart or sits, or the Long Land has something else to say first: the hint waits, and is not drawn over it
+    if (g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on || ((fi_m_t > 0 || fi_ban_t > 0 || lk_lit_n() > 0) && !hint_danger())))) { return; }     // a page (ledger, satchel, pause, settings) is open, one rides in a cart or sits, a keg is hissing, or the Long Land has something else to say first: the hint waits, and is not drawn over it
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -188,7 +188,7 @@ fn hint_watch() {
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on))) { return; }
     let y: i64 = g_world == 3 ? 26 : 21;          // (the Long Land's strip stands over the goal's lines)
-    if (g_world == 3 && (fi_m_t > 0 || fi_ban_t > 0) && !hint_danger()) { return; }     // (and what a bowl says goes before a hint)
+    if (g_world == 3 && (fi_m_t > 0 || fi_ban_t > 0 || lk_lit_n() > 0) && !hint_danger()) { return; }     // (what a bowl says, or a hissing keg, goes before a hint)
     panel(4, y, 152, 19);
     color(C_TEXT);
     cursor(7, y + 2); hint_l1(g_hint_now);

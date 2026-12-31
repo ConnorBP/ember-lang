@@ -1979,6 +1979,10 @@ struct Checker {
             std::string q = c.module_alias + "::" + c.name;
             return script_slots->count(q) ? q : "";
         }
+        if (c.root_qualified) {
+            if (natives->count(c.name)) return "";
+            return script_slots->count(c.name) ? c.name : "";
+        }
         if (bare_call_is_native(c.name, ns)) return "";
         // inside namespace M, `f` means M::f first, then the top-level f
         if (!ns.empty() && c.name.find("::") == std::string::npos) {
@@ -6334,10 +6338,10 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
         c->name = flt ? (base == "abs" ? std::string("abs") : base + "_f32") : base + "_i64";
     }
     // resolve: native first, then script function
-    auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
+    auto nit = (c->root_qualified || bare_call_is_native(c->name, current_ns)) ? natives->find(c->name) : natives->end();
     auto sit = script_slots->find(c->name);
     // inside namespace M, a bare `f()` means M::f first, then the top-level f (a native keeps priority)
-    if (nit == natives->end() && !current_ns.empty() && c->module_alias.empty() &&
+    if (nit == natives->end() && !current_ns.empty() && !c->root_qualified && c->module_alias.empty() &&
         c->name.find("::") == std::string::npos) {
         const std::string qualified = current_ns + "::" + c->name;
         auto qsit = script_slots->find(qualified);
@@ -6353,7 +6357,7 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
     if (nit == natives->end() && sit == script_slots->end()) {
         // Tier 1 namespaces: if we're inside a namespace, try the qualified
         // name (CurrentNs::fn) before giving up.
-        if (!current_ns.empty()) {
+        if (!current_ns.empty() && !c->root_qualified) {
             std::string qualified = current_ns + "::" + c->name;
             auto qsit = script_slots->find(qualified);
             auto qnit = natives->find(qualified);
@@ -6372,7 +6376,7 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
         // move an Ident referring to the var into indirect_target + recurse.
         // This closes the parse-time ambiguity (the parser can't know if `h`
         // is a fn name or a fn-typed var; sema resolves it here).
-        const Var* v = lookup_local_var(c->name);
+        const Var* v = c->root_qualified ? nullptr : lookup_local_var(c->name);
         if (v && v->from_outer_frame) {   // F18 backstop (see Var::from_outer_frame)
             sema_err("lambda body calls '" + c->name + "' from an enclosing frame without "
                 "capturing it", c->loc.line, c->loc.col);

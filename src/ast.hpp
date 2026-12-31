@@ -345,6 +345,7 @@ struct CallExpr final : Expr { std::string name; std::vector<ExprPtr> args;
                          // trap, docs/MODULES.md §5). codegen stamps cross_module_id/slot when
                          // resolved (kind-2 call site); unresolved stays -1 (trap stub).
                          std::string module_alias;       // empty = same-module call
+                         bool root_qualified = false;    // leading '::': always resolves at top level, skipping namespace/local lookup
                          int cross_module_id = -1;        // registry module_id (resolved)
                          int cross_module_slot = -1;     // target fn's slot in that module
                          bool cross_module_unresolved = false; // sema couldn't resolve (deferred trap)
