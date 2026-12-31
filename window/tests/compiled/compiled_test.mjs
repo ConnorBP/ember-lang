@@ -2,6 +2,7 @@
 import { memoryAnswers, MEMORY_GAME } from './memory.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { DIST, api, module, text } from '../wasm/data.mjs';
 import { begin, playBoth, proofOfCompiled } from './both.mjs';
 import { games, make, made } from './games.mjs';
@@ -13,8 +14,10 @@ const code = (f) => { try { f(); return 'nothing'; } catch (e) { return `${e.cod
 /** A game.wasm whose notes name another source, as if it had been made from it. */
 export function renamed(wasm, source) {
   const out = Buffer.from(wasm), at = out.lastIndexOf('EWGM'); if (at < 0) throw new Error('no notes');
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(source)).then((d) => { out.set(new Uint8Array(d), at + 40); return out; });
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(source)).then((d) => { out.set(new Uint8Array(d), at + 40); return closed(out); });
 }
+/** The same bytes with the sum at the end of the notes made anew: what somebody would do who changes them on purpose. */
+export function closed(wasm) { const out = Buffer.from(wasm); createHash('sha256').update(out.subarray(out.lastIndexOf('EWGM'), out.length - 32)).digest().copy(out, out.length - 32); return out; }
 /** The sections of a module: [{ id, name (custom ones) }]. */
 function sections(b) {
   const out = []; let p = 8; const u = () => { let v = 0, m = 1; for (;;) { const c = b[p++]; v += (c & 127) * m; if (c < 128) return v; m *= 128; } };
@@ -178,8 +181,12 @@ export async function wrongTests(s) {
   s.eq(say({ compiled: notes(a.wasm, 8, 1) }), 'compiled: compiled: this game.wasm was made for another build of the engine (ember_window.wasm)' + again, 'one of another build');
   s.eq(say({ compiled: notes(a.wasm, 4, 1) }), 'compiled: compiled: this game.wasm was made by another version of the engine' + again, 'one of another version');
   s.eq([say({ compiled: notes(a.wasm, 72, 16) }), say({ compiled: notes(a.wasm, 88, 255) })], new Array(2).fill('compiled: compiled: this game.wasm is damaged' + again), 'damaged notes');
-  const smaller = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 96; o.writeUInt32LE(o.readUInt32LE(at) - 16, at); return mod(o); }, moved = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 112; o.writeInt32LE(o.readInt32LE(at) + 1, at); return mod(o); };
+  const smaller = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 96; o.writeUInt32LE(o.readUInt32LE(at) - 16, at); return mod(closed(o)); }, moved = (wasm) => { const o = Buffer.from(wasm), at = o.lastIndexOf('EWGM') + 112; o.writeInt32LE(o.readInt32LE(at) + 1, at); return mod(closed(o)); };
   s.eq([say({ compiled: smaller(a.wasm) }), say({ compiled: moved(a.wasm) })], new Array(2).fill('compiled: compiled: this game.wasm is damaged' + again), 'notes with another size of the globals, or another function');
+  // every byte of the notes, a bit changed: refused, whatever it says (a letter of a text, a line of a trap, the place of the globals)
+  const small = 'global n: i64;\n@on_step fn t() {\n  n += 3; trace("hello");\n  assert(n < 9, "the end");\n}', sw = Buffer.from(await made(small)), from = sw.lastIndexOf('EWGM'), taken = [], turned = (w, i) => { const o = Buffer.from(w); o[i] ^= 1 << (i % 8); return mod(o); };
+  for (let i = from; i < sw.length; i++) if (!code(() => engine.start({ source: small, seed: 1, compiled: turned(sw, i) }).destroy()).startsWith('compiled: ')) taken.push(i - from);
+  s.eq(taken, [], `every one of the ${sw.length - from} bytes of the notes changed: refused`);
   s.eq([say({ compiled: module }), say({ compiled: mod(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) })], new Array(2).fill('compiled: compiled: this module is no game that ember_window_compile.mjs has made'), 'another module');
   s.eq(['game.wasm', a.wasm, WebAssembly.compile(a.wasm), {}].map((v) => say({ compiled: v }).startsWith('use: compiled: a compiled WebAssembly.Module, the game.wasm')), new Array(4).fill(true), 'what is no module');
   s.eq(say({ Compiled: a.compiled }).slice(0, 4), 'use:', 'the option in other letters');
@@ -190,7 +197,9 @@ export async function wrongTests(s) {
   for (let i = 0; i < 300; i++) code(() => engine.start({ source: stale, seed: 1, compiled: mod(wasm) })); s.eq(engine.memoryBytes(), before, '300 refusals of 300 modules take no memory');
   const f = await faulty(), old = mod(await f.made(stale.replace('+= 2', '+= 3'))), game = { source: stale, seed: 1, compiled: old, records: idle(3) };
   s.eq(code(() => playBoth([f.engine, f.engine], game)).slice(0, 9), 'compiled:', 'the engine with the switches refuses it too'); f.fault('game_fits_all');
-  s.control([playBoth([f.engine, f.engine], game).problem].filter((p) => p !== ''), 'a stale game.wasm that is taken gives another game');
+  s.control([playBoth([f.engine, f.engine], game).problem].filter((p) => p !== ''), 'a stale game.wasm that is taken gives another game'); f.fault(null);
+  const word = Buffer.from(await f.made(small)), one = turned(word, word.lastIndexOf('hello')), dull = () => playBoth([f.engine, f.engine], { source: small, seed: 1, compiled: one, records: idle(3) });
+  s.eq(code(dull).slice(0, 9), 'compiled:', 'a changed letter of a text is refused by the engine with the switches too'); f.fault('game_sum_unseen'); s.control([dull().problem].filter((p) => p !== ''), 'the sum of the notes not looked at: another text'); f.fault(null);
 }
 
 // The engine has no memory for something that a native wanted: MEMORY, no verdict on the run, on both ways.

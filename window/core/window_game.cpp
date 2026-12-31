@@ -131,6 +131,12 @@ void read_notes(EwGame& g, const uint8_t* p, uint32_t len) {
     bool same = eh != nullptr;
     for (int i = 0; same && i < 32; ++i) same = eh[i] == mine[i];
     if (!same && !faults().game_fits_all) { g.misfit = std::string("this game.wasm was made for another build of the engine (ember_window.wasm)") + kAgain; return; }
+    // The notes end in a sum of themselves: a changed letter of a text or a line number would show nowhere else. (Of the code nobody can take one here: the engine is
+    // given the finished module and never its bytes.)
+    uint8_t sum[32];
+    if (len >= 32) sha256(p, len - 32, sum);
+    if (len < 32 || (std::memcmp(sum, p + len - 32, 32) != 0 && !faults().game_sum_unseen)) { g.misfit = std::string("this game.wasm is damaged") + kAgain; return; }
+    in.end -= 32;
     if (const uint8_t* sha = in.take(32)) std::memcpy(g.source_sha, sha, 32);
     const uint32_t area = in.u32(), used = in.u32();
     g.stack_bytes = in.u32(); g.texts_at = in.u32();

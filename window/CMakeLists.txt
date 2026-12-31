@@ -70,9 +70,9 @@ if(EMSCRIPTEN)
         target_link_options(ember_window_compile PRIVATE ${EW_LINK})
     endif()
     if(EW_CORE)
-        # The engine with the faults of the tests in it (EW_TEST_FAULTS, core/window_internal.hpp) and one function more to switch them, for window/tests/compiled: a
-        # game.wasm runs nowhere but in WebAssembly, so its guards can only be taken away there. Never part of dist.
-        add_executable(ew_faults ${EW_CORE} tests/compiled/faults_abi.cpp)
+        # The engine and the compiler with the faults of the tests in them (EW_TEST_FAULTS, core/window_internal.hpp) and one function more to switch them, for
+        # window/tests/compiled: a game.wasm runs nowhere but in WebAssembly, so its guards can only be taken away there. Never part of dist.
+        add_executable(ew_faults ${EW_CORE} ${EW_COMPILER} tests/compiled/faults_abi.cpp)
         set_target_properties(ew_faults PROPERTIES SUFFIX ".wasm")
         target_include_directories(ew_faults PRIVATE ${EW_INCLUDE})
         target_compile_definitions(ew_faults PRIVATE EMBER_WASM_INTERP EW_TEST_FAULTS=1)

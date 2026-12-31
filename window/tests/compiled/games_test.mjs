@@ -1,0 +1,113 @@
+// What the first review of compiled games asked for: texts of the source that a function writes into, the words of every trap, random games (gen_games.mjs) with their own input,
+// limits that end them anywhere, several of them in turns in one engine, and every single limit of work for some. EW_GAMES=N: N random games from the seed EW_GAMES_SEED (default 1) on.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DIST, api, module } from '../wasm/data.mjs';
+import { begin, playBoth } from './both.mjs';
+import { compileGame, make } from './games.mjs';
+import { mod } from './compiled_test.mjs';
+import { randomGame } from './gen_games.mjs';
+
+const option = ({ source, seed, limits, compiled }) => ({ source, seed, limits, compiled });       // of a game, what start() takes
+const idle = (n) => Array.from({ length: n }, () => ({}));
+
+/** The engine and the compiler with the faults in them, made to compile with one fault on: { engine, made(source, fault), fault(name) for the engine that plays }. */
+export async function faultyCompiler() {
+  const both = await WebAssembly.compile(fs.readFileSync(path.join(DIST, '..', 'ew_faults.wasm'))), Real = WebAssembly.Instance;
+  const set = (x, name) => { const b = new TextEncoder().encode(name || ''), p = x.ew_alloc(b.length || 1); new Uint8Array(x.memory.buffer).set(b, p); const known = x.ew_fault(name ? p : 0, b.length); x.ew_free(p); if (!known) throw new Error('no fault named ' + name); };
+  // every instance that is made while `work` runs gets the fault before anything is called in it
+  const within = async (name, work) => { let last = null; WebAssembly.Instance = function Instance(m, given) { const i = new Real(m, given); if (m === both) { last = i.exports; if (name) set(last, name); } return i; }; try { return [await work(), last]; } finally { WebAssembly.Instance = Real; } };
+  const [engine, x] = await within(null, () => api.createEngine({ module: both }));
+  return { engine, fault: (name) => set(x, name), made: async (source, fault = null) => { const [m] = await within(fault, () => compileGame({ engine: both, compiler: both, source })); if (m.wasm === null) throw new Error(JSON.stringify(m.diagnostics)); return mod(m.wasm); } };
+}
+
+// ---- texts: a text of the source that is written into is a fresh one every time its line is reached, however it was handed on
+const W = 'if (len(s) > 0) { s[0] = s[0] + 1; } trace(s);';
+const TEXTS = {
+  'as it is': `fn w(s: u8[]) { ${W} }\n@on_step fn t() { for (i in 0..2) { w("abc"); } }`,
+  'in a structure': `struct T { n: i64; s: u8[]; }\nfn w(t: T) { let s = t.s; ${W} }\n@on_step fn t() { for (i in 0..2) { w(T { n: 1, s: "abc" }); } }`,
+  'in a structure in a structure': `struct T { s: u8[]; }\nstruct U { n: u8; t: T; }\nfn w(u: U) { let s = u.t.s; ${W} }\n@on_step fn t() { for (i in 0..2) { w(U { n: 1, t: T { s: "abc" } }); } }`,
+  'in the value of an enum': `enum M { Say { s: u8[] }, No }\nfn w(m: M) { match (m) { M::Say { s } => { ${W} }, M::No => { } } }\n@on_step fn t() { for (i in 0..2) { w(M::Say { s: "abc" }); } }`,
+  'in a list of texts': `fn w(l: u8[][2]) { let s = l[1]; ${W} }\n@on_step fn t() { for (i in 0..2) { w(["x", "abc"]); } }`,
+  'in a view of a list of texts': `fn w(l: u8[][]) { let s = l[1]; ${W} }\n@on_step fn t() { for (i in 0..2) { let l: u8[][2] = ["x", "abc"]; w(l[..]); } }`,
+  'through two functions': `struct T { s: u8[]; }\nfn w(t: T) { let s = t.s; ${W} }\nfn v(s: u8[]) { w(T { s: s }); }\n@on_step fn t() { for (i in 0..2) { v("abc"); } }`,
+  'through a function value': `struct T { n: i64; s: u8[]; }\nglobal buf: u8[4];\nfn w(t: T) -> i64 { let s = t.s; ${W} return t.n; }\nfn v(n: i64) -> i64 { return w(T { n: n, s: "abc" }); }\nglobal h: fn(i64) -> i64 = &v;\n@on_step fn t() { let g = h; for (i in 0..2) { g(i); } }`,
+};
+export async function textTests(s) {
+  const f = await faultyCompiler(), bad = [], found = [];
+  for (const [name, source] of Object.entries(TEXTS)) {
+    const m = await make(source); if (m.wasm === null) { bad.push(`${name}: ${JSON.stringify(m.diagnostics)}`); continue; }
+    const engine = await api.createEngine({ module }), game = { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }, first = playBoth([engine, engine], game), again = playBoth([engine, engine], game);
+    const r = engine.start({ source, seed: 1, compiled: game.compiled }); r.step(); const said = r.takeTrace(); r.destroy();
+    if (first.problem || again.problem || said.join() !== 'bbc,bbc') bad.push(`${name}: ${first.problem || again.problem || said}`);
+    if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_unseen') }).problem) found.push(name);
+  }
+  s.eq(bad, [], `a text of the source that a function writes into is a fresh one each time, ${Object.keys(TEXTS).length} ways to hand it on, also in the next step and the next run`);
+  s.control(found.length >= 6 ? found : [], `a compiler that sees only the texts handed on as they are (${found.length} of ${Object.keys(TEXTS).length} ways)`);
+}
+
+// ---- the words of a trap that name a function, or that the interpreter cuts
+const WORDS = {
+  '@entry': 'enum E : i64 { A = 0, B = 1 }\nglobal e: E = E::B;\n@entry fn setup() -> i64 { let f = e + e; match (f) { E::A => { return 1; }, E::B => { return 2; } } }\n@on_step fn t() { }',
+  'a function in a namespace': 'enum E : i64 { A = 0, B = 1 }\nglobal e: E = E::B;\nnamespace q { fn g() -> i64 { let f = e + e; match (f) { E::A => { return 1; }, E::B => { return 2; } } } }\n@on_step fn t() { result(0, q::g()); }',
+  'a text with a \\0': '@on_step fn t() { assert(step() < 2, "a\\x00b"); }',
+  'a text with other letters': '@on_step fn t() { assert(step() < 2, "zu groß \\"x\\"\\t: \\xff"); }',
+};
+export async function wordTests(s) {
+  const f = await faultyCompiler(), engine = await api.createEngine({ module }), bad = [], found = [], said = [];
+  for (const [name, source] of Object.entries(WORDS)) {
+    const game = { source, seed: 1, records: idle(3) }, r = playBoth([engine, engine], { ...game, compiled: mod((await make(source)).wasm) }), x = begin(engine, option(game));
+    if (x.run) { while (x.run.step() === 0); said.push(x.run.diagnostics()[0].text); x.run.destroy(); } else said.push(x.said[1][0].text);
+    if (r.problem) bad.push(`${name}: ${r.problem}`);
+    if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'other_names') }).problem) found.push(name);
+  }
+  s.eq(bad, [], 'the words of a trap are the interpreter\'s: ' + JSON.stringify(said));
+  s.control(found.length >= 3 ? found : [], 'a compiler that uses the emitter\'s names and words');
+  // what cannot be compiled is said in words that help
+  const no = async (source) => (await make(source)).diagnostics.filter((d) => d.kind === 'compiled').map((d) => `${d.line} ${d.text}`), note = 'global n: i64;\nfn note(k: i64) { n = n * 3 + k; }\nfn f(k: i64) -> i64 { return k + 1; }\n';
+  s.eq([await no(note + '@on_step fn t() {\n  defer note(1);\n  n += f(2);\n}'), await no(note + '@on_step fn t() {\n  defer note(1);\n  n += 2;\n}')], [['5 a defer in a block that also calls a function is not in compiled code'], []], 'defer: refused by its own name and line where its block calls a function, taken where it does not');
+  const floats = await no('global l: f32[..4];\nfn grow() { resize(l, 2); }\n@on_step fn t() { grow(); }');
+  s.ok(floats.length === 1 && floats[0].startsWith("0 the function 'grow': ") && floats[0].includes('resize()'), 'a refusal without a line names the function and what to write instead: ' + floats[0], JSON.stringify(floats));
+}
+
+// ---- random games
+const LOW = /limits\.depth up to (\d+)/;
+/** Compiles one: null when it cannot be (counted), else what playBoth takes. */
+async function ready(seed, how, count, making = make) {
+  const g = randomGame(seed, how), m = await making(g.source);
+  if (m.wasm === null) { count[m.diagnostics.some((d) => d.kind === 'compiled') ? 'refused' : 'wrong']++; return null; }
+  const low = m.diagnostics.map((d) => LOW.exec(d.text)).find((x) => x);
+  return { name: 'seed ' + seed, source: g.source, records: g.records, seed: seed * 7 + 1, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
+}
+export async function randomTests(s) {
+  const n = Number(process.env.EW_GAMES || 150), from = Number(process.env.EW_GAMES_SEED || 1), engine = await api.createEngine({ module }), other = await api.createEngine({ module }), bad = [], count = { refused: 0, wrong: 0 };
+  let plays = 0, inside = 0, compared = 0; const group = [];
+  for (let i = from; i < from + n; i++) {
+    const game = await ready(i, { size: 6 + i % 14 }, count); if (game === null) continue; compared++;
+    const play = (limits, how) => { plays++; try { const r = playBoth([engine, i % 2 ? other : engine], { ...game, limits: { ...game.limits, ...limits } }, how); if (r.problem) bad.push(`${game.name} ${JSON.stringify(limits)}: ${r.problem}`); else if (r.steps < game.records.length) inside++; return r; } catch (e) { if (e.code !== 'compiled') throw new Error(`${game.name} ${JSON.stringify(limits)}: ${e.message}`); return { steps: 1, units: 0 }; } };
+    const free = play({}, { pictures: 2 }), one = Math.max(1100, Math.ceil(free.units / Math.max(1, free.steps)));
+    for (const limits of [{ workStep: 1000 + (i * 7919) % one }, { workStep: 1000 + (i * 104729) % one, workEntry: 1000 + (i * 31) % 3000 }, { workDraw: 1000 + (i * 97) % 3000 }, { workRun: 1000 + (i * 7919) % (one * 9) }, { depth: 8 + i % 24 }]) play(limits, { pictures: limits.workDraw ? 1 : 0 });
+    if (group.length < 8 && !free.problem && free.steps > 6) group.push(game);
+  }
+  s.ok(bad.length === 0 && compared > n * 0.8 && inside > plays / 5, `${compared} random games of ${n} from seed ${from} on, played ${plays} times both ways, ${inside} of them stopped inside; ${count.refused} stay on the interpreter, ${count.wrong} are no games`, bad.slice(0, 3).join('\n') || JSON.stringify({ compared, inside, plays }));
+
+  // several of them in one engine, a step of each in turns, with pictures between: each as the interpreter plays it in an engine of its own
+  const turns = (e, games) => {
+    const wrong = [], runs = games.map((g) => ({ g, a: begin(other, { ...option(g), compiled: null }).run, b: begin(e, option(g)).run }));
+    for (let k = 0; k < 16; k++) for (const x of runs) { if (!x.a || !x.b || x.a.status() !== 0) continue; x.a.step(x.g.records[k]); x.b.step(x.g.records[k]); if (k % 3 === 0) x.b.draw(k, 640, 360); if (x.a.stateHash() !== x.b.stateHash() || x.a.unitsRun() !== x.b.unitsRun()) { wrong.push(`${x.g.name} after step ${k + 1}`); x.a.destroy(); x.a = null; } }
+    for (const x of runs) { if (x.a) x.a.destroy(); if (x.b) x.b.destroy(); } return wrong;
+  };
+  s.eq([group.length, turns(engine, group)], [8, []], 'eight of them in one engine, a step of each in turns');
+  const f = await faultyCompiler(), own = []; for (const g of group) own.push({ ...g, compiled: await f.made(g.source) });
+  s.eq(turns(f.engine, own), [], 'the same with the switches for faults, all off'); f.fault('game_stays'); let mixed; try { mixed = turns(f.engine, own); } catch (e) { mixed = [String(e.message)]; } s.control(mixed, 'the globals are not exchanged when another run is called'); f.fault(null);
+  let seen = 0; for (const g of group) if (playBoth([f.engine, f.engine], { ...g, compiled: await f.made(g.source, 'texts_unseen') }, { pictures: 0 }).problem) seen++;
+  s.control(seen >= 4 ? [seen] : [], `random games made by a compiler that does not see texts in structures (${seen} of 8 differ)`);
+
+  // every single limit from 1000 up to what the first step costs: a run may end behind any instruction
+  let every = 0, places = new Set(); const parted = [];
+  for (let i = from, games = 0; games < 6 && i < from + n; i++) {
+    const g = await ready(i, { size: 5, steps: 1 }, count); if (g === null) continue; const r = begin(engine, { ...option(g), compiled: null }).run; if (!r) continue; r.step(g.records[0]); const cost = r.units(); r.destroy(); if (cost < 1200 || cost > 2600) continue; games++;
+    for (let work = 1000; work <= cost + 1 && !parted.length; work++) { const x = playBoth([engine, engine], { ...g, limits: { ...g.limits, workStep: work } }, { pictures: 0 }); every++; places.add(i + ' ' + x.units); if (x.problem) parted.push(`${g.name}, ${work}: ${x.problem}`); }
+  }
+  s.ok(parted.length === 0 && every > 1000 && places.size > 60, `${every} limits, every one there is for some games: they end in ${places.size} places, the same ones`, parted[0] || JSON.stringify([every, places.size]));
+}

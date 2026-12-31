@@ -34,6 +34,7 @@ bool ew_test_fault(const char* name, bool on) {
                               {"no_memory_note", &Faults::no_memory_note}, {"native_no_memory", &Faults::native_no_memory},
                               {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay},
+                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"other_names", &Faults::other_names},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }

@@ -5,6 +5,7 @@
 
 #include "thin_emit_wasm.hpp"
 
+#include <cctype>
 #include <cstdlib>
 #include <map>
 #include <new>
@@ -37,8 +38,17 @@ struct Out {
 };
 
 // What the emitter's words mean to whoever wrote the game. Nothing here decides anything: what cannot be compiled is the emitter's to say.
-std::string plain_words(const std::string& op, const std::string& said) {
+std::string plain_words(const std::string& op, const std::string& said, const std::string& line) {
+    auto word = [&](const char* w) {       // stands this word in the line?
+        const size_t n = std::strlen(w);
+        auto letter = [&](size_t i) { return i < line.size() && (std::isalnum(uint8_t(line[i])) || line[i] == '_'); };
+        for (size_t at = line.find(w); at != std::string::npos; at = line.find(w, at + 1)) if (!(at && letter(at - 1)) && !letter(at + n)) return true;
+        return false;
+    };
+    // (a defer whose block calls a function runs also when that function throws: the lowering makes a try of it)
+    if ((op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry") && word("defer") && !word("try")) return "a defer in a block that also calls a function is not in compiled code";
     if (op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry" || op == "Throw") return "try, catch and throw are not in compiled code";
+    if (op == "slot_overlap") return "a variable of it is used as a whole number and as a float at once, which compiled code cannot do (resize() of a bounded list of floats is such a place: clear it and push instead)";
     if (op == "GcDerefCheck") return "a pointer (*T) is not in compiled code";
     if (op == "lambda") return "a lambda (a function written as a value) is not in compiled code; a function with a name and & is";
     if (op == "stack_size") return "the local arrays and structures of the functions that call one another are too large: " + said;
@@ -133,18 +143,82 @@ std::vector<uint64_t> native_frames(const std::vector<uint8_t>& wasm, const std:
     if (in.bad || out.size() != fns.size()) out.clear();
     return out;
 }
+
+// ---- the texts of the code. A game may write into a text that stands in its source (`let t: u8[] = "abc"; t[0] = 'x';`), and the interpreter gives it a fresh copy every
+// time the line is reached. The emitter leaves the copy out where it sees that nobody writes, but it looks only at texts that are handed on as they are: one inside a
+// structure, an enum's value or a list of texts, and the function that takes it writes into the game's own text, for every later call and run. So: which functions may hand a
+// text to somebody who writes. It is the emitter's own rule (thin_emit_wasm.cpp, lit_copy) with every type looked into; more than needed costs a small copy.
+struct Texts {
+    const StructLayoutTable& structs;
+    std::unordered_map<std::string, bool> known;      // a structure -> has it a view of bytes somewhere inside?
+    bool in(const Type* t) {
+        if (!t) return false;
+        if (t->is_slice || t->array_len > 0) return (t->is_slice && t->elem && t->elem->byte_size() == 1) || in(t->elem.get());
+        if (t->struct_name.empty()) return false;
+        const auto k = known.find(t->struct_name);
+        if (k != known.end()) return k->second;
+        known[t->struct_name] = false;                // (a structure that comes back to itself through a view: the answer is found on the way out)
+        bool has = false;
+        const auto it = structs.find(t->struct_name);
+        if (it != structs.end()) {
+            for (const auto& f : it->second.fields) has = has || in(f.second.ty);
+            for (const auto& v : it->second.variants) for (const auto& f : v.fields) has = has || in(f.ty);
+        }
+        return known[t->struct_name] = has;
+    }
+};
+// Marks them for the emitter: a copy of no bytes through a pointer, for which it makes no code. False: one of them has no place for the mark.
+bool copy_texts(EwRun& r, const Calls& calls) {
+    const size_t n = r.thfs.size();
+    Texts texts{r.layouts, {}};
+    std::vector<uint8_t> writes(n, 0), takes(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        for (const auto& p : r.thfs[i].frame.params) if (texts.in(p.ty)) takes[i] = 1;
+        for (const ThinBlock& b : r.thfs[i].blocks)
+            for (const ThinInstr& in : b.instrs) {
+                if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) writes[i] = 1;
+                if (in.op != ThinOp::CallNative) continue;
+                const auto s = r.natives.find(in.meta.native_name);
+                if (s == r.natives.end()) writes[i] = 1;
+                else if (!s->second.slice_readonly) for (const Type& p : s->second.params) if (p.is_slice) writes[i] = 1;
+            }
+    }
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < n; ++i)
+            for (size_t k : calls.of[i]) if (!writes[i] && writes[k] && takes[k]) { writes[i] = 1; more = true; }
+    }
+    if (faults().texts_unseen) return true;
+    for (size_t i = 0; i < n; ++i) {
+        ThinFunction& f = r.thfs[i];
+        if (!writes[i] || f.rodata.empty() || f.blocks.empty()) continue;
+        std::vector<ThinInstr>& first = f.blocks[0].instrs;
+        bool counted = false;                         // (else the emitter works out the function's price from the number of its instructions, and one more would show)
+        for (const ThinInstr& in : first) counted = counted || in.op == ThinOp::BudgetCheck;
+        if (!counted) return false;
+        ThinInstr mark;
+        mark.op = ThinOp::CopyBytes;
+        mark.dst = 1;
+        mark.meta.len = 0;
+        first.insert(first.begin(), std::move(mark));
+    }
+    return true;
+}
 }  // namespace
 
 // places: ew_game_places of the engine that is to run it.
 static bool compile_module(EwRun& r, const uint32_t places[3]) {
     Diag& d = r.diag;
     std::vector<const ThinFunction*> fns;
-    for (ThinFunction& f : r.thfs) fns.push_back(&f);
+    for (ThinFunction& f : r.thfs) {
+        fns.push_back(&f);
+        if (!faults().other_names) f.display_name = f.name;      // what a trap calls the function: the interpreter takes `name`, the emitter the one for display
+    }
     WasmEmitOptions o;
     for (const int slot : {r.entry_slot, r.step_slot, r.draw_slot}) {
         if (slot < 0) continue;
         ThinFunction& f = const_cast<ThinFunction&>(*r.dispatch[size_t(slot)]);
-        f.name = "@" + std::to_string(slot);        // no name of the language: nothing else is called so
+        f.name = "@" + std::to_string(slot);        // what it is exported as. No name of the language: nothing else is called so
         o.exports.push_back(f.name);
     }
     const uint32_t area = places[0];
@@ -177,12 +251,13 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
         w = emit_wasm_module(fns, r.cg, o);
         return w.ok();
     };
+    const Calls calls = calls_of(r.thfs);
+    if (!copy_texts(r, calls)) { d.add("internal", 0, 0, "a function without a price at its start"); return false; }
     bool ok = emit(true);
     if (!ok && w.refused_ops.size() == 1 && w.refused_ops[0] == "stack_size") ok = emit(false);     // its largest frame at every level is too much: count for ourselves
     if (ok) {
         const std::vector<uint64_t> frames = native_frames(w.bytes, r.thfs);
         if (frames.empty()) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
-        const Calls calls = calls_of(r.thfs);
         const std::vector<uint64_t> own = shadow_frames(r.thfs);
         if (w.max_frame > *std::max_element(own.begin(), own.end())) { d.add("internal", 0, 0, "a frame is larger than it was counted"); return false; }
         const Need engine = need_of(calls, frames), shadow = need_of(calls, own);
@@ -200,11 +275,22 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     }
     if (!ok) {
         std::set<std::pair<uint32_t, std::string>> seen;
+        auto text_of_line = [&](uint32_t line) {
+            size_t from = 0;
+            for (uint32_t k = 1; k < line && from != std::string::npos; ++k) { from = r.source.find('\n', from); if (from != std::string::npos) ++from; }
+            return line == 0 || from == std::string::npos ? std::string() : r.source.substr(from, r.source.find('\n', from) - from);
+        };
+        bool named = false;      // a try, throw or defer is named by its own line: the end of its block says nothing more
+        for (int turn = 0; turn < 2; ++turn)
         for (size_t i = 0; i < w.refusals.size(); ++i) {     // "function:line: words"
             const std::string& s = w.refusals[i];
             const size_t end = s.find(": "), colon = end == std::string::npos ? end : s.rfind(':', end - 1);
             const uint32_t line = colon == std::string::npos ? 0 : uint32_t(std::strtoul(s.c_str() + colon + 1, nullptr, 10));
-            const std::string words = plain_words(i < w.refused_ops.size() ? w.refused_ops[i] : std::string(), end == std::string::npos ? s : s.substr(end + 2));
+            const std::string op = i < w.refused_ops.size() ? w.refused_ops[i] : std::string();
+            if ((op == "CatchCleanup" || op == "CatchEntry") != (turn == 1) || (turn == 1 && named)) continue;
+            named = named || op == "TryCatch" || op == "Throw";
+            std::string words = plain_words(op, end == std::string::npos ? s : s.substr(end + 2), text_of_line(line));
+            if (line == 0 && end != std::string::npos && s.compare(0, 6, "module") != 0) words = "the function '" + s.substr(0, end) + "': " + words;
             if (seen.insert({line, words}).second) d.add("compiled", line, 0, words);
         }
         return false;
@@ -225,6 +311,7 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     n.u32(uint32_t(r.entry_slot)); n.u32(uint32_t(r.step_slot)); n.u32(uint32_t(r.draw_slot));
     std::map<std::string, uint32_t> number;
     std::vector<const std::string*> words;
+    if (!faults().other_names) for (WasmTrapSite& s : w.sites) s.detail.resize(std::strlen(s.detail.c_str()));      // (the interpreter's words end at a \0: an assert's text can have one)
     for (const WasmTrapSite& s : w.sites)
         if (number.emplace(s.detail, uint32_t(words.size())).second) words.push_back(&s.detail);
     if (words.size() > 65535) { d.add("compiled", 0, 0, "the game has more than 65535 different trap messages"); return false; }
@@ -257,6 +344,9 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     }
     if (in.bad) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
     n.raw(texts.data(), texts.size());
+    uint8_t sum[32];
+    sha256(n.b.data(), n.b.size(), sum);
+    n.raw(sum, 32);
     const std::string name = EW_GAME_SECTION;
     m.u8(0);
     Out head; head.leb(uint32_t(name.size())); head.raw(name.data(), name.size());
