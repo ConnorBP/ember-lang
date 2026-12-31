@@ -391,7 +391,7 @@ function diff(g, V, d, land, skip) {
   return { bad, n, first, solid };
 }
 const bedOf = (d) => (x, y, z) => (d === 2 && x >= -9 && x <= -6 && z >= -5 && z <= 5 && y <= 2) || (d === 6 && x >= -21 && x <= -11 && z >= 3 && z <= 6 && y <= 0);          // (the line and its platform have taken the bed's place)
-const SEEN = { 4: [[17, 15, 4], [15, 14, 3], [17, 12, 4]], 6: [[-16, 12, 5], [-14, 9, 3], [-16, 5, 5]], 7: [[-7, 22, 5], [-7, 17, 5]], 5: [[7, 9, 3], [4, 8, 3], [0, 7, 8]] };          // what is looked for of each landmark
+const SEEN = { 4: [[17, 15, 4], [15, 14, 3], [17, 12, 4]], 6: [[-16, 12, 5], [-14, 9, 3], [-16, 5, 5]], 7: [[-7, 22, 5], [-7, 17, 5]], 5: [[8, 12, 3], [4, 10, 3], [0, 7, 8]] };          // what is looked for of each landmark
 // is one of the points of landmark d seen from the board's place, and from how many of the places of the roads that pass within 60 blocks?
 function sees(g, V, d, low) {
   const at = placer(g, V, d), tg = (low || SEEN[d]).map((p) => at(...p)); let road = 0, n = 0;

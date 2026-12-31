@@ -231,12 +231,12 @@ const MH_MORE: i64 = 48;
 global mh_fs: i64 = 0; global mh_fr: i64 = 0;          // the first place found, and how far out it was
 fn mh_seen() -> bool {
     let x: i64 = ob_bx * 256 + 128; let y: i64 = fw_vy * 256 + EYE; let z: i64 = (ob_bz - 2) * 256 + 128;
-    mh_cell(7, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 10) * 256, mh_z * 256 + 128)) { return true; }
-    mh_cell(4, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 8) * 256, mh_z * 256 + 128)) { return true; }
+    mh_cell(8, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 13) * 256, mh_z * 256 + 128)) { return true; }
+    mh_cell(4, 3); if (ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 10) * 256, mh_z * 256 + 128)) { return true; }
     mh_cell(0, 8); return ll_clear(x, y, z, mh_x * 256 + 128, (LL_SEA + 7) * 256, mh_z * 256 + 128);
 }
 fn mh_side() -> bool {          // room for the crane on this hand: water under its load, nothing where its boom swings out
-    for (let mut u: i64 = 3; u <= 10; u += 1) { mh_cell(u, 3); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 6) || !mh_low(LL_SEA + 11)) { return false; } }
+    for (let mut u: i64 = 3; u <= 10; u += 1) { mh_cell(u, 3); if (!mh_low(LL_SEA + 1) || !mh_low(LL_SEA + 6) || !mh_low(LL_SEA + 13)) { return false; } }
     return mh_open(mh_x, mh_z);
 }
 fn mh_deep(u: i64, w: i64) -> bool { mh_cell(u, w); return bt_ok(mh_x, mh_z, LL_SEA + 1); }
