@@ -1931,7 +1931,7 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [x] Water in a cave shows no sky.
 - [x] `cairnlight_water_top_test` and `cairnlight_water_seam_test`, each claim with a control that must fail; the page that compares the chip with the processor draws the sea by day and toward the low sun.
 - [ ] A look from a tower over a wide lake stays at 52 to 57 pictures a second on the handheld, as before this change.
-- [ ] The river does not drift along its bed: every water's waves run the same way.
+- [ ] The river does not drift along its bed: every water's waves run the same way. (Investigated 2026-12-31: Long Land carved rivers are flat symmetric `B_WATER` with no orientation in worldgen or `vox_run`; dynamic `B_RUN` brooks already scroll downstream via `gl_streak`. Needs a continuous flow-vector field in worldgen/shader.)
 - [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
 - [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
 - [ ] The path of the sun lies on the water also where a hill hides the sun.
